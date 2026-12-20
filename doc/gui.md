@@ -388,6 +388,8 @@ source = session.governing_source(905, "maximum", open_source=True)
 
 After opening a result, choose **File → Field units and axes** for the active document. Blank entries use the file's [field unit](./units.md) and world axes. Enter a known unit such as `MPa` or `mm`. Use `K`, `degC` or `degF` for absolute temperatures and `delta_K`, `delta_degC` or `delta_degF` for increments. For local components, supply the three orthonormal right-handed axes as comma-separated XYZ triples. For example, `0 1 0, -1 0 0, 0 0 1` points local X along world Y. Save the project to retain overrides across frames. The source files stay unchanged.
 
+![Local stress axes and MPa assigned in the field units dialog](/images/desktop/field-axes.png)
+
 **Compare** converts A to B's units and axes before computing the chosen component. A difference of absolute temperatures is an increment. Comparisons reject incompatible quantities and mixing known and unknown units. Two undeclared fields retain their original numerical convention. Geometry coordinates must already use the same units. **Link range** uses the first eligible document in alphabetical order as the reference for each field and component. Incompatible groups keep independent ranges. Fixed ranges are excluded.
 
 In the path probe's **Export samples** section, enter an optional CSV unit. Converted samples include a unit column. Vector probes first rotate into world coordinates to project along the path. Review the command log for the units and axes used in each conversion.
@@ -398,9 +400,13 @@ In **Studies & Reports → Section loads**, enter a stress field such as `cell:S
 
 Choose a plane point and outward normal. Enter the moment origin or find a node or cell on the active document and choose **Use last Find location for moment**. Use undeformed coordinates for the reference geometry. **Integrate active section** reports world force and moment on the side opposite the normal. On an internal face the cut takes the stress from that side, so reversing the normal at a discontinuity can also change the magnitude.
 
+![Section loads on a beam with the moment origin at the section centre](/images/desktop/beam-loads.png)
+
 Linear tetrahedra, hexahedra, wedges and pyramids contribute constant cell stress or nodal stress interpolated on the core's simplex subdivision. The panel lists intersecting unsupported elements and parents with nonfinite cut samples separately. A partial area and its resultants cover only the included elements. Diagrams and histories require complete cuts.
 
 For **Draw path diagrams**, enter comma-separated XYZ stations inside the solid. Each cut passes through its station perpendicular to the local tangent, using the bisector at corners. Moments refer to that station. The transverse directions are the projected up vector and tangent crossed with up. Choose an up vector away from the tangent.
+
+![Axial force, shear, torsion and bending along a beam with a prescribed stress field](/images/desktop/beam-diagrams.png)
 
 For **Export negative-side balance CSV**, enter the names of two world-coordinate nodal force arrays for reactions and applied loads. The CSV sums each array over nodes on or behind the plane, takes moments about the chosen origin and adds both contributions to the cut action. Every frame includes the three signed contributions and their residual in each component. A static document uses time zero. Supply equivalent nodal loads for distributed forces. No inertial terms or independent couples are inferred.
 
@@ -411,6 +417,8 @@ Open three meshes of the same model. In **Studies & Reports → Convergence**, s
 Enter an origin and a nonzero normal for a plane. A positive radius selects a cylindrical wall about the axis through the origin instead. Every vertex of a face must lie within the distance tolerance. The calculation uses exterior linear triangles and splits quads along the first diagonal. It integrates the piecewise linear field on those triangles to obtain the area-weighted average. All matching faces count, including disconnected patches.
 
 **Track supports and compute GCI** sorts the grids from coarse to fine and opens the report. Coverage is the matched area divided by the reference area, which defaults to the coarsest grid's matched area. Lost area is the positive shortfall. Area alone cannot establish that two patches coincide. Check the coverage warning and the element counts before interpreting the plot.
+
+![Report Builder with a grid study approaching an extrapolated surface average of 1.5](/images/desktop/grid-report.png)
 
 The optional solver tolerance is an absolute uncertainty in the reported quantity for each grid. If an adjacent difference is no larger than twice that uncertainty, the report withholds the observed order, extrapolation and fine-grid convergence index. It also explains missing support, oscillation and divergence, and lists both refinement ratios. **Compute GCI** on the Parameter Study tab applies the same diagnostics to the three finest completed rows. See the [quadratic convergence notebook](../example/python/95_desktop_convergence.ipynb).
 
@@ -538,6 +546,8 @@ Choose **Plan frames** and an output folder. **Save plan to folder** writes `pla
 ### Compare histories in linked plots
 
 In **Window → Results and plots → Linked plots**, choose **Build panels from histories**. Each field and unit gets a panel. Histories need unique labels and at least two strictly increasing times. Choose the grid width, then open **Edit panels**. Move a curve to another panel of the same quantity and unit or type a new panel name to split it off.
+
+![Temperature and tip displacement histories with a shared cursor at 4.5 seconds](/images/desktop/linked-history.png)
 
 Choose a caption, scale and optional lower and upper reference limits separated by a space. Press **Apply panel settings**. Line, step, scatter and heat map panels can share time. Disable **Share time axis and brush** to isolate one. Heat maps sample each row at the first curve's times. Phase plots use another curve interpolated at the plotted times. Histograms use the chosen bin count and cumulative distributions show the fraction at or below each observed value.
 

@@ -9,6 +9,12 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 "Version bumps" section of `AGENTS.md`.
 
 
+## Unreleased
+
+- The [desktop GUI](doc/gui.md) now compares fields across units and local axes, follows remeshed restarts, integrates section loads and reports grid convergence. Review packages preserve evidence for comparison after a rerun.
+- Drag path and flow seeds, inspect modal and frequency responses, preview signal edits, link history plots and resume verified presentation frames.
+- Preview extension contributions, reopen projects without optional integrations and replay offline tutorials with recorded CalculiX results. Release jobs now check downloaded desktop archives on fresh runners.
+
 ## v21.3.0 (2026-12-18)
 
 This release updates the [desktop workspace](doc/gui.md), bundles the documentation for offline use and reduces allocations in mesh operations. The C++ ABI remains at 49.
