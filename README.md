@@ -1240,6 +1240,7 @@ meshioplusplus-gui part.vtu result.vtu
 - **[Group histories](doc/gui.md#track-a-group-over-time).** Plot the minimum, mean, maximum or sum for a fixed set of nodes or elements. Jump from a peak to the exact frame and responsible entity.
 - **[Compare curves](doc/gui.md#compare-curves).** Plot several nodes or elements over time in one pass. Find peaks in the mesh or timeline, copy statistics and save PNG, SVG or PDF charts.
 - **[Signal histories](doc/gui.md#preview-and-calibrate-signal-histories).** Preview clock alignment, filtering and calibration revisions, then compare channel gain, phase and coherence.
+- **[Extension manager](doc/gui.md#inspect-desktop-extensions).** Preview workspace changes, inspect startup timings and reopen a saved project without extensions.
 - **[Presentation plan](doc/gui.md#render-a-transient-presentation).** Preview moving sections, attach captions to mesh entities, and resume verified frame exports.
 - **[Linked plots](doc/gui.md#compare-histories-in-linked-plots).** Brush time intervals across panels, compare samples, and reuse figure layouts on another study.
 - **[Frequency analysis](doc/gui.md#inspect-the-frequency-content-of-a-history).** Check the sample clock, compare amplitude and power density, and locate frequency changes in a spectrogram.

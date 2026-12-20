@@ -1523,7 +1523,7 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 | Solvers and studies | [20.30](#gui-solver-deck-inspection-and-round-trips) · [20.31](#gui-run-orchestration-and-diagnostic-navigation) · [20.32](#gui-design-exploration-and-uncertainty) | Trace a solver warning to its model object and retry only affected cases. |
 | Field and spatial analysis | [20.33](#gui-field-expressions-and-derived-data-dependencies) · [20.34](#gui-integration-points-and-stress-recovery) · [20.36](#gui-flow-exploration-and-transport) | Resolve a discontinuity or interrogate a moving probe at its source. |
 | Signals and presentation | [20.40](#gui-transient-events-and-acceptance-limits) | Explain a limit crossing with linked figures and a reproducible sequence. |
-| Scale and maintainability | [20.42](#gui-large-models-and-progressive-loading) · [20.43](#gui-reusable-workflows-and-guided-automation) · [20.44](#gui-extension-development-and-distribution) · [20.45](#gui-learning-paths-and-release-verification) | Replay a large case with bounded resources, then teach the same workflow offline. |
+| Scale and maintainability | [20.42](#gui-large-models-and-progressive-loading) · [20.43](#gui-reusable-workflows-and-guided-automation) · [20.45](#gui-learning-paths-and-release-verification) | Replay a large case with bounded resources, then teach the same workflow offline. |
 
 **Shared implementation and test approach.** Paths below are relative to `packages/python/meshioplusplus-gui/src/meshioplusplus_gui/`. Start with a small failing example in `tests/python/test_gui_*.py` based on the group's exit criterion. Keep calculations testable without Qt and route edits through logged session commands. Exercise preview, cancellation, undo and replay where applicable. Round-trip persistent state through a project. Check the interaction in Qt and document it in the [desktop guide](./gui.md) with a reproducible graphical example.
 
@@ -1840,16 +1840,6 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
   - **20.43.4** Cache deterministic steps by input checksum, parameters and provider version. Expose why a cache entry is invalid and allow rerunning only downstream work.
   - **20.43.5** Export the supported subset as a headless recipe with test inputs and expected outputs. Report any steps that still need the desktop.
 - **Done when.** Record a repair, mesh check and export on one part and replay it on ten fixtures. A bad input stops only its own branch and changing an export option leaves the meshing cache intact.
-
-### 20.44 Extension development and distribution **S–M** {#gui-extension-development-and-distribution}
-
-- **State today.** `automation.py`, `extension_check.py`, and Window → Extensions list registered extensions with their state, commands, docks, and shortcuts (`ownership` keeps unavailable entries with their owner); preview shortcut conflicts before enabling; toggle safe mode; preserve settings of absent plugins; scaffold a small example extension with a headless test; and run the full compatibility kit (`compatibility_kit`, `undo_check`, `cancellation_check`, `events_check`, `migration_check`, and 3× dock open/close checks) directly from dock buttons. Remaining: installation location and declared-dependency metadata in the manager, startup-timing diagnostics, workspace-change preview, and enriching the example template with a typed form, icon, and translated label.
-- **Steps.**
-  - **20.44.1** Display declared dependencies and installation location alongside the existing extension identity, version, compatibility, and contributed actions.
-  - **20.44.2** Extend the generated example extension with a typed operation form, icon, translated label, and deterministic fixture.
-  - **20.44.3** Add workspace-change preview alongside the existing action-ID and shortcut-conflict previews before enabling an extension.
-  - **20.44.4** Add per-extension startup timing diagnostics and a reopen-without-optional-integrations action.
-- **Done when.** Load two example extensions that request the same shortcut. The conflict is explained, disabling one restores the other and a project round trip preserves settings for both.
 
 ### 20.45 Learning paths and release verification **S–M** {#gui-learning-paths-and-release-verification}
 

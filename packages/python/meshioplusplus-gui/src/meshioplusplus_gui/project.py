@@ -466,6 +466,7 @@ def save_project(
         "portable": portable,
         "active": session.active,
         "documents": doc_entries,
+        "plugin_settings": dict(getattr(session, "plugin_settings", {})),
         "companions": serialized_companions,
         "view_presets": dict(getattr(session, "view_presets", {})),
         "display_groups": {
@@ -692,6 +693,8 @@ def load_project(
         session.close(existing)
     session.project_id = manifest["project_id"]
     session.project_path = str(root)
+    session.plugin_settings.clear()
+    session.plugin_settings.update(manifest.get("plugin_settings") or {})
     session.embedded_scripts = dict(manifest.get("embedded_scripts") or {})
     session.view_presets = dict(manifest.get("view_presets") or {})
     session.cameras = dict(manifest.get("cameras") or {})

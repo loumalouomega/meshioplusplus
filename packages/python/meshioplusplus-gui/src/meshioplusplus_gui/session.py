@@ -292,6 +292,7 @@ class Session:
         self.last_result = None
         #: Study metadata and Tier 18 state (all Qt/VTK-free).
         self.project_id: Optional[str] = None
+        self.plugin_settings: dict[str, dict] = {}
         self.project_path: Optional[str] = None
         self.companions: list = []
         self.embedded_scripts: dict[str, str] = {}

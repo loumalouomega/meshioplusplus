@@ -10,8 +10,10 @@ requires explicit opt-in before running macros or solvers.
 from __future__ import annotations
 
 import difflib
+import inspect
 from dataclasses import dataclass, field
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Callable, Optional
 
 from .operations import pipeline_document
@@ -127,6 +129,11 @@ class DesktopExtension:
     listener: Optional[Callable] = None  # (event, name) session listener
     edit: Optional[Callable] = None  # (session) -> None, one undoable edit
 
+    dependencies: tuple[str, ...] = ()
+    location: Optional[str] = None
+    shortcuts: dict[str, str] = field(default_factory=dict)
+    workspace_changes: tuple[str, ...] = ()
+
 
 class ExtensionRegistry:
     """Manages desktop extensions, safe mode and absent-plugin settings preservation."""
@@ -134,14 +141,37 @@ class ExtensionRegistry:
     def __init__(self, *, safe_mode: bool = False):
         self.safe_mode = bool(safe_mode)
         self.extensions: dict[str, DesktopExtension] = {}
+        self.startup_ms: dict[str, float] = {}
+        self.built: set[str] = set()
         self.stored_settings: dict[str, dict[str, Any]] = {}
 
+    def load(self, build: Callable[[], DesktopExtension]) -> Optional[DesktopExtension]:
+        """Time construction and registration together, skipping factories in safe mode."""
+        if self.safe_mode:
+            return None
+        start = perf_counter()
+        ext = build()
+        if not ext.location:
+            try:
+                path = inspect.getsourcefile(build)
+            except TypeError:
+                path = None
+            if path and Path(path).is_file():
+                ext.location = str(Path(path).resolve())
+        self.register(ext)
+        self.startup_ms[ext.name] = (perf_counter() - start) * 1000
+        self.built.add(ext.name)
+        return ext
+
     def register(self, ext: DesktopExtension) -> None:
+        start = perf_counter()
         if ext.api_version != EXTENSION_API_VERSION:
             raise ValueError(
                 f"extension {ext.name!r} api_version {ext.api_version} != {EXTENSION_API_VERSION}"
             )
         self.extensions[ext.name] = ext
+        self.built.discard(ext.name)
+        self.startup_ms[ext.name] = (perf_counter() - start) * 1000
 
     def active_extensions(self) -> list[DesktopExtension]:
         if self.safe_mode:

@@ -206,6 +206,8 @@ Use `meshioplusplus_gui.envelope.aligned_nodes` to validate node IDs and coordin
 
 For a mass-normalised modal sweep, `modal.frf` evaluates one sensor over all frequencies and `modal.operating_shape` evaluates all nodes at one frequency. Use `modal.harmonic_cycle` to project the complex response onto a sine or cosine reference with a shared scale for the sensor and snapshot. `Session.add_operating_shape` retains source IDs and stores the snapshot alongside the original phasor components.
 
+Use `meshioplusplus_gui.automation.ExtensionRegistry.load` for timed factory registration with safe mode. `extension_check.workspace_preview` describes command and dock ownership without executing the contributions. Project settings live in `Session.plugin_settings` and are shared with the window registry.
+
 Use `meshioplusplus_gui.presentation_render.bind_plan` to resolve solver steps and source fingerprints before checking `presentation_tracks.pending_frames`. The preview and batch exporter both use `render_plan` and `presentation_labels.add_labels` for the same camera and caption layout.
 
 Use `meshioplusplus_gui.plot_composition.Composition.from_histories` for field and unit grouping. `recipe` and `relink` transfer a grid between studies, `draw` shares rendering between Qt and file export, and `interval` returns the finite sample indices and statistics for a time selection.

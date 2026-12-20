@@ -149,7 +149,11 @@ class MainWindow(QMainWindow):
     """
 
     def __init__(
-        self, session: Optional[Session] = None, *, persist_workspace: bool = False
+        self,
+        session: Optional[Session] = None,
+        *,
+        persist_workspace: bool = False,
+        safe_mode: bool = False,
     ):
         super().__init__()
         self.setWindowTitle("meshio++")
@@ -172,6 +176,10 @@ class MainWindow(QMainWindow):
         #: (tests, CI) has nobody to answer.
         self.confirm_close = QApplication.platformName() not in ("offscreen", "minimal")
         self.session = session or Session()
+        if safe_mode:
+            from ..automation import ExtensionRegistry
+
+            self.extensions = ExtensionRegistry(safe_mode=True)
         self._busy = False
         self._last_query_cell = None
         self._last_hit = None
