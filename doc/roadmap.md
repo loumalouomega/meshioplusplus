@@ -1444,14 +1444,6 @@ CAD surface triangulations (`step`, `stl`, `kr600` min angle 1.86 × 10⁻⁹°)
 
 Take a revised CAD part through boundary checks, refinement and verification of the governing load case. Build on the [native application](./gui.md) and its logged session commands, reusing the core operations below rather than reimplementing geometry or interpolation kernels in Python. Use recorded frames for regression tests so the review workflow can run without an installed solver.
 
-### 20.1 Units and coordinate frames **M**
-
-- **State today.** `result_catalogue.py` (`FrameEntry`, `ResultCatalogue`) indexes units and `calculator.py` operates on arrays, while the core already carries `meshio:unit:*` metadata ([units and CRS](./units.md)) and `convert_coordinates`. A linked colour range or comparison can still mix values expressed in different units or frames.
-- **Steps.**
-  - **20.1.1** Attach a quantity, scale, offset and basis to each field in `result_catalogue.py` (reading `meshio:unit:*` when present). Let the user resolve unknown units at import and distinguish absolute temperatures from increments.
-  - **20.1.2** Convert compatible operands in Compare (`reports.compare_results`), linked legends and probe CSV files. Rotate vectors and tensors into the chosen basis before evaluating a component. Show the conversion in the command log.
-- **Done when.** A bar at 1 MPa minus a bar at 1000 kPa gives zero. A 90° basis change exchanges the axial directions and a pressure versus displacement comparison is rejected.
-
 ### 20.2 CAD revision review **L**
 
 - **State today.** `design_handoff.py` (`compare_geometry_revisions`, `build_correspondence`, `CorrespondenceTable`) compares bounding boxes and region correspondence. Matching bounds alone cannot reveal an internal bore that moved.

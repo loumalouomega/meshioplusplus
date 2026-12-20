@@ -221,7 +221,7 @@ def warped_points(mesh, field: str, scale: float) -> np.ndarray:
 PART_ARRAY = "part"
 
 
-def display_mesh(mesh, view, part=None):
+def display_mesh(mesh, view, part=None, *, conversion=None):
     """The mesh a view draws: warped by ``view.warp_field`` and carrying the
     chosen component (or, with ``part=(codes, names)``, the part codes) as an
     array of its own. Returns ``(mesh, array_name)``; ``array_name`` is
@@ -232,6 +232,9 @@ def display_mesh(mesh, view, part=None):
         derived = part is not None
     else:
         derived = bool(view.color_by) and component not in (None, "magnitude")
+    if conversion and conversion[0] != (view.color_by, component):
+        conversion = None
+    derived = derived or conversion is not None
     if not warp and not derived:
         return mesh, None
     points = mesh.points
@@ -251,7 +254,13 @@ def display_mesh(mesh, view, part=None):
         out.cell_data[PART_ARRAY] = list(np.split(codes, np.cumsum(sizes)[:-1]))
         return out, PART_ARRAY
     name = display_array_name(view.color_by, component)
-    assoc, values = field_values(mesh, view.color_by, component)
+    if conversion:
+        from .field_units import convert
+
+        assoc, raw = field_array(mesh, view.color_by)
+        values = component_values(convert(raw, *conversion[1:]), component)
+    else:
+        assoc, values = field_values(mesh, view.color_by, component)
     if assoc == "point":
         out.point_data[name] = values
     else:
@@ -351,11 +360,24 @@ def entity_location(mesh, entity: str, index: int, points=None) -> np.ndarray:
 
 
 # -- extrema ------------------------------------------------------------------
-def extrema(mesh, color_by: str, component: Optional[str] = None, points=None):
+def extrema(
+    mesh,
+    color_by: str,
+    component: Optional[str] = None,
+    points=None,
+    *,
+    conversion=None,
+):
     """Where ``color_by`` (its ``component``) is smallest and largest:
     ``{"min": {...}, "max": {...}}``, each with ``value``, ``entity``
     (``"node"``/``"cell"``), ``index``, ``id`` and ``location``."""
-    assoc, values = field_values(mesh, color_by, component)
+    if conversion:
+        from .field_units import convert
+
+        assoc, raw = field_array(mesh, color_by)
+        values = component_values(convert(raw, *conversion[1:]), component)
+    else:
+        assoc, values = field_values(mesh, color_by, component)
     entity = "node" if assoc == "point" else "cell"
     finite = np.isfinite(values)
     if not finite.any():

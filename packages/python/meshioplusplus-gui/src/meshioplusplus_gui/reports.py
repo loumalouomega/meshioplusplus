@@ -63,6 +63,9 @@ def compare_results(
     field_name: str,
     *,
     transfer: str = "auto",
+    component=None,
+    source=None,
+    target=None,
     zero_tol: float = 1e-12,
     pass_band: Optional[float] = None,
 ) -> ComparisonResult:
@@ -104,6 +107,17 @@ def compare_results(
             f"mesh sizes differ ({arr_b.shape} vs {arr_c.shape}) and transfer={transfer!r} forbids interpolation"
         )
 
+    from .field_units import convert, describe
+    from .results_display import component_values
+
+    aligned_c = convert(
+        aligned_c,
+        source or describe(candidate_mesh, field_name),
+        target or describe(baseline_mesh, field_name),
+    )
+    if component is not None:
+        aligned_c = component_values(aligned_c, component)
+        arr_b = component_values(arr_b, component)
     diff = aligned_c - arr_b
     mag_b = np.abs(arr_b) if arr_b.ndim == 1 else np.linalg.norm(arr_b, axis=1)
     mag_diff = np.abs(diff) if diff.ndim == 1 else np.linalg.norm(diff, axis=1)

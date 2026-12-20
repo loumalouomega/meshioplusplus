@@ -387,6 +387,7 @@ class Scene:
         #: ``{(color_by, component): (lo, hi)}``, used where a document has
         #: no fixed range of its own.
         self.shared_ranges: dict = {}
+        self.shared_conversions: dict = {}
         self._clip_plane_actor: Optional[vtkActor] = None
         self._clip_widget = None
         self._measurement_actors: list = []
@@ -642,6 +643,7 @@ class Scene:
         )
         return (
             id(doc.mesh),
+            self.shared_conversions.get(doc.name),
             warp,
             derived,
             view.shrink,
@@ -666,7 +668,10 @@ class Scene:
                     doc.view.color_by.split(":", 1)[1], doc.name
                 )
             entry.part_names = part[1] if part else []
-            shown_mesh, entry.derived = rd.display_mesh(doc.mesh, doc.view, part)
+            conversion = self.shared_conversions.get(doc.name)
+            shown_mesh, entry.derived = rd.display_mesh(
+                doc.mesh, doc.view, part, conversion=conversion
+            )
             if doc is self._isolated_doc:
                 from .vtk_adapter import isolated_mesh
 
@@ -990,7 +995,9 @@ class Scene:
         key = (entry.display_key, view.color_by, view.component) if wanted else None
         if wanted and key != entry.extrema_key:
             try:
-                entry.extrema_info = self.session.extrema(doc.name)
+                entry.extrema_info = self.session.extrema(
+                    doc.name, conversion=self.shared_conversions.get(doc.name)
+                )
             except (KeyError, ValueError):
                 entry.extrema_info = None
             entry.extrema_key = key
@@ -1153,6 +1160,14 @@ class Scene:
             default_title = rd.display_array_name(doc.view.color_by, doc.view.component)
         base_title = cfg["title"] if cfg["title"] is not None else default_title
         unit = (cfg["unit"] or "").strip()
+        if not rd.is_part(doc.view.color_by):
+            from .field_units import specification
+
+            conversion = self.shared_conversions.get(doc.name)
+            if conversion:
+                unit = conversion[2]["unit"]
+            elif not unit:
+                unit = specification(doc, doc.view.color_by)["unit"]
         title = f"{base_title} [{unit}]" if unit else base_title
         if cfg["orientation"] != "horizontal" and len(title) > 15 and "_" in title:
             title = title.replace("_", "\n")

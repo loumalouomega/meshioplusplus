@@ -366,7 +366,11 @@ class ViewportGrid(QWidget):
         every document shown in a pane that colours by that field without a
         fixed range of its own (empty with *Link range* off or one pane)."""
         from .. import results_display as rd
+        from ..field_units import convert, log_conversion, specification
 
+        self._conversions = {}
+        targets = {}
+        blocked = set()
         if not self.layout_model.link_range or len(self.panes) < 2:
             return {}
         names = set()
@@ -385,21 +389,48 @@ class ViewportGrid(QWidget):
             color_by = doc.view.color_by
             if not color_by or rd.is_part(color_by):
                 continue
-            try:
-                lo, hi = rd.field_range(doc.mesh, color_by, doc.view.component)
-            except (KeyError, ValueError):
-                continue
             key = (color_by, doc.view.component)
+            try:
+                source = specification(doc, color_by)
+                target = targets.setdefault(key, source)
+                if source == target:
+                    lo, hi = rd.field_range(doc.mesh, color_by, doc.view.component)
+                else:
+                    import numpy as np
+
+                    _, raw = rd.field_array(doc.mesh, color_by)
+                    values = rd.component_values(
+                        convert(raw, source, target), doc.view.component
+                    )
+                    finite = values[np.isfinite(values)]
+                    lo, hi = float(finite.min()), float(finite.max())
+                    self._conversions[name] = (key, source, target)
+            except (KeyError, ValueError):
+                blocked.add(key)
+                continue
             if key in ranges:
                 lo, hi = min(lo, ranges[key][0]), max(hi, ranges[key][1])
             ranges[key] = (lo, hi)
+        for key in blocked:
+            ranges.pop(key, None)
+        self._conversions = {
+            n: c for n, c in self._conversions.items() if c[0] in ranges
+        }
+        if self._conversions != getattr(self, "_previous_conversions", {}):
+            for (field, _), source, target in self._conversions.values():
+                log_conversion(self.session, field, source, target)
+        self._previous_conversions = self._conversions
         return ranges
 
     def update_linked_ranges(self) -> None:
         """Give every pane the shared ranges and redraw the panes."""
         ranges = self.linked_ranges()
         for pane in self.panes.values():
-            if pane.scene.shared_ranges != ranges:
+            if (
+                pane.scene.shared_ranges != ranges
+                or pane.scene.shared_conversions != self._conversions
+            ):
+                pane.scene.shared_conversions = dict(self._conversions)
                 pane.scene.shared_ranges = dict(ranges)
                 pane.scene.sync()
                 pane.render()

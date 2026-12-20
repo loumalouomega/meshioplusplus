@@ -33,7 +33,8 @@ class SectionTab(QWidget):
             return w
 
         self.field = field("Stress", "cell:S")
-        self.basis = field("Local axes (one XYZ per comma)", "1 0 0, 0 1 0, 0 0 1")
+        self.basis = field("Local axes (one XYZ per comma)", "")
+        self.basis.setPlaceholderText("Use field axes")
         self.origin = field("Plane XYZ", "0.5 0 0")
         self.normal = field("Outward normal", "1 0 0")
         self.about = field("Moment about XYZ", "0 0 0")
@@ -83,7 +84,13 @@ class SectionTab(QWidget):
             if doc is None:
                 raise ValueError("Open a result first")
             field = self.field.text().strip()
-            basis = vectors(self.basis).T
+            from ..field_units import specification
+
+            basis = (
+                vectors(self.basis).T
+                if self.basis.text().strip()
+                else specification(doc, field)["basis"]
+            )
             if mode == "path":
                 rows = loads.sweep(
                     doc.mesh, field, vectors(self.path), vector(self.up.text()), basis

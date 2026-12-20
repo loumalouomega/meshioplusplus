@@ -26,8 +26,8 @@ def unit(value):
     return v / length
 
 
-def stress_tensor(values, basis):
-    """Transform local stresses to world axes. Basis columns are local axes."""
+def checked_basis(basis):
+    """Validate local axes given as columns in world coordinates."""
     b = np.asarray(basis, float)
     if (
         b.shape != (3, 3)
@@ -35,12 +35,18 @@ def stress_tensor(values, basis):
         or np.linalg.det(b) < 0
     ):
         raise ValueError("Stress basis must be right-handed and orthonormal")
+    return b
+
+
+def stress_tensor(values, basis):
+    """Transform local stresses to world axes."""
+    from .calculator import _as_3x3_tensors
+
+    b = checked_basis(basis)
     s = np.asarray(values, float)
-    if s.ndim == 2 and s.shape[1] == 6:
-        s = s[:, [0, 3, 5, 3, 1, 4, 5, 4, 2]]
-    if s.shape[1:] not in ((9,), (3, 3)):
+    if s.shape[1:] not in ((6,), (9,), (3, 3)):
         raise ValueError("Expected six or nine stress components")
-    return b @ s.reshape(-1, 3, 3) @ b.T
+    return b @ _as_3x3_tensors(s) @ b.T
 
 
 def section(mesh, field, origin, normal, about=None, basis=np.eye(3)):

@@ -776,6 +776,7 @@ class MainWindow(QMainWindow):
 
         file_menu = self.menuBar().addMenu("&File")
         action(file_menu, "open", "&Open...", self._open_dialog, QKeySequence.Open)
+        action(file_menu, "field_units", "Field units and axes...", self._field_units)
         action(file_menu, "series", "Open &series...", self._open_series_dialog)
         action(file_menu, "open_project", "Open &project...", self._open_project_dialog)
         self.recent_menu = file_menu.addMenu("Open &recent")
@@ -2912,6 +2913,22 @@ class MainWindow(QMainWindow):
         self._render()
 
     # -- dialogs --------------------------------------------------------------------
+    def _field_units(self):
+        from .field_units_dialog import FieldUnitsDialog
+
+        doc = self.session.document()
+        if doc is None:
+            self.statusBar().showMessage("Open a result first")
+            return
+        dialog = FieldUnitsDialog(doc, self)
+        if dialog.exec():
+            self.run_command(
+                call_text(
+                    "session", "set_field_units", dialog.definitions, document=doc.name
+                ),
+                False,
+            )
+
     def _open_dialog(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Open mesh")
         self._open_paths(paths)

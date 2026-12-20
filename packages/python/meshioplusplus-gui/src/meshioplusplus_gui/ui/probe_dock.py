@@ -169,6 +169,10 @@ class ProbeDock(QDockWidget):
         options5 = section(layout, "Export samples")
         self.plot.range_selected.connect(self.select_interval)
         self.path = QLineEdit()
+        self.csv_unit = QLineEdit()
+        self.csv_unit.setPlaceholderText("CSV unit (blank keeps source)")
+        self.csv_unit.setAccessibleName("CSV unit")
+        options5.addWidget(self.csv_unit)
         self.path.setPlaceholderText("probe.csv")
         self.path.setAccessibleName("Probe file")
         options5.addWidget(self.path)
@@ -614,18 +618,42 @@ class ProbeDock(QDockWidget):
             self.status.setText("Enter an output file")
             return None
         r = self.result
-        header = "s,x,y,z,value,distance_to_node,corner,reason,owner_nodes,weights"
+        from ..field_units import convert, describe, log_conversion
+
+        unit = self.csv_unit.text().strip()
+        values = r["value"]
+        if unit:
+            try:
+                source = r["units"]
+                target = describe(None, r["field"], unit, basis=source["basis"])
+                values = convert(values, source, target)
+                log_conversion(self.window.session, r["field"], source, target)
+            except (KeyError, ValueError) as exc:
+                self.status.setText(str(exc))
+                return None
+        header = "s,x,y,z,value"
+        if "distance" in r:
+            header += ",distance_to_node,corner,reason,owner_nodes,weights"
+        if unit:
+            header += ",unit"
         rows = [header] + [
             ",".join(
                 (
                     repr(float(r["s"][i])),
                     *(repr(float(c)) for c in r["points"][i]),
-                    repr(float(r["value"][i])),
-                    repr(float(r["distance"][i])),
-                    str(bool(r["corner"][i])),
-                    r["reason"][i],
-                    " ".join(str(int(n)) for n in r["nodes"][i]),
-                    " ".join(repr(float(w)) for w in r["weights"][i]),
+                    repr(float(values[i])),
+                    *(
+                        (
+                            repr(float(r["distance"][i])),
+                            str(bool(r["corner"][i])),
+                            r["reason"][i],
+                            " ".join(str(int(n)) for n in r["nodes"][i]),
+                            " ".join(repr(float(w)) for w in r["weights"][i]),
+                        )
+                        if "distance" in r
+                        else ()
+                    ),
+                    *((unit,) if unit else ()),
                 )
             )
             for i in range(len(r["s"]))

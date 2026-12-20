@@ -225,3 +225,5 @@ For signal histories, `meshioplusplus_gui.signal_analysis.spectral_estimate` che
 Use `signal_analysis.transform_history` to prepare a separate curve for alignment, filtering or resampling. `calibrate_history` matches predictions at sensor times via `observations.compare_histories` and stores weights and censoring provenance. `spectral_estimate(..., kind="transfer", excitation=(times, drive))` shares Welch frames for H1 transfer and coherence. `cross_correlation` returns the lag axis and energy-normalised coefficients.
 
 Use `meshioplusplus_gui.section_loads.section` for oriented stress integrals with parent IDs and exact first moments of linearly interpolated tractions. `stress_tensor` rotates six- or nine-component stresses into world axes. `sweep` and `balance` reuse this cut for path diagrams and signed free-body histories.
+
+Use `meshioplusplus_gui.field_units.describe` to read core field units or `specification` to include document overrides. Apply `convert` to whole arrays before component selection. It uses SI scale and offset, distinguishes temperature increments and rotates local vectors and stresses into the target frame.

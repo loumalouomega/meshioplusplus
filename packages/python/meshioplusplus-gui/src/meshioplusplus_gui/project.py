@@ -428,6 +428,7 @@ def save_project(
                 "pinned_profiles": doc.pinned_profiles,
                 "step": doc.step,
                 "envelope": doc.envelope_info,
+                "field_units": doc.field_units,
             }
         )
 
@@ -733,6 +734,7 @@ def load_project(
         doc.selection["faces"] = {int(i) for i in sel.get("faces", ())}
         doc.selection["edges"] = {int(i) for i in sel.get("edges", ())}
         doc.envelope_info = doc_entry.get("envelope")
+        doc.field_units = doc_entry.get("field_units") or {}
         doc.step = int(doc_entry.get("step", 0))
         if doc_entry.get("probes"):
             from .probe import ProbeSpec

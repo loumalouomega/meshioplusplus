@@ -384,6 +384,14 @@ result = session.envelope("point:Temperature", documents=["Inlet", "Centre", "Ou
 source = session.governing_source(905, "maximum", open_source=True)
 ```
 
+### Resolve field units and axes
+
+After opening a result, choose **File → Field units and axes** for the active document. Blank entries use the file's [field unit](./units.md) and world axes. Enter a known unit such as `MPa` or `mm`. Use `K`, `degC` or `degF` for absolute temperatures and `delta_K`, `delta_degC` or `delta_degF` for increments. For local components, supply the three orthonormal right-handed axes as comma-separated XYZ triples. For example, `0 1 0, -1 0 0, 0 0 1` points local X along world Y. Save the project to retain overrides across frames. The source files stay unchanged.
+
+**Compare** converts A to B's units and axes before computing the chosen component. A difference of absolute temperatures is an increment. Comparisons reject incompatible quantities and mixing known and unknown units. Two undeclared fields retain their original numerical convention. Geometry coordinates must already use the same units. **Link range** uses the first eligible document in alphabetical order as the reference for each field and component. Incompatible groups keep independent ranges. Fixed ranges are excluded.
+
+In the path probe's **Export samples** section, enter an optional CSV unit. Converted samples include a unit column. Vector probes first rotate into world coordinates to project along the path. Review the command log for the units and axes used in each conversion.
+
 ### Check section loads
 
 In **Studies & Reports → Section loads**, enter a stress field such as `cell:S` or `point:S`. Supply symmetric components in xx, yy, zz, xy, yz, zx order or all nine in row order. Enter three right-handed orthonormal local axes in world coordinates. Use consistent units throughout, for example MPa and mm give N and N·mm.

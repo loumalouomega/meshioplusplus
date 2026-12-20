@@ -97,6 +97,7 @@ class Document:
     series: Any = None
     step: int = 0
     envelope_info: Optional[dict] = None
+    field_units: dict = field(default_factory=dict)
     #: Line probes (:class:`~.probe.ProbeSpec`), re-evaluated on each step.
     probes: list = field(default_factory=list)
     pinned_profiles: list = field(default_factory=list)
@@ -198,22 +199,6 @@ def _default_edges(doc: "Document") -> None:
         not hasattr(doc.mesh, "_solid_model")
         and sum(len(b) for b in doc.mesh.cells) <= EDGES_MAX_CELLS
     )
-
-
-def _with_component(mesh, field: str, component: str, derived: str):
-    """A shallow copy of ``mesh`` with one more array: ``component`` of
-    ``field`` (one value per entity) as ``derived``."""
-    from . import results_display as rd
-
-    assoc, values = rd.field_values(mesh, field, component)
-    out = mio.Mesh(
-        mesh.points,
-        mesh.cells,
-        point_data=dict(mesh.point_data),
-        cell_data=dict(mesh.cell_data),
-    )
-    _put(out, assoc, derived, values)
-    return out
 
 
 def _bare_copy(mesh, rd):
@@ -391,6 +376,16 @@ class Session:
             return self.documents[name]
         except KeyError:
             raise KeyError(f"no document named {name!r}") from None
+
+    def set_field_units(self, definitions, document=None):
+        """Set project-local unit and basis overrides for the active result."""
+        from .field_units import describe
+
+        doc = self._require(document)
+        for key, options in definitions.items():
+            describe(doc.mesh, key, **options)
+        doc.field_units = dict(definitions)
+        self._emit("view", doc.name)
 
     def _unique(self, name: str) -> str:
         if name not in self.documents:
@@ -869,7 +864,7 @@ class Session:
         )
         return value
 
-    def extrema(self, document: Optional[str] = None) -> dict:
+    def extrema(self, document: Optional[str] = None, *, conversion=None) -> dict:
         """Where the coloured field (its component) is smallest and largest on
         the drawn shape: ``{"min": {...}, "max": {...}}`` with value, entity,
         ID and location (see :func:`results_display.extrema`)."""
@@ -883,7 +878,13 @@ class Session:
             points = rd.warped_points(
                 doc.mesh, doc.view.warp_field, doc.view.warp_scale
             )
-        return rd.extrema(doc.mesh, doc.view.color_by, doc.view.component, points)
+        return rd.extrema(
+            doc.mesh,
+            doc.view.color_by,
+            doc.view.component,
+            points,
+            conversion=conversion,
+        )
 
     def fit_range(self, mode: str = "auto", document: Optional[str] = None):
         """Set the colour range of a document's field: ``"auto"`` follows the
@@ -1738,13 +1739,16 @@ class Session:
         mesh_a, label_a = self._compare_mesh(a, step_a)
         mesh_b, label_b = self._compare_mesh(b, step_b)
         assoc, bare = field.split(":", 1)
-        compared = field
+        from .field_units import log_conversion, specification
+
+        source = specification(self._require(a), field, mesh_a)
+        target = specification(self._require(b), field, mesh_b)
+        result = compare_results(
+            mesh_b, mesh_a, field, component=component, source=source, target=target
+        )
+        log_conversion(self, field, source, target)
         if component is not None:
-            derived = f"{bare}_{component}"
-            mesh_a = _with_component(mesh_a, field, component, derived)
-            mesh_b = _with_component(mesh_b, field, component, derived)
-            compared, bare = f"{assoc}:{derived}", derived
-        result = compare_results(mesh_b, mesh_a, compared)
+            bare = f"{bare}_{component}"
         out = _bare_copy(mesh_b, rd)
         diff = np.asarray(result.signed_diff, dtype=float)
         _put(out, assoc, f"{bare}_diff", diff)
@@ -1753,6 +1757,15 @@ class Session:
         doc = self.add(
             out, name or (title if mode == "difference" else f"{title} (relative)")
         )
+        unit = target["unit"]
+        if target["quantity"] == "temperature":
+            unit = "delta_" + unit
+        if unit:
+            doc.field_units[f"{assoc}:{bare}_diff"] = {
+                "unit": unit,
+                "basis": target["basis"],
+            }
+        doc.field_units[f"{assoc}:{bare}_rel"] = {"unit": "1"}
         entity = "node" if assoc == "point" else "cell"
         mag = np.abs(diff) if diff.ndim == 1 else np.linalg.norm(diff, axis=1)
         finite = np.isfinite(mag)
@@ -3612,7 +3625,11 @@ class Session:
                 reasons[-1] = "outside the mesh bounds"
             elif gap[i] > spacing and reasons[-1] == "interpolated":
                 reasons[-1] = "far from the data"
+        from .field_units import specification
+
         return dict(
+            units=specification(doc, "point:" + field),
+            field="point:" + field,
             nodes=owners,
             weights=weights,
             reason=reasons,
@@ -3678,6 +3695,12 @@ class Session:
             raise ValueError("a vector point field is needed")
         v3 = np.zeros((len(vec), 3))
         v3[:, : vec.shape[1]] = vec
+        from .field_units import convert, log_conversion, specification
+
+        source = specification(doc, "point:" + field)
+        world = dict(source, basis=np.eye(3).tolist())
+        v3 = convert(v3, source, world)
+        log_conversion(self, "point:" + field, source, world)
         pts = np.asarray(mesh.points, float)
         pts3 = np.zeros((len(pts), 3))
         pts3[:, : pts.shape[1]] = pts
@@ -3697,6 +3720,8 @@ class Session:
                 sampled[i] = (w[:, None] * v3[near]).sum(axis=0) / w.sum()
         value = project(sampled, tangents(xs), component, normal)
         return dict(
+            units=world,
+            field="point:" + field,
             s=np.linspace(0.0, path.length, samples),
             points=np.asarray(xs, float),
             value=value,
