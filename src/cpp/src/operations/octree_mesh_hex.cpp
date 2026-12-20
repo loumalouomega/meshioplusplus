@@ -136,8 +136,8 @@ OctmhFeatures octmh_snap(std::vector<Vec3>& rPoints,
     std::vector<std::size_t> tube_touched;
     using Item = std::pair<double, std::int64_t>;
     std::vector<Item> heap_buf;
-    std::priority_queue<Item, std::vector<Item>, std::greater<Item>> heap(
-        std::greater<Item>{}, std::move(heap_buf));
+    std::priority_queue<Item, std::vector<Item>, std::greater<Item>> heap(std::greater<Item>{},
+                                                                          std::move(heap_buf));
     for (std::size_t ci = 0; ci < rGraph.mChains.size(); ++ci) {
         const auto& chain = rGraph.mChains[ci];
         const std::int64_t s = corner_node[static_cast<std::size_t>(chain.front())];
@@ -981,8 +981,8 @@ OctmhFit octmh_fit(const OctmhFitInput& rIn, OctmhPlacement Placement) {
             }
             if (held_at != f) {
                 ClosestPointHit hit;
-                query_closest_point_within(query, held_at,
-                                           std::numeric_limits<double>::infinity(), hit);
+                query_closest_point_within(query, held_at, std::numeric_limits<double>::infinity(),
+                                           hit);
                 return hit.mPoint;
             }
             return f;

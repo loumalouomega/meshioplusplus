@@ -53,8 +53,7 @@ bool query_closest_point_within(const DistanceQuery& rQuery, const Vec3& rPoint,
 /// Batched nearest-surface query with a per-point squared distance limit.
 /// Each entry `i` searches only within `pLimit2[i]`.
 void query_closest_points_within(const DistanceQuery& rQuery, const Vec3* pPoints,
-                                 const double* pLimit2, std::size_t Count,
-                                 ClosestPointHit* pOut);
+                                 const double* pLimit2, std::size_t Count, ClosestPointHit* pOut);
 
 }  // namespace detail
 }  // namespace meshioplusplus

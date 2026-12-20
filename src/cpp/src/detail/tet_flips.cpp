@@ -65,8 +65,9 @@ std::int64_t tet_flip_pass_32(std::vector<double>& rXyz, std::vector<TetFlipTet>
         for (auto& ev : kEdges) {
             const auto key = tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
                                                rTets[t][static_cast<std::size_t>(ev[1])]);
-            recs.push_back({{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1])},
-                            static_cast<std::uint32_t>(t)});
+            recs.push_back(
+                {{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1])},
+                 static_cast<std::uint32_t>(t)});
         }
     parallel_sort(recs.begin(), recs.end(), [](const EdgeRec& a, const EdgeRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
@@ -268,7 +269,8 @@ std::int64_t tet_flip_guarded_odt(std::vector<double>& rXyz, const std::vector<T
     for (const std::int64_t v64 : work) {
         const auto v = static_cast<std::size_t>(v64);
         for (std::int64_t k = star.mStart[v]; k < star.mStart[v + 1]; ++k)
-            touched_tets.push_back(static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(k)]));
+            touched_tets.push_back(
+                static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(k)]));
     }
     std::sort(touched_tets.begin(), touched_tets.end());
     touched_tets.erase(std::unique(touched_tets.begin(), touched_tets.end()), touched_tets.end());
@@ -281,7 +283,8 @@ std::int64_t tet_flip_guarded_odt(std::vector<double>& rXyz, const std::vector<T
         const auto v = static_cast<std::size_t>(work[k]);
         double m = 180.0;
         for (std::int64_t j = star.mStart[v]; j < star.mStart[v + 1]; ++j)
-            m = std::min(m, before_q[static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(j)])]);
+            m = std::min(
+                m, before_q[static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(j)])]);
         floor[v] = m;
     });
     while (!work.empty()) {
@@ -488,8 +491,9 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
         for (auto& ev : kEdges) {
             const auto key = tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
                                                rTets[t][static_cast<std::size_t>(ev[1])]);
-            recs.push_back({{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1])},
-                            static_cast<std::uint32_t>(t)});
+            recs.push_back(
+                {{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1])},
+                 static_cast<std::uint32_t>(t)});
         }
     parallel_sort(recs.begin(), recs.end(), [](const EdgeRec& a, const EdgeRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;

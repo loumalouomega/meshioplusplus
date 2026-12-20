@@ -455,8 +455,8 @@ void octree_adaptive_refresh(AdaptiveOctree& rOctree, const OctreeFrame& rFrame,
         n,
         [&](std::size_t i) {
             const std::int64_t o = rOrigin[i];
-            const bool unsplit = (i == 0 || rOrigin[i - 1] != o) &&
-                                 (i + 1 == n || rOrigin[i + 1] != o);
+            const bool unsplit =
+                (i == 0 || rOrigin[i - 1] != o) && (i + 1 == n || rOrigin[i + 1] != o);
             if (unsplit) {
                 cand[i] = std::move(OldCand[static_cast<std::size_t>(o)]);
                 return;

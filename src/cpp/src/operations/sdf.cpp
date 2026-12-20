@@ -275,7 +275,8 @@ NDArray sample_distance(const Mesh& rSurface, const NDArray& rPoints,
             chunk_pts[k] = detail::read_point(rPoints, dim, static_cast<std::int64_t>(base + k));
         });
         detail::query_distances_range(query, chunk_pts.data(), count, rOptions, chunk_hits.data());
-        parallel_for_bw(count, [&](std::size_t k) { dst[base + k] = chunk_hits[k].mSignedDistance; });
+        parallel_for_bw(count,
+                        [&](std::size_t k) { dst[base + k] = chunk_hits[k].mSignedDistance; });
     }
     return out;
 }

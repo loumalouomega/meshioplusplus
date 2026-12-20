@@ -1750,7 +1750,8 @@ std::int64_t AdvRemesher::BoundarySmoothPass() {
         mScratchOldFaces.reserve(faces.size());
         for (const TriKey& k : faces) {
             const auto o = mStore.OrientedFace(k);
-            mScratchOldFaces.push_back({mStore.Point(o[0]), mStore.Point(o[1]), mStore.Point(o[2])});
+            mScratchOldFaces.push_back(
+                {mStore.Point(o[0]), mStore.Point(o[1]), mStore.Point(o[2])});
         }
         if (!ReverseCovered(mScratchOldFaces, new_faces, around, faces))
             continue;
@@ -1903,11 +1904,10 @@ std::int64_t AdvRemesher::SmoothInteriorPass(bool Odt) {
         if (!mStore.mTetAlive[t])
             continue;
         const TetCorners& c = mStore.mTets[t];
-        const bool touched =
-            v_reverted_this[static_cast<std::size_t>(c[0])] ||
-            v_reverted_this[static_cast<std::size_t>(c[1])] ||
-            v_reverted_this[static_cast<std::size_t>(c[2])] ||
-            v_reverted_this[static_cast<std::size_t>(c[3])];
+        const bool touched = v_reverted_this[static_cast<std::size_t>(c[0])] ||
+                             v_reverted_this[static_cast<std::size_t>(c[1])] ||
+                             v_reverted_this[static_cast<std::size_t>(c[2])] ||
+                             v_reverted_this[static_cast<std::size_t>(c[3])];
         if (touched ? tet_is_bad(t) : (first_bad[t] != 0))
             revert_tet(t);
     }

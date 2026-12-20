@@ -403,8 +403,8 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
     std::vector<std::size_t> dist_touched;
     using Item = std::pair<double, std::int64_t>;
     std::vector<Item> heap_buf;
-    std::priority_queue<Item, std::vector<Item>, std::greater<Item>> heap(
-        std::greater<Item>{}, std::move(heap_buf));
+    std::priority_queue<Item, std::vector<Item>, std::greater<Item>> heap(std::greater<Item>{},
+                                                                          std::move(heap_buf));
     for (const auto& chain : rGraph.mChains) {
         const std::int64_t from = snapped_at[static_cast<std::size_t>(chain.front())];
         const std::int64_t to = snapped_at[static_cast<std::size_t>(chain.back())];

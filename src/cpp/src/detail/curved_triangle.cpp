@@ -118,9 +118,21 @@ struct CtLattice {
 CtLattice ct_lattice(int D) {
     static constexpr std::array<std::array<int, 2>, 6> kLat2{
         {{0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}, {2, 0}}};
-    static constexpr std::array<std::array<int, 2>, 15> kLat4{
-        {{0, 0}, {0, 1}, {0, 2}, {0, 3}, {0, 4}, {1, 0}, {1, 1}, {1, 2},
-         {1, 3}, {2, 0}, {2, 1}, {2, 2}, {3, 0}, {3, 1}, {4, 0}}};
+    static constexpr std::array<std::array<int, 2>, 15> kLat4{{{0, 0},
+                                                               {0, 1},
+                                                               {0, 2},
+                                                               {0, 3},
+                                                               {0, 4},
+                                                               {1, 0},
+                                                               {1, 1},
+                                                               {1, 2},
+                                                               {1, 3},
+                                                               {2, 0},
+                                                               {2, 1},
+                                                               {2, 2},
+                                                               {3, 0},
+                                                               {3, 1},
+                                                               {4, 0}}};
     if (D == 2)
         return {kLat2.data(), kLat2.size()};
     if (D == 4)

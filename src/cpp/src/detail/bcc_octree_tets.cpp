@@ -294,12 +294,11 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
         }
         std::vector<BccoTet>().swap(chunk);
         std::sort(cuniq.begin(), cuniq.end());
-        cuniq.erase(
-            std::unique(cuniq.begin(), cuniq.end(),
-                        [](const BccoKeyType& rA, const BccoKeyType& rB) {
-                            return rA.first == rB.first;
-                        }),
-            cuniq.end());
+        cuniq.erase(std::unique(cuniq.begin(), cuniq.end(),
+                                [](const BccoKeyType& rA, const BccoKeyType& rB) {
+                                    return rA.first == rB.first;
+                                }),
+                    cuniq.end());
         cuniq.shrink_to_fit();
     });
     // K-way merge of deduplicated chunk lists, keeping the lowest type per key.

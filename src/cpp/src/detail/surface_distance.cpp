@@ -806,9 +806,9 @@ bool any_triangle_within_filtered(const DistanceQuery& rQuery, const Vec3& rPoin
     if (pHintTri != nullptr && *pHintTri >= 0 && static_cast<std::size_t>(*pHintTri) < ntri) {
         const auto ti = static_cast<std::size_t>(*pHintTri);
         if (pTriPatch[ti] == Patch) {
-            const PointTriangleHit hit = closest_point_on_triangle(
-                rPoint, soup.mCorners[ti * 3 + 0], soup.mCorners[ti * 3 + 1],
-                soup.mCorners[ti * 3 + 2]);
+            const PointTriangleHit hit =
+                closest_point_on_triangle(rPoint, soup.mCorners[ti * 3 + 0],
+                                          soup.mCorners[ti * 3 + 1], soup.mCorners[ti * 3 + 2]);
             if (hit.mDistanceSq <= limit2)
                 return true;
         }
@@ -833,9 +833,9 @@ bool any_triangle_within_filtered(const DistanceQuery& rQuery, const Vec3& rPoin
                 const auto ti = static_cast<std::size_t>(t);
                 if (pTriPatch[ti] != Patch)
                     continue;
-                const PointTriangleHit hit = closest_point_on_triangle(
-                    rPoint, soup.mCorners[ti * 3 + 0], soup.mCorners[ti * 3 + 1],
-                    soup.mCorners[ti * 3 + 2]);
+                const PointTriangleHit hit =
+                    closest_point_on_triangle(rPoint, soup.mCorners[ti * 3 + 0],
+                                              soup.mCorners[ti * 3 + 1], soup.mCorners[ti * 3 + 2]);
                 if (hit.mDistanceSq <= limit2) {
                     if (pHintTri != nullptr)
                         *pHintTri = t;
@@ -902,8 +902,7 @@ bool query_closest_point_within(const DistanceQuery& rQuery, const Vec3& rPoint,
 }
 
 void query_closest_points_within(const DistanceQuery& rQuery, const Vec3* pPoints,
-                                 const double* pLimit2, std::size_t Count,
-                                 ClosestPointHit* pOut) {
+                                 const double* pLimit2, std::size_t Count, ClosestPointHit* pOut) {
     parallel_for(Count, [&](std::size_t p) {
         query_closest_point_within(rQuery, pPoints[p], pLimit2[p], pOut[p]);
     });
