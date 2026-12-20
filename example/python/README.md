@@ -92,6 +92,7 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled
 | [`92_desktop_extensions.ipynb`](92_desktop_extensions.ipynb) | Check two generated extensions for conflicting shortcuts and scale a triangle fixture. Requires the `gui` extra and PyVista. |
 | [`93_desktop_offline_examples.ipynb`](93_desktop_offline_examples.ipynb) | Inspect a recorded heat solution and replay the sensor tutorial. Requires the `gui` extra and PyVista. |
 | [`94_desktop_review.ipynb`](94_desktop_review.ipynb) | Compare a pinned heat-transfer result after an input change. Requires the `gui` extra and PyVista. |
+| [`95_desktop_convergence.ipynb`](95_desktop_convergence.ipynb) | Recover second-order convergence and check solver uncertainty. Requires the `gui` extra and PyVista. |
 
 See [`../cpp/`](../cpp/) for the same tour written directly against the **C++ core** (no Python), running on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) Jupyter kernel.
 

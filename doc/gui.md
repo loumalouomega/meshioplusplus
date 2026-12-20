@@ -378,6 +378,16 @@ result = session.envelope("point:Temperature", documents=["Inlet", "Centre", "Ou
 source = session.governing_source(905, "maximum", open_source=True)
 ```
 
+### Track mesh convergence
+
+Open three meshes of the same model. In **Studies & Reports → Convergence**, select each document and enter its positive characteristic size `h`. Runtime in seconds and peak memory in MiB are optional measured inputs. Specify a nodal field such as `point:T` and, for vector fields, a component such as `y`. A blank component uses the magnitude.
+
+Enter an origin and a nonzero normal for a plane. A positive radius selects a cylindrical wall about the axis through the origin instead. Every vertex of a face must lie within the distance tolerance. The calculation uses exterior linear triangles and splits quads along the first diagonal. It integrates the piecewise linear field on those triangles to obtain the area-weighted average. All matching faces count, including disconnected patches.
+
+**Track supports and compute GCI** sorts the grids from coarse to fine and opens the report. Coverage is the matched area divided by the reference area, which defaults to the coarsest grid's matched area. Lost area is the positive shortfall. Area alone cannot establish that two patches coincide. Check the coverage warning and the element counts before interpreting the plot.
+
+The optional solver tolerance is an absolute uncertainty in the reported quantity for each grid. If an adjacent difference is no larger than twice that uncertainty, the report withholds the observed order, extrapolation and fine-grid convergence index. It also explains missing support, oscillation and divergence, and lists both refinement ratios. **Compute GCI** on the Parameter Study tab applies the same diagnostics to the three finest completed rows. See the [quadratic convergence notebook](../example/python/95_desktop_convergence.ipynb).
+
 ### Review a result or limit occurrence
 
 Colour the active document by a point or cell result. Open **Studies & Reports → Review**, enter the displayed node or cell ID, a lower or upper bound (or both), the unit and a discussion note. Choose **Pin active result** to record the full-precision sample, physical time, zero-based frame, camera and a PNG of the model with the selected entity marked. The unit is a label and does not convert values.

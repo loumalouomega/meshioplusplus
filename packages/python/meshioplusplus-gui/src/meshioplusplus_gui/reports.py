@@ -256,7 +256,20 @@ class EngineeringReport:
             parts.append("</table>")
         if self.convergence:
             parts.append("<h2>Convergence Evidence</h2>")
-            parts.append(f"<pre>{esc(json.dumps(self.convergence, indent=2))}</pre>")
+            info = self.convergence
+            if "solver_tolerance" in info and "reason" in info:
+                from .convergence import chart_png
+
+                css = "pass" if info["valid"] else "fail"
+                if info.get("coverage_warning"):
+                    parts.append(f'<p class="fail">{esc(info["coverage_warning"])}</p>')
+                parts.append(f'<p class="{css}">{esc(info["reason"])}</p>')
+                parts.append(
+                    f'<img alt="Response against characteristic mesh size" src="data:image/png;base64,{chart_png(info)}">'
+                )
+                if not info["valid"]:
+                    info = {k: v for k, v in info.items() if v is not None}
+            parts.append(f"<pre>{esc(json.dumps(info, indent=2))}</pre>")
         if self.comparisons:
             parts.append(
                 "<h2>Result Comparisons</h2><table><tr><th>Field</th><th>Alignment</th>"

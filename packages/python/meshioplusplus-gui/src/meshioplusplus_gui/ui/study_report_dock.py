@@ -22,9 +22,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import convergence
 from ..reports import EngineeringReport
 from ..session import Session
-from ..studies import ParameterStudy, mesh_convergence_estimate
+from ..studies import ParameterStudy
 from .parameter_help import action_icon
 
 
@@ -49,10 +50,13 @@ class StudyReportDock(QDockWidget):
         tabs = QTabWidget(self)
         tabs.addTab(self._build_study_tab(), "Parameter Study")
         tabs.addTab(self._build_report_tab(), "Report Builder")
+        from .convergence_tab import ConvergenceTab
         from .review_tab import ReviewTab
 
         self.review = ReviewTab(session, parent)
         tabs.addTab(self.review, "Review")
+        self.convergence_tab = ConvergenceTab(self)
+        tabs.addTab(self.convergence_tab, "Convergence")
         self.setWidget(tabs)
         if self.study is not None:
             self.refresh_study()
@@ -69,9 +73,13 @@ class StudyReportDock(QDockWidget):
         self.retry_btn.clicked.connect(self.retry_failed)
         self.gci_btn = QPushButton("Compute GCI")
         action_icon(self.gci_btn, "analysis")
-        self.gci_btn.clicked.connect(self.compute_gci_from_study)
+        self.gci_btn.clicked.connect(lambda: self.compute_gci_from_study())
         bar.addWidget(self.retry_btn)
         bar.addWidget(self.gci_btn)
+        self.solver_tolerance = QLineEdit("0")
+        self.solver_tolerance.setAccessibleName("Study solver tolerance")
+        bar.addWidget(QLabel("Absolute solver tolerance"))
+        bar.addWidget(self.solver_tolerance)
         bar.addStretch(1)
         layout.addLayout(bar)
 
@@ -161,21 +169,25 @@ class StudyReportDock(QDockWidget):
         triples.sort(key=lambda x: x[0], reverse=True)
         sizes = [t[0] for t in triples[-3:]]
         vals = [t[1] for t in triples[-3:]]
-        est = mesh_convergence_estimate(sizes, vals)
-        self.report.convergence = {
-            "sizes": sizes,
-            "values": vals,
-            "monotonic": est.monotonic,
-            "observed_order": est.observed_order,
-            "gci_fine": est.gci_fine,
-            "richardson_extrapolated": est.richardson_extrapolated,
-        }
-        self.study_status.setText(
-            f"GCI: monotonic={est.monotonic}, order={est.observed_order}, "
-            f"GCI_fine={est.gci_fine}"
-        )
-        self.refresh_report_preview()
+        try:
+            est, data = convergence.diagnose(
+                sizes, vals, float(self.solver_tolerance.text())
+            )
+        except ValueError as exc:
+            self.study_status.setText(str(exc))
+            return None
+        self.report.tables.pop("Support coverage", None)
+        data["quantity"] = metric_key
+        self.set_convergence(data)
         return est
+
+    def set_convergence(self, data):
+        self.report.convergence = data
+        message = f"{data['refinement']} refinement · {data['reason']}"
+        if data["valid"]:
+            message += f" · order {data['observed_order']:.5g} · fine GCI {data['gci_fine']:.5g}"
+        self.study_status.setText(message)
+        self.refresh_report_preview()
 
     # -- Report Builder tab ---------------------------------------------------
     def _build_report_tab(self) -> QWidget:

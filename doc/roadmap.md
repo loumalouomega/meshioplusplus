@@ -1491,19 +1491,11 @@ Take a revised CAD part through boundary checks, refinement and verification of 
   - **20.6.2** Extend [saved scenes](./gui.md#saved-scenes-and-layers) (`reports.SceneSpec`) and document solo to individual derived layers. Add drag ordering, lock and duplicate in the model tree. Carry source revisions, legends, camera and physical time into each exported report figure.
 - **Done when.** A temperature isosurface coloured by speed reopens beside a pressure cut with independent legends. Hiding either layer preserves the other and a removed source is identified by name.
 
-### 20.7 Mesh convergence studies **M**
-
-- **State today.** `studies.py` (`ParameterStudy`, `ConvergenceEstimate`, `mesh_convergence_estimate`) and `ui/study_report_dock.py` (`Compute GCI`) already compute observed order `p` (both constant-ratio and Celik et al. 2008 fixed-point iteration for unequal ratios), Richardson extrapolation, and fine-grid GCI for three refinements, explicitly withholding estimates for oscillatory (`R <= 0`) or divergent (`R >= 1`) sequences. Tracking quantities of interest on geometric supports across refinements, plotting convergence against characteristic size, checking solver-tolerance floors, and embedding convergence diagnostics in `EngineeringReport` remain.
-- **Steps.**
-  - **20.7.1** Define quantities of interest on geometric supports, such as a bore average or tip deflection. Track the support across three successive refinements and show lost area alongside element count, runtime and memory.
-  - **20.7.2** Plot changes against characteristic size `h` over `mesh_convergence_estimate`, add solver-tolerance floor checks, and embed the admissibility diagnostics (oscillation, unequal refinement, solver tolerance limits) in `EngineeringReport`.
-- **Done when.** A manufactured quadratic error recovers order two on three uniformly refined grids, tracks support coverage across refinements, and renders a convergence plot; an oscillatory sequence shows a warning and no confidence bound.
-
 ### Native GUI pre- and post-processing workflows {#native-gui}
 
 See the [desktop workflow gallery](./gui-gallery.md) for the controls available today, including [workspace profiles and command discovery](./gui-gallery.md#group-1). The goal is to take a model from its first sketch to a reproducible engineering decision in the [native PySide application](./gui.md). A useful first exercise is a mounting plate with a loaded bore. Change the hole spacing, remesh only the affected area, rerun a recorded case and locate the element behind a changed stress peak. A second exercise follows a temperature sensor through a transient channel calculation.
 
-The engineering items above cover physical units, revision correspondence, coverage checks, remeshed envelopes, section equilibrium, result layers and convergence. Reuse those decisions and the [review packages](./gui.md#review-a-result-or-limit-occurrence) in the workflows below, which extend the current ribbon, CAD history, selection sets, playback, line probes, group histories and [measurement comparisons](./gui.md#compare-simulation-and-measurements). Effort estimates describe the proposed work. Release dates remain open.
+The engineering items above cover physical units, revision correspondence, coverage checks, remeshed envelopes, section equilibrium and result layers. Reuse those decisions, [convergence studies](./gui.md#track-mesh-convergence) and the [review packages](./gui.md#review-a-result-or-limit-occurrence) in the workflows below, which extend the current ribbon, CAD history, selection sets, playback, line probes, group histories and [measurement comparisons](./gui.md#compare-simulation-and-measurements). Effort estimates describe the proposed work. Release dates remain open.
 
 | Workflow | Open groups | First useful result |
 | --- | --- | --- |
