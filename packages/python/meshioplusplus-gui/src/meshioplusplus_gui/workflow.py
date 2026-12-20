@@ -48,6 +48,26 @@ def mesh_digest(mesh) -> str:
     return h.hexdigest()[:16]
 
 
+def result_digest(mesh):
+    """Geometry, connectivity and result arrays at their stored precision."""
+
+    digest = hashlib.sha256(mesh_digest(mesh).encode())
+    for group, fields in enumerate((mesh.point_data, mesh.cell_data)):
+        digest.update(str(group).encode())
+        for name, data in sorted(fields.items()):
+            digest.update(name.encode())
+            blocks = data if isinstance(data, list) else [data]
+            for values in blocks:
+                array = np.ascontiguousarray(values)
+                digest.update(str((array.dtype, array.shape)).encode())
+                digest.update(
+                    repr(array.tolist()).encode()
+                    if array.dtype.hasobject
+                    else array.tobytes()
+                )
+    return digest.hexdigest()
+
+
 @dataclass
 class Step:
     template: str

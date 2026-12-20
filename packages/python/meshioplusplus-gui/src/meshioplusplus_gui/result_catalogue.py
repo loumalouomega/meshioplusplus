@@ -15,6 +15,8 @@ from typing import Any, Optional
 
 import numpy as np
 
+from .field_units import describe
+
 
 @dataclass
 class FrameEntry:
@@ -122,8 +124,16 @@ class ResultCatalogue:
     frames: list[FrameEntry] = field(default_factory=list)
     fields: dict[str, dict[str, Any]] = field(default_factory=dict)
 
-    def index_mesh(self, mesh, *, units: Optional[dict[str, str]] = None) -> None:
+    def index_mesh(
+        self, mesh, *, units: Optional[dict[str, str]] = None, overrides=None
+    ) -> None:
         units = units or {}
+
+        def metadata(key, name):
+            options = dict((overrides or {}).get(key, {}))
+            options.setdefault("unit", units.get(key, units.get(name)))
+            return describe(mesh, key, **options)
+
         for name, arr in sorted(mesh.point_data.items()):
             a = np.asarray(arr, dtype=float)
             self.fields[f"point:{name}"] = {
@@ -131,7 +141,7 @@ class ResultCatalogue:
                 "components": 1 if a.ndim == 1 else int(a.shape[1]),
                 "min": float(np.nanmin(a)) if a.size else None,
                 "max": float(np.nanmax(a)) if a.size else None,
-                "unit": units.get(name, ""),
+                **metadata(f"point:{name}", name),
             }
         for name, blocks in sorted(mesh.cell_data.items()):
             flat = np.concatenate([np.asarray(b, dtype=float) for b in blocks])
@@ -140,7 +150,7 @@ class ResultCatalogue:
                 "components": 1 if flat.ndim == 1 else int(flat.shape[1]),
                 "min": float(np.nanmin(flat)) if flat.size else None,
                 "max": float(np.nanmax(flat)) if flat.size else None,
-                "unit": units.get(name, ""),
+                **metadata(f"cell:{name}", name),
             }
 
 

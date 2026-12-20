@@ -197,3 +197,33 @@ Under `src/python/meshioplusplus/`.
 The installed `operations/units.hpp` also carries the format-facing helpers `field_unit_from_text` (a file's unit string, case-insensitive, `m3` read as `m^3`) and `field_unit_name` (the reverse lookup), which the Selafin, MED and CGNS readers and writers share; `operations/surface_query.hpp`'s `SurfaceQuery` is the one place a triangle soup with its ray and nearest-point hierarchies is built for reuse, and `cast_rays` runs through it.
 
 Use `meshioplusplus_gui.help_site.HelpSite` for desktop Help links. It serves only entries in the packaged VitePress archive on a loopback port. Reuse the window's instance and close it when the window closes.
+
+Use `Scene.show_overlay_lines(..., handles=True)` in `meshioplusplus_gui.render` to mark vertices on a preview. Check `scene.overlay_handles` before using `viewport_drag.nearest_handle` so a replaced overlay cannot intercept a drag.
+
+For desktop flow traces, use `meshioplusplus_gui.streamlines.flow_frame` to prepare nodal velocity and an optional scalar, `sample_flow` to evaluate both at the same position and time, and `release_window` to validate forward and backward intervals. `interpolate_in_time(..., nodes=...)` reads selected nodes from the two bracketing frames.
+
+Use `meshioplusplus_gui.envelope.aligned_nodes` to validate node IDs and coordinates before comparing nodal data. For modes, `modal.mode_matrix` orders components by node, `mac` accepts optional diagonal weights and `match_matrix` reuses a computed matrix. `modal.mode_catalogue` reads mode properties and `response_channels` unwraps phase separately across reliable intervals. Use `curve_text.numeric_columns` for pasted numeric tables with comments. The shared curve plot supports signed values and breaks lines at non-finite samples. `animation.export_modal_frames` takes a cosine phase offset in radians.
+
+For a mass-normalised modal sweep, `modal.frf` evaluates one sensor over all frequencies and `modal.operating_shape` evaluates all nodes at one frequency. Use `modal.harmonic_cycle` to project the complex response onto a sine or cosine reference with a shared scale for the sensor and snapshot. `Session.add_operating_shape` retains source IDs and stores the snapshot alongside the original phasor components.
+
+Use `meshioplusplus_gui.envelope.restart_order` to resolve duplicate physical times before streaming. `recorded_values` shares ID alignment and explicit mesh transfer between envelope reduction, governing-source navigation and `Session.envelope_trace`.
+
+Use `meshioplusplus_gui.convergence.track` with a plane or cylindrical `Support` to integrate a nodal quantity on each grid. `diagnose` wraps `studies.mesh_convergence_estimate` with solver uncertainty checks and supplies `draw` and `EngineeringReport` with the same diagnostics.
+
+Use `meshioplusplus_gui.review.pin` or `event_pin` to capture a reference sample and `evaluate` to compare a rerun. `workflow.result_digest` fingerprints mesh and field data for reviews and presentation manifests. `review.evidence` renders a separate offscreen scene and `review.save` and `load` exchange the checksummed ZIP.
+
+Use `meshioplusplus_gui.tutorials.sensor_example` to feed an offline series and CSV through the session history tools. `gallery.Sample.build` loads a fresh generated or recorded sample and `gallery.verify` checks its counts and field range.
+
+Use `meshioplusplus_gui.automation.ExtensionRegistry.load` for timed factory registration with safe mode. `extension_check.workspace_preview` describes command and dock ownership without executing the contributions. Project settings live in `Session.plugin_settings` and are shared with the window registry.
+
+Use `meshioplusplus_gui.presentation_render.bind_plan` to resolve solver steps and source fingerprints before checking `presentation_tracks.pending_frames`. The preview and batch exporter both use `render_plan` and `presentation_labels.add_labels` for the same camera and caption layout.
+
+Use `meshioplusplus_gui.plot_composition.Composition.from_histories` for field and unit grouping. `recipe` and `relink` transfer a grid between studies, `draw` shares rendering between Qt and file export, and `interval` returns the finite sample indices and statistics for a time selection.
+
+For signal histories, `meshioplusplus_gui.signal_analysis.spectral_estimate` checks the original clock with `sampling_report` and returns one-sided amplitude, Welch power density or a time-by-frequency spectrogram with the rate, frame centres, window, overlap and unused sample count. Use `spectrum` for the frequency and amplitude arrays alone.
+
+Use `signal_analysis.transform_history` to prepare a separate curve for alignment, filtering or resampling. `calibrate_history` matches predictions at sensor times via `observations.compare_histories` and stores weights and censoring provenance. `spectral_estimate(..., kind="transfer", excitation=(times, drive))` shares Welch frames for H1 transfer and coherence. `cross_correlation` returns the lag axis and energy-normalised coefficients.
+
+Use `meshioplusplus_gui.section_loads.section` for oriented stress integrals with parent IDs and exact first moments of linearly interpolated tractions. `stress_tensor` rotates six- or nine-component stresses into world axes. `sweep` and `balance` reuse this cut for path diagrams and signed free-body histories.
+
+Use `meshioplusplus_gui.field_units.describe` to read core field units or `specification` to include document overrides. Apply `convert` to whole arrays before component selection. It uses SI scale and offset, distinguishes temperature increments and rotates local vectors and stresses into the target frame.

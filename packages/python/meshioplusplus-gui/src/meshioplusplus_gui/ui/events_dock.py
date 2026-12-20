@@ -162,6 +162,7 @@ class EventsDock(QDockWidget):
             ("Show source", self.go_to_source),
             ("Set range", self.set_range),
             ("Add to report", self.report),
+            ("Pin for review", self.pin_review),
         ):
             self.bar.addAction(label, slot)
         options1 = section(layout, "Playback padding")
@@ -329,6 +330,19 @@ class EventsDock(QDockWidget):
         bar.start.setValue(first + 1)
         bar.end.setValue(last + 1)
         bar.seek(first)
+
+    def pin_review(self):
+        occ = self.current()
+        if occ is None:
+            self.status.setText("Select an occurrence first")
+            return None
+        dock = self.window.study_report_dock
+        dock.widget().setCurrentWidget(dock.review)
+        dock.show()
+        dock.raise_()
+        return dock.review.run(
+            lambda: dock.review.pin_event(self.result, occ, self.limit())
+        )
 
     def report(self):
         occ = self.current()

@@ -7,7 +7,7 @@ import numpy as np
 from .presentation_tracks import MODES, Track
 
 
-def parse_tracks(text):
+def parse_tracks(text, snap=(), tol=0.0):
     """Blocks of a header ``name [mode]`` followed by ``time value...`` lines,
     separated by blank lines."""
     tracks, current = [], None
@@ -34,7 +34,14 @@ def parse_tracks(text):
             raise ValueError(f"line {n}: not a number")
         if len(nums) < 2:
             raise ValueError(f"line {n}: expected time and value")
-        current.add(nums[0], nums[1] if len(nums) == 2 else nums[1:])
+        if not np.isfinite(nums).all():
+            raise ValueError(f"line {n}: use finite keyframes")
+        if current.keys and np.size(current.keys[0][1]) != len(nums) - 1:
+            raise ValueError(f"line {n}: inconsistent track dimensions")
+        count = len(current.keys)
+        current.add(nums[0], nums[1] if len(nums) == 2 else nums[1:], snap, tol)
+        if count == len(current.keys):
+            raise ValueError(f"line {n}: keys coincide after snapping")
     for t in tracks:
         if not t.keys:
             raise ValueError(f"track {t.name!r} has no keys")

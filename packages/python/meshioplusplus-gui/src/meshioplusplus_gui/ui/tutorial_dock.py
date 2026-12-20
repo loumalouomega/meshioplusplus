@@ -45,6 +45,14 @@ class TutorialDock(QDockWidget):
         self.hint.setWordWrap(True)
         self.hint.setTextFormat(Qt.PlainText)
         layout.addWidget(self.hint)
+        self.command_button = QPushButton("Use step command")
+        self.command_button.clicked.connect(self.trigger_step)
+        layout.addWidget(self.command_button)
+        self.example_button = QPushButton("Use offline sensor data")
+        self.example_button.clicked.connect(self.sensor_step)
+        self.example_button.hide()
+        layout.addWidget(self.example_button)
+        self.command_button.setEnabled(False)
         self.clean_button = QPushButton("Remove tutorial data")
         self.clean_button.clicked.connect(self.cleanup)
         layout.addWidget(self.clean_button)
@@ -57,6 +65,7 @@ class TutorialDock(QDockWidget):
             self.refresh()
 
     def start(self):
+        self.progress = None
         self.progress = tutorials.start(self.choice.currentData(), self.window.session)
         self.refresh()
 
@@ -74,8 +83,20 @@ class TutorialDock(QDockWidget):
             return False
         key = progress.tutorial.key
         session = self.window.session
-        if key != "sensor" and f"tutorial-{key}" not in session.documents:
-            session.add(progress.tutorial.make_fixture(), f"tutorial-{key}")
+        if key != "sensor":
+            doc = next(
+                (
+                    d
+                    for d in session.documents.values()
+                    if getattr(d, "tutorial_key", None) == key
+                ),
+                None,
+            )
+            if doc is None:
+                doc = tutorials.add_fixture(progress.tutorial, session)
+            else:
+                session.activate(doc.name)
+            progress.document_id = doc.doc_id
         self.progress = progress
         index = self.choice.findData(key)
         if index >= 0:
@@ -93,12 +114,40 @@ class TutorialDock(QDockWidget):
             mark = "✔" if i < p.done else "▶" if i == p.done else "○"
             cmd = f" (command: {step.command})" if step.command else ""
             self.steps.addItem(QListWidgetItem(f"{mark} {step.text}{cmd}"))
+        self.example_button.setVisible(p.tutorial.key == "sensor" and not p.finished)
+        self.command_button.setEnabled(
+            not p.finished
+            and not p.blocked(self.window.session)
+            and p.current.command in getattr(self.window, "commands", {})
+        )
+        self.command_button.setText(
+            f"Use step command · {p.current.command}"
+            if p.current
+            else "Use step command"
+        )
         if p.finished:
             self.hint.setText("Tutorial complete")
         else:
             self.hint.setText(p.blocked(self.window.session) or p.current.text)
 
+    def trigger_step(self):
+        if self.progress and self.progress.current:
+            step = self.progress.current
+            action = self.window.commands.get(step.command)
+            if action is None or not action.isEnabled():
+                self.hint.setText(step.needs or "Command unavailable")
+            else:
+                action.trigger()
+
+    def sensor_step(self):
+        tutorials.sensor_example(self.window.session, self.progress)
+        self.refresh()
+
     def cleanup(self):
+        self.progress = None
+        self.command_button.setEnabled(False)
+        self.example_button.hide()
+        self.steps.clear()
         names = tutorials.remove_tutorial_data(self.window.session)
         self.hint.setText(f"Removed {len(names)} tutorial document(s)")
         return names

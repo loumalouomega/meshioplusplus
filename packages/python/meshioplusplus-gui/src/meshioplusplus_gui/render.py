@@ -379,6 +379,7 @@ class Scene:
         self._vector_actors: list[vtkActor] = []
         self.overlay_changed = None
         self._overlay_actors: list[vtkActor] = []
+        self.overlay_handles = None
         self._tube_actors: list[vtkActor] = []
         self._bc_glyphs_visible: bool = True
         self._clip_state: Optional[dict] = None
@@ -386,6 +387,7 @@ class Scene:
         #: ``{(color_by, component): (lo, hi)}``, used where a document has
         #: no fixed range of its own.
         self.shared_ranges: dict = {}
+        self.shared_conversions: dict = {}
         self._clip_plane_actor: Optional[vtkActor] = None
         self._clip_widget = None
         self._measurement_actors: list = []
@@ -641,6 +643,7 @@ class Scene:
         )
         return (
             id(doc.mesh),
+            self.shared_conversions.get(doc.name),
             warp,
             derived,
             view.shrink,
@@ -665,7 +668,10 @@ class Scene:
                     doc.view.color_by.split(":", 1)[1], doc.name
                 )
             entry.part_names = part[1] if part else []
-            shown_mesh, entry.derived = rd.display_mesh(doc.mesh, doc.view, part)
+            conversion = self.shared_conversions.get(doc.name)
+            shown_mesh, entry.derived = rd.display_mesh(
+                doc.mesh, doc.view, part, conversion=conversion
+            )
             if doc is self._isolated_doc:
                 from .vtk_adapter import isolated_mesh
 
@@ -989,7 +995,9 @@ class Scene:
         key = (entry.display_key, view.color_by, view.component) if wanted else None
         if wanted and key != entry.extrema_key:
             try:
-                entry.extrema_info = self.session.extrema(doc.name)
+                entry.extrema_info = self.session.extrema(
+                    doc.name, conversion=self.shared_conversions.get(doc.name)
+                )
             except (KeyError, ValueError):
                 entry.extrema_info = None
             entry.extrema_key = key
@@ -1152,6 +1160,14 @@ class Scene:
             default_title = rd.display_array_name(doc.view.color_by, doc.view.component)
         base_title = cfg["title"] if cfg["title"] is not None else default_title
         unit = (cfg["unit"] or "").strip()
+        if not rd.is_part(doc.view.color_by):
+            from .field_units import specification
+
+            conversion = self.shared_conversions.get(doc.name)
+            if conversion:
+                unit = conversion[2]["unit"]
+            elif not unit:
+                unit = specification(doc, doc.view.color_by)["unit"]
         title = f"{base_title} [{unit}]" if unit else base_title
         if cfg["orientation"] != "horizontal" and len(title) > 15 and "_" in title:
             title = title.replace("_", "\n")
@@ -1577,14 +1593,18 @@ class Scene:
         self._tube_actors.append(actor)
         return len(segs)
 
-    def show_overlay_lines(self, points=None, cells=None, color=(0.1, 0.8, 0.9)):
+    def show_overlay_lines(
+        self, points=None, cells=None, color=(0.1, 0.8, 0.9), *, handles=False
+    ):
         """Draw line segments over the model (a sketch preview) without
         adding a document; ``points=None`` clears them. ``cells`` holds
-        pairs of point indices. Returns the number of segments drawn."""
+        pairs of point indices. With ``handles``, mark the vertices and expose
+        the displayed points for hit testing. Returns the number of segments drawn."""
         import numpy as np
         from vtkmodules.vtkCommonCore import vtkPoints
         from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
 
+        self.overlay_handles = None
         if points is None:
             self._replace_overlay(None)
             return 0
@@ -1610,6 +1630,14 @@ class Scene:
         actor.SetMapper(mapper)
         actor.PickableOff()
         actor.GetProperty().SetColor(*color)
+        if handles:
+            vertices = vtkCellArray()
+            for i in range(len(pts)):
+                vertices.InsertNextCell(1)
+                vertices.InsertCellPoint(i)
+            poly.SetVerts(vertices)
+            actor.GetProperty().SetPointSize(9)
+            self.overlay_handles = points
         actor.GetProperty().SetLineWidth(3)
         self._replace_overlay(actor)
         return len(segs)

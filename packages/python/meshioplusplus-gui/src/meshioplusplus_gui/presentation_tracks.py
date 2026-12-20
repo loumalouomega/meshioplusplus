@@ -84,34 +84,50 @@ def plan_frames(tracks, times, base=None) -> list:
     return entries
 
 
+def _checksum(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _records(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return {entry["frame"]: entry for entry in data["done"]}
+    except (FileNotFoundError, ValueError, TypeError, KeyError):
+        return {}
+
+
 def pending_frames(manifest, directory, name="frame_{:05d}.png") -> list:
     """Frames to (re)render: missing files, or whose recorded key differs from
     the manifest's. Verified frames are skipped, so an interrupted export
     resumes to the same sequence as a clean one."""
-    done = {}
-    path = os.path.join(directory, "manifest.json")
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as fh:
-            done = {e["frame"]: e["key"] for e in json.load(fh).get("done", [])}
-    return [
-        e
-        for e in manifest
-        if done.get(e["frame"]) != e["key"]
-        or not os.path.exists(os.path.join(directory, name.format(e["frame"])))
-    ]
+    done = _records(os.path.join(directory, "manifest.json"))
+    todo = []
+    for entry in manifest:
+        index = entry["frame"]
+        saved = done.get(index, {})
+        path = os.path.join(directory, name.format(index))
+        if (
+            saved.get("key") != entry["key"]
+            or not os.path.isfile(path)
+            or saved.get("sha256") != _checksum(path)
+        ):
+            todo.append(entry)
+    return todo
 
 
-def record_frame(directory, entry):
-    """Mark one frame verified (call after its file is written)."""
+def record_frame(directory, entry, camera=None):
+    """Record the exact bytes, display settings and fitted camera after writing."""
     path = os.path.join(directory, "manifest.json")
-    data = {"done": []}
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-    data["done"] = [e for e in data["done"] if e["frame"] != entry["frame"]]
-    data["done"].append(dict(frame=entry["frame"], key=entry["key"]))
-    data["done"].sort(key=lambda e: e["frame"])
+    done = _records(path)
+    index = entry["frame"]
+    image = os.path.join(directory, f"frame_{index:05d}.png")
+    done[index] = dict(entry, camera=camera, sha256=_checksum(image))
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh)
+        json.dump({"done": [done[i] for i in sorted(done)]}, fh)
     os.replace(tmp, path)

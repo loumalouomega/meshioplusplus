@@ -5,6 +5,55 @@ from __future__ import annotations
 import numpy as np
 
 
+def flow_frame(mesh, field, scalar=None):
+    """Three-dimensional coordinates and velocities, optionally with a scalar."""
+    points = np.asarray(mesh.points, float)
+    vector = np.asarray(mesh.point_data[field], float)
+    if vector.shape not in ((len(points), 2), (len(points), 3)):
+        raise ValueError("a vector field is needed")
+    if not len(points):
+        raise ValueError("the flow mesh has no points")
+    xyz = np.zeros((len(points), 3))
+    xyz[:, : points.shape[1]] = points
+    values = np.zeros((len(points), 4 if scalar else 3))
+    values[:, : vector.shape[1]] = vector
+    if scalar:
+        data = np.asarray(mesh.point_data[scalar], float)
+        if data.shape != (len(points),):
+            raise ValueError("a scalar point field is needed")
+        values[:, 3] = data
+    return xyz, values
+
+
+def sample_flow(points, values, x, times=None, t=None):
+    """Sample all channels with the same four nearest nodes and time weights."""
+    d = np.linalg.norm(points - x, axis=1)
+    k = min(4, len(points))
+    near = np.argpartition(d, k - 1)[:k]
+    if times is None:
+        local = values[near]
+    else:
+        local = interpolate_in_time(times, values, t, nodes=near)
+        if local is None:
+            return None
+    distances = d[near]
+    if distances.min() < 1e-12:
+        return local[distances.argmin()]
+    return np.average(local, axis=0, weights=1.0 / distances)
+
+
+def release_window(times, release, stop, backward):
+    """Validate a directed interval within the recorded times."""
+    first, last = (times[-1], times[0]) if backward else (times[0], times[-1])
+    start = first if release is None else float(release)
+    end = last if stop is None else float(stop)
+    if not (times[0] <= start <= times[-1] and times[0] <= end <= times[-1]):
+        raise ValueError("release and stop must be inside the recorded time range")
+    if (start - end if backward else end - start) <= 0:
+        raise ValueError("stop must follow release in the integration direction")
+    return start, end
+
+
 def rk4(field, seed, step, max_steps=1000, bounds=None, min_speed=1e-12):
     """Integrate dx/ds = field(x) with fixed-step RK4. Stops at ``bounds``
     ``(lo, hi)``, at stagnation or after ``max_steps``. Returns the points and
@@ -86,18 +135,21 @@ def divergence_free_error(field, points, h=1e-5):
     return worst
 
 
-def interpolate_in_time(times, values, t):
+def interpolate_in_time(times, values, t, *, nodes=None):
     """Linear interpolation of per-step ``values`` (shape ``(steps, ...)``) at
     time ``t``; ``None`` outside the recorded interval."""
     times = np.asarray(times, float)
     if t < times[0] - 1e-12 or t > times[-1] + 1e-12:
         return None
     if len(times) == 1:
-        return values[0]
+        return values[0] if nodes is None else values[0][nodes]
     k = int(np.clip(np.searchsorted(times, t, side="right") - 1, 0, len(times) - 2))
     span = times[k + 1] - times[k]
     w = 0.0 if span == 0 else (t - times[k]) / span
-    return (1 - w) * values[k] + w * values[k + 1]
+    left, right = values[k], values[k + 1]
+    if nodes is not None:
+        left, right = left[nodes], right[nodes]
+    return (1 - w) * left + w * right
 
 
 def pathline(field, seed, t0, dt, max_steps=1000, bounds=None, t_end=None):
@@ -117,7 +169,7 @@ def pathline(field, seed, t0, dt, max_steps=1000, bounds=None, t_end=None):
             reason = "end time"
             break
         h = dt
-        if t_end is not None and abs(t_end - t) < abs(dt):
+        if t_end is not None and abs(t_end - t) <= abs(dt):
             h = t_end - t  # land exactly on the end time
         stages = []
         probe = ((0.0, 0.0), (0.5, 0.5), (0.5, 0.5), (1.0, 1.0))
@@ -137,6 +189,9 @@ def pathline(field, seed, t0, dt, max_steps=1000, bounds=None, t_end=None):
                 break
             pts.append(x.copy())
             times.append(t)
+            if t_end is not None and abs(t - t_end) <= 1e-12:
+                reason = "end time"
+                break
             continue
         break
     return np.array(pts), np.array(times), reason

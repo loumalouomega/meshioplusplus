@@ -1239,6 +1239,20 @@ meshioplusplus-gui part.vtu result.vtu
 - **[Compare simulation and measurements](doc/gui.md#compare-simulation-and-measurements).** Overlay CSV or TSV readings, inspect prediction errors at sensor times and export matched values and residuals.
 - **[Group histories](doc/gui.md#track-a-group-over-time).** Plot the minimum, mean, maximum or sum for a fixed set of nodes or elements. Jump from a peak to the exact frame and responsible entity.
 - **[Compare curves](doc/gui.md#compare-curves).** Plot several nodes or elements over time in one pass. Find peaks in the mesh or timeline, copy statistics and save PNG, SVG or PDF charts.
+- **[Signal histories](doc/gui.md#preview-and-calibrate-signal-histories).** Preview clock alignment, filtering and calibration revisions, then compare channel gain, phase and coherence.
+- **[Restart envelopes](doc/gui.md#result-envelopes).** Merge overlapping series, transfer results across changed meshes and inspect gaps and round-trip error.
+- **[Field units and axes](doc/gui.md#resolve-field-units-and-axes).** Compare pressures across unit systems, rotate local components and export path samples in a chosen unit.
+- **[Section loads](doc/gui.md#check-section-loads).** Integrate oriented tractions, sweep a path and export signed force and moment balances for each frame.
+- **[Mesh convergence](doc/gui.md#track-mesh-convergence).** Track a surface average across three grids, check solver uncertainty and export the convergence plot with coverage and cost data.
+- **[Review packages](doc/gui.md#review-a-result-or-limit-occurrence).** Pin a result or transient event, review its evidence offline and compare the same sample after a rerun.
+- **[Offline tutorials](doc/gui.md#replay-an-offline-tutorial).** Complete four guided exercises and inspect recorded CalculiX heat transfer and cantilever results without a solver.
+- **[Extension manager](doc/gui.md#inspect-desktop-extensions).** Preview workspace changes, inspect startup timings and reopen a saved project without extensions.
+- **[Presentation plan](doc/gui.md#render-a-transient-presentation).** Preview moving sections, attach captions to mesh entities, and resume verified frame exports.
+- **[Linked plots](doc/gui.md#compare-histories-in-linked-plots).** Brush time intervals across panels, compare samples, and reuse figure layouts on another study.
+- **[Frequency analysis](doc/gui.md#inspect-the-frequency-content-of-a-history).** Check the sample clock, compare amplitude and power density, and locate frequency changes in a spectrogram.
+- **[Modal correlation](doc/gui.md#compare-mode-shapes-and-harmonic-responses).** Compare reordered mode shapes with optional mass weighting, loop a normalised displacement and inspect phase gaps in a complex response. Select a resonance to map its operating shape and export the sensor cycle.
+- **[Flow trajectories](doc/gui.md#inspect-flow-trajectories).** Preview seed placements, follow particles forward or backward through recorded frames and inspect scalar samples, transit times and exit patches.
+- **[Path probes](doc/gui.md#edit-a-probe-path-in-the-viewport).** Drag vertices on the mesh to update scalar, vector and gauge plots while keeping closed paths joined.
 - **[Interactive line probes](doc/gui.md#pick-a-line-on-the-mesh).** Pick two nodes on the model or in the data table. Click a profile to track a sample on the mesh during playback. Reverse, resample or remove individual lines.
 - **[Transient results](doc/gui.md#transient-results)**. Play a selected interval forwards or backwards, click a history curve to seek by time and pin line profiles for comparison across steps. Save pinned samples with the project or export the curves to CSV.
 - **[Saved scenes and layers](doc/gui.md#saved-scenes-and-layers)**. Open Home → Scenes to isolate a part, adjust opacity and colours, or save a section view with its result field and time step. Press F to frame the active document or CAD selection.

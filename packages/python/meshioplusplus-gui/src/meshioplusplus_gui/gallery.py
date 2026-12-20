@@ -1,8 +1,7 @@
 """Offline sample gallery (no Qt).
 
-Each sample is a small model with a recorded "solver output": a field written
-from a closed-form solution, so it needs no solver, no download and no
-network.  A sample states what it should contain (point and cell counts and
+Samples include generated closed-form fields and bundled CalculiX recordings.
+They require no solver or network.  A sample states what it should contain (point and cell counts and
 the range of its field) independently of the code that builds it, so
 :func:`verify` can tell a damaged or edited copy from the original.
 """
@@ -30,10 +29,20 @@ class Sample:
     expected_range: tuple  # (min, max) of the field (norm for a vector)
     solution: str  # where the recorded output comes from
     dependencies: tuple = ()  # optional packages needed beyond meshio++
-    download_bytes: int = 0  # everything is generated locally
+    download_bytes: int = 0
+    recording: str = ""
 
     def build(self):
         """A fresh model carrying the recorded field."""
+        if self.recording:
+            import gzip
+            from importlib.resources import files
+            from io import BytesIO
+
+            data = files(__package__).joinpath("samples", self.recording).read_bytes()
+            return mio.read(
+                BytesIO(gzip.decompress(data)), file_format="frd", time_step=0
+            )
         mesh = mio.box(dims=self.dims, size=self.size, cell_type=self.cell_type)
         mesh.point_data[self.field_name] = _FIELDS[self.key](mesh.points, self.size)
         return mesh
@@ -107,6 +116,34 @@ SAMPLES = [
         (0.0, 1.5),
         "closed form: parabolic profile with peak speed 1.5",
     ),
+    Sample(
+        "ccx_heat",
+        "CalculiX heat transfer",
+        "Two DC3D8 elements at time 0.5 with nodal temperature and heat flux.",
+        (2, 1, 1),
+        (2.0, 1.0, 1.0),
+        "hexahedron",
+        "NDTEMP",
+        12,
+        2,
+        (81.6099, 100.0),
+        "CalculiX 2.23 · heat.frd · first increment",
+        recording="heat.frd.gz",
+    ),
+    Sample(
+        "ccx_beam",
+        "CalculiX cantilever",
+        "Static C3D8I cantilever with displacement, stress and strain.",
+        (12, 2, 2),
+        (6.0, 1.0, 1.0),
+        "hexahedron",
+        "DISP",
+        117,
+        48,
+        (0.0, 0.7446612522770348),
+        "CalculiX 2.23 · cantilever_static.frd · static step",
+        recording="cantilever_static.frd.gz",
+    ),
 ]
 
 
@@ -131,6 +168,7 @@ def catalogue():
             dependencies=list(s.dependencies),
             download_bytes=s.download_bytes,
             solution=s.solution,
+            recording=s.recording,
         )
         for s in SAMPLES
     ]
@@ -157,6 +195,13 @@ def verify(sample: Sample, mesh) -> list:
         problems.append(f"field {sample.field_name!r} is missing")
         return problems
     values = np.asarray(data, float)
+    if (
+        values.ndim not in (1, 2)
+        or len(values) != sample.expected_points
+        or not np.isfinite(values).all()
+    ):
+        problems.append(f"Invalid values for {sample.field_name!r}")
+        return problems
     norm = np.linalg.norm(values, axis=1) if values.ndim == 2 else np.abs(values)
     lo, hi = sample.expected_range
     tol = 1e-9 * max(1.0, abs(hi))

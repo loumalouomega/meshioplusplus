@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, Qt, Signal
@@ -100,16 +101,20 @@ class _Plot(QWidget):
                 QColor(255, 200, 0, 70),
             )
         xs = [x for c in self.curves for x in c[0]]
-        ys = [y for c in self.curves for y in c[1]]
-        x0, x1, y1 = min(xs), max(xs), max(ys)
+        ys = [y for c in self.curves for y in c[1] if isfinite(y)]
+        x0, x1 = min(xs), max(xs)
+        y0, y1 = min(0, min(ys, default=0)), max(0, max(ys, default=0))
         w, h = self.width() - 8, self.height() - 8
 
         def pt(x, y):
             return QPointF(
                 4 + (x - x0) / max(x1 - x0, 1e-30) * w,
-                4 + h - y / max(y1, 1e-30) * h,
+                4 + h - (y - y0) / max(y1 - y0, 1e-30) * h,
             )
 
+        if y0 < 0:
+            p.setPen(self.palette().mid().color())
+            p.drawLine(pt(x0, 0), pt(x1, 0))
         light = self.palette().base().color().lightness() > 128
         colours = (
             ("#1263a3", "#b92d43", "#157445", "#9042ae", "#976209")
@@ -118,8 +123,21 @@ class _Plot(QWidget):
         )
         for index, (xs_, ys_, _) in enumerate(self.curves):
             p.setPen(QPen(QColor(colours[index % len(colours)]), 2))
-            for i in range(len(xs_) - 1):
-                p.drawLine(pt(xs_[i], ys_[i]), pt(xs_[i + 1], ys_[i + 1]))
+            previous = None
+            for x, y in zip(xs_, ys_):
+                if not isfinite(y):
+                    previous = None
+                    p.save()
+                    p.setPen(QPen(QColor("#de8220"), 2))
+                    p.drawLine(pt(x, y0), pt(x, y0) + QPointF(0, -6))
+                    p.restore()
+                    continue
+                current = pt(x, y)
+                if previous is None:
+                    p.drawPoint(current)
+                else:
+                    p.drawLine(previous, current)
+                previous = current
 
 
 class CurveDock(QDockWidget):

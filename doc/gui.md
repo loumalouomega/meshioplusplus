@@ -371,12 +371,66 @@ A peak can move during a run. **Results → Envelope** finds the extreme at each
 
 **Reading limit statistics.** The count includes only values strictly above the limit. For a time series with a limit, use finite, strictly increasing times. The desktop interpolates linearly between consecutive finite samples for the first crossing and duration above the limit. A first observation already above the limit counts from its sample time. Missing intervals contribute to neither exposure nor observed duration. Check observed duration before interpreting a zero exposure.
 
-**Matching cases.** Use consistent units and a common mesh. The tool aligns unique imported IDs, falling back to positional order when both inputs lack IDs. Coordinates, fixed-width cell blocks and connectivity must agree after alignment. Map changed meshes separately before evaluating an envelope.
+**Matching cases.** Use consistent units and a common mesh. The tool aligns unique imported IDs, falling back to positional order when both inputs lack IDs. Coordinates, fixed-width cell blocks and connectivity must agree after alignment. Changed meshes require an explicit transfer choice.
+
+**Restart segments.** Choose the active reference mesh, then **Restart segments** to use all frames of the checked time series in list order. Keep the first or last frame at duplicate physical times. The desktop saves this choice and processes the surviving samples chronologically, counting overlapping timestamps once. The earliest surviving extreme wins a tie.
+
+**Transfer and coverage.** Choose barycentric transfer for nodal results or conservative overlap transfer for cell results. The selected scalar component is mapped to the reference mesh. Unsupported locations stay missing. Inspect the unmapped sample count per entity and the list of unmatched reference IDs per source in `result.envelope_info["sources"]`. The round-trip diagnostic gives the maximum absolute difference after mapping the field back to the original mesh, over finite pairs only. It measures lost detail and cannot bound the true solution error.
+
+Enter a reference ID and choose **Plot reference trace** to reread the surviving source frames with gaps at unsupported locations. Keep the original series open. For an interpolated extreme, **Open governing source** opens the contributing frame without assigning the reference ID to a different mesh. See the [travelling pulse example](../example/python/96_desktop_restart_envelope.ipynb).
 
 ```python
 result = session.envelope("point:Temperature", documents=["Inlet", "Centre", "Outlet"], limit=75)
 source = session.governing_source(905, "maximum", open_source=True)
 ```
+
+### Resolve field units and axes
+
+After opening a result, choose **File → Field units and axes** for the active document. Blank entries use the file's [field unit](./units.md) and world axes. Enter a known unit such as `MPa` or `mm`. Use `K`, `degC` or `degF` for absolute temperatures and `delta_K`, `delta_degC` or `delta_degF` for increments. For local components, supply the three orthonormal right-handed axes as comma-separated XYZ triples. For example, `0 1 0, -1 0 0, 0 0 1` points local X along world Y. Save the project to retain overrides across frames. The source files stay unchanged.
+
+![Local stress axes and MPa assigned in the field units dialog](/images/desktop/field-axes.png)
+
+**Compare** converts A to B's units and axes before computing the chosen component. A difference of absolute temperatures is an increment. Comparisons reject incompatible quantities and mixing known and unknown units. Two undeclared fields retain their original numerical convention. Geometry coordinates must already use the same units. **Link range** uses the first eligible document in alphabetical order as the reference for each field and component. Incompatible groups keep independent ranges. Fixed ranges are excluded.
+
+In the path probe's **Export samples** section, enter an optional CSV unit. Converted samples include a unit column. Vector probes first rotate into world coordinates to project along the path. Review the command log for the units and axes used in each conversion.
+
+### Check section loads
+
+In **Studies & Reports → Section loads**, enter a stress field such as `cell:S` or `point:S`. Supply symmetric components in xx, yy, zz, xy, yz, zx order or all nine in row order. Enter three right-handed orthonormal local axes in world coordinates. Use consistent units throughout, for example MPa and mm give N and N·mm.
+
+Choose a plane point and outward normal. Enter the moment origin or find a node or cell on the active document and choose **Use last Find location for moment**. Use undeformed coordinates for the reference geometry. **Integrate active section** reports world force and moment on the side opposite the normal. On an internal face the cut takes the stress from that side, so reversing the normal at a discontinuity can also change the magnitude.
+
+![Section loads on a beam with the moment origin at the section centre](/images/desktop/beam-loads.png)
+
+Linear tetrahedra, hexahedra, wedges and pyramids contribute constant cell stress or nodal stress interpolated on the core's simplex subdivision. The panel lists intersecting unsupported elements and parents with nonfinite cut samples separately. A partial area and its resultants cover only the included elements. Diagrams and histories require complete cuts.
+
+For **Draw path diagrams**, enter comma-separated XYZ stations inside the solid. Each cut passes through its station perpendicular to the local tangent, using the bisector at corners. Moments refer to that station. The transverse directions are the projected up vector and tangent crossed with up. Choose an up vector away from the tangent.
+
+![Axial force, shear, torsion and bending along a beam with a prescribed stress field](/images/desktop/beam-diagrams.png)
+
+For **Export negative-side balance CSV**, enter the names of two world-coordinate nodal force arrays for reactions and applied loads. The CSV sums each array over nodes on or behind the plane, takes moments about the chosen origin and adds both contributions to the cut action. Every frame includes the three signed contributions and their residual in each component. A static document uses time zero. Supply equivalent nodal loads for distributed forces. No inertial terms or independent couples are inferred.
+
+### Track mesh convergence
+
+Open three meshes of the same model. In **Studies & Reports → Convergence**, select each document and enter its positive characteristic size `h`. Runtime in seconds and peak memory in MiB are optional measured inputs. Specify a nodal field such as `point:T` and, for vector fields, a component such as `y`. A blank component uses the magnitude.
+
+Enter an origin and a nonzero normal for a plane. A positive radius selects a cylindrical wall about the axis through the origin instead. Every vertex of a face must lie within the distance tolerance. The calculation uses exterior linear triangles and splits quads along the first diagonal. It integrates the piecewise linear field on those triangles to obtain the area-weighted average. All matching faces count, including disconnected patches.
+
+**Track supports and compute GCI** sorts the grids from coarse to fine and opens the report. Coverage is the matched area divided by the reference area, which defaults to the coarsest grid's matched area. Lost area is the positive shortfall. Area alone cannot establish that two patches coincide. Check the coverage warning and the element counts before interpreting the plot.
+
+![Report Builder with a grid study approaching an extrapolated surface average of 1.5](/images/desktop/grid-report.png)
+
+The optional solver tolerance is an absolute uncertainty in the reported quantity for each grid. If an adjacent difference is no larger than twice that uncertainty, the report withholds the observed order, extrapolation and fine-grid convergence index. It also explains missing support, oscillation and divergence, and lists both refinement ratios. **Compute GCI** on the Parameter Study tab applies the same diagnostics to the three finest completed rows. See the [quadratic convergence notebook](../example/python/95_desktop_convergence.ipynb).
+
+### Review a result or limit occurrence
+
+Colour the active document by a point or cell result. Open **Studies & Reports → Review**, enter the displayed node or cell ID, a lower or upper bound (or both), the unit and a discussion note. Choose **Pin active result** to record the full-precision sample, physical time, zero-based frame, camera and a PNG of the model with the selected entity marked. The unit is a label and does not convert values.
+
+For a time history, select an occurrence in **Limit events** and choose **Pin for review** on the playback toolbar. The pin records the governing peak, contributing sources, available entity IDs, threshold settings, entry and exit details, and unresolved intervals. A series supplies the frame nearest the peak time. A standalone history keeps its sample index with the current mesh snapshot.
+
+Select a pin, edit the discussion or disposition, and choose **Update decision**. **Save review** writes a ZIP containing the review data, frame images, CSV, a static HTML index and a checksum manifest. Absolute paths in text are redacted. Inspect the images and notes for sensitive model information before sharing. Checksums detect damaged files and do not authenticate the reviewer.
+
+**Open review** checks the package and adds its pins without needing a solver or the original mesh. Extract the archive and open `index.html` for the static view. With the original document open, **Jump to frame** restores the step, field, entity and camera. Activate a rerun and choose **Compare active case** to compare the same sample. Changed inputs or evidence, missing references and a formerly out-of-bounds sample now within limits clear the previous decision. A resolved sample says nothing about other times or locations. For event pins, recreate the matching histories before comparison. Pin the new evidence before approving a revision. See the [heat-transfer example](../example/python/94_desktop_review.ipynb).
 
 ### Limit episodes and events
 
@@ -429,13 +483,13 @@ Choose **Isolate selection** to show just the current working cells in the main 
 
 The dock's `pick_in_view` selects cells whose centroids project into a screen rectangle (containment, or crossing), a polygon lasso or a radius brush under the current camera, optionally adding to the working set (`Scene.cell_screen_positions` gives the projected positions). Two pick modes on the toolbar drive it: *window* (drag left to right to select cells wholly inside, right to left to include cells the box touches, shift to add) and *brush* (click to select cells within the configured brush radius, shift to add). Rectangles compare each cell's screen bounding box (`Scene.cell_screen_bounds`). Visible-only versus through selection and the depth-ordered candidate list remain to be wired ([roadmap 20.10](./roadmap.md#gui-precise-viewport-selection)).
 
-Further Qt-free modules back the roadmap groups [21.3](./roadmap.md#gui-precise-viewport-selection), [21.20](./roadmap.md#gui-load-paths-time-functions-and-combinations), [21.30](./roadmap.md#gui-modal-and-harmonic-response), [21.31](./roadmap.md#gui-signal-analysis-and-experimental-correlation) and [21.37](./roadmap.md#gui-extension-development-and-distribution). `selection_ops` provides containment and crossing windows, polygon lasso, radius brush, depth-ordered candidates, growth by adjacency or angle that stops at named cells, one-ring shrink, inversion within a scope, and a selection history separate from mesh undo. `load_functions` evaluates table, ramp, step and sine time functions and linear load combinations, and reports the governing combination at an entry. `signal_analysis` resamples, detrends, filters, computes amplitude spectra, cross-correlation lag and fit metrics. `modal` computes the modal assurance criterion, matches modes between two sets and builds a receptance by modal superposition with its resonance peaks. `extension_check` finds shortcut conflicts among enabled extensions, previews what enabling one would introduce and keeps the settings of absent extensions.
+Further Qt-free modules back the roadmap groups [21.3](./roadmap.md#gui-precise-viewport-selection), [21.20](./roadmap.md#gui-load-paths-time-functions-and-combinations), [modal correlation](#compare-mode-shapes-and-harmonic-responses), [signal analysis](#inspect-the-frequency-content-of-a-history) and [extension diagnostics](#inspect-desktop-extensions). `selection_ops` provides containment and crossing windows, polygon lasso, radius brush, depth-ordered candidates, growth by adjacency or angle that stops at named cells, one-ring shrink, inversion within a scope, and a selection history separate from mesh undo. `load_functions` evaluates table, ramp, step and sine time functions and linear load combinations, and reports the governing combination at an entry. `signal_analysis` resamples, detrends, filters, computes amplitude spectra, cross-correlation lag and fit metrics. `modal` computes the modal assurance criterion, matches modes between two sets and builds a receptance by modal superposition with its resonance peaks. `extension_check` finds shortcut conflicts among enabled extensions, previews what enabling one would introduce and keeps the settings of absent extensions.
 
 ### Review and scale building blocks
 
 **Results → Analysis** opens a tabbed dock over four of these modules. *Signals* reports the dominant frequency of a plotted history and, against a second history, RMSE, bias, R² and lag. *Contrast* rates a foreground and background pair with a shape-plus-text verdict. *Memory* estimates geometry, connectivity, fields and GPU copies from counts before a large model is opened. *Sizes* checks the largest neighbour ratio of a chain of mesh sizes.
 
-More Qt-free modules back [21.2](./roadmap.md#gui-accessible-navigation-and-visual-consistency), [21.12](./roadmap.md#gui-mesh-size-field-editor), [21.16](./roadmap.md#gui-mesh-acceptance-and-adaptation-cycles), [21.25](./roadmap.md#gui-design-exploration-and-uncertainty), [21.35](./roadmap.md#gui-large-models-and-progressive-loading) and [21.38](./roadmap.md#gui-learning-paths-and-release-verification). `accessibility` checks WCAG contrast, previews colour-vision deficiencies and flags colours that become indistinguishable. `size_field` evaluates point and line sources with growth against a background size and reports gradation. `acceptance` tests per-cell criteria with an allowed violating fraction and runs a bounded measure-and-refine loop that stops when it stalls. `design_exploration` builds factorial and Latin hypercube plans, summarises outcomes, ranks standardised sensitivities and selects only the cases whose parameters changed. `large_models` estimates memory before opening, keeps a byte-budgeted cache that records why it evicted each entry, and discards late reads for superseded seeks. `diagnostics_bundle` previews a bundle, redacts home directories and refuses model files.
+More Qt-free modules back [21.2](./roadmap.md#gui-accessible-navigation-and-visual-consistency), [21.12](./roadmap.md#gui-mesh-size-field-editor), [21.16](./roadmap.md#gui-mesh-acceptance-and-adaptation-cycles), [21.25](./roadmap.md#gui-design-exploration-and-uncertainty), [21.35](./roadmap.md#gui-large-models-and-progressive-loading) and [offline tutorials](#replay-an-offline-tutorial). `accessibility` checks WCAG contrast, previews colour-vision deficiencies and flags colours that become indistinguishable. `size_field` evaluates point and line sources with growth against a background size and reports gradation. `acceptance` tests per-cell criteria with an allowed violating fraction and runs a bounded measure-and-refine loop that stops when it stalls. `design_exploration` builds factorial and Latin hypercube plans, summarises outcomes, ranks standardised sensitivities and selects only the cases whose parameters changed. `large_models` estimates memory before opening, keeps a byte-budgeted cache that records why it evicted each entry, and discards late reads for superseded seeks. `diagnostics_bundle` previews a bundle, redacts home directories and refuses model files.
 
 ### Modelling and result building blocks
 
@@ -447,9 +501,107 @@ Use **Window → Selection Sets** with the window, lasso or brush pick modes. Dr
 
 In **Sketch**, open the **i** beside **Constraints** for the constraint syntax. Expand **Arcs and sketch plane** for curved edges or a different plane normal.
 
-Choose **Handles** with the relevant tool visible. Drag a sketch point, a size source or a streamline seed endpoint. The sketch projects the point back onto its plane and solves again. For boundary layers, enter a point and normal as six numbers in **Symmetry plane** to hold boundary points on that plane as layers grow.
+Choose **Handles** with the relevant tool visible. Drag a sketch point, a size source, a path vertex or a streamline seed endpoint. The sketch projects the point back onto its plane and solves again. For boundary layers, enter a point and normal as six numbers in **Symmetry plane** to hold boundary points on that plane as layers grow.
 
 In **Window → Mesh → Size field**, enter a `.mesh` or `.meshb` filename and choose **Export the size map for a mesher**. The companion `.sol` or `.solb` contains the target size at each node. In **Window → Geometry → Section drawing**, add two viewport picks to define a dimension. Enable snapping to place the endpoints at nearby section corners.
+
+### Preview and calibrate signal histories
+
+In **Results → Analysis → Signals**, open **Preview history changes**. Click **Preview changes** to see a candidate beside the original. **Discard preview** leaves the document unchanged. **Add preview as new history** stores a separate curve with the transformation settings in the project. Changing an input clears the proposal. Remove a derived history from the Plot dock to return to the original.
+
+- To synchronise clocks, choose the reference clock in **History** and the sensor in **Compare with**. **Align by triggers** takes the two times of a common event in that order. The preview marks both triggers. **Align by lag** estimates a constant offset from the cross-correlation peak inside an optional start and end interval. It uses only the common time span. The approved curve stores the original clock and the offset separately.
+- To process **History**, choose **Smooth**, **Detrend** or **Resample**. Smoothing uses the odd width set under **Alignment, smoothing and uncertainty**, with held or reflected endpoints. Detrending fits a line against the recorded times. Resampling interpolates linearly on a grid starting at the first time and ending within the record. Smoothing and resampling stop at clock gaps larger than 1.5 times the median step unless you allow crossing gaps.
+- To calibrate a measurement, import the sensor, standard uncertainty and optional censor flag columns as histories with the same timestamps. Select the prediction under **History** and the sensor under **Compare with**. Choose **Calibrate sensor**, enter the gain and offset, and select the columns. The calibrated value is gain times reading plus offset. Standard uncertainty scales by the absolute gain. A flag of 1 excludes a reading from the weighted error. A flag of 0 keeps it eligible. The preview lists the one-based sensor rows with finite matches that entered the inverse-variance weighted RMSE. Each approved revision keeps its settings, contributing samples and shaded one-standard-uncertainty band.
+
+### Inspect desktop extensions
+
+Open **Window → Workflows and learning → Extensions**. The table shows each registered extension's version, compatible API, commands, docks, shortcuts, declared dependencies, source location when available and startup time in milliseconds. Selecting a row previews the workspace changes and names other owners of shared shortcuts, command IDs and docks. Enabling an extension with a conflict is allowed. Disable one owner to clear the conflict.
+
+**Safe mode** suspends all registered extensions. **Reopen saved project without extensions** opens the last save in a separate window with a fresh registry in safe mode. Your original window retains unsaved edits. Project files retain settings for installed and absent extensions as data. Opening a project never calls a factory from the file.
+
+Use **Write an example extension to a folder** to generate a Python module and its headless test. The module supplies a three-value fixture, a scale command and a Qt form with a numeric factor, a translated label and a standard icon. For the default name, run `python -m pytest test_example_extension.py` in the output directory. Register a trusted module with `window.extensions.load(example_extension.build)` to measure the factory and registration together. Direct `register` calls report only registration time. See the [extension notebook](../example/python/92_desktop_extensions.ipynb).
+
+### Render a transient presentation
+
+Open **Window → Results and plots → Presentation plan**. Separate tracks with a blank line. Each block starts with a property and an optional `hold`, `linear` (default) or `ease` interpolation mode, followed by output times and values. The following example moves a cut along X while one second of playback advances through two units of solver time.
+
+```text
+result_time linear
+0 0
+1 2
+
+clip ease
+0 0 0 0 1 0 0
+1 0.9 0 0 1 0 0
+```
+
+The six clip values give the plane origin and normal. Use **Full and clipped panes** to show the intact model on the left. Both views use the same camera and physical time. The renderer selects the latest available solver step at or before the requested time, clamped to the series endpoints. Interpolation controls display properties and the requested clock only. The physical time label always reports the actual sample.
+
+Use `zoom` for a positive factor, `azimuth`, `elevation` and `roll` for angles in degrees, and `warp_scale` after choosing a displacement field. Use `annotations hold` with 1 to show labels, extrema and callouts or 0 to hide them. A positive **Snap tolerance** aligns key times with the nearest entry or exit detected in **Limit events**. Coincident keys require correction before rendering.
+
+Enter callouts as `start end text` or attach them to a displayed ID, for example `0 1 @node 116 40 38 Centre`. The two pixel offsets move the caption right and up. Use `@cell` for cell centres. Occluded anchors have a faint leader. Captions shift to avoid other captions and the legend. Choose the frame dimensions, background and projection. The scale bar requires orthographic projection. **Preview at output size** shows one zero-based frame without changing the export directory.
+
+Choose **Plan frames** and an output folder. **Save plan to folder** writes `plan.json`. **Render pending frames** records the source step, settings, fitted cameras and PNG checksum in `manifest.json`. An interrupted run resumes by checking the images and their inputs. Replanning reads the referenced solver steps to detect changed results. Assemble verified images as GIF, MP4 or WebM. MP4 and WebM require the corresponding ffmpeg encoder. See the [two-pane notebook](../example/python/91_desktop_presentation.ipynb).
+
+### Compare histories in linked plots
+
+In **Window → Results and plots → Linked plots**, choose **Build panels from histories**. Each field and unit gets a panel. Histories need unique labels and at least two strictly increasing times. Choose the grid width, then open **Edit panels**. Move a curve to another panel of the same quantity and unit or type a new panel name to split it off.
+
+![Temperature and tip displacement histories with a shared cursor at 4.5 seconds](/images/desktop/linked-history.png)
+
+Choose a caption, scale and optional lower and upper reference limits separated by a space. Press **Apply panel settings**. Line, step, scatter and heat map panels can share time. Disable **Share time axis and brush** to isolate one. Heat maps sample each row at the first curve's times. Phase plots use another curve interpolated at the plotted times. Histograms use the chosen bin count and cumulative distributions show the fraction at or below each observed value.
+
+Use the toolbar to zoom and go back. Turn off pan and zoom before picking. Click twice on one time panel to compare nearest samples A and B. **Read at cursor** interpolates every history and reports NaN outside its time range. Drag across time to shade the interval, select the summary rows and mark available node or cell locations on the active mesh. Statistics include both endpoints and skip nonfinite values. Brushing leaves the source histories intact.
+
+Under **Figure and recipe**, choose a palette and dimensions in inches. Enter a JSON path and save the recipe. Activate another study and load the file to reuse the layout. Matching uses labels and source metadata, with a fallback for uniquely identifiable entities. Missing, ambiguous or incompatible histories leave the previous figure intact. Export the configured grid to SVG, PDF or PNG. Temporary selections and zoom are excluded. See the [four-panel example](../example/python/90_desktop_linked_plots.ipynb).
+
+### Inspect the frequency content of a history
+
+Open **Results → Analysis → Signals**, select a plotted history and expand **Frequency analysis**. Use time in seconds. Click **Plot spectrum** to check the sampling rate, bin width and window. The tool checks the original clock before any FFT. Gaps, uneven spacing, duplicate times and non-finite samples prevent a spectrum. Inspect the reported gaps or select a uniformly sampled record.
+
+- **Peak amplitude** uses the entire record. The result has the signal's units. A sinusoid centred on a frequency bin has its peak amplitude after window gain correction.
+- **Power spectral density** averages the one-sided power densities of complete segments using Welch's method. Values are in squared signal units per Hz.
+- **Spectrogram** displays the same densities by segment centre time, so you can see when a frequency appears.
+
+Choose a periodic Hann window to reduce leakage or a rectangular window for a periodic record with whole cycles. Both remove the frame mean first. For density and spectrograms, choose a segment length in samples and an overlap percentage. **Automatic** uses a quarter of the sample count, rounded down and limited to 2 through 256 samples. Overlap rounds down to whole samples. The panel reports the shared samples and any unused tail. Longer segments give finer frequency resolution and fewer independent time intervals.
+
+Choose **Channel comparison** to use **Compare with** as excitation and **History** as response. Both must share uniform timestamps. Use at least two complete frames. Choose H1 transfer gain, wrapped phase in degrees, magnitude-squared coherence or normalised cross-correlation. Positive delay means the response lags the input. The relative power floor in dB excludes weak excitation bins from transfer and coherence. The report lists supported input bands, the sample count and the time interval used. High coherence alone does not establish a causal relationship.
+
+### Compare mode shapes and harmonic responses
+
+Open **Window → Results and plots → Modal correlation**. Choose a document for each case and select one point field per mode. Each list shows the reported frequency in Hz, damping ratio and participation factors in stored order. A dash means the value is unavailable. Zero frequency is flagged as rigid. Frequencies within one part per million of each other in the same case are flagged as repeated. For a field named `bend`, use mesh field data `bend_frequency` in Hz or `bend_eigenvalue` in rad²/s², `bend_damping` and `bend_participation`.
+
+Click **Compare** to see the modal assurance criterion (MAC) matrix and greedy matches above the threshold. A value of one means identical shapes up to scale and phase. A value near zero means nearly orthogonal shapes. Both meshes must have matching coordinates and use the same component order and coordinate basis. When both supply original node IDs, the tool aligns set B to set A by ID. With no IDs it checks coordinates in stored order. Duplicate IDs, one-sided IDs, mismatched coordinates and inconsistent component counts prevent comparison.
+
+Choose **Mass field (A)** for diagonal weighting. A positive scalar per node applies to all its components. A positive vector supplies one mass per component in node order. The default uses uniform weights. For repeated modes, compare the whole set before interpreting individual matches because a solver can return different bases for the same eigenspace.
+
+In **Mode display**, show the first selected real vector of either set. Drag the phase slider or loop a sine cycle. With peak normalisation enabled, the amplitude is the maximum displayed displacement in mesh length units. Otherwise it multiplies the stored vectors. The reference mesh and result fields stay unchanged. **Phase animation** records the same side, scaling and sine convention from zero phase.
+
+In **Frequency response**, enter one modal frequency per selected scalar shape in set A or read the recorded values. The computed sweep assumes mass-normalised shapes and uses zero-based drive and response node indices. Alternatively paste rows of `Hz, real, imaginary` in increasing frequency order and choose **Plot supplied response**. Switch between magnitude, real part, imaginary part and unwrapped phase in degrees. Phase uses the argument of the real part plus i times the imaginary part. At or below 10⁻⁸ of peak magnitude, the table marks phase as unreliable and an orange tick marks the break in the phase plot. Unwrapping restarts after each break.
+
+Expand **Resonance inspection** to choose a local magnitude peak or select its row in the response table. The chart reconstructs one sensor cycle from that complex sample. Choose a cosine or sine drive and set the drive phase to inspect the simultaneous response. For a transfer function H and phase θ, the cosine reference uses the real part of H exp(iθ) and the sine reference uses the imaginary part. The cycle duration is 1/f seconds. You can label peaks and figures in Hz or rad/s without changing the sweep inputs in Hz.
+
+For a computed sweep, **Add operating shape to viewport** creates a separate document with the signed scalar snapshot at each node and the unscaled magnitude, real and imaginary responses. **Normalise by peak amplitude** divides the snapshot and trace by the largest nodal magnitude at the selected frequency. A supplied single channel provides only the trace, scaled by its own magnitude when normalised. The spectrum always shows the original magnitude.
+
+Enter a PNG, SVG or PDF path and choose **Save resonance figure** to export the spectrum, sensor cycle and, for computed sweeps, the nodal profile. The figure records the phase convention, selected phase, normalisation and frequency units. Recompute the sweep after changing the modes or drive settings.
+
+### Inspect flow trajectories
+
+Open **Window → Results and plots → Streamlines** on the source mesh. Pick a nodal velocity and optionally choose **Sample scalar**. Set the start and end coordinates or take them from viewport picks. Expand **Seed shape and clipping** to choose a line, ring, patch or grid, then clip to a box, named region or the neighbourhood of the mesh nodes.
+
+Click **Preview seeds and short steady tracks** or choose **Handles** and drag either endpoint. The preview uses at most 64 candidate seeds before clipping and shows up to six tracks of eight steps on the current frame. A narrow clip can miss all the coarse seeds. The full trace uses the requested seed count, per axis for patches and grids.
+
+- **Trace steady streamlines** follows the current field until stagnation, the mesh bounding box or the step limit. Residence time accumulates segment length divided by mean endpoint speed.
+- For a series with fixed node positions, set **Release time** and **Stop / observe at** in **Transient releases**. Empty fields use the first and last recorded times. **Integrate backward in time** reverses these defaults. In **Particle paths**, trace pathlines to follow individual particles or streaklines to see where successive releases lie at one observation time. Streakline releases include the start and exclude the observation instant.
+- The integrator uses fixed-step RK4 with a shortened final step to reach the stop time. Velocity and scalar samples use inverse-distance weights on the four nearest nodes and linear interpolation between recorded frames. Pathlines sample at each particle time. Streaklines sample at the observation time and keep each particle's release time and age.
+
+Select a trajectory row and change **Sample** to inspect coordinates, speed, residence time and any extra field. In **Flow visualisation**, choose `sample:<name>` to colour tubes or ribbons by that field. Use the arrow spacing in model units to show direction, or **Mark trajectory ends** to see the last retained positions. For streamlines and pathlines, **Group the lines by exit patch** finds the nearest named facet centre. A positive maximum distance labels farther endpoints as trapped. This is a proximity test, so check the stop reason before inferring a boundary crossing.
+
+### Edit a probe path in the viewport
+
+Open **Window → Results and plots → Path probe**, choose a field and click **Show path in viewport**. Select **Handles** and drag a pink vertex. The vertex stays at its current depth relative to the camera. Rotate the view first to move it in another plane. The coordinates and the last scalar, vector or gauge plot update as you drag. On a closed path, the first and last vertices move together.
+
+Keep the panel open while dragging. After typing new coordinates or replacing the path overlay with an interval highlight, click **Show path in viewport** again to restore the handles.
 
 In **Window → Results and plots → Path probe**, sample a polyline and drag horizontally across its chart. The two interval fields follow the selected arc lengths. The viewport highlights the corresponding path segment and the status line gives the sample count, range and mean.
 
@@ -469,7 +621,7 @@ The laminate dock's fibre direction takes a reference vector and an angle. For e
 
 "Select cells at seams" in the surface preparation dock runs the seam search and selects every cell that uses a node of a seam pair, which the viewport draws as a selection. It replaces the working selection.
 
-"Add reference aligned in time" in the Signals tab measures the lag of the Compare-with history against the chosen one (peak of the cross-correlation, on the finer of the two time steps) and adds the reference with its times shifted by that lag, labelled with the shift. The original is untouched; the shift is one number for the whole curve, so it will not fix a drifting clock.
+"Add reference aligned in time" in the Signals tab measures the lag of the Compare-with history against the chosen one (peak of the cross-correlation, on the selected history’s median time step inside the shared interval) and adds the reference with its times shifted by that lag, labelled with the shift. The original is untouched; the shift is one number for the whole curve, so it will not fix a drifting clock.
 
 Assemble video in the presentation plan dock joins `frame_*.png` in plan order into the named file (`.gif` through Pillow; `.mp4` and `.webm` need ffmpeg on the PATH). A relative name is placed inside the output folder. It refuses until every planned frame is rendered and current, so a video never mixes frames from different settings.
 
@@ -487,9 +639,9 @@ After a fit, Window → Materials and loads → Material curve can add the law t
 
 Surface preparation also extracts a midsurface: choose the top and bottom face documents, which must have the same number of nodes and identical connectivity (node i of one faces node i of the other). The result takes the node-wise midpoints and stores the distance between each node pair as the point data `thickness`; faces that do not match are refused with the reason.
 
-Window → Results and plots → Presentation plan takes tracks as a header `name [hold|linear|ease]` followed by `time value` lines (one value, or three for a vector; blank line between tracks). Plan frames samples every track at each output time and gives each frame a checksum of its settings. With an output folder set, frames already verified by that folder's manifest are not counted again, so an interrupted export resumes. Save plan writes `plan.json`; the dock does not render frames itself.
+Window → Results and plots → Presentation plan [previews and renders a sequence](#render-a-transient-presentation) from display tracks and recorded solver steps.
 
-Window → Workflows and learning → Extensions shows the window's extension registry (`window.extensions`, created empty when nothing registered one). Each row has the extension's state and the shortcuts it declares in an optional `shortcuts` attribute. Enabling an extension reports the keys it shares with an already enabled one instead of refusing, and the conflict list always names every key claimed twice. Safe mode holds every extension without disabling it. Settings stored for plugins that are not installed are listed and kept, never discarded.
+Window → Workflows and learning → Extensions lets you [inspect desktop extensions](#inspect-desktop-extensions) and reopen the saved project in safe mode.
 
 Window → Mesh → Boundary layer takes a target y+, flow velocity, reference length, kinematic viscosity, growth ratio, stack thickness and core mesh size. The first height uses a flat-plate skin-friction estimate (Cf = 0.026 Re^-1/7); the layer count is the smallest geometric stack reaching the thickness. A core-to-last-layer ratio outside 0.5 to 2 is flagged as abrupt. A first height that is not below the thickness is refused. The design does not touch the mesh yet.
 
@@ -501,13 +653,13 @@ Window → Materials and loads → Load functions saves named time functions: `t
 
 Window → Materials and loads → Laminate takes plies as `angle thickness` lines (bottom to top), one orthotropic ply material (`E1 E2 G12 nu12`) with its strengths (`Xt Xc Yt Yc S`, in the same units) and an applied mid-plane strain. The ABD matrix tells whether the stack is symmetric (no extension-bending coupling); each ply gets its material-axis stresses and a Tsai-Wu index, where 1 or more fails. Curvature is not applied and all plies share one material.
 
-Window → Results and plots → Linked plots builds panels from the active document's time histories (one panel per field, histories with a single step are ignored). The shared cursor range is the union of all curves' times, and Read at cursor interpolates every curve at that time and lists the values per panel. The panels are listed, not yet drawn side by side.
+Window → Results and plots → Linked plots opens an editable [grid of history plots](#compare-histories-in-linked-plots).
 
 Window → Solver and studies → Case readiness lists the items a problem type requires (materials, boundary conditions, loads). Tick the ones the case defines and Check names what is missing; typing a solver's supported features, one per line, also names the required items it does not declare. The check does not read the open case yet; ticking is manual.
 
-Window → Results and plots → Modal correlation takes two documents and the point fields in each that hold mode shapes (one field per mode; vector fields are flattened). Both sets must have the same number of values. The table is the MAC matrix (1 for the same shape up to scale and sign, near 0 for orthogonal ones) and the status lists greedy best matches above the threshold. A mode shape that is all zero is rejected.
+Window → Results and plots → Modal correlation compares mode shapes from two cases and plots complex spectra. See [Compare mode shapes and harmonic responses](#compare-mode-shapes-and-harmonic-responses).
 
-Window → Results and plots → Streamlines takes a vector point field, a seed line (start, end, count), a step length and a step limit. The field at a point is the inverse-distance average of the four nearest nodes, so lines are only as good as the nodal data. Integration is fixed-step RK4 and stops on leaving the mesh bounding box, at stagnation or at the step limit; the status counts lines per reason. The result is a new line document.
+Window → Results and plots → Streamlines creates a line document from a steady field or a recorded series. See [Inspect flow trajectories](#inspect-flow-trajectories).
 
 Window → Results and plots → Path probe takes polyline vertices (`x y [z]` per line), a scalar point field and a sample count. Samples are evenly spaced in arc length; the value is the inverse-distance average of the four nearest nodes (the node value itself on a node), so it is a nodal estimate, not an element interpolation. The reported distance to the nearest node shows how far a sample is from real data. Export CSV writes `s,value,distance_to_node`.
 
@@ -545,7 +697,24 @@ Window → Geometry → Shared topology merges nodes of the open documents withi
 
 **Window → Solver and studies → Solver deck** opens a keyword-deck inspector: *Open deck…* lists every `*KEYWORD` block with its parameters and line, shows the data lines of the selected block, names undefined references (a section pointing at a missing material, for example) and reports whether normalising the deck changes it. *Save normalised copy…* writes the canonical form. It reads and checks only; it does not edit the deck or run a solver.
 
-**Results → Tutorials** (the *Tutorials* dock) offers four short offline exercises: inspecting a plate, repairing a mesh, setting up a heat case and comparing a sensor with a simulation. Each starts on a disposable `tutorial-…` document, and a step completes when the model reaches its condition (a document opened, a command in the log, a selection set defined), so the ribbon, a shortcut or the console all count. The dock names the ribbon command for each step and explains a missing prerequisite. *Remove tutorial data* deletes only the tutorial documents. Progress is stored with the workspace, so a tutorial resumes after a restart (its disposable model is added again). The *Sample gallery* dock lists three generated models with a recorded result from a closed-form solution (a heated plate, a tip-loaded cantilever and channel flow), each with its expected point and cell counts, field range, dependencies and download size (none: nothing is downloaded); *Open*, *Verify the open copy* and *Reset to the original* work on the selected row (`gallery`). **Help → Diagnostic bundle…** previews everything a bundle would contain (application versions, the rendering backend, the number of documents and the commands taken with quoted names such as file paths replaced by a placeholder) before it writes a zip. The command log is added only when ticked and has home folders redacted. Model files and project data are never included. Recorded solver outputs, the sample gallery and automated visual checks are not built yet.
+### Replay an offline tutorial
+
+In **Results → Tutorials**, choose an exercise and select **Start**. Activate **Use step command** with Space or click it to invoke the listed desktop command. Ribbon actions and console commands count when they produce the same result on the tutorial document. A command name in a comment cannot complete a step.
+
+- For the plate, colour by block with `session.set_view(color_by="part:block")`, then measure an edge with `session.measure_nodes("distance", [0, 1])`.
+- For repair, run **Clean**, then use **Sets** to save a nonempty selection on the cleaned model.
+- For heat, choose a steady or transient heat problem and run **Preflight**. Inspect the reported issues. This offline exercise ends after validation and does not launch a solver.
+- For the sensor exercise, open a series, record a node history and import measurements. Alternatively, press **Use offline sensor data** at each step to load a three-step example, record node 1 and import a local CSV.
+
+The workspace remembers completed steps. **Remove tutorial data** removes only models created by the exercises and their selection sets. Start a new exercise in a disposable session if you want to keep an existing problem definition.
+
+### Check a recorded solver sample
+
+**Sample gallery** includes three closed-form examples and two bundled CalculiX 2.23 recordings. The heat transfer example opens the first increment at time 0.5 with temperature and flux. The static cantilever includes displacement, stress and strain. The **Source** column identifies each recording. Choose **Open**, **Verify the open copy** or **Reset to the original**. Reset discards edits to that sample. See the [offline examples notebook](../example/python/93_desktop_offline_examples.ipynb).
+
+The release workflow downloads each packaged GUI on a fresh Linux x86-64, macOS arm64 or Windows x86-64 runner. It extracts the archive into a path with spaces, checks launch permissions, opens a fresh window, loads the pipeline vocabulary and a CAD icon, and saves and reopens a linked heat-transfer study. It also checks that missing CadQuery disables solid creation while mesh tools remain available. The offscreen check verifies the VTK grid and temperature array without drawing to a GPU or generating a project thumbnail.
+
+**Help → Diagnostic bundle…** previews versions, rendering information and command counts before writing a ZIP. The optional command log redacts home folders. The bundle excludes model files and project data.
 
 **Results → Workflow** turns recorded commands into a reusable workflow. Select log lines and *Promote selected*: quoted document names become roles, and any step that needs an interactive pick is reported so a saved selection can be bound instead. List input files, one per line, and *Run on inputs*: each file replays in its own session, a failure stops only that file, and steps whose code, input geometry and provider version are unchanged come from the cache, so editing a late step reruns only the downstream work. *Export recipe…* writes a headless script and names the steps that still need the desktop. Conditional branches and per-part iteration are not implemented yet.
 

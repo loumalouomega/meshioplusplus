@@ -37,11 +37,17 @@ def _order(reference, mesh, entity):
     return order[np.searchsorted(ids[order], wanted)]
 
 
-def aligned_values(reference, mesh, field, component):
-    """Refuse changed coordinates or connectivity, even with matching IDs."""
+def aligned_nodes(reference, mesh):
+    """Indices into mesh in reference node order, checking IDs and coordinates."""
     points = _order(reference, mesh, "node")
     if not np.array_equal(reference.points, mesh.points[points]):
         raise ValueError("Different node coordinates. Map results to one mesh first.")
+    return points
+
+
+def aligned_values(reference, mesh, field, component):
+    """Refuse changed coordinates or connectivity, even with matching IDs."""
+    points = aligned_nodes(reference, mesh)
     cells = _order(reference, mesh, "cell")
     if len(reference.cells) != len(mesh.cells):
         raise ValueError("Different cell blocks")
@@ -57,6 +63,105 @@ def aligned_values(reference, mesh, field, component):
         offset += len(a)
     assoc, values = rd.field_values(mesh, field, component)
     return values[points if assoc == "point" else cells]
+
+
+def restart_order(cases, rule):
+    """Select one frame per physical time in segment order, then traverse time."""
+    if rule not in ("first", "last"):
+        raise ValueError("Choose first or last at duplicate restart times")
+    frames = {}
+    for case in cases:
+        if case.series is None:
+            raise ValueError(f"{case.name} is not a time series")
+        for step, t in enumerate(case.series.times):
+            if not np.isfinite(t):
+                raise ValueError("Restart timestamps must be finite")
+            if rule == "last" or t not in frames:
+                frames[float(t)] = (case, step)
+    return [(t, *frames[t]) for t in sorted(frames)]
+
+
+def _transfer(mesh, reference, values, method):
+    if method == "barycentric":
+        offsets, indices, weights, shape = mio.transfer_operator(
+            mesh, reference, mode=method, sparse=False, fallback_nearest=False
+        )
+        lengths = np.diff(offsets).astype(int)
+        owners = np.repeat(np.arange(shape[0]), lengths)
+        active = weights != 0
+        mapped = np.bincount(
+            owners[active],
+            weights[active] * values[indices[active]],
+            minlength=shape[0],
+        ).astype(float)
+        missing = lengths == 0
+        mapped[missing] = np.nan
+        return mapped, missing
+    if method != "conservative":
+        raise ValueError("Unknown transfer method")
+    sizes = np.cumsum([len(b) for b in mesh.cells])[:-1]
+    source = mio.Mesh(
+        mesh.points,
+        mesh.cells,
+        cell_data={
+            "response": list(np.split(values, sizes)),
+            "support": [np.ones(len(b)) for b in mesh.cells],
+        },
+    )
+    target = mio.Mesh(reference.points, reference.cells)
+    out = mio.conservative_interpolate(
+        source, target, arrays=["response", "support"], default_value=np.nan
+    )
+    mapped = np.concatenate(out.cell_data["response"]).astype(float)
+    missing = ~np.isclose(np.concatenate(out.cell_data["support"]), 1.0)
+    mapped[missing] = np.nan
+    return mapped, missing
+
+
+def recorded_values(reference, mesh, field, component, method=None, record=None):
+    """Exact ID alignment first. Opted-in maps never extrapolate missing values."""
+    try:
+        return aligned_values(reference, mesh, field, component)
+    except ValueError as exc:
+        if not method or "Duplicate" in str(exc):
+            raise
+    assoc, values = rd.field_values(mesh, field, component)
+    entity = "node" if assoc == "point" else "cell"
+    expected = "barycentric" if entity == "node" else "conservative"
+    if method != expected:
+        raise ValueError(f"Choose {expected} transfer for {entity} results")
+    mapped, missing = _transfer(mesh, reference, values, method)
+    if record is not None:
+        restored, _ = _transfer(reference, mesh, mapped, method)
+        valid = np.isfinite(restored) & np.isfinite(values)
+        error = (
+            float(np.max(np.abs(restored[valid] - values[valid])))
+            if valid.any()
+            else None
+        )
+        record.update(
+            transfer=method,
+            unmatched=rd.entity_ids(reference, entity)[missing].tolist(),
+            round_trip_max=error,
+            round_trip_samples=int(valid.sum()),
+        )
+    return mapped
+
+
+def source_mesh(session, source):
+    case = session.documents.get(source["name"])
+    if case is None or case.doc_id != source["id"]:
+        raise ValueError("The original document is no longer open")
+    if "step" not in source:
+        return case, case.mesh
+    if case.series is None:
+        raise ValueError(
+            "This project stores a snapshot. Rebuild the envelope from the original series."
+        )
+    time, mesh = case.series[source["step"]]
+    if float(time) != source["time"]:
+        raise ValueError("The source time changed")
+    return case, mesh
 
 
 def _exposure(results, previous, values, start, end, limit):
@@ -84,7 +189,15 @@ def _exposure(results, previous, values, start, end, limit):
 
 
 def reduce_frames(
-    reference, frames, field, component, limit, series, progress, cancelled
+    reference,
+    frames,
+    field,
+    component,
+    limit,
+    series,
+    progress,
+    cancelled,
+    transfer=None,
 ):
     """Keep the first source on ties and count every finite observation."""
     if limit is not None and not np.isfinite(limit):
@@ -111,9 +224,20 @@ def reduce_frames(
         try:
             if components != rd.field_components(mesh, field):
                 raise ValueError("Field component count changed")
-            values = aligned_values(reference, mesh, field, component)
+            values = recorded_values(
+                reference, mesh, field, component, transfer, source
+            )
         except (KeyError, ValueError) as exc:
             raise ValueError(f"Source {i} ({source['name']}): {exc}") from exc
+        if transfer:
+            coverage = results.setdefault(
+                "unmapped_samples", np.zeros(size, dtype=np.int64)
+            )
+            if source.get("unmatched"):
+                entity = "node" if field.startswith("point:") else "cell"
+                coverage += np.isin(
+                    rd.entity_ids(reference, entity), source["unmatched"]
+                )
         valid = np.isfinite(values)
         for key, better in (
             ("minimum", values < results["minimum"]),

@@ -120,3 +120,76 @@ def test_dock_runs_the_migration_and_event_checks(qtbot):
     dock.table.selectRow(0)
     assert dock.check_migration() is True
     assert dock.check_events() is True and "event(s)" in dock.status.text()
+
+
+def test_workspace_preview_and_form(qtbot, tmp_path):
+    import runpy
+
+    from meshioplusplus_gui.ui.extension_dock import ExtensionDock
+    from PySide6.QtWidgets import QDoubleSpinBox, QLabel, QMainWindow, QPushButton
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    dock = ExtensionDock(win)
+    path, _ = dock.write_example(tmp_path)
+    build = runpy.run_path(path)["build"]
+    reg = dock.registry
+    example = reg.load(build)
+    example.enabled = False
+    example.workspace_changes = ("Show tools panel",)
+    reg.register(
+        DesktopExtension(
+            "alpha",
+            "1",
+            commands={"example_extension.scale": print},
+            shortcuts={"Ctrl+Alt+S": "other"},
+        )
+    )
+    dock.refresh()
+    dock.table.selectRow(1)
+    assert not example.enabled
+    assert "Show tools panel" in dock.preview.text()
+    assert "also owned by alpha" in dock.preview.text()
+    assert "Ctrl+Alt+S shared by alpha" in dock.preview.text()
+    assert dock.table.item(1, 6).text() == "PySide6"
+    assert dock.table.item(1, 7).text() == path
+    assert "factory + registration" in dock.table.item(1, 8).text()
+    assert reg.startup_ms[example.name] >= 0
+    assert dock.set_enabled(True)
+    form = example.docks["example_extension.form"](win)
+    form.findChild(QDoubleSpinBox).setValue(2.5)
+    button = form.findChild(QPushButton)
+    assert not button.icon().isNull()
+    button.click()
+    assert "[2.5, 5.0, 7.5]" in [label.text() for label in form.findChildren(QLabel)]
+    dock.set_enabled(False)
+    assert [ext.name for ext in reg.active_extensions()] == ["alpha"]
+    assert dock.status.text() == "No conflicts"
+
+
+def test_reopen_saved_settings(qtbot, tmp_path):
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.extension_dock import ExtensionDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = ExtensionDock(win)
+    assert dock.reopen_safe() is None
+    reg = dock.registry
+    reg.register(_ext("first", {"Ctrl+K": "run"}))
+    reg.register(_ext("second", {"Ctrl+K": "other"}, False))
+    stored = {"first": {"k": 2}, "second": {"k": 3}, "absent": {"tags": ["x"]}}
+    reg.load_project_plugin_settings(stored)
+    win.session.save_project(str(tmp_path / "study"))
+    reg.stored_settings["first"] = {"k": 99}
+    safe = dock.reopen_safe()
+    assert safe is not None, dock.status.text()
+    assert safe.extensions.safe_mode
+    assert safe.extensions.load(lambda: pytest.fail("factory executed")) is None
+    assert safe.extensions.stored_settings == stored
+    assert reg.stored_settings["first"]["k"] == 99
+    safe.close()
+    win.session.open_project(str(tmp_path / "study"))
+    assert reg.stored_settings == stored

@@ -149,7 +149,12 @@ class MainWindow(QMainWindow):
     """
 
     def __init__(
-        self, session: Optional[Session] = None, *, persist_workspace: bool = False
+        self,
+        session: Optional[Session] = None,
+        *,
+        persist_workspace: bool = False,
+        safe_mode: bool = False,
+        render_window=None,
     ):
         super().__init__()
         self.setWindowTitle("meshio++")
@@ -172,6 +177,10 @@ class MainWindow(QMainWindow):
         #: (tests, CI) has nobody to answer.
         self.confirm_close = QApplication.platformName() not in ("offscreen", "minimal")
         self.session = session or Session()
+        if safe_mode:
+            from ..automation import ExtensionRegistry
+
+            self.extensions = ExtensionRegistry(safe_mode=True)
         self._busy = False
         self._last_query_cell = None
         self._last_hit = None
@@ -181,7 +190,7 @@ class MainWindow(QMainWindow):
         self._bridge.finished.connect(self._on_finished)
         self.session.subscribe(lambda event, name: self._bridge.event.emit(event, name))
 
-        self.vtk_widget = QVTKRenderWindowInteractor(self)
+        self.vtk_widget = QVTKRenderWindowInteractor(self, rw=render_window)
         self.vtk_widget.setAccessibleName("3D mesh viewport")
         self.scene = Scene(self.session)
         self.scene.overlay_changed = self.vtk_widget.update
@@ -768,6 +777,7 @@ class MainWindow(QMainWindow):
 
         file_menu = self.menuBar().addMenu("&File")
         action(file_menu, "open", "&Open...", self._open_dialog, QKeySequence.Open)
+        action(file_menu, "field_units", "Field units and axes...", self._field_units)
         action(file_menu, "series", "Open &series...", self._open_series_dialog)
         action(file_menu, "open_project", "Open &project...", self._open_project_dialog)
         self.recent_menu = file_menu.addMenu("Open &recent")
@@ -977,7 +987,7 @@ class MainWindow(QMainWindow):
                     ),
                     "brush": "click selects cells within a radius; shift adds",
                     "handles": (
-                        "drag the size-field sources, streamline seed ends and "
+                        "drag path vertices, size-field sources, streamline seed ends and "
                         "sketch points of the docks that are open"
                     ),
                     "lasso": (
@@ -2038,9 +2048,13 @@ class MainWindow(QMainWindow):
 
     def _grab_handle(self, x, y):
         """The ``(dock, handle)`` of the draggable point nearest display
-        ``(x, y)`` among the open docks that offer some (the size-field
-        sources and the streamline seed ends), or ``None``."""
-        for dock in (self.size_field_dock, self.streamline_dock, self.sketch_dock):
+        ``(x, y)`` among the open docks, or ``None``."""
+        for dock in (
+            self.probe_dock,
+            self.size_field_dock,
+            self.streamline_dock,
+            self.sketch_dock,
+        ):
             if not dock.isHidden():  # only docks the user has open
                 handle = dock.grab_source(x, y)
                 if handle is not None:
@@ -2900,6 +2914,22 @@ class MainWindow(QMainWindow):
         self._render()
 
     # -- dialogs --------------------------------------------------------------------
+    def _field_units(self):
+        from .field_units_dialog import FieldUnitsDialog
+
+        doc = self.session.document()
+        if doc is None:
+            self.statusBar().showMessage("Open a result first")
+            return
+        dialog = FieldUnitsDialog(doc, self)
+        if dialog.exec():
+            self.run_command(
+                call_text(
+                    "session", "set_field_units", dialog.definitions, document=doc.name
+                ),
+                False,
+            )
+
     def _open_dialog(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Open mesh")
         self._open_paths(paths)

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from .. import accessibility, large_models, signal_analysis, size_field
 from .appearance import colour_strip
+from .history_preview import HistoryPreview
 from .parameter_help import action_icon, group, parameter
 from .tool_panels import section
 
@@ -78,6 +79,7 @@ class AnalysisDock(QDockWidget):
         self.run_signal = QPushButton("Analyse")
         self.run_signal.clicked.connect(self.analyse)
         layout.addWidget(self.run_signal)
+        self._spectral_controls(layout)
         controls = section(layout, "Alignment, smoothing and uncertainty")
         form = QFormLayout()
         controls.addLayout(form)
@@ -122,25 +124,218 @@ class AnalysisDock(QDockWidget):
         controls.addWidget(self.sync_button)
         controls.addWidget(self.smooth_button)
         controls.addWidget(self.detrend_button)
+        self.history_preview = HistoryPreview(self)
+        section(layout, "Preview history changes").addWidget(self.history_preview)
         self.signal_out = _label()
         layout.addWidget(self.signal_out)
         layout.addStretch(1)
+
+    def _spectral_controls(self, layout):
+        panel = section(layout, "Frequency analysis")
+        form = QFormLayout()
+        panel.addLayout(form)
+        self.spectral_kind = QComboBox()
+        self.spectral_kind.setAccessibleName("Spectral estimate")
+        self.spectral_kind.addItem("Peak amplitude", "amplitude")
+        self.spectral_kind.addItem("Power spectral density", "psd")
+        self.spectral_kind.addItem("Spectrogram", "spectrogram")
+        self.spectral_kind.addItem("Channel comparison", "transfer")
+        parameter(form, "Estimate", self.spectral_kind)
+        self.comparison_view = QComboBox()
+        self.comparison_view.setAccessibleName("Channel comparison quantity")
+        self.comparison_view.addItems(
+            ["Transfer gain", "Transfer phase (°)", "Coherence", "Cross-correlation"]
+        )
+        parameter(
+            form,
+            "Comparison",
+            self.comparison_view,
+            "Compare with supplies the input. History is the output.",
+        )
+        self.excitation_floor = QDoubleSpinBox()
+        self.excitation_floor.setAccessibleName("Minimum relative excitation power")
+        self.excitation_floor.setRange(-180, -0.01)
+        self.excitation_floor.setValue(-80)
+        self.excitation_floor.setSuffix(" dB")
+        parameter(
+            form,
+            "Power floor",
+            self.excitation_floor,
+            "Relative to the strongest excitation bin.",
+        )
+        self.taper = QComboBox()
+        self.taper.setAccessibleName("FFT window")
+        self.taper.addItems(["hann", "rectangular"])
+        parameter(form, "Window", self.taper)
+        self.segment = QSpinBox()
+        self.segment.setRange(0, 2_000_000_000)
+        self.segment.setSpecialValueText("Automatic")
+        self.segment.setAccessibleName("Samples per segment")
+        parameter(form, "Samples per segment", self.segment)
+        self.overlap = QSpinBox()
+        self.overlap.setRange(0, 99)
+        self.overlap.setValue(50)
+        self.overlap.setSuffix("%")
+        self.overlap.setAccessibleName("Segment overlap")
+        parameter(form, "Overlap", self.overlap)
+        self.spectral_button = QPushButton("Plot spectrum")
+        self.spectral_button.clicked.connect(self.plot_spectrum)
+        panel.addWidget(self.spectral_button)
+        self.spectral_out = _label()
+        panel.addWidget(self.spectral_out)
+        self.spectral_panel = panel
+        self.spectral_canvas = None
+        for box in (
+            self.curve,
+            self.reference,
+            self.spectral_kind,
+            self.taper,
+            self.comparison_view,
+        ):
+            box.currentIndexChanged.connect(self._clear_spectrum)
+        for spin in (self.segment, self.overlap, self.excitation_floor):
+            spin.valueChanged.connect(self._clear_spectrum)
+        self._clear_spectrum()
+
+    def _clear_spectrum(self):
+        segmented = self.spectral_kind.currentData() != "amplitude"
+        paired = self.spectral_kind.currentData() == "transfer"
+        self.comparison_view.setEnabled(paired)
+        self.excitation_floor.setEnabled(paired)
+        self.segment.setEnabled(segmented)
+        self.overlap.setEnabled(segmented)
+        self.spectral_out.clear()
+        if self.spectral_canvas is not None:
+            self.spectral_canvas.figure.clear()
+            self.spectral_canvas.hide()
+
+    def plot_spectrum(self):
+        """Use the original sample clock. Never interpolate over a gap for FFT."""
+        self._clear_spectrum()
+        try:
+            doc = self.window.session._require(None)
+            history = next(
+                c for c in doc.histories if c["label"] == self.curve.currentText()
+            )
+            kind = self.spectral_kind.currentData()
+            excitation = None
+            if kind == "transfer":
+                reference = next(
+                    (
+                        c
+                        for c in doc.histories
+                        if c["label"] == self.reference.currentText()
+                        and c is not history
+                    ),
+                    None,
+                )
+                if reference is None:
+                    raise ValueError(
+                        "choose a different input history under Compare with"
+                    )
+                excitation = (reference["times"], reference["values"])
+            result = signal_analysis.spectral_estimate(
+                history["times"],
+                history["values"],
+                kind,
+                window=self.taper.currentText(),
+                segment=self.segment.value(),
+                overlap=self.overlap.value(),
+                excitation=excitation,
+                power_floor=10 ** (self.excitation_floor.value() / 10),
+            )
+        except (StopIteration, ValueError, RuntimeError, KeyError) as exc:
+            self.spectral_out.setText(
+                f"Cannot plot spectrum: {exc or 'choose a plotted history'}"
+            )
+            return None
+        if self.spectral_canvas is None:
+            from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+            from matplotlib.figure import Figure
+
+            self.spectral_canvas = FigureCanvasQTAgg(
+                Figure(figsize=(4, 3), layout="constrained")
+            )
+            self.spectral_canvas.setAccessibleName("Frequency analysis plot")
+            self.spectral_canvas.setMinimumHeight(210)
+            self.spectral_panel.addWidget(self.spectral_canvas)
+        fig = self.spectral_canvas.figure
+        axis = fig.subplots()
+        f, y = result["frequency"], result["values"]
+        comparison = ""
+        if kind == "transfer":
+            comparison = self._plot_comparison(axis, result)
+        elif kind == "spectrogram":
+            centres = result["centres"]
+            hop = (result["segment"] - result["overlap"]) / result["rate"]
+            extent = (
+                centres[0] - hop / 2,
+                centres[-1] + hop / 2,
+                -f[1] / 2,
+                f[-1] + f[1] / 2,
+            )
+            image = axis.imshow(
+                y.T,
+                origin="lower",
+                aspect="auto",
+                interpolation="nearest",
+                extent=extent,
+            )
+            axis.set(xlabel="Time (s)", ylabel="Frequency (Hz)")
+            fig.colorbar(image, ax=axis, label="PSD (units²/Hz)")
+        else:
+            axis.plot(f, y)
+            axis.set(
+                xlabel="Frequency (Hz)",
+                ylabel="Peak amplitude" if kind == "amplitude" else "PSD (units²/Hz)",
+            )
+        scale = "coherent gain" if kind == "amplitude" else "window energy, units²/Hz"
+        self.spectral_out.setText(
+            f"{result['rate']:.8g} Hz sampling · {f[1]:.6g} Hz bins · {result['window']} · "
+            f"{len(result['centres'])} frames of {result['segment']} samples · "
+            f"{result['overlap']} shared · {result['unused']} unused · "
+            f"one-sided, frame mean removed, {scale}{comparison}"
+        )
+        self.spectral_canvas.show()
+        self.spectral_canvas.draw_idle()
+        return result
+
+    def _plot_comparison(self, axis, result):
+        view = self.comparison_view.currentText()
+        if view == "Cross-correlation":
+            axis.plot(result["delays"], result["correlation"])
+            axis.set_xlabel("Output delay (s)")
+        else:
+            if view == "Coherence":
+                values = result["coherence"]
+                axis.set_ylim(-0.02, 1.02)
+            elif view == "Transfer gain":
+                values = np.abs(result["transfer"])
+            else:
+                values = np.angle(result["transfer"], deg=True)
+            axis.plot(result["frequency"], values, ".-", markersize=3)
+            axis.set_xlabel("Frequency (Hz)")
+        axis.set_ylabel(view)
+        lo, hi = result["coverage"]
+        bands = ", ".join(
+            f"{a:g}–{b:g}" if a != b else f"{a:g}" for a, b in result["bands"]
+        )
+        weak = np.count_nonzero(~result["valid"])
+        return (
+            f" · {self.reference.currentText()} → {self.curve.currentText()} · "
+            f"{result['samples']} samples from {lo:g} to {hi:g} s · "
+            f"low excitation at {weak} bins · valid input bands (Hz) {bands or 'none'}"
+        )
 
     def derive(self, kind):
         """Add a smoothed or detrended copy of the chosen history to the plot."""
         try:
             doc = self.window.session._require(None)
             a = next(c for c in doc.histories if c["label"] == self.curve.currentText())
-            v = np.asarray(a["values"], float)
-            if kind == "smooth":
-                w = self.smoothing_width.value()
-                if len(v) < w:
-                    raise ValueError(f"the history has fewer than {w} samples")
-                out = signal_analysis.moving_average(v, w)
-                label = f"{a['label']} (smoothed {w})"
-            else:
-                out = signal_analysis.detrend(v)
-                label = f"{a['label']} (detrended)"
+            curve = signal_analysis.transform_history(
+                a, kind, width=self.smoothing_width.value()
+            )
+            label = curve["label"]
         except (StopIteration, ValueError, RuntimeError, KeyError) as exc:
             self.signal_out.setText(
                 f"Cannot derive: {exc or 'choose a plotted history'}"
@@ -149,8 +344,6 @@ class AnalysisDock(QDockWidget):
         if any(c.get("label") == label for c in doc.histories):
             self.signal_out.setText(f"{label} already exists")
             return None
-        curve = dict(a, label=label, values=out.tolist(), times=list(a["times"]))
-        curve.pop("observed", None)
         doc.histories.append(curve)
         self.window.session._emit("probe", doc.name)
         self.signal_out.setText(f"Added {label}")
@@ -172,27 +365,17 @@ class AnalysisDock(QDockWidget):
             )
             if b is None:
                 raise ValueError("choose a second history to compare with")
-            dt = self._step(a["times"])
-            _, v = signal_analysis.resample(a["times"], a["values"], dt)
-            _, w = signal_analysis.resample(b["times"], b["values"], dt)
-            n = min(len(v), len(w))
-            shift = signal_analysis.lag(v[:n], w[:n], dt)
+            curve = signal_analysis.transform_history(b, "align", target=a)
+            shift = -curve["transform"]["offset"]
         except (StopIteration, ValueError, RuntimeError, KeyError) as exc:
             self.signal_out.setText(
                 f"Cannot align: {exc or 'choose a plotted history'}"
             )
             return None
-        label = f"{b['label']} (aligned by {-shift:g})"
+        label = curve["label"]
         if any(c.get("label") == label for c in doc.histories):
             self.signal_out.setText(f"{label} already exists")
             return None
-        curve = dict(
-            b,
-            label=label,
-            times=[t - shift for t in b["times"]],
-            values=list(b["values"]),
-        )
-        curve.pop("observed", None)
         doc.histories.append(curve)
         self.window.session._emit("probe", doc.name)
         self.signal_out.setText(f"Added {label}: {b['label']} lagged by {shift:g}")
@@ -262,7 +445,20 @@ class AnalysisDock(QDockWidget):
             label = f"{c['label']} (synchronised by {r['offset']:g})"
             if any(h.get("label") == label for h in doc.histories):
                 continue
-            curve = dict(c, label=label, times=[float(t) for t in r["shifted_times"]])
+            curve = dict(
+                c,
+                label=label,
+                times=r["shifted_times"].tolist(),
+                values=list(c["values"]),
+                transform=dict(
+                    kind="align",
+                    source=c["label"],
+                    target=a["label"],
+                    offset=r["offset"],
+                    original_times=r["times"].tolist(),
+                    window=r["window"],
+                ),
+            )
             curve.pop("observed", None)
             doc.histories.append(curve)
             added.append(label)
@@ -279,17 +475,19 @@ class AnalysisDock(QDockWidget):
             names = [c["label"] for c in doc.histories if "label" in c]
         except Exception:
             names = []
+        self.history_preview.reset_columns(names)
         for box in (self.curve, self.reference):
+            current = box.currentText()
             box.clear()
             box.addItems(names)
+            if current in names:
+                box.setCurrentText(current)
 
     def analyse(self):
         try:
             doc = self.window.session._require(None)
             a = next(c for c in doc.histories if c["label"] == self.curve.currentText())
-            t, v = signal_analysis.resample(
-                a["times"], a["values"], self._step(a["times"])
-            )
+            t, v = a["times"], np.asarray(a["values"], float)
             rep = signal_analysis.sampling_report(a["times"])
             lines = [
                 f"Sampling: {rep['samples']} samples, "
@@ -299,9 +497,11 @@ class AnalysisDock(QDockWidget):
                     else f"irregular, gaps after {rep['gaps']}"
                 )
             ]
-            lines += [
-                f"Dominant frequency: {signal_analysis.dominant_frequency(t, signal_analysis.detrend(v)):g}"
-            ]
+            if rep["fft_ready"]:
+                peak = signal_analysis.dominant_frequency(t, signal_analysis.detrend(v))
+                lines.append(f"Dominant frequency: {peak:g} Hz")
+            else:
+                lines.append("FFT withheld until the sampling clock is uniform.")
             b = next(
                 (
                     c
@@ -311,18 +511,29 @@ class AnalysisDock(QDockWidget):
                 None,
             )
             if b is not None:
-                _, w = signal_analysis.resample(
-                    b["times"], b["values"], self._step(a["times"])
-                )
-                n = min(len(v), len(w))
-                m = signal_analysis.fit_metrics(w[:n], v[:n])
-                lag = signal_analysis.lag(w[:n], v[:n], self._step(a["times"]))
+                from ..observations import compare_histories
+
+                match = compare_histories(a, b)
+                valid = np.isfinite(match["residual"])
+                measured = match["reference"][valid]
+                predicted = match["prediction"][valid]
+                m = signal_analysis.fit_metrics(measured, predicted)
+                lag = "unavailable"
+                if (
+                    valid.sum() > 1
+                    and signal_analysis.sampling_report(match["times"][valid])[
+                        "uniform"
+                    ]
+                    and np.ptp(measured)
+                    and np.ptp(predicted)
+                ):
+                    lag = f"{signal_analysis.lag(measured, predicted, self._step(match['times'][valid])):g}"
                 lines.append(
-                    f"RMSE {m['rmse']:g}, bias {m['bias']:g}, R² {m['r2']:g}, lag {lag:g}"
+                    f"RMSE {m['rmse']:g}, bias {m['bias']:g}, R² {m['r2']:g}, lag {lag}"
                 )
                 if self.sigma.value() > 0:
                     wm = signal_analysis.weighted_fit_metrics(
-                        w[:n], v[:n], sigma=self.sigma.value()
+                        measured, predicted, sigma=self.sigma.value()
                     )
                     lines.append(
                         f"Weighted RMSE {wm['rmse']:g}, chi² {wm['chi2']:g} "
