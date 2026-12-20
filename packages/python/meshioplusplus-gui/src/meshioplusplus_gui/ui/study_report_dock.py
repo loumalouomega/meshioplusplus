@@ -49,6 +49,10 @@ class StudyReportDock(QDockWidget):
         tabs = QTabWidget(self)
         tabs.addTab(self._build_study_tab(), "Parameter Study")
         tabs.addTab(self._build_report_tab(), "Report Builder")
+        from .review_tab import ReviewTab
+
+        self.review = ReviewTab(session, parent)
+        tabs.addTab(self.review, "Review")
         self.setWidget(tabs)
         if self.study is not None:
             self.refresh_study()

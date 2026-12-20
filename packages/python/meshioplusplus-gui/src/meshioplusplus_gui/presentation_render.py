@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import subprocess
 from copy import copy
@@ -11,6 +10,7 @@ from dataclasses import asdict, replace
 import numpy as np
 
 from .presentation_tracks import frame_key, pending_frames, record_frame
+from .workflow import result_digest
 
 PROPERTIES = (
     "zoom",
@@ -32,25 +32,6 @@ EXTRAS = (
     "orthographic",
     "scale_bar",
 )
-
-
-def _digest(mesh):
-    from .workflow import mesh_digest
-
-    digest = hashlib.sha256(mesh_digest(mesh).encode())
-    for group, fields in enumerate((mesh.point_data, mesh.cell_data)):
-        digest.update(str(group).encode())
-        for name, data in sorted(fields.items()):
-            digest.update(name.encode())
-            for values in (data if isinstance(data, list) else [data]):
-                array = np.ascontiguousarray(values)
-                digest.update(str((array.dtype, array.shape)).encode())
-                digest.update(
-                    repr(array.tolist()).encode()
-                    if array.dtype.hasobject
-                    else array.tobytes()
-                )
-    return digest.hexdigest()
 
 
 def bind_plan(session, plan, size):
@@ -101,7 +82,7 @@ def bind_plan(session, plan, size):
                         if doc is active and "result_time" in s
                         else doc.mesh
                     )
-                    cache[key] = _digest(mesh)
+                    cache[key] = result_digest(mesh)
                 source["meshes"][name] = cache[key]
             s["source"] = source
         entry["key"] = frame_key(s)

@@ -1499,20 +1499,11 @@ Take a revised CAD part through boundary checks, refinement and verification of 
   - **20.7.2** Plot changes against characteristic size `h` over `mesh_convergence_estimate`, add solver-tolerance floor checks, and embed the admissibility diagnostics (oscillation, unequal refinement, solver tolerance limits) in `EngineeringReport`.
 - **Done when.** A manufactured quadratic error recovers order two on three uniformly refined grids, tracks support coverage across refinements, and renders a convergence plot; an oscillatory sequence shows a warning and no confidence bound.
 
-### 20.8 Review packages and sign-off **M**
-
-- **State today.** `reports.py` (`EngineeringReport`, `ComparisonResult`) produces HTML reports and PNG sequences, `diagnostics_bundle.py` already redacts absolute paths, and the project stores views and measurements. A reviewer still needs pinned findings that can be re-evaluated after the study changes.
-- **Steps.**
-  - **20.8.1** Pin a discussion to an entity, frame and camera. Save expected bounds, actual values, units, evidence and reviewer disposition in a portable review file, redacting absolute paths on export (reusing `diagnostics_bundle.py`'s redaction rules).
-  - **20.8.2** Re-evaluate pins after a rerun, distinguishing changed evidence, missing references and resolved issues. Generate a static review index with thumbnails, CSV links and a checksummed manifest.
-- **Done when.** Reopen a package offline, jump to the failed frame and compare its evidence with a rerun. A changed input invalidates the previous approval even when the displayed value rounds identically.
-
-
 ### Native GUI pre- and post-processing workflows {#native-gui}
 
 See the [desktop workflow gallery](./gui-gallery.md) for the controls available today, including [workspace profiles and command discovery](./gui-gallery.md#group-1). The goal is to take a model from its first sketch to a reproducible engineering decision in the [native PySide application](./gui.md). A useful first exercise is a mounting plate with a loaded bore. Change the hole spacing, remesh only the affected area, rerun a recorded case and locate the element behind a changed stress peak. A second exercise follows a temperature sensor through a transient channel calculation.
 
-Items 20.1–20.8 above own physical units, revision correspondence, coverage checks, remeshed envelopes, section equilibrium, result layers, convergence and review packages. Reuse those decisions in 20.9–20.45 below, which extend the current ribbon, CAD history, selection sets, playback, line probes, group histories and [measurement comparisons](./gui.md#compare-simulation-and-measurements). Effort estimates describe the proposed work. Release dates remain open.
+The engineering items above cover physical units, revision correspondence, coverage checks, remeshed envelopes, section equilibrium, result layers and convergence. Reuse those decisions and the [review packages](./gui.md#review-a-result-or-limit-occurrence) in the workflows below, which extend the current ribbon, CAD history, selection sets, playback, line probes, group histories and [measurement comparisons](./gui.md#compare-simulation-and-measurements). Effort estimates describe the proposed work. Release dates remain open.
 
 | Workflow | Open groups | First useful result |
 | --- | --- | --- |
@@ -1522,7 +1513,6 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 | Physics and assignments | [20.24](#gui-problem-type-and-solver-capability-editor) · [20.25](#gui-material-curves-and-orientation-fields) · [20.26](#gui-beams-shells-and-laminate-layups) · [20.27](#gui-load-paths-time-functions-and-combinations) · [20.28](#gui-connections-and-fastener-definitions) · [20.29](#gui-thermal-and-flow-case-preparation) | Inspect the physical effect of a section, a load schedule and a connection. |
 | Solvers and studies | [20.30](#gui-solver-deck-inspection-and-round-trips) · [20.31](#gui-run-orchestration-and-diagnostic-navigation) · [20.32](#gui-design-exploration-and-uncertainty) | Trace a solver warning to its model object and retry only affected cases. |
 | Field and spatial analysis | [20.33](#gui-field-expressions-and-derived-data-dependencies) · [20.34](#gui-integration-points-and-stress-recovery) · [20.36](#gui-flow-exploration-and-transport) | Resolve a discontinuity or interrogate a moving probe at its source. |
-| Signals and presentation | [20.40](#gui-transient-events-and-acceptance-limits) | Explain a limit crossing with linked figures and a reproducible sequence. |
 | Scale and maintainability | [20.42](#gui-large-models-and-progressive-loading) · [20.43](#gui-reusable-workflows-and-guided-automation) | Replay a large case with bounded resources, then teach the same workflow offline. |
 
 **Shared implementation and test approach.** Paths below are relative to `packages/python/meshioplusplus-gui/src/meshioplusplus_gui/`. Start with a small failing example in `tests/python/test_gui_*.py` based on the group's exit criterion. Keep calculations testable without Qt and route edits through logged session commands. Exercise preview, cancellation, undo and replay where applicable. Round-trip persistent state through a project. Check the interaction in Qt and document it in the [desktop guide](./gui.md) with a reproducible graphical example.
@@ -1811,13 +1801,6 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 - **Steps.**
   - **20.36.5** Add linked vorticity and vortex-criterion views when §15.7 is available. Preserve the velocity association, derivative method and missing boundary support.
 - **Done when.** A uniform flow produces straight tracks with known transit times. In a rotating field the expected circular path closes within tolerance and a particle leaving the domain records the correct exit patch.
-
-### 20.40 Transient events and acceptance limits **M** {#gui-transient-events-and-acceptance-limits}
-
-- **State today.** `events.py` — Limits with hysteresis, minimum duration and interpolation convention, episode detection that splits at data gaps and marks unresolved ends, any/all/sequence rules with earliest and governing sources, occurrence navigation and a CSV table exist, with an Events dock (`ui/events_dock.py`) for limits, occurrence list, seeking, stepping and export ([guide](./gui.md#limit-episodes-and-events)). The [event strip](./gui-gallery.md#group-33) supports selected cell histories, saved limits, source navigation, padded playback ranges and report notes. Envelopes (`envelope.py`) track governing steps and exposure.
-- **Steps.**
-  - **20.40.4** Connect the selected occurrence to the review package when §20.8 is available. Preserve source identifiers and unresolved intervals.
-- **Done when.** A noisy pulse crossing a limit repeatedly produces one episode under hysteresis. A missing interval splits the event, and seeking each occurrence opens its recorded source.
 
 ### 20.42 Large models and progressive loading **XL** {#gui-large-models-and-progressive-loading}
 

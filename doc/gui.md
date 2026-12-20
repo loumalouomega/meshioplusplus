@@ -378,6 +378,16 @@ result = session.envelope("point:Temperature", documents=["Inlet", "Centre", "Ou
 source = session.governing_source(905, "maximum", open_source=True)
 ```
 
+### Review a result or limit occurrence
+
+Colour the active document by a point or cell result. Open **Studies & Reports → Review**, enter the displayed node or cell ID, a lower or upper bound (or both), the unit and a discussion note. Choose **Pin active result** to record the full-precision sample, physical time, zero-based frame, camera and a PNG of the model with the selected entity marked. The unit is a label and does not convert values.
+
+For a time history, select an occurrence in **Limit events** and choose **Pin for review** on the playback toolbar. The pin records the governing peak, contributing sources, available entity IDs, threshold settings, entry and exit details, and unresolved intervals. A series supplies the frame nearest the peak time. A standalone history keeps its sample index with the current mesh snapshot.
+
+Select a pin, edit the discussion or disposition, and choose **Update decision**. **Save review** writes a ZIP containing the review data, frame images, CSV, a static HTML index and a checksum manifest. Absolute paths in text are redacted. Inspect the images and notes for sensitive model information before sharing. Checksums detect damaged files and do not authenticate the reviewer.
+
+**Open review** checks the package and adds its pins without needing a solver or the original mesh. Extract the archive and open `index.html` for the static view. With the original document open, **Jump to frame** restores the step, field, entity and camera. Activate a rerun and choose **Compare active case** to compare the same sample. Changed inputs or evidence, missing references and a formerly out-of-bounds sample now within limits clear the previous decision. A resolved sample says nothing about other times or locations. For event pins, recreate the matching histories before comparison. Pin the new evidence before approving a revision. See the [heat-transfer example](../example/python/94_desktop_review.ipynb).
+
 ### Limit episodes and events
 
 A history that hovers around a limit is easier to review as episodes than as raw samples. `session.history_events` scans the plotted simulated histories (never measured curves) for stretches beyond an upper, lower or band limit. Hysteresis keeps a noisy pulse as one episode: it ends only after the value returns by that distance inside the limit. A minimum duration drops short episodes. Linear interpolation places entry and exit between samples, while hold uses the sample times.

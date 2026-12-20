@@ -303,6 +303,7 @@ def sensor_example(session, progress):
         series = SensorSeries(progress.tutorial)
         doc = session.add(series[0][1], "tutorial-sensor")
         doc.series = series
+        doc.saved = doc.mesh
         doc.tutorial_key = "sensor"
         progress.document_id = doc.doc_id
         session.set_step(0)
