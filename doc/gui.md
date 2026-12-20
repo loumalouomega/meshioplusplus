@@ -641,7 +641,22 @@ Window → Geometry → Shared topology merges nodes of the open documents withi
 
 **Window → Solver and studies → Solver deck** opens a keyword-deck inspector: *Open deck…* lists every `*KEYWORD` block with its parameters and line, shows the data lines of the selected block, names undefined references (a section pointing at a missing material, for example) and reports whether normalising the deck changes it. *Save normalised copy…* writes the canonical form. It reads and checks only; it does not edit the deck or run a solver.
 
-**Results → Tutorials** (the *Tutorials* dock) offers four short offline exercises: inspecting a plate, repairing a mesh, setting up a heat case and comparing a sensor with a simulation. Each starts on a disposable `tutorial-…` document, and a step completes when the model reaches its condition (a document opened, a command in the log, a selection set defined), so the ribbon, a shortcut or the console all count. The dock names the ribbon command for each step and explains a missing prerequisite. *Remove tutorial data* deletes only the tutorial documents. Progress is stored with the workspace, so a tutorial resumes after a restart (its disposable model is added again). The *Sample gallery* dock lists three generated models with a recorded result from a closed-form solution (a heated plate, a tip-loaded cantilever and channel flow), each with its expected point and cell counts, field range, dependencies and download size (none: nothing is downloaded); *Open*, *Verify the open copy* and *Reset to the original* work on the selected row (`gallery`). **Help → Diagnostic bundle…** previews everything a bundle would contain (application versions, the rendering backend, the number of documents and the commands taken with quoted names such as file paths replaced by a placeholder) before it writes a zip. The command log is added only when ticked and has home folders redacted. Model files and project data are never included. Recorded solver outputs, the sample gallery and automated visual checks are not built yet.
+### Replay an offline tutorial
+
+In **Results → Tutorials**, choose an exercise and select **Start**. Activate **Use step command** with Space or click it to invoke the listed desktop command. Ribbon actions and console commands count when they produce the same result on the tutorial document. A command name in a comment cannot complete a step.
+
+- For the plate, colour by block with `session.set_view(color_by="part:block")`, then measure an edge with `session.measure_nodes("distance", [0, 1])`.
+- For repair, run **Clean**, then use **Sets** to save a nonempty selection on the cleaned model.
+- For heat, choose a steady or transient heat problem and run **Preflight**. Inspect the reported issues. This offline exercise ends after validation and does not launch a solver.
+- For the sensor exercise, open a series, record a node history and import measurements. Alternatively, press **Use offline sensor data** at each step to load a three-step example, record node 1 and import a local CSV.
+
+The workspace remembers completed steps. **Remove tutorial data** removes only models created by the exercises and their selection sets. Start a new exercise in a disposable session if you want to keep an existing problem definition.
+
+### Check a recorded solver sample
+
+**Sample gallery** includes three closed-form examples and two bundled CalculiX 2.23 recordings. The heat transfer example opens the first increment at time 0.5 with temperature and flux. The static cantilever includes displacement, stress and strain. The **Source** column identifies each recording. Choose **Open**, **Verify the open copy** or **Reset to the original**. Reset discards edits to that sample. See the [offline examples notebook](../example/python/93_desktop_offline_examples.ipynb).
+
+**Help → Diagnostic bundle…** previews versions, rendering information and command counts before writing a ZIP. The optional command log redacts home folders. The bundle excludes model files and project data.
 
 **Results → Workflow** turns recorded commands into a reusable workflow. Select log lines and *Promote selected*: quoted document names become roles, and any step that needs an interactive pick is reported so a saved selection can be bound instead. List input files, one per line, and *Run on inputs*: each file replays in its own session, a failure stops only that file, and steps whose code, input geometry and provider version are unchanged come from the cache, so editing a late step reruns only the downstream work. *Export recipe…* writes a headless script and names the steps that still need the desktop. Conditional branches and per-part iteration are not implemented yet.
 

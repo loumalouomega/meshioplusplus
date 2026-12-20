@@ -8,6 +8,7 @@ progress serialisable.
 
 from __future__ import annotations
 
+import ast
 from dataclasses import dataclass, field
 
 import meshioplusplus as mio
@@ -18,23 +19,87 @@ def _has_document(s):
 
 
 def _has_history(s):
-    return any(d.histories for d in s.documents.values())
+    doc = s.document()
+    return bool(
+        doc
+        and any(
+            c.get("entity") == "node" and not c.get("observed") for c in doc.histories
+        )
+    )
 
 
 def _has_selection_set(s):
-    return bool(s.selection_sets)
+    return any(
+        sel.document == s.active and (sel.ids or sel.query)
+        for sel in s.selection_sets.values()
+    )
 
 
 def _has_series(s):
-    return any(d.series is not None for d in s.documents.values())
+    return bool(s.document() and s.document().series is not None)
 
 
 def _has_observed(s):
-    return any(c.get("observed") for d in s.documents.values() for c in d.histories)
+    return bool(s.document() and any(c.get("observed") for c in s.document().histories))
+
+
+def _cleaned(s):
+    doc = s.document()
+    if not doc or not doc.undo:
+        return False
+    if doc.history.current.operation == "clean":
+        return True
+    # The console adopts an assignment as a generic revision.
+    if doc.history.current.label != "edit" or not s.log:
+        return False
+    try:
+        statements = ast.parse(s.log[-1]).body
+    except SyntaxError:
+        return False
+    for stmt in statements:
+        if isinstance(stmt, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "mesh" for t in stmt.targets
+        ):
+            call = stmt.value
+            if (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and call.func.attr == "clean"
+                and isinstance(call.func.value, ast.Name)
+                and call.func.value.id == "mio"
+            ):
+                return True
+    return False
+
+
+def _heat(s):
+    return bool(
+        s.problem and s.problem.problem_type in ("steady_heat", "transient_heat")
+    )
+
+
+def _checked(s):
+    doc = s.document()
+    last = getattr(s, "last_preflight", None)
+    return bool(
+        doc
+        and last
+        and last[:2] == (doc.doc_id, doc.history.current_id)
+        and last[2] is s.problem
+    )
 
 
 CONDITIONS = {
     "document": _has_document,
+    "blocks": lambda s: bool(
+        s.document() and s.document().view.color_by == "part:block"
+    ),
+    "distance": lambda s: any(
+        d.document == s.active and d.kind == "distance" for d in s.dimensions
+    ),
+    "cleaned": _cleaned,
+    "heat": _heat,
+    "checked": _checked,
     "history": _has_history,
     "selection_set": _has_selection_set,
     "series": _has_series,
@@ -76,11 +141,11 @@ TUTORIALS = [
             Step("Open the tutorial plate", "document", "open"),
             Step(
                 "Colour the plate by block",
-                "log:color_by",
+                "blocks",
                 "style",
                 "Open the plate first",
             ),
-            Step("Measure one edge", "log:measure", "measure", "Open the plate first"),
+            Step("Measure one edge", "distance", "measure", "Open the plate first"),
         ],
     ),
     Tutorial(
@@ -88,7 +153,7 @@ TUTORIALS = [
         "Repair a mesh",
         [
             Step("Open the tutorial plate", "document", "open"),
-            Step("Clean the mesh", "log:clean", "", "Open the plate first"),
+            Step("Clean the mesh", "cleaned", "clean", "Open the plate first"),
             Step(
                 "Save the free edges as a set",
                 "selection_set",
@@ -102,8 +167,13 @@ TUTORIALS = [
         "Set up a heat case",
         [
             Step("Open the tutorial plate", "document", "open"),
-            Step("Define a problem", "log:problem", "problem", "Open the plate first"),
-            Step("Run the case", "log:run", "runs", "Define a problem first"),
+            Step("Define a heat problem", "heat", "problem", "Open the plate first"),
+            Step(
+                "Run the preflight check",
+                "checked",
+                "preflight",
+                "Define a heat problem first",
+            ),
         ],
     ),
     Tutorial(
@@ -131,7 +201,17 @@ class Progress:
     done: int = 0
     notes: list = field(default_factory=list)
 
+    document_id: str = ""
+
     def update(self, session) -> int:
+        if self.blocked(session):
+            return self.done
+        if (
+            not self.document_id
+            and session.document()
+            and (self.tutorial.key != "sensor" or _has_series(session))
+        ):
+            self.document_id = session.document().doc_id
         while self.done < len(self.tutorial.steps) and holds(
             self.tutorial.steps[self.done].condition, session
         ):
@@ -152,7 +232,19 @@ class Progress:
         step = self.current
         if step is None:
             return ""
-        return step.needs if step.needs and not session.documents else ""
+        doc = session.document()
+        if not doc:
+            return step.needs
+        if self.document_id and doc.doc_id != self.document_id:
+            return "Activate the tutorial document first"
+        if self.tutorial.key == "sensor":
+            if self.done and not _has_series(session):
+                return "Open a series first"
+            if self.done >= 2 and not _has_history(session):
+                return "Plot a history first"
+        if step.condition == "checked" and not _heat(session):
+            return step.needs
+        return ""
 
     def to_dict(self):
         return dict(key=self.tutorial.key, done=self.done)
@@ -167,14 +259,70 @@ class Progress:
 def start(key, session):
     """Add the tutorial's disposable model; returns progress at step one."""
     tutorial = next(t for t in TUTORIALS if t.key == key)
+    progress = Progress(tutorial)
     if key != "sensor":
-        session.add(tutorial.make_fixture(), f"tutorial-{key}")
-    return Progress(tutorial)
+        doc = add_fixture(tutorial, session)
+        progress.document_id = doc.doc_id
+    return progress
+
+
+def add_fixture(tutorial, session):
+    doc = session.add(tutorial.make_fixture(), f"tutorial-{tutorial.key}")
+    doc.tutorial_key = tutorial.key
+    return doc
+
+
+class SensorSeries:
+    """Small in-memory temperature series for the offline exercise."""
+
+    times = (0.0, 1.0, 2.0)
+
+    def __init__(self, tutorial):
+        import numpy as np
+
+        self.meshes = [tutorial.make_fixture() for t in self.times]
+        for t, mesh in zip(self.times, self.meshes):
+            mesh.point_data["T"] = np.full(len(mesh.points), 300.0 + t)
+
+    def __len__(self):
+        return len(self.times)
+
+    def __getitem__(self, index):
+        return self.times[index], self.meshes[index]
+
+
+def sensor_example(session, progress):
+    """Supply local inputs via the same series and CSV readers as user data."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    if getattr(session.document(), "tutorial_key", None) != "sensor" or not _has_series(
+        session
+    ):
+        progress.done = 0
+        series = SensorSeries(progress.tutorial)
+        doc = session.add(series[0][1], "tutorial-sensor")
+        doc.series = series
+        doc.tutorial_key = "sensor"
+        progress.document_id = doc.doc_id
+        session.set_step(0)
+    elif not _has_history(session):
+        session.time_history("node", 1, "point:T")
+    else:
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "sensor.csv"
+            path.write_text("time,T\n0,300.1\n1,301.2\n2,302.1\n", encoding="utf-8")
+            session.import_history(path, 0, [1])
 
 
 def remove_tutorial_data(session):
     """Delete only the documents the tutorials created."""
-    names = [n for n in session.documents if n.startswith("tutorial-")]
+    names = [
+        n for n, doc in session.documents.items() if getattr(doc, "tutorial_key", None)
+    ]
+    for key, sel in list(session.selection_sets.items()):
+        if sel.document in names:
+            del session.selection_sets[key]
     for n in names:
         session.close(n)
     return names

@@ -33,4 +33,4 @@ where = ["src"]
 # A copy of tools/pipeline_steps.json (the pipeline vocabulary used to export
 # a session as a pipeline); tests/python/test_gui.py keeps it identical.
 [tool.setuptools.package-data]
-meshioplusplus_gui = ["help.zip", "pipeline_steps.json", "ui/cad_icons/*.svg", "ui/cad_icons/NOTICE.txt"]
+meshioplusplus_gui = ["samples/*.frd.gz", "help.zip", "pipeline_steps.json", "ui/cad_icons/*.svg", "ui/cad_icons/NOTICE.txt"]

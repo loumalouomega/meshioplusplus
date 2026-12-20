@@ -4791,7 +4791,10 @@ class Session:
         if self.problem is None:
             raise RuntimeError("no problem definition attached to session")
         doc = self._require(document)
-        return preflight_case(doc.mesh, self.problem, **kwargs)
+        issues = preflight_case(doc.mesh, self.problem, **kwargs)
+        self.last_preflight = (doc.doc_id, doc.history.current_id, self.problem)
+        self._emit("preflight", doc.name)
+        return issues
 
     def export_kratos(self, output_dir: str, document: Optional[str] = None, **kwargs):
         from .solver_export import export_kratos_case

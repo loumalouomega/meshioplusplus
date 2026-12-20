@@ -1843,11 +1843,8 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 
 ### 20.45 Learning paths and release verification **S–M** {#gui-learning-paths-and-release-verification}
 
-- **State today.** `ui/start_page.py`, `tutorials.py`, `diagnostics_bundle.py`, and the Tutorials and Sample gallery docks ship four offline disposable-project tutorials that persist and resume progress across restarts, theme-contrast tests rendering every dock in light, dark, and high-contrast themes, three generated closed-form models in the Sample gallery (with expected counts, field ranges, dependencies, download sizes, and reset), and Help → Diagnostic bundle… for redacted, model-free bundles. Remaining: binding tutorial steps to equivalent ribbon/keyboard/console command IDs, adding recorded real-solver outputs to the Sample gallery, and automated end-to-end Qt tutorial replay.
+- **State today.** [Offline tutorials](./gui.md#replay-an-offline-tutorial) bind steps to desktop commands and observable model conditions, with Qt replays in three themes. [Sample gallery](./gui.md#check-a-recorded-solver-sample) includes three generated examples and two CalculiX recordings. Verification of the distributed desktop archives remains.
 - **Steps.**
-  - **20.45.2** Bind tutorial steps to command IDs and observable model conditions. Accept equivalent actions from the ribbon, keyboard or console and explain unmet prerequisites.
-  - **20.45.3** Add recorded outputs of real solver runs to the Sample gallery alongside the three closed-form generated models.
-  - **20.45.4** Replay each tutorial end-to-end in automated Qt tests with semantic assertions across light, dark, and high-contrast settings.
   - **20.45.5 Verify the downloaded desktop archive.** The `gui` job in `.github/workflows/cli.yml` exercises the frozen executable before packaging. Add a clean-runner check of the actual tarball or ZIP on Linux x86-64, macOS arm64 and Windows x86-64. Extract under a path containing spaces, outside the checkout, with no project environment on the Python path. Check executable permissions, launch a fresh window, load the packaged pipeline vocabulary and a CAD icon, and save and reopen a sample session. Verify that missing optional CAD dependencies disable only the relevant commands. **S**
 - **Done when.** Complete a tutorial without network access or a solver, resume after closing the application and repeat it using keyboard commands. A diagnostic bundle contains no model files or identifying paths.
 
