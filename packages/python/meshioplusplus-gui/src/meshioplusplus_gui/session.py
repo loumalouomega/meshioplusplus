@@ -3170,6 +3170,28 @@ class Session:
             mass_field=mass_field,
         )
 
+    def add_operating_shape(self, document, frequency, response, snapshot):
+        """Map a scalar harmonic snapshot and raw phasors onto the source nodes."""
+        from . import results_display as rd
+
+        source = self._require(document)
+        if any(
+            np.shape(v) != (len(source.mesh.points),) or not np.isfinite(v).all()
+            for v in (response, snapshot)
+        ):
+            raise ValueError("expected one finite response per source node")
+        mesh = _bare_copy(source.mesh, rd)
+        mesh.point_data.update(
+            snapshot=np.asarray(snapshot).copy(),
+            magnitude=np.abs(response),
+            real=np.real(response).copy(),
+            imaginary=np.imag(response).copy(),
+        )
+        mesh.field_data["frequency_Hz"] = np.array([frequency])
+        doc = self.add(mesh, f"{source.name} at {frequency:.8g} Hz")
+        self.color_by("point:snapshot", document=doc.name)
+        return doc
+
     # -- streamlines (roadmap 21.29) ------------------------------------------------
     def trace_streamlines(
         self,

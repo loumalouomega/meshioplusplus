@@ -1521,7 +1521,7 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 | Mesh preparation | [20.19](#gui-mesh-size-field-editor) · [20.20](#gui-structured-blocking-and-swept-mesh-setup) · [20.21](#gui-boundary-layer-design-and-inspection) · [20.22](#gui-mesh-surgery-and-repair-history) · [20.23](#gui-mesh-acceptance-and-adaptation-cycles) | Compare local sizes and repair a failed patch while preserving boundary sets. |
 | Physics and assignments | [20.24](#gui-problem-type-and-solver-capability-editor) · [20.25](#gui-material-curves-and-orientation-fields) · [20.26](#gui-beams-shells-and-laminate-layups) · [20.27](#gui-load-paths-time-functions-and-combinations) · [20.28](#gui-connections-and-fastener-definitions) · [20.29](#gui-thermal-and-flow-case-preparation) | Inspect the physical effect of a section, a load schedule and a connection. |
 | Solvers and studies | [20.30](#gui-solver-deck-inspection-and-round-trips) · [20.31](#gui-run-orchestration-and-diagnostic-navigation) · [20.32](#gui-design-exploration-and-uncertainty) | Trace a solver warning to its model object and retry only affected cases. |
-| Field and spatial analysis | [20.33](#gui-field-expressions-and-derived-data-dependencies) · [20.34](#gui-integration-points-and-stress-recovery) · [20.36](#gui-flow-exploration-and-transport) · [20.37](#gui-modal-and-harmonic-response) | Resolve a discontinuity or interrogate a moving probe at its source. |
+| Field and spatial analysis | [20.33](#gui-field-expressions-and-derived-data-dependencies) · [20.34](#gui-integration-points-and-stress-recovery) · [20.36](#gui-flow-exploration-and-transport) | Resolve a discontinuity or interrogate a moving probe at its source. |
 | Signals and presentation | [20.38](#gui-signal-analysis-and-experimental-correlation) · [20.39](#gui-plot-composition-and-linked-exploration) · [20.40](#gui-transient-events-and-acceptance-limits) · [20.41](#gui-presentation-timelines-and-scientific-figures) | Explain a limit crossing with linked figures and a reproducible sequence. |
 | Scale and maintainability | [20.42](#gui-large-models-and-progressive-loading) · [20.43](#gui-reusable-workflows-and-guided-automation) · [20.44](#gui-extension-development-and-distribution) · [20.45](#gui-learning-paths-and-release-verification) | Replay a large case with bounded resources, then teach the same workflow offline. |
 
@@ -1811,13 +1811,6 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 - **Steps.**
   - **20.36.5** Add linked vorticity and vortex-criterion views when §15.7 is available. Preserve the velocity association, derivative method and missing boundary support.
 - **Done when.** A uniform flow produces straight tracks with known transit times. In a rotating field the expected circular path closes within tolerance and a particle leaving the domain records the correct exit patch.
-
-### 20.37 Modal and harmonic response **L** {#gui-modal-and-harmonic-response}
-
-- **State today.** [Modal correlation](./gui.md#compare-mode-shapes-and-harmonic-responses) lists reported frequencies, damping and participation per document, loops and records peak-normalised shapes, and aligns degrees of freedom for MAC comparisons with optional diagonal mass weighting. The frequency response browser accepts supplied complex samples and calculated receptance, plots four channels and marks unreliable phase near amplitude nulls. Resonance peaks are listed by frequency.
-- **Steps.**
-  - **20.37.5** Link resonance peaks to operating shapes and sensor traces. Record the selected phase convention, normalisation and frequency units in exported figures.
-- **Done when.** Compare two mode sets with swapped order and reversed signs. The matrix pairs corresponding shapes, and a known quarter-cycle shift is reproduced in the complex response plot.
 
 ### 20.38 Signal analysis and experimental correlation **L** {#gui-signal-analysis-and-experimental-correlation}
 

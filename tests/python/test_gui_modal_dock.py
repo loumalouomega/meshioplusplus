@@ -330,3 +330,75 @@ def test_mac_component_weights_and_compatibility():
     with pytest.raises(ValueError, match="component"):
         session.mode_correlation("model", ["a"], "test", ["t1"])
     assert mac(np.array([1j, 1]), np.array([-1, 1j]))[0, 0] == pytest.approx(1)
+
+
+def test_peak_selection_maps_the_same_sensor_value(qtbot, tmp_path):
+    session = _session()
+    dock = _dock(qtbot, session)
+    for i in (0, 1):
+        dock.list_a.item(i).setSelected(True)
+    dock.modal_freqs.setText("10 30")
+    dock.f_range.setText("0 40 401")
+    dock.drive_node.setValue(2)
+    dock.response_node.setValue(3)
+    grid, h, peaks = dock.frequency_response()
+    panel = dock.resonance
+    assert len(peaks) == panel.peaks.count() == 2
+    panel.peaks.setCurrentIndex(1)
+    row = dock.frf_table.currentRow()
+    assert grid[row] == peaks[1][0]
+    assert panel.shape[3] == pytest.approx(h[row])
+    panel.phase.setValue(90)
+    assert panel.cycle["value"] == pytest.approx(-h[row].imag)
+    assert panel.cycle["seconds"][-1] == pytest.approx(1 / grid[row])
+    panel.normalise.setChecked(True)
+    assert panel.cycle["divisor"] == pytest.approx(np.max(abs(panel.shape)))
+    panel.reference.setCurrentText("Sine")
+    assert panel.cycle["snapshot"][3] == pytest.approx(panel.cycle["trace"][90])
+    assert panel.cycle["value"] == pytest.approx(h[row].real / panel.cycle["divisor"])
+    panel.units.setCurrentText("rad/s")
+    assert "rad/s" in panel.peaks.currentText()
+    assert panel.frequency == grid[row]
+    assert f"{grid[row] * 2 * np.pi:.8g} rad/s" in panel.figure()._suptitle.get_text()
+    panel.path.setText(str(tmp_path / "response.svg"))
+    svg = panel.export().read_text()
+    for label in (
+        "rad/s",
+        "Sine drive",
+        "90°",
+        "peak nodal amplitude",
+        "Operating shape",
+    ):
+        assert label in svg
+    before = session.documents["model"].mesh
+    added = panel.map_shape()
+    assert session.document() is added
+    assert "snapshot" not in before.point_data
+    assert added.view.color_by == "point:snapshot"
+    assert added.mesh.point_data["snapshot"][3] == pytest.approx(panel.cycle["value"])
+    assert added.mesh.point_data["magnitude"][3] == pytest.approx(abs(h[row]))
+    assert added.mesh.field_data["frequency_Hz"][0] == grid[row]
+    dock.frf_table.selectRow(panel.peaks.itemData(0))
+    assert panel.peaks.currentIndex() == 0
+    session.documents["model"].mesh = _beam({"new": 1})
+    assert panel.map_shape() is None
+    assert "Recompute" in panel.notice.text()
+
+
+def test_single_channel_peak_and_clear(qtbot, tmp_path):
+    dock = _dock(qtbot, _session())
+    panel = dock.resonance
+    dock.supplied.setPlainText("0 1 0\n5 0 2\n10 0 0")
+    dock.load_response()
+    assert not panel.map_button.isEnabled() and panel.map_shape() is None
+    assert panel.cycle["trace"][90] == pytest.approx(-2)
+    panel.normalise.setChecked(True)
+    assert panel.cycle["trace"][90] == pytest.approx(-1)
+    panel.path.setText(str(tmp_path / "sensor.png"))
+    assert panel.export().stat().st_size > 0
+    dock.supplied.setPlainText("0 1 0\n5 2 0")
+    dock.load_response()
+    assert not panel.peaks.count()
+    assert not panel.trace.curves and not panel.save.isEnabled()
+    assert panel.export() is None
+    assert "No local" in panel.readout.text()

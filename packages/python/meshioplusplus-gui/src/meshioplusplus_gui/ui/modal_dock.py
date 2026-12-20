@@ -31,6 +31,7 @@ from .. import modal
 from ..results_display import id_source
 from .curve_dock import _Plot
 from .parameter_help import parameter
+from .resonance import ResonancePanel
 from .tool_panels import section
 
 
@@ -176,6 +177,10 @@ class ModalDock(QDockWidget):
         self.frf_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.frf_table.setAccessibleName("Frequency response")
         options2.addWidget(self.frf_table)
+        self.resonance = ResonancePanel(window.session)
+        section(layout, "Resonance inspection").addWidget(self.resonance)
+        self.resonance.row_selected.connect(self.frf_table.selectRow)
+        self.frf_table.currentCellChanged.connect(self.resonance.select_row)
         self.table = QTableWidget(0, 0)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setAccessibleName("MAC matrix")
@@ -427,7 +432,16 @@ class ModalDock(QDockWidget):
         grid = np.linspace(lo, hi, int(count))
         with np.errstate(divide="ignore", invalid="ignore"):
             h = modal.frf(grid, freqs, shapes, self.damping.value(), drive, resp)
-        return self._response(grid, h)
+        model = dict(
+            source=self.doc_a.currentText(),
+            mesh=mesh,
+            freqs=freqs,
+            shapes=shapes,
+            damping=self.damping.value(),
+            drive=drive,
+            sensor=resp,
+        )
+        return self._response(grid, h, model)
 
     def load_response(self):
         from ..curve_text import numeric_columns
@@ -443,6 +457,7 @@ class ModalDock(QDockWidget):
         return self._response(grid, real + 1j * imag)
 
     def _clear_response(self):
+        self.resonance.clear()
         self.frf_result = None
         self.channels = {}
         self.frf_plot.curves = []
@@ -450,7 +465,7 @@ class ModalDock(QDockWidget):
         self.frf_plot.update()
         self.frf_table.setRowCount(0)
 
-    def _response(self, grid, h):
+    def _response(self, grid, h, model=None):
         self._clear_response()
         try:
             self.channels = modal.response_channels(grid, h)
@@ -467,6 +482,7 @@ class ModalDock(QDockWidget):
                 self.frf_table.setItem(r, c, QTableWidgetItem(text))
         peaks = modal.resonance_peaks(grid, h)
         self.frf_result = (grid, h, peaks)
+        self.resonance.set_response(self.frf_result, model)
         self.plot_response()
         message = "Peaks at " + (
             ", ".join(f"{f:.5g} Hz" for f, _ in peaks) if peaks else "no frequency"

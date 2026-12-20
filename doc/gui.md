@@ -463,6 +463,12 @@ In **Mode display**, show the first selected real vector of either set. Drag the
 
 In **Frequency response**, enter one modal frequency per selected scalar shape in set A or read the recorded values. The computed sweep assumes mass-normalised shapes and uses zero-based drive and response node indices. Alternatively paste rows of `Hz, real, imaginary` in increasing frequency order and choose **Plot supplied response**. Switch between magnitude, real part, imaginary part and unwrapped phase in degrees. Phase uses the argument of the real part plus i times the imaginary part. At or below 10⁻⁸ of peak magnitude, the table marks phase as unreliable and an orange tick marks the break in the phase plot. Unwrapping restarts after each break.
 
+Expand **Resonance inspection** to choose a local magnitude peak or select its row in the response table. The chart reconstructs one sensor cycle from that complex sample. Choose a cosine or sine drive and set the drive phase to inspect the simultaneous response. For a transfer function H and phase θ, the cosine reference uses the real part of H exp(iθ) and the sine reference uses the imaginary part. The cycle duration is 1/f seconds. You can label peaks and figures in Hz or rad/s without changing the sweep inputs in Hz.
+
+For a computed sweep, **Add operating shape to viewport** creates a separate document with the signed scalar snapshot at each node and the unscaled magnitude, real and imaginary responses. **Normalise by peak amplitude** divides the snapshot and trace by the largest nodal magnitude at the selected frequency. A supplied single channel provides only the trace, scaled by its own magnitude when normalised. The spectrum always shows the original magnitude.
+
+Enter a PNG, SVG or PDF path and choose **Save resonance figure** to export the spectrum, sensor cycle and, for computed sweeps, the nodal profile. The figure records the phase convention, selected phase, normalisation and frequency units. Recompute the sweep after changing the modes or drive settings.
+
 ### Inspect flow trajectories
 
 Open **Window → Results and plots → Streamlines** on the source mesh. Pick a nodal velocity and optionally choose **Sample scalar**. Set the start and end coordinates or take them from viewport picks. Expand **Seed shape and clipping** to choose a line, ring, patch or grid, then clip to a box, named region or the neighbourhood of the mesh nodes.

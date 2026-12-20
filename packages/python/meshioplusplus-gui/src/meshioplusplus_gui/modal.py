@@ -48,13 +48,58 @@ def match_matrix(m, threshold):
     return sorted(pairs)
 
 
+def _modal_amplitudes(freqs, modal_freqs, shapes, damping, drive):
+    """Complex modal coordinates for unit harmonic force at the drive DOF."""
+    w = 2 * np.pi * np.asarray(freqs, float)[:, None]
+    wn = 2 * np.pi * np.asarray(modal_freqs, float)[None, :]
+    return shapes[drive, :] / (wn**2 - w**2 + 2j * damping * wn * w)
+
+
 def frf(freqs, modal_freqs, shapes, damping, drive, response):
     """Receptance at DOF ``response`` for a force at DOF ``drive`` by modal
     superposition with mass-normalised shapes (n_dof x n_modes)."""
-    w = 2 * np.pi * np.asarray(freqs, float)[:, None]
-    wn = 2 * np.pi * np.asarray(modal_freqs, float)[None, :]
-    num = shapes[response, :] * shapes[drive, :]
-    return (num / (wn**2 - w**2 + 2j * damping * wn * w)).sum(axis=1)
+    amplitudes = _modal_amplitudes(freqs, modal_freqs, shapes, damping, drive)
+    return amplitudes @ shapes[response, :]
+
+
+def operating_shape(frequency, modal_freqs, shapes, damping, drive):
+    """Complex response at every DOF for just the selected frequency in Hz."""
+    amplitudes = _modal_amplitudes([frequency], modal_freqs, shapes, damping, drive)
+    return shapes @ amplitudes[0]
+
+
+def harmonic_cycle(
+    frequency, sensor, shape=None, *, phase=0, sine=False, normalise=False
+):
+    """One sensor period and the simultaneous nodal snapshot at phase in degrees.
+
+    A cosine drive uses the real part of H exp(iθ), a sine drive the imaginary
+    part. Both displays share one divisor, leaving the complex input unchanged.
+    """
+    if not np.isfinite(frequency) or frequency <= 0:
+        raise ValueError("a harmonic cycle needs a positive frequency")
+    if not np.isfinite(sensor) or not np.isfinite(phase):
+        raise ValueError("sensor and phase must be finite")
+    if shape is not None:
+        shape = np.asarray(shape)
+        if shape.ndim != 1 or not shape.size or not np.isfinite(shape).all():
+            raise ValueError("expected finite nodal responses")
+    divisor = 1.0
+    if normalise:
+        divisor = float(np.max(np.abs(shape)) if shape is not None else abs(sensor))
+        if not divisor:
+            raise ValueError("cannot normalise an all-zero response")
+    project = np.imag if sine else np.real
+    angles = np.linspace(0, 360, 361)
+    rotation = np.exp(1j * np.deg2rad(phase))
+    return dict(
+        seconds=angles / 360 / frequency,
+        trace=project(sensor * np.exp(1j * np.deg2rad(angles))) / divisor,
+        instant=phase / 360 / frequency,
+        value=float(project(sensor * rotation) / divisor),
+        snapshot=None if shape is None else project(shape * rotation) / divisor,
+        divisor=divisor,
+    )
 
 
 def resonance_peaks(freqs, h):

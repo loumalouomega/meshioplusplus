@@ -1239,7 +1239,7 @@ meshioplusplus-gui part.vtu result.vtu
 - **[Compare simulation and measurements](doc/gui.md#compare-simulation-and-measurements).** Overlay CSV or TSV readings, inspect prediction errors at sensor times and export matched values and residuals.
 - **[Group histories](doc/gui.md#track-a-group-over-time).** Plot the minimum, mean, maximum or sum for a fixed set of nodes or elements. Jump from a peak to the exact frame and responsible entity.
 - **[Compare curves](doc/gui.md#compare-curves).** Plot several nodes or elements over time in one pass. Find peaks in the mesh or timeline, copy statistics and save PNG, SVG or PDF charts.
-- **[Modal correlation](doc/gui.md#compare-mode-shapes-and-harmonic-responses).** Compare reordered mode shapes with optional mass weighting, loop a normalised displacement and inspect phase gaps in a complex response.
+- **[Modal correlation](doc/gui.md#compare-mode-shapes-and-harmonic-responses).** Compare reordered mode shapes with optional mass weighting, loop a normalised displacement and inspect phase gaps in a complex response. Select a resonance to map its operating shape and export the sensor cycle.
 - **[Flow trajectories](doc/gui.md#inspect-flow-trajectories).** Preview seed placements, follow particles forward or backward through recorded frames and inspect scalar samples, transit times and exit patches.
 - **[Path probes](doc/gui.md#edit-a-probe-path-in-the-viewport).** Drag vertices on the mesh to update scalar, vector and gauge plots while keeping closed paths joined.
 - **[Interactive line probes](doc/gui.md#pick-a-line-on-the-mesh).** Pick two nodes on the model or in the data table. Click a profile to track a sample on the mesh during playback. Reverse, resample or remove individual lines.
