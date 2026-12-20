@@ -1,0 +1,862 @@
+{
+  "attempt": "1",
+  "environment": {
+    "arch": "x86_64",
+    "backend": "openmp",
+    "capabilities": {
+      "__has_adios2__": false,
+      "__has_bzip2__": false,
+      "__has_cgnslib__": false,
+      "__has_cutcells__": false,
+      "__has_draco__": false,
+      "__has_e57__": false,
+      "__has_gidpost__": true,
+      "__has_gidpost_hdf5__": true,
+      "__has_hdf5__": true,
+      "__has_json__": true,
+      "__has_kahip__": false,
+      "__has_laz__": false,
+      "__has_lz4__": false,
+      "__has_lzma__": false,
+      "__has_meshopt__": false,
+      "__has_netcdf__": true,
+      "__has_tecio__": false,
+      "__has_zlib__": true,
+      "__has_zstd__": false
+    },
+    "compiler": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "cpu": "Intel(R) Xeon(R) 6975P-C",
+    "cpus": 4,
+    "image": "ubuntu24",
+    "libraries": {
+      "libhdf5-dev": "1.10.10+repack-3.1ubuntu4",
+      "libnetcdf-dev": "1:4.9.2-5ubuntu4",
+      "libtbb-dev": "unknown",
+      "zlib1g-dev": "1:1.3.dfsg-3.1ubuntu2.3"
+    },
+    "mesh_backend": "meshio",
+    "os": "Linux",
+    "python": "3.12.16",
+    "python_libraries": {
+      "h5py": "3.16.0",
+      "netCDF4": "1.7.6",
+      "numpy": "2.5.5"
+    },
+    "runner": "github-hosted",
+    "threads": "4"
+  },
+  "kind": "formats",
+  "parameters": {
+    "build_type": "Release",
+    "repeats": 3,
+    "sizes": "M"
+  },
+  "raw_csv_sha256": "493962e65f16c785aad5a777b27fa0b89e0f33b34fbfccffe08fe8430b7e800b",
+  "rows": [
+    {
+      "bytes": "110619",
+      "cells": "14700",
+      "format": "3mf",
+      "input": "surface",
+      "read_s": "0.0052095389999067265",
+      "size": "M",
+      "write_s": "0.13172109400011323"
+    },
+    {
+      "bytes": "11266873",
+      "cells": "257250",
+      "format": "abaqus",
+      "input": "volume",
+      "read_s": "0.045220325999935085",
+      "size": "M",
+      "write_s": "0.029545812999913323"
+    },
+    {
+      "bytes": "20002030",
+      "cells": "257250",
+      "format": "abaqus_fil",
+      "input": "volume",
+      "read_s": "0.18717285999991873",
+      "size": "M",
+      "write_s": "0.29798826599994754"
+    },
+    {
+      "bytes": "571361",
+      "cells": "14700",
+      "format": "adcirc",
+      "input": "surface",
+      "read_s": "0.0045867670000916405",
+      "size": "M",
+      "write_s": "0.004573286000095322"
+    },
+    {
+      "bytes": "11557104",
+      "cells": "257250",
+      "format": "ansys",
+      "input": "volume",
+      "read_s": "0.49194773599992914",
+      "size": "M",
+      "write_s": "0.15837147499996718"
+    },
+    {
+      "bytes": "43090629",
+      "cells": "257250",
+      "format": "ansysInp",
+      "input": "volume",
+      "read_s": "0.1670462150000276",
+      "size": "M",
+      "write_s": "0.08944778400018549"
+    },
+    {
+      "bytes": "23941848",
+      "cells": "257250",
+      "format": "ansys_rst",
+      "input": "volume",
+      "read_s": "0.033143141999971704",
+      "size": "M",
+      "write_s": "0.16246285900001567"
+    },
+    {
+      "bytes": "12106602",
+      "cells": "257250",
+      "format": "avsucd",
+      "input": "volume",
+      "read_s": "0.055112117000135186",
+      "size": "M",
+      "write_s": "0.08372747299995353"
+    },
+    {
+      "bytes": "913564",
+      "cells": "14700",
+      "format": "cae",
+      "input": "surface",
+      "read_s": "0.0006651909998254268",
+      "size": "M",
+      "write_s": "0.0032640379999975266"
+    },
+    {
+      "bytes": "899968",
+      "cells": "257250",
+      "format": "cgns",
+      "input": "volume",
+      "read_s": "0.015894858999899952",
+      "size": "M",
+      "write_s": "0.022394909000013286"
+    },
+    {
+      "bytes": "12459780",
+      "cells": "257250",
+      "format": "code_aster",
+      "input": "volume",
+      "read_s": "0.21271645399997396",
+      "size": "M",
+      "write_s": "0.05503219400020498"
+    },
+    {
+      "bytes": "2632814",
+      "cells": "46656",
+      "format": "dex",
+      "input": "points",
+      "read_s": "0.011167018000151074",
+      "size": "M",
+      "write_s": "0.030656009000040285"
+    },
+    {
+      "bytes": "25151960",
+      "cells": "257250",
+      "format": "dolfin-xml",
+      "input": "volume",
+      "read_s": "0.09735946499995407",
+      "size": "M",
+      "write_s": "0.13917048199982673"
+    },
+    {
+      "bytes": "3535",
+      "cells": "46656",
+      "format": "dxf",
+      "input": "points",
+      "read_s": "5.97499999912543e-05",
+      "size": "M",
+      "write_s": "8.324600003106752e-05"
+    },
+    {
+      "bytes": "12246659",
+      "cells": "257250",
+      "format": "elmer",
+      "input": "volume",
+      "read_s": "0.09929801499993118",
+      "size": "M",
+      "write_s": "0.06447664500001338"
+    },
+    {
+      "bytes": "4676656",
+      "cells": "257250",
+      "format": "ensight",
+      "input": "volume",
+      "read_s": "0.0018810770000072807",
+      "size": "M",
+      "write_s": "0.0033040630000868987"
+    },
+    {
+      "bytes": "9373444",
+      "cells": "257250",
+      "format": "exodus",
+      "input": "volume",
+      "read_s": "0.06422162199987724",
+      "size": "M",
+      "write_s": "0.0057193059999463"
+    },
+    {
+      "bytes": "16945585",
+      "cells": "257250",
+      "format": "febio",
+      "input": "volume",
+      "read_s": "0.12173365800003921",
+      "size": "M",
+      "write_s": "0.054613238999991154"
+    },
+    {
+      "bytes": "43840007",
+      "cells": "257250",
+      "format": "femap",
+      "input": "volume",
+      "read_s": "0.2918020490001254",
+      "size": "M",
+      "write_s": "0.13575413800003844"
+    },
+    {
+      "bytes": "12657536",
+      "cells": "257250",
+      "format": "flac3d",
+      "input": "volume",
+      "read_s": "0.06679404100009378",
+      "size": "M",
+      "write_s": "0.09031129100003454"
+    },
+    {
+      "bytes": "36227193",
+      "cells": "257250",
+      "format": "flux",
+      "input": "volume",
+      "read_s": "0.11187268200001199",
+      "size": "M",
+      "write_s": "0.17495606500006033"
+    },
+    {
+      "bytes": "21112256",
+      "cells": "257250",
+      "format": "frd",
+      "input": "volume",
+      "read_s": "0.03854757900012373",
+      "size": "M",
+      "write_s": "0.13333723499999905"
+    },
+    {
+      "bytes": "9776165",
+      "cells": "257250",
+      "format": "freefem",
+      "input": "volume",
+      "read_s": "0.027767380999875968",
+      "size": "M",
+      "write_s": "0.07185873299999912"
+    },
+    {
+      "bytes": "264656",
+      "cells": "14700",
+      "format": "freesurfer",
+      "input": "surface",
+      "read_s": "0.0001145799999449082",
+      "size": "M",
+      "write_s": "0.0003616320000219275"
+    },
+    {
+      "bytes": "9396864",
+      "cells": "257250",
+      "format": "gid",
+      "input": "volume",
+      "read_s": "0.14641750999999203",
+      "size": "M",
+      "write_s": "0.07848332000003211"
+    },
+    {
+      "bytes": "353828",
+      "cells": "14700",
+      "format": "gifti",
+      "input": "surface",
+      "read_s": "0.001212119999991046",
+      "size": "M",
+      "write_s": "0.0007891560001098696"
+    },
+    {
+      "bytes": "364122",
+      "cells": "14700",
+      "format": "gltf",
+      "input": "surface",
+      "read_s": "0.0006068730001516087",
+      "size": "M",
+      "write_s": "0.0058420940001724375"
+    },
+    {
+      "bytes": "11783178",
+      "cells": "257250",
+      "format": "gmsh",
+      "input": "volume",
+      "read_s": "0.003053163000004133",
+      "size": "M",
+      "write_s": "0.005621291000124984"
+    },
+    {
+      "bytes": "8509475",
+      "cells": "257250",
+      "format": "gmsh22",
+      "input": "volume",
+      "read_s": "0.008278198999960296",
+      "size": "M",
+      "write_s": "0.026895609999883163"
+    },
+    {
+      "bytes": "1103743",
+      "cells": "257250",
+      "format": "h5m",
+      "input": "volume",
+      "read_s": "0.01936822600009691",
+      "size": "M",
+      "write_s": "0.02965956399998504"
+    },
+    {
+      "bytes": "1024659",
+      "cells": "257250",
+      "format": "hmf",
+      "input": "volume",
+      "read_s": "0.017039724999904138",
+      "size": "M",
+      "write_s": "0.024317083999903844"
+    },
+    {
+      "bytes": "269252",
+      "cells": "14700",
+      "format": "ip",
+      "input": "surface",
+      "read_s": "0.001232652999988204",
+      "size": "M",
+      "write_s": "0.0033574450001196965"
+    },
+    {
+      "bytes": "220935",
+      "cells": "14700",
+      "format": "las",
+      "input": "surface",
+      "read_s": "0.0008434119999947143",
+      "size": "M",
+      "write_s": "0.0015819220000139467"
+    },
+    {
+      "bytes": "10338111",
+      "cells": "257250",
+      "format": "libmesh",
+      "input": "volume",
+      "read_s": "0.12079662999985885",
+      "size": "M",
+      "write_s": "0.08353455300016321"
+    },
+    {
+      "bytes": "23496750",
+      "cells": "257250",
+      "format": "lsdyna",
+      "input": "volume",
+      "read_s": "0.22111333899988495",
+      "size": "M",
+      "write_s": "0.12599728899999718"
+    },
+    {
+      "bytes": "118007",
+      "cells": "14700",
+      "format": "lsdyna_binout",
+      "input": "surface",
+      "read_s": "0.00015033600016067794",
+      "size": "M",
+      "write_s": "0.0004231240000081016"
+    },
+    {
+      "bytes": "11596800",
+      "cells": "257250",
+      "format": "lsdyna_d3plot",
+      "input": "volume",
+      "read_s": "0.085030579999966",
+      "size": "M",
+      "write_s": "0.07769609100000707"
+    },
+    {
+      "bytes": "19005098",
+      "cells": "257250",
+      "format": "marc",
+      "input": "volume",
+      "read_s": "0.18791366000004928",
+      "size": "M",
+      "write_s": "0.41185345300004883"
+    },
+    {
+      "bytes": "27013601",
+      "cells": "257250",
+      "format": "marc_t19",
+      "input": "volume",
+      "read_s": "0.20249837699998352",
+      "size": "M",
+      "write_s": "0.21104367199995977"
+    },
+    {
+      "bytes": "12202607",
+      "cells": "257250",
+      "format": "mdpa",
+      "input": "volume",
+      "read_s": "0.9916770810000344",
+      "size": "M",
+      "write_s": "0.0960145219999049"
+    },
+    {
+      "bytes": "9356352",
+      "cells": "257250",
+      "format": "med",
+      "input": "volume",
+      "read_s": "0.0016694460000508116",
+      "size": "M",
+      "write_s": "0.0059225689999493625"
+    },
+    {
+      "bytes": "9776225",
+      "cells": "257250",
+      "format": "medit",
+      "input": "volume",
+      "read_s": "0.015099435000138328",
+      "size": "M",
+      "write_s": "0.0221051680000528"
+    },
+    {
+      "bytes": "9633627",
+      "cells": "257250",
+      "format": "mfem",
+      "input": "volume",
+      "read_s": "0.1522245329999805",
+      "size": "M",
+      "write_s": "0.08830028299985315"
+    },
+    {
+      "bytes": "2",
+      "cells": "14700",
+      "format": "mff",
+      "input": "surface",
+      "read_s": "2.724199998738186e-05",
+      "size": "M",
+      "write_s": "0.00021093199984534294"
+    },
+    {
+      "bytes": "16885867",
+      "cells": "257250",
+      "format": "mfm",
+      "input": "volume",
+      "read_s": "0.06702172499990411",
+      "size": "M",
+      "write_s": "0.13931615699993927"
+    },
+    {
+      "bytes": "6264880",
+      "cells": "257250",
+      "format": "mphbin",
+      "input": "volume",
+      "read_s": "0.006039273999931538",
+      "size": "M",
+      "write_s": "0.012192001999892454"
+    },
+    {
+      "bytes": "9119486",
+      "cells": "257250",
+      "format": "mphtxt",
+      "input": "volume",
+      "read_s": "0.029524336999884326",
+      "size": "M",
+      "write_s": "0.03763630900016324"
+    },
+    {
+      "bytes": "19235616",
+      "cells": "257250",
+      "format": "nastran",
+      "input": "volume",
+      "read_s": "0.10649619800005894",
+      "size": "M",
+      "write_s": "0.3280043710001337"
+    },
+    {
+      "bytes": "30125272",
+      "cells": "257250",
+      "format": "nastran_h5",
+      "input": "volume",
+      "read_s": "0.11414003400000183",
+      "size": "M",
+      "write_s": "0.06588294199991651"
+    },
+    {
+      "bytes": "13842556",
+      "cells": "257250",
+      "format": "nastran_op2",
+      "input": "volume",
+      "read_s": "0.09991694099994675",
+      "size": "M",
+      "write_s": "0.07173223499989945"
+    },
+    {
+      "bytes": "10197801",
+      "cells": "257250",
+      "format": "netgen",
+      "input": "volume",
+      "read_s": "0.050464215999909356",
+      "size": "M",
+      "write_s": "0.06397392700000637"
+    },
+    {
+      "bytes": "264628",
+      "cells": "14700",
+      "format": "neuroglancer",
+      "input": "surface",
+      "read_s": "6.695499996567378e-05",
+      "size": "M",
+      "write_s": "0.0004819040000256791"
+    },
+    {
+      "bytes": "558728",
+      "cells": "14700",
+      "format": "obj",
+      "input": "surface",
+      "read_s": "0.0022011580001617403",
+      "size": "M",
+      "write_s": "0.002755607000153759"
+    },
+    {
+      "bytes": "544025",
+      "cells": "14700",
+      "format": "off",
+      "input": "surface",
+      "read_s": "0.001330815000073926",
+      "size": "M",
+      "write_s": "0.0029673720000573667"
+    },
+    {
+      "bytes": "19831278",
+      "cells": "257250",
+      "format": "openfoam",
+      "input": "volume",
+      "read_s": "0.09077113800003644",
+      "size": "M",
+      "write_s": "0.2504322540000885"
+    },
+    {
+      "bytes": "53607579",
+      "cells": "257250",
+      "format": "patran",
+      "input": "volume",
+      "read_s": "0.3858018139999331",
+      "size": "M",
+      "write_s": "0.2776039210000363"
+    },
+    {
+      "bytes": "88581",
+      "cells": "14700",
+      "format": "pcd",
+      "input": "surface",
+      "read_s": "0.00014856699999654666",
+      "size": "M",
+      "write_s": "0.0007209360001070308"
+    },
+    {
+      "bytes": "10563219",
+      "cells": "257250",
+      "format": "permas",
+      "input": "volume",
+      "read_s": "0.0581403369999407",
+      "size": "M",
+      "write_s": "0.06970047499999055"
+    },
+    {
+      "bytes": "367765",
+      "cells": "14700",
+      "format": "ply",
+      "input": "surface",
+      "read_s": "0.0038186930000847497",
+      "size": "M",
+      "write_s": "0.0011058690001846117"
+    },
+    {
+      "bytes": "8792548",
+      "cells": "257250",
+      "format": "pmsh",
+      "input": "volume",
+      "read_s": "0.0001273990001209313",
+      "size": "M",
+      "write_s": "0.0027236910000283387"
+    },
+    {
+      "bytes": "222",
+      "cells": "257250",
+      "format": "pvd",
+      "input": "volume",
+      "read_s": "0.011854555999889271",
+      "size": "M",
+      "write_s": "0.06665921800004071"
+    },
+    {
+      "bytes": "299",
+      "cells": "14700",
+      "format": "pvtp",
+      "input": "surface",
+      "read_s": "0.0011138400000163529",
+      "size": "M",
+      "write_s": "0.00536039400003574"
+    },
+    {
+      "bytes": "323",
+      "cells": "257250",
+      "format": "pvtu",
+      "input": "volume",
+      "read_s": "0.011613887999828876",
+      "size": "M",
+      "write_s": "0.06680907700001626"
+    },
+    {
+      "bytes": "24698072",
+      "cells": "257250",
+      "format": "pyfr",
+      "input": "volume",
+      "read_s": "0.016475642999921547",
+      "size": "M",
+      "write_s": "0.009985514999925726"
+    },
+    {
+      "bytes": "16432594",
+      "cells": "257250",
+      "format": "radioss",
+      "input": "volume",
+      "read_s": "0.29072882299988123",
+      "size": "M",
+      "write_s": "0.3675388220001423"
+    },
+    {
+      "bytes": "9329451",
+      "cells": "257250",
+      "format": "radioss_anim",
+      "input": "volume",
+      "read_s": "0.1359793990000071",
+      "size": "M",
+      "write_s": "0.06342430700010482"
+    },
+    {
+      "bytes": "224",
+      "cells": "14700",
+      "format": "radioss_th",
+      "input": "surface",
+      "read_s": "3.2258000146612176e-05",
+      "size": "M",
+      "write_s": "0.00010830399992300954"
+    },
+    {
+      "bytes": "2932560",
+      "cells": "14700",
+      "format": "stl",
+      "input": "surface",
+      "read_s": "0.006235299000081795",
+      "size": "M",
+      "write_s": "0.008988661999865144"
+    },
+    {
+      "bytes": "735084",
+      "cells": "14700",
+      "format": "stl_binary",
+      "input": "surface",
+      "read_s": "0.0015890850002051593",
+      "size": "M",
+      "write_s": "0.001219703999822741"
+    },
+    {
+      "bytes": "9940077",
+      "cells": "257250",
+      "format": "su2",
+      "input": "volume",
+      "read_s": "0.03251464799996029",
+      "size": "M",
+      "write_s": "0.07026664799991522"
+    },
+    {
+      "bytes": "332",
+      "cells": "46656",
+      "format": "svg",
+      "input": "points",
+      "read_s": "4.2007000047306065e-05",
+      "size": "M",
+      "write_s": "0.0003735860000233515"
+    },
+    {
+      "bytes": "8604742",
+      "cells": "257250",
+      "format": "tecplot",
+      "input": "volume",
+      "read_s": "0.08613815900002919",
+      "size": "M",
+      "write_s": "0.03291419499987569"
+    },
+    {
+      "bytes": "11126831",
+      "cells": "257250",
+      "format": "tetgen",
+      "input": "volume",
+      "read_s": "0.026945330999978978",
+      "size": "M",
+      "write_s": "0.06896083999981784"
+    },
+    {
+      "bytes": "213",
+      "cells": "46656",
+      "format": "tikz",
+      "input": "points",
+      "read_s": "4.941499992128229e-05",
+      "size": "M",
+      "write_s": "0.00030877500012138626"
+    },
+    {
+      "bytes": "8313001",
+      "cells": "257250",
+      "format": "ugrid",
+      "input": "volume",
+      "read_s": "0.017459736999853703",
+      "size": "M",
+      "write_s": "0.04906987900017157"
+    },
+    {
+      "bytes": "361817",
+      "cells": "14700",
+      "format": "ugrid_nc",
+      "input": "surface",
+      "read_s": "0.0017860709999695246",
+      "size": "M",
+      "write_s": "0.0009564450001562363"
+    },
+    {
+      "bytes": "31698294",
+      "cells": "257250",
+      "format": "unv",
+      "input": "volume",
+      "read_s": "0.16113892800012763",
+      "size": "M",
+      "write_s": "0.13783923300002243"
+    },
+    {
+      "bytes": "12438950",
+      "cells": "257250",
+      "format": "vtk",
+      "input": "volume",
+      "read_s": "0.003241822000063621",
+      "size": "M",
+      "write_s": "0.0074766830000498885"
+    },
+    {
+      "bytes": "7293894",
+      "cells": "257250",
+      "format": "vtk42",
+      "input": "volume",
+      "read_s": "0.005223952000051213",
+      "size": "M",
+      "write_s": "0.00406143999998676"
+    },
+    {
+      "bytes": "12438950",
+      "cells": "257250",
+      "format": "vtk51",
+      "input": "volume",
+      "read_s": "0.0032439689998682297",
+      "size": "M",
+      "write_s": "0.0067411710001579195"
+    },
+    {
+      "bytes": "1368327",
+      "cells": "257250",
+      "format": "vtkhdf",
+      "input": "volume",
+      "read_s": "0.02674419699997088",
+      "size": "M",
+      "write_s": "0.03695257999993373"
+    },
+    {
+      "bytes": "279",
+      "cells": "257250",
+      "format": "vtm",
+      "input": "volume",
+      "read_s": "0.07017437900003642",
+      "size": "M",
+      "write_s": "0.0720937439998579"
+    },
+    {
+      "bytes": "129603",
+      "cells": "14700",
+      "format": "vtp",
+      "input": "surface",
+      "read_s": "0.0010758749999695283",
+      "size": "M",
+      "write_s": "0.0053819339998426585"
+    },
+    {
+      "bytes": "1800774",
+      "cells": "257250",
+      "format": "vtu",
+      "input": "volume",
+      "read_s": "0.011720670000158862",
+      "size": "M",
+      "write_s": "0.06686964300001819"
+    },
+    {
+      "bytes": "2523364",
+      "cells": "14700",
+      "format": "wkt",
+      "input": "surface",
+      "read_s": "0.017213183999956527",
+      "size": "M",
+      "write_s": "0.02267094800004088"
+    },
+    {
+      "bytes": "1017323",
+      "cells": "257250",
+      "format": "xdmf",
+      "input": "volume",
+      "read_s": "0.016970372000059797",
+      "size": "M",
+      "write_s": "0.023837490000005346"
+    },
+    {
+      "bytes": "7949840",
+      "cells": "257250",
+      "format": "xplt",
+      "input": "volume",
+      "read_s": "0.08305258199993659",
+      "size": "M",
+      "write_s": "0.07455802499998754"
+    },
+    {
+      "bytes": "300848",
+      "cells": "14700",
+      "format": "xyz",
+      "input": "surface",
+      "read_s": "0.001491395000130069",
+      "size": "M",
+      "write_s": "0.003524634999848786"
+    },
+    {
+      "bytes": "14030908",
+      "cells": "257250",
+      "format": "z88",
+      "input": "volume",
+      "read_s": "0.15332264300013776",
+      "size": "M",
+      "write_s": "0.10050237000018569"
+    }
+  ],
+  "run_id": "50612813407",
+  "schema": 1,
+  "sha": "933b378511ee055a0024c587feff40272fa22d63",
+  "timestamp": "2026-12-20T10:33:52.395242+00:00"
+}
