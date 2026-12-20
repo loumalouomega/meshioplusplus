@@ -78,6 +78,7 @@ class AnalysisDock(QDockWidget):
         self.run_signal = QPushButton("Analyse")
         self.run_signal.clicked.connect(self.analyse)
         layout.addWidget(self.run_signal)
+        self._spectral_controls(layout)
         controls = section(layout, "Alignment, smoothing and uncertainty")
         form = QFormLayout()
         controls.addLayout(form)
@@ -125,6 +126,123 @@ class AnalysisDock(QDockWidget):
         self.signal_out = _label()
         layout.addWidget(self.signal_out)
         layout.addStretch(1)
+
+    def _spectral_controls(self, layout):
+        panel = section(layout, "Frequency analysis")
+        form = QFormLayout()
+        panel.addLayout(form)
+        self.spectral_kind = QComboBox()
+        self.spectral_kind.setAccessibleName("Spectral estimate")
+        self.spectral_kind.addItem("Peak amplitude", "amplitude")
+        self.spectral_kind.addItem("Power spectral density", "psd")
+        self.spectral_kind.addItem("Spectrogram", "spectrogram")
+        parameter(form, "Estimate", self.spectral_kind)
+        self.taper = QComboBox()
+        self.taper.setAccessibleName("FFT window")
+        self.taper.addItems(["hann", "rectangular"])
+        parameter(form, "Window", self.taper)
+        self.segment = QSpinBox()
+        self.segment.setRange(0, 2_000_000_000)
+        self.segment.setSpecialValueText("Automatic")
+        self.segment.setAccessibleName("Samples per segment")
+        parameter(form, "Samples per segment", self.segment)
+        self.overlap = QSpinBox()
+        self.overlap.setRange(0, 99)
+        self.overlap.setValue(50)
+        self.overlap.setSuffix("%")
+        self.overlap.setAccessibleName("Segment overlap")
+        parameter(form, "Overlap", self.overlap)
+        self.spectral_button = QPushButton("Plot spectrum")
+        self.spectral_button.clicked.connect(self.plot_spectrum)
+        panel.addWidget(self.spectral_button)
+        self.spectral_out = _label()
+        panel.addWidget(self.spectral_out)
+        self.spectral_panel = panel
+        self.spectral_canvas = None
+        for box in (self.curve, self.spectral_kind, self.taper):
+            box.currentIndexChanged.connect(self._clear_spectrum)
+        for spin in (self.segment, self.overlap):
+            spin.valueChanged.connect(self._clear_spectrum)
+        self._clear_spectrum()
+
+    def _clear_spectrum(self):
+        segmented = self.spectral_kind.currentData() != "amplitude"
+        self.segment.setEnabled(segmented)
+        self.overlap.setEnabled(segmented)
+        self.spectral_out.clear()
+        if self.spectral_canvas is not None:
+            self.spectral_canvas.figure.clear()
+            self.spectral_canvas.hide()
+
+    def plot_spectrum(self):
+        """Use the original sample clock. Never interpolate over a gap for FFT."""
+        self._clear_spectrum()
+        try:
+            doc = self.window.session._require(None)
+            history = next(
+                c for c in doc.histories if c["label"] == self.curve.currentText()
+            )
+            kind = self.spectral_kind.currentData()
+            result = signal_analysis.spectral_estimate(
+                history["times"],
+                history["values"],
+                kind,
+                window=self.taper.currentText(),
+                segment=self.segment.value(),
+                overlap=self.overlap.value(),
+            )
+        except (StopIteration, ValueError, RuntimeError, KeyError) as exc:
+            self.spectral_out.setText(
+                f"Cannot plot spectrum: {exc or 'choose a plotted history'}"
+            )
+            return None
+        if self.spectral_canvas is None:
+            from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+            from matplotlib.figure import Figure
+
+            self.spectral_canvas = FigureCanvasQTAgg(
+                Figure(figsize=(4, 3), layout="constrained")
+            )
+            self.spectral_canvas.setAccessibleName("Frequency analysis plot")
+            self.spectral_canvas.setMinimumHeight(210)
+            self.spectral_panel.addWidget(self.spectral_canvas)
+        fig = self.spectral_canvas.figure
+        axis = fig.subplots()
+        f, y = result["frequency"], result["values"]
+        if kind == "spectrogram":
+            centres = result["centres"]
+            hop = (result["segment"] - result["overlap"]) / result["rate"]
+            extent = (
+                centres[0] - hop / 2,
+                centres[-1] + hop / 2,
+                -f[1] / 2,
+                f[-1] + f[1] / 2,
+            )
+            image = axis.imshow(
+                y.T,
+                origin="lower",
+                aspect="auto",
+                interpolation="nearest",
+                extent=extent,
+            )
+            axis.set(xlabel="Time (s)", ylabel="Frequency (Hz)")
+            fig.colorbar(image, ax=axis, label="PSD (units²/Hz)")
+        else:
+            axis.plot(f, y)
+            axis.set(
+                xlabel="Frequency (Hz)",
+                ylabel="Peak amplitude" if kind == "amplitude" else "PSD (units²/Hz)",
+            )
+        scale = "coherent gain" if kind == "amplitude" else "window energy, units²/Hz"
+        self.spectral_out.setText(
+            f"{result['rate']:.8g} Hz sampling · {f[1]:.6g} Hz bins · {result['window']} · "
+            f"{len(result['centres'])} frames of {result['segment']} samples · "
+            f"{result['overlap']} shared · {result['unused']} unused · "
+            f"one-sided, frame mean removed, {scale}"
+        )
+        self.spectral_canvas.show()
+        self.spectral_canvas.draw_idle()
+        return result
 
     def derive(self, kind):
         """Add a smoothed or detrended copy of the chosen history to the plot."""
@@ -287,9 +405,7 @@ class AnalysisDock(QDockWidget):
         try:
             doc = self.window.session._require(None)
             a = next(c for c in doc.histories if c["label"] == self.curve.currentText())
-            t, v = signal_analysis.resample(
-                a["times"], a["values"], self._step(a["times"])
-            )
+            t, v = a["times"], np.asarray(a["values"], float)
             rep = signal_analysis.sampling_report(a["times"])
             lines = [
                 f"Sampling: {rep['samples']} samples, "
@@ -299,9 +415,11 @@ class AnalysisDock(QDockWidget):
                     else f"irregular, gaps after {rep['gaps']}"
                 )
             ]
-            lines += [
-                f"Dominant frequency: {signal_analysis.dominant_frequency(t, signal_analysis.detrend(v)):g}"
-            ]
+            if rep["fft_ready"]:
+                peak = signal_analysis.dominant_frequency(t, signal_analysis.detrend(v))
+                lines.append(f"Dominant frequency: {peak:g} Hz")
+            else:
+                lines.append("FFT withheld until the sampling clock is uniform.")
             b = next(
                 (
                     c
@@ -311,6 +429,8 @@ class AnalysisDock(QDockWidget):
                 None,
             )
             if b is not None:
+                if not rep["uniform"]:
+                    _, v = signal_analysis.resample(t, v, self._step(t))
                 _, w = signal_analysis.resample(
                     b["times"], b["values"], self._step(a["times"])
                 )

@@ -40,3 +40,43 @@ def test_synchronise_several_observations():
     assert np.allclose(res[0]["times"], t)
     with pytest.raises(ValueError):
         sa.synchronise((t, f(t)), [], window=(2, 1))
+
+
+@pytest.mark.parametrize("window", ["hann", "rectangular"])
+def test_peak_amplitude_and_psd_scaling(window):
+    times = np.arange(1024) / 256
+    values = 7 + 3 * np.sin(2 * np.pi * 24 * times)
+    f, amplitude = sa.spectrum(times, values, window)
+    assert f[amplitude.argmax()] == pytest.approx(24)
+    assert amplitude.max() == pytest.approx(3)
+    result = sa.spectral_estimate(times, values, "psd", window=window, segment=128)
+    assert result["rate"] == 256
+    assert result["overlap"] == 64 and len(result["centres"]) == 15
+    assert result["values"].sum() * result["frequency"][1] == pytest.approx(4.5)
+    _, amplitude = sa.spectrum(times, (-1.0) ** np.arange(1024), window)
+    assert amplitude[-1] == pytest.approx(1)
+
+
+def test_spectrogram_tracks_changing_frequency_and_frame_times():
+    times = np.arange(265) / 128
+    values = np.sin(2 * np.pi * np.where(times < 1, 8, 24) * times)
+    spec = sa.spectral_estimate(times + 3, values, "spectrogram", segment=64, overlap=0)
+    assert spec["unused"] == 9
+    assert spec["centres"] == pytest.approx(3 + (31.5 + 64 * np.arange(4)) / 128)
+    assert spec["frequency"][spec["values"].argmax(axis=1)] == pytest.approx(
+        [8, 8, 24, 24]
+    )
+    density = sa.spectral_estimate(times, values, "psd", segment=64, overlap=0)
+    np.testing.assert_allclose(density["values"], spec["values"].mean(axis=0))
+
+
+def test_spectral_estimate_checks_clock_and_parameters():
+    times = np.arange(7) * 1e-10
+    values = np.arange(7)
+    for params in ({"overlap": 100}, {"segment": 8}, {"segment": 1}, {"window": "bad"}):
+        with pytest.raises(ValueError):
+            sa.spectral_estimate(times, values, "psd", **params)
+    with pytest.raises(ValueError, match="Irregular"):
+        sa.spectrum(np.delete(times, 3), np.delete(values, 3))
+    with pytest.raises(ValueError, match="finite"):
+        sa.spectrum(times, np.full_like(times, np.nan))

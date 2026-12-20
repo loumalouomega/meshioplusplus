@@ -25,17 +25,78 @@ def moving_average(values, width):
     return np.convolve(pad, np.ones(width) / width, mode="valid")
 
 
+def spectral_estimate(
+    times, values, kind="amplitude", *, window="hann", segment=0, overlap=50
+):
+    """One-sided peak amplitude, Welch PSD or time-resolved PSD.
+
+    Timestamps are seconds. Subtract the mean of each complete frame. Use
+    coherent gain for amplitude and window energy for density. The amplitude
+    estimate always takes the whole record. Overlap is a percentage.
+    """
+    report = sampling_report(times)
+    if not report["fft_ready"]:
+        raise ValueError(
+            f"Irregular sampling, gaps after {report['gaps']}. Check the clock before FFT."
+        )
+    t = np.asarray(times, float)
+    v = np.asarray(values)
+    if v.shape != t.shape or np.iscomplexobj(v) or not np.isfinite(v).all():
+        raise ValueError("supply one finite real value per sample")
+    if kind not in ("amplitude", "psd", "spectrogram"):
+        raise ValueError("choose amplitude, psd or spectrogram")
+    if not 0 <= overlap < 100:
+        raise ValueError("overlap must be at least 0 and below 100 percent")
+    size = len(t) if kind == "amplitude" else segment or min(256, max(2, len(t) // 4))
+    if not isinstance(size, (int, np.integer)) or not 2 <= size <= len(t):
+        raise ValueError("segment must fit the record and contain at least two samples")
+    shared = 0 if kind == "amplitude" else int(size * overlap / 100)
+    hop = size - shared
+    rate = 1 / report["step_median"]
+    if window == "hann":
+        w = np.hanning(size + 1)[:-1]
+    elif window == "rectangular":
+        w = np.ones(size)
+    else:
+        raise ValueError("choose hann or rectangular")
+    bins = np.fft.rfftfreq(size, 1 / rate)
+    scale = np.full(len(bins), 2.0)
+    scale[0] = 1
+    if size % 2 == 0:
+        scale[-1] = 1
+    if kind == "amplitude":
+        scale /= w.sum()
+    else:
+        scale /= rate * np.dot(w, w)
+    starts = np.arange(0, len(t) - size + 1, hop)
+    centres = (t[starts] + t[starts + size - 1]) / 2
+    result = np.zeros((len(starts), len(bins)) if kind == "spectrogram" else len(bins))
+    for i, start in enumerate(starts):
+        frame = np.asarray(v[start : start + size], float)
+        magnitude = np.abs(np.fft.rfft((frame - frame.mean()) * w))
+        if kind == "spectrogram":
+            result[i] = magnitude**2 * scale
+        elif kind == "psd":
+            result += magnitude**2 * scale / len(starts)
+        else:
+            result = magnitude * scale
+    return dict(
+        frequency=bins,
+        values=result,
+        centres=centres,
+        rate=rate,
+        segment=size,
+        overlap=shared,
+        window=window,
+        unused=int(len(t) - starts[-1] - size),
+        kind=kind,
+    )
+
+
 def spectrum(times, values, window="hann"):
     """One-sided amplitude spectrum of uniformly sampled data."""
-    t = np.asarray(times, float)
-    dt = np.diff(t)
-    if not np.allclose(dt, dt[0], rtol=1e-6):
-        raise ValueError("Resample to a uniform step first")
-    v = np.asarray(values, float)
-    v = v - v.mean()
-    w = np.hanning(len(v)) if window == "hann" else np.ones(len(v))
-    amp = np.abs(np.fft.rfft(v * w)) * 2 / w.sum()
-    return np.fft.rfftfreq(len(v), dt[0]), amp
+    estimate = spectral_estimate(times, values, window=window)
+    return estimate["frequency"], estimate["values"]
 
 
 def dominant_frequency(times, values):
@@ -103,14 +164,14 @@ def sampling_report(times, tolerance=1e-6):
     """Describe the sampling of ``times``: step range, gaps and whether an
     FFT can be used without resampling."""
     t = np.asarray(times, float)
-    if len(t) < 2:
-        raise ValueError("need at least two samples")
+    if t.ndim != 1 or len(t) < 2 or not np.isfinite(t).all():
+        raise ValueError("need at least two finite sample times")
     dt = np.diff(t)
     if np.any(dt <= 0):
         raise ValueError("times must increase")
     median = float(np.median(dt))
     gaps = [int(i) for i in np.flatnonzero(dt > 1.5 * median)]
-    uniform = bool(np.allclose(dt, dt[0], rtol=tolerance))
+    uniform = bool(np.allclose(dt, median, rtol=tolerance, atol=0))
     return dict(
         samples=len(t),
         step_min=float(dt.min()),

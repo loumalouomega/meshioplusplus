@@ -493,3 +493,32 @@ def test_view_contrast_uses_current_background_and_line_alpha(qtbot):
     dock.vision.setCurrentText("Deuteranopia")
     assert before != original != dock.preview.styleSheet()
     assert dock.fg == QColor("red")
+
+
+def test_spectral_controls_and_clock_gaps(dock):
+    dock.refresh()
+    dock.curve.setCurrentText("sim")
+    result = dock.plot_spectrum()
+    assert result["frequency"][np.argmax(result["values"])] == pytest.approx(5)
+    assert "100 Hz sampling" in dock.spectral_out.text()
+    assert not dock.segment.isEnabled()
+    dock.spectral_kind.setCurrentText("Spectrogram")
+    dock.segment.setValue(100)
+    assert dock.plot_spectrum()["values"].shape == (3, 51)
+    assert len(dock.spectral_canvas.figure.axes) == 2
+    dock.spectral_kind.setCurrentText("Power spectral density")
+    dock.overlap.setValue(0)
+    dock.taper.setCurrentText("rectangular")
+    dock.spectral_button.click()
+    assert "2 frames" in dock.spectral_out.text()
+    assert "rectangular" in dock.spectral_out.text()
+    assert len(dock.spectral_canvas.figure.axes) == 1
+    history = dock.window.session.document().histories[0]
+    assert len(history["times"]) == 200
+    del history["times"][50], history["values"][50]
+    assert dock.plot_spectrum() is None
+    assert "gaps after [49]" in dock.spectral_out.text()
+    assert dock.spectral_canvas.isHidden()
+    dock.analyse()
+    assert "FFT withheld" in dock.signal_out.text()
+    assert "Dominant frequency" not in dock.signal_out.text()
