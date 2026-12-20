@@ -168,3 +168,102 @@ def test_envelope_dock(qtbot):
     assert w.session.document().envelope_info and w.session.document().view.visible
     d.focus_entity(d.ranking.item(0))
     assert w.session.last_result["id"] == 11
+
+
+def _segment(width, peak):
+    points = np.array([[0.0, 0.0, 0.0], [width, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    return mio.Mesh(
+        points,
+        [("triangle", np.array([[0, 1, 2]]))],
+        point_data={"T": np.array([peak, peak + 1, peak])},
+    )
+
+
+@pytest.mark.parametrize("rule,expected", [("first", 4.0), ("last", 7.0)])
+def test_restart_interpolation_and_gap(rule, expected):
+    from meshioplusplus_gui.session import Session
+
+    s = Session()
+    ref = _segment(2.0, 0.0)
+    ref = mio.Mesh(
+        np.vstack((ref.points, [0.5, 0.0, 0.0])),
+        [("triangle", np.array([[0, 3, 2], [3, 1, 2]]))],
+        point_data={"T": np.array([0.0, 1.0, 0.0, 0.25])},
+    )
+    a = s.add(ref, "first")
+    a.series = _Series([(0.0, ref), (1.0, _segment(1.0, 4.0))])
+    b = s.add(_segment(1.0, 7.0), "second")
+    b.series = _Series(
+        [(1.0, b.mesh), (2.0, _segment(1.0, 9.0)), (3.0, _segment(1.0, 9.0))]
+    )
+    kw = dict(documents=["first", "second"], restart=rule, limit=-1.0)
+    with pytest.raises(ValueError, match="Different node"):
+        s.envelope("point:T", **kw)
+    result = s.envelope("point:T", transfer="barycentric", **kw)
+    info = result.envelope_info
+    assert info["restart"] == rule and len(info["sources"]) == 4
+    assert info["sources"][1]["unmatched"] == [2]
+    assert info["sources"][1]["round_trip_samples"] >= 2
+    data = result.mesh.point_data
+    assert data["T_duration_above"][0] == 3
+    assert data["T_observed_duration"][1] == 0
+    assert data["T_unmapped_samples"][1] == 3
+    assert data["T_maximum_time"][3] == 2
+    assert data["T_maximum"][3] == pytest.approx(9.5)
+    trace = s.envelope_trace(4)
+    assert trace["times"] == [0.0, 1.0, 2.0, 3.0]
+    assert trace["segments"][1] == ("first" if rule == "first" else "second")
+    assert trace["values"][1] == pytest.approx(expected + 0.5)
+    assert np.isnan(s.envelope_trace(2)["values"][1:]).all()
+    assert s.governing_source(4, open_source=True)["step"] == 1
+    assert s.active == "second"
+
+
+def test_conservative_envelope():
+    from meshioplusplus_gui.session import Session
+
+    s = Session()
+    for n in (1, 2):
+        mesh = mio.box(dims=(n, n, n), cell_type="tetra")
+        mesh.cell_data["P"] = [np.full(len(b), float(n)) for b in mesh.cells]
+        s.add(mesh, str(n))
+    result = s.envelope("cell:P", documents=["1", "2"], transfer="conservative")
+    np.testing.assert_allclose(result.mesh.cell_data["P_maximum"][0], 2.0)
+    assert result.envelope_info["sources"][1]["round_trip_max"] == pytest.approx(
+        0, abs=1e-10
+    )
+
+
+def test_travelling_pulse_restart_saved_rule(tmp_path):
+    from meshioplusplus_gui.session import Session
+
+    def frame(n, t):
+        mesh = mio.box(dims=(n, 1, 1), size=(1.0, 1.0, 1.0), cell_type="hexahedron")
+        mesh.point_data["T"] = (
+            np.maximum(0.0, 1 - 4 * np.abs(mesh.points[:, 0] - t / 4)) ** 2
+        )
+        return mesh
+
+    session = Session()
+    for name, n, times in [("before", 4, [0, 1, 2]), ("after", 8, [2, 3, 4])]:
+        series = _Series([(float(t), frame(n, t)) for t in times])
+        doc = session.add(series[0][1], name)
+        doc.series = series
+    result = session.envelope(
+        "point:T",
+        documents=["before", "after"],
+        restart="last",
+        transfer="barycentric",
+        limit=0.5,
+    )
+    np.testing.assert_allclose(
+        result.mesh.point_data["T_maximum_time"], result.mesh.points[:, 0] * 4
+    )
+    np.testing.assert_allclose(result.mesh.point_data["T_observed_duration"], 4.0)
+    assert result.envelope_info["sources"][2]["name"] == "after"
+    session.save_project(str(tmp_path / "study"))
+    restored = Session()
+    restored.open_project(str(tmp_path / "study"))
+    info = restored.document().envelope_info
+    assert info["restart"] == "last" and info["transfer"] == "barycentric"
+    assert info["sources"][2]["round_trip_max"] == pytest.approx(0.25)

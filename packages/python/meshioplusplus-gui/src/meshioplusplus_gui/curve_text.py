@@ -9,19 +9,24 @@ from . import material_curves as mc
 
 def parse(text):
     """``strain stress`` rows separated by space, comma, semicolon or tab."""
-    e, s = [], []
+    return numeric_columns(text, 2, "strain and stress")
+
+
+def numeric_columns(text, count, description):
+    """Parse numeric rows with comments into one array per column."""
+    columns = [[] for _ in range(count)]
     for n, line in enumerate(text.splitlines(), 1):
         parts = line.split("#", 1)[0].replace(",", " ").replace(";", " ").split()
         if not parts:
             continue
-        if len(parts) != 2:
-            raise ValueError(f"line {n}: expected strain and stress")
+        if len(parts) != count:
+            raise ValueError(f"line {n}: expected {description}")
         try:
-            e.append(float(parts[0]))
-            s.append(float(parts[1]))
+            for column, value in zip(columns, parts):
+                column.append(float(value))
         except ValueError:
             raise ValueError(f"line {n}: not a number")
-    return np.array(e), np.array(s)
+    return tuple(np.asarray(column) for column in columns)
 
 
 def analyse(text, offset=0.002):

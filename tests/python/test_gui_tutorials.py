@@ -65,3 +65,70 @@ def test_tutorial_dock_follows_the_session(qtbot):
     assert dock.steps.item(1).text().startswith("✔")
     assert dock.cleanup() == ["tutorial-repair"]
     assert "Removed 1" in dock.hint.text()
+
+
+def test_steps_ignore_unrelated_state_and_preserve_user_data():
+    s = Session()
+    s.add(tu.TUTORIALS[0].make_fixture(), "tutorial-user")
+    s.record("print('clean measure color_by')")
+    p = tu.start("plate", s)
+    assert p.update(s) == 1
+    s.activate("tutorial-user")
+    s.set_view(color_by="part:block")
+    assert p.update(s) == 1 and "Activate" in p.blocked(s)
+    assert tu.remove_tutorial_data(s) == ["tutorial-plate"]
+    assert s.active == "tutorial-user"
+    p = tu.start("sensor", s)
+    assert p.update(s) == 0
+    tu.sensor_example(s, p)
+    assert p.update(s) == 1
+    s.document().histories.append(dict(observed=True))
+    assert p.update(s) == 1
+
+
+@pytest.mark.parametrize("theme", ["light", "dark", "high_contrast"])
+def test_all_tutorials_by_command_and_model_state(qtbot, theme):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtCore import Qt
+
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.set_theme(theme)
+    dock = win.tutorial_dock
+    session = win.session
+    for i, tutorial in enumerate(tu.TUTORIALS):
+        dock.choice.setCurrentIndex(i)
+        dock.start_button.click()
+        p = dock.progress
+        assert all(step.command in win.commands for step in tutorial.steps)
+        if tutorial.key == "plate":
+            session.execute("session.set_view(color_by='part:block')")
+            assert p.done == 2 and session.document().view.color_by == "part:block"
+            session.measure_nodes("distance", [0, 1])
+            assert session.dimensions[-1].kind == "distance"
+        elif tutorial.key == "repair":
+            qtbot.keyClick(dock.command_button, Qt.Key_Space)
+            qtbot.waitUntil(lambda: p.done == 2, timeout=5000)
+            assert session.document().history.current.operation == "clean"
+            session.define_selection("free", target="element", ids=[0])
+            assert session.selection_sets["free"].document == session.active
+        elif tutorial.key == "heat":
+            session.new_problem("linear_elasticity")
+            assert p.done == 1
+            session.new_problem("steady_heat")
+            assert p.done == 2
+            win.commands["preflight"].trigger()
+            assert win.problem_dock.last_issues
+        else:
+            assert p.done == 0
+            dock.example_button.click()
+            assert p.done == 1
+            dock.example_button.click()
+            assert p.done == 2
+            assert session.document().histories[0]["values"] == [300, 301, 302]
+            dock.example_button.click()
+            assert session.document().histories[-1]["observed"]
+        assert p.finished and dock.hint.text() == "Tutorial complete"
+        assert all(dock.steps.item(k).text().startswith("✔") for k in range(3))
+        dock.clean_button.click()
+        assert not session.documents

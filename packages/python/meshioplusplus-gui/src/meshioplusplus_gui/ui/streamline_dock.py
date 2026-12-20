@@ -27,12 +27,16 @@ from ..streamlines import (
     clip_seeds_to_box,
     clip_seeds_to_region,
     exit_patches,
+    flow_frame,
     group_trajectories,
     patch_centres,
+    rk4,
+    sample_flow,
     seeds_in_grid,
     seeds_on_line,
     seeds_on_patch,
     seeds_on_ring,
+    split_lines,
     trajectory_stats,
 )
 from .parameter_help import group, parameter
@@ -59,6 +63,8 @@ class StreamlineDock(QDockWidget):
         form = group(layout, "Seed placement", "flow")
         self.field = QComboBox()
         self.field.setAccessibleName("Vector field")
+        self.scalar = QComboBox()
+        self.scalar.setAccessibleName("Additional scalar point field")
         self.start = QLineEdit("0 0 0")
         self.start.setAccessibleName("Seed line start")
         self.end = QLineEdit("0 1 0")
@@ -69,7 +75,7 @@ class StreamlineDock(QDockWidget):
         self.count.setAccessibleName("Seed count")
         self.step = QDoubleSpinBox()
         self.step.setDecimals(6)
-        self.step.setRange(1e-9, 1e9)
+        self.step.setRange(1e-6, 1e9)
         self.step.setValue(0.05)
         self.step.setAccessibleName("Step length")
         self.max_steps = QSpinBox()
@@ -78,6 +84,7 @@ class StreamlineDock(QDockWidget):
         self.max_steps.setAccessibleName("Maximum steps")
         for label, w in (
             ("Field", self.field),
+            ("Sample scalar", self.scalar),
             ("Seed start", self.start),
             ("Seed end", self.end),
             ("Seeds", self.count),
@@ -98,8 +105,8 @@ class StreamlineDock(QDockWidget):
         form.addRow("", self.backward)
         self.observe = QLineEdit()
         self.observe.setAccessibleName("Observation time")
-        self.observe.setPlaceholderText("last recorded time")
-        parameter(form, "Observe at", self.observe)
+        self.observe.setPlaceholderText("last (or first) recorded time")
+        parameter(form, "Stop / observe at", self.observe)
         self.releases = QSpinBox()
         self.releases.setRange(2, 1000)
         self.releases.setValue(20)
@@ -138,7 +145,7 @@ class StreamlineDock(QDockWidget):
         self.pick_end.clicked.connect(lambda: self.use_picked(self.end))
         self.tube_colour = QComboBox()
         self.tube_colour.addItems(("speed", "residence_time", "time"))
-        self.tube_colour.setAccessibleName("Tube colour")
+        self.tube_colour.setAccessibleName("Tube and ribbon colour")
         self.tube_radius = QDoubleSpinBox()
         self.tube_radius.setDecimals(6)
         self.tube_radius.setRange(1e-9, 1e9)
@@ -163,19 +170,31 @@ class StreamlineDock(QDockWidget):
         )
         self.arrow_button.clicked.connect(self.show_arrows)
         self.exit_button = QPushButton("Group the lines by exit patch")
-        self.exit_button.clicked.connect(self.group_by_exit_patch)
-        self.preview_button = QPushButton("Preview the seeds in the viewport")
+        self.exit_distance = QDoubleSpinBox()
+        self.exit_distance.setDecimals(6)
+        self.exit_distance.setRange(0, 1e9)
+        self.exit_distance.setAccessibleName("Maximum exit patch distance")
+        self.exit_distance.setSpecialValueText("Nearest patch (no distance limit)")
+        self.exit_distance.setPrefix("Maximum exit distance ")
+        self.exit_button.clicked.connect(
+            lambda: self.group_by_exit_patch(within=self.exit_distance.value() or None)
+        )
+        self.ends_button = QPushButton("Mark trajectory ends")
+        self.ends_button.clicked.connect(self.mark_ends)
+        self.preview_button = QPushButton("Preview seeds and short steady tracks")
         self.preview_button.clicked.connect(self.preview_seeds)
         self.refresh_button = QPushButton("Refresh fields")
         self.refresh_button.clicked.connect(self.refresh)
-        self.trace_button = QPushButton("Trace")
+        self.trace_button = QPushButton("Trace steady streamlines")
         self.trace_button.clicked.connect(self.trace)
         layout.addWidget(self.refresh_button)
         layout.addWidget(self.pick_start)
         layout.addWidget(self.pick_end)
         layout.addWidget(self.preview_button)
         options2 = section(layout, "Flow visualisation")
+        options2.addWidget(self.exit_distance)
         options2.addWidget(self.exit_button)
+        options2.addWidget(self.ends_button)
         options2.addWidget(self.arrow_spacing)
         options2.addWidget(self.arrow_button)
         options2.addWidget(self.vortex_method)
@@ -193,11 +212,23 @@ class StreamlineDock(QDockWidget):
             ("Line", "Points", "Length", "Duration", "Stopped")
         )
         self.table.setAccessibleName("Trajectories")
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.itemSelectionChanged.connect(
-            lambda: self.highlight(self.table.currentRow())
-        )
+        self.table.currentCellChanged.connect(lambda row, *_: self.highlight(row))
         layout.addWidget(self.table)
+        self.sample_index = QSpinBox()
+        self.sample_index.setAccessibleName("Trajectory sample")
+        self.sample_index.setPrefix("Sample ")
+        self.sample_index.setRange(1, 1)
+        self.sample_index.setEnabled(False)
+        self.sample_index.valueChanged.connect(self.show_sample)
+        self.sample_label = QLabel()
+        self.sample_label.setTextFormat(Qt.PlainText)
+        self.sample_label.setWordWrap(True)
+        layout.addWidget(self.sample_index)
+        layout.addWidget(self.sample_label)
+        self.lines = []
         self.rows = []
         self.lines_doc = None
         self.status = QLabel()
@@ -208,19 +239,39 @@ class StreamlineDock(QDockWidget):
 
     def refresh(self):
         self.field.clear()
+        self.scalar.clear()
+        self.scalar.addItem("None", None)
         doc = self.window.session.document()
         if doc is None:
             return []
         names = sorted(
-            k for k, v in doc.mesh.point_data.items() if getattr(v, "ndim", 1) == 2
+            k
+            for k, v in doc.mesh.point_data.items()
+            if np.ndim(v) == 2 and np.shape(v)[1] in (2, 3)
         )
         self.field.addItems(names)
+        for key, data in sorted(doc.mesh.point_data.items()):
+            if np.ndim(data) == 1:
+                self.scalar.addItem(key, key)
         return names
 
     def inspect(self, doc, reasons=None):
         """List each traced line with its length, duration and stop reason."""
         mesh = doc.mesh
-        times = mesh.point_data.get("time")
+        data = mesh.point_data
+        times = data.get("time", data.get("residence_time"))
+        self.table.clearSelection()
+        self.table.setCurrentCell(-1, -1)
+        self.sample_index.setEnabled(False)
+        self.sample_label.clear()
+        self.lines = split_lines(mesh.cells[0].data)
+        if reasons is not None and "seed_id" in data:
+            reasons = [reasons[int(data["seed_id"][line[0]])] for line in self.lines]
+        self.tube_colour.clear()
+        self.tube_colour.addItems(["speed", "residence_time", "time"])
+        for key in data:
+            if key.startswith("sample:") or key == "release_time":
+                self.tube_colour.addItem(key)
         self.lines_doc = doc.name
         self.rows = trajectory_stats(mesh.points, mesh.cells[0].data, reasons, times)
         self.table.setRowCount(len(self.rows))
@@ -245,14 +296,22 @@ class StreamlineDock(QDockWidget):
     def group_by_exit_patch(self, source=None, within=None):
         """Group the listed lines by the named boundary patch of ``source``
         (the document traced in by default) nearest to where each ended;
-        ends farther than ``within`` from every patch are ``none``. Returns
+        ends farther than ``within`` from every patch are ``trapped``. Returns
         ``{patch: [line indices]}`` and writes the patch into the table."""
         if not self.rows:
             return {}
+        if self.rows[0]["reason"] == "observation":
+            self.status.setText(
+                "Streaklines show observed positions, not particle exits"
+            )
+            return {}
         name = source or getattr(self, "traced_in", None)
         doc = self.window.session.documents.get(name) if name else None
-        if doc is None:
+        if doc is None and not name:
             doc = self.window.session.document()
+        if doc is None:
+            self.status.setText("The source document is no longer open")
+            return {}
         patches = patch_centres(doc.mesh)
         if not patches:
             self.status.setText("The document has no named boundary patch")
@@ -260,6 +319,8 @@ class StreamlineDock(QDockWidget):
         result = exit_patches([r["end"] for r in self.rows], patches, within)
         groups = {}
         for row, (patch, dist) in zip(self.rows, result):
+            if within is not None and dist > within:
+                patch = "trapped"
             row["patch"] = patch
             groups.setdefault(patch, []).append(row["index"])
         for r, row in enumerate(self.rows):
@@ -340,6 +401,9 @@ class StreamlineDock(QDockWidget):
         added = self.window.session.add(
             mio.Mesh(verts, [("triangle", tris)], point_data=data), "ribbons"
         )
+        colour = self.tube_colour.currentText()
+        if colour in data:
+            self.window.session.color_by(f"point:{colour}", document=added.name)
         self.status.setText(f"Added {len(tris)} ribbon triangle(s) as {added.name}")
         return len(tris)
 
@@ -368,31 +432,63 @@ class StreamlineDock(QDockWidget):
         self.status.setText(f"{n} tube segment(s) coloured by {name}")
         return n
 
-    def highlight(self, row):
-        """Draw one listed line in red over the model."""
+    def mark_ends(self):
+        """Mark the last retained point of each trajectory."""
         scene = getattr(self.window, "scene", None)
-        if scene is None or not 0 <= row < len(self.rows):
-            return None
-        doc = self.window.session.documents.get(self.lines_doc)
-        if doc is None:
-            return None
-        from ..streamlines import split_lines
-
-        line = split_lines(doc.mesh.cells[0].data)[row]
+        if scene is None or not self.rows:
+            self.status.setText("Trace lines in a viewport first")
+            return 0
         scene.show_overlay_lines(
-            np.asarray(doc.mesh.points, float)[line],
-            [[i, i + 1] for i in range(len(line) - 1)],
-            color=(1.0, 0.1, 0.1),
+            [row["end"] for row in self.rows], [], color=(1.0, 0.3, 0.1), handles=True
         )
+        self.status.setText(f"Marked {len(self.rows)} trajectory ends")
+        return len(self.rows)
+
+    def show_sample(self, index):
+        row = self.table.currentRow()
+        doc = self.window.session.documents.get(self.lines_doc)
+        if doc is None or not 0 <= row < len(self.lines):
+            return
+        point = self.lines[row][index - 1]
+        xyz = ", ".join(f"{c:.6g}" for c in doc.mesh.points[point])
+        fields = [
+            f"{key} = {values[point]:.6g}"
+            for key, values in doc.mesh.point_data.items()
+            if key != "seed_id" and np.ndim(values) == 1
+        ]
+        self.sample_label.setText(f"({xyz}) · " + " · ".join(fields))
+
+    def highlight(self, row):
+        """Inspect one listed line and draw it in red when a viewport is open."""
+        scene = getattr(self.window, "scene", None)
+        doc = self.window.session.documents.get(self.lines_doc)
+        if doc is None or not 0 <= row < len(self.lines):
+            self.sample_label.clear()
+            self.sample_index.setEnabled(False)
+            return None
+        line = self.lines[row]
+        self.sample_index.setEnabled(True)
+        self.sample_index.setMaximum(len(line))
+        self.sample_index.setValue(1)
+        self.show_sample(1)
+        if scene is not None:
+            scene.show_overlay_lines(
+                np.asarray(doc.mesh.points, float)[line],
+                [[i, i + 1] for i in range(len(line) - 1)],
+                color=(1.0, 0.1, 0.1),
+            )
         return line
 
-    def seed_points(self):
+    def seed_points(self, *, preview=False):
         """The seeds of the chosen shape: a line from start to end, a ring
         about start whose axis points to end, or an n by n patch whose
         opposite corners are start and end (n is the Seeds count)."""
         a, b = _vec(self.start.text()), _vec(self.end.text())
         shape = self.shape.currentText()
         n = self.count.value()
+        if preview:
+            # Limit each axis before constructing a potentially cubic lattice.
+            n = min(n, {"patch": 8, "grid": 4}.get(shape, 64))
         if shape == "ring":
             pts = seeds_on_ring(a, np.subtract(b, a), self.ring_radius.value(), n)
         elif shape == "patch":
@@ -464,26 +560,55 @@ class StreamlineDock(QDockWidget):
         return new
 
     def preview_seeds(self):
-        """Mark the seed rake with a line and a cross at every seed, so the
-        release can be judged before any integration."""
+        """Preview a bounded set of seeds and short tracks without adding a document."""
         scene = getattr(self.window, "scene", None)
         if scene is None:
             self.status.setText("There is no viewport to draw in")
             return None
         try:
-            seeds = self.seed_points()
+            seeds = self.seed_points(preview=True)
         except Exception as exc:
+            scene.show_overlay_lines(None)
             self.status.setText(f"Cannot preview: {exc}")
             return None
         seeds = np.asarray(seeds, float).reshape(-1, 3)
         arm = 0.02 * max(float(np.ptp(seeds, axis=0).max()), 1.0)
         pts, cells = [], []
-        for c in seeds:
+        # Ring axes and clipped corners need visible handles even off the seed set.
+        crosses = np.vstack([np.eye(3), -np.eye(3)]) * arm
+        handles = [point for _, point in self.drag_handles()]
+        for i, c in enumerate(np.vstack([handles, seeds])):
             base = len(pts)
-            pts.extend(c + e for e in np.vstack([np.eye(3), -np.eye(3)]) * arm)
+            pts.extend(c + (2 if i < len(handles) else 1) * crosses)
             cells.extend([[base, base + 3], [base + 1, base + 4], [base + 2, base + 5]])
+        doc = self.window.session.document()
+        name = self.field.currentText()
+        tracks = 0
+        if doc is not None and name in doc.mesh.point_data:
+            try:
+                xyz, data = flow_frame(doc.mesh, name)
+            except ValueError as exc:
+                self.status.setText(f"Cannot preview: {exc}")
+                scene.show_overlay_lines(None)
+                return None
+            bounds = xyz.min(axis=0), xyz.max(axis=0)
+            for i in np.linspace(0, len(seeds) - 1, min(len(seeds), 6), dtype=int):
+                line, _ = rk4(
+                    lambda x: sample_flow(xyz, data, x),
+                    seeds[i],
+                    self.step.value(),
+                    min(self.max_steps.value(), 8),
+                    bounds,
+                )
+                if len(line) > 1:
+                    tracks += 1
+                    base = len(pts)
+                    pts.extend(line)
+                    cells.extend([j, j + 1] for j in range(base, len(pts) - 1))
         scene.show_overlay_lines(np.array(pts), cells, color=(0.1, 0.5, 1.0))
-        self.status.setText(f"Previewing {len(seeds)} seed(s)")
+        self.status.setText(
+            f"Coarse preview of {len(seeds)} seeds and {tracks} steady tracks"
+        )
         return seeds
 
     def trace_streaklines(self):
@@ -495,20 +620,28 @@ class StreamlineDock(QDockWidget):
         try:
             seeds = self.seed_points()
             text = self.observe.text().strip()
+            source = self.window.session.active
             doc, dropped = self.window.session.trace_streaklines(
                 name,
                 seeds,
                 self.step.value(),
                 observe_time=float(text) if text else None,
+                release_time=(
+                    float(self.release.text()) if self.release.text().strip() else None
+                ),
+                backward=self.backward.isChecked(),
+                scalar=self.scalar.currentData(),
                 releases=self.releases.value(),
                 max_steps=self.max_steps.value(),
             )
         except Exception as exc:
             self.status.setText(f"Cannot trace streaklines: {exc}")
             return None
+        self.traced_in = source
+        self.inspect(doc, ["observation"] * len(dropped))
         self.status.setText(
-            f"{len(dropped)} streakline(s) in {doc.name}; "
-            + f"{sum(dropped)} particle(s) left the domain before the observation"
+            f"{len(self.rows)} streakline(s) in {doc.name}, "
+            f"{sum(dropped)} particle(s) did not reach the observation time"
         )
         return doc
 
@@ -521,24 +654,23 @@ class StreamlineDock(QDockWidget):
         try:
             seeds = self.seed_points()
             text = self.release.text().strip()
-            self.traced_in = self.window.session.active
+            source = self.window.session.active
             doc, reasons = self.window.session.trace_pathlines(
                 name,
                 seeds,
                 self.step.value(),
                 release_time=float(text) if text else None,
+                stop_time=(
+                    float(self.observe.text()) if self.observe.text().strip() else None
+                ),
+                scalar=self.scalar.currentData(),
                 max_steps=self.max_steps.value(),
                 backward=self.backward.isChecked(),
             )
         except Exception as exc:
             self.status.setText(f"Cannot trace pathlines: {exc}")
             return None
-        kinds = {r: reasons.count(r) for r in sorted(set(reasons))}
-        self.status.setText(
-            f"{len(reasons)} pathline(s) in {doc.name}: "
-            + ", ".join(f"{n} {r}" for r, n in kinds.items())
-        )
-        self.inspect(doc, reasons)
+        self._report_trace(source, doc, reasons, "pathline")
         return doc
 
     def trace(self):
@@ -548,18 +680,26 @@ class StreamlineDock(QDockWidget):
             return None
         try:
             seeds = self.seed_points()
-            self.traced_in = self.window.session.active
-            self.traced_in = self.window.session.active
+            source = self.window.session.active
             doc, reasons = self.window.session.trace_streamlines(
-                name, seeds, self.step.value(), self.max_steps.value()
+                name,
+                seeds,
+                self.step.value(),
+                self.max_steps.value(),
+                scalar=self.scalar.currentData(),
             )
         except Exception as exc:
             self.status.setText(f"Cannot trace: {exc}")
             return None
-        kinds = {r: reasons.count(r) for r in sorted(set(reasons))}
-        self.status.setText(
-            f"{len(reasons)} streamline(s) in {doc.name}: "
-            + ", ".join(f"{n} {r}" for r, n in kinds.items())
-        )
-        self.inspect(doc, reasons)
+        self._report_trace(source, doc, reasons, "streamline")
         return doc
+
+    def _report_trace(self, source, doc, reasons, kind):
+        self.traced_in = source
+        self.inspect(doc, reasons)
+        groups = self.groups()
+        message = ", ".join(f"{len(v)} {r}" for r, v in sorted(groups.items()))
+        skipped = len(reasons) - len(self.rows)
+        if skipped:
+            message += f", seeds without a track: {skipped}"
+        self.status.setText(f"{len(self.rows)} {kind}(s) in {doc.name}: {message}")

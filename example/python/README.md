@@ -83,6 +83,19 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled
 | [`83_desktop_field_explorer.ipynb`](83_desktop_field_explorer.ipynb) | Find a hot spot, compare cell thresholds, extract two isotherms and check grid spacing against a tolerance. Requires the `gui` extra. |
 | [`84_desktop_envelopes.ipynb`](84_desktop_envelopes.ipynb) | Compare three heaters, display peak temperatures and trace the hottest node to the governing load case. Requires the `gui` extra. |
 | [`85_desktop_cad.ipynb`](85_desktop_cad.ipynb) | Create a mounting plate, resize its boss, save the feature list and exchange the solid through STEP. Requires `meshioplusplus-gui[cad]`. |
+| [`86_desktop_path_probe.ipynb`](86_desktop_path_probe.ipynb) | Drag a path vertex through a hot spot and compare the temperature profiles. Requires the `gui` extra and PyVista. |
+| [`87_desktop_flow_trajectories.ipynb`](87_desktop_flow_trajectories.ipynb) | Compare pathline and streakline temperatures in an accelerating channel. Requires the `gui` extra and PyVista. |
+| [`88_desktop_modal_correlation.ipynb`](88_desktop_modal_correlation.ipynb) | Align beam modes with reversed node order and interpret a gap in measured phase. Requires the `gui` extra and PyVista. |
+| [`89_desktop_frequency_analysis.ipynb`](89_desktop_frequency_analysis.ipynb) | Locate a frequency change in a plate sensor and check the original sample clock. Requires the `gui` extra and PyVista. |
+| [`90_desktop_linked_plots.ipynb`](90_desktop_linked_plots.ipynb) | Reuse a four-panel plate study and brush a shared interval. Requires the `gui` extra and PyVista. |
+| [`91_desktop_presentation.ipynb`](91_desktop_presentation.ipynb) | Resume a two-pane moving section with shared solver times. Requires the `gui` extra and PyVista. |
+| [`92_desktop_extensions.ipynb`](92_desktop_extensions.ipynb) | Check two generated extensions for conflicting shortcuts and scale a triangle fixture. Requires the `gui` extra and PyVista. |
+| [`93_desktop_offline_examples.ipynb`](93_desktop_offline_examples.ipynb) | Inspect a recorded heat solution and replay the sensor tutorial. Requires the `gui` extra and PyVista. |
+| [`94_desktop_review.ipynb`](94_desktop_review.ipynb) | Compare a pinned heat-transfer result after an input change. Requires the `gui` extra and PyVista. |
+| [`95_desktop_convergence.ipynb`](95_desktop_convergence.ipynb) | Recover second-order convergence and check solver uncertainty. Requires the `gui` extra and PyVista. |
+| [`96_desktop_restart_envelope.ipynb`](96_desktop_restart_envelope.ipynb) | Follow a travelling pulse across an overlapping remeshed restart. Requires the `gui` extra and PyVista. |
+| [`97_desktop_section_loads.ipynb`](97_desktop_section_loads.ipynb) | Integrate a loaded bar, draw section diagrams and verify equilibrium. Requires the `gui` extra and PyVista. |
+| [`98_desktop_field_units.ipynb`](98_desktop_field_units.ipynb) | Compare a rotated stress tensor in kPa with a reference in MPa. Requires the `gui` extra and PyVista. |
 
 See [`../cpp/`](../cpp/) for the same tour written directly against the **C++ core** (no Python), running on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) Jupyter kernel.
 

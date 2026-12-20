@@ -470,6 +470,12 @@ class PlotDock(QDockWidget):
         band (they share a ``band_of`` key)."""
         pairs = {}
         for curve in histories:
+            meta = curve.get("transform", {})
+            if meta.get("kind") == "calibrate" and not curve.get("band"):
+                from ..signal_analysis import uncertainty_band
+
+                low, high = uncertainty_band(curve["values"], meta["sigma"])
+                ax.fill_between(curve["times"], low, high, alpha=0.2, linewidth=0)
             if curve.get("band_of") and curve.get("band") in ("lo", "hi"):
                 pairs.setdefault(curve["band_of"], {})[curve["band"]] = curve
         for pair in pairs.values():

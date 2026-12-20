@@ -268,6 +268,8 @@ def circle_through(a, b, c, n=32, full=False):
         sweep = tc if tb < tc else tc - 2 * np.pi
     t = np.linspace(0.0, sweep, int(n))
     pts = centre + radius * (np.cos(t)[:, None] * u + np.sin(t)[:, None] * w)
+    if full:
+        pts[-1] = pts[0]
     return pts, centre, radius
 
 

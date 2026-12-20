@@ -1609,14 +1609,6 @@ CAD surface triangulations (`step`, `stl`, `kr600` min angle 1.86 × 10⁻⁹°)
 
 Take a revised CAD part through boundary checks, refinement and verification of the governing load case. Build on the [native application](./gui.md) and its logged session commands, reusing the core operations below rather than reimplementing geometry or interpolation kernels in Python. Use recorded frames for regression tests so the review workflow can run without an installed solver.
 
-### 20.1 Units and coordinate frames **M**
-
-- **State today.** `result_catalogue.py` (`FrameEntry`, `ResultCatalogue`) indexes units and `calculator.py` operates on arrays, while the core already carries `meshio:unit:*` metadata ([units and CRS](./units.md)) and `convert_coordinates`. A linked colour range or comparison can still mix values expressed in different units or frames.
-- **Steps.**
-  - **20.1.1** Attach a quantity, scale, offset and basis to each field in `result_catalogue.py` (reading `meshio:unit:*` when present). Let the user resolve unknown units at import and distinguish absolute temperatures from increments.
-  - **20.1.2** Convert compatible operands in Compare (`reports.compare_results`), linked legends and probe CSV files. Rotate vectors and tensors into the chosen basis before evaluating a component. Show the conversion in the command log.
-- **Done when.** A bar at 1 MPa minus a bar at 1000 kPa gives zero. A 90° basis change exchanges the axial directions and a pressure versus displacement comparison is rejected.
-
 ### 20.2 CAD revision review **L**
 
 - **State today.** `design_handoff.py` (`compare_geometry_revisions`, `build_correspondence`, `CorrespondenceTable`) compares bounding boxes and region correspondence. Matching bounds alone cannot reveal an internal bore that moved.
@@ -1633,21 +1625,6 @@ Take a revised CAD part through boundary checks, refinement and verification of 
   - **20.3.2** Overlay paired contact normals, gaps, penetrations and unmatched area (reusing core `find_interface` / `region_adjacency`) in a section view. Let a row create a named selection for repair and rerun checks after remeshing.
 - **Done when.** A unit cube with one unassigned side reports area 1, selecting that row highlights only that side, and flipping one contact partner identifies the reversed normal.
 
-### 20.4 Envelopes across restarts and remeshing **M**
-
-- **State today.** [Result envelopes](./gui.md#result-envelopes) (`envelope.py`: `aligned_values`, `reduce_frames`) stream matching meshes, track governing frames and exposure, and open the original source. `envelope.aligned_values` rejects mesh changes and exposure requires strictly increasing times.
-- **Steps.**
-  - **20.4.2** Require an explicit transfer map across remeshed segments (reusing core `interpolate` / `conservative_interpolate` / `transfer_operator`). Record unmatched entities and interpolation error. Resolve duplicate restart times with a saved ordering rule, preserve tie ordering and show the governing trace across segments with gaps at unmapped samples.
-- **Done when.** A travelling pulse on two mesh resolutions with an overlapping restart reproduces the peak time at mapped nodes, flags unsupported nodes and counts the overlapping interval once.
-
-### 20.5 Section loads and equilibrium **L**
-
-- **State today.** `measurements.py` (`section_properties`) provides section geometry for a cut. A free-body diagram also needs integrated tractions and moments in a chosen frame.
-- **Steps.**
-  - **20.5.1** Integrate stress times the oriented normal on intersected elements (reusing core `slice` and `data_integrate`, with basis rotation from 20.1) using their original stress association. Show force and moment about a picked point and list unsupported elements separately.
-  - **20.5.2** Sweep the cut along a path to draw axial, shear, bending and torsion diagrams. Compare the selected free body with reactions and applied loads over time and export signed residuals.
-- **Done when.** Uniform axial stress on a rectangular bar gives stress times area. Reversing the normal reverses the resultant and shifting the origin changes the moment by the expected cross product.
-
 ### 20.6 Layered result scenes **M**
 
 - **State today.** `layers.py` (`DisplayGroup`, `ModelTreeNode`, `visible_cell_indices`, `build_model_tree`) manages visibility groups and the model tree, while `ViewState` still holds a single field filter per document. Analysts often want to see a contour of one field coloured by a second field alongside several clipped parts.
@@ -1656,28 +1633,11 @@ Take a revised CAD part through boundary checks, refinement and verification of 
   - **20.6.2** Extend [saved scenes](./gui.md#saved-scenes-and-layers) (`reports.SceneSpec`) and document solo to individual derived layers. Add drag ordering, lock and duplicate in the model tree. Carry source revisions, legends, camera and physical time into each exported report figure.
 - **Done when.** A temperature isosurface coloured by speed reopens beside a pressure cut with independent legends. Hiding either layer preserves the other and a removed source is identified by name.
 
-### 20.7 Mesh convergence studies **M**
-
-- **State today.** `studies.py` (`ParameterStudy`, `ConvergenceEstimate`, `mesh_convergence_estimate`) and `ui/study_report_dock.py` (`Compute GCI`) already compute observed order `p` (both constant-ratio and Celik et al. 2008 fixed-point iteration for unequal ratios), Richardson extrapolation, and fine-grid GCI for three refinements, explicitly withholding estimates for oscillatory (`R <= 0`) or divergent (`R >= 1`) sequences. Tracking quantities of interest on geometric supports across refinements, plotting convergence against characteristic size, checking solver-tolerance floors, and embedding convergence diagnostics in `EngineeringReport` remain.
-- **Steps.**
-  - **20.7.1** Define quantities of interest on geometric supports, such as a bore average or tip deflection. Track the support across three successive refinements and show lost area alongside element count, runtime and memory.
-  - **20.7.2** Plot changes against characteristic size `h` over `mesh_convergence_estimate`, add solver-tolerance floor checks, and embed the admissibility diagnostics (oscillation, unequal refinement, solver tolerance limits) in `EngineeringReport`.
-- **Done when.** A manufactured quadratic error recovers order two on three uniformly refined grids, tracks support coverage across refinements, and renders a convergence plot; an oscillatory sequence shows a warning and no confidence bound.
-
-### 20.8 Review packages and sign-off **M**
-
-- **State today.** `reports.py` (`EngineeringReport`, `ComparisonResult`) produces HTML reports and PNG sequences, `diagnostics_bundle.py` already redacts absolute paths, and the project stores views and measurements. A reviewer still needs pinned findings that can be re-evaluated after the study changes.
-- **Steps.**
-  - **20.8.1** Pin a discussion to an entity, frame and camera. Save expected bounds, actual values, units, evidence and reviewer disposition in a portable review file, redacting absolute paths on export (reusing `diagnostics_bundle.py`'s redaction rules).
-  - **20.8.2** Re-evaluate pins after a rerun, distinguishing changed evidence, missing references and resolved issues. Generate a static review index with thumbnails, CSV links and a checksummed manifest.
-- **Done when.** Reopen a package offline, jump to the failed frame and compare its evidence with a rerun. A changed input invalidates the previous approval even when the displayed value rounds identically.
-
-
 ### Native GUI pre- and post-processing workflows {#native-gui}
 
 See the [desktop workflow gallery](./gui-gallery.md) for the controls available today, including [workspace profiles and command discovery](./gui-gallery.md#group-1). The goal is to take a model from its first sketch to a reproducible engineering decision in the [native PySide application](./gui.md). A useful first exercise is a mounting plate with a loaded bore. Change the hole spacing, remesh only the affected area, rerun a recorded case and locate the element behind a changed stress peak. A second exercise follows a temperature sensor through a transient channel calculation.
 
-Items 20.1–20.8 above own physical units, revision correspondence, coverage checks, remeshed envelopes, section equilibrium, result layers, convergence and review packages. Reuse those decisions in 20.9–20.45 below, which extend the current ribbon, CAD history, selection sets, playback, line probes, group histories and [measurement comparisons](./gui.md#compare-simulation-and-measurements). Effort estimates describe the proposed work. Release dates remain open.
+The engineering items above cover physical units, revision correspondence, coverage checks, section equilibrium and result layers. Reuse those decisions, [remeshed envelopes](./gui.md#result-envelopes), [convergence studies](./gui.md#track-mesh-convergence) and the [review packages](./gui.md#review-a-result-or-limit-occurrence) in the workflows below, which extend the current ribbon, CAD history, selection sets, playback, line probes, group histories and [measurement comparisons](./gui.md#compare-simulation-and-measurements). Effort estimates describe the proposed work. Release dates remain open.
 
 | Workflow | Open groups | First useful result |
 | --- | --- | --- |
@@ -1686,9 +1646,8 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 | Mesh preparation | [20.19](#gui-mesh-size-field-editor) · [20.20](#gui-structured-blocking-and-swept-mesh-setup) · [20.21](#gui-boundary-layer-design-and-inspection) · [20.22](#gui-mesh-surgery-and-repair-history) · [20.23](#gui-mesh-acceptance-and-adaptation-cycles) | Compare local sizes and repair a failed patch while preserving boundary sets. |
 | Physics and assignments | [20.24](#gui-problem-type-and-solver-capability-editor) · [20.25](#gui-material-curves-and-orientation-fields) · [20.26](#gui-beams-shells-and-laminate-layups) · [20.27](#gui-load-paths-time-functions-and-combinations) · [20.28](#gui-connections-and-fastener-definitions) · [20.29](#gui-thermal-and-flow-case-preparation) | Inspect the physical effect of a section, a load schedule and a connection. |
 | Solvers and studies | [20.30](#gui-solver-deck-inspection-and-round-trips) · [20.31](#gui-run-orchestration-and-diagnostic-navigation) · [20.32](#gui-design-exploration-and-uncertainty) | Trace a solver warning to its model object and retry only affected cases. |
-| Field and spatial analysis | [20.33](#gui-field-expressions-and-derived-data-dependencies) · [20.34](#gui-integration-points-and-stress-recovery) · [20.35](#gui-interactive-paths-and-moving-probes) · [20.36](#gui-flow-exploration-and-transport) · [20.37](#gui-modal-and-harmonic-response) | Resolve a discontinuity or interrogate a moving probe at its source. |
-| Signals and presentation | [20.38](#gui-signal-analysis-and-experimental-correlation) · [20.39](#gui-plot-composition-and-linked-exploration) · [20.40](#gui-transient-events-and-acceptance-limits) · [20.41](#gui-presentation-timelines-and-scientific-figures) | Explain a limit crossing with linked figures and a reproducible sequence. |
-| Scale and maintainability | [20.42](#gui-large-models-and-progressive-loading) · [20.43](#gui-reusable-workflows-and-guided-automation) · [20.44](#gui-extension-development-and-distribution) · [20.45](#gui-learning-paths-and-release-verification) | Replay a large case with bounded resources, then teach the same workflow offline. |
+| Field and spatial analysis | [20.33](#gui-field-expressions-and-derived-data-dependencies) · [20.34](#gui-integration-points-and-stress-recovery) · [20.36](#gui-flow-exploration-and-transport) | Resolve a discontinuity or interrogate a moving probe at its source. |
+| Scale and maintainability | [20.42](#gui-large-models-and-progressive-loading) · [20.43](#gui-reusable-workflows-and-guided-automation) | Replay a large case with bounded resources, then teach the same workflow offline. |
 
 **Shared implementation and test approach.** Paths below are relative to `packages/python/meshioplusplus-gui/src/meshioplusplus_gui/`. Start with a small failing example in `tests/python/test_gui_*.py` based on the group's exit criterion. Keep calculations testable without Qt and route edits through logged session commands. Exercise preview, cancellation, undo and replay where applicable. Round-trip persistent state through a project. Check the interaction in Qt and document it in the [desktop guide](./gui.md) with a reproducible graphical example.
 
@@ -1970,74 +1929,12 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
   - **20.34.5** When available, consume the recovery estimator in §15.10 to map differences and mark unsupported element families. Keep raw samples available for comparison.
 - **Done when.** Two adjacent materials with different constant stresses retain the jump by default. Inspecting their common node shows both contributions, and a linear patch recovers the prescribed gradient within tolerance.
 
-### 20.35 Interactive paths and moving probes **S** {#gui-interactive-paths-and-moving-probes}
-
-- **State today.** `inspection.py`, `paths.py`, and Window → Path probe sample scalar and vector fields (tangential, normal, or magnitude with documented sign) along typed polylines, viewport-picked vertices, three-point arcs/circles (`circle_through`), plane cuts (`plane_cut_paths`), and sharp-edge chains (`feature_edge_paths`); support even, length-spaced, per-segment, and angular sampling with exact corner preservation; follow transient series at fixed spatial positions, material nodes, or barycentric element coordinates (`probe_over_time(mode="element")`) with reference and displaced positions; repeat paths as lateral virtual gauge arrays; link chart-dragged or typed arc-length intervals to viewport highlights; and export CSVs with coordinates, owning node IDs, interpolation weights, and gap reasons. Only interactive dragging of path vertex handles in the viewport remains.
-- **Steps.**
-  - **20.35.1** Edit existing path vertices by dragging handles directly in the viewport (reusing the shared handle-drag helper from 20.13 / 20.19).
-- **Done when.** Translate a bar through a stationary sensor. The material gauge follows its node, the fixed gauge eventually reports a gap, a circular path closes without duplicating its seam in an integral, and dragging a path handle updates the plot live.
-
 ### 20.36 Flow exploration and transport **L** {#gui-flow-exploration-and-transport}
 
-- **State today.** `flow_vis.py` — Streamline and pathline integrators provide trajectories and stop reasons. Expose interactive seed design, time release and quantitative inspection. `streamlines.py` already integrates streamlines with stop reasons; Window → Streamlines samples a vector point field on the open mesh, seeds from a line and adds the traced lines as a document with the stop reason per line; for a transient series the same window traces pathlines, releasing particles at a chosen time and following them forward or backward through the recorded steps (`trace_pathlines`, velocity interpolated linearly in time, stop reasons including the end of the time range, each point stamped with its time); streaklines show where particles released over time from each seed lie at an observation time (`trace_streaklines`); the seed rake's ends can be taken from the last click in the viewport and previewed there as crosses before any integration; the seeds can lie on a line, a ring about the start point or a rectangular patch between two corners; each traced line is listed with its point count, travelled length, duration and stop reason, can be selected to be drawn in red over the model and the lines can be grouped by stop reason; the lines can also be grouped by the named boundary patch nearest to where each ended (`exit_patches`, with an optional distance beyond which an end counts as trapped); traced lines carry speed and residence time and can be drawn as tubes coloured by either (`Scene.show_tubes`); seeds can also fill a grid between two corners and be clipped to those near the mesh's nodes (`seeds_in_grid`, `clip_seeds`); vorticity magnitude, Q and lambda2 of the field can be attached as point data with the velocity association, derivative method (green-gauss or least-squares) and skipped or fallback cell counts reported (`add_vortex_fields`; linked views remain); arrowheads can be marked at a chosen physical spacing along the lines (`arrow_marks`); the lines can be added as flat ribbons, a triangle-strip document that carries the line data and either keeps its side direction untwisted or follows a per-point vector such as the vorticity (`ribbon_mesh`; the dock uses the untwisted form); seeds can also be clipped to a typed box or to the neighbourhood of a named region (`clip_seeds_to_box`, `clip_seeds_to_region`; the near-the-mesh clip now applies to every seed shape); dragging handles and clipping to a region drawn in the viewport remain. The Tools dock also exposes a calculator for it.
+- **State today.** [Streamlines](./gui.md#inspect-flow-trajectories) previews dragged and clipped seed sets, integrates steady and transient tracks, samples a second scalar, colours tubes and ribbons, and inspects samples and exit groups. The dock attaches vorticity magnitude, Q and λ₂ with the velocity association, derivative method and skipped or fallback cell counts. Linked views remain.
 - **Steps.**
-  - **20.36.1** Place seed points on a rake, ring, patch or clipped grid. Drag handles with a coarse preview before requesting a full integration.
-  - **20.36.2** Separate steady streamlines from time-dependent pathlines and streaklines. Configure release times, forward or backward integration and termination bounds.
-  - **20.36.3** Draw ribbons or tubes coloured by speed, residence time or a second sampled scalar. Display arrows at physical distances and mark terminated tracks.
-  - **20.36.4** Select a trajectory to see travelled length, time, field samples and termination cause. Group trajectories by exit patch or trapped status.
   - **20.36.5** Add linked vorticity and vortex-criterion views when §15.7 is available. Preserve the velocity association, derivative method and missing boundary support.
 - **Done when.** A uniform flow produces straight tracks with known transit times. In a rotating field the expected circular path closes within tolerance and a particle leaving the domain records the correct exit patch.
-
-### 20.37 Modal and harmonic response **L** {#gui-modal-and-harmonic-response}
-
-- **State today.** `animation.py` — Harmonic phase meshes and modal frame export exist. Analysts need an interactive browser for compatible mode shapes and frequency-response data. `modal.py` already provides MAC, mode matching and modal receptance, and Window → Modal correlation compares two sets of mode shapes stored as point fields with a MAC matrix and greedy matches and shows a selected mode as a deformed shape whose scale follows the sine of a phase slider; the receptance between two nodes can be browsed over a frequency sweep by superposing the selected scalar mode fields at typed modal frequencies and damping, with a table of magnitude and phase and the resonance peaks named (`frf`, `resonance_peaks`; the magnitude is plotted beside the table; modal frequencies are read from field data named `<mode>_frequency` or `<mode>_eigenvalue` (`modal_frequency`; other solver conventions remain)); the phase sweep of the selected mode can be recorded as a GIF (or MP4 / WebM with ffmpeg) over one harmonic cycle, with the PNG frames kept beside it. The Tools dock already exposes a calculator for it.
-- **Steps.**
-  - **20.37.1** List modes by case, frequency, damping and reported participation factors. Distinguish rigid modes, repeated frequencies and unavailable metadata.
-  - **20.37.2** Scrub phase, control amplitude and loop a normalised shape about its reference configuration. Keep display exaggeration separate from physical values.
-  - **20.37.3** Plot real, imaginary, magnitude and unwrapped phase from supplied complex channels. Mark near-zero amplitudes where phase is unreliable.
-  - **20.37.4** Compare compatible mode sets using a modal assurance matrix with explicit degree-of-freedom alignment and an optional supplied mass weighting.
-  - **20.37.5** Link resonance peaks to operating shapes and sensor traces. Record the selected phase convention, normalisation and frequency units in exported figures.
-- **Done when.** Compare two mode sets with swapped order and reversed signs. The matrix pairs corresponding shapes, and a known quarter-cycle shift is reproduced in the complex response plot.
-
-### 20.38 Signal analysis and experimental correlation **L** {#gui-signal-analysis-and-experimental-correlation}
-
-- **State today.** `observations.py` — Delimited overlays and residual metrics already compare histories at reference times. Extend the analysis to synchronisation, uncertainty and frequency content. `signal_analysis.py` already provides resampling, detrend, filtering, spectra, lag and fit metrics; synchronisation remains. The Analysis dock's Signals tab already reports dominant frequency, fit metrics and lag and adds smoothed, detrended or time-aligned copies of a history to the plot; `weighted_fit_metrics` (uncertainty weights, censoring flags, contributing samples), `uncertainty_band` and `sampling_report` (gaps, FFT readiness) feed the Signals tab, which reports sampling gaps and a weighted RMSE and chi² for a reference uncertainty (the Signals tab adds the selected history minus and plus the uncertainty as two plotted curves, and the Plot dock shades between them); `synchronise` estimates one clock offset per observation inside a window while keeping the original times (the Signals tab's Synchronise button adds shifted copies of every other history). The Tools dock also exposes a calculator for it.
-- **Steps.**
-  - **20.38.1** Place common trigger markers, estimate a lag inside a selected interval and preview the shifted signals. Store the original clock and the approved transform separately.
-  - **20.38.2** Add calibration revisions, uncertainty columns and censoring flags. Display uncertainty bands and identify which matched samples contributed to a weighted metric.
-  - **20.38.3** Provide detrending, smoothing and resampling with edge treatment, gap rules and a reversible preview. Preserve the original series for every derived trace.
-  - **20.38.4** Add amplitude spectra, power spectral density and spectrograms with explicit sampling rate, window, overlap and normalisation. Diagnose irregular sampling before using an FFT.
-  - **20.38.5** Compare channels with cross-correlation, coherence and transfer functions. Flag low excitation and disclose valid bands, sample counts and time coverage.
-- **Done when.** Recover a known delay and dominant frequency from two synthetic channels. Introducing a clock gap prevents an unqualified FFT, and resetting the calibration restores every original sample.
-
-### 20.39 Plot composition and linked exploration **L** {#gui-plot-composition-and-linked-exploration}
-
-- **State today.** `ui/panels.py` — The Plot dock draws histories and profiles, computes statistics and exports charts. Add editable multi-panel figures that can be reused across studies. `plot_composition.py` provides linked panels and shared cursors, and Window → Linked plots groups the recorded histories into one panel per field, lays them out on a grid and reads every curve at one shared cursor time; drawn multi-panel figures and saving a composition for reuse remain.
-- **Steps.**
-  - **20.39.1** Compose a grid of panels with shared or independent axes. Move curves between panels and retain axis quantities when a source changes.
-  - **20.39.2** Add XY phase plots, step responses, scatter plots, histograms, cumulative distributions and heat maps with appropriate controls for each chart type.
-  - **20.39.3** Provide zoom history, logarithmic and symmetric-log scales, reference bands, labelled cursors and differences between two picked samples.
-  - **20.39.4** Brush a time window or entity cluster and highlight corresponding rows, mesh locations and other panels. Compute statistics for the brushed interval without truncating the source.
-  - **20.39.5** Save a figure recipe with stable source roles, style tokens, captions and export dimensions. Relink it to another case and explain missing or incompatible columns.
-- **Done when.** Apply a four-panel template to two studies with different field order. A selected time window changes both linked plots, an independent panel stays fixed and vector export preserves the requested dimensions.
-
-### 20.40 Transient events and acceptance limits **M** {#gui-transient-events-and-acceptance-limits}
-
-- **State today.** `events.py` — Limits with hysteresis, minimum duration and interpolation convention, episode detection that splits at data gaps and marks unresolved ends, any/all/sequence rules with earliest and governing sources, occurrence navigation and a CSV table exist, with an Events dock (`ui/events_dock.py`) for limits, occurrence list, seeking, stepping and export ([guide](./gui.md#limit-episodes-and-events)). The [event strip](./gui-gallery.md#group-33) supports selected cell histories, saved limits, source navigation, padded playback ranges and report notes. Envelopes (`envelope.py`) track governing steps and exposure.
-- **Steps.**
-  - **20.40.4** Connect the selected occurrence to the review package when §20.8 is available. Preserve source identifiers and unresolved intervals.
-- **Done when.** A noisy pulse crossing a limit repeatedly produces one episode under hysteresis. A missing interval splits the event, and seeking each occurrence opens its recorded source.
-
-### 20.41 Presentation timelines and scientific figures **M** {#gui-presentation-timelines-and-scientific-figures}
-
-- **State today.** `ui/presentation_dock.py` — Camera interpolation, frame export and saved scenes exist. Compose a presentation that coordinates view, result time and annotations. `presentation_tracks.py` already provides tracks, hold/linear/ease interpolation, event snapping and a checksummed resumable frame manifest; Window → Presentation plan turns tracks written as text into a checksummed frame plan, reports how many frames a folder still lacks so an interrupted export resumes, and saves the plan and renders the missing frames at a chosen size, driving camera zoom, azimuth and elevation from tracks; assembles a GIF, MP4 or WebM once every planned frame exists; callouts (timed text labels) are drawn on frames; zoom, azimuth, elevation and roll are animated; other properties remain.
-- **Steps.**
-  - **20.41.1** Arrange camera, result time, clipping plane, deformation scale and annotation visibility on separate tracks. Snap keyframes to simulation events.
-  - **20.41.2** Offer hold, linear and eased interpolation for display properties. Label physical time explicitly and keep solver samples discrete unless an interpolation method is selected.
-  - **20.41.3** Attach callouts to model entities with screen-space offsets, depth cues and collision checks. Provide a legend and caption layout preview for the target page size.
-  - **20.41.4** Render matched panels at a fixed pixel size with transparent or solid backgrounds, shared time stamps and an optional scale bar for orthographic views.
-  - **20.41.5** Write a frame manifest with source frame, camera and render settings. Resume interrupted exports from verified frames and report unavailable video encoders.
-- **Done when.** Prepare a two-pane transient sequence with a stationary legend and a moving cut. Interrupt it halfway and resume to obtain the same frame sequence and time labels as a clean export.
 
 ### 20.42 Large models and progressive loading **XL** {#gui-large-models-and-progressive-loading}
 
@@ -2060,26 +1957,6 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
   - **20.43.4** Cache deterministic steps by input checksum, parameters and provider version. Expose why a cache entry is invalid and allow rerunning only downstream work.
   - **20.43.5** Export the supported subset as a headless recipe with test inputs and expected outputs. Report any steps that still need the desktop.
 - **Done when.** Record a repair, mesh check and export on one part and replay it on ten fixtures. A bad input stops only its own branch and changing an export option leaves the meshing cache intact.
-
-### 20.44 Extension development and distribution **S–M** {#gui-extension-development-and-distribution}
-
-- **State today.** `automation.py`, `extension_check.py`, and Window → Extensions list registered extensions with their state, commands, docks, and shortcuts (`ownership` keeps unavailable entries with their owner); preview shortcut conflicts before enabling; toggle safe mode; preserve settings of absent plugins; scaffold a small example extension with a headless test; and run the full compatibility kit (`compatibility_kit`, `undo_check`, `cancellation_check`, `events_check`, `migration_check`, and 3× dock open/close checks) directly from dock buttons. Remaining: installation location and declared-dependency metadata in the manager, startup-timing diagnostics, workspace-change preview, and enriching the example template with a typed form, icon, and translated label.
-- **Steps.**
-  - **20.44.1** Display declared dependencies and installation location alongside the existing extension identity, version, compatibility, and contributed actions.
-  - **20.44.2** Extend the generated example extension with a typed operation form, icon, translated label, and deterministic fixture.
-  - **20.44.3** Add workspace-change preview alongside the existing action-ID and shortcut-conflict previews before enabling an extension.
-  - **20.44.4** Add per-extension startup timing diagnostics and a reopen-without-optional-integrations action.
-- **Done when.** Load two example extensions that request the same shortcut. The conflict is explained, disabling one restores the other and a project round trip preserves settings for both.
-
-### 20.45 Learning paths and release verification **S–M** {#gui-learning-paths-and-release-verification}
-
-- **State today.** `ui/start_page.py`, `tutorials.py`, `diagnostics_bundle.py`, and the Tutorials and Sample gallery docks ship four offline disposable-project tutorials that persist and resume progress across restarts, theme-contrast tests rendering every dock in light, dark, and high-contrast themes, three generated closed-form models in the Sample gallery (with expected counts, field ranges, dependencies, download sizes, and reset), and Help → Diagnostic bundle… for redacted, model-free bundles. Remaining: binding tutorial steps to equivalent ribbon/keyboard/console command IDs, adding recorded real-solver outputs to the Sample gallery, and automated end-to-end Qt tutorial replay.
-- **Steps.**
-  - **20.45.2** Bind tutorial steps to command IDs and observable model conditions. Accept equivalent actions from the ribbon, keyboard or console and explain unmet prerequisites.
-  - **20.45.3** Add recorded outputs of real solver runs to the Sample gallery alongside the three closed-form generated models.
-  - **20.45.4** Replay each tutorial end-to-end in automated Qt tests with semantic assertions across light, dark, and high-contrast settings.
-  - **20.45.5 Verify the downloaded desktop archive.** The `gui` job in `.github/workflows/cli.yml` exercises the frozen executable before packaging. Add a clean-runner check of the actual tarball or ZIP on Linux x86-64, macOS arm64 and Windows x86-64. Extract under a path containing spaces, outside the checkout, with no project environment on the Python path. Check executable permissions, launch a fresh window, load the packaged pipeline vocabulary and a CAD icon, and save and reopen a sample session. Verify that missing optional CAD dependencies disable only the relevant commands. **S**
-- **Done when.** Complete a tutorial without network access or a solver, resume after closing the application and repeat it using keyboard commands. A diagnostic bundle contains no model files or identifying paths.
 
 ---
 
@@ -2184,7 +2061,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 13. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
 14. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
 
-15. **[Native GUI and desktop engineering review](#desktop-review)** — establish units and frames (20.1) alongside precise selection (20.10), a sketch on a picked face (20.12) and a size field (20.19). Develop CAD and boundary review (20.2, 20.3) and envelopes on recorded results (20.4), carry one plate through deck inspection (20.30) before adding assembly and study complexity, and in parallel use recorded results for moving probes (20.35) and event detection (20.40). Combine into convergence studies and review packages (20.7, 20.8), applying accessibility (20.9), recovery (20.11) and large-model checks (20.42) throughout.
+15. **[Native GUI and desktop engineering review](#desktop-review)** — establish units and frames (20.1) alongside precise selection (20.10), a sketch on a picked face (20.12) and a size field (20.19). Develop CAD and boundary review (20.2, 20.3) and envelopes on recorded results (20.4), carry one plate through deck inspection (20.30) before adding assembly and study complexity, and in parallel use recorded results for event detection (20.40). Combine into convergence studies and review packages (20.7, 20.8), applying accessibility (20.9), recovery (20.11) and large-model checks (20.42) throughout.
 
 ### Dependency overview
 
@@ -2194,7 +2071,7 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 20.10 picking ──► 20.12 sketch planes ──► 20.13 constraints ──► 20.14 feature dependencies
 20.19 sizing + 20.21 layers ──► 20.23 acceptance cycles on a channel
 20.24 problem schema ──► 20.30 deck inspection ──► 20.31 run graph ──► 20.32 design studies
-20.1 units + 20.33 expressions ──► 20.38 calibrated signals ──► 20.40 events ──► 20.41 presentation
+20.1 units + 20.33 expressions ──► calibrated signals ──► 20.40 events ──► 20.41 presentation
 20.2 CAD revisions ──► 20.3 coverage ──► 20.7 convergence ──► 20.8 review
 20.1 units ──► 20.4 envelopes, 20.5 section loads, 20.6 layers ──► 20.8 review
 2.2.3 Ansys DPF Server ──► 1.1.2 decode both-sparse .rst records

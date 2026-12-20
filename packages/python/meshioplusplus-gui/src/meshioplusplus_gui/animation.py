@@ -98,11 +98,12 @@ def export_modal_frames(
     *,
     n_frames: int = 16,
     amplitude: float = 1.0,
+    phase_offset: float = 0.0,
     size: tuple[int, int] = (640, 480),
     color_by: Optional[str] = None,
     cmap: str = "rainbow",
 ) -> list[Path]:
-    """Render ``n_frames`` harmonic phase PNGs across ``[0, 2*pi)`` off-screen."""
+    """Render ``n_frames`` cosine frames from ``phase_offset`` radians over one cycle."""
     from vtkmodules.vtkRenderingCore import vtkRenderWindow
 
     from .render import Scene
@@ -128,7 +129,7 @@ def export_modal_frames(
     frames: list[Path] = []
     try:
         for i in range(n_frames):
-            phase = 2.0 * math.pi * i / n_frames
+            phase = phase_offset + 2.0 * math.pi * i / n_frames
             warped = harmonic_phase_mesh(mesh, mode_field, phase, amplitude=amplitude)
             doc = session.document("mode")
             session._replace(doc, warped)

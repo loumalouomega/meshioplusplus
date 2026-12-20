@@ -26,10 +26,10 @@ class GalleryDock(QDockWidget):
         body = QWidget()
         self.setWidget(body)
         layout = QVBoxLayout(body)
-        self.table = QTableWidget(0, 6)
+        self.table = QTableWidget(0, 7)
         self.table.setAccessibleName("Samples")
         self.table.setHorizontalHeaderLabels(
-            ["Sample", "Points", "Cells", "Field", "Range", "Download"]
+            ["Sample", "Points", "Cells", "Field", "Range", "Download", "Source"]
         )
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -64,10 +64,11 @@ class GalleryDock(QDockWidget):
                 r["field"],
                 f"{lo:g} to {hi:g}",
                 (
-                    "none (generated here)"
+                    ("none (bundled)" if r["recording"] else "none (generated here)")
                     if not r["download_bytes"]
                     else f"{r['download_bytes']} bytes"
                 ),
+                r["solution"],
             )
             for j, text in enumerate(cells):
                 self.table.setItem(i, j, QTableWidgetItem(text))

@@ -97,6 +97,7 @@ class Document:
     series: Any = None
     step: int = 0
     envelope_info: Optional[dict] = None
+    field_units: dict = field(default_factory=dict)
     #: Line probes (:class:`~.probe.ProbeSpec`), re-evaluated on each step.
     probes: list = field(default_factory=list)
     pinned_profiles: list = field(default_factory=list)
@@ -200,22 +201,6 @@ def _default_edges(doc: "Document") -> None:
     )
 
 
-def _with_component(mesh, field: str, component: str, derived: str):
-    """A shallow copy of ``mesh`` with one more array: ``component`` of
-    ``field`` (one value per entity) as ``derived``."""
-    from . import results_display as rd
-
-    assoc, values = rd.field_values(mesh, field, component)
-    out = mio.Mesh(
-        mesh.points,
-        mesh.cells,
-        point_data=dict(mesh.point_data),
-        cell_data=dict(mesh.cell_data),
-    )
-    _put(out, assoc, derived, values)
-    return out
-
-
 def _bare_copy(mesh, rd):
     """``mesh``'s points and cells with its ID arrays only (they number the
     entities of a comparison as in the file)."""
@@ -292,6 +277,7 @@ class Session:
         self.last_result = None
         #: Study metadata and Tier 18 state (all Qt/VTK-free).
         self.project_id: Optional[str] = None
+        self.plugin_settings: dict[str, dict] = {}
         self.project_path: Optional[str] = None
         self.companions: list = []
         self.embedded_scripts: dict[str, str] = {}
@@ -390,6 +376,16 @@ class Session:
             return self.documents[name]
         except KeyError:
             raise KeyError(f"no document named {name!r}") from None
+
+    def set_field_units(self, definitions, document=None):
+        """Set project-local unit and basis overrides for the active result."""
+        from .field_units import describe
+
+        doc = self._require(document)
+        for key, options in definitions.items():
+            describe(doc.mesh, key, **options)
+        doc.field_units = dict(definitions)
+        self._emit("view", doc.name)
 
     def _unique(self, name: str) -> str:
         if name not in self.documents:
@@ -868,7 +864,7 @@ class Session:
         )
         return value
 
-    def extrema(self, document: Optional[str] = None) -> dict:
+    def extrema(self, document: Optional[str] = None, *, conversion=None) -> dict:
         """Where the coloured field (its component) is smallest and largest on
         the drawn shape: ``{"min": {...}, "max": {...}}`` with value, entity,
         ID and location (see :func:`results_display.extrema`)."""
@@ -882,7 +878,13 @@ class Session:
             points = rd.warped_points(
                 doc.mesh, doc.view.warp_field, doc.view.warp_scale
             )
-        return rd.extrema(doc.mesh, doc.view.color_by, doc.view.component, points)
+        return rd.extrema(
+            doc.mesh,
+            doc.view.color_by,
+            doc.view.component,
+            points,
+            conversion=conversion,
+        )
 
     def fit_range(self, mode: str = "auto", document: Optional[str] = None):
         """Set the colour range of a document's field: ``"auto"`` follows the
@@ -1264,10 +1266,12 @@ class Session:
         document=None,
         show="maximum",
         limit=None,
+        transfer=None,
+        restart=None,
     ):
         """Reduce a series or an ordered list of open cases into a new document."""
         from . import results_display as rd
-        from .envelope import EXTREMES, reduce_frames
+        from .envelope import EXTREMES, reduce_frames, restart_order
 
         if documents is not None:
             documents = list(documents)
@@ -1287,6 +1291,15 @@ class Session:
             total = len(cases)
             if len(set(documents)) != total:
                 raise ValueError("Select distinct cases")
+        if transfer and transfer != (
+            "barycentric" if field.startswith("point:") else "conservative"
+        ):
+            raise ValueError(
+                "Use barycentric transfer for nodes or conservative transfer for cells"
+            )
+        if restart is not None:
+            order = restart_order(cases, restart)
+            total = len(order)
         if total < 2:
             raise ValueError("An envelope needs at least two sources")
 
@@ -1294,6 +1307,15 @@ class Session:
             for i in range(total):
                 if self._cancel.is_cancelled:
                     raise mio.CancelledError("Envelope cancelled")
+                if restart is not None:
+                    time, case, step = order[i]
+                    actual, mesh = case.series[step]
+                    if float(actual) != time:
+                        raise ValueError("The source time changed")
+                    yield dict(
+                        name=case.name, id=case.doc_id, time=time, step=step
+                    ), mesh
+                    continue
                 case = reference if series else cases[i]
                 source = {"name": case.name, "id": case.doc_id}
                 if series:
@@ -1312,11 +1334,12 @@ class Session:
             field,
             component,
             limit,
-            series,
+            series or restart is not None,
             lambda i, name: self._on_progress(
                 i / total, f"Envelope {i}/{total} · {name}"
             ),
             lambda: self._cancel.is_cancelled,
+            transfer,
         )
         mesh = _bare_copy(reference.mesh, rd)
         assoc, bare = field.split(":", 1)
@@ -1330,6 +1353,8 @@ class Session:
             prefix=prefix,
             sources=sources,
             limit=limit,
+            transfer=transfer,
+            restart=restart,
         )
         for case in cases:
             case.view.visible = False
@@ -1341,7 +1366,7 @@ class Session:
     ):
         """Look up a governing case and optionally focus the original result."""
         from . import results_display as rd
-        from .envelope import EXTREMES, aligned_values
+        from .envelope import EXTREMES, recorded_values, source_mesh
 
         doc = self._require(document)
         info = doc.envelope_info
@@ -1357,19 +1382,10 @@ class Session:
         source = info["sources"][number - 1]
         value = float(rd.field_values(doc.mesh, key)[1][idx])
         if open_source:
-            case = self.documents.get(source["name"])
-            if case is None or case.doc_id != source["id"]:
-                raise ValueError("The original document is no longer open")
-            mesh = case.mesh
-            if "step" in source:
-                if case.series is None:
-                    raise ValueError(
-                        "This project stores a snapshot. Rebuild the envelope from the original series."
-                    )
-                time, mesh = case.series[source["step"]]
-                if float(time) != source["time"]:
-                    raise ValueError("The source time changed")
-            current = aligned_values(doc.mesh, mesh, field, info["component"])[idx]
+            case, mesh = source_mesh(self, source)
+            current = recorded_values(
+                doc.mesh, mesh, field, info["component"], source.get("transfer")
+            )[idx]
             if current != value:
                 raise ValueError("The source value changed. Rebuild the envelope.")
             if "step" in source:
@@ -1379,8 +1395,56 @@ class Session:
             self.set_view(
                 color_by=field, component=info["component"], field_filter=None
             )
-            self.find(entity, entity_id)
+            if not source.get("transfer"):
+                self.find(entity, entity_id)
         return dict(source, number=number, value=value)
+
+    def envelope_trace(self, entity_id, document=None):
+        """Re-read one reference entity on the saved clock, preserving unmapped gaps."""
+        from . import results_display as rd
+        from .envelope import recorded_values, source_mesh
+
+        doc = self._require(document)
+        info = doc.envelope_info
+        if not info or not all("time" in src for src in info["sources"]):
+            raise ValueError("Select an envelope with timed sources")
+        field = info["field"]
+        entity = "node" if field.startswith("point:") else "cell"
+        idx = rd.index_of_id(doc.mesh, entity, entity_id)
+        trace = dict(
+            document=doc.name,
+            field=field,
+            component=info["component"],
+            entity=entity,
+            id=entity_id,
+            label=f"{doc.name} · {entity} {entity_id} · {rd.display_array_name(field, info['component'])}",
+            times=[],
+            values=[],
+            segments=[],
+        )
+
+        def collect():
+            sources = info["sources"]
+            for i, source in enumerate(sources):
+                if self._cancel.is_cancelled:
+                    raise mio.CancelledError("Trace cancelled")
+                self._on_progress(i / len(sources), source["name"])
+                _, mesh = source_mesh(self, source)
+                value = recorded_values(
+                    doc.mesh, mesh, field, info["component"], source.get("transfer")
+                )[idx]
+                trace["values"].append(float(value))
+                trace["times"].append(source["time"])
+                trace["segments"].append(source["name"])
+
+        self._run(collect)
+        doc.histories[:] = [
+            c for c in doc.histories if c.get("label") != trace["label"]
+        ]
+        doc.histories.append(trace)
+        self.profiles_modified = True
+        self._emit("probe", doc.name)
+        return trace
 
     def time_history(
         self,
@@ -1675,13 +1739,16 @@ class Session:
         mesh_a, label_a = self._compare_mesh(a, step_a)
         mesh_b, label_b = self._compare_mesh(b, step_b)
         assoc, bare = field.split(":", 1)
-        compared = field
+        from .field_units import log_conversion, specification
+
+        source = specification(self._require(a), field, mesh_a)
+        target = specification(self._require(b), field, mesh_b)
+        result = compare_results(
+            mesh_b, mesh_a, field, component=component, source=source, target=target
+        )
+        log_conversion(self, field, source, target)
         if component is not None:
-            derived = f"{bare}_{component}"
-            mesh_a = _with_component(mesh_a, field, component, derived)
-            mesh_b = _with_component(mesh_b, field, component, derived)
-            compared, bare = f"{assoc}:{derived}", derived
-        result = compare_results(mesh_b, mesh_a, compared)
+            bare = f"{bare}_{component}"
         out = _bare_copy(mesh_b, rd)
         diff = np.asarray(result.signed_diff, dtype=float)
         _put(out, assoc, f"{bare}_diff", diff)
@@ -1690,6 +1757,15 @@ class Session:
         doc = self.add(
             out, name or (title if mode == "difference" else f"{title} (relative)")
         )
+        unit = target["unit"]
+        if target["quantity"] == "temperature":
+            unit = "delta_" + unit
+        if unit:
+            doc.field_units[f"{assoc}:{bare}_diff"] = {
+                "unit": unit,
+                "basis": target["basis"],
+            }
+        doc.field_units[f"{assoc}:{bare}_rel"] = {"unit": "1"}
         entity = "node" if assoc == "point" else "cell"
         mag = np.abs(diff) if diff.ndim == 1 else np.linalg.norm(diff, axis=1)
         finite = np.isfinite(mag)
@@ -3123,40 +3199,74 @@ class Session:
         document_b: str,
         fields_b,
         threshold: float = 0.8,
+        *,
+        mass_field=None,
     ) -> dict:
-        """MAC matrix between mode shapes stored as point fields.
+        """Compare node-major modes, aligning B to A by original node IDs.
 
-        Each field is one mode (vector fields are flattened); both sets need
-        the same node count. Returns the matrix and greedy matches above
-        ``threshold``."""
-        from .modal import mac, match_modes
+        Without IDs, both meshes must have identical ordered coordinates.
+        A scalar mass in A applies to every component of its node. A vector
+        mass supplies a separate diagonal weight per component.
+        """
+        from .envelope import aligned_nodes
+        from .modal import mac, match_matrix, mode_matrix
+        from .results_display import id_source
 
-        def shapes(doc_name, names):
-            mesh = self._require(doc_name).mesh
-            cols = []
-            for f in names:
-                if f not in mesh.point_data:
-                    raise KeyError(f"{doc_name}: no point field {f!r}")
-                cols.append(np.asarray(mesh.point_data[f], float).reshape(-1))
-            if not cols:
-                raise ValueError("select at least one mode in each set")
-            return np.column_stack(cols)
-
-        a, b = shapes(document_a, fields_a), shapes(document_b, fields_b)
-        if a.shape[0] != b.shape[0]:
-            raise ValueError(
-                f"mode shapes differ in size ({a.shape[0]} and {b.shape[0]} values)"
-            )
-        if np.any(np.linalg.norm(a, axis=0) == 0) or np.any(
-            np.linalg.norm(b, axis=0) == 0
-        ):
-            raise ValueError("a mode shape is all zero")
+        left = self._require(document_a).mesh
+        right = self._require(document_b).mesh
+        order = aligned_nodes(left, right)
+        fields_a, fields_b = list(fields_a), list(fields_b)
+        a = mode_matrix(left, fields_a, slice(None))
+        b = mode_matrix(right, fields_b, order)
+        if not len(order) or len(a) != len(b):
+            raise ValueError("mode sets need matching node and component counts")
+        components = len(a) // len(order)
+        weights = None
+        if mass_field:
+            mass = np.asarray(left.point_data[mass_field])
+            if np.iscomplexobj(mass):
+                raise ValueError("mass must be real")
+            if mass.shape == (len(order),):
+                weights = np.repeat(mass, components)
+            elif mass.shape == (len(order), components):
+                weights = mass.ravel()
+            else:
+                raise ValueError(
+                    "mass must be scalar per node or match mode components"
+                )
+        matrix = mac(a, b, weights)
         return dict(
-            mac=mac(a, b),
-            matches=match_modes(a, b, threshold),
-            fields_a=list(fields_a),
-            fields_b=list(fields_b),
+            mac=matrix,
+            matches=match_matrix(matrix, threshold),
+            fields_a=fields_a,
+            fields_b=fields_b,
+            alignment="node IDs" if id_source(left, "node") else "ordered coordinates",
+            node_order_b=order.tolist(),
+            components=components,
+            mass_field=mass_field,
         )
+
+    def add_operating_shape(self, document, frequency, response, snapshot):
+        """Map a scalar harmonic snapshot and raw phasors onto the source nodes."""
+        from . import results_display as rd
+
+        source = self._require(document)
+        if any(
+            np.shape(v) != (len(source.mesh.points),) or not np.isfinite(v).all()
+            for v in (response, snapshot)
+        ):
+            raise ValueError("expected one finite response per source node")
+        mesh = _bare_copy(source.mesh, rd)
+        mesh.point_data.update(
+            snapshot=np.asarray(snapshot).copy(),
+            magnitude=np.abs(response),
+            real=np.real(response).copy(),
+            imaginary=np.imag(response).copy(),
+        )
+        mesh.field_data["frequency_Hz"] = np.array([frequency])
+        doc = self.add(mesh, f"{source.name} at {frequency:.8g} Hz")
+        self.color_by("point:snapshot", document=doc.name)
+        return doc
 
     # -- streamlines (roadmap 21.29) ------------------------------------------------
     def trace_streamlines(
@@ -3167,6 +3277,8 @@ class Session:
         max_steps: int = 500,
         document: Optional[str] = None,
         name: str = "streamlines",
+        *,
+        scalar=None,
     ):
         """Integrate streamlines through a vector point field.
 
@@ -3175,46 +3287,35 @@ class Session:
         stagnation or after ``max_steps``. Adds the lines as a new document
         and returns ``(document, reasons)``. The lines carry the point data
         ``speed`` and ``residence_time`` (distance over mean speed since the
-        seed), ready to colour them."""
+        seed), ready to colour them. An optional scalar is sampled at the
+        same points and stored under ``sample:<name>``."""
         import meshioplusplus as mio
 
-        from .streamlines import rk4
+        from .streamlines import flow_frame, rk4, sample_flow
 
-        doc = self._require(document)
-        mesh = doc.mesh
-        if field not in mesh.point_data:
-            raise KeyError(f"no point field {field!r}")
-        vec = np.asarray(mesh.point_data[field], float)
-        if vec.ndim != 2:
-            raise ValueError("a vector field is needed")
-        if step <= 0 or max_steps < 1:
+        if not step > 0 or max_steps < 1:
             raise ValueError("step and max_steps must be positive")
-        pts = np.asarray(mesh.points, float)
-        pts3 = np.zeros((len(pts), 3))
-        pts3[:, : pts.shape[1]] = pts
-        v3 = np.zeros((len(pts), 3))
-        v3[:, : vec.shape[1]] = vec
-        k = min(4, len(pts3))
+        xyz, data = flow_frame(self._require(document).mesh, field, scalar)
 
-        def sample(x):
-            d = np.linalg.norm(pts3 - x, axis=1)
-            near = np.argpartition(d, k - 1)[:k]
-            if d[near].min() < 1e-12:
-                return v3[near[np.argmin(d[near])]]
-            w = 1.0 / d[near]
-            return (w[:, None] * v3[near]).sum(axis=0) / w.sum()
+        def velocity(x):
+            return sample_flow(xyz, data, x)[:3]
 
-        bounds = (pts3.min(axis=0), pts3.max(axis=0))
+        bounds = (xyz.min(axis=0), xyz.max(axis=0))
         points, cells, reasons, speeds, resid = [], [], [], [], []
-        for seed in np.atleast_2d(np.asarray(seeds, float)):
-            line, why = rk4(sample, seed, step, max_steps, bounds)
+        ids, samples = [], []
+        for i, seed in enumerate(np.atleast_2d(np.asarray(seeds, float))):
+            line, why = rk4(velocity, seed, step, max_steps, bounds)
             reasons.append(why)
             if len(line) < 2:
                 continue
             base = len(points)
+            ids.extend([i] * len(line))
             points.extend(line.tolist())
-            cells.extend([base + i, base + i + 1] for i in range(len(line) - 1))
-            speed = np.array([np.linalg.norm(sample(x)) for x in line])
+            cells.extend([base + j, base + j + 1] for j in range(len(line) - 1))
+            values = np.array([sample_flow(xyz, data, x) for x in line])
+            if scalar:
+                samples.extend(values[:, 3])
+            speed = np.linalg.norm(values[:, :3], axis=1)
             seg = np.linalg.norm(np.diff(line, axis=0), axis=1)
             mean = 0.5 * (speed[:-1] + speed[1:])
             # Residence time: time the flow takes to carry a particle along
@@ -3227,52 +3328,37 @@ class Session:
         out_mesh = mio.Mesh(np.array(points), [("line", np.array(cells, int))])
         out_mesh.point_data["speed"] = np.array(speeds)
         out_mesh.point_data["residence_time"] = np.array(resid)
+        out_mesh.point_data["seed_id"] = np.asarray(ids)
+        if scalar:
+            out_mesh.point_data[f"sample:{scalar}"] = np.asarray(samples)
         out = self.add(out_mesh, name)
         return out, reasons
 
-    def _transient_velocity(self, doc, field: str):
-        """``(times, base points, velocity(x, t))`` for a vector point field
-        recorded at every step of a series document; ``velocity`` is the
-        inverse-distance average of the four nearest nodes, linearly
-        interpolated in time, and ``None`` outside the recorded range."""
-        from .streamlines import interpolate_in_time
+    def _transient_flow(self, doc, field, scalar):
+        """Return a sampler for a fixed mesh with time-dependent point fields."""
+        from .streamlines import flow_frame, sample_flow
 
         if doc.series is None:
             raise RuntimeError(f"{doc.name!r} is not a series")
         times, fields, base = [], [], None
         for i in range(len(doc.series)):
             t, mesh = doc.series[i]
-            if field not in mesh.point_data:
-                raise KeyError(f"no point field {field!r} at step {i}")
-            vec = np.asarray(mesh.point_data[field], float)
-            if vec.ndim != 2:
-                raise ValueError("a vector field is needed")
-            pts = np.asarray(mesh.points, float)
+            xyz, values = flow_frame(mesh, field, scalar)
             if base is None:
-                base = np.zeros((len(pts), 3))
-                base[:, : pts.shape[1]] = pts
-            elif pts.shape[0] != len(base):
+                base = xyz
+            elif not np.array_equal(xyz, base):
                 raise ValueError("the steps must share the node positions")
-            v3 = np.zeros((len(pts), 3))
-            v3[:, : vec.shape[1]] = vec
             times.append(float(t))
-            fields.append(v3)
+            fields.append(values)
         times = np.asarray(times)
+        if len(times) < 2 or not np.all(np.diff(times) > 0):
+            raise ValueError("at least two increasing recorded times are needed")
         stack = np.stack(fields)
-        k = min(4, len(base))
 
-        def velocity(x, t):
-            now = interpolate_in_time(times, stack, t)
-            if now is None:
-                return None
-            d = np.linalg.norm(base - x, axis=1)
-            near = np.argpartition(d, k - 1)[:k]
-            if d[near].min() < 1e-12:
-                return now[near[np.argmin(d[near])]]
-            w = 1.0 / d[near]
-            return (w[:, None] * now[near]).sum(axis=0) / w.sum()
+        def sample(x, t):
+            return sample_flow(base, stack, x, times, t)
 
-        return times, base, velocity
+        return times, (base.min(axis=0), base.max(axis=0)), sample
 
     def add_vortex_fields(
         self,
@@ -3337,12 +3423,17 @@ class Session:
         max_steps: int = 500,
         document: Optional[str] = None,
         name: str = "streaklines",
+        *,
+        release_time=None,
+        backward: bool = False,
+        scalar=None,
     ):
         """Where the particles released from each seed are at ``observe_time``.
 
         ``releases`` particles leave every seed at evenly spaced times from the
-        first recorded step to ``observe_time`` (default: the last step) and
-        are followed to that time; joining their positions in release order
+        release time to ``observe_time`` (the recorded endpoints by default,
+        reversed for backward integration). Sample the optional scalar at
+        observation time. Joining the positions in release order
         gives the streakline, as dye injected at the seed would show. A
         particle that left the domain or the time range before the observation
         time is left out and counted. Adds the lines as a new document with
@@ -3350,36 +3441,53 @@ class Session:
         ``dropped`` is the number of particles lost per seed."""
         import meshioplusplus as mio
 
-        from .streamlines import pathline
+        from .streamlines import pathline, release_window
 
         doc = self._require(document)
-        if step <= 0 or max_steps < 1 or releases < 2:
+        if not step > 0 or max_steps < 1 or releases < 2:
             raise ValueError("step and max_steps must be positive, releases at least 2")
-        times, base, velocity = self._transient_velocity(doc, field)
-        end = float(times[-1] if observe_time is None else observe_time)
-        if not times[0] < end <= times[-1] + 1e-12:
-            raise ValueError("the observation time must follow the first step")
-        bounds = (base.min(axis=0), base.max(axis=0))
+        times, bounds, sample = self._transient_flow(doc, field, scalar)
+        start, end = release_window(times, release_time, observe_time, backward)
+
+        def velocity(x, t):
+            return sample(x, t)[:3]
+
         points, cells, stamps, dropped = [], [], [], []
-        for seed in np.atleast_2d(np.asarray(seeds, float)):
-            first, lost, kept = len(points), 0, 0
-            for t0 in np.linspace(times[0], end, int(releases), endpoint=False):
+        ids = []
+        for i, seed in enumerate(np.atleast_2d(np.asarray(seeds, float))):
+            first = len(points)
+            for t0 in np.linspace(start, end, int(releases), endpoint=False):
                 line, when, _ = pathline(
-                    velocity, seed, t0, step, max_steps, bounds, t_end=end
+                    velocity,
+                    seed,
+                    t0,
+                    -step if backward else step,
+                    max_steps,
+                    bounds,
+                    t_end=end,
                 )
                 if abs(when[-1] - end) > 1e-9:
-                    lost += 1
                     continue
                 points.append(line[-1].tolist())
                 stamps.append(float(t0))
-                kept += 1
-            dropped.append(lost)
-            cells.extend([first + i, first + i + 1] for i in range(kept - 1))
+                ids.append(i)
+            dropped.append(releases - (len(points) - first))
+            cells.extend([j, j + 1] for j in range(first, len(points) - 1))
         if not cells:
             raise ValueError("no streakline has two particles left")
         out_mesh = mio.Mesh(np.array(points), [("line", np.array(cells, int))])
         out_mesh.point_data["release_time"] = np.array(stamps)
+        out_mesh.point_data["seed_id"] = np.asarray(ids)
+        out_mesh.point_data["residence_time"] = np.abs(end - np.asarray(stamps))
+        self._flow_samples(out_mesh, sample, [end] * len(points), scalar)
         return self.add(out_mesh, name), dropped
+
+    @staticmethod
+    def _flow_samples(mesh, sample, times, scalar):
+        values = np.array([sample(x, t) for x, t in zip(mesh.points, times)])
+        mesh.point_data["speed"] = np.linalg.norm(values[:, :3], axis=1)
+        if scalar:
+            mesh.point_data[f"sample:{scalar}"] = values[:, 3].copy()
 
     def trace_pathlines(
         self,
@@ -3391,6 +3499,9 @@ class Session:
         backward: bool = False,
         document: Optional[str] = None,
         name: str = "pathlines",
+        *,
+        stop_time=None,
+        scalar=None,
     ):
         """Trace particles through a transient vector point field.
 
@@ -3399,24 +3510,26 @@ class Session:
         nearest nodes, linearly interpolated between the recorded times. A
         particle is released at ``release_time`` (the first step, or the last
         one when ``backward``) and followed by ``step`` of time, stopping when
-        the time range or the bounding box is left. Adds the lines as a new
-        document with point data ``time`` and returns ``(document, reasons)``."""
+        the time range or the bounding box is left, or at ``stop_time``.
+        Sample the optional scalar at each particle time. Returns a new
+        document with point data ``time`` and the stop reasons per seed."""
         import meshioplusplus as mio
 
-        from .streamlines import pathline
+        from .streamlines import pathline, release_window
 
         doc = self._require(document)
-        if step <= 0 or max_steps < 1:
+        if not step > 0 or max_steps < 1:
             raise ValueError("step and max_steps must be positive")
-        times, base, velocity = self._transient_velocity(doc, field)
-        t0 = (
-            (times[-1] if backward else times[0])
-            if release_time is None
-            else (float(release_time))
-        )
-        bounds = (base.min(axis=0), base.max(axis=0))
+        times, bounds, sample = self._transient_flow(doc, field, scalar)
+        t0, end = release_window(times, release_time, stop_time, backward)
+
+        def velocity(x, t):
+            values = sample(x, t)
+            return None if values is None else values[:3]
+
+        ids = []
         points, cells, stamps, reasons = [], [], [], []
-        for seed in np.atleast_2d(np.asarray(seeds, float)):
+        for i, seed in enumerate(np.atleast_2d(np.asarray(seeds, float))):
             line, when, why = pathline(
                 velocity,
                 seed,
@@ -3424,18 +3537,25 @@ class Session:
                 -step if backward else step,
                 max_steps,
                 bounds,
+                t_end=end,
             )
-            reasons.append(why)
+            reasons.append(
+                "left time range" if why == "end time" and stop_time is None else why
+            )
             if len(line) < 2:
                 continue
             first = len(points)
+            ids.extend([i] * len(line))
             points.extend(line.tolist())
             stamps.extend(when.tolist())
-            cells.extend([first + i, first + i + 1] for i in range(len(line) - 1))
+            cells.extend([first + j, first + j + 1] for j in range(len(line) - 1))
         if not cells:
             raise ValueError("no pathline could leave its seed")
         out_mesh = mio.Mesh(np.array(points), [("line", np.array(cells, int))])
         out_mesh.point_data["time"] = np.array(stamps)
+        out_mesh.point_data["seed_id"] = np.asarray(ids)
+        out_mesh.point_data["residence_time"] = np.abs(np.asarray(stamps) - t0)
+        self._flow_samples(out_mesh, sample, stamps, scalar)
         return self.add(out_mesh, name), reasons
 
     # -- probing along a path (roadmap 21.28) ------------------------------------
@@ -3505,7 +3625,11 @@ class Session:
                 reasons[-1] = "outside the mesh bounds"
             elif gap[i] > spacing and reasons[-1] == "interpolated":
                 reasons[-1] = "far from the data"
+        from .field_units import specification
+
         return dict(
+            units=specification(doc, "point:" + field),
+            field="point:" + field,
             nodes=owners,
             weights=weights,
             reason=reasons,
@@ -3571,6 +3695,12 @@ class Session:
             raise ValueError("a vector point field is needed")
         v3 = np.zeros((len(vec), 3))
         v3[:, : vec.shape[1]] = vec
+        from .field_units import convert, log_conversion, specification
+
+        source = specification(doc, "point:" + field)
+        world = dict(source, basis=np.eye(3).tolist())
+        v3 = convert(v3, source, world)
+        log_conversion(self, "point:" + field, source, world)
         pts = np.asarray(mesh.points, float)
         pts3 = np.zeros((len(pts), 3))
         pts3[:, : pts.shape[1]] = pts
@@ -3590,6 +3720,8 @@ class Session:
                 sampled[i] = (w[:, None] * v3[near]).sum(axis=0) / w.sum()
         value = project(sampled, tangents(xs), component, normal)
         return dict(
+            units=world,
+            field="point:" + field,
             s=np.linspace(0.0, path.length, samples),
             points=np.asarray(xs, float),
             value=value,
@@ -4746,7 +4878,10 @@ class Session:
         if self.problem is None:
             raise RuntimeError("no problem definition attached to session")
         doc = self._require(document)
-        return preflight_case(doc.mesh, self.problem, **kwargs)
+        issues = preflight_case(doc.mesh, self.problem, **kwargs)
+        self.last_preflight = (doc.doc_id, doc.history.current_id, self.problem)
+        self._emit("preflight", doc.name)
+        return issues
 
     def export_kratos(self, output_dir: str, document: Optional[str] = None, **kwargs):
         from .solver_export import export_kratos_case

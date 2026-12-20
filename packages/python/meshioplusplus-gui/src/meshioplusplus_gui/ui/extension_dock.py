@@ -30,19 +30,45 @@ class ExtensionDock(QDockWidget):
         if not hasattr(window, "extensions"):
             window.extensions = ExtensionRegistry()
         self.registry = window.extensions
+        session = getattr(window, "session", None)
+        if session is not None:
+            session.plugin_settings.update(self.registry.stored_settings)
+            self.registry.stored_settings = session.plugin_settings
         body = QWidget()
         self.setWidget(body)
         layout = QVBoxLayout(body)
         self.safe = QCheckBox("Safe mode: run no extension")
+        self.safe.setChecked(self.registry.safe_mode)
         self.safe.toggled.connect(self._set_safe)
         layout.addWidget(self.safe)
-        self.table = QTableWidget(0, 5)
+        self.reopen_button = QPushButton("Reopen saved project without extensions")
+        self.reopen_button.clicked.connect(self.reopen_safe)
+        layout.addWidget(self.reopen_button)
+        self.table = QTableWidget(0, 10)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setHorizontalHeaderLabels(
-            ("Extension", "Version", "State", "Shortcuts", "Commands")
+            (
+                "Extension",
+                "Version",
+                "State",
+                "Shortcuts",
+                "Commands",
+                "Compatible API",
+                "Dependencies",
+                "Location",
+                "Startup (ms)",
+                "Docks",
+            )
         )
         self.table.setAccessibleName("Extensions")
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         layout.addWidget(self.table)
+        self.preview = QLabel()
+        self.preview.setAccessibleName("Workspace preview")
+        self.preview.setTextFormat(Qt.PlainText)
+        self.preview.setWordWrap(True)
+        layout.addWidget(self.preview)
+        self.table.itemSelectionChanged.connect(self.preview_enable)
         self.enable_button = QPushButton("Enable")
         self.enable_button.clicked.connect(lambda: self.set_enabled(True))
         self.disable_button = QPushButton("Disable")
@@ -109,8 +135,30 @@ class ExtensionDock(QDockWidget):
             )
             keys = ", ".join(sorted(getattr(e, "shortcuts", {}) or {}))
             cmds = ", ".join(sorted(e.commands))
-            for c, t in enumerate((n, e.version, state, keys, cmds)):
-                self.table.setItem(r, c, QTableWidgetItem(t))
+            timing = (
+                "factory + registration"
+                if n in self.registry.built
+                else "registration only"
+            )
+            elapsed = self.registry.startup_ms.get(n)
+            duration = f"{elapsed:.4f} ({timing})" if elapsed is not None else "Unknown"
+            for c, t in enumerate(
+                (
+                    n,
+                    e.version,
+                    state,
+                    keys,
+                    cmds,
+                    str(e.api_version),
+                    ", ".join(e.dependencies) or "None declared",
+                    str(e.location or "Not supplied"),
+                    duration,
+                    ", ".join(sorted(e.docks)),
+                )
+            ):
+                item = QTableWidgetItem(t)
+                item.setToolTip(t)
+                self.table.setItem(r, c, item)
         found = extension_check.conflicts(self._table())
         absent = sorted(set(self.registry.stored_settings) - set(names))
         parts = []
@@ -122,7 +170,55 @@ class ExtensionDock(QDockWidget):
         if absent:
             parts.append("Settings kept for absent extension(s): " + ", ".join(absent))
         self.status.setText(". ".join(parts) or "No conflicts")
+        self.preview_enable()
         return names
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh()
+
+    def preview_enable(self):
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            self.preview.clear()
+            return []
+        name = self.table.item(rows[0].row(), 0).text()
+        if name not in self.registry.extensions:
+            self.preview.clear()
+            return []
+        lines = extension_check.workspace_preview(self.registry, name)
+        for key, claims in extension_check.preview_enable(self._table(), name):
+            lines.append(
+                f"{key} shared by "
+                + ", ".join(f"{owner} ({action})" for owner, action in claims)
+            )
+        self.preview.setText("\n".join(lines) or "No declared workspace changes")
+        return lines
+
+    def reopen_safe(self):
+        """Open a separate copy of the last save without running optional extensions."""
+        from ..session import Session
+        from .main_window import MainWindow
+
+        path = getattr(getattr(self.window, "session", None), "project_path", None)
+        if not path:
+            self.status.setText("Save or open a project first")
+            return None
+        session = Session()
+        try:
+            session.open_project(path)
+        except (ValueError, RuntimeError, KeyError, OSError) as exc:
+            self.status.setText(f"Cannot reopen project: {exc}")
+            return None
+        window = MainWindow(session=session, persist_workspace=False, safe_mode=True)
+        window.setWindowTitle(f"{window.windowTitle()} · Safe mode")
+        window.setParent(self.window, Qt.Window)
+        window.setAttribute(Qt.WA_DeleteOnClose)
+        window.show()
+        self.status.setText(
+            "Opened the last save in safe mode. Unsaved changes remain here."
+        )
+        return window
 
     def selected(self):
         rows = self.table.selectionModel().selectedRows()

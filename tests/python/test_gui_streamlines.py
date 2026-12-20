@@ -569,3 +569,128 @@ def test_clip_seeds_to_a_box_or_a_region(qtbot):
         dock.seed_points()
     dock.clip_to.setText("Near")
     assert len(dock.seed_points()) < 12
+
+
+def _flow_dock(qtbot, session):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.ui.streamline_dock import StreamlineDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = session
+    win.scene = Scene(session)
+    return StreamlineDock(win)
+
+
+def test_coarse_preview_limits_lattice_before_tracing(qtbot):
+    session = Session()
+    session.add(_flow(), "flow")
+    dock = _flow_dock(qtbot, session)
+    dock.count.setValue(500)
+    dock.end.setText("2 2 1")
+    dock.shape.setCurrentText("grid")
+    dock.clip_to.setText("box 0 0 0 2 2 0")
+    assert len(dock.preview_seeds()) == 16
+    assert "6 steady tracks" in dock.status.text()
+    assert dock.count.value() == 500
+    assert list(session.documents) == ["flow"]
+    dock.count.setValue(10)
+    assert len(dock.seed_points()) == 100
+    dock.clip_to.setText("box 5 5 5 6 6 6")
+    assert dock.preview_seeds() is None
+    assert not dock.window.scene._overlay_actors
+
+
+def test_inspect_samples_after_a_seed_cannot_move(qtbot):
+    flow = _flow()
+    flow.cell_sets = {"inlet": [np.array([0])]}
+    session = Session()
+    session.add(flow, "flow")
+    dock = _flow_dock(qtbot, session)
+    dock.scalar.setCurrentText("p")
+    dock.start.setText("4 1")
+    dock.end.setText("0 1")
+    dock.count.setValue(2)
+    dock.step.setValue(1)
+    dock.max_steps.setValue(3)
+    doc = dock.trace()
+    assert dock.groups() == {"max_steps": [0]}
+    assert "seeds without a track: 1" in dock.status.text()
+    assert dock.rows[0]["duration"] == pytest.approx(3)
+    assert np.all(doc.mesh.point_data["seed_id"] == 1)
+    assert doc.mesh.point_data["sample:p"] == pytest.approx([0, 1, 2, 3])
+    dock.table.selectRow(0)
+    dock.sample_index.setValue(3)
+    assert "sample:p = 2" in dock.sample_label.text()
+    assert "residence_time = 2" in dock.sample_label.text()
+    dock.exit_distance.setValue(0.5)
+    dock.exit_button.click()
+    assert dock.rows[0]["patch"] == "trapped"
+    assert dock.mark_ends() == 1
+    assert dock.window.scene.overlay_handles[0] == pytest.approx([3, 1, 0])
+    dock.tube_colour.setCurrentText("sample:p")
+    assert dock.show_tubes() == 3
+    assert dock.make_ribbons() > 0
+    assert session.document().view.color_by == "point:sample:p"
+
+
+class _ScalarSeries(_Series):
+    def __getitem__(self, i):
+        t, mesh = super().__getitem__(i)
+        mesh.point_data["p"] = mesh.points[:, 0] * 0 + 10 * t
+        return t, mesh
+
+
+def test_transient_sample_times_and_reverse_releases(qtbot):
+    session = _series_session()
+    source = session.document()
+    source.series = _ScalarSeries(source.mesh)
+    dock = _flow_dock(qtbot, session)
+    dock.count.setValue(1)
+    dock.scalar.setCurrentText("p")
+    dock.release.setText("0.25")
+    dock.observe.setText("1.1")
+    dock.step.setValue(0.5)
+    dock.max_steps.setValue(2)
+    doc = dock.trace_pathlines()
+    data = doc.mesh.point_data
+    assert data["time"] == pytest.approx([0.25, 0.75, 1.1])
+    assert data["sample:p"] == pytest.approx(10 * data["time"])
+    assert data["speed"] == pytest.approx(1 + data["time"])
+    assert dock.groups() == {"end time": [0]}
+    session.activate("flow")
+    dock.backward.setChecked(True)
+    dock.start.setText("4 1")
+    dock.release.setText("1.5")
+    dock.observe.setText("0.5")
+    dock.releases.setValue(4)
+    streak = dock.trace_streaklines()
+    values = streak.mesh.point_data
+    assert values["release_time"] == pytest.approx([1.5, 1.25, 1, 0.75])
+    assert values["sample:p"] == pytest.approx(5)
+    assert values["residence_time"] == pytest.approx([1, 0.75, 0.5, 0.25])
+    assert dock.lines_doc == streak.name
+    assert dock.group_by_exit_patch() == {}
+    session.activate("flow")
+    dock.observe.setText("1.7")
+    assert dock.trace_pathlines() is None
+    assert "direction" in dock.status.text()
+    assert dock.lines_doc == streak.name
+
+
+def test_pathlines_require_fixed_positions_and_valid_intervals():
+    session = _series_session()
+    for stop in (-1, 0, 3, np.nan):
+        with pytest.raises(ValueError):
+            session.trace_pathlines("u", [[0, 0, 0]], 0.3, stop_time=stop)
+
+    class Moving(_Series):
+        def __getitem__(self, i):
+            t, mesh = super().__getitem__(i)
+            mesh.points[:, 0] += i
+            return t, mesh
+
+    session.document().series = Moving(_flow())
+    with pytest.raises(ValueError, match="node positions"):
+        session.trace_pathlines("u", [[0, 0, 0]], 0.25)
