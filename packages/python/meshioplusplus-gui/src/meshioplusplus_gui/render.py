@@ -379,6 +379,7 @@ class Scene:
         self._vector_actors: list[vtkActor] = []
         self.overlay_changed = None
         self._overlay_actors: list[vtkActor] = []
+        self.overlay_handles = None
         self._tube_actors: list[vtkActor] = []
         self._bc_glyphs_visible: bool = True
         self._clip_state: Optional[dict] = None
@@ -1577,14 +1578,18 @@ class Scene:
         self._tube_actors.append(actor)
         return len(segs)
 
-    def show_overlay_lines(self, points=None, cells=None, color=(0.1, 0.8, 0.9)):
+    def show_overlay_lines(
+        self, points=None, cells=None, color=(0.1, 0.8, 0.9), *, handles=False
+    ):
         """Draw line segments over the model (a sketch preview) without
         adding a document; ``points=None`` clears them. ``cells`` holds
-        pairs of point indices. Returns the number of segments drawn."""
+        pairs of point indices. With ``handles``, mark the vertices and expose
+        the displayed points for hit testing. Returns the number of segments drawn."""
         import numpy as np
         from vtkmodules.vtkCommonCore import vtkPoints
         from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
 
+        self.overlay_handles = None
         if points is None:
             self._replace_overlay(None)
             return 0
@@ -1610,6 +1615,14 @@ class Scene:
         actor.SetMapper(mapper)
         actor.PickableOff()
         actor.GetProperty().SetColor(*color)
+        if handles:
+            vertices = vtkCellArray()
+            for i in range(len(pts)):
+                vertices.InsertNextCell(1)
+                vertices.InsertCellPoint(i)
+            poly.SetVerts(vertices)
+            actor.GetProperty().SetPointSize(9)
+            self.overlay_handles = points
         actor.GetProperty().SetLineWidth(3)
         self._replace_overlay(actor)
         return len(segs)

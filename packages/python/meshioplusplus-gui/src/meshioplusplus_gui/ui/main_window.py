@@ -977,7 +977,7 @@ class MainWindow(QMainWindow):
                     ),
                     "brush": "click selects cells within a radius; shift adds",
                     "handles": (
-                        "drag the size-field sources, streamline seed ends and "
+                        "drag path vertices, size-field sources, streamline seed ends and "
                         "sketch points of the docks that are open"
                     ),
                     "lasso": (
@@ -2038,9 +2038,13 @@ class MainWindow(QMainWindow):
 
     def _grab_handle(self, x, y):
         """The ``(dock, handle)`` of the draggable point nearest display
-        ``(x, y)`` among the open docks that offer some (the size-field
-        sources and the streamline seed ends), or ``None``."""
-        for dock in (self.size_field_dock, self.streamline_dock, self.sketch_dock):
+        ``(x, y)`` among the open docks, or ``None``."""
+        for dock in (
+            self.probe_dock,
+            self.size_field_dock,
+            self.streamline_dock,
+            self.sketch_dock,
+        ):
             if not dock.isHidden():  # only docks the user has open
                 handle = dock.grab_source(x, y)
                 if handle is not None:

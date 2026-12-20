@@ -447,9 +447,15 @@ Use **Window → Selection Sets** with the window, lasso or brush pick modes. Dr
 
 In **Sketch**, open the **i** beside **Constraints** for the constraint syntax. Expand **Arcs and sketch plane** for curved edges or a different plane normal.
 
-Choose **Handles** with the relevant tool visible. Drag a sketch point, a size source or a streamline seed endpoint. The sketch projects the point back onto its plane and solves again. For boundary layers, enter a point and normal as six numbers in **Symmetry plane** to hold boundary points on that plane as layers grow.
+Choose **Handles** with the relevant tool visible. Drag a sketch point, a size source, a path vertex or a streamline seed endpoint. The sketch projects the point back onto its plane and solves again. For boundary layers, enter a point and normal as six numbers in **Symmetry plane** to hold boundary points on that plane as layers grow.
 
 In **Window → Mesh → Size field**, enter a `.mesh` or `.meshb` filename and choose **Export the size map for a mesher**. The companion `.sol` or `.solb` contains the target size at each node. In **Window → Geometry → Section drawing**, add two viewport picks to define a dimension. Enable snapping to place the endpoints at nearby section corners.
+
+### Edit a probe path in the viewport
+
+Open **Window → Results and plots → Path probe**, choose a field and click **Show path in viewport**. Select **Handles** and drag a pink vertex. The vertex stays at its current depth relative to the camera. Rotate the view first to move it in another plane. The coordinates and the last scalar, vector or gauge plot update as you drag. On a closed path, the first and last vertices move together.
+
+Keep the panel open while dragging. After typing new coordinates or replacing the path overlay with an interval highlight, click **Show path in viewport** again to restore the handles.
 
 In **Window → Results and plots → Path probe**, sample a polyline and drag horizontally across its chart. The two interval fields follow the selected arc lengths. The viewport highlights the corresponding path segment and the status line gives the sample count, range and mean.
 

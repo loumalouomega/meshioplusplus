@@ -197,3 +197,5 @@ Under `src/python/meshioplusplus/`.
 The installed `operations/units.hpp` also carries the format-facing helpers `field_unit_from_text` (a file's unit string, case-insensitive, `m3` read as `m^3`) and `field_unit_name` (the reverse lookup), which the Selafin, MED and CGNS readers and writers share; `operations/surface_query.hpp`'s `SurfaceQuery` is the one place a triangle soup with its ray and nearest-point hierarchies is built for reuse, and `cast_rays` runs through it.
 
 Use `meshioplusplus_gui.help_site.HelpSite` for desktop Help links. It serves only entries in the packaged VitePress archive on a loopback port. Reuse the window's instance and close it when the window closes.
+
+Use `Scene.show_overlay_lines(..., handles=True)` in `meshioplusplus_gui.render` to mark vertices on a preview. Check `scene.overlay_handles` before using `viewport_drag.nearest_handle` so a replaced overlay cannot intercept a drag.

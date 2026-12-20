@@ -502,7 +502,7 @@ def test_circle_through_three_points(qtbot):
     assert low[4].tolist() == pytest.approx([0, -1, 0], abs=1e-12)
     full, c3, r3 = circle_through([2, 0, 5], [0, 2, 5], [-2, 0, 5], 5, full=True)
     assert c3.tolist() == pytest.approx([0, 0, 5]) and r3 == pytest.approx(2.0)
-    assert full[-1].tolist() == pytest.approx(full[0].tolist(), abs=1e-9)
+    np.testing.assert_array_equal(full[-1], full[0])
     with pytest.raises(ValueError):
         circle_through([0, 0, 0], [1, 0, 0], [2, 0, 0])
     win = QMainWindow()
@@ -642,3 +642,78 @@ def test_path_along_feature_edges(qtbot):
     assert "sharp edges" in dock.status.text()
     dock.feature_angle.setValue(120.0)
     assert dock.path_from_features() is None and "no sharp edge" in dock.status.text()
+
+
+def test_drag_path_in_viewport(qtbot, tmp_path, monkeypatch):
+    pytest.importorskip("vtkmodules")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    from meshioplusplus_gui import viewport_drag as vd
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.session.add(_mesh(), "m")
+    win.vtk_widget.GetRenderWindow().SetSize(600, 300)
+    camera = win.scene.renderer.GetActiveCamera()
+    camera.SetPosition(1, 0.5, 10)
+    camera.SetFocalPoint(1, 0.5, 0)
+    camera.ParallelProjectionOn()
+    camera.SetParallelScale(1.5)
+
+    def cursor(point):
+        x, y, _ = vd.to_display(win.scene.renderer, point)
+        win.vtk_widget.SetEventInformation(round(x), round(y))
+
+    dock = win.probe_dock
+    dock.refresh()
+    dock.vertices.setPlainText("0, 0\n\n1 0")
+    dock.samples.setValue(3)
+    dock.probe()
+    win.set_pick_mode("handles")
+    cursor([1, 0, 0])
+    dock.show_path()
+    assert win.scene._overlay_actors[0].GetMapper().GetInput().GetNumberOfVerts() == 2
+    win._on_left_press(None, None)
+    assert win._source_handle is None
+    dock.show()
+    win._on_left_press(None, None)
+    cursor([2, 0, 0])
+    win._on_mouse_move(None, None)
+    assert dock._vertices()[1] == pytest.approx([2, 0, 0], abs=0.01)
+    assert dock.vertices.toPlainText().startswith("0, 0\n\n")
+    assert dock.result["length"] == pytest.approx(2, abs=0.01)
+    assert dock.plot.curves[0][1] == pytest.approx([0, 1, 2], abs=0.02)
+    win._on_left_release(None, None)
+    assert win._source_handle is None
+
+    dock.probe_gauges()
+    win._on_left_press(None, None)
+    cursor([1, 0, 0])
+    win._on_mouse_move(None, None)
+    assert len(dock.plot.curves) == 3
+    assert dock.gauges["gauges"][0]["length"] == pytest.approx(1, abs=0.01)
+    assert dock.result is None  # no stale scalar samples for CSV export
+    dock.offsets.setText("invalid")
+    cursor([2, 0, 0])
+    win._on_mouse_move(None, None)
+    assert not dock.plot.curves
+    win._on_left_release(None, None)
+
+    dock.vertices.setPlainText("0 0 1\n2 0 1\n1 1 1\n0 0 1")
+    dock.show_path()
+    dock.probe_vector()
+    cursor([0, 0, 1])
+    win._on_left_press(None, None)
+    cursor([1, 0, 1])
+    win._on_mouse_move(None, None)
+    win._on_left_release(None, None)
+    rows = dock._vertices()
+    assert rows[0] == rows[-1]
+    assert rows[0] == pytest.approx([1, 0, 1], abs=0.01)
+    assert dock.result["component"] == "tangent"
+    assert dock.result["points"][0] == pytest.approx(rows[0])
+    win.scene.show_overlay_lines(None)
+    assert win._grab_handle(*win.vtk_widget.GetEventPosition()) is None
+    dock.show_path()
+    dock.vertices.setPlainText("unfinished")
+    assert win._grab_handle(*win.vtk_widget.GetEventPosition()) is None

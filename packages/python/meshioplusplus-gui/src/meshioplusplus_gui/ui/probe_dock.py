@@ -33,11 +33,14 @@ class ProbeDock(QDockWidget):
         self.setObjectName("probeDock")
         self.window = window
         self.result = None
+        self._shown_path = None
+        self._path_plot = self.probe
         body = QWidget()
         self.setWidget(body)
         layout = QVBoxLayout(body)
         layout.addWidget(QLabel("Path vertices, one 'x y z' per line"))
         self.vertices = QPlainTextEdit("0 0 0\n1 0 0")
+        self.vertices.textChanged.connect(self._invalidate_handles)
         self.vertices.setMaximumHeight(80)
         self.vertices.setAccessibleName("Path vertices")
         layout.addWidget(self.vertices)
@@ -100,6 +103,9 @@ class ProbeDock(QDockWidget):
         self.circle_button.clicked.connect(self.fit_circle)
         self.circle_full = QCheckBox("Closed circle")
         self.show_button = QPushButton("Show path in viewport")
+        self.show_button.setToolTip(
+            "Choose Handles to drag the displayed vertices and update the plot."
+        )
         self.show_button.clicked.connect(self.show_path)
         options0.addWidget(self.refresh_button)
         layout.addWidget(self.pick_button)
@@ -328,10 +334,61 @@ class ProbeDock(QDockWidget):
                 self.status.setText("A path needs at least two vertices")
                 return 0
             segs = [[i, i + 1] for i in range(len(rows) - 1)]
-            return scene.show_overlay_lines(rows, segs, color=(1.0, 0.4, 0.8))
+            self._shown_path = rows
+            return scene.show_overlay_lines(
+                rows, segs, color=(1.0, 0.4, 0.8), handles=True
+            )
         except ValueError as exc:
             self.status.setText(f"Cannot show path: {exc}")
             return None
+
+    def _invalidate_handles(self):
+        self._shown_path = None
+
+    def _active_path(self):
+        """Only grab the displayed path while it still matches the editor."""
+        scene = getattr(self.window, "scene", None)
+        if getattr(scene, "overlay_handles", None) is self._shown_path:
+            return self._shown_path
+        return None
+
+    def grab_source(self, x, y):
+        from .. import viewport_drag as vd
+
+        rows = self._active_path()
+        if rows is None:
+            return None
+        closed = len(rows) > 2 and rows[0] == rows[-1]
+        index = vd.nearest_handle(
+            self.window.scene.renderer, enumerate(rows[:-1] if closed else rows), x, y
+        )
+        if index is not None:
+            return index, closed
+        return None
+
+    def drag_source(self, handle, x, y):
+        """Keep depth and, for a closed path, move both copies of the seam."""
+        from .. import viewport_drag as vd
+
+        rows = self._active_path()
+        if rows is None:
+            return None
+        index, closed = handle
+        point = vd.move_in_view_plane(self.window.scene.renderer, rows[index], x, y)
+        if not np.isfinite(point).all():
+            return None
+        lines = self.vertices.toPlainText().split("\n")
+        indices = [i for i, line in enumerate(lines) if line.replace(",", " ").strip()]
+        lines[indices[index]] = " ".join(str(float(c)) for c in point)
+        if closed and index == 0:
+            lines[indices[-1]] = lines[indices[0]]
+        self.vertices.setPlainText("\n".join(lines))
+        self.show_path()
+        self.result = None
+        if self._path_plot() is None:
+            self.plot.curves = []
+            self.plot.update()
+        return point
 
     def select_interval(self, low, high):
         """A drag across the chart picks the arc-length interval: it fills the
@@ -446,6 +503,7 @@ class ProbeDock(QDockWidget):
             self.result = None
             self.status.setText(f"Cannot probe: {exc}")
             return None
+        self._path_plot = self.probe
         self.result = res
         # shift the plotted values so the curve is positive for the shared plot
         lo = float(res["value"].min())
@@ -480,6 +538,7 @@ class ProbeDock(QDockWidget):
             for k, g in enumerate(res["gauges"])
         ]
         self.plot.update()
+        self._path_plot = self.probe_gauges
         self.gauges = res
         self.status.setText(
             f"{len(res['gauges'])} gauge(s) at offsets "
@@ -506,6 +565,7 @@ class ProbeDock(QDockWidget):
         lo = float(res["value"].min())
         self.plot.curves = [(res["s"], res["value"] - lo, Qt.darkYellow)]
         self.plot.update()
+        self._path_plot = self.probe_vector
         self.result = res
         self.status.setText(
             f"{name} {res['component']}: {res['value'].min():.6g} to "
