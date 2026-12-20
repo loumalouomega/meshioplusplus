@@ -459,6 +459,28 @@ In **Results → Analysis → Signals**, open **Preview history changes**. Click
 - To process **History**, choose **Smooth**, **Detrend** or **Resample**. Smoothing uses the odd width set under **Alignment, smoothing and uncertainty**, with held or reflected endpoints. Detrending fits a line against the recorded times. Resampling interpolates linearly on a grid starting at the first time and ending within the record. Smoothing and resampling stop at clock gaps larger than 1.5 times the median step unless you allow crossing gaps.
 - To calibrate a measurement, import the sensor, standard uncertainty and optional censor flag columns as histories with the same timestamps. Select the prediction under **History** and the sensor under **Compare with**. Choose **Calibrate sensor**, enter the gain and offset, and select the columns. The calibrated value is gain times reading plus offset. Standard uncertainty scales by the absolute gain. A flag of 1 excludes a reading from the weighted error. A flag of 0 keeps it eligible. The preview lists the one-based sensor rows with finite matches that entered the inverse-variance weighted RMSE. Each approved revision keeps its settings, contributing samples and shaded one-standard-uncertainty band.
 
+### Render a transient presentation
+
+Open **Window → Results and plots → Presentation plan**. Separate tracks with a blank line. Each block starts with a property and an optional `hold`, `linear` (default) or `ease` interpolation mode, followed by output times and values. The following example moves a cut along X while one second of playback advances through two units of solver time.
+
+```text
+result_time linear
+0 0
+1 2
+
+clip ease
+0 0 0 0 1 0 0
+1 0.9 0 0 1 0 0
+```
+
+The six clip values give the plane origin and normal. Use **Full and clipped panes** to show the intact model on the left. Both views use the same camera and physical time. The renderer selects the latest available solver step at or before the requested time, clamped to the series endpoints. Interpolation controls display properties and the requested clock only. The physical time label always reports the actual sample.
+
+Use `zoom` for a positive factor, `azimuth`, `elevation` and `roll` for angles in degrees, and `warp_scale` after choosing a displacement field. Use `annotations hold` with 1 to show labels, extrema and callouts or 0 to hide them. A positive **Snap tolerance** aligns key times with the nearest entry or exit detected in **Limit events**. Coincident keys require correction before rendering.
+
+Enter callouts as `start end text` or attach them to a displayed ID, for example `0 1 @node 116 40 38 Centre`. The two pixel offsets move the caption right and up. Use `@cell` for cell centres. Occluded anchors have a faint leader. Captions shift to avoid other captions and the legend. Choose the frame dimensions, background and projection. The scale bar requires orthographic projection. **Preview at output size** shows one zero-based frame without changing the export directory.
+
+Choose **Plan frames** and an output folder. **Save plan to folder** writes `plan.json`. **Render pending frames** records the source step, settings, fitted cameras and PNG checksum in `manifest.json`. An interrupted run resumes by checking the images and their inputs. Replanning reads the referenced solver steps to detect changed results. Assemble verified images as GIF, MP4 or WebM. MP4 and WebM require the corresponding ffmpeg encoder. See the [two-pane notebook](../example/python/91_desktop_presentation.ipynb).
+
 ### Compare histories in linked plots
 
 In **Window → Results and plots → Linked plots**, choose **Build panels from histories**. Each field and unit gets a panel. Histories need unique labels and at least two strictly increasing times. Choose the grid width, then open **Edit panels**. Move a curve to another panel of the same quantity and unit or type a new panel name to split it off.
@@ -553,7 +575,7 @@ After a fit, Window → Materials and loads → Material curve can add the law t
 
 Surface preparation also extracts a midsurface: choose the top and bottom face documents, which must have the same number of nodes and identical connectivity (node i of one faces node i of the other). The result takes the node-wise midpoints and stores the distance between each node pair as the point data `thickness`; faces that do not match are refused with the reason.
 
-Window → Results and plots → Presentation plan takes tracks as a header `name [hold|linear|ease]` followed by `time value` lines (one value, or three for a vector; blank line between tracks). Plan frames samples every track at each output time and gives each frame a checksum of its settings. With an output folder set, frames already verified by that folder's manifest are not counted again, so an interrupted export resumes. Save plan writes `plan.json`; the dock does not render frames itself.
+Window → Results and plots → Presentation plan [previews and renders a sequence](#render-a-transient-presentation) from display tracks and recorded solver steps.
 
 Window → Workflows and learning → Extensions shows the window's extension registry (`window.extensions`, created empty when nothing registered one). Each row has the extension's state and the shortcuts it declares in an optional `shortcuts` attribute. Enabling an extension reports the keys it shares with an already enabled one instead of refusing, and the conflict list always names every key claimed twice. Safe mode holds every extension without disabling it. Settings stored for plugins that are not installed are listed and kept, never discarded.
 

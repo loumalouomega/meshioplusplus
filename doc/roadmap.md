@@ -1522,7 +1522,7 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 | Physics and assignments | [20.24](#gui-problem-type-and-solver-capability-editor) · [20.25](#gui-material-curves-and-orientation-fields) · [20.26](#gui-beams-shells-and-laminate-layups) · [20.27](#gui-load-paths-time-functions-and-combinations) · [20.28](#gui-connections-and-fastener-definitions) · [20.29](#gui-thermal-and-flow-case-preparation) | Inspect the physical effect of a section, a load schedule and a connection. |
 | Solvers and studies | [20.30](#gui-solver-deck-inspection-and-round-trips) · [20.31](#gui-run-orchestration-and-diagnostic-navigation) · [20.32](#gui-design-exploration-and-uncertainty) | Trace a solver warning to its model object and retry only affected cases. |
 | Field and spatial analysis | [20.33](#gui-field-expressions-and-derived-data-dependencies) · [20.34](#gui-integration-points-and-stress-recovery) · [20.36](#gui-flow-exploration-and-transport) | Resolve a discontinuity or interrogate a moving probe at its source. |
-| Signals and presentation | [20.40](#gui-transient-events-and-acceptance-limits) · [20.41](#gui-presentation-timelines-and-scientific-figures) | Explain a limit crossing with linked figures and a reproducible sequence. |
+| Signals and presentation | [20.40](#gui-transient-events-and-acceptance-limits) | Explain a limit crossing with linked figures and a reproducible sequence. |
 | Scale and maintainability | [20.42](#gui-large-models-and-progressive-loading) · [20.43](#gui-reusable-workflows-and-guided-automation) · [20.44](#gui-extension-development-and-distribution) · [20.45](#gui-learning-paths-and-release-verification) | Replay a large case with bounded resources, then teach the same workflow offline. |
 
 **Shared implementation and test approach.** Paths below are relative to `packages/python/meshioplusplus-gui/src/meshioplusplus_gui/`. Start with a small failing example in `tests/python/test_gui_*.py` based on the group's exit criterion. Keep calculations testable without Qt and route edits through logged session commands. Exercise preview, cancellation, undo and replay where applicable. Round-trip persistent state through a project. Check the interaction in Qt and document it in the [desktop guide](./gui.md) with a reproducible graphical example.
@@ -1818,17 +1818,6 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 - **Steps.**
   - **20.40.4** Connect the selected occurrence to the review package when §20.8 is available. Preserve source identifiers and unresolved intervals.
 - **Done when.** A noisy pulse crossing a limit repeatedly produces one episode under hysteresis. A missing interval splits the event, and seeking each occurrence opens its recorded source.
-
-### 20.41 Presentation timelines and scientific figures **M** {#gui-presentation-timelines-and-scientific-figures}
-
-- **State today.** `ui/presentation_dock.py` — Camera interpolation, frame export and saved scenes exist. Compose a presentation that coordinates view, result time and annotations. `presentation_tracks.py` already provides tracks, hold/linear/ease interpolation, event snapping and a checksummed resumable frame manifest; Window → Presentation plan turns tracks written as text into a checksummed frame plan, reports how many frames a folder still lacks so an interrupted export resumes, and saves the plan and renders the missing frames at a chosen size, driving camera zoom, azimuth and elevation from tracks; assembles a GIF, MP4 or WebM once every planned frame exists; callouts (timed text labels) are drawn on frames; zoom, azimuth, elevation and roll are animated; other properties remain.
-- **Steps.**
-  - **20.41.1** Arrange camera, result time, clipping plane, deformation scale and annotation visibility on separate tracks. Snap keyframes to simulation events.
-  - **20.41.2** Offer hold, linear and eased interpolation for display properties. Label physical time explicitly and keep solver samples discrete unless an interpolation method is selected.
-  - **20.41.3** Attach callouts to model entities with screen-space offsets, depth cues and collision checks. Provide a legend and caption layout preview for the target page size.
-  - **20.41.4** Render matched panels at a fixed pixel size with transparent or solid backgrounds, shared time stamps and an optional scale bar for orthographic views.
-  - **20.41.5** Write a frame manifest with source frame, camera and render settings. Resume interrupted exports from verified frames and report unavailable video encoders.
-- **Done when.** Prepare a two-pane transient sequence with a stationary legend and a moving cut. Interrupt it halfway and resume to obtain the same frame sequence and time labels as a clean export.
 
 ### 20.42 Large models and progressive loading **XL** {#gui-large-models-and-progressive-loading}
 

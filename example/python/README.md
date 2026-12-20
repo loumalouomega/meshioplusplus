@@ -88,6 +88,7 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled
 | [`88_desktop_modal_correlation.ipynb`](88_desktop_modal_correlation.ipynb) | Align beam modes with reversed node order and interpret a gap in measured phase. Requires the `gui` extra and PyVista. |
 | [`89_desktop_frequency_analysis.ipynb`](89_desktop_frequency_analysis.ipynb) | Locate a frequency change in a plate sensor and check the original sample clock. Requires the `gui` extra and PyVista. |
 | [`90_desktop_linked_plots.ipynb`](90_desktop_linked_plots.ipynb) | Reuse a four-panel plate study and brush a shared interval. Requires the `gui` extra and PyVista. |
+| [`91_desktop_presentation.ipynb`](91_desktop_presentation.ipynb) | Resume a two-pane moving section with shared solver times. Requires the `gui` extra and PyVista. |
 
 See [`../cpp/`](../cpp/) for the same tour written directly against the **C++ core** (no Python), running on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) Jupyter kernel.
 

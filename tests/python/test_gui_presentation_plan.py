@@ -188,3 +188,131 @@ def test_render_plan_rolls_camera(tmp_path):
     tracks = px.parse_tracks("roll\n0 0\n1 45")
     plan = pt.plan_frames(tracks, px.output_times(0, 1, 2))
     assert len(pr.render_plan(_session(), plan, str(tmp_path), (48, 32))) == len(plan)
+
+
+def test_paired_export_matches_clean_run(qtbot, tmp_path):
+    from types import SimpleNamespace
+
+    import numpy as np
+    from meshioplusplus_gui import presentation_render as pr
+    from meshioplusplus_gui.ui.presentation_plan_dock import PresentationPlanDock
+    from PIL import Image
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _session()
+    doc = win.session.document()
+    mesh = doc.mesh
+    other = _session().document().mesh
+    for i, m in enumerate((mesh, other)):
+        m.point_data["u"] = np.eye(3) * 0.1
+        m.point_data["T"] = np.arange(3, dtype=float) + i
+
+    class Series:
+        times = [0, 0.75]
+
+        def __getitem__(self, index):
+            return self.times[index], (mesh, other)[index]
+
+    doc.series = Series()
+    doc.view.warp_field = "u"
+    doc.view.color_by = "point:T"
+    doc.view.range = (0.0, 4.0)
+    win.events_dock = SimpleNamespace(
+        result=dict(occurrences=[SimpleNamespace(entry=0.5, exit=1)])
+    )
+    dock = PresentationPlanDock(win)
+    dock.tracks.setPlainText(
+        "result_time linear\n0 0\n1 1\n\nclip ease\n0 0 0 0 1 0 0\n1 0.6 0 0 1 0 0\n\nwarp_scale\n0 0\n1 2\n\nannotations hold\n0 1\n0.51 0"
+    )
+    dock.callouts.setPlainText("0 1 Pulse")
+    dock.snap.setValue(0.02)
+    dock.end.setValue(1)
+    dock.fps.setValue(2)
+    for check in dock.options.values():
+        check.setChecked(True)
+    dock.width_box.setValue(640)
+    dock.height_box.setValue(240)
+    folder = tmp_path / "resumed"
+    dock.folder.setText(str(folder))
+    plan = dock.plan()
+    assert [e["settings"]["source"]["physical_time"] for e in plan] == [0, 0, 0.75]
+    assert plan[1]["settings"]["annotations"] == 0
+    assert plan[1]["settings"]["clip"][0] == pytest.approx(0.3)
+    pr.render_plan(win.session, plan[:1], folder, (640, 240))
+    assert len(dock.render()) == 2
+    assert doc.mesh is mesh and doc.step == 0 and doc.view.warp_scale == 1
+    clean = tmp_path / "clean"
+    pr.render_plan(win.session, plan, clean, (640, 240))
+    for image in clean.glob("*.png"):
+        assert image.read_bytes() == (folder / image.name).read_bytes()
+    with Image.open(folder / "frame_00002.png") as image:
+        assert image.size == (640, 240) and image.mode == "RGBA"
+        assert image.getextrema()[3] == (0, 255)
+        data = np.asarray(image)
+        assert not np.array_equal(data[:, :320], data[:, 320:])
+    record = json.loads((folder / "manifest.json").read_text())["done"][-1]
+    assert record["settings"]["source"]["step"] == 1
+    assert len(record["camera"]) == 2 and record["camera"][0]["parallel_projection"]
+    (folder / "frame_00001.png").write_bytes(b"damaged")
+    assert dock.render() == ["frame_00001.png"]
+    other.point_data["T"][0] = 9
+    assert dock.render() == ["frame_00002.png"]
+    dock.width_box.setValue(660)
+    assert len(dock.render()) == 3
+
+
+def test_reject_ambiguous_or_invalid_keys():
+    with pytest.raises(ValueError, match="coincide"):
+        px.parse_tracks("zoom\n1.1 1\n1.2 2", snap=[1], tol=0.3)
+    with pytest.raises(ValueError, match="finite"):
+        px.parse_tracks("zoom\n1 nan")
+
+
+def test_anchored_preview(qtbot, tmp_path):
+    from meshioplusplus_gui.presentation_labels import _position
+    from meshioplusplus_gui.ui.presentation_plan_dock import PresentationPlanDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _session()
+    dock = PresentationPlanDock(win)
+    dock.folder.setText(str(tmp_path))
+    dock.callouts.setPlainText("0 1 @node 1 32 20 Origin\n0 1 @cell 1 20 30 Surface")
+    preview = dock.preview()
+    assert preview is not None, dock.status.text()
+    assert preview.widget().pixmap().width() == 640
+    assert not list(tmp_path.iterdir())
+    preview.close()
+    dock.callouts.setPlainText("0 1 @node 9 10 10 Missing")
+    assert dock.preview() is None and "Cannot attach" in dock.status.text()
+    occupied = []
+    assert _position(10, 20, 20, 20, 200, 100, 5, occupied) == (10, 20)
+    assert _position(10, 20, 20, 20, 200, 100, 5, occupied) == (10, 44)
+    with pytest.raises(ValueError, match="No space"):
+        _position(10, 10, 200, 100, 200, 100, 5, occupied)
+
+
+def test_encoder_diagnostics(monkeypatch, tmp_path):
+    import subprocess
+
+    from meshioplusplus_gui import animation
+    from meshioplusplus_gui import presentation_render as pr
+
+    plan = pt.plan_frames([], [0])
+    pr.render_plan(_session(), plan, tmp_path, (32, 24))
+    monkeypatch.setattr(animation.shutil, "which", lambda name: None)
+    with pytest.raises(RuntimeError, match="ffmpeg not found"):
+        pr.assemble(plan, tmp_path, tmp_path / "movie.mp4", 2)
+    monkeypatch.setattr(animation.shutil, "which", lambda name: "ffmpeg")
+
+    def fail(*args, **kwargs):
+        raise subprocess.CalledProcessError(
+            1, "ffmpeg", stderr="Unknown encoder libx264"
+        )
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    with pytest.raises(RuntimeError, match="Unknown encoder libx264"):
+        pr.assemble(plan, tmp_path, tmp_path / "movie.mp4", 2)
