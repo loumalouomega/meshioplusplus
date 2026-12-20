@@ -1523,7 +1523,7 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 | Solvers and studies | [20.30](#gui-solver-deck-inspection-and-round-trips) · [20.31](#gui-run-orchestration-and-diagnostic-navigation) · [20.32](#gui-design-exploration-and-uncertainty) | Trace a solver warning to its model object and retry only affected cases. |
 | Field and spatial analysis | [20.33](#gui-field-expressions-and-derived-data-dependencies) · [20.34](#gui-integration-points-and-stress-recovery) · [20.36](#gui-flow-exploration-and-transport) | Resolve a discontinuity or interrogate a moving probe at its source. |
 | Signals and presentation | [20.40](#gui-transient-events-and-acceptance-limits) | Explain a limit crossing with linked figures and a reproducible sequence. |
-| Scale and maintainability | [20.42](#gui-large-models-and-progressive-loading) · [20.43](#gui-reusable-workflows-and-guided-automation) · [20.45](#gui-learning-paths-and-release-verification) | Replay a large case with bounded resources, then teach the same workflow offline. |
+| Scale and maintainability | [20.42](#gui-large-models-and-progressive-loading) · [20.43](#gui-reusable-workflows-and-guided-automation) | Replay a large case with bounded resources, then teach the same workflow offline. |
 
 **Shared implementation and test approach.** Paths below are relative to `packages/python/meshioplusplus-gui/src/meshioplusplus_gui/`. Start with a small failing example in `tests/python/test_gui_*.py` based on the group's exit criterion. Keep calculations testable without Qt and route edits through logged session commands. Exercise preview, cancellation, undo and replay where applicable. Round-trip persistent state through a project. Check the interaction in Qt and document it in the [desktop guide](./gui.md) with a reproducible graphical example.
 
@@ -1840,13 +1840,6 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
   - **20.43.4** Cache deterministic steps by input checksum, parameters and provider version. Expose why a cache entry is invalid and allow rerunning only downstream work.
   - **20.43.5** Export the supported subset as a headless recipe with test inputs and expected outputs. Report any steps that still need the desktop.
 - **Done when.** Record a repair, mesh check and export on one part and replay it on ten fixtures. A bad input stops only its own branch and changing an export option leaves the meshing cache intact.
-
-### 20.45 Learning paths and release verification **S–M** {#gui-learning-paths-and-release-verification}
-
-- **State today.** [Offline tutorials](./gui.md#replay-an-offline-tutorial) bind steps to desktop commands and observable model conditions, with Qt replays in three themes. [Sample gallery](./gui.md#check-a-recorded-solver-sample) includes three generated examples and two CalculiX recordings. Verification of the distributed desktop archives remains.
-- **Steps.**
-  - **20.45.5 Verify the downloaded desktop archive.** The `gui` job in `.github/workflows/cli.yml` exercises the frozen executable before packaging. Add a clean-runner check of the actual tarball or ZIP on Linux x86-64, macOS arm64 and Windows x86-64. Extract under a path containing spaces, outside the checkout, with no project environment on the Python path. Check executable permissions, launch a fresh window, load the packaged pipeline vocabulary and a CAD icon, and save and reopen a sample session. Verify that missing optional CAD dependencies disable only the relevant commands. **S**
-- **Done when.** Complete a tutorial without network access or a solver, resume after closing the application and repeat it using keyboard commands. A diagnostic bundle contains no model files or identifying paths.
 
 ---
 
