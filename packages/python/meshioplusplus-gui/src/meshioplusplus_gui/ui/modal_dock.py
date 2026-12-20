@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+import math
+
+import numpy as np
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QDockWidget,
     QDoubleSpinBox,
@@ -13,6 +17,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QPlainTextEdit,
     QPushButton,
     QSlider,
     QSpinBox,
@@ -22,6 +27,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import modal
+from ..results_display import id_source
 from .curve_dock import _Plot
 from .parameter_help import parameter
 from .tool_panels import section
@@ -33,6 +40,11 @@ class ModalDock(QDockWidget):
         self.setObjectName("modalDock")
         self.window = window
         self.result = None
+        self.display_side = "A"
+        self.timer = QTimer(self)
+        self.timer.setInterval(50)
+        self.timer.timeout.connect(self._advance)
+        self.frf_result = None
         body = QWidget()
         self.setWidget(body)
         layout = QVBoxLayout(body)
@@ -48,6 +60,9 @@ class ModalDock(QDockWidget):
         )
         form = QFormLayout()
         layout.addLayout(form)
+        self.mass = QComboBox()
+        self.mass.setAccessibleName("Diagonal mass field of set A")
+        parameter(form, "Mass field (A)", self.mass)
         self.threshold = QDoubleSpinBox()
         self.threshold.setRange(0.0, 1.0)
         self.threshold.setSingleStep(0.05)
@@ -64,6 +79,7 @@ class ModalDock(QDockWidget):
         form = QFormLayout()
         options0.addLayout(form)
         self.amplitude = QDoubleSpinBox()
+        self.amplitude.setDecimals(6)
         self.amplitude.setRange(0.0, 1e9)
         self.amplitude.setValue(1.0)
         self.amplitude.setAccessibleName("Mode amplitude")
@@ -71,7 +87,14 @@ class ModalDock(QDockWidget):
         self.phase = QSlider(Qt.Horizontal)
         self.phase.setRange(0, 360)
         self.phase.setAccessibleName("Mode phase")
-        self.phase.valueChanged.connect(lambda _v: self.show_mode("A"))
+        self.normalise = QCheckBox("Normalise peak displacement to one before scaling")
+        form.addRow(self.normalise)
+        self.loop = QCheckBox("Loop the selected mode")
+        form.addRow(self.loop)
+        self.loop.toggled.connect(self._toggle_loop)
+        self.phase.valueChanged.connect(self._redraw)
+        self.amplitude.valueChanged.connect(self._redraw)
+        self.normalise.toggled.connect(self._redraw)
         parameter(form, "Phase (degrees)", self.phase)
         self.show_a = QPushButton("Show the selected mode of set A")
         self.show_a.clicked.connect(lambda: self.show_mode("A"))
@@ -124,20 +147,46 @@ class ModalDock(QDockWidget):
         self.frf_button = QPushButton("Browse the frequency response")
         self.frf_button.clicked.connect(self.frequency_response)
         options2.addWidget(self.frf_button)
+        self.supplied = QPlainTextEdit()
+        self.supplied.setAccessibleName("Supplied complex response")
+        self.supplied.setPlaceholderText("One row per sample: Hz, real, imaginary")
+        self.supplied.setMaximumHeight(80)
+        options2.addWidget(self.supplied)
+        self.load_button = QPushButton("Plot supplied response")
+        self.load_button.clicked.connect(self.load_response)
+        options2.addWidget(self.load_button)
+        self.channel = QComboBox()
+        self.channel.setAccessibleName("Response channel")
+        for label, key in (
+            ("Magnitude", "magnitude"),
+            ("Real", "real"),
+            ("Imaginary", "imaginary"),
+            ("Unwrapped phase (degrees)", "phase"),
+        ):
+            self.channel.addItem(label, key)
+        self.channel.currentIndexChanged.connect(self.plot_response)
+        options2.addWidget(self.channel)
         self.frf_plot = _Plot()
         self.frf_plot.setAccessibleName("Frequency response plot")
         options2.addWidget(self.frf_plot)
-        self.frf_table = QTableWidget(0, 3)
-        self.frf_table.setHorizontalHeaderLabels(("Hz", "Magnitude", "Phase (deg)"))
+        self.frf_table = QTableWidget(0, 5)
+        self.frf_table.setHorizontalHeaderLabels(
+            ("Hz", "Magnitude", "Phase (deg)", "Real", "Imaginary")
+        )
+        self.frf_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.frf_table.setAccessibleName("Frequency response")
         options2.addWidget(self.frf_table)
         self.table = QTableWidget(0, 0)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setAccessibleName("MAC matrix")
         layout.addWidget(self.table)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
+        self.mass.currentIndexChanged.connect(self._clear_comparison)
+        self.list_a.itemSelectionChanged.connect(self._clear_comparison)
+        self.list_b.itemSelectionChanged.connect(self._clear_comparison)
         self.refresh()
 
     def _side(self, row, title):
@@ -167,21 +216,71 @@ class ModalDock(QDockWidget):
         return names
 
     def _fill(self, combo, lst):
+        self.loop.setChecked(False)
+        self._clear_comparison()
+        if combo is self.doc_a:
+            self._clear_response()
+            self.modal_freqs.clear()
         lst.clear()
+        if combo is self.doc_a:
+            self.mass.clear()
+            self.mass.addItem("Uniform", None)
         name = combo.currentText()
         if name in self.window.session.documents:
             mesh = self.window.session.documents[name].mesh
-            lst.addItems(sorted(mesh.point_data))
+            fields = sorted(set(mesh.point_data) - {id_source(mesh, "node")})
+            for row in modal.mode_catalogue(mesh.field_data, fields):
+                key = row["name"]
+                hz = row["frequency"]
+                frequency = "—" if hz is None else f"{hz:.8g} Hz"
+                damping = ", ".join(f"{v:g}" for v in row["damping"]) or "—"
+                factors = ", ".join(f"{v:g}" for v in row["participation"]) or "—"
+                details = (
+                    f"{key} · {frequency} · damping {damping} · participation {factors}"
+                )
+                if row["flags"]:
+                    details += " · " + ", ".join(row["flags"])
+                lst.addItem(details)
+                item = lst.item(lst.count() - 1)
+                item.setData(Qt.UserRole, key)
+                item.setToolTip(details)
+                if combo is self.doc_a:
+                    self.mass.addItem(key, key)
 
     def _chosen(self, lst):
-        return [i.text() for i in lst.selectedItems()]
+        return [i.data(Qt.UserRole) for i in lst.selectedItems()]
+
+    def _redraw(self):
+        if self.show_mode(self.display_side) is None:
+            self.loop.setChecked(False)
+
+    def _toggle_loop(self, enabled):
+        if enabled:
+            self._redraw()
+            if self.loop.isChecked():
+                self.timer.start()
+        else:
+            self.timer.stop()
+
+    def _advance(self):
+        self.phase.setValue((self.phase.value() + 6) % 360)
+
+    def hideEvent(self, event):
+        self.loop.setChecked(False)
+        super().hideEvent(event)
+
+    def _display_amplitude(self, mesh, name):
+        amplitude = self.amplitude.value()
+        values = np.asarray(mesh.point_data[name])
+        if values.ndim != 2 or values.shape[1] not in (2, 3) or np.iscomplexobj(values):
+            raise ValueError("select a real vector mode")
+        peak = np.linalg.norm(values.astype(float), axis=1).max()
+        if not np.isfinite(peak) or peak == 0:
+            raise ValueError("the mode needs a finite, nonzero peak")
+        return amplitude / peak if self.normalise.isChecked() else amplitude
 
     def show_mode(self, side="A"):
-        """Draw the first selected mode of set ``side`` as a deformed shape
-        whose scale follows ``amplitude * sin(phase)``; sweeping the phase
-        slider animates the mode."""
-        import math
-
+        """Update only the display scale of the selected reference shape."""
         doc, lst = (
             (self.doc_a, self.list_a) if side == "A" else (self.doc_b, self.list_b)
         )
@@ -189,21 +288,24 @@ class ModalDock(QDockWidget):
         if not chosen:
             self.status.setText("Select a mode to show")
             return None
-        scale = self.amplitude.value() * math.sin(math.radians(self.phase.value()))
         try:
+            mesh = self.window.session.documents[doc.currentText()].mesh
+            amplitude = self._display_amplitude(mesh, chosen[0])
+            scale = amplitude * math.sin(math.radians(self.phase.value()))
             self.window.session.set_view(
                 doc.currentText(), warp_field=chosen[0], warp_scale=scale
             )
-        except Exception as exc:
+        except (ValueError, KeyError) as exc:
             self.status.setText(f"Cannot show mode: {exc}")
             return None
+        self.display_side = side
         self.status.setText(
-            f"{chosen[0]} at phase {self.phase.value()}°, scale {scale:.4g}"
+            f"{side} · {chosen[0]} at phase {self.phase.value()}°, display scale {scale:.4g}"
         )
         return scale
 
     def record_sweep(self):
-        """Render one full harmonic cycle of the first selected mode of set A
+        """Render one full harmonic cycle of the displayed side’s first selected mode
         off-screen and join the frames into the typed video file. The frames
         stay in ``<file stem>_frames`` next to it, so a missing encoder still
         leaves a PNG sequence. Returns the video path, or ``None``."""
@@ -211,7 +313,12 @@ class ModalDock(QDockWidget):
 
         from ..animation import assemble_video, export_modal_frames
 
-        chosen = self._chosen(self.list_a)
+        combo, lst = (
+            (self.doc_a, self.list_a)
+            if self.display_side == "A"
+            else (self.doc_b, self.list_b)
+        )
+        chosen = self._chosen(lst)
         if not chosen:
             self.status.setText("Select a mode to record")
             return None
@@ -223,15 +330,16 @@ class ModalDock(QDockWidget):
         if out.suffix.lower() not in (".gif", ".mp4", ".webm"):
             self.status.setText("Use a .gif, .mp4 or .webm file name")
             return None
-        mesh = self.window.session.documents[self.doc_a.currentText()].mesh
         folder = out.with_name(out.stem + "_frames")
         try:
+            mesh = self.window.session.documents[combo.currentText()].mesh
             frames = export_modal_frames(
                 mesh,
                 chosen[0],
                 folder,
                 n_frames=self.sweep_frames.value(),
-                amplitude=self.amplitude.value(),
+                amplitude=self._display_amplitude(mesh, chosen[0]),
+                phase_offset=-math.pi / 2,
             )
         except (ValueError, KeyError, OSError) as exc:
             self.status.setText(f"Cannot record the sweep: {exc}")
@@ -275,9 +383,6 @@ class ModalDock(QDockWidget):
         """Receptance between two nodes by modal superposition of the selected
         scalar mode fields of set A (one value per node), over a frequency
         sweep. Fills the table and reports the resonance peaks."""
-        import numpy as np
-
-        from ..modal import frf, resonance_peaks
 
         try:
             names = self._chosen(self.list_a)
@@ -286,6 +391,8 @@ class ModalDock(QDockWidget):
             freqs = [
                 float(w) for w in self.modal_freqs.text().replace(",", " ").split()
             ]
+            if any(not np.isfinite(f) or f < 0 for f in freqs):
+                raise ValueError("modal frequencies must be finite and non-negative")
             if len(freqs) != len(names):
                 raise ValueError(
                     f"give {len(names)} modal frequenc"
@@ -295,39 +402,91 @@ class ModalDock(QDockWidget):
             lo, hi, count = (
                 float(w) for w in self.f_range.text().replace(",", " ").split()
             )
-            if not hi > lo >= 0 or int(count) < 3:
+            if (
+                not np.isfinite([lo, hi, count]).all()
+                or not hi > lo >= 0
+                or not count.is_integer()
+                or count < 3
+            ):
                 raise ValueError("sweep needs 0 <= from < to and at least 3 points")
             mesh = self.window.session.documents[self.doc_a.currentText()].mesh
             shapes = []
             for n in names:
-                v = np.asarray(mesh.point_data[n], float)
-                if v.ndim != 1:
+                v = np.asarray(mesh.point_data[n])
+                if v.ndim != 1 or np.iscomplexobj(v):
                     raise ValueError(f"mode {n!r} is not a scalar point field")
                 shapes.append(v)
-            shapes = np.column_stack(shapes)
+            shapes = np.column_stack(shapes).astype(float)
             drive, resp = self.drive_node.value(), self.response_node.value()
             if max(drive, resp) >= len(shapes):
                 raise ValueError("a node is out of range")
         except (ValueError, KeyError) as exc:
+            self._clear_response()
             self.status.setText(f"Cannot compute the response: {exc}")
             return None
         grid = np.linspace(lo, hi, int(count))
-        h = frf(grid, freqs, shapes, self.damping.value(), drive, resp)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            h = modal.frf(grid, freqs, shapes, self.damping.value(), drive, resp)
+        return self._response(grid, h)
+
+    def load_response(self):
+        from ..curve_text import numeric_columns
+
+        try:
+            grid, real, imag = numeric_columns(
+                self.supplied.toPlainText(), 3, "Hz, real, imaginary"
+            )
+        except ValueError as exc:
+            self._clear_response()
+            self.status.setText(f"Cannot read response: {exc}")
+            return None
+        return self._response(grid, real + 1j * imag)
+
+    def _clear_response(self):
+        self.frf_result = None
+        self.channels = {}
+        self.frf_plot.curves = []
+        self.frf_plot.selection = None
+        self.frf_plot.update()
+        self.frf_table.setRowCount(0)
+
+    def _response(self, grid, h):
+        self._clear_response()
+        try:
+            self.channels = modal.response_channels(grid, h)
+        except ValueError as exc:
+            self.status.setText(f"Cannot plot response: {exc}")
+            return None
         self.frf_table.setRowCount(len(grid))
+        phase = self.channels["phase"]
         for r, (f, z) in enumerate(zip(grid, h)):
+            angle = f"{phase[r]:.6g}" if np.isfinite(phase[r]) else "Unreliable"
             for c, text in enumerate(
-                (f"{f:.6g}", f"{abs(z):.6g}", f"{np.degrees(np.angle(z)):.4g}")
+                (f"{f:.6g}", f"{abs(z):.6g}", angle, f"{z.real:.6g}", f"{z.imag:.6g}")
             ):
                 self.frf_table.setItem(r, c, QTableWidgetItem(text))
-        peaks = resonance_peaks(grid, h)
-        self.frf_plot.curves = [(list(grid), list(np.abs(h)), Qt.blue)]
-        self.frf_plot.update()
+        peaks = modal.resonance_peaks(grid, h)
         self.frf_result = (grid, h, peaks)
-        self.status.setText(
-            "Peaks at "
-            + (", ".join(f"{f:.5g} Hz" for f, _ in peaks) if peaks else "no frequency")
+        self.plot_response()
+        message = "Peaks at " + (
+            ", ".join(f"{f:.5g} Hz" for f, _ in peaks) if peaks else "no frequency"
         )
-        return grid, h, peaks
+        missing = np.count_nonzero(~np.isfinite(phase))
+        if missing:
+            message += f" · unreliable phase at {missing} samples"
+        self.status.setText(message)
+        return self.frf_result
+
+    def plot_response(self):
+        if self.frf_result is not None:
+            values = self.channels[self.channel.currentData()]
+            self.frf_plot.curves = [(self.frf_result[0], values, Qt.blue)]
+            self.frf_plot.update()
+
+    def _clear_comparison(self):
+        self.result = None
+        self.table.setRowCount(0)
+        self.table.setColumnCount(0)
 
     def compare(self):
         try:
@@ -337,9 +496,10 @@ class ModalDock(QDockWidget):
                 self.doc_b.currentText(),
                 self._chosen(self.list_b),
                 self.threshold.value(),
+                mass_field=self.mass.currentData(),
             )
         except Exception as exc:
-            self.result = None
+            self._clear_comparison()
             self.status.setText(f"Cannot compare: {exc}")
             return None
         self.result = res
@@ -356,6 +516,7 @@ class ModalDock(QDockWidget):
             for i, j, v in res["matches"]
         )
         self.status.setText(
-            f"Matches: {pairs}" if pairs else "No pair above the threshold"
+            (f"Matches: {pairs}" if pairs else "No pair above the threshold")
+            + f" · {res['alignment']}, {res['components']} components per node, mass {self.mass.currentText()}"
         )
         return res

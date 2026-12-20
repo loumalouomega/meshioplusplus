@@ -37,11 +37,17 @@ def _order(reference, mesh, entity):
     return order[np.searchsorted(ids[order], wanted)]
 
 
-def aligned_values(reference, mesh, field, component):
-    """Refuse changed coordinates or connectivity, even with matching IDs."""
+def aligned_nodes(reference, mesh):
+    """Indices into mesh in reference node order, checking IDs and coordinates."""
     points = _order(reference, mesh, "node")
     if not np.array_equal(reference.points, mesh.points[points]):
         raise ValueError("Different node coordinates. Map results to one mesh first.")
+    return points
+
+
+def aligned_values(reference, mesh, field, component):
+    """Refuse changed coordinates or connectivity, even with matching IDs."""
+    points = aligned_nodes(reference, mesh)
     cells = _order(reference, mesh, "cell")
     if len(reference.cells) != len(mesh.cells):
         raise ValueError("Different cell blocks")

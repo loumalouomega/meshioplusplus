@@ -451,6 +451,18 @@ Choose **Handles** with the relevant tool visible. Drag a sketch point, a size s
 
 In **Window → Mesh → Size field**, enter a `.mesh` or `.meshb` filename and choose **Export the size map for a mesher**. The companion `.sol` or `.solb` contains the target size at each node. In **Window → Geometry → Section drawing**, add two viewport picks to define a dimension. Enable snapping to place the endpoints at nearby section corners.
 
+### Compare mode shapes and harmonic responses
+
+Open **Window → Results and plots → Modal correlation**. Choose a document for each case and select one point field per mode. Each list shows the reported frequency in Hz, damping ratio and participation factors in stored order. A dash means the value is unavailable. Zero frequency is flagged as rigid. Frequencies within one part per million of each other in the same case are flagged as repeated. For a field named `bend`, use mesh field data `bend_frequency` in Hz or `bend_eigenvalue` in rad²/s², `bend_damping` and `bend_participation`.
+
+Click **Compare** to see the modal assurance criterion (MAC) matrix and greedy matches above the threshold. A value of one means identical shapes up to scale and phase. A value near zero means nearly orthogonal shapes. Both meshes must have matching coordinates and use the same component order and coordinate basis. When both supply original node IDs, the tool aligns set B to set A by ID. With no IDs it checks coordinates in stored order. Duplicate IDs, one-sided IDs, mismatched coordinates and inconsistent component counts prevent comparison.
+
+Choose **Mass field (A)** for diagonal weighting. A positive scalar per node applies to all its components. A positive vector supplies one mass per component in node order. The default uses uniform weights. For repeated modes, compare the whole set before interpreting individual matches because a solver can return different bases for the same eigenspace.
+
+In **Mode display**, show the first selected real vector of either set. Drag the phase slider or loop a sine cycle. With peak normalisation enabled, the amplitude is the maximum displayed displacement in mesh length units. Otherwise it multiplies the stored vectors. The reference mesh and result fields stay unchanged. **Phase animation** records the same side, scaling and sine convention from zero phase.
+
+In **Frequency response**, enter one modal frequency per selected scalar shape in set A or read the recorded values. The computed sweep assumes mass-normalised shapes and uses zero-based drive and response node indices. Alternatively paste rows of `Hz, real, imaginary` in increasing frequency order and choose **Plot supplied response**. Switch between magnitude, real part, imaginary part and unwrapped phase in degrees. Phase uses the argument of the real part plus i times the imaginary part. At or below 10⁻⁸ of peak magnitude, the table marks phase as unreliable and an orange tick marks the break in the phase plot. Unwrapping restarts after each break.
+
 ### Inspect flow trajectories
 
 Open **Window → Results and plots → Streamlines** on the source mesh. Pick a nodal velocity and optionally choose **Sample scalar**. Set the start and end coordinates or take them from viewport picks. Expand **Seed shape and clipping** to choose a line, ring, patch or grid, then clip to a box, named region or the neighbourhood of the mesh nodes.
@@ -523,7 +535,7 @@ Window → Results and plots → Linked plots builds panels from the active docu
 
 Window → Solver and studies → Case readiness lists the items a problem type requires (materials, boundary conditions, loads). Tick the ones the case defines and Check names what is missing; typing a solver's supported features, one per line, also names the required items it does not declare. The check does not read the open case yet; ticking is manual.
 
-Window → Results and plots → Modal correlation takes two documents and the point fields in each that hold mode shapes (one field per mode; vector fields are flattened). Both sets must have the same number of values. The table is the MAC matrix (1 for the same shape up to scale and sign, near 0 for orthogonal ones) and the status lists greedy best matches above the threshold. A mode shape that is all zero is rejected.
+Window → Results and plots → Modal correlation compares mode shapes from two cases and plots complex spectra. See [Compare mode shapes and harmonic responses](#compare-mode-shapes-and-harmonic-responses).
 
 Window → Results and plots → Streamlines creates a line document from a steady field or a recorded series. See [Inspect flow trajectories](#inspect-flow-trajectories).
 

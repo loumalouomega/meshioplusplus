@@ -3123,39 +3123,51 @@ class Session:
         document_b: str,
         fields_b,
         threshold: float = 0.8,
+        *,
+        mass_field=None,
     ) -> dict:
-        """MAC matrix between mode shapes stored as point fields.
+        """Compare node-major modes, aligning B to A by original node IDs.
 
-        Each field is one mode (vector fields are flattened); both sets need
-        the same node count. Returns the matrix and greedy matches above
-        ``threshold``."""
-        from .modal import mac, match_modes
+        Without IDs, both meshes must have identical ordered coordinates.
+        A scalar mass in A applies to every component of its node. A vector
+        mass supplies a separate diagonal weight per component.
+        """
+        from .envelope import aligned_nodes
+        from .modal import mac, match_matrix, mode_matrix
+        from .results_display import id_source
 
-        def shapes(doc_name, names):
-            mesh = self._require(doc_name).mesh
-            cols = []
-            for f in names:
-                if f not in mesh.point_data:
-                    raise KeyError(f"{doc_name}: no point field {f!r}")
-                cols.append(np.asarray(mesh.point_data[f], float).reshape(-1))
-            if not cols:
-                raise ValueError("select at least one mode in each set")
-            return np.column_stack(cols)
-
-        a, b = shapes(document_a, fields_a), shapes(document_b, fields_b)
-        if a.shape[0] != b.shape[0]:
-            raise ValueError(
-                f"mode shapes differ in size ({a.shape[0]} and {b.shape[0]} values)"
-            )
-        if np.any(np.linalg.norm(a, axis=0) == 0) or np.any(
-            np.linalg.norm(b, axis=0) == 0
-        ):
-            raise ValueError("a mode shape is all zero")
+        left = self._require(document_a).mesh
+        right = self._require(document_b).mesh
+        order = aligned_nodes(left, right)
+        fields_a, fields_b = list(fields_a), list(fields_b)
+        a = mode_matrix(left, fields_a, slice(None))
+        b = mode_matrix(right, fields_b, order)
+        if not len(order) or len(a) != len(b):
+            raise ValueError("mode sets need matching node and component counts")
+        components = len(a) // len(order)
+        weights = None
+        if mass_field:
+            mass = np.asarray(left.point_data[mass_field])
+            if np.iscomplexobj(mass):
+                raise ValueError("mass must be real")
+            if mass.shape == (len(order),):
+                weights = np.repeat(mass, components)
+            elif mass.shape == (len(order), components):
+                weights = mass.ravel()
+            else:
+                raise ValueError(
+                    "mass must be scalar per node or match mode components"
+                )
+        matrix = mac(a, b, weights)
         return dict(
-            mac=mac(a, b),
-            matches=match_modes(a, b, threshold),
-            fields_a=list(fields_a),
-            fields_b=list(fields_b),
+            mac=matrix,
+            matches=match_matrix(matrix, threshold),
+            fields_a=fields_a,
+            fields_b=fields_b,
+            alignment="node IDs" if id_source(left, "node") else "ordered coordinates",
+            node_order_b=order.tolist(),
+            components=components,
+            mass_field=mass_field,
         )
 
     # -- streamlines (roadmap 21.29) ------------------------------------------------

@@ -191,3 +191,142 @@ def test_dock_records_the_phase_sweep_as_a_video(qtbot, tmp_path):
     assert "Recorded 4 frames of bend" in dock.status.text()
     # frames at different phases differ (the mode really moves)
     assert len({f.read_bytes() for f in frames}) >= 2
+
+
+def _dock(qtbot, session):
+    from meshioplusplus_gui.ui.modal_dock import ModalDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = session
+    return ModalDock(win)
+
+
+def test_reported_modal_properties(qtbot):
+    session = _session()
+    mesh = session.documents["model"].mesh
+    mesh.point_data["m3"] = np.ones(8)
+    mesh.point_data["m4"] = np.ones(8)
+    mesh.field_data.update(
+        m1_frequency=np.array([0.0]),
+        m1_damping=np.array([0.02]),
+        m1_participation=np.array([1.5, 0, -2]),
+        m2_frequency=np.array([10.0]),
+        m3_eigenvalue=np.array([(20 * np.pi) ** 2]),
+    )
+    dock = _dock(qtbot, session)
+    rows = [dock.list_a.item(i).text() for i in range(4)]
+    assert "rigid" in rows[0] and "damping 0.02" in rows[0]
+    assert "participation 1.5, 0, -2" in rows[0]
+    assert all("repeated" in r for r in rows[1:3])
+    assert "—" in rows[3] and "rigid" not in rows[3]
+    dock.list_a.item(1).setSelected(True)
+    assert dock.read_frequencies() == [10]
+
+
+def test_normalised_loop_tracks_side_b_without_changing_data(qtbot):
+    session = _session()
+    mesh = session.documents["test"].mesh
+    shape = np.tile([0.0, 3.0, 4.0], (len(X), 1))
+    mesh.point_data["bend"] = shape.copy()
+    reference = mesh.points.copy()
+    dock = _dock(qtbot, session)
+    dock.doc_b.setCurrentText("test")
+    dock.list_b.item(0).setSelected(True)
+    dock.show_b.click()
+    dock.normalise.setChecked(True)
+    dock.amplitude.setValue(2)
+    dock.phase.setValue(84)
+    dock.loop.setChecked(True)
+    assert dock.timer.isActive()
+    dock._advance()
+    assert dock.phase.value() == 90
+    view = session.documents["test"].view
+    assert view.warp_scale == pytest.approx(0.4)
+    dock.phase.setValue(270)
+    assert view.warp_scale == pytest.approx(-0.4)
+    assert session.documents["model"].view.warp_field is None
+    dock.phase.setValue(354)
+    dock._advance()
+    assert view.warp_scale == 0
+    dock.list_b.clearSelection()
+    dock._advance()
+    assert not dock.timer.isActive()
+    np.testing.assert_array_equal(mesh.points, reference)
+    np.testing.assert_array_equal(mesh.point_data["bend"], shape)
+
+
+def test_supplied_response_breaks_phase_at_a_null(qtbot):
+    dock = _dock(qtbot, _session())
+    dock.supplied.setPlainText("0,1,0\n1,0,1\n2,-1,0\n3,0,-1\n4,1e-12,0\n5,0,-1")
+    dock.load_button.click()
+    dock.channel.setCurrentIndex(dock.channel.findData("phase"))
+    _, phase, _ = dock.frf_plot.curves[0]
+    assert phase[:4] == pytest.approx([0, 90, 180, 270])
+    assert np.isnan(phase[4]) and phase[5] == pytest.approx(-90)
+    assert dock.frf_table.item(4, 2).text() == "Unreliable"
+    dock.frf_plot.grab()
+    dock.channel.setCurrentIndex(dock.channel.findData("imaginary"))
+    assert dock.frf_plot.curves[0][1] == pytest.approx([0, 1, 0, -1, 0, -1])
+    dock.channel.setCurrentIndex(dock.channel.findData("real"))
+    assert dock.frf_plot.curves[0][1][2] == -1
+    for invalid in ("0 1", "1 0 1\n1 1 1", "0 nan 1\n1 0 1"):
+        dock.supplied.setPlainText(invalid)
+        assert dock.load_response() is None
+        assert not dock.frf_plot.curves and not dock.frf_table.rowCount()
+
+
+def test_mac_aligns_ids_and_applies_diagonal_mass(qtbot):
+    session = _session()
+    a, b = [doc.mesh for doc in session.documents.values()]
+    ids = np.arange(100, 108)
+    a.point_data["global:node_id"] = ids
+    b.point_data["global:node_id"] = ids[::-1].copy()
+    b.points = b.points[::-1].copy()
+    for key in ("t1", "t2"):
+        b.point_data[key] = b.point_data[key][::-1].copy()
+    a.point_data["mass"] = X + 1
+    result = session.mode_correlation(
+        "model", ["m1", "m2"], "test", ["t1", "t2"], mass_field="mass"
+    )
+    assert result["node_order_b"] == list(reversed(range(8)))
+    assert result["alignment"] == "node IDs"
+    assert result["mac"][0, 1] == pytest.approx(1)
+    assert result["mac"][0, 0] > 0.01
+    dock = _dock(qtbot, session)
+    dock.doc_b.setCurrentText("test")
+    dock.list_a.item(0).setSelected(True)
+    dock.list_b.item(1).setSelected(True)
+    dock.mass.setCurrentText("mass")
+    assert dock.compare()["mass_field"] == "mass"
+    assert "node IDs" in dock.status.text()
+    b.points[0, 0] += 1
+    assert dock.compare() is None
+    assert not dock.table.rowCount()
+    assert "coordinates" in dock.status.text()
+    b.point_data["global:node_id"][:] = 1
+    with pytest.raises(ValueError, match="Duplicate"):
+        session.mode_correlation("model", ["m1"], "test", ["t2"])
+
+
+def test_mac_component_weights_and_compatibility():
+    from meshioplusplus_gui.modal import mac
+
+    session = _session()
+    a, b = [doc.mesh for doc in session.documents.values()]
+    a.point_data["a"] = np.tile([1.0, 1.0], (8, 1))
+    b.point_data["b"] = np.tile([1.0, -1.0], (8, 1))
+    a.point_data["weights"] = np.tile([3.0, 1.0], (8, 1))
+    args = ("model", ["a"], "test", ["b"])
+    assert session.mode_correlation(*args)["mac"][0, 0] == 0
+    assert session.mode_correlation(*args, mass_field="weights")["mac"][
+        0, 0
+    ] == pytest.approx(0.25)
+    for value in (0, -1, np.inf, np.nan):
+        a.point_data["weights"][0, 0] = value
+        with pytest.raises(ValueError, match="positive"):
+            session.mode_correlation(*args, mass_field="weights")
+    with pytest.raises(ValueError, match="component"):
+        session.mode_correlation("model", ["a"], "test", ["t1"])
+    assert mac(np.array([1j, 1]), np.array([-1, 1j]))[0, 0] == pytest.approx(1)
