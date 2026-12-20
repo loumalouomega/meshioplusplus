@@ -1522,7 +1522,7 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 | Physics and assignments | [20.24](#gui-problem-type-and-solver-capability-editor) · [20.25](#gui-material-curves-and-orientation-fields) · [20.26](#gui-beams-shells-and-laminate-layups) · [20.27](#gui-load-paths-time-functions-and-combinations) · [20.28](#gui-connections-and-fastener-definitions) · [20.29](#gui-thermal-and-flow-case-preparation) | Inspect the physical effect of a section, a load schedule and a connection. |
 | Solvers and studies | [20.30](#gui-solver-deck-inspection-and-round-trips) · [20.31](#gui-run-orchestration-and-diagnostic-navigation) · [20.32](#gui-design-exploration-and-uncertainty) | Trace a solver warning to its model object and retry only affected cases. |
 | Field and spatial analysis | [20.33](#gui-field-expressions-and-derived-data-dependencies) · [20.34](#gui-integration-points-and-stress-recovery) · [20.36](#gui-flow-exploration-and-transport) | Resolve a discontinuity or interrogate a moving probe at its source. |
-| Signals and presentation | [20.39](#gui-plot-composition-and-linked-exploration) · [20.40](#gui-transient-events-and-acceptance-limits) · [20.41](#gui-presentation-timelines-and-scientific-figures) | Explain a limit crossing with linked figures and a reproducible sequence. |
+| Signals and presentation | [20.40](#gui-transient-events-and-acceptance-limits) · [20.41](#gui-presentation-timelines-and-scientific-figures) | Explain a limit crossing with linked figures and a reproducible sequence. |
 | Scale and maintainability | [20.42](#gui-large-models-and-progressive-loading) · [20.43](#gui-reusable-workflows-and-guided-automation) · [20.44](#gui-extension-development-and-distribution) · [20.45](#gui-learning-paths-and-release-verification) | Replay a large case with bounded resources, then teach the same workflow offline. |
 
 **Shared implementation and test approach.** Paths below are relative to `packages/python/meshioplusplus-gui/src/meshioplusplus_gui/`. Start with a small failing example in `tests/python/test_gui_*.py` based on the group's exit criterion. Keep calculations testable without Qt and route edits through logged session commands. Exercise preview, cancellation, undo and replay where applicable. Round-trip persistent state through a project. Check the interaction in Qt and document it in the [desktop guide](./gui.md) with a reproducible graphical example.
@@ -1811,17 +1811,6 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 - **Steps.**
   - **20.36.5** Add linked vorticity and vortex-criterion views when §15.7 is available. Preserve the velocity association, derivative method and missing boundary support.
 - **Done when.** A uniform flow produces straight tracks with known transit times. In a rotating field the expected circular path closes within tolerance and a particle leaving the domain records the correct exit patch.
-
-### 20.39 Plot composition and linked exploration **L** {#gui-plot-composition-and-linked-exploration}
-
-- **State today.** `ui/panels.py` — The Plot dock draws histories and profiles, computes statistics and exports charts. Add editable multi-panel figures that can be reused across studies. `plot_composition.py` provides linked panels and shared cursors, and Window → Linked plots groups the recorded histories into one panel per field, lays them out on a grid and reads every curve at one shared cursor time; drawn multi-panel figures and saving a composition for reuse remain.
-- **Steps.**
-  - **20.39.1** Compose a grid of panels with shared or independent axes. Move curves between panels and retain axis quantities when a source changes.
-  - **20.39.2** Add XY phase plots, step responses, scatter plots, histograms, cumulative distributions and heat maps with appropriate controls for each chart type.
-  - **20.39.3** Provide zoom history, logarithmic and symmetric-log scales, reference bands, labelled cursors and differences between two picked samples.
-  - **20.39.4** Brush a time window or entity cluster and highlight corresponding rows, mesh locations and other panels. Compute statistics for the brushed interval without truncating the source.
-  - **20.39.5** Save a figure recipe with stable source roles, style tokens, captions and export dimensions. Relink it to another case and explain missing or incompatible columns.
-- **Done when.** Apply a four-panel template to two studies with different field order. A selected time window changes both linked plots, an independent panel stays fixed and vector export preserves the requested dimensions.
 
 ### 20.40 Transient events and acceptance limits **M** {#gui-transient-events-and-acceptance-limits}
 

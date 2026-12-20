@@ -459,6 +459,16 @@ In **Results → Analysis → Signals**, open **Preview history changes**. Click
 - To process **History**, choose **Smooth**, **Detrend** or **Resample**. Smoothing uses the odd width set under **Alignment, smoothing and uncertainty**, with held or reflected endpoints. Detrending fits a line against the recorded times. Resampling interpolates linearly on a grid starting at the first time and ending within the record. Smoothing and resampling stop at clock gaps larger than 1.5 times the median step unless you allow crossing gaps.
 - To calibrate a measurement, import the sensor, standard uncertainty and optional censor flag columns as histories with the same timestamps. Select the prediction under **History** and the sensor under **Compare with**. Choose **Calibrate sensor**, enter the gain and offset, and select the columns. The calibrated value is gain times reading plus offset. Standard uncertainty scales by the absolute gain. A flag of 1 excludes a reading from the weighted error. A flag of 0 keeps it eligible. The preview lists the one-based sensor rows with finite matches that entered the inverse-variance weighted RMSE. Each approved revision keeps its settings, contributing samples and shaded one-standard-uncertainty band.
 
+### Compare histories in linked plots
+
+In **Window → Results and plots → Linked plots**, choose **Build panels from histories**. Each field and unit gets a panel. Histories need unique labels and at least two strictly increasing times. Choose the grid width, then open **Edit panels**. Move a curve to another panel of the same quantity and unit or type a new panel name to split it off.
+
+Choose a caption, scale and optional lower and upper reference limits separated by a space. Press **Apply panel settings**. Line, step, scatter and heat map panels can share time. Disable **Share time axis and brush** to isolate one. Heat maps sample each row at the first curve's times. Phase plots use another curve interpolated at the plotted times. Histograms use the chosen bin count and cumulative distributions show the fraction at or below each observed value.
+
+Use the toolbar to zoom and go back. Turn off pan and zoom before picking. Click twice on one time panel to compare nearest samples A and B. **Read at cursor** interpolates every history and reports NaN outside its time range. Drag across time to shade the interval, select the summary rows and mark available node or cell locations on the active mesh. Statistics include both endpoints and skip nonfinite values. Brushing leaves the source histories intact.
+
+Under **Figure and recipe**, choose a palette and dimensions in inches. Enter a JSON path and save the recipe. Activate another study and load the file to reuse the layout. Matching uses labels and source metadata, with a fallback for uniquely identifiable entities. Missing, ambiguous or incompatible histories leave the previous figure intact. Export the configured grid to SVG, PDF or PNG. Temporary selections and zoom are excluded. See the [four-panel example](../example/python/90_desktop_linked_plots.ipynb).
+
 ### Inspect the frequency content of a history
 
 Open **Results → Analysis → Signals**, select a plotted history and expand **Frequency analysis**. Use time in seconds. Click **Plot spectrum** to check the sampling rate, bin width and window. The tool checks the original clock before any FFT. Gaps, uneven spacing, duplicate times and non-finite samples prevent a spectrum. Inspect the reported gaps or select a uniformly sampled record.
@@ -557,7 +567,7 @@ Window → Materials and loads → Load functions saves named time functions: `t
 
 Window → Materials and loads → Laminate takes plies as `angle thickness` lines (bottom to top), one orthotropic ply material (`E1 E2 G12 nu12`) with its strengths (`Xt Xc Yt Yc S`, in the same units) and an applied mid-plane strain. The ABD matrix tells whether the stack is symmetric (no extension-bending coupling); each ply gets its material-axis stresses and a Tsai-Wu index, where 1 or more fails. Curvature is not applied and all plies share one material.
 
-Window → Results and plots → Linked plots builds panels from the active document's time histories (one panel per field, histories with a single step are ignored). The shared cursor range is the union of all curves' times, and Read at cursor interpolates every curve at that time and lists the values per panel. The panels are listed, not yet drawn side by side.
+Window → Results and plots → Linked plots opens an editable [grid of history plots](#compare-histories-in-linked-plots).
 
 Window → Solver and studies → Case readiness lists the items a problem type requires (materials, boundary conditions, loads). Tick the ones the case defines and Check names what is missing; typing a solver's supported features, one per line, also names the required items it does not declare. The check does not read the open case yet; ticking is manual.
 
