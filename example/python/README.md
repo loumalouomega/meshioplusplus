@@ -94,6 +94,7 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled
 | [`94_desktop_review.ipynb`](94_desktop_review.ipynb) | Compare a pinned heat-transfer result after an input change. Requires the `gui` extra and PyVista. |
 | [`95_desktop_convergence.ipynb`](95_desktop_convergence.ipynb) | Recover second-order convergence and check solver uncertainty. Requires the `gui` extra and PyVista. |
 | [`96_desktop_restart_envelope.ipynb`](96_desktop_restart_envelope.ipynb) | Follow a travelling pulse across an overlapping remeshed restart. Requires the `gui` extra and PyVista. |
+| [`97_desktop_section_loads.ipynb`](97_desktop_section_loads.ipynb) | Integrate a loaded bar, draw section diagrams and verify equilibrium. Requires the `gui` extra and PyVista. |
 
 See [`../cpp/`](../cpp/) for the same tour written directly against the **C++ core** (no Python), running on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) Jupyter kernel.
 

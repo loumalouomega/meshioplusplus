@@ -52,11 +52,14 @@ class StudyReportDock(QDockWidget):
         tabs.addTab(self._build_report_tab(), "Report Builder")
         from .convergence_tab import ConvergenceTab
         from .review_tab import ReviewTab
+        from .section_tab import SectionTab
 
         self.review = ReviewTab(session, parent)
         tabs.addTab(self.review, "Review")
         self.convergence_tab = ConvergenceTab(self)
         tabs.addTab(self.convergence_tab, "Convergence")
+        self.section_tab = SectionTab(session)
+        tabs.addTab(self.section_tab, "Section loads")
         self.setWidget(tabs)
         if self.study is not None:
             self.refresh_study()

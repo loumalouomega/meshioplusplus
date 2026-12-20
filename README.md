@@ -1241,6 +1241,7 @@ meshioplusplus-gui part.vtu result.vtu
 - **[Compare curves](doc/gui.md#compare-curves).** Plot several nodes or elements over time in one pass. Find peaks in the mesh or timeline, copy statistics and save PNG, SVG or PDF charts.
 - **[Signal histories](doc/gui.md#preview-and-calibrate-signal-histories).** Preview clock alignment, filtering and calibration revisions, then compare channel gain, phase and coherence.
 - **[Restart envelopes](doc/gui.md#result-envelopes).** Merge overlapping series, transfer results across changed meshes and inspect gaps and round-trip error.
+- **[Section loads](doc/gui.md#check-section-loads).** Integrate oriented tractions, sweep a path and export signed force and moment balances for each frame.
 - **[Mesh convergence](doc/gui.md#track-mesh-convergence).** Track a surface average across three grids, check solver uncertainty and export the convergence plot with coverage and cost data.
 - **[Review packages](doc/gui.md#review-a-result-or-limit-occurrence).** Pin a result or transient event, review its evidence offline and compare the same sample after a rerun.
 - **[Offline tutorials](doc/gui.md#replay-an-offline-tutorial).** Complete four guided exercises and inspect recorded CalculiX heat transfer and cantilever results without a solver.

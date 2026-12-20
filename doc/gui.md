@@ -384,6 +384,18 @@ result = session.envelope("point:Temperature", documents=["Inlet", "Centre", "Ou
 source = session.governing_source(905, "maximum", open_source=True)
 ```
 
+### Check section loads
+
+In **Studies & Reports → Section loads**, enter a stress field such as `cell:S` or `point:S`. Supply symmetric components in xx, yy, zz, xy, yz, zx order or all nine in row order. Enter three right-handed orthonormal local axes in world coordinates. Use consistent units throughout, for example MPa and mm give N and N·mm.
+
+Choose a plane point and outward normal. Enter the moment origin or find a node or cell on the active document and choose **Use last Find location for moment**. Use undeformed coordinates for the reference geometry. **Integrate active section** reports world force and moment on the side opposite the normal. On an internal face the cut takes the stress from that side, so reversing the normal at a discontinuity can also change the magnitude.
+
+Linear tetrahedra, hexahedra, wedges and pyramids contribute constant cell stress or nodal stress interpolated on the core's simplex subdivision. The panel lists intersecting unsupported elements and parents with nonfinite cut samples separately. A partial area and its resultants cover only the included elements. Diagrams and histories require complete cuts.
+
+For **Draw path diagrams**, enter comma-separated XYZ stations inside the solid. Each cut passes through its station perpendicular to the local tangent, using the bisector at corners. Moments refer to that station. The transverse directions are the projected up vector and tangent crossed with up. Choose an up vector away from the tangent.
+
+For **Export negative-side balance CSV**, enter the names of two world-coordinate nodal force arrays for reactions and applied loads. The CSV sums each array over nodes on or behind the plane, takes moments about the chosen origin and adds both contributions to the cut action. Every frame includes the three signed contributions and their residual in each component. A static document uses time zero. Supply equivalent nodal loads for distributed forces. No inertial terms or independent couples are inferred.
+
 ### Track mesh convergence
 
 Open three meshes of the same model. In **Studies & Reports → Convergence**, select each document and enter its positive characteristic size `h`. Runtime in seconds and peak memory in MiB are optional measured inputs. Specify a nodal field such as `point:T` and, for vector fields, a component such as `y`. A blank component uses the magnitude.

@@ -1468,14 +1468,6 @@ Take a revised CAD part through boundary checks, refinement and verification of 
   - **20.3.2** Overlay paired contact normals, gaps, penetrations and unmatched area (reusing core `find_interface` / `region_adjacency`) in a section view. Let a row create a named selection for repair and rerun checks after remeshing.
 - **Done when.** A unit cube with one unassigned side reports area 1, selecting that row highlights only that side, and flipping one contact partner identifies the reversed normal.
 
-### 20.5 Section loads and equilibrium **L**
-
-- **State today.** `measurements.py` (`section_properties`) provides section geometry for a cut. A free-body diagram also needs integrated tractions and moments in a chosen frame.
-- **Steps.**
-  - **20.5.1** Integrate stress times the oriented normal on intersected elements (reusing core `slice` and `data_integrate`, with basis rotation from 20.1) using their original stress association. Show force and moment about a picked point and list unsupported elements separately.
-  - **20.5.2** Sweep the cut along a path to draw axial, shear, bending and torsion diagrams. Compare the selected free body with reactions and applied loads over time and export signed residuals.
-- **Done when.** Uniform axial stress on a rectangular bar gives stress times area. Reversing the normal reverses the resultant and shifting the origin changes the moment by the expected cross product.
-
 ### 20.6 Layered result scenes **M**
 
 - **State today.** `layers.py` (`DisplayGroup`, `ModelTreeNode`, `visible_cell_indices`, `build_model_tree`) manages visibility groups and the model tree, while `ViewState` still holds a single field filter per document. Analysts often want to see a contour of one field coloured by a second field alongside several clipped parts.
