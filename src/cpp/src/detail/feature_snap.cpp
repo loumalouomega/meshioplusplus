@@ -396,6 +396,15 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
         }
     }
     // Chains: a shortest boundary path in a tube around the polyline.
+    std::vector<double> dist(np, std::numeric_limits<double>::infinity());
+    std::vector<std::int64_t> prev(np, -1);
+    std::vector<std::size_t> touched;
+    std::vector<double> chain_dist(np, -1.0);
+    std::vector<std::size_t> dist_touched;
+    using Item = std::pair<double, std::int64_t>;
+    std::vector<Item> heap_buf;
+    std::priority_queue<Item, std::vector<Item>, std::greater<Item>> heap(
+        std::greater<Item>{}, std::move(heap_buf));
     for (const auto& chain : rGraph.mChains) {
         const std::int64_t from = snapped_at[static_cast<std::size_t>(chain.front())];
         const std::int64_t to = snapped_at[static_cast<std::size_t>(chain.back())];
@@ -404,11 +413,27 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
             ++report.mNumChainsMissed;
             continue;
         }
-        std::vector<double> dist(np, std::numeric_limits<double>::infinity());
-        std::vector<std::int64_t> prev(np, -1);
-        using Item = std::pair<double, std::int64_t>;
-        std::priority_queue<Item, std::vector<Item>, std::greater<Item>> heap;
-        dist[static_cast<std::size_t>(from)] = 0.0;
+        for (const std::size_t idx : touched) {
+            dist[idx] = std::numeric_limits<double>::infinity();
+            prev[idx] = -1;
+        }
+        touched.clear();
+        for (const std::size_t idx : dist_touched)
+            chain_dist[idx] = -1.0;
+        dist_touched.clear();
+        while (!heap.empty())
+            heap.pop();
+        const auto dist_to_chain = [&](std::int64_t id) {
+            const auto ui = static_cast<std::size_t>(id);
+            if (chain_dist[ui] < 0.0) {
+                chain_dist[ui] = feature_snap_on_polyline(rSkinPoints, chain, rPoints[ui]).second;
+                dist_touched.push_back(ui);
+            }
+            return chain_dist[ui];
+        };
+        const auto from_u = static_cast<std::size_t>(from);
+        dist[from_u] = 0.0;
+        touched.push_back(from_u);
         heap.emplace(0.0, from);
         while (!heap.empty()) {
             const auto [d, v] = heap.top();
@@ -416,19 +441,21 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
             if (d > dist[static_cast<std::size_t>(v)] || v == to)
                 continue;
             const Vec3& pv = rPoints[static_cast<std::size_t>(v)];
-            const double dv = feature_snap_on_polyline(rSkinPoints, chain, pv).second;
+            const double dv = dist_to_chain(v);
             for (std::int64_t u : badj[static_cast<std::size_t>(v)]) {
                 if (u != to && rPinned[static_cast<std::size_t>(u)])
                     continue;
                 const Vec3& pu = rPoints[static_cast<std::size_t>(u)];
                 const double h = rLocalSize(pu);
-                const double du = feature_snap_on_polyline(rSkinPoints, chain, pu).second;
+                const double du = dist_to_chain(u);
                 if (u != to && du > 1.25 * h)
                     continue;
                 const double w = vec3_norm(vec3_sub(pu, pv)) * (1.0 + 16.0 * (du + dv) / h);
                 const double nd = d + w;
                 const auto ui = static_cast<std::size_t>(u);
                 if (nd < dist[ui] || (nd == dist[ui] && v < prev[ui])) {
+                    if (!std::isfinite(dist[ui]) && prev[ui] < 0)
+                        touched.push_back(ui);
                     dist[ui] = nd;
                     prev[ui] = v;
                     heap.emplace(nd, u);

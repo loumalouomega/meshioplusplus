@@ -103,7 +103,8 @@ double agg_face_area(const detail::GlobalFaces& rFaces, std::size_t f, const NDA
                      std::size_t PointDim) {
     const std::size_t n = rFaces.FaceSize(f);
     const std::int64_t* ring = rFaces.Face(f);
-    std::vector<detail::Vec3> coords(n);
+    thread_local std::vector<detail::Vec3> coords;
+    coords.resize(n);
     for (std::size_t k = 0; k < n; ++k) {
         const auto pid = static_cast<std::size_t>(ring[k]);
         for (std::size_t d = 0; d < 3; ++d)
@@ -118,7 +119,8 @@ void agg_face_geometry(const detail::GlobalFaces& rFaces, std::size_t f, const N
                        std::size_t PointDim, detail::Vec3& rArea, detail::Vec3& rCentroid) {
     const std::size_t n = rFaces.FaceSize(f);
     const std::int64_t* ring = rFaces.Face(f);
-    std::vector<detail::Vec3> p(n);
+    thread_local std::vector<detail::Vec3> p;
+    p.resize(n);
     for (std::size_t k = 0; k < n; ++k) {
         const auto pid = static_cast<std::size_t>(ring[k]);
         for (std::size_t d = 0; d < 3; ++d)
@@ -143,18 +145,23 @@ double agg_sphericity(double Volume, double Area) {
 
 /// Whether a polyhedron's faces close up: every undirected edge used by
 /// exactly two of its faces.
-bool agg_closed(const std::vector<std::vector<std::int64_t>>& rFaces) {
+bool agg_closed(const std::vector<std::int64_t>& rFlat,
+                const std::vector<std::int64_t>& rFaceOffsets, std::int64_t f0, std::int64_t f1) {
     std::vector<std::array<std::int64_t, 2>> edges;
-    for (const auto& face : rFaces)
-        for (std::size_t k = 0; k < face.size(); ++k) {
-            std::int64_t u = face[k];
-            std::int64_t v = face[(k + 1) % face.size()];
+    for (std::int64_t f = f0; f < f1; ++f) {
+        const std::int64_t n0 = rFaceOffsets[static_cast<std::size_t>(f)];
+        const std::int64_t n1 = rFaceOffsets[static_cast<std::size_t>(f) + 1];
+        const std::int64_t len = n1 - n0;
+        for (std::int64_t k = 0; k < len; ++k) {
+            std::int64_t u = rFlat[static_cast<std::size_t>(n0 + k)];
+            std::int64_t v = rFlat[static_cast<std::size_t>(n0 + (k + 1) % len)];
             if (u == v)
                 continue;
             if (u > v)
                 std::swap(u, v);
             edges.push_back({u, v});
         }
+    }
     std::sort(edges.begin(), edges.end());
     for (std::size_t i = 0; i < edges.size();) {
         std::size_t j = i + 1;
@@ -241,28 +248,41 @@ AggPatches agg_coplanar_patches(const detail::GlobalFaces& rFaces,
         }
         i = j;
     }
-    // Components with two or more faces, in ascending root order.
-    std::vector<std::vector<std::size_t>> members(nf);
+    // Components with two or more faces, in ascending root order (flat CSR).
+    std::vector<std::size_t> comp_count(nf, 0);
+    std::vector<std::size_t> comp_offset(nf + 1, 0);
     for (std::size_t f = 0; f < nf; ++f)
         if (side_a[f] != -2)
-            members[static_cast<std::size_t>(find(static_cast<std::int64_t>(f)))].push_back(f);
+            ++comp_count[static_cast<std::size_t>(find(static_cast<std::int64_t>(f)))];
+    for (std::size_t r = 0; r < nf; ++r)
+        comp_offset[r + 1] = comp_offset[r] + comp_count[r];
+    std::vector<std::size_t> comp_fill(comp_offset.begin(), comp_offset.end() - 1);
+    std::vector<std::size_t> comp_items(comp_offset[nf]);
+    for (std::size_t f = 0; f < nf; ++f)
+        if (side_a[f] != -2) {
+            const auto root = static_cast<std::size_t>(find(static_cast<std::int64_t>(f)));
+            comp_items[comp_fill[root]++] = f;
+        }
+    std::vector<std::array<std::int64_t, 2>> dir;
     for (std::size_t root = 0; root < nf; ++root) {
-        const std::vector<std::size_t>& comp = members[root];
-        if (comp.size() < 2)
+        const std::size_t b0 = comp_offset[root];
+        const std::size_t b1 = comp_offset[root + 1];
+        if (b1 - b0 < 2)
             continue;
-        const detail::Vec3 n0 = unit(comp.front());
+        const detail::Vec3 n0 = unit(comp_items[b0]);
         bool planar = true;
-        for (std::size_t f : comp)
-            planar = planar && detail::vec3_dot(unit(f), n0) >= CosTol;
+        for (std::size_t idx = b0; idx < b1; ++idx)
+            planar = planar && detail::vec3_dot(unit(comp_items[idx]), n0) >= CosTol;
         if (!planar)
             continue;
         // The outline: directed edges (wound out of side a) used once.
         std::size_t num_directed = 0;
-        for (std::size_t f : comp)
-            num_directed += rFaces.FaceSize(f);
-        std::vector<std::array<std::int64_t, 2>> dir;
+        for (std::size_t idx = b0; idx < b1; ++idx)
+            num_directed += rFaces.FaceSize(comp_items[idx]);
+        dir.clear();
         dir.reserve(num_directed);
-        for (std::size_t f : comp) {
+        for (std::size_t idx = b0; idx < b1; ++idx) {
+            const std::size_t f = comp_items[idx];
             const std::size_t n = rFaces.FaceSize(f);
             const std::int64_t* ring = rFaces.Face(f);
             for (std::size_t k = 0; k < n; ++k) {
@@ -313,12 +333,12 @@ AggPatches agg_coplanar_patches(const detail::GlobalFaces& rFaces,
         if (!simple)
             continue;
         const auto pid = static_cast<std::int64_t>(out.mRing.size());
-        for (std::size_t f : comp)
-            out.mPatchOfFace[f] = pid;
+        for (std::size_t idx = b0; idx < b1; ++idx)
+            out.mPatchOfFace[comp_items[idx]] = pid;
         out.mRing.push_back(std::move(ring));
-        out.mSideA.push_back(side_a[comp.front()]);
-        out.mSideB.push_back(side_b[comp.front()]);
-        out.mNumFaces.push_back(comp.size());
+        out.mSideA.push_back(side_a[comp_items[b0]]);
+        out.mSideB.push_back(side_b[comp_items[b0]]);
+        out.mNumFaces.push_back(b1 - b0);
     }
     return out;
 }
@@ -502,16 +522,26 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
     const double cos_tol = std::cos(rOptions.mCoplanarAngleDeg * 3.14159265358979323846 / 180.0);
     std::int64_t num_faces_merged = 0;
 
-    // --- emit: one polyhedron cell per group, external faces only ---------
-    std::vector<std::vector<std::vector<std::int64_t>>> merged_cells(groups.size());
+    // --- emit: one polyhedron cell per group, external faces only (flat CSR) -
+    std::vector<std::int64_t> merged_flat;
+    std::vector<std::int64_t> merged_row_offsets;
+    std::vector<std::int64_t> merged_face_offsets;
+    merged_row_offsets.reserve(groups.size() + 1);
     for (int attempt = 0; attempt < 3; ++attempt) {
         if (rOptions.mMergeCoplanarFaces)
             patches = agg_coplanar_patches(gf, group_of, area_vec, cos_tol, rejected_face);
         num_faces_merged = 0;
+        merged_flat.clear();
+        merged_row_offsets.clear();
+        merged_face_offsets.clear();
+        merged_row_offsets.push_back(0);
+        merged_face_offsets.push_back(0);
+        std::vector<std::uint8_t> patch_done(patches.mRing.size(), 0);
+        std::vector<std::size_t> patch_touched;
         for (std::size_t g = 0; g < groups.size(); ++g) {
-            auto& faces_out = merged_cells[g];
-            faces_out.clear();
-            std::vector<std::uint8_t> patch_done(patches.mRing.size(), 0);
+            for (const std::size_t pi : patch_touched)
+                patch_done[pi] = 0;
+            patch_touched.clear();
             for (std::int64_t c : groups[g]) {
                 const std::size_t nf = gf.NumCellFaces(static_cast<std::size_t>(c));
                 const std::int64_t* row = gf.CellFaces(static_cast<std::size_t>(c));
@@ -530,10 +560,14 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
                         const auto pi = static_cast<std::size_t>(pid);
                         if (!patch_done[pi]) {
                             patch_done[pi] = 1;
-                            std::vector<std::int64_t> ring_nodes = patches.mRing[pi];
+                            patch_touched.push_back(pi);
+                            const auto& pr = patches.mRing[pi];
                             if (patches.mSideA[pi] != static_cast<std::int64_t>(g))
-                                std::reverse(ring_nodes.begin(), ring_nodes.end());
-                            faces_out.push_back(std::move(ring_nodes));
+                                merged_flat.insert(merged_flat.end(), pr.rbegin(), pr.rend());
+                            else
+                                merged_flat.insert(merged_flat.end(), pr.begin(), pr.end());
+                            merged_face_offsets.push_back(
+                                static_cast<std::int64_t>(merged_flat.size()));
                             num_faces_merged +=
                                 static_cast<std::int64_t>(patches.mNumFaces[pi]) - 1;
                         }
@@ -541,12 +575,16 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
                     }
                     const std::size_t n = gf.FaceSize(f);
                     const std::int64_t* ring = gf.Face(f);
-                    std::vector<std::int64_t> face_nodes(ring, ring + n);
-                    if (sid < 0)
-                        std::reverse(face_nodes.begin(), face_nodes.end());
-                    faces_out.push_back(std::move(face_nodes));
+                    if (sid < 0) {
+                        for (std::size_t j = n; j > 0; --j)
+                            merged_flat.push_back(ring[j - 1]);
+                    } else {
+                        merged_flat.insert(merged_flat.end(), ring, ring + n);
+                    }
+                    merged_face_offsets.push_back(static_cast<std::int64_t>(merged_flat.size()));
                 }
             }
+            merged_row_offsets.push_back(static_cast<std::int64_t>(merged_face_offsets.size()) - 1);
         }
         if (patches.mRing.empty())
             break;
@@ -554,7 +592,8 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
         // group that no longer closes is withdrawn (both sides) and the emit rerun.
         bool all_closed = true;
         for (std::size_t g = 0; g < groups.size(); ++g) {
-            if (agg_closed(merged_cells[g]))
+            if (agg_closed(merged_flat, merged_face_offsets, merged_row_offsets[g],
+                           merged_row_offsets[g + 1]))
                 continue;
             all_closed = false;
             for (std::size_t f = 0; f < gf.NumFaces(); ++f) {
@@ -604,15 +643,10 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
     for (const auto cb : rMesh.CellRange()) {
         if (is_volume[bi]) {
             if (!merged_emitted) {
-                AggOutBlock mb;
-                mb.mType = "polyhedron";
-                mb.mIsRagged = true;
-                mb.mIsPolyhedron = true;
-                // NOLINTNEXTLINE(bugprone-use-after-move): merged_cells is moved once, guarded by
-                // merged_emitted
-                mb.mPolyhedronCells = std::move(merged_cells);
-                if (!mb.mPolyhedronCells.empty()) {
-                    agg_emit_block(out, mb);
+                if (!groups.empty()) {
+                    out.AddPolyhedronBlock("polyhedron", std::move(merged_flat),
+                                           std::move(merged_face_offsets),
+                                           std::move(merged_row_offsets));
                     merged_out_block = out_block_idx++;
                 }
                 merged_emitted = true;

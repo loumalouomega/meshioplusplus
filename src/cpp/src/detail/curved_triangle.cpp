@@ -106,13 +106,26 @@ double ct_multinomial(int D, int I, int J, int K) {
     return f;
 }
 
+struct CtLattice {
+    const std::array<int, 2>* mpData;
+    std::size_t mSize;
+    const std::array<int, 2>* data() const { return mpData; }
+    std::size_t size() const { return mSize; }
+    const std::array<int, 2>& operator[](std::size_t I) const { return mpData[I]; }
+};
+
 /// The lattice of degree `D`: `(i, j)`, `i` outer, `i + j <= D`.
-std::vector<std::array<int, 2>> ct_lattice(int D) {
-    std::vector<std::array<int, 2>> out;
-    for (int i = 0; i <= D; ++i)
-        for (int j = 0; i + j <= D; ++j)
-            out.push_back({i, j});
-    return out;
+CtLattice ct_lattice(int D) {
+    static constexpr std::array<std::array<int, 2>, 6> kLat2{
+        {{0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}, {2, 0}}};
+    static constexpr std::array<std::array<int, 2>, 15> kLat4{
+        {{0, 0}, {0, 1}, {0, 2}, {0, 3}, {0, 4}, {1, 0}, {1, 1}, {1, 2},
+         {1, 3}, {2, 0}, {2, 1}, {2, 2}, {3, 0}, {3, 1}, {4, 0}}};
+    if (D == 2)
+        return {kLat2.data(), kLat2.size()};
+    if (D == 4)
+        return {kLat4.data(), kLat4.size()};
+    throw std::invalid_argument("meshio++: curved_triangle: Bernstein degree must be 2 or 4");
 }
 
 /// The inverse of the Bernstein collocation matrix of degree `D` (values at

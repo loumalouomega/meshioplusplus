@@ -268,7 +268,14 @@ std::vector<std::uint8_t> octm_blocked(const detail::OctreeMeshSetup& rS,
     const OctreeSkin& skin = rS.mSkin;
     const double fine = rS.mFrame.Fine();
     const double margin = 1e-6 * fine;
-    std::vector<std::vector<std::int64_t>> hit(skin.mTris.size());
+    const std::size_t nl = rTree.Size();
+    std::vector<std::uint8_t> blocked(nl, 0);
+    if (nl == 0)
+        return blocked;
+    const std::int64_t root_span = std::int64_t{1} << rTree.mMaxLevel;
+    const std::uint64_t root_vol = static_cast<std::uint64_t>(root_span) *
+                                   static_cast<std::uint64_t>(root_span) *
+                                   static_cast<std::uint64_t>(root_span);
     parallel_for(
         skin.mTris.size(),
         [&](std::size_t t) {
@@ -285,32 +292,81 @@ std::vector<std::uint8_t> octm_blocked(const detail::OctreeMeshSetup& rS,
                     rTree.Extent(k) - 1,
                     static_cast<std::int64_t>(std::floor((x1 - rS.mFrame.mOrigin[k]) / fine)));
             }
-            std::vector<std::int64_t>& out = hit[t];
-            for (std::int64_t z = lo[2]; z <= hi[2]; ++z)
-                for (std::int64_t y = lo[1]; y <= hi[1]; ++y)
-                    for (std::int64_t x = lo[0]; x <= hi[0];) {
-                        const std::int64_t j = rTree.Locate(x, y, z);
-                        if (j < 0)
-                            break;
-                        const auto jl = rTree.Lo(static_cast<std::size_t>(j));
-                        const std::int64_t span = rTree.Span(static_cast<std::size_t>(j));
-                        Vec3 centre, half;
-                        for (std::size_t k = 0; k < 3; ++k) {
-                            half[k] = 0.5 * static_cast<double>(span) * fine + margin;
-                            centre[k] = rS.mFrame.mOrigin[k] + (static_cast<double>(jl[k]) +
-                                                                0.5 * static_cast<double>(span)) *
-                                                                   fine;
-                        }
-                        if (tri_box_overlap(centre, half, a, b, c))
-                            out.push_back(j);
-                        x = jl[0] + span;
+            struct Cube {
+                std::int64_t mX, mY, mZ;
+                std::int64_t mSpan;
+                std::size_t mBegin, mEnd;
+            };
+            thread_local std::vector<Cube> stack;
+            stack.clear();
+            const std::int64_t rx0 = lo[0] / root_span;
+            const std::int64_t rx1 = hi[0] / root_span;
+            const std::int64_t ry0 = lo[1] / root_span;
+            const std::int64_t ry1 = hi[1] / root_span;
+            const std::int64_t rz0 = lo[2] / root_span;
+            const std::int64_t rz1 = hi[2] / root_span;
+            for (std::int64_t rz = rz0; rz <= rz1; ++rz)
+                for (std::int64_t ry = ry0; ry <= ry1; ++ry)
+                    for (std::int64_t rx = rx0; rx <= rx1; ++rx) {
+                        const std::int64_t x = rx * root_span;
+                        const std::int64_t y = ry * root_span;
+                        const std::int64_t z = rz * root_span;
+                        const std::uint64_t k0 = linoct_key(x, y, z);
+                        const std::uint64_t k1 = k0 + root_vol;
+                        const auto b_it =
+                            std::lower_bound(rTree.mKey.begin(), rTree.mKey.end(), k0);
+                        const auto e_it = std::lower_bound(b_it, rTree.mKey.end(), k1);
+                        if (b_it != e_it)
+                            stack.push_back({x, y, z, root_span,
+                                             static_cast<std::size_t>(b_it - rTree.mKey.begin()),
+                                             static_cast<std::size_t>(e_it - rTree.mKey.begin())});
                     }
+            while (!stack.empty()) {
+                const Cube cube = stack.back();
+                stack.pop_back();
+                if (cube.mEnd - cube.mBegin == 1) {
+                    const std::size_t j = cube.mBegin;
+                    if (__atomic_load_n(&blocked[j], __ATOMIC_RELAXED) != 0)
+                        continue;
+                    const auto jl = rTree.Lo(j);
+                    const std::int64_t span = rTree.Span(j);
+                    Vec3 centre, half;
+                    for (std::size_t k = 0; k < 3; ++k) {
+                        half[k] = 0.5 * static_cast<double>(span) * fine + margin;
+                        centre[k] =
+                            rS.mFrame.mOrigin[k] +
+                            (static_cast<double>(jl[k]) + 0.5 * static_cast<double>(span)) * fine;
+                    }
+                    if (tri_box_overlap(centre, half, a, b, c))
+                        __atomic_fetch_or(&blocked[j], std::uint8_t{1}, __ATOMIC_RELAXED);
+                    continue;
+                }
+                const std::int64_t hs = cube.mSpan / 2;
+                const std::uint64_t hvol =
+                    static_cast<std::uint64_t>(hs) * static_cast<std::uint64_t>(hs) *
+                    static_cast<std::uint64_t>(hs);
+                for (int oct = 0; oct < 8; ++oct) {
+                    const std::int64_t cx = cube.mX + ((oct & 1) ? hs : 0);
+                    const std::int64_t cy = cube.mY + ((oct & 2) ? hs : 0);
+                    const std::int64_t cz = cube.mZ + ((oct & 4) ? hs : 0);
+                    if (cx + hs - 1 < lo[0] || cx > hi[0] || cy + hs - 1 < lo[1] || cy > hi[1] ||
+                        cz + hs - 1 < lo[2] || cz > hi[2])
+                        continue;
+                    const std::uint64_t ck0 = linoct_key(cx, cy, cz);
+                    const std::uint64_t ck1 = ck0 + hvol;
+                    const auto b_it = std::lower_bound(
+                        rTree.mKey.begin() + static_cast<std::ptrdiff_t>(cube.mBegin),
+                        rTree.mKey.begin() + static_cast<std::ptrdiff_t>(cube.mEnd), ck0);
+                    const auto e_it = std::lower_bound(
+                        b_it, rTree.mKey.begin() + static_cast<std::ptrdiff_t>(cube.mEnd), ck1);
+                    if (b_it != e_it)
+                        stack.push_back({cx, cy, cz, hs,
+                                         static_cast<std::size_t>(b_it - rTree.mKey.begin()),
+                                         static_cast<std::size_t>(e_it - rTree.mKey.begin())});
+                }
+            }
         },
         16);
-    std::vector<std::uint8_t> blocked(rTree.Size(), 0);
-    for (const auto& h : hit)
-        for (std::int64_t j : h)
-            blocked[static_cast<std::size_t>(j)] = 1;
     return blocked;
 }
 
@@ -408,7 +464,7 @@ void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOption
     parallel_for(n, [&](std::size_t i) {
         if (cut[i])
             return;
-        std::vector<std::int64_t> nb;
+        thread_local std::vector<std::int64_t> nb;
         const auto lo = tree.Lo(i);
         const std::int64_t s = tree.Span(i);
         for (const auto& d : around) {

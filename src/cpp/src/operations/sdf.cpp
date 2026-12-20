@@ -252,10 +252,6 @@ NDArray sample_distance(const Mesh& rSurface, const NDArray& rPoints,
         throw std::invalid_argument(std::string(kSdfPrefix) +
                                     "query points must be a 2-D (n, 2) or (n, 3) array");
     const std::size_t n = detail::rows(rPoints);
-    std::vector<detail::Vec3> queries(n);
-    parallel_for_bw(n, [&](std::size_t p) {
-        queries[p] = detail::read_point(rPoints, dim, static_cast<std::int64_t>(p));
-    });
 
     const detail::TriangleSoup soup =
         detail::build_triangle_soup(rSurface, rOptions.mSurfaceRegion);
@@ -267,11 +263,20 @@ NDArray sample_distance(const Mesh& rSurface, const NDArray& rPoints,
         rOptions.mWatertightCheck);
 
     detail::DistanceQuery query = detail::build_distance_query_from_runs(soup, rOptions, edge_runs);
-    std::vector<detail::DistanceHit> hits = detail::query_distances(query, queries, rOptions);
-
     NDArray out = NDArray::Uninit(DType::Float64, {n});
     double* dst = out.As<double>();
-    parallel_for_bw(n, [&](std::size_t p) { dst[p] = hits[p].mSignedDistance; });
+    constexpr std::size_t kChunk = 4096;
+    const std::size_t chunk_cap = std::min(n, kChunk);
+    std::vector<detail::Vec3> chunk_pts(chunk_cap);
+    std::vector<detail::DistanceHit> chunk_hits(chunk_cap);
+    for (std::size_t base = 0; base < n; base += kChunk) {
+        const std::size_t count = std::min(kChunk, n - base);
+        parallel_for_bw(count, [&](std::size_t k) {
+            chunk_pts[k] = detail::read_point(rPoints, dim, static_cast<std::int64_t>(base + k));
+        });
+        detail::query_distances_range(query, chunk_pts.data(), count, rOptions, chunk_hits.data());
+        parallel_for_bw(count, [&](std::size_t k) { dst[base + k] = chunk_hits[k].mSignedDistance; });
+    }
     return out;
 }
 

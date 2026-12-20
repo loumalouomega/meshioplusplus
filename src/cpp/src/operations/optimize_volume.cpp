@@ -184,18 +184,32 @@ OptimizeVolumeResult optimize_volume(const Mesh& rMesh, const OptimizeVolumeOpti
     const double eps_vol6 = (L > 0.0 ? L * L * L : 1.0) * 1e-14;
 
     auto min_quality = [&](const std::vector<Tet>& ts) {
-        double m = 1.0;
-        for (const Tet& t : ts)
-            m = std::min(m, tet_flip_quality_tet(xyz, t, eps_len));
-        return ts.empty() ? 0.0 : m;
+        if (ts.empty())
+            return 0.0;
+        return parallel_reduce(
+            ts.size(), std::size_t{256}, 1.0,
+            [&](std::size_t begin, std::size_t end) {
+                double m = 1.0;
+                for (std::size_t i = begin; i < end; ++i)
+                    m = std::min(m, tet_flip_quality_tet(xyz, ts[i], eps_len));
+                return m;
+            },
+            [](double a, double b) { return std::min(a, b); });
     };
     result.mMinQualityBefore = min_quality(tets);
 
     auto min_dihedral = [&](const std::vector<Tet>& ts) {
-        double m = 180.0;
-        for (const Tet& t : ts)
-            m = std::min(m, tet_flip_min_dihedral_tet(xyz, t));
-        return ts.empty() ? 0.0 : m;
+        if (ts.empty())
+            return 0.0;
+        return parallel_reduce(
+            ts.size(), std::size_t{256}, 180.0,
+            [&](std::size_t begin, std::size_t end) {
+                double m = 180.0;
+                for (std::size_t i = begin; i < end; ++i)
+                    m = std::min(m, tet_flip_min_dihedral_tet(xyz, ts[i]));
+                return m;
+            },
+            [](double a, double b) { return std::min(a, b); });
     };
     result.mMinDihedralBefore = min_dihedral(tets);
 

@@ -179,22 +179,49 @@ std::int64_t hexfit_star_repair(const HexMesh& rMesh, std::vector<std::uint8_t>&
     std::int64_t added = 0;
     std::vector<std::vector<std::size_t>> link;
     std::vector<std::uint8_t> seen;
+    std::vector<std::size_t> front;
+    std::vector<std::uint8_t> dirty(np, 1);
+    std::vector<std::uint8_t> next_dirty(np, 0);
     // The components of the star's cells with `Kept` (the outside, index n,
     // counting as empty).
-    auto components = [&](const std::vector<std::int64_t>& rStar, bool Kept, bool Outside) {
-        const std::size_t n = rStar.size();
+    auto components = [&](const std::int64_t* pStar, std::size_t n, bool Kept, bool Outside) {
         auto member = [&](std::size_t I) {
             if (I == n)
                 return !Kept && Outside;
-            return (rKept[static_cast<std::size_t>(rStar[I])] != 0) == Kept;
+            return (rKept[static_cast<std::size_t>(pStar[I])] != 0) == Kept;
         };
+        if (n < 64) {
+            std::uint64_t visited = 0;
+            int count = 0;
+            for (std::size_t i = 0; i <= n; ++i) {
+                const std::uint64_t bit = std::uint64_t{1} << i;
+                if ((visited & bit) || !member(i))
+                    continue;
+                ++count;
+                std::uint64_t stack = bit;
+                visited |= bit;
+                while (stack != 0) {
+                    const auto u = static_cast<std::size_t>(__builtin_ctzll(stack));
+                    stack &= stack - 1;
+                    for (std::size_t w : link[u]) {
+                        const std::uint64_t wb = std::uint64_t{1} << w;
+                        if (!(visited & wb) && member(w)) {
+                            visited |= wb;
+                            stack |= wb;
+                        }
+                    }
+                }
+            }
+            return count;
+        }
         seen.assign(n + 1, 0);
         int count = 0;
         for (std::size_t i = 0; i <= n; ++i) {
             if (seen[i] || !member(i))
                 continue;
             ++count;
-            std::vector<std::size_t> front{i};
+            front.clear();
+            front.push_back(i);
             seen[i] = 1;
             while (!front.empty()) {
                 const std::size_t u = front.back();
@@ -210,15 +237,34 @@ std::int64_t hexfit_star_repair(const HexMesh& rMesh, std::vector<std::uint8_t>&
     };
     for (bool changed = true; changed;) {
         changed = false;
+        std::fill(next_dirty.begin(), next_dirty.end(), std::uint8_t{0});
         for (std::size_t p = 0; p < np; ++p) {
-            const std::vector<std::int64_t> star(at.begin() + start[p], at.begin() + start[p + 1]);
-            const std::size_t n = star.size();
+            if (!dirty[p])
+                continue;
+            const std::int64_t s0 = start[p];
+            const std::int64_t s1 = start[p + 1];
+            const std::size_t n = static_cast<std::size_t>(s1 - s0);
             if (n == 0)
                 continue;
-            link.assign(n + 1, {});
+            const std::int64_t* pStar = at.data() + s0;
+            bool any_kept = false;
+            bool any_removed = false;
+            for (std::size_t i = 0; i < n; ++i) {
+                if (rKept[static_cast<std::size_t>(pStar[i])])
+                    any_kept = true;
+                else
+                    any_removed = true;
+            }
+            if (!any_removed)
+                continue;  // all kept: at most 1 kept component and 0/1 outside component
+            if (!any_kept && Shrink)
+                continue;  // nothing left to shrink
+            link.resize(n + 1);
+            for (std::size_t i = 0; i <= n; ++i)
+                link[i].clear();
             bool outside = false;
             for (std::size_t i = 0; i < n; ++i) {
-                const auto& hex = rMesh.mHexes[static_cast<std::size_t>(star[i])];
+                const auto& hex = rMesh.mHexes[static_cast<std::size_t>(pStar[i])];
                 for (int f = 0; f < 6; ++f) {
                     bool has = false;
                     for (int k = 0; k < 4 && !has; ++k)
@@ -227,21 +273,25 @@ std::int64_t hexfit_star_repair(const HexMesh& rMesh, std::vector<std::uint8_t>&
                     if (!has)
                         continue;
                     const std::int64_t g =
-                        across[static_cast<std::size_t>(star[i])][static_cast<std::size_t>(f)];
-                    const std::size_t j =
-                        g < 0 ? n
-                              : static_cast<std::size_t>(std::find(star.begin(), star.end(), g) -
-                                                         star.begin());
+                        across[static_cast<std::size_t>(pStar[i])][static_cast<std::size_t>(f)];
+                    std::size_t j = n;
+                    if (g >= 0) {
+                        for (j = 0; j < n; ++j)
+                            if (pStar[j] == g)
+                                break;
+                    }
                     outside = outside || g < 0;
                     link[i].push_back(j);
                     link[j].push_back(i);
                 }
             }
             for (;;) {
-                if (components(star, true, outside) <= 1 && components(star, false, outside) <= 1)
+                if (components(pStar, n, true, outside) <= 1 &&
+                    components(pStar, n, false, outside) <= 1)
                     break;
                 std::int64_t best = -1;
-                for (std::int64_t h : star) {
+                for (std::size_t i = 0; i < n; ++i) {
+                    const std::int64_t h = pStar[i];
                     const auto u = static_cast<std::size_t>(h);
                     if (Shrink) {
                         if (rKept[u] &&
@@ -255,10 +305,13 @@ std::int64_t hexfit_star_repair(const HexMesh& rMesh, std::vector<std::uint8_t>&
                 if (best < 0)
                     break;  // only the outside (or nothing allowed) left to add
                 rKept[static_cast<std::size_t>(best)] = Shrink ? 0 : 1;
+                for (const std::int64_t v : rMesh.mHexes[static_cast<std::size_t>(best)])
+                    next_dirty[static_cast<std::size_t>(v)] = 1;
                 ++added;
                 changed = true;
             }
         }
+        dirty.swap(next_dirty);
     }
     return added;
 }

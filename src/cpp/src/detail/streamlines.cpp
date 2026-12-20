@@ -670,21 +670,34 @@ Streamlines trace_streamlines(const Mesh& rMesh, const double* pXyz, const doubl
 
     std::vector<std::vector<Vec3>> lines(seed_points.size());
     parallel_for(seed_points.size(), [&](std::size_t i) {
-        std::vector<Vec3> back;
-        std::vector<Vec3> forward;
+        thread_local std::vector<Vec3> back;
+        thread_local std::vector<Vec3> forward;
+        back.clear();
+        forward.clear();
         Vec3 seed = seed_points[i];
         double v[3];
         if (!field.Sample(seed.data(), v))
             return;
         sl_trace(field, floor, seed, -1.0, step, max_steps, back);
         sl_trace(field, floor, seed, +1.0, step, max_steps, forward);
+        if (back.empty() && forward.empty())
+            return;
         std::vector<Vec3>& line = lines[i];
+        line.reserve(back.size() + 1 + forward.size());
         line.assign(back.rbegin(), back.rend());
         line.push_back(seed);
         line.insert(line.end(), forward.begin(), forward.end());
-        if (line.size() < 2)
-            line.clear();
     });
+    std::size_t total_pts = 0;
+    std::size_t total_lines = 0;
+    for (const std::vector<Vec3>& line : lines) {
+        if (line.empty())
+            continue;
+        total_pts += line.size();
+        ++total_lines;
+    }
+    out.mXyz.reserve(total_pts * 3);
+    out.mStart.reserve(out.mStart.size() + total_lines);
     for (const std::vector<Vec3>& line : lines) {
         if (line.empty())
             continue;

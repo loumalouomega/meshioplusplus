@@ -130,9 +130,11 @@ public:
     std::vector<TetCorners> mTets;
     std::vector<std::int32_t> mClass;     ///< material class
     std::vector<std::uint8_t> mTetAlive;  ///< tombstones
+    std::int64_t mNumAliveTets = 0;       ///< maintained by Build, AddTet, KillTet, ReplaceTets
 
     // --- boundary ---------------------------------------------------------
     std::unordered_map<TriKey, TetBoundaryFace, TriKeyHash> mBoundary;
+    std::vector<std::vector<TriKey>> mVertexBoundary;  ///< sorted incident boundary TriKeys
     std::unordered_map<std::uint64_t, std::int32_t> mRidgeEdges;  ///< edge -> chain
     std::vector<TetRidgeChain> mChains;
     std::int32_t mNumPatches = 0;
@@ -209,6 +211,10 @@ public:
     std::int64_t AddTet(const TetCorners& rCorners, std::int32_t Class);
     /// Tombstone a tetrahedron.
     void KillTet(std::int64_t T);
+    /// Inserts or updates a boundary face in `mBoundary` and `mVertexBoundary`.
+    void AddBoundaryFace(const TriKey& rKey, const TetBoundaryFace& rFace);
+    /// Removes a boundary face from `mBoundary` and `mVertexBoundary`.
+    void EraseBoundaryFace(const TriKey& rKey);
     /**
      * @brief Replace every tetrahedron by @p Tets (classes @p Class), keeping
      * the vertices, the boundary map and the ridges: for edits that leave the

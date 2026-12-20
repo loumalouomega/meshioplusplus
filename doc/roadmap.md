@@ -974,7 +974,7 @@ The December 2026 pass (shared kernels, CSR staging, and flat-table rewrites) wa
 
 - **State today (landed and shared; do not redo).** `orient_rings` sorts with a tie-break instead of a buffered `std::stable_sort` and `clean` keeps per-thread polyhedron scratch (`clean_ragged` 166,090 -> 202; `simplexify_ragged`, `quality_ragged`, `feature_edges_ragged`, `poly_to_tet`, `subdivide_ragged`, `thicken` fall with it). The exact in-circle predicate runs on stack arrays (`pred_incircle_exact`; `pred_orient2d_exact` and it are `MIO_NOINLINE`). `Cdt2d` keeps one insertion's scratch as members (`mScratch*`) and offers `TrianglesAroundInto`. `boundary_layer`'s front test reuses its BVH stack, `offset_normals` and `feature_snap` reserve per-point lists exactly, and `read_openfoam` (2,154) and `read_nastran` (206) are closed under 5.34. In `operations/mesh_cad_face.cpp`, `stretched_cache` and `folded_cache` moved to flat open-addressing `McadTriBoolCache` (`mesh_cad_surface_refined` allocs 63,456 -> 57,375, instructions 218.1 M -> 189.8 M (-13.0%)). In the octree path, `bcc_octree_lattice` was chunked (64 chunks) with reused scratch, `tri_bvh_segment_hits_into` uses `thread_local` scratch, and `octree_mesh_optimize.cpp` replaced its `std::map` with a sorted flat vector (`octree_mesh_tet` 390,071 -> 227,260, `tetrahedralize_octree` 551,330 -> 326,891, instructions 4.08 B -> 4.00 B).
 - **Steps.**
-  - **5.39.1 Remaining `mesh_cad_surface_*` allocations (2,189 to 100,939).** Profile trimmed, quads and untangle separately (2,189, 100,939 and 97,028 allocations). Attribute setup shared with 5.43.2 once. Check growth in `mcad_mesh_face` buffers, `Cdt2d::InsertAt`'s `fresh` triangles, `McadGrid::AddPoint`, and `mcad_assemble_and_curve`'s edge map.
+  - **5.39.1 Remaining `mesh_cad_surface_*` allocations (2,189 to 100,939).** Profile trimmed, quads and untangle separately (2,189, 100,939 and 97,028 allocations). Attribute setup shared with 5.43.2 once. Check growth in `mcad_mesh_face` buffers, `Cdt2d::InsertAt`'s `fresh` triangles, `McadGrid::AddPoint`, and `mcad_assemble_and_curve`'s edge map. Landed: `operations/mesh_cad_face.cpp` flattened `pending` and reused `judge`/`touched`/`flipped` in `surface_flips` (`mesh_cad_surface_refined` 53,647 -> 43,690, `mesh_cad_surface_sized` 52,138 -> 44,627, `mesh_cad_surface_quads` 100,939 -> 91,103); `detail/curved_triangle.cpp` replaced vector-returning `ct_lattice` with static constexpr degree-2/4 tables and `detail/curved_untangle.cpp` hoisted `was_valid` and flattened `touched` (`mesh_cad_surface_untangle` 97,028 -> 21,642 (-77.7%), `mesh_cad_surface_curved` 89,917 -> 68,953 (-23.3%), `mesh_cad_surface_quads` 91,103 -> 88,919, `boundary_layer` 25,565 -> 23,453 (-8.3%)).
   - **5.39.2 Remaining octree allocations (`octree_mesh_tet` 227,260, `tetrahedralize_octree` 323,777, `octree_mesh_hex_graded` 193,206, `octree_mesh_hex` 101,494, `octree_mesh_castellated` 27,123).** The December 2026 audit moved the named sites into their own items: the optimizer's incidence and buffers to 5.46, the stuffing pieces and lattice to 5.48, manifold repair, the dual construction and the projector to 5.50. What remains here is the castellated row and whatever 5.46.1's profile attributes to none of them.
   - **5.39.4 Multi-core and tier-L/XL verification.** Tier-S digest sweeps ran SEQ and OpenMP at 1 and 4 threads (206/206 bit-identical); `benchmark/instructions_S.csv` and `benchmark/allocs_S.csv` were re-recorded on Ubuntu 24.04 (`g++ 13.3.0`, `valgrind 3.22.0`). Run TBB, 8-thread timings, and tier-L/XL timings on an 8+ core host.
 - **ABI.** Core-private throughout: ABI unchanged.
@@ -987,14 +987,6 @@ The December 2026 pass (shared kernels, CSR staging, and flat-table rewrites) wa
 - **5.43.2 Separate meshing from extrusion.** The `boundary_layer` row costs 25,565 allocations and 1,081,561,461 instructions. Capture DHAT and Callgrind stacks for the whole row and a replay using the same prebuilt CAD surfaces. Charge meshing to 5.39.1. Within extrusion, compare collision traversal, normal smoothing and layer assembly before moving scratch out of loops. Test a narrow gap that stops growth early and an unobstructed stack. Preserve the stopping layer, connectivity and warnings. Target fewer than 5,000 allocations for the original end-to-end row and a 15% instruction reduction there or in `compute_sdf` (1,233,988,312 instructions).
 - **5.43.3 Stream `sample_distance` inputs.** In `operations/sdf.cpp` this path still materializes both `queries(n)` and `hits(n)`. Build the soup, edge runs and query once. Read points into reusable chunks, call `query_distances_range` and scatter only signed distances. Separately profile the remaining `sdfop_query_points` allocation for non-grid locations before changing centroid generation. Compare 2D and 3D inputs at zero, one less than, exactly and one more than a chunk, including points on a shared edge. At fixed surface size, doubling a large point batch should grow only the required input and output storage.
 - **Done when.** Record peak live bytes separately from RSS, compare tier S and M, and match the original hashes across SEQ, OPENMP, TBB and THREADS. Keep both changes core-private.
-
-### 5.44 Reduce allocation churn in WKT input and tetrahedral collapse {#perf-wkt-collapse}
-
-- **State today.** These are candidates from `benchmark/allocs_S.csv`. The counts cover whole operations. Confirm the proposed sites with the 5.39 heap profile before changing storage. **S–M each**
-
-- **5.44.1 Parse WKT rings into flat storage.** `read_wkt` allocates 35,720 times. In `formats/wkt.cpp`, measure the `triangle_strs` copies, the vector per `parse_point` and the nested point rows after welding. Scan spans of the input into reusable coordinate storage, then fill the final array in first-appearance order using the existing exact weld. Compare closed rings with shared vertices, 2D and 3D input, malformed numbers and truncated rings. Preserve accepted dimensions, numbering and read errors.
-- **5.44.2 Measure mutable adjacency in `decimate_volume`.** The row allocates 67,776 times. In `operations/decimate_volume.cpp`, count initial row allocations and later capacity growth separately for `vtets`, `vboundary` and `ring_cache`. Try pooled rows for the dominant table first. Keep sorted intersections, cache invalidation and heap tie breaks unchanged. Exercise a high-valence interior fan, a pinned boundary and a rejected inversion. Compare survivor maps, transferred fields and signed volumes.
-- **Done when.** For each candidate, halve tier-S allocations without increasing peak live bytes or instruction count by more than 1%, then confirm identical S/M digests. If a site contributes little, record the profile and drop that experiment.
 
 ### 5.45 Separate streamline tracing from frame rendering {#perf-streamline-render}
 
@@ -1136,25 +1128,6 @@ These passes are cheap on the benchmark cube but grow with the number of creases
   - **5.53.4 32-bit corners.** `uint32` corners in the stores and records, halving tet storage and sort traffic; `optimize_volume` takes the same cap.
 - **ABI.** Core-private: unchanged.
 - **Done when.** `optimize_volume` instructions fall by at least 15% at tier S, and tier-L peak RSS by at least 25% after 5.53.4, with identical digests across backends and thread counts.
-
-### 5.54 `decimate_volume`: guards and inserts {#perf-decimate-volume-guards}
-
-[`decimate_volume`'s star stays unbounded](#non-goals-and-decisions-taken) by decision, so each attempt on a large star has to be cheap. 5.44.2 pools the adjacency rows; this item takes the quadratic guard and the other node-based containers. **S–M**
-
-- **State today.**
-  - **Guard 3.** Its duplicate check (`decimate_volume.cpp` lines 454–474) compares every triple of one star with every triple of the other, and its inner `break` leaves the outer loop running: 10⁴ to 10⁵ comparisons per attempt on stars of hundreds of tets.
-  - **Edge deduplication.** The phase-6 deduplication (lines 305–321) allocates one `unordered_map` node per edge, about 13,000 of the row's 67,776 allocations.
-  - **Tet volume.** `dv_tet_volume` (lines 158–172) goes through the general `cell_volume_from_corners` and `poly_measure` (`detail/polyhedron.cpp` lines 156–187).
-  - **Inserts.** `decim_kill_and_migrate` (`detail/decimate_shared.hpp` lines 186–194) inserts tets into the survivor's row one at a time, as `CommitCollapse` in `adapt_volume` does.
-  - **Guard order.** Guards 4 and 5 are cheap and run after guard 3.
-- **Steps.**
-  - **5.54.1 Guard 3.** Keep only the triples whose three vertices are all in `common`, then sort and merge-compare, returning at the first match.
-  - **5.54.2 Edges.** Collect (key, first occurrence), sort, keep the first per key, then restore occurrence order.
-  - **5.54.3 A tet-only volume.** Repeat `poly_measure`'s arithmetic operation for operation over the four faces, proved equal by the determinism check; the exact `orient3d` sign is faster but is 5.55's decision.
-  - **5.54.4 Merge inserts.** Merge the sorted rows in one pass, in both operations.
-  - **5.54.5 Guard order.** Guards 4 and 5 and the cheap part of guard 6 before guard 3: every reject increments the same counter, and guard 6's cache holds identical values.
-- **ABI.** Core-private: unchanged.
-- **Done when.** At tier S, instructions fall by at least 30% and allocations by at least 20% beyond 5.44.2's, with identical digests, and the tier-M time in [benchmarks](./benchmarks.md) is measured again.
 
 ### 5.55 Volume stop rules and vertex order: decisions that change output {#perf-volume-decisions}
 

@@ -364,8 +364,10 @@ void linear_octree_balance(LinearOctree& rTree, OctreeAdjacency Kind, std::int64
 void linear_octree_dilate(LinearOctree& rTree, const std::vector<std::uint8_t>& rSeed,
                           std::int32_t Rings, std::int64_t MaxLeaves,
                           std::vector<std::int64_t>* pOrigin) {
+    const std::size_t n = rTree.Size();
+#ifdef MESHIOPLUSPLUS_PARALLEL_SEQ
     std::vector<LinoctOctant> req;
-    for (std::size_t i = 0; i < rTree.Size(); ++i) {
+    for (std::size_t i = 0; i < n; ++i) {
         if (!rSeed[i])
             continue;
         const auto lo = rTree.Lo(i);
@@ -379,6 +381,49 @@ void linear_octree_dilate(LinearOctree& rTree, const std::vector<std::uint8_t>& 
                 }
     }
     linear_octree_require(rTree, std::move(req), MaxLeaves, pOrigin);
+#else
+    std::vector<std::size_t> seeds;
+    for (std::size_t i = 0; i < n; ++i)
+        if (rSeed[i])
+            seeds.push_back(i);
+    if (seeds.empty()) {
+        linear_octree_require(rTree, {}, MaxLeaves, pOrigin);
+        return;
+    }
+    std::vector<std::size_t> counts(seeds.size(), 0);
+    std::vector<std::size_t> offsets(seeds.size(), 0);
+    parallel_for(seeds.size(), [&](std::size_t si) {
+        const std::size_t i = seeds[si];
+        const auto lo = rTree.Lo(i);
+        const std::int64_t s = rTree.Span(i);
+        std::size_t cnt = 0;
+        for (std::int32_t c = -Rings; c <= Rings; ++c)
+            for (std::int32_t b = -Rings; b <= Rings; ++b)
+                for (std::int32_t a = -Rings; a <= Rings; ++a) {
+                    const std::int64_t x = lo[0] + a * s, y = lo[1] + b * s, z = lo[2] + c * s;
+                    if ((a || b || c) && rTree.Contains(x, y, z))
+                        ++cnt;
+                }
+        counts[si] = cnt;
+    });
+    const std::size_t total =
+        parallel_exclusive_scan(counts.data(), seeds.size(), offsets.data(), std::size_t{0});
+    std::vector<LinoctOctant> req(total);
+    parallel_for(seeds.size(), [&](std::size_t si) {
+        const std::size_t i = seeds[si];
+        const auto lo = rTree.Lo(i);
+        const std::int64_t s = rTree.Span(i);
+        std::size_t w = offsets[si];
+        for (std::int32_t c = -Rings; c <= Rings; ++c)
+            for (std::int32_t b = -Rings; b <= Rings; ++b)
+                for (std::int32_t a = -Rings; a <= Rings; ++a) {
+                    const std::int64_t x = lo[0] + a * s, y = lo[1] + b * s, z = lo[2] + c * s;
+                    if ((a || b || c) && rTree.Contains(x, y, z))
+                        req[w++] = {linoct_key(x, y, z), rTree.mLevel[i]};
+                }
+    });
+    linear_octree_require(rTree, std::move(req), MaxLeaves, pOrigin);
+#endif
 }
 
 namespace {

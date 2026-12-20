@@ -39,6 +39,7 @@
 #include "../detail/feature_snap.hpp"
 #include "../detail/hex_dual_schemes.hpp"
 #include "../detail/hex_fit.hpp"
+#include "../detail/surface_distance_internal.hpp"
 #include "../detail/tri_bvh.hpp"
 #include "octree_mesh_internal.hpp"
 #include "meshioplusplus/log.hpp"
@@ -128,6 +129,15 @@ OctmhFeatures octmh_snap(std::vector<Vec3>& rPoints,
         ++rep.mMoved;
     }
     // Chains: Dijkstra from one end's node to the other's inside the tube.
+    std::vector<double> dist(rPoints.size(), std::numeric_limits<double>::infinity());
+    std::vector<double> tube(rPoints.size(), -1.0);
+    std::vector<std::int64_t> prev(rPoints.size(), -1);
+    std::vector<std::size_t> touched;
+    std::vector<std::size_t> tube_touched;
+    using Item = std::pair<double, std::int64_t>;
+    std::vector<Item> heap_buf;
+    std::priority_queue<Item, std::vector<Item>, std::greater<Item>> heap(
+        std::greater<Item>{}, std::move(heap_buf));
     for (std::size_t ci = 0; ci < rGraph.mChains.size(); ++ci) {
         const auto& chain = rGraph.mChains[ci];
         const std::int64_t s = corner_node[static_cast<std::size_t>(chain.front())];
@@ -136,19 +146,28 @@ OctmhFeatures octmh_snap(std::vector<Vec3>& rPoints,
             ++rep.mChainsMissed;
             continue;
         }
-        std::vector<double> dist(rPoints.size(), std::numeric_limits<double>::infinity());
-        std::vector<double> tube(rPoints.size(), -1.0);
-        std::vector<std::int64_t> prev(rPoints.size(), -1);
+        for (const std::size_t idx : touched) {
+            dist[idx] = std::numeric_limits<double>::infinity();
+            prev[idx] = -1;
+        }
+        touched.clear();
+        for (const std::size_t idx : tube_touched)
+            tube[idx] = -1.0;
+        tube_touched.clear();
+        while (!heap.empty())
+            heap.pop();
         auto off = [&](std::int64_t V) {
-            double& d = tube[static_cast<std::size_t>(V)];
-            if (d < 0.0)
-                d = feature_snap_on_polyline(rSkin, chain, rPoints[static_cast<std::size_t>(V)])
-                        .second;
+            const auto vu = static_cast<std::size_t>(V);
+            double& d = tube[vu];
+            if (d < 0.0) {
+                d = feature_snap_on_polyline(rSkin, chain, rPoints[vu]).second;
+                tube_touched.push_back(vu);
+            }
             return d;
         };
-        using Item = std::pair<double, std::int64_t>;
-        std::priority_queue<Item, std::vector<Item>, std::greater<Item>> heap;
-        dist[static_cast<std::size_t>(s)] = 0.0;
+        const auto su = static_cast<std::size_t>(s);
+        dist[su] = 0.0;
+        touched.push_back(su);
         heap.emplace(0.0, s);
         while (!heap.empty()) {
             const auto [d, u] = heap.top();
@@ -167,9 +186,12 @@ OctmhFeatures octmh_snap(std::vector<Vec3>& rPoints,
                 const double h =
                     0.5 * (rSize[static_cast<std::size_t>(u)] + rSize[static_cast<std::size_t>(v)]);
                 const double nd = d + len * (1.0 + 16.0 * (off(u) + off(v)) / h);
-                if (nd < dist[static_cast<std::size_t>(v)]) {
-                    dist[static_cast<std::size_t>(v)] = nd;
-                    prev[static_cast<std::size_t>(v)] = u;
+                const auto vu = static_cast<std::size_t>(v);
+                if (nd < dist[vu]) {
+                    if (!std::isfinite(dist[vu]) && prev[vu] < 0)
+                        touched.push_back(vu);
+                    dist[vu] = nd;
+                    prev[vu] = u;
                     heap.emplace(nd, v);
                 }
             }
@@ -957,11 +979,19 @@ OctmhFit octmh_fit(const OctmhFitInput& rIn, OctmhPlacement Placement) {
                 held_at = octmh_tether(rs.mSkin.mPoints, {tether_corner[Node], tether_corner[Node]},
                                        f, within);
             }
-            return held_at != f ? query_closest_points(query, {held_at}).front().mPoint : f;
+            if (held_at != f) {
+                ClosestPointHit hit;
+                query_closest_point_within(query, held_at,
+                                           std::numeric_limits<double>::infinity(), hit);
+                return hit.mPoint;
+            }
+            return f;
         };
     else
         project = [&](std::size_t, const Vec3& rP) {
-            return query_closest_points(rs.mQuery, {rP}).front().mPoint;
+            ClosestPointHit hit;
+            query_closest_point_within(rs.mQuery, rP, std::numeric_limits<double>::infinity(), hit);
+            return hit.mPoint;
         };
     const HexUntangleReport ur = hex_untangle(pts, rIn.rMesh.mHexes, mode, project, uo);
     out.mMoves = ur.mMoves;

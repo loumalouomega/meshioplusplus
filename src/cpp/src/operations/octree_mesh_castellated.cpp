@@ -90,7 +90,7 @@ void octree_mesh_castellated(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
         parallel_for(tree.Size(), [&](std::size_t i) {
             if (!inside[i])
                 return;
-            std::vector<std::int64_t> nb;
+            thread_local std::vector<std::int64_t> nb;
             for (const auto& d : faces) {
                 linear_octree_neighbours_into(tree, i, d[0], d[1], d[2], nb);
                 for (std::int64_t j : nb)

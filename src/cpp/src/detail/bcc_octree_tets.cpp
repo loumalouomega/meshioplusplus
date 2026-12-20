@@ -265,48 +265,98 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
         throw std::invalid_argument("meshio++: octree_mesh: the lattice would have " +
                                     std::to_string(total) + " tetrahedra, more than max_tets (" +
                                     std::to_string(MaxTets) + ")");
-    std::vector<std::pair<std::uint64_t, std::uint8_t>> keys(static_cast<std::size_t>(total) * 4);
-    parallel_for(nchunks, [&](std::size_t c) {
-        const auto at = static_cast<std::size_t>(offset[c]) * 4;
-        const auto& chunk = per_chunk[c];
-        for (std::size_t t = 0; t < chunk.size(); ++t)
-            for (std::size_t k = 0; k < 4; ++k)
-                keys[at + t * 4 + k] = {bcco_key(chunk[t].mV[k]),
-                                        static_cast<std::uint8_t>(chunk[t].mType[k])};
-    });
-    std::vector<std::pair<std::uint64_t, std::uint8_t>> unique_keys = keys;
-    parallel_sort(unique_keys.begin(), unique_keys.end());
-    unique_keys.erase(
-        std::unique(unique_keys.begin(), unique_keys.end(),
-                    [](const auto& rA, const auto& rB) { return rA.first == rB.first; }),
-        unique_keys.end());
+    using BccoKeyType = std::pair<std::uint64_t, std::uint8_t>;
     BccLattice out;
-    const std::size_t nv = unique_keys.size();
-    out.mKey.resize(nv);
-    out.mType.resize(nv);
-    out.mIjk2.resize(nv);
-    for (std::size_t p = 0; p < nv; ++p) {
-        out.mKey[p] = unique_keys[p].first;
-        out.mType[p] = static_cast<BccVertexType>(unique_keys[p].second);
-        out.mIjk2[p] = linoct_decode(unique_keys[p].first);
-    }
-    std::vector<std::pair<std::uint64_t, std::uint8_t>>().swap(unique_keys);
     out.mTets.resize(static_cast<std::size_t>(total));
     out.mShape.resize(static_cast<std::size_t>(total));
     out.mLeaf.resize(static_cast<std::size_t>(total));
+    // Extract flat keys per chunk, copy shape/leaf, and free each chunk's BccoTet
+    // storage before sorting so the two never coexist (roadmap 5.48.2).
+    std::vector<std::vector<std::uint64_t>> chunk_keys(nchunks);
+    std::vector<std::vector<BccoKeyType>> chunk_unique(nchunks);
     parallel_for(nchunks, [&](std::size_t ch) {
-        const auto at = static_cast<std::size_t>(offset[ch]);
         auto& chunk = per_chunk[ch];
-        for (std::size_t t = 0; t < chunk.size(); ++t) {
-            for (std::size_t c = 0; c < 4; ++c)
-                out.mTets[at + t][c] =
-                    static_cast<std::int64_t>(std::lower_bound(out.mKey.begin(), out.mKey.end(),
-                                                               keys[(at + t) * 4 + c].first) -
-                                              out.mKey.begin());
+        const std::size_t nt_c = chunk.size();
+        const auto at = static_cast<std::size_t>(offset[ch]);
+        auto& ckeys = chunk_keys[ch];
+        auto& cuniq = chunk_unique[ch];
+        ckeys.resize(nt_c * 4);
+        cuniq.resize(nt_c * 4);
+        for (std::size_t t = 0; t < nt_c; ++t) {
+            for (std::size_t k = 0; k < 4; ++k) {
+                const std::uint64_t key = bcco_key(chunk[t].mV[k]);
+                const auto type = static_cast<std::uint8_t>(chunk[t].mType[k]);
+                ckeys[t * 4 + k] = key;
+                cuniq[t * 4 + k] = {key, type};
+            }
             out.mShape[at + t] = chunk[t].mShape;
             out.mLeaf[at + t] = chunk[t].mLeaf;
         }
         std::vector<BccoTet>().swap(chunk);
+        std::sort(cuniq.begin(), cuniq.end());
+        cuniq.erase(
+            std::unique(cuniq.begin(), cuniq.end(),
+                        [](const BccoKeyType& rA, const BccoKeyType& rB) {
+                            return rA.first == rB.first;
+                        }),
+            cuniq.end());
+        cuniq.shrink_to_fit();
+    });
+    // K-way merge of deduplicated chunk lists, keeping the lowest type per key.
+    struct MergeEntry {
+        std::uint64_t mKey;
+        std::uint8_t mType;
+        std::size_t mChunk;
+        std::size_t mPos;
+        bool operator>(const MergeEntry& rO) const {
+            if (mKey != rO.mKey)
+                return mKey > rO.mKey;
+            return mType > rO.mType;
+        }
+    };
+    std::vector<MergeEntry> heap;
+    heap.reserve(nchunks);
+    std::size_t upper = 0;
+    for (std::size_t ch = 0; ch < nchunks; ++ch) {
+        if (!chunk_unique[ch].empty()) {
+            heap.push_back({chunk_unique[ch][0].first, chunk_unique[ch][0].second, ch, 0});
+            upper += chunk_unique[ch].size();
+        }
+    }
+    const auto heap_gt = std::greater<MergeEntry>{};
+    std::make_heap(heap.begin(), heap.end(), heap_gt);
+    out.mKey.reserve(upper);
+    out.mType.reserve(upper);
+    while (!heap.empty()) {
+        std::pop_heap(heap.begin(), heap.end(), heap_gt);
+        const MergeEntry cur = heap.back();
+        heap.pop_back();
+        if (out.mKey.empty() || cur.mKey != out.mKey.back()) {
+            out.mKey.push_back(cur.mKey);
+            out.mType.push_back(static_cast<BccVertexType>(cur.mType));
+        }
+        const std::size_t next_pos = cur.mPos + 1;
+        const auto& cu = chunk_unique[cur.mChunk];
+        if (next_pos < cu.size()) {
+            heap.push_back({cu[next_pos].first, cu[next_pos].second, cur.mChunk, next_pos});
+            std::push_heap(heap.begin(), heap.end(), heap_gt);
+        }
+    }
+    std::vector<std::vector<BccoKeyType>>().swap(chunk_unique);
+    const std::size_t nv = out.mKey.size();
+    out.mIjk2.resize(nv);
+    parallel_for(nv, [&](std::size_t p) { out.mIjk2[p] = linoct_decode(out.mKey[p]); });
+    parallel_for(nchunks, [&](std::size_t ch) {
+        const auto at = static_cast<std::size_t>(offset[ch]);
+        auto& ckeys = chunk_keys[ch];
+        const std::size_t nt_c = ckeys.size() / 4;
+        for (std::size_t t = 0; t < nt_c; ++t) {
+            for (std::size_t c = 0; c < 4; ++c)
+                out.mTets[at + t][c] = static_cast<std::int64_t>(
+                    std::lower_bound(out.mKey.begin(), out.mKey.end(), ckeys[t * 4 + c]) -
+                    out.mKey.begin());
+        }
+        std::vector<std::uint64_t>().swap(ckeys);
     });
     return out;
 }

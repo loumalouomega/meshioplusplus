@@ -44,6 +44,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -80,6 +81,7 @@
 #include "../detail/decimate_shared.hpp"
 #include "../detail/fem_kernels.hpp"
 #include "../detail/size_field_utils.hpp"
+#include "../detail/surface_distance_internal.hpp"
 #include "../detail/tet_flips.hpp"
 #include "../detail/tet_remesh.hpp"
 #include "../detail/tet_scope.hpp"
@@ -221,10 +223,26 @@ private:
     // scratch, reused across candidates
     std::vector<std::int64_t> mScratchShared, mScratchRingA, mScratchRingB, mScratchTetsA;
     // Scratch of InEnvelope / ReverseCovered (serial callers), reused across calls.
+    struct EnvSample {
+        std::array<std::uint64_t, 3> mBits;
+        std::int32_t mPatch;
+        Vec3 mPoint;
+        bool operator<(const EnvSample& rO) const {
+            if (mPatch != rO.mPatch)
+                return mPatch < rO.mPatch;
+            return mBits < rO.mBits;
+        }
+        bool operator==(const EnvSample& rO) const {
+            return mPatch == rO.mPatch && mBits == rO.mBits;
+        }
+    };
+    mutable std::vector<EnvSample> mEnvSamples;
     mutable std::vector<Vec3> mEnvPoints;
     mutable std::vector<std::int32_t> mEnvPatchOf;
     std::vector<TriKey> mRcAround, mRcFaces;
-    std::vector<std::array<Vec3, 3>> mRcKeep;
+    std::vector<std::array<Vec3, 3>> mRcKeep, mScratchOldFaces;
+    std::vector<std::int64_t> mScratchNb, mScratchAround;
+    std::vector<double> mScratchChainParams;
     std::vector<std::int64_t> mScratchCommon, mScratchLinkV;
     std::vector<std::uint64_t> mScratchEdgesA, mScratchEdgesB, mScratchLinkE, mScratchEdgeCommon;
     std::vector<TriKey> mScratchTriA, mScratchTriB, mScratchFaces;
@@ -251,7 +269,7 @@ private:
 
     // collapse
     AdvReject LinkCondition(std::int64_t A, std::int64_t B);
-    AdvReject TryCollapse(std::int64_t A, std::int64_t B);
+    AdvReject TryCollapse(std::int64_t A, std::int64_t B, bool* pLinkPassed = nullptr);
     void CommitCollapse(std::int64_t A, std::int64_t B);
     std::int64_t CollapsePass();
 
@@ -319,14 +337,18 @@ private:
     }
 
 public:
+    /// Quality assuming the caller already verified tet_volume6 > mEpsVol6 and Positive.
+    double QualityUnchecked(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) const {
+        if (mrOptions.mQualityMetric == AdaptVolumeQuality::MinDihedral)
+            return detail::tet_min_dihedral(rA, rB, rC, rD);
+        return detail::tet_mean_ratio(rA, rB, rC, rD);
+    }
     /// The guarded quality of a tetrahedron (higher is better); -1 when not positive.
     double Quality(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) const {
         if (detail::tet_volume6(rA, rB, rC, rD) <= mEpsVol6 ||
             !TetRemeshStore::Positive(rA, rB, rC, rD))
             return -1.0;
-        if (mrOptions.mQualityMetric == AdaptVolumeQuality::MinDihedral)
-            return detail::tet_min_dihedral(rA, rB, rC, rD);
-        return detail::tet_mean_ratio(rA, rB, rC, rD);
+        return QualityUnchecked(rA, rB, rC, rD);
     }
     double TetQuality(const TetCorners& rT) const {
         return Quality(mStore.Point(rT[0]), mStore.Point(rT[1]), mStore.Point(rT[2]),
@@ -861,14 +883,17 @@ AdvReject AdvRemesher::LinkCondition(std::int64_t A, std::int64_t B) {
 
 // Precondition, simulated edit and postconditions of the half-edge collapse
 // a -> b (a removed, its tetrahedra moved onto b); nothing is changed.
-AdvReject AdvRemesher::TryCollapse(std::int64_t A, std::int64_t B) {
+AdvReject AdvRemesher::TryCollapse(std::int64_t A, std::int64_t B, bool* pLinkPassed) {
     const std::size_t a = static_cast<std::size_t>(A);
     const TetVertexKind ka = mStore.Kind(A);
     if (mStore.mFrozen[a] || ka == TetVertexKind::Corner)
         return AdvReject::Class;
-    mStore.SharedTets(A, B, mScratchShared);
-    if (mScratchShared.empty())
-        return AdvReject::NotEdge;
+    const bool have_link = pLinkPassed != nullptr && *pLinkPassed;
+    if (!have_link) {
+        mStore.SharedTets(A, B, mScratchShared);
+        if (mScratchShared.empty())
+            return AdvReject::NotEdge;
+    }
     // a surface vertex moves along an edge of its patch, a ridge vertex along its chain
     if (ka == TetVertexKind::Surface) {
         EdgeBoundaryFaces(A, B, mScratchFaces);
@@ -880,8 +905,12 @@ AdvReject AdvRemesher::TryCollapse(std::int64_t A, std::int64_t B) {
     } else if (ka == TetVertexKind::Ridge && mStore.RidgeChain(A, B) != mStore.mFeature[a]) {
         return AdvReject::Class;
     }
-    if (const AdvReject r = LinkCondition(A, B); r != AdvReject::None)
-        return r;
+    if (!have_link) {
+        if (const AdvReject r = LinkCondition(A, B); r != AdvReject::None)
+            return r;
+        if (pLinkPassed != nullptr)
+            *pLinkPassed = true;
+    }
     // the tetrahedra that move, and their orientation (exact)
     mScratchTetsA.clear();
     double old_min = std::numeric_limits<double>::infinity();
@@ -901,7 +930,7 @@ AdvReject AdvRemesher::TryCollapse(std::int64_t A, std::int64_t B) {
         if (detail::tet_volume6(p0, p1, p2, p3) <= mEpsVol6 ||
             !TetRemeshStore::Positive(p0, p1, p2, p3))
             return AdvReject::Inversion;
-        new_min = std::min(new_min, Quality(p0, p1, p2, p3));
+        new_min = std::min(new_min, QualityUnchecked(p0, p1, p2, p3));
     }
     // no new edge longer than the split threshold
     for (const std::int64_t x : mScratchRingA) {
@@ -924,15 +953,20 @@ void AdvRemesher::CommitCollapse(std::int64_t A, std::int64_t B) {
     mStore.SharedTets(A, B, mScratchShared);
     for (const std::int64_t t : mScratchShared)
         mStore.KillTet(t);
-    const std::vector<std::int64_t> moving = mStore.mVertexTets[a];
+    auto& la = mStore.mVertexTets[a];
     auto& lb = mStore.mVertexTets[static_cast<std::size_t>(B)];
-    for (const std::int64_t t : moving) {
+    for (const std::int64_t t : la)
         for (std::int64_t& v : mStore.mTets[static_cast<std::size_t>(t)])
             if (v == A)
                 v = B;
-        detail::decim_sorted_insert(lb, t);
+    if (!la.empty()) {
+        // Both la and lb are strictly sorted and disjoint after KillTet.
+        mScratchTetsA.clear();
+        mScratchTetsA.reserve(lb.size() + la.size());
+        std::merge(lb.begin(), lb.end(), la.begin(), la.end(), std::back_inserter(mScratchTetsA));
+        lb.swap(mScratchTetsA);
     }
-    mStore.mVertexTets[a].clear();
+    la.clear();
     mStore.mVertexAlive[a] = 0;
     ++mVersion[a];
     ++mVersion[static_cast<std::size_t>(B)];
@@ -962,10 +996,14 @@ std::int64_t AdvRemesher::CollapsePass() {
         std::int64_t first = e.mB, second = e.mA;
         if (mStore.mKind[ea] > mStore.mKind[eb])
             std::swap(first, second);
-        AdvReject why = TryCollapse(first, second);
+        bool link_passed = false;
+        AdvReject why = TryCollapse(first, second, &link_passed);
         std::int64_t removed = first, kept = second;
-        if (why != AdvReject::None) {
-            const AdvReject other = TryCollapse(second, first);
+        if (why != AdvReject::None && why != AdvReject::NotEdge &&
+            !(why == AdvReject::Link && !link_passed)) {
+            if (link_passed)
+                mScratchRingA.swap(mScratchRingB);
+            const AdvReject other = TryCollapse(second, first, &link_passed);
             if (other == AdvReject::None) {
                 why = other;
                 removed = second;
@@ -1061,7 +1099,7 @@ AdvReject AdvRemesher::TrySplit(std::int64_t A, std::int64_t B, Vec3& rP, double
                 if (detail::tet_volume6(q[0], q[1], q[2], q[3]) <= mEpsVol6 ||
                     !TetRemeshStore::Positive(q[0], q[1], q[2], q[3]))
                     return AdvReject::Inversion;
-                new_min = std::min(new_min, Quality(q[0], q[1], q[2], q[3]));
+                new_min = std::min(new_min, QualityUnchecked(q[0], q[1], q[2], q[3]));
             }
         }
         if (new_min < std::min(old_min, mQualityMin))
@@ -1166,9 +1204,9 @@ void AdvRemesher::CommitSplit(std::int64_t A, std::int64_t B, const Vec3& rP, do
         for (const std::int64_t v : k)
             if (v != A && v != B)
                 x = v;
-        mStore.mBoundary.erase(k);
-        mStore.mBoundary.emplace(detail::tri_key(A, m, x), face);
-        mStore.mBoundary.emplace(detail::tri_key(m, B, x), face);
+        mStore.EraseBoundaryFace(k);
+        mStore.AddBoundaryFace(detail::tri_key(A, m, x), face);
+        mStore.AddBoundaryFace(detail::tri_key(m, B, x), face);
     }
     if (chain >= 0) {
         mStore.mRidgeEdges.erase(detail::edge_key64(A, B));
@@ -1443,15 +1481,11 @@ bool AdvRemesher::ReverseCovered(const std::vector<std::array<Vec3, 3>>& rOld,
 bool AdvRemesher::ProjectToPatch(const Vec3& rP, std::int32_t Patch, Vec3& rOut) const {
     if (!mRefQuery)
         return false;
-    const auto hits = detail::query_surface_projections_filtered(
-        *mRefQuery, {rP},
-        [&](std::size_t, std::int64_t T) {
-            return mRefPatch[static_cast<std::size_t>(T)] == Patch;
-        },
-        std::numeric_limits<double>::infinity());
-    if (!hits[0].mFound)
+    detail::SurfaceProjection hit;
+    if (!detail::query_surface_projection_patch(*mRefQuery, rP, mRefPatch.data(), Patch,
+                                                std::numeric_limits<double>::infinity(), hit))
         return false;
-    rOut = hits[0].mPoint;
+    rOut = hit.mPoint;
     return true;
 }
 
@@ -1462,35 +1496,43 @@ bool AdvRemesher::InEnvelope(const std::vector<std::array<Vec3, 3>>& rTris,
     // a barycentric grid per face, its spacing at most hausd (2 to 6
     // subdivisions), every sample within 0.9 hausd of the face's patch: the
     // margin covers the face between the samples
-    std::vector<Vec3>& pts = mEnvPoints;
-    std::vector<std::int32_t>& patch_of = mEnvPatchOf;
-    pts.clear();
-    patch_of.clear();
+    std::vector<EnvSample>& samples = mEnvSamples;
+    samples.clear();
     for (std::size_t f = 0; f < rTris.size(); ++f) {
         const auto& t = rTris[f];
         double lmax = 0.0;
         for (std::size_t i = 0; i < 3; ++i)
             lmax = std::max(lmax, detail::vec3_norm(detail::vec3_sub(t[(i + 1) % 3], t[i])));
         const int n = std::clamp(static_cast<int>(std::ceil(lmax / mHausd)), 2, 6);
+        const std::int32_t patch = rPatches[f];
         for (int i = 0; i <= n; ++i)
             for (int j = 0; i + j <= n; ++j) {
                 const double u = static_cast<double>(i) / n, v = static_cast<double>(j) / n;
                 const double w = 1.0 - u - v;
-                pts.push_back(detail::vec3_add(
+                const Vec3 p = detail::vec3_add(
                     detail::vec3_add(detail::vec3_scale(t[0], w), detail::vec3_scale(t[1], u)),
-                    detail::vec3_scale(t[2], v)));
-                patch_of.push_back(rPatches[f]);
+                    detail::vec3_scale(t[2], v));
+                EnvSample s{};
+                std::memcpy(s.mBits.data(), p.data(), sizeof(s.mBits));
+                s.mPatch = patch;
+                s.mPoint = p;
+                samples.push_back(s);
             }
     }
-    const auto hits = detail::query_surface_projections_filtered(
-        *mRefQuery, pts,
-        [&](std::size_t Q, std::int64_t T) {
-            return mRefPatch[static_cast<std::size_t>(T)] == patch_of[Q];
-        },
-        0.9 * mHausd);
-    for (const auto& h : hits)
-        if (!h.mFound)
+    std::sort(samples.begin(), samples.end());
+    samples.erase(std::unique(samples.begin(), samples.end()), samples.end());
+    const double max_d = 0.9 * mHausd;
+    std::int64_t hint = -1;
+    std::int32_t hint_patch = -1;
+    for (const EnvSample& s : samples) {
+        if (s.mPatch != hint_patch) {
+            hint = -1;
+            hint_patch = s.mPatch;
+        }
+        if (!detail::any_triangle_within_filtered(*mRefQuery, s.mPoint, max_d, mRefPatch.data(),
+                                                  s.mPatch, &hint))
             return false;
+    }
     return true;
 }
 
@@ -1584,7 +1626,7 @@ void AdvRemesher::CommitBoundaryCollapse(std::int64_t A, std::int64_t B) {
     mStore.BoundaryFacesOf(A, faces);
     for (const TriKey& k : faces) {
         const detail::TetBoundaryFace face = mStore.mBoundary.at(k);
-        mStore.mBoundary.erase(k);
+        mStore.EraseBoundaryFace(k);
         if (k[0] == B || k[1] == B || k[2] == B)
             continue;
         std::int64_t o[2] = {0, 0};
@@ -1592,7 +1634,7 @@ void AdvRemesher::CommitBoundaryCollapse(std::int64_t A, std::int64_t B) {
         for (const std::int64_t x : k)
             if (x != A)
                 o[i++] = x;
-        mStore.mBoundary.emplace(detail::tri_key(B, o[0], o[1]), face);
+        mStore.AddBoundaryFace(detail::tri_key(B, o[0], o[1]), face);
     }
     std::vector<std::int64_t> ring;
     mStore.VertexRing(A, ring);
@@ -1624,7 +1666,7 @@ bool AdvRemesher::StarValid(std::int64_t V, const Vec3& rP, double Floor) const 
         if (detail::tet_volume6(q[0], q[1], q[2], q[3]) <= mEpsVol6 ||
             !TetRemeshStore::Positive(q[0], q[1], q[2], q[3]))
             return false;
-        if (Quality(q[0], q[1], q[2], q[3]) < Floor)
+        if (QualityUnchecked(q[0], q[1], q[2], q[3]) < Floor)
             return false;
     }
     return true;
@@ -1638,10 +1680,10 @@ bool AdvRemesher::StarValid(std::int64_t V, const Vec3& rP, double Floor) const 
 // hausd of their patch.
 std::int64_t AdvRemesher::BoundarySmoothPass() {
     std::int64_t moved = 0;
-    std::vector<TriKey> faces;
+    std::vector<TriKey>& faces = mScratchFaces;
     std::vector<std::array<Vec3, 3>> new_faces;
     std::vector<std::int32_t> patches;
-    std::vector<std::int64_t> ring;
+    std::vector<std::int64_t>& ring = mScratchRingA;
     for (std::size_t v = 0; v < mStore.NumVertices(); ++v) {
         const std::int64_t V = static_cast<std::int64_t>(v);
         const TetVertexKind kind = mStore.Kind(V);
@@ -1654,7 +1696,8 @@ std::int64_t AdvRemesher::BoundarySmoothPass() {
         if (kind == TetVertexKind::Surface) {
             mStore.BoundaryFacesOf(V, faces);
             Vec3 normal{0.0, 0.0, 0.0}, mean{0.0, 0.0, 0.0};
-            std::vector<std::int64_t> nb;
+            std::vector<std::int64_t>& nb = mScratchNb;
+            nb.clear();
             for (const TriKey& k : faces) {
                 const auto o = mStore.OrientedFace(k);
                 normal = detail::vec3_add(
@@ -1680,7 +1723,8 @@ std::int64_t AdvRemesher::BoundarySmoothPass() {
         } else {
             const std::int32_t chain = mStore.mFeature[v];
             mStore.VertexRing(V, ring);
-            std::vector<double> s;
+            std::vector<double>& s = mScratchChainParams;
+            s.clear();
             for (const std::int64_t x : ring)
                 if (mStore.RidgeChain(V, x) == chain)
                     s.push_back(mStore.ChainParam(x, chain, param));
@@ -1696,12 +1740,19 @@ std::int64_t AdvRemesher::BoundarySmoothPass() {
         if (!MovedFaces(V, -1, target, new_faces, patches) || !InEnvelope(new_faces, patches))
             continue;
         mStore.BoundaryFacesOf(V, faces);
-        std::vector<std::int64_t> around;
+        std::vector<std::int64_t>& around = mScratchAround;
+        around.clear();
         for (const TriKey& k : faces)
             around.insert(around.end(), k.begin(), k.end());
         std::sort(around.begin(), around.end());
         around.erase(std::unique(around.begin(), around.end()), around.end());
-        if (!ReverseCovered(FaceGeometry(faces), new_faces, around, faces))
+        mScratchOldFaces.clear();
+        mScratchOldFaces.reserve(faces.size());
+        for (const TriKey& k : faces) {
+            const auto o = mStore.OrientedFace(k);
+            mScratchOldFaces.push_back({mStore.Point(o[0]), mStore.Point(o[1]), mStore.Point(o[2])});
+        }
+        if (!ReverseCovered(mScratchOldFaces, new_faces, around, faces))
             continue;
         mStore.SetPoint(V, target);
         if (kind == TetVertexKind::Ridge)
@@ -1793,50 +1844,87 @@ std::int64_t AdvRemesher::SmoothInteriorPass(bool Odt) {
     // Put back, in ascending order and until none is left, the moved vertices
     // of every tetrahedron the exact orient3d finds inverted, or flat where it
     // was not.
-    auto moved_vertex = [&](std::int64_t V) {
-        const std::size_t i = static_cast<std::size_t>(V) * 3;
-        return mStore.mXyz[i] != before[i] || mStore.mXyz[i + 1] != before[i + 1] ||
-               mStore.mXyz[i + 2] != before[i + 2];
-    };
-    for (bool again = true; again;) {
-        again = false;
-        for (std::size_t t = 0; t < mStore.NumTets(); ++t) {
-            if (!mStore.mTetAlive[t])
-                continue;
-            const TetCorners& c = mStore.mTets[t];
-            bool any_moved = false;
-            for (const std::int64_t v : c)
-                any_moved = any_moved || moved_vertex(v);
-            if (!any_moved)
-                continue;
-            const int sign = TetRemeshStore::OrientSign(mStore.Point(c[0]), mStore.Point(c[1]),
-                                                        mStore.Point(c[2]), mStore.Point(c[3]));
-            if (sign > 0)
-                continue;
-            if (sign == 0) {
-                TetCorners k = c;
-                std::sort(k.begin(), k.end());
-                if (std::binary_search(mFlatKeys.begin(), mFlatKeys.end(), k)) {
-                    // flat before too? only then may it stay flat
-                    const auto pb = [&](std::int64_t V) {
-                        const std::size_t i = static_cast<std::size_t>(V) * 3;
-                        return Vec3{before[i], before[i + 1], before[i + 2]};
-                    };
-                    if (TetRemeshStore::OrientSign(pb(c[0]), pb(c[1]), pb(c[2]), pb(c[3])) == 0)
-                        continue;
-                }
+    const std::size_t nt = mStore.NumTets();
+    const std::size_t nv = mStore.NumVertices();
+    std::vector<std::uint8_t> is_moved(nv, 0);
+    for (std::size_t v = 0; v < nv; ++v) {
+        const std::size_t i = v * 3;
+        is_moved[v] = (mStore.mXyz[i] != before[i] || mStore.mXyz[i + 1] != before[i + 1] ||
+                       mStore.mXyz[i + 2] != before[i + 2])
+                          ? 1
+                          : 0;
+    }
+    const auto tet_is_bad = [&](std::size_t t) -> bool {
+        if (!mStore.mTetAlive[t])
+            return false;
+        const TetCorners& c = mStore.mTets[t];
+        bool any_moved = false;
+        for (const std::int64_t v : c)
+            any_moved = any_moved || (is_moved[static_cast<std::size_t>(v)] != 0);
+        if (!any_moved)
+            return false;
+        const int sign = TetRemeshStore::OrientSign(mStore.Point(c[0]), mStore.Point(c[1]),
+                                                    mStore.Point(c[2]), mStore.Point(c[3]));
+        if (sign > 0)
+            return false;
+        if (sign == 0) {
+            TetCorners k = c;
+            std::sort(k.begin(), k.end());
+            if (std::binary_search(mFlatKeys.begin(), mFlatKeys.end(), k)) {
+                const auto pb = [&](std::int64_t V) {
+                    const std::size_t i = static_cast<std::size_t>(V) * 3;
+                    return Vec3{before[i], before[i + 1], before[i + 2]};
+                };
+                if (TetRemeshStore::OrientSign(pb(c[0]), pb(c[1]), pb(c[2]), pb(c[3])) == 0)
+                    return false;
             }
-            for (const std::int64_t v : c)
-                if (moved_vertex(v))
-                    for (std::size_t d = 0; d < 3; ++d)
-                        mStore.mXyz[static_cast<std::size_t>(v) * 3 + d] =
-                            before[static_cast<std::size_t>(v) * 3 + d];
-            again = true;
+        }
+        return true;
+    };
+    std::vector<std::uint8_t> first_bad(nt, 0);
+    parallel_for(nt, [&](std::size_t t) { first_bad[t] = tet_is_bad(t) ? 1 : 0; });
+    std::vector<std::uint8_t> v_reverted_this(nv, 0);
+    std::vector<std::int64_t> dirty_tets;
+    auto revert_tet = [&](std::size_t t) {
+        const TetCorners& c = mStore.mTets[t];
+        for (const std::int64_t v : c) {
+            const auto uv = static_cast<std::size_t>(v);
+            if (!is_moved[uv])
+                continue;
+            for (std::size_t d = 0; d < 3; ++d)
+                mStore.mXyz[uv * 3 + d] = before[uv * 3 + d];
+            is_moved[uv] = 0;
+            v_reverted_this[uv] = 1;
+            for (const std::int64_t nt_id : mStore.mVertexTets[uv])
+                dirty_tets.push_back(nt_id);
+        }
+    };
+    for (std::size_t t = 0; t < nt; ++t) {
+        if (!mStore.mTetAlive[t])
+            continue;
+        const TetCorners& c = mStore.mTets[t];
+        const bool touched =
+            v_reverted_this[static_cast<std::size_t>(c[0])] ||
+            v_reverted_this[static_cast<std::size_t>(c[1])] ||
+            v_reverted_this[static_cast<std::size_t>(c[2])] ||
+            v_reverted_this[static_cast<std::size_t>(c[3])];
+        if (touched ? tet_is_bad(t) : (first_bad[t] != 0))
+            revert_tet(t);
+    }
+    while (!dirty_tets.empty()) {
+        std::sort(dirty_tets.begin(), dirty_tets.end());
+        dirty_tets.erase(std::unique(dirty_tets.begin(), dirty_tets.end()), dirty_tets.end());
+        std::vector<std::int64_t> current;
+        current.swap(dirty_tets);
+        for (const std::int64_t t64 : current) {
+            const auto t = static_cast<std::size_t>(t64);
+            if (tet_is_bad(t))
+                revert_tet(t);
         }
     }
     std::int64_t moved = 0;
-    for (std::size_t v = 0; v < mStore.NumVertices(); ++v)
-        moved += moved_vertex(static_cast<std::int64_t>(v));
+    for (std::size_t v = 0; v < nv; ++v)
+        moved += is_moved[v];
     if (moved > 0)
         for (std::uint32_t& v : mVersion)
             ++v;
@@ -1863,7 +1951,10 @@ double AdvRemesher::StarAmips(std::int64_t V, const Vec3& rP, double& rMinQualit
             return std::numeric_limits<double>::infinity();
         }
         rMinQuality = std::min(rMinQuality, qual);
-        e += detail::tet_amips(q[0], q[1], q[2], q[3]);
+        if (mrOptions.mQualityMetric == AdaptVolumeQuality::MeanRatio)
+            e += 1.0 / qual;
+        else
+            e += detail::tet_amips(q[0], q[1], q[2], q[3]);
     }
     return e;
 }

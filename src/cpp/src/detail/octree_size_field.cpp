@@ -449,11 +449,19 @@ void octree_adaptive_refresh(AdaptiveOctree& rOctree, const OctreeFrame& rFrame,
                              const std::vector<std::int64_t>& rOrigin,
                              std::vector<std::vector<std::int32_t>> OldCand) {
     const LinearOctree& tree = rOctree.mTree;
-    std::vector<std::vector<std::int32_t>> cand(tree.Size());
+    const std::size_t n = tree.Size();
+    std::vector<std::vector<std::int32_t>> cand(n);
     parallel_for(
-        tree.Size(),
+        n,
         [&](std::size_t i) {
-            const auto& from = OldCand[static_cast<std::size_t>(rOrigin[i])];
+            const std::int64_t o = rOrigin[i];
+            const bool unsplit = (i == 0 || rOrigin[i - 1] != o) &&
+                                 (i + 1 == n || rOrigin[i + 1] != o);
+            if (unsplit) {
+                cand[i] = std::move(OldCand[static_cast<std::size_t>(o)]);
+                return;
+            }
+            const auto& from = OldCand[static_cast<std::size_t>(o)];
             const auto lo = tree.Lo(i);
             const std::int64_t s = tree.Span(i);
             for (std::int32_t p : from)
@@ -461,8 +469,8 @@ void octree_adaptive_refresh(AdaptiveOctree& rOctree, const OctreeFrame& rFrame,
                     cand[i].push_back(p);
         },
         64);
-    rOctree.mCut.assign(tree.Size(), 0);
-    for (std::size_t i = 0; i < tree.Size(); ++i)
+    rOctree.mCut.assign(n, 0);
+    for (std::size_t i = 0; i < n; ++i)
         rOctree.mCut[i] = !cand[i].empty();
     rOctree.mCand.swap(cand);
 }
