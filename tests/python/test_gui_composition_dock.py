@@ -135,6 +135,7 @@ def test_reusable_grid(qtbot, tmp_path):
 
 
 def test_chart_controls_and_missing_sources():
+    pytest.importorskip("matplotlib")
     from matplotlib.figure import Figure
     from meshioplusplus_gui.plot_composition import CHARTS, Composition
 
