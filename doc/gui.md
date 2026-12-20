@@ -371,7 +371,13 @@ A peak can move during a run. **Results → Envelope** finds the extreme at each
 
 **Reading limit statistics.** The count includes only values strictly above the limit. For a time series with a limit, use finite, strictly increasing times. The desktop interpolates linearly between consecutive finite samples for the first crossing and duration above the limit. A first observation already above the limit counts from its sample time. Missing intervals contribute to neither exposure nor observed duration. Check observed duration before interpreting a zero exposure.
 
-**Matching cases.** Use consistent units and a common mesh. The tool aligns unique imported IDs, falling back to positional order when both inputs lack IDs. Coordinates, fixed-width cell blocks and connectivity must agree after alignment. Map changed meshes separately before evaluating an envelope.
+**Matching cases.** Use consistent units and a common mesh. The tool aligns unique imported IDs, falling back to positional order when both inputs lack IDs. Coordinates, fixed-width cell blocks and connectivity must agree after alignment. Changed meshes require an explicit transfer choice.
+
+**Restart segments.** Choose the active reference mesh, then **Restart segments** to use all frames of the checked time series in list order. Keep the first or last frame at duplicate physical times. The desktop saves this choice and processes the surviving samples chronologically, counting overlapping timestamps once. The earliest surviving extreme wins a tie.
+
+**Transfer and coverage.** Choose barycentric transfer for nodal results or conservative overlap transfer for cell results. The selected scalar component is mapped to the reference mesh. Unsupported locations stay missing. Inspect the unmapped sample count per entity and the list of unmatched reference IDs per source in `result.envelope_info["sources"]`. The round-trip diagnostic gives the maximum absolute difference after mapping the field back to the original mesh, over finite pairs only. It measures lost detail and cannot bound the true solution error.
+
+Enter a reference ID and choose **Plot reference trace** to reread the surviving source frames with gaps at unsupported locations. Keep the original series open. For an interpolated extreme, **Open governing source** opens the contributing frame without assigning the reference ID to a different mesh. See the [travelling pulse example](../example/python/96_desktop_restart_envelope.ipynb).
 
 ```python
 result = session.envelope("point:Temperature", documents=["Inlet", "Centre", "Outlet"], limit=75)

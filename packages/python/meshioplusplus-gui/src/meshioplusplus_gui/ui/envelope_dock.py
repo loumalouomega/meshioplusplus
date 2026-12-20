@@ -54,6 +54,17 @@ class EnvelopeDock(QDockWidget):
         ):
             self.extreme.addItem(label, key)
         form.addRow("Extreme", self.extreme)
+        self.transfer = QComboBox()
+        self.transfer.setAccessibleName("Mesh transfer")
+        self.transfer.addItem("Exact mesh and IDs only", None)
+        self.transfer.addItem("Map nodes · barycentric", "barycentric")
+        self.transfer.addItem("Map cells · conservative", "conservative")
+        layout.addWidget(self.transfer)
+        self.restart = QComboBox()
+        self.restart.setAccessibleName("Duplicate restart times")
+        self.restart.addItem("Keep first frame at equal times", "first")
+        self.restart.addItem("Keep last frame at equal times", "last")
+        layout.addWidget(self.restart)
         self.limit = QLineEdit()
         self.limit.setPlaceholderText("Optional upper limit")
         layout.addWidget(self.limit)
@@ -79,6 +90,9 @@ class EnvelopeDock(QDockWidget):
         self.jump = QPushButton("Open governing source")
         self.jump.clicked.connect(self.open_source)
         layout.addWidget(self.jump)
+        self.trace = QPushButton("Plot reference trace")
+        self.trace.clicked.connect(self.plot_trace)
+        layout.addWidget(self.trace)
         layout.addStretch()
         self.entity.textChanged.connect(self.lookup)
         self.extreme.currentIndexChanged.connect(self.lookup)
@@ -86,7 +100,8 @@ class EnvelopeDock(QDockWidget):
         self.visibilityChanged.connect(self.refresh)
 
     def _mode(self):
-        self.cases.setVisible(self.mode.currentData() == "cases")
+        self.cases.setVisible(self.mode.currentData() in ("cases", "restart"))
+        self.restart.setVisible(self.mode.currentData() == "restart")
 
     def refresh(self, *_):
         if self.isHidden():
@@ -112,11 +127,15 @@ class EnvelopeDock(QDockWidget):
         previous = session.documents.get(self.last_envelope)
         self.back.setVisible(bool(not info and previous and previous.envelope_info))
         ready = bool(field and not rd.is_part(field))
-        for widget in (self.mode, self.build, self.limit):
+        for widget in (self.mode, self.build, self.limit, self.transfer):
             widget.setVisible(ready and not info)
         for widget in (self.entity, self.jump, self.ranking, self.rank_label):
             widget.setVisible(bool(info))
         self.cases.hide()
+        self.restart.hide()
+        self.trace.setVisible(
+            bool(info and all("time" in src for src in info["sources"]))
+        )
         self.notice.clear()
         if info:
             kind = "node" if info["field"].startswith("point:") else "cell"
@@ -124,6 +143,19 @@ class EnvelopeDock(QDockWidget):
             note = f"{label} · {len(info['sources'])} sources\nInspect a {kind} by ID or use Query."
             if info.get("limit") is not None:
                 note += f"\nLimit > {info['limit']:g}"
+            if info.get("restart"):
+                note += (
+                    f"\nEqual times keep {info['restart']} · first extreme wins ties"
+                )
+            if info.get("transfer"):
+                errors = [
+                    s["round_trip_max"]
+                    for s in info["sources"]
+                    if s.get("round_trip_max") is not None
+                ]
+                missing = sum(len(s.get("unmatched", [])) for s in info["sources"])
+                err = f"{max(errors):.5g}" if errors else "unavailable"
+                note += f"\n{info['transfer']} · {missing} unmapped samples · max round-trip error {err}"
             self.summary.setText(note)
             prefix = info["prefix"]
             for i, k in enumerate(EXTREMES):
@@ -137,12 +169,14 @@ class EnvelopeDock(QDockWidget):
             return
         self.summary.setText(
             rd.display_array_name(field, doc.view.component)
-            + "\nUse matching meshes and consistent units. The first source wins ties."
+            + "\nUse consistent units. Choose a map for remeshing. First source wins ties."
         )
         self.mode.clear()
         if doc.series is not None:
             self.mode.addItem(f"All {len(doc.series)} time steps", "series")
         self.mode.addItem("Open cases · current frames", "cases")
+        if doc.series is not None:
+            self.mode.addItem("Restart segments · all checked series", "restart")
         self.cases.clear()
         for name, other in session.documents.items():
             if field in other.field_names():
@@ -226,13 +260,19 @@ class EnvelopeDock(QDockWidget):
     def compute(self):
         doc = self.window.session.document()
         names = None
-        if self.mode.currentData() == "cases":
+        if self.mode.currentData() in ("cases", "restart"):
             names = [
                 self.cases.item(i).text()
                 for i in range(self.cases.count())
                 if self.cases.item(i).checkState() == Qt.Checked
             ]
-            if len(names) < 2:
+            if self.mode.currentData() == "restart":
+                names = [
+                    n
+                    for n in names
+                    if self.window.session.documents[n].series is not None
+                ]
+            elif len(names) < 2:
                 self.notice.setText("Select at least two cases with this field.")
                 return
         try:
@@ -252,6 +292,12 @@ class EnvelopeDock(QDockWidget):
                 documents=names,
                 show=self.extreme.currentData(),
                 limit=limit,
+                transfer=self.transfer.currentData(),
+                restart=(
+                    self.restart.currentData()
+                    if self.mode.currentData() == "restart"
+                    else None
+                ),
             ),
             background=True,
         )
@@ -289,6 +335,7 @@ class EnvelopeDock(QDockWidget):
         prefix = info["field"].split(":", 1)[0] + ":" + info["prefix"]
         for key, label in (
             ("samples", "Finite samples"),
+            ("unmapped_samples", "Unmapped samples"),
             ("above_limit", "Above limit"),
             ("duration_above", "Time above"),
             ("observed_duration", "Observed time"),
@@ -298,6 +345,8 @@ class EnvelopeDock(QDockWidget):
                 value = rd.field_values(doc.mesh, prefix + key)[1][idx]
                 if np.isfinite(value):
                     msg += f"\n{label}   {value:.7g}"
+        if result.get("transfer"):
+            msg += "\nInterpolated at reference location. Source IDs may differ."
         self.notice.setText(msg)
         case = self.window.session.documents.get(result["name"])
         available = (
@@ -308,6 +357,19 @@ class EnvelopeDock(QDockWidget):
         self.jump.setEnabled(bool(available))
         if not available:
             self.notice.setText(msg + "\nOriginal case or time series unavailable.")
+
+    def plot_trace(self):
+        try:
+            item = int(self.entity.text())
+        except ValueError:
+            self.notice.setText("Enter a reference ID")
+            return
+        self.window.run_command(
+            call_text(
+                "session", "envelope_trace", item, document=self.window.session.active
+            ),
+            background=True,
+        )
 
     def open_source(self):
         self.window.run_command(

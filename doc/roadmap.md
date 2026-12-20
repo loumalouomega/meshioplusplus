@@ -1468,13 +1468,6 @@ Take a revised CAD part through boundary checks, refinement and verification of 
   - **20.3.2** Overlay paired contact normals, gaps, penetrations and unmatched area (reusing core `find_interface` / `region_adjacency`) in a section view. Let a row create a named selection for repair and rerun checks after remeshing.
 - **Done when.** A unit cube with one unassigned side reports area 1, selecting that row highlights only that side, and flipping one contact partner identifies the reversed normal.
 
-### 20.4 Envelopes across restarts and remeshing **M**
-
-- **State today.** [Result envelopes](./gui.md#result-envelopes) (`envelope.py`: `aligned_values`, `reduce_frames`) stream matching meshes, track governing frames and exposure, and open the original source. `envelope.aligned_values` rejects mesh changes and exposure requires strictly increasing times.
-- **Steps.**
-  - **20.4.2** Require an explicit transfer map across remeshed segments (reusing core `interpolate` / `conservative_interpolate` / `transfer_operator`). Record unmatched entities and interpolation error. Resolve duplicate restart times with a saved ordering rule, preserve tie ordering and show the governing trace across segments with gaps at unmapped samples.
-- **Done when.** A travelling pulse on two mesh resolutions with an overlapping restart reproduces the peak time at mapped nodes, flags unsupported nodes and counts the overlapping interval once.
-
 ### 20.5 Section loads and equilibrium **L**
 
 - **State today.** `measurements.py` (`section_properties`) provides section geometry for a cut. A free-body diagram also needs integrated tractions and moments in a chosen frame.
@@ -1495,7 +1488,7 @@ Take a revised CAD part through boundary checks, refinement and verification of 
 
 See the [desktop workflow gallery](./gui-gallery.md) for the controls available today, including [workspace profiles and command discovery](./gui-gallery.md#group-1). The goal is to take a model from its first sketch to a reproducible engineering decision in the [native PySide application](./gui.md). A useful first exercise is a mounting plate with a loaded bore. Change the hole spacing, remesh only the affected area, rerun a recorded case and locate the element behind a changed stress peak. A second exercise follows a temperature sensor through a transient channel calculation.
 
-The engineering items above cover physical units, revision correspondence, coverage checks, remeshed envelopes, section equilibrium and result layers. Reuse those decisions, [convergence studies](./gui.md#track-mesh-convergence) and the [review packages](./gui.md#review-a-result-or-limit-occurrence) in the workflows below, which extend the current ribbon, CAD history, selection sets, playback, line probes, group histories and [measurement comparisons](./gui.md#compare-simulation-and-measurements). Effort estimates describe the proposed work. Release dates remain open.
+The engineering items above cover physical units, revision correspondence, coverage checks, section equilibrium and result layers. Reuse those decisions, [remeshed envelopes](./gui.md#result-envelopes), [convergence studies](./gui.md#track-mesh-convergence) and the [review packages](./gui.md#review-a-result-or-limit-occurrence) in the workflows below, which extend the current ribbon, CAD history, selection sets, playback, line probes, group histories and [measurement comparisons](./gui.md#compare-simulation-and-measurements). Effort estimates describe the proposed work. Release dates remain open.
 
 | Workflow | Open groups | First useful result |
 | --- | --- | --- |

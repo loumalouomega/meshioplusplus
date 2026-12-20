@@ -1265,10 +1265,12 @@ class Session:
         document=None,
         show="maximum",
         limit=None,
+        transfer=None,
+        restart=None,
     ):
         """Reduce a series or an ordered list of open cases into a new document."""
         from . import results_display as rd
-        from .envelope import EXTREMES, reduce_frames
+        from .envelope import EXTREMES, reduce_frames, restart_order
 
         if documents is not None:
             documents = list(documents)
@@ -1288,6 +1290,15 @@ class Session:
             total = len(cases)
             if len(set(documents)) != total:
                 raise ValueError("Select distinct cases")
+        if transfer and transfer != (
+            "barycentric" if field.startswith("point:") else "conservative"
+        ):
+            raise ValueError(
+                "Use barycentric transfer for nodes or conservative transfer for cells"
+            )
+        if restart is not None:
+            order = restart_order(cases, restart)
+            total = len(order)
         if total < 2:
             raise ValueError("An envelope needs at least two sources")
 
@@ -1295,6 +1306,15 @@ class Session:
             for i in range(total):
                 if self._cancel.is_cancelled:
                     raise mio.CancelledError("Envelope cancelled")
+                if restart is not None:
+                    time, case, step = order[i]
+                    actual, mesh = case.series[step]
+                    if float(actual) != time:
+                        raise ValueError("The source time changed")
+                    yield dict(
+                        name=case.name, id=case.doc_id, time=time, step=step
+                    ), mesh
+                    continue
                 case = reference if series else cases[i]
                 source = {"name": case.name, "id": case.doc_id}
                 if series:
@@ -1313,11 +1333,12 @@ class Session:
             field,
             component,
             limit,
-            series,
+            series or restart is not None,
             lambda i, name: self._on_progress(
                 i / total, f"Envelope {i}/{total} · {name}"
             ),
             lambda: self._cancel.is_cancelled,
+            transfer,
         )
         mesh = _bare_copy(reference.mesh, rd)
         assoc, bare = field.split(":", 1)
@@ -1331,6 +1352,8 @@ class Session:
             prefix=prefix,
             sources=sources,
             limit=limit,
+            transfer=transfer,
+            restart=restart,
         )
         for case in cases:
             case.view.visible = False
@@ -1342,7 +1365,7 @@ class Session:
     ):
         """Look up a governing case and optionally focus the original result."""
         from . import results_display as rd
-        from .envelope import EXTREMES, aligned_values
+        from .envelope import EXTREMES, recorded_values, source_mesh
 
         doc = self._require(document)
         info = doc.envelope_info
@@ -1358,19 +1381,10 @@ class Session:
         source = info["sources"][number - 1]
         value = float(rd.field_values(doc.mesh, key)[1][idx])
         if open_source:
-            case = self.documents.get(source["name"])
-            if case is None or case.doc_id != source["id"]:
-                raise ValueError("The original document is no longer open")
-            mesh = case.mesh
-            if "step" in source:
-                if case.series is None:
-                    raise ValueError(
-                        "This project stores a snapshot. Rebuild the envelope from the original series."
-                    )
-                time, mesh = case.series[source["step"]]
-                if float(time) != source["time"]:
-                    raise ValueError("The source time changed")
-            current = aligned_values(doc.mesh, mesh, field, info["component"])[idx]
+            case, mesh = source_mesh(self, source)
+            current = recorded_values(
+                doc.mesh, mesh, field, info["component"], source.get("transfer")
+            )[idx]
             if current != value:
                 raise ValueError("The source value changed. Rebuild the envelope.")
             if "step" in source:
@@ -1380,8 +1394,56 @@ class Session:
             self.set_view(
                 color_by=field, component=info["component"], field_filter=None
             )
-            self.find(entity, entity_id)
+            if not source.get("transfer"):
+                self.find(entity, entity_id)
         return dict(source, number=number, value=value)
+
+    def envelope_trace(self, entity_id, document=None):
+        """Re-read one reference entity on the saved clock, preserving unmapped gaps."""
+        from . import results_display as rd
+        from .envelope import recorded_values, source_mesh
+
+        doc = self._require(document)
+        info = doc.envelope_info
+        if not info or not all("time" in src for src in info["sources"]):
+            raise ValueError("Select an envelope with timed sources")
+        field = info["field"]
+        entity = "node" if field.startswith("point:") else "cell"
+        idx = rd.index_of_id(doc.mesh, entity, entity_id)
+        trace = dict(
+            document=doc.name,
+            field=field,
+            component=info["component"],
+            entity=entity,
+            id=entity_id,
+            label=f"{doc.name} · {entity} {entity_id} · {rd.display_array_name(field, info['component'])}",
+            times=[],
+            values=[],
+            segments=[],
+        )
+
+        def collect():
+            sources = info["sources"]
+            for i, source in enumerate(sources):
+                if self._cancel.is_cancelled:
+                    raise mio.CancelledError("Trace cancelled")
+                self._on_progress(i / len(sources), source["name"])
+                _, mesh = source_mesh(self, source)
+                value = recorded_values(
+                    doc.mesh, mesh, field, info["component"], source.get("transfer")
+                )[idx]
+                trace["values"].append(float(value))
+                trace["times"].append(source["time"])
+                trace["segments"].append(source["name"])
+
+        self._run(collect)
+        doc.histories[:] = [
+            c for c in doc.histories if c.get("label") != trace["label"]
+        ]
+        doc.histories.append(trace)
+        self.profiles_modified = True
+        self._emit("probe", doc.name)
+        return trace
 
     def time_history(
         self,
