@@ -18,6 +18,7 @@
 // System includes
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -201,7 +202,7 @@ std::int64_t hexfit_star_repair(const HexMesh& rMesh, std::vector<std::uint8_t>&
                 std::uint64_t stack = bit;
                 visited |= bit;
                 while (stack != 0) {
-                    const auto u = static_cast<std::size_t>(__builtin_ctzll(stack));
+                    const auto u = static_cast<std::size_t>(std::countr_zero(stack));
                     stack &= stack - 1;
                     for (std::size_t w : link[u]) {
                         const std::uint64_t wb = std::uint64_t{1} << w;
