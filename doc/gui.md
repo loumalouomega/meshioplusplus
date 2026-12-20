@@ -712,7 +712,7 @@ The workspace remembers completed steps. **Remove tutorial data** removes only m
 
 **Sample gallery** includes three closed-form examples and two bundled CalculiX 2.23 recordings. The heat transfer example opens the first increment at time 0.5 with temperature and flux. The static cantilever includes displacement, stress and strain. The **Source** column identifies each recording. Choose **Open**, **Verify the open copy** or **Reset to the original**. Reset discards edits to that sample. See the [offline examples notebook](../example/python/93_desktop_offline_examples.ipynb).
 
-The release workflow downloads each packaged GUI on a fresh Linux x86-64, macOS arm64 or Windows x86-64 runner. It extracts the archive into a path with spaces, checks launch permissions, opens a fresh window, loads the pipeline vocabulary and a CAD icon, and saves and reopens a linked heat-transfer study. It also checks that missing CadQuery disables solid creation while mesh tools remain available.
+The release workflow downloads each packaged GUI on a fresh Linux x86-64, macOS arm64 or Windows x86-64 runner. It extracts the archive into a path with spaces, checks launch permissions, opens a fresh window, loads the pipeline vocabulary and a CAD icon, and saves and reopens a linked heat-transfer study. It also checks that missing CadQuery disables solid creation while mesh tools remain available. The offscreen check verifies the VTK grid and temperature array without drawing to a GPU or generating a project thumbnail.
 
 **Help → Diagnostic bundle…** previews versions, rendering information and command counts before writing a ZIP. The optional command log redacts home folders. The bundle excludes model files and project data.
 

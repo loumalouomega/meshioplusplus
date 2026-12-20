@@ -154,6 +154,7 @@ class MainWindow(QMainWindow):
         *,
         persist_workspace: bool = False,
         safe_mode: bool = False,
+        render_window=None,
     ):
         super().__init__()
         self.setWindowTitle("meshio++")
@@ -189,7 +190,7 @@ class MainWindow(QMainWindow):
         self._bridge.finished.connect(self._on_finished)
         self.session.subscribe(lambda event, name: self._bridge.event.emit(event, name))
 
-        self.vtk_widget = QVTKRenderWindowInteractor(self)
+        self.vtk_widget = QVTKRenderWindowInteractor(self, rw=render_window)
         self.vtk_widget.setAccessibleName("3D mesh viewport")
         self.scene = Scene(self.session)
         self.scene.overlay_changed = self.vtk_widget.update

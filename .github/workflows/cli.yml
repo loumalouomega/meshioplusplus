@@ -527,19 +527,26 @@ jobs:
           work = root / "Fresh study"
           work.mkdir()
           macro = work / "Check desktop.py"
-          macro.write_text('''import gzip
+          macro.write_text('''import faulthandler
+          import gzip
           from importlib.resources import files
           from importlib.util import find_spec
           from pathlib import Path
           from PySide6.QtWidgets import QApplication
+          from vtkmodules.vtkRenderingOpenGL2 import vtkGenericOpenGLRenderWindow
           from meshioplusplus_gui import gallery
           from meshioplusplus_gui.operations import pipeline_steps
           from meshioplusplus_gui.session import Session
           from meshioplusplus_gui.ui.appearance import icon
           from meshioplusplus_gui.ui.main_window import MainWindow
 
+          faulthandler.enable()
           app = QApplication([])
-          window = MainWindow(persist_workspace=False)
+          # Offscreen Qt has no native Cocoa or Win32 OpenGL surface. Keep
+          # the real interactor and scene, but do not submit GPU draws.
+          viewport = vtkGenericOpenGLRenderWindow()
+          viewport.SetReadyForRendering(False)
+          window = MainWindow(persist_workspace=False, render_window=viewport)
           window.show()
           app.processEvents()
           assert window.isVisible()
@@ -558,6 +565,11 @@ jobs:
           window.session.set_view(color_by="point:NDTEMP")
           app.processEvents()
           assert window.commands["clean"].isEnabled()
+          grid = window.scene.grid()
+          assert grid.GetNumberOfPoints() > 0 and grid.GetNumberOfCells() > 0
+          assert grid.GetPointData().HasArray("NDTEMP")
+          # Project thumbnails require a readable framebuffer.
+          window.session.screenshot_provider = None
           window.session.save_project("Example project", portable=False)
           restored = Session()
           assert restored.open_project("Example project").intact

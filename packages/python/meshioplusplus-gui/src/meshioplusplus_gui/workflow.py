@@ -56,7 +56,8 @@ def result_digest(mesh):
         digest.update(str(group).encode())
         for name, data in sorted(fields.items()):
             digest.update(name.encode())
-            for values in (data if isinstance(data, list) else [data]):
+            blocks = data if isinstance(data, list) else [data]
+            for values in blocks:
                 array = np.ascontiguousarray(values)
                 digest.update(str((array.dtype, array.shape)).encode())
                 digest.update(
