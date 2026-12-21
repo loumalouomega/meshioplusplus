@@ -1676,3 +1676,89 @@ def to_dolfinx(mesh, **kwargs):
         "communicator and a VTK->basix node-ordering permutation, and is "
         "conda/apt-only so it can never be a pip extra",
     )
+
+
+# --------------------------------------------------------------------------- #
+# Upstream meshio bridge (roadmap 4.24.2)                                     #
+# --------------------------------------------------------------------------- #
+def has_meshio() -> bool:
+    """Return True if upstream ``meshio`` is importable."""
+    return _importable("meshio")
+
+
+def _to_meshio_payload(mesh, *, copy: bool = False) -> dict:
+    """Build plain-NumPy arguments for ``meshio.Mesh(...)`` without importing ``meshio``."""
+    import numpy as np
+
+    pts = np.array(mesh.points, copy=copy)
+    cells = [(b.type, np.array(b.data, copy=copy)) for b in mesh.cells]
+    point_data = {k: np.array(v, copy=copy) for k, v in (mesh.point_data or {}).items()}
+    cell_data = {
+        k: [np.array(a, copy=copy) for a in v]
+        for k, v in (mesh.cell_data or {}).items()
+    }
+    point_sets = {k: np.array(v, copy=copy) for k, v in (mesh.point_sets or {}).items()}
+    cell_sets = {
+        k: [np.array(a, copy=copy) for a in v]
+        for k, v in (mesh.cell_sets or {}).items()
+    }
+    field_data = {k: np.array(v, copy=copy) for k, v in (mesh.field_data or {}).items()}
+    return {
+        "points": pts,
+        "cells": cells,
+        "point_data": point_data,
+        "cell_data": cell_data,
+        "point_sets": point_sets,
+        "cell_sets": cell_sets,
+        "field_data": field_data,
+    }
+
+
+def _from_meshio_payload(obj, *, copy: bool = False):
+    """Build a ``meshioplusplus.Mesh`` from any object with upstream ``meshio.Mesh`` attributes."""
+    import numpy as np
+
+    from ._mesh import Mesh
+
+    pts = np.array(obj.points, copy=copy)
+    cells = [(b.type, np.array(b.data, copy=copy)) for b in obj.cells]
+    point_data = {
+        k: np.array(v, copy=copy)
+        for k, v in (getattr(obj, "point_data", None) or {}).items()
+    }
+    cell_data = {
+        k: [np.array(a, copy=copy) for a in v]
+        for k, v in (getattr(obj, "cell_data", None) or {}).items()
+    }
+    point_sets = {
+        k: np.array(v, copy=copy)
+        for k, v in (getattr(obj, "point_sets", None) or {}).items()
+    }
+    cell_sets = {
+        k: [np.array(a, copy=copy) for a in v]
+        for k, v in (getattr(obj, "cell_sets", None) or {}).items()
+    }
+    field_data = {
+        k: np.array(v, copy=copy)
+        for k, v in (getattr(obj, "field_data", None) or {}).items()
+    }
+    return Mesh(
+        pts,
+        cells,
+        point_data=point_data,
+        cell_data=cell_data,
+        point_sets=point_sets,
+        cell_sets=cell_sets,
+        field_data=field_data,
+    )
+
+
+def to_meshio(mesh, *, copy: bool = False):
+    """Convert a meshio++ ``Mesh`` to an upstream ``meshio.Mesh``."""
+    meshio = _require("meshio", "meshio", "to_meshio")
+    return meshio.Mesh(**_to_meshio_payload(mesh, copy=copy))
+
+
+def from_meshio(obj, *, copy: bool = False):
+    """Convert an upstream ``meshio.Mesh`` into a meshio++ ``Mesh``."""
+    return _from_meshio_payload(obj, copy=copy)

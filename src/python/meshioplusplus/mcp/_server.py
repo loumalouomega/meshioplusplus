@@ -77,6 +77,23 @@ def _forward(target):
     return decorate
 
 
+def _tool_annotations(fn):
+    """Derive MCP ``ToolAnnotations`` from a wrapper's parameter names.
+
+    Tools with an ``output_path``/``out_path`` parameter overwrite files on
+    disk (``destructiveHint=True``, ``readOnlyHint=False``); tools without one
+    are read-only inspections (``readOnlyHint=True``, ``destructiveHint=False``).
+    Returns ``None`` when the installed ``mcp`` SDK predates ``ToolAnnotations``.
+    """
+    try:
+        from mcp.types import ToolAnnotations
+    except ImportError:
+        return None
+    params = set(inspect.signature(fn).parameters)
+    writes = bool(params & {"output_path", "out_path"})
+    return ToolAnnotations(readOnlyHint=not writes, destructiveHint=writes)
+
+
 def create_server(root: Optional[str] = None, host: Optional[str] = None) -> FastMCP:
     """Build the MCP server with every tool and resource registered.
 
@@ -92,6 +109,20 @@ def create_server(root: Optional[str] = None, host: Optional[str] = None) -> Fas
     kwargs = {"host": host} if host is not None and _HOST_IN_CTOR else {}
     server = FastMCP("meshioplusplus", instructions=_INSTRUCTIONS, **kwargs)
     server._meshioplusplus_host = host
+    orig_tool = server.tool
+
+    def _annotated_tool(*targs, **tkwargs):
+        def _wrap(fn):
+            kw = dict(tkwargs)
+            if "annotations" not in kw:
+                ann = _tool_annotations(fn)
+                if ann is not None:
+                    kw["annotations"] = ann
+            return orig_tool(*targs, **kw)(fn)
+
+        return _wrap
+
+    server.tool = _annotated_tool
     _register_inspection(server)
     _register_conversion(server)
     _register_operations(server)

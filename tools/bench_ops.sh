@@ -14,37 +14,69 @@
 # on every backend and thread count (roadmap §3: the determinism check). With
 # BASELINE=<earlier.csv> set, the digests must also equal that file's, which is
 # how a change that must not alter output proves it.
+# With `MESH_BACKENDS="MESHIO NATIVE KRATOS"` set, builds one tree per
+# (mesh_backend, parallel_backend) at build/bench-ops-<mesh>-<parallel>,
+# prepends a `mesh_backend` column to the CSV, and checks digests across every
+# mesh backend as well as parallel backend and thread count (roadmap 3.28.1).
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(dirname -- "$HERE")
 OUT=${1:-benchmark/results_ops.csv}
 BACKENDS=${2:-"SEQ OPENMP THREADS TBB"}
 THREADS=${3:-"1 2 4 8"}
+MESH_BACKENDS=${MESH_BACKENDS:-""}
 shift $(( $# > 3 ? 3 : $# ))
 [ "${1:-}" = "--" ] && shift
 : > "$OUT.tmp"
 header=""
-for b in $BACKENDS; do
-    tree="$ROOT/build/bench-ops-$(echo "$b" | tr '[:upper:]' '[:lower:]')"
-    if ! cmake -S "$ROOT" -B "$tree" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-        -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF -DMESHIOPLUSPLUS_BUILD_BENCHMARKS=ON \
-        -DMESHIOPLUSPLUS_PARALLEL_BACKEND="$b" -DMESHIOPLUSPLUS_WITH_HDF5=OFF \
-        -DMESHIOPLUSPLUS_WITH_NETCDF=OFF > "$tree.configure.log" 2>&1; then
-        echo "skip $b: configure failed (see $tree.configure.log)" >&2
-        continue
-    fi
-    cmake --build "$tree" --target meshioplusplus_bench_ops
-    sweep=$THREADS
-    [ "$b" = SEQ ] && sweep=1
-    for t in $sweep; do
-        echo "== $b, $t thread(s)" >&2
-        OMP_NUM_THREADS=$t MESHIOPLUSPLUS_NUM_THREADS=$t "$tree/meshioplusplus_bench_ops" "$@" > "$OUT.run"
-        if [ -z "$header" ]; then
-            header=$(head -1 "$OUT.run")
-            echo "$header" >> "$OUT.tmp"
+if [ -n "$MESH_BACKENDS" ]; then
+    mesh_list=$MESH_BACKENDS
+    with_mesh_col=1
+else
+    mesh_list="DEFAULT"
+    with_mesh_col=0
+fi
+for m in $mesh_list; do
+    ml=$(echo "$m" | tr '[:upper:]' '[:lower:]')
+    for b in $BACKENDS; do
+        bl=$(echo "$b" | tr '[:upper:]' '[:lower:]')
+        if [ "$with_mesh_col" -eq 1 ]; then
+            tree="$ROOT/build/bench-ops-$ml-$bl"
+            mesh_flag="-DMESHIOPLUSPLUS_MESH_BACKEND=$m"
+        else
+            tree="$ROOT/build/bench-ops-$bl"
+            mesh_flag=""
         fi
-        tail -n +2 "$OUT.run" >> "$OUT.tmp"
+        # shellcheck disable=SC2086
+        if ! cmake -S "$ROOT" -B "$tree" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF -DMESHIOPLUSPLUS_BUILD_BENCHMARKS=ON \
+            -DMESHIOPLUSPLUS_PARALLEL_BACKEND="$b" $mesh_flag \
+            -DMESHIOPLUSPLUS_WITH_HDF5=OFF \
+            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF > "$tree.configure.log" 2>&1; then
+            echo "skip $m/$b: configure failed (see $tree.configure.log)" >&2
+            continue
+        fi
+        cmake --build "$tree" --target meshioplusplus_bench_ops
+        sweep=$THREADS
+        [ "$b" = SEQ ] && sweep=1
+        for t in $sweep; do
+            echo "== $m/$b, $t thread(s)" >&2
+            OMP_NUM_THREADS=$t MESHIOPLUSPLUS_NUM_THREADS=$t "$tree/meshioplusplus_bench_ops" "$@" > "$OUT.run"
+            if [ -z "$header" ]; then
+                header=$(head -1 "$OUT.run")
+                if [ "$with_mesh_col" -eq 1 ]; then
+                    echo "mesh_backend,$header" >> "$OUT.tmp"
+                else
+                    echo "$header" >> "$OUT.tmp"
+                fi
+            fi
+            if [ "$with_mesh_col" -eq 1 ]; then
+                tail -n +2 "$OUT.run" | sed "s/^/$m,/" >> "$OUT.tmp"
+            else
+                tail -n +2 "$OUT.run" >> "$OUT.tmp"
+            fi
+        done
     done
 done
 rm -f "$OUT.run"
@@ -55,19 +87,23 @@ echo "wrote $OUT" >&2
 # and, with BASELINE, the same digest as the earlier run. Rows without a
 # digest (no --hash) are not checked.
 status=0
-awk -F, -v base="${BASELINE:-}" '
+awk -F, -v base="${BASELINE:-}" -v off="$with_mesh_col" '
     FNR == 1 { next }
-    FILENAME == base { if ($7 != "") ref[$3 "," $4] = $7; next }
-    $7 == "" { next }
     {
-        key = $3 "," $4
-        if (!(key in seen)) { seen[key] = $7; who[key] = $1 "/" $2 }
-        else if (seen[key] != $7) {
-            printf "DIGEST MISMATCH %s: %s at %s, %s at %s/%s\n", key, seen[key], who[key], $7, $1, $2
+        dc = 7 + off; oc = 3 + off; cc = 4 + off
+        who_s = off ? ($1 "/" $2 "/" $3) : ($1 "/" $2)
+    }
+    FILENAME == base { if ($dc != "") ref[$oc "," $cc] = $dc; next }
+    $dc == "" { next }
+    {
+        key = $oc "," $cc
+        if (!(key in seen)) { seen[key] = $dc; who[key] = who_s }
+        else if (seen[key] != $dc) {
+            printf "DIGEST MISMATCH %s: %s at %s, %s at %s\n", key, seen[key], who[key], $dc, who_s
             bad = 1
         }
-        if (base != "" && (key in ref) && ref[key] != $7) {
-            printf "BASELINE MISMATCH %s: %s now at %s/%s, %s in %s\n", key, $7, $1, $2, ref[key], base
+        if (base != "" && (key in ref) && ref[key] != $dc) {
+            printf "BASELINE MISMATCH %s: %s now at %s, %s in %s\n", key, $dc, who_s, ref[key], base
             bad = 1
         }
     }

@@ -161,3 +161,26 @@ jobs:
           pip install .
       - name: Run upstream meshio test suite against meshio++
         run: python3 tools/run_upstream_meshio_tests.py
+
+  # --------------------------------------------------------------------------
+  # Mesh-backend digest parity (roadmap 3.28.3)
+  # --------------------------------------------------------------------------
+  mesh-backends:
+    name: Mesh-backend digest parity (MESHIO, NATIVE, KRATOS)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build zlib1g-dev libomp-dev
+      - name: Compare tier S digests across mesh backends
+        env:
+          MESH_BACKENDS: "MESHIO NATIVE KRATOS"
+          CMAKE_BUILD_PARALLEL_LEVEL: "2"
+        run: tools/bench_ops.sh /tmp/mesh_backends_S.csv "SEQ" "1" -- --hash --tier S --runs 1
