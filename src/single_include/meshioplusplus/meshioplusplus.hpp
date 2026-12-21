@@ -63180,8 +63180,8 @@ inline void append_cell_block_copy(Mesh& rOut, const TBlockView& rBlock) {
         } else {
             std::vector<std::vector<std::int64_t>> rows(rBlock.NumCells());
             for (std::size_t r = 0; r < rBlock.NumCells(); ++r) {
-                const auto* pRow = rBlock.Row(r);
-                rows[r].assign(pRow, pRow + rBlock.RowSize(r));
+                const auto* row = rBlock.Row(r);
+                rows[r].assign(row, row + rBlock.RowSize(r));
             }
             rOut.AddPolygonBlock(rBlock.Type(), rows);
         }
@@ -63197,9 +63197,9 @@ inline Region remap_point_region_inverse(const Region& rRegion,
                                          const std::vector<std::int64_t>& rInverse) {
     const std::size_t n = rInverse.size();
     std::vector<std::int64_t> mapped;
-    const std::int64_t* pEntries = rRegion.Entries();
+    const std::int64_t* entries = rRegion.Entries();
     for (std::size_t e = 0; e < rRegion.NumEntries(); ++e) {
-        const std::int64_t p = pEntries[e];
+        const std::int64_t p = entries[e];
         if (p >= 0 && static_cast<std::size_t>(p) < n &&
             rInverse[static_cast<std::size_t>(p)] >= 0) {
             mapped.push_back(rInverse[static_cast<std::size_t>(p)]);
@@ -63207,7 +63207,7 @@ inline Region remap_point_region_inverse(const Region& rRegion,
     }
     NDArray arr = NDArray::Uninit(DType::Int64, {mapped.size()});
     std::copy(mapped.begin(), mapped.end(), arr.As<std::int64_t>());
-    return Region(rRegion.mName, RegionKind::Point, rRegion.mDim, rRegion.mTag, std::move(arr));
+    return {rRegion.mName, RegionKind::Point, rRegion.mDim, rRegion.mTag, std::move(arr)};
 }
 
 }  // namespace meshioplusplus::detail
