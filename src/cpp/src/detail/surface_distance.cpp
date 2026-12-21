@@ -35,6 +35,7 @@
 
 // Project includes
 #include "meshioplusplus/detail/surface_distance.hpp"
+#include "always_inline.hpp"
 #include "surface_distance_internal.hpp"
 #include "surface_distance_chunk.hpp"
 #include "meshioplusplus/cell_type.hpp"
@@ -483,7 +484,7 @@ void sd_report_probes(const char* pWhat) {
 // axis's gap of 2^-40 of the magnitudes involved: far more than the rounding
 // of the gap and of the triangle distances it is compared with. A non-finite
 // gap bounds nothing.
-double sd_box_lb2(const Vec3& rLo, const Vec3& rHi, const Vec3& rQ) {
+MIO_ALWAYS_INLINE double sd_box_lb2(const Vec3& rLo, const Vec3& rHi, const Vec3& rQ) {
     double sum = 0.0;
     for (std::size_t a = 0; a < 3; ++a) {
         double gap = rLo[a] - rQ[a] > rQ[a] - rHi[a] ? rLo[a] - rQ[a] : rQ[a] - rHi[a];
