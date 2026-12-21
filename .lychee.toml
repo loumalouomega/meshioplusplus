@@ -29,4 +29,5 @@ fallback_extensions = ["md"]
 # doc/public/images/x.png; offline, lychee resolves it against doc/.
 remap = [
   "^file://(.*)/doc/(images|diagrams|viewer|benchmarks)/(.*)$ file://$1/doc/public/$2/$3",
+  "^file://(.*)/doc/pipeline\\.schema\\.json$ file://$1/doc/public/pipeline.schema.json",
 ]

@@ -2,6 +2,19 @@
 
 <!-- What changes and why. Cover the whole branch, not just the last commit: group by theme (behaviour changes, benchmarks and tooling, decisions and docs). -->
 
+## Related issues
+
+<!-- Link related issues or roadmap items (e.g., Fixes #123, Closes roadmap 3.34). -->
+
+## Type of change
+
+- [ ] Bug fix
+- [ ] New feature / format / operation
+- [ ] Refactor / cleanup
+- [ ] Performance improvement
+- [ ] CI / tooling / packaging
+- [ ] Documentation
+
 ## Changes
 
 <!-- Group every change by theme; read `git log --oneline <base>..HEAD` and `git diff --stat <base>..HEAD` first. -->

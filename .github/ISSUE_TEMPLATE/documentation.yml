@@ -1,0 +1,26 @@
+name: Documentation
+description: Report missing, unclear, or outdated documentation or examples.
+title: "[DOCS]: "
+labels: ["documentation", "Needs triage"]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Page or URL
+      description: Link to the documentation page, notebook, or README section.
+      placeholder: doc/formats.md
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What needs to be improved?
+      description: Describe what is wrong, missing, confusing, or out of date.
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to submit a PR to fix this.
