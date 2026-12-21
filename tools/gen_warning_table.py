@@ -32,7 +32,7 @@ _CPP_PATTERNS = (
     ("log::warn", re.compile(r'\blog::warn\(\s*"([^"\\]*(?:\\.[^"\\]*)*)')),
 )
 _PY_PATTERN = re.compile(
-    r'\bwarnings\.warn\(\s*(?:f|r|rf|fr)?(["\'])((?:\\.|(?!\1).)*?)(?:\1|\{)'
+    r'\bwarnings\.warn\(\s*(?:f|r|rf|fr)?(["\'])((?:\\.|(?!\1)[^\\\n])*?)(?:\1|\{)'
 )
 
 
