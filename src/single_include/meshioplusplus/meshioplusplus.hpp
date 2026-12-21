@@ -307653,9 +307653,11 @@ std::vector<std::uint8_t> octm_blocked(const detail::OctreeMeshSetup& rS,
     const double fine = rS.mFrame.Fine();
     const double margin = 1e-6 * fine;
     const std::size_t nl = rTree.Size();
-    std::vector<std::uint8_t> blocked(nl, 0);
     if (nl == 0)
-        return blocked;
+        return {};
+    // std::atomic<uint8_t> rather than std::atomic_ref: libc++ only has the latter from
+    // version 19; the array is value-initialised to 0.
+    std::vector<std::atomic<std::uint8_t>> blocked(nl);
     const std::int64_t root_span = std::int64_t{1} << rTree.mMaxLevel;
     const std::uint64_t root_vol = static_cast<std::uint64_t>(root_span) *
                                    static_cast<std::uint64_t>(root_span) *
@@ -307710,8 +307712,7 @@ std::vector<std::uint8_t> octm_blocked(const detail::OctreeMeshSetup& rS,
                 stack.pop_back();
                 if (cube.mEnd - cube.mBegin == 1) {
                     const std::size_t j = cube.mBegin;
-                    if (std::atomic_ref<std::uint8_t>(blocked[j]).load(std::memory_order_relaxed) !=
-                        0)
+                    if (blocked[j].load(std::memory_order_relaxed) != 0)
                         continue;
                     const auto jl = rTree.Lo(j);
                     const std::int64_t span = rTree.Span(j);
@@ -307723,8 +307724,7 @@ std::vector<std::uint8_t> octm_blocked(const detail::OctreeMeshSetup& rS,
                             (static_cast<double>(jl[k]) + 0.5 * static_cast<double>(span)) * fine;
                     }
                     if (tri_box_overlap(centre, half, a, b, c))
-                        std::atomic_ref<std::uint8_t>(blocked[j])
-                            .fetch_or(std::uint8_t{1}, std::memory_order_relaxed);
+                        blocked[j].fetch_or(std::uint8_t{1}, std::memory_order_relaxed);
                     continue;
                 }
                 const std::int64_t hs = cube.mSpan / 2;
@@ -307753,7 +307753,10 @@ std::vector<std::uint8_t> octm_blocked(const detail::OctreeMeshSetup& rS,
             }
         },
         16);
-    return blocked;
+    std::vector<std::uint8_t> out(nl);
+    for (std::size_t j = 0; j < nl; ++j)
+        out[j] = blocked[j].load(std::memory_order_relaxed);
+    return out;
 }
 
 // The union-find root of leaf `I`, compressing the path.
