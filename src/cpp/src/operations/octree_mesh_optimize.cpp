@@ -328,20 +328,20 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
                         hi_bb[d] = std::max(hi_bb[d], v);
                     }
             }
-            const double L = std::sqrt((hi_bb[0] - lo_bb[0]) * (hi_bb[0] - lo_bb[0]) +
-                                       (hi_bb[1] - lo_bb[1]) * (hi_bb[1] - lo_bb[1]) +
-                                       (hi_bb[2] - lo_bb[2]) * (hi_bb[2] - lo_bb[2]));
-            const double eps_len = (L > 0.0 ? L : 1.0) * 1e-14;
-            const double eps_vol6 = (L > 0.0 ? L * L * L : 1.0) * 1e-14;
-            constexpr double kMinImprovement = 1e-6;
+            const double box_diag = std::sqrt((hi_bb[0] - lo_bb[0]) * (hi_bb[0] - lo_bb[0]) +
+                                              (hi_bb[1] - lo_bb[1]) * (hi_bb[1] - lo_bb[1]) +
+                                              (hi_bb[2] - lo_bb[2]) * (hi_bb[2] - lo_bb[2]));
+            const double eps_len = (box_diag > 0.0 ? box_diag : 1.0) * 1e-14;
+            const double eps_vol6 = (box_diag > 0.0 ? box_diag * box_diag * box_diag : 1.0) * 1e-14;
+            constexpr double min_improvement = 1e-6;
             const auto quality = [&](const TetFlipTet& t) {
                 return tet_flip_quality_tet(xyz, t, eps_len);
             };
             std::vector<TetFlipTet> flipped = tets;
             const std::int64_t n23 =
-                tet_flip_pass_23(xyz, flipped, kMinImprovement, eps_vol6, quality);
+                tet_flip_pass_23(xyz, flipped, min_improvement, eps_vol6, quality);
             const std::int64_t n32 =
-                tet_flip_pass_32(xyz, flipped, kMinImprovement, eps_len, eps_vol6);
+                tet_flip_pass_32(xyz, flipped, min_improvement, eps_len, eps_vol6);
             const std::int64_t nflips = n23 + n32;
             if (nflips > 0) {
                 double now = 0.0;

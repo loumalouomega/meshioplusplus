@@ -644,9 +644,13 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
         if (is_volume[bi]) {
             if (!merged_emitted) {
                 if (!groups.empty()) {
+                    // NOLINTBEGIN(bugprone-use-after-move): `merged_emitted` is set
+                    // right below, so this block runs once and the vectors are
+                    // moved from exactly once.
                     out.AddPolyhedronBlock("polyhedron", std::move(merged_flat),
                                            std::move(merged_face_offsets),
                                            std::move(merged_row_offsets));
+                    // NOLINTEND(bugprone-use-after-move)
                     merged_out_block = out_block_idx++;
                 }
                 merged_emitted = true;

@@ -322,7 +322,7 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
             upper += chunk_unique[ch].size();
         }
     }
-    const auto heap_gt = std::greater<MergeEntry>{};
+    const auto heap_gt = std::greater<>{};
     std::make_heap(heap.begin(), heap.end(), heap_gt);
     out.mKey.reserve(upper);
     out.mType.reserve(upper);

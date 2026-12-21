@@ -26,8 +26,7 @@
 
 #include "meshioplusplus/detail/surface_distance.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Returns true as soon as any triangle whose patch equals `Patch` lies within
 /// `MaxDistance` of `rPoint` (inclusive, matching
@@ -55,7 +54,6 @@ bool query_closest_point_within(const DistanceQuery& rQuery, const Vec3& rPoint,
 void query_closest_points_within(const DistanceQuery& rQuery, const Vec3* pPoints,
                                  const double* pLimit2, std::size_t Count, ClosestPointHit* pOut);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 
 #endif

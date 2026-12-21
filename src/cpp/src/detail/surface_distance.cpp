@@ -827,10 +827,10 @@ bool any_triangle_within_filtered(const DistanceQuery& rQuery, const Vec3& rPoin
         const auto [index, lb2] = stack[--top];
         if (lb2 > limit2)
             continue;
-        const SurfaceBvhNode& rNode = nodes[index];
-        if (rNode.mRight < 0) {
-            for (std::int64_t k = 0; k < rNode.mCount; ++k) {
-                const std::int64_t t = order[static_cast<std::size_t>(rNode.mBegin + k)];
+        const SurfaceBvhNode& node = nodes[index];
+        if (node.mRight < 0) {
+            for (std::int64_t k = 0; k < node.mCount; ++k) {
+                const std::int64_t t = order[static_cast<std::size_t>(node.mBegin + k)];
                 const auto ti = static_cast<std::size_t>(t);
                 if (pTriPatch[ti] != Patch)
                     continue;
@@ -846,7 +846,7 @@ bool any_triangle_within_filtered(const DistanceQuery& rQuery, const Vec3& rPoin
             continue;
         }
         const std::size_t left = index + 1;
-        const auto right = static_cast<std::size_t>(rNode.mRight);
+        const auto right = static_cast<std::size_t>(node.mRight);
         const double lb_left = sd_box_lb2(nodes[left].mLo, nodes[left].mHi, rPoint);
         const double lb_right = sd_box_lb2(nodes[right].mLo, nodes[right].mHi, rPoint);
         const bool left_first = lb_left <= lb_right;

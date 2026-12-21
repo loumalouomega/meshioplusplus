@@ -68119,8 +68119,7 @@ void query_distances_range(const DistanceQuery& rQuery, const Vec3* pPoints, std
 #include <cstdint>
 
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Returns true as soon as any triangle whose patch equals `Patch` lies within
 /// `MaxDistance` of `rPoint` (inclusive, matching
@@ -68148,8 +68147,7 @@ bool query_closest_point_within(const DistanceQuery& rQuery, const Vec3& rPoint,
 void query_closest_points_within(const DistanceQuery& rQuery, const Vec3* pPoints,
                                  const double* pLimit2, std::size_t Count, ClosestPointHit* pOut);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 
 #endif
 // ===== end src/cpp/src/detail/surface_distance_internal.hpp =====
@@ -90600,7 +90598,7 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
             upper += chunk_unique[ch].size();
         }
     }
-    const auto heap_gt = std::greater<MergeEntry>{};
+    const auto heap_gt = std::greater<>{};
     std::make_heap(heap.begin(), heap.end(), heap_gt);
     out.mKey.reserve(upper);
     out.mType.reserve(upper);
@@ -100194,27 +100192,27 @@ struct CtLattice {
 
 /// The lattice of degree `D`: `(i, j)`, `i` outer, `i + j <= D`.
 CtLattice ct_lattice(int D) {
-    static constexpr std::array<std::array<int, 2>, 6> kLat2{
+    static constexpr std::array<std::array<int, 2>, 6> lat2{
         {{0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}, {2, 0}}};
-    static constexpr std::array<std::array<int, 2>, 15> kLat4{{{0, 0},
-                                                               {0, 1},
-                                                               {0, 2},
-                                                               {0, 3},
-                                                               {0, 4},
-                                                               {1, 0},
-                                                               {1, 1},
-                                                               {1, 2},
-                                                               {1, 3},
-                                                               {2, 0},
-                                                               {2, 1},
-                                                               {2, 2},
-                                                               {3, 0},
-                                                               {3, 1},
-                                                               {4, 0}}};
+    static constexpr std::array<std::array<int, 2>, 15> lat4{{{0, 0},
+                                                              {0, 1},
+                                                              {0, 2},
+                                                              {0, 3},
+                                                              {0, 4},
+                                                              {1, 0},
+                                                              {1, 1},
+                                                              {1, 2},
+                                                              {1, 3},
+                                                              {2, 0},
+                                                              {2, 1},
+                                                              {2, 2},
+                                                              {3, 0},
+                                                              {3, 1},
+                                                              {4, 0}}};
     if (D == 2)
-        return {kLat2.data(), kLat2.size()};
+        return {lat2.data(), lat2.size()};
     if (D == 4)
-        return {kLat4.data(), kLat4.size()};
+        return {lat4.data(), lat4.size()};
     throw std::invalid_argument("meshio++: curved_triangle: Bernstein degree must be 2 or 4");
 }
 
@@ -107095,8 +107093,8 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
     std::vector<std::size_t> dist_touched;
     using Item = std::pair<double, std::int64_t>;
     std::vector<Item> heap_buf;
-    std::priority_queue<Item, std::vector<Item>, std::greater<Item>> heap(std::greater<Item>{},
-                                                                          std::move(heap_buf));
+    std::priority_queue<Item, std::vector<Item>, std::greater<>> heap(std::greater<>{},
+                                                                      std::move(heap_buf));
     for (const auto& chain : rGraph.mChains) {
         const std::int64_t from = snapped_at[static_cast<std::size_t>(chain.front())];
         const std::int64_t to = snapped_at[static_cast<std::size_t>(chain.back())];
@@ -111409,11 +111407,11 @@ std::int64_t hexfit_star_repair(const HexMesh& rMesh, std::vector<std::uint8_t>&
             const std::size_t n = static_cast<std::size_t>(s1 - s0);
             if (n == 0)
                 continue;
-            const std::int64_t* pStar = at.data() + s0;
+            const std::int64_t* p_star = at.data() + s0;
             bool any_kept = false;
             bool any_removed = false;
             for (std::size_t i = 0; i < n; ++i) {
-                if (rKept[static_cast<std::size_t>(pStar[i])])
+                if (rKept[static_cast<std::size_t>(p_star[i])])
                     any_kept = true;
                 else
                     any_removed = true;
@@ -111427,7 +111425,7 @@ std::int64_t hexfit_star_repair(const HexMesh& rMesh, std::vector<std::uint8_t>&
                 link[i].clear();
             bool outside = false;
             for (std::size_t i = 0; i < n; ++i) {
-                const auto& hex = rMesh.mHexes[static_cast<std::size_t>(pStar[i])];
+                const auto& hex = rMesh.mHexes[static_cast<std::size_t>(p_star[i])];
                 for (int f = 0; f < 6; ++f) {
                     bool has = false;
                     for (int k = 0; k < 4 && !has; ++k)
@@ -111436,11 +111434,11 @@ std::int64_t hexfit_star_repair(const HexMesh& rMesh, std::vector<std::uint8_t>&
                     if (!has)
                         continue;
                     const std::int64_t g =
-                        across[static_cast<std::size_t>(pStar[i])][static_cast<std::size_t>(f)];
+                        across[static_cast<std::size_t>(p_star[i])][static_cast<std::size_t>(f)];
                     std::size_t j = n;
                     if (g >= 0) {
                         for (j = 0; j < n; ++j)
-                            if (pStar[j] == g)
+                            if (p_star[j] == g)
                                 break;
                     }
                     outside = outside || g < 0;
@@ -111449,12 +111447,12 @@ std::int64_t hexfit_star_repair(const HexMesh& rMesh, std::vector<std::uint8_t>&
                 }
             }
             for (;;) {
-                if (components(pStar, n, true, outside) <= 1 &&
-                    components(pStar, n, false, outside) <= 1)
+                if (components(p_star, n, true, outside) <= 1 &&
+                    components(p_star, n, false, outside) <= 1)
                     break;
                 std::int64_t best = -1;
                 for (std::size_t i = 0; i < n; ++i) {
-                    const std::int64_t h = pStar[i];
+                    const std::int64_t h = p_star[i];
                     const auto u = static_cast<std::size_t>(h);
                     if (Shrink) {
                         if (rKept[u] &&
@@ -136866,10 +136864,10 @@ bool any_triangle_within_filtered(const DistanceQuery& rQuery, const Vec3& rPoin
         const auto [index, lb2] = stack[--top];
         if (lb2 > limit2)
             continue;
-        const SurfaceBvhNode& rNode = nodes[index];
-        if (rNode.mRight < 0) {
-            for (std::int64_t k = 0; k < rNode.mCount; ++k) {
-                const std::int64_t t = order[static_cast<std::size_t>(rNode.mBegin + k)];
+        const SurfaceBvhNode& node = nodes[index];
+        if (node.mRight < 0) {
+            for (std::int64_t k = 0; k < node.mCount; ++k) {
+                const std::int64_t t = order[static_cast<std::size_t>(node.mBegin + k)];
                 const auto ti = static_cast<std::size_t>(t);
                 if (pTriPatch[ti] != Patch)
                     continue;
@@ -136885,7 +136883,7 @@ bool any_triangle_within_filtered(const DistanceQuery& rQuery, const Vec3& rPoin
             continue;
         }
         const std::size_t left = index + 1;
-        const auto right = static_cast<std::size_t>(rNode.mRight);
+        const auto right = static_cast<std::size_t>(node.mRight);
         const double lb_left = sd_box_lb2(nodes[left].mLo, nodes[left].mHi, rPoint);
         const double lb_right = sd_box_lb2(nodes[right].mLo, nodes[right].mHi, rPoint);
         const bool left_first = lb_left <= lb_right;
@@ -266137,9 +266135,13 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
         if (is_volume[bi]) {
             if (!merged_emitted) {
                 if (!groups.empty()) {
+                    // NOLINTBEGIN(bugprone-use-after-move): `merged_emitted` is set
+                    // right below, so this block runs once and the vectors are
+                    // moved from exactly once.
                     out.AddPolyhedronBlock("polyhedron", std::move(merged_flat),
                                            std::move(merged_face_offsets),
                                            std::move(merged_row_offsets));
+                    // NOLINTEND(bugprone-use-after-move)
                     merged_out_block = out_block_idx++;
                 }
                 merged_emitted = true;
@@ -278090,10 +278092,10 @@ double dv_tet_volume(const std::vector<double>& rXyz, const std::vector<std::int
     for (int k = 0; k < 4; ++k)
         local[k] = detail::vec3_sub(coords[k], origin);
     double vol6 = 0.0;
-    for (int f = 0; f < 4; ++f) {
-        const int r0 = detail::kTetOutwardFaces[f][0];
-        const int r1 = detail::kTetOutwardFaces[f][1];
-        const int r2 = detail::kTetOutwardFaces[f][2];
+    for (const auto& face : detail::kTetOutwardFaces) {
+        const int r0 = face[0];
+        const int r1 = face[1];
+        const int r2 = face[2];
         const Vec3 fc = detail::vec3_scale(
             detail::vec3_add(detail::vec3_add(local[r0], local[r1]), local[r2]), 1.0 / 3.0);
         vol6 += detail::triple_product(fc, local[r0], local[r1]);
@@ -308569,8 +308571,8 @@ OctmhFeatures octmh_snap(std::vector<Vec3>& rPoints,
     std::vector<std::size_t> tube_touched;
     using Item = std::pair<double, std::int64_t>;
     std::vector<Item> heap_buf;
-    std::priority_queue<Item, std::vector<Item>, std::greater<Item>> heap(std::greater<Item>{},
-                                                                          std::move(heap_buf));
+    std::priority_queue<Item, std::vector<Item>, std::greater<>> heap(std::greater<>{},
+                                                                      std::move(heap_buf));
     for (std::size_t ci = 0; ci < rGraph.mChains.size(); ++ci) {
         const auto& chain = rGraph.mChains[ci];
         const std::int64_t s = corner_node[static_cast<std::size_t>(chain.front())];
@@ -310238,20 +310240,20 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
                         hi_bb[d] = std::max(hi_bb[d], v);
                     }
             }
-            const double L = std::sqrt((hi_bb[0] - lo_bb[0]) * (hi_bb[0] - lo_bb[0]) +
-                                       (hi_bb[1] - lo_bb[1]) * (hi_bb[1] - lo_bb[1]) +
-                                       (hi_bb[2] - lo_bb[2]) * (hi_bb[2] - lo_bb[2]));
-            const double eps_len = (L > 0.0 ? L : 1.0) * 1e-14;
-            const double eps_vol6 = (L > 0.0 ? L * L * L : 1.0) * 1e-14;
-            constexpr double kMinImprovement = 1e-6;
+            const double box_diag = std::sqrt((hi_bb[0] - lo_bb[0]) * (hi_bb[0] - lo_bb[0]) +
+                                              (hi_bb[1] - lo_bb[1]) * (hi_bb[1] - lo_bb[1]) +
+                                              (hi_bb[2] - lo_bb[2]) * (hi_bb[2] - lo_bb[2]));
+            const double eps_len = (box_diag > 0.0 ? box_diag : 1.0) * 1e-14;
+            const double eps_vol6 = (box_diag > 0.0 ? box_diag * box_diag * box_diag : 1.0) * 1e-14;
+            constexpr double min_improvement = 1e-6;
             const auto quality = [&](const TetFlipTet& t) {
                 return tet_flip_quality_tet(xyz, t, eps_len);
             };
             std::vector<TetFlipTet> flipped = tets;
             const std::int64_t n23 =
-                tet_flip_pass_23(xyz, flipped, kMinImprovement, eps_vol6, quality);
+                tet_flip_pass_23(xyz, flipped, min_improvement, eps_vol6, quality);
             const std::int64_t n32 =
-                tet_flip_pass_32(xyz, flipped, kMinImprovement, eps_len, eps_vol6);
+                tet_flip_pass_32(xyz, flipped, min_improvement, eps_len, eps_vol6);
             const std::int64_t nflips = n23 + n32;
             if (nflips > 0) {
                 double now = 0.0;
@@ -310982,19 +310984,20 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
     // tolerance) accepts. A mesh with none skips the repair that follows, and the incidence
     // tables and face maps it would have built for nothing.
     const auto any_tet = [&](const auto& rIsBad) {
-        return parallel_reduce(
-                   rTets.mTets.size(), std::size_t{256}, 0,
-                   [&](std::size_t begin, std::size_t end) {
-                       for (std::size_t t = begin; t < end; ++t) {
-                           if (!considered(t))
-                               continue;
-                           const auto [volume, tolerance] = volume_and_tolerance(rTets.mTets[t]);
-                           if (rIsBad(volume, tolerance))
-                               return 1;
-                       }
-                       return 0;
-                   },
-                   [](int a, int b) { return a | b; }) != 0;
+        const int found = parallel_reduce(
+            rTets.mTets.size(), std::size_t{256}, 0,
+            [&](std::size_t begin, std::size_t end) {
+                for (std::size_t t = begin; t < end; ++t) {
+                    if (!considered(t))
+                        continue;
+                    const auto [volume, tolerance] = volume_and_tolerance(rTets.mTets[t]);
+                    if (rIsBad(volume, tolerance))
+                        return 1;
+                }
+                return 0;
+            },
+            [](int a, int b) { return a | b; });
+        return found != 0;
     };
     // The conditions the passes below select a tetrahedron by.
     const auto is_zero = [](const double Volume, const double Tolerance) {
@@ -336038,12 +336041,12 @@ NDArray sample_distance(const Mesh& rSurface, const NDArray& rPoints,
     detail::DistanceQuery query = detail::build_distance_query_from_runs(soup, rOptions, edge_runs);
     NDArray out = NDArray::Uninit(DType::Float64, {n});
     double* dst = out.As<double>();
-    constexpr std::size_t kChunk = 4096;
-    const std::size_t chunk_cap = std::min(n, kChunk);
+    constexpr std::size_t chunk_size = 4096;
+    const std::size_t chunk_cap = std::min(n, chunk_size);
     std::vector<detail::Vec3> chunk_pts(chunk_cap);
     std::vector<detail::DistanceHit> chunk_hits(chunk_cap);
-    for (std::size_t base = 0; base < n; base += kChunk) {
-        const std::size_t count = std::min(kChunk, n - base);
+    for (std::size_t base = 0; base < n; base += chunk_size) {
+        const std::size_t count = std::min(chunk_size, n - base);
         parallel_for_bw(count, [&](std::size_t k) {
             chunk_pts[k] = detail::read_point(rPoints, dim, static_cast<std::int64_t>(base + k));
         });

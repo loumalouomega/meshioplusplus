@@ -265,12 +265,12 @@ NDArray sample_distance(const Mesh& rSurface, const NDArray& rPoints,
     detail::DistanceQuery query = detail::build_distance_query_from_runs(soup, rOptions, edge_runs);
     NDArray out = NDArray::Uninit(DType::Float64, {n});
     double* dst = out.As<double>();
-    constexpr std::size_t kChunk = 4096;
-    const std::size_t chunk_cap = std::min(n, kChunk);
+    constexpr std::size_t chunk_size = 4096;
+    const std::size_t chunk_cap = std::min(n, chunk_size);
     std::vector<detail::Vec3> chunk_pts(chunk_cap);
     std::vector<detail::DistanceHit> chunk_hits(chunk_cap);
-    for (std::size_t base = 0; base < n; base += kChunk) {
-        const std::size_t count = std::min(kChunk, n - base);
+    for (std::size_t base = 0; base < n; base += chunk_size) {
+        const std::size_t count = std::min(chunk_size, n - base);
         parallel_for_bw(count, [&](std::size_t k) {
             chunk_pts[k] = detail::read_point(rPoints, dim, static_cast<std::int64_t>(base + k));
         });

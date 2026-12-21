@@ -177,10 +177,10 @@ double dv_tet_volume(const std::vector<double>& rXyz, const std::vector<std::int
     for (int k = 0; k < 4; ++k)
         local[k] = detail::vec3_sub(coords[k], origin);
     double vol6 = 0.0;
-    for (int f = 0; f < 4; ++f) {
-        const int r0 = detail::kTetOutwardFaces[f][0];
-        const int r1 = detail::kTetOutwardFaces[f][1];
-        const int r2 = detail::kTetOutwardFaces[f][2];
+    for (const auto& face : detail::kTetOutwardFaces) {
+        const int r0 = face[0];
+        const int r1 = face[1];
+        const int r2 = face[2];
         const Vec3 fc = detail::vec3_scale(
             detail::vec3_add(detail::vec3_add(local[r0], local[r1]), local[r2]), 1.0 / 3.0);
         vol6 += detail::triple_product(fc, local[r0], local[r1]);

@@ -664,19 +664,20 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
     // tolerance) accepts. A mesh with none skips the repair that follows, and the incidence
     // tables and face maps it would have built for nothing.
     const auto any_tet = [&](const auto& rIsBad) {
-        return parallel_reduce(
-                   rTets.mTets.size(), std::size_t{256}, 0,
-                   [&](std::size_t begin, std::size_t end) {
-                       for (std::size_t t = begin; t < end; ++t) {
-                           if (!considered(t))
-                               continue;
-                           const auto [volume, tolerance] = volume_and_tolerance(rTets.mTets[t]);
-                           if (rIsBad(volume, tolerance))
-                               return 1;
-                       }
-                       return 0;
-                   },
-                   [](int a, int b) { return a | b; }) != 0;
+        const int found = parallel_reduce(
+            rTets.mTets.size(), std::size_t{256}, 0,
+            [&](std::size_t begin, std::size_t end) {
+                for (std::size_t t = begin; t < end; ++t) {
+                    if (!considered(t))
+                        continue;
+                    const auto [volume, tolerance] = volume_and_tolerance(rTets.mTets[t]);
+                    if (rIsBad(volume, tolerance))
+                        return 1;
+                }
+                return 0;
+            },
+            [](int a, int b) { return a | b; });
+        return found != 0;
     };
     // The conditions the passes below select a tetrahedron by.
     const auto is_zero = [](const double Volume, const double Tolerance) {

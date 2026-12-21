@@ -247,11 +247,11 @@ std::int64_t hexfit_star_repair(const HexMesh& rMesh, std::vector<std::uint8_t>&
             const std::size_t n = static_cast<std::size_t>(s1 - s0);
             if (n == 0)
                 continue;
-            const std::int64_t* pStar = at.data() + s0;
+            const std::int64_t* p_star = at.data() + s0;
             bool any_kept = false;
             bool any_removed = false;
             for (std::size_t i = 0; i < n; ++i) {
-                if (rKept[static_cast<std::size_t>(pStar[i])])
+                if (rKept[static_cast<std::size_t>(p_star[i])])
                     any_kept = true;
                 else
                     any_removed = true;
@@ -265,7 +265,7 @@ std::int64_t hexfit_star_repair(const HexMesh& rMesh, std::vector<std::uint8_t>&
                 link[i].clear();
             bool outside = false;
             for (std::size_t i = 0; i < n; ++i) {
-                const auto& hex = rMesh.mHexes[static_cast<std::size_t>(pStar[i])];
+                const auto& hex = rMesh.mHexes[static_cast<std::size_t>(p_star[i])];
                 for (int f = 0; f < 6; ++f) {
                     bool has = false;
                     for (int k = 0; k < 4 && !has; ++k)
@@ -274,11 +274,11 @@ std::int64_t hexfit_star_repair(const HexMesh& rMesh, std::vector<std::uint8_t>&
                     if (!has)
                         continue;
                     const std::int64_t g =
-                        across[static_cast<std::size_t>(pStar[i])][static_cast<std::size_t>(f)];
+                        across[static_cast<std::size_t>(p_star[i])][static_cast<std::size_t>(f)];
                     std::size_t j = n;
                     if (g >= 0) {
                         for (j = 0; j < n; ++j)
-                            if (pStar[j] == g)
+                            if (p_star[j] == g)
                                 break;
                     }
                     outside = outside || g < 0;
@@ -287,12 +287,12 @@ std::int64_t hexfit_star_repair(const HexMesh& rMesh, std::vector<std::uint8_t>&
                 }
             }
             for (;;) {
-                if (components(pStar, n, true, outside) <= 1 &&
-                    components(pStar, n, false, outside) <= 1)
+                if (components(p_star, n, true, outside) <= 1 &&
+                    components(p_star, n, false, outside) <= 1)
                     break;
                 std::int64_t best = -1;
                 for (std::size_t i = 0; i < n; ++i) {
-                    const std::int64_t h = pStar[i];
+                    const std::int64_t h = p_star[i];
                     const auto u = static_cast<std::size_t>(h);
                     if (Shrink) {
                         if (rKept[u] &&

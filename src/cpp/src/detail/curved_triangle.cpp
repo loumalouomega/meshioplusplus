@@ -116,27 +116,27 @@ struct CtLattice {
 
 /// The lattice of degree `D`: `(i, j)`, `i` outer, `i + j <= D`.
 CtLattice ct_lattice(int D) {
-    static constexpr std::array<std::array<int, 2>, 6> kLat2{
+    static constexpr std::array<std::array<int, 2>, 6> lat2{
         {{0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}, {2, 0}}};
-    static constexpr std::array<std::array<int, 2>, 15> kLat4{{{0, 0},
-                                                               {0, 1},
-                                                               {0, 2},
-                                                               {0, 3},
-                                                               {0, 4},
-                                                               {1, 0},
-                                                               {1, 1},
-                                                               {1, 2},
-                                                               {1, 3},
-                                                               {2, 0},
-                                                               {2, 1},
-                                                               {2, 2},
-                                                               {3, 0},
-                                                               {3, 1},
-                                                               {4, 0}}};
+    static constexpr std::array<std::array<int, 2>, 15> lat4{{{0, 0},
+                                                              {0, 1},
+                                                              {0, 2},
+                                                              {0, 3},
+                                                              {0, 4},
+                                                              {1, 0},
+                                                              {1, 1},
+                                                              {1, 2},
+                                                              {1, 3},
+                                                              {2, 0},
+                                                              {2, 1},
+                                                              {2, 2},
+                                                              {3, 0},
+                                                              {3, 1},
+                                                              {4, 0}}};
     if (D == 2)
-        return {kLat2.data(), kLat2.size()};
+        return {lat2.data(), lat2.size()};
     if (D == 4)
-        return {kLat4.data(), kLat4.size()};
+        return {lat4.data(), lat4.size()};
     throw std::invalid_argument("meshio++: curved_triangle: Bernstein degree must be 2 or 4");
 }
 
