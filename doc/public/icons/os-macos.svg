@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="macOS platform icon">
+  <rect x="4" y="4.5" width="16" height="11" rx="2" />
+  <path d="M2 18.5h20" />
+  <path d="M9.5 12.5h5" />
+  <circle cx="7" cy="7.2" r="0.6" fill="currentColor" stroke="none" />
+  <circle cx="9.2" cy="7.2" r="0.6" fill="currentColor" stroke="none" />
+</svg>

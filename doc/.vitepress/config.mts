@@ -52,6 +52,7 @@ export default defineConfig({
     logo: "/logo-icon.svg",
 
     nav: [
+      { text: "Download", link: "/download" },
       { text: "Quickstart", link: "/quickstart" },
       { text: "Architecture", link: "/architecture" },
       { text: "Formats", link: "/formats" },
@@ -67,6 +68,7 @@ export default defineConfig({
         text: "Introduction",
         items: [
           { text: "Overview", link: "/" },
+          { text: "Download", link: "/download" },
           { text: "Installation", link: "/installation" },
           { text: "Quickstart", link: "/quickstart" },
           { text: "Architecture", link: "/architecture" },
