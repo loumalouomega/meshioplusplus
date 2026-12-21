@@ -704,30 +704,12 @@ Bridges in the [interop](./interop.md) pattern of 4.3. No module imports either 
 - **4.10.2 xarray.** `to_xarray(mesh, location="point")`: a `Dataset` with a `point` (or `cell`) dimension, a `component` dimension for vectors and tensors, the coordinates as a coordinate variable; for a sequence, `sequence_to_xarray(path)` adds a `time` dimension lazily through `dask.delayed` over the [sequence reader](./sequences.md), which is what makes it more than `to_pandas`. With 2.4.3.2, UGRID attributes on the dataset so `xugrid` and `uxarray` accept it. Extra `xarray`.
 - Exports, `_NOT_TOOLS`, gated tests, CI install line and page section as in 4.3.
 - **Done when.** `to_skfem` builds a `MeshTet` whose assembled P1 stiffness matrix equals the one from `simplex_p1_stiffness`, `to_xarray` returns a `Dataset` whose `point` data equals `mesh.point_data`, both gated tests run in the `interop` CI job (`tests/python/test_interop.py`), and the payload tests run ungated in the default job.
-
-### 4.11 A .NET binding
-
-Over the C API, following the landed [Rust binding](./rust.md) (`bindings/rust/`). Desktop pre- and post-processors and their plugin APIs are largely .NET (Rhino and Grasshopper, the Ansys ACT and SpaceClaim APIs, Femap's and Simcenter's automation). **M**
-
-- **State today.** No `bindings/dotnet/` exists. The C API (`bindings/c/include/meshioplusplus/meshioplusplus.h`) is the surface to wrap, the [Rust binding](./rust.md) is the pattern to follow, and `tests/python/test_binding_parity.py` guards Julia, R and Rust against the header.
-- **Design.** `bindings/dotnet/MeshioPlusPlus/`: `LibraryImport` source-generated P/Invoke declarations over `meshioplusplus` for `net8.0`; handles as `SafeHandle` subclasses calling the `_free` functions; option structs as `[StructLayout(LayoutKind.Sequential)]` mirrors initialised by the `*_opts_init` calls, with a generated layout test against the sizes the C header documents (the check `c_api.cpp`'s `static_assert`s and `bindings/rust/meshioplusplus-sys` make); getters as `ReadOnlySpan<T>` over the borrowed pointer, valid until the next mutation (document it; a debug build tracks a version counter to throw on stale spans); errors as `MeshioException` from the status and `mio_last_error()`. Generate the declarations from the header with ClangSharp, committed and freshness-checked, since >650 C entry points are too many to keep by hand.
-- **Steps.** The project and tests (xUnit, ported from the Julia and Rust suites); `tests/python/test_binding_parity.py` extended to check C# coverage beside Julia, R and Rust; a `dotnet` CI job on the three platforms against the built C API; a NuGet package with `runtimes/<rid>/native/` libraries from the C API build of `cli.yml`'s toolchains; `doc/dotnet.md`, sidebar, `AGENTS.md`'s lists and version table.
-- **Not queued.** Go, Java and Swift: no consumer has asked, and each would follow the same pattern. A native Node addon: the WebAssembly package runs in Node.
-- **Done when.** `dotnet test bindings/dotnet` reads, converts and writes a mesh through `MeshioPlusPlus` on Linux, macOS and Windows against the built C API, `test_binding_parity.py` fails when a C entry point lacks its C# wrapper, and the NuGet package installs and loads in a clean project.
-
+  
 ### 4.12 A Jupyter widget
 
 - **State today.** `view()` in a notebook embeds a self-contained page per cell: `build_page` (`src/python/meshioplusplus/_viewer_browser.py` line 170) fills three payload slots of `_viewer_assets/viewer.html` (a base64 VTP, stats, the view configuration) and `view_browser` (255) shows it as a `data:` URL iframe (303–310). It talks to nothing: no picked cell comes back to Python, and a changed mesh re-sends the 1.5 MB page. The viewer's state is `window.__viewerState` (`src/viewer/src/main.ts`, with `picked` and `selection`).
 - **Steps.** An anywidget `MeshWidget` (`src/python/meshioplusplus/_widget.py`, a `widget` extra): the front end is an ES module built from `src/viewer` by a third Vite target (`build:widget`, beside `build:web` and `build:embed`) exporting `render({model, el})`; traitlets for `color_by`, `time_step`, `clip`, `camera` (Python to JS) and `picked`, `selection` (JS to Python, wired where `__viewerState` is written); the mesh crosses as a binary buffer (the VTP bytes, not base64 in JSON), re-sent only when it changes. `view(backend="widget")` returns it; the iframe stays the default and the fallback. Tests: a Playwright test in `tests/viewer/` loading the module with a fake model; a Python test of the traitlets without a front end. A notebook, [viewer](./viewer.md), `_NOT_TOOLS`.
 - **Done when.** Picking a cell in JupyterLab sets `widget.picked` in the kernel. **S–M**
-
-### 4.13 A VS Code mesh preview
-
-A custom read-only editor that opens a mesh file in the browser viewer through the WebAssembly package, with the inspection report beside it. **S–M**
-
-- **State today.** No `src/vscode/` exists. The pieces it would use are in place: `src/wasm/` (the npm package) and `src/viewer/`'s `build:web` target (`package.json`).
-- **Steps.** `src/vscode/`: a `package.json` contributing `customEditors` for the extensions the lean artifact reads (generated from the registry's extension table), an `extension.ts` whose `CustomReadonlyEditorProvider` posts the file's bytes to a webview that loads `src/viewer`'s `build:web` output and the lean `@meshioplusplus/wasm` artifact (no native code, no Python; `loadMeshioPlusPlus`, `src/wasm/src/index.mjs` line 471), and shows `readMetadata` and `checkConformity` in a side panel. Bundled with the viewer's Vite build; a strict webview content-security policy (the readers parse untrusted files: the page gets no network and no file access beyond the posted bytes). Tests with `@vscode/test-electron` in a `vscode` CI job; packaging with `vsce` in the release workflow; publication to the Marketplace and Open VSX.
-- **Done when.** Opening `bracket.vtu` in VS Code shows it with its cell counts.
 
 ### 4.14 A C++20 named module
 
