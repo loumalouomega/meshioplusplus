@@ -662,7 +662,11 @@ jobs:
           from meshioplusplus_gui.ui.appearance import icon
           from meshioplusplus_gui.ui.main_window import MainWindow
 
-          faulthandler.enable()
+          # A windowed executable may have no stderr: dump a hang's traceback
+          # to a file the workflow prints, well before its own timeout.
+          trace = open("hang-trace.txt", "w", encoding="utf-8")
+          faulthandler.enable(file=trace)
+          faulthandler.dump_traceback_later(150, file=trace, exit=True)
           app = QApplication([])
           # Offscreen Qt has no native Cocoa or Win32 OpenGL surface. Keep
           # the real interactor and scene, but do not submit GPU draws.
@@ -704,16 +708,25 @@ jobs:
           for key in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"):
               env.pop(key, None)
 
+          def run_gui(exe):
+              try:
+                  subprocess.run(
+                      [str(exe), "--fresh", "--headless", "--macro", str(macro)],
+                      cwd=work, env=env, check=True, timeout=360,
+                  )
+              finally:
+                  trace = work / "hang-trace.txt"
+                  if trace.is_file() and trace.stat().st_size:
+                      print("--- hang-trace.txt ---")
+                      print(trace.read_text(encoding="utf-8", errors="replace"))
+
           if sys.platform.startswith("linux"):
               assert artifact.suffix == ".AppImage", artifact
               exe = target / artifact.name
               shutil.copy2(artifact, exe)
               exe.chmod(exe.stat().st_mode | 0o755)
               env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
-              subprocess.run(
-                  [str(exe), "--fresh", "--headless", "--macro", str(macro)],
-                  cwd=work, env=env, check=True, timeout=360,
-              )
+              run_gui(exe)
           elif sys.platform == "darwin":
               assert artifact.suffix == ".dmg", artifact
               mnt = target / "mounted"
@@ -725,20 +738,14 @@ jobs:
               try:
                   exe = mnt / "meshioplusplus-gui.app" / "Contents" / "MacOS" / "meshioplusplus-gui"
                   assert exe.is_file() and os.access(exe, os.X_OK), exe
-                  subprocess.run(
-                      [str(exe), "--fresh", "--headless", "--macro", str(macro)],
-                      cwd=work, env=env, check=True, timeout=360,
-                  )
+                  run_gui(exe)
               finally:
                   subprocess.run(["hdiutil", "detach", str(mnt)], check=False)
           else:
               assert artifact.suffix == ".exe", artifact
               exe = target / artifact.name
               shutil.copy2(artifact, exe)
-              subprocess.run(
-                  [str(exe), "--fresh", "--headless", "--macro", str(macro)],
-                  cwd=work, env=env, check=True, timeout=360,
-              )
+              run_gui(exe)
 
   release:
     name: Attach CLI and GUI packages to GitHub Release
