@@ -326,9 +326,19 @@ def review_quality(
     )
 
 
-def _clone_mesh(mesh):
+def clone_mesh(mesh, points=None):
+    """Deep-copy a Mesh, optionally replacing ``points``, without mutating source metadata."""
+    pts = (
+        np.array(mesh.points, copy=True)
+        if points is None
+        else np.array(points, copy=True)
+    )
+    field_data = {
+        k: np.array(v, copy=True)
+        for k, v in (getattr(mesh, "field_data", None) or {}).items()
+    }
     return mio.Mesh(
-        np.array(mesh.points, copy=True),
+        pts,
         [(b.type, np.array(b.data, copy=True)) for b in mesh.cells],
         point_data={k: np.array(v, copy=True) for k, v in mesh.point_data.items()},
         cell_data={
@@ -338,9 +348,13 @@ def _clone_mesh(mesh):
             k: [np.array(a, copy=True) for a in v]
             for k, v in (getattr(mesh, "cell_sets", None) or {}).items()
         },
-        field_data=dict(getattr(mesh, "field_data", {}) or {}),
+        field_data=field_data,
         regions=list(getattr(mesh, "regions", None) or []),
     )
+
+
+def _clone_mesh(mesh):
+    return clone_mesh(mesh)
 
 
 def repair_inverted_cells(mesh, *, locked_nodes=()):

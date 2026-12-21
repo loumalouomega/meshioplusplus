@@ -306,3 +306,32 @@ def cap_triangles(points, edges):
     hub = len(nodes)
     tris = [(index[int(a)], index[int(b)], hub) for a, b in edges]
     return pts, tris
+
+
+def cap_multiple_ports(points, named_leak_edges: dict[str, list]):
+    """Cap several selected ports in one step, preserving each cap's assigned name (20.17.1)."""
+    caps = {}
+    for name, edges in named_leak_edges.items():
+        pts, tris = cap_triangles(points, edges)
+        caps[str(name)] = {"name": str(name), "points": pts, "triangles": tris}
+    return caps
+
+
+def build_patch_inventory(patches: list[dict[str, object]]):
+    """Export a deterministic patch inventory with role, orientation, area and lineage (20.17.5)."""
+    valid_roles = {"inlet", "outlet", "wall", "coupled"}
+    out = []
+    for p in patches:
+        role = str(p.get("role", "wall"))
+        if role not in valid_roles:
+            raise ValueError(f"unsupported patch role {role!r}")
+        out.append(
+            {
+                "name": str(p["name"]),
+                "role": role,
+                "area": float(p.get("area", 0.0)),
+                "normal": tuple(float(v) for v in p.get("normal", (0.0, 0.0, 1.0))),
+                "source_faces": list(p.get("source_faces") or ()),
+            }
+        )
+    return sorted(out, key=lambda r: r["name"])

@@ -42,3 +42,48 @@ def critical_fastener(share):
 
 def bearing_stress(force, diameter, thickness):
     return force / (diameter * thickness)
+
+
+def find_coaxial_holes(holes, *, axis_tol_deg=2.0, offset_tol=1e-2):
+    """Match candidate coaxial hole pairs across plates, excluding offset holes (20.28.1).
+
+    Each hole is a dict with ``name``, ``center`` (3-vec), ``axis`` (3-vec), and ``diameter``.
+    """
+    cos_tol = float(np.cos(np.radians(axis_tol_deg)))
+    matched = []
+    unmatched = set(range(len(holes)))
+    for i, a in enumerate(holes):
+        ca = np.asarray(a["center"], dtype=float)
+        aa = np.asarray(a["axis"], dtype=float)
+        aa = aa / np.linalg.norm(aa)
+        for j in range(i + 1, len(holes)):
+            b = holes[j]
+            cb = np.asarray(b["center"], dtype=float)
+            ab = np.asarray(b["axis"], dtype=float)
+            ab = ab / np.linalg.norm(ab)
+            align = abs(float(np.dot(aa, ab)))
+            if align < cos_tol:
+                continue
+            delta = cb - ca
+            axial = float(np.dot(delta, aa))
+            radial = float(np.linalg.norm(delta - axial * aa))
+            if radial <= float(offset_tol):
+                matched.append(
+                    {
+                        "pair": (a["name"], b["name"]),
+                        "separation": abs(axial),
+                        "offset": radial,
+                        "angle_deg": float(
+                            np.degrees(np.arccos(np.clip(align, -1.0, 1.0)))
+                        ),
+                        "diameter_diff": abs(
+                            float(a["diameter"]) - float(b["diameter"])
+                        ),
+                    }
+                )
+                unmatched.discard(i)
+                unmatched.discard(j)
+    return {
+        "aligned": matched,
+        "excluded": sorted(holes[k]["name"] for k in unmatched),
+    }

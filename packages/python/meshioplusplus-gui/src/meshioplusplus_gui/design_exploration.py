@@ -68,3 +68,36 @@ def rerun_set(old_params, new_params, affected):
         if k not in old_params
         or any(old_params[k].get(p) != new_params[k].get(p) for p in affected)
     ]
+
+
+def pareto_front(objectives, *, minimize=None, feasible=None):
+    """Indices of non-dominated feasible rows in ``objectives`` (n_cases, n_obj) (20.32.4).
+
+    By default all objectives are minimised; pass ``minimize=[True, False]`` to
+    mix minimisation and maximisation. Infeasible or non-finite rows never enter
+    the returned Pareto set.
+    """
+    obj = np.asarray(objectives, dtype=float)
+    if obj.ndim == 1:
+        obj = obj[:, None]
+    n, m = obj.shape
+    mins = (
+        np.ones(m, dtype=bool) if minimize is None else np.asarray(minimize, dtype=bool)
+    )
+    signed = np.where(mins, obj, -obj)
+    ok = np.all(np.isfinite(signed), axis=1)
+    if feasible is not None:
+        ok &= np.asarray(feasible, dtype=bool)
+    cand = np.flatnonzero(ok)
+    front = []
+    for i in cand:
+        dominated = False
+        for j in cand:
+            if i == j:
+                continue
+            if np.all(signed[j] <= signed[i]) and np.any(signed[j] < signed[i]):
+                dominated = True
+                break
+        if not dominated:
+            front.append(int(i))
+    return front

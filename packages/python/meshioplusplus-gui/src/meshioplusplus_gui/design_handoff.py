@@ -29,6 +29,43 @@ class CorrespondenceEntry:
     targets: list[str]
     reason: str = ""
     chosen_targets: Optional[list[str]] = None
+    change_kind: str = "unchanged"  # "unchanged", "moved", "split", "merged", "missing"
+    approved: bool = True
+    affected_mesh_sizes: list[str] = field(default_factory=list)
+    affected_dimensions: list[str] = field(default_factory=list)
+    affected_assignments: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "source_name": self.source_name,
+            "status": self.status,
+            "targets": list(self.targets),
+            "reason": self.reason,
+            "chosen_targets": (
+                list(self.chosen_targets) if self.chosen_targets is not None else None
+            ),
+            "change_kind": self.change_kind,
+            "approved": bool(self.approved),
+            "affected_mesh_sizes": list(self.affected_mesh_sizes),
+            "affected_dimensions": list(self.affected_dimensions),
+            "affected_assignments": list(self.affected_assignments),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> CorrespondenceEntry:
+        chosen = data.get("chosen_targets")
+        return cls(
+            source_name=str(data["source_name"]),
+            status=str(data["status"]),
+            targets=list(data.get("targets") or ()),
+            reason=str(data.get("reason", "")),
+            chosen_targets=list(chosen) if chosen is not None else None,
+            change_kind=str(data.get("change_kind", "unchanged")),
+            approved=bool(data.get("approved", True)),
+            affected_mesh_sizes=list(data.get("affected_mesh_sizes") or ()),
+            affected_dimensions=list(data.get("affected_dimensions") or ()),
+            affected_assignments=list(data.get("affected_assignments") or ()),
+        )
 
 
 @dataclass
@@ -36,6 +73,11 @@ class CorrespondenceTable:
     """Explicit correspondence table blocking stale export while ambiguous entries remain."""
 
     entries: dict[str, CorrespondenceEntry] = field(default_factory=dict)
+    old_hash: Optional[str] = None
+    new_hash: Optional[str] = None
+    _undo_stack: list[tuple[str, dict[str, Any]]] = field(
+        default_factory=list, repr=False
+    )
 
     @property
     def ambiguous(self) -> list[CorrespondenceEntry]:
@@ -46,16 +88,87 @@ class CorrespondenceTable:
         return [e for e in self.entries.values() if e.status == "missing"]
 
     @property
+    def pending_approvals(self) -> list[CorrespondenceEntry]:
+        return [
+            e
+            for e in self.entries.values()
+            if e.change_kind in ("split", "merged") and not e.approved
+        ]
+
+    @property
     def export_blocked(self) -> bool:
-        return bool(self.ambiguous or self.missing)
+        return bool(self.ambiguous or self.missing or self.pending_approvals)
 
     def resolve(self, source_name: str, targets: list[str]) -> None:
         if source_name not in self.entries:
             raise KeyError(f"no correspondence entry {source_name!r}")
         entry = self.entries[source_name]
+        self._undo_stack.append((source_name, entry.to_dict()))
         entry.chosen_targets = list(targets)
         entry.status = "resolved"
+        entry.approved = True
         entry.reason = f"user selected {targets}"
+
+    def approve(self, source_name: str, targets: Optional[list[str]] = None) -> None:
+        """Individually approve a split/merged face mapping with undo support (20.2.2)."""
+        if source_name not in self.entries:
+            raise KeyError(f"no correspondence entry {source_name!r}")
+        entry = self.entries[source_name]
+        self._undo_stack.append((source_name, entry.to_dict()))
+        if targets is not None:
+            entry.chosen_targets = list(targets)
+        entry.status = "resolved"
+        entry.approved = True
+        entry.reason = f"approved mapping to {entry.chosen_targets or entry.targets}"
+
+    def undo(self) -> Optional[str]:
+        """Restore the previous mapping for the last resolved/approved entry."""
+        if not self._undo_stack:
+            return None
+        source_name, prev = self._undo_stack.pop()
+        self.entries[source_name] = CorrespondenceEntry.from_dict(prev)
+        return source_name
+
+    def attach_impacts(
+        self,
+        *,
+        mesh_sizes: Optional[dict[str, list[str]]] = None,
+        dimensions: Optional[dict[str, list[str]]] = None,
+        assignments: Optional[dict[str, list[str]]] = None,
+    ) -> None:
+        """Record affected mesh sizes, dimensions and assignments per face (20.2.2)."""
+        for name, entry in self.entries.items():
+            if mesh_sizes and name in mesh_sizes:
+                entry.affected_mesh_sizes = list(mesh_sizes[name])
+            if dimensions and name in dimensions:
+                entry.affected_dimensions = list(dimensions[name])
+            if assignments and name in assignments:
+                entry.affected_assignments = list(assignments[name])
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": 1,
+            "old_hash": self.old_hash,
+            "new_hash": self.new_hash,
+            "entries": {k: v.to_dict() for k, v in sorted(self.entries.items())},
+        }
+
+    def save_decisions(self, path: str | Path) -> dict[str, Any]:
+        data = self.to_dict()
+        atomic_write_text(Path(path), json.dumps(data, indent=2, sort_keys=True) + "\n")
+        return data
+
+    @classmethod
+    def load_decisions(cls, path: str | Path) -> CorrespondenceTable:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        return cls(
+            entries={
+                k: CorrespondenceEntry.from_dict(v)
+                for k, v in (data.get("entries") or {}).items()
+            },
+            old_hash=data.get("old_hash"),
+            new_hash=data.get("new_hash"),
+        )
 
 
 def _region_bboxes(mesh) -> dict[str, tuple[np.ndarray, np.ndarray]]:
@@ -139,6 +252,8 @@ def build_correspondence(
     assigned_regions: list[str],
     *,
     geom_tol: float = 1e-2,
+    old_hash: Optional[str] = None,
+    new_hash: Optional[str] = None,
 ) -> CorrespondenceTable:
     """Carry forward ``assigned_regions`` from ``old_mesh`` to ``new_mesh``.
 
@@ -149,15 +264,25 @@ def build_correspondence(
     """
     old_bb = _region_bboxes(old_mesh)
     new_bb = _region_bboxes(new_mesh)
-    table = CorrespondenceTable()
+    table = CorrespondenceTable(old_hash=old_hash, new_hash=new_hash)
 
     for name in assigned_regions:
         if name in new_bb:
+            moved = False
+            if name in old_bb:
+                lo_a, hi_a = old_bb[name]
+                lo_b, hi_b = new_bb[name]
+                moved = not (
+                    np.allclose(lo_a, lo_b, atol=1e-6)
+                    and np.allclose(hi_a, hi_b, atol=1e-6)
+                )
             table.entries[name] = CorrespondenceEntry(
                 source_name=name,
                 status="matched_id",
                 targets=[name],
                 reason="exact region name match",
+                change_kind="moved" if moved else "unchanged",
+                approved=True,
             )
             continue
         if name not in old_bb:
@@ -166,6 +291,8 @@ def build_correspondence(
                 status="missing",
                 targets=[],
                 reason="source region not present in old revision",
+                change_kind="missing",
+                approved=False,
             )
             continue
         src_box = old_bb[name]
@@ -180,6 +307,8 @@ def build_correspondence(
                 status="matched_geom",
                 targets=overlaps,
                 reason="unique geometric overlap match",
+                change_kind="moved",
+                approved=True,
             )
         elif len(overlaps) > 1:
             table.entries[name] = CorrespondenceEntry(
@@ -187,6 +316,8 @@ def build_correspondence(
                 status="ambiguous",
                 targets=overlaps,
                 reason=f"split or tie across {len(overlaps)} candidate regions: {overlaps}",
+                change_kind="split",
+                approved=False,
             )
         else:
             table.entries[name] = CorrespondenceEntry(
@@ -194,8 +325,96 @@ def build_correspondence(
                 status="missing",
                 targets=[],
                 reason="no geometric match found in new revision",
+                change_kind="missing",
+                approved=False,
             )
     return table
+
+
+def sample_bidirectional_deviation(
+    old_mesh,
+    new_mesh,
+    *,
+    tol: float = 1e-4,
+) -> dict[str, Any]:
+    """Sample old and new faces in both directions for signed deviation and uncovered areas (20.2.1).
+
+    Unlike bounding-box checks, detects internal features (such as a moved bore)
+    whose outer box is unchanged.
+    """
+    from .interfaces import _extract_exterior_facets, _facet_region_map
+
+    def _signed_side(src_facets, dst_facets, src_regions, dst_regions):
+        if not src_facets or not dst_facets:
+            return {
+                "max_abs_deviation": 0.0,
+                "mean_abs_deviation": 0.0,
+                "uncovered_area": sum(f["area"] for f in src_facets),
+                "samples": [],
+                "moved_face_pairs": [],
+            }
+        dst_centroids = np.array([f["centroid"] for f in dst_facets], dtype=float)
+        dst_normals = np.array([f["normal"] for f in dst_facets], dtype=float)
+        samples = []
+        uncovered = 0.0
+        abs_devs = []
+        pairs: list[tuple[str, str, float]] = []
+        for sf in src_facets:
+            c = sf["centroid"]
+            dists = np.linalg.norm(dst_centroids - c, axis=1)
+            j = int(np.argmin(dists))
+            d_abs = float(dists[j])
+            vec = c - dst_centroids[j]
+            dn = dst_normals[j]
+            signed = (
+                float(np.dot(vec, dn)) if float(np.linalg.norm(dn)) > 0.0 else d_abs
+            )
+            abs_devs.append(d_abs)
+            if d_abs > tol:
+                uncovered += sf["area"]
+                s_regs = src_regions.get(sf["index"], [])
+                d_regs = dst_regions.get(dst_facets[j]["index"], [])
+                pairs.append(
+                    (
+                        s_regs[0] if s_regs else f"face:{sf['index']}",
+                        d_regs[0] if d_regs else f"face:{dst_facets[j]['index']}",
+                        signed,
+                    )
+                )
+            samples.append(
+                {
+                    "face_index": sf["index"],
+                    "point": tuple(float(v) for v in c),
+                    "closest_point": tuple(float(v) for v in dst_centroids[j]),
+                    "closest_face_index": dst_facets[j]["index"],
+                    "signed_deviation": signed,
+                    "abs_deviation": d_abs,
+                    "uncovered": d_abs > tol,
+                }
+            )
+        return {
+            "max_abs_deviation": float(max(abs_devs)) if abs_devs else 0.0,
+            "mean_abs_deviation": float(np.mean(abs_devs)) if abs_devs else 0.0,
+            "uncovered_area": float(uncovered),
+            "samples": samples,
+            "moved_face_pairs": pairs,
+        }
+
+    old_f = _extract_exterior_facets(old_mesh)
+    new_f = _extract_exterior_facets(new_mesh)
+    old_r = _facet_region_map(old_mesh, old_f)
+    new_r = _facet_region_map(new_mesh, new_f)
+    fwd = _signed_side(old_f, new_f, old_r, new_r)
+    bwd = _signed_side(new_f, old_f, new_r, old_r)
+    return {
+        "tolerance": float(tol),
+        "old_to_new": fwd,
+        "new_to_old": bwd,
+        "symmetric_max_deviation": max(
+            fwd["max_abs_deviation"], bwd["max_abs_deviation"]
+        ),
+        "total_uncovered_area": fwd["uncovered_area"] + bwd["uncovered_area"],
+    }
 
 
 def export_preparation_manifest(

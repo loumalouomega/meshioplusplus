@@ -94,3 +94,25 @@ def report(velocity, length, nu, alpha, k_fluid, k_solid, rho, cp, volume, area,
         time_constant=time_constant(rho, cp, volume, h, area) if h > 0 else None,
         notes=recommend(bi, re),
     )
+
+
+def flux_balance(contributions, *, rel_tol=1e-3):
+    """Balance worksheet for supplied mass or energy fluxes (20.29.5).
+
+    Each item is a dict with ``patch``, ``quantity``, and signed ``value``
+    (positive = into domain, negative = out of domain; ``None`` = missing).
+    """
+    missing = [str(c["patch"]) for c in contributions if c.get("value") is None]
+    known = [c for c in contributions if c.get("value") is not None]
+    total_in = sum(float(c["value"]) for c in known if float(c["value"]) > 0.0)
+    total_out = sum(float(c["value"]) for c in known if float(c["value"]) < 0.0)
+    net = total_in + total_out
+    scale = max(abs(total_in), abs(total_out), 1e-12)
+    return {
+        "total_in": float(total_in),
+        "total_out": float(total_out),
+        "net": float(net),
+        "relative_imbalance": float(abs(net) / scale),
+        "balanced": bool(not missing and abs(net) / scale <= float(rel_tol)),
+        "missing_patches": missing,
+    }

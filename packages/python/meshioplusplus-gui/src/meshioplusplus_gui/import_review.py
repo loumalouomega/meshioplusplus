@@ -115,20 +115,10 @@ def apply_unit_import(
     pts = np.asarray(mesh.points, dtype=float).copy()
     if pts.shape[1] < 3:
         pts = np.hstack([pts, np.zeros((len(pts), 3 - pts.shape[1]))])
+    from .quality import clone_mesh
+
     pts = pts * factor + np.asarray(translation, dtype=float)
-    out = mio.Mesh(
-        pts,
-        [(b.type, np.array(b.data, copy=True)) for b in mesh.cells],
-        point_data={k: np.array(v, copy=True) for k, v in mesh.point_data.items()},
-        cell_data={
-            k: [np.array(a, copy=True) for a in v] for k, v in mesh.cell_data.items()
-        },
-        cell_sets={
-            k: [np.array(a, copy=True) for a in v]
-            for k, v in (getattr(mesh, "cell_sets", None) or {}).items()
-        },
-        field_data=dict(getattr(mesh, "field_data", {}) or {}),
-    )
+    out = clone_mesh(mesh, points=pts)
     out.field_data["meshio:length_unit"] = np.array([target_unit])
     return out
 

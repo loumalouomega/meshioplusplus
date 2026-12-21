@@ -89,3 +89,65 @@ def source_segments(sources, arm=None):
         for axis in np.eye(3):
             add(a - axis * length, a + axis * length)
     return np.array(pts).reshape(-1, 3), segs
+
+
+class BoxSource:
+    """Box of influence assigning ``size`` inside ``[lo, hi]`` with linear growth outside (20.19.1)."""
+
+    def __init__(self, lo, hi, size, growth=0.3):
+        if size <= 0 or growth < 0:
+            raise ValueError("size > 0 and growth >= 0 required")
+        self.lo = np.asarray(lo, dtype=float)
+        self.hi = np.asarray(hi, dtype=float)
+        self.size = float(size)
+        self.growth = float(growth)
+
+    def __call__(self, x):
+        xa = np.asarray(x, dtype=float)
+        clamped = np.clip(xa, self.lo, self.hi)
+        d = np.linalg.norm(xa - clamped, axis=-1)
+        return self.size + self.growth * d
+
+
+class CylinderSource:
+    """Cylinder of influence around segment ``a-b`` with ``radius`` (20.19.1)."""
+
+    def __init__(self, a, b, radius, size, growth=0.3):
+        if size <= 0 or radius < 0 or growth < 0:
+            raise ValueError("size > 0, radius >= 0 and growth >= 0 required")
+        self.a = np.asarray(a, dtype=float)
+        self.b = np.asarray(b, dtype=float)
+        self.radius = float(radius)
+        self.size = float(size)
+        self.growth = float(growth)
+
+    def __call__(self, x):
+        xa = np.asarray(x, dtype=float)
+        ab = self.b - self.a
+        denom = float(ab @ ab)
+        u = np.clip(((xa - self.a) @ ab) / (denom if denom > 0.0 else 1.0), 0.0, 1.0)
+        d = np.linalg.norm(xa - (self.a + u[..., None] * ab), axis=-1)
+        return self.size + self.growth * np.maximum(d - self.radius, 0.0)
+
+
+def curvature_size(radius: float, angle_deg: float = 15.0) -> float:
+    """Candidate edge length capturing a curved surface within ``angle_deg`` per facet (20.19.2)."""
+    return float(2.0 * abs(radius) * np.sin(np.radians(0.5 * float(angle_deg))))
+
+
+def gap_size(gap: float, elems_across: int = 3) -> float:
+    """Candidate edge length placing ``elems_across`` elements across a gap (20.19.2)."""
+    return float(gap) / max(1, int(elems_across))
+
+
+def combine_sources(sources, x, background, *, mode="min", minimum=0.0):
+    """Combine sources by 'min' or 'max' and return ``(sizes, winning_source_index)`` (20.19.3)."""
+    xa = np.asarray(x, dtype=float)
+    out = np.full(xa.shape[:-1], float(background), dtype=float)
+    winner = np.full(xa.shape[:-1], -1, dtype=int)
+    for idx, src in enumerate(sources):
+        vals = np.asarray(src(xa), dtype=float)
+        better = vals < out if mode == "min" else vals > out
+        out = np.where(better, vals, out)
+        winner = np.where(better, idx, winner)
+    return np.maximum(out, float(minimum)), winner

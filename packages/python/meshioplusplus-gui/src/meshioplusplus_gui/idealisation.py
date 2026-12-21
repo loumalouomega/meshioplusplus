@@ -101,3 +101,70 @@ def _closest_on_edges(q, a, b, c):
         if g < gap:
             out, gap = x, g
     return out
+
+
+def inventory_candidates(features, target_size, *, keep_rules=None):
+    """Inventory small features relative to ``target_size`` and apply keep rules (20.15.1, 20.15.2).
+
+    Each entry in ``features`` is a dict with ``name``, ``kind`` (e.g.
+    ``'hole'``, ``'short_edge'``, ``'sliver'``), ``size``, and optional ``tags``.
+    ``keep_rules`` maps tag name -> protection reason string.
+    """
+    rules = dict(keep_rules or {})
+    candidates = []
+    protected = []
+    groups: dict[tuple[str, float], list[str]] = {}
+    for feat in features:
+        if float(feat["size"]) >= float(target_size):
+            continue
+        tags = set(feat.get("tags") or ())
+        reason = next((rules[t] for t in sorted(tags) if t in rules), None)
+        entry = {
+            "name": str(feat["name"]),
+            "kind": str(feat["kind"]),
+            "size": float(feat["size"]),
+            "protected": reason is not None,
+            "reason": reason,
+        }
+        if reason is not None:
+            protected.append(entry)
+        else:
+            candidates.append(entry)
+            gkey = (entry["kind"], round(entry["size"], 6))
+            groups.setdefault(gkey, []).append(entry["name"])
+    return {
+        "target_size": float(target_size),
+        "candidates": candidates,
+        "protected": protected,
+        "groups": [
+            {"kind": k[0], "size": k[1], "names": v} for k, v in sorted(groups.items())
+        ],
+    }
+
+
+def compare_geometry_metrics(before, after, *, tolerances=None):
+    """Compare volume, wetted area, centroid and min clearance before/after idealisation (20.15.5)."""
+    tols = dict(tolerances or {})
+    deltas = {}
+    violations = []
+    for key in ("volume", "wetted_area", "min_clearance"):
+        if key in before and key in after:
+            a, b = float(before[key]), float(after[key])
+            abs_d = abs(b - a)
+            rel_d = abs_d / abs(a) if a != 0.0 else abs_d
+            deltas[key] = {
+                "before": a,
+                "after": b,
+                "abs_delta": abs_d,
+                "rel_delta": rel_d,
+            }
+            if key in tols and abs_d > float(tols[key]):
+                violations.append(key)
+    if "centroid" in before and "centroid" in after:
+        ca = np.asarray(before["centroid"], dtype=float)
+        cb = np.asarray(after["centroid"], dtype=float)
+        shift = float(np.linalg.norm(cb - ca))
+        deltas["centroid_shift"] = shift
+        if "centroid" in tols and shift > float(tols["centroid"]):
+            violations.append("centroid")
+    return {"deltas": deltas, "violations": violations, "ok": not violations}

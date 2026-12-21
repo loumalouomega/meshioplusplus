@@ -72,3 +72,100 @@ def box_planes(box):
 def penetrating_points(points, box):
     """Points of one part inside another part's bounding box, by index."""
     return np.flatnonzero(point_in_convex(points, box_planes(box)))
+
+
+def classify_fit(clearance_val: float, tol: float = 1e-6) -> str:
+    """Classify separation as 'positive_clearance', 'touching', or 'penetration' (20.16.4)."""
+    c = float(clearance_val)
+    if c < -float(tol):
+        return "penetration"
+    if abs(c) <= float(tol):
+        return "touching"
+    return "positive_clearance"
+
+
+def sweep_collision(
+    eval_clearance,
+    start: float,
+    end: float,
+    *,
+    steps: int = 20,
+    refine_tol: float = 1e-3,
+):
+    """Sweep motion parameter over ``[start, end]`` and bisect first collision interval (20.16.5)."""
+    vals = np.linspace(float(start), float(end), max(2, int(steps)))
+    prev_t = float(vals[0])
+    prev_c = float(eval_clearance(prev_t))
+    if prev_c < 0.0:
+        return {
+            "collided": True,
+            "interval": (prev_t, prev_t),
+            "stop_param": prev_t,
+            "clearance": prev_c,
+        }
+    for t in vals[1:]:
+        t = float(t)
+        c = float(eval_clearance(t))
+        if c < 0.0:
+            lo, hi = prev_t, t
+            while (hi - lo) > float(refine_tol):
+                mid = 0.5 * (lo + hi)
+                cm = float(eval_clearance(mid))
+                if cm < 0.0:
+                    hi, c = mid, cm
+                else:
+                    lo = mid
+            return {
+                "collided": True,
+                "interval": (lo, hi),
+                "stop_param": 0.5 * (lo + hi),
+                "clearance": c,
+            }
+        prev_t, prev_c = t, c
+    return {
+        "collided": False,
+        "interval": None,
+        "stop_param": None,
+        "clearance": prev_c,
+    }
+
+
+class ComponentTree:
+    """Assembly definitions and independent occurrences with local transforms (20.16.1)."""
+
+    def __init__(self) -> None:
+        self.definitions: dict[str, np.ndarray] = {}
+        self.occurrences: dict[str, dict[str, object]] = {}
+
+    def add_definition(self, name: str, points) -> None:
+        self.definitions[str(name)] = np.asarray(points, dtype=float).copy()
+
+    def add_occurrence(
+        self,
+        occ_name: str,
+        def_name: str,
+        *,
+        translation=(0.0, 0.0, 0.0),
+        visible: bool = True,
+        suppressed: bool = False,
+    ) -> None:
+        if def_name not in self.definitions:
+            raise KeyError(def_name)
+        self.occurrences[str(occ_name)] = {
+            "definition": str(def_name),
+            "translation": np.asarray(translation, dtype=float).copy(),
+            "rotation": np.eye(3, dtype=float),
+            "visible": bool(visible),
+            "suppressed": bool(suppressed),
+        }
+
+    def move_occurrence(self, occ_name: str, translation, rotation_matrix=None) -> None:
+        occ = self.occurrences[occ_name]
+        occ["translation"] = np.asarray(translation, dtype=float).copy()
+        if rotation_matrix is not None:
+            occ["rotation"] = np.asarray(rotation_matrix, dtype=float).copy()
+
+    def world_points(self, occ_name: str) -> np.ndarray:
+        occ = self.occurrences[occ_name]
+        base = self.definitions[occ["definition"]]
+        return place(base, occ["rotation"], occ["translation"])

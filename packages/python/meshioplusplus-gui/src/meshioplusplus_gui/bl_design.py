@@ -232,3 +232,54 @@ def achieved_y_plus(height, velocity, length, nu):
         if np.ndim(height)
         else float(height * u_tau / nu)
     )
+
+
+def overlay_y_plus(solver_y_plus, target_y_plus, *, rel_tol=0.25):
+    """Compare solver-supplied wall y+ against original target (20.21.5)."""
+    s = np.asarray(solver_y_plus, dtype=float)
+    t = float(target_y_plus)
+    rel = (s - t) / max(abs(t), 1e-12)
+    status = np.where(
+        np.abs(rel) <= float(rel_tol),
+        "ok",
+        np.where(rel > 0.0, "too_coarse", "too_fine"),
+    )
+    return {
+        "target": t,
+        "min": float(s.min()) if s.size else 0.0,
+        "max": float(s.max()) if s.size else 0.0,
+        "mean": float(s.mean()) if s.size else 0.0,
+        "within_tol_fraction": float(np.mean(status == "ok")) if s.size else 1.0,
+        "status": status.tolist(),
+    }
+
+
+def provider_bl_options(
+    provider: str, *, first: float, count: int, ratio: float, strategy: str = "truncate"
+):
+    """Translate BL strategy options for supported external volume meshers (20.21.1, 20.21.4)."""
+    supported = {
+        "native": {"truncate", "reduce growth", "exclude"},
+        "netgen": {"truncate", "exclude"},
+        "mmg": {"truncate"},
+    }
+    p = str(provider).lower()
+    allowed = supported.get(p, set())
+    if strategy not in allowed:
+        return {
+            "provider": p,
+            "supported": False,
+            "reason": f"strategy {strategy!r} not supported by provider {p!r}",
+            "options": {},
+        }
+    return {
+        "provider": p,
+        "supported": True,
+        "reason": "",
+        "options": {
+            "first_height": float(first),
+            "layers": int(count),
+            "growth_ratio": float(ratio),
+            "strategy": strategy,
+        },
+    }

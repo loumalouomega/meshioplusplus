@@ -187,3 +187,86 @@ class Sketch:
         return [
             k for k, c in enumerate(self.constraints) if np.linalg.norm(c(p)) > 1e-6
         ]
+
+    def concentric(self, a, b, c, d, e, f):
+        """Two three-point circles ``(a,b,c)`` and ``(d,e,f)`` share the same centre (20.13.2)."""
+
+        def residual(p):
+            c1 = _circle(p[a], p[b], p[c])
+            c2 = _circle(p[d], p[e], p[f])
+            if c1 is None or c2 is None:
+                return [1e3, 1e3]
+            return list(c1[0] - c2[0])
+
+        self.constraints.append(residual)
+
+    def symmetry(self, a, b, line_a, line_b):
+        """Points ``a`` and ``b`` are mirror-symmetric across line ``line_a-line_b`` (20.13.2)."""
+
+        def residual(p):
+            mid = 0.5 * (p[a] + p[b])
+            d = p[line_b] - p[line_a]
+            length = np.linalg.norm(d)
+            if length < 1e-12:
+                return [1e3, 1e3]
+            # Midpoint lies on axis; chord a-b is perpendicular to axis.
+            return [
+                _cross2(d, mid - p[line_a]) / length,
+                float(np.dot(p[b] - p[a], d)) / length,
+            ]
+
+        self.constraints.append(residual)
+
+    def save_snapshot(self):
+        """Snapshot current point positions so a failed edit can restore them (20.13.4)."""
+        return self.points.copy()
+
+    def restore_snapshot(self, snapshot):
+        self.points = np.asarray(snapshot, dtype=float).copy()
+
+    def minimal_conflict_subset(self, tol=1e-6):
+        """Identify conflicting constraints and test suppressing each one (20.13.4)."""
+        conflicts = self.conflicting()
+        if not conflicts:
+            return {"conflicting": [], "suppress_to_resolve": []}
+        base = self.save_snapshot()
+        resolvable = []
+        for idx in conflicts:
+            trial = Sketch(base.copy())
+            trial.constraints = [c for k, c in enumerate(self.constraints) if k != idx]
+            res = trial.solve()
+            if res["converged"] and res["residual"] < tol:
+                resolvable.append(idx)
+        return {"conflicting": conflicts, "suppress_to_resolve": resolvable}
+
+
+class DesignConfigurations:
+    """Named design configurations with per-configuration parameter overrides (20.13.5)."""
+
+    def __init__(self, base_params: dict[str, object]):
+        self.base_params = dict(base_params)
+        self.configs: dict[str, dict[str, object]] = {"default": {}}
+        self.active = "default"
+
+    def add(self, name: str, overrides: dict[str, object]) -> None:
+        self.configs[str(name)] = dict(overrides)
+
+    def resolve_config(self, name: str) -> dict[str, float]:
+        merged = dict(self.base_params)
+        merged.update(self.configs[name])
+        return resolve(merged)
+
+    def preview_switch(self, name: str, feature_params: dict[str, list[str]]):
+        cur = self.resolve_config(self.active)
+        nxt = self.resolve_config(name)
+        changed = sorted(k for k in set(cur) | set(nxt) if cur.get(k) != nxt.get(k))
+        affected = sorted(
+            feat for feat, deps in feature_params.items() if set(deps) & set(changed)
+        )
+        return {"changed_params": changed, "affected_features": affected}
+
+    def switch(self, name: str) -> dict[str, float]:
+        if name not in self.configs:
+            raise KeyError(name)
+        self.active = name
+        return self.resolve_config(name)

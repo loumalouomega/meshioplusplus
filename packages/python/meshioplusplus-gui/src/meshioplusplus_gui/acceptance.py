@@ -93,3 +93,49 @@ def trend(runs, tolerance=1e-12):
         )
         out[metric] = dict(fractions=fractions, change=change, direction=direction)
     return out
+
+
+def cluster_failed_cells(failed_ids, adj):
+    """Group failed cells into connected components sorted largest-first (20.23.2)."""
+    failed = set(int(i) for i in failed_ids)
+    visited = set()
+    clusters = []
+    for seed in sorted(failed):
+        if seed in visited:
+            continue
+        stack = [seed]
+        visited.add(seed)
+        comp = []
+        while stack:
+            cur = stack.pop()
+            comp.append(cur)
+            for nb in adj.get(cur, ()):
+                nb = int(nb)
+                if nb in failed and nb not in visited:
+                    visited.add(nb)
+                    stack.append(nb)
+        comp.sort()
+        clusters.append(
+            {
+                "cells": comp,
+                "size": len(comp),
+                "kind": "outlier" if len(comp) == 1 else "patch",
+            }
+        )
+    return sorted(clusters, key=lambda c: (-c["size"], c["cells"][0]))
+
+
+def pass_matrix(profiles, metrics):
+    """Compare several acceptance profiles, distinguishing missing metrics from pass (20.23.1)."""
+    matrix = {}
+    for prof_name, criteria in profiles.items():
+        row = {}
+        for crit in criteria:
+            if crit.metric not in metrics:
+                row[crit.metric] = "missing"
+                continue
+            bad = crit.violations(metrics[crit.metric])
+            n = len(metrics[crit.metric])
+            row[crit.metric] = "pass" if len(bad) <= crit.max_fraction * n else "fail"
+        matrix[prof_name] = row
+    return matrix

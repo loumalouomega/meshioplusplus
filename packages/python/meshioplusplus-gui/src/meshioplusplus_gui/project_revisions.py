@@ -344,3 +344,86 @@ def compare_meshes(a, b):
         cell_sets=diff(flat(a.cell_sets), flat(b.cell_sets)),
     )
     return out
+
+
+def _as_problem_dict(problem):
+    if problem is None:
+        return {}
+    if hasattr(problem, "to_dict"):
+        return problem.to_dict()
+    if isinstance(problem, dict):
+        return problem
+    return {}
+
+
+def _diff_mapping(da, db):
+    da, db = dict(da or {}), dict(db or {})
+    changed = [
+        k
+        for k in sorted(set(da) & set(db))
+        if json.dumps(da[k], sort_keys=True, default=str)
+        != json.dumps(db[k], sort_keys=True, default=str)
+    ]
+    return dict(
+        added=sorted(set(db) - set(da)),
+        removed=sorted(set(da) - set(db)),
+        changed=changed,
+    )
+
+
+def _index_by_name(items):
+    out = {}
+    for idx, item in enumerate(items or ()):
+        if isinstance(item, dict):
+            key = item.get("name")
+            if not key and item.get("property_id") is not None:
+                key = f"{item.get('region', 'section')}#{item['property_id']}"
+            key = str(key or item.get("region") or f"#{idx}")
+        else:
+            key = getattr(item, "name", None)
+            if not key and getattr(item, "property_id", None) is not None:
+                key = f"{getattr(item, 'region', 'section')}#{item.property_id}"
+            key = str(key or f"#{idx}")
+        if key in out:
+            n = 2
+            while f"{key}#{n}" in out:
+                n += 1
+            key = f"{key}#{n}"
+        out[key] = item
+    return out
+
+
+def compare_problems(a, b):
+    """Compare boundary assignments and solver run inputs of two case setups.
+
+    Returns ``assignments`` (``conditions``, ``sections``) and ``run_inputs``
+    (``settings``, ``stages``, ``materials``, ``time_functions``), each with
+    ``added``, ``removed`` and ``changed`` name lists relative to ``a``.
+    """
+    da, db = _as_problem_dict(a), _as_problem_dict(b)
+    setting_keys = ("problem_type", "length_unit", "force_unit", "time_unit")
+    sa = {k: da[k] for k in setting_keys if k in da}
+    sb = {k: db[k] for k in setting_keys if k in db}
+    return dict(
+        assignments=dict(
+            conditions=_diff_mapping(
+                _index_by_name(da.get("conditions")),
+                _index_by_name(db.get("conditions")),
+            ),
+            sections=_diff_mapping(
+                _index_by_name(da.get("sections")),
+                _index_by_name(db.get("sections")),
+            ),
+        ),
+        run_inputs=dict(
+            settings=_diff_mapping(sa, sb),
+            stages=_diff_mapping(
+                _index_by_name(da.get("stages")),
+                _index_by_name(db.get("stages")),
+            ),
+            materials=_diff_mapping(da.get("materials"), db.get("materials")),
+            time_functions=_diff_mapping(
+                da.get("time_functions"), db.get("time_functions")
+            ),
+        ),
+    )

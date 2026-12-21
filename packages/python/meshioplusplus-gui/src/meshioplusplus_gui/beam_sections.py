@@ -415,3 +415,24 @@ def nearest_face(points, faces, position):
     pts = np.asarray(points, float)
     cen = np.array([pts[[int(i) for i in f]].mean(axis=0) for f in faces])
     return int(np.argmin(np.linalg.norm(cen - np.asarray(position, float), axis=1)))
+
+
+def rotated_principal_axes(
+    ixx: float, iyy: float, ixy: float = 0.0, roll_deg: float = 0.0
+):
+    """Rotate second moments and principal axes by ``roll_deg`` about the beam axis (20.26.2)."""
+    th = float(np.radians(roll_deg))
+    c, s = float(np.cos(th)), float(np.sin(th))
+    avg = 0.5 * (float(ixx) + float(iyy))
+    diff = 0.5 * (float(ixx) - float(iyy))
+    c2, s2 = float(np.cos(2.0 * th)), float(np.sin(2.0 * th))
+    ixx_r = avg + diff * c2 + float(ixy) * s2
+    iyy_r = avg - diff * c2 - float(ixy) * s2
+    ixy_r = -diff * s2 + float(ixy) * c2
+    return {
+        "ixx": ixx_r,
+        "iyy": iyy_r,
+        "ixy": ixy_r,
+        "axis_1": (c, s),
+        "axis_2": (-s, c),
+    }
