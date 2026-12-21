@@ -118,7 +118,13 @@ def render_markdown(
     ]
     for entry in warnings:
         rel, kind, prefix = entry
-        safe_prefix = prefix.replace("|", "\\|")
+        safe_prefix = (
+            prefix.replace("|", "\\|")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("{", "&#123;")
+            .replace("}", "&#125;")
+        )
         test_col = f"`{hits[entry]}`" if entry in hits else "*(baseline)*"
         lines.append(f"| `{rel}` | `{kind}` | {safe_prefix} | {test_col} |")
     return "\n".join(lines) + "\n"

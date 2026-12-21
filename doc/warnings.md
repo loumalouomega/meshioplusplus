@@ -69,7 +69,7 @@ Total warnings: **411** (59 matched in `tests/`, 352 in `tools/warnings_baseline
 | `src/cpp/src/formats/febio.cpp` | `log::warn` | FEBio .feb | *(baseline)* |
 | `src/cpp/src/formats/febio.cpp` | `log::warn` | FEBio .feb writer | *(baseline)* |
 | `src/cpp/src/formats/febio.cpp` | `log::warn` | FEBio .feb writer: arrays FEBio has no data type for are dropped | *(baseline)* |
-| `src/cpp/src/formats/febio.cpp` | `log::warn` | FEBio .feb: < | *(baseline)* |
+| `src/cpp/src/formats/febio.cpp` | `log::warn` | FEBio .feb: &lt; | *(baseline)* |
 | `src/cpp/src/formats/femap.cpp` | `log::warn` | Femap neutral | `tests/cpp/test_femap.cpp` |
 | `src/cpp/src/formats/femap.cpp` | `log::warn` | Femap neutral has no ' | *(baseline)* |
 | `src/cpp/src/formats/femap.cpp` | `log::warn` | Femap neutral has no facet groups; | *(baseline)* |
@@ -263,7 +263,7 @@ Total warnings: **411** (59 matched in `tests/`, 352 in `tools/warnings_baseline
 | `src/cpp/src/formats/vtp.cpp` | `log::warn` | vtp: field_data ' | *(baseline)* |
 | `src/cpp/src/formats/vtu.cpp` | `log::warn` | vtu: field_data ' | *(baseline)* |
 | `src/cpp/src/formats/vtu_read.cpp` | `log::warn` | VTU: the | *(baseline)* |
-| `src/cpp/src/formats/vtu_read.cpp` | `log::warn` | meshio++: VTU: skipping <FieldData> array ' | *(baseline)* |
+| `src/cpp/src/formats/vtu_read.cpp` | `log::warn` | meshio++: VTU: skipping &lt;FieldData&gt; array ' | *(baseline)* |
 | `src/cpp/src/formats/vtx.cpp` | `log::warn` | VTX (.bp) | `tests/cpp/test_vtx.cpp` |
 | `src/cpp/src/formats/vtx.cpp` | `log::warn` | VTX (.bp): point data ' | *(baseline)* |
 | `src/cpp/src/formats/vtx.cpp` | `log::warn` | VTX (.bp, Fides) | *(baseline)* |
