@@ -207264,9 +207264,19 @@ MfSpace mf_read_space_body(MfLexer& rLex, std::size_t Line) {
 // Value `Component` of dof `Dof` in a grid function vector.
 double mf_value(const std::vector<double>& rValues, const MfSpace& rSpace, std::size_t NumDofs,
                 std::size_t Dof, std::size_t Component) {
-    return rSpace.mOrdering == 0
-               ? rValues[Component * NumDofs + Dof]
-               : rValues[Dof * static_cast<std::size_t>(rSpace.mVDim) + Component];
+    const std::size_t vdim = static_cast<std::size_t>(rSpace.mVDim);
+    // Dof and Component come from a numbering built from the file: a corrupt
+    // one must fail as a ReadError, not index past (or before) the values.
+    if (Dof >= NumDofs || Component >= vdim)
+        throw ReadError("MFEM mesh: dof " + std::to_string(Dof) + ", component " +
+                        std::to_string(Component) + " is outside " + std::to_string(NumDofs) +
+                        " dofs of " + std::to_string(vdim) + " components");
+    const std::size_t index =
+        rSpace.mOrdering == 0 ? Component * NumDofs + Dof : Dof * vdim + Component;
+    if (index >= rValues.size())
+        throw ReadError("MFEM mesh: value index " + std::to_string(index) + " is outside " +
+                        std::to_string(rValues.size()) + " values");
+    return rValues[index];
 }
 
 std::vector<MfElement> mf_read_elements(MfLexer& rLex, const char* pWhat) {
