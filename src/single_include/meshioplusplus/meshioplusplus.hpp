@@ -63146,6 +63146,72 @@ private:
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/mesh_cad_size.hpp =====
+// ===== begin src/cpp/src/detail/mesh_clone_block.hpp =====
+/**
+ * @file detail/mesh_clone_block.hpp
+ * @brief Core-private helpers to copy one cell block (including ragged
+ * polygons/polyhedra) and remap a point region through an inverse index map
+ * (roadmap 3.31).
+ */
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+
+namespace meshioplusplus::detail {
+
+/// Append an owned copy of one cell block (dense, ragged polygon, or ragged
+/// polyhedron) to ``rOut``, preserving row order and face winding.
+template <typename TBlockView>
+inline void append_cell_block_copy(Mesh& rOut, const TBlockView& rBlock) {
+    if (rBlock.IsRagged()) {
+        if (rBlock.IsPolyhedron()) {
+            std::vector<std::vector<std::vector<std::int64_t>>> cells(rBlock.NumCells());
+            for (std::size_t r = 0; r < rBlock.NumCells(); ++r) {
+                cells[r].resize(rBlock.NumFaces(r));
+                for (std::size_t f = 0; f < rBlock.NumFaces(r); ++f) {
+                    const auto face = rBlock.Face(r, f);
+                    cells[r][f].assign(face.first, face.first + face.second);
+                }
+            }
+            rOut.AddPolyhedronBlock(rBlock.Type(), cells);
+        } else {
+            std::vector<std::vector<std::int64_t>> rows(rBlock.NumCells());
+            for (std::size_t r = 0; r < rBlock.NumCells(); ++r) {
+                const auto* pRow = rBlock.Row(r);
+                rows[r].assign(pRow, pRow + rBlock.RowSize(r));
+            }
+            rOut.AddPolygonBlock(rBlock.Type(), rows);
+        }
+    } else {
+        rOut.AddCellBlock(rBlock.Type(), data_owned_copy(rBlock.Conn()));
+    }
+}
+
+/// Remap a ``RegionKind::Point`` region through ``rInverse`` (old point index
+/// -> new index, or -1 if dropped), preserving name, dim, tag, entry order,
+/// and empty regions.
+inline Region remap_point_region_inverse(const Region& rRegion,
+                                         const std::vector<std::int64_t>& rInverse) {
+    const std::size_t n = rInverse.size();
+    std::vector<std::int64_t> mapped;
+    const std::int64_t* pEntries = rRegion.Entries();
+    for (std::size_t e = 0; e < rRegion.NumEntries(); ++e) {
+        const std::int64_t p = pEntries[e];
+        if (p >= 0 && static_cast<std::size_t>(p) < n &&
+            rInverse[static_cast<std::size_t>(p)] >= 0) {
+            mapped.push_back(rInverse[static_cast<std::size_t>(p)]);
+        }
+    }
+    NDArray arr = NDArray::Uninit(DType::Int64, {mapped.size()});
+    std::copy(mapped.begin(), mapped.end(), arr.As<std::int64_t>());
+    return Region(rRegion.mName, RegionKind::Point, rRegion.mDim, rRegion.mTag, std::move(arr));
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/mesh_clone_block.hpp =====
 // ===== begin src/cpp/src/detail/mesh_from_soup.hpp =====
 /**
  * @file detail/mesh_from_soup.hpp
@@ -70022,6 +70088,85 @@ void vtk_structured_cells(const std::array<std::int64_t, 3>& rDims,
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/vtk_xml_pieces.hpp =====
+// ===== begin src/cpp/third_party/pugixml/pugiconfig.hpp =====
+/**
+ * pugixml parser - version 1.14
+ * --------------------------------------------------------
+ * Copyright (C) 2006-2023, by Arseny Kapoulkine (arseny.kapoulkine@gmail.com)
+ * Report bugs and download new versions at https://pugixml.org/
+ *
+ * This library is distributed under the MIT License. See notice at the end
+ * of this file.
+ *
+ * This work is based on the pugxml parser, which is:
+ * Copyright (C) 2003, by Kristen Wegner (kristen@tima.net)
+ */
+
+#ifndef HEADER_PUGICONFIG_HPP
+#define HEADER_PUGICONFIG_HPP
+
+// Uncomment this to enable wchar_t mode
+// #define PUGIXML_WCHAR_MODE
+
+// Uncomment this to enable compact mode
+// #define PUGIXML_COMPACT
+
+// Uncomment this to disable XPath
+// #define PUGIXML_NO_XPATH
+
+// Uncomment this to disable STL
+// #define PUGIXML_NO_STL
+
+// Uncomment this to disable exceptions
+// #define PUGIXML_NO_EXCEPTIONS
+
+// Set this to control attributes for public classes/functions, i.e.:
+// #define PUGIXML_API __declspec(dllexport) // to export all public symbols from DLL
+// #define PUGIXML_CLASS __declspec(dllimport) // to import all classes from DLL
+// #define PUGIXML_FUNCTION __fastcall // to set calling conventions to all public functions to fastcall
+// In absence of PUGIXML_CLASS/PUGIXML_FUNCTION definitions PUGIXML_API is used instead
+
+// Tune these constants to adjust memory-related behavior
+// #define PUGIXML_MEMORY_PAGE_SIZE 32768
+// #define PUGIXML_MEMORY_OUTPUT_STACK 10240
+// #define PUGIXML_MEMORY_XPATH_PAGE_SIZE 4096
+
+// Tune this constant to adjust max nesting for XPath queries
+// #define PUGIXML_XPATH_DEPTH_LIMIT 1024
+
+// Uncomment this to switch to header-only version
+// #define PUGIXML_HEADER_ONLY
+
+// Uncomment this to enable long long support
+// #define PUGIXML_HAS_LONG_LONG
+
+#endif
+
+/**
+ * Copyright (c) 2006-2023 Arseny Kapoulkine
+ *
+ * Permission is hereby granted, free of charge, to any person
+ * obtaining a copy of this software and associated documentation
+ * files (the "Software"), to deal in the Software without
+ * restriction, including without limitation the rights to use,
+ * copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following
+ * conditions:
+ *
+ * The above copyright notice and this permission notice shall be
+ * included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+ * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ */
+// ===== end src/cpp/third_party/pugixml/pugiconfig.hpp =====
 // ===== begin src/cpp/third_party/pugixml/pugixml.hpp =====
 /**
  * pugixml parser - version 1.14
@@ -104152,9 +104297,9 @@ FmSlots fm_build_slots(const Mesh& rMesh, const std::vector<std::size_t>& rBlock
 
     // Empty means "every block"; that is what the one-argument form passes, so
     // there is exactly one implementation rather than two that could drift.
-    std::vector<bool> wanted;
+    std::vector<std::uint8_t> wanted;
     if (!rBlocks.empty()) {
-        wanted.assign(rMesh.NumCellBlocks(), false);
+        wanted.assign(rMesh.NumCellBlocks(), 0);
         for (std::size_t b : rBlocks)
             if (b < wanted.size())
                 wanted[b] = true;
@@ -166643,7 +166788,7 @@ int index_of(const std::vector<std::string>& rNames, const std::string& s) {
 
 Categorized categorize(const std::vector<std::string>& rNames) {
     Categorized out;
-    std::vector<bool> accounted(rNames.size(), false);
+    std::vector<std::uint8_t> accounted(rNames.size(), 0);
     for (std::size_t k = 0; k < rNames.size(); ++k) {
         if (accounted[k])
             continue;
@@ -184190,7 +184335,7 @@ GmshSynthesizedTags gmsh_synthesize_tags_41(
     // Entity tag per block, unique within each dimension (see above).
     std::vector<std::int64_t> entity_tag(nblocks, 0);
     std::set<std::pair<int, std::int64_t>> taken;
-    std::vector<bool> placed(nblocks, false);
+    std::vector<std::uint8_t> placed(nblocks, 0);
     for (std::size_t b = 0; b < nblocks; ++b) {
         if (block_tag[b] > 0 && taken.emplace(block_dim[b], block_tag[b]).second) {
             entity_tag[b] = block_tag[b];
@@ -200586,7 +200731,7 @@ void read_cha_fields(hid_t file, hid_t cha, const std::string& rMeshName, Mesh& 
         per_block.reserve(rMesh.NumCellBlocks());
         for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
             per_block.emplace_back(DType::Float64, std::vector<std::size_t>{0});
-        std::vector<bool> filled(rMesh.NumCellBlocks(), false);
+        std::vector<std::uint8_t> filled(rMesh.NumCellBlocks(), 0);
         bool skip_field = false;
         std::int64_t field_nga = 1;
         bool field_is_elno = false;
@@ -266109,10 +266254,10 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
     }
 
     // --- which original blocks carry volume, and the compact<->global bridge
-    std::vector<bool> is_volume(rMesh.NumCellBlocks(), true);
+    std::vector<std::uint8_t> is_volume(rMesh.NumCellBlocks(), 1);
     for (std::size_t b : gf.mNonCellBlocks)
         if (b < is_volume.size())
-            is_volume[b] = false;
+            is_volume[b] = 0;
 
     const std::vector<std::int64_t> in_bases = detail::block_bases(rMesh);
     std::unordered_map<std::int64_t, std::int64_t> global_to_compact;
@@ -283207,18 +283352,7 @@ PointFilterResult filter_points(const Mesh& rMesh, const PointFilterOptions& rOp
             ++dropped_regions;
             continue;
         }
-        std::vector<std::int64_t> mapped;
-        const std::int64_t* entries = region.Entries();
-        for (std::size_t e = 0; e < region.NumEntries(); ++e) {
-            const std::int64_t p = entries[e];
-            if (p >= 0 && static_cast<std::size_t>(p) < n &&
-                inverse[static_cast<std::size_t>(p)] >= 0)
-                mapped.push_back(inverse[static_cast<std::size_t>(p)]);
-        }
-        NDArray arr = NDArray::Uninit(DType::Int64, {mapped.size()});
-        std::copy(mapped.begin(), mapped.end(), arr.As<std::int64_t>());
-        out.AddRegion(
-            Region(region.mName, RegionKind::Point, region.mDim, region.mTag, std::move(arr)));
+        out.AddRegion(detail::remap_point_region_inverse(region, inverse));
     }
     std::size_t input_cells = 0;
     for (const auto cb : rMesh.CellRange())
@@ -293878,31 +294012,8 @@ Mesh ip_clone_mesh(const Mesh& rMesh, const std::set<std::string>& rSkipPointDat
                    const std::set<std::string>& rSkipFieldData = {}) {
     Mesh out;
     out.AssignPoints(detail::data_owned_copy(rMesh.Points()));
-    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
-        const auto cb = rMesh.Cells(b);
-        if (cb.IsRagged()) {
-            if (cb.IsPolyhedron()) {
-                std::vector<std::vector<std::vector<std::int64_t>>> cells(cb.NumCells());
-                for (std::size_t r = 0; r < cb.NumCells(); ++r) {
-                    cells[r].resize(cb.NumFaces(r));
-                    for (std::size_t f = 0; f < cb.NumFaces(r); ++f) {
-                        const auto face = cb.Face(r, f);
-                        cells[r][f].assign(face.first, face.first + face.second);
-                    }
-                }
-                out.AddPolyhedronBlock(cb.Type(), cells);
-            } else {
-                std::vector<std::vector<std::int64_t>> rows(cb.NumCells());
-                for (std::size_t r = 0; r < cb.NumCells(); ++r) {
-                    const auto* pRow = cb.Row(r);
-                    rows[r].assign(pRow, pRow + cb.RowSize(r));
-                }
-                out.AddPolygonBlock(cb.Type(), rows);
-            }
-        } else {
-            out.AddCellBlock(cb.Type(), detail::data_owned_copy(cb.Conn()));
-        }
-    }
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
+        detail::append_cell_block_copy(out, rMesh.Cells(b));
     for (const std::string& name : rMesh.PointDataNames()) {
         if (!rSkipPointData.count(name))
             out.AddPointData(name, detail::data_owned_copy(rMesh.PointData(name)));
@@ -297836,7 +297947,7 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
             probe[i] = {r_t.Point(r_t.Start()), r_t.Point(r_t.ParamAtLength(0.5 * r_t.Length())),
                         r_t.Point(r_t.End()), !(r_t.Length() > tol)};
         }
-        std::vector<bool> taken(free_uses.size(), false);
+        std::vector<std::uint8_t> taken(free_uses.size(), 0);
         for (std::size_t i = 0; i < free_uses.size(); ++i) {
             if (taken[i])
                 continue;
@@ -339787,31 +339898,8 @@ Mesh side_clone_base(const Mesh& rMesh) {
         out.AddPointData(name, detail::data_owned_copy(rMesh.PointData(name)));
     for (const std::string& name : rMesh.FieldDataNames())
         out.AddFieldData(name, detail::data_owned_copy(rMesh.FieldData(name)));
-    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
-        const auto cb = rMesh.Cells(b);
-        if (cb.IsRagged()) {
-            if (cb.IsPolyhedron()) {
-                std::vector<std::vector<std::vector<std::int64_t>>> cells(cb.NumCells());
-                for (std::size_t r = 0; r < cb.NumCells(); ++r) {
-                    cells[r].resize(cb.NumFaces(r));
-                    for (std::size_t f = 0; f < cb.NumFaces(r); ++f) {
-                        const auto face = cb.Face(r, f);
-                        cells[r][f].assign(face.first, face.first + face.second);
-                    }
-                }
-                out.AddPolyhedronBlock(cb.Type(), cells);
-            } else {
-                std::vector<std::vector<std::int64_t>> rows(cb.NumCells());
-                for (std::size_t r = 0; r < cb.NumCells(); ++r) {
-                    const auto* pRow = cb.Row(r);
-                    rows[r].assign(pRow, pRow + cb.RowSize(r));
-                }
-                out.AddPolygonBlock(cb.Type(), rows);
-            }
-        } else {
-            out.AddCellBlock(cb.Type(), detail::data_owned_copy(cb.Conn()));
-        }
-    }
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
+        detail::append_cell_block_copy(out, rMesh.Cells(b));
     for (std::size_t r = 0; r < rMesh.NumRegions(); ++r)
         out.AddRegion(rMesh.Region(r));
     return out;
@@ -345850,18 +345938,7 @@ SubsamplePointsResult subsample_points(const Mesh& rMesh, const SubsamplePointsO
             dropped_regions.push_back(region.mName);
             continue;
         }
-        std::vector<std::int64_t> mapped;
-        const std::int64_t* entries = region.Entries();
-        for (std::size_t e = 0; e < region.NumEntries(); ++e) {
-            const std::int64_t p = entries[e];
-            if (p >= 0 && static_cast<std::size_t>(p) < n &&
-                inverse[static_cast<std::size_t>(p)] >= 0)
-                mapped.push_back(inverse[static_cast<std::size_t>(p)]);
-        }
-        NDArray arr = NDArray::Uninit(DType::Int64, {mapped.size()});
-        std::copy(mapped.begin(), mapped.end(), arr.As<std::int64_t>());
-        out.AddRegion(
-            Region(region.mName, RegionKind::Point, region.mDim, region.mTag, std::move(arr)));
+        out.AddRegion(detail::remap_point_region_inverse(region, inverse));
     }
     if (!dropped_regions.empty()) {
         std::string names;
@@ -348572,8 +348649,8 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
 
     // --- validate: every volume block linear tetra --------------------------
     const std::size_t nblocks_in = rMesh.NumCellBlocks();
-    std::vector<bool> is_tet(nblocks_in, false);
-    std::vector<bool> is_tri(nblocks_in, false);
+    std::vector<std::uint8_t> is_tet(nblocks_in, 0);
+    std::vector<std::uint8_t> is_tri(nblocks_in, 0);
     std::size_t num_tet_blocks = 0;
     {
         std::size_t bi = 0;

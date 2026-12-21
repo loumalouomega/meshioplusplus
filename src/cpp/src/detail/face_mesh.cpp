@@ -89,9 +89,9 @@ FmSlots fm_build_slots(const Mesh& rMesh, const std::vector<std::size_t>& rBlock
 
     // Empty means "every block"; that is what the one-argument form passes, so
     // there is exactly one implementation rather than two that could drift.
-    std::vector<bool> wanted;
+    std::vector<std::uint8_t> wanted;
     if (!rBlocks.empty()) {
-        wanted.assign(rMesh.NumCellBlocks(), false);
+        wanted.assign(rMesh.NumCellBlocks(), 0);
         for (std::size_t b : rBlocks)
             if (b < wanted.size())
                 wanted[b] = true;

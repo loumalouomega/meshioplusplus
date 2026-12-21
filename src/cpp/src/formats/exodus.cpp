@@ -280,7 +280,7 @@ int index_of(const std::vector<std::string>& rNames, const std::string& s) {
 
 Categorized categorize(const std::vector<std::string>& rNames) {
     Categorized out;
-    std::vector<bool> accounted(rNames.size(), false);
+    std::vector<std::uint8_t> accounted(rNames.size(), 0);
     for (std::size_t k = 0; k < rNames.size(); ++k) {
         if (accounted[k])
             continue;

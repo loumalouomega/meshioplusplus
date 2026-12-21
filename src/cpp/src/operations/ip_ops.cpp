@@ -32,6 +32,7 @@
 #include "../detail/quadrature.hpp"
 #include "../detail/reference_element.hpp"
 #include "meshioplusplus/cell_type.hpp"
+#include "../detail/mesh_clone_block.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/operations/ip_ops.hpp"
@@ -44,31 +45,8 @@ Mesh ip_clone_mesh(const Mesh& rMesh, const std::set<std::string>& rSkipPointDat
                    const std::set<std::string>& rSkipFieldData = {}) {
     Mesh out;
     out.AssignPoints(detail::data_owned_copy(rMesh.Points()));
-    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
-        const auto cb = rMesh.Cells(b);
-        if (cb.IsRagged()) {
-            if (cb.IsPolyhedron()) {
-                std::vector<std::vector<std::vector<std::int64_t>>> cells(cb.NumCells());
-                for (std::size_t r = 0; r < cb.NumCells(); ++r) {
-                    cells[r].resize(cb.NumFaces(r));
-                    for (std::size_t f = 0; f < cb.NumFaces(r); ++f) {
-                        const auto face = cb.Face(r, f);
-                        cells[r][f].assign(face.first, face.first + face.second);
-                    }
-                }
-                out.AddPolyhedronBlock(cb.Type(), cells);
-            } else {
-                std::vector<std::vector<std::int64_t>> rows(cb.NumCells());
-                for (std::size_t r = 0; r < cb.NumCells(); ++r) {
-                    const auto* pRow = cb.Row(r);
-                    rows[r].assign(pRow, pRow + cb.RowSize(r));
-                }
-                out.AddPolygonBlock(cb.Type(), rows);
-            }
-        } else {
-            out.AddCellBlock(cb.Type(), detail::data_owned_copy(cb.Conn()));
-        }
-    }
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
+        detail::append_cell_block_copy(out, rMesh.Cells(b));
     for (const std::string& name : rMesh.PointDataNames()) {
         if (!rSkipPointData.count(name))
             out.AddPointData(name, detail::data_owned_copy(rMesh.PointData(name)));

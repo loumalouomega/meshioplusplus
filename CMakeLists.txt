@@ -842,6 +842,8 @@ set(_mio_core_lopts "")
 # never contracts.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   list(APPEND _mio_core_copts -ffp-contract=off)
+elseif(MSVC)
+  list(APPEND _mio_core_copts /fp:precise)
 endif()
 
 # Profile-guided optimisation (roadmap 5.12). Two stages in ONE build directory:

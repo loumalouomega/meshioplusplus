@@ -618,10 +618,10 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
     }
 
     // --- which original blocks carry volume, and the compact<->global bridge
-    std::vector<bool> is_volume(rMesh.NumCellBlocks(), true);
+    std::vector<std::uint8_t> is_volume(rMesh.NumCellBlocks(), 1);
     for (std::size_t b : gf.mNonCellBlocks)
         if (b < is_volume.size())
-            is_volume[b] = false;
+            is_volume[b] = 0;
 
     const std::vector<std::int64_t> in_bases = detail::block_bases(rMesh);
     std::unordered_map<std::int64_t, std::int64_t> global_to_compact;

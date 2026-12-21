@@ -2973,7 +2973,7 @@ GmshSynthesizedTags gmsh_synthesize_tags_41(
     // Entity tag per block, unique within each dimension (see above).
     std::vector<std::int64_t> entity_tag(nblocks, 0);
     std::set<std::pair<int, std::int64_t>> taken;
-    std::vector<bool> placed(nblocks, false);
+    std::vector<std::uint8_t> placed(nblocks, 0);
     for (std::size_t b = 0; b < nblocks; ++b) {
         if (block_tag[b] > 0 && taken.emplace(block_dim[b], block_tag[b]).second) {
             entity_tag[b] = block_tag[b];
