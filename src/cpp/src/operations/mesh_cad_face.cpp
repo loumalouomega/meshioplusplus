@@ -947,7 +947,10 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
     // last judged, then those written again or put off; every other edge's
     // quadrilateral is kept, so a sweep over every edge judges the same
     // edges in the same order.
-    std::set<std::pair<std::int64_t, std::int64_t>> pending;
+    std::vector<std::pair<std::int64_t, std::int64_t>> pending;
+    std::vector<std::pair<std::int64_t, std::int64_t>> judge;
+    std::vector<char> touched;
+    std::vector<std::array<std::int64_t, 4>> flipped;
     // The points the sides describe; -1: build them from every triangle (at
     // first, after smoothing moves points, and after a call that stopped
     // with edges still pending, which refinement may since have removed).
@@ -969,8 +972,9 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             for (int k = 0; k < 3; ++k) {
                 const std::int64_t x = rT[static_cast<std::size_t>((k + 1) % 3)];
                 const std::int64_t y = rT[static_cast<std::size_t>((k + 2) % 3)];
-                sides[seg_key(x, y)].mApex[x < y ? 0 : 1] = rT[static_cast<std::size_t>(k)];
-                pending.insert(seg_key(x, y));
+                const auto ek = seg_key(x, y);
+                sides[ek].mApex[x < y ? 0 : 1] = rT[static_cast<std::size_t>(k)];
+                pending.push_back(ek);
             }
         };
         if (sides_upto < 0) {
@@ -978,6 +982,7 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             sides.clear();
             sides.reserve(2 * inside.size());
             pending.clear();
+            pending.reserve(3 * inside.size());
             for (const auto& r_t : inside)
                 write(r_t);
         } else {
@@ -991,20 +996,25 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             // A flip changes the two triangles beside its edge, so the sides
             // recorded for the other edges of its quadrilateral are stale
             // until the next sweep.
-            std::vector<char> touched(static_cast<std::size_t>(cdt.NumVertices()), 0);
+            const auto nv_cdt = static_cast<std::size_t>(cdt.NumVertices());
+            touched.assign(nv_cdt, 0);
             const auto was_touched = [&](std::int64_t V) {
                 return V >= 0 && static_cast<std::size_t>(V) < touched.size() &&
                        touched[static_cast<std::size_t>(V)] != 0;
             };
-            std::vector<std::array<std::int64_t, 4>> flipped;
-            const std::vector<std::pair<std::int64_t, std::int64_t>> judge(pending.begin(),
-                                                                           pending.end());
+            flipped.clear();
+            std::sort(pending.begin(), pending.end());
+            pending.erase(std::unique(pending.begin(), pending.end()), pending.end());
+            judge.swap(pending);
             pending.clear();
             for (const auto& r_e : judge) {
-                Side& r_side = sides.at(r_e);
+                const auto sit = sides.find(r_e);
+                if (sit == sides.end())
+                    continue;
+                Side& r_side = sit->second;
                 const auto& inner_r_s = r_side.mApex;
                 if (was_touched(r_e.first) && was_touched(r_e.second)) {
-                    pending.insert(r_e);
+                    pending.push_back(r_e);
                     continue;
                 }
                 const std::array<std::int64_t, 4> quad{r_e.first, r_e.second, inner_r_s[0],
@@ -1048,10 +1058,8 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             // quadrilateral) are written again. Those are the only edges a
             // flip changes, and no two flips of a sweep share a triangle (an
             // edge both of whose ends a flip touched is put off).
-            for (const auto& r_q : flipped) {
+            for (const auto& r_q : flipped)
                 sides.erase(seg_key(r_q[0], r_q[1]));
-                pending.erase(seg_key(r_q[0], r_q[1]));
-            }
             for (const auto& r_q : flipped) {
                 write({r_q[2], r_q[0], r_q[3]});
                 write({r_q[2], r_q[3], r_q[1]});

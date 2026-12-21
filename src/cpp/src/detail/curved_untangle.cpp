@@ -143,10 +143,13 @@ CurvedUntangleReport curved_untangle(int Order, const std::vector<CurvedUntangle
             b = std::min(b, bound(e));
         return b;
     };
+    std::vector<char> was_valid;
+    std::vector<std::size_t> touched;
+    std::vector<char> touched_mark(rElems.size(), 0);
     for (int sweep = 0; sweep < MaxSweeps && !active.empty(); ++sweep) {
         ++out.mSweeps;
         bool any_step = false;
-        std::set<std::size_t> touched;
+        touched.clear();
         for (const std::size_t f : active) {
             if (!(step[f][0] > 0.0 || step[f][1] > 0.0))
                 continue;
@@ -160,7 +163,7 @@ CurvedUntangleReport curved_untangle(int Order, const std::vector<CurvedUntangle
             CurvedVec3 best_x = x0;
             // The elements around it proved valid now must stay so: a move
             // that raises the worst bound cannot push a neighbour over.
-            std::vector<char> was_valid(around[f].size(), 0);
+            was_valid.resize(around[f].size());
             for (std::size_t i = 0; i < around[f].size(); ++i)
                 was_valid[i] = bad[around[f][i]] ? 0 : 1;
             for (int k = 0; k < 8; ++k) {
@@ -195,7 +198,10 @@ CurvedUntangleReport curved_untangle(int Order, const std::vector<CurvedUntangle
                 rUv[f] = best_uv;
                 ++out.mMoves;
                 for (const std::size_t e : around[f])
-                    touched.insert(e);
+                    if (!touched_mark[e]) {
+                        touched_mark[e] = 1;
+                        touched.push_back(e);
+                    }
             } else {
                 step[f][0] *= 0.5;
                 step[f][1] *= 0.5;
@@ -207,6 +213,7 @@ CurvedUntangleReport curved_untangle(int Order, const std::vector<CurvedUntangle
         // The elements a move changed are judged again: a newly invalid one
         // brings its own free nodes in.
         for (const std::size_t e : touched) {
+            touched_mark[e] = 0;
             const bool now_bad = !valid(e);
             if (now_bad && !bad[e])
                 activate(e);

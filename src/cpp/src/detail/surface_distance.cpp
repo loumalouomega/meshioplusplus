@@ -35,6 +35,8 @@
 
 // Project includes
 #include "meshioplusplus/detail/surface_distance.hpp"
+#include "always_inline.hpp"
+#include "surface_distance_internal.hpp"
 #include "surface_distance_chunk.hpp"
 #include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/detail/cell_index.hpp"
@@ -482,7 +484,7 @@ void sd_report_probes(const char* pWhat) {
 // axis's gap of 2^-40 of the magnitudes involved: far more than the rounding
 // of the gap and of the triangle distances it is compared with. A non-finite
 // gap bounds nothing.
-double sd_box_lb2(const Vec3& rLo, const Vec3& rHi, const Vec3& rQ) {
+MIO_ALWAYS_INLINE double sd_box_lb2(const Vec3& rLo, const Vec3& rHi, const Vec3& rQ) {
     double sum = 0.0;
     for (std::size_t a = 0; a < 3; ++a) {
         double gap = rLo[a] - rQ[a] > rQ[a] - rHi[a] ? rLo[a] - rQ[a] : rQ[a] - rHi[a];
@@ -792,6 +794,119 @@ std::vector<SurfaceProjection> query_surface_projections_filtered(const Distance
         res.mNormal = sd_feature_normal(rQuery, soup, found.mTri, found.mHit.mFeature);
     });
     return out;
+}
+
+bool any_triangle_within_filtered(const DistanceQuery& rQuery, const Vec3& rPoint,
+                                  double MaxDistance, const std::int32_t* pTriPatch,
+                                  std::int32_t Patch, std::int64_t* pHintTri) {
+    const TriangleSoup& soup = *rQuery.mpSoup;
+    const double limit2 = MaxDistance < std::numeric_limits<double>::infinity()
+                              ? MaxDistance * MaxDistance
+                              : std::numeric_limits<double>::infinity();
+    const std::size_t ntri = soup.NumTriangles();
+    if (pHintTri != nullptr && *pHintTri >= 0 && static_cast<std::size_t>(*pHintTri) < ntri) {
+        const auto ti = static_cast<std::size_t>(*pHintTri);
+        if (pTriPatch[ti] == Patch) {
+            const PointTriangleHit hit =
+                closest_point_on_triangle(rPoint, soup.mCorners[ti * 3 + 0],
+                                          soup.mCorners[ti * 3 + 1], soup.mCorners[ti * 3 + 2]);
+            if (hit.mDistanceSq <= limit2)
+                return true;
+        }
+    }
+    const std::vector<SurfaceBvhNode>& nodes = rQuery.mBvh.mNodes;
+    const std::vector<std::int64_t>& order = rQuery.mBvh.mOrder;
+    if (nodes.empty())
+        return false;
+    std::pair<std::size_t, double> stack[128];
+    int top = 0;
+    const double root = sd_box_lb2(nodes[0].mLo, nodes[0].mHi, rPoint);
+    if (!(root > limit2))
+        stack[top++] = {0, root};
+    while (top > 0) {
+        const auto [index, lb2] = stack[--top];
+        if (lb2 > limit2)
+            continue;
+        const SurfaceBvhNode& node = nodes[index];
+        if (node.mRight < 0) {
+            for (std::int64_t k = 0; k < node.mCount; ++k) {
+                const std::int64_t t = order[static_cast<std::size_t>(node.mBegin + k)];
+                const auto ti = static_cast<std::size_t>(t);
+                if (pTriPatch[ti] != Patch)
+                    continue;
+                const PointTriangleHit hit =
+                    closest_point_on_triangle(rPoint, soup.mCorners[ti * 3 + 0],
+                                              soup.mCorners[ti * 3 + 1], soup.mCorners[ti * 3 + 2]);
+                if (hit.mDistanceSq <= limit2) {
+                    if (pHintTri != nullptr)
+                        *pHintTri = t;
+                    return true;
+                }
+            }
+            continue;
+        }
+        const std::size_t left = index + 1;
+        const auto right = static_cast<std::size_t>(node.mRight);
+        const double lb_left = sd_box_lb2(nodes[left].mLo, nodes[left].mHi, rPoint);
+        const double lb_right = sd_box_lb2(nodes[right].mLo, nodes[right].mHi, rPoint);
+        const bool left_first = lb_left <= lb_right;
+        const std::size_t far = left_first ? right : left;
+        const std::size_t near = left_first ? left : right;
+        const double lb_far = left_first ? lb_right : lb_left;
+        const double lb_near = left_first ? lb_left : lb_right;
+        if (!(lb_far > limit2))
+            stack[top++] = {far, lb_far};
+        if (!(lb_near > limit2))
+            stack[top++] = {near, lb_near};
+    }
+    return false;
+}
+
+bool query_surface_projection_patch(const DistanceQuery& rQuery, const Vec3& rPoint,
+                                    const std::int32_t* pTriPatch, std::int32_t Patch,
+                                    double MaxDistance, SurfaceProjection& rOut) {
+    const TriangleSoup& soup = *rQuery.mpSoup;
+    const double limit2 = MaxDistance < std::numeric_limits<double>::infinity()
+                              ? MaxDistance * MaxDistance
+                              : std::numeric_limits<double>::infinity();
+    const auto accept = [&](std::int64_t T) {
+        return pTriPatch[static_cast<std::size_t>(T)] == Patch;
+    };
+    const SdNearestTriangle found = sd_nearest_triangle_if(rQuery, soup, rPoint, limit2, accept);
+    if (found.mTri < 0 || found.mHit.mDistanceSq > limit2) {
+        rOut.mFound = false;
+        return false;
+    }
+    rOut.mFound = true;
+    rOut.mPoint = found.mHit.mPoint;
+    rOut.mDistance = std::sqrt(found.mHit.mDistanceSq);
+    rOut.mTriangle = found.mTri;
+    rOut.mSourceCell = soup.mSourceCell[static_cast<std::size_t>(found.mTri)];
+    rOut.mFeature = found.mHit.mFeature;
+    rOut.mNormal = sd_feature_normal(rQuery, soup, found.mTri, found.mHit.mFeature);
+    return true;
+}
+
+bool query_closest_point_within(const DistanceQuery& rQuery, const Vec3& rPoint, double Limit2,
+                                ClosestPointHit& rOut) {
+    const TriangleSoup& soup = *rQuery.mpSoup;
+    const SdNearestTriangle found = sd_nearest_triangle(rQuery, soup, rPoint, Limit2);
+    if (found.mTri < 0 || found.mHit.mDistanceSq > Limit2) {
+        rOut.mFound = false;
+        return false;
+    }
+    rOut.mFound = true;
+    rOut.mPoint = found.mHit.mPoint;
+    rOut.mDistance = std::sqrt(found.mHit.mDistanceSq);
+    rOut.mSourceCell = soup.mSourceCell[static_cast<std::size_t>(found.mTri)];
+    return true;
+}
+
+void query_closest_points_within(const DistanceQuery& rQuery, const Vec3* pPoints,
+                                 const double* pLimit2, std::size_t Count, ClosestPointHit* pOut) {
+    parallel_for(Count, [&](std::size_t p) {
+        query_closest_point_within(rQuery, pPoints[p], pLimit2[p], pOut[p]);
+    });
 }
 
 }  // namespace detail

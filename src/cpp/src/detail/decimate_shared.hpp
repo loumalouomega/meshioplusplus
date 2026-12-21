@@ -183,16 +183,39 @@ void decim_kill_and_migrate(std::vector<std::int64_t>& rConn,
                 decim_sorted_erase(rRows[static_cast<std::size_t>(c[k])], f);
         decim_sorted_erase(rRows[static_cast<std::size_t>(s)], f);
     }
-    for (const std::int64_t f : rRows[static_cast<std::size_t>(r)]) {
+    std::vector<std::int64_t>& src = rRows[static_cast<std::size_t>(r)];
+    std::size_t write = 0;
+    for (const std::int64_t f : src) {
         if (!rAlive[static_cast<std::size_t>(f)])
             continue;  // was in shared
         std::int64_t* c = rConn.data() + static_cast<std::size_t>(f) * K;
         for (int k = 0; k < K; ++k)
             if (c[k] == r)
                 c[k] = s;
-        decim_sorted_insert(rRows[static_cast<std::size_t>(s)], f);
+        src[write++] = f;
     }
-    rRows[static_cast<std::size_t>(r)].clear();
+    if (write > 0) {
+        std::vector<std::int64_t>& dst = rRows[static_cast<std::size_t>(s)];
+        // Both dst and src[0..write) are strictly sorted and disjoint (shared
+        // cells were already erased from dst and skipped in src).
+        static thread_local std::vector<std::int64_t> merged;
+        merged.clear();
+        merged.reserve(dst.size() + write);
+        std::size_t i = 0;
+        std::size_t j = 0;
+        while (i < dst.size() && j < write) {
+            if (dst[i] < src[j])
+                merged.push_back(dst[i++]);
+            else
+                merged.push_back(src[j++]);
+        }
+        while (i < dst.size())
+            merged.push_back(dst[i++]);
+        while (j < write)
+            merged.push_back(src[j++]);
+        dst.swap(merged);
+    }
+    src.clear();
 }
 
 /// Emits one `K`-corner block of type `Type` per block of `rSrc` (1:1, possibly

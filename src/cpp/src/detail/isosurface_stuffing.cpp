@@ -58,8 +58,9 @@ struct IsostuffCutter {
                              : (*pCutPos)[static_cast<std::size_t>(V - mFirstCut)];
     }
 
+    template <class Out>
     void Pieces(const std::array<std::int64_t, 4>& rV, const std::array<std::int8_t, 4>& rS,
-                std::int8_t Target, std::vector<std::array<std::int64_t, 4>>& rOut) const {
+                std::int8_t Target, Out& rOut) const {
         std::array<std::int64_t, 4> nr{}, zr{}, fr{};
         std::size_t nn = 0, nz = 0, nf = 0;
         for (std::size_t i = 0; i < 4; ++i) {
@@ -235,13 +236,40 @@ StuffReport isosurface_stuff(StuffMesh& rMesh, std::vector<std::int8_t>& rSign,
     cutter.pEdges = &live;
     cutter.mFirstCut = static_cast<std::int64_t>(np);
     cutter.pCutPos = &live_pos;
-    // The pieces, tetrahedron by tetrahedron.
-    std::vector<std::vector<std::array<std::int64_t, 4>>> near(nt), far(nt);
+    // Compactly store pieces only for cuttable tets (material matches and signs
+    // are mixed or all zero), so uncut interior/exterior tets consume zero
+    // piece-buffer memory (roadmap 5.48.1).
+    struct IsostuffSide {
+        std::array<std::array<std::int64_t, 4>, 3> mTets{};
+        std::uint8_t mCount = 0;
+        void push_back(const std::array<std::int64_t, 4>& rT) { mTets[mCount++] = rT; }
+        std::size_t size() const { return mCount; }
+        bool empty() const { return mCount == 0; }
+        const std::array<std::int64_t, 4>& operator[](std::size_t i) const { return mTets[i]; }
+        const std::array<std::int64_t, 4>* begin() const { return mTets.data(); }
+        const std::array<std::int64_t, 4>* end() const { return mTets.data() + mCount; }
+    };
+    std::vector<std::int32_t> slot_of(nt, -1);
+    std::vector<std::size_t> split_tets;
+    for (std::size_t t = 0; t < nt; ++t) {
+        if (rMesh.mMaterial[t] != rOptions.mMaterial)
+            continue;
+        const auto& v = rMesh.mTets[t];
+        const std::int8_t s0 = rSign[static_cast<std::size_t>(v[0])];
+        const std::int8_t s1 = rSign[static_cast<std::size_t>(v[1])];
+        const std::int8_t s2 = rSign[static_cast<std::size_t>(v[2])];
+        const std::int8_t s3 = rSign[static_cast<std::size_t>(v[3])];
+        if (s0 == s1 && s1 == s2 && s2 == s3 && s0 != 0)
+            continue;  // wholly on one side: emit directly without piece buffers
+        slot_of[t] = static_cast<std::int32_t>(split_tets.size());
+        split_tets.push_back(t);
+    }
+    const std::size_t nsplit = split_tets.size();
+    std::vector<IsostuffSide> near(nsplit), far(nsplit);
     parallel_for(
-        nt,
-        [&](std::size_t t) {
-            if (rMesh.mMaterial[t] != rOptions.mMaterial)
-                return;
+        nsplit,
+        [&](std::size_t si) {
+            const std::size_t t = split_tets[si];
             const auto& v = rMesh.mTets[t];
             std::array<std::int8_t, 4> s{};
             std::size_t nonzero = 0;
@@ -250,20 +278,36 @@ StuffReport isosurface_stuff(StuffMesh& rMesh, std::vector<std::int8_t>& rSign,
                 nonzero += s[c] != 0;
             }
             if (nonzero == 0) {
-                near[t].push_back(v);  // on the interface: the near side's
+                near[si].push_back(v);  // on the interface: the near side's
                 return;
             }
-            cutter.Pieces(v, s, -1, near[t]);
-            cutter.Pieces(v, s, +1, far[t]);
+            cutter.Pieces(v, s, -1, near[si]);
+            cutter.Pieces(v, s, +1, far[si]);
         },
         256);
+    std::size_t out_tets = 0;
+    for (std::size_t t = 0; t < nt; ++t) {
+        const std::int32_t si = slot_of[t];
+        if (si < 0)
+            ++out_tets;
+        else
+            out_tets += near[static_cast<std::size_t>(si)].size() +
+                        far[static_cast<std::size_t>(si)].size();
+    }
     StuffMesh out;
-    out.mPoints = rMesh.mPoints;
+    out.mPoints.reserve(rMesh.mPoints.size() + live_pos.size());
+    out.mPoints = std::move(rMesh.mPoints);
     out.mPoints.insert(out.mPoints.end(), live_pos.begin(), live_pos.end());
-    out.mCentre = rMesh.mCentre;
+    out.mCentre.reserve(out.mPoints.size());
+    out.mCentre = std::move(rMesh.mCentre);
     out.mCentre.resize(out.mPoints.size(), 0);
-    out.mPinned = rMesh.mPinned;
+    out.mPinned.reserve(out.mPoints.size());
+    out.mPinned = std::move(rMesh.mPinned);
     out.mPinned.resize(out.mPoints.size(), 1);
+    out.mTets.reserve(out_tets);
+    out.mMaterial.reserve(out_tets);
+    out.mParent.reserve(out_tets);
+    out.mCut.reserve(out_tets);
     for (std::size_t t = 0; t < nt; ++t) {
         auto push = [&](std::array<std::int64_t, 4> rT, std::int32_t Material, bool Whole) {
             Vec3 p[4];
@@ -283,12 +327,19 @@ StuffReport isosurface_stuff(StuffMesh& rMesh, std::vector<std::int8_t>& rSign,
             push(rMesh.mTets[t], rMesh.mMaterial[t], true);
             continue;
         }
-        const bool whole_near =
-            near[t].size() == 1 && far[t].empty() && near[t][0] == rMesh.mTets[t];
-        const bool whole_far = far[t].size() == 1 && near[t].empty() && far[t][0] == rMesh.mTets[t];
-        for (const auto& piece : near[t])
+        const std::int32_t si = slot_of[t];
+        if (si < 0) {
+            const std::int8_t s0 = rSign[static_cast<std::size_t>(rMesh.mTets[t][0])];
+            push(rMesh.mTets[t], s0 < 0 ? rOptions.mMaterial + 1 : rOptions.mMaterial, true);
+            continue;
+        }
+        const auto& nr = near[static_cast<std::size_t>(si)];
+        const auto& fr = far[static_cast<std::size_t>(si)];
+        const bool whole_near = nr.size() == 1 && fr.empty() && nr[0] == rMesh.mTets[t];
+        const bool whole_far = fr.size() == 1 && nr.empty() && fr[0] == rMesh.mTets[t];
+        for (const auto& piece : nr)
             push(piece, rOptions.mMaterial + 1, whole_near);
-        for (const auto& piece : far[t])
+        for (const auto& piece : fr)
             push(piece, rOptions.mMaterial, whole_far);
     }
     rSign.resize(out.mPoints.size(), 0);

@@ -101,9 +101,11 @@ void TetRemeshStore::BuildVertexTets() {
         if (mTetAlive[t])
             for (const std::int64_t v : mTets[t])
                 ++count[static_cast<std::size_t>(v)];
-    mVertexTets.assign(n, {});
-    for (std::size_t v = 0; v < n; ++v)
+    mVertexTets.resize(n);
+    for (std::size_t v = 0; v < n; ++v) {
+        mVertexTets[v].clear();
         mVertexTets[v].reserve(count[v]);
+    }
     for (std::size_t t = 0; t < mTets.size(); ++t)
         if (mTetAlive[t])
             for (const std::int64_t v : mTets[t])
@@ -121,6 +123,7 @@ void TetRemeshStore::Build(std::vector<double> Xyz, std::vector<TetCorners> Tets
     mTets = std::move(Tets);
     mClass = std::move(Class);
     mTetAlive.assign(mTets.size(), 1);
+    mNumAliveTets = static_cast<std::int64_t>(mTets.size());
     for (TetCorners& t : mTets) {
         for (const std::int64_t v : t)
             if (v < 0 || static_cast<std::size_t>(v) >= n)
@@ -161,6 +164,9 @@ void TetRemeshStore::Build(std::vector<double> Xyz, std::vector<TetCorners> Tets
     });
     mBoundary.clear();
     mBoundary.reserve(recs.size() / 8 + 16);
+    mVertexBoundary.resize(n);
+    for (auto& row : mVertexBoundary)
+        row.clear();
     for (std::size_t i = 0; i < recs.size();) {
         std::size_t j = i + 1;
         while (j < recs.size() && recs[j].mKey == recs[i].mKey)
@@ -205,19 +211,19 @@ void TetRemeshStore::Build(std::vector<double> Xyz, std::vector<TetCorners> Tets
             if (it != rFaceTags.end())
                 face.mTag = it->second;
             mBoundary.emplace(recs[i].mKey, face);
+            for (const std::int64_t v : recs[i].mKey)
+                mVertexBoundary[static_cast<std::size_t>(v)].push_back(recs[i].mKey);
         }
         i = j;
     }
+    // `recs` is already sorted by TriKey, so every mVertexBoundary row is strictly sorted.
     mRidgeEdges.clear();
     mChains.clear();
     mNumPatches = 0;
 }
 
 std::int64_t TetRemeshStore::NumAliveTets() const {
-    std::int64_t c = 0;
-    for (const std::uint8_t a : mTetAlive)
-        c += a;
-    return c;
+    return mNumAliveTets;
 }
 
 void TetRemeshStore::SharedTets(std::int64_t A, std::int64_t B,
@@ -239,42 +245,11 @@ void TetRemeshStore::VertexRing(std::int64_t V, std::vector<std::int64_t>& rOut)
 }
 
 void TetRemeshStore::BoundaryFacesOf(std::int64_t V, std::vector<TriKey>& rOut) const {
-    rOut.clear();
-    if (mBoundary.empty())
-        return;
-    for (const std::int64_t t : mVertexTets[static_cast<std::size_t>(V)]) {
-        const TetCorners& c = mTets[static_cast<std::size_t>(t)];
-        for (int k = 0; k < 4; ++k) {
-            if (c[static_cast<std::size_t>(k)] == V)
-                continue;  // the face opposite V does not contain it
-            const auto& f = kTetrmOppositeFace[k];
-            const TriKey key =
-                tri_key(c[static_cast<std::size_t>(f[0])], c[static_cast<std::size_t>(f[1])],
-                        c[static_cast<std::size_t>(f[2])]);
-            if (mBoundary.count(key))
-                rOut.push_back(key);
-        }
-    }
-    std::sort(rOut.begin(), rOut.end());
-    rOut.erase(std::unique(rOut.begin(), rOut.end()), rOut.end());
+    rOut = mVertexBoundary[static_cast<std::size_t>(V)];
 }
 
 bool TetRemeshStore::OnBoundary(std::int64_t V) const {
-    if (mBoundary.empty())
-        return false;
-    for (const std::int64_t t : mVertexTets[static_cast<std::size_t>(V)]) {
-        const TetCorners& c = mTets[static_cast<std::size_t>(t)];
-        for (int k = 0; k < 4; ++k) {
-            if (c[static_cast<std::size_t>(k)] == V)
-                continue;
-            const auto& f = kTetrmOppositeFace[k];
-            if (mBoundary.count(tri_key(c[static_cast<std::size_t>(f[0])],
-                                        c[static_cast<std::size_t>(f[1])],
-                                        c[static_cast<std::size_t>(f[2])])))
-                return true;
-        }
-    }
-    return false;
+    return !mVertexBoundary[static_cast<std::size_t>(V)].empty();
 }
 
 const TetBoundaryFace* TetRemeshStore::FindFace(std::int64_t A, std::int64_t B,
@@ -357,6 +332,7 @@ std::int64_t TetRemeshStore::AddVertex(const Vec3& rP, double Size, TetVertexKin
     mVertexAlive.push_back(1);
     mSource.push_back(Source);
     mVertexTets.emplace_back();
+    mVertexBoundary.emplace_back();
     return id;
 }
 
@@ -365,6 +341,7 @@ std::int64_t TetRemeshStore::AddTet(const TetCorners& rCorners, std::int32_t Cla
     mTets.push_back(rCorners);
     mClass.push_back(Class);
     mTetAlive.push_back(1);
+    ++mNumAliveTets;
     for (const std::int64_t v : rCorners)
         mVertexTets[static_cast<std::size_t>(v)].push_back(id);  // the largest id: stays sorted
     return id;
@@ -375,6 +352,7 @@ void TetRemeshStore::KillTet(std::int64_t T) {
     if (!mTetAlive[t])
         return;
     mTetAlive[t] = 0;
+    --mNumAliveTets;
     for (const std::int64_t v : mTets[t]) {
         auto& l = mVertexTets[static_cast<std::size_t>(v)];
         const auto it = std::lower_bound(l.begin(), l.end(), T);
@@ -383,10 +361,36 @@ void TetRemeshStore::KillTet(std::int64_t T) {
     }
 }
 
+void TetRemeshStore::AddBoundaryFace(const TriKey& rKey, const TetBoundaryFace& rFace) {
+    const bool inserted = mBoundary.emplace(rKey, rFace).second;
+    if (!inserted) {
+        mBoundary[rKey] = rFace;
+        return;
+    }
+    for (const std::int64_t v : rKey) {
+        auto& row = mVertexBoundary[static_cast<std::size_t>(v)];
+        const auto it = std::lower_bound(row.begin(), row.end(), rKey);
+        if (it == row.end() || *it != rKey)
+            row.insert(it, rKey);
+    }
+}
+
+void TetRemeshStore::EraseBoundaryFace(const TriKey& rKey) {
+    if (mBoundary.erase(rKey) == 0)
+        return;
+    for (const std::int64_t v : rKey) {
+        auto& row = mVertexBoundary[static_cast<std::size_t>(v)];
+        const auto it = std::lower_bound(row.begin(), row.end(), rKey);
+        if (it != row.end() && *it == rKey)
+            row.erase(it);
+    }
+}
+
 void TetRemeshStore::ReplaceTets(std::vector<TetCorners> Tets, std::vector<std::int32_t> Class) {
     mTets = std::move(Tets);
     mClass = std::move(Class);
     mTetAlive.assign(mTets.size(), 1);
+    mNumAliveTets = static_cast<std::int64_t>(mTets.size());
     BuildVertexTets();
 }
 

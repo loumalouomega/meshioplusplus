@@ -40,6 +40,7 @@
 #include "../detail/feature_snap.hpp"
 #include "../detail/isosurface_stuffing.hpp"
 #include "../detail/mesh_from_soup.hpp"
+#include "../detail/surface_distance_internal.hpp"
 #include "../detail/tet_checks.hpp"
 #include "octree_mesh_internal.hpp"
 #include "meshioplusplus/detail/cell_faces.hpp"
@@ -67,7 +68,7 @@ void octree_mesh_stuffed_lattice(OctreeMeshSetup& rS, const OctreeMeshOptions& r
                                  OctreeMeshResult& rR, OctreeMeshTets& rOut) {
     const LinearOctree& tree = rS.mOctree.mTree;
     octree_mesh_report_tree(tree, rR);
-    const BccLattice lattice = bcc_octree_lattice(tree, rO.mMaxTets);
+    BccLattice lattice = bcc_octree_lattice(tree, rO.mMaxTets);
     const double half_fine = 0.5 * rS.mFrame.Fine();
     StuffMesh mesh;
     const std::size_t nv = lattice.mKey.size();
@@ -85,7 +86,10 @@ void octree_mesh_stuffed_lattice(OctreeMeshSetup& rS, const OctreeMeshOptions& r
             if (lattice.mIjk2[p][k] == 0 || lattice.mIjk2[p][k] == 2 * tree.Extent(k))
                 mesh.mPinned[p] = 1;
     }
-    mesh.mTets = lattice.mTets;
+    // Release key and integer-coordinate tables once points are built (roadmap 5.48.2).
+    std::vector<std::uint64_t>().swap(lattice.mKey);
+    std::vector<std::array<std::int64_t, 3>>().swap(lattice.mIjk2);
+    mesh.mTets = std::move(lattice.mTets);
     mesh.mMaterial.assign(mesh.mTets.size(), 0);
     mesh.mParent.resize(mesh.mTets.size());
     for (std::size_t t = 0; t < mesh.mTets.size(); ++t)
@@ -103,9 +107,12 @@ void octree_mesh_stuffed_lattice(OctreeMeshSetup& rS, const OctreeMeshOptions& r
         std::vector<Vec3> pts(near.size());
         for (std::size_t k = 0; k < near.size(); ++k)
             pts[k] = mesh.mPoints[near[k]];
-        const auto hits = query_closest_points(rS.mQuery, pts);
+        const double on_skin2 = rS.mOnSkin * rS.mOnSkin;
+        std::vector<double> limits(near.size(), on_skin2);
+        std::vector<ClosestPointHit> hits(near.size());
+        query_closest_points_within(rS.mQuery, pts.data(), limits.data(), near.size(), hits.data());
         for (std::size_t k = 0; k < near.size(); ++k)
-            on_skin[near[k]] = hits[k].mDistance <= rS.mOnSkin;
+            on_skin[near[k]] = hits[k].mFound && hits[k].mDistance <= rS.mOnSkin;
     }
     // The levels to stuff: the threshold, and with cleaving every level above
     // it some vertex reaches (nested shells).
@@ -156,9 +163,12 @@ void octree_mesh_stuffed_lattice(OctreeMeshSetup& rS, const OctreeMeshOptions& r
             // bisection would chase the noise of the winding number on the
             // plane with 40 evaluations of it (benchmarks: "Octree cut points on the skin").
             if (hits.empty()) {
-                const std::vector<Vec3> ends{a, b};
-                const auto closest = query_closest_points(rS.mQuery, ends);
-                if (closest[0].mDistance <= rS.mOnSkin && closest[1].mDistance <= rS.mOnSkin)
+                const double on_skin2 = rS.mOnSkin * rS.mOnSkin;
+                ClosestPointHit h0, h1;
+                if (query_closest_point_within(rS.mQuery, a, on_skin2, h0) &&
+                    h0.mDistance <= rS.mOnSkin &&
+                    query_closest_point_within(rS.mQuery, b, on_skin2, h1) &&
+                    h1.mDistance <= rS.mOnSkin)
                     return vec3_add(a, vec3_scale(ab, 0.5));
             }
             double lo = 0.0, hi = 1.0;
@@ -654,14 +664,20 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
     // tolerance) accepts. A mesh with none skips the repair that follows, and the incidence
     // tables and face maps it would have built for nothing.
     const auto any_tet = [&](const auto& rIsBad) {
-        for (std::size_t t = 0; t < rTets.mTets.size(); ++t) {
-            if (!considered(t))
-                continue;
-            const auto [volume, tolerance] = volume_and_tolerance(rTets.mTets[t]);
-            if (rIsBad(volume, tolerance))
-                return true;
-        }
-        return false;
+        const int found = parallel_reduce(
+            rTets.mTets.size(), std::size_t{256}, 0,
+            [&](std::size_t begin, std::size_t end) {
+                for (std::size_t t = begin; t < end; ++t) {
+                    if (!considered(t))
+                        continue;
+                    const auto [volume, tolerance] = volume_and_tolerance(rTets.mTets[t]);
+                    if (rIsBad(volume, tolerance))
+                        return 1;
+                }
+                return 0;
+            },
+            [](int a, int b) { return a | b; });
+        return found != 0;
     };
     // The conditions the passes below select a tetrahedron by.
     const auto is_zero = [](const double Volume, const double Tolerance) {
@@ -731,7 +747,8 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
                 continue;
             // The edges as (length, A, B), with A the node that moves onto B: A never outranks
             // B and is never a feature corner or chain node.
-            std::vector<std::tuple<double, Index, Index>> edges;
+            std::array<std::tuple<double, Index, Index>, 12> edges{};
+            std::size_t n_edges = 0;
             for (int i = 0; i < 4; ++i)
                 for (int j = i + 1; j < 4; ++j) {
                     const double length =
@@ -740,16 +757,17 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
                     if (rank(tet[static_cast<std::size_t>(i)]) < kFeatureRank &&
                         rank(tet[static_cast<std::size_t>(i)]) <=
                             rank(tet[static_cast<std::size_t>(j)]))
-                        edges.emplace_back(length, tet[static_cast<std::size_t>(i)],
-                                           tet[static_cast<std::size_t>(j)]);
+                        edges[n_edges++] = {length, tet[static_cast<std::size_t>(i)],
+                                            tet[static_cast<std::size_t>(j)]};
                     if (rank(tet[static_cast<std::size_t>(j)]) < kFeatureRank &&
                         rank(tet[static_cast<std::size_t>(j)]) <=
                             rank(tet[static_cast<std::size_t>(i)]))
-                        edges.emplace_back(length, tet[static_cast<std::size_t>(j)],
-                                           tet[static_cast<std::size_t>(i)]);
+                        edges[n_edges++] = {length, tet[static_cast<std::size_t>(j)],
+                                            tet[static_cast<std::size_t>(i)]};
                 }
-            std::sort(edges.begin(), edges.end());
-            for (const auto& [length, a, b] : edges) {
+            std::sort(edges.begin(), edges.begin() + static_cast<std::ptrdiff_t>(n_edges));
+            for (std::size_t ei = 0; ei < n_edges; ++ei) {
+                const auto& [length, a, b] = edges[ei];
                 if (!valid(a, b))
                     continue;
                 // The nodes of every tetrahedron around A and B are frozen for this pass, as
@@ -818,8 +836,10 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
     for (int pass = 0; pass < kMaxCapPasses; ++pass) {
         if (!any_tet(is_flat))
             break;
-        // The tetrahedra of every face, by sorted node triplet.
-        std::map<std::array<Index, 3>, std::vector<std::size_t>> faces_of;
+        // The tetrahedra of every face, by sorted node triplet (flat sorted vector).
+        using FaceEntry = std::pair<std::array<Index, 3>, std::size_t>;
+        std::vector<FaceEntry> face_entries;
+        face_entries.reserve(rTets.mTets.size() * 4);
         const auto& tet_faces = cell_faces(CellType::Tetra);
         for (std::size_t t = 0; t < rTets.mTets.size(); ++t)
             for (const auto& facet : tet_faces) {
@@ -827,8 +847,9 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
                                          rTets.mTets[t][facet.mNodes[1]],
                                          rTets.mTets[t][facet.mNodes[2]]};
                 std::sort(key.begin(), key.end());
-                faces_of[key].push_back(t);
+                face_entries.emplace_back(key, t);
             }
+        std::sort(face_entries.begin(), face_entries.end());
         std::vector<std::uint8_t> dead(rTets.mTets.size(), 0);
         const std::size_t num_tets = rTets.mTets.size();
         std::size_t num_repaired = 0;
@@ -864,9 +885,14 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
                     continue;
                 std::sort(key.begin(), key.end());
                 std::size_t neighbour = t;
-                for (const std::size_t other : faces_of[key])
-                    if (other != t)
-                        neighbour = other;
+                const auto it0 =
+                    std::lower_bound(face_entries.begin(), face_entries.end(), key,
+                                     [](const FaceEntry& rE, const std::array<Index, 3>& rK) {
+                                         return rE.first < rK;
+                                     });
+                for (auto it = it0; it != face_entries.end() && it->first == key; ++it)
+                    if (it->second != t)
+                        neighbour = it->second;
                 if (neighbour == t || rTets.mMaterial[neighbour] != rTets.mMaterial[t]) {
                     // Skin or interface face.
                     dead[t] = 1;

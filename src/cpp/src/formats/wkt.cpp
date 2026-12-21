@@ -22,7 +22,6 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,20 +34,46 @@
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "../detail/exact_weld.hpp"
 #include "../detail/open_source.hpp"
-#include "../detail/text_cursor.hpp"
 #include "../detail/typed_view.hpp"
 
 namespace meshioplusplus {
 
 namespace {
 
-std::vector<double> parse_point(const std::string& rS) {
-    std::vector<double> p;
-    detail::TextStream iss(rS);
-    std::string tok;
-    while (iss >> tok)
-        p.push_back(detail::parse_double(tok));
-    return p;
+inline bool wkt_is_space(char c) noexcept {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+}
+
+// Parse whitespace-separated coordinates from [pBegin, pEnd) directly into
+// rCoords (padded to 4 doubles) without allocating a stream or token string.
+// Returns the number of coordinates parsed (0 if blank).
+std::size_t wkt_parse_point(const char* pBegin, const char* pEnd, std::array<double, 4>& rOut) {
+    rOut = {0.0, 0.0, 0.0, 0.0};
+    std::size_t count = 0;
+    const char* p = pBegin;
+    while (p < pEnd) {
+        while (p < pEnd && wkt_is_space(*p))
+            ++p;
+        if (p >= pEnd)
+            break;
+        const char* tok_start = p;
+        while (p < pEnd && !wkt_is_space(*p))
+            ++p;
+        if (count >= 4)
+            throw ReadError("WKT point has more than four coordinates");
+        const std::size_t len = static_cast<std::size_t>(p - tok_start);
+        if (len < 64) {
+            char buf[64];
+            std::copy(tok_start, p, buf);
+            buf[len] = '\0';
+            const char* end = nullptr;
+            rOut[count++] = detail::parse_double(buf, end);
+        } else {
+            const std::string tok(tok_start, len);
+            rOut[count++] = detail::parse_double(tok);
+        }
+    }
+    return count;
 }
 
 }  // namespace
@@ -58,7 +83,7 @@ Mesh read_wkt(const std::string& rPath) {
     const std::string_view s = s_source.View();
 
     // Must be a TIN.
-    std::size_t tin = s.find("TIN");
+    const std::size_t tin = s.find("TIN");
     if (tin == std::string::npos)
         throw ReadError("Invalid WKT TIN");
 
@@ -66,60 +91,52 @@ Mesh read_wkt(const std::string& rPath) {
     // its dimensionality, and how many each triangle's linestring holds; the
     // weld that numbers them runs once all are read.
     std::vector<double> coords;
-    std::vector<std::size_t> dims;
+    std::vector<std::uint8_t> dims;
     std::vector<std::size_t> ring_sizes;
     std::vector<std::array<std::int64_t, 3>> tris;
 
     // Each triangle's linestring lives at parenthesis depth 3
-    // (TIN -> depth 1, triangle -> depth 2, linestring -> depth 3); whitespace
-    // may appear between the parens, so track depth rather than match "((".
-    std::vector<std::string> triangle_strs;
+    // (TIN -> depth 1, triangle -> depth 2, linestring -> depth 3); parse
+    // directly from spans of `s` without copying substrings or allocating
+    // per-point vectors/streams (roadmap 5.44.1).
     {
         int depth = 0;
-        std::string cur;
+        std::size_t span_begin = 0;
         bool capturing = false;
+        std::array<double, 4> pt{};
+        const char* base = s.data();
         for (std::size_t i = tin; i < s.size(); ++i) {
-            char c = s[i];
+            const char c = s[i];
             if (c == '(') {
                 ++depth;
                 if (depth == 3) {
                     capturing = true;
-                    cur.clear();
+                    span_begin = i + 1;
                 }
             } else if (c == ')') {
-                if (depth == 3) {
+                if (depth == 3 && capturing) {
                     capturing = false;
-                    triangle_strs.push_back(cur);
+                    std::size_t count = 0;
+                    std::size_t start = span_begin;
+                    while (start <= i) {
+                        std::size_t comma = start;
+                        while (comma < i && s[comma] != ',')
+                            ++comma;
+                        const std::size_t dim = wkt_parse_point(base + start, base + comma, pt);
+                        if (dim > 0) {
+                            dims.push_back(static_cast<std::uint8_t>(dim));
+                            coords.insert(coords.end(), pt.begin(), pt.end());
+                            ++count;
+                        }
+                        if (comma == i)
+                            break;
+                        start = comma + 1;
+                    }
+                    ring_sizes.push_back(count);
                 }
                 --depth;
-            } else if (capturing) {
-                cur += c;
             }
         }
-    }
-
-    for (const std::string& inner : triangle_strs) {
-        // Split the triangle's vertices on commas; each is a coordinate tuple.
-        std::size_t count = 0;
-        std::size_t start = 0;
-        while (start <= inner.size()) {
-            std::size_t comma = inner.find(',', start);
-            std::string part =
-                inner.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
-            std::vector<double> pt = parse_point(part);
-            if (!pt.empty()) {
-                if (pt.size() > 4)
-                    throw ReadError("WKT point has more than four coordinates");
-                dims.push_back(pt.size());
-                pt.resize(4, 0.0);
-                coords.insert(coords.end(), pt.begin(), pt.end());
-                ++count;
-            }
-            if (comma == std::string::npos)
-                break;
-            start = comma + 1;
-        }
-        ring_sizes.push_back(count);
     }
 
     // Exact-value weld (`==`: -0.0 meets +0.0, a NaN meets nothing), first
@@ -131,6 +148,7 @@ Mesh read_wkt(const std::string& rPath) {
                                          detail::ExactWeldMode::Values, i);
     const detail::ExactWeld weld = detail::exact_weld_keys(keys);
 
+    tris.reserve(ring_sizes.size());
     std::size_t at = 0;
     for (const std::size_t count : ring_sizes) {
         const std::int64_t* idxs = weld.mIdOfRow.data() + at;
@@ -140,25 +158,21 @@ Mesh read_wkt(const std::string& rPath) {
         tris.push_back({idxs[0], idxs[1], idxs[2]});
     }
 
-    std::vector<std::vector<double>> points(weld.NumIds());
-    for (std::size_t id = 0; id < points.size(); ++id) {
-        const std::size_t row = weld.mFirstRow[id];
-        points[id].assign(coords.begin() + static_cast<std::ptrdiff_t>(row * 4),
-                          coords.begin() + static_cast<std::ptrdiff_t>(row * 4 + dims[row]));
-    }
-
     // Points: all must share a dimensionality.
-    std::size_t dim = points.empty() ? 3 : points.front().size();
-    for (const auto& p : points)
-        if (p.size() != dim)
+    const std::size_t npts = weld.NumIds();
+    const std::size_t dim = npts == 0 ? 3 : dims[weld.mFirstRow[0]];
+    for (std::size_t id = 0; id < npts; ++id)
+        if (dims[weld.mFirstRow[id]] != dim)
             throw ReadError("WKT points have mixed dimensionality");
 
     Mesh mesh;
-    NDArray pts(DType::Float64, {points.size(), dim});
+    NDArray pts(DType::Float64, {npts, dim});
     double* pp = pts.As<double>();
-    for (std::size_t i = 0; i < points.size(); ++i)
+    for (std::size_t id = 0; id < npts; ++id) {
+        const std::size_t row = weld.mFirstRow[id];
         for (std::size_t j = 0; j < dim; ++j)
-            pp[i * dim + j] = points[i][j];  // NOSONAR(cpp:S3519)
+            pp[id * dim + j] = coords[row * 4 + j];  // NOSONAR(cpp:S3519)
+    }
     mesh.AssignPoints(std::move(pts));
 
     NDArray data(DType::Int64, {tris.size(), 3});

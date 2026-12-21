@@ -40,12 +40,12 @@
 
 // Project includes
 #include "../detail/bcc_octree_tets.hpp"
-#include "../detail/mesh_from_soup.hpp"
+#include "../detail/tet_flips.hpp"
+#include "../detail/vertex_cell_csr.hpp"
 #include "octree_mesh_internal.hpp"
 #include "smooth_odt.hpp"
 #include "meshioplusplus/detail/cell_faces.hpp"
 #include "meshioplusplus/ndarray.hpp"
-#include "meshioplusplus/operations/optimize_volume.hpp"
 #include "meshioplusplus/operations/smooth.hpp"
 #include "meshioplusplus/parallel.hpp"
 
@@ -91,15 +91,6 @@ std::pair<double, double> octmo_angles(const std::vector<Vec3>& rP,
     for (double a : rHi)
         hi = std::max(hi, a);
     return {lo, hi};
-}
-
-std::vector<std::vector<std::int64_t>> octmo_incidence(
-    std::size_t Np, const std::vector<std::array<std::int64_t, 4>>& rT) {
-    std::vector<std::vector<std::int64_t>> inc(Np);
-    for (std::size_t t = 0; t < rT.size(); ++t)
-        for (std::int64_t v : rT[t])
-            inc[static_cast<std::size_t>(v)].push_back(static_cast<std::int64_t>(t));
-    return inc;
 }
 
 }  // namespace
@@ -185,12 +176,36 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
     so.mGuardInversion = !rO.mDihedralFloorGuard;
     so.mLambda = 0.9;
     std::int64_t flips = 0;
+    std::vector<double> xyz(np * 3);
+    std::vector<double> angle, big, fa, fb;
+    std::vector<Vec3> before(np);
+    std::vector<std::int64_t> inc_start, inc_at;
+    bool inc_valid = false;
+    bool angles_valid = false;
+    std::vector<std::uint8_t> dirty;
+    std::vector<std::int8_t> fine_now;
+    std::vector<std::size_t> sliders;
+    std::vector<Vec3> target;
+    for (std::size_t p = 0; p < np; ++p)
+        if (slide[p])
+            sliders.push_back(p);
+    target.resize(sliders.size());
     for (std::int64_t round = 0; round < rO.mFitIterations; ++round) {
-        std::vector<double> angle, big;
-        const auto [floor, ceiling] = octmo_angles(pts, tets, angle, big);
-        const std::vector<Vec3> before = pts;
+        double floor = 0.0;
+        double ceiling = 0.0;
+        if (!angles_valid) {
+            std::tie(floor, ceiling) = octmo_angles(pts, tets, angle, big);
+            angles_valid = true;
+        } else {
+            floor = 180.0;
+            for (double a : angle)
+                floor = std::min(floor, a);
+            ceiling = 0.0;
+            for (double a : big)
+                ceiling = std::max(ceiling, a);
+        }
+        before = pts;
         // 1. ODT relocation of the interior nodes.
-        std::vector<double> xyz(np * 3);
         for (std::size_t p = 0; p < np; ++p)
             for (std::size_t k = 0; k < 3; ++k)
                 xyz[p * 3 + k] = pts[p][k];
@@ -199,26 +214,26 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
             for (std::size_t k = 0; k < 3; ++k)
                 pts[p][k] = xyz[p * 3 + k];
         // 2. The skin's nodes slide along it, where that helps.
-        const auto inc = octmo_incidence(np, tets);
-        std::vector<std::size_t> sliders;
-        for (std::size_t p = 0; p < np; ++p)
-            if (slide[p])
-                sliders.push_back(p);
-        std::vector<Vec3> target(sliders.size());
+        if (!inc_valid) {
+            vertex_cell_csr(tets, np, inc_start, inc_at);
+            inc_valid = true;
+        }
         for (std::size_t k = 0; k < sliders.size(); ++k) {
             Vec3 c{0.0, 0.0, 0.0};
             for (std::int64_t q : surf_adj[sliders[k]])
                 c = vec3_add(c, pts[static_cast<std::size_t>(q)]);
             target[k] = vec3_scale(c, 1.0 / static_cast<double>(surf_adj[sliders[k]].size()));
         }
-        const auto hits = query_closest_points(rS.mQuery, target);
+        const auto hits = sliders.empty() ? std::vector<ClosestPointHit>{}
+                                          : query_closest_points(rS.mQuery, target);
         for (std::size_t k = 0; k < sliders.size(); ++k) {
             const std::size_t p = sliders[k];
             // The node's worst angle: the smaller of its smallest dihedral
             // and 180 minus its largest.
             auto worst_at = [&]() {
                 double w = 180.0;
-                for (std::int64_t t : inc[p]) {
+                for (std::int64_t ei = inc_start[p]; ei < inc_start[p + 1]; ++ei) {
+                    const std::int64_t t = inc_at[static_cast<std::size_t>(ei)];
                     const auto [lo, hi] =
                         octmo_min_max_dihedral(pts, tets[static_cast<std::size_t>(t)]);
                     w = std::min({w, lo, 180.0 - hi});
@@ -238,11 +253,7 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
         // below the mesh's worst before the round, or that inverted or flattened
         // a tetrahedron, until none does.
         if (rO.mDihedralFloorGuard) {
-            // Clearly positive before the round, inverted or within the zero
-            // tolerance now (the dihedral angles do not see the sign).
-            // Per tetrahedron, whether it is fine now (1), zero or inverted (0), or not looked at
-            // since a node of it last changed (-1): each of its nodes asks within a sweep.
-            std::vector<std::int8_t> fine_now(tets.size(), -1);
+            fine_now.assign(tets.size(), -1);
             const auto spoiled_by_move = [&](const std::size_t T) {
                 const std::array<std::int64_t, 4>& rT = tets[T];
                 if (fine_now[T] < 0) {
@@ -250,18 +261,14 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
                         octree_mesh_volume_and_tolerance(pts, rT, rO.mZeroVolumeFactor);
                     fine_now[T] = volume_now > tolerance_now ? 1 : 0;
                 }
-                // Most tetrahedra are fine now: the state before the round is only looked at
-                // for the few that are not.
                 if (fine_now[T] == 1)
                     return false;
                 const auto [volume_before, tolerance_before] =
                     octree_mesh_volume_and_tolerance(before, rT, rO.mZeroVolumeFactor);
                 return volume_before > tolerance_before;
             };
-            // The angles of a sweep: all of them on the first, then only those of the
-            // tetrahedra around a node the previous sweep put back (the others' corners
-            // did not move, so their angles are what a full recomputation gives).
-            std::vector<std::uint8_t> dirty(tets.size(), 1);
+            dirty.assign(tets.size(), 1);
+            bool guard_failed = false;
             for (int sweep = 0; sweep < 64; ++sweep) {
                 octmo_angles(pts, tets, angle, big, sweep == 0 ? nullptr : &dirty);
                 std::fill(dirty.begin(), dirty.end(), std::uint8_t{0});
@@ -270,54 +277,94 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
                 for (std::size_t p = 0; p < np; ++p) {
                     if (pts[p] == before[p])
                         continue;
-                    for (std::int64_t t : inc[p])
+                    for (std::int64_t ei = inc_start[p]; ei < inc_start[p + 1]; ++ei) {
+                        const std::int64_t t = inc_at[static_cast<std::size_t>(ei)];
                         if (angle[static_cast<std::size_t>(t)] < floor ||
                             big[static_cast<std::size_t>(t)] > ceiling ||
                             spoiled_by_move(static_cast<std::size_t>(t))) {
                             pts[p] = before[p];
-                            for (std::int64_t u : inc[p]) {
-                                fine_now[static_cast<std::size_t>(u)] = -1;
-                                dirty[static_cast<std::size_t>(u)] = 1;
+                            for (std::int64_t ej = inc_start[p]; ej < inc_start[p + 1]; ++ej) {
+                                const auto u =
+                                    static_cast<std::size_t>(inc_at[static_cast<std::size_t>(ej)]);
+                                fine_now[u] = -1;
+                                dirty[u] = 1;
                             }
                             any = true;
                             break;
                         }
+                    }
                 }
                 if (!any)
                     break;
-                if (sweep == 63)
+                if (sweep == 63) {
                     pts = before;  // never left below the floor
+                    guard_failed = true;
+                }
             }
+            angles_valid = !guard_failed;
+        } else {
+            angles_valid = false;
         }
         for (std::size_t p = 0; p < np; ++p)
             if (pts[p] != before[p])
                 moved[p] = 1;
         // 4. Flips, for one material, kept when the worst angle holds.
+        // Call tet_flip_pass_23 and tet_flip_pass_32 directly on our coordinate
+        // buffer, matching optimize_volume()'s exact bbox/epsilons/default
+        // mMinImprovement without mesh_from_soup or discarded min scans.
         if (one_material) {
-            const Mesh m = mesh_from_soup(pts, tets, "tetra");
-            OptimizeVolumeOptions oo;
-            oo.mMaxIterations = 1;
-            oo.mRelocate = false;
-            oo.mFlip = true;
-            oo.mPreserveBoundary = true;
-            oo.mFrozen = frozen;
-            // The flips by scaled Jacobian this mesher was tuned with; it keeps
-            // its own dihedral floor below.
-            oo.mObjective = OptimizeVolumeObjective::Energy;
-            const OptimizeVolumeResult r = optimize_volume(m, oo);
-            if (r.mNumFlips > 0 && r.mMesh.NumPoints() == np) {
-                const auto block = r.mMesh.Cells(0);
-                const std::int64_t* c = block.Conn().As<std::int64_t>();
-                std::vector<std::array<std::int64_t, 4>> flipped(block.NumCells());
-                for (std::size_t n = 0; n < flipped.size(); ++n)
-                    for (std::size_t k = 0; k < 4; ++k)
-                        flipped[n][k] = c[n * 4 + k];
-                std::vector<double> fa, fb;
-                const auto [now, now_hi] = octmo_angles(pts, tets, angle, big);
+            for (std::size_t p = 0; p < np; ++p)
+                for (std::size_t k = 0; k < 3; ++k)
+                    xyz[p * 3 + k] = pts[p][k];
+            double lo_bb[3] = {0.0, 0.0, 0.0};
+            double hi_bb[3] = {0.0, 0.0, 0.0};
+            if (np > 0) {
+                for (int d = 0; d < 3; ++d)
+                    lo_bb[d] = hi_bb[d] = xyz[static_cast<std::size_t>(d)];
+                for (std::size_t i = 1; i < np; ++i)
+                    for (int d = 0; d < 3; ++d) {
+                        const double v = xyz[i * 3 + static_cast<std::size_t>(d)];
+                        lo_bb[d] = std::min(lo_bb[d], v);
+                        hi_bb[d] = std::max(hi_bb[d], v);
+                    }
+            }
+            const double box_diag = std::sqrt((hi_bb[0] - lo_bb[0]) * (hi_bb[0] - lo_bb[0]) +
+                                              (hi_bb[1] - lo_bb[1]) * (hi_bb[1] - lo_bb[1]) +
+                                              (hi_bb[2] - lo_bb[2]) * (hi_bb[2] - lo_bb[2]));
+            const double eps_len = (box_diag > 0.0 ? box_diag : 1.0) * 1e-14;
+            const double eps_vol6 = (box_diag > 0.0 ? box_diag * box_diag * box_diag : 1.0) * 1e-14;
+            constexpr double min_improvement = 1e-6;
+            const auto quality = [&](const TetFlipTet& t) {
+                return tet_flip_quality_tet(xyz, t, eps_len);
+            };
+            std::vector<TetFlipTet> flipped = tets;
+            const std::int64_t n23 =
+                tet_flip_pass_23(xyz, flipped, min_improvement, eps_vol6, quality);
+            const std::int64_t n32 =
+                tet_flip_pass_32(xyz, flipped, min_improvement, eps_len, eps_vol6);
+            const std::int64_t nflips = n23 + n32;
+            if (nflips > 0) {
+                double now = 0.0;
+                double now_hi = 0.0;
+                if (angles_valid) {
+                    now = 180.0;
+                    for (double a : angle)
+                        now = std::min(now, a);
+                    now_hi = 0.0;
+                    for (double a : big)
+                        now_hi = std::max(now_hi, a);
+                } else {
+                    std::tie(now, now_hi) = octmo_angles(pts, tets, angle, big);
+                    angles_valid = true;
+                }
                 const auto [flipped_lo, flipped_hi] = octmo_angles(pts, flipped, fa, fb);
                 if (flipped_lo >= std::min(now, floor) && flipped_hi <= std::max(now_hi, ceiling)) {
                     tets.swap(flipped);
-                    flips += r.mNumFlips;
+                    angle.swap(fa);
+                    big.swap(fb);
+                    flips += nflips;
+                    inc_valid = false;
+                    angles_valid = true;
                 }
             }
         }
@@ -340,9 +387,9 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
                   [](const TetKeyPair& rA, const TetKeyPair& rB) { return rA.first == rB.first; }),
               old.end());
     OctreeMeshTets out;
-    out.mPoints = rTets.mPoints;
-    out.mOnSkin = rTets.mOnSkin;
-    out.mFeature = rTets.mFeature;
+    out.mPoints = std::move(rTets.mPoints);
+    out.mOnSkin = std::move(rTets.mOnSkin);
+    out.mFeature = std::move(rTets.mFeature);
     out.mChainGaps = rTets.mChainGaps;
     out.mNumMaterials = rTets.mNumMaterials;
     out.mTets.reserve(tets.size());
@@ -370,7 +417,7 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
             // The level of the leaf holding the centroid.
             Vec3 c{0.0, 0.0, 0.0};
             for (std::int64_t v : t)
-                c = vec3_add(c, vec3_scale(pts[static_cast<std::size_t>(v)], 0.25));
+                c = vec3_add(c, vec3_scale(out.mPoints[static_cast<std::size_t>(v)], 0.25));
             const double fine = rS.mFrame.Fine();
             std::int64_t x[3];
             for (std::size_t q = 0; q < 3; ++q)

@@ -162,9 +162,12 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
     // (tet, apex) occurrences, with no hashing. Counts are kept modulo 256
     // and the two recorded occurrences are the last ones at each residue,
     // exactly as the former `std::uint8_t` counter left them.
+    if (static_cast<std::uint64_t>(rXyz.size() / 3) >= (std::uint64_t{1} << 32) ||
+        static_cast<std::uint64_t>(nt) * 4 >= (std::uint64_t{1} << 32))
+        throw std::invalid_argument("tet_flip_pass_23: at most 2^32 points and 2^30 tets");
     struct FaceRec {
-        std::array<std::int64_t, 3> mKey;
-        std::size_t mSlot;
+        std::array<std::uint32_t, 3> mKey;
+        std::uint32_t mSlot;
     };
     struct FaceRun {
         std::uint8_t mCount = 0;
@@ -174,8 +177,11 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
     for (std::size_t t = 0; t < nt; ++t)
         for (int lf = 0; lf < 4; ++lf) {
             const auto fo = tet_flip_face_ordered(rTets[t], lf);
-            recs[t * 4 + static_cast<std::size_t>(lf)] = {tet_flip_face_key(fo[0], fo[1], fo[2]),
-                                                          t * 4 + static_cast<std::size_t>(lf)};
+            const auto key = tet_flip_face_key(fo[0], fo[1], fo[2]);
+            recs[t * 4 + static_cast<std::size_t>(lf)] = {
+                {static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1]),
+                 static_cast<std::uint32_t>(key[2])},
+                static_cast<std::uint32_t>(t * 4 + static_cast<std::size_t>(lf))};
         }
     parallel_sort(recs.begin(), recs.end(), [](const FaceRec& a, const FaceRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mSlot < b.mSlot;

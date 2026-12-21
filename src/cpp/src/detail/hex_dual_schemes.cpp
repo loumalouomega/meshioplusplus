@@ -230,7 +230,25 @@ HdsGrid hds_grid(const LinearOctree& rTree) {
     g.mPolyFaces.resize(n);
     g.mPolyEdges.resize(n);
     g.mLabel.resize(n);
-    std::map<std::array<std::int32_t, 4>, std::int32_t> face_id;
+    struct Face4Hash {
+        std::size_t operator()(const std::array<std::int32_t, 4>& k) const noexcept {
+            std::size_t h = static_cast<std::size_t>(k[0]);
+            h = h * static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) ^
+                static_cast<std::size_t>(k[1]);
+            h = h * static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) ^
+                static_cast<std::size_t>(k[2]);
+            h = h * static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) ^
+                static_cast<std::size_t>(k[3]);
+            return h;
+        }
+    };
+    std::unordered_map<std::array<std::int32_t, 4>, std::int32_t, Face4Hash> face_id;
+    face_id.reserve(n * 3 + 16);
+    g.mFaceVerts.reserve(n * 3 + 16);
+    g.mFacePolys.reserve(n * 3 + 16);
+    g.mEdgeId.reserve(n * 4 + 16);
+    g.mEdgeVerts.reserve(n * 4 + 16);
+    g.mEdgePolys.reserve(n * 4 + 16);
     for (std::size_t i = 0; i < n; ++i) {
         const auto lo = rTree.Lo(i);
         const std::int64_t s = rTree.Span(i) * kHexDualUnit;
@@ -1292,14 +1310,25 @@ HdsPlaced hds_orient(const HdsInfo& rInfo, const HdsPoint& rCentroid) {
 
 // ---- the conforming primal mesh -------------------------------------------
 
+struct HdsIntVecHash {
+    std::size_t operator()(const std::vector<std::int32_t>& rV) const noexcept {
+        std::size_t h = rV.size();
+        for (const std::int32_t x : rV)
+            h ^= static_cast<std::size_t>(x) + static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) +
+                 (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
 struct HdsPrimal {
     std::vector<HdsPoint> mVerts;
     std::unordered_map<HdsPoint, std::int32_t, HdsPointHash> mVertId;
     std::vector<std::vector<std::int32_t>> mFaces;
-    std::map<std::vector<std::int32_t>, std::int32_t> mFaceId;
+    std::unordered_map<std::vector<std::int32_t>, std::int32_t, HdsIntVecHash> mFaceId;
     std::vector<std::vector<std::int32_t>> mPolys;  // face ids
     std::vector<std::int32_t> mLabel;
-    std::map<std::vector<std::int32_t>, std::int32_t> mPolyId;
+    std::unordered_map<std::vector<std::int32_t>, std::int32_t, HdsIntVecHash> mPolyId;
+    std::vector<std::int32_t> mKeyScratch;
 
     std::int32_t Vertex(const HdsPoint& rP) {
         const auto it = mVertId.find(rP);
@@ -1311,22 +1340,22 @@ struct HdsPrimal {
         return id;
     }
     std::int32_t Face(const std::vector<std::int32_t>& rVerts) {
-        std::vector<std::int32_t> key = rVerts;
-        std::sort(key.begin(), key.end());
-        const auto it = mFaceId.find(key);
+        mKeyScratch = rVerts;
+        std::sort(mKeyScratch.begin(), mKeyScratch.end());
+        const auto it = mFaceId.find(mKeyScratch);
         if (it != mFaceId.end())
             return it->second;
         const auto id = static_cast<std::int32_t>(mFaces.size());
         mFaces.push_back(rVerts);
-        mFaceId.emplace(std::move(key), id);
+        mFaceId.emplace(mKeyScratch, id);
         return id;
     }
     void Poly(const std::vector<std::int32_t>& rFaces, std::int32_t Label) {
-        std::vector<std::int32_t> key = rFaces;
-        std::sort(key.begin(), key.end());
-        if (mPolyId.count(key))
+        mKeyScratch = rFaces;
+        std::sort(mKeyScratch.begin(), mKeyScratch.end());
+        if (mPolyId.count(mKeyScratch))
             return;
-        mPolyId.emplace(std::move(key), static_cast<std::int32_t>(mPolys.size()));
+        mPolyId.emplace(mKeyScratch, static_cast<std::int32_t>(mPolys.size()));
         mPolys.push_back(rFaces);
         mLabel.push_back(Label);
     }
@@ -1335,8 +1364,13 @@ struct HdsPrimal {
 HdsPrimal hds_primal(const HdsGrid& rG, const HdsSchemes& rMap,
                      std::array<std::int64_t, kNumHexTransitions>& rCount) {
     HdsPrimal m;
-    for (const HdsPoint& p : rG.mVerts)
-        m.Vertex(p);
+    m.mVerts = rG.mVerts;
+    m.mVertId = rG.mVertId;
+    m.mFaceId.reserve(rG.mFaceVerts.size() + 16);
+    m.mFaces.reserve(rG.mFaceVerts.size() + 16);
+    m.mPolyId.reserve(rG.mPolyVerts.size() + 16);
+    m.mPolys.reserve(rG.mPolyVerts.size() + 16);
+    m.mLabel.reserve(rG.mPolyVerts.size() + 16);
     for (std::size_t p = 0; p < rG.mPolyVerts.size(); ++p) {
         const auto pid = static_cast<std::int32_t>(p);
         const auto it = rMap.find(pid);

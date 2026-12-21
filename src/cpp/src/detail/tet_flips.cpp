@@ -52,17 +52,23 @@ std::int64_t tet_flip_pass_32(std::vector<double>& rXyz, std::vector<TetFlipTet>
     // runs come in ascending key order, the order that map's keys were
     // sorted into for a deterministic sweep.
     const auto& kEdges = kTetEdgesLexicographic;
+    if (static_cast<std::uint64_t>(rXyz.size() / 3) >= (std::uint64_t{1} << 32) ||
+        static_cast<std::uint64_t>(nt) >= (std::uint64_t{1} << 32))
+        throw std::invalid_argument("tet_flip_pass_32: at most 2^32 points and tets");
     struct EdgeRec {
-        std::array<std::int64_t, 2> mKey;
-        std::size_t mTet;
+        std::array<std::uint32_t, 2> mKey;
+        std::uint32_t mTet;
     };
     std::vector<EdgeRec> recs;
     recs.reserve(nt * 6);
     for (std::size_t t = 0; t < nt; ++t)
-        for (auto& ev : kEdges)
-            recs.push_back({tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
-                                              rTets[t][static_cast<std::size_t>(ev[1])]),
-                            t});
+        for (auto& ev : kEdges) {
+            const auto key = tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
+                                               rTets[t][static_cast<std::size_t>(ev[1])]);
+            recs.push_back(
+                {{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1])},
+                 static_cast<std::uint32_t>(t)});
+        }
     parallel_sort(recs.begin(), recs.end(), [](const EdgeRec& a, const EdgeRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
     });
@@ -256,10 +262,30 @@ std::int64_t tet_flip_guarded_odt(std::vector<double>& rXyz, const std::vector<T
     if (work.empty())
         return 0;
     const TetFlipStar star = tet_flip_star(n, rTets);
+    const std::size_t nt = rTets.size();
+    std::vector<double> before_q(nt, std::numeric_limits<double>::quiet_NaN());
+    std::vector<std::size_t> touched_tets;
+    touched_tets.reserve(work.size() * 6);
+    for (const std::int64_t v64 : work) {
+        const auto v = static_cast<std::size_t>(v64);
+        for (std::int64_t k = star.mStart[v]; k < star.mStart[v + 1]; ++k)
+            touched_tets.push_back(
+                static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(k)]));
+    }
+    std::sort(touched_tets.begin(), touched_tets.end());
+    touched_tets.erase(std::unique(touched_tets.begin(), touched_tets.end()), touched_tets.end());
+    parallel_for(touched_tets.size(), [&](std::size_t i) {
+        const std::size_t t = touched_tets[i];
+        before_q[t] = tet_flip_worst_q(before, rTets[t], eps_vol6);
+    });
     std::vector<double> floor(n, 0.0);
     parallel_for(work.size(), [&](std::size_t k) {
         const auto v = static_cast<std::size_t>(work[k]);
-        floor[v] = tet_flip_star_min(before, rTets, star, v, eps_vol6);
+        double m = 180.0;
+        for (std::int64_t j = star.mStart[v]; j < star.mStart[v + 1]; ++j)
+            m = std::min(
+                m, before_q[static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(j)])]);
+        floor[v] = m;
     });
     while (!work.empty()) {
         std::vector<std::int64_t> next;
@@ -452,17 +478,23 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
     const std::size_t nt = rTets.size();
     std::vector<std::uint8_t> alive(nt, 1);
     const auto& kEdges = kTetEdgesLexicographic;
+    if (static_cast<std::uint64_t>(rXyz.size() / 3) >= (std::uint64_t{1} << 32) ||
+        static_cast<std::uint64_t>(nt) >= (std::uint64_t{1} << 32))
+        throw std::invalid_argument("tet_flip_pass_edge_removal: at most 2^32 points and tets");
     struct EdgeRec {
-        std::array<std::int64_t, 2> mKey;
-        std::size_t mTet;
+        std::array<std::uint32_t, 2> mKey;
+        std::uint32_t mTet;
     };
     std::vector<EdgeRec> recs;
     recs.reserve(nt * 6);
     for (std::size_t t = 0; t < nt; ++t)
-        for (auto& ev : kEdges)
-            recs.push_back({tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
-                                              rTets[t][static_cast<std::size_t>(ev[1])]),
-                            t});
+        for (auto& ev : kEdges) {
+            const auto key = tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
+                                               rTets[t][static_cast<std::size_t>(ev[1])]);
+            recs.push_back(
+                {{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1])},
+                 static_cast<std::uint32_t>(t)});
+        }
     parallel_sort(recs.begin(), recs.end(), [](const EdgeRec& a, const EdgeRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
     });
@@ -491,9 +523,10 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
             return;
         static thread_local TetFlipEdgeScratch scratch;
         fill_ring(i, scratch);
-        wins[i] = tet_flip_edge_removal_eval(rXyz, rTets, tet_q, recs[run_start[i]].mKey[0],
-                                             recs[run_start[i]].mKey[1], min_improve, eps_vol6,
-                                             max_ring, SkipAbove, scratch);
+        if (tet_flip_edge_removal_eval(rXyz, rTets, tet_q, recs[run_start[i]].mKey[0],
+                                       recs[run_start[i]].mKey[1], min_improve, eps_vol6, max_ring,
+                                       SkipAbove, scratch))
+            wins[i] = 1;
     });
 
     std::vector<TetFlipTet> new_tets;
@@ -511,11 +544,11 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
         tet_flip_edge_removal_eval(rXyz, rTets, tet_q, recs[run_start[i]].mKey[0],
                                    recs[run_start[i]].mKey[1], min_improve, eps_vol6, max_ring,
                                    SkipAbove, scratch);
-        for (const std::size_t t : scratch.mRingTets)
-            alive[t] = 0;
+        for (std::size_t r = run_start[i]; r < run_start[i + 1]; ++r)
+            alive[recs[r].mTet] = 0;
         new_tets.insert(new_tets.end(), scratch.mMade.begin(), scratch.mMade.end());
         ++applied;
-        if (scratch.mRingTets.size() == 3)
+        if (run_start[i + 1] - run_start[i] == 3)
             ++rNum32;
     }
 

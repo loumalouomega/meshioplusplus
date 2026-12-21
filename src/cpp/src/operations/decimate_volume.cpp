@@ -31,7 +31,6 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -49,7 +48,6 @@
 
 // Project includes (private, not installed)
 #include "../detail/decimate_shared.hpp"
-#include "../detail/hash_utils.hpp"
 #include "../detail/surface_rings.hpp"
 #include "../detail/fem_kernels.hpp"
 
@@ -168,7 +166,28 @@ double dv_tet_volume(const std::vector<double>& rXyz, const std::vector<std::int
             coords[k] = {src[0], src[1], src[2]};
         }
     }
-    return detail::cell_volume_from_corners(coords, CellType::Tetra);
+    // Exact operation-for-operation copy of poly_measure()'s volume path for
+    // CellType::Tetra (detail::kTetOutwardFaces), skipping face areas/norms and
+    // moment accumulation that the inversion guard never reads.
+    const Vec3 origin = detail::vec3_scale(
+        detail::vec3_add(detail::vec3_add(detail::vec3_add(coords[0], coords[1]), coords[2]),
+                         coords[3]),
+        1.0 / 4.0);
+    Vec3 local[4];
+    for (int k = 0; k < 4; ++k)
+        local[k] = detail::vec3_sub(coords[k], origin);
+    double vol6 = 0.0;
+    for (const auto& face : detail::kTetOutwardFaces) {
+        const int r0 = face[0];
+        const int r1 = face[1];
+        const int r2 = face[2];
+        const Vec3 fc = detail::vec3_scale(
+            detail::vec3_add(detail::vec3_add(local[r0], local[r1]), local[r2]), 1.0 / 3.0);
+        vol6 += detail::triple_product(fc, local[r0], local[r1]);
+        vol6 += detail::triple_product(fc, local[r1], local[r2]);
+        vol6 += detail::triple_product(fc, local[r2], local[r0]);
+    }
+    return vol6 / 6.0;
 }
 
 // A Float64 working copy of a float-kind point_data array, blended in place
@@ -300,12 +319,17 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
 
     // --- phase 6: unique tet edges (6 per tet, dedup by first occurrence) ----
     using DvEdgeKey = std::array<std::int64_t, 2>;
-    using DvEdgeKeyHash = detail::ArrayHash<2>;
     const auto& kTetEdgeCorners = detail::kTetEdgesLexicographic;
     std::vector<DvEdgeKey> edges;
     {
-        std::unordered_map<DvEdgeKey, char, DvEdgeKeyHash> seen;
-        seen.reserve(num_tets * 6);
+        struct DvEdgeOcc {
+            std::int64_t mA;
+            std::int64_t mB;
+            std::size_t mIdx;
+        };
+        std::vector<DvEdgeOcc> all;
+        all.reserve(num_tets * 6);
+        std::size_t idx = 0;
         for (std::size_t t = 0; t < num_tets; ++t) {
             const std::int64_t* c = tet_conn.data() + t * 4;
             for (const auto& ec : kTetEdgeCorners) {
@@ -313,11 +337,27 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
                 std::int64_t b = c[ec[1]];
                 if (a > b)
                     std::swap(a, b);
-                DvEdgeKey key{a, b};
-                if (seen.emplace(key, 0).second)
-                    edges.push_back(key);
+                all.push_back({a, b, idx++});
             }
         }
+        std::sort(all.begin(), all.end(), [](const DvEdgeOcc& l, const DvEdgeOcc& r) {
+            if (l.mA != r.mA)
+                return l.mA < r.mA;
+            if (l.mB != r.mB)
+                return l.mB < r.mB;
+            return l.mIdx < r.mIdx;
+        });
+        std::size_t write = 0;
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            if (i == 0 || all[i].mA != all[i - 1].mA || all[i].mB != all[i - 1].mB)
+                all[write++] = all[i];
+        }
+        all.resize(write);
+        std::sort(all.begin(), all.end(),
+                  [](const DvEdgeOcc& l, const DvEdgeOcc& r) { return l.mIdx < r.mIdx; });
+        edges.reserve(all.size());
+        for (const DvEdgeOcc& e : all)
+            edges.push_back({e.mA, e.mB});
     }
 
     // --- phase 7: seed the queue (parallel scoring, serial pushes) -----------
@@ -449,30 +489,6 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
             }
         }
 
-        // Guard 3: the duplicate-tet guard -- no survivor tet of `a` may share
-        // its opposite triple with a survivor tet of `b`.
-        bool duplicate = false;
-        {
-            triples_a.clear();
-            for (std::int64_t t : vtets[static_cast<std::size_t>(a)])
-                if (!std::binary_search(shared.begin(), shared.end(), t))
-                    triples_a.push_back(dv_opposite_triple(tet_conn, t, a));
-            triples_b.clear();
-            for (std::int64_t t : vtets[static_cast<std::size_t>(b)])
-                if (!std::binary_search(shared.begin(), shared.end(), t))
-                    triples_b.push_back(dv_opposite_triple(tet_conn, t, b));
-            for (const auto& ta : triples_a)
-                for (const auto& tb : triples_b)
-                    if (ta == tb) {
-                        duplicate = true;
-                        break;
-                    }
-        }
-        if (duplicate) {
-            ++result.mCollapsesRejected;
-            continue;
-        }
-
         // Guard 4: the mesh's own skin's link condition -- `decimate`'s own
         // ring/shared-face check, applied over `vboundary`/`boundary` instead
         // of a triangulated 2D input. `bshared` is the set of alive boundary
@@ -540,6 +556,55 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
                 }
             }
         if (flips) {
+            ++result.mCollapsesRejected;
+            continue;
+        }
+
+        // Guard 3: the duplicate-tet guard -- no survivor tet of `a` may share
+        // its opposite triple with a survivor tet of `b`. Only triples whose
+        // three vertices all lie in `common` (the intersection of both links)
+        // can ever match; sort and merge-compare those, stopping at first hit.
+        bool duplicate = false;
+        if (common.size() >= 3) {
+            const auto in_common = [&](std::int64_t v) {
+                return std::binary_search(common.begin(), common.end(), v);
+            };
+            triples_a.clear();
+            for (std::int64_t t : vtets[static_cast<std::size_t>(a)]) {
+                if (std::binary_search(shared.begin(), shared.end(), t))
+                    continue;
+                const auto tr = dv_opposite_triple(tet_conn, t, a);
+                if (in_common(tr[0]) && in_common(tr[1]) && in_common(tr[2]))
+                    triples_a.push_back(tr);
+            }
+            if (!triples_a.empty()) {
+                triples_b.clear();
+                for (std::int64_t t : vtets[static_cast<std::size_t>(b)]) {
+                    if (std::binary_search(shared.begin(), shared.end(), t))
+                        continue;
+                    const auto tr = dv_opposite_triple(tet_conn, t, b);
+                    if (in_common(tr[0]) && in_common(tr[1]) && in_common(tr[2]))
+                        triples_b.push_back(tr);
+                }
+                if (!triples_b.empty()) {
+                    std::sort(triples_a.begin(), triples_a.end());
+                    std::sort(triples_b.begin(), triples_b.end());
+                    std::size_t ia = 0;
+                    std::size_t ib = 0;
+                    while (ia < triples_a.size() && ib < triples_b.size()) {
+                        if (triples_a[ia] == triples_b[ib]) {
+                            duplicate = true;
+                            break;
+                        }
+                        if (triples_a[ia] < triples_b[ib])
+                            ++ia;
+                        else
+                            ++ib;
+                    }
+                }
+            }
+        }
+        if (duplicate) {
             ++result.mCollapsesRejected;
             continue;
         }
