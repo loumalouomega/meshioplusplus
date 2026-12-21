@@ -38,6 +38,8 @@ meshioplusplus pipeline settings.json --json     # machine-readable report
 
 ## Top-level schema
 
+A machine-readable JSON Schema (draft 2020-12) is published at [`pipeline.schema.json`](/pipeline.schema.json) and generated from `tools/pipeline_steps.json` by `tools/gen_pipeline_table.py` (`--check` verifies freshness).
+
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `Version` | no (default 1) | schema version; `1` or `2` |

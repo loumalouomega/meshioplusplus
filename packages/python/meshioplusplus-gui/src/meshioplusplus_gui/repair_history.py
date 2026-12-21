@@ -66,3 +66,29 @@ class RepairLog:
                 state, **{k: v for k, v in s.items() if k != "op"}
             )
         return state
+
+
+def build_repair_patch(seed_cells, adj, *, rings=1, locked_nodes=()):
+    """Grow a repair patch around ``seed_cells`` while recording locked nodes (20.22.1)."""
+    patch = set(int(c) for c in seed_cells)
+    front = set(patch)
+    for _ in range(max(0, int(rings))):
+        nxt = {int(nb) for c in front for nb in adj.get(c, ())} - patch
+        patch |= nxt
+        front = nxt
+    return {
+        "cells": sorted(patch),
+        "locked_nodes": sorted(int(n) for n in locked_nodes),
+    }
+
+
+def rank_candidates(candidates):
+    """Rank repair alternatives by worst quality (desc), deviation (asc), count (asc) (20.22.3)."""
+    return sorted(
+        candidates,
+        key=lambda c: (
+            -float(c.get("min_quality", 0.0)),
+            float(c.get("max_deviation", 0.0)),
+            int(c.get("element_count", 0)),
+        ),
+    )

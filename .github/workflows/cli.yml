@@ -4,9 +4,12 @@ name: cli
 # doc/c_api.md#native-command-line-binary) for every OS/arch the project
 # supports -- Linux x86_64, Linux arm64, macOS (universal), Windows x86_64 --
 # as a single statically-linked executable with no Python/pybind11 and no
-# runtime library install step required on the target machine. On `v*` tags
-# the four binaries are attached to the tag's GitHub Release (creating it if
-# it doesn't exist yet, mirroring packages.yml).
+# runtime library install step required on the target machine, and freeze the
+# desktop GUI (packages/python/meshioplusplus-gui) into each platform's native
+# format: Linux AppImage (.AppImage), macOS disk image containing the .app
+# bundle (.dmg), and Windows standalone executable (.exe). On `v*` tags every
+# CLI archive and GUI package is attached to the tag's GitHub Release (creating
+# it if it doesn't exist yet, mirroring packages.yml).
 #
 # Portability trade-off (matches wheels.yml's manylinux leg): HDF5/netCDF are
 # OFF and the parallel backend is SEQ, so the release binary has no optional
@@ -409,7 +412,39 @@ jobs:
       - name: Build the local core and desktop package
         run: |
           if [[ "$RUNNER_OS" == macOS ]]; then export MACOSX_DEPLOYMENT_TARGET=13.3; fi
-          python -m pip install . ./packages/python/meshioplusplus-gui 'pyinstaller>=6.16,<7'
+          python -m pip install . ./packages/python/meshioplusplus-gui 'pyinstaller>=6.16,<7' pillow
+      - name: Prepare platform application icon
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+
+          src = Path("doc/public/logo-icon.png")
+          img = Image.open(src).convert("RGBA")
+          side = max(img.size)
+          canvas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+          canvas.paste(img, ((side - img.width) // 2, (side - img.height) // 2))
+
+          icon_dir = Path("build-icons")
+          icon_dir.mkdir(exist_ok=True)
+          canvas.resize((256, 256), Image.Resampling.LANCZOS).save(icon_dir / "meshioplusplus-gui.png")
+          canvas.save(
+              icon_dir / "meshioplusplus-gui.ico",
+              sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+          )
+          PY
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            mkdir -p build-icons/meshioplusplus-gui.iconset
+            for sz in 16 32 128 256 512; do
+              sips -z "$sz" "$sz" build-icons/meshioplusplus-gui.png \
+                --out "build-icons/meshioplusplus-gui.iconset/icon_${sz}x${sz}.png" >/dev/null
+              dbl=$((sz * 2))
+              sips -z "$dbl" "$dbl" build-icons/meshioplusplus-gui.png \
+                --out "build-icons/meshioplusplus-gui.iconset/icon_${sz}x${sz}@2x.png" >/dev/null
+            done
+            iconutil -c icns build-icons/meshioplusplus-gui.iconset \
+              -o build-icons/meshioplusplus-gui.icns
+          fi
       - name: Freeze the desktop executable
         run: |
           cat > gui_launcher.py <<'PY'
@@ -421,10 +456,35 @@ jobs:
               raise SystemExit(main())
           PY
           # Formats and operations are imported by name at runtime.
-          python -m PyInstaller --onefile --noupx --name meshioplusplus-gui \
-            --workpath freeze-work --collect-all meshioplusplus \
-            --collect-all meshioplusplus_gui --collect-data qtconsole \
-            --copy-metadata meshioplusplus gui_launcher.py
+          common_args=(
+            --noupx
+            --name meshioplusplus-gui
+            --workpath freeze-work
+            --collect-all meshioplusplus
+            --collect-all meshioplusplus_gui
+            --collect-data qtconsole
+            --copy-metadata meshioplusplus
+          )
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            # On macOS, a windowed .app bundle (onedir) avoids PyInstaller's
+            # deprecated onefile+windowed mode and launches immediately.
+            python -m PyInstaller "${common_args[@]}" \
+              --onedir --windowed \
+              --icon build-icons/meshioplusplus-gui.icns \
+              --osx-bundle-identifier org.meshioplusplus.gui \
+              gui_launcher.py
+          elif [[ "$RUNNER_OS" == Windows ]]; then
+            python -m PyInstaller "${common_args[@]}" \
+              --onefile --windowed \
+              --icon build-icons/meshioplusplus-gui.ico \
+              --add-data "LICENSE;." \
+              --add-data "THIRD_PARTY_NOTICES.md;." \
+              gui_launcher.py
+          else
+            python -m PyInstaller "${common_args[@]}" \
+              --onefile \
+              gui_launcher.py
+          fi
       - name: Exercise the frozen Qt, VTK and native Python extension
         timeout-minutes: 5
         env:
@@ -447,37 +507,101 @@ jobs:
           grid = mesh_to_vtk(session.document().mesh)
           assert grid.GetNumberOfPoints() == 8 and grid.GetNumberOfCells() == 12
           PY
-          ./meshioplusplus-gui --headless cube.obj --macro smoke.py
-      - name: Package executable and licence notices
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            ./meshioplusplus-gui.app/Contents/MacOS/meshioplusplus-gui --headless cube.obj --macro smoke.py
+          elif [[ "$RUNNER_OS" == Windows ]]; then
+            ./meshioplusplus-gui.exe --headless cube.obj --macro smoke.py
+          else
+            ./meshioplusplus-gui --headless cube.obj --macro smoke.py
+          fi
+      - name: Package native GUI artifact (AppImage / DMG / EXE)
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
+          version="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
+            version="snapshot"
+          fi
+          base="meshioplusplus-gui-${version}-${PLATFORM}"
+
+          # Collect third-party Python licence notices once into a staging dir.
           python - <<'PY'
           import importlib.metadata as metadata
-          import os
           from pathlib import Path
           import shutil
 
-          version = os.environ["GITHUB_REF_NAME"].removeprefix("v") if os.environ["GITHUB_REF_TYPE"] == "tag" else "snapshot"
-          name = f"meshioplusplus-gui-{version}-{os.environ['PLATFORM']}"
-          root = Path("release") / name
-          root.mkdir(parents=True)
-          exe = "meshioplusplus-gui.exe" if os.name == "nt" else "meshioplusplus-gui"
-          shutil.copy2(Path("dist") / exe, root)
+          lic = Path("gui-licenses")
+          if lic.exists():
+              shutil.rmtree(lic)
+          lic.mkdir(parents=True)
           for file in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
-              shutil.copy2(file, root)
+              shutil.copy2(file, lic / file)
           for dist in metadata.distributions():
               for file in dist.files or ():
-                  if ".dist-info" in file.parts[0] and file.name.lower().startswith(("license", "copying", "notice")):
-                      target = root / "licenses" / file
+                  if ".dist-info" in file.parts[0] and file.name.lower().startswith(
+                      ("license", "copying", "notice")
+                  ):
+                      target = lic / "packages" / file
                       target.parent.mkdir(parents=True, exist_ok=True)
                       shutil.copy2(dist.locate_file(file), target)
-          shutil.make_archive(name, "zip" if os.name == "nt" else "gztar", "release", name)
           PY
+
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            appdir="AppDir"
+            rm -rf "$appdir"
+            mkdir -p "$appdir/usr/bin" "$appdir/usr/share/licenses/meshioplusplus-gui"
+            cp dist/meshioplusplus-gui "$appdir/usr/bin/meshioplusplus-gui"
+            chmod +x "$appdir/usr/bin/meshioplusplus-gui"
+            cp -r gui-licenses/* "$appdir/usr/share/licenses/meshioplusplus-gui/"
+            cp build-icons/meshioplusplus-gui.png "$appdir/meshioplusplus-gui.png"
+            ln -sf meshioplusplus-gui.png "$appdir/.DirIcon"
+            cat > "$appdir/meshioplusplus-gui.desktop" <<'DESKTOP'
+          [Desktop Entry]
+          Type=Application
+          Name=meshio++
+          Comment=Scientific mesh viewer and editor
+          Exec=meshioplusplus-gui
+          Icon=meshioplusplus-gui
+          Categories=Science;Engineering;
+          Terminal=false
+          DESKTOP
+            cat > "$appdir/AppRun" <<'APPRUN'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/meshioplusplus-gui" "$@"
+          APPRUN
+            chmod +x "$appdir/AppRun"
+
+            curl -fsSL -o appimagetool.AppImage \
+              "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+            chmod +x appimagetool.AppImage
+            ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool.AppImage \
+              "$appdir" "${base}.AppImage"
+            ls -lh "${base}.AppImage"
+
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            app="dist/meshioplusplus-gui.app"
+            mkdir -p "$app/Contents/Resources/licenses"
+            cp -r gui-licenses/* "$app/Contents/Resources/licenses/"
+            rm -rf dmg-root
+            mkdir -p dmg-root
+            cp -R "$app" dmg-root/
+            ln -s /Applications dmg-root/Applications
+            hdiutil create -volname "meshio++" -srcfolder dmg-root \
+              -ov -format UDZO "${base}.dmg"
+            ls -lh "${base}.dmg"
+
+          else
+            cp dist/meshioplusplus-gui.exe "${base}.exe"
+            ls -lh "${base}.exe"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gui-${{ matrix.platform }}
-          path: meshioplusplus-gui-*-${{ matrix.platform }}.*
+          path: |
+            meshioplusplus-gui-*-${{ matrix.platform }}.AppImage
+            meshioplusplus-gui-*-${{ matrix.platform }}.dmg
+            meshioplusplus-gui-*-${{ matrix.platform }}.exe
           if-no-files-found: error
           compression-level: 0
 
@@ -505,7 +629,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libdbus-1-3
-      - name: Unpack and exercise the standalone application without a checkout
+      - name: Exercise the standalone native GUI package without a checkout
         timeout-minutes: 8
         shell: python
         env:
@@ -516,14 +640,12 @@ jobs:
           from pathlib import Path
           import shutil
           import subprocess
+          import sys
 
           root = Path(os.environ["RUNNER_TEMP"])
-          archive, = (root / "download").iterdir()
-          target = root / "Desktop archive test"
-          shutil.unpack_archive(archive, target)
-          name = "meshioplusplus-gui.exe" if os.name == "nt" else "meshioplusplus-gui"
-          exe, = target.glob(f"*/{name}")
-          assert exe.is_file() and os.access(exe, os.X_OK), exe
+          artifact, = (root / "download").iterdir()
+          target = root / "Desktop package test"
+          target.mkdir(parents=True, exist_ok=True)
           work = root / "Fresh study"
           work.mkdir()
           macro = work / "Check desktop.py"
@@ -540,7 +662,11 @@ jobs:
           from meshioplusplus_gui.ui.appearance import icon
           from meshioplusplus_gui.ui.main_window import MainWindow
 
-          faulthandler.enable()
+          # A windowed executable may have no stderr: dump a hang's traceback
+          # to a file the workflow prints, well before its own timeout.
+          trace = open("hang-trace.txt", "w", encoding="utf-8")
+          faulthandler.enable(file=trace)
+          faulthandler.dump_traceback_later(150, file=trace, exit=True)
           app = QApplication([])
           # Offscreen Qt has no native Cocoa or Win32 OpenGL surface. Keep
           # the real interactor and scene, but do not submit GPU draws.
@@ -581,11 +707,48 @@ jobs:
           env = os.environ.copy()
           for key in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"):
               env.pop(key, None)
-          subprocess.run([exe, "--fresh", "--headless", "--macro", macro],
-                         cwd=work, env=env, check=True, timeout=360)
+
+          def run_gui(exe):
+              try:
+                  subprocess.run(
+                      [str(exe), "--fresh", "--headless", "--macro", str(macro)],
+                      cwd=work, env=env, check=True, timeout=360,
+                  )
+              finally:
+                  trace = work / "hang-trace.txt"
+                  if trace.is_file() and trace.stat().st_size:
+                      print("--- hang-trace.txt ---")
+                      print(trace.read_text(encoding="utf-8", errors="replace"))
+
+          if sys.platform.startswith("linux"):
+              assert artifact.suffix == ".AppImage", artifact
+              exe = target / artifact.name
+              shutil.copy2(artifact, exe)
+              exe.chmod(exe.stat().st_mode | 0o755)
+              env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+              run_gui(exe)
+          elif sys.platform == "darwin":
+              assert artifact.suffix == ".dmg", artifact
+              mnt = target / "mounted"
+              mnt.mkdir(exist_ok=True)
+              subprocess.run(
+                  ["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", str(mnt), str(artifact)],
+                  check=True,
+              )
+              try:
+                  exe = mnt / "meshioplusplus-gui.app" / "Contents" / "MacOS" / "meshioplusplus-gui"
+                  assert exe.is_file() and os.access(exe, os.X_OK), exe
+                  run_gui(exe)
+              finally:
+                  subprocess.run(["hdiutil", "detach", str(mnt)], check=False)
+          else:
+              assert artifact.suffix == ".exe", artifact
+              exe = target / artifact.name
+              shutil.copy2(artifact, exe)
+              run_gui(exe)
 
   release:
-    name: Attach CLI and GUI binaries to GitHub Release
+    name: Attach CLI and GUI packages to GitHub Release
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [linux-x86_64, linux-arm64, macos, windows, gui, verify-gui]
@@ -601,9 +764,22 @@ jobs:
         with:
           path: dist-cli
           merge-multiple: true
+      - name: Verify expected CLI and GUI release assets
+        run: |
+          ls -lh dist-cli/
+          for pat in \
+            'meshioplusplus-cli-*-linux-x86_64.tar.gz' \
+            'meshioplusplus-cli-*-linux-aarch64.tar.gz' \
+            'meshioplusplus-cli-*-macos-universal.tar.gz' \
+            'meshioplusplus-cli-*-windows-x86_64.zip' \
+            'meshioplusplus-gui-*-linux-x86_64.AppImage' \
+            'meshioplusplus-gui-*-macos-arm64.dmg' \
+            'meshioplusplus-gui-*-windows-x86_64.exe'; do
+            compgen -G "dist-cli/${pat}" >/dev/null || { echo "Missing release asset: ${pat}" >&2; exit 1; }
+          done
       - name: Generate CycloneDX SBOM for CLI archives (roadmap 3.14.6)
         run: python3 tools/gen_sbom.py --artifact cli --out dist-cli/meshioplusplus-cli.cdx.json
-      - name: Attest build provenance for CLI and GUI archives (roadmap 3.14.5)
+      - name: Attest build provenance for CLI and GUI packages (roadmap 3.14.5)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |

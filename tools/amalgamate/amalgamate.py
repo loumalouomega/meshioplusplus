@@ -159,6 +159,23 @@ def topo_order(files, deps_fn):
     return order
 
 
+def close_private_deps(roots, deps_fn, emitted):
+    """Transitively follow header dependencies in deterministic BFS order."""
+    found = []
+    seen = set(emitted)
+    queue = list(roots)
+    qi = 0
+    while qi < len(queue):
+        cur = queue[qi]
+        qi += 1
+        for d in deps_fn(cur):
+            if d not in seen and d.suffix in (".hpp", ".h"):
+                seen.add(d)
+                found.append(d)
+                queue.append(d)
+    return topo_order(found, deps_fn)
+
+
 def main(argv=None):
     global _REPO_ROOT
     ap = argparse.ArgumentParser(
@@ -205,16 +222,7 @@ def main(argv=None):
     # part of the library.
     sources += sorted((repo / "src" / "cpp" / "providers").glob("*/*.cpp"))
 
-    prelude = []
-    for s in sources:
-        for d in amalg.project_deps(s):
-            if (
-                d not in amalg.emitted
-                and d not in prelude
-                and d.suffix in (".hpp", ".h")
-            ):
-                prelude.append(d)
-    prelude = topo_order(prelude, amalg.project_deps)
+    prelude = close_private_deps(sources, amalg.project_deps, amalg.emitted)
 
     amalg.out.append("\n#ifdef MESHIOPLUSPLUS_IMPLEMENTATION\n")
     amalg.out.append("// ================= IMPLEMENTATION =================\n")

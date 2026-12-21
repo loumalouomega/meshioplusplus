@@ -1,0 +1,44 @@
+name: New format request
+description: Suggest support for a new mesh or result file format.
+title: "[FORMAT]: "
+labels: ["new format", "Needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        First check existing issues to avoid duplicates. If you have a small permissively licensed sample file and a specification link, adding a format is much easier!
+  - type: input
+    id: format_name
+    attributes:
+      label: Format name and file extension(s)
+      placeholder: e.g. MyFormat (.myf, .myf.gz)
+    validations:
+      required: true
+  - type: dropdown
+    id: direction
+    attributes:
+      label: Read / write support
+      options:
+        - Read and write
+        - Read only
+        - Write only
+    validations:
+      required: true
+  - type: textarea
+    id: spec
+    attributes:
+      label: Format specification
+      description: Link to the official specification, manual, or open-source reference reader.
+    validations:
+      required: true
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Context and sample files
+      description: Which solver/tool produces or consumes this format? Can you provide a small MIT-compatible sample file (no GPL fixtures)?
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would be interested in helping implement this format in Python and/or C++.

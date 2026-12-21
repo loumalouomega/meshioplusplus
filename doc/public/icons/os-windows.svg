@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Windows platform icon">
+  <rect x="3" y="3.5" width="18" height="13.5" rx="2" />
+  <path d="M8.5 20.5h7" />
+  <path d="M12 17v3.5" />
+  <path d="M3 8h18" />
+  <path d="M9.5 8v9" />
+</svg>

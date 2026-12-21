@@ -619,8 +619,8 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
 
     // --- validate: every volume block linear tetra --------------------------
     const std::size_t nblocks_in = rMesh.NumCellBlocks();
-    std::vector<bool> is_tet(nblocks_in, false);
-    std::vector<bool> is_tri(nblocks_in, false);
+    std::vector<std::uint8_t> is_tet(nblocks_in, 0);
+    std::vector<std::uint8_t> is_tri(nblocks_in, 0);
     std::size_t num_tet_blocks = 0;
     {
         std::size_t bi = 0;

@@ -40,25 +40,76 @@ def window_select(centers, rect, crossing=False, bounds=None):
     return np.flatnonzero(hit)
 
 
-def lasso_select(centers, polygon):
-    """IDs whose centre is inside a polygon (even-odd rule)."""
+def lasso_select(centers, polygon, crossing=False, bounds=None):
+    """IDs inside a closed polygon (even-odd rule).
+
+    When ``bounds`` (n, 4) is provided, ``crossing=False`` requires all four
+    corners inside the polygon (containment), while ``crossing=True`` also
+    selects items whose box touches the polygon (crossing).
+    """
     p = np.asarray(polygon, dtype=float)
-    c = np.asarray(centers, dtype=float)
-    inside = np.zeros(len(c), bool)
-    x, y = c[:, 0], c[:, 1]
-    j = len(p) - 1
-    for i in range(len(p)):
-        xi, yi, xj, yj = p[i, 0], p[i, 1], p[j, 0], p[j, 1]
-        with np.errstate(divide="ignore", invalid="ignore"):
-            cross = ((yi > y) != (yj > y)) & (x < (xj - xi) * (y - yi) / (yj - yi) + xi)
-        inside ^= cross
-        j = i
-    return np.flatnonzero(inside)
+
+    def _inside_pts(pts):
+        inside = np.zeros(len(pts), bool)
+        x, y = pts[:, 0], pts[:, 1]
+        j = len(p) - 1
+        for i in range(len(p)):
+            xi, yi, xj, yj = p[i, 0], p[i, 1], p[j, 0], p[j, 1]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                cross = ((yi > y) != (yj > y)) & (
+                    x < (xj - xi) * (y - yi) / (yj - yi) + xi
+                )
+            inside ^= cross
+            j = i
+        return inside
+
+    if bounds is None:
+        return np.flatnonzero(_inside_pts(np.asarray(centers, dtype=float)))
+
+    b = np.asarray(bounds, dtype=float)
+    c0 = _inside_pts(b[:, [0, 1]])
+    c1 = _inside_pts(b[:, [2, 1]])
+    c2 = _inside_pts(b[:, [2, 3]])
+    c3 = _inside_pts(b[:, [0, 3]])
+    if crossing:
+        hit = c0 | c1 | c2 | c3 | _inside_pts(np.asarray(centers, dtype=float))
+        # Also catch polygons fully inside a larger element box.
+        if not np.all(hit) and len(p):
+            px, py = p[:, 0], p[:, 1]
+            poly_in_box = (
+                (b[:, 0:1] <= px)
+                & (px <= b[:, 2:3])
+                & (b[:, 1:2] <= py)
+                & (py <= b[:, 3:4])
+            ).any(axis=1)
+            hit |= poly_in_box
+    else:
+        hit = c0 & c1 & c2 & c3
+    return np.flatnonzero(hit)
 
 
-def brush_select(centers, centre, radius):
-    d = np.linalg.norm(np.asarray(centers, float) - np.asarray(centre, float), axis=1)
-    return np.flatnonzero(d <= radius)
+def brush_select(centers, centre, radius, crossing=False, bounds=None):
+    """IDs within ``radius`` of ``centre``.
+
+    When ``bounds`` (n, 4) is provided, ``crossing=False`` requires the whole
+    box inside the brush circle, while ``crossing=True`` selects boxes touched
+    by the brush circle.
+    """
+    ctr = np.asarray(centre, dtype=float)
+    r = float(radius)
+    if bounds is None:
+        d = np.linalg.norm(np.asarray(centers, float) - ctr, axis=1)
+        return np.flatnonzero(d <= r)
+    b = np.asarray(bounds, dtype=float)
+    if crossing:
+        cx = np.clip(ctr[0], b[:, 0], b[:, 2])
+        cy = np.clip(ctr[1], b[:, 1], b[:, 3])
+        hit = (cx - ctr[0]) ** 2 + (cy - ctr[1]) ** 2 <= r * r
+    else:
+        fx = np.maximum(np.abs(b[:, 0] - ctr[0]), np.abs(b[:, 2] - ctr[0]))
+        fy = np.maximum(np.abs(b[:, 1] - ctr[1]), np.abs(b[:, 3] - ctr[1]))
+        hit = fx * fx + fy * fy <= r * r
+    return np.flatnonzero(hit)
 
 
 def depth_candidates(depths, ids, tol=1e-9):
@@ -197,3 +248,121 @@ def filter_blocks(cell_ids, blocks, wanted):
             spans.append((start, start + int(length)))
         start += int(length)
     return [c for c in cell_ids if any(lo <= c < hi for lo, hi in spans)]
+
+
+_VALID_ENTITY_KINDS = (
+    "node",
+    "edge",
+    "face",
+    "element",
+    "part",
+    "cad_face",
+    "cad_edge",
+)
+
+
+class SelectionFilter:
+    """Unified filter specification and status-bar/pointer readout (20.10.1)."""
+
+    def __init__(
+        self,
+        entity_kind: str = "element",
+        *,
+        cell_types: tuple[str, ...] = (),
+        blocks: tuple[int, ...] = (),
+        regions: tuple[str, ...] = (),
+        cad_ids: tuple[int, ...] = (),
+        through: bool = False,
+        crossing: bool = False,
+    ) -> None:
+        if entity_kind not in _VALID_ENTITY_KINDS:
+            raise ValueError(
+                f"unknown entity_kind {entity_kind!r}; expected one of {_VALID_ENTITY_KINDS}"
+            )
+        self.entity_kind = entity_kind
+        self.cell_types = tuple(str(t) for t in cell_types)
+        self.blocks = tuple(int(b) for b in blocks)
+        self.regions = tuple(str(r) for r in regions)
+        self.cad_ids = tuple(int(i) for i in cad_ids)
+        self.through = bool(through)
+        self.crossing = bool(crossing)
+
+    def readout(self) -> str:
+        """Concise effective-filter readout for pointer tooltip and status bar."""
+        parts = [self.entity_kind]
+        parts.append("through" if self.through else "visible")
+        if self.crossing:
+            parts.append("crossing")
+        if self.cell_types:
+            parts.append("types=" + ",".join(self.cell_types))
+        if self.blocks:
+            parts.append("blocks=" + ",".join(str(b) for b in self.blocks))
+        if self.regions:
+            parts.append("regions=" + ",".join(self.regions))
+        if self.cad_ids:
+            parts.append("cad=" + ",".join(str(i) for i in self.cad_ids))
+        return " · ".join(parts)
+
+    def apply(self, cell_ids, blocks):
+        """Apply cell-type and block filters to global ``cell_ids``."""
+        out = filter_cell_types(cell_ids, blocks, self.cell_types)
+        out = filter_blocks(out, blocks, self.blocks)
+        return out
+
+
+class PickCandidate:
+    """One depth-ordered pick hit identifying document, block and original ID (20.10.3)."""
+
+    def __init__(
+        self, document: str, block: int, original_id: int, depth: float
+    ) -> None:
+        self.document = str(document)
+        self.block = int(block)
+        self.original_id = int(original_id)
+        self.depth = float(depth)
+
+    def label(self) -> str:
+        return f"{self.document} · block {self.block} · id {self.original_id} (z={self.depth:.4g})"
+
+
+def pick_visible_or_through(ids, depths, *, through: bool = False, tol: float = 1e-9):
+    """Return either front-only (visible) or all (through) IDs ordered front-to-back (20.10.3)."""
+    ids_arr = np.asarray(ids, dtype=np.int64)
+    dep_arr = np.asarray(depths, dtype=float)
+    if len(ids_arr) == 0:
+        return []
+    order = np.lexsort((ids_arr, dep_arr))
+    if through:
+        return [int(i) for i in ids_arr[order]]
+    front = dep_arr[order][0]
+    keep = dep_arr[order] <= front + tol
+    return [int(i) for i in ids_arr[order][keep]]
+
+
+class CandidateCycler:
+    """Cycle through coincident/overlapping pick candidates front to back (20.10.3)."""
+
+    def __init__(self, candidates: list[PickCandidate]) -> None:
+        self.candidates = sorted(
+            candidates,
+            key=lambda c: (c.depth, c.document, c.block, c.original_id),
+        )
+        self._index = 0
+
+    @property
+    def current(self) -> PickCandidate | None:
+        if not self.candidates:
+            return None
+        return self.candidates[self._index]
+
+    def next(self) -> PickCandidate | None:
+        if not self.candidates:
+            return None
+        self._index = (self._index + 1) % len(self.candidates)
+        return self.candidates[self._index]
+
+    def prev(self) -> PickCandidate | None:
+        if not self.candidates:
+            return None
+        self._index = (self._index - 1) % len(self.candidates)
+        return self.candidates[self._index]

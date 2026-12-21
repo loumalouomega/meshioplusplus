@@ -209,3 +209,55 @@ def to_svg(
         + "\n".join(lines)
         + f'\n<text x="{margin}" y="{size + 16}" font-size="12">{text}</text>\n</svg>\n'
     )
+
+
+def scaled_span(
+    model_length: float, scale_num: float = 1.0, scale_den: float = 1.0
+) -> float:
+    """Sheet span for a model length drawn at ``scale_num:scale_den`` (20.18.1)."""
+    if float(scale_den) <= 0.0 or float(scale_num) <= 0.0:
+        raise ValueError("scale numerator and denominator must be positive")
+    return float(model_length) * (float(scale_num) / float(scale_den))
+
+
+def export_dxf_segments(segments, path=None) -> str:
+    """Serialize 2-D model-space segments as minimal ASCII DXF preserving model units (20.18.5)."""
+    from pathlib import Path
+
+    segs = np.asarray(segments, float).reshape(-1, 2, 2)
+    lines = ["0", "SECTION", "2", "ENTITIES"]
+    for a, b in segs:
+        lines += [
+            "0",
+            "LINE",
+            "8",
+            "0",
+            "10",
+            f"{a[0]:.6g}",
+            "20",
+            f"{a[1]:.6g}",
+            "30",
+            "0",
+            "11",
+            f"{b[0]:.6g}",
+            "21",
+            f"{b[1]:.6g}",
+            "31",
+            "0",
+        ]
+    lines += ["0", "ENDSEC", "0", "EOF"]
+    content = "\n".join(lines) + "\n"
+    if path is not None:
+        Path(path).write_text(content, encoding="utf-8")
+    return content
+
+
+def flag_detached_callouts(callouts: list[dict[str, object]], present_ids: set[str]):
+    """Mark drawing callouts whose referenced feature ID no longer exists (20.18.3)."""
+    out = []
+    for c in callouts:
+        ref = str(c.get("ref_id", ""))
+        item = dict(c)
+        item["detached"] = ref not in present_ids
+        out.append(item)
+    return out

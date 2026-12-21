@@ -1473,7 +1473,7 @@ void read_cha_fields(hid_t file, hid_t cha, const std::string& rMeshName, Mesh& 
         per_block.reserve(rMesh.NumCellBlocks());
         for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
             per_block.emplace_back(DType::Float64, std::vector<std::size_t>{0});
-        std::vector<bool> filled(rMesh.NumCellBlocks(), false);
+        std::vector<std::uint8_t> filled(rMesh.NumCellBlocks(), 0);
         bool skip_field = false;
         std::int64_t field_nga = 1;
         bool field_is_elno = false;

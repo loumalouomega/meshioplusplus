@@ -10,6 +10,9 @@ hero:
     alt: meshio++
   actions:
     - theme: brand
+      text: Download
+      link: /download
+    - theme: alt
       text: Quickstart
       link: /quickstart
     - theme: alt
@@ -82,3 +85,82 @@ Under the Python API sits one C++ core with six language surfaces on top of it, 
 ![meshio++ architecture: one C++ core, six language surfaces, and the tools built on them](/diagrams/architecture.svg)
 
 See the [Quickstart](./quickstart.md) to get going, the [Architecture](./architecture.md) page for the map, the [Supported formats](./formats.md) table for the full list and per-format options, and the [CLI reference](./cli.md) for the command-line tools.
+
+<style>
+.mio-home-dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.9rem;
+  margin: 1rem 0 1.25rem;
+}
+.mio-home-dl-card {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.9rem 1.05rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  background: var(--vp-c-bg-soft);
+  text-decoration: none !important;
+  color: var(--vp-c-text-1) !important;
+  transition: border-color 0.15s;
+}
+.mio-home-dl-card:hover {
+  border-color: var(--vp-c-brand-1);
+}
+.mio-home-dl-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  background: var(--vp-c-bg);
+  border: 1px solid var(--vp-c-divider);
+  flex-shrink: 0;
+}
+.mio-home-dl-icon img {
+  width: 22px;
+  height: 22px;
+}
+.dark .mio-home-dl-icon img {
+  filter: invert(1);
+}
+.mio-home-dl-name {
+  font-weight: 600;
+  line-height: 1.25;
+}
+.mio-home-dl-meta {
+  font-size: 0.82rem;
+  color: var(--vp-c-text-2);
+}
+</style>
+
+## Download
+
+Grab the latest standalone **Desktop GUI** and Python-free **Native CLI** binaries from [GitHub Releases](https://github.com/loumalouomega/meshioplusplus/releases/latest) (see the full [Download page](./download.md) for checksums, asset names, and launch notes):
+
+<div class="mio-home-dl">
+  <a class="mio-home-dl-card" href="./download#desktop-gui">
+    <span class="mio-home-dl-icon"><img src="/icons/os-linux.svg" alt="Linux icon" /></span>
+    <span>
+      <div class="mio-home-dl-name">Linux</div>
+      <div class="mio-home-dl-meta">GUI: .AppImage · CLI: .tar.gz</div>
+    </span>
+  </a>
+  <a class="mio-home-dl-card" href="./download#desktop-gui">
+    <span class="mio-home-dl-icon"><img src="/icons/os-macos.svg" alt="macOS icon" /></span>
+    <span>
+      <div class="mio-home-dl-name">macOS</div>
+      <div class="mio-home-dl-meta">GUI: .dmg · CLI: .tar.gz</div>
+    </span>
+  </a>
+  <a class="mio-home-dl-card" href="./download#desktop-gui">
+    <span class="mio-home-dl-icon"><img src="/icons/os-windows.svg" alt="Windows icon" /></span>
+    <span>
+      <div class="mio-home-dl-name">Windows</div>
+      <div class="mio-home-dl-meta">GUI: .exe · CLI: .zip</div>
+    </span>
+  </a>
+</div>
+

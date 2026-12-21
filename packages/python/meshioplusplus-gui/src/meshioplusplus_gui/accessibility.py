@@ -90,3 +90,55 @@ def announce(entity, ident, value, unit="", last=None):
 def table_rows(times, values):
     """A chart's samples as navigable rows."""
     return [(f"{t:g}", f"{v:g}") for t, v in zip(times, values)]
+
+
+def composite_color(fg, bg, alpha):
+    """Alpha-composite ``fg`` over ``bg`` (both RGB in 0..1)."""
+    a = float(np.clip(alpha, 0.0, 1.0))
+    f = np.asarray(fg, float)
+    b = np.asarray(bg, float)
+    return tuple(float(v) for v in (a * f + (1.0 - a) * b))
+
+
+def check_translucent_contrast(
+    text_rgb, overlay_rgb, overlay_alpha, geometry_rgb, *, large=False
+):
+    """Check annotation text contrast over a translucent overlay on rendered geometry (20.9.3)."""
+    eff_bg = composite_color(overlay_rgb, geometry_rgb, overlay_alpha)
+    ratio = contrast_ratio(text_rgb, eff_bg)
+    threshold = 3.0 if large else 4.5
+    return {
+        "effective_bg": eff_bg,
+        "ratio": float(ratio),
+        "threshold": threshold,
+        "passes": bool(ratio >= threshold),
+    }
+
+
+def locale_independent_float(text):
+    """Parse a canonical decimal float independent of system locale (20.9.5)."""
+    s = str(text).strip()
+    if not s or "," in s:
+        raise ValueError(f"expected locale-independent '.' decimal, got {text!r}")
+    return float(s)
+
+
+def format_canonical_float(value, precision=6):
+    """Format a float using canonical '.' decimal and no grouping (20.9.5)."""
+    return f"{float(value):.{int(precision)}g}"
+
+
+def check_rtl_and_scaling(label, *, scale=1.0, base_font_pt=10.0, max_chars=48):
+    """Check RTL script detection, font scaling and overflow cues (20.9.5)."""
+    text = str(label)
+    is_rtl = any(0x0590 <= ord(ch) <= 0x08FF for ch in text)
+    scaled_pt = float(base_font_pt) * float(scale)
+    truncated = len(text) > int(max_chars)
+    return {
+        "text": text,
+        "is_rtl": is_rtl,
+        "scale": float(scale),
+        "scaled_font_pt": scaled_pt,
+        "truncated": truncated,
+        "direction": "rtl" if is_rtl else "ltr",
+    }

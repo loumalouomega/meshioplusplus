@@ -303,3 +303,20 @@ class BackgroundLoader:
     def busy(self):
         with self._lock:
             return self.finished < self.total
+
+
+class ProxyIdMap:
+    """Retain full-resolution source IDs across decimated proxy geometry (20.42.2)."""
+
+    def __init__(self, source_ids):
+        self.source_ids = [int(i) for i in source_ids]
+
+    def resolve(self, proxy_id: int) -> int:
+        return self.source_ids[int(proxy_id)]
+
+
+def coalesce_seek(pending_frames):
+    """Coalesce rapid timeline seeks, returning only the last requested frame (20.42.3)."""
+    if not pending_frames:
+        return None
+    return pending_frames[-1]

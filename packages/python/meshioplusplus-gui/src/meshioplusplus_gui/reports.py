@@ -165,6 +165,11 @@ class SceneSpec:
     range: Optional[tuple[float, float]] = None
     camera: Optional[dict[str, Any]] = None
     size: tuple[int, int] = (800, 600)
+    layers: list[dict[str, Any]] = field(default_factory=list)
+    legends: list[dict[str, Any]] = field(default_factory=list)
+    source_revisions: dict[str, str] = field(default_factory=dict)
+    physical_time: Optional[float] = None
+    solo_layer: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -174,7 +179,30 @@ class SceneSpec:
             "range": list(self.range) if self.range is not None else None,
             "camera": dict(self.camera) if self.camera else None,
             "size": list(self.size),
+            "layers": [dict(layer) for layer in self.layers],
+            "legends": [dict(leg) for leg in self.legends],
+            "source_revisions": dict(self.source_revisions),
+            "physical_time": self.physical_time,
+            "solo_layer": self.solo_layer,
         }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> SceneSpec:
+        rng = data.get("range")
+        sz = data.get("size") or (800, 600)
+        return cls(
+            name=str(data["name"]),
+            color_by=data.get("color_by"),
+            cmap=str(data.get("cmap", "rainbow")),
+            range=(float(rng[0]), float(rng[1])) if rng is not None else None,
+            camera=dict(data["camera"]) if data.get("camera") else None,
+            size=(int(sz[0]), int(sz[1])),
+            layers=[dict(layer) for layer in (data.get("layers") or ())],
+            legends=[dict(leg) for leg in (data.get("legends") or ())],
+            source_revisions=dict(data.get("source_revisions") or {}),
+            physical_time=data.get("physical_time"),
+            solo_layer=data.get("solo_layer"),
+        )
 
 
 def export_png_sequence(

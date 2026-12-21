@@ -2171,12 +2171,19 @@ class Session:
 
     def compare_branches(self, a: str, b: str, document: Optional[str] = None) -> dict:
         """Compare one document at the heads of two branches by geometry,
-        fields and sets; see :func:`project_revisions.compare_meshes`."""
-        from .project_revisions import compare_meshes
+        fields, sets, boundary assignments and solver run inputs; see
+        :func:`project_revisions.compare_meshes` and
+        :func:`project_revisions.compare_problems`."""
+        from .project_revisions import compare_meshes, compare_problems
 
         name = document or self.active
         self._store_branch_meshes()
-        return compare_meshes(self._branch_mesh(a, name), self._branch_mesh(b, name))
+        diff = compare_meshes(self._branch_mesh(a, name), self._branch_mesh(b, name))
+        rev = self._branches()
+        setup_a = self._branch_setups.get(rev.heads[a]) or {}
+        setup_b = self._branch_setups.get(rev.heads[b]) or {}
+        diff.update(compare_problems(setup_a.get("problem"), setup_b.get("problem")))
+        return diff
 
     def copy_field_from_branch(
         self,

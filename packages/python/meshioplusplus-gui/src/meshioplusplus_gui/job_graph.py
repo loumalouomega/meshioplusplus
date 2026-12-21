@@ -173,3 +173,45 @@ def launch_ready(jobs, run_status, submit):
         else:
             launched.append(job["name"])
     return launched, failed
+
+
+def compare_resource_use(
+    estimated: dict[str, dict[str, float]], actual: dict[str, dict[str, float]]
+):
+    """Compare estimated vs actual resource usage per stage (20.31.5)."""
+    report = {}
+    for stage in sorted(set(estimated) | set(actual)):
+        est = estimated.get(stage) or {}
+        act = actual.get(stage) or {}
+        row = {}
+        for key in sorted(set(est) | set(act)):
+            e = est.get(key)
+            a = act.get(key)
+            ratio = (
+                float(a) / float(e)
+                if (e is not None and a is not None and e > 0)
+                else None
+            )
+            row[key] = {"estimated": e, "actual": a, "ratio": ratio}
+        report[stage] = row
+    return report
+
+
+def save_queue_state(path, statuses: dict[str, str], metadata=None):
+    """Persist job queue status for recovery across restarts (20.31.5)."""
+    import json
+    from pathlib import Path
+
+    payload = {"statuses": dict(statuses), "metadata": dict(metadata or {})}
+    Path(path).write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return payload
+
+
+def load_queue_state(path):
+    """Restore persisted job queue status (20.31.5)."""
+    import json
+    from pathlib import Path
+
+    return json.loads(Path(path).read_text(encoding="utf-8"))

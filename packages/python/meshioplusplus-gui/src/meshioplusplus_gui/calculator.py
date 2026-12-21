@@ -64,8 +64,11 @@ def _combine_div_unit(u1: str, u2: str) -> str:
     return f"{u1}/{u2}"
 
 
-def _as_3x3_tensors(arr: np.ndarray) -> np.ndarray:
-    """Convert Voigt 6-component ``[xx, yy, zz, xy, yz, xz]`` or ``(n, 9)`` or ``(n, 3, 3)`` into ``(n, 3, 3)``."""
+def expand_voigt_tensors(
+    arr: np.ndarray, *, allow_plane_stress: bool = True
+) -> np.ndarray:
+    """Convert Voigt 6-component ``[xx, yy, zz, xy, yz, xz]``, ``(n, 9)``,
+    ``(n, 3, 3)`` (and optionally 2-D plane-stress ``(n, 3)``) into ``(n, 3, 3)``."""
     a = np.asarray(arr, dtype=float)
     if a.ndim == 3 and a.shape[1:] == (3, 3):
         return a
@@ -81,17 +84,26 @@ def _as_3x3_tensors(arr: np.ndarray) -> np.ndarray:
         t[:, 1, 2] = t[:, 2, 1] = a[:, 4]
         t[:, 0, 2] = t[:, 2, 0] = a[:, 5]
         return t
-    if a.ndim == 2 and a.shape[1] == 3:
-        # 2D plane stress Voigt [xx, yy, xy]
+    if allow_plane_stress and a.ndim == 2 and a.shape[1] == 3:
         n = len(a)
         t = np.zeros((n, 3, 3), dtype=float)
         t[:, 0, 0] = a[:, 0]
         t[:, 1, 1] = a[:, 1]
         t[:, 0, 1] = t[:, 1, 0] = a[:, 2]
         return t
-    raise ValueError(
-        f"cannot interpret array of shape {a.shape} as a stress/symmetric tensor"
+    expected = (
+        "(N,3), (N,6), (N,9), or (N,3,3)"
+        if allow_plane_stress
+        else "(N,6), (N,9), or (N,3,3)"
     )
+    raise ValueError(
+        f"cannot interpret array of shape {a.shape} as a tensor; expected {expected}"
+    )
+
+
+def _as_3x3_tensors(arr: np.ndarray) -> np.ndarray:
+    """Convert Voigt 6-component ``[xx, yy, zz, xy, yz, xz]`` or ``(n, 9)`` or ``(n, 3, 3)`` into ``(n, 3, 3)``."""
+    return expand_voigt_tensors(arr, allow_plane_stress=True)
 
 
 def von_mises_stress(tensor: np.ndarray) -> np.ndarray:

@@ -64,3 +64,66 @@ def sweep_layers(length, first, ratio, max_layers=1000):
         total += t
         t *= ratio
     return out
+
+
+def edge_distribution(
+    length: float, n: int, *, bias: float = 1.0, symmetric: bool = False
+):
+    """Node stations along ``[0, length]`` with uniform, one-sided, or symmetric bias (20.20.2)."""
+    n = int(n)
+    if n < 1 or length <= 0 or bias <= 0:
+        raise ValueError("n >= 1, length > 0 and bias > 0 required")
+    u = np.linspace(0.0, 1.0, n + 1)
+    if symmetric:
+        half = np.where(
+            u <= 0.5,
+            0.5 * (2.0 * u) ** float(bias),
+            1.0 - 0.5 * (2.0 * (1.0 - u)) ** float(bias),
+        )
+        return half * float(length)
+    return (u ** float(bias)) * float(length)
+
+
+def ogrid_template(inner_r: float, outer_r: float, *, n_circ: int = 16, n_rad: int = 4):
+    """Generate a 4-sector annulus O-grid block layout with linked circumferential edges (20.20.3)."""
+    if n_circ < 4 or n_circ % 4 != 0:
+        raise ValueError("n_circ must be a positive multiple of 4")
+    if outer_r <= inner_r or inner_r <= 0:
+        raise ValueError("require 0 < inner_r < outer_r")
+    per_sector = n_circ // 4
+    blocks = [Block(f"sector_{k}", (per_sector, int(n_rad), 1)) for k in range(4)]
+    links = [(f"sector_{k}", 1, f"sector_{(k + 1) % 4}", 1) for k in range(4)]
+    return {
+        "blocks": blocks,
+        "links": links,
+        "inner_r": float(inner_r),
+        "outer_r": float(outer_r),
+    }
+
+
+def conflict_chain(blocks, links, locked: set[tuple[str, int]] = frozenset()):
+    """Find shortest propagation chain between conflicting locked edge counts (20.20.2)."""
+    from collections import deque
+
+    by = {b.name: b for b in blocks}
+    adj: dict[tuple[str, int], list[tuple[str, int]]] = {}
+    for a, ia, b, ib in links:
+        adj.setdefault((a, ia), []).append((b, ib))
+        adj.setdefault((b, ib), []).append((a, ia))
+
+    locked_nodes = sorted(locked)
+    for i, start in enumerate(locked_nodes):
+        s_div = by[start[0]].divisions[start[1]]
+        q = deque([(start, [start])])
+        seen = {start}
+        while q:
+            cur, path = q.popleft()
+            if cur in locked and cur != start:
+                c_div = by[cur[0]].divisions[cur[1]]
+                if c_div != s_div:
+                    return path
+            for nxt in adj.get(cur, ()):
+                if nxt not in seen:
+                    seen.add(nxt)
+                    q.append((nxt, path + [nxt]))
+    return []

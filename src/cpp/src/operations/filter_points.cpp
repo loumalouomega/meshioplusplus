@@ -30,6 +30,7 @@
 
 // Project includes
 #include "meshioplusplus/operations/filter_points.hpp"
+#include "../detail/mesh_clone_block.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 #include "meshioplusplus/parallel.hpp"
@@ -460,18 +461,7 @@ PointFilterResult filter_points(const Mesh& rMesh, const PointFilterOptions& rOp
             ++dropped_regions;
             continue;
         }
-        std::vector<std::int64_t> mapped;
-        const std::int64_t* entries = region.Entries();
-        for (std::size_t e = 0; e < region.NumEntries(); ++e) {
-            const std::int64_t p = entries[e];
-            if (p >= 0 && static_cast<std::size_t>(p) < n &&
-                inverse[static_cast<std::size_t>(p)] >= 0)
-                mapped.push_back(inverse[static_cast<std::size_t>(p)]);
-        }
-        NDArray arr = NDArray::Uninit(DType::Int64, {mapped.size()});
-        std::copy(mapped.begin(), mapped.end(), arr.As<std::int64_t>());
-        out.AddRegion(
-            Region(region.mName, RegionKind::Point, region.mDim, region.mTag, std::move(arr)));
+        out.AddRegion(detail::remap_point_region_inverse(region, inverse));
     }
     std::size_t input_cells = 0;
     for (const auto cb : rMesh.CellRange())

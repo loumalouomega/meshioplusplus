@@ -402,7 +402,7 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
             probe[i] = {r_t.Point(r_t.Start()), r_t.Point(r_t.ParamAtLength(0.5 * r_t.Length())),
                         r_t.Point(r_t.End()), !(r_t.Length() > tol)};
         }
-        std::vector<bool> taken(free_uses.size(), false);
+        std::vector<std::uint8_t> taken(free_uses.size(), 0);
         for (std::size_t i = 0; i < free_uses.size(); ++i) {
             if (taken[i])
                 continue;

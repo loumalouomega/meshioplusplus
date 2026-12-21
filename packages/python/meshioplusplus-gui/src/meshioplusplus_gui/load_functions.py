@@ -288,3 +288,36 @@ def values_at(functions, motions, t):
     out = {name: float(functions[name](t)) for name in sorted(functions)}
     out.update({f"motion {k}": v for k, v in motion_at(motions, t).items()})
     return out
+
+
+def evaluate_combinations(
+    base_cases: dict[str, float],
+    combinations: list[dict[str, object]],
+    *,
+    exclusive_groups: list[set[str]] = (),
+    linear: bool = True,
+):
+    """Evaluate named load combinations with mutual-exclusion and linearity guards (20.27.4)."""
+    results = []
+    for combo in combinations:
+        name = str(combo["name"])
+        factors = dict(combo.get("factors") or {})
+        issues = []
+        if not linear and len(factors) > 1:
+            issues.append("superposition invalid for nonlinear case")
+        active = {k for k, f in factors.items() if abs(float(f)) > 0.0}
+        for grp in exclusive_groups:
+            hit = sorted(active & set(grp))
+            if len(hit) > 1:
+                issues.append(f"mutually exclusive actions combined: {hit}")
+        total = sum(float(base_cases[k]) * float(f) for k, f in factors.items())
+        results.append(
+            {
+                "name": name,
+                "value": float(total),
+                "factors": factors,
+                "valid": not issues,
+                "issues": issues,
+            }
+        )
+    return results

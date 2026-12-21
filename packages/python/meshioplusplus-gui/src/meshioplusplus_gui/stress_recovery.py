@@ -105,3 +105,30 @@ def sample_report(field, cell):
         maximum=high,
         spread=float(np.max(high - low) / scale),
     )
+
+
+def nodal_average_by_group(connectivity, cell_values, cell_groups, n_points):
+    """Average element values per ``(group, node)`` so material jumps stay unblended (20.34.3).
+
+    Returns ``(by_group, contributions)`` where ``by_group[g]`` is an array of
+    length ``n_points`` and ``contributions[node]`` lists ``(group, cell_id, value)``.
+    """
+    conn = np.asarray(connectivity)
+    vals = np.asarray(cell_values, dtype=float)
+    groups = sorted({g for g in cell_groups})
+    totals = {g: np.zeros(n_points, dtype=float) for g in groups}
+    counts = {g: np.zeros(n_points, dtype=float) for g in groups}
+    contributions: dict[int, list[tuple[object, int, float]]] = {}
+    for cid, (row, val, grp) in enumerate(zip(conn, vals, cell_groups)):
+        for nid in row:
+            nid = int(nid)
+            totals[grp][nid] += float(val)
+            counts[grp][nid] += 1.0
+            contributions.setdefault(nid, []).append((grp, cid, float(val)))
+    by_group = {}
+    for g in groups:
+        out = np.full(n_points, np.nan, dtype=float)
+        used = counts[g] > 0
+        out[used] = totals[g][used] / counts[g][used]
+        by_group[g] = out
+    return by_group, contributions

@@ -35,6 +35,7 @@
 #include "meshioplusplus/detail/cell_edges.hpp"
 #include "meshioplusplus/detail/cell_faces.hpp"
 #include "meshioplusplus/detail/cell_index.hpp"
+#include "../detail/mesh_clone_block.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/ndarray.hpp"
 #include "meshioplusplus/region.hpp"
@@ -99,31 +100,8 @@ Mesh side_clone_base(const Mesh& rMesh) {
         out.AddPointData(name, detail::data_owned_copy(rMesh.PointData(name)));
     for (const std::string& name : rMesh.FieldDataNames())
         out.AddFieldData(name, detail::data_owned_copy(rMesh.FieldData(name)));
-    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
-        const auto cb = rMesh.Cells(b);
-        if (cb.IsRagged()) {
-            if (cb.IsPolyhedron()) {
-                std::vector<std::vector<std::vector<std::int64_t>>> cells(cb.NumCells());
-                for (std::size_t r = 0; r < cb.NumCells(); ++r) {
-                    cells[r].resize(cb.NumFaces(r));
-                    for (std::size_t f = 0; f < cb.NumFaces(r); ++f) {
-                        const auto face = cb.Face(r, f);
-                        cells[r][f].assign(face.first, face.first + face.second);
-                    }
-                }
-                out.AddPolyhedronBlock(cb.Type(), cells);
-            } else {
-                std::vector<std::vector<std::int64_t>> rows(cb.NumCells());
-                for (std::size_t r = 0; r < cb.NumCells(); ++r) {
-                    const auto* pRow = cb.Row(r);
-                    rows[r].assign(pRow, pRow + cb.RowSize(r));
-                }
-                out.AddPolygonBlock(cb.Type(), rows);
-            }
-        } else {
-            out.AddCellBlock(cb.Type(), detail::data_owned_copy(cb.Conn()));
-        }
-    }
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
+        detail::append_cell_block_copy(out, rMesh.Cells(b));
     for (std::size_t r = 0; r < rMesh.NumRegions(); ++r)
         out.AddRegion(rMesh.Region(r));
     return out;

@@ -1,0 +1,37 @@
+name: Performance issue
+description: Report a slow operation, a regression, or excessive memory use.
+title: "[PERF]: "
+labels: ["performance", "Needs triage"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What is slow or uses too much memory?
+      description: Name the operation or format (for example `read_nastran`, `decimate_volume`) and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: input
+    attributes:
+      label: Input mesh
+      description: Mesh size (points and cells), cell types, format, and a small file or generator script if you can share one.
+    validations:
+      required: true
+  - type: textarea
+    id: measurements
+    attributes:
+      label: Measurements
+      description: Wall time and peak memory, thread count, and parallel backend if known (`SEQ`, `OPENMP`, `TBB`, `THREADS`). If it is a regression, note the last fast version.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Output of `pip freeze | grep meshioplusplus`, CPU architecture, OS, and compiler/build flags.
+      placeholder: |
+        OS: Linux (Ubuntu 24.04)
+        meshioplusplus: 
+        CPU / RAM: 
+    validations:
+      required: true

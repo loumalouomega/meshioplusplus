@@ -1,0 +1,64 @@
+name: Bug report
+description: Report a bug, crash, or incorrect mesh output in meshio++.
+title: "[BUG]: "
+labels: ["bug", "Needs triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug! Please fill out as much of the form below as possible so we can reproduce and fix it quickly.
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear and concise description of what happened and what you expected instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Interface / binding
+      description: Which meshio++ surface are you using?
+      options:
+        - Python API
+        - Python CLI (`meshioplusplus`)
+        - Native C++ CLI
+        - C++ API / single header
+        - C / Fortran / Julia / R / Octave / Rust binding
+        - WebAssembly / browser viewer
+        - Desktop GUI (`meshioplusplus-gui`)
+        - MCP server
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: format_or_op
+    attributes:
+      label: Affected format or operation
+      description: For example `nastran`, `vtu`, `tetrahedralize`, `clean`.
+      placeholder: vtu / clean
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Minimal code snippet or CLI command that reproduces the problem. Attach a small mesh file if applicable (ZIP it if GitHub rejects the extension).
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Output of `pip freeze | grep meshioplusplus` (or version/commit), OS, Python/compiler version, and optional backends (HDF5, netCDF, OpenCASCADE, MMG, Netgen).
+      placeholder: |
+        OS: Linux (Ubuntu 24.04)
+        meshioplusplus: 
+        Python / compiler: 
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output / traceback
+      description: Paste any relevant traceback, error message, or log output.
+      render: text

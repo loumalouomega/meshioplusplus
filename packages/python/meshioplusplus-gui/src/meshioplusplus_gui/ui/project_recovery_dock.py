@@ -267,8 +267,8 @@ class ProjectRecoveryDock(QDockWidget):
             + ", connectivity "
             + ("identical" if g["same_connectivity"] else "differs")
         ]
-        for area in ("fields", "sets"):
-            for kind, d in diff[area].items():
+        for area in ("fields", "sets", "assignments", "run_inputs"):
+            for kind, d in diff.get(area, {}).items():
                 parts = [f"{k} {', '.join(v)}" for k, v in d.items() if v]
                 if parts:
                     lines.append(f"{kind}: " + "; ".join(parts))

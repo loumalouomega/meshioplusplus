@@ -521,3 +521,248 @@ def build_model_tree(session, search: str = "") -> list[ModelTreeNode]:
         return None
 
     return [n for n in (_filter(r) for r in roots) if n is not None]
+
+
+_VALID_LAYER_KINDS = ("contour", "threshold", "slice", "glyph")
+
+
+@dataclass
+class ResultLayer:
+    """One independent derived result layer (contour, threshold, slice, glyph) (20.6.1)."""
+
+    name: str
+    document: str
+    kind: str  # "contour", "threshold", "slice", "glyph"
+    source_field: str
+    color_field: Optional[str] = None
+    color_range: Optional[tuple[float, float]] = None
+    cmap: str = "rainbow"
+    opacity: float = 1.0
+    clip_scope: str = "global"  # "global", "local", "none"
+    params: dict[str, Any] = field(default_factory=dict)
+    visible: bool = True
+    locked: bool = False
+    order: int = 0
+    source_revision: Optional[str] = None
+    missing_source: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if self.kind not in _VALID_LAYER_KINDS:
+            raise ValueError(
+                f"unsupported layer kind {self.kind!r}; expected one of {_VALID_LAYER_KINDS}"
+            )
+        if not (0.0 <= float(self.opacity) <= 1.0):
+            raise ValueError(f"opacity must be in [0, 1], got {self.opacity}")
+        if self.color_field is None:
+            self.color_field = self.source_field
+
+    def legend(self) -> dict[str, Any]:
+        return {
+            "layer": self.name,
+            "kind": self.kind,
+            "source_field": self.source_field,
+            "color_field": self.color_field,
+            "cmap": self.cmap,
+            "range": list(self.color_range) if self.color_range is not None else None,
+            "opacity": float(self.opacity),
+            "source_revision": self.source_revision,
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "document": self.document,
+            "kind": self.kind,
+            "source_field": self.source_field,
+            "color_field": self.color_field,
+            "color_range": (
+                list(self.color_range) if self.color_range is not None else None
+            ),
+            "cmap": self.cmap,
+            "opacity": float(self.opacity),
+            "clip_scope": self.clip_scope,
+            "params": dict(self.params),
+            "visible": bool(self.visible),
+            "locked": bool(self.locked),
+            "order": int(self.order),
+            "source_revision": self.source_revision,
+            "missing_source": self.missing_source,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ResultLayer:
+        rng = data.get("color_range")
+        return cls(
+            name=str(data["name"]),
+            document=str(data["document"]),
+            kind=str(data["kind"]),
+            source_field=str(data["source_field"]),
+            color_field=data.get("color_field"),
+            color_range=(float(rng[0]), float(rng[1])) if rng is not None else None,
+            cmap=str(data.get("cmap", "rainbow")),
+            opacity=float(data.get("opacity", 1.0)),
+            clip_scope=str(data.get("clip_scope", "global")),
+            params=dict(data.get("params") or {}),
+            visible=bool(data.get("visible", True)),
+            locked=bool(data.get("locked", False)),
+            order=int(data.get("order", 0)),
+            source_revision=data.get("source_revision"),
+            missing_source=data.get("missing_source"),
+        )
+
+
+class LayerStack:
+    """Ordered collection of independent derived result layers with shared grid refs (20.6)."""
+
+    def __init__(self, layers: Optional[list[ResultLayer]] = None) -> None:
+        self._layers: list[ResultLayer] = []
+        self._solo: Optional[str] = None
+        self._saved_visibility: dict[str, bool] = {}
+        self._shared_grids: dict[str, Any] = {}
+        self._derived_cache: dict[str, tuple[Any, int]] = {}
+        for layer in layers or ():
+            self.add(layer)
+
+    @property
+    def layers(self) -> list[ResultLayer]:
+        return list(self._layers)
+
+    @property
+    def solo_layer(self) -> Optional[str]:
+        return self._solo
+
+    def _find(self, name: str) -> ResultLayer:
+        for layer in self._layers:
+            if layer.name == name:
+                return layer
+        raise KeyError(name)
+
+    def add(self, layer: ResultLayer, *, grid: Any = None) -> ResultLayer:
+        if any(existing.name == layer.name for existing in self._layers):
+            raise ValueError(f"layer {layer.name!r} already exists")
+        layer.order = len(self._layers)
+        self._layers.append(layer)
+        if grid is not None and layer.document not in self._shared_grids:
+            self._shared_grids[layer.document] = grid
+        return layer
+
+    def remove(self, name: str) -> None:
+        layer = self._find(name)
+        if layer.locked:
+            raise ValueError(f"layer {name!r} is locked")
+        self._layers = [existing for existing in self._layers if existing.name != name]
+        self._derived_cache.pop(name, None)
+        if self._solo == name:
+            self.unsolo()
+        for idx, existing in enumerate(self._layers):
+            existing.order = idx
+
+    def set_visible(self, name: str, visible: bool) -> None:
+        layer = self._find(name)
+        layer.visible = bool(visible)
+
+    def lock(self, name: str, locked: bool = True) -> None:
+        self._find(name).locked = bool(locked)
+
+    def duplicate(self, name: str, new_name: Optional[str] = None) -> ResultLayer:
+        src = self._find(name)
+        target = new_name or f"{name} (copy)"
+        if new_name is None:
+            n = 2
+            while any(existing.name == target for existing in self._layers):
+                target = f"{name} (copy {n})"
+                n += 1
+        data = src.to_dict()
+        data["name"] = target
+        data["locked"] = False
+        return self.add(ResultLayer.from_dict(data))
+
+    def reorder(self, ordered_names: list[str]) -> None:
+        by_name = {layer.name: layer for layer in self._layers}
+        if set(ordered_names) != set(by_name) or len(ordered_names) != len(by_name):
+            raise ValueError("ordered_names must be a permutation of existing layers")
+        self._layers = [by_name[name] for name in ordered_names]
+        for idx, layer in enumerate(self._layers):
+            layer.order = idx
+
+    def solo(self, name: str) -> None:
+        self._find(name)
+        if self._solo is None:
+            self._saved_visibility = {
+                layer.name: layer.visible for layer in self._layers
+            }
+        self._solo = name
+        for layer in self._layers:
+            layer.visible = layer.name == name
+
+    def unsolo(self) -> None:
+        if self._solo is None:
+            return
+        for layer in self._layers:
+            if layer.name in self._saved_visibility:
+                layer.visible = self._saved_visibility[layer.name]
+        self._solo = None
+        self._saved_visibility.clear()
+
+    def shared_grid(self, document: str) -> Any:
+        return self._shared_grids.get(document)
+
+    def cache_derived(self, name: str, data: Any, nbytes: int) -> None:
+        self._find(name)
+        self._derived_cache[name] = (data, int(nbytes))
+
+    def evict_hidden(self) -> list[str]:
+        """Evict cached derived data for hidden layers first."""
+        evicted: list[str] = []
+        for layer in self._layers:
+            if not layer.visible and layer.name in self._derived_cache:
+                del self._derived_cache[layer.name]
+                evicted.append(layer.name)
+        return evicted
+
+    def memory_report(self) -> dict[str, Any]:
+        per_layer = {name: nbytes for name, (_, nbytes) in self._derived_cache.items()}
+        return {
+            "total_bytes": sum(per_layer.values()),
+            "per_layer_bytes": per_layer,
+            "shared_grid_count": len(self._shared_grids),
+            "cached_layers": sorted(per_layer),
+            "hidden_cached_layers": sorted(
+                layer.name
+                for layer in self._layers
+                if not layer.visible and layer.name in self._derived_cache
+            ),
+        }
+
+    def validate_sources(
+        self, available_fields_by_doc: dict[str, set[str]]
+    ) -> list[tuple[str, str]]:
+        """Flag layers whose source or colour field is missing; returns ``(layer, field)``."""
+        missing: list[tuple[str, str]] = []
+        for layer in self._layers:
+            avail = available_fields_by_doc.get(layer.document, set())
+            if layer.source_field not in avail:
+                layer.missing_source = layer.source_field
+                missing.append((layer.name, layer.source_field))
+            elif layer.color_field and layer.color_field not in avail:
+                layer.missing_source = layer.color_field
+                missing.append((layer.name, layer.color_field))
+            else:
+                layer.missing_source = None
+        return missing
+
+    def legends(self) -> list[dict[str, Any]]:
+        return [layer.legend() for layer in self._layers if layer.visible]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "layers": [layer.to_dict() for layer in self._layers],
+            "solo_layer": self._solo,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> LayerStack:
+        stack = cls([ResultLayer.from_dict(d) for d in (data.get("layers") or ())])
+        if data.get("solo_layer"):
+            stack.solo(str(data["solo_layer"]))
+        return stack

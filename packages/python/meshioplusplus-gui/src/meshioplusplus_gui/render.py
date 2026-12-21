@@ -2409,22 +2409,14 @@ class Scene:
         n = len(coords)
         if n == 0:
             return 0
-        if raw.ndim == 3 and raw.shape[1:] == (3, 3):
-            mats = raw
-        elif raw.ndim == 2 and raw.shape[1] == 9:
-            mats = raw.reshape(n, 3, 3)
-        elif raw.ndim == 2 and raw.shape[1] == 6:
-            mats = np.zeros((n, 3, 3), dtype=float)
-            mats[:, 0, 0] = raw[:, 0]
-            mats[:, 1, 1] = raw[:, 1]
-            mats[:, 2, 2] = raw[:, 2]
-            mats[:, 0, 1] = mats[:, 1, 0] = raw[:, 3]
-            mats[:, 1, 2] = mats[:, 2, 1] = raw[:, 4]
-            mats[:, 0, 2] = mats[:, 2, 0] = raw[:, 5]
-        else:
+        from .calculator import expand_voigt_tensors
+
+        try:
+            mats = expand_voigt_tensors(raw, allow_plane_stress=False)
+        except ValueError as exc:
             raise ValueError(
                 f"tensor field {field_name!r} must have shape (N,6), (N,9), or (N,3,3)"
-            )
+            ) from exc
 
         stride = max(1, n // max(1, int(max_points)))
         idx = np.arange(0, n, stride)

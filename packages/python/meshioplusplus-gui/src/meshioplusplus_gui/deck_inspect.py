@@ -68,3 +68,40 @@ def round_trips(text):
     a = parse(text)
     b = parse(normalise(a))
     return _plain(a) == _plain(b)
+
+
+def classify_records(blocks, editable_keywords):
+    """Classify each deck block as 'editable' or 'preserved_verbatim' (20.30.3)."""
+    editable = {str(k).upper() for k in editable_keywords}
+    return [
+        {
+            "keyword": b["keyword"],
+            "line": b["line"],
+            "status": "editable" if b["keyword"] in editable else "preserved_verbatim",
+        }
+        for b in blocks
+    ]
+
+
+def semantic_diff(text_a, text_b, *, ignore_keywords=()):
+    """Compare two keyword decks semantically ignoring whitespace/comments (20.30.4)."""
+    skip = {str(k).upper() for k in ignore_keywords}
+
+    def _canonical(text):
+        out = {}
+        for b in parse(text):
+            if b["keyword"] in skip:
+                continue
+            key = (b["keyword"], tuple(sorted(b["params"].items())))
+            out.setdefault(key, []).append(b["data"])
+        return out
+
+    ca, cb = _canonical(text_a), _canonical(text_b)
+    added = sorted(k for k in cb if k not in ca)
+    removed = sorted(k for k in ca if k not in cb)
+    changed = sorted(k for k in ca if k in cb and ca[k] != cb[k])
+    return {
+        "added": [{"keyword": k[0], "params": dict(k[1])} for k in added],
+        "removed": [{"keyword": k[0], "params": dict(k[1])} for k in removed],
+        "changed": [{"keyword": k[0], "params": dict(k[1])} for k in changed],
+    }
