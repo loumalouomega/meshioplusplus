@@ -417,7 +417,7 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
             // The level of the leaf holding the centroid.
             Vec3 c{0.0, 0.0, 0.0};
             for (std::int64_t v : t)
-                c = vec3_add(c, vec3_scale(pts[static_cast<std::size_t>(v)], 0.25));
+                c = vec3_add(c, vec3_scale(out.mPoints[static_cast<std::size_t>(v)], 0.25));
             const double fine = rS.mFrame.Fine();
             std::int64_t x[3];
             for (std::size_t q = 0; q < 3; ++q)
