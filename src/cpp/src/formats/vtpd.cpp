@@ -103,8 +103,8 @@ std::vector<std::pair<std::int64_t, Mesh>> vtpd_split_by_partition(const Mesh& r
     std::vector<std::pair<std::int64_t, Mesh>> out;
     out.reserve(part_ids.size());
     for (const std::int64_t pid : part_ids) {
-        CropResult cr = crop_predicate(rMesh, "partition:part", RefineCompare::Equal,
-                                       static_cast<double>(pid));
+        CropResult cr =
+            crop_predicate(rMesh, "partition:part", RefineCompare::Equal, static_cast<double>(pid));
         out.emplace_back(pid, std::move(cr.mMesh));
     }
     return out;

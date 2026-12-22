@@ -350,8 +350,8 @@ void write_freesurfer_curv(const std::string& rPath, const Mesh& rMesh,
     fs_put_be32(out, static_cast<std::uint32_t>(nf));
     fs_put_be32(out, 1u);
     for (std::size_t i = 0; i < np; ++i)
-        fs_put_be32(out, std::bit_cast<std::uint32_t>(
-                             static_cast<float>(detail::read_double(arr, i))));
+        fs_put_be32(out,
+                    std::bit_cast<std::uint32_t>(static_cast<float>(detail::read_double(arr, i))));
     fs_write_all(rPath, out);
 }
 
