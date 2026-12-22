@@ -6016,8 +6016,7 @@ val diagnose_js(const val& rMeshObj, const val& rOptions) {
             if (rOptions.hasOwnProperty("maxListed"))
                 o.mMaxListed = static_cast<std::int64_t>(rOptions["maxListed"].as<double>());
         }
-        const meshioplusplus::DiagnoseReport r =
-            meshioplusplus::diagnose(val_to_mesh(rMeshObj), o);
+        const meshioplusplus::DiagnoseReport r = meshioplusplus::diagnose(val_to_mesh(rMeshObj), o);
         return val::global("JSON").call<val>("parse", meshioplusplus::diagnose_report_json(r, 0));
     });
 }

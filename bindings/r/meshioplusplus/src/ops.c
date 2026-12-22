@@ -3120,10 +3120,10 @@ SEXP R_mio_diagnose(SEXP mesh, SEXP tolerance, SEXP relative, SEXP check_interse
     opts.max_listed = mio_r_int64(max_listed, "max_listed");
     int32_t verdict = 0;
     mio_r_check(mio_diagnose(mio_r_mesh(mesh), &opts, &verdict), "diagnose");
-    static const char *verdicts[] = {"clean", "repairable", "defective"};
+    static const char* verdicts[] = {"clean", "repairable", "defective"};
     SEXP v = PROTECT(Rf_mkString(verdicts[verdict]));
     SEXP js = PROTECT(mio_r_getbuffer(mio_diagnose_report_json, "diagnose"));
-    const char *names[] = {"verdict", "report_json"};
+    const char* names[] = {"verdict", "report_json"};
     SEXP values[] = {v, js};
     SEXP res = mio_r_named_list(2, names, values);
     UNPROTECT(2);
