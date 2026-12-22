@@ -115,7 +115,7 @@ The first word completes to a verb (or an alias such as `c`), the next to the su
 
 ## JSON output
 
-Every verb that prints a report takes `--json`: `info` (with or without `--fast`), `quality`, `check`, `check-conformity`, `check-tetrahedra`, `find-intersections`, `thickness`, `deviation`, `deviation-regions`, `exaggerate`, `colorize`, `diff`, `convert`, `stats`, `regions`, `data info`, `data integrate`, `pipeline`, `feature-edges`, `segment`, `refine-patches`, `fit-primitives`, `tessellate`, `region-adjacency`, `find-interface`, `contact-pairs`, `split-interface`, `hausdorff`, `periodic`, `graph`, `geodesic`, `parameterize`, `eigenmodes`, `morph`, `untangle`, `metric`, `coordinates`, `hull`, `delaunay`, `point-normals`, `filter-points`, `mass`, `cast-rays`, `locate`, `reconstruct`, `fit-curves`, `silhouette`, `step-elements`, `measure`, `align-datums`, `remove-islands`, `flip-normals`, `clip`, `offset-surface`, `thicken`, `hollow`, `face-support`, `fit-cad-iterate`, `constrain-primitives`, `recognize-holes`, `profile-solid`, `register`, `register-landmarks`, `auto-align`, `symmetry-plane`, `agglomerate` and `resample`, and the Python-only `guard-check`, `grid-spectrum` and `dataset list`. The output is always strict JSON — a non-finite number is `null`, never a bare `NaN` — and both CLIs print **the same shape** for every verb they share: the same keys, strings, integers, booleans and nulls, and floats that round-trip (`tests/python/test_cli_json.py` holds the shared reports to it). The shapes are the Python API's own reports:
+Every verb that prints a report takes `--json`: `info` (with or without `--fast`), `quality`, `check`, `check-conformity`, `check-tetrahedra`, `diagnose`, `find-intersections`, `thickness`, `deviation`, `deviation-regions`, `exaggerate`, `colorize`, `diff`, `convert`, `stats`, `regions`, `data info`, `data integrate`, `pipeline`, `feature-edges`, `segment`, `refine-patches`, `fit-primitives`, `tessellate`, `region-adjacency`, `find-interface`, `contact-pairs`, `split-interface`, `hausdorff`, `periodic`, `graph`, `geodesic`, `parameterize`, `eigenmodes`, `morph`, `untangle`, `metric`, `coordinates`, `hull`, `delaunay`, `point-normals`, `filter-points`, `mass`, `cast-rays`, `locate`, `reconstruct`, `fit-curves`, `silhouette`, `step-elements`, `measure`, `align-datums`, `remove-islands`, `flip-normals`, `clip`, `offset-surface`, `thicken`, `hollow`, `face-support`, `fit-cad-iterate`, `constrain-primitives`, `recognize-holes`, `profile-solid`, `register`, `register-landmarks`, `auto-align`, `symmetry-plane`, `agglomerate` and `resample`, and the Python-only `guard-check`, `grid-spectrum` and `dataset list`. The output is always strict JSON — a non-finite number is `null`, never a bare `NaN` — and both CLIs print **the same shape** for every verb they share: the same keys, strings, integers, booleans and nulls, and floats that round-trip (`tests/python/test_cli_json.py` holds the shared reports to it). The shapes are the Python API's own reports:
 
 | Verb | JSON |
 |---|---|
@@ -125,6 +125,7 @@ Every verb that prints a report takes `--json`: `info` (with or without `--fast`
 | `check` | `check_quality`'s dict: `passed`, the counts and `checks` |
 | `check-conformity` | `check_conformity`'s report: `dimension`, the six counts, `conforming`, `interface_mode` and `warnings` |
 | `check-tetrahedra` | `check_tetrahedra`'s report: `num_tetrahedra`, `num_inverted`, `num_degenerate`, `num_overlaps`, `min_volume`, `max_volume`, `valid` and `warnings` |
+| `diagnose` | [`diagnose`](./diagnose.md)'s report: `verdict`, `surface`, `volume`, `quality`, `examples`, `skipped`, `warnings`; byte-identical between the two CLIs |
 | `find-intersections` | `find_intersections`'s counts, `truncated`, `clean`, `pairs` (a list of `[cell_a, cell_b]`) and `warnings` |
 | `thickness` | `thickness`'s report (`direction`, `method`, the counts, `min`, `max`, `mean`, `p2`, `p95`, `min_cell`, `min_point`, `max_distance`, `warnings`), plus `threshold` and `passed` with `--min` |
 | `deviation` | `deviation`'s report (the counts, `min`, `max`, `mean`, `rms`, `sigma`, `percentiles`, `histogram_edges`, `histogram_counts`, `share_within`, `suggested_range`, `warnings`), plus `min_share` and `passed` with `--min-share`, and `registered`, `matrix` and `registration_rms` with `--register` |
@@ -311,6 +312,27 @@ meshioplusplus check-tetrahedra [options] INFILE
 | Option | Short | Description |
 |--------|-------|-------------|
 | `--zero-volume-factor X` | | A volume under this fraction of the longest edge cubed counts as zero (default `1e-6`) |
+| `--json` | | Print the report as JSON |
+| `--input-format FORMAT` | `-i` | Force input format |
+
+## meshioplusplus diagnose
+
+[Everything that is wrong with a mesh](./diagnose.md), in one read-only pass, with a verdict: `clean`, `repairable` (a meshio++ operation fixes each kind of defect found) or `defective`. Exits **0** when the mesh is clean, **1** when it is not, **2** when it could not be examined.
+
+```
+meshioplusplus diagnose [options] INFILE
+```
+
+| Option | Short | Description |
+|--------|-------|-------------|
+| `--tolerance T` | | Length below which two things coincide, as a fraction of the bounding-box diagonal (default `1e-9`) |
+| `--absolute` | | `--tolerance` is a length |
+| `--no-intersections` | | Skip the self-intersection check, the most expensive one |
+| `--no-quality` | | Skip the quality summary |
+| `--needle-ratio R` | | A triangle whose shortest edge is below `R` times its longest is a needle (default `0.01`) |
+| `--cap-angle DEG` | | A triangle with an angle above `DEG` degrees is a cap (default `177`) |
+| `--max-listed N` | | Entries kept in each list of the report (default `100`) |
+| `--fail-on KEY[,KEY...]` | | Exit 1 only when one of these counts is not zero |
 | `--json` | | Print the report as JSON |
 | `--input-format FORMAT` | `-i` | Force input format |
 

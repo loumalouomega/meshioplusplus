@@ -32054,6 +32054,285 @@ MESHIOPLUSPLUS_API ExaggerateResult exaggerate(const Mesh& rMesh,
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/deviation.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/quality.hpp =====
+/**
+ * @file operations/quality.hpp
+ * @brief Per-cell mesh quality metrics + inverted-element detection, part of
+ * the dependency-free mesh-operations layer.
+ *
+ * `compute_quality` scores every cell of every block on a fixed set of
+ * geometric metrics (area/volume, scaled Jacobian, aspect ratio, skewness,
+ * interior/dihedral angles, warpage) evaluated on the cell's *corner* nodes
+ * (quadratic variants reduce to their linear parent), and aggregates a
+ * per-metric summary plus counts of inverted (negative signed volume) and
+ * degenerate (near-zero) cells. `attach_quality` returns a copy of the mesh
+ * with every metric attached as `cell_data` (name `"quality:<metric>"`), ready
+ * to write out and visualise. All metrics use only standard C++ math and the
+ * uniform mesh API, so they run under every mesh backend.
+ */
+
+// System includes
+#include <array>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/**
+ * @brief Aggregate statistics for one quality metric over all cells that have
+ * a finite value for it.
+ */
+struct QualityMetricSummary {
+    /// Number of histogram bins spanning `[mMin, mMax]`.
+    static constexpr int K = 10;
+    double mMin = std::numeric_limits<double>::quiet_NaN();
+    double mMax = std::numeric_limits<double>::quiet_NaN();
+    double mMean = std::numeric_limits<double>::quiet_NaN();
+    /// Cells contributing a finite value.
+    std::int64_t mCount = 0;
+    /// Counts per bin over `[mMin, mMax]`; all zero when `mCount == 0`.
+    std::array<std::int64_t, K> mHistogram{};
+};
+
+/**
+ * @brief The result of `compute_quality`: per-metric summaries, per-cell metric
+ * arrays (ready to attach as `cell_data`), and inverted/degenerate counts.
+ */
+struct QualityReport {
+    /// Total cells scored (across all blocks, including unsupported ones).
+    std::int64_t mNumCells = 0;
+    /// Cells with negative signed volume/area.
+    std::int64_t mNumInverted = 0;
+    /// Cells that are degenerate (near-zero volume/edge/Jacobian).
+    std::int64_t mNumDegenerate = 0;
+    /// Metric name -> summary, in the fixed metric order (see `quality.cpp`).
+    std::vector<std::pair<std::string, QualityMetricSummary>> mMetrics;
+    /// Metric name -> one `Float64` array of shape `(num_cells_in_block, 1)`
+    /// per cell block (NaN where the metric does not apply), in the same order.
+    std::vector<std::pair<std::string, std::vector<NDArray>>> mCellArrays;
+};
+
+/**
+ * @brief Compute per-cell quality metrics and their aggregate report.
+ * @param rMesh the mesh to evaluate
+ * @return the filled `QualityReport`
+ */
+MESHIOPLUSPLUS_API QualityReport compute_quality(const Mesh& rMesh);
+
+/**
+ * @brief A copy of @p rMesh with every quality metric attached as `cell_data`.
+ *
+ * Each metric becomes a `cell_data` entry named `"quality:<metric>"` with one
+ * array per cell block (NaN where the metric does not apply to that block's
+ * cell type).
+ * @param rMesh the mesh to score
+ * @return a copy carrying the metric arrays
+ */
+MESHIOPLUSPLUS_API Mesh attach_quality(const Mesh& rMesh);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/quality.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/diagnose.hpp =====
+/**
+ * @file operations/diagnose.hpp
+ * @brief What is wrong with a mesh, in one read-only report: the defects of its
+ * surface and of its volume cells, its quality, and whether meshio++ can repair
+ * it.
+ *
+ * ### What is examined
+ *
+ * The 2-D cells as they are stored: quads and polygons are not triangulated,
+ * nothing is welded, higher-order cells count by their corners. The soup an STL
+ * reader returns is therefore reported as what it is, a set of loose triangles
+ * with coincident points. The volume cells are examined on their own, so a mixed
+ * mesh gets both sections; a section with no cells is absent.
+ *
+ * ### Tolerance
+ *
+ * One length: `mTolerance` times the diagonal of the box of the points cells
+ * use, or `mTolerance` itself when `mRelative` is false. Points no farther apart
+ * are duplicates (keep-first, the rule `clean` welds by), a cell no thicker has
+ * zero area or volume, and a point no farther from an edge or face lies on it.
+ *
+ * ### Reused checks
+ *
+ * T-junctions, hanging nodes and non-conforming faces are `check_conformity`'s,
+ * self-intersections `find_intersections`' (exact, no tolerance) and the quality
+ * summary `compute_quality`'s, so each has one definition.
+ *
+ * ### Verdict
+ *
+ * `clean` when no defect was found, `repairable` when a meshio++ operation fixes
+ * each kind that was, else `defective`. Unreferenced points, needles and caps are
+ * reported but are no defect. A check that was skipped or turned off counts for
+ * nothing, and is listed in `mSkipped`.
+ *
+ * Deterministic: identical across mesh backends, parallel backends and thread
+ * counts. The mesh is not changed.
+ *
+ * @see doc/diagnose.md
+ */
+
+// System includes
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// Options for `diagnose`.
+struct DiagnoseOptions {
+    /// The length below which two things coincide; see the file comment.
+    double mTolerance = 1e-9;
+    /// `mTolerance` is a fraction of the bounding-box diagonal.
+    bool mRelative = true;
+    /// Count self-intersections: the most expensive check.
+    bool mCheckIntersections = true;
+    /// Add `compute_quality`'s summary.
+    bool mQuality = true;
+    /// A triangle whose shortest edge is below this fraction of its longest is a needle.
+    double mNeedleRatio = 0.01;
+    /// A triangle that is no needle and has an angle above this, in degrees, is a cap.
+    double mCapAngle = 177.0;
+    /// Keep at most this many entries per list; the counts cover everything.
+    std::int64_t mMaxListed = 100;
+};
+
+/// The verdict on a mesh; see the file comment.
+enum class DiagnoseVerdict : std::int32_t {
+    Clean = 0,
+    Repairable = 1,
+    Defective = 2,
+};
+
+/// The 2-D cells of the mesh.
+struct DiagnoseSurface {
+    std::int64_t mNumPoints = 0;              ///< every point of the mesh
+    std::int64_t mNumCells = 0;               ///< every 2-D cell
+    std::int64_t mNumUnreferencedPoints = 0;  ///< used by no cell of any dimension
+    std::int64_t mNumDuplicatePoints = 0;     ///< within the tolerance of an earlier point
+    std::int64_t mNumDegenerateCells = 0;     ///< naming a point twice
+    std::int64_t mNumZeroAreaCells = 0;       ///< of the others, no thicker than the tolerance
+    std::int64_t mNumNeedles = 0;             ///< of the other triangles, see `mNeedleRatio`
+    std::int64_t mNumCaps = 0;                ///< of the other triangles, see `mCapAngle`
+    std::int64_t mNumDuplicateCells = 0;      ///< on the points of an earlier cell of the block
+    std::int64_t mNumEdges = 0;
+    std::int64_t mNumBoundaryEdges = 0;  ///< used by one cell
+    std::int64_t mNumBoundaryLoops = 0;
+    std::vector<std::int64_t> mBoundaryLoopLengths;  ///< in edges, longest first, capped
+    std::int64_t mNumNonManifoldEdges = 0;           ///< used by three or more cells
+    std::int64_t mNumNonManifoldVertices = 0;        ///< whose cells form several fans
+    std::int64_t mNumInconsistentEdges = 0;          ///< both cells walk the edge the same way
+    std::int64_t mNumComponents = 0;                 ///< cells joined over manifold edges
+    std::vector<std::int64_t> mComponentSizes;       ///< in cells, largest first, capped
+    std::int64_t mNumUnorientableComponents = 0;     ///< e.g. a Moebius strip
+    std::int64_t mEulerCharacteristic = 0;           ///< V - E + F
+    /// Summed over the components; absent unless all are closed, manifold and orientable.
+    std::optional<std::int64_t> mGenus;
+    bool mIsManifold = false;    ///< no non-manifold edge or vertex
+    bool mIsOriented = false;    ///< no inconsistent edge
+    bool mIsWatertight = false;  ///< every edge has two cells, walking it opposite ways
+    /// Of the closed, consistently wound components together; absent without one.
+    std::optional<double> mSignedVolume;
+    /// Closed components facing inward, or outward when they bound a cavity
+    /// (inside an odd number of others).
+    std::int64_t mNumInsideOutComponents = 0;
+    std::optional<std::int64_t> mNumSelfIntersectingPairs;  ///< absent when not checked
+    std::int64_t mNumTJunctions = 0;  ///< points inside an edge of a cell that does not use them
+};
+
+/// A number per cell type, in the order the types first appear in the mesh.
+template <class T>
+using DiagnoseByType = std::vector<std::pair<std::string, T>>;
+
+/// The volume cells of the mesh.
+struct DiagnoseVolume {
+    std::int64_t mNumCells = 0;  ///< every volume cell
+    /// Cells of negative volume; for a polyhedron, whose faces do not close.
+    DiagnoseByType<std::int64_t> mNumInvertedCells;
+    /// Cells with corners of both signs: tangled, not merely mirrored.
+    std::int64_t mNumTangledCells = 0;
+    std::int64_t mNumZeroVolumeCells = 0;  ///< no thicker than the tolerance
+    /// Faces of three or more cells, and pairs that overlap without matching.
+    std::int64_t mNumNonConformingFaces = 0;
+    std::int64_t mNumUnweldedFaces = 0;  ///< pairs on coincident points with different ids
+    std::int64_t mNumHangingNodes = 0;   ///< points on a face of a cell that does not use them
+    /// The least over each type's corners; absent for a type without corner frames.
+    DiagnoseByType<std::optional<double>> mMinScaledJacobian;
+};
+
+/// The offenders of one kind: rows of cell, point or (edge, pair) two ids.
+struct DiagnoseExamples {
+    std::string mName;
+    std::int64_t mWidth = 1;         ///< ids per entry: 1, or 2 for edges and pairs
+    std::vector<std::int64_t> mIds;  ///< the entries, ascending, concatenated and capped
+};
+
+/// A check that did not run, or cells it passed over.
+struct DiagnoseSkipped {
+    std::string mWhat;
+    std::string mReason;
+};
+
+/// The report.
+struct DiagnoseReport {
+    std::optional<DiagnoseSurface> mSurface;
+    std::optional<DiagnoseVolume> mVolume;
+    /// The summary only: `mCellArrays` is empty.
+    std::optional<QualityReport> mQuality;
+    DiagnoseVerdict mVerdict = DiagnoseVerdict::Clean;
+    /// One entry per kind, always all of them, in a fixed order. Cells by their
+    /// global (block-major) id.
+    std::vector<DiagnoseExamples> mExamples;
+    std::vector<DiagnoseSkipped> mSkipped;
+    std::vector<std::string> mWarnings;
+};
+
+/**
+ * @brief Report the defects of @p rMesh.
+ * @throws std::invalid_argument on an option out of range, a cell naming a point
+ *         the mesh does not have, or a non-finite coordinate.
+ */
+MESHIOPLUSPLUS_API DiagnoseReport diagnose(const Mesh& rMesh, const DiagnoseOptions& rOptions = {});
+
+/// `"clean"`, `"repairable"` or `"defective"`.
+MESHIOPLUSPLUS_API const char* diagnose_verdict_name(DiagnoseVerdict Verdict);
+
+/**
+ * @brief The report as JSON, the one text every binding and both command lines
+ * return: snake_case keys in a fixed order, `null` for what is absent.
+ * @param Indent spaces per level; 0 writes one line.
+ */
+MESHIOPLUSPLUS_API std::string diagnose_report_json(const DiagnoseReport& rReport, int Indent = 4);
+
+/**
+ * @brief The report as text for a terminal: the verdict, then the counts that are
+ * not zero under the keys the JSON has, what was skipped and the warnings.
+ */
+MESHIOPLUSPLUS_API std::string diagnose_summary(const DiagnoseReport& rReport);
+
+/**
+ * @brief The gate: which of the counts named by @p rKeys are not zero.
+ * @param rKeys JSON keys of defect counts, e.g. `num_boundary_edges`; a count per
+ *        type is summed. Empty asks for the verdict: `{"verdict"}` unless clean.
+ * @return the failing keys, in the given order. A key of an absent section
+ *         passes.
+ * @throws std::invalid_argument on an unknown key, or one whose check did not run.
+ */
+MESHIOPLUSPLUS_API std::vector<std::string> diagnose_failures(
+    const DiagnoseReport& rReport, const std::vector<std::string>& rKeys = {});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/diagnose.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/diff.hpp =====
 /**
  * @file operations/diff.hpp
@@ -34692,89 +34971,6 @@ MESHIOPLUSPLUS_API FlipNormalsResult flip_normals(const Mesh& rMesh,
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/flip_normals.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/operations/quality.hpp =====
-/**
- * @file operations/quality.hpp
- * @brief Per-cell mesh quality metrics + inverted-element detection, part of
- * the dependency-free mesh-operations layer.
- *
- * `compute_quality` scores every cell of every block on a fixed set of
- * geometric metrics (area/volume, scaled Jacobian, aspect ratio, skewness,
- * interior/dihedral angles, warpage) evaluated on the cell's *corner* nodes
- * (quadratic variants reduce to their linear parent), and aggregates a
- * per-metric summary plus counts of inverted (negative signed volume) and
- * degenerate (near-zero) cells. `attach_quality` returns a copy of the mesh
- * with every metric attached as `cell_data` (name `"quality:<metric>"`), ready
- * to write out and visualise. All metrics use only standard C++ math and the
- * uniform mesh API, so they run under every mesh backend.
- */
-
-// System includes
-#include <array>
-#include <cstdint>
-#include <limits>
-#include <string>
-#include <utility>
-#include <vector>
-
-// Project includes
-
-namespace meshioplusplus {
-
-/**
- * @brief Aggregate statistics for one quality metric over all cells that have
- * a finite value for it.
- */
-struct QualityMetricSummary {
-    /// Number of histogram bins spanning `[mMin, mMax]`.
-    static constexpr int K = 10;
-    double mMin = std::numeric_limits<double>::quiet_NaN();
-    double mMax = std::numeric_limits<double>::quiet_NaN();
-    double mMean = std::numeric_limits<double>::quiet_NaN();
-    /// Cells contributing a finite value.
-    std::int64_t mCount = 0;
-    /// Counts per bin over `[mMin, mMax]`; all zero when `mCount == 0`.
-    std::array<std::int64_t, K> mHistogram{};
-};
-
-/**
- * @brief The result of `compute_quality`: per-metric summaries, per-cell metric
- * arrays (ready to attach as `cell_data`), and inverted/degenerate counts.
- */
-struct QualityReport {
-    /// Total cells scored (across all blocks, including unsupported ones).
-    std::int64_t mNumCells = 0;
-    /// Cells with negative signed volume/area.
-    std::int64_t mNumInverted = 0;
-    /// Cells that are degenerate (near-zero volume/edge/Jacobian).
-    std::int64_t mNumDegenerate = 0;
-    /// Metric name -> summary, in the fixed metric order (see `quality.cpp`).
-    std::vector<std::pair<std::string, QualityMetricSummary>> mMetrics;
-    /// Metric name -> one `Float64` array of shape `(num_cells_in_block, 1)`
-    /// per cell block (NaN where the metric does not apply), in the same order.
-    std::vector<std::pair<std::string, std::vector<NDArray>>> mCellArrays;
-};
-
-/**
- * @brief Compute per-cell quality metrics and their aggregate report.
- * @param rMesh the mesh to evaluate
- * @return the filled `QualityReport`
- */
-MESHIOPLUSPLUS_API QualityReport compute_quality(const Mesh& rMesh);
-
-/**
- * @brief A copy of @p rMesh with every quality metric attached as `cell_data`.
- *
- * Each metric becomes a `cell_data` entry named `"quality:<metric>"` with one
- * array per cell block (NaN where the metric does not apply to that block's
- * cell type).
- * @param rMesh the mesh to score
- * @return a copy carrying the metric arrays
- */
-MESHIOPLUSPLUS_API Mesh attach_quality(const Mesh& rMesh);
-
-}  // namespace meshioplusplus
-// ===== end src/cpp/include/meshioplusplus/operations/quality.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/fvm_quality.hpp =====
 /**
  * @file operations/fvm_quality.hpp
@@ -53544,6 +53740,49 @@ inline bool find_complex_pair_for_base(const Mesh& rMesh, DataLocation Loc,
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/complex_pairs.hpp =====
+// ===== begin src/cpp/src/detail/component_nesting.hpp =====
+/**
+ * @file detail/component_nesting.hpp
+ * @brief Which closed components of a surface lie inside an odd number of the
+ * others: the walls of cavities, whose normals should point inward for the
+ * whole to bound one solid.
+ *
+ * A **core-private** header (the `crease_edges.hpp` precedent): no installed
+ * header names it, and it adds nothing to the API or the ABI.
+ *
+ * Every closed, consistently wound component adds +1 or -1 to the winding
+ * number of a point inside it and 0 outside, so the winding number of a point of
+ * component C with respect to all the *other* components has the parity of the
+ * number of components containing it, however each is oriented. One
+ * `tri_bvh.hpp` tree over all of them answers that in logarithmic time per
+ * component; C's own share is subtracted exactly. No pair of components is ever
+ * compared, so a foam of many cavities stays near-linear.
+ *
+ * The points tried are C's six extreme vertices. A component whose box leaves
+ * another's has one of them outside it, so two bodies that merely overlap are
+ * not taken for nested. A point lying on another component gives no integer and
+ * is passed over.
+ */
+
+// System includes
+#include <cstdint>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/**
+ * @brief Per component, 1 when it lies inside an odd number of the others.
+ * @param rSoup the triangles of the closed components, component by component
+ *        (only `mCorners` and `mSourceCell` are read).
+ * @param rStart per component its first triangle, and the triangle count last.
+ */
+std::vector<std::uint8_t> odd_nesting(const TriangleSoup& rSoup,
+                                      const std::vector<std::int64_t>& rStart);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/component_nesting.hpp =====
 // ===== begin src/cpp/src/detail/cow_source.hpp =====
 /**
  * @file detail/cow_source.hpp
@@ -66666,7 +66905,8 @@ PrimitiveFit fit_primitive_samples(const std::vector<double>& rPts,
  * Triangles, quads and their quadratic variants contribute their corners (the
  * leading node of each `cell_edges` entry), polygons their whole row. Lines,
  * vertices, VTK Lagrange surfaces and cells naming a missing point are
- * skipped; a volume block (or polyhedron) throws `std::invalid_argument`.
+ * skipped; a volume block (or polyhedron) throws `std::invalid_argument`, or is
+ * skipped too with `VolumeBlocks::Skip`.
  * The numpy twin is `_segment.surface_rings`.
  */
 
@@ -66689,14 +66929,22 @@ struct SurfaceRings {
     std::size_t NumFaces() const { return mCell.size(); }
 };
 
+/// What `surface_rings` does with a volume (or polyhedron) block.
+enum class VolumeBlocks : std::uint8_t {
+    Refuse,  ///< throw `std::invalid_argument`
+    Skip,    ///< pass over it: the 2-D cells of a mixed mesh
+};
+
 /**
  * @brief Collect the selected 2-D cells as face rings.
  * @param rSelected per global cell, non-zero when the cell is taken.
  * @param rErrorPrefix prepended to the volume-block error message.
- * @throws std::invalid_argument on a volume or polyhedron block.
+ * @param Volumes whether a volume block is an error or passed over.
+ * @throws std::invalid_argument on a volume or polyhedron block, unless skipped.
  */
 SurfaceRings surface_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& rSelected,
-                           const std::string& rErrorPrefix);
+                           const std::string& rErrorPrefix,
+                           VolumeBlocks Volumes = VolumeBlocks::Refuse);
 
 /// The mesh's points as a flat `n * 3` array, padded with zeros below 3-D.
 std::vector<double> surface_xyz(const Mesh& rMesh);
@@ -69315,6 +69563,126 @@ private:
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/surface_project.hpp =====
+// ===== begin src/cpp/src/detail/surface_topology.hpp =====
+/**
+ * @file detail/surface_topology.hpp
+ * @brief What the repair family needs to know about a surface's connectivity:
+ * its undirected edges and their uses, the fans of faces round each vertex, the
+ * components, the boundary loops, and which components are closed.
+ *
+ * A **core-private** header (the `crease_edges.hpp` precedent): no installed
+ * header names it, and it adds nothing to the API or the ABI.
+ *
+ * ### Definitions
+ *
+ *  - A **face** is a ring of `SurfaceRings` with its consecutive repeated
+ *    corners removed (a quad collapsed onto a triangle is that triangle). A
+ *    ring left with fewer than three corners, or that still visits a point
+ *    twice, is no face and takes no part (`mNumDropped`).
+ *  - An **edge** is used once (boundary), twice (manifold) or more often
+ *    (non-manifold). A manifold edge is *inconsistent* when both faces walk it
+ *    the same way.
+ *  - A **fan** at a vertex is a set of face corners joined across manifold
+ *    edges. A vertex with more than one fan is non-manifold. Non-manifold edges
+ *    join nothing, so their ends have one fan per sheet.
+ *  - A **component** is a set of faces joined across manifold edges, numbered by
+ *    its lowest face.
+ *  - A **boundary loop** is a set of boundary edges joined through fans: the
+ *    loops the surface would have were every vertex split into its fans, so two
+ *    holes that touch at a point make one loop. A chain ending on a non-manifold
+ *    edge counts as a loop too.
+ *
+ * The edge table is the sort-based one of `slot_runs.hpp`; the union sweeps are
+ * serial and the smaller root wins, so every number here is a function of the
+ * connectivity alone, whatever the backend or thread count.
+ */
+
+// System includes
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+/// Per component: the counts its Euler characteristic and closedness need.
+struct SurfaceComponent {
+    std::int64_t mFaces = 0;
+    std::int64_t mEdges = 0;     ///< boundary and manifold edges
+    std::int64_t mVertices = 0;  ///< fans, i.e. vertices once non-manifold ones are split
+    std::int64_t mBoundaryEdges = 0;
+    std::int64_t mNonManifoldUses = 0;  ///< uses of non-manifold edges
+    std::int64_t mInconsistentEdges = 0;
+    std::int64_t mFirstFace = -1;
+
+    /// Every edge is manifold.
+    bool IsClosed() const { return mBoundaryEdges == 0 && mNonManifoldUses == 0; }
+    /// Closed, and every pair of neighbours agrees about the outside.
+    bool IsClosedOriented() const { return IsClosed() && mInconsistentEdges == 0; }
+    std::int64_t EulerCharacteristic() const { return mVertices - mEdges + mFaces; }
+};
+
+/// The connectivity of a surface; see the file comment.
+struct SurfaceTopology {
+    /// The faces that take part, `mCell` the global cell of each. A *slot* is an
+    /// index into `mFaces.mNodes`: a face corner, and the edge from it to the
+    /// face's next corner.
+    SurfaceRings mFaces;
+    std::int64_t mNumDropped = 0;               ///< rings that are no face
+    std::vector<std::int64_t> mFaceOf;          ///< per slot: its face
+    std::vector<std::int64_t> mEdgeOf;          ///< per slot: the edge it uses
+    SlotRuns mEdges;                            ///< per edge: the slots using it, ascending
+    std::vector<std::int64_t> mFanOf;           ///< per slot: the fan of its corner
+    std::vector<std::int64_t> mFanNode;         ///< per fan: its vertex
+    std::vector<std::int64_t> mNumFans;         ///< per point: how many fans (0: unused)
+    std::vector<std::int64_t> mComponentOf;     ///< per face
+    std::vector<SurfaceComponent> mComponents;  ///< by ascending lowest face
+    std::vector<std::int64_t> mLoopOf;    ///< per edge: its boundary loop, -1 when not boundary
+    std::vector<std::int64_t> mLoopSize;  ///< per loop: its edge count
+
+    std::size_t NumFaces() const { return mFaces.NumFaces(); }
+    std::size_t NumEdges() const { return mEdges.NumRuns(); }
+
+    /// The slot after @p Slot round its face.
+    std::int64_t Next(std::int64_t Slot) const {
+        const std::int64_t f = mFaceOf[static_cast<std::size_t>(Slot)];
+        const std::int64_t end = mFaces.mStart[static_cast<std::size_t>(f) + 1];
+        return Slot + 1 < end ? Slot + 1 : mFaces.mStart[static_cast<std::size_t>(f)];
+    }
+    /// The point at @p Slot.
+    std::int64_t Node(std::int64_t Slot) const {
+        return mFaces.mNodes[static_cast<std::size_t>(Slot)];
+    }
+    /// Whether the use at @p Slot walks its edge from the lower to the higher id.
+    bool Forward(std::int64_t Slot) const { return Node(Slot) < Node(Next(Slot)); }
+    /// The @p K-th slot using edge @p Edge.
+    std::int64_t Use(std::size_t Edge, std::size_t K) const {
+        return static_cast<std::int64_t>(mEdges.Begin(Edge)[K]);
+    }
+    /// The edge is manifold and both its faces walk it the same way.
+    bool IsInconsistent(std::size_t Edge) const {
+        return mEdges.Size(Edge) == 2 && Forward(Use(Edge, 0)) == Forward(Use(Edge, 1));
+    }
+};
+
+/**
+ * @brief Build the topology of @p rRings over @p NumPoints points.
+ * Every node id must lie in `[0, NumPoints)` (what `surface_rings` returns).
+ */
+SurfaceTopology build_surface_topology(const SurfaceRings& rRings, std::size_t NumPoints);
+
+/// Which faces to turn so that neighbours across manifold edges agree.
+struct SurfaceOrientation {
+    std::vector<std::uint8_t> mFlip;          ///< per face, relative to its component's lowest
+    std::vector<std::uint8_t> mUnorientable;  ///< per component: no choice of flips works
+};
+
+/// Solve the orientation of every component (a parity union over its manifold edges).
+SurfaceOrientation orient_surface(const SurfaceTopology& rTopology);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/surface_topology.hpp =====
 // ===== begin src/cpp/src/detail/surface_validate.hpp =====
 /**
  * @file detail/surface_validate.hpp
@@ -77056,6 +77424,9 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
         {"SplitInterface", {"Region", "AddCohesive"}},
         {"QualityGate", {"Require", "MaxInverted", "MaxDegenerate"}},
         {"CheckConformity", {"Tolerance", "Require", "AttachFlags"}},
+        {"Diagnose",
+         {"Tolerance", "Relative", "CheckIntersections", "NeedleRatio", "CapAngle", "FailOn",
+          "Require"}},
         {"CheckTetrahedra", {"ZeroVolumeFactor", "Require"}},
         {"FindIntersections", {"Other", "Region", "RegionOther", "Require", "AttachFlags"}},
         {"Thickness",
@@ -99422,6 +99793,90 @@ Rgb colormap_lookup(const std::uint8_t* pTable, double t) {
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/colormap.cpp =====
+// ===== begin src/cpp/src/detail/component_nesting.cpp =====
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+constexpr double kCnBeta = 2.0;         // the opening ratio of octree_mesh's first pass
+constexpr double kCnIntegerGap = 0.05;  // farther from an integer, a point is on a wall
+constexpr double kCnFourPi = 12.566370614359172954;
+
+enum class CnProbe : std::uint8_t { Even, Odd, OnWall };
+
+// The component's extreme vertices: lowest and highest along each axis.
+std::array<Vec3, 6> cn_extremes(const TriangleSoup& rSoup, std::size_t Begin, std::size_t End) {
+    std::array<Vec3, 6> out;
+    out.fill(rSoup.mCorners[3 * Begin]);
+    for (std::size_t i = 3 * Begin; i < 3 * End; ++i) {
+        const Vec3& r_p = rSoup.mCorners[i];
+        for (std::size_t d = 0; d < 3; ++d) {
+            if (r_p[d] < out[2 * d][d])
+                out[2 * d] = r_p;
+            if (r_p[d] > out[2 * d + 1][d])
+                out[2 * d + 1] = r_p;
+        }
+    }
+    return out;
+}
+
+CnProbe cn_probe(const TriangleSoup& rSoup, const TriBvh& rTree, std::size_t Begin, std::size_t End,
+                 const Vec3& rQ) {
+    double own = 0.0;
+    for (std::size_t t = Begin; t < End; ++t) {
+        const Vec3* c = &rSoup.mCorners[3 * t];
+        own += tri_solid_angle(c[0], c[1], c[2], rQ);
+    }
+    const double others = fast_winding(rTree, rQ, kCnBeta) - own / kCnFourPi;
+    const double nearest = std::round(others);
+    if (!(std::fabs(others - nearest) <= kCnIntegerGap))
+        return CnProbe::OnWall;
+    return std::fmod(std::fabs(nearest), 2.0) == 1.0 ? CnProbe::Odd : CnProbe::Even;
+}
+
+}  // namespace
+
+std::vector<std::uint8_t> odd_nesting(const TriangleSoup& rSoup,
+                                      const std::vector<std::int64_t>& rStart) {
+    const std::size_t count = rStart.empty() ? 0 : rStart.size() - 1;
+    std::vector<std::uint8_t> odd(count, 0);
+    if (count < 2)
+        return odd;
+    const TriBvh tree = build_tri_bvh(rSoup);
+    parallel_for(
+        count,
+        [&](std::size_t c) {
+            const auto begin = static_cast<std::size_t>(rStart[c]);
+            const auto end = static_cast<std::size_t>(rStart[c + 1]);
+            if (begin == end)
+                return;
+            bool any_odd = false;
+            // Nearly every component is decided by the first point: it is outside
+            // the others, and one such point is enough.
+            for (const Vec3& r_q : cn_extremes(rSoup, begin, end)) {
+                const CnProbe p = cn_probe(rSoup, tree, begin, end, r_q);
+                if (p == CnProbe::Even)
+                    return;
+                any_odd = any_odd || p == CnProbe::Odd;
+            }
+            odd[c] = any_odd ? 1 : 0;
+        },
+        1);
+    return odd;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/component_nesting.cpp =====
 // ===== begin src/cpp/src/detail/compressed_input.cpp =====
 #include <algorithm>
 #include <cstddef>
@@ -139438,7 +139893,7 @@ namespace meshioplusplus {
 namespace detail {
 
 SurfaceRings surface_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& rSelected,
-                           const std::string& rErrorPrefix) {
+                           const std::string& rErrorPrefix, VolumeBlocks Volumes) {
     SurfaceRings out;
     const std::size_t n = rMesh.NumPoints();
     const std::vector<std::int64_t> bases = block_bases(rMesh);
@@ -139448,7 +139903,10 @@ SurfaceRings surface_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& r
         const std::size_t base = static_cast<std::size_t>(bases[bi++]);
         const std::string type(cb.Type());
         const CellType ct = cell_type_from_name(type);
-        if (cb.IsPolyhedron() || cell_type_dimension(ct) == 3)
+        const bool volume = cb.IsPolyhedron() || cell_type_dimension(ct) == 3;
+        if (volume && Volumes == VolumeBlocks::Skip)
+            continue;
+        if (volume)
             throw std::invalid_argument(rErrorPrefix + "block '" + type +
                                         "' is a volume block; segment a surface (take the "
                                         "skin first with extract_skin)");
@@ -139507,6 +139965,263 @@ std::vector<double> surface_xyz(const Mesh& rMesh) {
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/surface_rings.cpp =====
+// ===== begin src/cpp/src/detail/surface_topology.cpp =====
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+// The ring without its consecutive repeated corners; false when what is left is
+// no simple polygon.
+bool stp_simple_ring(const std::int64_t* pRing, std::size_t Size, std::vector<std::int64_t>& rOut) {
+    rOut.clear();
+    for (std::size_t k = 0; k < Size; ++k)
+        if (rOut.empty() || rOut.back() != pRing[k])
+            rOut.push_back(pRing[k]);
+    while (rOut.size() > 1 && rOut.back() == rOut.front())
+        rOut.pop_back();
+    if (rOut.size() < 3)
+        return false;
+    if (rOut.size() == 3)
+        return true;  // neighbours differ and there are only three
+    static thread_local std::vector<std::int64_t> sorted;
+    sorted.assign(rOut.begin(), rOut.end());
+    std::sort(sorted.begin(), sorted.end());
+    return std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end();
+}
+
+void stp_collect_faces(const SurfaceRings& rRings, SurfaceTopology& rOut) {
+    const std::size_t n = rRings.NumFaces();
+    rOut.mFaces.mStart.reserve(n + 1);
+    rOut.mFaces.mNodes.reserve(rRings.mNodes.size());
+    rOut.mFaces.mCell.reserve(n);
+    rOut.mFaceOf.reserve(rRings.mNodes.size());
+    std::vector<std::int64_t> ring;
+    for (std::size_t f = 0; f < n; ++f) {
+        const auto begin = static_cast<std::size_t>(rRings.mStart[f]);
+        const auto end = static_cast<std::size_t>(rRings.mStart[f + 1]);
+        if (!stp_simple_ring(rRings.mNodes.data() + begin, end - begin, ring)) {
+            ++rOut.mNumDropped;
+            continue;
+        }
+        const auto id = static_cast<std::int64_t>(rOut.mFaces.mCell.size());
+        rOut.mFaces.mNodes.insert(rOut.mFaces.mNodes.end(), ring.begin(), ring.end());
+        rOut.mFaceOf.insert(rOut.mFaceOf.end(), ring.size(), id);
+        rOut.mFaces.mStart.push_back(static_cast<std::int64_t>(rOut.mFaces.mNodes.size()));
+        rOut.mFaces.mCell.push_back(rRings.mCell[f]);
+    }
+}
+
+void stp_build_edges(SurfaceTopology& rOut, std::size_t NumPoints) {
+    using Key = std::array<std::int64_t, 2>;
+    const std::size_t slots = rOut.mFaceOf.size();
+    std::vector<Key> keys(slots);
+    parallel_for(slots, [&](std::size_t s) {
+        const auto slot = static_cast<std::int64_t>(s);
+        const std::int64_t a = rOut.Node(slot);
+        const std::int64_t b = rOut.Node(rOut.Next(slot));
+        keys[s] = a < b ? Key{a, b} : Key{b, a};
+    });
+    rOut.mEdges =
+        group_slots(keys, NumPoints, [](const Key& rK) { return static_cast<std::size_t>(rK[0]); });
+    rOut.mEdgeOf.resize(slots);
+    parallel_for(rOut.NumEdges(), [&](std::size_t e) {
+        for (const std::uint64_t* p = rOut.mEdges.Begin(e); p != rOut.mEdges.End(e); ++p)
+            rOut.mEdgeOf[*p] = static_cast<std::int64_t>(e);
+    });
+}
+
+// Number the sets of a union-find in the order of each one's smallest member,
+// which is its root: per member its number, and the number of sets.
+std::int64_t stp_number_sets(UnionFind<std::int64_t>& rSets, std::size_t N,
+                             std::vector<std::int64_t>& rNumberOf) {
+    rNumberOf.resize(N);
+    std::int64_t count = 0;
+    for (std::size_t i = 0; i < N; ++i) {
+        const std::int64_t root = rSets.Find(static_cast<std::int64_t>(i));
+        rNumberOf[i] = static_cast<std::size_t>(root) == i
+                           ? count++
+                           : rNumberOf[static_cast<std::size_t>(root)];
+    }
+    return count;
+}
+
+void stp_build_fans(SurfaceTopology& rOut, std::size_t NumPoints) {
+    const std::size_t slots = rOut.mFaceOf.size();
+    UnionFind<std::int64_t> corners(slots);
+    for (std::size_t e = 0; e < rOut.NumEdges(); ++e) {
+        if (rOut.mEdges.Size(e) != 2)
+            continue;
+        const std::int64_t s = rOut.Use(e, 0);
+        const std::int64_t t = rOut.Use(e, 1);
+        const std::int64_t s_next = rOut.Next(s);
+        const std::int64_t t_next = rOut.Next(t);
+        if (rOut.Node(s) == rOut.Node(t)) {
+            corners.Unite(s, t);
+            corners.Unite(s_next, t_next);
+        } else {
+            corners.Unite(s, t_next);
+            corners.Unite(s_next, t);
+        }
+    }
+    const std::int64_t fans = stp_number_sets(corners, slots, rOut.mFanOf);
+    rOut.mFanNode.resize(static_cast<std::size_t>(fans));
+    rOut.mNumFans.assign(NumPoints, 0);
+    std::int64_t seen = 0;
+    for (std::size_t s = 0; s < slots; ++s)
+        if (rOut.mFanOf[s] == seen) {  // the fan's first corner
+            const std::int64_t v = rOut.Node(static_cast<std::int64_t>(s));
+            rOut.mFanNode[static_cast<std::size_t>(seen++)] = v;
+            ++rOut.mNumFans[static_cast<std::size_t>(v)];
+        }
+}
+
+void stp_build_components(SurfaceTopology& rOut) {
+    const std::size_t faces = rOut.NumFaces();
+    UnionFind<std::int64_t> sets(faces);
+    for (std::size_t e = 0; e < rOut.NumEdges(); ++e)
+        if (rOut.mEdges.Size(e) == 2)
+            sets.Unite(rOut.mFaceOf[static_cast<std::size_t>(rOut.Use(e, 0))],
+                       rOut.mFaceOf[static_cast<std::size_t>(rOut.Use(e, 1))]);
+    const std::int64_t count = stp_number_sets(sets, faces, rOut.mComponentOf);
+    rOut.mComponents.resize(static_cast<std::size_t>(count));
+    const auto component_of_slot = [&](std::int64_t Slot) -> SurfaceComponent& {
+        const std::int64_t f = rOut.mFaceOf[static_cast<std::size_t>(Slot)];
+        return rOut
+            .mComponents[static_cast<std::size_t>(rOut.mComponentOf[static_cast<std::size_t>(f)])];
+    };
+    for (std::size_t f = 0; f < faces; ++f) {
+        SurfaceComponent& c = rOut.mComponents[static_cast<std::size_t>(rOut.mComponentOf[f])];
+        if (c.mFaces++ == 0)
+            c.mFirstFace = static_cast<std::int64_t>(f);
+    }
+    for (std::size_t e = 0; e < rOut.NumEdges(); ++e) {
+        const std::size_t uses = rOut.mEdges.Size(e);
+        if (uses > 2) {
+            for (std::size_t k = 0; k < uses; ++k)
+                ++component_of_slot(rOut.Use(e, k)).mNonManifoldUses;
+            continue;
+        }
+        SurfaceComponent& c = component_of_slot(rOut.Use(e, 0));
+        ++c.mEdges;
+        c.mBoundaryEdges += uses == 1 ? 1 : 0;
+        c.mInconsistentEdges += rOut.IsInconsistent(e) ? 1 : 0;
+    }
+    // A fan's corners belong to faces joined across manifold edges, so to one
+    // component: count it at the fan's first corner.
+    std::int64_t seen = 0;
+    for (std::size_t s = 0; s < rOut.mFanOf.size(); ++s)
+        if (rOut.mFanOf[s] == seen) {
+            ++seen;
+            ++component_of_slot(static_cast<std::int64_t>(s)).mVertices;
+        }
+}
+
+void stp_build_loops(SurfaceTopology& rOut) {
+    rOut.mLoopOf.assign(rOut.NumEdges(), -1);
+    std::vector<std::int64_t> boundary;
+    for (std::size_t e = 0; e < rOut.NumEdges(); ++e)
+        if (rOut.mEdges.Size(e) == 1)
+            boundary.push_back(static_cast<std::int64_t>(e));
+    UnionFind<std::int64_t> sets(boundary.size());
+    std::vector<std::int64_t> first(rOut.mFanNode.size(), -1);  // per fan: a boundary edge there
+    for (std::size_t b = 0; b < boundary.size(); ++b) {
+        const std::int64_t s = rOut.Use(static_cast<std::size_t>(boundary[b]), 0);
+        for (const std::int64_t corner : {s, rOut.Next(s)}) {
+            std::int64_t& r_first =
+                first[static_cast<std::size_t>(rOut.mFanOf[static_cast<std::size_t>(corner)])];
+            if (r_first < 0)
+                r_first = static_cast<std::int64_t>(b);
+            else
+                sets.Unite(r_first, static_cast<std::int64_t>(b));
+        }
+    }
+    std::vector<std::int64_t> number;
+    const std::int64_t count = stp_number_sets(sets, boundary.size(), number);
+    rOut.mLoopSize.assign(static_cast<std::size_t>(count), 0);
+    for (std::size_t b = 0; b < boundary.size(); ++b) {
+        rOut.mLoopOf[static_cast<std::size_t>(boundary[b])] = number[b];
+        ++rOut.mLoopSize[static_cast<std::size_t>(number[b])];
+    }
+}
+
+}  // namespace
+
+SurfaceTopology build_surface_topology(const SurfaceRings& rRings, std::size_t NumPoints) {
+    SurfaceTopology out;
+    stp_collect_faces(rRings, out);
+    stp_build_edges(out, NumPoints);
+    stp_build_fans(out, NumPoints);
+    stp_build_components(out);
+    stp_build_loops(out);
+    return out;
+}
+
+SurfaceOrientation orient_surface(const SurfaceTopology& rTopology) {
+    const std::size_t faces = rTopology.NumFaces();
+    SurfaceOrientation out;
+    out.mUnorientable.assign(rTopology.mComponents.size(), 0);
+    // A union-find whose links carry a parity: whether a face must be turned
+    // relative to its parent. The smaller root wins, as in UnionFind.
+    std::vector<std::int64_t> parent(faces);
+    out.mFlip.assign(faces, 0);
+    for (std::size_t f = 0; f < faces; ++f)
+        parent[f] = static_cast<std::int64_t>(f);
+    std::vector<std::size_t> path;
+    // The root of F; afterwards F's link points at it and carries its parity.
+    const auto find = [&](std::int64_t F) {
+        path.clear();
+        auto f = static_cast<std::size_t>(F);
+        while (static_cast<std::size_t>(parent[f]) != f) {
+            path.push_back(f);
+            f = static_cast<std::size_t>(parent[f]);
+        }
+        std::uint8_t parity = 0;
+        for (std::size_t i = path.size(); i-- > 0;) {
+            parity ^= out.mFlip[path[i]];
+            out.mFlip[path[i]] = parity;
+            parent[path[i]] = static_cast<std::int64_t>(f);
+        }
+        return static_cast<std::int64_t>(f);
+    };
+    for (std::size_t e = 0; e < rTopology.NumEdges(); ++e) {
+        if (rTopology.mEdges.Size(e) != 2)
+            continue;
+        const std::int64_t a = rTopology.mFaceOf[static_cast<std::size_t>(rTopology.Use(e, 0))];
+        const std::int64_t b = rTopology.mFaceOf[static_cast<std::size_t>(rTopology.Use(e, 1))];
+        const std::uint8_t differ = rTopology.IsInconsistent(e) ? 1 : 0;
+        const std::int64_t ra = find(a);
+        const std::uint8_t pa = a == ra ? 0 : out.mFlip[static_cast<std::size_t>(a)];
+        const std::int64_t rb = find(b);
+        const std::uint8_t pb = b == rb ? 0 : out.mFlip[static_cast<std::size_t>(b)];
+        const auto link = static_cast<std::uint8_t>(pa ^ pb ^ differ);
+        if (ra == rb) {
+            if (link != 0)
+                out.mUnorientable[static_cast<std::size_t>(
+                    rTopology.mComponentOf[static_cast<std::size_t>(a)])] = 1;
+        } else {
+            const auto child = static_cast<std::size_t>(std::max(ra, rb));
+            parent[child] = std::min(ra, rb);
+            out.mFlip[child] = link;
+        }
+    }
+    for (std::size_t f = 0; f < faces; ++f)
+        find(static_cast<std::int64_t>(f));
+    return out;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/surface_topology.cpp =====
 // ===== begin src/cpp/src/detail/surface_validate.cpp =====
 #include <algorithm>
 #include <cmath>
@@ -282591,6 +283306,1133 @@ ExaggerateResult exaggerate(const Mesh& rMesh, const ExaggerateOptions& rOptions
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/deviation.cpp =====
+// ===== begin src/cpp/src/operations/diagnose.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus {
+
+namespace {
+
+using detail::FlatBox;
+using detail::JsonValue;
+using detail::SurfaceComponent;
+using detail::SurfaceRings;
+using detail::SurfaceTopology;
+using detail::Vec3;
+
+constexpr const char* kDiagPrefix = "meshio++: diagnose: ";
+
+/// A corner whose three edges span less than this (of a cube corner's 1) is flat:
+/// it has no sign, so rounding does not make a cell tangled.
+constexpr double kDiagFlatCorner = 1e-12;
+
+/// The kinds of the `examples` section, in the order it lists them.
+enum DiagKind : std::size_t {
+    kUnreferencedPoints,
+    kDuplicatePoints,
+    kDegenerateCells,
+    kZeroAreaCells,
+    kNeedles,
+    kCaps,
+    kDuplicateCells,
+    kBoundaryEdges,
+    kNonManifoldEdges,
+    kNonManifoldVertices,
+    kInconsistentEdges,
+    kUnorientableComponents,
+    kInsideOutComponents,
+    kSelfIntersectingPairs,
+    kTJunctions,
+    kInvertedCells,
+    kTangledCells,
+    kZeroVolumeCells,
+    kHangingNodes,
+    kNumDiagKinds,
+};
+
+struct DiagKindName {
+    const char* mpName;
+    std::int64_t mWidth;
+};
+
+constexpr DiagKindName kDiagKindNames[kNumDiagKinds] = {
+    {"unreferenced_points", 1},
+    {"duplicate_points", 1},
+    {"degenerate_cells", 1},
+    {"zero_area_cells", 1},
+    {"needles", 1},
+    {"caps", 1},
+    {"duplicate_cells", 1},
+    {"boundary_edges", 2},
+    {"non_manifold_edges", 2},
+    {"non_manifold_vertices", 1},
+    {"inconsistent_edges", 2},
+    {"unorientable_components", 1},
+    {"inside_out_components", 1},
+    {"self_intersecting_pairs", 2},
+    {"t_junctions", 1},
+    {"inverted_cells", 1},
+    {"tangled_cells", 1},
+    {"zero_volume_cells", 1},
+    {"hanging_nodes", 1},
+};
+
+/// What every part of the examination shares.
+struct DiagContext {
+    const Mesh& mrMesh;
+    const DiagnoseOptions& mrOptions;
+    DiagnoseReport& mrReport;
+    std::vector<double> mXyz;  ///< the points, padded to 3-D
+    std::vector<std::int64_t> mBases;
+    std::vector<std::uint8_t> mUsed;  ///< per point: named by some cell
+    double mTol = 0.0;                ///< the tolerance as a length
+
+    Vec3 Point(std::int64_t Id) const {
+        const double* p = mXyz.data() + 3 * static_cast<std::size_t>(Id);
+        return {p[0], p[1], p[2]};
+    }
+    /// List an entry of @p Kind, unless its list is full.
+    void List(DiagKind Kind, std::int64_t A, std::int64_t B = -1) const {
+        DiagnoseExamples& r_list = mrReport.mExamples[Kind];
+        const auto cap = static_cast<std::size_t>(mrOptions.mMaxListed);
+        if (r_list.mIds.size() / static_cast<std::size_t>(r_list.mWidth) >= cap)
+            return;
+        r_list.mIds.push_back(A);
+        if (r_list.mWidth == 2)
+            r_list.mIds.push_back(B);
+    }
+    /// Count the flagged indices and list them as the ids @p rIdOf gives.
+    template <class IdOf>
+    std::int64_t CountFlags(const std::vector<std::uint8_t>& rFlags, std::uint8_t Value,
+                            DiagKind Kind, IdOf&& rIdOf) const {
+        std::int64_t count = 0;
+        for (std::size_t i = 0; i < rFlags.size(); ++i)
+            if (rFlags[i] == Value) {
+                ++count;
+                List(Kind, rIdOf(i));
+            }
+        return count;
+    }
+};
+
+void diag_check_options(const DiagnoseOptions& rOptions) {
+    const auto fail = [](const std::string& rWhat) {
+        throw std::invalid_argument(kDiagPrefix + rWhat);
+    };
+    if (!(rOptions.mTolerance >= 0.0) || !std::isfinite(rOptions.mTolerance))
+        fail("tolerance must be finite and not negative");
+    if (!(rOptions.mNeedleRatio >= 0.0 && rOptions.mNeedleRatio <= 1.0))
+        fail("needle_ratio must lie in [0, 1]");
+    if (!(rOptions.mCapAngle >= 60.0 && rOptions.mCapAngle <= 180.0))
+        fail("cap_angle must lie in [60, 180] degrees");
+    if (rOptions.mMaxListed < 0)
+        fail("max_listed must not be negative");
+}
+
+int diag_block_dimension(const Mesh::CellView& rCells) {
+    if (rCells.IsPolyhedron())
+        return 3;
+    const std::string type(rCells.Type());
+    if (rCells.IsRagged() || type.rfind("polygon", 0) == 0)
+        return 2;
+    return cell_type_dimension(cell_type_from_name(type));
+}
+
+/// Call `rVisit(point)` for every node of every cell of a block.
+template <class Visit>
+void diag_for_each_node(const Mesh::CellView& rCells, Visit&& rVisit) {
+    if (rCells.IsPolyhedron()) {
+        for (std::size_t c = 0; c < rCells.NumCells(); ++c)
+            for (std::size_t f = 0; f < rCells.NumFaces(c); ++f) {
+                const auto face = rCells.Face(c, f);
+                for (std::size_t k = 0; k < static_cast<std::size_t>(face.second); ++k)
+                    rVisit(face.first[k]);
+            }
+    } else if (rCells.IsRagged()) {
+        for (std::size_t c = 0; c < rCells.NumCells(); ++c)
+            for (std::size_t k = 0; k < rCells.RowSize(c); ++k)
+                rVisit(rCells.Row(c)[k]);
+    } else {
+        const detail::Int64View conn(rCells.Conn());
+        const std::size_t n = rCells.NumCells() * rCells.NodesPerCell();
+        for (std::size_t i = 0; i < n; ++i)
+            rVisit(conn[i]);
+    }
+}
+
+/// Reject what no check could survive, mark the used points, fix the tolerance.
+void diag_prepare(DiagContext& rCtx) {
+    const std::size_t n = rCtx.mrMesh.NumPoints();
+    rCtx.mXyz = detail::surface_xyz(rCtx.mrMesh);
+    for (std::size_t i = 0; i < rCtx.mXyz.size(); ++i)
+        if (!std::isfinite(rCtx.mXyz[i]))
+            throw std::invalid_argument(std::string(kDiagPrefix) + "point " +
+                                        std::to_string(i / 3) + " has a non-finite coordinate");
+    rCtx.mBases = detail::block_bases(rCtx.mrMesh);
+    rCtx.mUsed.assign(n, 0);
+    std::size_t b = 0;
+    for (const auto cb : rCtx.mrMesh.CellRange()) {
+        const std::size_t block = b++;
+        diag_for_each_node(cb, [&](std::int64_t p) {
+            if (p < 0 || static_cast<std::size_t>(p) >= n)
+                throw std::invalid_argument(std::string(kDiagPrefix) + "a cell of block " +
+                                            std::to_string(block) + " names point " +
+                                            std::to_string(p) + ", which the mesh does not have");
+            rCtx.mUsed[static_cast<std::size_t>(p)] = 1;
+        });
+    }
+    rCtx.mTol = rCtx.mrOptions.mTolerance;
+    if (rCtx.mrOptions.mRelative) {
+        FlatBox box = detail::BoundingBoxUtils::EmptyFlat();
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t d = 0; rCtx.mUsed[i] != 0 && d < 3; ++d)
+                detail::BoundingBoxUtils::ExpandAxis(box, d, rCtx.mXyz[3 * i + d]);
+        rCtx.mTol =
+            box[0] <= box[3]
+                ? rCtx.mTol * detail::vec3_norm({box[3] - box[0], box[4] - box[1], box[5] - box[2]})
+                : 0.0;
+    }
+}
+
+/// Per point, 1 when it lies within @p Tol of an earlier one that `clean` would keep.
+std::vector<std::uint8_t> diag_duplicate_points(const std::vector<double>& rXyz, double Tol) {
+    const std::size_t n = rXyz.size() / 3;
+    std::vector<std::uint8_t> duplicate(n, 0);
+    double largest = 0.0;
+    for (const double x : rXyz)
+        largest = std::max(largest, std::fabs(x));
+    // The weld's grid cells are numbered in 64 bits: a tolerance too fine for
+    // that is below the spacing of the coordinates, so only equal ones coincide.
+    if (Tol > 0.0 && largest / Tol < 1e18) {
+        const detail::WeldMap weld = detail::weld_keep_first(rXyz, n, 3, Tol);
+        parallel_for_bw(n, [&](std::size_t i) {
+            const auto rep = static_cast<std::size_t>(weld.mRepOf[i]);
+            duplicate[i] = weld.mRepSource[rep] == static_cast<std::int64_t>(i) ? 0 : 1;
+        });
+        return duplicate;
+    }
+    std::vector<std::size_t> order(n);
+    for (std::size_t i = 0; i < n; ++i)
+        order[i] = i;
+    const auto compare = [&](std::size_t A, std::size_t B) {
+        for (std::size_t d = 0; d < 3; ++d)
+            if (rXyz[3 * A + d] != rXyz[3 * B + d])
+                return rXyz[3 * A + d] < rXyz[3 * B + d] ? -1 : 1;
+        return 0;
+    };
+    parallel_sort(order.begin(), order.end(), [&](std::size_t A, std::size_t B) {
+        const int c = compare(A, B);
+        return c != 0 ? c < 0 : A < B;
+    });
+    for (std::size_t k = 1; k < n; ++k)
+        duplicate[order[k]] = compare(order[k - 1], order[k]) == 0 ? 1 : 0;
+    return duplicate;
+}
+
+// --- the 2-D cells one by one -------------------------------------------------
+
+enum DiagShape : std::uint8_t { kSound, kDegenerate, kZeroArea, kNeedle, kCap };
+
+DiagShape diag_triangle_shape(const std::array<Vec3, 3>& rP, double Tol,
+                              const DiagnoseOptions& rOptions) {
+    std::array<double, 3> len = {detail::vec3_norm(detail::vec3_sub(rP[1], rP[0])),
+                                 detail::vec3_norm(detail::vec3_sub(rP[2], rP[1])),
+                                 detail::vec3_norm(detail::vec3_sub(rP[0], rP[2]))};
+    std::sort(len.begin(), len.end());
+    // Twice the area over the longest edge: the least height.
+    const double twice = detail::GeometryUtils::TriangleTwiceArea(rP[0], rP[1], rP[2]);
+    if (twice <= Tol * len[2])
+        return kZeroArea;
+    if (len[0] < rOptions.mNeedleRatio * len[2])
+        return kNeedle;
+    // The largest angle faces the longest edge.
+    const double cosine =
+        (len[0] * len[0] + len[1] * len[1] - len[2] * len[2]) / (2.0 * len[0] * len[1]);
+    const double angle = std::acos(std::clamp(cosine, -1.0, 1.0)) * detail::kTetRadToDeg;
+    return angle > rOptions.mCapAngle ? kCap : kSound;
+}
+
+DiagShape diag_ring_shape(const DiagContext& rCtx, const std::int64_t* pRing, std::size_t Size) {
+    static thread_local std::vector<std::int64_t> sorted;
+    sorted.assign(pRing, pRing + Size);
+    std::sort(sorted.begin(), sorted.end());
+    if (std::adjacent_find(sorted.begin(), sorted.end()) != sorted.end())
+        return kDegenerate;
+    if (Size == 3)
+        return diag_triangle_shape(
+            {rCtx.Point(pRing[0]), rCtx.Point(pRing[1]), rCtx.Point(pRing[2])}, rCtx.mTol,
+            rCtx.mrOptions);
+    // From the first corner, so that the area keeps its digits far from the origin.
+    static thread_local std::vector<Vec3> at;
+    at.resize(Size);
+    const Vec3 origin = rCtx.Point(pRing[0]);
+    FlatBox box = detail::BoundingBoxUtils::EmptyFlat();
+    for (std::size_t k = 0; k < Size; ++k) {
+        at[k] = detail::vec3_sub(rCtx.Point(pRing[k]), origin);
+        for (std::size_t d = 0; d < 3; ++d)
+            detail::BoundingBoxUtils::ExpandAxis(box, d, at[k][d]);
+    }
+    const double diagonal = detail::vec3_norm({box[3] - box[0], box[4] - box[1], box[5] - box[2]});
+    return 2.0 * detail::polygon_area(at.data(), Size) <= rCtx.mTol * diagonal ? kZeroArea : kSound;
+}
+
+/// Per ring, 1 when an earlier sound ring of the same block has its points.
+std::vector<std::uint8_t> diag_duplicate_rings(const DiagContext& rCtx, const SurfaceRings& rRings,
+                                               const std::vector<std::uint8_t>& rShape) {
+    // The key: the sorted points, then the block (a ring has at least three
+    // points, so the key's first value is a point and buckets it).
+    const std::size_t n = rRings.NumFaces();
+    std::vector<std::uint64_t> offsets(n + 1);
+    std::vector<std::size_t> live;
+    live.reserve(n);
+    offsets[0] = 0;
+    for (std::size_t f = 0; f < n; ++f)
+        if (rShape[f] != kDegenerate) {
+            offsets[live.size() + 1] =
+                offsets[live.size()] +
+                static_cast<std::uint64_t>(rRings.mStart[f + 1] - rRings.mStart[f] + 1);
+            live.push_back(f);
+        }
+    offsets.resize(live.size() + 1);
+    std::vector<std::int64_t> values(offsets.back());
+    parallel_for(live.size(), [&](std::size_t j) {
+        const std::size_t f = live[j];
+        std::int64_t* out = values.data() + offsets[j];
+        std::int64_t* end = std::copy(rRings.mNodes.begin() + rRings.mStart[f],
+                                      rRings.mNodes.begin() + rRings.mStart[f + 1], out);
+        std::sort(out, end);
+        *end = static_cast<std::int64_t>(
+            detail::global_to_block_row(rCtx.mBases, rRings.mCell[f]).first);
+    });
+    const std::vector<std::uint8_t> later = detail::later_duplicates(
+        detail::group_int_rows(values, offsets, rCtx.mrMesh.NumPoints()), live.size());
+    std::vector<std::uint8_t> duplicate(n, 0);
+    for (std::size_t j = 0; j < live.size(); ++j)
+        duplicate[live[j]] = later[j];
+    return duplicate;
+}
+
+// --- the surface as a whole ---------------------------------------------------
+
+/// The faces @p rKeep marks, as a mesh of triangles, quads and polygons on the
+/// same points, and the original cell of each of its cells.
+Mesh diag_faces_mesh(const DiagContext& rCtx, const SurfaceTopology& rTopology,
+                     const std::vector<std::uint8_t>& rKeep, std::vector<std::int64_t>& rCellOf) {
+    Mesh out;
+    const std::size_t n = rCtx.mrMesh.NumPoints();
+    NDArray points = NDArray::Uninit(DType::Float64, {n, std::size_t{3}});
+    std::copy(rCtx.mXyz.begin(), rCtx.mXyz.end(), points.As<double>());
+    out.AssignPoints(std::move(points));
+    rCellOf.clear();
+    const SurfaceRings& r_faces = rTopology.mFaces;
+    const auto size_of = [&](std::size_t f) {
+        return static_cast<std::size_t>(r_faces.mStart[f + 1] - r_faces.mStart[f]);
+    };
+    for (const std::size_t corners : {std::size_t{3}, std::size_t{4}}) {
+        std::vector<std::size_t> rows;
+        for (std::size_t f = 0; f < r_faces.NumFaces(); ++f)
+            if (rKeep[f] != 0 && size_of(f) == corners)
+                rows.push_back(f);
+        if (rows.empty())
+            continue;
+        NDArray conn = NDArray::Uninit(DType::Int64, {rows.size(), corners});
+        std::int64_t* p = conn.As<std::int64_t>();
+        for (const std::size_t f : rows) {
+            p = std::copy(r_faces.mNodes.begin() + r_faces.mStart[f],
+                          r_faces.mNodes.begin() + r_faces.mStart[f + 1], p);
+            rCellOf.push_back(r_faces.mCell[f]);
+        }
+        out.AddCellBlock(corners == 3 ? "triangle" : "quad", std::move(conn));
+    }
+    std::vector<std::vector<std::int64_t>> polygons;
+    for (std::size_t f = 0; f < r_faces.NumFaces(); ++f)
+        if (rKeep[f] != 0 && size_of(f) > 4) {
+            polygons.emplace_back(r_faces.mNodes.begin() + r_faces.mStart[f],
+                                  r_faces.mNodes.begin() + r_faces.mStart[f + 1]);
+            rCellOf.push_back(r_faces.mCell[f]);
+        }
+    if (!polygons.empty())
+        out.AddPolygonBlock("polygon", polygons);
+    return out;
+}
+
+void diag_edges(const DiagContext& rCtx, const SurfaceTopology& rTopology, DiagnoseSurface& rOut) {
+    rOut.mNumEdges = static_cast<std::int64_t>(rTopology.NumEdges());
+    for (std::size_t e = 0; e < rTopology.NumEdges(); ++e) {
+        const std::size_t uses = rTopology.mEdges.Size(e);
+        const bool inconsistent = rTopology.IsInconsistent(e);
+        if (uses == 2 && !inconsistent)
+            continue;
+        const std::int64_t s = rTopology.Use(e, 0);
+        const std::int64_t a = rTopology.Node(s), b = rTopology.Node(rTopology.Next(s));
+        const std::int64_t lo = std::min(a, b), hi = std::max(a, b);
+        if (uses == 1) {
+            ++rOut.mNumBoundaryEdges;
+            rCtx.List(kBoundaryEdges, lo, hi);
+        } else if (inconsistent) {
+            ++rOut.mNumInconsistentEdges;
+            rCtx.List(kInconsistentEdges, lo, hi);
+        } else {
+            ++rOut.mNumNonManifoldEdges;
+            rCtx.List(kNonManifoldEdges, lo, hi);
+        }
+    }
+}
+
+/// @p Values, largest first, at most @p Cap of them.
+std::vector<std::int64_t> diag_largest(std::vector<std::int64_t> Values, std::int64_t Cap) {
+    std::sort(Values.begin(), Values.end(), std::greater<>());
+    if (Values.size() > static_cast<std::size_t>(Cap))
+        Values.resize(static_cast<std::size_t>(Cap));
+    return Values;
+}
+
+/// The signed volume of the closed, consistently wound components, and which of
+/// them face the wrong way.
+void diag_closed_components(const DiagContext& rCtx, const SurfaceTopology& rTopology,
+                            DiagnoseSurface& rOut) {
+    // Their triangles (faces fanned from the first corner), component by component.
+    const std::size_t ncomp = rTopology.mComponents.size();
+    std::vector<std::size_t> closed;
+    std::vector<std::int64_t> index(ncomp, -1);
+    for (std::size_t c = 0; c < ncomp; ++c)
+        if (rTopology.mComponents[c].IsClosedOriented()) {
+            index[c] = static_cast<std::int64_t>(closed.size());
+            closed.push_back(c);
+        }
+    if (closed.empty())
+        return;
+    const SurfaceRings& r_faces = rTopology.mFaces;
+    std::vector<std::int64_t> start(closed.size() + 1, 0);
+    for (std::size_t f = 0; f < r_faces.NumFaces(); ++f) {
+        const std::int64_t k = index[static_cast<std::size_t>(rTopology.mComponentOf[f])];
+        if (k >= 0)
+            start[static_cast<std::size_t>(k) + 1] += r_faces.mStart[f + 1] - r_faces.mStart[f] - 2;
+    }
+    for (std::size_t k = 0; k < closed.size(); ++k)
+        start[k + 1] += start[k];
+    detail::TriangleSoup soup;
+    soup.mCorners.resize(3 * static_cast<std::size_t>(start.back()));
+    soup.mSourceCell.resize(static_cast<std::size_t>(start.back()));
+    std::vector<std::int64_t> cursor(start.begin(), start.end() - 1);
+    for (std::size_t f = 0; f < r_faces.NumFaces(); ++f) {
+        const std::int64_t k = index[static_cast<std::size_t>(rTopology.mComponentOf[f])];
+        if (k < 0)
+            continue;
+        const std::int64_t* ring = r_faces.mNodes.data() + r_faces.mStart[f];
+        const std::int64_t size = r_faces.mStart[f + 1] - r_faces.mStart[f];
+        for (std::int64_t i = 1; i + 1 < size; ++i) {
+            const auto t = static_cast<std::size_t>(cursor[static_cast<std::size_t>(k)]++);
+            soup.mCorners[3 * t] = rCtx.Point(ring[0]);
+            soup.mCorners[3 * t + 1] = rCtx.Point(ring[i]);
+            soup.mCorners[3 * t + 2] = rCtx.Point(ring[i + 1]);
+            soup.mSourceCell[t] = r_faces.mCell[f];
+        }
+    }
+
+    std::vector<double> volume(closed.size()), area(closed.size());
+    parallel_for(
+        closed.size(),
+        [&](std::size_t k) {
+            const auto first = static_cast<std::size_t>(start[k]);
+            const auto count = static_cast<std::size_t>(start[k + 1]) - first;
+            const Vec3* p = soup.mCorners.data() + 3 * first;
+            volume[k] = detail::GeometryUtils::ClosedSurfaceVolume(
+                count,
+                [&](std::size_t t) {
+                    return std::array<Vec3, 3>{p[3 * t], p[3 * t + 1], p[3 * t + 2]};
+                },
+                p[0], false);
+            double twice = 0.0;
+            for (std::size_t t = 0; t < count; ++t)
+                twice +=
+                    detail::GeometryUtils::TriangleTwiceArea(p[3 * t], p[3 * t + 1], p[3 * t + 2]);
+            area[k] = 0.5 * twice;
+        },
+        1);
+    const std::vector<std::uint8_t> cavity = detail::odd_nesting(soup, start);
+    double total = 0.0;
+    for (std::size_t k = 0; k < closed.size(); ++k) {
+        total += volume[k];
+        // A component folded flat encloses nothing: it has no inside to face.
+        if (2.0 * std::fabs(volume[k]) <= rCtx.mTol * area[k])
+            continue;
+        if ((volume[k] < 0.0) == (cavity[k] != 0))
+            continue;
+        ++rOut.mNumInsideOutComponents;
+        rCtx.List(
+            kInsideOutComponents,
+            r_faces.mCell[static_cast<std::size_t>(rTopology.mComponents[closed[k]].mFirstFace)]);
+    }
+    rOut.mSignedVolume = total;
+}
+
+void diag_components(const DiagContext& rCtx, const SurfaceTopology& rTopology,
+                     DiagnoseSurface& rOut) {
+    std::int64_t vertices = 0;
+    for (std::size_t p = 0; p < rTopology.mNumFans.size(); ++p) {
+        vertices += rTopology.mNumFans[p] > 0 ? 1 : 0;
+        if (rTopology.mNumFans[p] > 1) {
+            ++rOut.mNumNonManifoldVertices;
+            rCtx.List(kNonManifoldVertices, static_cast<std::int64_t>(p));
+        }
+    }
+    rOut.mEulerCharacteristic =
+        vertices - rOut.mNumEdges + static_cast<std::int64_t>(rTopology.NumFaces());
+    rOut.mNumComponents = static_cast<std::int64_t>(rTopology.mComponents.size());
+
+    // A component without an inconsistent edge is oriented as it stands.
+    if (rOut.mNumInconsistentEdges > 0) {
+        const detail::SurfaceOrientation orientation = detail::orient_surface(rTopology);
+        for (std::size_t c = 0; c < rTopology.mComponents.size(); ++c)
+            if (orientation.mUnorientable[c] != 0) {
+                ++rOut.mNumUnorientableComponents;
+                rCtx.List(kUnorientableComponents, rTopology.mFaces.mCell[static_cast<std::size_t>(
+                                                       rTopology.mComponents[c].mFirstFace)]);
+            }
+    }
+
+    std::vector<std::int64_t> sizes;
+    sizes.reserve(rTopology.mComponents.size());
+    bool all_closed = !rTopology.mComponents.empty();
+    std::int64_t genus = 0;
+    for (const SurfaceComponent& r_component : rTopology.mComponents) {
+        sizes.push_back(r_component.mFaces);
+        all_closed = all_closed && r_component.IsClosed();
+        genus += (2 - r_component.EulerCharacteristic()) / 2;
+    }
+    rOut.mComponentSizes = diag_largest(std::move(sizes), rCtx.mrOptions.mMaxListed);
+    rOut.mNumBoundaryLoops = static_cast<std::int64_t>(rTopology.mLoopSize.size());
+    rOut.mBoundaryLoopLengths = diag_largest(rTopology.mLoopSize, rCtx.mrOptions.mMaxListed);
+    rOut.mIsManifold = rOut.mNumNonManifoldEdges == 0 && rOut.mNumNonManifoldVertices == 0;
+    rOut.mIsOriented = rOut.mNumInconsistentEdges == 0;
+    rOut.mIsWatertight = rTopology.NumFaces() > 0 && rOut.mNumBoundaryEdges == 0 &&
+                         rOut.mNumNonManifoldEdges == 0 && rOut.mIsOriented;
+    if (all_closed && rOut.mIsManifold && rOut.mNumUnorientableComponents == 0)
+        rOut.mGenus = genus;
+    diag_closed_components(rCtx, rTopology, rOut);
+}
+
+/// The tolerance as the fraction `check_conformity` takes: it measures against
+/// the box of the unmatched facets, which @p rBox bounds.
+double diag_conformity_tolerance(const DiagContext& rCtx, const FlatBox& rBox) {
+    const double diagonal =
+        detail::vec3_norm({rBox[3] - rBox[0], rBox[4] - rBox[1], rBox[5] - rBox[2]});
+    return diagonal > 0.0 ? rCtx.mTol / diagonal : 0.0;
+}
+
+/// Points carrying @p Flag in a conformity result, counted and listed.
+std::int64_t diag_count_conformity_flags(const DiagContext& rCtx, const Mesh& rFlagged,
+                                         ConformityFlag Flag, DiagKind Kind) {
+    const detail::Int64View flags(rFlagged.PointData(kConformityHangingName));
+    std::int64_t count = 0;
+    for (std::size_t p = 0; p < rFlagged.NumPoints(); ++p)
+        if (flags[p] == static_cast<std::int64_t>(Flag)) {
+            ++count;
+            rCtx.List(Kind, static_cast<std::int64_t>(p));
+        }
+    return count;
+}
+
+void diag_t_junctions(const DiagContext& rCtx, const SurfaceTopology& rTopology,
+                      DiagnoseSurface& rOut) {
+    if (rOut.mNumBoundaryEdges == 0)
+        return;  // a point on a manifold edge has no edge of its own there to match
+    FlatBox box = detail::BoundingBoxUtils::EmptyFlat();
+    for (std::size_t e = 0; e < rTopology.NumEdges(); ++e) {
+        if (rTopology.mEdges.Size(e) != 1)
+            continue;
+        const std::int64_t s = rTopology.Use(e, 0);
+        for (const std::int64_t p : {rTopology.Node(s), rTopology.Node(rTopology.Next(s))})
+            for (std::size_t d = 0; d < 3; ++d)
+                detail::BoundingBoxUtils::ExpandAxis(box, d, rCtx.Point(p)[d]);
+    }
+    std::vector<std::int64_t> cell_of;
+    const std::vector<std::uint8_t> all(rTopology.NumFaces(), 1);
+    ConformityOptions options;
+    options.mTolerance = diag_conformity_tolerance(rCtx, box);
+    const ConformityResult result =
+        check_conformity(diag_faces_mesh(rCtx, rTopology, all, cell_of), options);
+    rOut.mNumTJunctions =
+        diag_count_conformity_flags(rCtx, result.mMesh, ConformityFlag::TJunction, kTJunctions);
+}
+
+void diag_intersections(const DiagContext& rCtx, const SurfaceTopology& rTopology,
+                        const std::vector<std::uint8_t>& rKeep, DiagnoseSurface& rOut) {
+    std::vector<std::int64_t> cell_of;
+    const Mesh faces = diag_faces_mesh(rCtx, rTopology, rKeep, cell_of);
+    FindIntersectionsOptions options;
+    options.mAttachFlags = false;
+    options.mSegments = false;
+    const FindIntersectionsResult result = find_intersections(faces, options);
+    rOut.mNumSelfIntersectingPairs = result.mNumPairs;
+    // The faces are numbered by their corner count: back to the mesh's own order.
+    std::vector<std::array<std::int64_t, 2>> pairs;
+    pairs.reserve(result.mPairs.size());
+    for (const auto& r_pair : result.mPairs) {
+        const std::int64_t a = cell_of[static_cast<std::size_t>(r_pair[0])];
+        const std::int64_t b = cell_of[static_cast<std::size_t>(r_pair[1])];
+        pairs.push_back({std::min(a, b), std::max(a, b)});
+    }
+    std::sort(pairs.begin(), pairs.end());
+    for (const auto& r_pair : pairs)
+        rCtx.List(kSelfIntersectingPairs, r_pair[0], r_pair[1]);
+}
+
+/// What the verdict needs beyond the report: non-manifold edges that dropping the
+/// duplicate cells does not mend.
+struct DiagSurfaceNotes {
+    std::int64_t mLastingNonManifoldEdges = 0;
+};
+
+DiagSurfaceNotes diag_surface(const DiagContext& rCtx) {
+    const Mesh& r_mesh = rCtx.mrMesh;
+    DiagnoseSurface out;
+    out.mNumPoints = static_cast<std::int64_t>(r_mesh.NumPoints());
+    std::size_t b = 0;
+    for (const auto cb : r_mesh.CellRange()) {
+        const std::size_t block = b++;
+        if (diag_block_dimension(cb) != 2 || cb.NumCells() == 0)
+            continue;
+        out.mNumCells += static_cast<std::int64_t>(cb.NumCells());
+        const std::string type(cb.Type());
+        const bool polygon = type.rfind("polygon", 0) == 0;
+        const std::string name = "block " + std::to_string(block) + " ('" + type + "')";
+        if (!polygon && (cb.IsRagged() || detail::cell_edges(cell_type_from_name(type)).size() < 3))
+            rCtx.mrReport.mSkipped.push_back(
+                {name, "the corners of this cell type are not known; its cells are only counted"});
+        else if (!polygon &&
+                 cell_type_num_nodes(cell_type_from_name(type)) >
+                     static_cast<int>(detail::cell_edges(cell_type_from_name(type)).size()))
+            rCtx.mrReport.mWarnings.push_back(
+                name + ": higher-order cells are examined by their corners, as flat cells");
+    }
+
+    out.mNumUnreferencedPoints =
+        rCtx.CountFlags(rCtx.mUsed, 0, kUnreferencedPoints,
+                        [](std::size_t p) { return static_cast<std::int64_t>(p); });
+    out.mNumDuplicatePoints =
+        rCtx.CountFlags(diag_duplicate_points(rCtx.mXyz, rCtx.mTol), 1, kDuplicatePoints,
+                        [](std::size_t p) { return static_cast<std::int64_t>(p); });
+
+    const SurfaceRings rings = detail::surface_rings(
+        r_mesh,
+        std::vector<std::uint8_t>(static_cast<std::size_t>(detail::total_cells(rCtx.mBases)), 1),
+        kDiagPrefix, detail::VolumeBlocks::Skip);
+    std::vector<std::uint8_t> shape(rings.NumFaces());
+    parallel_for(rings.NumFaces(), [&](std::size_t f) {
+        shape[f] = diag_ring_shape(rCtx, rings.mNodes.data() + rings.mStart[f],
+                                   static_cast<std::size_t>(rings.mStart[f + 1] - rings.mStart[f]));
+    });
+    const auto cell_of = [&](std::size_t f) { return rings.mCell[f]; };
+    out.mNumDegenerateCells = rCtx.CountFlags(shape, kDegenerate, kDegenerateCells, cell_of);
+    out.mNumZeroAreaCells = rCtx.CountFlags(shape, kZeroArea, kZeroAreaCells, cell_of);
+    out.mNumNeedles = rCtx.CountFlags(shape, kNeedle, kNeedles, cell_of);
+    out.mNumCaps = rCtx.CountFlags(shape, kCap, kCaps, cell_of);
+    const std::vector<std::uint8_t> duplicate = diag_duplicate_rings(rCtx, rings, shape);
+    out.mNumDuplicateCells = rCtx.CountFlags(duplicate, 1, kDuplicateCells, cell_of);
+
+    const SurfaceTopology topology = detail::build_surface_topology(rings, r_mesh.NumPoints());
+    diag_edges(rCtx, topology, out);
+    diag_components(rCtx, topology, out);
+    diag_t_junctions(rCtx, topology, out);
+
+    // The faces that are no copy of another: both lists ascend by cell.
+    std::vector<std::uint8_t> keep(topology.NumFaces(), 1);
+    std::size_t ring = 0;
+    for (std::size_t f = 0; f < topology.NumFaces(); ++f) {
+        while (rings.mCell[ring] != topology.mFaces.mCell[f])
+            ++ring;
+        keep[f] = duplicate[ring] != 0 ? 0 : 1;
+    }
+    DiagSurfaceNotes notes;
+    for (std::size_t e = 0; e < topology.NumEdges(); ++e) {
+        std::size_t uses = topology.mEdges.Size(e);
+        if (uses < 3)
+            continue;
+        for (std::size_t k = 0, n = uses; k < n; ++k)
+            uses -= keep[static_cast<std::size_t>(
+                        topology.mFaceOf[static_cast<std::size_t>(topology.Use(e, k))])] == 0
+                        ? 1
+                        : 0;
+        notes.mLastingNonManifoldEdges += uses > 2 ? 1 : 0;
+    }
+    if (rCtx.mrOptions.mCheckIntersections)
+        diag_intersections(rCtx, topology, keep, out);
+    else
+        rCtx.mrReport.mSkipped.push_back({"self_intersections", "turned off by the caller"});
+    rCtx.mrReport.mSurface = std::move(out);
+    return notes;
+}
+
+// --- the volume cells ----------------------------------------------------------
+
+struct DiagSolid {
+    double mMinCorner = 1.0;  ///< the least scaled Jacobian of its corners
+    bool mSupported = false;
+    bool mHasCorners = false;
+    bool mInverted = false;
+    bool mTangled = false;
+    bool mZeroVolume = false;
+};
+
+/// The corner frames of the four linear solids, each scaled so that the ideal
+/// cell gives 1 (`compute_quality`'s scaled Jacobian).
+void diag_corner_frames(const Vec3* pP, std::size_t Corners, DiagSolid& rOut) {
+    double least = 0.0, most = 0.0;
+    bool first = true;
+    const auto corner = [&](int At, int A, int B, int C, double Scale) {
+        const double j =
+            Scale * detail::corner_jacobian_ratio(detail::vec3_sub(pP[A], pP[At]),
+                                                  detail::vec3_sub(pP[B], pP[At]),
+                                                  detail::vec3_sub(pP[C], pP[At]), 0.0);
+        least = first ? j : std::min(least, j);
+        most = first ? j : std::max(most, j);
+        first = false;
+    };
+    static const double root2 = std::sqrt(2.0);
+    static const double wedge = 2.0 / std::sqrt(3.0);
+    switch (Corners) {
+        case 4:
+            corner(0, 1, 2, 3, root2);
+            corner(1, 2, 0, 3, root2);
+            corner(2, 0, 1, 3, root2);
+            corner(3, 0, 2, 1, root2);
+            break;
+        case 5:  // the base corners; the apex has four edges and no frame
+            for (int i = 0; i < 4; ++i)
+                corner(i, (i + 1) % 4, (i + 3) % 4, 4, root2);
+            break;
+        case 6:
+            for (int i = 0; i < 6; ++i)
+                corner(i, detail::kWedgeCornerEdges[i][0], detail::kWedgeCornerEdges[i][1],
+                       detail::kWedgeCornerEdges[i][2], wedge);
+            break;
+        case 8:
+            for (int i = 0; i < 8; ++i)
+                corner(i, detail::kHexCornerEdges[i][0], detail::kHexCornerEdges[i][1],
+                       detail::kHexCornerEdges[i][2], 1.0);
+            break;
+        default:
+            return;
+    }
+    rOut.mHasCorners = true;
+    rOut.mMinCorner = least;
+    rOut.mTangled = least < -kDiagFlatCorner && most > kDiagFlatCorner;
+}
+
+DiagSolid diag_solid(const DiagContext& rCtx, const Mesh::CellView& rCells, std::size_t Cell,
+                     std::size_t Corners) {
+    DiagSolid out;
+    static thread_local detail::CellRings rings;
+    static thread_local std::vector<Vec3> coords;
+    if (!detail::cell_rings(rCells, Cell, rCtx.mrMesh.Points(), rCtx.mrMesh.PointDim(), rings,
+                            coords))
+        return out;
+    out.mSupported = true;
+    // A polyhedron's winding is no contract: what it can fail to be is closed.
+    if (rCells.IsPolyhedron() &&
+        detail::orient_rings(rings, coords.data()) == detail::RingOrientation::Unorientable) {
+        out.mInverted = true;
+        return out;
+    }
+    const detail::PolyMeasure measure = detail::poly_measure(rings, coords.data());
+    out.mZeroVolume = 2.0 * std::fabs(measure.mVolume) <= rCtx.mTol * measure.mSurfaceArea;
+    out.mInverted = !out.mZeroVolume && measure.mVolume < 0.0;
+    if (rCells.IsPolyhedron())
+        return out;
+    // cell_rings numbers the nodes as the faces meet them: read the corners in order.
+    std::array<Vec3, 8> corners;
+    if (Corners > corners.size())
+        return out;
+    for (std::size_t k = 0; k < Corners; ++k)
+        corners[k] = rCtx.Point(detail::read_int(rCells.Conn(), Cell * rCells.NodesPerCell() + k));
+    diag_corner_frames(corners.data(), Corners, out);
+    return out;
+}
+
+template <class T>
+T& diag_type_entry(DiagnoseByType<T>& rTable, const std::string& rType) {
+    for (auto& r_entry : rTable)
+        if (r_entry.first == rType)
+            return r_entry.second;
+    rTable.emplace_back(rType, T{});
+    return rTable.back().second;
+}
+
+void diag_volume(const DiagContext& rCtx) {
+    DiagnoseVolume out;
+    FlatBox box = detail::BoundingBoxUtils::EmptyFlat();
+    std::size_t b = 0;
+    for (const auto cb : rCtx.mrMesh.CellRange()) {
+        const std::size_t block = b++;
+        const std::size_t nc = cb.NumCells();
+        if (diag_block_dimension(cb) != 3 || nc == 0)
+            continue;
+        out.mNumCells += static_cast<std::int64_t>(nc);
+        diag_for_each_node(cb, [&](std::int64_t p) {
+            for (std::size_t d = 0; d < 3; ++d)
+                detail::BoundingBoxUtils::ExpandAxis(
+                    box, d, rCtx.mXyz[3 * static_cast<std::size_t>(p) + d]);
+        });
+        const std::string type(cb.Type());
+        const std::size_t corners =
+            cb.IsPolyhedron()
+                ? 0
+                : static_cast<std::size_t>(detail::cell_corner_count(cell_type_from_name(type)));
+        std::vector<DiagSolid> solids(nc);
+        parallel_for(nc, [&](std::size_t c) { solids[c] = diag_solid(rCtx, cb, c, corners); });
+
+        std::int64_t& r_inverted = diag_type_entry(out.mNumInvertedCells, type);
+        std::optional<double>& r_least = diag_type_entry(out.mMinScaledJacobian, type);
+        std::int64_t unsupported = 0;
+        for (std::size_t c = 0; c < nc; ++c) {
+            const DiagSolid& r_solid = solids[c];
+            const std::int64_t id = rCtx.mBases[block] + static_cast<std::int64_t>(c);
+            if (!r_solid.mSupported) {
+                ++unsupported;
+                continue;
+            }
+            if (r_solid.mInverted) {
+                ++r_inverted;
+                rCtx.List(kInvertedCells, id);
+            }
+            if (r_solid.mTangled) {
+                ++out.mNumTangledCells;
+                rCtx.List(kTangledCells, id);
+            }
+            if (r_solid.mZeroVolume) {
+                ++out.mNumZeroVolumeCells;
+                rCtx.List(kZeroVolumeCells, id);
+            }
+            if (r_solid.mHasCorners)
+                r_least = r_least ? std::min(*r_least, r_solid.mMinCorner) : r_solid.mMinCorner;
+        }
+        const std::string name = "block " + std::to_string(block) + " ('" + type + "')";
+        if (unsupported > 0)
+            rCtx.mrReport.mSkipped.push_back(
+                {name, "the faces of this cell type are not known; its cells are only counted"});
+    }
+
+    ConformityOptions options;
+    options.mTolerance = diag_conformity_tolerance(rCtx, box);
+    const ConformityResult result = check_conformity(rCtx.mrMesh, options);
+    out.mNumNonConformingFaces = result.mNumNonManifoldFacets + result.mNumPartialOverlaps;
+    out.mNumUnweldedFaces = result.mNumUnweldedFacets;
+    out.mNumHangingNodes =
+        diag_count_conformity_flags(rCtx, result.mMesh, ConformityFlag::HangingNode, kHangingNodes);
+    for (const std::string& r_warning : result.mWarnings)
+        rCtx.mrReport.mWarnings.push_back("check_conformity: " + r_warning);
+    rCtx.mrReport.mVolume = std::move(out);
+}
+
+// --- the verdict ----------------------------------------------------------------
+
+std::int64_t diag_sum(const DiagnoseByType<std::int64_t>& rCounts) {
+    std::int64_t sum = 0;
+    for (const auto& r_entry : rCounts)
+        sum += r_entry.second;
+    return sum;
+}
+
+DiagnoseVerdict diag_verdict(const DiagnoseReport& rReport, const DiagSurfaceNotes& rNotes) {
+    std::int64_t mendable = 0;  // clean, repair or flip_normals fixes it
+    std::int64_t lasting = 0;   // nothing does yet
+    if (rReport.mSurface) {
+        const DiagnoseSurface& s = *rReport.mSurface;
+        mendable += s.mNumDuplicatePoints + s.mNumDegenerateCells + s.mNumZeroAreaCells +
+                    s.mNumDuplicateCells + s.mNumBoundaryEdges + s.mNumNonManifoldVertices +
+                    s.mNumInconsistentEdges + s.mNumInsideOutComponents;
+        lasting += rNotes.mLastingNonManifoldEdges + s.mNumUnorientableComponents +
+                   s.mNumSelfIntersectingPairs.value_or(0) + s.mNumTJunctions;
+    }
+    if (rReport.mVolume) {
+        const DiagnoseVolume& v = *rReport.mVolume;
+        mendable += diag_sum(v.mNumInvertedCells) + v.mNumZeroVolumeCells + v.mNumUnweldedFaces;
+        lasting += v.mNumTangledCells + v.mNumNonConformingFaces + v.mNumHangingNodes;
+    }
+    if (lasting > 0)
+        return DiagnoseVerdict::Defective;
+    return mendable > 0 ? DiagnoseVerdict::Repairable : DiagnoseVerdict::Clean;
+}
+
+// --- JSON -------------------------------------------------------------------------
+
+JsonValue diag_json_ids(const std::vector<std::int64_t>& rIds, std::int64_t Width) {
+    JsonValue out = JsonValue::Array();
+    for (std::size_t i = 0; i < rIds.size(); i += static_cast<std::size_t>(Width)) {
+        if (Width == 1) {
+            out.Push(JsonValue::Integer(rIds[i]));
+            continue;
+        }
+        JsonValue& r_row = out.Push(JsonValue::Array());
+        for (std::int64_t k = 0; k < Width; ++k)
+            r_row.Push(JsonValue::Integer(rIds[i + static_cast<std::size_t>(k)]));
+    }
+    return out;
+}
+
+JsonValue diag_json_surface(const DiagnoseSurface& rS) {
+    const auto integer = [](std::int64_t v) { return JsonValue::Integer(v); };
+    JsonValue o = JsonValue::Object();
+    o.Add("num_points", integer(rS.mNumPoints));
+    o.Add("num_cells", integer(rS.mNumCells));
+    o.Add("num_unreferenced_points", integer(rS.mNumUnreferencedPoints));
+    o.Add("num_duplicate_points", integer(rS.mNumDuplicatePoints));
+    o.Add("num_degenerate_cells", integer(rS.mNumDegenerateCells));
+    o.Add("num_zero_area_cells", integer(rS.mNumZeroAreaCells));
+    o.Add("num_needles", integer(rS.mNumNeedles));
+    o.Add("num_caps", integer(rS.mNumCaps));
+    o.Add("num_duplicate_cells", integer(rS.mNumDuplicateCells));
+    o.Add("num_edges", integer(rS.mNumEdges));
+    o.Add("num_boundary_edges", integer(rS.mNumBoundaryEdges));
+    o.Add("num_boundary_loops", integer(rS.mNumBoundaryLoops));
+    o.Add("boundary_loop_lengths", diag_json_ids(rS.mBoundaryLoopLengths, 1));
+    o.Add("num_non_manifold_edges", integer(rS.mNumNonManifoldEdges));
+    o.Add("num_non_manifold_vertices", integer(rS.mNumNonManifoldVertices));
+    o.Add("num_inconsistent_edges", integer(rS.mNumInconsistentEdges));
+    o.Add("num_components", integer(rS.mNumComponents));
+    o.Add("component_sizes", diag_json_ids(rS.mComponentSizes, 1));
+    o.Add("num_unorientable_components", integer(rS.mNumUnorientableComponents));
+    o.Add("euler_characteristic", integer(rS.mEulerCharacteristic));
+    o.Add("genus", rS.mGenus ? integer(*rS.mGenus) : JsonValue::Null());
+    o.Add("is_manifold", JsonValue::Boolean(rS.mIsManifold));
+    o.Add("is_oriented", JsonValue::Boolean(rS.mIsOriented));
+    o.Add("is_watertight", JsonValue::Boolean(rS.mIsWatertight));
+    o.Add("signed_volume",
+          rS.mSignedVolume ? JsonValue::Number(*rS.mSignedVolume) : JsonValue::Null());
+    o.Add("num_inside_out_components", integer(rS.mNumInsideOutComponents));
+    o.Add("num_self_intersecting_pairs", rS.mNumSelfIntersectingPairs
+                                             ? integer(*rS.mNumSelfIntersectingPairs)
+                                             : JsonValue::Null());
+    o.Add("num_t_junctions", integer(rS.mNumTJunctions));
+    return o;
+}
+
+JsonValue diag_json_volume(const DiagnoseVolume& rV) {
+    JsonValue o = JsonValue::Object();
+    o.Add("num_cells", JsonValue::Integer(rV.mNumCells));
+    JsonValue inverted = JsonValue::Object();
+    for (const auto& r_entry : rV.mNumInvertedCells)
+        inverted.Add(r_entry.first, JsonValue::Integer(r_entry.second));
+    o.Add("num_inverted_cells", std::move(inverted));
+    o.Add("num_tangled_cells", JsonValue::Integer(rV.mNumTangledCells));
+    o.Add("num_zero_volume_cells", JsonValue::Integer(rV.mNumZeroVolumeCells));
+    o.Add("num_non_conforming_faces", JsonValue::Integer(rV.mNumNonConformingFaces));
+    o.Add("num_unwelded_faces", JsonValue::Integer(rV.mNumUnweldedFaces));
+    o.Add("num_hanging_nodes", JsonValue::Integer(rV.mNumHangingNodes));
+    JsonValue least = JsonValue::Object();
+    for (const auto& r_entry : rV.mMinScaledJacobian)
+        least.Add(r_entry.first,
+                  r_entry.second ? JsonValue::Number(*r_entry.second) : JsonValue::Null());
+    o.Add("min_scaled_jacobian", std::move(least));
+    return o;
+}
+
+JsonValue diag_json_quality(const QualityReport& rQ) {
+    JsonValue o = JsonValue::Object();
+    o.Add("num_cells", JsonValue::Integer(rQ.mNumCells));
+    o.Add("num_inverted", JsonValue::Integer(rQ.mNumInverted));
+    o.Add("num_degenerate", JsonValue::Integer(rQ.mNumDegenerate));
+    JsonValue metrics = JsonValue::Object();
+    for (const auto& [name, summary] : rQ.mMetrics) {
+        JsonValue m = JsonValue::Object();
+        m.Add("min", JsonValue::Number(summary.mMin));
+        m.Add("max", JsonValue::Number(summary.mMax));
+        m.Add("mean", JsonValue::Number(summary.mMean));
+        m.Add("count", JsonValue::Integer(summary.mCount));
+        m.Add("histogram",
+              diag_json_ids({summary.mHistogram.begin(), summary.mHistogram.end()}, 1));
+        metrics.Add(name, std::move(m));
+    }
+    o.Add("metrics", std::move(metrics));
+    return o;
+}
+
+/// A count a gate may name: its key, its value, whether its check ran and
+/// which section it is of.
+struct DiagGate {
+    const char* mpKey;
+    std::int64_t mCount;
+    bool mChecked = true;
+    bool mVolume = false;
+};
+
+std::vector<DiagGate> diag_gates(const DiagnoseReport& rReport) {
+    static const DiagnoseSurface no_surface = [] {
+        DiagnoseSurface s;
+        s.mNumSelfIntersectingPairs = 0;
+        return s;
+    }();
+    static const DiagnoseVolume no_volume;
+    const DiagnoseSurface& s = rReport.mSurface ? *rReport.mSurface : no_surface;
+    const DiagnoseVolume& v = rReport.mVolume ? *rReport.mVolume : no_volume;
+    return {
+        {"num_unreferenced_points", s.mNumUnreferencedPoints},
+        {"num_duplicate_points", s.mNumDuplicatePoints},
+        {"num_degenerate_cells", s.mNumDegenerateCells},
+        {"num_zero_area_cells", s.mNumZeroAreaCells},
+        {"num_needles", s.mNumNeedles},
+        {"num_caps", s.mNumCaps},
+        {"num_duplicate_cells", s.mNumDuplicateCells},
+        {"num_boundary_edges", s.mNumBoundaryEdges},
+        {"num_boundary_loops", s.mNumBoundaryLoops},
+        {"num_non_manifold_edges", s.mNumNonManifoldEdges},
+        {"num_non_manifold_vertices", s.mNumNonManifoldVertices},
+        {"num_inconsistent_edges", s.mNumInconsistentEdges},
+        {"num_unorientable_components", s.mNumUnorientableComponents},
+        {"num_inside_out_components", s.mNumInsideOutComponents},
+        {"num_self_intersecting_pairs", s.mNumSelfIntersectingPairs.value_or(0),
+         s.mNumSelfIntersectingPairs.has_value()},
+        {"num_t_junctions", s.mNumTJunctions},
+        {"num_inverted_cells", diag_sum(v.mNumInvertedCells), true, true},
+        {"num_tangled_cells", v.mNumTangledCells, true, true},
+        {"num_zero_volume_cells", v.mNumZeroVolumeCells, true, true},
+        {"num_non_conforming_faces", v.mNumNonConformingFaces, true, true},
+        {"num_unwelded_faces", v.mNumUnweldedFaces, true, true},
+        {"num_hanging_nodes", v.mNumHangingNodes, true, true},
+    };
+}
+
+}  // namespace
+
+DiagnoseReport diagnose(const Mesh& rMesh, const DiagnoseOptions& rOptions) {
+    diag_check_options(rOptions);
+    DiagnoseReport report;
+    report.mExamples.reserve(kNumDiagKinds);
+    for (const DiagKindName& r_kind : kDiagKindNames)
+        report.mExamples.push_back({r_kind.mpName, r_kind.mWidth, {}});
+    DiagContext ctx{rMesh, rOptions, report, {}, {}, {}, 0.0};
+    diag_prepare(ctx);
+
+    bool has_surface = false, has_volume = false;
+    for (const auto cb : rMesh.CellRange()) {
+        const int dim = cb.NumCells() > 0 ? diag_block_dimension(cb) : 0;
+        has_surface = has_surface || dim == 2;
+        has_volume = has_volume || dim == 3;
+    }
+    if (!has_surface && !has_volume)
+        report.mWarnings.emplace_back("the mesh has no 2-D or 3-D cells; nothing was examined");
+    DiagSurfaceNotes notes;
+    if (has_surface)
+        notes = diag_surface(ctx);
+    if (has_volume)
+        diag_volume(ctx);
+    if (rOptions.mQuality) {
+        QualityReport quality = compute_quality(rMesh);
+        quality.mCellArrays.clear();
+        report.mQuality = std::move(quality);
+    }
+    report.mVerdict = diag_verdict(report, notes);
+    return report;
+}
+
+const char* diagnose_verdict_name(DiagnoseVerdict Verdict) {
+    switch (Verdict) {
+        case DiagnoseVerdict::Clean:
+            return "clean";
+        case DiagnoseVerdict::Repairable:
+            return "repairable";
+        case DiagnoseVerdict::Defective:
+            break;
+    }
+    return "defective";
+}
+
+std::string diagnose_report_json(const DiagnoseReport& rReport, int Indent) {
+    JsonValue o = JsonValue::Object();
+    o.Add("surface", rReport.mSurface ? diag_json_surface(*rReport.mSurface) : JsonValue::Null());
+    o.Add("volume", rReport.mVolume ? diag_json_volume(*rReport.mVolume) : JsonValue::Null());
+    o.Add("quality", rReport.mQuality ? diag_json_quality(*rReport.mQuality) : JsonValue::Null());
+    o.Add("verdict", JsonValue::String(diagnose_verdict_name(rReport.mVerdict)));
+    JsonValue examples = JsonValue::Object();
+    for (const DiagnoseExamples& r_list : rReport.mExamples)
+        examples.Add(r_list.mName, diag_json_ids(r_list.mIds, r_list.mWidth));
+    o.Add("examples", std::move(examples));
+    JsonValue skipped = JsonValue::Array();
+    for (const DiagnoseSkipped& r_skipped : rReport.mSkipped) {
+        JsonValue& r_entry = skipped.Push(JsonValue::Object());
+        r_entry.Add("what", JsonValue::String(r_skipped.mWhat));
+        r_entry.Add("reason", JsonValue::String(r_skipped.mReason));
+    }
+    o.Add("skipped", std::move(skipped));
+    JsonValue warnings = JsonValue::Array();
+    for (const std::string& r_warning : rReport.mWarnings)
+        warnings.Push(JsonValue::String(r_warning));
+    o.Add("warnings", std::move(warnings));
+    return detail::write_json(o, Indent);
+}
+
+std::string diagnose_summary(const DiagnoseReport& rReport) {
+    const std::vector<DiagGate> gates = diag_gates(rReport);
+    std::string out = std::string(diagnose_verdict_name(rReport.mVerdict)) + "\n";
+    const auto counts = [&](bool Volume) {
+        for (const DiagGate& r_gate : gates)
+            if (r_gate.mVolume == Volume && r_gate.mCount > 0)
+                out +=
+                    "  " + std::string(r_gate.mpKey) + ": " + std::to_string(r_gate.mCount) + "\n";
+    };
+    if (rReport.mSurface) {
+        const DiagnoseSurface& s = *rReport.mSurface;
+        out += "surface: " + std::to_string(s.mNumCells) + " cells, " +
+               std::to_string(s.mNumPoints) + " points, " + std::to_string(s.mNumComponents) +
+               " component(s), " + (s.mIsWatertight ? "" : "not ") + "watertight\n";
+        counts(false);
+    }
+    if (rReport.mVolume) {
+        out += "volume: " + std::to_string(rReport.mVolume->mNumCells) + " cells\n";
+        counts(true);
+    }
+    for (const DiagnoseSkipped& r_skipped : rReport.mSkipped)
+        out += "skipped: " + r_skipped.mWhat + ": " + r_skipped.mReason + "\n";
+    for (const std::string& r_warning : rReport.mWarnings)
+        out += "warning: " + r_warning + "\n";
+    return out;
+}
+
+std::vector<std::string> diagnose_failures(const DiagnoseReport& rReport,
+                                           const std::vector<std::string>& rKeys) {
+    if (rKeys.empty())
+        return rReport.mVerdict == DiagnoseVerdict::Clean ? std::vector<std::string>{}
+                                                          : std::vector<std::string>{"verdict"};
+    const std::vector<DiagGate> gates = diag_gates(rReport);
+    std::vector<std::string> failed;
+    for (const std::string& r_key : rKeys) {
+        const auto gate = std::find_if(gates.begin(), gates.end(),
+                                       [&](const DiagGate& rG) { return r_key == rG.mpKey; });
+        if (gate == gates.end()) {
+            std::string known;
+            for (const DiagGate& r_gate : gates)
+                known += std::string(known.empty() ? "" : ", ") + r_gate.mpKey;
+            throw std::invalid_argument(std::string(kDiagPrefix) + "unknown defect count '" +
+                                        r_key + "' (expected one of " + known + ")");
+        }
+        if (!gate->mChecked)
+            throw std::invalid_argument(std::string(kDiagPrefix) + "'" + r_key +
+                                        "' was not checked, so it cannot be a gate");
+        if (gate->mCount > 0)
+            failed.push_back(r_key);
+    }
+    return failed;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/diagnose.cpp =====
 // ===== begin src/cpp/src/operations/diff.cpp =====
 #include <algorithm>
 #include <cmath>
@@ -317445,10 +319287,11 @@ PipelineReport run_pipeline(const Pipeline& rPipeline) {
                    rOp == "SmoothField" || rOp == "Colorize" || rOp == "BakeTexture" ||
                    rOp == "Transform" || rOp == "Regions" || rOp == "Quality" ||
                    rOp == "FvmQuality" || rOp == "CheckConformity" || rOp == "CheckTetrahedra" ||
-                   rOp == "EstimateError" || rOp == "ErrorSize" || rOp == "SurfaceDistance" ||
-                   rOp == "Deviation" || rOp == "Thickness" || rOp == "ComputeCurvature" ||
-                   rOp == "ComputeNormals" || rOp == "ComputePointNormals" ||
-                   rOp == "CriticalPoints" || rOp == "Eigenmodes" || rOp == "SpectralDescriptors";
+                   rOp == "Diagnose" || rOp == "EstimateError" || rOp == "ErrorSize" ||
+                   rOp == "SurfaceDistance" || rOp == "Deviation" || rOp == "Thickness" ||
+                   rOp == "ComputeCurvature" || rOp == "ComputeNormals" ||
+                   rOp == "ComputePointNormals" || rOp == "CriticalPoints" || rOp == "Eigenmodes" ||
+                   rOp == "SpectralDescriptors";
         };
         if (!pipe_preserves_structured(step.mOp)) {
             std::vector<std::string> drop_keys;
@@ -318751,6 +320594,28 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
                         {"NumUnweldedFacets", static_cast<double>(cr.mNumUnweldedFacets)}});
         if (opts.mAttachFlags)
             return std::move(cr.mMesh);
+        return std::move(mesh);
+    }
+    if (op == "Diagnose") {
+        // A gate by default: a mesh that is not clean (or whose counts named in FailOn
+        // are not all zero) stops the pipeline with the summary as the error; with
+        // Require false it only reports. The mesh flows on unchanged.
+        DiagnoseOptions opts;
+        opts.mTolerance = pipe_number(rStep, "Tolerance", 1e-9);
+        opts.mRelative = pipe_flag(rStep, "Relative", true);
+        opts.mCheckIntersections = pipe_flag(rStep, "CheckIntersections", true);
+        opts.mNeedleRatio = pipe_number(rStep, "NeedleRatio", 0.01);
+        opts.mCapAngle = pipe_number(rStep, "CapAngle", 177.0);
+        opts.mQuality = false;
+        opts.mMaxListed = 0;
+        const DiagnoseReport dr = diagnose(mesh, opts);
+        const std::vector<std::string> failed = diagnose_failures(dr, pipe_svec(rStep, "FailOn"));
+        if (pipe_flag(rStep, "Require", true) && !failed.empty())
+            throw std::runtime_error("meshio++: pipeline: Diagnose failed\n" +
+                                     diagnose_summary(dr));
+        pipe_push_step(rReport, rStep,
+                       {{"Verdict", static_cast<double>(dr.mVerdict)},
+                        {"NumFailed", static_cast<double>(failed.size())}});
         return std::move(mesh);
     }
     if (op == "CheckTetrahedra") {

@@ -1,6 +1,6 @@
 # Surface repair
 
-`repair(mesh, fix_orientation=…, fill_holes=…, split_non_manifold=…)` fixes the three surface defects [`clean`](/clean) does not touch: triangles that disagree about which side is out, holes, and pinched (bowtie) vertices. It is a mesh **operation**, not a file format, uses only standard C++, and runs under every mesh backend.
+`repair(mesh, fix_orientation=…, fill_holes=…, split_non_manifold=…)` fixes the three surface defects [`clean`](/clean) does not touch: triangles that disagree about which side is out, holes, and pinched (bowtie) vertices. It is a mesh **operation**, not a file format, uses only standard C++, and runs under every mesh backend. [`diagnose`](/diagnose) lists what there is to repair, and what is left afterwards.
 
 ```python
 import meshioplusplus as mp

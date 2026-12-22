@@ -211,6 +211,7 @@ meshioplusplus delaunay   survey.pcd terrain.vtu            # Delaunay triangula
 meshioplusplus completion bash > ~/.local/share/bash-completion/completions/meshioplusplus  # also zsh, fish
 meshioplusplus convert    case.msh.gz case.vtu            # compressed input (.gz .bz2 .xz .zst .zip) read transparently
 meshioplusplus convert    s3://bucket/run/out.vtu out.msh # remote input through fsspec (Python CLI, [remote] extra)
+meshioplusplus diagnose   scan.stl                           # what is wrong with a mesh; exit 1 unless clean
 meshioplusplus repair     in.vtu out.vtu                     # orientation, holes, bowties
 meshioplusplus shrinkwrap in.vtu scan.stl out.vtu           # project onto a target surface
 meshioplusplus sobolev-deform in.vtu out.vtu --array d --length-scale 0.5  # filter a displacement
@@ -785,6 +786,15 @@ meshioplusplus.write_step_elements("datums.step", fitted)  # fitted planes, cyli
 ```python
 measured, report = meshioplusplus.measure(scan, "inspection.json")
 aligned, matrix = meshioplusplus.align_datums(measured, "A", "B", origin="C")
+```
+
+#### Diagnosing a mesh
+
+**`meshioplusplus.diagnose(mesh)`** reports everything that is wrong with a mesh in one read-only pass and says whether meshio++ can repair it: duplicate points, degenerate and duplicate cells, open and non-manifold edges, bowtie points, inconsistent winding, inside-out components, self-intersections and T-junctions of a surface, and the inverted, tangled, flat and non-conforming cells of a volume. On the command line it is a gate, with exit status 1 unless the mesh is clean. See [diagnose](doc/diagnose.md).
+
+```python
+report = meshioplusplus.diagnose(meshioplusplus.read("scan.stl"))
+report["verdict"], report["surface"]["num_boundary_edges"]   # ("repairable", 42)
 ```
 
 #### Scan editing: islands, normals and clipping
