@@ -1,10 +1,12 @@
 """VTK XML PartitionedDataSet (.vtpd) round-trip tests (roadmap 2.4.10.1)."""
 
+import functools
+
 import numpy as np
 import pytest
 
 import meshioplusplus as mio
-from meshioplusplus import _fallback
+from meshioplusplus import _core, _fallback
 from meshioplusplus.vtpd import _vtpd
 
 
@@ -12,7 +14,11 @@ from meshioplusplus.vtpd import _vtpd
 def engine(request, monkeypatch):
     if request.param == "core":
         monkeypatch.setattr(_fallback, "_strict", True)
-        return mio.vtpd.read, mio.vtpd.write
+        write = mio.vtpd.write
+        if not _core.__has_zlib__:
+            # A core without zlib refuses the default codec: write uncompressed.
+            write = functools.partial(write, compression=None)
+        return mio.vtpd.read, write
     return _vtpd.read, _vtpd.write
 
 

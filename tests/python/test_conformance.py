@@ -260,7 +260,7 @@ def test_structured_vtk_round_trip(fmt, engine, tmp_path, monkeypatch):
     """Structured-lattice conformance probe for vti, vtr, and vts (roadmap 2.3.7.4)."""
     import numpy as np
 
-    from meshioplusplus import _fallback
+    from meshioplusplus import _core, _fallback
     from meshioplusplus.vti import _vti
     from meshioplusplus.vtr import _vtr
     from meshioplusplus.vts import _vts
@@ -308,7 +308,9 @@ def test_structured_vtk_round_trip(fmt, engine, tmp_path, monkeypatch):
     path = tmp_path / f"grid.{fmt}"
     if engine == "core":
         monkeypatch.setattr(_fallback, "_strict", True)
-        meshioplusplus.write(path, mesh, file_format=fmt)
+        # A core without zlib refuses the default codec: write uncompressed.
+        kwargs = {} if _core.__has_zlib__ else {"compression": None}
+        meshioplusplus.write(path, mesh, file_format=fmt, **kwargs)
         out = meshioplusplus.read(path, file_format=fmt)
     else:
         mod = {"vti": _vti, "vtr": _vtr, "vts": _vts}[fmt]
