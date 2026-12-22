@@ -6167,8 +6167,8 @@ function _unpack_sparse_operator(ptr::Ptr{Cvoid})
     end
 end
 
-const _OPERATOR_KINDS = Dict(:laplacian => Int32(0), :mass_lumped => Int32(1),
-                             :mass_consistent => Int32(2), :gradient => Int32(3))
+const _OPERATOR_KINDS = Dict("laplacian" => Int32(0), "mass_lumped" => Int32(1),
+                             "mass_consistent" => Int32(2), "gradient" => Int32(3))
 
 function mesh_operator(m::Mesh; kind::Symbol=:laplacian, intrinsic_delaunay::Bool=false)
     code = _code(_OPERATOR_KINDS, kind, "kind")

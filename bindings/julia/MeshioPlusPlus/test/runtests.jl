@@ -2308,6 +2308,7 @@ end
     @test idt.converged && idt.num_boundary_edges == 4
     @test sum(idt.mass.values) ≈ 0.2
     @test mesh_operator(kite; intrinsic_delaunay=true).values == idt.laplacian.values
+    @test sum(mesh_operator(kite; kind=:mass_lumped).values) ≈ 0.2
     @test_throws MeshioError mesh_operator(kite; kind=:gradient, intrinsic_delaunay=true)
     @test_throws MeshioError intrinsic_delaunay(kite; max_flips=-1)
     close(kite)
