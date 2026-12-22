@@ -1032,6 +1032,19 @@ struct _CCheckTetrahedraReport
     reserved::NTuple{4,Int64}
 end
 
+"""Mirror of C `mio_diagnose_opts`."""
+struct _CDiagnoseOpts
+    tolerance::Cdouble
+    needle_ratio::Cdouble
+    cap_angle::Cdouble
+    max_listed::Int64
+    relative::Int32
+    check_intersections::Int32
+    quality::Int32
+    reserved32::Int32
+    reserved::NTuple{2,Int64}
+end
+
 """Mirror of C `mio_conformity_report`."""
 struct _CConformityReport
     dimension::Int64
@@ -3065,6 +3078,9 @@ function _check_abi_layout()
      fieldoffset(_CCheckTetrahedraReport, 9) == 56) ||
         error("meshio++: mio_check_tetrahedra_report layout mismatch " *
               "($(sizeof(_CCheckTetrahedraReport)) bytes)")
+    (sizeof(_CDiagnoseOpts) == 64 && fieldoffset(_CDiagnoseOpts, 4) == 24 &&
+     fieldoffset(_CDiagnoseOpts, 5) == 32 && fieldoffset(_CDiagnoseOpts, 9) == 48) ||
+        error("meshio++: mio_diagnose_opts layout mismatch ($(sizeof(_CDiagnoseOpts)) bytes)")
     (sizeof(_CBoundaryLayerOpts) == 64 && fieldoffset(_CBoundaryLayerOpts, 4) == 24 &&
      fieldoffset(_CBoundaryLayerOpts, 8) == 40 && fieldoffset(_CBoundaryLayerOpts, 12) == 56) ||
         error("meshio++: mio_boundary_layer_opts layout mismatch " *

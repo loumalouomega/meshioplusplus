@@ -2134,6 +2134,40 @@ program test_fortran_api
         call tm%free()
     end block
 
+    ! ---- diagnose ------------------------------------------------------------
+    block
+        type(mio_mesh) :: dm
+        character(:), allocatable :: json
+        real(real64) :: dpoints(3, 4)
+        integer(int64) :: dcells(3, 4)
+        integer :: st
+
+        ! The skin of a tetrahedron, facing out.
+        dpoints = reshape([0.0_real64, 0.0_real64, 0.0_real64, &
+                           1.0_real64, 0.0_real64, 0.0_real64, &
+                           0.0_real64, 1.0_real64, 0.0_real64, &
+                           0.0_real64, 0.0_real64, 1.0_real64], [3, 4])
+        dcells = reshape([1_int64, 3_int64, 2_int64, 1_int64, 2_int64, 4_int64, &
+                          2_int64, 3_int64, 4_int64, 1_int64, 4_int64, 3_int64], [3, 4])
+        call dm%set_points(dpoints)
+        call dm%add_cell_block('triangle', dcells)
+        call check(dm%diagnose(json, stat=st) == MIO_DIAGNOSE_CLEAN, 'diagnose: a closed skin')
+        call check(st == 0, 'diagnose succeeded')
+        call check(index(json, '"verdict": "clean"') > 0, 'diagnose reports as JSON')
+        call check(index(json, '"num_boundary_edges": 0') > 0, 'diagnose counts the open edges')
+        call dm%free()
+        call dm%set_points(dpoints)
+        call dm%add_cell_block('triangle', dcells(:, 1:3))
+        call check(dm%diagnose(json, check_intersections=.false., quality=.false., &
+                               max_listed=1_int64) == MIO_DIAGNOSE_REPAIRABLE, &
+                   'diagnose: an open skin')
+        call check(index(json, '"num_boundary_edges": 3') > 0, 'diagnose counts the hole')
+        call check(index(json, '"what": "self_intersections"') > 0, 'diagnose lists what it skipped')
+        call check(dm%diagnose(tolerance=-1.0_real64, stat=st) == -1 .and. st /= 0, &
+                   'diagnose rejects a negative tolerance')
+        call dm%free()
+    end block
+
     ! --- named regions (doc/regions.md) ---------------------------------------
     ! The first named groups this API can carry at all; before meshio++ 8.1 they
     ! never left the Python layer.

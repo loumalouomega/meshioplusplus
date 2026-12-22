@@ -863,6 +863,17 @@ test_that("check_tetrahedra counts the tetrahedra and keeps the mesh", {
   expect_error(mio_check_tetrahedra(m, zero_volume_factor = -1))
 })
 
+test_that("diagnose reports a verdict and the full JSON", {
+  m <- fixture()
+  on.exit(mio_release(m))
+  d <- mio_diagnose(m)
+  expect_true(d$verdict %in% c("clean", "repairable", "defective"))
+  expect_match(d$report_json, "\"volume\": \\{")
+  quick <- mio_diagnose(m, check_intersections = FALSE, quality = FALSE, max_listed = 1)
+  expect_match(quick$report_json, "\"quality\": null")
+  expect_error(mio_diagnose(m, tolerance = -1))
+})
+
 test_that("check_conformity reports a conforming mesh", {
   m <- fixture()
   on.exit(mio_release(m))

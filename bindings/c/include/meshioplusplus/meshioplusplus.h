@@ -8386,6 +8386,48 @@ MIO_API mio_status mio_check_tetrahedra(const mio_mesh* mesh, const mio_check_te
  */
 MIO_API int64_t mio_check_tetrahedra_warnings(char* buf, int64_t buflen);
 
+/* ---- diagnose ------------------------------------------------------------ */
+
+/** Options of mio_diagnose. Initialise with mio_diagnose_opts_init. 64 bytes. */
+typedef struct mio_diagnose_opts {
+    double tolerance;            /**< the length below which two things coincide (init: 1e-9) */
+    double needle_ratio;         /**< shortest over longest edge of a needle (init: 0.01) */
+    double cap_angle;            /**< a larger angle, in degrees, makes a cap (init: 177) */
+    int64_t max_listed;          /**< entries kept in each list (init: 100) */
+    int32_t relative;            /**< tolerance is a fraction of the bbox diagonal (init: 1) */
+    int32_t check_intersections; /**< count self-intersections, the slowest check (init: 1) */
+    int32_t quality;             /**< add the quality summary (init: 1) */
+    int32_t reserved32;          /**< must be zero */
+    int64_t reserved[2];         /**< must be zero */
+} mio_diagnose_opts;
+
+/** The verdict of mio_diagnose. */
+typedef enum mio_diagnose_verdict {
+    MIO_DIAGNOSE_CLEAN = 0,      /**< no defect found */
+    MIO_DIAGNOSE_REPAIRABLE = 1, /**< a meshio++ operation fixes each kind found */
+    MIO_DIAGNOSE_DEFECTIVE = 2
+} mio_diagnose_verdict;
+
+MIO_API void mio_diagnose_opts_init(mio_diagnose_opts* opts);
+
+/**
+ * Report every defect of a mesh's 2-D cells and of its volume cells, with its
+ * quality and a verdict (doc/diagnose.md). The mesh is not changed.
+ *
+ * @param opts    options, or NULL for the mio_diagnose_opts_init() defaults.
+ * @param verdict receives a mio_diagnose_verdict; may be NULL.
+ * @return MIO_OK, or an error status (see mio_last_error()).
+ */
+MIO_API mio_status mio_diagnose(const mio_mesh* mesh, const mio_diagnose_opts* opts,
+                                int32_t* verdict);
+
+/**
+ * The report of this thread's last mio_diagnose call as JSON, the text the
+ * command line prints. String rule 5: required byte length excluding NUL, -1 on
+ * error; the buffer may be NULL/zero to query the length.
+ */
+MIO_API int64_t mio_diagnose_report_json(char* buf, int64_t buflen);
+
 /* ---- boundary_layer (roadmap 6.9) --------------------------------------- */
 
 /** Options of mio_boundary_layer; initialise with mio_boundary_layer_opts_init. 64 bytes. */

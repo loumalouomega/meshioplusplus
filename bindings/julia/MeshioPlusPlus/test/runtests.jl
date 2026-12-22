@@ -1354,6 +1354,28 @@ end
     close(flipped)
 end
 
+@testset "operations: diagnose" begin
+    # The skin of a tetrahedron, then the same without its last face.
+    points = Float64[0 1 0 0; 0 0 1 0; 0 0 0 1]
+    faces = Int64[1 1 2 1; 3 2 3 4; 2 4 4 3]
+    m = Mesh()
+    set_points!(m, points)
+    add_cell_block!(m, "triangle", faces)
+    d = diagnose(m)
+    @test d.verdict == "clean"
+    @test occursin("\"is_watertight\": true", d.report_json)
+    @test_throws MeshioError diagnose(m; tolerance=-1.0)
+    close(m)
+    open = Mesh()
+    set_points!(open, points)
+    add_cell_block!(open, "triangle", faces[:, 1:3])
+    d = diagnose(open; check_intersections=false, quality=false, max_listed=1)
+    @test d.verdict == "repairable"
+    @test occursin("\"num_boundary_edges\": 3", d.report_json)
+    @test occursin("\"what\": \"self_intersections\"", d.report_json)
+    close(open)
+end
+
 @testset "operations: extrude, revolve, mirror" begin
     r = rectangle(dims=(3, 2))
     e = extrude(r; direction=(0.0, 0.0, 1.0), num_layers=4)

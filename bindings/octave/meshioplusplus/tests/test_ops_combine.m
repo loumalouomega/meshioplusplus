@@ -18,6 +18,7 @@ function tests = test_ops_combine()
         'decimate_volume collapses tets and reports its maps', @t_decimate_volume
         'error_size turns the indicator into a size field', @t_error_size
         'check_tetrahedra counts the tetrahedra', @t_check_tetrahedra
+        'diagnose reports a verdict and the JSON', @t_diagnose
         'check_conformity reports a conforming mesh', @t_conformity
         'merge and interpolate work', @t_merge_interpolate
         'diff reports structured results', @t_diff
@@ -335,6 +336,16 @@ function t_check_tetrahedra()
     r = mio.check_tetrahedra(m, 'zero_volume_factor', 1e-6);
     assert(r.num_tetrahedra == 2);
     expect_error(@() mio.check_tetrahedra(m, 'zero_volume_factor', -1));
+end
+
+function t_diagnose()
+    m = fixture();
+    r = mio.diagnose(m);
+    assert(any(strcmp(r.verdict, {'clean', 'repairable', 'defective'})));
+    assert(~isempty(strfind(r.report_json, '"volume": {')));
+    r = mio.diagnose(m, 'check_intersections', false, 'quality', false, 'max_listed', 1);
+    assert(~isempty(strfind(r.report_json, '"quality": null')));
+    expect_error(@() mio.diagnose(m, 'tolerance', -1));
 end
 
 function t_conformity()

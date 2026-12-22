@@ -280,3 +280,24 @@ fn recognize_holes_finds_three_tubes_in_a_row() {
     assert!(row.missing.is_empty() && row.outliers.is_empty());
     assert!(ops::recognize_holes(&tubes, None, 0.0, 1.0).is_err());
 }
+
+#[test]
+fn diagnose_tells_a_closed_skin_from_an_open_one() {
+    // The skin of a tetrahedron facing out, then without its last face.
+    let points = [
+        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+    let faces = [0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2];
+    for (count, verdict) in [(4, ops::Verdict::Clean), (3, ops::Verdict::Repairable)] {
+        let mut mesh = Mesh::new().unwrap();
+        mesh.set_points_f64(&points, 3).unwrap();
+        mesh.add_cell_block_i64("triangle", &faces[..3 * count], 3)
+            .unwrap();
+        let (found, report) = ops::diagnose(&mesh, |_| ()).unwrap();
+        assert_eq!(found, verdict);
+        assert!(report.contains(&format!("\"num_cells\": {count}")));
+        let (_, quick) = ops::diagnose(&mesh, |o| o.quality = 0).unwrap();
+        assert!(quick.contains("\"quality\": null"));
+        assert!(ops::diagnose(&mesh, |o| o.tolerance = -1.0).is_err());
+    }
+}

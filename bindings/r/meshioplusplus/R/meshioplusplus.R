@@ -2123,6 +2123,38 @@ mio_check_tetrahedra <- function(mesh, zero_volume_factor = NULL) {
   res
 }
 
+#' What is wrong with a mesh, in one report
+#'
+#' Reports the defects of the 2-D cells of a mesh, as they are stored, and of its
+#' volume cells, with its quality and a verdict. The mesh is not changed.
+#'
+#' @param mesh A mesh.
+#' @param tolerance The length below which two things coincide, as a fraction of
+#'   the bounding-box diagonal.
+#' @param relative Whether `tolerance` is that fraction; `FALSE` makes it a
+#'   length.
+#' @param check_intersections Whether to count self-intersections, the slowest
+#'   check.
+#' @param quality Whether to add the quality summary.
+#' @param needle_ratio A triangle whose shortest edge is below this fraction of
+#'   its longest is a needle.
+#' @param cap_angle A triangle with an angle above this, in degrees, is a cap.
+#' @param max_listed The number of entries kept in each list.
+#' @return A list: `verdict`, one of `"clean"` (no defect), `"repairable"` (a
+#'   meshio++ operation fixes each kind found) and `"defective"`, and
+#'   `report_json`, the full report as JSON text, whose ids are 0-based.
+#' @export
+mio_diagnose <- function(mesh, tolerance = 1e-9, relative = TRUE,
+                         check_intersections = TRUE, quality = TRUE,
+                         needle_ratio = 0.01, cap_angle = 177,
+                         max_listed = 100) {
+  .Call(
+    R_mio_diagnose, mesh, as.numeric(tolerance), as.integer(relative),
+    as.integer(check_intersections), as.integer(quality),
+    as.numeric(needle_ratio), as.numeric(cap_angle), as.numeric(max_listed)
+  )
+}
+
 #' Remesh a surface by approximated centroidal Voronoi diagram (ACVD)
 #' clustering
 #'

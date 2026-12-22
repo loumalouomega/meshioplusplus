@@ -9239,6 +9239,47 @@ TEST(CApi, CheckTetrahedraReportsInvertedDegenerateAndOverlapping) {
     mio_mesh_free(mesh);
 }
 
+TEST(CApi, Diagnose) {
+    // The skin of a tetrahedron facing out, then without its last face.
+    const double points[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};
+    const int64_t faces[] = {0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2};
+    const auto report = [] {
+        const int64_t length = mio_diagnose_report_json(nullptr, 0);
+        std::string text(static_cast<std::size_t>(length) + 1, '\0');
+        EXPECT_EQ(mio_diagnose_report_json(text.data(), length + 1), length);
+        text.pop_back();
+        return text;
+    };
+    for (const int64_t count : {4, 3}) {
+        mio_mesh* mesh = mio_mesh_create();
+        ASSERT_EQ(mio_mesh_set_points(mesh, MIO_FLOAT64, 4, 3, points), MIO_OK);
+        ASSERT_EQ(mio_mesh_add_cell_block(mesh, "triangle", count, 3, MIO_INT64, faces), MIO_OK);
+        int32_t verdict = -1;
+        ASSERT_EQ(mio_diagnose(mesh, nullptr, &verdict), MIO_OK) << mio_last_error();
+        EXPECT_EQ(verdict, count == 4 ? MIO_DIAGNOSE_CLEAN : MIO_DIAGNOSE_REPAIRABLE);
+        EXPECT_NE(report().find(count == 4 ? "\"num_boundary_edges\": 0"
+                                           : "\"num_boundary_edges\": 3"),
+                  std::string::npos);
+
+        mio_diagnose_opts opts;
+        mio_diagnose_opts_init(&opts);
+        EXPECT_DOUBLE_EQ(opts.tolerance, 1e-9);
+        EXPECT_DOUBLE_EQ(opts.cap_angle, 177.0);
+        EXPECT_EQ(opts.max_listed, 100);
+        EXPECT_EQ(opts.relative + opts.check_intersections + opts.quality, 3);
+        opts.check_intersections = 0;
+        opts.quality = 0;
+        ASSERT_EQ(mio_diagnose(mesh, &opts, nullptr), MIO_OK);
+        EXPECT_NE(report().find("\"quality\": null"), std::string::npos);
+        opts.tolerance = -1.0;
+        EXPECT_NE(mio_diagnose(mesh, &opts, &verdict), MIO_OK);
+        EXPECT_EQ(mio_diagnose_report_json(nullptr, 0), 0);  // nothing of a failed call
+        mio_mesh_free(mesh);
+    }
+    EXPECT_NE(mio_diagnose(nullptr, nullptr, nullptr), MIO_OK);
+    EXPECT_EQ(mio_diagnose_report_json(nullptr, -1), -1);
+}
+
 TEST(CApi, MeasureAlignAndAnElementReference) {
     // Roadmap 7.2, 7.3.4, 7.4.2 on the unit box's skin, elements from seeds.
     mio_mesh* box = mio_box(nullptr);

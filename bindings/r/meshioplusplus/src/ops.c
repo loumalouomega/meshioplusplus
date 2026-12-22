@@ -3105,6 +3105,31 @@ SEXP R_mio_check_tetrahedra(SEXP mesh, SEXP zero_volume_factor) {
     return res;
 }
 
+/* diagnose: every defect of a mesh. The mesh is not changed. Returns
+ * list(verdict, report_json). */
+SEXP R_mio_diagnose(SEXP mesh, SEXP tolerance, SEXP relative, SEXP check_intersections,
+                    SEXP quality, SEXP needle_ratio, SEXP cap_angle, SEXP max_listed) {
+    mio_diagnose_opts opts;
+    mio_diagnose_opts_init(&opts);
+    opts.tolerance = mio_r_double(tolerance, "tolerance");
+    opts.relative = mio_r_int(relative, "relative");
+    opts.check_intersections = mio_r_int(check_intersections, "check_intersections");
+    opts.quality = mio_r_int(quality, "quality");
+    opts.needle_ratio = mio_r_double(needle_ratio, "needle_ratio");
+    opts.cap_angle = mio_r_double(cap_angle, "cap_angle");
+    opts.max_listed = mio_r_int64(max_listed, "max_listed");
+    int32_t verdict = 0;
+    mio_r_check(mio_diagnose(mio_r_mesh(mesh), &opts, &verdict), "diagnose");
+    static const char *verdicts[] = {"clean", "repairable", "defective"};
+    SEXP v = PROTECT(Rf_mkString(verdicts[verdict]));
+    SEXP js = PROTECT(mio_r_getbuffer(mio_diagnose_report_json, "diagnose"));
+    const char *names[] = {"verdict", "report_json"};
+    SEXP values[] = {v, js};
+    SEXP res = mio_r_named_list(2, names, values);
+    UNPROTECT(2);
+    return res;
+}
+
 /* boundary_layer (roadmap 6.9): prisms grown from a surface. Returns
  * list(mesh, num_cells, ..., cap_closed). */
 SEXP R_mio_boundary_layer(SEXP mesh, SEXP first_height, SEXP num_layers, SEXP growth,

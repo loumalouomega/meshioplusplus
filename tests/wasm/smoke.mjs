@@ -2279,6 +2279,16 @@ step('estimateError: zero on a linear field, nonzero and markable on a quadratic
     assert.ok(Array.isArray(flat.warnings));
     assert.throws(() => m.checkTetrahedra(tets([0, 0, -1]), { zeroVolumeFactor: -1 }), /zero_volume_factor/);
     assert.throws(() => m.checkTetrahedra(tets([0, 0, -1]), { bogus: 1 }), /bogus/);
+
+    // diagnose: the report object of the shared JSON.
+    const d = m.diagnose(tets([0, 0, -1]));
+    assert.equal(d.verdict, 'clean');
+    assert.equal(d.surface, null);
+    assert.equal(d.volume.num_cells, 2);
+    assert.ok(d.quality.num_cells === 2 && d.examples.inverted_cells.length === 0);
+    assert.equal(m.diagnose(tets([0, 0, -1]), { quality: false }).quality, null);
+    assert.throws(() => m.diagnose(tets([0, 0, -1]), { tolerance: -1 }), /tolerance/);
+    assert.throws(() => m.diagnose(tets([0, 0, -1]), { bogus: 1 }), /bogus/);
 });
 
 step('convertSurfaceOps: gradient is a chainable pipeline step', () => {

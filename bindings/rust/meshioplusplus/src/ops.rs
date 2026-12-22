@@ -582,3 +582,34 @@ pub fn recognize_holes(
         report,
     })
 }
+
+/// The verdict of [`diagnose`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// No defect found.
+    Clean,
+    /// A meshio++ operation fixes each kind of defect found.
+    Repairable,
+    Defective,
+}
+
+/// Every defect of a mesh (`mio_diagnose`), with the default options of
+/// `mio_diagnose_opts_init` changed by `set`. Returns the verdict and the full
+/// report as JSON text, whose ids are 0-based. The mesh is not changed.
+pub fn diagnose(
+    mesh: &Mesh,
+    set: impl FnOnce(&mut sys::mio_diagnose_opts),
+) -> Result<(Verdict, String)> {
+    let mut opts = sys::mio_diagnose_opts::default();
+    unsafe { sys::mio_diagnose_opts_init(&mut opts) };
+    set(&mut opts);
+    let mut verdict = 0;
+    check_status(unsafe { sys::mio_diagnose(mesh.as_ptr(), &opts, &mut verdict) })?;
+    let report = read_c_string(|buf, len| unsafe { sys::mio_diagnose_report_json(buf, len) })?;
+    let verdict = match verdict {
+        0 => Verdict::Clean,
+        1 => Verdict::Repairable,
+        _ => Verdict::Defective,
+    };
+    Ok((verdict, report))
+}

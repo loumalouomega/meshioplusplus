@@ -1089,6 +1089,41 @@ export interface TetrahedralizeResult {
   warnings: string[];
 }
 
+/** Options of `diagnose` (doc/diagnose.md). */
+export interface DiagnoseOptions {
+  /** The length below which two things coincide (default 1e-9). */
+  tolerance?: number;
+  /** `tolerance` is a fraction of the bounding-box diagonal (default true). */
+  relative?: boolean;
+  /** Count self-intersections, the slowest check (default true). */
+  checkIntersections?: boolean;
+  /** Add the quality summary (default true). */
+  quality?: boolean;
+  /** A triangle whose shortest edge is below this fraction of its longest is a needle (default 0.01). */
+  needleRatio?: number;
+  /** A triangle with an angle above this, in degrees, is a cap (default 177). */
+  capAngle?: number;
+  /** Entries kept in each list (default 100). */
+  maxListed?: number;
+}
+
+/** What `diagnose` returns: the JSON report of every binding, with its snake_case keys. */
+export interface DiagnoseReport {
+  /** The counts for the 2-D cells; `null` without any. */
+  surface: Record<string, number | boolean | number[] | null> | null;
+  /** The counts for the volume cells; `null` without any. */
+  volume: Record<string, number | Record<string, number | null>> | null;
+  /** The quality summary; `null` when turned off. */
+  quality: Record<string, unknown> | null;
+  /** No defect, defects meshio++ can fix, or others. */
+  verdict: "clean" | "repairable" | "defective";
+  /** The ids of the offenders, by kind; edges and pairs hold two ids each. */
+  examples: Record<string, number[] | [number, number][]>;
+  /** The checks that did not run. */
+  skipped: { what: string; reason: string }[];
+  warnings: string[];
+}
+
 /** Options of `checkTetrahedra` (doc/check_tetrahedra.md). */
 export interface TetrahedraCheckOptions {
   /** A volume under this fraction of the longest edge cubed (plus the effect of the
@@ -4023,6 +4058,14 @@ export interface MeshioPlusPlusModule {
    * @throws {Error} on a negative or non-finite `zeroVolumeFactor`, or an unknown option.
    */
   checkTetrahedra(mesh: Mesh, options?: TetrahedraCheckOptions): TetrahedraCheckResult;
+
+  /**
+   * Every defect of a mesh in one report: its 2-D cells as they are stored, its volume
+   * cells, its quality and a verdict. The mesh is not changed. See doc/diagnose.md.
+   * @throws {Error} on an option out of range or unknown, a cell naming a point the mesh
+   * does not have, or a coordinate that is not finite.
+   */
+  diagnose(mesh: Mesh, options?: DiagnoseOptions): DiagnoseReport;
 
   /**
    * Remesh a surface by approximated centroidal Voronoi diagram (ACVD)

@@ -191,6 +191,27 @@ static mxArray *O_mio_check_tetrahedra(const mxArray **a) {
     return mio_o_struct(8, names, v);
 }
 
+/* diagnose: every defect of a mesh. The mesh is not changed. Returns
+ * struct(verdict, report_json). */
+static mxArray *O_mio_diagnose(const mxArray **a) {
+    mio_diagnose_opts opts;
+    mio_diagnose_opts_init(&opts);
+    opts.tolerance = mio_o_double(a[1], "tolerance");
+    opts.relative = mio_o_bool(a[2], "relative");
+    opts.check_intersections = mio_o_bool(a[3], "check_intersections");
+    opts.quality = mio_o_bool(a[4], "quality");
+    opts.needle_ratio = mio_o_double(a[5], "needle_ratio");
+    opts.cap_angle = mio_o_double(a[6], "cap_angle");
+    opts.max_listed = mio_o_int64(a[7], "max_listed");
+    int32_t verdict = 0;
+    mio_o_check(mio_diagnose(mio_o_mesh(a[0]), &opts, &verdict), "diagnose");
+    static const char *verdicts[] = {"clean", "repairable", "defective"};
+    const char *names[] = {"verdict", "report_json"};
+    mxArray *v[] = {mio_o_str(verdicts[verdict]),
+                    mio_o_getbuffer(mio_diagnose_report_json, "diagnose")};
+    return mio_o_struct(2, names, v);
+}
+
 /* boundary_layer (roadmap 6.9): prisms grown from a surface. Returns
  * struct(mesh, num_cells, ..., num_front_crossings). */
 static mxArray *O_mio_boundary_layer(const mxArray **a) {
@@ -1709,6 +1730,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_error_size, 8),
     MIO_O_ENTRY(mio_check_conformity, 3),
     MIO_O_ENTRY(mio_check_tetrahedra, 2),
+    MIO_O_ENTRY(mio_diagnose, 8),
     MIO_O_ENTRY(mio_boundary_layer, 11),
     MIO_O_ENTRY(mio_extrude, 7),
     MIO_O_ENTRY(mio_revolve, 8),

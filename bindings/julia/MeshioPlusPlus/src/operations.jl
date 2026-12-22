@@ -1223,6 +1223,31 @@ function check_tetrahedra(m::Mesh; zero_volume_factor::Real=1e-6)
 end
 
 """
+    diagnose(mesh; tolerance=1e-9, relative=true, check_intersections=true, quality=true,
+             needle_ratio=0.01, cap_angle=177.0, max_listed=100) -> (; verdict, report_json)
+
+What is wrong with `mesh`: the defects of its 2-D cells, as they are stored, and of its volume
+cells. `verdict` is `"clean"` (no defect), `"repairable"` (a meshio++ operation fixes each kind
+found) or `"defective"`; `report_json` is the full report as JSON text, whose ids are 0-based.
+`tolerance` is a fraction of the bounding-box diagonal, or a length when `relative` is false.
+`check_intersections=false` skips the slowest check. The mesh is not changed. See
+`doc/diagnose.md`.
+"""
+function diagnose(m::Mesh; tolerance::Real=1e-9, relative::Bool=true,
+                  check_intersections::Bool=true, quality::Bool=true,
+                  needle_ratio::Real=0.01, cap_angle::Real=177.0, max_listed::Integer=100)
+    opts = _CDiagnoseOpts(Cdouble(tolerance), Cdouble(needle_ratio), Cdouble(cap_angle),
+                          Int64(max_listed), Int32(relative), Int32(check_intersections),
+                          Int32(quality), Int32(0), (0, 0))
+    verdict = Ref{Int32}(0)
+    _check(ccall(_sym(:mio_diagnose), Cint, (Ptr{Cvoid}, Ref{_CDiagnoseOpts}, Ref{Int32}),
+                 _handle(m), Ref(opts), verdict))
+    text = _getstring((buf, n) -> ccall(_sym(:mio_diagnose_report_json), Int64,
+                                        (Ptr{UInt8}, Int64), buf, n))
+    (verdict=("clean", "repairable", "defective")[verdict[] + 1], report_json=text)
+end
+
+"""
     remesh(mesh, num_clusters; subdivide=-1, subsample_ratio=10.0,
            max_subdivide=4, max_iterations=100, max_repair_passes=10,
            metric=:isotropic, gradation=0.0, preserve_boundary=true,

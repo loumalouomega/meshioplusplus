@@ -109,6 +109,7 @@ module meshioplusplus
     public :: mio_discretize_levelset, mio_mesh_domain, mio_move
     public :: mio_error_size_report
     public :: mio_conformity_report, mio_check_tetrahedra_report
+    public :: MIO_DIAGNOSE_CLEAN, MIO_DIAGNOSE_REPAIRABLE, MIO_DIAGNOSE_DEFECTIVE
     public :: MIO_CONFORMITY_CONFORMING, MIO_CONFORMITY_WELD, MIO_CONFORMITY_PROXIMITY
     public :: MIO_MESH_CAD_OK, MIO_MESH_CAD_EMPTY, MIO_MESH_CAD_OPEN_LOOP
     public :: MIO_MESH_CAD_SELF_INTERSECTING, MIO_MESH_CAD_DEGENERATE
@@ -874,6 +875,24 @@ module meshioplusplus
         integer(c_int64_t) :: num_warnings = 0
         integer(c_int64_t) :: reserved(4) = 0
     end type
+
+    !> Interop mirror of C `mio_diagnose_opts` (64 bytes, checked by `diagnose`).
+    type, bind(c) :: mio_diagnose_opts_t
+        real(c_double) :: tolerance = 1.0e-9_c_double
+        real(c_double) :: needle_ratio = 0.01_c_double
+        real(c_double) :: cap_angle = 177.0_c_double
+        integer(c_int64_t) :: max_listed = 100
+        integer(c_int32_t) :: relative = 1
+        integer(c_int32_t) :: check_intersections = 1
+        integer(c_int32_t) :: quality = 1
+        integer(c_int32_t) :: reserved32 = 0
+        integer(c_int64_t) :: reserved(2) = 0
+    end type
+
+    !> The verdicts of `diagnose`.
+    integer(c_int32_t), parameter :: MIO_DIAGNOSE_CLEAN = 0
+    integer(c_int32_t), parameter :: MIO_DIAGNOSE_REPAIRABLE = 1
+    integer(c_int32_t), parameter :: MIO_DIAGNOSE_DEFECTIVE = 2
 
     !> Interop mirror of C `mio_boundary_layer_opts` (64 bytes; roadmap 6.9).
     type, bind(c) :: mio_boundary_layer_opts_t
@@ -3149,6 +3168,7 @@ module meshioplusplus
         procedure :: error_size => mesh_error_size
         procedure :: check_conformity => mesh_check_conformity
         procedure :: check_tetrahedra => mesh_check_tetrahedra
+        procedure :: diagnose => mesh_diagnose
         procedure :: remesh => mesh_remesh
         procedure :: curvature => mesh_curvature
         procedure :: normals => mesh_normals
@@ -7632,6 +7652,22 @@ module meshioplusplus
             integer(c_int64_t) :: n
         end function
 
+        function c_mio_diagnose(mesh, opts, verdict) bind(c, name="mio_diagnose") result(r)
+            import :: c_ptr, c_int, c_int32_t, mio_diagnose_opts_t
+            type(c_ptr), value :: mesh
+            type(mio_diagnose_opts_t), intent(in) :: opts
+            integer(c_int32_t), intent(out) :: verdict
+            integer(c_int) :: r
+        end function
+
+        function c_mio_diagnose_report_json(buf, buflen) &
+                bind(c, name="mio_diagnose_report_json") result(n)
+            import :: c_char, c_int64_t
+            character(c_char), intent(out) :: buf(*)
+            integer(c_int64_t), value :: buflen
+            integer(c_int64_t) :: n
+        end function
+
         function c_mio_error_size(mesh, opts, report) &
                 bind(c, name="mio_error_size") result(h)
             import :: c_ptr, mio_error_size_opts_t, mio_error_size_report
@@ -11333,6 +11369,62 @@ contains
                 allocate (wbuf(int(n) + 1))
                 n = c_mio_check_tetrahedra_warnings(wbuf, n + 1)
                 if (n > 0) warnings = from_c_buf(wbuf, int(n))
+            end if
+        end if
+        call clear_status(stat, errmsg)
+    end function
+
+    !> What is wrong with the mesh: the defects of its 2-D cells, as they are
+    !> stored, and of its volume cells. The result is the verdict:
+    !> `MIO_DIAGNOSE_CLEAN` (no defect), `MIO_DIAGNOSE_REPAIRABLE` (a meshio++
+    !> operation fixes each kind found) or `MIO_DIAGNOSE_DEFECTIVE`.
+    !> `report_json` receives the full report as JSON; the ids in it are 0-based.
+    !> `tolerance` (default 1e-9) is a fraction of the bounding-box diagonal, or a
+    !> length when `relative` is false. `check_intersections` false skips the
+    !> slowest check. The mesh is not changed. See doc/diagnose.md.
+    function mesh_diagnose(self, report_json, tolerance, relative, check_intersections, &
+            quality, needle_ratio, cap_angle, max_listed, stat, errmsg) result(verdict)
+        class(mio_mesh), intent(in) :: self
+        character(:), allocatable, intent(out), optional :: report_json
+        real(real64), intent(in), optional :: tolerance, needle_ratio, cap_angle
+        logical, intent(in), optional :: relative, check_intersections, quality
+        integer(int64), intent(in), optional :: max_listed
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        integer(c_int32_t) :: verdict
+        type(mio_diagnose_opts_t) :: opts
+        character(c_char), allocatable :: buf(:)
+        integer(c_int64_t) :: n
+        integer(c_int) :: s
+        if (c_sizeof(opts) /= 64_c_size_t) then
+            write (error_unit, '(a)') 'meshio++: diagnose layout mismatch'
+            error stop 1
+        end if
+        verdict = -1_c_int32_t
+        if (present(tolerance)) opts%tolerance = real(tolerance, c_double)
+        if (present(needle_ratio)) opts%needle_ratio = real(needle_ratio, c_double)
+        if (present(cap_angle)) opts%cap_angle = real(cap_angle, c_double)
+        if (present(max_listed)) opts%max_listed = int(max_listed, c_int64_t)
+        if (present(relative)) opts%relative = merge(1_c_int32_t, 0_c_int32_t, relative)
+        if (present(check_intersections)) &
+            opts%check_intersections = merge(1_c_int32_t, 0_c_int32_t, check_intersections)
+        if (present(quality)) opts%quality = merge(1_c_int32_t, 0_c_int32_t, quality)
+        s = c_mio_diagnose(self%handle, opts, verdict)
+        if (s /= 0_c_int) then
+            verdict = -1_c_int32_t
+            call handle_failure('diagnose', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report_json)) then
+            report_json = ''
+            ! String rule 5: query the length with an empty buffer, then copy.
+            allocate (buf(1))
+            n = c_mio_diagnose_report_json(buf, 0_c_int64_t)
+            if (n > 0 .and. n < int(huge(0) - 1, c_int64_t)) then
+                deallocate (buf)
+                allocate (buf(int(n) + 1))
+                n = c_mio_diagnose_report_json(buf, n + 1)
+                if (n > 0) report_json = from_c_buf(buf, int(n))
             end if
         end if
         call clear_status(stat, errmsg)

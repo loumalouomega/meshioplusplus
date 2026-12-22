@@ -220,6 +220,7 @@
 #include "meshioplusplus/operations/error_size.hpp"
 #include "meshioplusplus/operations/check_conformity.hpp"
 #include "meshioplusplus/operations/check_tetrahedra.hpp"
+#include "meshioplusplus/operations/diagnose.hpp"
 #include "meshioplusplus/operations/gradient.hpp"
 #include "meshioplusplus/operations/hessian.hpp"
 #include "meshioplusplus/operations/slice.hpp"
@@ -5988,6 +5989,36 @@ val check_tetrahedra_js(const val& rMeshObj, const val& rOptions) {
             warnings.call<void>("push", w);
         out.set("warnings", warnings);
         return out;
+    });
+}
+
+// diagnose: every defect of a mesh, as the report object of the JSON every
+// binding returns. The mesh is not changed. See doc/diagnose.md.
+val diagnose_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::DiagnoseOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(rOptions, "the diagnose options",
+                                {"tolerance", "relative", "checkIntersections", "quality",
+                                 "needleRatio", "capAngle", "maxListed"});
+            if (rOptions.hasOwnProperty("tolerance"))
+                o.mTolerance = rOptions["tolerance"].as<double>();
+            if (rOptions.hasOwnProperty("relative"))
+                o.mRelative = rOptions["relative"].as<bool>();
+            if (rOptions.hasOwnProperty("checkIntersections"))
+                o.mCheckIntersections = rOptions["checkIntersections"].as<bool>();
+            if (rOptions.hasOwnProperty("quality"))
+                o.mQuality = rOptions["quality"].as<bool>();
+            if (rOptions.hasOwnProperty("needleRatio"))
+                o.mNeedleRatio = rOptions["needleRatio"].as<double>();
+            if (rOptions.hasOwnProperty("capAngle"))
+                o.mCapAngle = rOptions["capAngle"].as<double>();
+            if (rOptions.hasOwnProperty("maxListed"))
+                o.mMaxListed = static_cast<std::int64_t>(rOptions["maxListed"].as<double>());
+        }
+        const meshioplusplus::DiagnoseReport r =
+            meshioplusplus::diagnose(val_to_mesh(rMeshObj), o);
+        return val::global("JSON").call<val>("parse", meshioplusplus::diagnose_report_json(r, 0));
     });
 }
 
@@ -12462,6 +12493,7 @@ EMSCRIPTEN_BINDINGS(meshioplusplus_wasm) {
     emscripten::function("errorSize", &error_size_js);
     emscripten::function("checkConformity", &check_conformity_js);
     emscripten::function("checkTetrahedra", &check_tetrahedra_js);
+    emscripten::function("diagnose", &diagnose_js);
     emscripten::function("remesh", &remesh_js);
     emscripten::function("remeshVolume", &remesh_volume_js);
     emscripten::function("optimizeVolume", &optimize_volume_js);
