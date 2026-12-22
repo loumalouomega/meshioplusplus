@@ -159,6 +159,7 @@ if TYPE_CHECKING:
     from ._deform import deform_ffd, deform_rbf
     from ._denoise_surface import denoise_surface
     from ._deviation import deviation, deviation_regions, exaggerate
+    from ._diagnose import diagnose
     from ._diff import diff, meshes_equal
     from ._eigenmodes import laplacian_eigenmodes
     from ._error import estimate_error
@@ -525,6 +526,7 @@ _LAZY_ATTRS = {
     "colorize": "_colorize",
     "decimate": "_decimate",
     "decimate_volume": "_decimate_volume",
+    "diagnose": "_diagnose",
     "diff": "_diff",
     "meshes_equal": "_diff",
     "estimate_error": "_error",
@@ -902,6 +904,7 @@ __all__ = [
     "check_quality",
     "check_conformity",
     "check_tetrahedra",
+    "diagnose",
     "find_intersections",
     "thickness",
     "deviation",

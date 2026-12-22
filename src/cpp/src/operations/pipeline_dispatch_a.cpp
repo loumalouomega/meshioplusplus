@@ -71,6 +71,7 @@
 #include "meshioplusplus/operations/quality_gate.hpp"
 #include "meshioplusplus/operations/check_conformity.hpp"
 #include "meshioplusplus/operations/check_tetrahedra.hpp"
+#include "meshioplusplus/operations/diagnose.hpp"
 #include "meshioplusplus/operations/find_intersections.hpp"
 #include "meshioplusplus/operations/thickness.hpp"
 #include "meshioplusplus/operations/deviation.hpp"
@@ -1356,6 +1357,28 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
                         {"NumUnweldedFacets", static_cast<double>(cr.mNumUnweldedFacets)}});
         if (opts.mAttachFlags)
             return std::move(cr.mMesh);
+        return std::move(mesh);
+    }
+    if (op == "Diagnose") {
+        // A gate by default: a mesh that is not clean (or whose counts named in FailOn
+        // are not all zero) stops the pipeline with the summary as the error; with
+        // Require false it only reports. The mesh flows on unchanged.
+        DiagnoseOptions opts;
+        opts.mTolerance = pipe_number(rStep, "Tolerance", 1e-9);
+        opts.mRelative = pipe_flag(rStep, "Relative", true);
+        opts.mCheckIntersections = pipe_flag(rStep, "CheckIntersections", true);
+        opts.mNeedleRatio = pipe_number(rStep, "NeedleRatio", 0.01);
+        opts.mCapAngle = pipe_number(rStep, "CapAngle", 177.0);
+        opts.mQuality = false;
+        opts.mMaxListed = 0;
+        const DiagnoseReport dr = diagnose(mesh, opts);
+        const std::vector<std::string> failed = diagnose_failures(dr, pipe_svec(rStep, "FailOn"));
+        if (pipe_flag(rStep, "Require", true) && !failed.empty())
+            throw std::runtime_error("meshio++: pipeline: Diagnose failed\n" +
+                                     diagnose_summary(dr));
+        pipe_push_step(rReport, rStep,
+                       {{"Verdict", static_cast<double>(dr.mVerdict)},
+                        {"NumFailed", static_cast<double>(failed.size())}});
         return std::move(mesh);
     }
     if (op == "CheckTetrahedra") {

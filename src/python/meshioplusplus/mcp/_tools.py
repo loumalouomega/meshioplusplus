@@ -98,6 +98,7 @@ from .. import (
     detect,
     deviation,
     deviation_regions,
+    diagnose,
     diff,
     discretize_levelset,
     disk,
@@ -872,6 +873,34 @@ def tool_check_tetrahedra(input_path, file_format=None, zero_volume_factor=1e-6)
     cubed) and the pairs that overlap across a shared face, with the verdict."""
     mesh = _load(input_path, file_format)
     return _json_safe(check_tetrahedra(mesh, zero_volume_factor=zero_volume_factor))
+
+
+def tool_diagnose(
+    input_path,
+    file_format=None,
+    tolerance=1e-9,
+    relative=True,
+    check_intersections=True,
+    quality=True,
+    needle_ratio=0.01,
+    cap_angle=177.0,
+    max_listed=20,
+):
+    """Every defect of a mesh in one report: its surface, its volume cells, its
+    quality, a verdict (clean, repairable, defective) and the ids of the first
+    offenders of each kind. The mesh is not changed."""
+    return _json_safe(
+        diagnose(
+            _load(input_path, file_format),
+            tolerance=tolerance,
+            relative=relative,
+            check_intersections=check_intersections,
+            quality=quality,
+            needle_ratio=needle_ratio,
+            cap_angle=cap_angle,
+            max_listed=max_listed,
+        )
+    )
 
 
 def tool_find_intersections(
@@ -9313,6 +9342,10 @@ TOOL_REGISTRY = OrderedDict(
                 "wraps": ("check_tetrahedra",),
                 "gated": None,
             },
+        ),
+        (
+            "diagnose",
+            {"fn": tool_diagnose, "wraps": ("diagnose",), "gated": None},
         ),
         (
             "find_intersections",

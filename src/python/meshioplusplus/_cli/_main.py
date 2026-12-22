@@ -70,6 +70,15 @@ _VERBS = (
         ),
     ),
     _Verb(
+        "diagnose",
+        "_diagnose",
+        "diagnose_cmd",
+        (
+            "Every defect of a mesh in one report: exit 1 when it is not clean "
+            "(2: could not examine)"
+        ),
+    ),
+    _Verb(
         "find-intersections",
         "_find_intersections",
         "find_intersections_cmd",

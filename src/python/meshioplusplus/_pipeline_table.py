@@ -290,6 +290,15 @@ OP_TABLE = {
         "Require",
         "AttachFlags",
     ),
+    "Diagnose": (
+        "Tolerance",
+        "Relative",
+        "CheckIntersections",
+        "NeedleRatio",
+        "CapAngle",
+        "FailOn",
+        "Require",
+    ),
     "CheckTetrahedra": (
         "ZeroVolumeFactor",
         "Require",
@@ -1499,6 +1508,14 @@ KEY_DEFAULTS = {
         ("Tolerance", "number", 1e-09),
         ("Require", "flag", True),
         ("AttachFlags", "flag", False),
+    ),
+    "Diagnose": (
+        ("Tolerance", "number", 1e-09),
+        ("Relative", "flag", True),
+        ("CheckIntersections", "flag", True),
+        ("NeedleRatio", "number", 0.01),
+        ("CapAngle", "number", 177),
+        ("Require", "flag", True),
     ),
     "CheckTetrahedra": (
         ("ZeroVolumeFactor", "number", 1e-06),

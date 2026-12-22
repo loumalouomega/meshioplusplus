@@ -111,6 +111,7 @@
 #include "meshioplusplus/operations/curvature.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/operations/check_conformity.hpp"
+#include "meshioplusplus/operations/diagnose.hpp"
 #include "meshioplusplus/operations/check_tetrahedra.hpp"
 #include "meshioplusplus/operations/find_intersections.hpp"
 #include "meshioplusplus/operations/thickness.hpp"
@@ -415,6 +416,7 @@ int cmd_curvature(const std::vector<std::string>& rArgs);
 int cmd_normals(const std::vector<std::string>& rArgs);
 int cmd_check(const std::vector<std::string>& rArgs);
 int cmd_check_conformity(const std::vector<std::string>& rArgs);
+int cmd_diagnose(const std::vector<std::string>& rArgs);
 int cmd_check_tetrahedra(const std::vector<std::string>& rArgs);
 int cmd_find_intersections(const std::vector<std::string>& rArgs);
 int cmd_thickness(const std::vector<std::string>& rArgs);

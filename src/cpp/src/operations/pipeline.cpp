@@ -1386,10 +1386,11 @@ PipelineReport run_pipeline(const Pipeline& rPipeline) {
                    rOp == "SmoothField" || rOp == "Colorize" || rOp == "BakeTexture" ||
                    rOp == "Transform" || rOp == "Regions" || rOp == "Quality" ||
                    rOp == "FvmQuality" || rOp == "CheckConformity" || rOp == "CheckTetrahedra" ||
-                   rOp == "EstimateError" || rOp == "ErrorSize" || rOp == "SurfaceDistance" ||
-                   rOp == "Deviation" || rOp == "Thickness" || rOp == "ComputeCurvature" ||
-                   rOp == "ComputeNormals" || rOp == "ComputePointNormals" ||
-                   rOp == "CriticalPoints" || rOp == "Eigenmodes" || rOp == "SpectralDescriptors";
+                   rOp == "Diagnose" || rOp == "EstimateError" || rOp == "ErrorSize" ||
+                   rOp == "SurfaceDistance" || rOp == "Deviation" || rOp == "Thickness" ||
+                   rOp == "ComputeCurvature" || rOp == "ComputeNormals" ||
+                   rOp == "ComputePointNormals" || rOp == "CriticalPoints" || rOp == "Eigenmodes" ||
+                   rOp == "SpectralDescriptors";
         };
         if (!pipe_preserves_structured(step.mOp)) {
             std::vector<std::string> drop_keys;

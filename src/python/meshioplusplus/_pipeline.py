@@ -47,6 +47,7 @@ from ._data_manage import data_drop, data_keep, data_rename
 from ._decimate import decimate
 from ._decimate_volume import decimate_volume
 from ._deviation import deviation, deviation_regions, exaggerate
+from ._diagnose import _run as _diagnose_run
 from ._error import estimate_error
 from ._error_size import error_size
 from ._feature_edges import feature_edges
@@ -176,6 +177,7 @@ _STRUCTURED_PRESERVING_OPS = frozenset(
         "FvmQuality",
         "CheckConformity",
         "CheckTetrahedra",
+        "Diagnose",
         "EstimateError",
         "ErrorSize",
         "SurfaceDistance",
@@ -1835,6 +1837,25 @@ def _apply_step(mesh, step, steps, warnings):
         entry["NumUnweldedFacets"] = float(rep["num_unwelded_facets"])
         if attach:
             mesh = flagged
+    elif op == "Diagnose":
+        # A gate by default: a mesh that is not clean (or whose counts named in
+        # FailOn are not all zero) stops the pipeline with the summary as the
+        # error; with Require false it only reports. The mesh flows on unchanged.
+        res = _diagnose_run(
+            mesh,
+            tolerance=_number(step, "Tolerance", 1e-9),
+            relative=_flag(step, "Relative", True),
+            check_intersections=_flag(step, "CheckIntersections", True),
+            needle_ratio=_number(step, "NeedleRatio", 0.01),
+            cap_angle=_number(step, "CapAngle", 177.0),
+            quality=False,
+            max_listed=0,
+            fail_on=_svec(step, "FailOn"),
+        )
+        if _flag(step, "Require", True) and res["failed"]:
+            raise RuntimeError("meshio++: pipeline: Diagnose failed\n" + res["summary"])
+        entry["Verdict"] = float(res["verdict"])
+        entry["NumFailed"] = float(len(res["failed"]))
     elif op == "CheckTetrahedra":
         # A gate by default: an inverted or degenerate tetrahedron or an overlap stops
         # the pipeline; with Require false it only reports. The mesh flows on unchanged.

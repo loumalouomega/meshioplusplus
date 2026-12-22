@@ -119,6 +119,9 @@
             "$ref": "#/$defs/CheckConformity"
           },
           {
+            "$ref": "#/$defs/Diagnose"
+          },
+          {
             "$ref": "#/$defs/CheckTetrahedra"
           },
           {
@@ -2075,6 +2078,61 @@
           "Tolerance": 1e-09,
           "Require": true,
           "AttachFlags": false
+        }
+      ]
+    },
+    "Diagnose": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "Diagnose"
+        },
+        "Tolerance": {
+          "type": "number",
+          "default": 1e-09,
+          "description": "The length below which two things coincide, as a fraction of the bounding-box diagonal (see Relative)."
+        },
+        "Relative": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether Tolerance is a fraction of the bounding-box diagonal or a length."
+        },
+        "CheckIntersections": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to count self-intersections, the most expensive check."
+        },
+        "NeedleRatio": {
+          "type": "number",
+          "default": 0.01,
+          "description": "A triangle whose shortest edge is below this fraction of its longest is a needle."
+        },
+        "CapAngle": {
+          "type": "number",
+          "default": 177,
+          "description": "A triangle with an angle above this, in degrees, is a cap."
+        },
+        "FailOn": {
+          "description": "The defect counts that must be zero, e.g. num_boundary_edges; empty asks for the verdict clean."
+        },
+        "Require": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether a failed gate stops the pipeline."
+        }
+      },
+      "description": "a gate by default: a mesh that is not clean (or, with FailOn, whose named counts are not all zero) stops the pipeline with the defects it has; with Require false it only reports; the mesh flows on unchanged; counters Verdict (0 clean, 1 repairable, 2 defective), NumFailed; see diagnose",
+      "examples": [
+        {
+          "Op": "Diagnose",
+          "FailOn": [
+            "num_boundary_edges",
+            "num_non_manifold_edges"
+          ]
         }
       ]
     },

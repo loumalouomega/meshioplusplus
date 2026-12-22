@@ -2580,6 +2580,40 @@ def _register_operations(server: FastMCP) -> None:
         significant digits of written coordinates. The mesh is not changed."""
 
     @server.tool()
+    @_forward(_tools.tool_diagnose)
+    def diagnose(
+        input_path: str,
+        file_format: Optional[str] = None,
+        tolerance: float = 1e-9,
+        relative: bool = True,
+        check_intersections: bool = True,
+        quality: bool = True,
+        needle_ratio: float = 0.01,
+        cap_angle: float = 177.0,
+        max_listed: int = 20,
+    ) -> dict:
+        """What is wrong with a mesh, in one report: call it before and after a
+        repair. The mesh is not changed.
+
+        verdict is "clean" (no defect), "repairable" (a meshio++ operation fixes
+        each kind found) or "defective". surface, None without 2-D cells, counts
+        the cells as stored, nothing welded: num_duplicate_points,
+        num_degenerate_cells, num_zero_area_cells, num_needles, num_caps,
+        num_duplicate_cells, num_boundary_edges, num_boundary_loops with
+        boundary_loop_lengths, num_non_manifold_edges, num_non_manifold_vertices,
+        num_inconsistent_edges, num_components, num_unorientable_components,
+        euler_characteristic, genus, is_manifold, is_oriented, is_watertight,
+        signed_volume, num_inside_out_components, num_self_intersecting_pairs and
+        num_t_junctions. volume, None without volume cells, has num_inverted_cells
+        and min_scaled_jacobian per cell type, num_tangled_cells,
+        num_zero_volume_cells, num_non_conforming_faces, num_unwelded_faces and
+        num_hanging_nodes. quality is compute_quality's summary, examples the ids
+        of the first max_listed offenders of each kind, skipped the checks that
+        did not run and why. tolerance is a fraction of the bounding-box diagonal,
+        or a length when relative is false. check_intersections=False skips the
+        slowest check."""
+
+    @server.tool()
     @_forward(_tools.tool_find_intersections)
     def find_intersections(
         input_path: str,

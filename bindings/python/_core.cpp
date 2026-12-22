@@ -157,6 +157,7 @@
 #include "meshioplusplus/operations/conservative_interpolate.hpp"
 #include "meshioplusplus/operations/convert_cells.hpp"
 #include "meshioplusplus/operations/curvature.hpp"
+#include "meshioplusplus/operations/diagnose.hpp"
 #include "meshioplusplus/operations/neighbors.hpp"
 #include "meshioplusplus/operations/blend.hpp"
 #include "meshioplusplus/operations/feature_edges.hpp"
@@ -6370,6 +6371,38 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             return out;
         },
         py::arg("mesh"), py::arg("tolerance") = 1e-9, py::arg("attach_flags") = true);
+
+    // Every defect in one report, as the core's own JSON text, with the terminal
+    // summary and the gate the CLI and the pipeline share. See operations/diagnose.hpp.
+    m.def(
+        "diagnose",
+        [](py::object pymesh, double tolerance, bool relative, bool check_intersections,
+           bool quality, double needle_ratio, double cap_angle, std::int64_t max_listed,
+           const std::vector<std::string>& fail_on) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::DiagnoseOptions options;
+            options.mTolerance = tolerance;
+            options.mRelative = relative;
+            options.mCheckIntersections = check_intersections;
+            options.mQuality = quality;
+            options.mNeedleRatio = needle_ratio;
+            options.mCapAngle = cap_angle;
+            options.mMaxListed = max_listed;
+            const meshioplusplus::DiagnoseReport r =
+                core_nogil([&] { return meshioplusplus::diagnose(cpp, options); });
+            py::dict out;
+            out["json"] = meshioplusplus::diagnose_report_json(r);
+            out["summary"] = meshioplusplus::diagnose_summary(r);
+            out["verdict"] = static_cast<int>(r.mVerdict);
+            out["failed"] = meshioplusplus::diagnose_failures(r, fail_on);
+            return out;
+        },
+        py::arg("mesh"), py::arg("tolerance") = 1e-9, py::arg("relative") = true,
+        py::arg("check_intersections") = true, py::arg("quality") = true,
+        py::arg("needle_ratio") = 0.01, py::arg("cap_angle") = 177.0, py::arg("max_listed") = 100,
+        py::arg("fail_on") = std::vector<std::string>{});
 
     // Isoparametric tessellation of curved cells. See operations/tessellate.hpp.
     m.def(

@@ -1062,6 +1062,17 @@ def check_conformity(
     tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-09,
     attach_flags: bool = True,
 ) -> dict: ...
+def diagnose(
+    mesh: typing.Any,
+    tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-09,
+    relative: bool = True,
+    check_intersections: bool = True,
+    quality: bool = True,
+    needle_ratio: typing.SupportsFloat | typing.SupportsIndex = 0.01,
+    cap_angle: typing.SupportsFloat | typing.SupportsIndex = 177.0,
+    max_listed: typing.SupportsInt | typing.SupportsIndex = 100,
+    fail_on: collections.abc.Sequence[str] = [],
+) -> dict: ...
 def check_quality(
     mesh: typing.Any,
     thresholds: list,

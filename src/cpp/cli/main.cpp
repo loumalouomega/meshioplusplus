@@ -86,6 +86,13 @@ const CliVerb kCliVerbs[] = {
      "  check-tetrahedra        Inverted, degenerate and overlapping tetrahedra: exit 1 when\n"
      "                            any (INFILE --zero-volume-factor --json)\n",
      &cmd_check_tetrahedra},
+    {"diagnose", nullptr,
+     "  diagnose                Every defect of a mesh in one report: exit 1 when it is\n"
+     "                            not clean (INFILE [--tolerance T [--absolute]]\n"
+     "                            [--no-intersections] [--no-quality] [--needle-ratio R]\n"
+     "                            [--cap-angle DEG] [--max-listed N]\n"
+     "                            [--fail-on KEY[,KEY...]] --json)\n",
+     &cmd_diagnose},
     {"find-intersections", nullptr,
      "  find-intersections      Self-intersections of a surface, or where two meet\n"
      "                            (--other FILE): exit 1 when any (INFILE [OUTFILE]\n"

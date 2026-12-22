@@ -3391,6 +3391,22 @@ def test_check_tetrahedra_tool(tmp_path):
         _tools.tool_check_tetrahedra(str(src), zero_volume_factor=-1.0)
 
 
+def test_diagnose_tool(tmp_path):
+    src = tmp_path / "open.vtu"
+    box = meshioplusplus.extract_skin(meshioplusplus.box((1, 1, 1)))
+    meshioplusplus.write(src, box)
+    assert _tools.tool_diagnose(str(src))["verdict"] == "clean"
+    quads = box.cells[0].data[1:]
+    meshioplusplus.write(src, meshioplusplus.Mesh(box.points, [("quad", quads)]))
+    report = _tools.tool_diagnose(str(src), quality=False, max_listed=1)
+    assert report["verdict"] == "repairable"
+    assert report["surface"]["num_boundary_edges"] == 4
+    assert len(report["examples"]["boundary_edges"]) == 1
+    assert report["quality"] is None
+    with pytest.raises(ValueError, match="tolerance"):
+        _tools.tool_diagnose(str(src), tolerance=-1.0)
+
+
 def test_voxelize_tool_plane(tmp_path):
     # A square polyline in the xz plane: "auto" and "xz" agree, "xy" sees a
     # degenerate box and an unknown plane is refused by name.
