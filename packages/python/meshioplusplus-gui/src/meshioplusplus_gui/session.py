@@ -18,6 +18,7 @@ mesh, undoably.
 from __future__ import annotations
 
 import os
+import tempfile
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -989,6 +990,10 @@ class Session:
         if index is not None and features[index]["tool"] == tool:
             params = {**features[index]["parameters"], **params}
         feature = dict(tool=tool, mode=mode, parameters=solid.parameters(tool, params))
+        if tool in solid.PATTERNS:
+            if index is None or features[index]["tool"] != tool:
+                raise ValueError("Recover a hole pattern first (recover_hole_pattern)")
+            feature["pattern"] = features[index]["pattern"]
         operand = None
         if tool == "Combine":
             source = params.get("source")
@@ -1020,6 +1025,49 @@ class Session:
             operand.view.visible = False
         self._replace(doc, mesh, label=tool, operation="cad_feature", params=feature)
         return doc
+
+    def recover_hole_pattern(
+        self, pattern=None, *, model=None, tolerance=0.0, document=None, name=None
+    ):
+        """Turn a drilled plate into a new CAD document whose hole pattern can
+        be edited.
+
+        The document's holes are recognised (:func:`meshioplusplus.recognize_holes`;
+        a mesh not yet fitted is segmented and fitted first), ``fit_cad`` makes
+        the solid, or the document's own CAD solid is taken, and one ``HoleGrid``
+        or ``HoleCircle`` feature re-drills the chosen pattern: edit it with
+        :meth:`cad_feature`. ``pattern`` is an index into the report's patterns,
+        needed when there are several; ``model`` (``"grid"`` or ``"circle"``) is
+        needed when both explain the holes. The pattern's faces are selected in
+        the new document; the source document does not change.
+        """
+        from . import hole_patterns, solid
+
+        doc = self._require(document)
+        skin, report = self._run(hole_patterns.recognise, doc.mesh, tolerance)
+        tool, params, data = hole_patterns.choose(report, pattern, model)
+        solid.kernel()
+        part = solid.model(doc.mesh)
+        if part:
+            base = solid.snapshot(part.shape)
+        else:
+            with tempfile.TemporaryDirectory() as folder:
+                path = str(Path(folder) / "fitted.step")
+                self._run(mio.fit_cad, skin, path)
+                base = solid.model(self._run(solid.read, path)).base
+        feature = dict(
+            tool=tool,
+            mode="Edit",
+            parameters=solid.parameters(tool, params),
+            pattern=data,
+        )
+        mesh = self._run(
+            solid.build, [feature], base, lambda: self._cancel.is_cancelled
+        )
+        made = self.add(mesh, name or doc.name + "-pattern")
+        faces = hole_patterns.pattern_faces(solid.model(mesh).shape, feature)
+        self.select(faces=faces, document=made.name)
+        return made
 
     def cad_history(self, index, action, document=None):
         """Suppress, restore, remove or move one feature and rebuild the solid."""

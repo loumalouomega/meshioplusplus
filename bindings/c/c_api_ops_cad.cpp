@@ -27,6 +27,10 @@ static_assert(sizeof(mio_constrain_primitives_report) == 64,
               "mio_constrain_primitives_report layout");
 static_assert(sizeof(mio_face_support_opts) == 64, "mio_face_support_opts layout");
 static_assert(sizeof(mio_face_support_report) == 64, "mio_face_support_report layout");
+static_assert(sizeof(mio_recognize_holes_opts) == 64, "mio_recognize_holes_opts layout");
+static_assert(sizeof(mio_recognize_holes_report) == 64, "mio_recognize_holes_report layout");
+static_assert(sizeof(mio_hole) == 160, "mio_hole layout");
+static_assert(sizeof(mio_hole_pattern) == 256, "mio_hole_pattern layout");
 static_assert(sizeof(mio_fit_cad_iterate_opts) == 112, "mio_fit_cad_iterate_opts layout");
 static_assert(sizeof(mio_fit_cad_iterate_report) == 96, "mio_fit_cad_iterate_report layout");
 
@@ -283,6 +287,148 @@ mio_mesh* mio_face_support(const mio_mesh* solid, const mio_mesh* scan,
             report->tolerance = r.mTolerance;
         }
         return new mio_mesh{std::move(r.mMesh)};
+    });
+}
+
+}  // extern "C"
+
+namespace {
+// The K-th hole or pattern of this thread's last recognize_holes.
+template <class T>
+const T& capi_hole_item(const std::vector<T>& rList, int64_t K, const char* pWhat) {
+    if (K < 0 || K >= static_cast<int64_t>(rList.size()))
+        throw std::invalid_argument(std::string("meshio++: recognize_holes: ") + pWhat +
+                                    " index out of range");
+    return rList[static_cast<std::size_t>(K)];
+}
+}  // namespace
+
+extern "C" {
+
+void mio_recognize_holes_opts_init(mio_recognize_holes_opts* opts) {
+    if (!opts)
+        return;
+    *opts = mio_recognize_holes_opts{};
+    opts->angle_tolerance_deg = 1.0;
+}
+
+mio_mesh* mio_recognize_holes(const mio_mesh* skin, const mio_mesh* solid,
+                              const mio_recognize_holes_opts* opts,
+                              mio_recognize_holes_report* report) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        capi_loop_last().mHoles.clear();
+        capi_loop_last().mHolePatterns.clear();
+        capi_require(skin, "meshio++: recognize_holes: skin is NULL");
+        meshioplusplus::RecognizeHolesOptions o;
+        if (opts) {
+            o.mTolerance = opts->tolerance;
+            o.mAngleToleranceDeg = opts->angle_tolerance_deg;
+        }
+        meshioplusplus::RecognizeHolesResult r =
+            solid ? meshioplusplus::recognize_holes(skin->mMesh, solid->mMesh, o)
+                  : meshioplusplus::recognize_holes(skin->mMesh, o);
+        if (report) {
+            *report = mio_recognize_holes_report{};
+            report->num_holes = static_cast<int64_t>(r.mHoles.size());
+            report->num_classified = r.mNumClassified;
+            report->num_patterns = static_cast<int64_t>(r.mPatterns.size());
+            report->num_bosses = r.mNumBosses;
+            report->tolerance = r.mTolerance;
+        }
+        capi_loop_last().mHoles = std::move(r.mHoles);
+        capi_loop_last().mHolePatterns = std::move(r.mPatterns);
+        return new mio_mesh{std::move(r.mMesh)};
+    });
+}
+
+mio_status mio_recognize_holes_hole(int64_t k, mio_hole* out) {
+    return guarded([&]() -> mio_status {
+        capi_require(out, "meshio++: recognize_holes: out is NULL");
+        const meshioplusplus::RecognizedHole& h =
+            capi_hole_item(capi_loop_last().mHoles, k, "hole");
+        *out = mio_hole{};
+        out->kind = static_cast<int32_t>(h.mKind);
+        out->reason = static_cast<int32_t>(h.mReason);
+        out->support = static_cast<int32_t>(h.mSupport);
+        out->through = h.mThrough ? 1 : 0;
+        std::copy(h.mAxis.begin(), h.mAxis.end(), out->axis);
+        std::copy(h.mCentre.begin(), h.mCentre.end(), out->centre);
+        out->diameter = h.mDiameter;
+        out->depth = h.mDepth;
+        out->residual = h.mResidual;
+        out->pattern = h.mPattern;
+        out->num_steps = static_cast<int64_t>(h.mSteps.size());
+        out->num_patches = static_cast<int64_t>(h.mPatches.size());
+        out->num_faces = static_cast<int64_t>(h.mFaces.size());
+        return MIO_OK;
+    });
+}
+
+mio_status mio_recognize_holes_hole_lists(int64_t k, double* diameters, double* depths,
+                                          int64_t* patches, int64_t* faces) {
+    return guarded([&]() -> mio_status {
+        const meshioplusplus::RecognizedHole& h =
+            capi_hole_item(capi_loop_last().mHoles, k, "hole");
+        for (std::size_t s = 0; s < h.mSteps.size(); ++s) {
+            if (diameters)
+                diameters[s] = h.mSteps[s].mDiameter;
+            if (depths)
+                depths[s] = h.mSteps[s].mDepth;
+        }
+        if (patches)
+            std::copy(h.mPatches.begin(), h.mPatches.end(), patches);
+        if (faces)
+            std::copy(h.mFaces.begin(), h.mFaces.end(), faces);
+        return MIO_OK;
+    });
+}
+
+mio_status mio_recognize_holes_pattern(int64_t k, mio_hole_pattern* out) {
+    return guarded([&]() -> mio_status {
+        capi_require(out, "meshio++: recognize_holes: out is NULL");
+        const meshioplusplus::HolePattern& p =
+            capi_hole_item(capi_loop_last().mHolePatterns, k, "pattern");
+        *out = mio_hole_pattern{};
+        out->model = static_cast<int32_t>(p.mModel);
+        std::copy(p.mAxis.begin(), p.mAxis.end(), out->axis);
+        out->diameter = p.mDiameter;
+        out->depth = p.mDepth;
+        out->residual = p.mResidual;
+        out->num_members = static_cast<int64_t>(p.mMembers.size());
+        out->num_missing = static_cast<int64_t>(p.mMissing.size());
+        out->num_outliers = static_cast<int64_t>(p.mOutliers.size());
+        std::copy(p.mGridCount.begin(), p.mGridCount.end(), out->grid_count);
+        std::copy(p.mGridPitch.begin(), p.mGridPitch.end(), out->grid_pitch);
+        std::copy(p.mGridOrigin.begin(), p.mGridOrigin.end(), out->grid_origin);
+        std::copy(p.mGridDirection.begin(), p.mGridDirection.end(), out->grid_direction);
+        out->circle_count = p.mCircleCount;
+        out->circle_radius = p.mCircleRadius;
+        std::copy(p.mCircleCentre.begin(), p.mCircleCentre.end(), out->circle_centre);
+        std::copy(p.mCircleStart.begin(), p.mCircleStart.end(), out->circle_start);
+        return MIO_OK;
+    });
+}
+
+mio_status mio_recognize_holes_pattern_lists(int64_t k, int64_t* members, double* missing,
+                                             int64_t* outlier_holes, double* outlier_distances,
+                                             double* outlier_sites) {
+    return guarded([&]() -> mio_status {
+        const meshioplusplus::HolePattern& p =
+            capi_hole_item(capi_loop_last().mHolePatterns, k, "pattern");
+        if (members)
+            std::copy(p.mMembers.begin(), p.mMembers.end(), members);
+        for (std::size_t s = 0; missing && s < p.mMissing.size(); ++s)
+            std::copy(p.mMissing[s].begin(), p.mMissing[s].end(), missing + 3 * s);
+        for (std::size_t s = 0; s < p.mOutliers.size(); ++s) {
+            if (outlier_holes)
+                outlier_holes[s] = p.mOutliers[s].mHole;
+            if (outlier_distances)
+                outlier_distances[s] = p.mOutliers[s].mDistance;
+            if (outlier_sites)
+                std::copy(p.mOutliers[s].mSite.begin(), p.mOutliers[s].mSite.end(),
+                          outlier_sites + 3 * s);
+        }
+        return MIO_OK;
     });
 }
 

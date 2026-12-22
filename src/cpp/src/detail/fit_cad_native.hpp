@@ -18,7 +18,7 @@
 /**
  * @file detail/fit_cad_native.hpp
  * @brief The native `fit_cad` backend's helpers that the OpenCASCADE backend
- *        (providers/occt/fit_cad_occt.cpp) builds on.
+ *        (providers/occt/fit_cad_occt*.cpp) builds on.
  *
  * Core-internal and not installed. Both backends share the freeform networks,
  * the refinement and the report; the OpenCASCADE backend lives in the

@@ -5812,6 +5812,42 @@ step('featureEdges, hausdorffDistance, editRegions, matchPeriodicNodes', () => {
     assert.ok(it.targetMet && it.rounds.length === 1);
     assert.equal(m.faceSupport(it.mesh, cubeSurface).numMeasured, 6);
     assert.throws(() => m.constrainPrimitives(cubeSurface), /fit_primitives/);
+    // recognizeHoles (roadmap 17.5): three tubes in a row.
+    const tubePoints = [];
+    const tubeQuads = [];
+    for (let t = 0; t < 3; ++t) {
+        for (const [r, z] of [[2, 0], [3, 0], [2, 4], [3, 4]])
+            for (let k = 0; k < 24; ++k) {
+                const a = (2 * Math.PI * k) / 24;
+                tubePoints.push(10 * t + r * Math.cos(a), r * Math.sin(a), z);
+            }
+        for (let k = 0; k < 24; ++k) {
+            const i = 96 * t + k;
+            const j = 96 * t + ((k + 1) % 24);
+            tubeQuads.push(i + 24, j + 24, j + 72, i + 72, i, i + 48, j + 48, j);
+            tubeQuads.push(i + 48, i + 72, j + 72, j + 48, i, j, j + 24, i + 24);
+        }
+    }
+    const tubes = {
+        points: new Float64Array(tubePoints),
+        dim: 3,
+        cells: [{ type: 'quad', data: new Int32Array(tubeQuads), nodesPerCell: 4 }],
+        point_data: {},
+        cell_data: {},
+        field_data: {},
+    };
+    const rh = m.recognizeHoles(m.fitPrimitives(m.segment(tubes).mesh).mesh, { units: 'mm' });
+    assert.equal(rh.holes.length, 3);
+    assert.equal(rh.numBosses, 3);
+    assert.equal(rh.holes[1].kind, 'through');
+    assert.ok(Math.abs(rh.holes[1].centre[0] - 10) < 1e-6);
+    assert.equal(rh.patterns.length, 1);
+    assert.equal(rh.patterns[0].model, 'grid');
+    assert.deepEqual(rh.patterns[0].grid.count, [3, 1]);
+    assert.deepEqual(rh.patterns[0].members, [0, 1, 2]);
+    assert.equal(rh.patterns[0].circle, null);
+    assert.equal(rh.units, 'mm');
+    assert.throws(() => m.recognizeHoles(tubes), /fit_primitives/);
     assert.throws(() => m.profileSolid(cubeSurface, 'extrude:1'), /sketch/);
     const ri = m.removeIslands(cubeSurface);
     assert.equal(ri.numComponents, 1);

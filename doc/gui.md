@@ -252,6 +252,23 @@ The [mounting plate notebook](https://github.com/loumalouomega/meshioplusplus/bl
 
 ![Snap grid with an editable L-shaped profile](/images/desktop-gui-cad-sketch.png)
 
+### Editing a hole pattern
+
+**CAD → Recover** (or *Recover hole pattern…* in the CAD dock) turns a drilled plate, a scan or a mesh as well as an editable solid, into a solid whose holes are one feature. It [recognises the holes](./recognize_holes.md) of the active document, lists the grids and bolt circles they make, fits the solid with `fit_cad` and opens it in a new document with the faces of the chosen pattern selected. The source document does not change. From the console:
+
+<!--pytest-codeblocks:skip-->
+
+```python
+session.recover_hole_pattern(document="plate")             # the only pattern
+session.recover_hole_pattern(0, model="grid")              # a square: choose
+session.cad_feature("HoleGrid", index=0, diameter=8)       # or pitch_x, pitch_y
+session.cad_feature("HoleCircle", index=0, radius=25)      # or diameter
+```
+
+A `HoleGrid` has one diameter and two pitches and stays centred where it was; a `HoleCircle` has one diameter and a radius about the same centre. Holes sit on the sites of the fitted pattern, so a hole found slightly off its site moves onto it, and an empty site stays empty. The feature takes the original holes out and drills the new ones, so it can be edited, suppressed (which brings the original holes back), undone and saved in a `.mppcad` model or a project like any other feature.
+
+Every edit is checked before it replaces the model: each opening lies wholly inside its planar face, the holes stay apart, the solid is valid, the volume changes by exactly what the new holes hold, and the solid read back from a STEP file has the same volume and surface. An edit that breaks through an outer edge or runs into a boss, a neighbouring hole or another feature is refused, and the previous model stays. Only plain through and blind holes can be edited: a pattern of counterbores is refused with that reason.
+
 ### Exchange and meshing
 
 Use **CAD → Import** for a STEP, BREP or editable `.mppcad` file. An imported solid is the base of a new feature sequence. The originating application’s construction history is unavailable. For a STEP file already open through the standard reader, choose *Edit a copy of the STEP source* in the CAD dock.

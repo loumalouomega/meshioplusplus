@@ -418,6 +418,10 @@ The C report carries `num_bspline`, `num_fillet`, `num_helical`, `num_variable_f
 
 When a scan is a turned or prismatic part, fitting its faces one by one is the long way round: [`profile_solid`](/profile_solid) builds the solid from a sketch that [`fit_curves`](/fit_curves) fitted to a section, by extrusion or revolution and then fillets, chamfers or a shell, through the same OpenCASCADE kernel, and [`deviation`](/deviation) compares it to the scan.
 
+## Holes and patterns
+
+`fit_cad` returns surfaces, not features. [`recognize_holes`](./recognize_holes.md) reads the drilled holes off the fitted skin and its solid, with their dimensions and the grids and bolt circles they make, and the desktop application [rebuilds a plate](./gui.md#editing-a-hole-pattern) from an edited pattern. Neither changes `fit_cad`'s result.
+
 ## Measured and parked
 
 Each of these was tried, or considered and left out, for a reason stated here, and says when it is worth measuring again.

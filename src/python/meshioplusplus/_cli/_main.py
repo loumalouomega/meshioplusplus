@@ -501,6 +501,12 @@ _VERBS = (
         add_args="add_constrain_args",
     ),
     _Verb(
+        "recognize-holes",
+        "_recognize_holes",
+        "recognize_holes_cmd",
+        "The holes of a fitted skin and the patterns they make",
+    ),
+    _Verb(
         "face-support",
         "_fit_cad_loop",
         "face_support_cmd",

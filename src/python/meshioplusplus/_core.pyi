@@ -380,6 +380,7 @@ __all__: list[str] = [
     "read_metadata",
     "read_provenance_lines",
     "reader_supports_options",
+    "recognize_holes",
     "reconstruct_surface",
     "rectangle",
     "reference_cells",
@@ -2831,6 +2832,13 @@ def read_provenance_lines(
     path: str, max_bytes: typing.SupportsInt | typing.SupportsIndex = 8192
 ) -> tuple[list[str], bool]: ...
 def reader_supports_options(format: str) -> bool: ...
+def recognize_holes(
+    skin: typing.Any,
+    solid: typing.Any = None,
+    tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    angle_tolerance: typing.SupportsFloat | typing.SupportsIndex = 1.0,
+    units: str = "",
+) -> dict: ...
 def reconstruct_surface(
     mesh: typing.Any,
     normals: str = "normals",

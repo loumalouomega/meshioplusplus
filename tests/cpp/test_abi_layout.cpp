@@ -157,6 +157,7 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/eigenmodes.hpp"
 #include "meshioplusplus/operations/geodesic.hpp"
 #include "meshioplusplus/operations/intrinsic_delaunay.hpp"
+#include "meshioplusplus/operations/recognize_holes.hpp"
 #include "meshioplusplus/operations/mesh_operator.hpp"
 #include "meshioplusplus/operations/streamlines.hpp"
 #include "meshioplusplus/operations/parameterize.hpp"
@@ -897,6 +898,10 @@ MIO_ABI_LAYOUT(meshioplusplus::Adjacency, 144, 8);
 MIO_ABI_LAYOUT(meshioplusplus::GeodesicOptions, 88, 8);
 MIO_ABI_LAYOUT(meshioplusplus::IntrinsicDelaunayOptions, 8, 8);
 MIO_ABI_LAYOUT(meshioplusplus::StreamlinesOptions, 112, 8);
+// ABI 50 (roadmap 17.5): recognize_holes.
+MIO_ABI_LAYOUT(meshioplusplus::RecognizeHolesOptions, 48, 8);
+MIO_ABI_LAYOUT(meshioplusplus::RecognizedHole, 176, 8);
+MIO_ABI_LAYOUT(meshioplusplus::HolePattern, 272, 8);
 MIO_ABI_LAYOUT(meshioplusplus::MeshOperatorOptions, 8, 4);
 // ABI 47 (roadmap 9.10.2): CoordinateOptions::mTargetCrs.
 MIO_ABI_LAYOUT(meshioplusplus::CoordinateOptions, 144, 8);

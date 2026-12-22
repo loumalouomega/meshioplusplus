@@ -143,6 +143,7 @@
 #include "meshioplusplus/operations/locate_points.hpp"
 #include "meshioplusplus/operations/mass_properties.hpp"
 #include "meshioplusplus/operations/point_normals.hpp"
+#include "meshioplusplus/operations/recognize_holes.hpp"
 #include "meshioplusplus/operations/reconstruct_surface.hpp"
 #include "meshioplusplus/operations/remesh_quads.hpp"
 #include "meshioplusplus/operations/cut.hpp"
@@ -482,6 +483,7 @@ int cmd_thicken(const std::vector<std::string>& rArgs);
 int cmd_hollow(const std::vector<std::string>& rArgs);
 int cmd_profile_solid(const std::vector<std::string>& rArgs);
 int cmd_constrain_primitives(const std::vector<std::string>& rArgs);
+int cmd_recognize_holes(const std::vector<std::string>& rArgs);
 int cmd_face_support(const std::vector<std::string>& rArgs);
 int cmd_fit_cad_iterate(const std::vector<std::string>& rArgs);
 int cmd_measure(const std::vector<std::string>& rArgs);

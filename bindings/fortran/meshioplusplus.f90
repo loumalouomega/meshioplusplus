@@ -87,6 +87,8 @@ module meshioplusplus
     public :: mio_clip, mio_clip_report
     public :: mio_offset_surface, mio_thicken, mio_hollow, mio_offset_report
     public :: mio_constrain_primitives, mio_constrain_primitives_report, mio_constrain_primitives_relation
+    public :: mio_recognize_holes, mio_recognize_holes_report, mio_hole, mio_hole_pattern
+    public :: mio_recognize_holes_hole, mio_recognize_holes_pattern
     public :: mio_face_support, mio_face_support_report, mio_fit_cad_iterate, mio_fit_cad_iterate_report
     public :: mio_profile_solid, mio_profile_solid_report
     public :: mio_deviation_regions, mio_deviation_regions_report, mio_deviation_region_info
@@ -2008,6 +2010,67 @@ module meshioplusplus
         integer(c_int64_t) :: num_unmet = 0
         real(c_double) :: face_tolerance = 0
         integer(c_int64_t) :: reserved(3) = 0
+    end type
+
+    !> Interop mirror of C `mio_recognize_holes_opts` (64 bytes; roadmap 17.5).
+    type, bind(c) :: mio_recognize_holes_opts_t
+        real(c_double) :: tolerance = 0
+        real(c_double) :: angle_tolerance_deg = 1
+        integer(c_int64_t) :: reserved(6) = 0
+    end type
+
+    !> Interop mirror of C `mio_recognize_holes_report` (64 bytes).
+    type, bind(c) :: mio_recognize_holes_report
+        integer(c_int64_t) :: num_holes = 0
+        integer(c_int64_t) :: num_classified = 0
+        integer(c_int64_t) :: num_patterns = 0
+        integer(c_int64_t) :: num_bosses = 0
+        real(c_double) :: tolerance = 0
+        integer(c_int64_t) :: reserved(3) = 0
+    end type
+
+    !> Interop mirror of C `mio_hole` (160 bytes). `kind` is 0 unclassified, 1
+    !> through, 2 blind, 3 counterbore; `reason` the C `mio_hole_reason`;
+    !> `support` -1 unknown, 0 measured, 1 partial, 2 inferred. `pattern` is
+    !> 1-based here, 0 for none.
+    type, bind(c) :: mio_hole
+        integer(c_int32_t) :: kind = 0
+        integer(c_int32_t) :: reason = 0
+        integer(c_int32_t) :: support = -1
+        integer(c_int32_t) :: through = 0
+        real(c_double) :: axis(3) = 0
+        real(c_double) :: centre(3) = 0
+        real(c_double) :: diameter = 0
+        real(c_double) :: depth = 0
+        real(c_double) :: residual = 0
+        integer(c_int64_t) :: pattern = 0
+        integer(c_int64_t) :: num_steps = 0
+        integer(c_int64_t) :: num_patches = 0
+        integer(c_int64_t) :: num_faces = 0
+        integer(c_int64_t) :: reserved(5) = 0
+    end type
+
+    !> Interop mirror of C `mio_hole_pattern` (256 bytes). `model` is 1 grid, 2
+    !> circle, 3 ambiguous (both explain the same holes).
+    type, bind(c) :: mio_hole_pattern
+        integer(c_int32_t) :: model = 0
+        integer(c_int32_t) :: reserved0 = 0
+        real(c_double) :: axis(3) = 0
+        real(c_double) :: diameter = 0
+        real(c_double) :: depth = 0
+        real(c_double) :: residual = 0
+        integer(c_int64_t) :: num_members = 0
+        integer(c_int64_t) :: num_missing = 0
+        integer(c_int64_t) :: num_outliers = 0
+        integer(c_int64_t) :: grid_count(2) = 0
+        real(c_double) :: grid_pitch(2) = 0
+        real(c_double) :: grid_origin(3) = 0
+        real(c_double) :: grid_direction(3) = 0
+        integer(c_int64_t) :: circle_count = 0
+        real(c_double) :: circle_radius = 0
+        real(c_double) :: circle_centre(3) = 0
+        real(c_double) :: circle_start(3) = 0
+        integer(c_int64_t) :: reserved(4) = 0
     end type
 
     !> Interop mirror of C `mio_face_support_opts` (64 bytes; roadmap 7.7.1).
@@ -5216,6 +5279,49 @@ module meshioplusplus
             integer(c_int64_t), intent(out) :: a, b
             integer(c_int32_t), intent(out) :: kind, forced
             real(c_double), intent(out) :: angle, dist
+            integer(c_int) :: st
+        end function
+
+        function c_mio_recognize_holes(skin, solid, opts, report) &
+                bind(c, name="mio_recognize_holes") result(out)
+            import :: c_ptr, mio_recognize_holes_opts_t, mio_recognize_holes_report
+            type(c_ptr), value :: skin, solid
+            type(mio_recognize_holes_opts_t), intent(in) :: opts
+            type(mio_recognize_holes_report), intent(out) :: report
+            type(c_ptr) :: out
+        end function
+
+        function c_mio_recognize_holes_hole(k, hole) &
+                bind(c, name="mio_recognize_holes_hole") result(st)
+            import :: c_int, c_int64_t, mio_hole
+            integer(c_int64_t), value :: k
+            type(mio_hole), intent(out) :: hole
+            integer(c_int) :: st
+        end function
+
+        function c_mio_recognize_holes_hole_lists(k, diameters, depths, patches, faces) &
+                bind(c, name="mio_recognize_holes_hole_lists") result(st)
+            import :: c_int, c_int64_t, c_double
+            integer(c_int64_t), value :: k
+            real(c_double), intent(inout) :: diameters(*), depths(*)
+            integer(c_int64_t), intent(inout) :: patches(*), faces(*)
+            integer(c_int) :: st
+        end function
+
+        function c_mio_recognize_holes_pattern(k, pattern) &
+                bind(c, name="mio_recognize_holes_pattern") result(st)
+            import :: c_int, c_int64_t, mio_hole_pattern
+            integer(c_int64_t), value :: k
+            type(mio_hole_pattern), intent(out) :: pattern
+            integer(c_int) :: st
+        end function
+
+        function c_mio_recognize_holes_pattern_lists(k, members, missing, o_holes, o_dist, o_sites) &
+                bind(c, name="mio_recognize_holes_pattern_lists") result(st)
+            import :: c_int, c_int64_t, c_double
+            integer(c_int64_t), value :: k
+            integer(c_int64_t), intent(inout) :: members(*), o_holes(*)
+            real(c_double), intent(inout) :: missing(*), o_dist(*), o_sites(*)
             integer(c_int) :: st
         end function
 
@@ -10317,6 +10423,97 @@ contains
         angle_deg = real(ang, real64)
         distance = real(dst, real64)
         forced = fc /= 0
+        if (present(stat)) stat = int(st)
+    end subroutine
+
+    !> The holes of a fit_primitives skin and the grids and bolt circles they
+    !> make (roadmap 17.5). `solid` is its fit_cad result. Read each hole with
+    !> mio_recognize_holes_hole and each pattern with
+    !> mio_recognize_holes_pattern (both 1-based).
+    function mio_recognize_holes(skin, solid, tolerance, angle_tolerance, report, stat, &
+                                 errmsg) result(out)
+        type(mio_mesh), intent(in) :: skin
+        type(mio_mesh), intent(in), optional :: solid
+        real(real64), intent(in), optional :: tolerance, angle_tolerance
+        type(mio_recognize_holes_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_recognize_holes_opts_t) :: opts
+        type(mio_recognize_holes_report) :: rep
+        type(mio_hole) :: h
+        type(mio_hole_pattern) :: p
+        type(c_ptr) :: solid_ptr
+        if (c_sizeof(opts) /= 64_c_size_t .or. c_sizeof(rep) /= 64_c_size_t .or. &
+            c_sizeof(h) /= 160_c_size_t .or. c_sizeof(p) /= 256_c_size_t) then
+            write (error_unit, '(a)') 'meshio++: recognize_holes layout mismatch'
+            error stop 1
+        end if
+        if (present(tolerance)) opts%tolerance = real(tolerance, c_double)
+        if (present(angle_tolerance)) opts%angle_tolerance_deg = real(angle_tolerance, c_double)
+        solid_ptr = c_null_ptr
+        if (present(solid)) solid_ptr = solid%handle
+        out%handle = c_mio_recognize_holes(skin%handle, solid_ptr, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('recognize_holes', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> The k-th (1-based) hole of the last mio_recognize_holes: `diameters` and
+    !> `depths` of its steps from the opening inwards, its segment:patch labels
+    !> and its fit_cad:face numbers.
+    subroutine mio_recognize_holes_hole(k, hole, diameters, depths, patches, faces, stat)
+        integer(int64), intent(in) :: k
+        type(mio_hole), intent(out) :: hole
+        real(real64), allocatable, intent(out), optional :: diameters(:), depths(:)
+        integer(int64), allocatable, intent(out), optional :: patches(:), faces(:)
+        integer, intent(out), optional :: stat
+        real(c_double), allocatable :: di(:), de(:)
+        integer(c_int64_t), allocatable :: pa(:), fa(:)
+        integer(c_int) :: st
+        st = c_mio_recognize_holes_hole(int(k - 1_int64, c_int64_t), hole)
+        if (st == 0) then
+            hole%pattern = hole%pattern + 1_c_int64_t
+            allocate (di(hole%num_steps), de(hole%num_steps))
+            allocate (pa(hole%num_patches), fa(hole%num_faces))
+            st = c_mio_recognize_holes_hole_lists(int(k - 1_int64, c_int64_t), di, de, pa, fa)
+            if (present(diameters)) diameters = real(di, real64)
+            if (present(depths)) depths = real(de, real64)
+            if (present(patches)) patches = int(pa, int64)
+            if (present(faces)) faces = int(fa, int64)
+        end if
+        if (present(stat)) stat = int(st)
+    end subroutine
+
+    !> The k-th (1-based) pattern of the last mio_recognize_holes: its
+    !> `members` (1-based holes, by site), the 3 x n `missing` sites, and the
+    !> holes beside an empty site with their distances and those sites.
+    subroutine mio_recognize_holes_pattern(k, pattern, members, missing, outlier_holes, &
+                                           outlier_distances, outlier_sites, stat)
+        integer(int64), intent(in) :: k
+        type(mio_hole_pattern), intent(out) :: pattern
+        integer(int64), allocatable, intent(out), optional :: members(:), outlier_holes(:)
+        real(real64), allocatable, intent(out), optional :: missing(:, :), outlier_distances(:)
+        real(real64), allocatable, intent(out), optional :: outlier_sites(:, :)
+        integer, intent(out), optional :: stat
+        integer(c_int64_t), allocatable :: me(:), oh(:)
+        real(c_double), allocatable :: mi(:, :), od(:), os(:, :)
+        integer(c_int) :: st
+        st = c_mio_recognize_holes_pattern(int(k - 1_int64, c_int64_t), pattern)
+        if (st == 0) then
+            allocate (me(pattern%num_members), oh(pattern%num_outliers))
+            allocate (mi(3, pattern%num_missing), od(pattern%num_outliers))
+            allocate (os(3, pattern%num_outliers))
+            st = c_mio_recognize_holes_pattern_lists(int(k - 1_int64, c_int64_t), me, mi, oh, od, os)
+            if (present(members)) members = int(me, int64) + 1_int64
+            if (present(missing)) missing = real(mi, real64)
+            if (present(outlier_holes)) outlier_holes = int(oh, int64) + 1_int64
+            if (present(outlier_distances)) outlier_distances = real(od, real64)
+            if (present(outlier_sites)) outlier_sites = real(os, real64)
+        end if
         if (present(stat)) stat = int(st)
     end subroutine
 

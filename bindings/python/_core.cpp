@@ -211,6 +211,7 @@
 #include "meshioplusplus/operations/locate_points.hpp"
 #include "meshioplusplus/operations/mass_properties.hpp"
 #include "meshioplusplus/operations/point_normals.hpp"
+#include "meshioplusplus/operations/recognize_holes.hpp"
 #include "meshioplusplus/operations/reconstruct_surface.hpp"
 #include "meshioplusplus/operations/remesh_quads.hpp"
 #include "meshioplusplus/operations/cut.hpp"
@@ -3710,6 +3711,102 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("solid"), py::arg("scan"), py::arg("tolerance") = 0.0,
         py::arg("measured_share") = 0.9, py::arg("inferred_share") = 0.1,
         py::arg("hole_data") = "repair:hole");
+
+    // Roadmap 17.5: the holes of a fitted skin and the patterns they make.
+    m.def(
+        "recognize_holes",
+        [](py::object pyskin, py::object pysolid, double tolerance, double angle_tolerance,
+           const std::string& units) {
+            meshioplusplus_py::PyMeshRefs refs;
+            meshioplusplus::Mesh skin = meshioplusplus_py::py_to_mesh(pyskin, refs, true, true);
+            meshioplusplus::RecognizeHolesOptions o;
+            o.mTolerance = tolerance;
+            o.mAngleToleranceDeg = angle_tolerance;
+            o.mUnits = units;
+            meshioplusplus::RecognizeHolesResult r;
+            if (pysolid.is_none()) {
+                r = core_nogil([&] { return meshioplusplus::recognize_holes(skin, o); });
+            } else {
+                meshioplusplus::Mesh solid =
+                    meshioplusplus_py::py_to_mesh(pysolid, refs, true, true);
+                r = core_nogil([&] { return meshioplusplus::recognize_holes(skin, solid, o); });
+            }
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
+            py::list holes;
+            for (const auto& r_hole : r.mHoles) {
+                py::dict d;
+                d["kind"] = meshioplusplus::hole_kind_name(r_hole.mKind);
+                d["reason"] = meshioplusplus::hole_reason_name(r_hole.mReason);
+                d["through"] = r_hole.mThrough;
+                d["axis"] = r_hole.mAxis;
+                d["centre"] = r_hole.mCentre;
+                d["diameter"] = r_hole.mDiameter;
+                d["depth"] = r_hole.mDepth;
+                py::list steps;
+                for (const auto& r_step : r_hole.mSteps) {
+                    py::dict s;
+                    s["diameter"] = r_step.mDiameter;
+                    s["depth"] = r_step.mDepth;
+                    steps.append(s);
+                }
+                d["steps"] = steps;
+                d["residual"] = r_hole.mResidual;
+                d["support"] = meshioplusplus::hole_support_name(r_hole.mSupport);
+                d["pattern"] = r_hole.mPattern;
+                d["patches"] = r_hole.mPatches;
+                d["faces"] = r_hole.mFaces;
+                holes.append(d);
+            }
+            out["holes"] = holes;
+            py::list patterns;
+            for (const auto& r_pat : r.mPatterns) {
+                py::dict d;
+                d["model"] = meshioplusplus::hole_pattern_model_name(r_pat.mModel);
+                d["axis"] = r_pat.mAxis;
+                d["diameter"] = r_pat.mDiameter;
+                d["depth"] = r_pat.mDepth;
+                d["residual"] = r_pat.mResidual;
+                d["members"] = r_pat.mMembers;
+                d["missing"] = r_pat.mMissing;
+                py::list outliers;
+                for (const auto& r_out : r_pat.mOutliers) {
+                    py::dict q;
+                    q["hole"] = r_out.mHole;
+                    q["distance"] = r_out.mDistance;
+                    q["site"] = r_out.mSite;
+                    outliers.append(q);
+                }
+                d["outliers"] = outliers;
+                d["grid"] = py::none();
+                if (r_pat.mModel != meshioplusplus::HolePatternModel::Circle) {
+                    py::dict g;
+                    g["count"] = r_pat.mGridCount;
+                    g["pitch"] = r_pat.mGridPitch;
+                    g["origin"] = r_pat.mGridOrigin;
+                    g["direction"] = r_pat.mGridDirection;
+                    d["grid"] = g;
+                }
+                d["circle"] = py::none();
+                if (r_pat.mModel != meshioplusplus::HolePatternModel::Grid) {
+                    py::dict c;
+                    c["count"] = r_pat.mCircleCount;
+                    c["radius"] = r_pat.mCircleRadius;
+                    c["centre"] = r_pat.mCircleCentre;
+                    c["start"] = r_pat.mCircleStart;
+                    d["circle"] = c;
+                }
+                patterns.append(d);
+            }
+            out["patterns"] = patterns;
+            out["num_classified"] = r.mNumClassified;
+            out["num_bosses"] = r.mNumBosses;
+            out["tolerance"] = r.mTolerance;
+            out["units"] = r.mUnits;
+            return out;
+        },
+        py::arg("skin"), py::arg("solid") = py::none(), py::arg("tolerance") = 0.0,
+        py::arg("angle_tolerance") = 1.0, py::arg("units") = "");
 
     // Roadmap 7.7.2: segment, fit and build in rounds towards a target.
     m.def(

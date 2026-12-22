@@ -146,6 +146,9 @@
             "$ref": "#/$defs/FaceSupport"
           },
           {
+            "$ref": "#/$defs/RecognizeHoles"
+          },
+          {
             "$ref": "#/$defs/FitCadIterate"
           },
           {
@@ -2471,6 +2474,45 @@
           "Op": "FaceSupport",
           "Tolerance": 0.0,
           "MeasuredShare": 0.9
+        }
+      ]
+    },
+    "RecognizeHoles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "RecognizeHoles"
+        },
+        "Solid": {
+          "type": "string",
+          "default": "",
+          "description": "Path of the fit_cad result of this skin."
+        },
+        "Tolerance": {
+          "type": "number",
+          "default": 0.0,
+          "description": "Geometric tolerance."
+        },
+        "AngleTolerance": {
+          "type": "number",
+          "default": 1.0,
+          "description": "Largest angle between parallel directions, in degrees."
+        },
+        "Units": {
+          "type": "string",
+          "default": "",
+          "description": "Name of the mesh's length unit."
+        }
+      },
+      "description": "the holes of the current fitted skin and the grids and bolt circles they make (recognising holes); counters NumHoles, NumClassified, NumPatterns, NumBosses",
+      "examples": [
+        {
+          "Op": "RecognizeHoles",
+          "AngleTolerance": 1.0
         }
       ]
     },

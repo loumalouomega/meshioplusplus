@@ -855,6 +855,9 @@ class MainWindow(QMainWindow):
                 lambda checked=False, t=tool: self.cad_dock.choose(t),
             )
         command(
+            "cad_holes", "Recover hole pattern...", self.cad_dock.recover_holes
+        ).setIconText("Recover")
+        command(
             "cad_surface",
             "Detach CAD surface",
             lambda: self.run_command("session.cad_surface()"),

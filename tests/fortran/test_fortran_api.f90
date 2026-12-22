@@ -3253,6 +3253,64 @@ contains
                     marked = mio_profile_solid(sq, 'extrude:1', stat=ierr)
                     call check(ierr /= 0, 'profile_solid needs a sketch')
                 end block
+                block
+                    ! Roadmap 17.5: three tubes in a row, each a hole in a boss.
+                    type(mio_mesh) :: tubes, tube_seg, tube_fit, marked
+                    type(mio_recognize_holes_report) :: hrep
+                    type(mio_hole) :: hole
+                    type(mio_hole_pattern) :: pat
+                    real(real64) :: tp(3, 288), ang, rad
+                    real(real64), allocatable :: di(:), de(:)
+                    integer(int64) :: tq(4, 288), a0, a1
+                    integer(int64), allocatable :: members(:), patches(:)
+                    integer :: t, ring, k
+                    do t = 0, 2
+                        do ring = 0, 3
+                            do k = 0, 23
+                                ang = 2.0_real64 * acos(-1.0_real64) * k / 24.0_real64
+                                rad = merge(2.0_real64, 3.0_real64, mod(ring, 2) == 0)
+                                tp(:, 96 * t + 24 * ring + k + 1) = [10.0_real64 * t + rad * cos(ang), &
+                                    rad * sin(ang), merge(0.0_real64, 4.0_real64, ring < 2)]
+                            end do
+                        end do
+                        do k = 0, 23
+                            a0 = 96 * t + k + 1
+                            a1 = 96 * t + mod(k + 1, 24) + 1
+                            tq(:, 96 * t + 4 * k + 1) = [a0 + 24, a1 + 24, a1 + 72, a0 + 72]
+                            tq(:, 96 * t + 4 * k + 2) = [a0, a0 + 48, a1 + 48, a1]
+                            tq(:, 96 * t + 4 * k + 3) = [a0 + 48, a0 + 72, a1 + 72, a1 + 48]
+                            tq(:, 96 * t + 4 * k + 4) = [a0, a1, a1 + 24, a0 + 24]
+                        end do
+                    end do
+                    call tubes%create()
+                    call tubes%set_points(tp)
+                    call tubes%add_cell_block('quad', tq)
+                    marked = mio_recognize_holes(tubes, stat=ierr)
+                    call check(ierr /= 0, 'recognize_holes needs a fitted skin')
+                    tube_seg = tubes%segment(stat=ierr)
+                    call check(ierr == 0, 'segment splits the tubes')
+                    tube_fit = tube_seg%fit_primitives(stat=ierr)
+                    call check(ierr == 0, 'fit_primitives fits the tubes')
+                    marked = mio_recognize_holes(tube_fit, report=hrep, stat=ierr)
+                    call check(ierr == 0 .and. hrep%num_holes == 3_int64 .and. &
+                               hrep%num_bosses == 3_int64 .and. hrep%num_patterns == 1_int64, &
+                               'recognize_holes finds three holes in a row')
+                    call mio_recognize_holes_hole(2_int64, hole, di, de, patches, stat=ierr)
+                    call check(ierr == 0 .and. hole%kind == 1 .and. hole%pattern == 1_int64 .and. &
+                               size(patches) == 1 .and. abs(di(1) - 4.0_real64) < 1e-6_real64 .and. &
+                               abs(hole%centre(1) - 10.0_real64) < 1e-6_real64, &
+                               'the second hole is a through hole at x = 10')
+                    call mio_recognize_holes_pattern(1_int64, pat, members, stat=ierr)
+                    call check(ierr == 0 .and. pat%model == 1 .and. pat%grid_count(1) == 3_int64 &
+                               .and. all(members == [1_int64, 2_int64, 3_int64]), &
+                               'the pattern is a row of three')
+                    call mio_recognize_holes_hole(4_int64, hole, stat=ierr)
+                    call check(ierr /= 0, 'a hole out of range is refused')
+                    call marked%free()
+                    call tube_fit%free()
+                    call tube_seg%free()
+                    call tubes%free()
+                end block
             end block
         end block
         block

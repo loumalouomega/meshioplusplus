@@ -2152,6 +2152,35 @@ end
     close(it.mesh)
     @test_throws ArgumentError fit_cad_iterate(cube; part_class="plastic")
     @test_throws MeshioError constrain_primitives(cube)
+    # recognize_holes (roadmap 17.5): three tubes in a row.
+    tube_pts = zeros(3, 288)
+    tube_quads = zeros(Int64, 4, 288)
+    for t in 0:2, k in 0:23
+        for ring in 0:3
+            a, r = 2pi * k / 24, iseven(ring) ? 2.0 : 3.0
+            tube_pts[:, 96t + 24ring + k + 1] = [10t + r * cos(a), r * sin(a), ring < 2 ? 0.0 : 4.0]
+        end
+        a, a1 = 96t + k + 1, 96t + (k + 1) % 24 + 1
+        tube_quads[:, 96t + 4k + 1] = [a + 24, a1 + 24, a1 + 72, a + 72]
+        tube_quads[:, 96t + 4k + 2] = [a, a + 48, a1 + 48, a1]
+        tube_quads[:, 96t + 4k + 3] = [a + 48, a + 72, a1 + 72, a1 + 48]
+        tube_quads[:, 96t + 4k + 4] = [a, a1, a1 + 24, a + 24]
+    end
+    tubes = Mesh()
+    set_points!(tubes, tube_pts)
+    add_cell_block!(tubes, "quad", tube_quads)
+    tube_seg = segment(tubes)
+    tube_fit = fit_primitives(tube_seg.mesh)
+    rh = recognize_holes(tube_fit.mesh)
+    @test length(rh.holes) == 3 && rh.num_classified == 3 && rh.num_bosses == 3
+    @test all(h -> h.kind == "through" && h.pattern == 1, rh.holes)
+    @test isapprox(rh.holes[2].centre[1], 10.0; atol=1e-6)
+    @test isapprox(rh.holes[2].steps[1].diameter, 4.0; atol=1e-6)
+    @test length(rh.patterns) == 1 && rh.patterns[1].model == "grid"
+    @test rh.patterns[1].members == [1, 2, 3] && rh.patterns[1].circle === nothing
+    @test rh.patterns[1].grid.count == (3, 1)
+    @test_throws MeshioError recognize_holes(tubes)
+    foreach(close, (rh.mesh, tube_fit.mesh, tube_seg.mesh, tubes))
     @test_throws MeshioError profile_solid(cube, "extrude:1")
     ms = measure(cube, """{"elements": [
         {"name": "A", "fit": "plane", "seeds": [[0.5, 0.5, 0.0]]},

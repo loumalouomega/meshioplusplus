@@ -539,6 +539,83 @@ function constrain_primitives(m::Mesh; face_tolerance::Real=0.0, angle_tolerance
      face_tolerance=r.face_tolerance, relations=relations, unmet=unmet)
 end
 
+const _HOLE_KINDS = ("unclassified", "through", "blind", "counterbore")
+const _HOLE_REASONS = ("", "open_boundary", "ambiguous_wall", "partial_wall", "interrupted_wall",
+                       "demoted_wall", "demoted_neighbour", "non_planar_rim", "oblique_rim",
+                       "floor_features", "inferred_face", "undercut", "enclosed")
+const _HOLE_SUPPORTS = ("unknown", "measured", "partial", "inferred")
+const _HOLE_MODELS = ("grid", "circle", "ambiguous")
+
+function _recognized_hole(k)
+    ref = Ref{_CHole}()
+    _check(ccall(_sym(:mio_recognize_holes_hole), Cint, (Int64, Ref{_CHole}), k, ref))
+    h = ref[]
+    diameters = Vector{Float64}(undef, h.num_steps)
+    depths = Vector{Float64}(undef, h.num_steps)
+    patches = Vector{Int64}(undef, h.num_patches)
+    faces = Vector{Int64}(undef, h.num_faces)
+    _check(ccall(_sym(:mio_recognize_holes_hole_lists), Cint,
+                        (Int64, Ptr{Cdouble}, Ptr{Cdouble}, Ptr{Int64}, Ptr{Int64}),
+                        k, diameters, depths, patches, faces))
+    (; kind=_HOLE_KINDS[h.kind + 1], reason=_HOLE_REASONS[h.reason + 1], through=h.through != 0,
+     axis=collect(h.axis), centre=collect(h.centre), diameter=h.diameter, depth=h.depth,
+     steps=[(; diameter=d, depth=e) for (d, e) in zip(diameters, depths)], residual=h.residual,
+     support=_HOLE_SUPPORTS[h.support + 2], pattern=Int(h.pattern) + 1, patches=patches,
+     faces=faces)
+end
+
+function _recognized_pattern(k)
+    ref = Ref{_CHolePattern}()
+    _check(ccall(_sym(:mio_recognize_holes_pattern), Cint, (Int64, Ref{_CHolePattern}),
+                        k, ref))
+    p = ref[]
+    members = Vector{Int64}(undef, p.num_members)
+    missing_sites = Matrix{Float64}(undef, 3, p.num_missing)
+    holes = Vector{Int64}(undef, p.num_outliers)
+    distances = Vector{Float64}(undef, p.num_outliers)
+    sites = Matrix{Float64}(undef, 3, p.num_outliers)
+    _check(ccall(_sym(:mio_recognize_holes_pattern_lists), Cint,
+                        (Int64, Ptr{Int64}, Ptr{Cdouble}, Ptr{Int64}, Ptr{Cdouble}, Ptr{Cdouble}),
+                        k, members, missing_sites, holes, distances, sites))
+    grid = p.grid_count[1] == 0 ? nothing :
+           (; count=p.grid_count, pitch=p.grid_pitch, origin=collect(p.grid_origin),
+            direction=collect(p.grid_direction))
+    circle = p.circle_count == 0 ? nothing :
+             (; count=Int(p.circle_count), radius=p.circle_radius,
+              centre=collect(p.circle_centre), start=collect(p.circle_start))
+    (; model=_HOLE_MODELS[p.model], axis=collect(p.axis), diameter=p.diameter, depth=p.depth,
+     residual=p.residual, members=members .+ 1, missing_sites=missing_sites,
+     outliers=[(; hole=Int(holes[i]) + 1, distance=distances[i], site=sites[:, i])
+               for i in eachindex(holes)], grid=grid, circle=circle)
+end
+
+"""
+    recognize_holes(skin; solid=nothing, tolerance=0.0, angle_tolerance=1.0)
+        -> (; mesh, holes, patterns, num_classified, num_bosses, tolerance)
+
+The holes of a `fit_primitives` skin and the grids and bolt circles they make
+(roadmap 17.5); `solid` is its `fit_cad` result. `holes` are named tuples
+`(; kind, reason, through, axis, centre, diameter, depth, steps, residual,
+support, pattern, patches, faces)` with a 1-based `pattern` (0: none), and
+`patterns` `(; model, axis, diameter, depth, residual, members, missing_sites,
+outliers, grid, circle)` with 1-based `members`. The mesh's `hole:id` and
+`hole:pattern` cell data stay 0-based, -1 for none. See
+`doc/recognize_holes.md`.
+"""
+function recognize_holes(skin::Mesh; solid::Union{Mesh,Nothing}=nothing, tolerance::Real=0.0,
+                         angle_tolerance::Real=1.0)
+    rep = Ref{_CRecognizeHolesReport}()
+    opts = _CRecognizeHolesOpts(Cdouble(tolerance), Cdouble(angle_tolerance), (0, 0, 0, 0, 0, 0))
+    ptr = ccall(_sym(:mio_recognize_holes), Ptr{Cvoid},
+                (Ptr{Cvoid}, Ptr{Cvoid}, Ref{_CRecognizeHolesOpts}, Ref{_CRecognizeHolesReport}),
+                _handle(skin), solid === nothing ? C_NULL : _handle(solid), Ref(opts), rep)
+    out = Mesh(_check_ptr(ptr))
+    r = rep[]
+    (mesh=out, holes=[_recognized_hole(k) for k in 0:r.num_holes-1],
+     patterns=[_recognized_pattern(k) for k in 0:r.num_patterns-1],
+     num_classified=Int(r.num_classified), num_bosses=Int(r.num_bosses), tolerance=r.tolerance)
+end
+
 """
     face_support(solid, scan; tolerance=0.0, measured_share=0.9, inferred_share=0.1,
                  hole_data="repair:hole")

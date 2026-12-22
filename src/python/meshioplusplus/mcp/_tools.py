@@ -182,11 +182,9 @@ from .. import points_to_ip as _points_to_ip_op
 from .. import poly_to_tet, power_spectrum, prepare_metric
 from .. import profile_solid as _profile_solid_op
 from .. import profile_solid_providers as _profile_solid_providers
+from .. import project_to_cad, proximity_graph, read, read_metadata
+from .. import recognize_holes as _recognize_holes_op
 from .. import (
-    project_to_cad,
-    proximity_graph,
-    read,
-    read_metadata,
     reconstruct_surface,
     rectangle,
     reference_cells,
@@ -2140,6 +2138,30 @@ def tool_face_support(
         measured_share=float(measured_share),
         inferred_share=float(inferred_share),
         hole_data=hole_data,
+        return_report=True,
+    )
+    if output_path:
+        report["output_path"] = _store(out, output_path, output_format)
+    return _json_safe(report)
+
+
+def tool_recognize_holes(
+    input_path,
+    solid_path=None,
+    output_path=None,
+    tolerance=0.0,
+    angle_tolerance=1.0,
+    units="",
+    input_format=None,
+    output_format=None,
+):
+    """The holes of a fitted skin and the patterns they make."""
+    out, report = _recognize_holes_op(
+        _load(input_path, input_format),
+        _load(solid_path, input_format) if solid_path else None,
+        tolerance=float(tolerance),
+        angle_tolerance=float(angle_tolerance),
+        units=units,
         return_report=True,
     )
     if output_path:
@@ -9107,6 +9129,14 @@ TOOL_REGISTRY = OrderedDict(
         (
             "face_support",
             {"fn": tool_face_support, "wraps": ("face_support",), "gated": None},
+        ),
+        (
+            "recognize_holes",
+            {
+                "fn": tool_recognize_holes,
+                "wraps": ("recognize_holes",),
+                "gated": None,
+            },
         ),
         (
             "fit_cad_iterate",

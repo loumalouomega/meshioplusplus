@@ -358,6 +358,13 @@ OP_TABLE = {
         "InferredShare",
         "HoleData",
     ),
+    # The holes of a fitted skin and the patterns they make (roadmap 17.5).
+    "RecognizeHoles": (
+        "Solid",
+        "Tolerance",
+        "AngleTolerance",
+        "Units",
+    ),
     # Segment, fit and build a solid in rounds towards a target (roadmap 7.7.2).
     "FitCadIterate": (
         "Step",
@@ -1552,6 +1559,12 @@ KEY_DEFAULTS = {
         ("MeasuredShare", "number", 0.9),
         ("InferredShare", "number", 0.1),
         ("HoleData", "text", "repair:hole"),
+    ),
+    "RecognizeHoles": (
+        ("Solid", "text", ""),
+        ("Tolerance", "number", 0.0),
+        ("AngleTolerance", "number", 1.0),
+        ("Units", "text", ""),
     ),
     "FitCadIterate": (
         ("Step", "text", ""),

@@ -88,7 +88,7 @@ eprintln!("{err}"); // includes status code and mio_last_error() detail
 - **Selective reads and metadata:** `ReadMetadata::open` inspects counts, bounds, and arrays without loading coordinates; `ReadOptions` and `WriteOptions` configure binary encoding, compression, time steps, and selective array/block reads via `read_ex` and `write_ex`.
 - **Transient series:** `XdmfSeriesWriter` and `ExodusSeriesWriter` write fixed-grid time series (`write_points_cells`, `write_data`, `finalize`), and `Sequence::open` reads multi-file or multi-step sequences.
 - **Spatial queries:** `SurfaceQuery::new` builds a reusable BVH over a triangulated surface for `closest_points` and `cast_rays`.
-- **Operations:** the `meshioplusplus::ops` module wraps core mesh generation and operations (`grid`, `stats`, `extract_surface`, `attach_quality`, `clean`, `merge`, `diff`, `refine`, `reorder`, `partition`, `clip`, `slice`, `split`, `mesh_operator`, `geodesic_distance`, `intrinsic_delaunay`). See [intrinsic Delaunay](./intrinsic_delaunay.md) for the option these operators take.
+- **Operations:** the `meshioplusplus::ops` module wraps core mesh generation and operations (`grid`, `stats`, `extract_surface`, `attach_quality`, `clean`, `merge`, `diff`, `refine`, `reorder`, `partition`, `clip`, `slice`, `split`, `mesh_operator`, `geodesic_distance`, `intrinsic_delaunay`, `segment`, `fit_primitives`, [`recognize_holes`](./recognize_holes.md)). See [intrinsic Delaunay](./intrinsic_delaunay.md) for the option these operators take.
 
 ## Documented gaps and raw FFI escape hatch
 

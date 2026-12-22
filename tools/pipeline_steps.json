@@ -2081,6 +2081,43 @@
       ]
     },
     {
+      "op": "RecognizeHoles",
+      "note": "The holes of a fitted skin and the patterns they make (roadmap 17.5).",
+      "keys": [
+        {
+          "name": "Solid",
+          "kind": "text",
+          "default": "",
+          "description": "Path of the fit_cad result of this skin."
+        },
+        {
+          "name": "Tolerance",
+          "kind": "number",
+          "default": 0.0,
+          "description": "Geometric tolerance."
+        },
+        {
+          "name": "AngleTolerance",
+          "kind": "number",
+          "default": 1.0,
+          "description": "Largest angle between parallel directions, in degrees."
+        },
+        {
+          "name": "Units",
+          "kind": "text",
+          "default": "",
+          "description": "Name of the mesh's length unit."
+        }
+      ],
+      "description": "the holes of the current fitted skin and the grids and bolt circles they make (recognising holes); counters NumHoles, NumClassified, NumPatterns, NumBosses",
+      "examples": [
+        {
+          "Op": "RecognizeHoles",
+          "AngleTolerance": 1.0
+        }
+      ]
+    },
+    {
       "op": "FitCadIterate",
       "note": "Segment, fit and build a solid in rounds towards a target (roadmap 7.7.2).",
       "keys": [

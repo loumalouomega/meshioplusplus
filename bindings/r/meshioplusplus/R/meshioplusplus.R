@@ -1638,6 +1638,44 @@ mio_constrain_primitives <- function(mesh, face_tolerance = 0, angle_tolerance =
        face_tolerance = r$face_tolerance, relations = rel, unmet = unmet)
 }
 
+#' The holes of a fitted skin and the patterns they make
+#'
+#' Read the drilled holes off a `mio_fit_primitives` skin (through, blind,
+#' counterbore, or unclassified with a reason) and the rectangular grids, rows
+#' and bolt circles they make (roadmap 17.5). See `doc/recognize_holes.md`.
+#'
+#' @param skin A fitted skin.
+#' @param solid Its `mio_fit_cad` re-mesh (`NULL`: none), which says which
+#'   patches became faces.
+#' @param tolerance A distance in the mesh's units (`0`: three times the
+#'   largest patch tolerance).
+#' @param angle_tolerance Directions this close, in degrees, are parallel.
+#' @return A list: `mesh` (the skin with `hole:id`, `hole:kind` and
+#'   `hole:pattern`), `holes`, `patterns`, `num_classified`, `num_bosses` and
+#'   `tolerance`. A hole's `pattern` and a pattern's `members` are 1-based
+#'   (`0`: no pattern).
+#' @export
+mio_recognize_holes <- function(skin, solid = NULL, tolerance = 0, angle_tolerance = 1) {
+  r <- .Call(R_mio_recognize_holes, skin, solid, as.numeric(tolerance),
+             as.numeric(angle_tolerance))
+  kinds <- c("unclassified", "through", "blind", "counterbore")
+  reasons <- c("", "open_boundary", "ambiguous_wall", "partial_wall", "interrupted_wall",
+               "demoted_wall", "demoted_neighbour", "non_planar_rim", "oblique_rim",
+               "floor_features", "inferred_face", "undercut", "enclosed")
+  r$holes <- lapply(r$holes, function(h) {
+    h$kind <- kinds[h$kind + 1]
+    h$reason <- reasons[h$reason + 1]
+    h$support <- c("unknown", "measured", "partial", "inferred")[h$support + 2]
+    h$through <- h$through != 0
+    h
+  })
+  r$patterns <- lapply(r$patterns, function(p) {
+    p$model <- c("grid", "circle", "ambiguous")[p$model]
+    p
+  })
+  r
+}
+
 #' The scan's support of each face of a fitted solid
 #'
 #' Class each face of a `mio_fit_cad` re-mesh as measured, partial or inferred

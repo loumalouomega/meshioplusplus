@@ -3271,6 +3271,50 @@ export interface MeshioPlusPlusModule {
     unmet: Array<[number, number, string]>;
   };
 
+  /**
+   * The holes of a fitted skin and the grids and bolt circles they make
+   * (roadmap 17.5). `solid` is the skin's `fitCad` mesh; `tolerance` 0 takes
+   * three times the largest patch tolerance; `angleTolerance` is in degrees.
+   * See doc/recognize_holes.md.
+   */
+  recognizeHoles(
+    skin: Mesh,
+    options?: { solid?: Mesh; tolerance?: number; angleTolerance?: number; units?: string },
+  ): {
+    mesh: Mesh;
+    holes: Array<{
+      kind: 'unclassified' | 'through' | 'blind' | 'counterbore';
+      reason: string;
+      through: boolean;
+      axis: number[];
+      centre: number[];
+      diameter: number;
+      depth: number;
+      steps: Array<{ diameter: number; depth: number }>;
+      residual: number;
+      support: 'unknown' | 'measured' | 'partial' | 'inferred';
+      pattern: number;
+      patches: number[];
+      faces: number[];
+    }>;
+    patterns: Array<{
+      model: 'grid' | 'circle' | 'ambiguous';
+      axis: number[];
+      diameter: number;
+      depth: number;
+      residual: number;
+      members: number[];
+      missing: number[][];
+      outliers: Array<{ hole: number; distance: number; site: number[] }>;
+      grid: { count: number[]; pitch: number[]; origin: number[]; direction: number[] } | null;
+      circle: { count: number; radius: number; centre: number[]; start: number[] } | null;
+    }>;
+    numClassified: number;
+    numBosses: number;
+    tolerance: number;
+    units: string;
+  };
+
   /** The scan's support of each face of a `fit_cad` solid (roadmap 7.7.1). */
   faceSupport(
     solid: Mesh,

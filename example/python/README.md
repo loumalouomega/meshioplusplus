@@ -97,6 +97,7 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled
 | [`97_desktop_section_loads.ipynb`](97_desktop_section_loads.ipynb) | Integrate a loaded bar, draw section diagrams and verify equilibrium. Requires the `gui` extra and PyVista. |
 | [`98_desktop_field_units.ipynb`](98_desktop_field_units.ipynb) | Compare a rotated stress tensor in kPa with a reference in MPa. Requires the `gui` extra and PyVista. |
 | [`99_intrinsic_delaunay.ipynb`](99_intrinsic_delaunay.ipynb) | Flip the edges of a needle-meshed cylinder in its own metric, and recover the geodesic distances and Laplacian eigenvalues of well-shaped triangles on the same points. |
+| [`100_hole_patterns.ipynb`](100_hole_patterns.ipynb) | Recognise the holes of a fitted plate and the grid and bolt circle they make, with a displaced hole as an outlier, then re-drill the circle at another diameter. The last step requires the `gui` and `cad` extras. |
 
 See [`../cpp/`](../cpp/) for the same tour written directly against the **C++ core** (no Python), running on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) Jupyter kernel.
 

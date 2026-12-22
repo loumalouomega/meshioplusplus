@@ -126,6 +126,160 @@ int cmd_constrain_primitives(const std::vector<std::string>& rArgs) {
     return 0;
 }
 
+namespace {
+
+// The report of recognize-holes, in the Python API's shape.
+template <class TList>
+void cli_json_numbers(meshioplusplus::cli::JsonOut& rJson, const char* pKey, const TList& rList) {
+    rJson.Key(pKey);
+    rJson.BeginArray();
+    for (const auto v : rList) {
+        if constexpr (std::is_floating_point_v<std::decay_t<decltype(v)>>)
+            rJson.Number(v);
+        else
+            rJson.Int(v);
+    }
+    rJson.EndArray();
+}
+
+void cli_holes_json(meshioplusplus::cli::JsonOut& rJson,
+                    const meshioplusplus::RecognizeHolesResult& rR) {
+    rJson.BeginObject();
+    rJson.Key("holes");
+    rJson.BeginArray();
+    for (const meshioplusplus::RecognizedHole& r_hole : rR.mHoles) {
+        rJson.BeginObject();
+        rJson.Field("kind", hole_kind_name(r_hole.mKind));
+        rJson.Field("reason", hole_reason_name(r_hole.mReason));
+        rJson.Field("through", r_hole.mThrough);
+        cli_json_numbers(rJson, "axis", r_hole.mAxis);
+        cli_json_numbers(rJson, "centre", r_hole.mCentre);
+        rJson.Field("diameter", r_hole.mDiameter);
+        rJson.Field("depth", r_hole.mDepth);
+        rJson.Key("steps");
+        rJson.BeginArray();
+        for (const meshioplusplus::HoleStep& r_step : r_hole.mSteps) {
+            rJson.BeginObject();
+            rJson.Field("diameter", r_step.mDiameter);
+            rJson.Field("depth", r_step.mDepth);
+            rJson.EndObject();
+        }
+        rJson.EndArray();
+        rJson.Field("residual", r_hole.mResidual);
+        rJson.Field("support", hole_support_name(r_hole.mSupport));
+        rJson.Field("pattern", r_hole.mPattern);
+        cli_json_numbers(rJson, "patches", r_hole.mPatches);
+        cli_json_numbers(rJson, "faces", r_hole.mFaces);
+        rJson.EndObject();
+    }
+    rJson.EndArray();
+    rJson.Key("patterns");
+    rJson.BeginArray();
+    for (const meshioplusplus::HolePattern& r_pat : rR.mPatterns) {
+        rJson.BeginObject();
+        rJson.Field("model", hole_pattern_model_name(r_pat.mModel));
+        cli_json_numbers(rJson, "axis", r_pat.mAxis);
+        rJson.Field("diameter", r_pat.mDiameter);
+        rJson.Field("depth", r_pat.mDepth);
+        rJson.Field("residual", r_pat.mResidual);
+        cli_json_numbers(rJson, "members", r_pat.mMembers);
+        rJson.Key("missing");
+        rJson.BeginArray();
+        for (const auto& r_site : r_pat.mMissing) {
+            rJson.BeginArray();
+            for (const double v : r_site)
+                rJson.Number(v);
+            rJson.EndArray();
+        }
+        rJson.EndArray();
+        rJson.Key("outliers");
+        rJson.BeginArray();
+        for (const meshioplusplus::HoleOutlier& r_out : r_pat.mOutliers) {
+            rJson.BeginObject();
+            rJson.Field("hole", r_out.mHole);
+            rJson.Field("distance", r_out.mDistance);
+            cli_json_numbers(rJson, "site", r_out.mSite);
+            rJson.EndObject();
+        }
+        rJson.EndArray();
+        rJson.Key("grid");
+        if (r_pat.mModel == meshioplusplus::HolePatternModel::Circle) {
+            rJson.Null();
+        } else {
+            rJson.BeginObject();
+            cli_json_numbers(rJson, "count", r_pat.mGridCount);
+            cli_json_numbers(rJson, "pitch", r_pat.mGridPitch);
+            cli_json_numbers(rJson, "origin", r_pat.mGridOrigin);
+            cli_json_numbers(rJson, "direction", r_pat.mGridDirection);
+            rJson.EndObject();
+        }
+        rJson.Key("circle");
+        if (r_pat.mModel == meshioplusplus::HolePatternModel::Grid) {
+            rJson.Null();
+        } else {
+            rJson.BeginObject();
+            rJson.Field("count", r_pat.mCircleCount);
+            rJson.Field("radius", r_pat.mCircleRadius);
+            cli_json_numbers(rJson, "centre", r_pat.mCircleCentre);
+            cli_json_numbers(rJson, "start", r_pat.mCircleStart);
+            rJson.EndObject();
+        }
+        rJson.EndObject();
+    }
+    rJson.EndArray();
+    rJson.Field("num_classified", rR.mNumClassified);
+    rJson.Field("num_bosses", rR.mNumBosses);
+    rJson.Field("tolerance", rR.mTolerance);
+    rJson.Field("units", rR.mUnits);
+    rJson.EndObject();
+}
+
+}  // namespace
+
+// recognize-holes: the holes of a fitted skin and their patterns (roadmap 17.5).
+int cmd_recognize_holes(const std::vector<std::string>& rArgs) {
+    auto p = cli_parse(rArgs, cli_specs({io_flag_specs(),
+                                         {{"solid", {}, true},
+                                          {"tolerance", {}, true},
+                                          {"angle-tolerance", {}, true},
+                                          {"units", {}, true},
+                                          {"json", {}, false}}}));
+    if (p.positionals.empty() || p.positionals.size() > 2)
+        throw std::runtime_error("recognize-holes requires INFILE and an optional OUTFILE");
+    meshioplusplus::RecognizeHolesOptions o;
+    cli_opt_double(p, "tolerance", o.mTolerance);
+    cli_opt_double(p, "angle-tolerance", o.mAngleToleranceDeg);
+    if (has_opt(p, "units"))
+        o.mUnits = opt_value(p, "units");
+    const std::string fmt = opt_value(p, "input-format");
+    const meshioplusplus::Mesh skin = read_mesh_cli(p.positionals[0], fmt);
+    const meshioplusplus::RecognizeHolesResult r =
+        has_opt(p, "solid")
+            ? meshioplusplus::recognize_holes(skin, read_mesh_cli(opt_value(p, "solid"), fmt), o)
+            : meshioplusplus::recognize_holes(skin, o);
+    if (p.positionals.size() == 2)
+        write_mesh_cli(p.positionals[1], r.mMesh, opt_value(p, "output-format"));
+    if (has_flag(p, "json")) {
+        meshioplusplus::cli::JsonOut json(std::cout);
+        cli_holes_json(json, r);
+        return 0;
+    }
+    std::cout << r.mHoles.size() << " hole(s), " << r.mNumClassified << " classified; "
+              << r.mNumBosses << " boss(es)\n";
+    for (std::size_t k = 0; k < r.mPatterns.size(); ++k) {
+        const meshioplusplus::HolePattern& r_pat = r.mPatterns[k];
+        std::cout << "pattern " << k << ": " << hole_pattern_model_name(r_pat.mModel) << ", "
+                  << r_pat.mMembers.size() << " hole(s) of diameter " << r_pat.mDiameter;
+        if (r_pat.mGridCount[0] > 0)
+            std::cout << ", " << r_pat.mGridCount[0] << " x " << r_pat.mGridCount[1] << " at "
+                      << r_pat.mGridPitch[0] << " x " << r_pat.mGridPitch[1];
+        if (r_pat.mCircleCount > 0)
+            std::cout << ", " << r_pat.mCircleCount << " on radius " << r_pat.mCircleRadius;
+        std::cout << "; " << r_pat.mMissing.size() << " missing\n";
+    }
+    return 0;
+}
+
 // face-support: the scan's support of each face of a fit_cad solid (roadmap 7.7.1).
 int cmd_face_support(const std::vector<std::string>& rArgs) {
     auto p = cli_parse(rArgs, cli_specs({io_flag_specs(),

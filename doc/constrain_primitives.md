@@ -28,7 +28,7 @@ solid = meshioplusplus.fit_cad(constrained, constrain_primitives=False)
 
 A forbidden relation is never applied (a forbidden coaxial pair keeps either out of the other's group). A forced one is tried whatever the tolerances say, and kept only when the patches still pass the test they were accepted under, as every change is; a forced relation that fails is listed in `unmet`. The relations are reported as `(patch_a, patch_b, relation, angle_deg, distance, forced)`: `patch_a` the reference (a coaxial group's seed, the axis or earlier plane a plane took its normal from, the first of an equal-radius set), the residual measured before the change (the angle between the directions, for a perpendicular its distance from 90 degrees; a coaxial member's axis point from the seed's axis, two radii's difference). With the default options the result is the pass `fit_cad` runs, bit for bit (`tests/cpp/test_constrain_primitives.cpp`), and forbidding every relation of a plane leaves its fitted normal unchanged.
 
-Run it before `fit_cad(constrain_primitives=False)`; `fit_cad`'s own pass keeps its defaults. The pass's limits stay as [recorded](./fit_cad.md#constrained-primitives): parallel but offset axes, angles other than right ones and patterns are not related.
+Run it before `fit_cad(constrain_primitives=False)`; `fit_cad`'s own pass keeps its defaults. The pass's limits stay as [recorded](./fit_cad.md#constrained-primitives): parallel but offset axes, angles other than right ones and patterns are not related ([recognising holes](./recognize_holes.md) finds the patterns).
 
 ## Surfaces
 

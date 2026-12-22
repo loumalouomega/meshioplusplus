@@ -2397,6 +2397,63 @@ struct _CConstrainPrimitivesReport
     reserved::NTuple{3,Int64}
 end
 
+"""Mirror of C `mio_recognize_holes_opts` (roadmap 17.5)."""
+struct _CRecognizeHolesOpts
+    tolerance::Cdouble
+    angle_tolerance_deg::Cdouble
+    reserved::NTuple{6,Int64}
+end
+
+"""Mirror of C `mio_recognize_holes_report`."""
+struct _CRecognizeHolesReport
+    num_holes::Int64
+    num_classified::Int64
+    num_patterns::Int64
+    num_bosses::Int64
+    tolerance::Cdouble
+    reserved::NTuple{3,Int64}
+end
+
+"""Mirror of C `mio_hole`."""
+struct _CHole
+    kind::Int32
+    reason::Int32
+    support::Int32
+    through::Int32
+    axis::NTuple{3,Cdouble}
+    centre::NTuple{3,Cdouble}
+    diameter::Cdouble
+    depth::Cdouble
+    residual::Cdouble
+    pattern::Int64
+    num_steps::Int64
+    num_patches::Int64
+    num_faces::Int64
+    reserved::NTuple{5,Int64}
+end
+
+"""Mirror of C `mio_hole_pattern`."""
+struct _CHolePattern
+    model::Int32
+    reserved0::Int32
+    axis::NTuple{3,Cdouble}
+    diameter::Cdouble
+    depth::Cdouble
+    residual::Cdouble
+    num_members::Int64
+    num_missing::Int64
+    num_outliers::Int64
+    grid_count::NTuple{2,Int64}
+    grid_pitch::NTuple{2,Cdouble}
+    grid_origin::NTuple{3,Cdouble}
+    grid_direction::NTuple{3,Cdouble}
+    circle_count::Int64
+    circle_radius::Cdouble
+    circle_centre::NTuple{3,Cdouble}
+    circle_start::NTuple{3,Cdouble}
+    reserved::NTuple{4,Int64}
+end
+
 """Mirror of C `mio_face_support_opts` (roadmap 7.7.1)."""
 struct _CFaceSupportOpts
     tolerance::Cdouble
@@ -3240,6 +3297,10 @@ function _check_abi_layout()
     sizeof(_CProfileFeature) == 96 || error("meshio++: mio_profile_feature layout mismatch")
     sizeof(_CProfileSolidReport) == 64 || error("meshio++: mio_profile_solid_report layout mismatch")
     sizeof(_CConstrainPrimitivesReport) == 64 || error("meshio++: mio_constrain_primitives_report layout mismatch")
+    sizeof(_CRecognizeHolesOpts) == 64 || error("meshio++: mio_recognize_holes_opts layout mismatch")
+    sizeof(_CRecognizeHolesReport) == 64 || error("meshio++: mio_recognize_holes_report layout mismatch")
+    sizeof(_CHole) == 160 || error("meshio++: mio_hole layout mismatch")
+    sizeof(_CHolePattern) == 256 || error("meshio++: mio_hole_pattern layout mismatch")
     sizeof(_CFaceSupportOpts) == 64 || error("meshio++: mio_face_support_opts layout mismatch")
     sizeof(_CFaceSupportReport) == 64 || error("meshio++: mio_face_support_report layout mismatch")
     sizeof(_CFitCadIterateOpts) == 112 || error("meshio++: mio_fit_cad_iterate_opts layout mismatch")

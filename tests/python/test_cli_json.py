@@ -23,6 +23,8 @@ import pytest
 import meshioplusplus as mio
 from meshioplusplus._regions import Region
 
+from . import hole_plates
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Keys only the Python CLI reports (documented in doc/cli.md#json-output).
@@ -289,6 +291,13 @@ def files(tmp_path_factory):
         mio.write(
             paths["fitted"],
             mio.fit_primitives(mio.segment(mio.extract_skin(mio.box((2, 2, 2))))),
+        )
+    except NotImplementedError:  # pragma: no cover - a core-less build
+        pass
+    paths["drilled"] = str(d / "drilled.vtu")
+    try:
+        mio.write(
+            paths["drilled"], hole_plates.fitted(hole_plates.plate(hole_plates.GRID))
         )
     except NotImplementedError:  # pragma: no cover - a core-less build
         pass
@@ -789,6 +798,10 @@ WRITING = [
     (
         "constrain_primitives",
         lambda f, out: ["constrain-primitives", f["fitted"], out + ".vtu", "--json"],
+    ),
+    (
+        "recognize_holes",
+        lambda f, out: ["recognize-holes", f["drilled"], out + ".vtu", "--json"],
     ),
     (
         "face_support",

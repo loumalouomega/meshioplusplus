@@ -1733,6 +1733,130 @@ MIO_API mio_mesh* mio_face_support(const mio_mesh* solid, const mio_mesh* scan,
                                    const mio_face_support_opts* opts,
                                    mio_face_support_report* report);
 
+// NOLINTBEGIN(modernize-use-using): a C header
+/** What a recognised hole is (roadmap 17.5.1). */
+typedef enum mio_hole_kind {
+    MIO_HOLE_UNCLASSIFIED = 0,
+    MIO_HOLE_THROUGH = 1,
+    MIO_HOLE_BLIND = 2,
+    MIO_HOLE_COUNTERBORE = 3
+} mio_hole_kind;
+
+/** Why a hole is unclassified. */
+typedef enum mio_hole_reason {
+    MIO_HOLE_REASON_NONE = 0,
+    MIO_HOLE_REASON_OPEN_BOUNDARY = 1,
+    MIO_HOLE_REASON_AMBIGUOUS_WALL = 2,
+    MIO_HOLE_REASON_PARTIAL_WALL = 3,
+    MIO_HOLE_REASON_INTERRUPTED_WALL = 4,
+    MIO_HOLE_REASON_DEMOTED_WALL = 5,
+    MIO_HOLE_REASON_DEMOTED_NEIGHBOUR = 6,
+    MIO_HOLE_REASON_NON_PLANAR_RIM = 7,
+    MIO_HOLE_REASON_OBLIQUE_RIM = 8,
+    MIO_HOLE_REASON_FLOOR_FEATURES = 9,
+    MIO_HOLE_REASON_INFERRED_FACE = 10,
+    MIO_HOLE_REASON_UNDERCUT = 11,
+    MIO_HOLE_REASON_ENCLOSED = 12
+} mio_hole_reason;
+
+/** How a hole pattern places its members (roadmap 17.5.2). */
+typedef enum mio_hole_pattern_model {
+    MIO_HOLE_PATTERN_GRID = 1,
+    MIO_HOLE_PATTERN_CIRCLE = 2,
+    MIO_HOLE_PATTERN_AMBIGUOUS = 3 /**< a grid and a circle explain the same holes */
+} mio_hole_pattern_model;
+
+/** Options of mio_recognize_holes; mio_recognize_holes_opts_init. 64 bytes. */
+typedef struct mio_recognize_holes_opts {
+    double tolerance;           /**< <= 0: three times the largest patch tolerance */
+    double angle_tolerance_deg; /**< directions this close are parallel (init 1) */
+    int64_t reserved[6];
+} mio_recognize_holes_opts;
+
+/** What mio_recognize_holes found. 64 bytes. */
+typedef struct mio_recognize_holes_report {
+    int64_t num_holes;      /**< read each with mio_recognize_holes_hole */
+    int64_t num_classified; /**< holes that are not MIO_HOLE_UNCLASSIFIED */
+    int64_t num_patterns;   /**< read each with mio_recognize_holes_pattern */
+    int64_t num_bosses;     /**< cylinders with their material inside */
+    double tolerance;       /**< the distance tolerance used */
+    int64_t reserved[3];
+} mio_recognize_holes_report;
+
+/** One hole of mio_recognize_holes. 160 bytes. */
+typedef struct mio_hole {
+    int32_t kind;     /**< mio_hole_kind */
+    int32_t reason;   /**< mio_hole_reason; 0 when classified */
+    int32_t support;  /**< -1 unknown, 0 measured, 1 partial, 2 inferred (mio_face_support) */
+    int32_t through;  /**< whether it is open at both ends */
+    double axis[3];   /**< from the opening into the material */
+    double centre[3]; /**< where the axis meets the opening */
+    double diameter;  /**< of the narrowest step */
+    double depth;     /**< of all the steps together */
+    double residual;  /**< the largest distance of a wall's points from its cylinder */
+    int64_t pattern;  /**< the 0-based pattern it belongs to, or -1 */
+    int64_t num_steps;
+    int64_t num_patches;
+    int64_t num_faces;
+    int64_t reserved[5];
+} mio_hole;
+
+/** One pattern of mio_recognize_holes. 256 bytes. */
+typedef struct mio_hole_pattern {
+    int32_t model; /**< mio_hole_pattern_model */
+    int32_t reserved0;
+    double axis[3];
+    double diameter; /**< the members' mean */
+    double depth;    /**< the members' mean */
+    double residual; /**< the largest distance of a member from its site */
+    int64_t num_members;
+    int64_t num_missing;
+    int64_t num_outliers;
+    int64_t grid_count[2]; /**< zeros without a grid; the second is 1 for a row */
+    double grid_pitch[2];
+    double grid_origin[3];
+    double grid_direction[3]; /**< of the first pitch */
+    int64_t circle_count;     /**< 0 without a circle */
+    double circle_radius;
+    double circle_centre[3];
+    double circle_start[3]; /**< the first site */
+    int64_t reserved[4];
+} mio_hole_pattern;
+// NOLINTEND(modernize-use-using)
+
+MIO_API void mio_recognize_holes_opts_init(mio_recognize_holes_opts* opts);
+/**
+ * The holes of a fit_primitives skin and the grids and bolt circles they make
+ * (roadmap 17.5; doc/recognize_holes.md). `solid` is the fit_cad result of
+ * that skin, which says what became a face, or NULL. Returns the skin with
+ * hole:id, hole:kind and hole:pattern cell data, or NULL. `opts` and `report`
+ * may be NULL.
+ */
+MIO_API mio_mesh* mio_recognize_holes(const mio_mesh* skin, const mio_mesh* solid,
+                                      const mio_recognize_holes_opts* opts,
+                                      mio_recognize_holes_report* report);
+/** The k-th hole of this thread's last mio_recognize_holes, by position. */
+MIO_API mio_status mio_recognize_holes_hole(int64_t k, mio_hole* out);
+/**
+ * The lists of the k-th hole: `diameters` and `depths` hold num_steps values
+ * from the opening inwards, `patches` num_patches segment:patch labels and
+ * `faces` num_faces fit_cad:face numbers. Any may be NULL.
+ */
+MIO_API mio_status mio_recognize_holes_hole_lists(int64_t k, double* diameters, double* depths,
+                                                  int64_t* patches, int64_t* faces);
+/** The k-th pattern of this thread's last mio_recognize_holes, best first. */
+MIO_API mio_status mio_recognize_holes_pattern(int64_t k, mio_hole_pattern* out);
+/**
+ * The lists of the k-th pattern: `members` holds num_members 0-based holes by
+ * site, `missing` 3 * num_missing coordinates of empty sites, and
+ * `outlier_holes`, `outlier_distances` and `outlier_sites` (3 each) the
+ * num_outliers holes beside an empty site. Any may be NULL.
+ */
+MIO_API mio_status mio_recognize_holes_pattern_lists(int64_t k, int64_t* members, double* missing,
+                                                     int64_t* outlier_holes,
+                                                     double* outlier_distances,
+                                                     double* outlier_sites);
+
 /** fit_cad_iterate's part classes (roadmap 7.7.2). */
 typedef enum mio_fit_cad_part_class {
     MIO_PART_ANY = 0,

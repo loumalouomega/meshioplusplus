@@ -40,6 +40,11 @@ TOOLS = {
     "Circular": dict(count=6, axis=AXES, **ORIGIN),
     "Combine": dict(source=""),
 }
+# Made by ``Session.recover_hole_pattern`` only, then edited like any feature.
+PATTERNS = {
+    "HoleGrid": dict(diameter=6.0, pitch_x=20.0, pitch_y=20.0),
+    "HoleCircle": dict(diameter=6.0, radius=20.0),
+}
 ICONS = dict(
     zip(
         TOOLS,
@@ -68,6 +73,7 @@ ICONS = dict(
         ),
     )
 )
+ICONS.update(HoleGrid="patternLinear", HoleCircle="patternCircular")
 MODES = ("New", "Union", "Subtract", "Intersect")
 EXTENSIONS = (".step", ".stp", ".brep", ".mppcad")
 
@@ -96,7 +102,7 @@ class Model:
 
 
 def parameters(tool, values):
-    defaults = TOOLS[tool]
+    defaults = PATTERNS[tool] if tool in PATTERNS else TOOLS[tool]
     if set(values) - defaults.keys():
         raise ValueError(f"Unknown parameters for {tool}")
     p = {}
@@ -116,7 +122,8 @@ def parameters(tool, values):
                     raise ValueError(f"Expected an integer for {key}")
                 value = int(value)
             if (
-                key not in ("x", "y", "z", "angle", "face", "top", "distance")
+                key
+                not in ("x", "y", "z", "angle", "face", "top", "distance", "pitch_y")
                 and value <= 0
             ):
                 raise ValueError(f"{key} must be positive")
@@ -202,6 +209,10 @@ def _feature(cq, shape, feature):
         }[mode](body).clean()
     if shape is None:
         raise ValueError("Create or import a solid first")
+    if tool in PATTERNS:
+        from .hole_patterns import rebuild
+
+        return rebuild(cq, shape, tool, p, feature["pattern"])
     if tool in ("Hole", "Counterbore"):
         box = shape.BoundingBox()
         start = list(pos)
@@ -332,7 +343,9 @@ def build(features, base="", cancelled=lambda: False):
     for i, feature in enumerate(features, 1):
         if cancelled():
             raise mio.CancelledError("CAD rebuild cancelled")
-        if feature.get("tool") not in TOOLS or feature.get("mode") not in (
+        if feature.get("tool") not in (*TOOLS, *PATTERNS) or feature.get(
+            "mode"
+        ) not in (
             *MODES,
             "Edit",
         ):
