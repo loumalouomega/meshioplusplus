@@ -33,7 +33,8 @@ cmake --build "$BUILD" --parallel "${JOBS:-4}" \
              meshioplusplus_fuzz_pipeline_json meshioplusplus_fuzz_c_api \
              meshioplusplus_fuzz_op_clean meshioplusplus_fuzz_op_repair \
              meshioplusplus_fuzz_op_convert_cells meshioplusplus_fuzz_op_decimate \
-             meshioplusplus_fuzz_op_extract_surface meshioplusplus_fuzz_op_tetrahedralize
+             meshioplusplus_fuzz_op_diagnose meshioplusplus_fuzz_op_extract_surface \
+             meshioplusplus_fuzz_op_tetrahedralize
 # A failed registry enumeration must fail the build, not silently publish an
 # empty target set: bash does not propagate process-substitution exit status.
 "$BUILD/meshioplusplus_fuzz_replay" -list-formats > "$WORK/meshioplusplus-formats.txt"
@@ -47,7 +48,8 @@ while IFS= read -r fmt; do
 done < "$WORK/meshioplusplus-formats.txt"
 for op in mesh_cad_surface triangulate_polygon_2d adapt_volume \
           roundtrip pipeline_json c_api \
-          op_clean op_repair op_convert_cells op_decimate op_extract_surface op_tetrahedralize; do
+          op_clean op_repair op_convert_cells op_decimate op_diagnose op_extract_surface \
+          op_tetrahedralize; do
     cp "$BUILD/meshioplusplus_fuzz_$op" "$OUT/meshioplusplus_fuzz_$op"
 done
 "$BUILD/meshioplusplus_fuzz_seeds" "$WORK/generated-seeds"

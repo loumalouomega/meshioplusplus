@@ -158,6 +158,7 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/geodesic.hpp"
 #include "meshioplusplus/operations/intrinsic_delaunay.hpp"
 #include "meshioplusplus/operations/recognize_holes.hpp"
+#include "meshioplusplus/operations/diagnose.hpp"
 #include "meshioplusplus/operations/mesh_operator.hpp"
 #include "meshioplusplus/operations/streamlines.hpp"
 #include "meshioplusplus/operations/parameterize.hpp"
@@ -902,6 +903,14 @@ MIO_ABI_LAYOUT(meshioplusplus::StreamlinesOptions, 112, 8);
 MIO_ABI_LAYOUT(meshioplusplus::RecognizeHolesOptions, 48, 8);
 MIO_ABI_LAYOUT(meshioplusplus::RecognizedHole, 176, 8);
 MIO_ABI_LAYOUT(meshioplusplus::HolePattern, 272, 8);
+// ABI 50: diagnose, a new header.
+MIO_ABI_LAYOUT(meshioplusplus::DiagnoseOptions, 40, 8);
+MIO_ABI_LAYOUT(meshioplusplus::DiagnoseExamples, 64, 8);
+MIO_ABI_LAYOUT(meshioplusplus::DiagnoseSkipped, 64, 8);
+MIO_ABI_LAYOUT(meshioplusplus::DiagnoseSurface, 264, 8);
+MIO_ABI_LAYOUT(meshioplusplus::DiagnoseVolume, 96, 8);
+MIO_ABI_LAYOUT(meshioplusplus::DiagnoseReport, 536, 8);
+MIO_ABI_LAYOUT(meshioplusplus::DiagnoseVerdict, 4, 4);
 MIO_ABI_LAYOUT(meshioplusplus::MeshOperatorOptions, 8, 4);
 // ABI 47 (roadmap 9.10.2): CoordinateOptions::mTargetCrs.
 MIO_ABI_LAYOUT(meshioplusplus::CoordinateOptions, 144, 8);

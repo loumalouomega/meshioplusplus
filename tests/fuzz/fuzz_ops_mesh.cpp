@@ -6,8 +6,8 @@
  * @file fuzz_ops_mesh.cpp
  * @brief libFuzzer harness for core mesh operations on untrusted meshes
  * (roadmap 3.12.4): decodes an OFF input into a bounded mesh and exercises
- * `clean`, `repair`, `convert_cells`, `decimate`, `extract_surface`, and
- * native `tetrahedralize`.
+ * `clean`, `repair`, `convert_cells`, `decimate`, `diagnose`,
+ * `extract_surface`, and native `tetrahedralize`.
  */
 
 #include <cstdint>
@@ -27,6 +27,7 @@
 #include "meshioplusplus/operations/clean.hpp"
 #include "meshioplusplus/operations/convert_cells.hpp"
 #include "meshioplusplus/operations/decimate.hpp"
+#include "meshioplusplus/operations/diagnose.hpp"
 #include "meshioplusplus/operations/repair.hpp"
 #include "meshioplusplus/operations/surface.hpp"
 #include "meshioplusplus/operations/tetrahedralize.hpp"
@@ -129,6 +130,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* pData, size_t Size) {
             meshioplusplus::DecimateOptions opts;
             opts.mTargetRatio = 0.5;
             (void)meshioplusplus::decimate(mesh, opts);
+        } else if (gOpName == "diagnose") {
+            const meshioplusplus::DiagnoseReport report = meshioplusplus::diagnose(mesh);
+            (void)meshioplusplus::diagnose_report_json(report);
+            (void)meshioplusplus::diagnose_failures(report);
         } else if (gOpName == "extract_surface") {
             meshioplusplus::ExtractSurfaceOptions opts;
             (void)meshioplusplus::extract_surface(mesh, opts);

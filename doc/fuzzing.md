@@ -112,7 +112,7 @@ Alongside `meshioplusplus_fuzz_read` and the CAD/remesher harnesses (`meshioplus
 
 - `meshioplusplus_fuzz_roundtrip` (`tests/fuzz/fuzz_roundtrip.cpp`): reads an input as format `F` (`MIO_FUZZ_FORMAT` or `-format=<F>`), writes it back via `registry_writers().at(F)`, and verifies that the reader accepts its own writer's output without crashing or throwing an unexpected exception.
 - `meshioplusplus_fuzz_c_api` (`tests/fuzz/fuzz_c_api.cpp`, built when `MESHIOPLUSPLUS_BUILD_C_API=ON`): drives `mio_mesh_*` builders, borrow getters after mutation, option structs with non-zero reserved tails, `mio_clean`/`mio_repair`, and `mio_read`.
-- `meshioplusplus_fuzz_op_{clean,repair,convert_cells,decimate,extract_surface,tetrahedralize}` (`tests/fuzz/fuzz_ops_mesh.cpp`): decodes untrusted OFF bytes into a bounded mesh and exercises the named native operation.
+- `meshioplusplus_fuzz_op_{clean,repair,convert_cells,decimate,diagnose,extract_surface,tetrahedralize}` (`tests/fuzz/fuzz_ops_mesh.cpp`): decodes untrusted OFF bytes into a bounded mesh and exercises the named native operation.
 - `meshioplusplus_fuzz_pipeline_json` (`tests/fuzz/fuzz_parsers.cpp`): feeds arbitrary bytes into `parse_pipeline_json`.
 - `tools/fuzz/diff_engines.py`: replays a format's corpus through `_core` (`MESHIOPLUSPLUS_STRICT_CORE=1`) and the pure-Python twin and reports accept/reject or point/cell count disagreements.
 

@@ -118,6 +118,7 @@
 #include "meshioplusplus/operations/blend.hpp"
 #include "meshioplusplus/operations/check_conformity.hpp"
 #include "meshioplusplus/operations/check_tetrahedra.hpp"
+#include "meshioplusplus/operations/diagnose.hpp"
 #include "meshioplusplus/operations/clip.hpp"
 #include "meshioplusplus/operations/constrain_primitives.hpp"
 #include "meshioplusplus/operations/fit_cad_loop.hpp"
@@ -2680,6 +2681,12 @@ int main(int argc, char** argv) {
             of(pD, r.mMesh);
             i64(pD, r.mConforming ? 1 : 0);
         });
+        const auto report = [](MeshDigest* pD, const mio::DiagnoseReport& rReport) {
+            if (pD)
+                pD->Str(mio::diagnose_report_json(rReport));
+        };
+        row("diagnose", [&](MeshDigest* pD) { report(pD, mio::diagnose(surface)); });
+        row("diagnose_volume", [&](MeshDigest* pD) { report(pD, mio::diagnose(volume)); });
         row("refine_patches", [&](MeshDigest* pD) {
             auto r = mio::refine_patches(segmented);
             of(pD, r.mMesh);
