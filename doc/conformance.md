@@ -113,6 +113,7 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 | <span id="vtkhdf">`vtkhdf`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | — |
 | <span id="vtm">`vtm`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | — | cell |
 | <span id="vtp">`vtp`</span> | ✓ | ✓ | ✓ | ✓ |  |  |  |  | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | cell, point |
+| <span id="vtpd">`vtpd`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | cell, point, side |
 | <span id="vtr">`vtr`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
 | <span id="vts">`vts`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
 | <span id="vtu">`vtu`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | cell, point, side |
@@ -183,9 +184,9 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 - **`ugrid_nc`**: UGRID holds 1-D and 2-D topologies: the volume cells are refused, so the observation uses the linear 1-D and 2-D cells.
 - **`unv`**: Entities a dataset does not list are NaN, and NaN rows are not written back.
 - **`usd`**: A UsdGeom mesh stores faces: volume cells are written as their skin.
-- **`vti`**: ImageData holds one regular hexahedral lattice; the canonical mesh is not one ([VTI](./formats/vti.md)).
-- **`vtr`**: RectilinearGrid holds one axis-aligned lattice; the canonical mesh is not one.
-- **`vts`**: StructuredGrid holds one curvilinear lattice; the canonical mesh is not one.
+- **`vti`**: Structured-only (ImageData regular hexahedral lattice); the canonical unstructured mesh is not one. Round-trip verified by `test_structured_vtk_round_trip` ([VTI](./formats/vti.md)).
+- **`vtr`**: Structured-only (RectilinearGrid axis-aligned lattice); the canonical unstructured mesh is not one. Round-trip verified by `test_structured_vtk_round_trip` ([VTR](./formats/vtr.md)).
+- **`vts`**: Structured-only (StructuredGrid curvilinear lattice); the canonical unstructured mesh is not one. Round-trip verified by `test_structured_vtk_round_trip` ([VTS](./formats/vts.md)).
 - **`vtx`**: A mesh of several cell types is one block per type, each with the points it uses and the ghost arrays that let the reader weld the shared points back, so the mixed canonical mesh round-trips exactly (DOLFINx and ParaView read a single type only); the file holds the mesh and its arrays, with no regions or field data other than the time.
 - **`xplt`**: Everything is stored as 32-bit floats and comes back as float64 (the probe's coordinates are exact in float32, general ones are not); a plot file has no vertex element. A side region is a facet set.
 - **`xyz`**: A point cloud: every node is kept as a vertex, cells are not.

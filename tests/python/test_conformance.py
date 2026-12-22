@@ -252,3 +252,71 @@ def test_engine_exemptions_name_their_roadmap_item():
     for fmt, reason in cs.PARTIAL_ENGINE_EXEMPT.items():
         assert "roadmap non-goals" in reason, fmt
         assert (REPO / "doc/formats" / f"{fmt}.md").exists(), fmt
+
+
+@pytest.mark.parametrize("fmt", ["vti", "vtr", "vts"])
+@pytest.mark.parametrize("engine", ["core", "python"])
+def test_structured_vtk_round_trip(fmt, engine, tmp_path, monkeypatch):
+    """Structured-lattice conformance probe for vti, vtr, and vts (roadmap 2.3.7.4)."""
+    import numpy as np
+
+    from meshioplusplus import _fallback
+    from meshioplusplus.vti import _vti
+    from meshioplusplus.vtr import _vtr
+    from meshioplusplus.vts import _vts
+
+    # Build a 3x2x2 structured hexahedral lattice (12 points, 2 hex cells).
+    ni, nj, nk = 3, 2, 2
+    pts = np.array(
+        [
+            [float(i), float(j), float(k)]
+            for k in range(nk)
+            for j in range(nj)
+            for i in range(ni)
+        ],
+        dtype=np.float64,
+    )
+    if fmt == "vts":
+        pts[:, 2] += 0.1 * pts[:, 0] * pts[:, 1]
+
+    def idx(i, j, k):
+        return i + ni * (j + nj * k)
+
+    cells = []
+    for k in range(nk - 1):
+        for j in range(nj - 1):
+            for i in range(ni - 1):
+                cells.append(
+                    [
+                        idx(i, j, k),
+                        idx(i + 1, j, k),
+                        idx(i + 1, j + 1, k),
+                        idx(i, j + 1, k),
+                        idx(i, j, k + 1),
+                        idx(i + 1, j, k + 1),
+                        idx(i + 1, j + 1, k + 1),
+                        idx(i, j + 1, k + 1),
+                    ]
+                )
+    mesh = meshioplusplus.Mesh(
+        pts,
+        [("hexahedron", np.asarray(cells, dtype=np.int64))],
+        point_data={"p_f64": np.arange(len(pts), dtype=np.float64)},
+        cell_data={"c_f64": [np.arange(len(cells), dtype=np.float64)]},
+        field_data={"meshio:structured:0": np.array([ni, nj, nk], dtype=np.int64)},
+    )
+    path = tmp_path / f"grid.{fmt}"
+    if engine == "core":
+        monkeypatch.setattr(_fallback, "_strict", True)
+        meshioplusplus.write(path, mesh, file_format=fmt)
+        out = meshioplusplus.read(path, file_format=fmt)
+    else:
+        mod = {"vti": _vti, "vtr": _vtr, "vts": _vts}[fmt]
+        mod.write(path, mesh)
+        out = mod.read(path)
+
+    assert np.allclose(out.points, mesh.points)
+    assert out.cells[0].type == "hexahedron"
+    assert np.array_equal(out.cells[0].data, mesh.cells[0].data)
+    assert np.allclose(out.point_data["p_f64"], mesh.point_data["p_f64"])
+    assert np.allclose(out.cell_data["c_f64"][0], mesh.cell_data["c_f64"][0])

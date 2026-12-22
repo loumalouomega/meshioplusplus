@@ -6699,6 +6699,17 @@
     ]
    }
   },
+  "from_skfem": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "obj"
+     }
+    ]
+   }
+  },
   "from_trimesh": {
    "kind": "function",
    "signature": {
@@ -7028,6 +7039,12 @@
     "parameters": []
    }
   },
+  "has_skfem": {
+   "kind": "function",
+   "signature": {
+    "parameters": []
+   }
+  },
   "has_torch": {
    "kind": "function",
    "signature": {
@@ -7041,6 +7058,12 @@
    }
   },
   "has_viewer": {
+   "kind": "function",
+   "signature": {
+    "parameters": []
+   }
+  },
+  "has_xarray": {
    "kind": "function",
    "signature": {
     "parameters": []
@@ -11374,6 +11397,22 @@
     ]
    }
   },
+  "sequence_to_xarray": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "path"
+     },
+     {
+      "default": "'point'",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "location"
+     }
+    ]
+   }
+  },
   "set_field_unit": {
    "kind": "function",
    "signature": {
@@ -12828,6 +12867,17 @@
     ]
    }
   },
+  "to_skfem": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     }
+    ]
+   }
+  },
   "to_torch": {
    "kind": "function",
    "signature": {
@@ -12866,6 +12916,22 @@
       "default": "False",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "zero_copy_only"
+     }
+    ]
+   }
+  },
+  "to_xarray": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "'point'",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "location"
      }
     ]
    }
@@ -13478,6 +13544,9 @@
    "kind": "module"
   },
   "vtp": {
+   "kind": "module"
+  },
+  "vtpd": {
    "kind": "module"
   },
   "vtr": {

@@ -135,7 +135,6 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awai
 
 - **State today.** `ensight.cpp` / `ensight/_ensight.py`. Written and read in both engines: several parts (`ensight:part`), transient geometry with `change_coords_only`, structured `block` parts on read (annotating `field_data["meshio:structured:<block>"]` via `detail/structured_grid.hpp`; the writer still emits them unstructured), complex variables, and `measured:` / `per measured node` in ASCII, C binary, and Fortran binary.
 - **Steps.**
-  - **2.3.3.4 Structured `block` writing and multi-time-set pairing.** When a part block carries `meshio:structured:<block> = [ni, nj, nk]` (`detail::get_structured_dims`), emit an EnSight Gold `block` header (`ni nj nk` followed by `x`, `y`, `z` component slabs, plus `iblanked` when `vtkGhostType` / blanking is present) in both engines; parse all `time set: <id>` blocks in `.case` and look up each variable line's declared `ts` index instead of assuming time set 1.
   - **2.3.3.5 Measured binary verification.** Verify the C-binary (`80`-char header + `int32` count + `[id, x, y, z]` vs planar `[x..][y..][z..]`) and Fortran-record particle file layout against a binary `measured:` file written by Ansys EnSight itself.
 - **Done when.** A structured `block` part round-trips as `block` in `.geo`, multi-time-set `.case` files resolve each variable's own step table, and an EnSight-written binary particle case reads… ([Details →](./roadmap_details/02_format_reach.md#233-ensight-gold))
 
@@ -148,20 +147,12 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awai
   - **2.3.5.3 `checkMesh` job.** An optional job in `.github/workflows/` running ESI and Foundation containers on a case `write_openfoam` wrote.
 - **Done when.** A tutorial case's `sets`, a `lagrangian` cloud, a collated `processors<N>/` case, and a `blockMesh` + `simpleFoam` case written by OpenFOAM with `writeCompression on` read equal to their uncompressed twins (synthetic cases stand in until upstream OpenFOAM fixtures are committed). ([Details →](./roadmap_details/02_format_reach.md#235-openfoam))
 
-#### 2.3.6 Gmsh **S**
-
-- **State today.** `$ElementNodeData` is read and written in both engines (`gmsh:element_node:<name>` with `meshio:ip:gmsh:element_node:<name> = [nodes, width, 0]` so `ip_to_points` averages it directly).
-- **Steps.**
-  - **2.3.6.3 Binary record sizing for MSH 4.1 verbatim sections.** `src/cpp/src/formats/gmsh.cpp` lines 395–396 (`kGmshKeptSections`: `InterpolationScheme`, `PartitionedEntities`, `Parametrizations`) and `gmsh/_gmsh41.py` carry those sections verbatim in ASCII files by scanning to `$End<Section>`, which breaks in binary MSH 4.1 if raw `double`/`size_t` payload bytes contain `0x0A` followed by `$End...`.
-- **Done when.** A binary MSH 4.1 file produced by `gmsh -part 4 -bin` whose binary payload includes `0x0A "$End"` byte sequences round-trips `$PartitionedEntities`, `$Parametrizations`, and… ([Details →](./roadmap_details/02_format_reach.md#236-gmsh))
-
 #### 2.3.7 The structured VTK family **S**
 
 - **State today.** `.pvts`, `.pvtr`, and `.pvti` are read and written by both engines (splitting by `partition:part` when parts are axis-aligned boxes).
 - **Steps.**
   - **2.3.7.1 VTKHDF structured writers and transient reads.** In `formats/vtkhdf.cpp` and `vtkhdf/_vtkhdf.py`, emit `Type = "RectilinearGrid"` (`XCoordinates`, `YCoordinates`, `ZCoordinates` datasets + `WholeExtent`) and `Type = "StructuredGrid"` (`Points` + `WholeExtent`) whenever `rectilinear_from_mesh` / `curvilinear_from_mesh` (`detail/structured_grid.hpp`) recognizes a single annotated block (gated by an `as_structured=True` / `WriteOptions` default for `.vtkhdf` when `meshio:structured:0` is present); add transient `Steps/` offset support for `StructuredGrid` and `RectilinearGrid` once a VTK 9.7+ sample confirms point/coordinate step offsets.
   - **2.3.7.2 `OverlappingAMR`: remaining.** Static `OverlappingAMR` reads in both engines as one block per level with `vtkhdf:amr:level` and `vtkhdf:amr:blanked`.
-  - **2.3.7.4 Structured round-trip conformance (`vti`, `vtr`, `vts`).** Wire `vts.cpp` / `_vts.py` and `vtr.cpp` / `_vtr.py` to consume `curvilinear_from_mesh` / `rectilinear_from_mesh` (`detail/structured_grid.hpp`), add a dedicated structured-lattice conformance probe in `tests/python/test_conformance.py`, and upgrade `SPEC["vti"]`, `["vtr"]`, `["vts"]` in `conformance_spec.py` from `error` to documented structured-only notes.
   - **2.3.7.5 Composites with time, and a `pvpython` gate: remaining.** Temporal composites read in both engines (`Steps` group per leaf block).
 - **Done when.** `read("grid.vts") → write("out.vts")` and `read("grid.vtr") → write("out.vtr")` round-trip in both engines, VTKHDF writes `StructuredGrid` and `RectilinearGrid` readable by `vtkHDFReader`… ([Details →](./roadmap_details/02_format_reach.md#237-the-structured-vtk-family))
 
@@ -222,12 +213,6 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#239-
   - **2.4.3.4 TELEMAC Selafin: verify.** Cross-check `selafin` single/double-precision 2-D and 3-D sigma-layer (`NPLAN > 1` prisms) outputs against Blue Kenue / QGIS `MDAL` (`MIT`/`LGPL` via subprocess) or a local TELEMAC run.
 - **Done when.** Upstream Delft3D-FM `_map.nc` and ADCIRC quarter-annular fixtures pass in `test_ugrid_nc.py`/`test_adcirc.py` (`MESHIOPLUSPLUS_STRICT_CORE=1`), and `selafin` 3-D prism extrusion matches `MDAL`. ([Details →](./roadmap_details/02_format_reach.md#243-coastal-and-ocean-meshes))
 
-#### 2.4.4 Neuroimaging surfaces: FreeSurfer `.curv` and `.annot` writers **S**
-
-- **State today.** [GIFTI](./formats/gifti.md) (`formats/gifti.cpp`, `gifti/_gifti.py`) and [FreeSurfer](./formats/freesurfer.md) (`src/cpp/src/formats/freesurfer.cpp`, `freesurfer/_freesurfer.py`) read and write surface geometry in both engines, and `fs_add_curv` (`freesurfer.cpp` line 99) and `fs_add_annot` (line 131) read binary `.curv` scalar overlays and `.annot` cortical parcellations (cross-checked against `nibabel.freesurfer`).
-- **Steps.** Add `write_freesurfer_curv` (3-byte magic `0xff 0xff 0xff`, big-endian `int32` `num_vertices`, `int32` `num_faces`, `int32` `vals_per_vertex = 1`, followed by `num_vertices` big-endian…
-- **Done when.** `nibabel.freesurfer.read_morph_data` and `nibabel.freesurfer.read_annot` read `.curv` and `.annot` files written by both engines back to identical float32 arrays, label indices, region… ([Details →](./roadmap_details/02_format_reach.md#244-neuroimaging-surfaces-freesurfer-curv-and-annot-writers))
-
 #### 2.4.5 3MF: verify **XS**
 
 - **State today.** Read and written in both engines (`src/cpp/src/formats/threemf.cpp` over `detail/zip_archive.hpp`, twin `threemf/_threemf.py`, [3MF](./formats/3mf.md)), cross-checked against `lib3mf` both…
@@ -256,7 +241,6 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#239-
 
 - **State today.** `src/cpp/src/formats/vtm.cpp` (`vtm_parse_index`, `write_vtm_codec`, lines 119–250) and `vtm/_vtm.py` read and write `.vtm` only (`ReadError` on `type="vtkPartitionedDataSetCollection"` at…
 - **Steps.**
-  - **2.4.10.1 `.vtpd` reader and writer (`formats/vtpd.{hpp,cpp}`, `vtpd/_vtpd.py`).** Parse `<VTKFile type="vtkPartitionedDataSet">` `<DataSet index="p" file="…"/>` children, merge pieces via `pidx::merge_pieces` setting `partition:part` (or read one piece via `ReadOptions::mPiece`), and write partitioned meshes split by `partition:part` into `<stem>/part_<p>.vtu` + `<stem>.vtpd`.
   - **2.4.10.2 `.vtpc` reader and writer with `<DataAssembly>` hierarchy (`formats/vtpc.{hpp,cpp}`, `vtpc/_vtpc.py`).** Parse `<Partition index="i" name="…">` groups and the embedded `<DataAssembly>` XML attribute/child tree (`id`, `label`/`name`, `<DataSetIndices>`), mapping assembly paths onto `/` hierarchical `Cell` regions and `field_data["meshio:tree"]` (`detail/region_tree.hpp`); on write, carve partitions by top-level region or `vtpc:partition` and serialize the `<DataAssembly>` hierarchy so ParaView's *Multiblock Inspector / Data Assembly* tree matches `Exodus` and `CGNS` assembly trees 1-to-1.
 - **Done when.** A multi-assembly Exodus II file converted `exo → vtpc → exo` preserves its nested assembly hierarchy in both engines, and ParaView / `vtkXMLPartitionedDataSetCollectionReader` reads… ([Details →](./roadmap_details/02_format_reach.md#vtk-vtpc))
 
@@ -498,14 +482,6 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
   - **4.9.4 Tests and docs.** A parity guard beside `test_every_operation_has_a_tool`: every native tool is a Python tool of the same name and schema, every Python tool is native or a…
 - **Done when.** A scripted JSON-RPC session (`initialize`, `tools/list`, `tools/call` of `info` and one pipeline step) against `meshioplusplus mcp` passes in the `mcp` job without Python… ([Details →](./roadmap_details/04_ecosystem_reach.md#49-an-mcp-server-for-programs-that-embed-meshio))
 
-### 4.10 Interop phase 3: scikit-fem and xarray **S each**
-
-- **State today.** `src/python/meshioplusplus/_interop.py` has `to_pyvista`/`from_pyvista`, `to_trimesh`/`from_trimesh`, Arrow, pandas and polars bridges, each over a pure payload function (`_to_vtk_payload`, `_to_triangles_payload`, `_to_table_payload`); `to_open3d` and `to_dolfinx` are stubs that raise through `_phase_two` (4.3).
-- **Steps.**
-  - **4.10.1 scikit-fem.** `to_skfem(mesh)`: one cell type, to `MeshTri`/`MeshQuad`/`MeshTet`/`MeshHex` and their second-order variants, `p` as points transposed and `t` as connectivity transposed with skfem's local ordering (the hexahedron differs from VTK's: a permutation in the payload layer, tested against `skfem.io.meshio.from_meshio`, which is the reference implementation of the same mapping for meshio); cell regions to `subdomains`, side regions to `boundaries` through `(cell, local facet)` to skfem facet indices.
-  - **4.10.2 xarray.** `to_xarray(mesh, location="point")`: a `Dataset` with a `point` (or `cell`) dimension, a `component` dimension for vectors and tensors, the coordinates as a coordinate variable; for a sequence, `sequence_to_xarray(path)` adds a `time` dimension lazily through `dask.delayed` over the [sequence reader](./sequences.md), which is what makes it more than `to_pandas`.
-- **Done when.** `to_skfem` builds a `MeshTet` whose assembled P1 stiffness matrix equals the one from `simplex_p1_stiffness`, `to_xarray` returns a `Dataset` whose `point` data equals `mesh.point_data`… ([Details →](./roadmap_details/04_ecosystem_reach.md#410-interop-phase-3-scikit-fem-and-xarray))
-
 ### 4.12 A Jupyter widget **S–M**
 
 - **State today.** `view()` in a notebook embeds a self-contained page per cell: `build_page` (`src/python/meshioplusplus/_viewer_browser.py` line 170) fills three payload slots of `_viewer_assets/viewer.html` (a base64 VTP, stats, the view configuration) and `view_browser` (255) shows it as a `data:` URL iframe (303–310).
@@ -605,7 +581,6 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
 - **State today.** `doc/public/pipeline.schema.json` (draft 2020-12) is generated from `tools/pipeline_steps.json` and validated in CI, but editors do not auto-discover it for `*.pipeline.json` files without manual `$schema` wiring.
 - **Steps.**
   - **4.25.1 SchemaStore submission.** Register `https://meshioplusplus.org/pipeline.schema.json` in SchemaStore for `*.meshioplusplus.json` and `*.pipeline.json` globs so VS Code, JetBrains, and Neovim provide automatic completion and validation.
-  - **4.25.2 Inline descriptions and examples.** Enrich `tools/gen_pipeline_table.py` to emit per-key `description` and `examples` fields from `tools/pipeline_steps.json` into the generated schema.
 - **Done when.** Opening a `*.pipeline.json` file in VS Code shows inline step/key completions and flags unknown keys using the published schema. ([Details →](./roadmap_details/04_ecosystem_reach.md#ide-pipeline-schema))
 
 ---

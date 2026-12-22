@@ -99,16 +99,6 @@ The [MCP server](../mcp.md) is a Python process. A program that links meshio++ a
 - **Probe.** `meshioplusplus mcp` is an unknown verb in the native CLI, and `mio_mcp_server_handle` does not exist.
 - **Done when.** A scripted JSON-RPC session (`initialize`, `tools/list`, `tools/call` of `info` and one pipeline step) against `meshioplusplus mcp` passes in the `mcp` job without Python, `mio_mcp_server_handle` exists and is covered in `tests/cpp/test_c_api.cpp`, and the parity guard of 4.9.4 holds.
 
-### 4.10 Interop phase 3: scikit-fem and xarray
-
-Bridges in the [interop](../interop.md) pattern of 4.3. No module imports either today; verify first each package's current data model. The gmsh Python API is not one of them: it is GPL and in-process, which the decision on Gmsh's code excludes ([non-goals](#non-goals-and-decisions-taken)). **S each**
-
-- **State today.** `src/python/meshioplusplus/_interop.py` has `to_pyvista`/`from_pyvista`, `to_trimesh`/`from_trimesh`, Arrow, pandas and polars bridges, each over a pure payload function (`_to_vtk_payload`, `_to_triangles_payload`, `_to_table_payload`); `to_open3d` and `to_dolfinx` are stubs that raise through `_phase_two` (4.3). `grep -rli 'skfem\|xarray' src/python` finds no bridge to either package.
-- **4.10.1 scikit-fem.** `to_skfem(mesh)`: one cell type, to `MeshTri`/`MeshQuad`/`MeshTet`/`MeshHex` and their second-order variants, `p` as points transposed and `t` as connectivity transposed with skfem's local ordering (the hexahedron differs from VTK's: a permutation in the payload layer, tested against `skfem.io.meshio.from_meshio`, which is the reference implementation of the same mapping for meshio); cell regions to `subdomains`, side regions to `boundaries` through `(cell, local facet)` to skfem facet indices. `from_skfem`. Extra `skfem`.
-- **4.10.2 xarray.** `to_xarray(mesh, location="point")`: a `Dataset` with a `point` (or `cell`) dimension, a `component` dimension for vectors and tensors, the coordinates as a coordinate variable; for a sequence, `sequence_to_xarray(path)` adds a `time` dimension lazily through `dask.delayed` over the [sequence reader](../sequences.md), which is what makes it more than `to_pandas`. With 2.4.3.2, UGRID attributes on the dataset so `xugrid` and `uxarray` accept it. Extra `xarray`.
-- Exports, `_NOT_TOOLS`, gated tests, CI install line and page section as in 4.3.
-- **Done when.** `to_skfem` builds a `MeshTet` whose assembled P1 stiffness matrix equals the one from `simplex_p1_stiffness`, `to_xarray` returns a `Dataset` whose `point` data equals `mesh.point_data`, both gated tests run in the `interop` CI job (`tests/python/test_interop.py`), and the payload tests run ungated in the default job.
-  
 ### 4.12 A Jupyter widget
 
 - **State today.** `view()` in a notebook embeds a self-contained page per cell: `build_page` (`src/python/meshioplusplus/_viewer_browser.py` line 170) fills three payload slots of `_viewer_assets/viewer.html` (a base64 VTP, stats, the view configuration) and `view_browser` (255) shows it as a `data:` URL iframe (303–310). It talks to nothing: no picked cell comes back to Python, and a changed mesh re-sends the 1.5 MB page. The viewer's state is `window.__viewerState` (`src/viewer/src/main.ts`, with `picked` and `selection`).
@@ -251,11 +241,10 @@ Even with 4 GB 32-bit WASM or 5.13's `wasm64`, rendering a 5 × 10⁷-triangle L
 
 The declarative pipeline runner ([pipeline](../pipeline.md)) already publishes a draft 2020-12 JSON Schema generated from `tools/pipeline_steps.json`, but users still have to wire `$schema` by hand in every pipeline file to get editor autocompletion, hover docs, and inline validation.
 
-- **State today.** `tools/gen_pipeline_table.py` generates `doc/public/pipeline.schema.json` from `tools/pipeline_steps.json` (111 steps), and `tests/python/test_pipeline_spec.py` validates it in CI. The schema is hosted with the VitePress site, but is not registered in SchemaStore, and individual step keys do not yet carry `description` or `examples` metadata.
+- **State today.** `tools/gen_pipeline_table.py` generates `doc/public/pipeline.schema.json` from `tools/pipeline_steps.json` with inline `description` and `examples` metadata on every step and parameter, and `tests/python/test_pipeline_spec.py` validates it in CI. The schema is hosted with the VitePress site, but is not registered in SchemaStore.
 - **Key files.** `tools/pipeline_steps.json`, `tools/gen_pipeline_table.py`, `doc/public/pipeline.schema.json`, `tests/python/test_pipeline_spec.py`, `doc/pipeline.md`.
 - **Steps.**
   - **4.25.1 SchemaStore submission.** Open a PR to `SchemaStore/schemastore` registering `https://loumalouomega.github.io/meshioplusplus/pipeline.schema.json` (and/or `https://meshioplusplus.org/pipeline.schema.json`) for `*.meshioplusplus.json` and `*.pipeline.json` file globs, with positive and negative test fixtures from `tests/python/test_pipeline_spec.py`.
-  - **4.25.2 Inline descriptions and examples.** Add concise `description` and `examples` strings per step and parameter in `tools/pipeline_steps.json`, emit them from `tools/gen_pipeline_table.py` into `doc/public/pipeline.schema.json`, and document zero-config IDE validation in [pipeline](../pipeline.md).
 - **Done when.** Opening a `*.pipeline.json` file in VS Code or JetBrains automatically fetches the schema from SchemaStore, autocompletes step names and parameters with hover descriptions, and flags unknown keys or wrong types inline.
 
 ---

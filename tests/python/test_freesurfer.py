@@ -62,6 +62,43 @@ def test_write_round_trips_through_nibabel_with_equal_bytes(subject, engine, tmp
     assert np.allclose(coords, PTS) and faces.tolist() == TRI.tolist()
 
 
+def test_write_curv_and_annot_round_trip(subject, engine, tmp_path):
+    read, write = engine
+    mesh = read(
+        subject / "lh.pial",
+        curv=[subject / "lh.thickness"],
+        annot=subject / "lh.aparc.annot",
+    )
+    out_curv = tmp_path / "lh.out_thickness"
+    out_annot = tmp_path / "lh.out_aparc.annot"
+    if engine[0] is mio.freesurfer.read:
+        mio.freesurfer.write_curv(out_curv, mesh, "thickness")
+        mio.freesurfer.write_annot(out_annot, mesh)
+    else:
+        _freesurfer.write_curv(out_curv, mesh, "thickness")
+        _freesurfer.write_annot(out_annot, mesh)
+
+    # Verify with nibabel
+    morph = fsio.read_morph_data(out_curv)
+    assert np.allclose(morph, [1, 2, 3, 4])
+    labels, ctab, names = fsio.read_annot(out_annot)
+    assert labels.tolist() == [0, 0, 1, 1]
+    assert [n.decode("latin-1") if isinstance(n, bytes) else n for n in names] == [
+        "bankssts",
+        "frontal",
+    ]
+    assert ctab[:, :3].tolist() == [[25, 5, 25], [220, 20, 10]]
+
+    # Verify with our own reader
+    re_mesh = read(subject / "lh.pial", curv=[out_curv], annot=out_annot)
+    assert np.allclose(re_mesh.point_data["out_thickness"], [1, 2, 3, 4])
+    assert np.asarray(re_mesh.point_data["freesurfer:annot"]).tolist() == [0, 0, 1, 1]
+    re_regions = {
+        r.name: (np.asarray(r.entries).tolist(), r.tag) for r in re_mesh.regions
+    }
+    assert re_regions == {"bankssts": ([0, 1], 0), "frontal": ([2, 3], 1)}
+
+
 def test_errors(tmp_path, engine):
     read, write = engine
     quad = tmp_path / "q.pial"
@@ -73,3 +110,18 @@ def test_errors(tmp_path, engine):
             tmp_path / "x.pial",
             mio.Mesh(np.zeros((4, 3)), [("quad", np.array([[0, 1, 2, 3]]))]),
         )
+    simple = mio.Mesh(PTS.astype(np.float64), [("triangle", TRI.astype(np.int64))])
+    writer_curv = (
+        mio.freesurfer.write_curv
+        if engine[0] is mio.freesurfer.read
+        else _freesurfer.write_curv
+    )
+    writer_annot = (
+        mio.freesurfer.write_annot
+        if engine[0] is mio.freesurfer.read
+        else _freesurfer.write_annot
+    )
+    with pytest.raises(mio.WriteError, match="no array"):
+        writer_curv(tmp_path / "bad.curv", simple, "missing")
+    with pytest.raises(mio.WriteError, match="no array"):
+        writer_annot(tmp_path / "bad.annot", simple)

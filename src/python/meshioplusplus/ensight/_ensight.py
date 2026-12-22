@@ -127,6 +127,19 @@ def _tokens_after_leading_ints(value):
     return tokens
 
 
+def _leading_ints_and_tokens(value):
+    """Return ``(ts_id_or_None, tokens)`` from a record with optional ``[ts] [fs]`` prefix."""
+    tokens = value.split()
+    ints = []
+    while tokens:
+        try:
+            ints.append(int(tokens[0]))
+        except ValueError:
+            break
+        tokens.pop(0)
+    return (ints[0] if ints else None), tokens
+
+
 def _leading_int(text):
     """``strtol``-style: the integer a string starts with, else 0."""
     digits = ""
@@ -154,15 +167,18 @@ def _parse_case_info(case_path):
         "increment": 1,
         "variables": [],
         "constants": [],
+        "time_sets": {},
         "geo_pattern": "",
         "geo_path": None,
+        "geo_time_set": None,
         "change_coords_only": False,
         "measured_pattern": "",
         "measured_path": None,
+        "measured_time_set": None,
     }
     in_time_values = False
-    have_time_set = False
-    num_steps = -1
+    cur_ts_id = None
+    first_ts_id = None
     with open(case_path) as f:
         for raw in f:
             line = raw.strip()
@@ -198,7 +214,7 @@ def _parse_case_info(case_path):
                 for kind in _VARIABLE_KINDS:
                     if not rest_line.startswith(kind):
                         continue
-                    toks = _tokens_after_leading_ints(rest_line[len(kind) :])
+                    ts_id, toks = _leading_ints_and_tokens(rest_line[len(kind) :])
                     if is_complex:
                         if len(toks) >= 4:
                             try:
@@ -216,6 +232,7 @@ def _parse_case_info(case_path):
                                 "kind": kind[:-1],
                                 "name": f"{base_name}_real",
                                 "pattern": toks[-2],
+                                "time_set": ts_id,
                             }
                         )
                         info["variables"].append(
@@ -223,6 +240,7 @@ def _parse_case_info(case_path):
                                 "kind": kind[:-1],
                                 "name": f"{base_name}_imag",
                                 "pattern": toks[-1],
+                                "time_set": ts_id,
                             }
                         )
                     else:
@@ -235,28 +253,53 @@ def _parse_case_info(case_path):
                                 "kind": kind[:-1],
                                 "name": " ".join(toks[:-1]),
                                 "pattern": toks[-1],
+                                "time_set": ts_id,
                             }
                         )
                     break
             elif section == "TIME":
                 if line.startswith("time set:"):
-                    if have_time_set:
-                        section = None  # only the first time set is honoured
-                        continue
-                    have_time_set = True
-                elif line.startswith("number of steps:"):
-                    num_steps = _leading_int(line[len("number of steps:") :])
-                elif line.startswith("filename start number:"):
-                    info["start"] = _leading_int(line[len("filename start number:") :])
-                elif line.startswith("filename increment:"):
-                    info["increment"] = _leading_int(line[len("filename increment:") :])
-                elif line.startswith("time values:"):
-                    in_time_values = True
-                    info["time_values"] += _floats_prefix(line[len("time values:") :])
-                elif in_time_values:
-                    info["time_values"] += _floats_prefix(line)
-                    if num_steps >= 0 and len(info["time_values"]) >= num_steps:
-                        in_time_values = False
+                    ts_val = _leading_int(line[len("time set:") :])
+                    cur_ts_id = (
+                        ts_val if ts_val is not None else len(info["time_sets"]) + 1
+                    )
+                    if first_ts_id is None:
+                        first_ts_id = cur_ts_id
+                    info["time_sets"][cur_ts_id] = {
+                        "start": 0,
+                        "increment": 1,
+                        "time_values": [],
+                        "num_steps": -1,
+                    }
+                    in_time_values = False
+                elif cur_ts_id is not None:
+                    ts = info["time_sets"][cur_ts_id]
+                    if line.startswith("number of steps:"):
+                        ts["num_steps"] = _leading_int(line[len("number of steps:") :])
+                    elif line.startswith("filename start number:"):
+                        ts["start"] = _leading_int(
+                            line[len("filename start number:") :]
+                        )
+                    elif line.startswith("filename increment:"):
+                        ts["increment"] = _leading_int(
+                            line[len("filename increment:") :]
+                        )
+                    elif line.startswith("time values:"):
+                        in_time_values = True
+                        ts["time_values"] += _floats_prefix(line[len("time values:") :])
+                    elif in_time_values:
+                        ts["time_values"] += _floats_prefix(line)
+                        if (
+                            ts["num_steps"] >= 0
+                            and len(ts["time_values"]) >= ts["num_steps"]
+                        ):
+                            in_time_values = False
+
+    if first_ts_id is not None:
+        first_ts = info["time_sets"][first_ts_id]
+        info["start"] = first_ts["start"]
+        info["increment"] = first_ts["increment"]
+        info["time_values"] = list(first_ts["time_values"])
 
     if "ensight gold" not in format_type:
         raise ReadError(
@@ -269,19 +312,21 @@ def _parse_case_info(case_path):
 
     parent = pathlib.Path(case_path).parent
     if model_value:
-        tokens = _tokens_after_leading_ints(model_value)
+        geo_ts, tokens = _leading_ints_and_tokens(model_value)
         if not tokens:
             raise ReadError("EnSight: malformed 'model:' line in case file")
         geo_name = tokens[0]
         info["geo_pattern"] = geo_name
+        info["geo_time_set"] = geo_ts
         info["change_coords_only"] = "change_coords_only" in tokens[1:]
         info["geo_path"] = parent / geo_name
     if measured_value:
-        mtoks = _tokens_after_leading_ints(measured_value)
+        meas_ts, mtoks = _leading_ints_and_tokens(measured_value)
         if not mtoks:
             raise ReadError("EnSight: malformed 'measured:' line in case file")
         mname = mtoks[0]
         info["measured_pattern"] = mname
+        info["measured_time_set"] = meas_ts
         info["measured_path"] = parent / mname
     return info
 
@@ -483,6 +528,7 @@ def _parse_geo(cur, layout=None):
     blocks = []  # (cell_type, data, num_cells, part_id)
     parts = []  # (part_id, point_offset, num_points), in file order
     iblank_parts = []  # (point_offset, iblank array or None) of the block parts
+    structured_dims = {}  # block_index -> (ni, nj, nk)
     num_parts = 0
 
     while not cur.at_end():
@@ -497,9 +543,12 @@ def _parse_geo(cur, layout=None):
         rec = cur.next_record()
         if rec.startswith("block"):
             point_offset = sum(p.shape[0] for p in all_points)
-            xyz, cell_type, conn, iblank = _read_block(cur, rec, node_ids_in_file)
+            xyz, cell_type, conn, iblank, dims = _read_block(
+                cur, rec, node_ids_in_file, return_dims=True
+            )
             parts.append((part_id, point_offset, xyz.shape[0]))
             all_points.append(xyz)
+            structured_dims[len(blocks)] = dims
             blocks.append((cell_type, conn + point_offset, len(conn), part_id))
             iblank_parts.append((point_offset, iblank))
             continue
@@ -618,10 +667,20 @@ def _parse_geo(cur, layout=None):
             if ib is not None:
                 mask[offset : offset + len(ib)] = ib
         point_data["ensight:iblank"] = mask
-    return Mesh(points, cells, point_data=point_data, cell_data=cell_data)
+    field_data = {
+        f"meshio:structured:{bi}": np.asarray(dims, dtype=np.int64)
+        for bi, dims in structured_dims.items()
+    }
+    return Mesh(
+        points,
+        cells,
+        point_data=point_data,
+        cell_data=cell_data,
+        field_data=field_data,
+    )
 
 
-def _read_block(cur, record, node_ids_in_file):
+def _read_block(cur, record, node_ids_in_file, return_dims=False):
     """A structured ``block`` part: ``(points, cell type, connectivity, iblank)``.
 
     ``block`` is curvilinear (every coordinate given), ``block uniform`` is an
@@ -666,6 +725,8 @@ def _read_block(cur, record, node_ids_in_file):
     if iblanked:
         iblank = np.asarray(cur.read_ints(n), dtype=np.uint8)
     cell_type, conn = lattice_cells(ni, nj, nk)
+    if return_dims:
+        return xyz, cell_type, conn.astype(np.int64), iblank, (ni, nj, nk)
     return xyz, cell_type, conn.astype(np.int64), iblank
 
 
@@ -789,9 +850,12 @@ def _swap_tensor_symm(arr):
     return out
 
 
-def _step_file_number(case_info, time_step):
+def _step_file_number(case_info, time_step, time_set=None):
     """The file number of a time step: ``start + step * increment``."""
-    times = case_info["time_values"]
+    ts = case_info.get("time_sets", {}).get(time_set) if time_set is not None else None
+    times = ts["time_values"] if ts is not None else case_info["time_values"]
+    start = ts["start"] if ts is not None else case_info["start"]
+    increment = ts["increment"] if ts is not None else case_info["increment"]
     step = 0
     if times:
         step = time_step
@@ -806,7 +870,7 @@ def _step_file_number(case_info, time_step):
             "EnSight: mTimeStep requested but the case file has no TIME section to "
             "resolve it against"
         )
-    return case_info["start"] + step * case_info["increment"]
+    return start + step * increment
 
 
 def _read_geo_file(geo_path, layout):
@@ -925,7 +989,7 @@ def read(filename, time_step=0):
             encoding = "ascii"
             mesh = Mesh(np.zeros((0, 3), dtype=np.float64), [])
             return _finish_read(
-                mesh, case_info, filename, encoding, layout, file_number
+                mesh, case_info, filename, encoding, layout, file_number, time_step
             )
         if "*" in case_info["geo_pattern"]:
             parent = filename.parent
@@ -946,16 +1010,18 @@ def read(filename, time_step=0):
                         )
                     mesh.points = moved.points
                 return _finish_read(
-                    mesh, case_info, filename, encoding, layout, file_number
+                    mesh, case_info, filename, encoding, layout, file_number, time_step
                 )
     else:
         geo_path = filename
     layout = []
     encoding, mesh = _read_geo_file(geo_path, layout)
-    return _finish_read(mesh, case_info, filename, encoding, layout, file_number)
+    return _finish_read(
+        mesh, case_info, filename, encoding, layout, file_number, time_step
+    )
 
 
-def _finish_read(mesh, case_info, filename, encoding, layout, file_number):
+def _finish_read(mesh, case_info, filename, encoding, layout, file_number, time_step=0):
     if case_info is None:
         return mesh
 
@@ -966,8 +1032,14 @@ def _finish_read(mesh, case_info, filename, encoding, layout, file_number):
     if case_info["measured_path"] is not None:
         meas_path = case_info["measured_path"]
         if "*" in case_info["measured_pattern"]:
+            meas_ts = case_info.get("measured_time_set")
+            meas_num = (
+                _step_file_number(case_info, time_step, meas_ts)
+                if meas_ts is not None
+                else file_number
+            )
             meas_path = filename.parent / _resolve_wildcard(
-                case_info["measured_pattern"], file_number
+                case_info["measured_pattern"], meas_num
             )
         measured_encoding, meas_pts = _read_measured_geo_file(meas_path)
         measured_npts = len(meas_pts)
@@ -1005,7 +1077,13 @@ def _finish_read(mesh, case_info, filename, encoding, layout, file_number):
             continue
         ncomp = _variable_ncomp(var["kind"])
         tensor_symm = var["kind"].startswith("tensor symm")
-        resolved = _resolve_wildcard(var["pattern"], file_number)
+        var_ts = var.get("time_set")
+        var_num = (
+            _step_file_number(case_info, time_step, var_ts)
+            if var_ts is not None
+            else file_number
+        )
+        resolved = _resolve_wildcard(var["pattern"], var_num)
         var_path = filename.parent / resolved
         if per_measured:
             if measured_npts == 0:
@@ -1094,13 +1172,25 @@ class _Part:
     its cell blocks and where they come from in the mesh (``node_idx`` indexes
     the mesh's points, ``block_idx`` its cell blocks)."""
 
-    def __init__(self, part_id, name, points, cells, node_idx, block_idx):
+    def __init__(
+        self,
+        part_id,
+        name,
+        points,
+        cells,
+        node_idx,
+        block_idx,
+        structured_dims=None,
+        iblank=None,
+    ):
         self.id = part_id
         self.name = name
         self.points = points
         self.cells = cells
         self.node_idx = node_idx
         self.block_idx = block_idx
+        self.structured_dims = structured_dims
+        self.iblank = iblank
 
 
 def _remap_block(cell_block, lookup):
@@ -1127,13 +1217,49 @@ def _block_nodes(cell_block):
     return np.concatenate(rings) if rings else np.empty(0, dtype=np.int64)
 
 
+def _part_structured_info(mesh, block_idx, node_idx, num_pts):
+    if len(block_idx) != 1:
+        return None, None
+    key = f"meshio:structured:{block_idx[0]}"
+    raw = (mesh.field_data or {}).get(key)
+    if raw is None:
+        return None, None
+    arr = np.asarray(raw, dtype=np.int64).ravel()
+    if arr.size != 3 or int(arr[0]) <= 0 or int(arr[1]) <= 0 or int(arr[2]) <= 0:
+        return None, None
+    if int(arr[0] * arr[1] * arr[2]) != num_pts:
+        return None, None
+    dims = (int(arr[0]), int(arr[1]), int(arr[2]))
+    ghost = (mesh.point_data or {}).get("vtkGhostType")
+    iblank = None
+    if ghost is not None:
+        g = np.asarray(ghost).ravel()
+        vals = g[node_idx] if node_idx is not None else g
+        iblank = np.where(vals == 0, 1, 0).astype(np.int32)
+    return dims, iblank
+
+
 def _parts_to_write(mesh, points):
     """The parts a mesh is written as: one per distinct ``cell_data["ensight:part"]``
     value, in first-seen order, each with the points its blocks use; a mesh
     without the array is one part holding every point and block."""
     ids = mesh.cell_data.get("ensight:part")
     if ids is None or len(ids) != len(mesh.cells) or len(mesh.cells) == 0:
-        return [_Part(1, "Mesh", points, list(mesh.cells), None, None)]
+        dims, iblank = _part_structured_info(
+            mesh, list(range(len(mesh.cells))), None, points.shape[0]
+        )
+        return [
+            _Part(
+                1,
+                "Mesh",
+                points,
+                list(mesh.cells),
+                None,
+                None,
+                structured_dims=dims,
+                iblank=iblank,
+            )
+        ]
     block_part = []
     for arr in ids:
         arr = np.asarray(arr)
@@ -1143,7 +1269,21 @@ def _parts_to_write(mesh, points):
         if pid is not None and pid not in order:
             order.append(pid)
     if len(order) < 2:
-        return [_Part(1, "Mesh", points, list(mesh.cells), None, None)]
+        dims, iblank = _part_structured_info(
+            mesh, list(range(len(mesh.cells))), None, points.shape[0]
+        )
+        return [
+            _Part(
+                1,
+                "Mesh",
+                points,
+                list(mesh.cells),
+                None,
+                None,
+                structured_dims=dims,
+                iblank=iblank,
+            )
+        ]
     parts = []
     for pid in order:
         block_idx = [i for i, p in enumerate(block_part) if p == pid]
@@ -1153,7 +1293,19 @@ def _parts_to_write(mesh, points):
         lookup = np.full(points.shape[0], -1, dtype=np.int64)
         lookup[used] = np.arange(used.size)
         cells = [_remap_block(mesh.cells[i], lookup) for i in block_idx]
-        parts.append(_Part(pid, f"Part {pid}", points[used], cells, used, block_idx))
+        dims, iblank = _part_structured_info(mesh, block_idx, used, used.size)
+        parts.append(
+            _Part(
+                pid,
+                f"Part {pid}",
+                points[used],
+                cells,
+                used,
+                block_idx,
+                structured_dims=dims,
+                iblank=iblank,
+            )
+        )
     return parts
 
 
@@ -1171,6 +1323,15 @@ def _write_part_ascii(fh, part):
     fh.write(b"part\n")
     fh.write(f"{part.id:10d}\n".encode())
     fh.write(f"{part.name}\n".encode())
+    if part.structured_dims is not None:
+        ni, nj, nk = part.structured_dims
+        fh.write(b"block iblanked\n" if part.iblank is not None else b"block\n")
+        fh.write(f"{ni:10d}{nj:10d}{nk:10d}\n".encode())
+        for c in range(3):
+            fh.write("".join(f"{v:12.5e}\n" for v in points[:, c]).encode())
+        if part.iblank is not None:
+            fh.write("".join(f"{int(v):10d}\n" for v in part.iblank).encode())
+        return
     fh.write(b"coordinates\n")
     fh.write(f"{points.shape[0]:10d}\n".encode())
     for c in range(3):
@@ -1227,6 +1388,15 @@ def _write_part_binary(record, part, int32_max):
     record(_str80("part"))
     record(np.int32(part.id).tobytes())
     record(_str80(part.name))
+    if part.structured_dims is not None:
+        ni, nj, nk = part.structured_dims
+        record(_str80("block iblanked" if part.iblank is not None else "block"))
+        record(np.array([ni, nj, nk], dtype=np.int32).tobytes())
+        for c in range(3):
+            record(np.ascontiguousarray(points[:, c], dtype=np.float32).tobytes())
+        if part.iblank is not None:
+            record(np.ascontiguousarray(part.iblank, dtype=np.int32).tobytes())
+        return
     record(_str80("coordinates"))
     record(np.int32(points.shape[0]).tobytes())
     for c in range(3):

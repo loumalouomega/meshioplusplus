@@ -68,4 +68,12 @@ MESHIOPLUSPLUS_API Mesh read_freesurfer(const std::string& rPath);
 /** @brief Write one triangle block as a FreeSurfer triangle surface. */
 MESHIOPLUSPLUS_API void write_freesurfer(const std::string& rPath, const Mesh& rMesh);
 
+/** @brief Write a scalar point_data array as a new-format FreeSurfer `.curv` overlay. */
+MESHIOPLUSPLUS_API void write_freesurfer_curv(const std::string& rPath, const Mesh& rMesh,
+                                              const std::string& rArrayName);
+
+/** @brief Write point parcellation labels and colour table as a FreeSurfer `.annot` file. */
+MESHIOPLUSPLUS_API void write_freesurfer_annot(const std::string& rPath, const Mesh& rMesh,
+                                               const std::string& rArrayName = "freesurfer:annot");
+
 }  // namespace meshioplusplus

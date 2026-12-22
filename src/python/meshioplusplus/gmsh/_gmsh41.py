@@ -13,6 +13,7 @@ from .._mesh import CellBlock, Mesh
 from .common import (
     ELEMENT_TAGS,
     KEPT_SECTIONS,
+    _capture_partitioned_entities_binary,
     _capture_section,
     _element_node_cell_data,
     _fast_forward_over_blank_lines,
@@ -105,6 +106,8 @@ def read_buffer(f, is_ascii: bool, data_size):
             _read_element_node_data(f, element_node, is_ascii)
         elif is_ascii and environ in KEPT_SECTIONS:
             _capture_section(f, environ, field_data)
+        elif not is_ascii and environ == "PartitionedEntities":
+            _capture_partitioned_entities_binary(f, data_size, field_data)
         else:
             # From
             # <http://gmsh.info/doc/texinfo/gmsh.html#MSH-file-format>:

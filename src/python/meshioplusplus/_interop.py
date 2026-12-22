@@ -1762,3 +1762,191 @@ def to_meshio(mesh, *, copy: bool = False):
 def from_meshio(obj, *, copy: bool = False):
     """Convert an upstream ``meshio.Mesh`` into a meshio++ ``Mesh``."""
     return _from_meshio_payload(obj, copy=copy)
+
+
+# --------------------------------------------------------------------------- #
+# Phase 3: scikit-fem and xarray bridges (roadmap 4.10)                       #
+# --------------------------------------------------------------------------- #
+# Maps meshio++ cell type -> (skfem class name, spatial dim, VTK->skfem perm or None).
+_SKFEM_CELL_MAP = {
+    "triangle": ("MeshTri", 2, None),
+    "quad": ("MeshQuad", 2, None),
+    "tetra": ("MeshTet", 3, None),
+    "hexahedron": ("MeshHex", 3, (0, 4, 3, 1, 7, 5, 2, 6)),
+    "triangle6": ("MeshTri2", 2, None),
+    "quad8": ("MeshQuad2", 2, None),
+    "quad9": ("MeshQuad2", 2, None),
+    "tetra10": ("MeshTet2", 3, None),
+    "hexahedron20": ("MeshHex2", 3, None),
+    "hexahedron27": ("MeshHex2", 3, None),
+}
+
+_SKFEM_CLASS_TO_TYPE = {
+    "MeshTri": ("triangle", None),
+    "MeshTri1": ("triangle", None),
+    "MeshQuad": ("quad", None),
+    "MeshQuad1": ("quad", None),
+    "MeshTet": ("tetra", None),
+    "MeshTet1": ("tetra", None),
+    "MeshHex": ("hexahedron", (0, 3, 6, 2, 1, 5, 7, 4)),
+    "MeshHex1": ("hexahedron", (0, 3, 6, 2, 1, 5, 7, 4)),
+    "MeshTri2": ("triangle6", None),
+    "MeshQuad2": ("quad9", None),
+    "MeshTet2": ("tetra10", None),
+    "MeshHex2": ("hexahedron27", None),
+}
+
+
+def has_skfem() -> bool:
+    """Return True if ``scikit-fem`` (``skfem``) is importable."""
+    return _importable("skfem")
+
+
+def _to_skfem_payload(mesh) -> dict:
+    """Build pure-NumPy arguments for ``skfem.Mesh*(p, t, ...)`` without importing ``skfem``."""
+    import numpy as np
+
+    if len(mesh.cells) != 1:
+        raise InteropError(
+            f"meshio++: to_skfem requires exactly one cell block, got {len(mesh.cells)}"
+        )
+    cb = mesh.cells[0]
+    spec = _SKFEM_CELL_MAP.get(cb.type)
+    if spec is None:
+        raise InteropError(f"meshio++: to_skfem does not support cell type '{cb.type}'")
+    cls_name, dim, perm = spec
+    pts = np.asarray(mesh.points, dtype=np.float64)
+    if pts.ndim != 2 or pts.shape[1] < dim:
+        raise InteropError(
+            f"meshio++: to_skfem requires points with at least {dim} columns for "
+            f"'{cb.type}', got shape {pts.shape}"
+        )
+    p = np.ascontiguousarray(pts[:, :dim].T)
+    conn = np.asarray(cb.data, dtype=np.int64)
+    if perm is not None:
+        conn = conn[:, list(perm)]
+    t = np.ascontiguousarray(conn.T)
+    subdomains = {}
+    for r in getattr(mesh, "regions", ()) or ():
+        if getattr(r, "kind", None) == "cell":
+            subdomains[r.name] = np.asarray(r.entries, dtype=np.int64).copy()
+    return {
+        "class_name": cls_name,
+        "cell_type": cb.type,
+        "p": p,
+        "t": t,
+        "subdomains": subdomains,
+    }
+
+
+def to_skfem(mesh):
+    """Convert a single-block meshio++ ``Mesh`` into a ``scikit-fem`` mesh."""
+    skfem = _require("skfem", "skfem", "to_skfem")
+    payload = _to_skfem_payload(mesh)
+    cls = getattr(skfem, payload["class_name"])
+    kwargs = {"sort_t": False}
+    if payload["subdomains"]:
+        kwargs["_subdomains"] = payload["subdomains"]
+    return cls(payload["p"], payload["t"], **kwargs)
+
+
+def from_skfem(obj):
+    """Convert a ``scikit-fem`` mesh object into a meshio++ ``Mesh``."""
+    import numpy as np
+
+    from ._mesh import Mesh
+    from ._regions import Region
+
+    cls_name = type(obj).__name__
+    spec = _SKFEM_CLASS_TO_TYPE.get(cls_name)
+    if spec is None:
+        raise InteropError(f"meshio++: from_skfem does not support '{cls_name}'")
+    cell_type, inv_perm = spec
+    p = np.asarray(obj.p, dtype=np.float64).T
+    if p.shape[1] == 2:
+        pts = np.zeros((p.shape[0], 3), dtype=np.float64)
+        pts[:, :2] = p
+    else:
+        pts = np.ascontiguousarray(p)
+    conn = np.ascontiguousarray(np.asarray(obj.t, dtype=np.int64).T)
+    if inv_perm is not None:
+        conn = conn[:, list(inv_perm)]
+    regions = []
+    subdomains = getattr(obj, "subdomains", None) or {}
+    for name, entries in subdomains.items():
+        regions.append(
+            Region(str(name), "cell", np.asarray(entries, dtype=np.int64).copy())
+        )
+    return Mesh(pts, [(cell_type, conn)], regions=regions)
+
+
+def has_xarray() -> bool:
+    """Return True if ``xarray`` is importable."""
+    return _importable("xarray")
+
+
+def _xarray_dims_for(base_dim: str, arr) -> tuple[str, ...]:
+    if arr.ndim == 1:
+        return (base_dim,)
+    if arr.ndim == 2:
+        return (base_dim, "component")
+    return (base_dim, *(f"component_{i}" for i in range(arr.ndim - 1)))
+
+
+def _to_xarray_payload(mesh, location: str = "point") -> dict:
+    """Build pure-NumPy arguments for ``xarray.Dataset`` without importing ``xarray``."""
+    import numpy as np
+
+    if location not in ("point", "cell"):
+        raise InteropError(
+            f"meshio++: to_xarray location must be 'point' or 'cell', got {location!r}"
+        )
+    coords = {}
+    data_vars = {}
+    if location == "point":
+        pts = np.asarray(mesh.points, dtype=np.float64)
+        coords["points"] = (("point", "spatial_dim"), pts)
+        for name, raw in (mesh.point_data or {}).items():
+            arr = np.asarray(raw)
+            data_vars[name] = (_xarray_dims_for("point", arr), arr)
+    else:
+        for name, blocks in (mesh.cell_data or {}).items():
+            if not blocks:
+                continue
+            arr = np.concatenate([np.asarray(b) for b in blocks], axis=0)
+            data_vars[name] = (_xarray_dims_for("cell", arr), arr)
+    return {
+        "dim": location,
+        "coords": coords,
+        "data_vars": data_vars,
+        "attrs": {"meshioplusplus_location": location},
+    }
+
+
+def to_xarray(mesh, location: str = "point"):
+    """Convert a meshio++ ``Mesh``'s point or cell data into an ``xarray.Dataset``."""
+    xr = _require("xarray", "xarray", "to_xarray")
+    payload = _to_xarray_payload(mesh, location=location)
+    return xr.Dataset(
+        data_vars=payload["data_vars"],
+        coords=payload["coords"],
+        attrs=payload["attrs"],
+    )
+
+
+def sequence_to_xarray(path, location: str = "point"):
+    """Read a mesh sequence into an ``xarray.Dataset`` with a ``time`` dimension."""
+    import numpy as np
+
+    from ._sequence import open_sequence
+
+    xr = _require("xarray", "xarray", "sequence_to_xarray")
+    with open_sequence(path) as seq:
+        times = list(seq.times)
+        frames = [to_xarray(seq[i], location=location) for i in range(len(seq))]
+    if not frames:
+        return xr.Dataset(attrs={"meshioplusplus_location": location})
+    ds = xr.concat(frames, dim="time")
+    if len(times) == len(frames):
+        ds = ds.assign_coords(time=np.asarray(times, dtype=np.float64))
+    return ds

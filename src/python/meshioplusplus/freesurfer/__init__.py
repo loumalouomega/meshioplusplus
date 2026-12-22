@@ -6,6 +6,8 @@ from .._fallback import core_declined
 from .._helpers import register_format
 from ._freesurfer import read as _py_read
 from ._freesurfer import write as _py_write
+from ._freesurfer import write_annot as _py_write_annot
+from ._freesurfer import write_curv as _py_write_curv
 
 
 def read(filename, curv=None, annot=None):
@@ -41,6 +43,28 @@ def write(filename, mesh):
     _py_write(filename, mesh)
 
 
+def write_curv(filename, mesh, array_name):
+    """Write a scalar ``point_data`` array as a new-format FreeSurfer ``.curv`` file."""
+    try:
+        _core.freesurfer_write_curv(str(filename), mesh, str(array_name))
+        return
+    except Exception as exc:
+        if not core_declined(exc, "freesurfer", "write_curv", filename):
+            raise
+    _py_write_curv(filename, mesh, array_name)
+
+
+def write_annot(filename, mesh, array_name="freesurfer:annot"):
+    """Write point parcellation labels and colour table as a FreeSurfer ``.annot`` file."""
+    try:
+        _core.freesurfer_write_annot(str(filename), mesh, str(array_name))
+        return
+    except Exception as exc:
+        if not core_declined(exc, "freesurfer", "write_annot", filename):
+            raise
+    _py_write_annot(filename, mesh, array_name=array_name)
+
+
 register_format(
     "freesurfer",
     [".pial", ".white", ".inflated", ".orig", ".smoothwm", ".sphere"],
@@ -48,4 +72,4 @@ register_format(
     {"freesurfer": write},
 )
 
-__all__ = ["read", "write"]
+__all__ = ["read", "write", "write_curv", "write_annot"]

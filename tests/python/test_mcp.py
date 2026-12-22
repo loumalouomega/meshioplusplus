@@ -2691,6 +2691,12 @@ _NOT_TOOLS = {
     "has_polars",
     "has_open3d",
     "has_dolfinx",
+    "to_skfem",
+    "from_skfem",
+    "has_skfem",
+    "to_xarray",
+    "sequence_to_xarray",
+    "has_xarray",
     # A Conduit Mesh Blueprint node is an in-memory handoff to Catalyst/Ascent.
     "to_conduit",
     "from_conduit",
