@@ -118,4 +118,8 @@ MESHIOPLUSPLUS_API RepairLadderResult repair_ladder(const Mesh& rMesh,
 MESHIOPLUSPLUS_API std::string repair_ladder_report_json(const RepairLadderResult& rResult,
                                                          int Indent = 4);
 
+/// The report as text for a terminal: what each step changed, then both verdicts
+/// and what is left.
+MESHIOPLUSPLUS_API std::string repair_ladder_summary(const RepairLadderResult& rResult);
+
 }  // namespace meshioplusplus

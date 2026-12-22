@@ -2621,6 +2621,249 @@ def _register_operations(server: FastMCP) -> None:
         slowest check."""
 
     @server.tool()
+    @_forward(_tools.tool_split_non_manifold)
+    def split_non_manifold(
+        input_path: str,
+        output_path: str,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+        vertices: bool = True,
+        edges: bool = True,
+        record_parent_ids: bool = False,
+    ) -> dict:
+        """Cut a surface apart where it is not manifold. Edges used by more
+        than two faces are cut so that at most two faces share each, and points
+        whose faces form several fans get one copy per fan. No face is added or
+        removed and nothing moves. Reports num_non_manifold_edges_before,
+        num_non_manifold_vertices_before, their _after, num_vertices_split,
+        num_points_added, num_edges_cut, defects_remain, examples, skipped and
+        warnings. Options: vertices: split the points whose faces form several
+        fans; edges: split the edges used by more than two faces;
+        record_parent_ids: attach repair:parent_cell and repair:source_point."""
+
+    @server.tool()
+    @_forward(_tools.tool_fill_holes)
+    def fill_holes(
+        input_path: str,
+        output_path: str,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+        max_hole_edges: int = 100,
+        max_hole_size: float = 0.1,
+        relative: bool = True,
+        fill_style: str = "curved",
+        refine: bool = True,
+        density: float = 2**0.5,
+        keep_boundaries: Optional[list[str]] = None,
+        fill_value: Optional[float] = None,
+        region_for_new_cells: Optional[str] = None,
+        record_parent_ids: bool = False,
+    ) -> dict:
+        """Close the holes of a surface with patches. Each hole is closed by
+        the triangulation of its rim that bends least, refined to the density
+        of the rim and faired, after Liepa (2003). Reports num_holes,
+        num_holes_filled, num_holes_skipped, num_faces_added, num_points_added,
+        num_boundary_edges_before, num_boundary_edges_after, defects_remain,
+        examples, skipped and warnings. Options: max_hole_edges: the most edges
+        a hole may have to be closed; 0 for no limit; max_hole_size: the
+        longest bounding-box diagonal of a hole to close; 0 for no limit;
+        relative: max_hole_size is a fraction of the mesh's bounding-box
+        diagonal; fill_style: how a hole is filled: fan, flat or curved;
+        refine: refine the patch to the density of the rim; density: the
+        higher, the finer the patch; keep_boundaries: regions whose holes stay
+        open: side regions, cell regions of lines or point regions; fill_value:
+        the floating-point data of the new cells; NaN when not given;
+        region_for_new_cells: the cell region the new cells join;
+        record_parent_ids: attach repair:parent_cell and repair:source_point."""
+
+    @server.tool()
+    @_forward(_tools.tool_fix_cell_orientation)
+    def fix_cell_orientation(
+        input_path: str,
+        output_path: str,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+        types: Optional[list[str]] = None,
+    ) -> dict:
+        """Turn the mirrored volume cells of a mesh right side out. A volume
+        cell whose corners are all inside out is renumbered. A cell with
+        corners of both signs is tangled: it is left alone and counted, for
+        untangle. Reports num_cells_checked, num_mirrored_before,
+        num_mirrored_after, num_flipped, num_tangled, num_flat, defects_remain,
+        examples, skipped and warnings. Options: types: the cell types to look
+        at; all when not given."""
+
+    @server.tool()
+    @_forward(_tools.tool_stitch)
+    def stitch(
+        input_path: str,
+        output_path: str,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+        tolerance: float = 1e-06,
+        relative: bool = True,
+        t_junctions: bool = True,
+        only_within_component: bool = False,
+        record_parent_ids: bool = False,
+    ) -> dict:
+        """Join the boundary edges of a surface that lie on each other.
+        Boundary edges that run opposite ways between the same places within
+        the tolerance are joined, the lower point staying, and edges are cut
+        where a boundary point lies on them (T-junctions). Reports
+        num_boundary_edges_before, num_boundary_edges_after,
+        num_edges_stitched, num_points_merged, num_t_junctions_split,
+        num_pairs_refused, num_same_direction, rounds, defects_remain,
+        examples, skipped and warnings. Options: tolerance: how far apart two
+        points may be to be joined; relative: tolerance is a fraction of the
+        bounding-box diagonal; t_junctions: cut edges where a boundary point
+        lies on them; only_within_component: join only edges of one connected
+        component; record_parent_ids: attach repair:parent_cell and
+        repair:source_point."""
+
+    @server.tool()
+    @_forward(_tools.tool_remove_degenerate_faces)
+    def remove_degenerate_faces(
+        input_path: str,
+        output_path: str,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+        needle_ratio: float = 0.01,
+        cap_angle: float = 177.0,
+        max_iterations: int = 10,
+        preserve_boundary: bool = True,
+        preserve_features: bool = True,
+        feature_angle: float = 30.0,
+        record_parent_ids: bool = False,
+    ) -> dict:
+        """Remove the needles and caps of a triangle surface. Needles are
+        collapsed and caps are flipped or cut away, where that keeps the
+        surface manifold and turns no face over. Reports num_needles_before,
+        num_caps_before, num_needles_after, num_caps_after,
+        num_edges_collapsed, num_edges_flipped, num_faces_removed,
+        num_points_removed, iterations, defects_remain, examples, skipped and
+        warnings. Options: needle_ratio: a triangle whose shortest edge is
+        below this fraction of its longest is a needle; cap_angle: a triangle
+        with an angle of at least this, in degrees, is a cap; max_iterations:
+        rounds at most; preserve_boundary: keep the boundary where it is;
+        preserve_features: keep the edges where the faces meet at more than
+        feature_angle; feature_angle: the angle of a feature edge, in degrees;
+        record_parent_ids: attach repair:parent_cell and repair:source_point."""
+
+    @server.tool()
+    @_forward(_tools.tool_resolve_self_intersections)
+    def resolve_self_intersections(
+        input_path: str,
+        output_path: str,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+        ring: int = 1,
+        max_iterations: int = 10,
+        max_hole_edges: int = 100,
+        fill_value: Optional[float] = None,
+        region_for_new_cells: Optional[str] = None,
+        record_parent_ids: bool = False,
+    ) -> dict:
+        """Cut the self-intersections out of a surface and close the gaps. The
+        faces that pass through each other and the faces round them are removed
+        and patched, in rounds, while that lowers the number of intersecting
+        pairs. This is no union of bodies: a component that would lose more
+        than half of its faces is left alone. Reports num_pairs_before,
+        num_pairs_after, num_faces_removed, num_faces_added, num_points_added,
+        iterations, defects_remain, examples, skipped and warnings. Options:
+        ring: rings of faces to remove round the intersecting ones;
+        max_iterations: rounds at most; max_hole_edges: the most edges a hole
+        may have to be closed; 0 for no limit; fill_value: the floating-point
+        data of the new cells; NaN when not given; region_for_new_cells: the
+        cell region the new cells join; record_parent_ids: attach
+        repair:parent_cell and repair:source_point."""
+
+    @server.tool()
+    @_forward(_tools.tool_wrap)
+    def wrap(
+        input_path: str,
+        output_path: str,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+        cell_size: float = 0.01,
+        offset: float = 0.0,
+        relative: bool = True,
+        isovalue: float = 0.5,
+        project: bool = True,
+        max_cells: int = 20000000,
+    ) -> dict:
+        """A new closed manifold surface round what a surface encloses. For
+        surfaces past mending: soups, overlapping bodies, large holes. The new
+        surface follows the winding number of the input, or a distance to it
+        with an offset. It has no data and no regions of the input; interpolate
+        brings data over. Reports num_points, num_faces, num_components,
+        num_projected, num_projection_refused, num_lattice_cells,
+        defects_remain, examples, skipped and warnings. Options: cell_size: the
+        size of the lattice cells at the input; offset: everything within this
+        distance of the input counts as inside; relative: cell_size and offset
+        are fractions of the bounding-box diagonal; isovalue: the winding
+        number that counts as inside, between 0 and 1; project: move the points
+        onto the input where it is near (not with an offset); max_cells: the
+        most lattice cells to make."""
+
+    @server.tool()
+    @_forward(_tools.tool_repair_ladder)
+    def repair_ladder(
+        input_path: str,
+        output_path: str,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+        steps: Optional[list[str]] = None,
+        max_rounds: int = 3,
+        weld_tolerance: float = 1e-09,
+        relative: bool = True,
+        check_intersections: bool = True,
+        resolve_self_intersections: bool = False,
+        remove_islands: bool = False,
+        stitch_tolerance: float = 1e-06,
+        max_hole_edges: int = 100,
+        max_hole_size: float = 0.1,
+        fill_style: str = "curved",
+        keep_boundaries: Optional[list[str]] = None,
+        needle_ratio: float = 0.01,
+        cap_angle: float = 177.0,
+        feature_angle: float = 30.0,
+        ring: int = 1,
+        min_island_diagonal: float = 0.01,
+        fill_value: Optional[float] = None,
+        region_for_new_cells: Optional[str] = None,
+        record_parent_ids: bool = False,
+    ) -> dict:
+        """Repair a surface in rounds of steps, with a diagnosis before and
+        after. The steps repeat while diagnose counts fewer defects and at most
+        max_rounds times; a round that makes things worse is taken back.
+        Reports before and after (as diagnose), steps, rounds and
+        fully_repaired. Options: steps: the steps of a round, in order: clean,
+        split_non_manifold, orient, stitch, fill_holes, orient_outward,
+        remove_degenerate_faces, resolve_self_intersections, remove_islands,
+        remove_orphans; the default ones when not given; max_rounds: rounds at
+        most; weld_tolerance: the distance within which points are joined;
+        relative: weld_tolerance is a fraction of the bounding-box diagonal;
+        check_intersections: count self-intersections in the diagnoses;
+        resolve_self_intersections: add that step to the default ones;
+        remove_islands: add that step to the default ones; stitch_tolerance:
+        stitch's tolerance, as a fraction of the bounding-box diagonal;
+        max_hole_edges: the most edges a hole may have to be closed; 0 for no
+        limit; max_hole_size: the largest hole to close, as a fraction of the
+        mesh's bounding-box diagonal; 0 for no limit; fill_style: how a hole is
+        filled: fan, flat or curved; keep_boundaries: regions whose holes stay
+        open: side regions, cell regions of lines or point regions;
+        needle_ratio: a triangle whose shortest edge is below this fraction of
+        its longest is a needle; cap_angle: a triangle with an angle of at
+        least this, in degrees, is a cap; feature_angle: the angle of an edge
+        that remove_degenerate_faces keeps, in degrees; ring: rings of faces
+        that resolve_self_intersections removes; min_island_diagonal:
+        remove_islands drops the components below this fraction of the mesh's
+        bounding-box diagonal; fill_value: the floating-point data of the new
+        cells; NaN when not given; region_for_new_cells: the cell region the
+        new cells join; record_parent_ids: attach repair:parent_cell and
+        repair:source_point."""
+
+    @server.tool()
     @_forward(_tools.tool_find_intersections)
     def find_intersections(
         input_path: str,
@@ -3492,6 +3735,9 @@ def _register_operations(server: FastMCP) -> None:
         weld_tolerance: float = 0.0,
         record_provenance: bool = False,
         fill_style: str = "fan",
+        orient: Optional[str] = None,
+        max_hole_size: float = 0.0,
+        refine: bool = True,
     ) -> dict:
         """Repair a surface mesh's orientation, holes and pinched vertices --
         the three defects `clean` does not touch (it welds, drops degenerate
@@ -3525,7 +3771,12 @@ def _register_operations(server: FastMCP) -> None:
         fill_style picks how a hole is filled: "fan" (one centroid point,
         the default), "flat" (minimum-area, refined to the rim's edge
         density, membrane-faired) or "curved" (thin-plate-faired, continuing
-        the surface's curvature; roadmap 7.8.6)."""
+        the surface's curvature; roadmap 7.8.6); refine=false keeps the last
+        two from adding points. max_hole_size leaves holes open above that
+        fraction of the bounding-box diagonal. orient ("none", "consistent" or
+        "outward") replaces the two orientation flags; "outward" also turns a
+        cavity's wall inward. See repair_ladder for a repair in rounds that
+        also cuts non-manifold edges, stitches and diagnoses."""
 
     @server.tool()
     @_forward(_tools.tool_shrinkwrap)
@@ -3647,14 +3898,15 @@ def _register_operations(server: FastMCP) -> None:
         input_format: Optional[str] = None,
         output_format: Optional[str] = None,
     ) -> dict:
-        """Repair inverted tetrahedra and hexahedra by moving nodes (Escobar
-        et al.'s untangling functional), keeping the connectivity -- after a
+        """Repair inverted tetrahedra, hexahedra, wedges and pyramids by moving
+        nodes (Escobar et al.'s untangling functional), keeping the connectivity -- after a
         large morph, or in a result file from an explicit run. By default
         only nodes within `rings` edge rings of an inverted cell move and the
         boundary stays fixed; smooth=true untangles and smooths everything.
         `frozen` names a point_set or point-data mask of nodes to keep.
         Reports num_inverted_before/after, min_quality_before/after (least
-        corner scaled Jacobian), sweeps, moves."""
+        corner scaled Jacobian), sweeps, moves, and num_quadratic_checked and
+        num_quadratic_invalid: quadratic cells are checked, not moved."""
 
     @server.tool()
     @_forward(_tools.tool_morph)

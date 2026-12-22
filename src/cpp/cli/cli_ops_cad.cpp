@@ -1979,6 +1979,8 @@ int cmd_untangle(const std::vector<std::string>& rArgs) {
         json.Field("min_quality_after", r.mMinQualityAfter);
         json.Field("sweeps", r.mSweeps);
         json.Field("moves", r.mMoves);
+        json.Field("num_quadratic_checked", r.mNumQuadraticChecked);
+        json.Field("num_quadratic_invalid", r.mNumQuadraticInvalid);
         json.EndObject();
         return 0;
     }
@@ -1987,6 +1989,9 @@ int cmd_untangle(const std::vector<std::string>& rArgs) {
                                        r.mMinQualityAfter);
     std::cout << "inverted cells " << r.mNumInvertedBefore << " -> " << r.mNumInvertedAfter
               << "; least corner scaled Jacobian " << buf << " (" << r.mSweeps << " sweep(s))\n";
+    if (r.mNumQuadraticChecked > 0)
+        std::cout << "quadratic cells " << r.mNumQuadraticChecked << " checked, "
+                  << r.mNumQuadraticInvalid << " invalid (not moved)\n";
     return 0;
 }
 

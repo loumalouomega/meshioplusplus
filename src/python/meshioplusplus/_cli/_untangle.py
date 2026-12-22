@@ -1,5 +1,5 @@
-"""The ``untangle`` verb: move nodes until no tetrahedron or hexahedron
-corner is inverted (``doc/untangle.md``)."""
+"""The ``untangle`` verb: move nodes until no corner of a
+volume cell is inverted (``doc/untangle.md``)."""
 
 from .._helpers import read, write
 from .._untangle import untangle
@@ -44,3 +44,8 @@ def untangle_cmd(args):
         f"{report['min_quality_before']:.4g} -> {report['min_quality_after']:.4g} "
         f"({report['sweeps']} sweep(s))"
     )
+    if report["num_quadratic_checked"]:
+        print(
+            f"quadratic cells {report['num_quadratic_checked']} checked, "
+            f"{report['num_quadratic_invalid']} invalid (not moved)"
+        )

@@ -1388,6 +1388,9 @@ int cmd_repair(const std::vector<std::string>& rArgs) {
                                           {"weld-tolerance", {}, true},
                                           {"record-provenance", {}, false},
                                           {"fill-style", {}, true},
+                                          {"orient", {}, true},
+                                          {"max-hole-size", {}, true},
+                                          {"no-refine", {}, false},
                                           {"quiet", {"-q"}, false}}}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("repair requires exactly INFILE and OUTFILE");
@@ -1404,6 +1407,10 @@ int cmd_repair(const std::vector<std::string>& rArgs) {
     if (has_opt(p, "fill-style"))
         options.mFillStyle =
             meshioplusplus::repair_fill_style_from_name(opt_value(p, "fill-style"));
+
+    cli_opt_string(p, "orient", options.mOrient);
+    cli_opt_double(p, "max-hole-size", options.mMaxHoleSize);
+    options.mRefineHoles = !has_flag(p, "no-refine");
 
     meshioplusplus::RepairResult r = meshioplusplus::repair(mesh, options);
 
@@ -1434,6 +1441,236 @@ int cmd_repair(const std::vector<std::string>& rArgs) {
 
     write_mesh_cli(p.positionals[1], r.mMesh, opt_value(p, "output-format"));
     return 0;
+}
+
+// The repair verbs exit with 0 when nothing of what they mend is left, 1 when some
+// is (the output is written all the same) and 2 when they could not run.
+
+/// What a repair verb hands to `cli_repair_verb`.
+struct CliRepairOutcome {
+    Mesh mMesh;
+    std::string mJson;
+    std::string mSummary;
+    bool mDefectsRemain = false;
+};
+
+template <class TResult>
+CliRepairOutcome cli_repair_outcome(TResult&& rR) {
+    return {std::move(rR.mMesh), meshioplusplus::repair_step_report_json(rR),
+            meshioplusplus::repair_step_summary(rR), rR.mDefectsRemain};
+}
+
+template <class TRun>
+int cli_repair_verb(const std::vector<std::string>& rArgs, const char* pVerb,
+                    const std::vector<cli_opt_spec>& rSpecs, TRun Run) {
+    try {
+        auto p = cli_parse(
+            rArgs,
+            cli_specs({io_flag_specs(), rSpecs, {{"json", {}, false}, {"quiet", {"-q"}, false}}}));
+        if (p.positionals.size() != 2)
+            throw std::runtime_error(std::string(pVerb) + " requires INFILE and OUTFILE");
+        const Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
+        const CliRepairOutcome r = Run(mesh, p);
+        write_mesh_cli(p.positionals[1], r.mMesh, opt_value(p, "output-format"));
+        if (has_flag(p, "json"))
+            std::cout << r.mJson << "\n";
+        else if (!has_flag(p, "quiet"))
+            std::cout << pVerb << "\n" << r.mSummary;
+        return r.mDefectsRemain ? 1 : 0;
+    } catch (const std::exception& e) {
+        std::cerr << "error: " << e.what() << "\n";
+        return 2;
+    }
+}
+
+int cmd_split_non_manifold(const std::vector<std::string>& rArgs) {
+    return cli_repair_verb(
+        rArgs, "split-non-manifold",
+        {{"no-vertices", {}, false}, {"no-edges", {}, false}, {"record-parent-ids", {}, false}},
+        [](const Mesh& rMesh, const cli_parsed& rP) {
+            meshioplusplus::SplitNonManifoldOptions options;
+            options.mVertices = !has_flag(rP, "no-vertices");
+            options.mEdges = !has_flag(rP, "no-edges");
+            options.mRecordParentIds = has_flag(rP, "record-parent-ids");
+            return cli_repair_outcome(meshioplusplus::split_non_manifold(rMesh, options));
+        });
+}
+
+int cmd_fill_holes(const std::vector<std::string>& rArgs) {
+    return cli_repair_verb(
+        rArgs, "fill-holes",
+        {{"max-hole-edges", {}, true},
+         {"max-hole-size", {}, true},
+         {"absolute", {}, false},
+         {"fill-style", {}, true},
+         {"no-refine", {}, false},
+         {"density", {}, true},
+         {"keep-boundaries", {}, true},
+         {"fill-value", {}, true},
+         {"region-for-new-cells", {}, true},
+         {"record-parent-ids", {}, false}},
+        [](const Mesh& rMesh, const cli_parsed& rP) {
+            meshioplusplus::FillHolesOptions options;
+            cli_opt_int64(rP, "max-hole-edges", options.mMaxHoleEdges);
+            cli_opt_double(rP, "max-hole-size", options.mMaxHoleSize);
+            options.mRelative = !has_flag(rP, "absolute");
+            if (has_opt(rP, "fill-style"))
+                options.mFillStyle =
+                    meshioplusplus::repair_fill_style_from_name(opt_value(rP, "fill-style"));
+            options.mRefine = !has_flag(rP, "no-refine");
+            cli_opt_double(rP, "density", options.mDensity);
+            options.mKeepBoundaries = data_split_names(opt_value(rP, "keep-boundaries"));
+            cli_opt_double(rP, "fill-value", options.mFillValue);
+            cli_opt_string(rP, "region-for-new-cells", options.mRegionForNewCells);
+            options.mRecordParentIds = has_flag(rP, "record-parent-ids");
+            return cli_repair_outcome(meshioplusplus::fill_holes(rMesh, options));
+        });
+}
+
+int cmd_fix_cell_orientation(const std::vector<std::string>& rArgs) {
+    return cli_repair_verb(
+        rArgs, "fix-cell-orientation", {{"types", {}, true}},
+        [](const Mesh& rMesh, const cli_parsed& rP) {
+            meshioplusplus::FixCellOrientationOptions options;
+            options.mTypes = data_split_names(opt_value(rP, "types"));
+            return cli_repair_outcome(meshioplusplus::fix_cell_orientation(rMesh, options));
+        });
+}
+
+int cmd_stitch(const std::vector<std::string>& rArgs) {
+    return cli_repair_verb(rArgs, "stitch",
+                           {{"tolerance", {}, true},
+                            {"absolute", {}, false},
+                            {"no-t-junctions", {}, false},
+                            {"only-within-component", {}, false},
+                            {"record-parent-ids", {}, false}},
+                           [](const Mesh& rMesh, const cli_parsed& rP) {
+                               meshioplusplus::StitchOptions options;
+                               cli_opt_double(rP, "tolerance", options.mTolerance);
+                               options.mRelative = !has_flag(rP, "absolute");
+                               options.mTJunctions = !has_flag(rP, "no-t-junctions");
+                               options.mOnlyWithinComponent = has_flag(rP, "only-within-component");
+                               options.mRecordParentIds = has_flag(rP, "record-parent-ids");
+                               return cli_repair_outcome(meshioplusplus::stitch(rMesh, options));
+                           });
+}
+
+int cmd_remove_degenerate_faces(const std::vector<std::string>& rArgs) {
+    return cli_repair_verb(
+        rArgs, "remove-degenerate-faces",
+        {{"needle-ratio", {}, true},
+         {"cap-angle", {}, true},
+         {"max-iterations", {}, true},
+         {"no-preserve-boundary", {}, false},
+         {"no-preserve-features", {}, false},
+         {"feature-angle", {}, true},
+         {"record-parent-ids", {}, false}},
+        [](const Mesh& rMesh, const cli_parsed& rP) {
+            meshioplusplus::RemoveDegenerateFacesOptions options;
+            cli_opt_double(rP, "needle-ratio", options.mNeedleRatio);
+            cli_opt_double(rP, "cap-angle", options.mCapAngle);
+            cli_opt_int(rP, "max-iterations", options.mMaxIterations);
+            options.mPreserveBoundary = !has_flag(rP, "no-preserve-boundary");
+            options.mPreserveFeatures = !has_flag(rP, "no-preserve-features");
+            cli_opt_double(rP, "feature-angle", options.mFeatureAngle);
+            options.mRecordParentIds = has_flag(rP, "record-parent-ids");
+            return cli_repair_outcome(meshioplusplus::remove_degenerate_faces(rMesh, options));
+        });
+}
+
+int cmd_resolve_self_intersections(const std::vector<std::string>& rArgs) {
+    return cli_repair_verb(
+        rArgs, "resolve-self-intersections",
+        {{"ring", {}, true},
+         {"max-iterations", {}, true},
+         {"max-hole-edges", {}, true},
+         {"fill-value", {}, true},
+         {"region-for-new-cells", {}, true},
+         {"record-parent-ids", {}, false}},
+        [](const Mesh& rMesh, const cli_parsed& rP) {
+            meshioplusplus::ResolveSelfIntersectionsOptions options;
+            cli_opt_int(rP, "ring", options.mRing);
+            cli_opt_int(rP, "max-iterations", options.mMaxIterations);
+            cli_opt_int64(rP, "max-hole-edges", options.mMaxHoleEdges);
+            cli_opt_double(rP, "fill-value", options.mFillValue);
+            cli_opt_string(rP, "region-for-new-cells", options.mRegionForNewCells);
+            options.mRecordParentIds = has_flag(rP, "record-parent-ids");
+            return cli_repair_outcome(meshioplusplus::resolve_self_intersections(rMesh, options));
+        });
+}
+
+int cmd_wrap(const std::vector<std::string>& rArgs) {
+    return cli_repair_verb(rArgs, "wrap",
+                           {{"cell-size", {}, true},
+                            {"offset", {}, true},
+                            {"absolute", {}, false},
+                            {"isovalue", {}, true},
+                            {"no-project", {}, false},
+                            {"max-cells", {}, true}},
+                           [](const Mesh& rMesh, const cli_parsed& rP) {
+                               meshioplusplus::WrapOptions options;
+                               cli_opt_double(rP, "cell-size", options.mCellSize);
+                               cli_opt_double(rP, "offset", options.mOffset);
+                               options.mRelative = !has_flag(rP, "absolute");
+                               cli_opt_double(rP, "isovalue", options.mIsovalue);
+                               options.mProject = !has_flag(rP, "no-project");
+                               cli_opt_int64(rP, "max-cells", options.mMaxCells);
+                               return cli_repair_outcome(meshioplusplus::wrap(rMesh, options));
+                           });
+}
+
+int cmd_repair_ladder(const std::vector<std::string>& rArgs) {
+    return cli_repair_verb(
+        rArgs, "repair-ladder",
+        {{"steps", {}, true},
+         {"max-rounds", {}, true},
+         {"weld-tolerance", {}, true},
+         {"absolute", {}, false},
+         {"no-check-intersections", {}, false},
+         {"resolve-self-intersections", {}, false},
+         {"remove-islands", {}, false},
+         {"stitch-tolerance", {}, true},
+         {"max-hole-edges", {}, true},
+         {"max-hole-size", {}, true},
+         {"fill-style", {}, true},
+         {"keep-boundaries", {}, true},
+         {"needle-ratio", {}, true},
+         {"cap-angle", {}, true},
+         {"feature-angle", {}, true},
+         {"ring", {}, true},
+         {"min-island-diagonal", {}, true},
+         {"fill-value", {}, true},
+         {"region-for-new-cells", {}, true},
+         {"record-parent-ids", {}, false}},
+        [](const Mesh& rMesh, const cli_parsed& rP) {
+            meshioplusplus::RepairLadderOptions options;
+            options.mSteps = data_split_names(opt_value(rP, "steps"));
+            cli_opt_int(rP, "max-rounds", options.mMaxRounds);
+            cli_opt_double(rP, "weld-tolerance", options.mWeldTolerance);
+            options.mRelative = !has_flag(rP, "absolute");
+            options.mCheckIntersections = !has_flag(rP, "no-check-intersections");
+            options.mResolveSelfIntersections = has_flag(rP, "resolve-self-intersections");
+            options.mRemoveIslands = has_flag(rP, "remove-islands");
+            cli_opt_double(rP, "stitch-tolerance", options.mStitch.mTolerance);
+            cli_opt_int64(rP, "max-hole-edges", options.mFillHoles.mMaxHoleEdges);
+            cli_opt_double(rP, "max-hole-size", options.mFillHoles.mMaxHoleSize);
+            if (has_opt(rP, "fill-style"))
+                options.mFillHoles.mFillStyle =
+                    meshioplusplus::repair_fill_style_from_name(opt_value(rP, "fill-style"));
+            options.mFillHoles.mKeepBoundaries = data_split_names(opt_value(rP, "keep-boundaries"));
+            cli_opt_double(rP, "needle-ratio", options.mDegenerate.mNeedleRatio);
+            cli_opt_double(rP, "cap-angle", options.mDegenerate.mCapAngle);
+            cli_opt_double(rP, "feature-angle", options.mDegenerate.mFeatureAngle);
+            cli_opt_int(rP, "ring", options.mIntersections.mRing);
+            cli_opt_double(rP, "min-island-diagonal", options.mIslands.mMinDiagonal);
+            cli_opt_double(rP, "fill-value", options.mFillHoles.mFillValue);
+            cli_opt_string(rP, "region-for-new-cells", options.mFillHoles.mRegionForNewCells);
+            options.mRecordParentIds = has_flag(rP, "record-parent-ids");
+            meshioplusplus::RepairLadderResult r = meshioplusplus::repair_ladder(rMesh, options);
+            return CliRepairOutcome{std::move(r.mMesh),
+                                    meshioplusplus::repair_ladder_report_json(r),
+                                    meshioplusplus::repair_ladder_summary(r), !r.mFullyRepaired};
+        });
 }
 
 int cmd_shrinkwrap(const std::vector<std::string>& rArgs) {

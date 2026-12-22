@@ -262,4 +262,15 @@ std::string repair_ladder_report_json(const RepairLadderResult& rResult, int Ind
     return detail::write_json(out, Indent);
 }
 
+std::string repair_ladder_summary(const RepairLadderResult& rResult) {
+    std::string out;
+    for (const RepairLadderStep& r_step : rResult.mSteps)
+        if (!r_step.mUnchanged)
+            out += "round " + std::to_string(r_step.mRound) + ", " + r_step.mName + "\n" +
+                   repair_step_summary(r_step);
+    out += "before: " + diagnose_summary(rResult.mBefore);
+    out += "after: " + diagnose_summary(rResult.mAfter);
+    return out;
+}
+
 }  // namespace meshioplusplus

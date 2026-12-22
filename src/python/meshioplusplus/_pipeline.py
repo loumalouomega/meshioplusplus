@@ -51,9 +51,11 @@ from ._diagnose import _run as _diagnose_run
 from ._error import estimate_error
 from ._error_size import error_size
 from ._feature_edges import feature_edges
+from ._fill_holes import fill_holes
 from ._find_intersections import find_intersections
 from ._fit_cad import DEFAULT_RANSAC_SEED, fit_cad
 from ._fit_primitives import TYPES, fit_primitives, types_mask
+from ._fix_cell_orientation import fix_cell_orientation
 from ._gradient import gradient
 from ._helpers import _filetypes_from_path, _write_format_for_path, read, write
 from ._hessian import hessian
@@ -94,9 +96,12 @@ from ._refine_patches import refine_patches
 from ._region_ops import edit_regions
 from ._remesh import remesh
 from ._remesh_volume import remesh_volume
+from ._remove_degenerate_faces import remove_degenerate_faces
 from ._render import snapshot
 from ._reorder import reorder
 from ._repair import repair
+from ._repair_ladder import repair_ladder
+from ._resolve_self_intersections import resolve_self_intersections
 from ._sdf import compute_sdf
 from ._segment import segment
 from ._select import select
@@ -105,6 +110,8 @@ from ._slice import slice as _slice
 from ._smooth import smooth
 from ._sobolev_deform import sobolev_deform
 from ._split import split
+from ._split_non_manifold import split_non_manifold
+from ._stitch import stitch
 from ._subdivide import subdivide
 from ._surface import extract_surface
 from ._tensor_invariants import tensor_invariants
@@ -114,6 +121,7 @@ from ._thickness import thickness
 from ._transform import transform
 from ._undo_green import undo_green
 from ._voxelize import voxelize
+from ._wrap import wrap
 
 __all__ = ["run_pipeline"]
 
@@ -1126,6 +1134,20 @@ def _remesh_quads_step(mesh, step, entry, warnings):
         HausdorffToSurface=float(report["hausdorff_to_surface"]),
     )
     return mesh
+
+
+def _repair_step_entry(op, report, entry, warnings):
+    """Every count of a repair operation's report becomes a counter; what it
+    skipped or warned about joins the pipeline's warnings."""
+    for name, value in report.items():
+        if isinstance(value, int) and not isinstance(value, bool):
+            entry["".join(p[:1].upper() + p[1:] for p in name.split("_"))] = float(
+                value
+            )
+    for skipped in report["skipped"]:
+        warnings.append(f"{op}: skipped {skipped['what']}: {skipped['reason']}")
+    for warning in report["warnings"]:
+        warnings.append(f"{op}: {warning}")
 
 
 def _apply_step(mesh, step, steps, warnings):
@@ -2323,6 +2345,9 @@ def _apply_step(mesh, step, steps, warnings):
             record_provenance=_flag(step, "RecordProvenance", False),
             return_report=True,
             fill_style=_text(step, "FillStyle", "fan"),
+            orient=_text(step, "Orient", "") or None,
+            max_hole_size=_number(step, "MaxHoleSize", 0.0),
+            refine=_flag(step, "Refine", True),
         )
         entry["NumFlipped"] = report["num_flipped"]
         entry["NumComponents"] = report["num_components"]
@@ -2344,6 +2369,115 @@ def _apply_step(mesh, step, steps, warnings):
                 "non-manifold edge(s) remain; repair counts them, it does not "
                 "split them"
             )
+    elif op == "SplitNonManifold":
+        mesh, report = split_non_manifold(
+            mesh,
+            vertices=_flag(step, "Vertices", True),
+            edges=_flag(step, "Edges", True),
+            record_parent_ids=_flag(step, "RecordParentIds", False),
+            return_report=True,
+        )
+        _repair_step_entry(op, report, entry, warnings)
+    elif op == "FillHoles":
+        mesh, report = fill_holes(
+            mesh,
+            max_hole_edges=int(_number(step, "MaxHoleEdges", 100)),
+            max_hole_size=_number(step, "MaxHoleSize", 0.1),
+            relative=_flag(step, "Relative", True),
+            fill_style=_text(step, "FillStyle", "curved"),
+            refine=_flag(step, "Refine", True),
+            density=_number(step, "Density", 1.4142135623730951),
+            keep_boundaries=_svec(step, "KeepBoundaries"),
+            fill_value=_number(step, "FillValue", None),
+            region_for_new_cells=_text(step, "RegionForNewCells", ""),
+            record_parent_ids=_flag(step, "RecordParentIds", False),
+            return_report=True,
+        )
+        _repair_step_entry(op, report, entry, warnings)
+    elif op == "FixCellOrientation":
+        mesh, report = fix_cell_orientation(
+            mesh, types=_svec(step, "Types"), return_report=True
+        )
+        _repair_step_entry(op, report, entry, warnings)
+    elif op == "Stitch":
+        mesh, report = stitch(
+            mesh,
+            tolerance=_number(step, "Tolerance", 1e-06),
+            relative=_flag(step, "Relative", True),
+            t_junctions=_flag(step, "TJunctions", True),
+            only_within_component=_flag(step, "OnlyWithinComponent", False),
+            record_parent_ids=_flag(step, "RecordParentIds", False),
+            return_report=True,
+        )
+        _repair_step_entry(op, report, entry, warnings)
+    elif op == "RemoveDegenerateFaces":
+        mesh, report = remove_degenerate_faces(
+            mesh,
+            needle_ratio=_number(step, "NeedleRatio", 0.01),
+            cap_angle=_number(step, "CapAngle", 177.0),
+            max_iterations=int(_number(step, "MaxIterations", 10)),
+            preserve_boundary=_flag(step, "PreserveBoundary", True),
+            preserve_features=_flag(step, "PreserveFeatures", True),
+            feature_angle=_number(step, "FeatureAngle", 30.0),
+            record_parent_ids=_flag(step, "RecordParentIds", False),
+            return_report=True,
+        )
+        _repair_step_entry(op, report, entry, warnings)
+    elif op == "ResolveSelfIntersections":
+        mesh, report = resolve_self_intersections(
+            mesh,
+            ring=int(_number(step, "Ring", 1)),
+            max_iterations=int(_number(step, "MaxIterations", 10)),
+            max_hole_edges=int(_number(step, "MaxHoleEdges", 100)),
+            fill_value=_number(step, "FillValue", None),
+            region_for_new_cells=_text(step, "RegionForNewCells", ""),
+            record_parent_ids=_flag(step, "RecordParentIds", False),
+            return_report=True,
+        )
+        _repair_step_entry(op, report, entry, warnings)
+    elif op == "Wrap":
+        mesh, report = wrap(
+            mesh,
+            cell_size=_number(step, "CellSize", 0.01),
+            offset=_number(step, "Offset", 0.0),
+            relative=_flag(step, "Relative", True),
+            isovalue=_number(step, "Isovalue", 0.5),
+            project=_flag(step, "Project", True),
+            max_cells=int(_number(step, "MaxCells", 20000000)),
+            return_report=True,
+        )
+        _repair_step_entry(op, report, entry, warnings)
+    elif op == "RepairLadder":
+        mesh, report = repair_ladder(
+            mesh,
+            steps=_svec(step, "Steps"),
+            max_rounds=int(_number(step, "MaxRounds", 3)),
+            weld_tolerance=_number(step, "WeldTolerance", 1e-09),
+            relative=_flag(step, "Relative", True),
+            check_intersections=_flag(step, "CheckIntersections", True),
+            resolve_self_intersections=_flag(step, "ResolveSelfIntersections", False),
+            remove_islands=_flag(step, "RemoveIslands", False),
+            stitch_tolerance=_number(step, "StitchTolerance", 1e-06),
+            max_hole_edges=int(_number(step, "MaxHoleEdges", 100)),
+            max_hole_size=_number(step, "MaxHoleSize", 0.1),
+            fill_style=_text(step, "FillStyle", "curved"),
+            keep_boundaries=_svec(step, "KeepBoundaries"),
+            needle_ratio=_number(step, "NeedleRatio", 0.01),
+            cap_angle=_number(step, "CapAngle", 177.0),
+            feature_angle=_number(step, "FeatureAngle", 30.0),
+            ring=int(_number(step, "Ring", 1)),
+            min_island_diagonal=_number(step, "MinIslandDiagonal", 0.01),
+            fill_value=_number(step, "FillValue", None),
+            region_for_new_cells=_text(step, "RegionForNewCells", ""),
+            record_parent_ids=_flag(step, "RecordParentIds", False),
+            return_report=True,
+        )
+        verdicts = ("clean", "repairable", "defective")
+        entry["Rounds"] = float(report["rounds"])
+        entry["NumStepsRun"] = float(len(report["steps"]))
+        entry["VerdictBefore"] = float(verdicts.index(report["before"]["verdict"]))
+        entry["VerdictAfter"] = float(verdicts.index(report["after"]["verdict"]))
+        entry["FullyRepaired"] = 1.0 if report["fully_repaired"] else 0.0
     elif op == "SobolevDeform":
         mesh, report = sobolev_deform(
             mesh,
@@ -2424,6 +2558,8 @@ def _apply_step(mesh, step, steps, warnings):
         entry["NumInvertedAfter"] = float(report["num_inverted_after"])
         entry["MinQualityAfter"] = float(report["min_quality_after"])
         entry["Sweeps"] = float(report["sweeps"])
+        entry["NumQuadraticChecked"] = float(report["num_quadratic_checked"])
+        entry["NumQuadraticInvalid"] = float(report["num_quadratic_invalid"])
         if report["num_inverted_after"]:
             warnings.append("untangle: cells are still inverted after MaxSweeps")
     elif op == "Morph":

@@ -78,6 +78,14 @@
 #include "meshioplusplus/operations/colorize.hpp"
 #include "meshioplusplus/operations/region_ops.hpp"
 #include "meshioplusplus/operations/repair.hpp"
+#include "meshioplusplus/operations/split_non_manifold.hpp"
+#include "meshioplusplus/operations/fill_holes.hpp"
+#include "meshioplusplus/operations/fix_cell_orientation.hpp"
+#include "meshioplusplus/operations/stitch.hpp"
+#include "meshioplusplus/operations/remove_degenerate_faces.hpp"
+#include "meshioplusplus/operations/resolve_self_intersections.hpp"
+#include "meshioplusplus/operations/wrap.hpp"
+#include "meshioplusplus/operations/repair_ladder.hpp"
 #include "meshioplusplus/operations/coordinates.hpp"
 #include "meshioplusplus/operations/hull.hpp"
 #include "meshioplusplus/operations/filter_points.hpp"
@@ -156,6 +164,25 @@
 #include "pipeline_internal.hpp"
 
 namespace meshioplusplus::detail {
+
+namespace {
+
+/// `num_faces_added` -> `NumFacesAdded`: a report's count as a pipeline counter.
+std::string pipe_b_counter_name(const std::string& rName) {
+    std::string out;
+    bool start = true;
+    for (const char c : rName) {
+        if (c == '_') {
+            start = true;
+            continue;
+        }
+        out += start && c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+        start = false;
+    }
+    return out;
+}
+
+}  // namespace
 
 std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
                                         PipelineReport& rReport) {
@@ -287,6 +314,9 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mWeldTolerance = pipe_number(rStep, "WeldTolerance", 0.0);
         opts.mRecordProvenance = pipe_flag(rStep, "RecordProvenance", false);
         opts.mFillStyle = repair_fill_style_from_name(pipe_text(rStep, "FillStyle", "fan"));
+        opts.mOrient = pipe_text(rStep, "Orient", "");
+        opts.mMaxHoleSize = pipe_number(rStep, "MaxHoleSize", 0.0);
+        opts.mRefineHoles = pipe_flag(rStep, "Refine", true);
         RepairResult rr = repair(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"NumFlipped", static_cast<double>(rr.mNumFlipped)},
@@ -309,6 +339,132 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
                 "repair: " + std::to_string(rr.mQualityAfter.mNonManifoldEdges) +
                 " non-manifold edge(s) remain; repair counts them, it does not split them");
         return std::move(rr.mMesh);
+    }
+    // The repair operations: every count of the report is a counter, and what was
+    // skipped or warned about joins the pipeline's warnings.
+    const auto repair_done = [&](const RepairStepReport& rR) {
+        std::vector<std::pair<std::string, double>> counters;
+        for (const auto& [name, value] : rR.mCounts)
+            counters.emplace_back(pipe_b_counter_name(name), static_cast<double>(value));
+        pipe_push_step(rReport, rStep, std::move(counters));
+        for (const RepairSkipped& r_s : rR.mSkipped)
+            rReport.mWarnings.push_back(op + ": skipped " + r_s.mWhat + ": " + r_s.mReason);
+        for (const std::string& r_w : rR.mWarnings)
+            rReport.mWarnings.push_back(op + ": " + r_w);
+    };
+    if (op == "SplitNonManifold") {
+        SplitNonManifoldOptions opts;
+        opts.mVertices = pipe_flag(rStep, "Vertices", true);
+        opts.mEdges = pipe_flag(rStep, "Edges", true);
+        opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        RepairStepResult r = split_non_manifold(mesh, opts);
+        repair_done(r);
+        return std::move(r.mMesh);
+    }
+    if (op == "FillHoles") {
+        FillHolesOptions opts;
+        opts.mMaxHoleEdges = static_cast<std::int64_t>(pipe_number(rStep, "MaxHoleEdges", 100));
+        opts.mMaxHoleSize = pipe_number(rStep, "MaxHoleSize", 0.1);
+        opts.mRelative = pipe_flag(rStep, "Relative", true);
+        opts.mFillStyle = repair_fill_style_from_name(pipe_text(rStep, "FillStyle", "curved"));
+        opts.mRefine = pipe_flag(rStep, "Refine", true);
+        opts.mDensity = pipe_number(rStep, "Density", 1.4142135623730951);
+        opts.mKeepBoundaries = pipe_svec(rStep, "KeepBoundaries");
+        opts.mFillValue = pipe_number(rStep, "FillValue", std::numeric_limits<double>::quiet_NaN());
+        opts.mRegionForNewCells = pipe_text(rStep, "RegionForNewCells", "");
+        opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        RepairStepResult r = fill_holes(mesh, opts);
+        repair_done(r);
+        return std::move(r.mMesh);
+    }
+    if (op == "FixCellOrientation") {
+        FixCellOrientationOptions opts;
+        opts.mTypes = pipe_svec(rStep, "Types");
+        RepairStepResult r = fix_cell_orientation(mesh, opts);
+        repair_done(r);
+        return std::move(r.mMesh);
+    }
+    if (op == "Stitch") {
+        StitchOptions opts;
+        opts.mTolerance = pipe_number(rStep, "Tolerance", 1e-06);
+        opts.mRelative = pipe_flag(rStep, "Relative", true);
+        opts.mTJunctions = pipe_flag(rStep, "TJunctions", true);
+        opts.mOnlyWithinComponent = pipe_flag(rStep, "OnlyWithinComponent", false);
+        opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        RepairStepResult r = stitch(mesh, opts);
+        repair_done(r);
+        return std::move(r.mMesh);
+    }
+    if (op == "RemoveDegenerateFaces") {
+        RemoveDegenerateFacesOptions opts;
+        opts.mNeedleRatio = pipe_number(rStep, "NeedleRatio", 0.01);
+        opts.mCapAngle = pipe_number(rStep, "CapAngle", 177.0);
+        opts.mMaxIterations = static_cast<int>(pipe_number(rStep, "MaxIterations", 10));
+        opts.mPreserveBoundary = pipe_flag(rStep, "PreserveBoundary", true);
+        opts.mPreserveFeatures = pipe_flag(rStep, "PreserveFeatures", true);
+        opts.mFeatureAngle = pipe_number(rStep, "FeatureAngle", 30.0);
+        opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        RepairStepResult r = remove_degenerate_faces(mesh, opts);
+        repair_done(r);
+        return std::move(r.mMesh);
+    }
+    if (op == "ResolveSelfIntersections") {
+        ResolveSelfIntersectionsOptions opts;
+        opts.mRing = static_cast<int>(pipe_number(rStep, "Ring", 1));
+        opts.mMaxIterations = static_cast<int>(pipe_number(rStep, "MaxIterations", 10));
+        opts.mMaxHoleEdges = static_cast<std::int64_t>(pipe_number(rStep, "MaxHoleEdges", 100));
+        opts.mFillValue = pipe_number(rStep, "FillValue", std::numeric_limits<double>::quiet_NaN());
+        opts.mRegionForNewCells = pipe_text(rStep, "RegionForNewCells", "");
+        opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        RepairStepResult r = resolve_self_intersections(mesh, opts);
+        repair_done(r);
+        return std::move(r.mMesh);
+    }
+    if (op == "Wrap") {
+        WrapOptions opts;
+        opts.mCellSize = pipe_number(rStep, "CellSize", 0.01);
+        opts.mOffset = pipe_number(rStep, "Offset", 0.0);
+        opts.mRelative = pipe_flag(rStep, "Relative", true);
+        opts.mIsovalue = pipe_number(rStep, "Isovalue", 0.5);
+        opts.mProject = pipe_flag(rStep, "Project", true);
+        opts.mMaxCells = static_cast<std::int64_t>(pipe_number(rStep, "MaxCells", 20000000));
+        WrapResult r = wrap(mesh, opts);
+        repair_done(r);
+        return std::move(r.mMesh);
+    }
+    if (op == "RepairLadder") {
+        RepairLadderOptions opts;
+        opts.mSteps = pipe_svec(rStep, "Steps");
+        opts.mMaxRounds = static_cast<int>(pipe_number(rStep, "MaxRounds", 3));
+        opts.mWeldTolerance = pipe_number(rStep, "WeldTolerance", 1e-09);
+        opts.mRelative = pipe_flag(rStep, "Relative", true);
+        opts.mCheckIntersections = pipe_flag(rStep, "CheckIntersections", true);
+        opts.mResolveSelfIntersections = pipe_flag(rStep, "ResolveSelfIntersections", false);
+        opts.mRemoveIslands = pipe_flag(rStep, "RemoveIslands", false);
+        opts.mStitch.mTolerance = pipe_number(rStep, "StitchTolerance", 1e-06);
+        opts.mFillHoles.mMaxHoleEdges =
+            static_cast<std::int64_t>(pipe_number(rStep, "MaxHoleEdges", 100));
+        opts.mFillHoles.mMaxHoleSize = pipe_number(rStep, "MaxHoleSize", 0.1);
+        opts.mFillHoles.mFillStyle =
+            repair_fill_style_from_name(pipe_text(rStep, "FillStyle", "curved"));
+        opts.mFillHoles.mKeepBoundaries = pipe_svec(rStep, "KeepBoundaries");
+        opts.mDegenerate.mNeedleRatio = pipe_number(rStep, "NeedleRatio", 0.01);
+        opts.mDegenerate.mCapAngle = pipe_number(rStep, "CapAngle", 177.0);
+        opts.mDegenerate.mFeatureAngle = pipe_number(rStep, "FeatureAngle", 30.0);
+        opts.mIntersections.mRing = static_cast<int>(pipe_number(rStep, "Ring", 1));
+        opts.mIslands.mMinDiagonal = pipe_number(rStep, "MinIslandDiagonal", 0.01);
+        opts.mFillHoles.mFillValue =
+            pipe_number(rStep, "FillValue", std::numeric_limits<double>::quiet_NaN());
+        opts.mFillHoles.mRegionForNewCells = pipe_text(rStep, "RegionForNewCells", "");
+        opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        RepairLadderResult r = repair_ladder(mesh, opts);
+        pipe_push_step(rReport, rStep,
+                       {{"Rounds", static_cast<double>(r.mRounds)},
+                        {"NumStepsRun", static_cast<double>(r.mSteps.size())},
+                        {"VerdictBefore", static_cast<double>(r.mBefore.mVerdict)},
+                        {"VerdictAfter", static_cast<double>(r.mAfter.mVerdict)},
+                        {"FullyRepaired", r.mFullyRepaired ? 1.0 : 0.0}});
+        return std::move(r.mMesh);
     }
     if (op == "SobolevDeform") {
         SobolevOptions opts;
@@ -385,7 +541,9 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
                        {{"NumInvertedBefore", static_cast<double>(ur.mNumInvertedBefore)},
                         {"NumInvertedAfter", static_cast<double>(ur.mNumInvertedAfter)},
                         {"MinQualityAfter", ur.mMinQualityAfter},
-                        {"Sweeps", static_cast<double>(ur.mSweeps)}});
+                        {"Sweeps", static_cast<double>(ur.mSweeps)},
+                        {"NumQuadraticChecked", static_cast<double>(ur.mNumQuadraticChecked)},
+                        {"NumQuadraticInvalid", static_cast<double>(ur.mNumQuadraticInvalid)}});
         if (ur.mNumInvertedAfter > 0)
             rReport.mWarnings.emplace_back("untangle: cells are still inverted after MaxSweeps");
         return std::move(ur.mMesh);
