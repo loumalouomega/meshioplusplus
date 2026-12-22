@@ -463,6 +463,7 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
         {"num_points_added", static_cast<std::int64_t>(edit.NumPoints() - edit.NumInputPoints())},
         {"num_boundary_edges_before", boundary_before},
         {"num_boundary_edges_after", boundary_after}};
+    out.mDefectsRemain = all - filled > on_kept;
     fh_skip(out, on_kept, "on a boundary named in keep_boundaries");
     fh_skip(out, too_long, "more edges than max_hole_edges");
     fh_skip(out, too_wide, "wider than max_hole_size");

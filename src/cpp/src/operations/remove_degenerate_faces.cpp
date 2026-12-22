@@ -496,6 +496,7 @@ RepairStepResult remove_degenerate_faces(const Mesh& rMesh,
                    {"num_faces_removed", faces_before - faces_after},
                    {"num_points_removed", surface.mNumMerged},
                    {"iterations", iterations}};
+    out.mDefectsRemain = needles + caps > 0;
     if (!bad.empty()) {
         RepairExamples left{"remaining_cells", 1, {}};
         for (const RdfBad& r_bad : bad)

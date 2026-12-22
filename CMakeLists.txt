@@ -2595,7 +2595,8 @@ if(MESHIOPLUSPLUS_BUILD_FUZZERS)
   target_link_libraries(meshioplusplus_fuzz_pipeline_json PRIVATE meshioplusplus_core_obj)
   set(_mio_extra_fuzzers meshioplusplus_fuzz_roundtrip meshioplusplus_fuzz_pipeline_json)
   foreach(_op IN ITEMS clean repair convert_cells decimate diagnose extract_surface
-                       tetrahedralize)
+                       tetrahedralize split_non_manifold fill_holes fix_cell_orientation
+                       stitch remove_degenerate_faces repair_ladder wrap)
     add_executable(meshioplusplus_fuzz_op_${_op} tests/fuzz/fuzz_ops_mesh.cpp)
     target_link_libraries(meshioplusplus_fuzz_op_${_op} PRIVATE meshioplusplus_core_obj)
     list(APPEND _mio_extra_fuzzers meshioplusplus_fuzz_op_${_op})

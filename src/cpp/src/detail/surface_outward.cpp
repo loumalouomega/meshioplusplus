@@ -253,6 +253,7 @@ RepairStepResult orient_surface_cells(const Mesh& rMesh, bool Outward) {
                    {"num_components_turned", turns.mNumTurned},
                    {"num_cavities", turns.mNumCavities},
                    {"num_undecided", turns.mNumUndecided}};
+    out.mDefectsRemain = unorientable > 0;
     if (unorientable > 0)
         out.mWarnings.push_back(std::to_string(unorientable) +
                                 " components have one side only and were left as they are");

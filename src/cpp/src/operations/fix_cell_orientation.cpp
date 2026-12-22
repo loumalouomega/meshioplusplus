@@ -129,6 +129,7 @@ RepairStepResult fix_cell_orientation(const Mesh& rMesh,
     out.mCounts = {{"num_cells_checked", checked}, {"num_mirrored_before", mirrored},
                    {"num_mirrored_after", 0},      {"num_flipped", mirrored},
                    {"num_tangled", tangled},       {"num_flat", flat}};
+    out.mDefectsRemain = tangled > 0;
     if (tangled > 0) {
         out.mExamples.push_back(std::move(listed));
         out.mWarnings.push_back(std::to_string(tangled) +

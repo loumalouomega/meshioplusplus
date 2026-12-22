@@ -65,6 +65,9 @@ struct RepairExamples {
 struct RepairStepReport {
     /// Nothing needed doing: the mesh is a copy of the input.
     bool mUnchanged = true;
+    /// The operation left some of what it is there to mend: the command lines exit
+    /// with 1.
+    bool mDefectsRemain = false;
     /// The counts, in the order and under the names of the JSON report.
     std::vector<std::pair<std::string, std::int64_t>> mCounts;
     std::vector<RepairExamples> mExamples;
@@ -92,7 +95,7 @@ struct RepairStepResult : RepairStepReport {
 
 /**
  * @brief The report as JSON, the one text every binding and both command lines
- * return: the counts, `examples`, `skipped` and `warnings`.
+ * return: the counts, `defects_remain`, `examples`, `skipped` and `warnings`.
  * @param Indent spaces per level; 0 writes one line.
  */
 MESHIOPLUSPLUS_API std::string repair_step_report_json(const RepairStepReport& rReport,

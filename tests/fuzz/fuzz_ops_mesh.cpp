@@ -23,14 +23,21 @@
 #include <unistd.h>
 
 #include "meshioplusplus/exceptions.hpp"
-#include "meshioplusplus/mesh_api.hpp"
+#include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/operations/clean.hpp"
 #include "meshioplusplus/operations/convert_cells.hpp"
 #include "meshioplusplus/operations/decimate.hpp"
 #include "meshioplusplus/operations/diagnose.hpp"
+#include "meshioplusplus/operations/fill_holes.hpp"
+#include "meshioplusplus/operations/fix_cell_orientation.hpp"
+#include "meshioplusplus/operations/remove_degenerate_faces.hpp"
 #include "meshioplusplus/operations/repair.hpp"
+#include "meshioplusplus/operations/repair_ladder.hpp"
+#include "meshioplusplus/operations/split_non_manifold.hpp"
+#include "meshioplusplus/operations/stitch.hpp"
 #include "meshioplusplus/operations/surface.hpp"
 #include "meshioplusplus/operations/tetrahedralize.hpp"
+#include "meshioplusplus/operations/wrap.hpp"
 #include "meshioplusplus/registry.hpp"
 
 namespace {
@@ -110,8 +117,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* pData, size_t Size) {
         return 0;
     }
 
-    if (meshioplusplus::MeshApi::NumPoints(mesh) > 2000 ||
-        meshioplusplus::MeshApi::NumCells(mesh) > 4000) {
+    std::size_t num_cells = 0;
+    for (const auto block : mesh.CellRange())
+        num_cells += block.NumCells();
+    if (mesh.NumPoints() > 2000 || num_cells > 4000) {
         return 0;
     }
 
@@ -124,7 +133,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* pData, size_t Size) {
             (void)meshioplusplus::repair(mesh, opts);
         } else if (gOpName == "convert_cells") {
             meshioplusplus::ConvertCellsOptions opts;
-            opts.mTargetType = "triangle";
+            opts.mMode = meshioplusplus::ConvertCellsMode::Simplexify;
             (void)meshioplusplus::convert_cells(mesh, opts);
         } else if (gOpName == "decimate") {
             meshioplusplus::DecimateOptions opts;
@@ -135,18 +144,38 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* pData, size_t Size) {
             (void)meshioplusplus::diagnose_report_json(report);
             (void)meshioplusplus::diagnose_failures(report);
         } else if (gOpName == "extract_surface") {
-            meshioplusplus::ExtractSurfaceOptions opts;
-            (void)meshioplusplus::extract_surface(mesh, opts);
+            (void)meshioplusplus::extract_surface(mesh, true);
         } else if (gOpName == "tetrahedralize") {
             meshioplusplus::TetrahedralizeOptions opts;
-            opts.mBackend = "native";
-            opts.mMaxDepth = 4;
+            opts.mBackend = meshioplusplus::TetrahedralizeBackend::Octree;
+            opts.mMaxCells = 200000;
             (void)meshioplusplus::tetrahedralize(mesh, opts);
+        } else if (gOpName == "split_non_manifold") {
+            (void)meshioplusplus::split_non_manifold(mesh);
+        } else if (gOpName == "fill_holes") {
+            (void)meshioplusplus::fill_holes(mesh);
+        } else if (gOpName == "fix_cell_orientation") {
+            (void)meshioplusplus::fix_cell_orientation(mesh);
+        } else if (gOpName == "stitch") {
+            (void)meshioplusplus::stitch(mesh);
+        } else if (gOpName == "remove_degenerate_faces") {
+            (void)meshioplusplus::remove_degenerate_faces(mesh);
+        } else if (gOpName == "repair_ladder") {
+            meshioplusplus::RepairLadderOptions opts;
+            opts.mResolveSelfIntersections = true;
+            opts.mRemoveIslands = true;
+            opts.mRecordParentIds = true;
+            (void)meshioplusplus::repair_ladder_report_json(
+                meshioplusplus::repair_ladder(mesh, opts));
+        } else if (gOpName == "wrap") {
+            meshioplusplus::WrapOptions opts;
+            opts.mCellSize = 0.1;
+            opts.mMaxCells = 200000;
+            (void)meshioplusplus::wrap(mesh, opts);
         }
     } catch (const std::invalid_argument&) {
     } catch (const std::length_error&) {
     } catch (const std::runtime_error&) {
-    } catch (const meshioplusplus::ReadError&) {
     } catch (const std::exception& exc) {
         fuzz_ops_finding(exc.what());
     }

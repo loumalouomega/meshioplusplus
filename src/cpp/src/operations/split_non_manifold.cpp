@@ -290,6 +290,7 @@ RepairStepResult split_non_manifold(const Mesh& rMesh, const SplitNonManifoldOpt
                    {"num_vertices_split", vertices_split},
                    {"num_points_added", added},
                    {"num_edges_cut", edges_cut}};
+    out.mDefectsRemain = after.mEdges + after.mVertices > 0;
     if (edges_cut > 0)
         out.mWarnings.push_back(std::to_string(edges_cut) +
                                 " sheets were cut out of their surroundings, which opened edges "

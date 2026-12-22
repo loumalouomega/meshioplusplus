@@ -439,6 +439,7 @@ RepairStepResult stitch(const Mesh& rMesh, const StitchOptions& rOptions) {
                    {"num_pairs_refused", counts.mRefused},
                    {"num_same_direction", counts.mSameDirection},
                    {"rounds", rounds}};
+    out.mDefectsRemain = counts.mRefused > 0;
     if (counts.mRefused > 0)
         out.mWarnings.push_back(std::to_string(counts.mRefused) +
                                 " pairs of edges were left apart: joining them would give an edge "

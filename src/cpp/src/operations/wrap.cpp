@@ -317,6 +317,7 @@ WrapResult wrap(const Mesh& rMesh, const WrapOptions& rOptions) {
         out.mCounts.emplace_back("num_projection_refused", 0);
     }
     out.mCounts.emplace_back("num_lattice_cells", static_cast<std::int64_t>(lattice.mTets.size()));
+    out.mDefectsRemain = points.empty();
     if (points.empty())
         out.mWarnings.push_back(
             "the surface encloses nothing at this isovalue; give an offset to wrap an open sheet");

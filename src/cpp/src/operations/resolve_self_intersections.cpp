@@ -248,6 +248,7 @@ RepairStepResult resolve_self_intersections(const Mesh& rMesh,
                    {"num_faces_added", added},
                    {"num_points_added", points_added},
                    {"iterations", iterations}};
+    out.mDefectsRemain = !pairs.empty();
     if (!pairs.empty()) {
         RepairExamples left{"remaining_pairs", 2, {}};
         for (std::size_t i = 0; i < std::min(pairs.size(), kRsiMaxListed); ++i)

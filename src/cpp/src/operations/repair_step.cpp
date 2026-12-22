@@ -34,6 +34,7 @@ std::string repair_step_report_json(const RepairStepReport& rReport, int Indent)
     JsonValue out = JsonValue::Object();
     for (const auto& [name, value] : rReport.mCounts)
         out.Add(name, JsonValue::Integer(value));
+    out.Add("defects_remain", JsonValue::Boolean(rReport.mDefectsRemain));
     JsonValue examples = JsonValue::Object();
     for (const RepairExamples& r_e : rReport.mExamples) {
         JsonValue list = JsonValue::Array();
