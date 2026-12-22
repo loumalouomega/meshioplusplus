@@ -23,6 +23,7 @@ Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a m
 | [16. Curved, hex & swept](#curved-hex-swept) | Curved untangling, sweeping, quad/hex cleanup | [16_curved_hex_swept.md](./roadmap_details/16_curved_hex_swept.md) |
 | [17. Intrinsic & deformation](#intrinsic-reconstruction-deformation) | Reconstruction, ARAP, SLIM | [17_intrinsic_reconstruction_deformation.md](./roadmap_details/17_intrinsic_reconstruction_deformation.md) |
 | [20. Native GUI](#desktop-review) | Desktop engineering review & workflows | [20_desktop_gui.md](./roadmap_details/20_desktop_gui.md) |
+| [22. Mesh repair](#mesh-repair) | Holes, borders, non-manifold edges, needles, self-intersections | [22_mesh_repair.md](./roadmap_details/22_mesh_repair.md) |
 
 ## How this file works
 
@@ -1435,6 +1436,89 @@ Full context, code anchors, and probes: [20_desktop_gui.md](./roadmap_details/20
 
 ---
 
+## 22. Mesh repair {#mesh-repair}
+
+Full context, code anchors, and probes: [22_mesh_repair.md](./roadmap_details/22_mesh_repair.md).
+
+### 22.1 Weld and degenerate options of `clean` **S** {#clean-options}
+
+- **State today.** `clean` (`operations/clean.hpp`) welds to an absolute `atol` only, drops a cell below a fixed measure of 1e-14 and keeps the first point's data. [`diagnose`](./diagnose.md) counts zero-area cells to its own tolerance, so it can report cells that `clean` keeps. `mio_clean` has no option struct.
+- **Steps.**
+  - **22.1.1 Options.** `rtol` (a fraction of the bounding-box diagonal, off by default), `degenerate_area` (`None` is today's measure) and `point_data_merge` (`first` or `mean`), in `CleanOptions`, the numpy twin and a new `mio_clean_ex`. `CleanOptions` grows, so the ABI moves unless the layout change ships with another one.
+- **Done when.** Points jittered by 1e-10 of the diagonal weld at `rtol=1e-9` and not at `1e-12`, `clean(degenerate_area=…)` leaves no zero-area cell for `diagnose`, and the digests of the default options do not move. ([Details →](./roadmap_details/22_mesh_repair.md#clean-options))
+
+### 22.2 Cut non-manifold edges: `split_non_manifold` **S–M** {#split-non-manifold}
+
+- **State today.** `repair` copies a point whose triangles form several fans; an edge of three or more triangles is counted and left. `detail/surface_topology.hpp` has the edges, fans and components of such a surface.
+- **Steps.**
+  - **22.2.1 Points.** Move the fan splitter of `repair.cpp` to a shared helper with identical output.
+  - **22.2.2 Edges.** Sort the cells around the edge by exact orientation, pair neighbours that walk it in opposite directions, and give each further pair and each single cell its own copies of the two points, appended after the original ones (Attene 2010, the paper only).
+- **Done when.** Three triangles on one edge and two tetrahedron skins sharing an edge have no non-manifold edge or point afterwards, with the same cells and geometry, and `repair`'s digests do not move. ([Details →](./roadmap_details/22_mesh_repair.md#split-non-manifold))
+
+### 22.3 Hole filling as its own operation: `fill_holes` **M** {#fill-holes}
+
+- **State today.** `repair(fill_style="flat"|"curved")` fills with Liepa's minimum-area triangulation, refinement and fairing (`detail/hole_fill.hpp`); the hole's size is limited by its edges only, and a loop through a pinched point is skipped.
+- **Steps.**
+  - **22.3.1 The operation.** `fill_holes(mesh, *, max_hole_edges, max_hole_size, fill_style, refine, density, keep_boundaries)`, closing walks at pinched points into simple loops, never adding an edge of three cells, and marking the new cells.
+  - **22.3.2 The dihedral weight.** Liepa's lexicographic (largest dihedral angle, area) weight as an option, since today's fills minimise the area alone (Liepa 2003).
+- **Done when.** A cube without one side gets its volume back to 1e-12, a sphere without a cap is closed closer to the sphere by the curved fill than by the fan, an open sheet larger than `max_hole_size` stays open, and `repair`'s digests do not move. ([Details →](./roadmap_details/22_mesh_repair.md#fill-holes))
+
+### 22.4 Outward orientation of nested bodies, and mirrored volume cells: `fix_cell_orientation` **M** {#fix-orientation}
+
+- **State today.** `repair` turns every closed component outward, the wall of a cavity included; `diagnose` finds which components are cavities (`detail/component_nesting.hpp`) and counts mirrored and tangled volume cells apart. `flip_normals` mirrors a whole region, with the node tables of `detail/cell_flip.hpp`.
+- **Steps.**
+  - **22.4.1 Surfaces.** An `orient` option of `repair` (`consistent`, `outward`, `none`) in which a component inside an odd number of others faces inward, beside the two flags it has.
+  - **22.4.2 Volume cells.** `fix_cell_orientation(mesh)` mirrors the cells whose corners are all negative, higher-order ones included, and leaves the tangled ones to `untangle`, named in the report.
+- **Done when.** Two nested spheres get the volume of the hollow body, a mirrored cell of every type gets a positive one with its cell data in place, and a tangled hexahedron is left and reported. ([Details →](./roadmap_details/22_mesh_repair.md#fix-orientation))
+
+### 22.5 Stitch borders and T-junctions: `stitch` **M** {#stitch}
+
+- **State today.** `clean(weld=True)` merges points and knows nothing of borders; `check_conformity` and `diagnose` find T-junctions and nothing removes them.
+- **Steps.**
+  - **22.5.1 Borders.** Pair border edges that face each other within the tolerance and merge their points, never two points of one cell and never into an edge of three cells.
+  - **22.5.2 T-junctions.** Split a border edge at a border point that lies on it, and its cell with it, the parts keeping the cell's data and regions.
+- **Done when.** Two strips with a T-junction have no border along the seam afterwards, with their area kept to 1e-12, and a second run changes nothing. ([Details →](./roadmap_details/22_mesh_repair.md#stitch))
+
+### 22.6 Remove needles and caps: `remove_degenerate_faces` **M** {#remove-degenerate-faces}
+
+- **State today.** `diagnose` counts needles and caps; no operation removes them. `decimate` has the link condition and the guard against turned normals.
+- **Steps.**
+  - **22.6.1 The operation.** Collapse a needle's short edge where the link condition holds and no normal turns, flip a cap's long edge where that improves the least angle, and split it otherwise, with borders and feature edges kept (Botsch and Kobbelt 2001).
+- **Done when.** The needles and caps put into a flat grid are gone, with its area and border unchanged, within `max_iterations`. ([Details →](./roadmap_details/22_mesh_repair.md#remove-degenerate-faces))
+
+### 22.7 Remove self-intersections: `resolve_self_intersections` **M** {#resolve-self-intersections}
+
+- **State today.** `find_intersections` finds them exactly; `mesh_boolean` joins closed bodies through the optional Manifold provider; a single surface that cuts itself has no remedy in the core.
+- **Steps.**
+  - **22.7.1 Remove and refill.** Delete the cells that meet and a ring around them, cut what is non-manifold (22.2), fill the holes (22.3), and repeat while the count falls (Attene 2010 and 2014, the papers only).
+  - **22.7.2 Limits.** Say on the page that it is no boolean union, and name the alternatives for a heavily tangled soup.
+- **Done when.** Two overlapping cubes in one mesh come out manifold, with no pair left or the remaining ones reported, and the loop always ends. ([Details →](./roadmap_details/22_mesh_repair.md#resolve-self-intersections))
+
+### 22.8 `repair` as a ladder with a diagnosis before and after **S–M** {#repair-ladder}
+
+- **State today.** `repair` runs its three passes once and reports a few counts before and after.
+- **Steps.**
+  - **22.8.1 The ladder.** A `steps` option running clean, 22.2, 22.4, 22.5, 22.3, 22.6 and, when asked, 22.7 and `remove_islands`, repeated for at most `max_rounds` while `diagnose`'s counts fall; the report holds the diagnosis before and after, one entry per step, the rounds and `fully_repaired`. Today's call stays the default.
+- **Done when.** A torus passes through untouched, each broken fixture of `tests/cpp/repair_fixtures.hpp` that is repairable ends with the verdict `clean`, and the default call's digests do not move. ([Details →](./roadmap_details/22_mesh_repair.md#repair-ladder))
+
+### 22.9 A watertight wrap of a triangle soup: `wrap` **L, design pass first** {#wrap}
+
+- **State today.** `shrinkwrap` projects one mesh onto another and `compute_sdf` with `isosurface` gives a closed surface on a uniform grid. Nothing turns a soup with gaps and overlaps into a closed manifold at a chosen resolution.
+- **Steps.**
+  - **22.9.1 Design.** Decide between the half level of the winding number on an octree and a wrap, from the papers only (Huang, Zhou and Guibas 2020; Portaneri et al. 2022), and what `octree_mesh` already covers.
+  - **22.9.2 The operation.** The chosen surface, optionally projected back with a guard against turned cells; the data of the input is not kept, as in `remesh`.
+- **Done when.** A soup with gaps and overlapping bodies gives a surface whose verdict is `clean`, within the chosen distance of the input. ([Details →](./roadmap_details/22_mesh_repair.md#wrap))
+
+### 22.10 `untangle` for wedges and pyramids **S–M** {#untangle-wedges}
+
+- **State today.** `untangle` moves the points of tetrahedra and hexahedra; wedges and pyramids stay as they are.
+- **Steps.**
+  - **22.10.1 Corners.** The untangling functional over the corner simplices of wedges and pyramids.
+  - **22.10.2 Second-order cells.** Report the sign of the Jacobian at the corners and nodes of quadratic cells, without moving them; moving them is 16.1.
+- **Done when.** A wedge and a pyramid mesh with a pushed interior point have only positive corners afterwards. ([Details →](./roadmap_details/22_mesh_repair.md#untangle-wedges))
+
+---
+
 ## Non-goals and decisions taken {#non-goals-and-decisions-taken}
 
 Decisions already taken (and their reopen conditions) live in [Non-goals and decisions taken](./roadmap_details/non_goals.md) so this page stays focused on open work.
@@ -1460,6 +1544,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 13. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
 14. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
 15. **[Native GUI and desktop engineering review](#desktop-review)** — wire remaining Qt/VTK viewport overlays for CAD revision review (20.2), boundary coverage (20.3), layered scenes (20.6), and precise selection (20.10), expand interactive CAD/mesh/solver workflows (20.12–20.34, 20.42–20.43), and add signed native installers and update channels (20.46).
+16. **Mesh repair ([§22](#mesh-repair))** — `clean`'s options (22.1), `split_non_manifold` (22.2) and `fill_holes` (22.3) first, since `resolve_self_intersections` (22.7) needs the last two; then orientation (22.4), `stitch` (22.5) and `remove_degenerate_faces` (22.6), and `repair`'s ladder (22.8) over all of them.
 
 ### Dependency overview
 
@@ -1478,6 +1563,7 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.9 native server in WASM ──► a Cloudflare Worker (4.18.7)
 4.3 DOLFINx ──► 4.16 solver adapters                      3.34 release smoke matrix ──► 20.46 signed desktop installers
 15.12 DEC Hodge star ──► 15.7 vortex_criteria / 15.9 vector_field_topology     16.3 sweep_hex ──► 16.4 pillow_hex boundary sheets
+22.2 split_non_manifold + 22.3 fill_holes ──► 22.7 resolve_self_intersections ──► 22.8 repair ladder
 16.1 untangle_curved ──► curved mesh_cad_surface & curved boundary_layer
 13.6.2 frame stability and versions ──► 13.4's frame tests, 13.5     13.2 payload ──► 13.3.1 to_manim ──► 13.3.2 helpers ──► 13.4 ──► 13.5.1 pilot ──► 13.5.2 to 13.5.12     13.6.4 measurements ──► 13.2.5 max_faces, 13.3.6
 14.1 decisions ──► everything in §14     14.2.1 claims ──► 14.4 experiments ──► 14.5 figures and numbers ──► 14.7
@@ -1500,6 +1586,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Curved, hex and swept meshes | 16.1 to 16.4 | `untangle_curved` eliminates inverted curved elements on the CAD corpus (`order=2`); `sweep_path`, `loft`, `sweep_hex` and `pillow_hex` produce positive-Jacobian volume blocks |
 | Intrinsic geometry and deformation | 17.2 to 17.4 | Screened Poisson, BPA, `deform_arap`/`deform_cage` and SLIM UV parameterization pass parity and injectivity gates. |
 | Desktop engineering review | 20.2, 20.3, 20.6, 20.9 to 20.36, 20.42, 20.43, 20.46 | Full Qt/VTK viewport integration for review workflows, large-model budgets, and signed native desktop installers (`.AppImage`, `.dmg`, `.exe`) |
+| Mesh repair | 22.1 to 22.8 | every fixture `diagnose` calls repairable or defective ends `clean` through one `repair` call, or the report says why not |
 | Reach and outreach | 4.1, 4.16, 4.24, 4.25, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 
 ### Specification index
