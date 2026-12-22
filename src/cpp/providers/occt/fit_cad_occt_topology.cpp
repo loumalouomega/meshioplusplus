@@ -1469,7 +1469,8 @@ void FcRun::CheckFacesAgainstSkin() {
                 to_skin[static_cast<std::size_t>(mTri.mTri[t * 3 + static_cast<std::size_t>(k)])];
             if (d > mAllowance[static_cast<std::size_t>(g)] &&
                 !mBuild.mBadRow[static_cast<std::size_t>(g)]) {
-                const std::size_t v = mTri.mTri[t * 3 + static_cast<std::size_t>(k)];
+                const auto v =
+                    static_cast<std::size_t>(mTri.mTri[t * 3 + static_cast<std::size_t>(k)]);
                 log::debug(
                     "fit_cad: demoting patch {}: its face lies {} from the "
                     "skin, at ({}, {}, {})",

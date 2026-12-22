@@ -954,14 +954,15 @@ void RhRun::AddPatterns(const std::vector<std::size_t>& rGroup) {
     for (std::size_t h : rGroup)
         sum = detail::vec3_add(sum, holes[h].mAxis);
     const Vec3 axis = detail::vec3_normalize(sum);
-    const auto [e1, e2] = rh_frame(axis);
+    const auto frame = rh_frame(axis);
+    const Vec3 e1 = frame.first, e2 = frame.second;
     const Vec3 origin = holes[rGroup.front()].mCentre;
     std::vector<detail::PatternPoint> pts;
     for (std::size_t h : rGroup) {
         const Vec3 d = detail::vec3_sub(holes[h].mCentre, origin);
         pts.push_back({detail::vec3_dot(d, e1), detail::vec3_dot(d, e2)});
     }
-    const auto turn = [&, &e1 = e1, &e2 = e2](const detail::PatternPoint& rP) {
+    const auto turn = [&](const detail::PatternPoint& rP) {
         return detail::vec3_add(detail::vec3_scale(e1, rP[0]), detail::vec3_scale(e2, rP[1]));
     };
     const auto lift = [&](const detail::PatternPoint& rP) {

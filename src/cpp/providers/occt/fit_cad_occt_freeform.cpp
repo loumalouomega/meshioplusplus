@@ -127,10 +127,10 @@ FcHandle<Geom_Surface> fc_freeform(const std::vector<gp_Pnt>& rPts,
             std::max<std::size_t>(1, static_cast<std::size_t>(std::sqrt(static_cast<double>(nt))));
         std::vector<std::vector<std::size_t>> bins(nb * nb);
         auto bin = [&](double S, double T, std::size_t& rI, std::size_t& rJ) {
-            rI = std::min(nb - 1,
-                          static_cast<std::size_t>(std::max(0.0, (S - s0) / (s1 - s0) * nb)));
-            rJ = std::min(nb - 1,
-                          static_cast<std::size_t>(std::max(0.0, (T - t0) / (t1 - t0) * nb)));
+            rI = std::min(nb - 1, static_cast<std::size_t>(std::max(
+                                      0.0, (S - s0) / (s1 - s0) * static_cast<double>(nb))));
+            rJ = std::min(nb - 1, static_cast<std::size_t>(std::max(
+                                      0.0, (T - t0) / (t1 - t0) * static_cast<double>(nb))));
         };
         for (std::size_t t = 0; t < nt; ++t) {
             double ls = flat.mS[rTris[t][0]], hs = ls, lt = flat.mT[rTris[t][0]], ht = lt;

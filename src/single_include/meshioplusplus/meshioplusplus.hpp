@@ -327070,14 +327070,15 @@ void RhRun::AddPatterns(const std::vector<std::size_t>& rGroup) {
     for (std::size_t h : rGroup)
         sum = detail::vec3_add(sum, holes[h].mAxis);
     const Vec3 axis = detail::vec3_normalize(sum);
-    const auto [e1, e2] = rh_frame(axis);
+    const auto frame = rh_frame(axis);
+    const Vec3 e1 = frame.first, e2 = frame.second;
     const Vec3 origin = holes[rGroup.front()].mCentre;
     std::vector<detail::PatternPoint> pts;
     for (std::size_t h : rGroup) {
         const Vec3 d = detail::vec3_sub(holes[h].mCentre, origin);
         pts.push_back({detail::vec3_dot(d, e1), detail::vec3_dot(d, e2)});
     }
-    const auto turn = [&, &e1 = e1, &e2 = e2](const detail::PatternPoint& rP) {
+    const auto turn = [&](const detail::PatternPoint& rP) {
         return detail::vec3_add(detail::vec3_scale(e1, rP[0]), detail::vec3_scale(e2, rP[1]));
     };
     const auto lift = [&](const detail::PatternPoint& rP) {
@@ -362477,10 +362478,10 @@ FcHandle<Geom_Surface> fc_freeform(const std::vector<gp_Pnt>& rPts,
             std::max<std::size_t>(1, static_cast<std::size_t>(std::sqrt(static_cast<double>(nt))));
         std::vector<std::vector<std::size_t>> bins(nb * nb);
         auto bin = [&](double S, double T, std::size_t& rI, std::size_t& rJ) {
-            rI = std::min(nb - 1,
-                          static_cast<std::size_t>(std::max(0.0, (S - s0) / (s1 - s0) * nb)));
-            rJ = std::min(nb - 1,
-                          static_cast<std::size_t>(std::max(0.0, (T - t0) / (t1 - t0) * nb)));
+            rI = std::min(nb - 1, static_cast<std::size_t>(std::max(
+                                      0.0, (S - s0) / (s1 - s0) * static_cast<double>(nb))));
+            rJ = std::min(nb - 1, static_cast<std::size_t>(std::max(
+                                      0.0, (T - t0) / (t1 - t0) * static_cast<double>(nb))));
         };
         for (std::size_t t = 0; t < nt; ++t) {
             double ls = flat.mS[rTris[t][0]], hs = ls, lt = flat.mT[rTris[t][0]], ht = lt;
@@ -366177,7 +366178,8 @@ void FcRun::CheckFacesAgainstSkin() {
                 to_skin[static_cast<std::size_t>(mTri.mTri[t * 3 + static_cast<std::size_t>(k)])];
             if (d > mAllowance[static_cast<std::size_t>(g)] &&
                 !mBuild.mBadRow[static_cast<std::size_t>(g)]) {
-                const std::size_t v = mTri.mTri[t * 3 + static_cast<std::size_t>(k)];
+                const auto v =
+                    static_cast<std::size_t>(mTri.mTri[t * 3 + static_cast<std::size_t>(k)]);
                 log::debug(
                     "fit_cad: demoting patch {}: its face lies {} from the "
                     "skin, at ({}, {}, {})",
