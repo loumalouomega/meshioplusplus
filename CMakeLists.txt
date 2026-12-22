@@ -2302,7 +2302,8 @@ if(MESHIOPLUSPLUS_BUILD_C_API)
     bindings/c/c_api_io.cpp
     bindings/c/c_api_ops_geo.cpp
     bindings/c/c_api_ops_mesh.cpp
-    bindings/c/c_api_ops_render.cpp)
+    bindings/c/c_api_ops_render.cpp
+    bindings/c/c_api_ops_repair.cpp)
   set_target_properties(meshioplusplus_c_obj PROPERTIES POSITION_INDEPENDENT_CODE ON)
   target_include_directories(meshioplusplus_c_obj
     PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/bindings/c/include>)

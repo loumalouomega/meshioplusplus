@@ -2134,6 +2134,62 @@ program test_fortran_api
         call tm%free()
     end block
 
+    ! ---- the repair operations -----------------------------------------------
+    block
+        type(mio_mesh) :: rm, ro
+        character(:), allocatable :: json
+        character(6) :: steps(2)
+        real(real64) :: rpoints(3, 4), tol
+        integer(int64) :: rcells(3, 3), rtet(4, 1), nw
+        integer :: st
+
+        ! The skin of a tetrahedron without its last face.
+        rpoints = reshape([0.0_real64, 0.0_real64, 0.0_real64, &
+                           1.0_real64, 0.0_real64, 0.0_real64, &
+                           0.0_real64, 1.0_real64, 0.0_real64, &
+                           0.0_real64, 0.0_real64, 1.0_real64], [3, 4])
+        rcells = reshape([1_int64, 3_int64, 2_int64, 1_int64, 2_int64, 4_int64, &
+                          2_int64, 3_int64, 4_int64], [3, 3])
+        call rm%set_points(rpoints)
+        call rm%add_cell_block('triangle', rcells)
+        ro = rm%split_non_manifold(json, stat=st)
+        call check(st == 0 .and. index(json, '"num_edges_cut": 0') > 0, 'split_non_manifold')
+        ro = rm%stitch(json, tolerance=1.0e-6_real64, stat=st)
+        call check(st == 0 .and. index(json, '"num_boundary_edges_after": 3') > 0, 'stitch')
+        ro = rm%remove_degenerate_faces(json, stat=st)
+        call check(st == 0 .and. index(json, '"num_caps_after": 0') > 0, 'remove_degenerate_faces')
+        ro = rm%resolve_self_intersections(json, stat=st)
+        call check(st == 0 .and. index(json, '"num_pairs_after": 0') > 0, &
+                   'resolve_self_intersections')
+        ro = rm%fill_holes(json, max_hole_size=0.0_real64, refine=.false., fill_style='flat', &
+                           region_for_new_cells='patch', stat=st)
+        call check(st == 0 .and. index(json, '"num_faces_added": 1') > 0, 'fill_holes')
+        ro = rm%fill_holes(json, fill_style='lumpy', stat=st)
+        call check(st /= 0, 'fill_holes rejects an unknown style')
+        ro = rm%repair_ladder(json, max_hole_size=0.0_real64, stat=st)
+        call check(st == 0 .and. index(json, '"fully_repaired": true') > 0, 'repair_ladder')
+        steps = ['clean ', 'orient']
+        ro = rm%repair_ladder(json, steps=steps, stat=st)
+        call check(st == 0 .and. index(json, '"fully_repaired": false') > 0, 'repair_ladder steps')
+        ro = rm%wrap(json, cell_size=0.1_real64, offset=0.1_real64, stat=st)
+        call check(st == 0 .and. index(json, '"num_components": 1') > 0, 'wrap')
+        ro = rm%repair(orient='outward', max_hole_size=0.0_real64, stat=st)
+        call check(st == 0, 'repair orients outward')
+        ro = rm%clean(weld=.true., rtol=1.0e-9_real64, point_data_merge='mean', &
+                      points_welded=nw, weld_tolerance=tol, stat=st)
+        call check(st == 0 .and. nw == 0 .and. tol > 0.0_real64, 'clean with a relative tolerance')
+        call rm%free()
+
+        ! A tetrahedron with two nodes swapped.
+        rtet = reshape([1_int64, 3_int64, 2_int64, 4_int64], [4, 1])
+        call rm%set_points(rpoints)
+        call rm%add_cell_block('tetra', rtet)
+        ro = rm%fix_cell_orientation(json, types=['tetra'], stat=st)
+        call check(st == 0 .and. index(json, '"num_flipped": 1') > 0, 'fix_cell_orientation')
+        call rm%free()
+        call ro%free()
+    end block
+
     ! ---- diagnose ------------------------------------------------------------
     block
         type(mio_mesh) :: dm

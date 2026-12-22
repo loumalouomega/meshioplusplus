@@ -221,6 +221,14 @@
 #include "meshioplusplus/operations/check_conformity.hpp"
 #include "meshioplusplus/operations/check_tetrahedra.hpp"
 #include "meshioplusplus/operations/diagnose.hpp"
+#include "meshioplusplus/operations/split_non_manifold.hpp"
+#include "meshioplusplus/operations/fill_holes.hpp"
+#include "meshioplusplus/operations/fix_cell_orientation.hpp"
+#include "meshioplusplus/operations/stitch.hpp"
+#include "meshioplusplus/operations/remove_degenerate_faces.hpp"
+#include "meshioplusplus/operations/resolve_self_intersections.hpp"
+#include "meshioplusplus/operations/wrap.hpp"
+#include "meshioplusplus/operations/repair_ladder.hpp"
 #include "meshioplusplus/operations/gradient.hpp"
 #include "meshioplusplus/operations/hessian.hpp"
 #include "meshioplusplus/operations/slice.hpp"
@@ -4013,7 +4021,8 @@ val transform_js(const val& rMeshObj, const val& rMatrix, bool rotateVectorData)
  * set (named point/cell sets are still not carried, as elsewhere in JS).
  */
 val clean_js(const val& rMeshObj, bool weld, double atol, bool removeOrphans, bool dropDegenerate,
-             bool dropDuplicateCells, bool returnMaps) {
+             bool dropDuplicateCells, bool returnMaps, double rtol, double degenerateArea,
+             const std::string& rPointDataMerge) {
     return with_js_errors([&]() -> val {
         meshioplusplus::CleanOptions opts;
         opts.weld = weld;
@@ -4021,6 +4030,9 @@ val clean_js(const val& rMeshObj, bool weld, double atol, bool removeOrphans, bo
         opts.remove_orphans = removeOrphans;
         opts.drop_degenerate = dropDegenerate;
         opts.drop_duplicate_cells = dropDuplicateCells;
+        opts.rtol = rtol;
+        opts.degenerate_area = degenerateArea;
+        opts.point_data_merge = rPointDataMerge;
         meshioplusplus::CleanResult r = meshioplusplus::clean(val_to_mesh(rMeshObj), opts);
         val out = val::object();
         out.set("mesh", mesh_to_val(r.mMesh));
@@ -4028,6 +4040,7 @@ val clean_js(const val& rMeshObj, bool weld, double atol, bool removeOrphans, bo
         out.set("pointsRemovedOrphan", static_cast<double>(r.mPointsRemovedOrphan));
         out.set("cellsDroppedDegenerate", static_cast<double>(r.mCellsDroppedDegenerate));
         out.set("cellsDroppedDuplicate", static_cast<double>(r.mCellsDroppedDuplicate));
+        out.set("weldTolerance", r.mWeldTolerance);
         if (returnMaps) {
             out.set("pointMap", ndarray_to_int32_array(r.mPointMap));
             out.set("cellMaps", cell_maps_to_val(r.mCellMaps));
@@ -5989,6 +6002,270 @@ val check_tetrahedra_js(const val& rMeshObj, const val& rOptions) {
             warnings.call<void>("push", w);
         out.set("warnings", warnings);
         return out;
+    });
+}
+
+/// The outcome of a repair operation: `{ mesh, report }`, the report the object of the
+/// JSON every binding returns.
+val repair_result_to_val(const Mesh& rMesh, const std::string& rJson) {
+    val out = val::object();
+    out.set("mesh", mesh_to_val(rMesh));
+    out.set("report", val::global("JSON").call<val>("parse", rJson));
+    return out;
+}
+
+// split_non_manifold: see doc/split_non_manifold.md.
+val split_non_manifold_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::SplitNonManifoldOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(rOptions, "the splitNonManifold options",
+                                {"vertices", "edges", "recordParentIds"});
+            if (rOptions.hasOwnProperty("vertices"))
+                o.mVertices = rOptions["vertices"].as<bool>();
+            if (rOptions.hasOwnProperty("edges"))
+                o.mEdges = rOptions["edges"].as<bool>();
+            if (rOptions.hasOwnProperty("recordParentIds"))
+                o.mRecordParentIds = rOptions["recordParentIds"].as<bool>();
+        }
+        const meshioplusplus::RepairStepResult r =
+            meshioplusplus::split_non_manifold(val_to_mesh(rMeshObj), o);
+        return repair_result_to_val(r.mMesh, meshioplusplus::repair_step_report_json(r, 0));
+    });
+}
+
+// fill_holes: see doc/fill_holes.md.
+val fill_holes_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::FillHolesOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(
+                rOptions, "the fillHoles options",
+                {"maxHoleEdges", "maxHoleSize", "relative", "fillStyle", "refine", "density",
+                 "keepBoundaries", "fillValue", "regionForNewCells", "recordParentIds"});
+            if (rOptions.hasOwnProperty("maxHoleEdges"))
+                o.mMaxHoleEdges = static_cast<std::int64_t>(rOptions["maxHoleEdges"].as<double>());
+            if (rOptions.hasOwnProperty("maxHoleSize"))
+                o.mMaxHoleSize = rOptions["maxHoleSize"].as<double>();
+            if (rOptions.hasOwnProperty("relative"))
+                o.mRelative = rOptions["relative"].as<bool>();
+            if (rOptions.hasOwnProperty("fillStyle"))
+                o.mFillStyle = meshioplusplus::repair_fill_style_from_name(
+                    rOptions["fillStyle"].as<std::string>());
+            if (rOptions.hasOwnProperty("refine"))
+                o.mRefine = rOptions["refine"].as<bool>();
+            if (rOptions.hasOwnProperty("density"))
+                o.mDensity = rOptions["density"].as<double>();
+            if (rOptions.hasOwnProperty("keepBoundaries"))
+                o.mKeepBoundaries =
+                    emscripten::vecFromJSArray<std::string>(rOptions["keepBoundaries"]);
+            if (rOptions.hasOwnProperty("fillValue"))
+                o.mFillValue = rOptions["fillValue"].as<double>();
+            if (rOptions.hasOwnProperty("regionForNewCells"))
+                o.mRegionForNewCells = rOptions["regionForNewCells"].as<std::string>();
+            if (rOptions.hasOwnProperty("recordParentIds"))
+                o.mRecordParentIds = rOptions["recordParentIds"].as<bool>();
+        }
+        const meshioplusplus::RepairStepResult r =
+            meshioplusplus::fill_holes(val_to_mesh(rMeshObj), o);
+        return repair_result_to_val(r.mMesh, meshioplusplus::repair_step_report_json(r, 0));
+    });
+}
+
+// fix_cell_orientation: see doc/fix_cell_orientation.md.
+val fix_cell_orientation_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::FixCellOrientationOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(rOptions, "the fixCellOrientation options", {"types"});
+            if (rOptions.hasOwnProperty("types"))
+                o.mTypes = emscripten::vecFromJSArray<std::string>(rOptions["types"]);
+        }
+        const meshioplusplus::RepairStepResult r =
+            meshioplusplus::fix_cell_orientation(val_to_mesh(rMeshObj), o);
+        return repair_result_to_val(r.mMesh, meshioplusplus::repair_step_report_json(r, 0));
+    });
+}
+
+// stitch: see doc/stitch.md.
+val stitch_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::StitchOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(
+                rOptions, "the stitch options",
+                {"tolerance", "relative", "tJunctions", "onlyWithinComponent", "recordParentIds"});
+            if (rOptions.hasOwnProperty("tolerance"))
+                o.mTolerance = rOptions["tolerance"].as<double>();
+            if (rOptions.hasOwnProperty("relative"))
+                o.mRelative = rOptions["relative"].as<bool>();
+            if (rOptions.hasOwnProperty("tJunctions"))
+                o.mTJunctions = rOptions["tJunctions"].as<bool>();
+            if (rOptions.hasOwnProperty("onlyWithinComponent"))
+                o.mOnlyWithinComponent = rOptions["onlyWithinComponent"].as<bool>();
+            if (rOptions.hasOwnProperty("recordParentIds"))
+                o.mRecordParentIds = rOptions["recordParentIds"].as<bool>();
+        }
+        const meshioplusplus::RepairStepResult r = meshioplusplus::stitch(val_to_mesh(rMeshObj), o);
+        return repair_result_to_val(r.mMesh, meshioplusplus::repair_step_report_json(r, 0));
+    });
+}
+
+// remove_degenerate_faces: see doc/remove_degenerate_faces.md.
+val remove_degenerate_faces_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::RemoveDegenerateFacesOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(rOptions, "the removeDegenerateFaces options",
+                                {"needleRatio", "capAngle", "maxIterations", "preserveBoundary",
+                                 "preserveFeatures", "featureAngle", "recordParentIds"});
+            if (rOptions.hasOwnProperty("needleRatio"))
+                o.mNeedleRatio = rOptions["needleRatio"].as<double>();
+            if (rOptions.hasOwnProperty("capAngle"))
+                o.mCapAngle = rOptions["capAngle"].as<double>();
+            if (rOptions.hasOwnProperty("maxIterations"))
+                o.mMaxIterations = static_cast<int>(rOptions["maxIterations"].as<double>());
+            if (rOptions.hasOwnProperty("preserveBoundary"))
+                o.mPreserveBoundary = rOptions["preserveBoundary"].as<bool>();
+            if (rOptions.hasOwnProperty("preserveFeatures"))
+                o.mPreserveFeatures = rOptions["preserveFeatures"].as<bool>();
+            if (rOptions.hasOwnProperty("featureAngle"))
+                o.mFeatureAngle = rOptions["featureAngle"].as<double>();
+            if (rOptions.hasOwnProperty("recordParentIds"))
+                o.mRecordParentIds = rOptions["recordParentIds"].as<bool>();
+        }
+        const meshioplusplus::RepairStepResult r =
+            meshioplusplus::remove_degenerate_faces(val_to_mesh(rMeshObj), o);
+        return repair_result_to_val(r.mMesh, meshioplusplus::repair_step_report_json(r, 0));
+    });
+}
+
+// resolve_self_intersections: see doc/resolve_self_intersections.md.
+val resolve_self_intersections_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::ResolveSelfIntersectionsOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(rOptions, "the resolveSelfIntersections options",
+                                {"ring", "maxIterations", "maxHoleEdges", "fillValue",
+                                 "regionForNewCells", "recordParentIds"});
+            if (rOptions.hasOwnProperty("ring"))
+                o.mRing = static_cast<int>(rOptions["ring"].as<double>());
+            if (rOptions.hasOwnProperty("maxIterations"))
+                o.mMaxIterations = static_cast<int>(rOptions["maxIterations"].as<double>());
+            if (rOptions.hasOwnProperty("maxHoleEdges"))
+                o.mMaxHoleEdges = static_cast<std::int64_t>(rOptions["maxHoleEdges"].as<double>());
+            if (rOptions.hasOwnProperty("fillValue"))
+                o.mFillValue = rOptions["fillValue"].as<double>();
+            if (rOptions.hasOwnProperty("regionForNewCells"))
+                o.mRegionForNewCells = rOptions["regionForNewCells"].as<std::string>();
+            if (rOptions.hasOwnProperty("recordParentIds"))
+                o.mRecordParentIds = rOptions["recordParentIds"].as<bool>();
+        }
+        const meshioplusplus::RepairStepResult r =
+            meshioplusplus::resolve_self_intersections(val_to_mesh(rMeshObj), o);
+        return repair_result_to_val(r.mMesh, meshioplusplus::repair_step_report_json(r, 0));
+    });
+}
+
+// wrap: see doc/wrap.md.
+val wrap_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::WrapOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(
+                rOptions, "the wrap options",
+                {"cellSize", "offset", "relative", "isovalue", "project", "maxCells"});
+            if (rOptions.hasOwnProperty("cellSize"))
+                o.mCellSize = rOptions["cellSize"].as<double>();
+            if (rOptions.hasOwnProperty("offset"))
+                o.mOffset = rOptions["offset"].as<double>();
+            if (rOptions.hasOwnProperty("relative"))
+                o.mRelative = rOptions["relative"].as<bool>();
+            if (rOptions.hasOwnProperty("isovalue"))
+                o.mIsovalue = rOptions["isovalue"].as<double>();
+            if (rOptions.hasOwnProperty("project"))
+                o.mProject = rOptions["project"].as<bool>();
+            if (rOptions.hasOwnProperty("maxCells"))
+                o.mMaxCells = static_cast<std::int64_t>(rOptions["maxCells"].as<double>());
+        }
+        const meshioplusplus::WrapResult r = meshioplusplus::wrap(val_to_mesh(rMeshObj), o);
+        return repair_result_to_val(r.mMesh, meshioplusplus::repair_step_report_json(r, 0));
+    });
+}
+
+// repair_ladder: see doc/repair.md.
+val repair_ladder_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::RepairLadderOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(rOptions, "the repairLadder options",
+                                {"steps",
+                                 "maxRounds",
+                                 "weldTolerance",
+                                 "relative",
+                                 "checkIntersections",
+                                 "resolveSelfIntersections",
+                                 "removeIslands",
+                                 "stitchTolerance",
+                                 "maxHoleEdges",
+                                 "maxHoleSize",
+                                 "fillStyle",
+                                 "keepBoundaries",
+                                 "needleRatio",
+                                 "capAngle",
+                                 "featureAngle",
+                                 "ring",
+                                 "minIslandDiagonal",
+                                 "fillValue",
+                                 "regionForNewCells",
+                                 "recordParentIds"});
+            if (rOptions.hasOwnProperty("steps"))
+                o.mSteps = emscripten::vecFromJSArray<std::string>(rOptions["steps"]);
+            if (rOptions.hasOwnProperty("maxRounds"))
+                o.mMaxRounds = static_cast<int>(rOptions["maxRounds"].as<double>());
+            if (rOptions.hasOwnProperty("weldTolerance"))
+                o.mWeldTolerance = rOptions["weldTolerance"].as<double>();
+            if (rOptions.hasOwnProperty("relative"))
+                o.mRelative = rOptions["relative"].as<bool>();
+            if (rOptions.hasOwnProperty("checkIntersections"))
+                o.mCheckIntersections = rOptions["checkIntersections"].as<bool>();
+            if (rOptions.hasOwnProperty("resolveSelfIntersections"))
+                o.mResolveSelfIntersections = rOptions["resolveSelfIntersections"].as<bool>();
+            if (rOptions.hasOwnProperty("removeIslands"))
+                o.mRemoveIslands = rOptions["removeIslands"].as<bool>();
+            if (rOptions.hasOwnProperty("stitchTolerance"))
+                o.mStitch.mTolerance = rOptions["stitchTolerance"].as<double>();
+            if (rOptions.hasOwnProperty("maxHoleEdges"))
+                o.mFillHoles.mMaxHoleEdges =
+                    static_cast<std::int64_t>(rOptions["maxHoleEdges"].as<double>());
+            if (rOptions.hasOwnProperty("maxHoleSize"))
+                o.mFillHoles.mMaxHoleSize = rOptions["maxHoleSize"].as<double>();
+            if (rOptions.hasOwnProperty("fillStyle"))
+                o.mFillHoles.mFillStyle = meshioplusplus::repair_fill_style_from_name(
+                    rOptions["fillStyle"].as<std::string>());
+            if (rOptions.hasOwnProperty("keepBoundaries"))
+                o.mFillHoles.mKeepBoundaries =
+                    emscripten::vecFromJSArray<std::string>(rOptions["keepBoundaries"]);
+            if (rOptions.hasOwnProperty("needleRatio"))
+                o.mDegenerate.mNeedleRatio = rOptions["needleRatio"].as<double>();
+            if (rOptions.hasOwnProperty("capAngle"))
+                o.mDegenerate.mCapAngle = rOptions["capAngle"].as<double>();
+            if (rOptions.hasOwnProperty("featureAngle"))
+                o.mDegenerate.mFeatureAngle = rOptions["featureAngle"].as<double>();
+            if (rOptions.hasOwnProperty("ring"))
+                o.mIntersections.mRing = static_cast<int>(rOptions["ring"].as<double>());
+            if (rOptions.hasOwnProperty("minIslandDiagonal"))
+                o.mIslands.mMinDiagonal = rOptions["minIslandDiagonal"].as<double>();
+            if (rOptions.hasOwnProperty("fillValue"))
+                o.mFillHoles.mFillValue = rOptions["fillValue"].as<double>();
+            if (rOptions.hasOwnProperty("regionForNewCells"))
+                o.mFillHoles.mRegionForNewCells = rOptions["regionForNewCells"].as<std::string>();
+            if (rOptions.hasOwnProperty("recordParentIds"))
+                o.mRecordParentIds = rOptions["recordParentIds"].as<bool>();
+        }
+        meshioplusplus::RepairLadderResult r =
+            meshioplusplus::repair_ladder(val_to_mesh(rMeshObj), o);
+        return repair_result_to_val(r.mMesh, meshioplusplus::repair_ladder_report_json(r, 0));
     });
 }
 
@@ -8335,10 +8612,14 @@ val write_graph_js(const val& rMeshObj, const std::string& rPath, const std::str
  */
 val repair_js(const val& rMeshObj, bool fixOrientation, bool orientOutward, bool fillHoles,
               bool splitNonManifold, double maxHoleEdges, double weldTolerance,
-              bool recordProvenance, const std::string& rFillStyle) {
+              bool recordProvenance, const std::string& rFillStyle, const std::string& rOrient,
+              double maxHoleSize, bool refine) {
     return with_js_errors([&]() -> val {
         meshioplusplus::RepairOptions options;
         options.mFillStyle = meshioplusplus::repair_fill_style_from_name(rFillStyle);
+        options.mOrient = rOrient;
+        options.mMaxHoleSize = maxHoleSize;
+        options.mRefineHoles = refine;
         options.mFixOrientation = fixOrientation;
         options.mOrientOutward = orientOutward;
         options.mFillHoles = fillHoles;
@@ -8497,6 +8778,8 @@ val untangle_js(const val& rMeshObj, const val& rOptions) {
         out.set("minQualityAfter", r.mMinQualityAfter);
         out.set("sweeps", static_cast<double>(r.mSweeps));
         out.set("moves", static_cast<double>(r.mMoves));
+        out.set("numQuadraticChecked", static_cast<double>(r.mNumQuadraticChecked));
+        out.set("numQuadraticInvalid", static_cast<double>(r.mNumQuadraticInvalid));
         return out;
     });
 }
@@ -12492,6 +12775,14 @@ EMSCRIPTEN_BINDINGS(meshioplusplus_wasm) {
     emscripten::function("errorSize", &error_size_js);
     emscripten::function("checkConformity", &check_conformity_js);
     emscripten::function("checkTetrahedra", &check_tetrahedra_js);
+    emscripten::function("splitNonManifold", &split_non_manifold_js);
+    emscripten::function("fillHoles", &fill_holes_js);
+    emscripten::function("fixCellOrientation", &fix_cell_orientation_js);
+    emscripten::function("stitch", &stitch_js);
+    emscripten::function("removeDegenerateFaces", &remove_degenerate_faces_js);
+    emscripten::function("resolveSelfIntersections", &resolve_self_intersections_js);
+    emscripten::function("wrap", &wrap_js);
+    emscripten::function("repairLadder", &repair_ladder_js);
     emscripten::function("diagnose", &diagnose_js);
     emscripten::function("remesh", &remesh_js);
     emscripten::function("remeshVolume", &remesh_volume_js);

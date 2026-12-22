@@ -18,6 +18,7 @@ function tests = test_ops_combine()
         'decimate_volume collapses tets and reports its maps', @t_decimate_volume
         'error_size turns the indicator into a size field', @t_error_size
         'check_tetrahedra counts the tetrahedra', @t_check_tetrahedra
+        'the repair operations return a mesh and the JSON', @t_repair_operations
         'diagnose reports a verdict and the JSON', @t_diagnose
         'check_conformity reports a conforming mesh', @t_conformity
         'merge and interpolate work', @t_merge_interpolate
@@ -336,6 +337,35 @@ function t_check_tetrahedra()
     r = mio.check_tetrahedra(m, 'zero_volume_factor', 1e-6);
     assert(r.num_tetrahedra == 2);
     expect_error(@() mio.check_tetrahedra(m, 'zero_volume_factor', -1));
+end
+
+function t_repair_operations()
+    % The skin of a tetrahedron without its last face.
+    points = [0 0 0; 1 0 0; 0 1 0; 0 0 1];
+    m = mio.mesh();
+    mio.set_points(m, points);
+    mio.add_cell_block(m, 'triangle', [1 3 2; 1 2 4; 2 3 4]);
+    has = @(r, text) ~isempty(strfind(r.report_json, text));
+    assert(has(mio.split_non_manifold(m), '"num_edges_cut": 0'));
+    assert(has(mio.stitch(m), '"num_boundary_edges_after": 3'));
+    assert(has(mio.remove_degenerate_faces(m), '"num_caps_after": 0'));
+    assert(has(mio.resolve_self_intersections(m), '"num_pairs_after": 0'));
+    assert(has(mio.fill_holes(m), '"num_holes_filled": 0'));
+    assert(has(mio.fill_holes(m, 'max_hole_size', 0, 'refine', false, ...
+                              'region_for_new_cells', 'patch'), '"num_faces_added": 1'));
+    expect_error(@() mio.fill_holes(m, 'fill_style', 'lumpy'));
+    assert(has(mio.repair_ladder(m, 'max_hole_size', 0), '"fully_repaired": true'));
+    assert(has(mio.repair_ladder(m, 'steps', {'clean', 'orient'}), '"fully_repaired": false'));
+    expect_error(@() mio.repair_ladder(m, 'steps', {'polish'}));
+    assert(has(mio.wrap(m, 'cell_size', 0.1, 'offset', 0.1), '"num_components": 1'));
+    r = mio.repair(m, 'orient', 'outward', 'refine', false);
+    expect_equal(r.num_holes_filled, 1);
+    r = mio.clean(m, 'weld', true, 'rtol', 1e-9, 'point_data_merge', 'mean');
+    assert(r.weld_tolerance > 0);
+    t = mio.mesh();
+    mio.set_points(t, points);
+    mio.add_cell_block(t, 'tetra', [1 3 2 4]);
+    assert(has(mio.fix_cell_orientation(t, 'types', {'tetra'}), '"num_flipped": 1'));
 end
 
 function t_diagnose()

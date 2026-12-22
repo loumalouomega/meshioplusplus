@@ -4636,6 +4636,14 @@ typedef enum mio_repair_fill_style {
     MIO_REPAIR_FILL_CURVED = 2 /**< the same, thin-plate-faired: continues the curvature */
 } mio_repair_fill_style;
 
+/** How mio_repair orients, in place of its two flags. */
+typedef enum mio_repair_orient {
+    MIO_REPAIR_ORIENT_FLAGS = 0,      /**< by fix_orientation and orient_outward */
+    MIO_REPAIR_ORIENT_NONE = 1,       /**< leave the faces as they are */
+    MIO_REPAIR_ORIENT_CONSISTENT = 2, /**< neighbours agree */
+    MIO_REPAIR_ORIENT_OUTWARD = 3     /**< and closed components face out, cavities in */
+} mio_repair_orient;
+
 /**
  * Options for mio_repair.
  *
@@ -4655,7 +4663,11 @@ typedef struct mio_repair_opts {
     int32_t fill_style; /**< a mio_repair_fill_style (roadmap 7.8.6; was a zero pad: 0 is the fan) */
     int64_t max_hole_edges;     /**< longest loop still filled (default 10); <= 0 means no limit */
     double weld_tolerance; /**< weld coincident points within this first; 0 (the default) skips */
-    int64_t reserved[5];   /**< must be zero; room for additive growth */
+    double max_hole_size;  /**< leave holes above this fraction of the bounding-box diagonal open;
+                                0 (the default) means no limit */
+    int32_t orient;        /**< a mio_repair_orient: 0 goes by the two flags above */
+    int32_t skip_refine;   /**< nonzero keeps flat and curved patches from adding points */
+    int64_t reserved[3];   /**< must be zero; room for additive growth */
 } mio_repair_opts;
 
 /** Initialize repair options to their defaults (every pass on, limit 10, no weld). */
@@ -4916,7 +4928,9 @@ typedef struct mio_untangle_report {
     double min_quality_after;    /**< and after */
     int64_t sweeps;              /**< sweeps run */
     int64_t moves;               /**< node moves kept */
-    int64_t reserved[4];         /**< zero; room for additive growth */
+    int64_t num_quadratic_checked; /**< quadratic cells looked at; they are not moved */
+    int64_t num_quadratic_invalid; /**< of these, with a non-positive Jacobian at a node */
+    int64_t reserved[2];           /**< zero; room for additive growth */
 } mio_untangle_report;
 
 /** Initialize untangle options (see mio_untangle_opts). */
@@ -8385,6 +8399,298 @@ MIO_API mio_status mio_check_tetrahedra(const mio_mesh* mesh, const mio_check_te
  * may be NULL/zero to query the length.
  */
 MIO_API int64_t mio_check_tetrahedra_warnings(char* buf, int64_t buflen);
+
+/* ---- mesh repair --------------------------------------------------------- */
+
+/**
+ * The report of this thread's last repair operation as JSON text: of
+ * mio_split_non_manifold, mio_fill_holes, mio_fix_cell_orientation, mio_stitch,
+ * mio_remove_degenerate_faces, mio_resolve_self_intersections, mio_wrap or
+ * mio_repair_ladder; empty when that call failed. The ids in it are 0-based.
+ * With the two-call protocol of every string getter.
+ */
+MIO_API int64_t mio_repair_report_json(char* buf, int64_t buflen);
+
+/** Options of mio_split_non_manifold. Initialise with mio_split_non_manifold_opts_init. 48 bytes.
+ */
+typedef struct mio_split_non_manifold_opts {
+    int32_t vertices;          /**< split the points whose faces form several fans (init: 1) */
+    int32_t edges;             /**< split the edges used by more than two faces (init: 1) */
+    int32_t record_parent_ids; /**< attach repair:parent_cell and repair:source_point (init: 0) */
+    int32_t reserved32;        /**< must be zero */
+    int64_t reserved[4];       /**< must be zero */
+} mio_split_non_manifold_opts;
+
+MIO_API void mio_split_non_manifold_opts_init(mio_split_non_manifold_opts* opts);
+
+/**
+ * Cut a surface apart where it is not manifold. Edges used by more than two faces are cut
+ * so that at most two faces share each, and points whose faces form several fans get one
+ * copy per fan. No face is added or removed and nothing moves. See
+ * doc/split_non_manifold.md.
+ *
+ * @param opts options, or NULL for the mio_split_non_manifold_opts_init() defaults.
+ * @return a new mesh, or NULL on failure. mio_repair_report_json gives the report.
+ */
+MIO_API mio_mesh* mio_split_non_manifold(const mio_mesh* mesh,
+                                         const mio_split_non_manifold_opts* opts);
+
+/** Options of mio_fill_holes. Initialise with mio_fill_holes_opts_init. 104 bytes. */
+typedef struct mio_fill_holes_opts {
+    const char* const* keep_boundaries; /**< regions whose holes stay open: side regions, cell
+                                           regions of lines or point regions (init: NULL) */
+    int64_t num_keep_boundaries;        /**< how many keep_boundaries there are (init: 0) */
+    const char*
+        region_for_new_cells; /**< the cell region the new cells join; NULL for none (init: NULL) */
+    double max_hole_size; /**< the longest bounding-box diagonal of a hole to close; 0 for no limit
+                             (init: 0.1) */
+    double density;       /**< the higher, the finer the patch (init: sqrt(2)) */
+    double
+        fill_value; /**< the floating-point data of the new cells; NaN when not given (init: NaN) */
+    int64_t max_hole_edges; /**< the most edges a hole may have to be closed; 0 for no limit (init:
+                               100) */
+    int32_t
+        relative; /**< max_hole_size is a fraction of the mesh's bounding-box diagonal (init: 1) */
+    int32_t fill_style;        /**< how a hole is filled, a mio_repair_fill_style (init:
+                                  MIO_REPAIR_FILL_CURVED) */
+    int32_t refine;            /**< refine the patch to the density of the rim (init: 1) */
+    int32_t record_parent_ids; /**< attach repair:parent_cell and repair:source_point (init: 0) */
+    int64_t reserved[4];       /**< must be zero */
+} mio_fill_holes_opts;
+
+MIO_API void mio_fill_holes_opts_init(mio_fill_holes_opts* opts);
+
+/**
+ * Close the holes of a surface with patches. Each hole is closed by the triangulation of
+ * its rim that bends least, refined to the density of the rim and faired, after Liepa
+ * (2003). See doc/fill_holes.md.
+ *
+ * @param opts options, or NULL for the mio_fill_holes_opts_init() defaults.
+ * @return a new mesh, or NULL on failure. mio_repair_report_json gives the report.
+ */
+MIO_API mio_mesh* mio_fill_holes(const mio_mesh* mesh, const mio_fill_holes_opts* opts);
+
+/** Options of mio_fix_cell_orientation. Initialise with mio_fix_cell_orientation_opts_init. 48
+ * bytes. */
+typedef struct mio_fix_cell_orientation_opts {
+    const char* const* types; /**< the cell types to look at; all when not given (init: NULL) */
+    int64_t num_types;        /**< how many types there are (init: 0) */
+    int64_t reserved[4];      /**< must be zero */
+} mio_fix_cell_orientation_opts;
+
+MIO_API void mio_fix_cell_orientation_opts_init(mio_fix_cell_orientation_opts* opts);
+
+/**
+ * Turn the mirrored volume cells of a mesh right side out. A volume cell whose corners are
+ * all inside out is renumbered. A cell with corners of both signs is tangled: it is left
+ * alone and counted, for untangle. See doc/fix_cell_orientation.md.
+ *
+ * @param opts options, or NULL for the mio_fix_cell_orientation_opts_init() defaults.
+ * @return a new mesh, or NULL on failure. mio_repair_report_json gives the report.
+ */
+MIO_API mio_mesh* mio_fix_cell_orientation(const mio_mesh* mesh,
+                                           const mio_fix_cell_orientation_opts* opts);
+
+/** Options of mio_stitch. Initialise with mio_stitch_opts_init. 56 bytes. */
+typedef struct mio_stitch_opts {
+    double tolerance;    /**< how far apart two points may be to be joined (init: 1e-06) */
+    int32_t relative;    /**< tolerance is a fraction of the bounding-box diagonal (init: 1) */
+    int32_t t_junctions; /**< cut edges where a boundary point lies on them (init: 1) */
+    int32_t only_within_component; /**< join only edges of one connected component (init: 0) */
+    int32_t record_parent_ids; /**< attach repair:parent_cell and repair:source_point (init: 0) */
+    int64_t reserved[4];       /**< must be zero */
+} mio_stitch_opts;
+
+MIO_API void mio_stitch_opts_init(mio_stitch_opts* opts);
+
+/**
+ * Join the boundary edges of a surface that lie on each other. Boundary edges that run
+ * opposite ways between the same places within the tolerance are joined, the lower point
+ * staying, and edges are cut where a boundary point lies on them (T-junctions). See
+ * doc/stitch.md.
+ *
+ * @param opts options, or NULL for the mio_stitch_opts_init() defaults.
+ * @return a new mesh, or NULL on failure. mio_repair_report_json gives the report.
+ */
+MIO_API mio_mesh* mio_stitch(const mio_mesh* mesh, const mio_stitch_opts* opts);
+
+/** Options of mio_remove_degenerate_faces. Initialise with mio_remove_degenerate_faces_opts_init.
+ * 72 bytes. */
+typedef struct mio_remove_degenerate_faces_opts {
+    double needle_ratio; /**< a triangle whose shortest edge is below this fraction of its longest
+                            is a needle (init: 0.01) */
+    double cap_angle;    /**< a triangle with an angle of at least this, in degrees, is a cap (init:
+                            177) */
+    double feature_angle;      /**< the angle of a feature edge, in degrees (init: 30) */
+    int32_t max_iterations;    /**< rounds at most (init: 10) */
+    int32_t preserve_boundary; /**< keep the boundary where it is (init: 1) */
+    int32_t preserve_features; /**< keep the edges where the faces meet at more than feature_angle
+                                  (init: 1) */
+    int32_t record_parent_ids; /**< attach repair:parent_cell and repair:source_point (init: 0) */
+    int64_t reserved[4];       /**< must be zero */
+} mio_remove_degenerate_faces_opts;
+
+MIO_API void mio_remove_degenerate_faces_opts_init(mio_remove_degenerate_faces_opts* opts);
+
+/**
+ * Remove the needles and caps of a triangle surface. Needles are collapsed and caps are
+ * flipped or cut away, where that keeps the surface manifold and turns no face over. See
+ * doc/remove_degenerate_faces.md.
+ *
+ * @param opts options, or NULL for the mio_remove_degenerate_faces_opts_init() defaults.
+ * @return a new mesh, or NULL on failure. mio_repair_report_json gives the report.
+ */
+MIO_API mio_mesh* mio_remove_degenerate_faces(const mio_mesh* mesh,
+                                              const mio_remove_degenerate_faces_opts* opts);
+
+/** Options of mio_resolve_self_intersections. Initialise with
+ * mio_resolve_self_intersections_opts_init. 72 bytes. */
+typedef struct mio_resolve_self_intersections_opts {
+    const char*
+        region_for_new_cells; /**< the cell region the new cells join; NULL for none (init: NULL) */
+    double
+        fill_value; /**< the floating-point data of the new cells; NaN when not given (init: NaN) */
+    int64_t max_hole_edges; /**< the most edges a hole may have to be closed; 0 for no limit (init:
+                               100) */
+    int32_t ring;           /**< rings of faces to remove round the intersecting ones (init: 1) */
+    int32_t max_iterations; /**< rounds at most (init: 10) */
+    int32_t record_parent_ids; /**< attach repair:parent_cell and repair:source_point (init: 0) */
+    int32_t reserved32;        /**< must be zero */
+    int64_t reserved[4];       /**< must be zero */
+} mio_resolve_self_intersections_opts;
+
+MIO_API void mio_resolve_self_intersections_opts_init(mio_resolve_self_intersections_opts* opts);
+
+/**
+ * Cut the self-intersections out of a surface and close the gaps. The faces that pass
+ * through each other and the faces round them are removed and patched, in rounds, while
+ * that lowers the number of intersecting pairs. This is no union of bodies: a component
+ * that would lose more than half of its faces is left alone. See
+ * doc/resolve_self_intersections.md.
+ *
+ * @param opts options, or NULL for the mio_resolve_self_intersections_opts_init() defaults.
+ * @return a new mesh, or NULL on failure. mio_repair_report_json gives the report.
+ */
+MIO_API mio_mesh* mio_resolve_self_intersections(const mio_mesh* mesh,
+                                                 const mio_resolve_self_intersections_opts* opts);
+
+/** Options of mio_wrap. Initialise with mio_wrap_opts_init. 72 bytes. */
+typedef struct mio_wrap_opts {
+    double cell_size; /**< the size of the lattice cells at the input (init: 0.01) */
+    double offset;   /**< everything within this distance of the input counts as inside (init: 0) */
+    double isovalue; /**< the winding number that counts as inside, between 0 and 1 (init: 0.5) */
+    int64_t max_cells; /**< the most lattice cells to make (init: 20000000) */
+    int32_t
+        relative; /**< cell_size and offset are fractions of the bounding-box diagonal (init: 1) */
+    int32_t project;     /**< move the points onto the input where it is near (not with an offset)
+                            (init: 1) */
+    int64_t reserved[4]; /**< must be zero */
+} mio_wrap_opts;
+
+MIO_API void mio_wrap_opts_init(mio_wrap_opts* opts);
+
+/**
+ * A new closed manifold surface round what a surface encloses. For surfaces past mending:
+ * soups, overlapping bodies, large holes. The new surface follows the winding number of the
+ * input, or a distance to it with an offset. It has no data and no regions of the input;
+ * interpolate brings data over. See doc/wrap.md.
+ *
+ * @param opts options, or NULL for the mio_wrap_opts_init() defaults.
+ * @return a new mesh, or NULL on failure. mio_repair_report_json gives the report.
+ */
+MIO_API mio_mesh* mio_wrap(const mio_mesh* mesh, const mio_wrap_opts* opts);
+
+/** Options of mio_repair_ladder. Initialise with mio_repair_ladder_opts_init. 176 bytes. */
+typedef struct mio_repair_ladder_opts {
+    const char* const*
+        steps; /**< the steps of a round, in order: clean, split_non_manifold, orient, stitch,
+                  fill_holes, orient_outward, remove_degenerate_faces, resolve_self_intersections,
+                  remove_islands, remove_orphans; the default ones when not given (init: NULL) */
+    int64_t num_steps;                  /**< how many steps there are (init: 0) */
+    const char* const* keep_boundaries; /**< regions whose holes stay open: side regions, cell
+                                           regions of lines or point regions (init: NULL) */
+    int64_t num_keep_boundaries;        /**< how many keep_boundaries there are (init: 0) */
+    const char*
+        region_for_new_cells; /**< the cell region the new cells join; NULL for none (init: NULL) */
+    double weld_tolerance;    /**< the distance within which points are joined (init: 1e-09) */
+    double stitch_tolerance;  /**< stitch's tolerance, as a fraction of the bounding-box diagonal
+                                 (init: 1e-06) */
+    double max_hole_size; /**< the largest hole to close, as a fraction of the mesh's bounding-box
+                             diagonal; 0 for no limit (init: 0.1) */
+    double needle_ratio;  /**< a triangle whose shortest edge is below this fraction of its longest
+                             is a needle (init: 0.01) */
+    double cap_angle; /**< a triangle with an angle of at least this, in degrees, is a cap (init:
+                         177) */
+    double feature_angle; /**< the angle of an edge that remove_degenerate_faces keeps, in degrees
+                             (init: 30) */
+    double min_island_diagonal; /**< remove_islands drops the components below this fraction of the
+                                   mesh's bounding-box diagonal (init: 0.01) */
+    double
+        fill_value; /**< the floating-point data of the new cells; NaN when not given (init: NaN) */
+    int64_t max_hole_edges; /**< the most edges a hole may have to be closed; 0 for no limit (init:
+                               100) */
+    int32_t max_rounds;     /**< rounds at most (init: 3) */
+    int32_t relative; /**< weld_tolerance is a fraction of the bounding-box diagonal (init: 1) */
+    int32_t check_intersections;        /**< count self-intersections in the diagnoses (init: 1) */
+    int32_t resolve_self_intersections; /**< add that step to the default ones (init: 0) */
+    int32_t remove_islands;             /**< add that step to the default ones (init: 0) */
+    int32_t fill_style;                 /**< how a hole is filled, a mio_repair_fill_style (init:
+                                           MIO_REPAIR_FILL_CURVED) */
+    int32_t ring; /**< rings of faces that resolve_self_intersections removes (init: 1) */
+    int32_t record_parent_ids; /**< attach repair:parent_cell and repair:source_point (init: 0) */
+    int64_t reserved[4];       /**< must be zero */
+} mio_repair_ladder_opts;
+
+MIO_API void mio_repair_ladder_opts_init(mio_repair_ladder_opts* opts);
+
+/**
+ * Repair a surface in rounds of steps, with a diagnosis before and after. The steps repeat
+ * while diagnose counts fewer defects and at most max_rounds times; a round that makes
+ * things worse is taken back. See doc/repair.md.
+ *
+ * @param opts options, or NULL for the mio_repair_ladder_opts_init() defaults.
+ * @return a new mesh, or NULL on failure. mio_repair_report_json gives the report.
+ */
+MIO_API mio_mesh* mio_repair_ladder(const mio_mesh* mesh, const mio_repair_ladder_opts* opts);
+
+/** Options of mio_clean_ex. Initialise with mio_clean_opts_init. 80 bytes. */
+typedef struct mio_clean_opts {
+    double atol; /**< weld points at most this far apart (init: 1e-8) */
+    double rtol; /**< above 0, weld within this fraction of the bounding-box diagonal instead (init:
+                    0) */
+    double degenerate_area;       /**< drop cells of at most this area or volume; negative for the
+                                       built-in threshold (init: -1) */
+    int32_t weld;                 /**< fuse coincident points (init: 0) */
+    int32_t remove_orphans;       /**< drop points no cell uses (init: 1) */
+    int32_t drop_degenerate;      /**< drop degenerate cells (init: 1) */
+    int32_t drop_duplicate_cells; /**< drop exact-duplicate cells (init: 1) */
+    int32_t mean_point_data;      /**< a welded point gets the mean of the floating-point data
+                                       instead of the first point's (init: 0) */
+    int32_t reserved32;           /**< must be zero */
+    int64_t reserved[4];          /**< must be zero */
+} mio_clean_opts;
+
+/** What mio_clean_ex removed. 64 bytes. */
+typedef struct mio_clean_report {
+    int64_t points_welded;
+    int64_t points_removed_orphan;
+    int64_t cells_dropped_degenerate;
+    int64_t cells_dropped_duplicate;
+    double weld_tolerance; /**< the distance the weld used; 0 without a weld */
+    int64_t reserved[3];
+} mio_clean_report;
+
+MIO_API void mio_clean_opts_init(mio_clean_opts* opts);
+
+/**
+ * mio_clean with every option.
+ *
+ * @param opts   options, or NULL for the mio_clean_opts_init() defaults.
+ * @param report receives what was removed; may be NULL.
+ * @return a new mesh, or NULL on failure.
+ */
+MIO_API mio_mesh* mio_clean_ex(const mio_mesh* mesh, const mio_clean_opts* opts,
+                               mio_clean_report* report);
 
 /* ---- diagnose ------------------------------------------------------------ */
 

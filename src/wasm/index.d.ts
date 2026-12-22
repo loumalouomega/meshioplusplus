@@ -1089,6 +1089,175 @@ export interface TetrahedralizeResult {
   warnings: string[];
 }
 
+/** Options of `splitNonManifold` (doc/split_non_manifold.md). */
+export interface SplitNonManifoldOptions {
+  /** Split the points whose faces form several fans (default true). */
+  vertices?: boolean;
+  /** Split the edges used by more than two faces (default true). */
+  edges?: boolean;
+  /** Attach repair:parent_cell and repair:source_point (default false). */
+  recordParentIds?: boolean;
+}
+
+/** Options of `fillHoles` (doc/fill_holes.md). */
+export interface FillHolesOptions {
+  /** The most edges a hole may have to be closed; 0 for no limit (default 100). */
+  maxHoleEdges?: number;
+  /** The longest bounding-box diagonal of a hole to close; 0 for no limit (default 0.1). */
+  maxHoleSize?: number;
+  /** Max_hole_size is a fraction of the mesh's bounding-box diagonal (default true). */
+  relative?: boolean;
+  /** How a hole is filled: fan, flat or curved (default 'curved'). */
+  fillStyle?: 'fan' | 'flat' | 'curved';
+  /** Refine the patch to the density of the rim (default true). */
+  refine?: boolean;
+  /** The higher, the finer the patch (default sqrt(2)). */
+  density?: number;
+  /** Regions whose holes stay open: side regions, cell regions of lines or point regions (default none). */
+  keepBoundaries?: string[];
+  /** The floating-point data of the new cells; NaN when not given (default NaN). */
+  fillValue?: number;
+  /** The cell region the new cells join (default none). */
+  regionForNewCells?: string;
+  /** Attach repair:parent_cell and repair:source_point (default false). */
+  recordParentIds?: boolean;
+}
+
+/** Options of `fixCellOrientation` (doc/fix_cell_orientation.md). */
+export interface FixCellOrientationOptions {
+  /** The cell types to look at; all when not given (default none). */
+  types?: string[];
+}
+
+/** Options of `stitch` (doc/stitch.md). */
+export interface StitchOptions {
+  /** How far apart two points may be to be joined (default 1e-06). */
+  tolerance?: number;
+  /** Tolerance is a fraction of the bounding-box diagonal (default true). */
+  relative?: boolean;
+  /** Cut edges where a boundary point lies on them (default true). */
+  tJunctions?: boolean;
+  /** Join only edges of one connected component (default false). */
+  onlyWithinComponent?: boolean;
+  /** Attach repair:parent_cell and repair:source_point (default false). */
+  recordParentIds?: boolean;
+}
+
+/** Options of `removeDegenerateFaces` (doc/remove_degenerate_faces.md). */
+export interface RemoveDegenerateFacesOptions {
+  /** A triangle whose shortest edge is below this fraction of its longest is a needle (default 0.01). */
+  needleRatio?: number;
+  /** A triangle with an angle of at least this, in degrees, is a cap (default 177). */
+  capAngle?: number;
+  /** Rounds at most (default 10). */
+  maxIterations?: number;
+  /** Keep the boundary where it is (default true). */
+  preserveBoundary?: boolean;
+  /** Keep the edges where the faces meet at more than feature_angle (default true). */
+  preserveFeatures?: boolean;
+  /** The angle of a feature edge, in degrees (default 30). */
+  featureAngle?: number;
+  /** Attach repair:parent_cell and repair:source_point (default false). */
+  recordParentIds?: boolean;
+}
+
+/** Options of `resolveSelfIntersections` (doc/resolve_self_intersections.md). */
+export interface ResolveSelfIntersectionsOptions {
+  /** Rings of faces to remove round the intersecting ones (default 1). */
+  ring?: number;
+  /** Rounds at most (default 10). */
+  maxIterations?: number;
+  /** The most edges a hole may have to be closed; 0 for no limit (default 100). */
+  maxHoleEdges?: number;
+  /** The floating-point data of the new cells; NaN when not given (default NaN). */
+  fillValue?: number;
+  /** The cell region the new cells join (default none). */
+  regionForNewCells?: string;
+  /** Attach repair:parent_cell and repair:source_point (default false). */
+  recordParentIds?: boolean;
+}
+
+/** Options of `wrap` (doc/wrap.md). */
+export interface WrapOptions {
+  /** The size of the lattice cells at the input (default 0.01). */
+  cellSize?: number;
+  /** Everything within this distance of the input counts as inside (default 0). */
+  offset?: number;
+  /** Cell_size and offset are fractions of the bounding-box diagonal (default true). */
+  relative?: boolean;
+  /** The winding number that counts as inside, between 0 and 1 (default 0.5). */
+  isovalue?: number;
+  /** Move the points onto the input where it is near (not with an offset) (default true). */
+  project?: boolean;
+  /** The most lattice cells to make (default 20000000). */
+  maxCells?: number;
+}
+
+/** Options of `repairLadder` (doc/repair.md). */
+export interface RepairLadderOptions {
+  /** The steps of a round, in order: clean, split_non_manifold, orient, stitch, fill_holes, orient_outward, remove_degenerate_faces, resolve_self_intersections, remove_islands, remove_orphans; the default ones when not given (default none). */
+  steps?: string[];
+  /** Rounds at most (default 3). */
+  maxRounds?: number;
+  /** The distance within which points are joined (default 1e-09). */
+  weldTolerance?: number;
+  /** Weld_tolerance is a fraction of the bounding-box diagonal (default true). */
+  relative?: boolean;
+  /** Count self-intersections in the diagnoses (default true). */
+  checkIntersections?: boolean;
+  /** Add that step to the default ones (default false). */
+  resolveSelfIntersections?: boolean;
+  /** Add that step to the default ones (default false). */
+  removeIslands?: boolean;
+  /** Stitch's tolerance, as a fraction of the bounding-box diagonal (default 1e-06). */
+  stitchTolerance?: number;
+  /** The most edges a hole may have to be closed; 0 for no limit (default 100). */
+  maxHoleEdges?: number;
+  /** The largest hole to close, as a fraction of the mesh's bounding-box diagonal; 0 for no limit (default 0.1). */
+  maxHoleSize?: number;
+  /** How a hole is filled: fan, flat or curved (default 'curved'). */
+  fillStyle?: 'fan' | 'flat' | 'curved';
+  /** Regions whose holes stay open: side regions, cell regions of lines or point regions (default none). */
+  keepBoundaries?: string[];
+  /** A triangle whose shortest edge is below this fraction of its longest is a needle (default 0.01). */
+  needleRatio?: number;
+  /** A triangle with an angle of at least this, in degrees, is a cap (default 177). */
+  capAngle?: number;
+  /** The angle of an edge that remove_degenerate_faces keeps, in degrees (default 30). */
+  featureAngle?: number;
+  /** Rings of faces that resolve_self_intersections removes (default 1). */
+  ring?: number;
+  /** Remove_islands drops the components below this fraction of the mesh's bounding-box diagonal (default 0.01). */
+  minIslandDiagonal?: number;
+  /** The floating-point data of the new cells; NaN when not given (default NaN). */
+  fillValue?: number;
+  /** The cell region the new cells join (default none). */
+  regionForNewCells?: string;
+  /** Attach repair:parent_cell and repair:source_point (default false). */
+  recordParentIds?: boolean;
+}
+
+/** The report of a repair operation: its counts, under their snake_case names, and these. */
+export interface RepairStepReport {
+  /** The operation left some of what it is there to mend. */
+  defects_remain: boolean;
+  /** Ids by kind; edges and pairs hold two ids each. */
+  examples: Record<string, number[] | number[][]>;
+  skipped: { what: string; reason: string }[];
+  warnings: string[];
+  [count: string]: unknown;
+}
+
+/** The report of `repairLadder`. */
+export interface RepairLadderReport {
+  before: DiagnoseReport;
+  after: DiagnoseReport;
+  steps: { round: number; step: string; report: RepairStepReport }[];
+  rounds: number;
+  /** `after.verdict` is `"clean"`. */
+  fully_repaired: boolean;
+}
+
 /** Options of `diagnose` (doc/diagnose.md). */
 export interface DiagnoseOptions {
   /** The length below which two things coincide (default 1e-9). */
@@ -3047,12 +3216,20 @@ export interface MeshioPlusPlusModule {
     dropDegenerate?: boolean,
     dropDuplicateCells?: boolean,
     returnMaps?: boolean,
+    /** Above 0, weld within this fraction of the bounding-box diagonal instead of `atol`. */
+    rtol?: number,
+    /** Drop cells of at most this area or volume; negative for the built-in threshold. */
+    degenerateArea?: number,
+    /** The floating-point data of a welded point: the first point's, or the mean. */
+    pointDataMerge?: 'first' | 'mean',
   ): {
     mesh: Mesh;
     pointsWelded: number;
     pointsRemovedOrphan: number;
     cellsDroppedDegenerate: number;
     cellsDroppedDuplicate: number;
+    /** The distance the weld used; 0 without one. */
+    weldTolerance: number;
     pointMap?: Int32Array;
     cellMaps?: Int32Array[];
   };
@@ -4058,6 +4235,73 @@ export interface MeshioPlusPlusModule {
    * @throws {Error} on a negative or non-finite `zeroVolumeFactor`, or an unknown option.
    */
   checkTetrahedra(mesh: Mesh, options?: TetrahedraCheckOptions): TetrahedraCheckResult;
+
+  /**
+   * Cut a surface apart where it is not manifold. Edges used by more than two faces are cut so
+   * that at most two faces share each, and points whose faces form several fans get one copy
+   * per fan. No face is added or removed and nothing moves. See doc/split_non_manifold.md.
+   * @throws {Error} on an option out of range or unknown.
+   */
+  splitNonManifold(mesh: Mesh, options?: SplitNonManifoldOptions): { mesh: Mesh; report: RepairStepReport };
+
+  /**
+   * Close the holes of a surface with patches. Each hole is closed by the triangulation of its
+   * rim that bends least, refined to the density of the rim and faired, after Liepa (2003). See
+   * doc/fill_holes.md.
+   * @throws {Error} on an option out of range or unknown.
+   */
+  fillHoles(mesh: Mesh, options?: FillHolesOptions): { mesh: Mesh; report: RepairStepReport };
+
+  /**
+   * Turn the mirrored volume cells of a mesh right side out. A volume cell whose corners are
+   * all inside out is renumbered. A cell with corners of both signs is tangled: it is left
+   * alone and counted, for untangle. See doc/fix_cell_orientation.md.
+   * @throws {Error} on an option out of range or unknown.
+   */
+  fixCellOrientation(mesh: Mesh, options?: FixCellOrientationOptions): { mesh: Mesh; report: RepairStepReport };
+
+  /**
+   * Join the boundary edges of a surface that lie on each other. Boundary edges that run
+   * opposite ways between the same places within the tolerance are joined, the lower point
+   * staying, and edges are cut where a boundary point lies on them (T-junctions). See
+   * doc/stitch.md.
+   * @throws {Error} on an option out of range or unknown.
+   */
+  stitch(mesh: Mesh, options?: StitchOptions): { mesh: Mesh; report: RepairStepReport };
+
+  /**
+   * Remove the needles and caps of a triangle surface. Needles are collapsed and caps are
+   * flipped or cut away, where that keeps the surface manifold and turns no face over. See
+   * doc/remove_degenerate_faces.md.
+   * @throws {Error} on an option out of range or unknown.
+   */
+  removeDegenerateFaces(mesh: Mesh, options?: RemoveDegenerateFacesOptions): { mesh: Mesh; report: RepairStepReport };
+
+  /**
+   * Cut the self-intersections out of a surface and close the gaps. The faces that pass through
+   * each other and the faces round them are removed and patched, in rounds, while that lowers
+   * the number of intersecting pairs. This is no union of bodies: a component that would lose
+   * more than half of its faces is left alone. See doc/resolve_self_intersections.md.
+   * @throws {Error} on an option out of range or unknown.
+   */
+  resolveSelfIntersections(mesh: Mesh, options?: ResolveSelfIntersectionsOptions): { mesh: Mesh; report: RepairStepReport };
+
+  /**
+   * A new closed manifold surface round what a surface encloses. For surfaces past mending:
+   * soups, overlapping bodies, large holes. The new surface follows the winding number of the
+   * input, or a distance to it with an offset. It has no data and no regions of the input;
+   * interpolate brings data over. See doc/wrap.md.
+   * @throws {Error} on an option out of range or unknown.
+   */
+  wrap(mesh: Mesh, options?: WrapOptions): { mesh: Mesh; report: RepairStepReport };
+
+  /**
+   * Repair a surface in rounds of steps, with a diagnosis before and after. The steps repeat
+   * while diagnose counts fewer defects and at most max_rounds times; a round that makes things
+   * worse is taken back. See doc/repair.md.
+   * @throws {Error} on an option out of range or unknown.
+   */
+  repairLadder(mesh: Mesh, options?: RepairLadderOptions): { mesh: Mesh; report: RepairLadderReport };
 
   /**
    * Every defect of a mesh in one report: its 2-D cells as they are stored, its volume
@@ -5094,6 +5338,12 @@ export interface MeshioPlusPlusModule {
     weldTolerance?: number,
     recordProvenance?: boolean,
     fillStyle?: 'fan' | 'flat' | 'curved',
+    /** In place of the two orientation flags; 'outward' also turns a cavity's wall inward. */
+    orient?: '' | 'none' | 'consistent' | 'outward',
+    /** Leave holes above this fraction of the bounding-box diagonal open; 0 for no limit. */
+    maxHoleSize?: number,
+    /** Let 'flat' and 'curved' patches add points. */
+    refine?: boolean,
   ): {
     mesh: Mesh;
     qualityBefore: SurfaceQualityInfo;
@@ -5231,10 +5481,11 @@ export interface MeshioPlusPlusModule {
   ): { mesh: Mesh; complexityBefore: number; complexityAfter: number; numGraded: number; sweeps: number };
 
   /**
-   * Untangle tetrahedra and hexahedra: move nodes until every corner has a
+   * Untangle tetrahedra, hexahedra, wedges and pyramids: move nodes until every corner has a
    * positive signed volume (Escobar et al.'s functional), keeping the
    * connectivity. See doc/untangle.md.
-   * @throws {Error} on a mesh with no tetrahedron or hexahedron.
+   * Quadratic cells are checked, not moved.
+   * @throws {Error} on a mesh with none of these cells.
    */
   untangle(
     mesh: Mesh,
@@ -5253,6 +5504,8 @@ export interface MeshioPlusPlusModule {
     minQualityAfter: number;
     sweeps: number;
     moves: number;
+    numQuadraticChecked: number;
+    numQuadraticInvalid: number;
   };
 
   /**

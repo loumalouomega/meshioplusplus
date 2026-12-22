@@ -1335,6 +1335,12 @@ mio_mesh* mio_repair(const mio_mesh* mesh, const mio_repair_opts* opts, mio_repa
                 throw std::invalid_argument(
                     "meshio++: repair: fill_style is 0 fan, 1 flat or 2 curved");
             options.mFillStyle = static_cast<meshioplusplus::RepairFillStyle>(opts->fill_style);
+            static const char* const kOrient[] = {"", "none", "consistent", "outward"};
+            if (opts->orient < MIO_REPAIR_ORIENT_FLAGS || opts->orient > MIO_REPAIR_ORIENT_OUTWARD)
+                throw std::invalid_argument("meshio++: repair: orient must be a mio_repair_orient");
+            options.mOrient = kOrient[opts->orient];
+            options.mMaxHoleSize = opts->max_hole_size;
+            options.mRefineHoles = opts->skip_refine == 0;
         }
         meshioplusplus::RepairResult r = meshioplusplus::repair(mesh->mMesh, options);
         if (report) {

@@ -876,6 +876,134 @@ module meshioplusplus
         integer(c_int64_t) :: reserved(4) = 0
     end type
 
+    !> Interop mirror of C `mio_split_non_manifold_opts` (48 bytes, checked by `split_non_manifold`).
+    type, bind(c) :: mio_split_non_manifold_opts_t
+        integer(c_int32_t) :: vertices = 0
+        integer(c_int32_t) :: edges = 0
+        integer(c_int32_t) :: record_parent_ids = 0
+        integer(c_int32_t) :: reserved32 = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type
+
+    !> Interop mirror of C `mio_fill_holes_opts` (104 bytes, checked by `fill_holes`).
+    type, bind(c) :: mio_fill_holes_opts_t
+        type(c_ptr) :: keep_boundaries = c_null_ptr
+        integer(c_int64_t) :: num_keep_boundaries = 0
+        type(c_ptr) :: region_for_new_cells = c_null_ptr
+        real(c_double) :: max_hole_size = 0.0_c_double
+        real(c_double) :: density = 0.0_c_double
+        real(c_double) :: fill_value = 0.0_c_double
+        integer(c_int64_t) :: max_hole_edges = 0
+        integer(c_int32_t) :: relative = 0
+        integer(c_int32_t) :: fill_style = 0
+        integer(c_int32_t) :: refine = 0
+        integer(c_int32_t) :: record_parent_ids = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type
+
+    !> Interop mirror of C `mio_fix_cell_orientation_opts` (48 bytes, checked by `fix_cell_orientation`).
+    type, bind(c) :: mio_fix_cell_orientation_opts_t
+        type(c_ptr) :: types = c_null_ptr
+        integer(c_int64_t) :: num_types = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type
+
+    !> Interop mirror of C `mio_stitch_opts` (56 bytes, checked by `stitch`).
+    type, bind(c) :: mio_stitch_opts_t
+        real(c_double) :: tolerance = 0.0_c_double
+        integer(c_int32_t) :: relative = 0
+        integer(c_int32_t) :: t_junctions = 0
+        integer(c_int32_t) :: only_within_component = 0
+        integer(c_int32_t) :: record_parent_ids = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type
+
+    !> Interop mirror of C `mio_remove_degenerate_faces_opts` (72 bytes, checked by `remove_degenerate_faces`).
+    type, bind(c) :: mio_remove_degenerate_faces_opts_t
+        real(c_double) :: needle_ratio = 0.0_c_double
+        real(c_double) :: cap_angle = 0.0_c_double
+        real(c_double) :: feature_angle = 0.0_c_double
+        integer(c_int32_t) :: max_iterations = 0
+        integer(c_int32_t) :: preserve_boundary = 0
+        integer(c_int32_t) :: preserve_features = 0
+        integer(c_int32_t) :: record_parent_ids = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type
+
+    !> Interop mirror of C `mio_resolve_self_intersections_opts` (72 bytes, checked by `resolve_self_intersections`).
+    type, bind(c) :: mio_resolve_self_intersections_opts_t
+        type(c_ptr) :: region_for_new_cells = c_null_ptr
+        real(c_double) :: fill_value = 0.0_c_double
+        integer(c_int64_t) :: max_hole_edges = 0
+        integer(c_int32_t) :: ring = 0
+        integer(c_int32_t) :: max_iterations = 0
+        integer(c_int32_t) :: record_parent_ids = 0
+        integer(c_int32_t) :: reserved32 = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type
+
+    !> Interop mirror of C `mio_wrap_opts` (72 bytes, checked by `wrap`).
+    type, bind(c) :: mio_wrap_opts_t
+        real(c_double) :: cell_size = 0.0_c_double
+        real(c_double) :: offset = 0.0_c_double
+        real(c_double) :: isovalue = 0.0_c_double
+        integer(c_int64_t) :: max_cells = 0
+        integer(c_int32_t) :: relative = 0
+        integer(c_int32_t) :: project = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type
+
+    !> Interop mirror of C `mio_repair_ladder_opts` (176 bytes, checked by `repair_ladder`).
+    type, bind(c) :: mio_repair_ladder_opts_t
+        type(c_ptr) :: steps = c_null_ptr
+        integer(c_int64_t) :: num_steps = 0
+        type(c_ptr) :: keep_boundaries = c_null_ptr
+        integer(c_int64_t) :: num_keep_boundaries = 0
+        type(c_ptr) :: region_for_new_cells = c_null_ptr
+        real(c_double) :: weld_tolerance = 0.0_c_double
+        real(c_double) :: stitch_tolerance = 0.0_c_double
+        real(c_double) :: max_hole_size = 0.0_c_double
+        real(c_double) :: needle_ratio = 0.0_c_double
+        real(c_double) :: cap_angle = 0.0_c_double
+        real(c_double) :: feature_angle = 0.0_c_double
+        real(c_double) :: min_island_diagonal = 0.0_c_double
+        real(c_double) :: fill_value = 0.0_c_double
+        integer(c_int64_t) :: max_hole_edges = 0
+        integer(c_int32_t) :: max_rounds = 0
+        integer(c_int32_t) :: relative = 0
+        integer(c_int32_t) :: check_intersections = 0
+        integer(c_int32_t) :: resolve_self_intersections = 0
+        integer(c_int32_t) :: remove_islands = 0
+        integer(c_int32_t) :: fill_style = 0
+        integer(c_int32_t) :: ring = 0
+        integer(c_int32_t) :: record_parent_ids = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type
+
+    !> Interop mirror of C `mio_clean_opts` (80 bytes, checked by `clean`).
+    type, bind(c) :: mio_clean_opts_t
+        real(c_double) :: atol = 1.0e-8_c_double
+        real(c_double) :: rtol = 0.0_c_double
+        real(c_double) :: degenerate_area = -1.0_c_double
+        integer(c_int32_t) :: weld = 0
+        integer(c_int32_t) :: remove_orphans = 1
+        integer(c_int32_t) :: drop_degenerate = 1
+        integer(c_int32_t) :: drop_duplicate_cells = 1
+        integer(c_int32_t) :: mean_point_data = 0
+        integer(c_int32_t) :: reserved32 = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type
+
+    !> Interop mirror of C `mio_clean_report`.
+    type, bind(c) :: mio_clean_report_t
+        integer(c_int64_t) :: points_welded = 0
+        integer(c_int64_t) :: points_removed_orphan = 0
+        integer(c_int64_t) :: cells_dropped_degenerate = 0
+        integer(c_int64_t) :: cells_dropped_duplicate = 0
+        real(c_double) :: weld_tolerance = 0.0_c_double
+        integer(c_int64_t) :: reserved(3) = 0
+    end type
+
     !> Interop mirror of C `mio_diagnose_opts` (64 bytes, checked by `diagnose`).
     type, bind(c) :: mio_diagnose_opts_t
         real(c_double) :: tolerance = 1.0e-9_c_double
@@ -1678,7 +1806,10 @@ module meshioplusplus
         integer(c_int32_t) :: fill_style = 0  ! roadmap 7.8.6: 0 fan, 1 flat, 2 curved
         integer(c_int64_t) :: max_hole_edges = 10
         real(c_double) :: weld_tolerance = 0.0_c_double
-        integer(c_int64_t) :: reserved(5) = 0
+        real(c_double) :: max_hole_size = 0.0_c_double
+        integer(c_int32_t) :: orient = 0  ! 0 by the flags, 1 none, 2 consistent, 3 outward
+        integer(c_int32_t) :: skip_refine = 0
+        integer(c_int64_t) :: reserved(3) = 0
     end type
 
     !> Interop mirror of C `mio_repair_report`. Field order/types are ABI.
@@ -1766,7 +1897,9 @@ module meshioplusplus
         real(c_double) :: min_quality_after = 0.0_c_double
         integer(c_int64_t) :: sweeps = 0
         integer(c_int64_t) :: moves = 0
-        integer(c_int64_t) :: reserved(4) = 0
+        integer(c_int64_t) :: num_quadratic_checked = 0
+        integer(c_int64_t) :: num_quadratic_invalid = 0
+        integer(c_int64_t) :: reserved(2) = 0
     end type
 
     !> Interop mirror of C `mio_morph_opts`. Field order/types are ABI.
@@ -3168,6 +3301,14 @@ module meshioplusplus
         procedure :: error_size => mesh_error_size
         procedure :: check_conformity => mesh_check_conformity
         procedure :: check_tetrahedra => mesh_check_tetrahedra
+        procedure :: split_non_manifold => mesh_split_non_manifold
+        procedure :: fill_holes => mesh_fill_holes
+        procedure :: fix_cell_orientation => mesh_fix_cell_orientation
+        procedure :: stitch => mesh_stitch
+        procedure :: remove_degenerate_faces => mesh_remove_degenerate_faces
+        procedure :: resolve_self_intersections => mesh_resolve_self_intersections
+        procedure :: wrap => mesh_wrap
+        procedure :: repair_ladder => mesh_repair_ladder
         procedure :: diagnose => mesh_diagnose
         procedure :: remesh => mesh_remesh
         procedure :: curvature => mesh_curvature
@@ -4305,13 +4446,11 @@ module meshioplusplus
             type(c_ptr) :: r
         end function
 
-        function c_mio_clean(h, weld, atol, rmorph, ddeg, ddup, nweld, norph, ndeg, ndup) &
-                bind(c, name="mio_clean") result(r)
-            import :: c_ptr, c_int, c_int64_t, c_double
+        function c_mio_clean_ex(h, opts, report) bind(c, name="mio_clean_ex") result(r)
+            import :: c_ptr, mio_clean_opts_t, mio_clean_report_t
             type(c_ptr), value :: h
-            integer(c_int), value :: weld, rmorph, ddeg, ddup
-            real(c_double), value :: atol
-            integer(c_int64_t), intent(out) :: nweld, norph, ndeg, ndup
+            type(mio_clean_opts_t), intent(in) :: opts
+            type(mio_clean_report_t), intent(out) :: report
             type(c_ptr) :: r
         end function
 
@@ -7652,6 +7791,126 @@ module meshioplusplus
             integer(c_int64_t) :: n
         end function
 
+        subroutine c_mio_split_non_manifold_opts_init(opts) &
+                bind(c, name="mio_split_non_manifold_opts_init")
+            import :: mio_split_non_manifold_opts_t
+            type(mio_split_non_manifold_opts_t), intent(out) :: opts
+        end subroutine
+
+        function c_mio_split_non_manifold(mesh, opts) &
+                bind(c, name="mio_split_non_manifold") result(h)
+            import :: c_ptr, mio_split_non_manifold_opts_t
+            type(c_ptr), value :: mesh
+            type(mio_split_non_manifold_opts_t), intent(in) :: opts
+            type(c_ptr) :: h
+        end function
+
+        subroutine c_mio_fill_holes_opts_init(opts) &
+                bind(c, name="mio_fill_holes_opts_init")
+            import :: mio_fill_holes_opts_t
+            type(mio_fill_holes_opts_t), intent(out) :: opts
+        end subroutine
+
+        function c_mio_fill_holes(mesh, opts) &
+                bind(c, name="mio_fill_holes") result(h)
+            import :: c_ptr, mio_fill_holes_opts_t
+            type(c_ptr), value :: mesh
+            type(mio_fill_holes_opts_t), intent(in) :: opts
+            type(c_ptr) :: h
+        end function
+
+        subroutine c_mio_fix_cell_orientation_opts_init(opts) &
+                bind(c, name="mio_fix_cell_orientation_opts_init")
+            import :: mio_fix_cell_orientation_opts_t
+            type(mio_fix_cell_orientation_opts_t), intent(out) :: opts
+        end subroutine
+
+        function c_mio_fix_cell_orientation(mesh, opts) &
+                bind(c, name="mio_fix_cell_orientation") result(h)
+            import :: c_ptr, mio_fix_cell_orientation_opts_t
+            type(c_ptr), value :: mesh
+            type(mio_fix_cell_orientation_opts_t), intent(in) :: opts
+            type(c_ptr) :: h
+        end function
+
+        subroutine c_mio_stitch_opts_init(opts) &
+                bind(c, name="mio_stitch_opts_init")
+            import :: mio_stitch_opts_t
+            type(mio_stitch_opts_t), intent(out) :: opts
+        end subroutine
+
+        function c_mio_stitch(mesh, opts) &
+                bind(c, name="mio_stitch") result(h)
+            import :: c_ptr, mio_stitch_opts_t
+            type(c_ptr), value :: mesh
+            type(mio_stitch_opts_t), intent(in) :: opts
+            type(c_ptr) :: h
+        end function
+
+        subroutine c_mio_remove_degenerate_faces_opts_init(opts) &
+                bind(c, name="mio_remove_degenerate_faces_opts_init")
+            import :: mio_remove_degenerate_faces_opts_t
+            type(mio_remove_degenerate_faces_opts_t), intent(out) :: opts
+        end subroutine
+
+        function c_mio_remove_degenerate_faces(mesh, opts) &
+                bind(c, name="mio_remove_degenerate_faces") result(h)
+            import :: c_ptr, mio_remove_degenerate_faces_opts_t
+            type(c_ptr), value :: mesh
+            type(mio_remove_degenerate_faces_opts_t), intent(in) :: opts
+            type(c_ptr) :: h
+        end function
+
+        subroutine c_mio_resolve_self_intersections_opts_init(opts) &
+                bind(c, name="mio_resolve_self_intersections_opts_init")
+            import :: mio_resolve_self_intersections_opts_t
+            type(mio_resolve_self_intersections_opts_t), intent(out) :: opts
+        end subroutine
+
+        function c_mio_resolve_self_intersections(mesh, opts) &
+                bind(c, name="mio_resolve_self_intersections") result(h)
+            import :: c_ptr, mio_resolve_self_intersections_opts_t
+            type(c_ptr), value :: mesh
+            type(mio_resolve_self_intersections_opts_t), intent(in) :: opts
+            type(c_ptr) :: h
+        end function
+
+        subroutine c_mio_wrap_opts_init(opts) &
+                bind(c, name="mio_wrap_opts_init")
+            import :: mio_wrap_opts_t
+            type(mio_wrap_opts_t), intent(out) :: opts
+        end subroutine
+
+        function c_mio_wrap(mesh, opts) &
+                bind(c, name="mio_wrap") result(h)
+            import :: c_ptr, mio_wrap_opts_t
+            type(c_ptr), value :: mesh
+            type(mio_wrap_opts_t), intent(in) :: opts
+            type(c_ptr) :: h
+        end function
+
+        subroutine c_mio_repair_ladder_opts_init(opts) &
+                bind(c, name="mio_repair_ladder_opts_init")
+            import :: mio_repair_ladder_opts_t
+            type(mio_repair_ladder_opts_t), intent(out) :: opts
+        end subroutine
+
+        function c_mio_repair_ladder(mesh, opts) &
+                bind(c, name="mio_repair_ladder") result(h)
+            import :: c_ptr, mio_repair_ladder_opts_t
+            type(c_ptr), value :: mesh
+            type(mio_repair_ladder_opts_t), intent(in) :: opts
+            type(c_ptr) :: h
+        end function
+
+        function c_mio_repair_report_json(buf, buflen) &
+                bind(c, name="mio_repair_report_json") result(n)
+            import :: c_char, c_int64_t
+            character(c_char), intent(out) :: buf(*)
+            integer(c_int64_t), value :: buflen
+            integer(c_int64_t) :: n
+        end function
+
         function c_mio_diagnose(mesh, opts, verdict) bind(c, name="mio_diagnose") result(r)
             import :: c_ptr, c_int, c_int32_t, mio_diagnose_opts_t
             type(c_ptr), value :: mesh
@@ -9842,7 +10101,8 @@ contains
     !> The optional integer out-args receive the removal counts.
     function mesh_clean(self, weld, atol, remove_orphans, drop_degenerate, &
                         drop_duplicate_cells, points_welded, points_removed_orphan, &
-                        cells_dropped_degenerate, cells_dropped_duplicate, stat, errmsg) result(out)
+                        cells_dropped_degenerate, cells_dropped_duplicate, stat, errmsg, &
+                        rtol, degenerate_area, point_data_merge, weld_tolerance) result(out)
         class(mio_mesh), intent(in) :: self
         logical, intent(in), optional :: weld, remove_orphans, drop_degenerate, &
                                          drop_duplicate_cells
@@ -9851,38 +10111,56 @@ contains
                                                  cells_dropped_degenerate, cells_dropped_duplicate
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
+        !> Weld within this fraction of the bounding-box diagonal instead of `atol`.
+        real(real64), intent(in), optional :: rtol
+        !> Drop cells of at most this area or volume.
+        real(real64), intent(in), optional :: degenerate_area
+        !> 'first' (the default) or 'mean': the data of a welded point.
+        character(*), intent(in), optional :: point_data_merge
+        !> The distance the weld used.
+        real(real64), intent(out), optional :: weld_tolerance
         type(mio_mesh) :: out
-        integer(c_int) :: cweld, crm, cdeg, cdup
-        real(c_double) :: catol
-        integer(c_int64_t) :: nweld, norph, ndeg, ndup
-        cweld = 0
-        if (present(weld)) then
-            if (weld) cweld = 1
+        type(mio_clean_opts_t) :: opts
+        type(mio_clean_report_t) :: report
+        if (c_sizeof(opts) /= 80_c_size_t .or. c_sizeof(report) /= 64_c_size_t) then
+            write (error_unit, '(a)') 'meshio++: clean layout mismatch'
+            error stop 1
         end if
-        crm = 1
-        if (present(remove_orphans)) then
-            if (.not. remove_orphans) crm = 0
+        if (present(weld)) opts%weld = merge(1_c_int32_t, 0_c_int32_t, weld)
+        if (present(remove_orphans)) &
+            opts%remove_orphans = merge(1_c_int32_t, 0_c_int32_t, remove_orphans)
+        if (present(drop_degenerate)) &
+            opts%drop_degenerate = merge(1_c_int32_t, 0_c_int32_t, drop_degenerate)
+        if (present(drop_duplicate_cells)) &
+            opts%drop_duplicate_cells = merge(1_c_int32_t, 0_c_int32_t, drop_duplicate_cells)
+        if (present(atol)) opts%atol = real(atol, c_double)
+        if (present(rtol)) opts%rtol = real(rtol, c_double)
+        if (present(degenerate_area)) opts%degenerate_area = real(degenerate_area, c_double)
+        if (present(point_data_merge)) then
+            select case (point_data_merge)
+            case ('first')
+                opts%mean_point_data = 0
+            case ('mean')
+                opts%mean_point_data = 1
+            case default
+                call handle_failure('clean', 'meshio++: clean: point_data_merge must be '// &
+                                    'first or mean', stat, errmsg)
+                return
+            end select
         end if
-        cdeg = 1
-        if (present(drop_degenerate)) then
-            if (.not. drop_degenerate) cdeg = 0
-        end if
-        cdup = 1
-        if (present(drop_duplicate_cells)) then
-            if (.not. drop_duplicate_cells) cdup = 0
-        end if
-        catol = 1.0e-8_c_double
-        if (present(atol)) catol = real(atol, c_double)
-        out%handle = c_mio_clean(self%handle, cweld, catol, crm, cdeg, cdup, &
-                                 nweld, norph, ndeg, ndup)
+        out%handle = c_mio_clean_ex(self%handle, opts, report)
         if (.not. c_associated(out%handle)) then
             call handle_failure('clean', mio_error_message(), stat, errmsg)
             return
         end if
-        if (present(points_welded)) points_welded = int(nweld, int64)
-        if (present(points_removed_orphan)) points_removed_orphan = int(norph, int64)
-        if (present(cells_dropped_degenerate)) cells_dropped_degenerate = int(ndeg, int64)
-        if (present(cells_dropped_duplicate)) cells_dropped_duplicate = int(ndup, int64)
+        if (present(points_welded)) points_welded = int(report%points_welded, int64)
+        if (present(points_removed_orphan)) &
+            points_removed_orphan = int(report%points_removed_orphan, int64)
+        if (present(cells_dropped_degenerate)) &
+            cells_dropped_degenerate = int(report%cells_dropped_degenerate, int64)
+        if (present(cells_dropped_duplicate)) &
+            cells_dropped_duplicate = int(report%cells_dropped_duplicate, int64)
+        if (present(weld_tolerance)) weld_tolerance = real(report%weld_tolerance, real64)
         call clear_status(stat, errmsg)
     end function
 
@@ -11371,6 +11649,492 @@ contains
                 if (n > 0) warnings = from_c_buf(wbuf, int(n))
             end if
         end if
+        call clear_status(stat, errmsg)
+    end function
+
+    !> The code of a hole filling style's name, -1 when there is none of that name.
+    function repair_style_code(name) result(code)
+        character(*), intent(in) :: name
+        integer(c_int32_t) :: code
+        select case (name)
+        case ('fan')
+            code = 0
+        case ('flat')
+            code = 1
+        case ('curved')
+            code = 2
+        case default
+            code = -1
+        end select
+    end function
+
+    !> The JSON report of this thread's last repair operation.
+    function repair_report_json() result(json)
+        character(:), allocatable :: json
+        character(c_char), allocatable :: buf(:)
+        integer(c_int64_t) :: n
+        json = ''
+        ! String rule 5: query the length with an empty buffer, then copy.
+        allocate (buf(1))
+        n = c_mio_repair_report_json(buf, 0_c_int64_t)
+        if (n > 0 .and. n < int(huge(0) - 1, c_int64_t)) then
+            deallocate (buf)
+            allocate (buf(int(n) + 1))
+            n = c_mio_repair_report_json(buf, n + 1)
+            if (n > 0) json = from_c_buf(buf, int(n))
+        end if
+    end function
+
+    !> Cut a surface apart where it is not manifold. Edges used by more than two faces are
+    !> cut so that at most two faces share each, and points whose faces form several fans
+    !> get one copy per fan. No face is added or removed and nothing moves. `report_json`
+    !> receives the report as JSON; the ids in it are 0-based. `vertices`: split the points
+    !> whose faces form several fans. `edges`: split the edges used by more than two faces.
+    !> `record_parent_ids`: attach repair:parent_cell and repair:source_point. See
+    !> doc/split_non_manifold.md.
+    function mesh_split_non_manifold(self, report_json, vertices, edges, record_parent_ids, stat, &
+            errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        character(:), allocatable, intent(out), optional :: report_json
+        logical, intent(in), optional :: vertices, edges, record_parent_ids
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_split_non_manifold_opts_t) :: opts
+        if (c_sizeof(c_null_ptr) == 8_c_size_t .and. c_sizeof(opts) /= 48_c_size_t) then
+            write (error_unit, '(a)') 'meshio++: split_non_manifold layout mismatch'
+            error stop 1
+        end if
+        call c_mio_split_non_manifold_opts_init(opts)
+        if (present(vertices)) opts%vertices = merge(1_c_int32_t, 0_c_int32_t, vertices)
+        if (present(edges)) opts%edges = merge(1_c_int32_t, 0_c_int32_t, edges)
+        if (present(record_parent_ids)) &
+            opts%record_parent_ids = &
+                merge(1_c_int32_t, 0_c_int32_t, record_parent_ids)
+        out%handle = c_mio_split_non_manifold(self%handle, opts)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('split_non_manifold', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report_json)) report_json = repair_report_json()
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Close the holes of a surface with patches. Each hole is closed by the triangulation
+    !> of its rim that bends least, refined to the density of the rim and faired, after
+    !> Liepa (2003). `report_json` receives the report as JSON; the ids in it are 0-based.
+    !> `max_hole_edges`: the most edges a hole may have to be closed; 0 for no limit.
+    !> `max_hole_size`: the longest bounding-box diagonal of a hole to close; 0 for no
+    !> limit. `relative`: max_hole_size is a fraction of the mesh's bounding-box diagonal.
+    !> `fill_style`: how a hole is filled: fan, flat or curved. `refine`: refine the patch
+    !> to the density of the rim. `density`: the higher, the finer the patch.
+    !> `keep_boundaries`: regions whose holes stay open: side regions, cell regions of lines
+    !> or point regions. `fill_value`: the floating-point data of the new cells; NaN when
+    !> not given. `region_for_new_cells`: the cell region the new cells join.
+    !> `record_parent_ids`: attach repair:parent_cell and repair:source_point. See
+    !> doc/fill_holes.md.
+    function mesh_fill_holes(self, report_json, max_hole_edges, max_hole_size, relative, &
+            fill_style, refine, density, keep_boundaries, fill_value, region_for_new_cells, &
+            record_parent_ids, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        character(:), allocatable, intent(out), optional :: report_json
+        character(*), intent(in), optional :: keep_boundaries(:)
+        character(*), intent(in), optional :: fill_style, region_for_new_cells
+        real(real64), intent(in), optional :: max_hole_size, density, fill_value
+        integer(int64), intent(in), optional :: max_hole_edges
+        logical, intent(in), optional :: relative, refine, record_parent_ids
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_fill_holes_opts_t) :: opts
+        character(kind=c_char, len=:), allocatable, target :: keep_boundaries_c(:)
+        type(c_ptr), allocatable, target :: keep_boundaries_p(:)
+        character(kind=c_char, len=:), allocatable, target :: region_for_new_cells_c
+        integer :: i
+        if (c_sizeof(c_null_ptr) == 8_c_size_t .and. c_sizeof(opts) /= 104_c_size_t) then
+            write (error_unit, '(a)') 'meshio++: fill_holes layout mismatch'
+            error stop 1
+        end if
+        call c_mio_fill_holes_opts_init(opts)
+        if (present(keep_boundaries)) then
+            allocate (character(kind=c_char, len=len(keep_boundaries) + 1) :: keep_boundaries_c(max(size(keep_boundaries), 1)))
+            allocate (keep_boundaries_p(max(size(keep_boundaries), 1)))
+            do i = 1, size(keep_boundaries)
+                keep_boundaries_c(i) = trim(keep_boundaries(i))//c_null_char
+                keep_boundaries_p(i) = c_loc(keep_boundaries_c(i)(1:1))
+            end do
+            opts%keep_boundaries = c_loc(keep_boundaries_p(1))
+            opts%num_keep_boundaries = size(keep_boundaries, kind=c_int64_t)
+        end if
+        if (present(region_for_new_cells)) then
+            region_for_new_cells_c = c_str(region_for_new_cells)
+            opts%region_for_new_cells = c_loc(region_for_new_cells_c(1:1))
+        end if
+        if (present(max_hole_edges)) opts%max_hole_edges = int(max_hole_edges, c_int64_t)
+        if (present(max_hole_size)) opts%max_hole_size = real(max_hole_size, c_double)
+        if (present(relative)) opts%relative = merge(1_c_int32_t, 0_c_int32_t, relative)
+        if (present(fill_style)) then
+            opts%fill_style = repair_style_code(fill_style)
+            if (opts%fill_style < 0) then
+                call handle_failure('fill_holes', 'meshio++: fill_holes: fill_style must be fan, '// &
+                                    'flat or curved', stat, errmsg)
+                return
+            end if
+        end if
+        if (present(refine)) opts%refine = merge(1_c_int32_t, 0_c_int32_t, refine)
+        if (present(density)) opts%density = real(density, c_double)
+        if (present(fill_value)) opts%fill_value = real(fill_value, c_double)
+        if (present(record_parent_ids)) &
+            opts%record_parent_ids = &
+                merge(1_c_int32_t, 0_c_int32_t, record_parent_ids)
+        out%handle = c_mio_fill_holes(self%handle, opts)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('fill_holes', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report_json)) report_json = repair_report_json()
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Turn the mirrored volume cells of a mesh right side out. A volume cell whose corners
+    !> are all inside out is renumbered. A cell with corners of both signs is tangled: it is
+    !> left alone and counted, for untangle. `report_json` receives the report as JSON; the
+    !> ids in it are 0-based. `types`: the cell types to look at; all when not given. See
+    !> doc/fix_cell_orientation.md.
+    function mesh_fix_cell_orientation(self, report_json, types, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        character(:), allocatable, intent(out), optional :: report_json
+        character(*), intent(in), optional :: types(:)
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_fix_cell_orientation_opts_t) :: opts
+        character(kind=c_char, len=:), allocatable, target :: types_c(:)
+        type(c_ptr), allocatable, target :: types_p(:)
+        integer :: i
+        if (c_sizeof(c_null_ptr) == 8_c_size_t .and. c_sizeof(opts) /= 48_c_size_t) then
+            write (error_unit, '(a)') 'meshio++: fix_cell_orientation layout mismatch'
+            error stop 1
+        end if
+        call c_mio_fix_cell_orientation_opts_init(opts)
+        if (present(types)) then
+            allocate (character(kind=c_char, len=len(types) + 1) :: types_c(max(size(types), 1)))
+            allocate (types_p(max(size(types), 1)))
+            do i = 1, size(types)
+                types_c(i) = trim(types(i))//c_null_char
+                types_p(i) = c_loc(types_c(i)(1:1))
+            end do
+            opts%types = c_loc(types_p(1))
+            opts%num_types = size(types, kind=c_int64_t)
+        end if
+        out%handle = c_mio_fix_cell_orientation(self%handle, opts)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('fix_cell_orientation', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report_json)) report_json = repair_report_json()
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Join the boundary edges of a surface that lie on each other. Boundary edges that run
+    !> opposite ways between the same places within the tolerance are joined, the lower
+    !> point staying, and edges are cut where a boundary point lies on them (T-junctions).
+    !> `report_json` receives the report as JSON; the ids in it are 0-based. `tolerance`:
+    !> how far apart two points may be to be joined. `relative`: tolerance is a fraction of
+    !> the bounding-box diagonal. `t_junctions`: cut edges where a boundary point lies on
+    !> them. `only_within_component`: join only edges of one connected component.
+    !> `record_parent_ids`: attach repair:parent_cell and repair:source_point. See
+    !> doc/stitch.md.
+    function mesh_stitch(self, report_json, tolerance, relative, t_junctions, &
+            only_within_component, record_parent_ids, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        character(:), allocatable, intent(out), optional :: report_json
+        real(real64), intent(in), optional :: tolerance
+        logical, intent(in), optional :: relative, t_junctions, only_within_component, &
+            record_parent_ids
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_stitch_opts_t) :: opts
+        if (c_sizeof(c_null_ptr) == 8_c_size_t .and. c_sizeof(opts) /= 56_c_size_t) then
+            write (error_unit, '(a)') 'meshio++: stitch layout mismatch'
+            error stop 1
+        end if
+        call c_mio_stitch_opts_init(opts)
+        if (present(tolerance)) opts%tolerance = real(tolerance, c_double)
+        if (present(relative)) opts%relative = merge(1_c_int32_t, 0_c_int32_t, relative)
+        if (present(t_junctions)) opts%t_junctions = merge(1_c_int32_t, 0_c_int32_t, t_junctions)
+        if (present(only_within_component)) &
+            opts%only_within_component = &
+                merge(1_c_int32_t, 0_c_int32_t, only_within_component)
+        if (present(record_parent_ids)) &
+            opts%record_parent_ids = &
+                merge(1_c_int32_t, 0_c_int32_t, record_parent_ids)
+        out%handle = c_mio_stitch(self%handle, opts)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('stitch', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report_json)) report_json = repair_report_json()
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Remove the needles and caps of a triangle surface. Needles are collapsed and caps are
+    !> flipped or cut away, where that keeps the surface manifold and turns no face over.
+    !> `report_json` receives the report as JSON; the ids in it are 0-based. `needle_ratio`:
+    !> a triangle whose shortest edge is below this fraction of its longest is a needle.
+    !> `cap_angle`: a triangle with an angle of at least this, in degrees, is a cap.
+    !> `max_iterations`: rounds at most. `preserve_boundary`: keep the boundary where it is.
+    !> `preserve_features`: keep the edges where the faces meet at more than feature_angle.
+    !> `feature_angle`: the angle of a feature edge, in degrees. `record_parent_ids`: attach
+    !> repair:parent_cell and repair:source_point. See doc/remove_degenerate_faces.md.
+    function mesh_remove_degenerate_faces(self, report_json, needle_ratio, cap_angle, &
+            max_iterations, preserve_boundary, preserve_features, feature_angle, record_parent_ids, &
+            stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        character(:), allocatable, intent(out), optional :: report_json
+        real(real64), intent(in), optional :: needle_ratio, cap_angle, feature_angle
+        integer, intent(in), optional :: max_iterations
+        logical, intent(in), optional :: preserve_boundary, preserve_features, record_parent_ids
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_remove_degenerate_faces_opts_t) :: opts
+        if (c_sizeof(c_null_ptr) == 8_c_size_t .and. c_sizeof(opts) /= 72_c_size_t) then
+            write (error_unit, '(a)') 'meshio++: remove_degenerate_faces layout mismatch'
+            error stop 1
+        end if
+        call c_mio_remove_degenerate_faces_opts_init(opts)
+        if (present(needle_ratio)) opts%needle_ratio = real(needle_ratio, c_double)
+        if (present(cap_angle)) opts%cap_angle = real(cap_angle, c_double)
+        if (present(max_iterations)) opts%max_iterations = int(max_iterations, c_int32_t)
+        if (present(preserve_boundary)) &
+            opts%preserve_boundary = &
+                merge(1_c_int32_t, 0_c_int32_t, preserve_boundary)
+        if (present(preserve_features)) &
+            opts%preserve_features = &
+                merge(1_c_int32_t, 0_c_int32_t, preserve_features)
+        if (present(feature_angle)) opts%feature_angle = real(feature_angle, c_double)
+        if (present(record_parent_ids)) &
+            opts%record_parent_ids = &
+                merge(1_c_int32_t, 0_c_int32_t, record_parent_ids)
+        out%handle = c_mio_remove_degenerate_faces(self%handle, opts)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('remove_degenerate_faces', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report_json)) report_json = repair_report_json()
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Cut the self-intersections out of a surface and close the gaps. The faces that pass
+    !> through each other and the faces round them are removed and patched, in rounds, while
+    !> that lowers the number of intersecting pairs. This is no union of bodies: a component
+    !> that would lose more than half of its faces is left alone. `report_json` receives the
+    !> report as JSON; the ids in it are 0-based. `ring`: rings of faces to remove round the
+    !> intersecting ones. `max_iterations`: rounds at most. `max_hole_edges`: the most edges
+    !> a hole may have to be closed; 0 for no limit. `fill_value`: the floating-point data
+    !> of the new cells; NaN when not given. `region_for_new_cells`: the cell region the new
+    !> cells join. `record_parent_ids`: attach repair:parent_cell and repair:source_point.
+    !> See doc/resolve_self_intersections.md.
+    function mesh_resolve_self_intersections(self, report_json, ring, max_iterations, &
+            max_hole_edges, fill_value, region_for_new_cells, record_parent_ids, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        character(:), allocatable, intent(out), optional :: report_json
+        character(*), intent(in), optional :: region_for_new_cells
+        real(real64), intent(in), optional :: fill_value
+        integer(int64), intent(in), optional :: max_hole_edges
+        integer, intent(in), optional :: ring, max_iterations
+        logical, intent(in), optional :: record_parent_ids
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_resolve_self_intersections_opts_t) :: opts
+        character(kind=c_char, len=:), allocatable, target :: region_for_new_cells_c
+        if (c_sizeof(c_null_ptr) == 8_c_size_t .and. c_sizeof(opts) /= 72_c_size_t) then
+            write (error_unit, '(a)') 'meshio++: resolve_self_intersections layout mismatch'
+            error stop 1
+        end if
+        call c_mio_resolve_self_intersections_opts_init(opts)
+        if (present(region_for_new_cells)) then
+            region_for_new_cells_c = c_str(region_for_new_cells)
+            opts%region_for_new_cells = c_loc(region_for_new_cells_c(1:1))
+        end if
+        if (present(ring)) opts%ring = int(ring, c_int32_t)
+        if (present(max_iterations)) opts%max_iterations = int(max_iterations, c_int32_t)
+        if (present(max_hole_edges)) opts%max_hole_edges = int(max_hole_edges, c_int64_t)
+        if (present(fill_value)) opts%fill_value = real(fill_value, c_double)
+        if (present(record_parent_ids)) &
+            opts%record_parent_ids = &
+                merge(1_c_int32_t, 0_c_int32_t, record_parent_ids)
+        out%handle = c_mio_resolve_self_intersections(self%handle, opts)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('resolve_self_intersections', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report_json)) report_json = repair_report_json()
+        call clear_status(stat, errmsg)
+    end function
+
+    !> A new closed manifold surface round what a surface encloses. For surfaces past
+    !> mending: soups, overlapping bodies, large holes. The new surface follows the winding
+    !> number of the input, or a distance to it with an offset. It has no data and no
+    !> regions of the input; interpolate brings data over. `report_json` receives the report
+    !> as JSON; the ids in it are 0-based. `cell_size`: the size of the lattice cells at the
+    !> input. `offset`: everything within this distance of the input counts as inside.
+    !> `relative`: cell_size and offset are fractions of the bounding-box diagonal.
+    !> `isovalue`: the winding number that counts as inside, between 0 and 1. `project`:
+    !> move the points onto the input where it is near (not with an offset). `max_cells`:
+    !> the most lattice cells to make. See doc/wrap.md.
+    function mesh_wrap(self, report_json, cell_size, offset, relative, isovalue, project, &
+            max_cells, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        character(:), allocatable, intent(out), optional :: report_json
+        real(real64), intent(in), optional :: cell_size, offset, isovalue
+        integer(int64), intent(in), optional :: max_cells
+        logical, intent(in), optional :: relative, project
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_wrap_opts_t) :: opts
+        if (c_sizeof(c_null_ptr) == 8_c_size_t .and. c_sizeof(opts) /= 72_c_size_t) then
+            write (error_unit, '(a)') 'meshio++: wrap layout mismatch'
+            error stop 1
+        end if
+        call c_mio_wrap_opts_init(opts)
+        if (present(cell_size)) opts%cell_size = real(cell_size, c_double)
+        if (present(offset)) opts%offset = real(offset, c_double)
+        if (present(relative)) opts%relative = merge(1_c_int32_t, 0_c_int32_t, relative)
+        if (present(isovalue)) opts%isovalue = real(isovalue, c_double)
+        if (present(project)) opts%project = merge(1_c_int32_t, 0_c_int32_t, project)
+        if (present(max_cells)) opts%max_cells = int(max_cells, c_int64_t)
+        out%handle = c_mio_wrap(self%handle, opts)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('wrap', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report_json)) report_json = repair_report_json()
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Repair a surface in rounds of steps, with a diagnosis before and after. The steps
+    !> repeat while diagnose counts fewer defects and at most max_rounds times; a round that
+    !> makes things worse is taken back. `report_json` receives the report as JSON; the ids
+    !> in it are 0-based. `steps`: the steps of a round, in order: clean,
+    !> split_non_manifold, orient, stitch, fill_holes, orient_outward,
+    !> remove_degenerate_faces, resolve_self_intersections, remove_islands, remove_orphans;
+    !> the default ones when not given. `max_rounds`: rounds at most. `weld_tolerance`: the
+    !> distance within which points are joined. `relative`: weld_tolerance is a fraction of
+    !> the bounding-box diagonal. `check_intersections`: count self-intersections in the
+    !> diagnoses. `resolve_self_intersections`: add that step to the default ones.
+    !> `remove_islands`: add that step to the default ones. `stitch_tolerance`: stitch's
+    !> tolerance, as a fraction of the bounding-box diagonal. `max_hole_edges`: the most
+    !> edges a hole may have to be closed; 0 for no limit. `max_hole_size`: the largest hole
+    !> to close, as a fraction of the mesh's bounding-box diagonal; 0 for no limit.
+    !> `fill_style`: how a hole is filled: fan, flat or curved. `keep_boundaries`: regions
+    !> whose holes stay open: side regions, cell regions of lines or point regions.
+    !> `needle_ratio`: a triangle whose shortest edge is below this fraction of its longest
+    !> is a needle. `cap_angle`: a triangle with an angle of at least this, in degrees, is a
+    !> cap. `feature_angle`: the angle of an edge that remove_degenerate_faces keeps, in
+    !> degrees. `ring`: rings of faces that resolve_self_intersections removes.
+    !> `min_island_diagonal`: remove_islands drops the components below this fraction of the
+    !> mesh's bounding-box diagonal. `fill_value`: the floating-point data of the new cells;
+    !> NaN when not given. `region_for_new_cells`: the cell region the new cells join.
+    !> `record_parent_ids`: attach repair:parent_cell and repair:source_point. See
+    !> doc/repair.md.
+    function mesh_repair_ladder(self, report_json, steps, max_rounds, weld_tolerance, relative, &
+            check_intersections, resolve_self_intersections, remove_islands, stitch_tolerance, &
+            max_hole_edges, max_hole_size, fill_style, keep_boundaries, needle_ratio, cap_angle, &
+            feature_angle, ring, min_island_diagonal, fill_value, region_for_new_cells, &
+            record_parent_ids, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        character(:), allocatable, intent(out), optional :: report_json
+        character(*), intent(in), optional :: steps(:)
+        character(*), intent(in), optional :: keep_boundaries(:)
+        character(*), intent(in), optional :: fill_style, region_for_new_cells
+        real(real64), intent(in), optional :: weld_tolerance, stitch_tolerance, max_hole_size, &
+            needle_ratio, cap_angle, feature_angle, min_island_diagonal, fill_value
+        integer(int64), intent(in), optional :: max_hole_edges
+        integer, intent(in), optional :: max_rounds, ring
+        logical, intent(in), optional :: relative, check_intersections, resolve_self_intersections, &
+            remove_islands, record_parent_ids
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_repair_ladder_opts_t) :: opts
+        character(kind=c_char, len=:), allocatable, target :: steps_c(:)
+        type(c_ptr), allocatable, target :: steps_p(:)
+        character(kind=c_char, len=:), allocatable, target :: keep_boundaries_c(:)
+        type(c_ptr), allocatable, target :: keep_boundaries_p(:)
+        character(kind=c_char, len=:), allocatable, target :: region_for_new_cells_c
+        integer :: i
+        if (c_sizeof(c_null_ptr) == 8_c_size_t .and. c_sizeof(opts) /= 176_c_size_t) then
+            write (error_unit, '(a)') 'meshio++: repair_ladder layout mismatch'
+            error stop 1
+        end if
+        call c_mio_repair_ladder_opts_init(opts)
+        if (present(steps)) then
+            allocate (character(kind=c_char, len=len(steps) + 1) :: steps_c(max(size(steps), 1)))
+            allocate (steps_p(max(size(steps), 1)))
+            do i = 1, size(steps)
+                steps_c(i) = trim(steps(i))//c_null_char
+                steps_p(i) = c_loc(steps_c(i)(1:1))
+            end do
+            opts%steps = c_loc(steps_p(1))
+            opts%num_steps = size(steps, kind=c_int64_t)
+        end if
+        if (present(keep_boundaries)) then
+            allocate (character(kind=c_char, len=len(keep_boundaries) + 1) :: keep_boundaries_c(max(size(keep_boundaries), 1)))
+            allocate (keep_boundaries_p(max(size(keep_boundaries), 1)))
+            do i = 1, size(keep_boundaries)
+                keep_boundaries_c(i) = trim(keep_boundaries(i))//c_null_char
+                keep_boundaries_p(i) = c_loc(keep_boundaries_c(i)(1:1))
+            end do
+            opts%keep_boundaries = c_loc(keep_boundaries_p(1))
+            opts%num_keep_boundaries = size(keep_boundaries, kind=c_int64_t)
+        end if
+        if (present(region_for_new_cells)) then
+            region_for_new_cells_c = c_str(region_for_new_cells)
+            opts%region_for_new_cells = c_loc(region_for_new_cells_c(1:1))
+        end if
+        if (present(max_rounds)) opts%max_rounds = int(max_rounds, c_int32_t)
+        if (present(weld_tolerance)) opts%weld_tolerance = real(weld_tolerance, c_double)
+        if (present(relative)) opts%relative = merge(1_c_int32_t, 0_c_int32_t, relative)
+        if (present(check_intersections)) &
+            opts%check_intersections = &
+                merge(1_c_int32_t, 0_c_int32_t, check_intersections)
+        if (present(resolve_self_intersections)) &
+            opts%resolve_self_intersections = &
+                merge(1_c_int32_t, 0_c_int32_t, resolve_self_intersections)
+        if (present(remove_islands)) &
+            opts%remove_islands = &
+                merge(1_c_int32_t, 0_c_int32_t, remove_islands)
+        if (present(stitch_tolerance)) opts%stitch_tolerance = real(stitch_tolerance, c_double)
+        if (present(max_hole_edges)) opts%max_hole_edges = int(max_hole_edges, c_int64_t)
+        if (present(max_hole_size)) opts%max_hole_size = real(max_hole_size, c_double)
+        if (present(fill_style)) then
+            opts%fill_style = repair_style_code(fill_style)
+            if (opts%fill_style < 0) then
+                call handle_failure('repair_ladder', 'meshio++: repair_ladder: fill_style must be fan, '// &
+                                    'flat or curved', stat, errmsg)
+                return
+            end if
+        end if
+        if (present(needle_ratio)) opts%needle_ratio = real(needle_ratio, c_double)
+        if (present(cap_angle)) opts%cap_angle = real(cap_angle, c_double)
+        if (present(feature_angle)) opts%feature_angle = real(feature_angle, c_double)
+        if (present(ring)) opts%ring = int(ring, c_int32_t)
+        if (present(min_island_diagonal)) opts%min_island_diagonal = real(min_island_diagonal, c_double)
+        if (present(fill_value)) opts%fill_value = real(fill_value, c_double)
+        if (present(record_parent_ids)) &
+            opts%record_parent_ids = &
+                merge(1_c_int32_t, 0_c_int32_t, record_parent_ids)
+        out%handle = c_mio_repair_ladder(self%handle, opts)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('repair_ladder', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report_json)) report_json = repair_report_json()
         call clear_status(stat, errmsg)
     end function
 
@@ -13445,7 +14209,8 @@ contains
                          num_faces_added, num_points_added, num_vertices_split, &
                          num_oriented_outward, num_unorientable, points_welded, &
                          watertight_before, watertight_after, inconsistent_pairs_after, &
-                         boundary_edges_after, stat, errmsg, fill_style) result(out)
+                         boundary_edges_after, stat, errmsg, fill_style, orient, &
+                         max_hole_size, refine) result(out)
         class(mio_mesh), intent(in) :: self
         logical, intent(in), optional :: fix_orientation, orient_outward, fill_holes
         logical, intent(in), optional :: split_non_manifold, record_provenance
@@ -13463,6 +14228,13 @@ contains
         character(:), allocatable, intent(out), optional :: errmsg
         !> 'fan' (the default), 'flat' or 'curved' (roadmap 7.8.6).
         character(*), intent(in), optional :: fill_style
+        !> 'none', 'consistent' or 'outward', in place of the two orientation flags;
+        !> 'outward' also turns a cavity's wall inward.
+        character(*), intent(in), optional :: orient
+        !> Leave holes above this fraction of the bounding-box diagonal open.
+        real(real64), intent(in), optional :: max_hole_size
+        !> .false. keeps 'flat' and 'curved' patches from adding points.
+        logical, intent(in), optional :: refine
         type(mio_mesh) :: out
         type(c_ptr) :: res
         type(mio_repair_opts_t) :: opts
@@ -13500,6 +14272,23 @@ contains
                 return
             end select
         end if
+
+        if (present(orient)) then
+            select case (orient)
+            case ('none')
+                opts%orient = 1
+            case ('consistent')
+                opts%orient = 2
+            case ('outward')
+                opts%orient = 3
+            case default
+                call handle_failure('repair', 'meshio++: repair: orient must be none, ' // &
+                                    'consistent or outward', stat, errmsg)
+                return
+            end select
+        end if
+        if (present(max_hole_size)) opts%max_hole_size = real(max_hole_size, c_double)
+        if (present(refine)) opts%skip_refine = merge(0_c_int32_t, 1_c_int32_t, refine)
 
         res = c_mio_repair(self%handle, opts, report)
         if (.not. c_associated(res)) then
@@ -13570,7 +14359,8 @@ contains
     !> Untangle tetrahedra and hexahedra: move nodes until every corner has a
     !> positive signed volume. See doc/untangle.md.
     function mesh_untangle(self, fix_boundary, rings, smooth, max_sweeps, &
-                           num_inverted_after, min_quality_after, stat, errmsg) result(out)
+                           num_inverted_after, min_quality_after, stat, errmsg, &
+                           num_quadratic_checked, num_quadratic_invalid) result(out)
         class(mio_mesh), intent(in) :: self
         logical, intent(in), optional :: fix_boundary, smooth
         integer, intent(in), optional :: rings, max_sweeps
@@ -13579,6 +14369,8 @@ contains
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
         type(mio_mesh) :: out
+        !> Quadratic cells are checked, not moved.
+        integer(int64), intent(out), optional :: num_quadratic_checked, num_quadratic_invalid
         type(mio_untangle_opts_t) :: opts
         type(mio_untangle_report_t) :: rep
 
@@ -13597,6 +14389,10 @@ contains
         end if
         if (present(num_inverted_after)) num_inverted_after = int(rep%num_inverted_after, int64)
         if (present(min_quality_after)) min_quality_after = real(rep%min_quality_after, real64)
+        if (present(num_quadratic_checked)) &
+            num_quadratic_checked = int(rep%num_quadratic_checked, int64)
+        if (present(num_quadratic_invalid)) &
+            num_quadratic_invalid = int(rep%num_quadratic_invalid, int64)
         call clear_status(stat, errmsg)
     end function
 

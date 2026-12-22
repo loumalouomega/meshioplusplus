@@ -2280,6 +2280,36 @@ step('estimateError: zero on a linear field, nonzero and markable on a quadratic
     assert.throws(() => m.checkTetrahedra(tets([0, 0, -1]), { zeroVolumeFactor: -1 }), /zero_volume_factor/);
     assert.throws(() => m.checkTetrahedra(tets([0, 0, -1]), { bogus: 1 }), /bogus/);
 
+    // The repair operations: a mesh and the report object of the shared JSON.
+    const open = {
+        points: new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]),
+        dim: 3,
+        cells: [{ type: 'triangle', data: new Int32Array([0, 2, 1, 0, 1, 3, 1, 2, 3]), nodesPerCell: 3 }],
+    };
+    assert.equal(m.splitNonManifold(open).report.num_edges_cut, 0);
+    assert.equal(m.stitch(open).report.num_boundary_edges_after, 3);
+    assert.equal(m.removeDegenerateFaces(open).report.num_caps_after, 0);
+    assert.equal(m.resolveSelfIntersections(open).report.num_pairs_after, 0);
+    assert.equal(m.fillHoles(open).report.num_holes_filled, 0);
+    const filled = m.fillHoles(open, { maxHoleSize: 0, refine: false, keepBoundaries: [] });
+    assert.equal(filled.report.num_faces_added, 1);
+    assert.equal(m.diagnose(filled.mesh).surface.is_watertight, true);
+    assert.throws(() => m.fillHoles(open, { fillStyle: 'lumpy' }), /lumpy|fill/);
+    assert.throws(() => m.stitch(open, { bogus: 1 }), /bogus/);
+    assert.equal(m.repairLadder(open, { maxHoleSize: 0 }).report.fully_repaired, true);
+    assert.equal(m.repairLadder(open, { steps: ['clean', 'orient'] }).report.fully_repaired, false);
+    assert.equal(m.wrap(open, { cellSize: 0.1, offset: 0.1 }).report.num_components, 1);
+    const flippedTet = {
+        points: open.points,
+        dim: 3,
+        cells: [{ type: 'tetra', data: new Int32Array([0, 2, 1, 3]), nodesPerCell: 4 }],
+    };
+    assert.equal(m.fixCellOrientation(flippedTet, { types: ['tetra'] }).report.num_flipped, 1);
+    assert.ok(m.clean(open, true, 1e-8, true, true, true, false, 1e-9, -1, 'mean').weldTolerance > 0);
+    assert.equal(
+        m.repair(open, true, true, true, true, 10, 0, false, 'fan', 'outward', 0, false).numHolesFilled, 1,
+    );
+
     // diagnose: the report object of the shared JSON.
     const d = m.diagnose(tets([0, 0, -1]));
     assert.equal(d.verdict, 'clean');

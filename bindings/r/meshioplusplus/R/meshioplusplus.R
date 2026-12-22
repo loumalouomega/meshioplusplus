@@ -775,13 +775,15 @@ mio_prepare_metric <- function(mesh, arrays, output = "metric", target_vertices 
 #' signed volume (Escobar et al.'s untangling functional), keeping the
 #' connectivity. See `doc/untangle.md`.
 #'
-#' @param mesh A `mio_mesh` with tetrahedra or hexahedra.
+#' @param mesh A `mio_mesh` with tetrahedra, hexahedra, wedges or pyramids.
 #' @param fix_boundary Keep the boundary nodes fixed.
 #' @param rings Edge rings around the inverted cells whose nodes may move.
 #' @param smooth Untangle and smooth the whole mesh.
 #' @param max_sweeps Sweeps at most.
 #' @return A list of `mesh`, `num_inverted_before`, `num_inverted_after`,
-#'   `min_quality_before`, `min_quality_after` and `sweeps`.
+#'   `min_quality_before`, `min_quality_after`, `sweeps`,
+#'   `num_quadratic_checked` and `num_quadratic_invalid` (quadratic cells are
+#'   checked, not moved).
 #' @export
 mio_untangle <- function(mesh, fix_boundary = TRUE, rings = 2, smooth = FALSE,
                          max_sweeps = 100) {
@@ -1398,10 +1400,15 @@ mio_transform <- function(mesh, matrix, rotate_vector_data = FALSE) {
 #' @rdname mio_extract_surface
 #' @export
 mio_clean <- function(mesh, weld = FALSE, atol = 1e-12, remove_orphans = TRUE,
-                      drop_degenerate = TRUE, drop_duplicate_cells = TRUE) {
+                      drop_degenerate = TRUE, drop_duplicate_cells = TRUE,
+                      rtol = 0, degenerate_area = -1, point_data_merge = "first") {
+  if (!point_data_merge %in% c("first", "mean")) {
+    stop("meshio++: clean: point_data_merge must be first or mean")
+  }
   .Call(
     R_mio_clean, mesh, isTRUE(weld), as.numeric(atol), isTRUE(remove_orphans),
-    isTRUE(drop_degenerate), isTRUE(drop_duplicate_cells)
+    isTRUE(drop_degenerate), isTRUE(drop_duplicate_cells), as.numeric(rtol),
+    as.numeric(degenerate_area), point_data_merge == "mean"
   )
 }
 
@@ -2121,6 +2128,271 @@ mio_check_tetrahedra <- function(mesh, zero_volume_factor = NULL) {
     character(0)
   }
   res
+}
+
+#' Cut a surface apart where it is not manifold
+#'
+#' Edges used by more than two faces are cut so that at most two faces share
+#' each, and points whose faces form several fans get one copy per fan. No face
+#' is added or removed and nothing moves. See `doc/split_non_manifold.md`.
+#'
+#' @param mesh A mesh.
+#' @param vertices Split the points whose faces form several fans.
+#' @param edges Split the edges used by more than two faces.
+#' @param record_parent_ids Attach repair:parent_cell and repair:source_point.
+#' @return A list: `mesh`, the new mesh, and `report_json`, the report as JSON
+#'   text, whose ids are 0-based.
+#' @export
+mio_split_non_manifold <- function(mesh, vertices = TRUE, edges = TRUE,
+                                    record_parent_ids = FALSE) {
+  .Call(
+    R_mio_split_non_manifold, mesh, isTRUE(vertices), isTRUE(edges),
+    isTRUE(record_parent_ids)
+  )
+}
+
+#' Close the holes of a surface with patches
+#'
+#' Each hole is closed by the triangulation of its rim that bends least, refined
+#' to the density of the rim and faired, after Liepa (2003). See
+#' `doc/fill_holes.md`.
+#'
+#' @param mesh A mesh.
+#' @param max_hole_edges The most edges a hole may have to be closed; 0 for no
+#'   limit.
+#' @param max_hole_size The longest bounding-box diagonal of a hole to close; 0
+#'   for no limit.
+#' @param relative Max_hole_size is a fraction of the mesh's bounding-box
+#'   diagonal.
+#' @param fill_style How a hole is filled: fan, flat or curved.
+#' @param refine Refine the patch to the density of the rim.
+#' @param density The higher, the finer the patch.
+#' @param keep_boundaries Regions whose holes stay open: side regions, cell
+#'   regions of lines or point regions.
+#' @param fill_value The floating-point data of the new cells; NaN when not
+#'   given.
+#' @param region_for_new_cells The cell region the new cells join.
+#' @param record_parent_ids Attach repair:parent_cell and repair:source_point.
+#' @return A list: `mesh`, the new mesh, and `report_json`, the report as JSON
+#'   text, whose ids are 0-based.
+#' @export
+mio_fill_holes <- function(mesh, max_hole_edges = 100, max_hole_size = 0.1,
+                            relative = TRUE, fill_style = "curved", refine =
+                            TRUE, density = sqrt(2), keep_boundaries =
+                            character(), fill_value = NaN, region_for_new_cells
+                            = "", record_parent_ids = FALSE) {
+  style <- match(fill_style, c("fan", "flat", "curved"))
+  if (is.na(style)) stop("meshio++: fill_holes: fill_style must be fan, flat or curved")
+  .Call(
+    R_mio_fill_holes, mesh, as.numeric(max_hole_edges),
+    as.numeric(max_hole_size), isTRUE(relative), as.integer(style - 1L),
+    isTRUE(refine), as.numeric(density), as.character(keep_boundaries),
+    as.numeric(fill_value), as.character(region_for_new_cells),
+    isTRUE(record_parent_ids)
+  )
+}
+
+#' Turn the mirrored volume cells of a mesh right side out
+#'
+#' A volume cell whose corners are all inside out is renumbered. A cell with
+#' corners of both signs is tangled: it is left alone and counted, for untangle.
+#' See `doc/fix_cell_orientation.md`.
+#'
+#' @param mesh A mesh.
+#' @param types The cell types to look at; all when not given.
+#' @return A list: `mesh`, the new mesh, and `report_json`, the report as JSON
+#'   text, whose ids are 0-based.
+#' @export
+mio_fix_cell_orientation <- function(mesh, types = character()) {
+  .Call(
+    R_mio_fix_cell_orientation, mesh, as.character(types)
+  )
+}
+
+#' Join the boundary edges of a surface that lie on each other
+#'
+#' Boundary edges that run opposite ways between the same places within the
+#' tolerance are joined, the lower point staying, and edges are cut where a
+#' boundary point lies on them (T-junctions). See `doc/stitch.md`.
+#'
+#' @param mesh A mesh.
+#' @param tolerance How far apart two points may be to be joined.
+#' @param relative Tolerance is a fraction of the bounding-box diagonal.
+#' @param t_junctions Cut edges where a boundary point lies on them.
+#' @param only_within_component Join only edges of one connected component.
+#' @param record_parent_ids Attach repair:parent_cell and repair:source_point.
+#' @return A list: `mesh`, the new mesh, and `report_json`, the report as JSON
+#'   text, whose ids are 0-based.
+#' @export
+mio_stitch <- function(mesh, tolerance = 1e-06, relative = TRUE, t_junctions =
+                        TRUE, only_within_component = FALSE, record_parent_ids =
+                        FALSE) {
+  .Call(
+    R_mio_stitch, mesh, as.numeric(tolerance), isTRUE(relative),
+    isTRUE(t_junctions), isTRUE(only_within_component),
+    isTRUE(record_parent_ids)
+  )
+}
+
+#' Remove the needles and caps of a triangle surface
+#'
+#' Needles are collapsed and caps are flipped or cut away, where that keeps the
+#' surface manifold and turns no face over. See
+#' `doc/remove_degenerate_faces.md`.
+#'
+#' @param mesh A mesh.
+#' @param needle_ratio A triangle whose shortest edge is below this fraction of
+#'   its longest is a needle.
+#' @param cap_angle A triangle with an angle of at least this, in degrees, is a
+#'   cap.
+#' @param max_iterations Rounds at most.
+#' @param preserve_boundary Keep the boundary where it is.
+#' @param preserve_features Keep the edges where the faces meet at more than
+#'   feature_angle.
+#' @param feature_angle The angle of a feature edge, in degrees.
+#' @param record_parent_ids Attach repair:parent_cell and repair:source_point.
+#' @return A list: `mesh`, the new mesh, and `report_json`, the report as JSON
+#'   text, whose ids are 0-based.
+#' @export
+mio_remove_degenerate_faces <- function(mesh, needle_ratio = 0.01, cap_angle =
+                                         177, max_iterations = 10L,
+                                         preserve_boundary = TRUE,
+                                         preserve_features = TRUE, feature_angle
+                                         = 30, record_parent_ids = FALSE) {
+  .Call(
+    R_mio_remove_degenerate_faces, mesh, as.numeric(needle_ratio),
+    as.numeric(cap_angle), as.integer(max_iterations),
+    isTRUE(preserve_boundary), isTRUE(preserve_features),
+    as.numeric(feature_angle), isTRUE(record_parent_ids)
+  )
+}
+
+#' Cut the self-intersections out of a surface and close the gaps
+#'
+#' The faces that pass through each other and the faces round them are removed
+#' and patched, in rounds, while that lowers the number of intersecting pairs.
+#' This is no union of bodies: a component that would lose more than half of its
+#' faces is left alone. See `doc/resolve_self_intersections.md`.
+#'
+#' @param mesh A mesh.
+#' @param ring Rings of faces to remove round the intersecting ones.
+#' @param max_iterations Rounds at most.
+#' @param max_hole_edges The most edges a hole may have to be closed; 0 for no
+#'   limit.
+#' @param fill_value The floating-point data of the new cells; NaN when not
+#'   given.
+#' @param region_for_new_cells The cell region the new cells join.
+#' @param record_parent_ids Attach repair:parent_cell and repair:source_point.
+#' @return A list: `mesh`, the new mesh, and `report_json`, the report as JSON
+#'   text, whose ids are 0-based.
+#' @export
+mio_resolve_self_intersections <- function(mesh, ring = 1L, max_iterations =
+                                            10L, max_hole_edges = 100,
+                                            fill_value = NaN,
+                                            region_for_new_cells = "",
+                                            record_parent_ids = FALSE) {
+  .Call(
+    R_mio_resolve_self_intersections, mesh, as.integer(ring),
+    as.integer(max_iterations), as.numeric(max_hole_edges),
+    as.numeric(fill_value), as.character(region_for_new_cells),
+    isTRUE(record_parent_ids)
+  )
+}
+
+#' A new closed manifold surface round what a surface encloses
+#'
+#' For surfaces past mending: soups, overlapping bodies, large holes. The new
+#' surface follows the winding number of the input, or a distance to it with an
+#' offset. It has no data and no regions of the input; interpolate brings data
+#' over. See `doc/wrap.md`.
+#'
+#' @param mesh A mesh.
+#' @param cell_size The size of the lattice cells at the input.
+#' @param offset Everything within this distance of the input counts as inside.
+#' @param relative Cell_size and offset are fractions of the bounding-box
+#'   diagonal.
+#' @param isovalue The winding number that counts as inside, between 0 and 1.
+#' @param project Move the points onto the input where it is near (not with an
+#'   offset).
+#' @param max_cells The most lattice cells to make.
+#' @return A list: `mesh`, the new mesh, and `report_json`, the report as JSON
+#'   text, whose ids are 0-based.
+#' @export
+mio_wrap <- function(mesh, cell_size = 0.01, offset = 0, relative = TRUE,
+                      isovalue = 0.5, project = TRUE, max_cells = 2e+07) {
+  .Call(
+    R_mio_wrap, mesh, as.numeric(cell_size), as.numeric(offset),
+    isTRUE(relative), as.numeric(isovalue), isTRUE(project),
+    as.numeric(max_cells)
+  )
+}
+
+#' Repair a surface in rounds of steps, with a diagnosis before and after
+#'
+#' The steps repeat while diagnose counts fewer defects and at most max_rounds
+#' times; a round that makes things worse is taken back. See `doc/repair.md`.
+#'
+#' @param mesh A mesh.
+#' @param steps The steps of a round, in order: clean, split_non_manifold,
+#'   orient, stitch, fill_holes, orient_outward, remove_degenerate_faces,
+#'   resolve_self_intersections, remove_islands, remove_orphans; the default
+#'   ones when not given.
+#' @param max_rounds Rounds at most.
+#' @param weld_tolerance The distance within which points are joined.
+#' @param relative Weld_tolerance is a fraction of the bounding-box diagonal.
+#' @param check_intersections Count self-intersections in the diagnoses.
+#' @param resolve_self_intersections Add that step to the default ones.
+#' @param remove_islands Add that step to the default ones.
+#' @param stitch_tolerance Stitch's tolerance, as a fraction of the bounding-box
+#'   diagonal.
+#' @param max_hole_edges The most edges a hole may have to be closed; 0 for no
+#'   limit.
+#' @param max_hole_size The largest hole to close, as a fraction of the mesh's
+#'   bounding-box diagonal; 0 for no limit.
+#' @param fill_style How a hole is filled: fan, flat or curved.
+#' @param keep_boundaries Regions whose holes stay open: side regions, cell
+#'   regions of lines or point regions.
+#' @param needle_ratio A triangle whose shortest edge is below this fraction of
+#'   its longest is a needle.
+#' @param cap_angle A triangle with an angle of at least this, in degrees, is a
+#'   cap.
+#' @param feature_angle The angle of an edge that remove_degenerate_faces keeps,
+#'   in degrees.
+#' @param ring Rings of faces that resolve_self_intersections removes.
+#' @param min_island_diagonal Remove_islands drops the components below this
+#'   fraction of the mesh's bounding-box diagonal.
+#' @param fill_value The floating-point data of the new cells; NaN when not
+#'   given.
+#' @param region_for_new_cells The cell region the new cells join.
+#' @param record_parent_ids Attach repair:parent_cell and repair:source_point.
+#' @return A list: `mesh`, the new mesh, and `report_json`, the report as JSON
+#'   text, whose ids are 0-based.
+#' @export
+mio_repair_ladder <- function(mesh, steps = character(), max_rounds = 3L,
+                               weld_tolerance = 1e-09, relative = TRUE,
+                               check_intersections = TRUE,
+                               resolve_self_intersections = FALSE,
+                               remove_islands = FALSE, stitch_tolerance = 1e-06,
+                               max_hole_edges = 100, max_hole_size = 0.1,
+                               fill_style = "curved", keep_boundaries =
+                               character(), needle_ratio = 0.01, cap_angle =
+                               177, feature_angle = 30, ring = 1L,
+                               min_island_diagonal = 0.01, fill_value = NaN,
+                               region_for_new_cells = "", record_parent_ids =
+                               FALSE) {
+  style <- match(fill_style, c("fan", "flat", "curved"))
+  if (is.na(style)) stop("meshio++: repair_ladder: fill_style must be fan, flat or curved")
+  .Call(
+    R_mio_repair_ladder, mesh, as.character(steps), as.integer(max_rounds),
+    as.numeric(weld_tolerance), isTRUE(relative), isTRUE(check_intersections),
+    isTRUE(resolve_self_intersections), isTRUE(remove_islands),
+    as.numeric(stitch_tolerance), as.numeric(max_hole_edges),
+    as.numeric(max_hole_size), as.integer(style - 1L),
+    as.character(keep_boundaries), as.numeric(needle_ratio),
+    as.numeric(cap_angle), as.numeric(feature_angle), as.integer(ring),
+    as.numeric(min_island_diagonal), as.numeric(fill_value),
+    as.character(region_for_new_cells), isTRUE(record_parent_ids)
+  )
 }
 
 #' What is wrong with a mesh, in one report
@@ -3235,17 +3507,26 @@ mio_mass_properties <- function(mesh, density = 1, density_array = "", region = 
 #' @param fill_style How a hole is filled (roadmap 7.8.6): `"fan"` (one
 #'   centroid point), `"flat"` (minimum-area, refined, membrane-faired) or
 #'   `"curved"` (thin-plate-faired, continuing the surface's curvature).
+#' @param orient `"none"`, `"consistent"` or `"outward"`, in place of the two
+#'   orientation flags; `"outward"` also turns a cavity's wall inward.
+#' @param max_hole_size Leave holes above this fraction of the bounding-box
+#'   diagonal open; `0` means no limit.
+#' @param refine Let `"flat"` and `"curved"` patches add points.
 #' @export
 mio_repair <- function(mesh, fix_orientation = TRUE, orient_outward = TRUE,
                        fill_holes = TRUE, split_non_manifold = TRUE,
                        max_hole_edges = 10, weld_tolerance = 0.0,
-                       record_provenance = FALSE, fill_style = "fan") {
+                       record_provenance = FALSE, fill_style = "fan",
+                       orient = "", max_hole_size = 0, refine = TRUE) {
+  turn <- match(orient, c("", "none", "consistent", "outward"))
+  if (is.na(turn)) stop("meshio++: repair: orient must be none, consistent or outward")
   style <- match(fill_style, c("fan", "flat", "curved"))
   if (is.na(style)) stop("meshio++: repair: fill_style must be fan, flat or curved")
   .Call(
     R_mio_repair, mesh, isTRUE(fix_orientation), isTRUE(orient_outward),
     isTRUE(fill_holes), isTRUE(split_non_manifold), as.numeric(max_hole_edges),
-    as.numeric(weld_tolerance), isTRUE(record_provenance), as.integer(style - 1L)
+    as.numeric(weld_tolerance), isTRUE(record_provenance), as.integer(style - 1L),
+    as.integer(turn - 1L), as.numeric(max_hole_size), isTRUE(refine)
   )
 }
 

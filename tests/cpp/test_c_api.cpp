@@ -9239,6 +9239,124 @@ TEST(CApi, CheckTetrahedraReportsInvertedDegenerateAndOverlapping) {
     mio_mesh_free(mesh);
 }
 
+namespace {
+
+/// The skin of the tetrahedron (0,0,0), (1,0,0), (0,1,0), (0,0,1) facing out, without its
+/// last face when @p Count is 3.
+mio_mesh* repair_skin(int64_t Count) {
+    const double points[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};
+    const int64_t faces[] = {0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2};
+    mio_mesh* mesh = mio_mesh_create();
+    EXPECT_EQ(mio_mesh_set_points(mesh, MIO_FLOAT64, 4, 3, points), MIO_OK);
+    EXPECT_EQ(mio_mesh_add_cell_block(mesh, "triangle", Count, 3, MIO_INT64, faces), MIO_OK);
+    return mesh;
+}
+
+std::string repair_report() {
+    const int64_t length = mio_repair_report_json(nullptr, 0);
+    std::string text(static_cast<std::size_t>(length) + 1, '\0');
+    EXPECT_EQ(mio_repair_report_json(text.data(), length + 1), length);
+    text.pop_back();
+    return text;
+}
+
+/// @p pMesh is a mesh whose report holds @p rText; both are released.
+void expect_repaired(mio_mesh* pMesh, const std::string& rText) {
+    ASSERT_NE(pMesh, nullptr) << mio_last_error();
+    EXPECT_NE(repair_report().find(rText), std::string::npos) << repair_report();
+    mio_mesh_free(pMesh);
+}
+
+}  // namespace
+
+TEST(CApi, RepairOperations) {
+    mio_mesh* open = repair_skin(3);
+    expect_repaired(mio_split_non_manifold(open, nullptr), "\"num_non_manifold_edges_after\": 0");
+    expect_repaired(mio_stitch(open, nullptr), "\"num_boundary_edges_after\": 3");
+    expect_repaired(mio_remove_degenerate_faces(open, nullptr), "\"num_needles_after\": 0");
+    expect_repaired(mio_resolve_self_intersections(open, nullptr), "\"num_pairs_after\": 0");
+    // The hole spans the mesh, so the default size limit leaves it open.
+    expect_repaired(mio_fill_holes(open, nullptr), "\"num_holes_filled\": 0");
+    mio_fill_holes_opts fill;
+    mio_fill_holes_opts_init(&fill);
+    EXPECT_EQ(fill.max_hole_edges, 100);
+    EXPECT_DOUBLE_EQ(fill.max_hole_size, 0.1);
+    EXPECT_EQ(fill.fill_style, MIO_REPAIR_FILL_CURVED);
+    EXPECT_TRUE(std::isnan(fill.fill_value));
+    fill.max_hole_size = 0.0;
+    fill.refine = 0;
+    fill.region_for_new_cells = "patch";
+    expect_repaired(mio_fill_holes(open, &fill), "\"num_faces_added\": 1");
+    fill.fill_style = 7;
+    EXPECT_EQ(mio_fill_holes(open, &fill), nullptr);
+    EXPECT_EQ(mio_repair_report_json(nullptr, 0), 0);  // nothing of a failed call
+
+    mio_repair_ladder_opts ladder;
+    mio_repair_ladder_opts_init(&ladder);
+    EXPECT_EQ(ladder.max_rounds, 3);
+    ladder.max_hole_size = 0.0;
+    expect_repaired(mio_repair_ladder(open, &ladder), "\"fully_repaired\": true");
+    const char* const steps[] = {"clean", "orient"};
+    ladder.steps = steps;
+    ladder.num_steps = 2;
+    expect_repaired(mio_repair_ladder(open, &ladder), "\"fully_repaired\": false");
+    const char* const unknown[] = {"polish"};
+    ladder.steps = unknown;
+    ladder.num_steps = 1;
+    EXPECT_EQ(mio_repair_ladder(open, &ladder), nullptr);
+    EXPECT_NE(std::string(mio_last_error()).find("polish"), std::string::npos);
+
+    mio_mesh* closed = repair_skin(4);
+    mio_wrap_opts wrap;
+    mio_wrap_opts_init(&wrap);
+    EXPECT_DOUBLE_EQ(wrap.isovalue, 0.5);
+    wrap.cell_size = 0.1;
+    expect_repaired(mio_wrap(closed, &wrap), "\"num_components\": 1");
+    mio_mesh_free(closed);
+    mio_mesh_free(open);
+
+    // A tetrahedron with two nodes swapped.
+    const double points[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};
+    const int64_t tet[] = {0, 2, 1, 3};
+    mio_mesh* volume = mio_mesh_create();
+    ASSERT_EQ(mio_mesh_set_points(volume, MIO_FLOAT64, 4, 3, points), MIO_OK);
+    ASSERT_EQ(mio_mesh_add_cell_block(volume, "tetra", 1, 4, MIO_INT64, tet), MIO_OK);
+    expect_repaired(mio_fix_cell_orientation(volume, nullptr), "\"num_flipped\": 1");
+    const char* const types[] = {"hexahedron"};
+    mio_fix_cell_orientation_opts fix;
+    mio_fix_cell_orientation_opts_init(&fix);
+    fix.types = types;
+    fix.num_types = 1;
+    expect_repaired(mio_fix_cell_orientation(volume, &fix), "\"num_flipped\": 0");
+    mio_mesh_free(volume);
+    EXPECT_EQ(mio_stitch(nullptr, nullptr), nullptr);
+}
+
+TEST(CApi, CleanExWeldsByAFractionOfTheDiagonal) {
+    const double points[] = {0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 1e-6, 0, 10, 10, 0};
+    const int64_t faces[] = {0, 1, 2, 3, 4, 1};
+    mio_mesh* mesh = mio_mesh_create();
+    ASSERT_EQ(mio_mesh_set_points(mesh, MIO_FLOAT64, 5, 3, points), MIO_OK);
+    ASSERT_EQ(mio_mesh_add_cell_block(mesh, "triangle", 2, 3, MIO_INT64, faces), MIO_OK);
+    mio_clean_opts opts;
+    mio_clean_opts_init(&opts);
+    opts.weld = 1;
+    mio_clean_report report;
+    mio_mesh* out = mio_clean_ex(mesh, &opts, &report);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(report.points_welded, 0);
+    mio_mesh_free(out);
+    opts.rtol = 1e-6;
+    out = mio_clean_ex(mesh, &opts, &report);
+    ASSERT_NE(out, nullptr);
+    EXPECT_EQ(report.points_welded, 1);
+    EXPECT_NEAR(report.weld_tolerance, 1.4142e-5, 1e-8);
+    mio_mesh_free(out);
+    opts.rtol = -1.0;
+    EXPECT_EQ(mio_clean_ex(mesh, &opts, nullptr), nullptr);
+    mio_mesh_free(mesh);
+}
+
 TEST(CApi, Diagnose) {
     // The skin of a tetrahedron facing out, then without its last face.
     const double points[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};

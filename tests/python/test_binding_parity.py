@@ -64,7 +64,7 @@ CORE_REQUIRED = (
     "mio_convert",
     "mio_sniff_format",
     "mio_stats",
-    "mio_clean",
+    ("mio_clean", "mio_clean_ex"),
     "mio_merge",
     "mio_diff",
     "mio_extract_surface",
