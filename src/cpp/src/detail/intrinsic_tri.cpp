@@ -28,8 +28,7 @@
 #include "edge_use_table.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -320,5 +319,4 @@ std::array<std::array<double, 3>, 3> intrinsic_layout(const SurfaceFemTriangle& 
     return {{{0.0, 0.0, 0.0}, {Length01, 0.0, 0.0}, {h * rTriangle.mCot[0], h, 0.0}}};
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

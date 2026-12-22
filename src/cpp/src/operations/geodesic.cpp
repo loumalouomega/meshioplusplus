@@ -218,7 +218,7 @@ GeodesicResult geodesic_distance(const Mesh& rMesh, const GeodesicOptions& rOpti
         const GeoTriangle& t = good[it];
         // An intrinsic triangle has no plane in space: lay it out in its own.
         // The divergence only takes dot products within the triangle.
-        std::array<Vec3, 3> flat;
+        std::array<Vec3, 3> flat{};
         if (rOptions.mIntrinsicDelaunay)
             flat = detail::intrinsic_layout(t, lengths[it][2]);
         const auto corner = [&](std::size_t K) -> const Vec3& {

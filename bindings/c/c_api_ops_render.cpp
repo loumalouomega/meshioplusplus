@@ -1441,9 +1441,9 @@ mio_status mio_intrinsic_delaunay(const mio_mesh* mesh, const mio_intrinsic_dela
         // Both handles exist before either is handed out.
         std::unique_ptr<mio_sparse_operator> k, m;
         if (laplacian)
-            k.reset(new mio_sparse_operator{std::move(r.mLaplacian)});
+            k = std::make_unique<mio_sparse_operator>(mio_sparse_operator{std::move(r.mLaplacian)});
         if (mass)
-            m.reset(new mio_sparse_operator{std::move(r.mMass)});
+            m = std::make_unique<mio_sparse_operator>(mio_sparse_operator{std::move(r.mMass)});
         if (laplacian)
             *laplacian = k.release();
         if (mass)

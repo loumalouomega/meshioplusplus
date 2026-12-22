@@ -33,8 +33,7 @@
 #include "meshioplusplus/operations/mesh_operator.hpp"
 #include "sparse_solve.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The @p Rows x @p Cols matrix of @p Triplets, duplicates summed, columns ascending.
 inline MeshOperatorResult operator_from_triplets(std::size_t Rows, std::size_t Cols,
@@ -60,5 +59,4 @@ inline std::vector<SparseTriplet> diagonal_triplets(const std::vector<double>& r
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

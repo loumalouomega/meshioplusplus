@@ -48,8 +48,7 @@
 // Project includes
 #include "surface_fem.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// What `make_intrinsic_delaunay` did.
 struct IntrinsicTriReport {
@@ -83,5 +82,4 @@ IntrinsicTriReport make_intrinsic_delaunay(SurfaceFem& rFem, std::int64_t MaxFli
 std::array<std::array<double, 3>, 3> intrinsic_layout(const SurfaceFemTriangle& rTriangle,
                                                       double Length01);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

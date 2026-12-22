@@ -62248,8 +62248,7 @@ void surface_fem_assemble(const SurfaceFem& rFem, std::vector<double>& rMass,
 
 // Project includes
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// What `make_intrinsic_delaunay` did.
 struct IntrinsicTriReport {
@@ -62283,8 +62282,7 @@ IntrinsicTriReport make_intrinsic_delaunay(SurfaceFem& rFem, std::int64_t MaxFli
 std::array<std::array<double, 3>, 3> intrinsic_layout(const SurfaceFemTriangle& rTriangle,
                                                       double Length01);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/intrinsic_tri.hpp =====
 // ===== begin src/cpp/src/detail/isosurface_stuffing.hpp =====
 /**
@@ -64832,8 +64830,7 @@ inline FileSource open_source(const std::string& rPath, const std::string& rMess
 
 // Project includes
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The @p Rows x @p Cols matrix of @p Triplets, duplicates summed, columns ascending.
 inline MeshOperatorResult operator_from_triplets(std::size_t Rows, std::size_t Cols,
@@ -64859,8 +64856,7 @@ inline std::vector<SparseTriplet> diagonal_triplets(const std::vector<double>& r
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/operator_csr.hpp =====
 // ===== begin src/cpp/src/detail/patch_output.hpp =====
 /**
@@ -112624,8 +112620,7 @@ void warn_integer_precision(const std::string& rFormat, const Mesh& rMesh) {
 
 // Project includes
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -112916,8 +112911,7 @@ std::array<std::array<double, 3>, 3> intrinsic_layout(const SurfaceFemTriangle& 
     return {{{0.0, 0.0, 0.0}, {Length01, 0.0, 0.0}, {h * rTriangle.mCot[0], h, 0.0}}};
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/intrinsic_tri.cpp =====
 // ===== begin src/cpp/src/detail/isosurface_stuffing.cpp =====
 #include <algorithm>
@@ -289377,7 +289371,7 @@ GeodesicResult geodesic_distance(const Mesh& rMesh, const GeodesicOptions& rOpti
         const GeoTriangle& t = good[it];
         // An intrinsic triangle has no plane in space: lay it out in its own.
         // The divergence only takes dot products within the triangle.
-        std::array<Vec3, 3> flat;
+        std::array<Vec3, 3> flat{};
         if (rOptions.mIntrinsicDelaunay)
             flat = detail::intrinsic_layout(t, lengths[it][2]);
         const auto corner = [&](std::size_t K) -> const Vec3& {
