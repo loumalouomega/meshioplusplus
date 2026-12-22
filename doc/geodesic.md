@@ -37,6 +37,10 @@ The heat method is approximate: it measures distance on a slightly smoothed surf
 
 At Crane et al.'s `time_factor = 1` most of the error is a scale, about 0.6% short, that refinement does not remove; a larger factor reduces it on smooth surfaces and smooths the distance near sharp features and the source. On the unit square, triangulated 40 × 40, the distance from the centre is within 0.006 of the Euclidean one on average (0.022 at worst, near the corners). A boundary carries the natural (Neumann) condition, which bends the distance near it slightly; Crane et al.'s average of Neumann and Dirichlet solutions is not applied.
 
+## Needle and cap triangles
+
+Triangles with two wide angles opposite an edge give that edge a negative weight, and the distances near it go wrong. `intrinsic_delaunay=True` solves on the surface's [intrinsic Delaunay triangulation](./intrinsic_delaunay.md), which has none on its interior edges: on a needle-meshed cylinder the mean error falls from 25% to the 1.7% of well-shaped triangles on the same points. No point moves; the option is off by default, and changes a well-shaped mesh's result by little or nothing.
+
 ## Scope
 
 - **The surface is the mesh's `triangle` blocks.** A volume cell is refused naming `extract_surface`, a quad or polygon naming `convert_cells(mode="simplexify")`, a higher-order surface cell naming `linearize`. Line and vertex blocks ride along untouched.
@@ -54,12 +58,12 @@ There is no numpy twin (the [`sobolev_deform`](./sobolev_deform.md) precedent): 
 
 | Surface | Call |
 | --- | --- |
-| Python | `geodesic_distance(mesh, sources=None, *, source_region=None, time_factor=1.0, tolerance=1e-10, max_iterations=0, return_report=False)` |
-| Pipeline | `{"Op": "GeodesicDistance", "Sources": [0], "SourceRegion": "inlet", "TimeFactor": 1, "Tolerance": 1e-10, "MaxIterations": 0}`; counters `NumSources`, `NumUnreached`, `MaxDistance`, `Converged` |
-| Both CLIs | `meshioplusplus geodesic IN OUT --source 0,117 [--source-region NAME] [--time-factor F] [--tolerance T] [--max-iterations N] [--json]` |
+| Python | `geodesic_distance(mesh, sources=None, *, source_region=None, time_factor=1.0, tolerance=1e-10, max_iterations=0, intrinsic_delaunay=False, return_report=False)` |
+| Pipeline | `{"Op": "GeodesicDistance", "Sources": [0], "SourceRegion": "inlet", "TimeFactor": 1, "Tolerance": 1e-10, "MaxIterations": 0, "IntrinsicDelaunay": false}`; counters `NumSources`, `NumUnreached`, `MaxDistance`, `Converged` |
+| Both CLIs | `meshioplusplus geodesic IN OUT --source 0,117 [--source-region NAME] [--time-factor F] [--tolerance T] [--max-iterations N] [--intrinsic-delaunay] [--json]` |
 | C | `mio_geodesic_opts_init(&o); o.sources = ids; o.num_sources = n; mio_mesh* out = mio_geodesic_distance(mesh, &o, &report);` |
 | Fortran | `out = m%geodesic_distance(sources=[1_int64], max_distance=d, converged=ok, stat=ierr)` |
 | Julia | `r = geodesic_distance(mesh, [1]; time_factor=1.0)`; `r.mesh`, `r.max_distance`, ... |
 | R | `r <- mio_geodesic_distance(mesh, 1)`; `r$mesh`, `r$max_distance`, ... |
-| WASM | `m.geodesicDistance(mesh, [0], {sourceRegion, timeFactor, tolerance, maxIterations})` |
+| WASM | `m.geodesicDistance(mesh, [0], {sourceRegion, timeFactor, tolerance, maxIterations, intrinsicDelaunay})` |
 | MCP | tool `geodesic_distance(input_path, output_path, sources, source_region, time_factor, ...)` |

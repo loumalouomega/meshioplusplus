@@ -2239,7 +2239,8 @@ struct _CEigenmodeOpts
     num_modes::Int64
     tolerance::Cdouble
     max_iterations::Int64
-    reserved::NTuple{4,Int64}
+    intrinsic_delaunay::Int64
+    reserved::NTuple{3,Int64}
 end
 
 """Mirror of C `mio_eigenmode_report`."""
@@ -2635,7 +2636,8 @@ struct _CGeodesicOpts
     time_factor::Cdouble
     tolerance::Cdouble
     max_iterations::Int64
-    reserved::NTuple{6,Int64}
+    intrinsic_delaunay::Int64
+    reserved::NTuple{5,Int64}
 end
 
 """Mirror of C `mio_geodesic_report`."""
@@ -2713,6 +2715,32 @@ end
 
 # Layout guards: a mismatch here would corrupt every call taking these structs,
 # silently. Checked once at load rather than trusted.
+struct _CMeshOperatorOpts
+    kind::Int32
+    intrinsic_delaunay::Int32
+    reserved::NTuple{3,Int64}
+end
+
+struct _CIntrinsicDelaunayOpts
+    max_flips::Int64
+    reserved::NTuple{3,Int64}
+end
+
+struct _CIntrinsicDelaunayReport
+    num_flips::Int64
+    num_interior_edges::Int64
+    num_boundary_edges::Int64
+    num_fixed_edges::Int64
+    num_negative_before::Int64
+    num_negative_after::Int64
+    num_degenerate::Int64
+    min_cotan_weight_before::Cdouble
+    min_cotan_weight_after::Cdouble
+    converged::Int32
+    reserved_pad::Int32
+    reserved::NTuple{4,Int64}
+end
+
 struct _CSmoothFieldOpts
     array::Cstring
     output::Cstring
@@ -2760,7 +2788,7 @@ struct _CSpectralDescriptorsOpts
     num_modes::Int64
     num_scales::Int64
     reuse_eigenmodes::Int32
-    reserved0::Int32
+    intrinsic_delaunay::Int32
     wks_variance::Cdouble
     tolerance::Cdouble
     max_iterations::Int64
@@ -3256,6 +3284,9 @@ function _check_abi_layout()
     sizeof(_CRemeshVolumeReport) == 136 ||
         error("meshio++: mio_remesh_volume_report layout mismatch " *
               "($(sizeof(_CRemeshVolumeReport)) bytes)")
+    sizeof(_CMeshOperatorOpts) == 32 || error("meshio++: mio_mesh_operator_opts layout mismatch")
+    sizeof(_CIntrinsicDelaunayOpts) == 32 || error("meshio++: mio_intrinsic_delaunay_opts layout mismatch")
+    sizeof(_CIntrinsicDelaunayReport) == 112 || error("meshio++: mio_intrinsic_delaunay_report layout mismatch")
     sizeof(_CSmoothFieldOpts) == 64 || error("meshio++: mio_smooth_field_opts layout mismatch")
     sizeof(_CSmoothFieldReport) == 48 || error("meshio++: mio_smooth_field_report layout mismatch")
     sizeof(_CStreamlinesOpts) == 112 || error("meshio++: mio_streamlines_opts layout mismatch")

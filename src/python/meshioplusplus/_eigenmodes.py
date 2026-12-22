@@ -29,6 +29,7 @@ def laplacian_eigenmodes(
     *,
     tolerance: float = 1e-8,
     max_iterations: int = 0,
+    intrinsic_delaunay: bool = False,
     return_report: bool = False,
 ):
     """The ``num_modes`` lowest eigenpairs of the surface Laplacian.
@@ -47,6 +48,9 @@ def laplacian_eigenmodes(
     :param num_modes: eigenpairs wanted, the smallest.
     :param tolerance: the relative residual every wanted pair must reach.
     :param max_iterations: block iterations at most; 0 takes 300.
+    :param intrinsic_delaunay: solve on the surface's intrinsic Delaunay
+        triangulation (``intrinsic_delaunay``), which gives needle and cap
+        triangles non-negative weights without moving a point.
     :param return_report: also return ``{"eigenvalues", "iterations",
         "max_residual", "converged", "num_degenerate"}``.
     :returns: the mesh, or ``(mesh, report)``.
@@ -57,7 +61,11 @@ def laplacian_eigenmodes(
     from ._hull import _core_op
 
     res = _core_op("laplacian_eigenmodes")(
-        mesh, int(num_modes), float(tolerance), int(max_iterations)
+        mesh,
+        int(num_modes),
+        float(tolerance),
+        int(max_iterations),
+        bool(intrinsic_delaunay),
     )
     out = res.pop("mesh")
     if not res["converged"]:

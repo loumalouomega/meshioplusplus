@@ -17,6 +17,12 @@ def add_args(parser):
         "--max-iterations", type=int, default=0, help="block iterations (0: 300)"
     )
 
+    parser.add_argument(
+        "--intrinsic-delaunay",
+        action="store_true",
+        help="solve on the intrinsic Delaunay triangulation (needle triangles)",
+    )
+
 
 def eigenmodes_cmd(args):
     mesh = read(args.infile, file_format=args.input_format)
@@ -25,6 +31,7 @@ def eigenmodes_cmd(args):
         args.num_modes,
         tolerance=args.tolerance,
         max_iterations=args.max_iterations,
+        intrinsic_delaunay=args.intrinsic_delaunay,
         return_report=True,
     )
     write(args.outfile, out, file_format=args.output_format)

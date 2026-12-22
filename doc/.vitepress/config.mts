@@ -254,6 +254,7 @@ export default defineConfig({
           { text: "Statistics over time", link: "/sequence_stats" },
           { text: "Statistics per region", link: "/data_statistics" },
           { text: "Mesh operators", link: "/mesh_operator" },
+          { text: "Intrinsic Delaunay", link: "/intrinsic_delaunay" },
           { text: "CLI reference", link: "/cli" },
           { text: "MCP server", link: "/mcp" },
           { text: "Desktop GUI", link: "/gui" },

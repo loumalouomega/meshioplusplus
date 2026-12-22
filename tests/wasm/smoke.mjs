@@ -6033,6 +6033,28 @@ step('geodesicDistance from a cube corner', () => {
     assert.throws(() => m.geodesicDistance(cubeSurface, []));
 });
 
+step('intrinsicDelaunay flips the long edge of a kite', () => {
+    // Two obtuse triangles across their long edge.
+    const kite = {
+        points: new Float64Array([-1, 0, 0, 1, 0, 0, 0, 0.1, 0, 0, -0.1, 0]),
+        dim: 3,
+        cells: [{ type: 'triangle', data: new Int32Array([0, 1, 2, 1, 0, 3]), nodesPerCell: 3 }],
+        point_data: {},
+        cell_data: {},
+        field_data: {},
+    };
+    const r = m.intrinsicDelaunay(kite);
+    assert.equal(r.numFlips, 1);
+    assert.equal(r.numNegativeBefore, 1);
+    assert.equal(r.numNegativeAfter, 0);
+    assert.ok(r.converged);
+    const op = m.meshOperator(kite, { intrinsicDelaunay: true });
+    assert.deepEqual(op.values, r.laplacian.values);
+    assert.throws(() => m.meshOperator(kite, { kind: 'gradient', intrinsicDelaunay: true }));
+    const d = m.geodesicDistance(cubeSurface, 0, { intrinsicDelaunay: true });
+    assert.ok(d.converged && d.maxDistance > 1.8 && d.maxDistance < 2.6);
+});
+
 step('parameterize a closed cube', () => {
     const r = m.parameterize(cubeSurface);
     assert.ok(r.numCharts >= 2);

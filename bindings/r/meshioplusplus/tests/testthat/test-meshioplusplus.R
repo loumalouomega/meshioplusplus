@@ -1825,6 +1825,27 @@ test_that("feature edges, Hausdorff, region edits and periodic pairs", {
   expect_gt(gd$max_distance, 1.8)
   expect_lt(gd$max_distance, 2.6)
   expect_error(mio_geodesic_distance(m), "source")
+  gi <- mio_geodesic_distance(m, 1, intrinsic_delaunay = TRUE)
+  on.exit(mio_release(gi$mesh), add = TRUE)
+  expect_true(gi$converged)
+  expect_gt(gi$max_distance, 1.8)
+  expect_lt(gi$max_distance, 2.6)
+
+  # Two obtuse triangles across their long edge: one flip clears the negative weight.
+  kite <- mio_mesh()
+  on.exit(mio_release(kite), add = TRUE)
+  mio_set_points(kite, matrix(c(-1, 0, 0, 1, 0, 0, 0, 0.1, 0, 0, -0.1, 0), nrow = 3))
+  mio_add_cell_block(kite, "triangle", matrix(c(1, 2, 3, 2, 1, 4), nrow = 3))
+  idt <- mio_intrinsic_delaunay(kite)
+  expect_equal(idt$num_flips, 1)
+  expect_equal(idt$num_negative_before, 1)
+  expect_equal(idt$num_negative_after, 0)
+  expect_true(idt$converged)
+  expect_equal(sum(idt$mass$values), 0.2)
+  op <- mio_mesh_operator(kite, intrinsic_delaunay = TRUE)
+  expect_equal(op$values, idt$laplacian$values)
+  expect_error(mio_mesh_operator(kite, "gradient", intrinsic_delaunay = TRUE))
+  expect_error(mio_intrinsic_delaunay(kite, max_flips = -1))
 
   # A UV atlas of the closed cube: several charts, nothing flipped.
   pa <- mio_parameterize(m)

@@ -2307,13 +2307,15 @@ static mxArray *O_mio_morph(const mxArray **a) {
     return mio_o_struct(6, keys, values);
 }
 
-/* laplacian_eigenmodes(mesh, num_modes, tolerance, max_iterations) */
+/* laplacian_eigenmodes(mesh, num_modes, tolerance, max_iterations,
+ *                      intrinsic_delaunay) */
 static mxArray *O_mio_laplacian_eigenmodes(const mxArray **a) {
     mio_eigenmode_opts opts;
     mio_eigenmode_opts_init(&opts);
     opts.num_modes = (int64_t)mio_o_double(a[1], "num_modes");
     opts.tolerance = mio_o_double(a[2], "tolerance");
     opts.max_iterations = (int64_t)mio_o_double(a[3], "max_iterations");
+    opts.intrinsic_delaunay = mio_o_bool(a[4], "intrinsic_delaunay") ? 1 : 0;
     mio_eigenmode_report rep;
     mio_mesh *out = mio_laplacian_eigenmodes(mio_o_mesh(a[0]), &opts, &rep);
     if (out == NULL) mio_o_fail("laplacian_eigenmodes");
@@ -2356,9 +2358,51 @@ static mxArray* mio_o_unpack_sparse_op(mio_sparse_operator* op, const char* who)
 }
 
 static mxArray* O_mio_mesh_operator(const mxArray** a) {
-    mio_sparse_operator* op =
-        mio_mesh_operator(mio_o_mesh(a[0]), (int32_t)mio_o_double(a[1], "kind"));
+    mio_mesh_operator_opts opts;
+    mio_mesh_operator_opts_init(&opts);
+    opts.kind = (int32_t)mio_o_double(a[1], "kind");
+    opts.intrinsic_delaunay = mio_o_bool(a[2], "intrinsic_delaunay") ? 1 : 0;
+    mio_sparse_operator* op = opts.intrinsic_delaunay
+                                  ? mio_mesh_operator_ex(mio_o_mesh(a[0]), &opts)
+                                  : mio_mesh_operator(mio_o_mesh(a[0]), opts.kind);
     return mio_o_unpack_sparse_op(op, "mesh_operator");
+}
+
+/* intrinsic_delaunay(mesh, max_flips) */
+// NOLINTNEXTLINE(misc-use-anonymous-namespace,readability-identifier-naming): a C source
+static mxArray* O_mio_intrinsic_delaunay(const mxArray** a) {
+    mio_intrinsic_delaunay_opts opts;
+    mio_intrinsic_delaunay_opts_init(&opts);
+    opts.max_flips = (int64_t)mio_o_double(a[1], "max_flips");
+    mio_intrinsic_delaunay_report rep;
+    mio_sparse_operator *k = NULL, *m = NULL;
+    if (mio_intrinsic_delaunay(mio_o_mesh(a[0]), &opts, &k, &m, &rep) != MIO_OK)
+        mio_o_fail("intrinsic_delaunay");
+    const char* keys[] = {"laplacian",
+                          "mass",
+                          "num_flips",
+                          "num_interior_edges",
+                          "num_boundary_edges",
+                          "num_fixed_edges",
+                          "num_negative_before",
+                          "num_negative_after",
+                          "min_cotan_weight_before",
+                          "min_cotan_weight_after",
+                          "num_degenerate",
+                          "converged"};
+    mxArray* values[] = {mio_o_unpack_sparse_op(k, "intrinsic_delaunay"),
+                         mio_o_unpack_sparse_op(m, "intrinsic_delaunay"),
+                         mio_o_scalar((double)rep.num_flips),
+                         mio_o_scalar((double)rep.num_interior_edges),
+                         mio_o_scalar((double)rep.num_boundary_edges),
+                         mio_o_scalar((double)rep.num_fixed_edges),
+                         mio_o_scalar((double)rep.num_negative_before),
+                         mio_o_scalar((double)rep.num_negative_after),
+                         mio_o_scalar(rep.min_cotan_weight_before),
+                         mio_o_scalar(rep.min_cotan_weight_after),
+                         mio_o_scalar((double)rep.num_degenerate),
+                         mio_o_logical(rep.converged != 0)};
+    return mio_o_struct(12, keys, values);
 }
 
 static mxArray* O_mio_smooth_field(const mxArray** a) {
@@ -2697,7 +2741,7 @@ static mxArray *O_mio_convert_coordinates(const mxArray **a) {
 }
 
 /* geodesic_distance(mesh, sources, source_region, time_factor, tolerance,
- *                   max_iterations) */
+ *                   max_iterations, intrinsic_delaunay) */
 static mxArray *O_mio_geodesic_distance(const mxArray **a) {
     mio_geodesic_opts opts;
     mio_geodesic_report report;
@@ -2709,6 +2753,7 @@ static mxArray *O_mio_geodesic_distance(const mxArray **a) {
     opts.time_factor = mio_o_double(a[3], "time_factor");
     opts.tolerance = mio_o_double(a[4], "tolerance");
     opts.max_iterations = (int64_t)mio_o_double(a[5], "max_iterations");
+    opts.intrinsic_delaunay = mio_o_bool(a[6], "intrinsic_delaunay") ? 1 : 0;
     mio_mesh *out = mio_geodesic_distance(mio_o_mesh(a[0]), &opts, &report);
     if (out == NULL) mio_o_fail("geodesic_distance");
     const char *names[] = {"mesh",         "num_sources", "num_unreached",
@@ -2822,8 +2867,9 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_prepare_metric, 8),
     MIO_O_ENTRY(mio_untangle, 5),
     MIO_O_ENTRY(mio_morph, 7),
-    MIO_O_ENTRY(mio_laplacian_eigenmodes, 4),
-    MIO_O_ENTRY(mio_mesh_operator, 2),
+    MIO_O_ENTRY(mio_laplacian_eigenmodes, 5),
+    MIO_O_ENTRY(mio_mesh_operator, 3),
+    MIO_O_ENTRY(mio_intrinsic_delaunay, 2),
     MIO_O_ENTRY(mio_smooth_field, 6),
     MIO_O_ENTRY(mio_streamlines, 9),
     MIO_O_ENTRY(mio_transfer_operator, 6),
@@ -2837,7 +2883,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_convex_hull, 2),
     MIO_O_ENTRY(mio_delaunay_2d, 1),
     MIO_O_ENTRY(mio_convert_coordinates, 8),
-    MIO_O_ENTRY(mio_geodesic_distance, 6),
+    MIO_O_ENTRY(mio_geodesic_distance, 7),
     MIO_O_ENTRY(mio_parameterize, 4),
 };
 

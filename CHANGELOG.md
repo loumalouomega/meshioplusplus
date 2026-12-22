@@ -11,6 +11,12 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **Breaking:** The C++ ABI moves from 49 to 50: `MeshOperatorOptions`, `GeodesicOptions`, `EigenmodeOptions` and `SpectralDescriptorsOptions` append `mIntrinsicDelaunay`. Rebuild C++ consumers. C struct sizes, defaults and default outputs are unchanged.
+- **Added:** [`intrinsic_delaunay`](doc/intrinsic_delaunay.md) returns the cotangent Laplacian and lumped mass of a triangle surface over its intrinsic Delaunay triangulation, so needle and cap triangles leave no negative weight on an interior edge. No point moves. `mesh_operator`, `geodesic_distance`, `laplacian_eigenmodes` and `spectral_descriptors` take it as `intrinsic_delaunay=True` (off by default). On a needle-meshed cylinder, the mean geodesic error falls from 25% to 1.7%, that of well-shaped triangles on the same points. Available in Python, C++, C, Fortran, Julia, R, Octave, Rust, WebAssembly and MCP (roadmap 17.1).
+- **Fixed:** Julia's `mesh_operator` threw `unknown kind` for every kind.
+- **Fixed:** the C++ core builds again with the KRATOS mesh backend: the `.vtpd` writer copied a mesh, which that backend does not allow.
+- **Fixed:** writing a `.vtpd` raised `TypeError` whenever the C++ core could not write it, as on a build without zlib.
+- **Fixed:** R's `mio_fit_cad` left one object on R's protection stack on every call, with a `stack imbalance` warning.
 - The [desktop GUI](doc/gui.md) now compares fields across units and local axes, follows remeshed restarts, integrates section loads and reports grid convergence. Review packages preserve evidence for comparison after a rerun.
 - Drag path and flow seeds, inspect modal and frequency responses, preview signal edits, link history plots and resume verified presentation frames.
 - Preview extension contributions, reopen projects without optional integrations and replay offline tutorials with recorded CalculiX results. Release jobs now check downloaded desktop archives on fresh runners.

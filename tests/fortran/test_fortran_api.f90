@@ -3114,7 +3114,11 @@ contains
         integer(int64), allocatable :: s_ids(:), m_ids(:)
         integer(int64), allocatable :: g_ptr(:), g_idx(:)
         integer(int64) :: g_nv, g_ne, g_md
-        type(mio_mesh) :: square, dist, atlas
+        type(mio_mesh) :: square, dist, atlas, kite
+        type(mio_intrinsic_delaunay_report) :: k_rep
+        integer(int64), allocatable :: k_ptr(:), k_col(:)
+        real(real64), allocatable :: k_val(:), k_val2(:), k_mass(:)
+        integer(int64) :: k_rows, k_cols
         real(real64) :: g_far, p_stretch
         integer(int64) :: p_charts, p_flipped
         real(real64) :: g_matrix(4, 4)
@@ -3560,6 +3564,29 @@ contains
         call dist%free()
         dist = square%geodesic_distance(stat=ierr)
         call check(ierr /= 0, 'geodesic_distance needs a source')
+        dist = square%geodesic_distance(sources=[1_int64], max_distance=g_far, &
+                                        stat=ierr, intrinsic_delaunay=.true.)
+        call check(ierr == 0 .and. abs(g_far - sqrt(2.0_real64)) < 0.3_real64, &
+                   'geodesic_distance over the intrinsic triangulation')
+        call dist%free()
+        ! Two obtuse triangles across their long edge: one flip clears the negative weight.
+        call kite%create()
+        call kite%set_points(reshape([-1.0_real64, 0.0_real64, 0.0_real64, &
+                                      1.0_real64, 0.0_real64, 0.0_real64, &
+                                      0.0_real64, 0.1_real64, 0.0_real64, &
+                                      0.0_real64, -0.1_real64, 0.0_real64], [3, 4]))
+        call kite%add_cell_block('triangle', reshape([1_int64, 2_int64, 3_int64, &
+                                                      2_int64, 1_int64, 4_int64], [3, 2]))
+        call mio_intrinsic_delaunay(kite, k_ptr, k_col, k_val, k_mass, report=k_rep, stat=ierr)
+        call check(ierr == 0 .and. k_rep%num_flips == 1 .and. k_rep%num_negative_before == 1 &
+                   .and. k_rep%num_negative_after == 0, 'intrinsic_delaunay flipped the long edge')
+        call check(abs(sum(k_mass) - 0.2_real64) < 1.0e-12_real64, 'the mass sums to the area')
+        call mio_mesh_operator(kite, 0, k_rows, k_cols, k_ptr, k_col, k_val2, stat=ierr, &
+                               intrinsic_delaunay=.true.)
+        call check(ierr == 0 .and. all(k_val2 == k_val), 'mesh_operator takes the same flag')
+        call mio_intrinsic_delaunay(kite, k_ptr, k_col, k_val, k_mass, max_flips=-1_int64, stat=ierr)
+        call check(ierr /= 0, 'intrinsic_delaunay refuses a negative cap')
+        call kite%free()
         ! Parameterize the two triangles: one flat chart, nothing flipped.
         atlas = square%parameterize(num_charts=p_charts, num_flipped=p_flipped, &
                                     stretch=p_stretch, stat=ierr)

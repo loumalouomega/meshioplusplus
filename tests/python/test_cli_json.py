@@ -1129,6 +1129,18 @@ WRITING = [
         ],
     ),
     (
+        "geodesic-intrinsic",
+        lambda f, out: [
+            "geodesic",
+            f["sphere_a"],
+            out + ".vtu",
+            "--source",
+            "0",
+            "--intrinsic-delaunay",
+            "--json",
+        ],
+    ),
+    (
         "parameterize",
         lambda f, out: [
             "parameterize",

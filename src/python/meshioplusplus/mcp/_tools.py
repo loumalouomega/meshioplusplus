@@ -4944,6 +4944,7 @@ def tool_laplacian_eigenmodes(
     max_iterations=0,
     input_format=None,
     output_format=None,
+    intrinsic_delaunay=False,
 ):
     """The lowest eigenpairs of a surface's Laplace-Beltrami operator."""
     mesh = _load(input_path, input_format)
@@ -4952,6 +4953,7 @@ def tool_laplacian_eigenmodes(
         int(num_modes),
         tolerance=float(tolerance),
         max_iterations=int(max_iterations),
+        intrinsic_delaunay=bool(intrinsic_delaunay),
         return_report=True,
     )
     return _result(
@@ -5302,14 +5304,38 @@ def tool_streamlines(
     )
 
 
-def tool_mesh_operator(input_path, output_path, kind="laplacian", file_format=None):
+def tool_intrinsic_delaunay(input_path, output_path, max_flips=0, file_format=None):
+    """The cotangent Laplacian and lumped mass over a surface's intrinsic Delaunay
+    triangulation, in an .npz file."""
+    from .._intrinsic_delaunay import intrinsic_delaunay, save_npz
+
+    mesh = _load(input_path, file_format, readonly=True)
+    laplacian, mass, report = intrinsic_delaunay(
+        mesh, max_flips=int(max_flips), sparse=False, return_report=True
+    )
+    resolved_out = _resolve(output_path, for_write=True)
+    save_npz(resolved_out, laplacian, mass, report)
+    return _json_safe({"output": str(resolved_out), **report})
+
+
+def tool_mesh_operator(
+    input_path,
+    output_path,
+    kind="laplacian",
+    file_format=None,
+    intrinsic_delaunay=False,
+):
     """Export a P1 operator of a triangle surface (laplacian, mass_lumped,
     mass_consistent, gradient) as a sparse matrix in an .npz file."""
     from .._mesh_operator import mesh_operator
 
     mesh = _load(input_path, file_format, readonly=True)
     (indptr, indices, values, shape), report = mesh_operator(
-        mesh, kind, sparse=False, return_report=True
+        mesh,
+        kind,
+        intrinsic_delaunay=bool(intrinsic_delaunay),
+        sparse=False,
+        return_report=True,
     )
     resolved_out = _resolve(output_path, for_write=True)
     np.savez(
@@ -5344,6 +5370,7 @@ def tool_spectral_descriptors(
     output_name="",
     input_format=None,
     output_format=None,
+    intrinsic_delaunay=False,
 ):
     """Compute HKS or WKS spectral shape descriptors on a triangle surface."""
     from .._spectral_descriptors import spectral_descriptors
@@ -5360,6 +5387,7 @@ def tool_spectral_descriptors(
         tolerance=tolerance,
         max_iterations=max_iterations,
         output=output_name,
+        intrinsic_delaunay=bool(intrinsic_delaunay),
         return_report=True,
     )
     return _result(
@@ -5785,6 +5813,7 @@ def tool_geodesic_distance(
     time_factor=1.0,
     tolerance=1e-10,
     max_iterations=0,
+    intrinsic_delaunay=False,
 ):
     """The distance along a triangle surface from source points to every
     point, by the heat method; writes point_data geodesic:distance."""
@@ -5796,6 +5825,7 @@ def tool_geodesic_distance(
         time_factor=time_factor,
         tolerance=tolerance,
         max_iterations=max_iterations,
+        intrinsic_delaunay=bool(intrinsic_delaunay),
         return_report=True,
     )
     return _result(
@@ -8891,6 +8921,14 @@ TOOL_REGISTRY = OrderedDict(
         (
             "smooth_field",
             {"fn": tool_smooth_field, "wraps": ("smooth_field",), "gated": None},
+        ),
+        (
+            "intrinsic_delaunay",
+            {
+                "fn": tool_intrinsic_delaunay,
+                "wraps": ("intrinsic_delaunay",),
+                "gated": None,
+            },
         ),
         (
             "mesh_operator",

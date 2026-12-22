@@ -2535,6 +2535,20 @@ def test_geodesic_distance_tool(tmp_path):
         _tools.tool_geodesic_distance(src, str(tmp_path / "e.vtu"))
 
 
+def test_intrinsic_delaunay_tool(tmp_path):
+    src, npz = str(tmp_path / "s.vtu"), str(tmp_path / "k.npz")
+    kite = np.array([[-1.0, 0, 0], [1, 0, 0], [0, 0.1, 0], [0, -0.1, 0]])
+    tris = np.array([[0, 1, 2], [1, 0, 3]])
+    meshioplusplus.write(src, meshioplusplus.Mesh(kite, [("triangle", tris)]))
+    out = _dump(_tools.tool_intrinsic_delaunay(src, npz))
+    assert out["num_flips"] == 1 and out["num_negative_before"] == 1
+    assert out["num_negative_after"] == 0 and out["converged"]
+    values = np.load(npz)["laplacian_values"]
+    op = str(tmp_path / "op.npz")
+    _dump(_tools.tool_mesh_operator(src, op, intrinsic_delaunay=True))
+    np.testing.assert_array_equal(np.load(op)["values"], values)
+
+
 def test_parameterize_tool(tmp_path):
     src = str(tmp_path / "s.vtu")
     meshioplusplus.write(src, meshioplusplus.icosa_sphere(subdivisions=2))

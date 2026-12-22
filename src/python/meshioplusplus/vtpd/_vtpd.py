@@ -106,7 +106,7 @@ def _split_by_partition(mesh):
     ]
 
 
-def write(filename, mesh, binary=True, compression="zlib"):
+def write(filename, mesh, binary=True, compression="zlib", header_type=None):
     from .. import vtu as vtu_pkg
 
     filename = str(filename)
@@ -125,7 +125,13 @@ def write(filename, mesh, binary=True, compression="zlib"):
     for pid, piece in pieces:
         rel = f"{stem}/part_{pid}.vtu"
         abs_piece = os.path.join(parent, rel)
-        vtu_pkg.write(abs_piece, piece, binary=binary, compression=compression)
+        vtu_pkg.write(
+            abs_piece,
+            piece,
+            binary=binary,
+            compression=compression,
+            header_type=header_type,
+        )
         lines.append(f'    <DataSet index="{pid}" file={quoteattr(rel)}/>')
     lines.append("  </vtkPartitionedDataSet>")
     lines.append("</VTKFile>")

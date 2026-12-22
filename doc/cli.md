@@ -2535,6 +2535,7 @@ meshioplusplus eigenmodes [options] INFILE OUTFILE
 | `--num-modes N` (`-k`) | Eigenpairs wanted (default `10`) |
 | `--tolerance T` | Relative residual every pair must reach (default `1e-8`) |
 | `--max-iterations N` | Block iterations at most (default `0`: 300) |
+| `--intrinsic-delaunay` | Solve on the [intrinsic Delaunay triangulation](/intrinsic_delaunay), for needle triangles |
 | `--json` | Emit the report: `output`, `eigenvalues`, `iterations`, `max_residual`, `converged`, `num_degenerate` |
 | `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
 
@@ -2543,6 +2544,28 @@ Both CLIs print the same JSON.
 ```sh
 meshioplusplus eigenmodes skin.stl modes.vtu -k 16
 meshioplusplus eigenmodes skin.stl modes.vtu -k 32 --json
+```
+
+---
+
+## meshioplusplus intrinsic-delaunay
+
+The cotangent Laplacian and lumped mass of a triangle surface over its intrinsic Delaunay triangulation, as an `.npz` file (see [intrinsic Delaunay](/intrinsic_delaunay)). Python CLI only.
+
+```
+meshioplusplus intrinsic-delaunay [options] INFILE OUTFILE
+```
+
+| Option | Description |
+|--------|-------------|
+| `--max-flips N` | The flip cap (default `0`: automatic) |
+| `--json` | Emit the report: `output`, `num_flips`, `num_interior_edges`, `num_boundary_edges`, `num_fixed_edges`, `num_negative_before`, `num_negative_after`, `min_cotan_weight_before`, `min_cotan_weight_after`, `num_degenerate`, `converged`, `warnings` |
+| `--input-format` (`-i`) | Force the input format |
+
+The file holds `laplacian_*` and `mass_*` (`indptr`, `indices`, `values`, `shape`), `triangles` and `edge_lengths`.
+
+```sh
+meshioplusplus intrinsic-delaunay skin.stl laplacian.npz --json
 ```
 
 ---
@@ -2587,6 +2610,7 @@ meshioplusplus geodesic [options] INFILE OUTFILE
 | `--time-factor F` | Heat time `F h^2`, `h` the mean edge length (default `1`) |
 | `--tolerance T` | Relative tolerance of both solves (default `1e-10`) |
 | `--max-iterations N` | Iteration cap of each solve (default `0`: automatic) |
+| `--intrinsic-delaunay` | Solve on the [intrinsic Delaunay triangulation](/intrinsic_delaunay), for needle triangles |
 | `--json` | Emit the report: `output`, `num_sources`, `num_unreached`, `num_degenerate`, `max_distance`, `time_step`, `heat_iterations`, `poisson_iterations`, `converged` |
 | `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
 

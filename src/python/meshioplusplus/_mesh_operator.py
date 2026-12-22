@@ -20,7 +20,32 @@ __all__ = ["mesh_operator", "OPERATORS"]
 OPERATORS = ("laplacian", "mass_lumped", "mass_consistent", "gradient")
 
 
-def mesh_operator(mesh, kind="laplacian", *, sparse=None, return_report=False):
+def _as_matrix(res, sparse):
+    """The core's compressed rows as ``sparse`` asks (see ``mesh_operator``)."""
+    shape = (int(res["rows"]), int(res["cols"]))
+    indptr, indices, values = res["indptr"], res["indices"], res["values"]
+    if sparse is None:
+        try:
+            import scipy.sparse  # noqa: F401
+
+            sparse = True
+        except ImportError:
+            sparse = False
+    if sparse:
+        from scipy.sparse import csr_matrix
+
+        return csr_matrix((values, indices, indptr), shape=shape)
+    return np.asarray(indptr), np.asarray(indices), np.asarray(values), shape
+
+
+def mesh_operator(
+    mesh,
+    kind="laplacian",
+    *,
+    intrinsic_delaunay=False,
+    sparse=None,
+    return_report=False,
+):
     """A P1 operator of a triangle surface as a compressed-row matrix.
 
     ``kind`` is one of ``"laplacian"`` (the cotangent stiffness: symmetric,
@@ -31,6 +56,9 @@ def mesh_operator(mesh, kind="laplacian", *, sparse=None, return_report=False):
     gradient on triangle ``t``, ``T`` the triangles of the ``triangle`` blocks
     in input order; the rows of a zero-area triangle are empty).
 
+    :param intrinsic_delaunay: assemble on the surface's intrinsic Delaunay
+        triangulation (``intrinsic_delaunay``): interior edges get non-negative
+        weights and no point moves. Not for ``"gradient"`` or tetrahedra.
     :param sparse: ``True`` returns a ``scipy.sparse.csr_matrix`` (an
         ``ImportError`` without scipy), ``False`` the tuple ``(indptr, indices,
         values, shape)``, and ``None`` (default) the matrix when scipy imports
@@ -56,26 +84,7 @@ def mesh_operator(mesh, kind="laplacian", *, sparse=None, return_report=False):
             "pure-numpy fallback -- install a build with the compiled "
             "meshioplusplus._core extension"
         )
-    res = _core.mesh_operator(mesh, OPERATORS.index(kind))
-    shape = (int(res["rows"]), int(res["cols"]))
-    indptr, indices, values = res["indptr"], res["indices"], res["values"]
-    if sparse is None:
-        try:
-            import scipy.sparse  # noqa: F401
-
-            sparse = True
-        except ImportError:
-            sparse = False
-    if sparse:
-        from scipy.sparse import csr_matrix
-
-        matrix = csr_matrix((values, indices, indptr), shape=shape)
-    else:
-        matrix = (
-            np.asarray(indptr),
-            np.asarray(indices),
-            np.asarray(values),
-            shape,
-        )
+    res = _core.mesh_operator(mesh, OPERATORS.index(kind), bool(intrinsic_delaunay))
+    matrix = _as_matrix(res, sparse)
     report = {"num_degenerate": int(res["num_degenerate"])}
     return (matrix, report) if return_report else matrix

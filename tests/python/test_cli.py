@@ -1530,13 +1530,18 @@ def test_native_tetrahedralize_and_boundary_layer_when_available(tmp_path):
         capture_output=True,
         text=True,
     )
-    if result.returncode != 0:
-        assert "MESHIOPLUSPLUS_WITH_NETGEN" in result.stderr, result.stderr
-        return
+    assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
-    assert report["boundary_preserved"] and report["num_regions"] == 1
-    if meshioplusplus.has_netgen():
+    assert report["num_regions"] == 1 and report["num_tetrahedra"] > 0
+    # The default backend is Netgen when the binary has it, else the octree route,
+    # which fits the boundary and says so.
+    assert report["backend"] in ("netgen", "octree")
+    assert report["boundary_preserved"] == (report["backend"] == "netgen")
+    if report["backend"] == "octree":
+        assert any("MESHIOPLUSPLUS_WITH_NETGEN" in w for w in report["warnings"])
+    if meshioplusplus.has_netgen() == (report["backend"] == "netgen"):
         _, py = meshioplusplus.tetrahedralize(
             meshioplusplus.read(skin), max_size=0.3, return_report=True
         )
+        assert report["backend"] == py["backend"]
         assert report["num_tetrahedra"] == py["num_tetrahedra"]

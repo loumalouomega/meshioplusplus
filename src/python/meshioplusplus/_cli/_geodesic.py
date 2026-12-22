@@ -36,6 +36,11 @@ def add_args(parser):
     )
     parser.add_argument("--tolerance", type=float, default=1e-10)
     parser.add_argument("--max-iterations", type=int, default=0)
+    parser.add_argument(
+        "--intrinsic-delaunay",
+        action="store_true",
+        help="solve on the intrinsic Delaunay triangulation (needle triangles)",
+    )
     parser.add_argument("--json", action="store_true", help="emit the report as JSON")
 
 
@@ -54,6 +59,7 @@ def geodesic_cmd(args):
         time_factor=args.time_factor,
         tolerance=args.tolerance,
         max_iterations=args.max_iterations,
+        intrinsic_delaunay=args.intrinsic_delaunay,
         return_report=True,
     )
     write(args.outfile, out, file_format=args.output_format)

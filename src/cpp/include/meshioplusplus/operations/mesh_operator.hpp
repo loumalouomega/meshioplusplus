@@ -67,6 +67,11 @@ enum class MeshOperatorKind : std::int32_t {
 /// What `mesh_operator` builds.
 struct MeshOperatorOptions {
     MeshOperatorKind mKind = MeshOperatorKind::Laplacian;
+    /// Assemble the Laplacian and the masses on the intrinsic Delaunay
+    /// triangulation of the surface (`operations/intrinsic_delaunay.hpp`):
+    /// interior edges get non-negative weights and no point moves. Refused with
+    /// `Gradient` and on tetrahedra.
+    bool mIntrinsicDelaunay = false;
 };
 
 /// A compressed-row sparse matrix.

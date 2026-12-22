@@ -246,6 +246,7 @@ if TYPE_CHECKING:
         write_parquet,
     )
     from ._interpolate import interpolate
+    from ._intrinsic_delaunay import intrinsic_delaunay
     from ._ip_ops import ip_to_cells, ip_to_points, points_to_ip
     from ._isosurface import isosurface
     from ._mass_properties import mass_properties
@@ -448,6 +449,7 @@ _LAZY_ATTRS = {
     "geodesic_distance": "_geodesic",
     "streamlines": "_streamlines",
     "data_statistics": "_data_statistics",
+    "intrinsic_delaunay": "_intrinsic_delaunay",
     "mesh_operator": "_mesh_operator",
     "smooth_field": "_smooth_field",
     "spectral_descriptors": "_spectral_descriptors",
@@ -960,6 +962,7 @@ __all__ = [
     "geodesic_distance",
     "streamlines",
     "data_statistics",
+    "intrinsic_delaunay",
     "mesh_operator",
     "smooth_field",
     "spectral_descriptors",

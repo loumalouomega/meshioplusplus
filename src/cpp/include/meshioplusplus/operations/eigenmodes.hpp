@@ -68,6 +68,9 @@ struct EigenmodeOptions {
     double mTolerance = 1e-8;
     /// Block iterations at most; 0 takes 300.
     std::int64_t mMaxIterations = 0;
+    /// Solve on the intrinsic Delaunay triangulation of the surface
+    /// (`operations/intrinsic_delaunay.hpp`), for needle and cap triangles.
+    bool mIntrinsicDelaunay = false;
 };
 
 /// What `laplacian_eigenmodes` found.

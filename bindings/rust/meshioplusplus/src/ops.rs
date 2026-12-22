@@ -329,3 +329,103 @@ pub fn diff(
     };
     Ok((verdict, max_abs))
 }
+
+/// A compressed-row sparse matrix with 0-based indices.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SparseOperator {
+    pub rows: i64,
+    pub cols: i64,
+    /// `rows + 1` row starts into `indices` and `values`.
+    pub indptr: Vec<i64>,
+    pub indices: Vec<i64>,
+    pub values: Vec<f64>,
+}
+
+/// Owns a `mio_sparse_operator` until it is copied out.
+struct RawOperator(NonNull<sys::mio_sparse_operator>);
+
+impl Drop for RawOperator {
+    fn drop(&mut self) {
+        unsafe { sys::mio_sparse_operator_free(self.0.as_ptr()) }
+    }
+}
+
+impl RawOperator {
+    fn new(ptr: *mut sys::mio_sparse_operator) -> Result<Self> {
+        check_ptr(ptr).map(RawOperator)
+    }
+
+    fn copy_out(&self) -> SparseOperator {
+        unsafe fn array<T: Copy>(ptr: *const T, count: i64) -> Vec<T> {
+            if ptr.is_null() || count <= 0 {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(ptr, count as usize).to_vec()
+            }
+        }
+        let op = self.0.as_ptr();
+        let mut n = 0i64;
+        unsafe {
+            let p = sys::mio_sparse_operator_indptr(op, &mut n);
+            let indptr = array(p, n);
+            let p = sys::mio_sparse_operator_indices(op, &mut n);
+            let indices = array(p, n);
+            let p = sys::mio_sparse_operator_values(op, &mut n);
+            let values = array(p, n);
+            SparseOperator {
+                rows: sys::mio_sparse_operator_rows(op),
+                cols: sys::mio_sparse_operator_cols(op),
+                indptr,
+                indices,
+                values,
+            }
+        }
+    }
+}
+
+/// A P1 finite-element operator of a triangle surface or tetrahedral mesh
+/// (`mio_mesh_operator_ex`). `intrinsic_delaunay` assembles it on the surface's
+/// intrinsic Delaunay triangulation; not for the gradient or tetrahedra.
+pub fn mesh_operator(
+    mesh: &Mesh,
+    kind: sys::mio_mesh_operator_kind,
+    intrinsic_delaunay: bool,
+) -> Result<SparseOperator> {
+    unsafe {
+        let mut opts = sys::mio_mesh_operator_opts::default();
+        sys::mio_mesh_operator_opts_init(&mut opts);
+        opts.kind = kind.0 as i32;
+        opts.intrinsic_delaunay = i32::from(intrinsic_delaunay);
+        Ok(RawOperator::new(sys::mio_mesh_operator_ex(mesh.as_ptr(), &opts))?.copy_out())
+    }
+}
+
+/// The cotangent Laplacian and lumped mass over a triangle surface's intrinsic
+/// Delaunay triangulation, with the report (`mio_intrinsic_delaunay`): every
+/// interior edge gets a non-negative weight and no point moves. `max_flips` 0
+/// picks a cap.
+pub fn intrinsic_delaunay(
+    mesh: &Mesh,
+    max_flips: i64,
+) -> Result<(
+    SparseOperator,
+    SparseOperator,
+    sys::mio_intrinsic_delaunay_report,
+)> {
+    let mut report = sys::mio_intrinsic_delaunay_report::default();
+    let (mut laplacian, mut mass) = (std::ptr::null_mut(), std::ptr::null_mut());
+    unsafe {
+        let mut opts = sys::mio_intrinsic_delaunay_opts::default();
+        sys::mio_intrinsic_delaunay_opts_init(&mut opts);
+        opts.max_flips = max_flips;
+        check_status(sys::mio_intrinsic_delaunay(
+            mesh.as_ptr(),
+            &opts,
+            &mut laplacian,
+            &mut mass,
+            &mut report,
+        ))?;
+    }
+    let (laplacian, mass) = (RawOperator::new(laplacian), RawOperator::new(mass));
+    Ok((laplacian?.copy_out(), mass?.copy_out(), report))
+}

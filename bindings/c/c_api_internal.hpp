@@ -110,6 +110,7 @@
 #include "meshioplusplus/operations/denoise_surface.hpp"
 #include "meshioplusplus/operations/evaluate_cells.hpp"
 #include "meshioplusplus/operations/fvm_quality.hpp"
+#include "meshioplusplus/operations/intrinsic_delaunay.hpp"
 #include "meshioplusplus/operations/mesh_operator.hpp"
 #include "meshioplusplus/operations/shortest_path.hpp"
 #include "meshioplusplus/operations/skeleton.hpp"

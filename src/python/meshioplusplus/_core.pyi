@@ -227,6 +227,7 @@ __all__: list[str] = [
     "openscad_available",
     "openscad_read",
     "interpolate",
+    "intrinsic_delaunay",
     "ip_read",
     "ip_to_cells",
     "ip_to_points",
@@ -1880,6 +1881,7 @@ def geodesic_distance(
     time_factor: typing.SupportsFloat | typing.SupportsIndex = 1.0,
     tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-10,
     max_iterations: typing.SupportsInt | typing.SupportsIndex = 0,
+    intrinsic_delaunay: bool = False,
 ) -> dict: ...
 def geodesic_voronoi(
     mesh: typing.Any,
@@ -2142,6 +2144,9 @@ def interpolate(
     default_value: typing.SupportsFloat | typing.SupportsIndex = 0.0,
     on_conflict: str = "error",
 ) -> typing.Any: ...
+def intrinsic_delaunay(
+    mesh: typing.Any, max_flips: typing.SupportsInt | typing.SupportsIndex = 0
+) -> dict: ...
 def ip_read(arg0: str) -> typing.Any: ...
 def ip_to_cells(
     mesh: typing.Any,
@@ -2166,6 +2171,7 @@ def laplacian_eigenmodes(
     num_modes: typing.SupportsInt | typing.SupportsIndex = 10,
     tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-08,
     max_iterations: typing.SupportsInt | typing.SupportsIndex = 0,
+    intrinsic_delaunay: bool = False,
 ) -> dict: ...
 def las_read(
     path: str,
@@ -2334,7 +2340,9 @@ def mesh_domain(
     params: dict = {},
 ) -> dict: ...
 def mesh_operator(
-    mesh: typing.Any, kind: typing.SupportsInt | typing.SupportsIndex = 0
+    mesh: typing.Any,
+    kind: typing.SupportsInt | typing.SupportsIndex = 0,
+    intrinsic_delaunay: bool = False,
 ) -> dict: ...
 def meshes_equal(
     mesh_a: typing.Any,
@@ -3232,6 +3240,7 @@ def spectral_descriptors(
     tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-08,
     max_iterations: typing.SupportsInt | typing.SupportsIndex = 0,
     output: str = "",
+    intrinsic_delaunay: bool = False,
 ) -> dict: ...
 def sphere_points(
     n: typing.SupportsInt | typing.SupportsIndex = 100,

@@ -162,6 +162,7 @@
 #include "meshioplusplus/operations/profile_solid.hpp"
 #include "meshioplusplus/operations/registration.hpp"
 #include "meshioplusplus/operations/eigenmodes.hpp"
+#include "meshioplusplus/operations/intrinsic_delaunay.hpp"
 #include "meshioplusplus/operations/mesh_operator.hpp"
 #include "meshioplusplus/operations/smooth_field.hpp"
 #include "meshioplusplus/operations/streamlines.hpp"
@@ -8423,6 +8424,8 @@ val laplacian_eigenmodes_js(const val& rMeshObj, const val& rOptions) {
             if (rOptions.hasOwnProperty("maxIterations"))
                 options.mMaxIterations =
                     static_cast<std::int64_t>(rOptions["maxIterations"].as<double>());
+            if (rOptions.hasOwnProperty("intrinsicDelaunay"))
+                options.mIntrinsicDelaunay = rOptions["intrinsicDelaunay"].as<bool>();
         }
         meshioplusplus::EigenmodeResult r =
             meshioplusplus::laplacian_eigenmodes(val_to_mesh(rMeshObj), options);
@@ -8501,8 +8504,40 @@ val mesh_operator_js(const val& rMeshObj, const val& rOptions) {
             if (rOptions.hasOwnProperty("kind"))
                 options.mKind =
                     wasm_mesh_operator_kind_from_name(rOptions["kind"].as<std::string>());
+            if (rOptions.hasOwnProperty("intrinsicDelaunay"))
+                options.mIntrinsicDelaunay = rOptions["intrinsicDelaunay"].as<bool>();
         }
         return sparse_op_to_val(meshioplusplus::mesh_operator(val_to_mesh(rMeshObj), options));
+    });
+}
+
+/**
+ * The cotangent Laplacian and lumped mass over a surface's intrinsic Delaunay
+ * triangulation. See operations/intrinsic_delaunay.hpp.
+ */
+val intrinsic_delaunay_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::IntrinsicDelaunayOptions options;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            if (rOptions.hasOwnProperty("maxFlips"))
+                options.mMaxFlips = static_cast<std::int64_t>(rOptions["maxFlips"].as<double>());
+        }
+        const meshioplusplus::IntrinsicDelaunayResult r =
+            meshioplusplus::intrinsic_delaunay(val_to_mesh(rMeshObj), options);
+        val out = val::object();
+        out.set("laplacian", sparse_op_to_val(r.mLaplacian));
+        out.set("mass", sparse_op_to_val(r.mMass));
+        out.set("numFlips", static_cast<double>(r.mNumFlips));
+        out.set("numInteriorEdges", static_cast<double>(r.mNumInteriorEdges));
+        out.set("numBoundaryEdges", static_cast<double>(r.mNumBoundaryEdges));
+        out.set("numFixedEdges", static_cast<double>(r.mNumFixedEdges));
+        out.set("numNegativeBefore", static_cast<double>(r.mNumNegativeBefore));
+        out.set("numNegativeAfter", static_cast<double>(r.mNumNegativeAfter));
+        out.set("minCotanWeightBefore", r.mMinCotanWeightBefore);
+        out.set("minCotanWeightAfter", r.mMinCotanWeightAfter);
+        out.set("numDegenerate", static_cast<double>(r.mNumDegenerate));
+        out.set("converged", r.mConverged);
+        return out;
     });
 }
 
@@ -8615,6 +8650,8 @@ val spectral_descriptors_js(const val& rMeshObj, const val& rOptions) {
             if (rOptions.hasOwnProperty("maxIterations"))
                 options.mMaxIterations =
                     static_cast<std::int64_t>(rOptions["maxIterations"].as<double>());
+            if (rOptions.hasOwnProperty("intrinsicDelaunay"))
+                options.mIntrinsicDelaunay = rOptions["intrinsicDelaunay"].as<bool>();
             if (rOptions.hasOwnProperty("output"))
                 options.mOutput = rOptions["output"].as<std::string>();
         }
@@ -9499,6 +9536,8 @@ val geodesic_distance_js(const val& rMeshObj, const val& rSources, const val& rO
             if (rOptions.hasOwnProperty("maxIterations"))
                 options.mMaxIterations =
                     static_cast<std::int64_t>(rOptions["maxIterations"].as<double>());
+            if (rOptions.hasOwnProperty("intrinsicDelaunay"))
+                options.mIntrinsicDelaunay = rOptions["intrinsicDelaunay"].as<bool>();
         }
         meshioplusplus::GeodesicResult r =
             meshioplusplus::geodesic_distance(val_to_mesh(rMeshObj), options);
@@ -12386,6 +12425,7 @@ EMSCRIPTEN_BINDINGS(meshioplusplus_wasm) {
     emscripten::function("untangle", &untangle_js);
     emscripten::function("morph", &morph_js);
     emscripten::function("laplacianEigenmodes", &laplacian_eigenmodes_js);
+    emscripten::function("intrinsicDelaunay", &intrinsic_delaunay_js);
     emscripten::function("meshOperator", &mesh_operator_js);
     emscripten::function("smoothField", &smooth_field_js);
     emscripten::function("streamlines", &streamlines_js);

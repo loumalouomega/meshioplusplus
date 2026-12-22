@@ -156,6 +156,7 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/providers.hpp"
 #include "meshioplusplus/operations/eigenmodes.hpp"
 #include "meshioplusplus/operations/geodesic.hpp"
+#include "meshioplusplus/operations/intrinsic_delaunay.hpp"
 #include "meshioplusplus/operations/mesh_operator.hpp"
 #include "meshioplusplus/operations/streamlines.hpp"
 #include "meshioplusplus/operations/parameterize.hpp"
@@ -891,9 +892,12 @@ MIO_ABI_LAYOUT(meshioplusplus::PolyToTetOptions, 1, 1);
 // the exported write_graph()/graph_summary(), and Adjacency holds two NDArrays.
 MIO_ABI_LAYOUT(meshioplusplus::GraphSummary, 24, 8);
 MIO_ABI_LAYOUT(meshioplusplus::Adjacency, 144, 8);
-MIO_ABI_LAYOUT(meshioplusplus::GeodesicOptions, 80, 8);
+// ABI 50 (roadmap 17.1): mIntrinsicDelaunay, here and in MeshOperatorOptions,
+// EigenmodeOptions and SpectralDescriptorsOptions.
+MIO_ABI_LAYOUT(meshioplusplus::GeodesicOptions, 88, 8);
+MIO_ABI_LAYOUT(meshioplusplus::IntrinsicDelaunayOptions, 8, 8);
 MIO_ABI_LAYOUT(meshioplusplus::StreamlinesOptions, 112, 8);
-MIO_ABI_LAYOUT(meshioplusplus::MeshOperatorOptions, 4, 4);
+MIO_ABI_LAYOUT(meshioplusplus::MeshOperatorOptions, 8, 4);
 // ABI 47 (roadmap 9.10.2): CoordinateOptions::mTargetCrs.
 MIO_ABI_LAYOUT(meshioplusplus::CoordinateOptions, 144, 8);
 MIO_ABI_LAYOUT(meshioplusplus::ConvexHullOptions, 4, 4);
@@ -959,7 +963,7 @@ MIO_ABI_LAYOUT(meshioplusplus::LandmarkResult, 160, 8);
 MIO_ABI_LAYOUT(meshioplusplus::AutoAlignOptions, 56, 8);
 static_assert(offsetof(meshioplusplus::AutoAlignOptions, mRegion) == 16,
               "AutoAlignOptions::mRegion moved");
-MIO_ABI_LAYOUT(meshioplusplus::EigenmodeOptions, 24, 8);
+MIO_ABI_LAYOUT(meshioplusplus::EigenmodeOptions, 32, 8);
 MIO_ABI_LAYOUT(meshioplusplus::ParameterizeOptions, 24, 8);
 MIO_ABI_LAYOUT(meshioplusplus::MorphOptions, 136, 8);
 MIO_ABI_LAYOUT(meshioplusplus::UntangleOptions, 56, 8);
@@ -977,7 +981,7 @@ MIO_ABI_LAYOUT(meshioplusplus::EvaluateCellsOptions, 80, 8);
 MIO_ABI_LAYOUT(meshioplusplus::ChangeBasisOptions, 8, 4);
 MIO_ABI_LAYOUT(meshioplusplus::CriticalPointsOptions, 64, 8);
 MIO_ABI_LAYOUT(meshioplusplus::TransferOperatorOptions, 24, 8);
-MIO_ABI_LAYOUT(meshioplusplus::SpectralDescriptorsOptions, 88, 8);
+MIO_ABI_LAYOUT(meshioplusplus::SpectralDescriptorsOptions, 96, 8);
 // merge_partitions (roadmap 10.4); the result holds a Mesh, whose size is the
 // backend's (pinned below), so only the options are pinned.
 MIO_ABI_LAYOUT(meshioplusplus::MergePartitionsOptions, 1, 1);

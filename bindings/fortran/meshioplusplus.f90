@@ -100,6 +100,7 @@ module meshioplusplus
     public :: mio_cut_level_set, mio_cut_quadrature, mio_cut_report, mio_has_cutcells
     public :: mio_cut_backend_name
     public :: mio_mesh_operator, mio_smooth_field, mio_streamlines
+    public :: mio_intrinsic_delaunay, mio_intrinsic_delaunay_report
     public :: mio_transfer_operator, mio_attach_fvm_quality
     public :: mio_has_mmg, mio_has_mmg_elas, mio_mmg_index_bits
     public :: mio_adapt, mio_mmg_report, mio_metric_from_hessian
@@ -1775,6 +1776,34 @@ module meshioplusplus
     end type
 
     !> Interop mirror of C `mio_eigenmode_opts`. Field order/types are ABI.
+    type, bind(c) :: mio_mesh_operator_opts_t
+        integer(c_int32_t) :: kind = 0_c_int32_t
+        integer(c_int32_t) :: intrinsic_delaunay = 0_c_int32_t
+        integer(c_int64_t) :: reserved(3) = 0_c_int64_t
+    end type
+
+    type, bind(c) :: mio_intrinsic_delaunay_opts_t
+        integer(c_int64_t) :: max_flips = 0_c_int64_t
+        integer(c_int64_t) :: reserved(3) = 0_c_int64_t
+    end type
+
+    !> What `mio_intrinsic_delaunay` found; the C `mio_intrinsic_delaunay_report`.
+    !> Field order/types are ABI.
+    type, bind(c) :: mio_intrinsic_delaunay_report
+        integer(c_int64_t) :: num_flips = 0_c_int64_t
+        integer(c_int64_t) :: num_interior_edges = 0_c_int64_t
+        integer(c_int64_t) :: num_boundary_edges = 0_c_int64_t
+        integer(c_int64_t) :: num_fixed_edges = 0_c_int64_t
+        integer(c_int64_t) :: num_negative_before = 0_c_int64_t
+        integer(c_int64_t) :: num_negative_after = 0_c_int64_t
+        integer(c_int64_t) :: num_degenerate = 0_c_int64_t
+        real(c_double) :: min_cotan_weight_before = 0.0_c_double
+        real(c_double) :: min_cotan_weight_after = 0.0_c_double
+        integer(c_int32_t) :: converged = 0_c_int32_t
+        integer(c_int32_t) :: reserved_pad = 0_c_int32_t
+        integer(c_int64_t) :: reserved(4) = 0_c_int64_t
+    end type
+
     type, bind(c) :: mio_smooth_field_opts_t
         type(c_ptr) :: array = c_null_ptr
         type(c_ptr) :: output = c_null_ptr
@@ -1820,7 +1849,8 @@ module meshioplusplus
         integer(c_int64_t) :: num_modes = 10
         real(c_double) :: tolerance = 1.0e-8_c_double
         integer(c_int64_t) :: max_iterations = 0
-        integer(c_int64_t) :: reserved(4) = 0
+        integer(c_int64_t) :: intrinsic_delaunay = 0
+        integer(c_int64_t) :: reserved(3) = 0
     end type
 
     !> Interop mirror of C `mio_eigenmode_report`. Field order/types are ABI.
@@ -2220,7 +2250,8 @@ module meshioplusplus
         real(c_double) :: time_factor = 1.0_c_double
         real(c_double) :: tolerance = 1.0e-10_c_double
         integer(c_int64_t) :: max_iterations = 0
-        integer(c_int64_t) :: reserved(6) = 0
+        integer(c_int64_t) :: intrinsic_delaunay = 0
+        integer(c_int64_t) :: reserved(5) = 0
     end type
 
     !> Interop mirror of C `mio_geodesic_report`. Field order/types are ABI.
@@ -5047,6 +5078,23 @@ module meshioplusplus
             type(c_ptr), value :: h
             integer(c_int32_t), value :: kind
             type(c_ptr) :: r
+        end function
+
+        function c_mio_mesh_operator_ex(h, opts) bind(c, name="mio_mesh_operator_ex") result(r)
+            import :: c_ptr, mio_mesh_operator_opts_t
+            type(c_ptr), value :: h
+            type(mio_mesh_operator_opts_t), intent(in) :: opts
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_intrinsic_delaunay(h, opts, laplacian, mass, report) &
+                bind(c, name="mio_intrinsic_delaunay") result(r)
+            import :: c_ptr, c_int, mio_intrinsic_delaunay_opts_t, mio_intrinsic_delaunay_report
+            type(c_ptr), value :: h
+            type(mio_intrinsic_delaunay_opts_t), intent(in) :: opts
+            type(c_ptr), intent(out) :: laplacian, mass
+            type(mio_intrinsic_delaunay_report), intent(out) :: report
+            integer(c_int) :: r
         end function
 
         function c_mio_smooth_field(h, opts, report) bind(c, name="mio_smooth_field") result(r)
@@ -13317,7 +13365,8 @@ contains
     !> `laplacian:eigenvalues` (read them with the field-data accessors).
     !> See doc/eigenmodes.md.
     function mesh_laplacian_eigenmodes(self, num_modes, tolerance, max_iterations, &
-                                       iterations, max_residual, converged, stat, errmsg) &
+                                       iterations, max_residual, converged, stat, errmsg, &
+                                       intrinsic_delaunay) &
             result(out)
         class(mio_mesh), intent(in) :: self
         integer, intent(in), optional :: num_modes, max_iterations
@@ -13327,6 +13376,7 @@ contains
         logical, intent(out), optional :: converged
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
+        logical, intent(in), optional :: intrinsic_delaunay
         type(mio_mesh) :: out
         type(mio_eigenmode_opts_t) :: opts
         type(mio_eigenmode_report_t) :: rep
@@ -13334,6 +13384,9 @@ contains
         if (present(num_modes)) opts%num_modes = int(num_modes, c_int64_t)
         if (present(tolerance)) opts%tolerance = real(tolerance, c_double)
         if (present(max_iterations)) opts%max_iterations = int(max_iterations, c_int64_t)
+        if (present(intrinsic_delaunay)) then
+            if (intrinsic_delaunay) opts%intrinsic_delaunay = 1_c_int64_t
+        end if
         out%handle = c_mio_laplacian_eigenmodes(self%handle, opts, rep)
         if (.not. c_associated(out%handle)) then
             call handle_failure('laplacian_eigenmodes', mio_error_message(), stat, errmsg)
@@ -14000,7 +14053,7 @@ contains
     !> no triangle, or in a piece with no source, gets NaN. See doc/geodesic.md.
     function mesh_geodesic_distance(self, sources, source_region, time_factor, tolerance, &
                                     max_iterations, num_unreached, max_distance, converged, &
-                                    stat, errmsg) result(out)
+                                    stat, errmsg, intrinsic_delaunay) result(out)
         class(mio_mesh), intent(in) :: self
         integer(int64), intent(in), optional :: sources(:)
         character(*), intent(in), optional :: source_region
@@ -14011,6 +14064,7 @@ contains
         logical, intent(out), optional :: converged
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
+        logical, intent(in), optional :: intrinsic_delaunay
         type(mio_mesh) :: out
         type(c_ptr) :: res
         type(mio_geodesic_opts_t) :: opts
@@ -14033,6 +14087,9 @@ contains
         if (present(tolerance)) opts%tolerance = real(tolerance, c_double)
         if (present(max_iterations)) opts%max_iterations = int(max_iterations, c_int64_t)
 
+        if (present(intrinsic_delaunay)) then
+            if (intrinsic_delaunay) opts%intrinsic_delaunay = 1_c_int64_t
+        end if
         res = c_mio_geodesic_distance(self%handle, opts, report)
         if (.not. c_associated(res)) then
             call handle_failure('geodesic_distance', mio_error_message(), stat, errmsg)
@@ -21840,7 +21897,11 @@ contains
         call clear_status(stat, errmsg)
     end subroutine
 
-    subroutine mio_mesh_operator(mesh, kind, nrows, ncols, indptr, indices, values, stat, errmsg)
+    !> A P1 finite-element operator as compressed rows (0-based indices).
+    !> `intrinsic_delaunay` assembles it on the surface's intrinsic Delaunay
+    !> triangulation; not for the gradient or tetrahedra.
+    subroutine mio_mesh_operator(mesh, kind, nrows, ncols, indptr, indices, values, stat, errmsg, &
+                                 intrinsic_delaunay)
         type(mio_mesh), intent(in) :: mesh
         integer, intent(in) :: kind
         integer(int64), intent(out) :: nrows, ncols
@@ -21849,8 +21910,52 @@ contains
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
         type(c_ptr) :: op
-        op = c_mio_mesh_operator(mesh%handle, int(kind, c_int32_t))
+        logical, intent(in), optional :: intrinsic_delaunay
+        type(mio_mesh_operator_opts_t) :: opts
+        opts%kind = int(kind, c_int32_t)
+        if (present(intrinsic_delaunay)) then
+            if (intrinsic_delaunay) opts%intrinsic_delaunay = 1_c_int32_t
+        end if
+        if (opts%intrinsic_delaunay /= 0) then
+            op = c_mio_mesh_operator_ex(mesh%handle, opts)
+        else
+            op = c_mio_mesh_operator(mesh%handle, opts%kind)
+        end if
         call unpack_sparse_op(op, nrows, ncols, indptr, indices, values, stat, errmsg)
+    end subroutine
+
+    !> The cotangent Laplacian of a triangle surface over its intrinsic Delaunay
+    !> triangulation, as compressed rows (0-based indices), and the lumped mass as
+    !> one value per point (0 for a point in no triangle). See
+    !> doc/intrinsic_delaunay.md.
+    subroutine mio_intrinsic_delaunay(mesh, indptr, indices, values, mass, max_flips, report, &
+                                      stat, errmsg)
+        type(mio_mesh), intent(in) :: mesh
+        integer(int64), allocatable, intent(out) :: indptr(:), indices(:)
+        real(real64), allocatable, intent(out) :: values(:), mass(:)
+        integer(int64), intent(in), optional :: max_flips
+        type(mio_intrinsic_delaunay_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_intrinsic_delaunay_opts_t) :: opts
+        type(mio_intrinsic_delaunay_report) :: rep
+        type(c_ptr) :: op_k, op_m
+        integer(int64) :: nrows, ncols, i
+        integer(int64), allocatable :: m_ptr(:), m_col(:)
+        real(real64), allocatable :: m_val(:)
+        if (present(max_flips)) opts%max_flips = int(max_flips, c_int64_t)
+        if (c_mio_intrinsic_delaunay(mesh%handle, opts, op_k, op_m, rep) /= 0) then
+            call handle_failure('mio_intrinsic_delaunay', mio_error_message(), stat, errmsg)
+            return
+        end if
+        call unpack_sparse_op(op_m, nrows, ncols, m_ptr, m_col, m_val, stat, errmsg)
+        allocate (mass(nrows))
+        mass = 0.0_real64
+        do i = 1, size(m_col, kind=int64)
+            mass(m_col(i) + 1) = m_val(i)
+        end do
+        call unpack_sparse_op(op_k, nrows, ncols, indptr, indices, values, stat, errmsg)
+        if (present(report)) report = rep
     end subroutine
 
     function mio_smooth_field(mesh, array, length, output, tolerance, max_iterations, &

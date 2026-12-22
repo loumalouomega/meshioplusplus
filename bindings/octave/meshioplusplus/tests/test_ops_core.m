@@ -642,6 +642,23 @@ function t_geodesic_etc()
     mio.add_region(m, 'corner', 'point', 1);
     gr = mio.geodesic_distance(m, 'source_region', 'corner');
     expect_equal(gr.num_sources, 1);
+    gi = mio.geodesic_distance(m, 1, 'intrinsic_delaunay', true);
+    assert(gi.converged && gi.max_distance > 1.8 && gi.max_distance < 2.6);
+
+    % Two obtuse triangles across their long edge: one flip clears the negative weight.
+    kite = mio.mesh();
+    mio.set_points(kite, [-1 0 0; 1 0 0; 0 0.1 0; 0 -0.1 0]);
+    mio.add_cell_block(kite, 'triangle', [1 2 3; 2 1 4]);
+    idt = mio.intrinsic_delaunay(kite);
+    expect_equal(idt.num_flips, 1);
+    expect_equal(idt.num_negative_before, 1);
+    expect_equal(idt.num_negative_after, 0);
+    assert(idt.converged);
+    assert(abs(sum(idt.mass.values) - 0.2) < 1e-12);
+    op = mio.mesh_operator(kite, 'intrinsic_delaunay', true);
+    expect_equal(op.values, idt.laplacian.values);
+    expect_error(@() mio.mesh_operator(kite, 'kind', 'gradient', 'intrinsic_delaunay', true));
+    expect_error(@() mio.intrinsic_delaunay(kite, 'max_flips', -1));
 
     % A UV atlas of the closed cube: several charts, nothing flipped.
     pa = mio.parameterize(m);

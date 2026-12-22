@@ -108,6 +108,7 @@ A value that comes back as a *different integer* is a silent narrowing and is a 
 | `vtkhdf` | exact int64 | exact int64 |
 | `vtm` | exact int64 | exact int64 |
 | `vtp` | exact int64 | exact int64 |
+| `vtpd` | exact int64 | exact int64 |
 | `vtu` | exact int64 | exact int64 |
 | `vtx` | not observed | not observed |
 | `wkt` | dropped | dropped |

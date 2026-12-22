@@ -5208,7 +5208,12 @@ export interface MeshioPlusPlusModule {
    */
   laplacianEigenmodes(
     mesh: Mesh,
-    options?: { numModes?: number; tolerance?: number; maxIterations?: number },
+    options?: {
+      numModes?: number;
+      tolerance?: number;
+      maxIterations?: number;
+      intrinsicDelaunay?: boolean;
+    },
   ): {
     mesh: Mesh;
     eigenvalues: number[];
@@ -5217,9 +5222,34 @@ export interface MeshioPlusPlusModule {
     converged: boolean;
   };
 
+  /**
+   * The cotangent Laplacian and lumped mass of a triangle surface over its
+   * intrinsic Delaunay triangulation: edges are flipped in the metric of their
+   * lengths alone, so every interior edge gets a non-negative weight and no
+   * point moves. See doc/intrinsic_delaunay.md.
+   * @throws {Error} on a cell type that is not a linear triangle of a surface.
+   */
+  intrinsicDelaunay(
+    mesh: Mesh,
+    options?: { maxFlips?: number },
+  ): {
+    laplacian: { rows: number; cols: number; nnz: number; indptr: number[]; indices: number[]; values: number[] };
+    mass: { rows: number; cols: number; nnz: number; indptr: number[]; indices: number[]; values: number[] };
+    numFlips: number;
+    numInteriorEdges: number;
+    numBoundaryEdges: number;
+    numFixedEdges: number;
+    numNegativeBefore: number;
+    numNegativeAfter: number;
+    minCotanWeightBefore: number;
+    minCotanWeightAfter: number;
+    numDegenerate: number;
+    converged: boolean;
+  };
+
   meshOperator(
     mesh: Mesh,
-    options?: { kind?: string },
+    options?: { kind?: string; intrinsicDelaunay?: boolean },
   ): { rows: number; cols: number; nnz: number; indptr: number[]; indices: number[]; values: number[] };
 
   smoothField(
@@ -5261,6 +5291,7 @@ export interface MeshioPlusPlusModule {
       tolerance?: number;
       maxIterations?: number;
       output?: string;
+      intrinsicDelaunay?: boolean;
     },
   ): { mesh: Mesh; numModesUsed: number; reusedEigenmodes: boolean; scales: number[] };
 
@@ -5680,6 +5711,7 @@ export interface MeshioPlusPlusModule {
       timeFactor?: number;
       tolerance?: number;
       maxIterations?: number;
+      intrinsicDelaunay?: boolean;
     },
   ): {
     mesh: Mesh;

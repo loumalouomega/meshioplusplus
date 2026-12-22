@@ -1315,6 +1315,11 @@ struct mio_streamlines_report {
     std::vector<int32_t> mEndForward;
 };
 
+static_assert(sizeof(mio_mesh_operator_opts) == 32, "mio_mesh_operator_opts size changed");
+static_assert(sizeof(mio_intrinsic_delaunay_opts) == 32,
+              "mio_intrinsic_delaunay_opts size changed");
+static_assert(sizeof(mio_intrinsic_delaunay_report) == 112,
+              "mio_intrinsic_delaunay_report size changed");
 static_assert(sizeof(mio_smooth_field_opts) == 64, "mio_smooth_field_opts size changed");
 static_assert(sizeof(mio_smooth_field_report) == 48, "mio_smooth_field_report size changed");
 static_assert(sizeof(mio_streamlines_opts) == 112, "mio_streamlines_opts size changed");
@@ -1380,6 +1385,70 @@ mio_sparse_operator* mio_mesh_operator(const mio_mesh* mesh, int32_t kind) {
         meshioplusplus::MeshOperatorOptions o;
         o.mKind = static_cast<meshioplusplus::MeshOperatorKind>(kind);
         return new mio_sparse_operator{meshioplusplus::mesh_operator(mesh->mMesh, o)};
+    });
+}
+
+void mio_mesh_operator_opts_init(mio_mesh_operator_opts* opts) {
+    if (opts)
+        *opts = mio_mesh_operator_opts{};
+}
+
+mio_sparse_operator* mio_mesh_operator_ex(const mio_mesh* mesh,
+                                          const mio_mesh_operator_opts* opts) {
+    return capi_guarded_null<mio_sparse_operator>([&]() -> mio_sparse_operator* {
+        capi_require(mesh, "meshio++: mesh is NULL");
+        meshioplusplus::MeshOperatorOptions o;
+        if (opts) {
+            o.mKind = static_cast<meshioplusplus::MeshOperatorKind>(opts->kind);
+            o.mIntrinsicDelaunay = opts->intrinsic_delaunay != 0;
+        }
+        return new mio_sparse_operator{meshioplusplus::mesh_operator(mesh->mMesh, o)};
+    });
+}
+
+void mio_intrinsic_delaunay_opts_init(mio_intrinsic_delaunay_opts* opts) {
+    if (opts)
+        *opts = mio_intrinsic_delaunay_opts{};
+}
+
+mio_status mio_intrinsic_delaunay(const mio_mesh* mesh, const mio_intrinsic_delaunay_opts* opts,
+                                  mio_sparse_operator** laplacian, mio_sparse_operator** mass,
+                                  mio_intrinsic_delaunay_report* report) {
+    if (laplacian)
+        *laplacian = nullptr;
+    if (mass)
+        *mass = nullptr;
+    return guarded([&]() -> mio_status {
+        capi_require_arg(mesh, "mesh");
+        meshioplusplus::IntrinsicDelaunayOptions o;
+        if (opts)
+            o.mMaxFlips = opts->max_flips;
+        meshioplusplus::IntrinsicDelaunayResult r =
+            meshioplusplus::intrinsic_delaunay(mesh->mMesh, o);
+        if (report) {
+            *report = mio_intrinsic_delaunay_report{};
+            report->num_flips = r.mNumFlips;
+            report->num_interior_edges = r.mNumInteriorEdges;
+            report->num_boundary_edges = r.mNumBoundaryEdges;
+            report->num_fixed_edges = r.mNumFixedEdges;
+            report->num_negative_before = r.mNumNegativeBefore;
+            report->num_negative_after = r.mNumNegativeAfter;
+            report->num_degenerate = r.mNumDegenerate;
+            report->min_cotan_weight_before = r.mMinCotanWeightBefore;
+            report->min_cotan_weight_after = r.mMinCotanWeightAfter;
+            report->converged = r.mConverged ? 1 : 0;
+        }
+        // Both handles exist before either is handed out.
+        std::unique_ptr<mio_sparse_operator> k, m;
+        if (laplacian)
+            k = std::make_unique<mio_sparse_operator>(mio_sparse_operator{std::move(r.mLaplacian)});
+        if (mass)
+            m = std::make_unique<mio_sparse_operator>(mio_sparse_operator{std::move(r.mMass)});
+        if (laplacian)
+            *laplacian = k.release();
+        if (mass)
+            *mass = m.release();
+        return MIO_OK;
     });
 }
 
@@ -1556,6 +1625,7 @@ mio_mesh* mio_spectral_descriptors(const mio_mesh* mesh, const mio_spectral_desc
         cpp.mWksVariance = o.wks_variance;
         cpp.mTolerance = o.tolerance;
         cpp.mMaxIterations = o.max_iterations;
+        cpp.mIntrinsicDelaunay = o.intrinsic_delaunay != 0;
         if (o.output)
             cpp.mOutput = o.output;
         auto r = meshioplusplus::spectral_descriptors(mesh->mMesh, cpp);

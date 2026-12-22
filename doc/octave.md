@@ -209,3 +209,7 @@ A new R entry point gets its Octave counterpart in the same change:
 ## Subdivision, units, CRS, booleans and the surface query
 
 `mio.subdivide_surface`, `mio.set_field_unit`, `mio.field_unit`, `mio.convert_units`, `mio.mesh_crs`, `mio.set_mesh_crs`, `mio.convert_coordinates_crs`, `mio.has_crs_provider`, `mio.mesh_boolean`, `mio.has_boolean_provider`, `mio.graph_partitioner_names`, `mio.undo_green_fine`, `mio.merge_partitions` ([merge partitions](/merge_partitions)), and the surface query handle `mio.surface_query` (a `mio.SurfaceQueryHandle`) with `mio.surface_query_cast_rays`, `mio.surface_query_closest_points`, `mio.surface_query_num_triangles` and `mio.surface_query_free`. `mio.refine` takes `'undo_green_first'` and `'closure', 'mixed_green'`, `mio.partition` `'connected_parts'`, `mio.convert_cells` `'order'` and `'full'`. Each ports its R counterpart. See [smooth subdivision](/subdivide_surface), [units and CRS](/units), [surface booleans](/mesh_boolean) and [the surface query](/ray_queries#surface-query).
+
+## Intrinsic Delaunay
+
+`mio.intrinsic_delaunay(mesh)` returns the cotangent Laplacian and lumped mass of a triangle surface over its [intrinsic Delaunay triangulation](./intrinsic_delaunay.md), with the flip report; `'max_flips'` caps the flips. `mio.mesh_operator`, `mio.geodesic_distance` and `mio.laplacian_eigenmodes` take `'intrinsic_delaunay', true`.

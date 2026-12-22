@@ -27,6 +27,7 @@ def spectral_descriptors(
     tolerance: float = 1e-8,
     max_iterations: int = 0,
     output: str = "",
+    intrinsic_delaunay: bool = False,
     return_report: bool = False,
 ):
     """Compute Heat Kernel Signature (HKS) or Wave Kernel Signature (WKS).
@@ -41,6 +42,8 @@ def spectral_descriptors(
     :param tolerance: eigensolver tolerance when computing eigenmodes.
     :param max_iterations: eigensolver iteration cap (0 = default).
     :param output: output point_data array name (default ``spectral:hks`` / ``spectral:wks``).
+    :param intrinsic_delaunay: compute the eigenmodes on the surface's intrinsic
+        Delaunay triangulation; attached modes are then never reused.
     :param return_report: also return ``{"scales", "num_modes_used", "reused_eigenmodes"}``.
     """
     try:
@@ -62,6 +65,7 @@ def spectral_descriptors(
         float(tolerance),
         int(max_iterations),
         str(output),
+        bool(intrinsic_delaunay),
     )
     report = {
         "scales": np.asarray(res["scales"], dtype=float),

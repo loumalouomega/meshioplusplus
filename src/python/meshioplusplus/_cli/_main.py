@@ -358,6 +358,12 @@ _VERBS = (
         "Surface distance from source points (heat method)",
     ),
     _Verb(
+        "intrinsic-delaunay",
+        "_intrinsic_delaunay",
+        "intrinsic_delaunay_cmd",
+        "Laplacian and mass over the intrinsic Delaunay triangulation of a surface",
+    ),
+    _Verb(
         "mesh-operator",
         "_mesh_operator",
         "mesh_operator_cmd",

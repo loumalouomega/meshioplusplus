@@ -2295,6 +2295,23 @@ end
     @test 1.8 < gd.max_distance < 2.6
     close(gd.mesh)
     @test_throws MeshioError geodesic_distance(cube, Int[])
+    gi = geodesic_distance(cube, [1]; intrinsic_delaunay=true)
+    @test gi.converged && 1.8 < gi.max_distance < 2.6
+    close(gi.mesh)
+
+    # Two obtuse triangles across their long edge: one flip clears the negative weight.
+    kite = Mesh()
+    set_points!(kite, Float64[-1 1 0 0; 0 0 0.1 -0.1; 0 0 0 0])
+    add_cell_block!(kite, "triangle", Int64[1 2; 2 1; 3 4])
+    idt = intrinsic_delaunay(kite)
+    @test idt.num_flips == 1 && idt.num_negative_before == 1 && idt.num_negative_after == 0
+    @test idt.converged && idt.num_boundary_edges == 4
+    @test sum(idt.mass.values) ≈ 0.2
+    @test mesh_operator(kite; intrinsic_delaunay=true).values == idt.laplacian.values
+    @test sum(mesh_operator(kite; kind=:mass_lumped).values) ≈ 0.2
+    @test_throws MeshioError mesh_operator(kite; kind=:gradient, intrinsic_delaunay=true)
+    @test_throws MeshioError intrinsic_delaunay(kite; max_flips=-1)
+    close(kite)
 
     # A UV atlas of the closed cube: several charts, nothing flipped.
     pa = parameterize(cube)

@@ -35,6 +35,8 @@ Block inverse iteration with a shift, and Rayleigh–Ritz. A block of `max(2 num
 
 Everything is deterministic: the start block is a fixed hash of the point ids, and the solves and products sum in fixed chunks. Within a repeated eigenvalue the basis returned is one of many, the same on every run, backend and thread count; compare subspaces, not columns, across meshes. There is no numpy twin (the [`geodesic_distance`](./geodesic.md) precedent).
 
+On needle and cap triangles, `intrinsic_delaunay=True` takes `K` and `M` over the surface's [intrinsic Delaunay triangulation](./intrinsic_delaunay.md), where no interior edge has a negative weight. No point moves; it is off by default.
+
 ## Scope
 
 - **The surface is the mesh's `triangle` blocks**: a volume cell is refused naming `extract_surface`, a quad or polygon naming `convert_cells(mode="simplexify")`, a higher-order cell naming `linearize`. Line and vertex blocks ride along; a point in no triangle gets `NaN` modes. A zero-area triangle adds nothing (`num_degenerate`).
@@ -49,12 +51,12 @@ Everything is deterministic: the start block is a fixed hash of the point ids, a
 
 | Surface | Call |
 | --- | --- |
-| Python | `laplacian_eigenmodes(mesh, num_modes=10, *, tolerance=1e-8, max_iterations=0, return_report=False)` |
-| Pipeline | `{"Op": "LaplacianEigenmodes", "NumModes": 10, "Tolerance": 1e-8, "MaxIterations": 0}`; counters `Iterations`, `MaxResidual`, `Converged` |
-| Both CLIs | `meshioplusplus eigenmodes IN OUT [-k N] [--tolerance T] [--max-iterations N] [--json]` |
+| Python | `laplacian_eigenmodes(mesh, num_modes=10, *, tolerance=1e-8, max_iterations=0, intrinsic_delaunay=False, return_report=False)` |
+| Pipeline | `{"Op": "LaplacianEigenmodes", "NumModes": 10, "Tolerance": 1e-8, "MaxIterations": 0, "IntrinsicDelaunay": false}`; counters `Iterations`, `MaxResidual`, `Converged` |
+| Both CLIs | `meshioplusplus eigenmodes IN OUT [-k N] [--tolerance T] [--max-iterations N] [--intrinsic-delaunay] [--json]` |
 | C | `mio_eigenmode_opts_init(&o); o.num_modes = 16; mio_mesh* out = mio_laplacian_eigenmodes(mesh, &o, &report);` |
 | Fortran | `out = m%laplacian_eigenmodes(num_modes=16, converged=ok, stat=ierr)` |
 | Julia | `r = laplacian_eigenmodes(mesh; num_modes=16)`; `r.mesh`, `r.converged` |
 | R | `r <- mio_laplacian_eigenmodes(mesh, num_modes = 16)`; `r$mesh`, `r$converged` |
-| WASM | `m.laplacianEigenmodes(mesh, {numModes, tolerance, maxIterations})` returns `{mesh, eigenvalues, iterations, maxResidual, converged}` |
+| WASM | `m.laplacianEigenmodes(mesh, {numModes, tolerance, maxIterations, intrinsicDelaunay})` returns `{mesh, eigenvalues, iterations, maxResidual, converged}` |
 | MCP | tool `laplacian_eigenmodes(input_path, output_path, num_modes, tolerance, max_iterations)` |

@@ -96,6 +96,7 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled
 | [`96_desktop_restart_envelope.ipynb`](96_desktop_restart_envelope.ipynb) | Follow a travelling pulse across an overlapping remeshed restart. Requires the `gui` extra and PyVista. |
 | [`97_desktop_section_loads.ipynb`](97_desktop_section_loads.ipynb) | Integrate a loaded bar, draw section diagrams and verify equilibrium. Requires the `gui` extra and PyVista. |
 | [`98_desktop_field_units.ipynb`](98_desktop_field_units.ipynb) | Compare a rotated stress tensor in kPa with a reference in MPa. Requires the `gui` extra and PyVista. |
+| [`99_intrinsic_delaunay.ipynb`](99_intrinsic_delaunay.ipynb) | Flip the edges of a needle-meshed cylinder in its own metric, and recover the geodesic distances and Laplacian eigenvalues of well-shaped triangles on the same points. |
 
 See [`../cpp/`](../cpp/) for the same tour written directly against the **C++ core** (no Python), running on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) Jupyter kernel.
 

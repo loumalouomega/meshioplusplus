@@ -128,7 +128,7 @@
  * supported opt-out.
  */
 
-#define MESHIOPLUSPLUS_ABI_VERSION 49  // NOLINT(modernize-macro-to-enum): public preprocessor macro
+#define MESHIOPLUSPLUS_ABI_VERSION 50  // NOLINT(modernize-macro-to-enum): public preprocessor macro
 // ===== end src/cpp/include/meshioplusplus/abi_version.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/cell_type.hpp =====
 /**
@@ -32325,6 +32325,9 @@ struct EigenmodeOptions {
     double mTolerance = 1e-8;
     /// Block iterations at most; 0 takes 300.
     std::int64_t mMaxIterations = 0;
+    /// Solve on the intrinsic Delaunay triangulation of the surface
+    /// (`operations/intrinsic_delaunay.hpp`), for needle and cap triangles.
+    bool mIntrinsicDelaunay = false;
 };
 
 /// What `laplacian_eigenmodes` found.
@@ -34897,6 +34900,10 @@ struct GeodesicOptions {
     /// Iteration cap of each solve; 0 takes twice the point count plus 10, at
     /// least 1000 (Gauss-Seidel on a tiny surface can need more than 2 n + 10).
     std::int64_t mMaxIterations = 0;
+    /// Solve on the intrinsic Delaunay triangulation of the surface
+    /// (`operations/intrinsic_delaunay.hpp`), for needle and cap triangles;
+    /// the mean edge `h` is then the intrinsic one.
+    bool mIntrinsicDelaunay = false;
 };
 
 /// What `geodesic_distance` did.
@@ -36213,6 +36220,168 @@ MESHIOPLUSPLUS_API Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, co
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/interpolate.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/mesh_operator.hpp =====
+/**
+ * @file operations/mesh_operator.hpp
+ * @brief The mesh's own finite-element operators exported as sparse matrices:
+ * the cotangent Laplacian, the lumped and the consistent mass, and the
+ * per-triangle gradient of a triangle surface (roadmap 15.2.1).
+ *
+ * The same P1 operators `geodesic_distance`, `laplacian_eigenmodes` and
+ * `sobolev_deform` solve with, returned as data so an application can build its
+ * own systems on them. Nothing is solved here and no physics is assembled.
+ *
+ * | Kind | Matrix | Shape |
+ * | --- | --- | --- |
+ * | `Laplacian` | `K_ij = ∫ ∇φ_i · ∇φ_j dA`, the cotangent stiffness: symmetric, positive
+ * semidefinite, rows summing to 0, the natural (Neumann) boundary | `n × n` | | `MassLumped` |
+ * `M_ii = Σ A_t / 3` over the triangles at `i`, diagonal | `n × n` | | `MassConsistent` | `M_ij = ∫
+ * φ_i φ_j dA`, `A_t / 12 (1 + δ_ij)` per triangle | `n × n` | | `Gradient` | row `3 t + k` is
+ * component `k` of the gradient of the P1 field on triangle `t`, so `G f` is the per-triangle
+ * gradient, laid out `(t, k)` | `3 T × n` |
+ *
+ * `n` is the point count and `T` the number of triangles of the mesh's
+ * `triangle` blocks in input order (the `Gradient` rows of a zero-area
+ * triangle are empty). The matrices are compressed rows with ascending,
+ * unique columns, built serially, so they are the same on every backend.
+ *
+ * **Scope.** The surface is the mesh's `triangle` blocks, as for
+ * `geodesic_distance`: a volume cell, a quad, a polygon or a higher-order
+ * surface cell is refused naming the operation that fixes it. Tetrahedra wait
+ * on the shared simplex kernels (roadmap 3.4.4).
+ */
+
+// System includes
+#include <cstdint>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// Which operator `mesh_operator` returns.
+enum class MeshOperatorKind : std::int32_t {
+    Laplacian = 0,
+    MassLumped = 1,
+    MassConsistent = 2,
+    Gradient = 3,
+};
+
+/// What `mesh_operator` builds.
+struct MeshOperatorOptions {
+    MeshOperatorKind mKind = MeshOperatorKind::Laplacian;
+    /// Assemble the Laplacian and the masses on the intrinsic Delaunay
+    /// triangulation of the surface (`operations/intrinsic_delaunay.hpp`):
+    /// interior edges get non-negative weights and no point moves. Refused with
+    /// `Gradient` and on tetrahedra.
+    bool mIntrinsicDelaunay = false;
+};
+
+/// A compressed-row sparse matrix.
+struct MeshOperatorResult {
+    std::int64_t mRows = 0;
+    std::int64_t mCols = 0;
+    /// `mRows + 1` row starts into `mIndices` and `mValues`.
+    std::vector<std::int64_t> mIndptr;
+    std::vector<std::int64_t> mIndices;
+    std::vector<double> mValues;
+    /// Zero-area triangles left out.
+    std::int64_t mNumDegenerate = 0;
+};
+
+/**
+ * @brief The operator of @p rOptions over the triangle surface of @p rMesh.
+ * @throws std::invalid_argument on a cell type outside the scope, a triangle
+ *         naming a point outside the mesh, no triangle or every triangle
+ *         degenerate.
+ */
+MESHIOPLUSPLUS_API MeshOperatorResult mesh_operator(const Mesh& rMesh,
+                                                    const MeshOperatorOptions& rOptions = {});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/mesh_operator.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/intrinsic_delaunay.hpp =====
+/**
+ * @file operations/intrinsic_delaunay.hpp
+ * @brief The intrinsic Delaunay triangulation of a triangle surface and the
+ * cotangent Laplacian and lumped mass over it (Bobenko and Springborn, "A
+ * discrete Laplace-Beltrami operator for simplicial surfaces", 2007; Fisher,
+ * Springborn, Schroeder and Bobenko, 2007).
+ *
+ * A needle or cap triangle gives an edge opposite two wide angles a negative
+ * cotangent weight, and the discrete maximum principle goes with it. This
+ * operation flips such edges in the metric of the edge lengths alone, as if
+ * the two triangles were unfolded into a plane, until every interior edge has
+ * a non-negative weight. The surface is the same surface: no point moves,
+ * appears or changes its number, and distances along it are unchanged. Only
+ * the triangles the operators are assembled on differ.
+ *
+ * The triangles returned are therefore not a mesh to draw: an edge is a
+ * geodesic across the input triangles, two edges may join the same two points,
+ * and an edge may join a point to itself.
+ *
+ * An edge on the boundary has one opposite angle and nothing to flip across,
+ * so its weight can stay negative; so can that of an edge of three or more
+ * triangles, or one across which a non-orientable piece cannot be oriented. A
+ * zero-area triangle is left out and counted, as everywhere. Serial and
+ * deterministic: the same on every backend.
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// How `intrinsic_delaunay` flips.
+struct IntrinsicDelaunayOptions {
+    /// The flip cap; 0 takes 10^8 plus 1000 per triangle. The flips end by
+    /// themselves; the cap is a guard.
+    std::int64_t mMaxFlips = 0;
+};
+
+/// What `intrinsic_delaunay` found.
+struct IntrinsicDelaunayResult {
+    /// The cotangent stiffness over the intrinsic triangles, `n x n`.
+    MeshOperatorResult mLaplacian;
+    /// The lumped (one-third area) mass over them, diagonal, `n x n`.
+    MeshOperatorResult mMass;
+    /// The intrinsic triangles' corners, `(T, 3)` flat.
+    std::vector<std::int64_t> mTriangles;
+    /// The length of the edge opposite each corner, `(T, 3)` flat.
+    std::vector<double> mEdgeLengths;
+    std::int64_t mNumFlips = 0;
+    /// Edges between two triangles, the ones the guarantee is about.
+    std::int64_t mNumInteriorEdges = 0;
+    std::int64_t mNumBoundaryEdges = 0;
+    /// Non-manifold edges, and those where the orientation conflicts.
+    std::int64_t mNumFixedEdges = 0;
+    /// Interior edges with a negative weight, beyond rounding.
+    std::int64_t mNumNegativeBefore = 0;
+    std::int64_t mNumNegativeAfter = 0;
+    /// The least interior weight `(cot a + cot b) / 2`.
+    double mMinCotanWeightBefore = 0.0;
+    double mMinCotanWeightAfter = 0.0;
+    /// Zero-area triangles left out.
+    std::int64_t mNumDegenerate = 0;
+    /// False when `mMaxFlips` stopped the flips.
+    bool mConverged = true;
+    std::vector<std::string> mWarnings;
+};
+
+/**
+ * @brief Flip @p rMesh's triangle surface to intrinsic Delaunay.
+ * @throws std::invalid_argument on a negative `mMaxFlips`, or a mesh
+ *         `mesh_operator` refuses as a triangle surface.
+ */
+MESHIOPLUSPLUS_API IntrinsicDelaunayResult
+intrinsic_delaunay(const Mesh& rMesh, const IntrinsicDelaunayOptions& rOptions = {});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/intrinsic_delaunay.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/ip_ops.hpp =====
 /**
  * @file operations/ip_ops.hpp
@@ -37485,81 +37654,6 @@ triangulate_polygon_2d(const std::vector<std::vector<std::array<double, 2>>>& rL
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/mesh_cad.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/operations/mesh_operator.hpp =====
-/**
- * @file operations/mesh_operator.hpp
- * @brief The mesh's own finite-element operators exported as sparse matrices:
- * the cotangent Laplacian, the lumped and the consistent mass, and the
- * per-triangle gradient of a triangle surface (roadmap 15.2.1).
- *
- * The same P1 operators `geodesic_distance`, `laplacian_eigenmodes` and
- * `sobolev_deform` solve with, returned as data so an application can build its
- * own systems on them. Nothing is solved here and no physics is assembled.
- *
- * | Kind | Matrix | Shape |
- * | --- | --- | --- |
- * | `Laplacian` | `K_ij = ∫ ∇φ_i · ∇φ_j dA`, the cotangent stiffness: symmetric, positive
- * semidefinite, rows summing to 0, the natural (Neumann) boundary | `n × n` | | `MassLumped` |
- * `M_ii = Σ A_t / 3` over the triangles at `i`, diagonal | `n × n` | | `MassConsistent` | `M_ij = ∫
- * φ_i φ_j dA`, `A_t / 12 (1 + δ_ij)` per triangle | `n × n` | | `Gradient` | row `3 t + k` is
- * component `k` of the gradient of the P1 field on triangle `t`, so `G f` is the per-triangle
- * gradient, laid out `(t, k)` | `3 T × n` |
- *
- * `n` is the point count and `T` the number of triangles of the mesh's
- * `triangle` blocks in input order (the `Gradient` rows of a zero-area
- * triangle are empty). The matrices are compressed rows with ascending,
- * unique columns, built serially, so they are the same on every backend.
- *
- * **Scope.** The surface is the mesh's `triangle` blocks, as for
- * `geodesic_distance`: a volume cell, a quad, a polygon or a higher-order
- * surface cell is refused naming the operation that fixes it. Tetrahedra wait
- * on the shared simplex kernels (roadmap 3.4.4).
- */
-
-// System includes
-#include <cstdint>
-#include <vector>
-
-// Project includes
-
-namespace meshioplusplus {
-
-/// Which operator `mesh_operator` returns.
-enum class MeshOperatorKind : std::int32_t {
-    Laplacian = 0,
-    MassLumped = 1,
-    MassConsistent = 2,
-    Gradient = 3,
-};
-
-/// What `mesh_operator` builds.
-struct MeshOperatorOptions {
-    MeshOperatorKind mKind = MeshOperatorKind::Laplacian;
-};
-
-/// A compressed-row sparse matrix.
-struct MeshOperatorResult {
-    std::int64_t mRows = 0;
-    std::int64_t mCols = 0;
-    /// `mRows + 1` row starts into `mIndices` and `mValues`.
-    std::vector<std::int64_t> mIndptr;
-    std::vector<std::int64_t> mIndices;
-    std::vector<double> mValues;
-    /// Zero-area triangles left out.
-    std::int64_t mNumDegenerate = 0;
-};
-
-/**
- * @brief The operator of @p rOptions over the triangle surface of @p rMesh.
- * @throws std::invalid_argument on a cell type outside the scope, a triangle
- *         naming a point outside the mesh, no triangle or every triangle
- *         degenerate.
- */
-MESHIOPLUSPLUS_API MeshOperatorResult mesh_operator(const Mesh& rMesh,
-                                                    const MeshOperatorOptions& rOptions = {});
-
-}  // namespace meshioplusplus
-// ===== end src/cpp/include/meshioplusplus/operations/mesh_operator.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/metric.hpp =====
 /**
  * @file operations/metric.hpp
@@ -44891,6 +44985,10 @@ struct SpectralDescriptorsOptions {
     std::int64_t mMaxIterations = 0;
     /// Output point-data array name; empty defaults to `spectral:hks` or `spectral:wks`.
     std::string mOutput;
+    /// Forwarded to `laplacian_eigenmodes`; attached eigenmodes are then computed
+    /// afresh whatever `mReuseEigenmodes` says, since nothing records which
+    /// triangulation they came from.
+    bool mIntrinsicDelaunay = false;
 };
 
 /// Result of `spectral_descriptors`.
@@ -61855,6 +61953,337 @@ inline bool resolve_ip_quadrature(const Mesh& rMesh, const std::string& rName, C
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/integration_points.hpp =====
+// ===== begin src/cpp/src/detail/sparse_solve.hpp =====
+/**
+ * @file detail/sparse_solve.hpp
+ * @brief Sparse linear algebra for the mesh operations and skin-to-CAD fits:
+ * a compressed-row matrix assembled from triplets, its product with a vector,
+ * Jacobi- and IC(0)-preconditioned conjugate gradients (with workspace reuse
+ * and multi-RHS block solves), BiCGSTAB for non-symmetric systems, and a
+ * zero-dependency RCM-ordered sparse direct LDL^T factorisation for repeated
+ * SPD solves on a fixed matrix (roadmap 5.24).
+ *
+ * A **core-private** header (the `lsq_fit.hpp` precedent): no installed header
+ * names it, and it adds nothing to the API or the ABI. Every result is the
+ * same on every backend and at every thread count: the rows of a product are
+ * independent, every dot product sums fixed chunks of `kSparseChunk` entries
+ * in parallel and then the chunk sums serially in index order
+ * (`parallel_reduce`), IC(0) and LDL^T factorisations run in deterministic order,
+ * and multi-RHS solves run independent columns without cross-column FP drift.
+ * Iteration caps are fixed, there is no randomness, and triplets with the same
+ * row and column are summed in the order they were given.
+ */
+
+// System includes
+#include <cstddef>
+#include <vector>
+
+namespace meshioplusplus {
+namespace detail {
+
+/// The entries every chunk of a deterministic dot product sums.
+inline constexpr std::size_t kSparseChunk = 4096;
+
+/// One `(row, column, value)` entry of a matrix being assembled.
+struct SparseTriplet {
+    std::size_t mRow = 0;
+    std::size_t mCol = 0;
+    double mValue = 0.0;
+};
+
+/// A compressed-row matrix: row `r`'s entries are `mCol` / `mValue` in
+/// `[mStart[r], mStart[r + 1])`, columns ascending and unique.
+struct SparseCsr {
+    std::size_t mRows = 0;
+    std::size_t mCols = 0;
+    std::vector<std::size_t> mStart;
+    std::vector<std::size_t> mCol;
+    std::vector<double> mValue;
+
+    /// The stored entries.
+    std::size_t NumNonzeros() const { return mValue.size(); }
+};
+
+/**
+ * @brief Assemble a compressed-row matrix.
+ * @param Rows, Cols the shape; every triplet must lie inside it.
+ * @param rTriplets the entries, in any order; duplicates are summed in the
+ *        order given (a stable sort by row, then column).
+ * @throws std::invalid_argument on a triplet outside the shape.
+ */
+SparseCsr csr_from_triplets(std::size_t Rows, std::size_t Cols,
+                            std::vector<SparseTriplet> rTriplets);
+
+/// `pY = A pX`, rows in parallel (each row serial, so deterministic).
+void csr_multiply(const SparseCsr& rA, const double* pX, double* pY);
+
+/// The diagonal of a square matrix (zero where none is stored).
+std::vector<double> csr_diagonal(const SparseCsr& rA);
+
+/// `sum(pA[i] * pB[i])` over fixed chunks (see the file comment).
+double sparse_dot(const double* pA, const double* pB, std::size_t N);
+
+/// How an iterative solve ended.
+struct SparseSolveReport {
+    bool mConverged = false;
+    std::size_t mIterations = 0;
+    /// The final `||b - A x|| / ||b||` (0 when `b` is zero).
+    double mRelativeResidual = 0.0;
+};
+
+/// Reusable Jacobi preconditioner and scratch vectors for repeated `csr_pcg`
+/// solves on one fixed matrix (roadmap 5.24.1).
+struct CsrPcgWorkspace {
+    std::size_t mRows = 0;
+    std::vector<double> mMinv;
+    std::vector<double> mR;
+    std::vector<double> mZ;
+    std::vector<double> mP;
+    std::vector<double> mAp;
+
+    /// Cache the inverse diagonal and size the scratch buffers for @p rA.
+    void Prepare(const SparseCsr& rA);
+};
+
+/**
+ * @brief Solve a symmetric positive definite system by conjugate gradients
+ * with a Jacobi (diagonal) preconditioner.
+ * @param rA square, symmetric positive definite.
+ * @param pB the right-hand side, `rA.mRows` entries.
+ * @param pX the start on entry (zeros is fine), the solution on exit.
+ * @param RelativeTolerance stop once `||b - A x|| <= RelativeTolerance ||b||`.
+ * @param MaxIterations the cap; 0 takes `2 * rA.mRows + 10`.
+ */
+SparseSolveReport csr_pcg(const SparseCsr& rA, const double* pB, double* pX,
+                          double RelativeTolerance = 1e-12, std::size_t MaxIterations = 0);
+
+/// `csr_pcg` reusing @p rWorkspace (bit-identical to the allocating overload).
+SparseSolveReport csr_pcg(const SparseCsr& rA, const double* pB, double* pX,
+                          CsrPcgWorkspace& rWorkspace, double RelativeTolerance = 1e-12,
+                          std::size_t MaxIterations = 0);
+
+/// Multi-RHS Jacobi-PCG on one fixed matrix @p rA, streaming @p rA once per
+/// iteration across active columns (or running independent columns in parallel
+/// when `rA.mRows` is small). Bit-identical per column to `csr_pcg`.
+std::vector<SparseSolveReport> csr_pcg_block(const SparseCsr& rA, std::size_t NumRhs,
+                                             const double* const* ppB, double* const* ppX,
+                                             CsrPcgWorkspace& rWorkspace,
+                                             double RelativeTolerance = 1e-12,
+                                             std::size_t MaxIterations = 0);
+
+/// Zero-fill incomplete Cholesky `IC(0)` preconditioner for a symmetric
+/// positive definite CSR matrix (roadmap 5.24.2). Deterministic, no external
+/// dependency; retries with diagonal shift and falls back to Jacobi if the
+/// matrix is not SPD.
+struct CsrIc0 {
+    std::size_t mRows = 0;
+    std::vector<std::size_t> mLStart;
+    std::vector<std::size_t> mLCol;
+    std::vector<double> mLVal;
+    std::vector<double> mDiagInv;
+    std::vector<double> mJacobiInv;
+    bool mValid = false;
+
+    /// Build the IC(0) factor for @p rA. Returns true when IC(0) succeeded;
+    /// when false, `Apply` falls back to `mJacobiInv`.
+    bool Build(const SparseCsr& rA);
+
+    /// Apply `M^-1 r` into `pZ` (`pZ` must not alias `pR`).
+    void Apply(const double* pR, double* pZ) const;
+};
+
+/// Conjugate gradients preconditioned by @p rPrecond, reusing @p rWorkspace.
+SparseSolveReport csr_ic0_pcg(const SparseCsr& rA, const CsrIc0& rPrecond, const double* pB,
+                              double* pX, CsrPcgWorkspace& rWorkspace,
+                              double RelativeTolerance = 1e-12, std::size_t MaxIterations = 0);
+
+/// Convenience overload: builds `CsrIc0` once and solves.
+SparseSolveReport csr_ic0_pcg(const SparseCsr& rA, const double* pB, double* pX,
+                              double RelativeTolerance = 1e-12, std::size_t MaxIterations = 0);
+
+/// Multi-RHS IC(0)-preconditioned conjugate gradients on one fixed matrix @p rA.
+std::vector<SparseSolveReport> csr_ic0_pcg_block(const SparseCsr& rA, const CsrIc0& rPrecond,
+                                                 std::size_t NumRhs, const double* const* ppB,
+                                                 double* const* ppX, CsrPcgWorkspace& rWorkspace,
+                                                 double RelativeTolerance = 1e-12,
+                                                 std::size_t MaxIterations = 0);
+
+/// Cached sparse direct `P A P^T = L D L^T` factorisation with RCM fill-
+/// reducing ordering and Davis's up-looking sparse LDL^T (roadmap 5.24.2).
+/// Zero external dependency and deterministic across backends and thread counts.
+struct CsrLdlt {
+    std::size_t mRows = 0;
+    std::vector<std::size_t> mPerm;     ///< permuted index -> original index
+    std::vector<std::size_t> mInvPerm;  ///< original index -> permuted index
+    std::vector<std::size_t> mLp;       ///< column pointers of unit lower L (size n + 1)
+    std::vector<std::size_t> mLi;       ///< row indices of L (strictly > col)
+    std::vector<double> mLx;            ///< entries of L
+    std::vector<double> mDInv;          ///< inverse diagonal entries `1 / D[j]`
+    bool mValid = false;
+
+    /// Factor SPD @p rA once. Returns false if symbolic `nnz(L)` exceeds
+    /// @p MaxLNonzeros or a non-positive pivot is encountered.
+    bool Factor(const SparseCsr& rA, std::size_t MaxLNonzeros = 4000000);
+
+    /// Solve `A x = b` using the cached factorisation and caller scratch @p rWork.
+    void Solve(const double* pB, double* pX, std::vector<double>& rWork) const;
+
+    /// Solve `A x = b` using the cached factorisation.
+    void Solve(const double* pB, double* pX) const;
+
+    /// Solve `NumRhs` systems independently (parallel across RHS columns).
+    void SolveBlock(std::size_t NumRhs, const double* const* ppB, double* const* ppX) const;
+};
+
+/**
+ * @brief Solve a general square system by Jacobi-preconditioned BiCGSTAB (van
+ * der Vorst, 1992). Arguments as `csr_pcg`; a breakdown (a vanishing inner
+ * product) ends the solve unconverged with the best iterate so far.
+ */
+SparseSolveReport csr_bicgstab(const SparseCsr& rA, const double* pB, double* pX,
+                               double RelativeTolerance = 1e-12, std::size_t MaxIterations = 0);
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/sparse_solve.hpp =====
+// ===== begin src/cpp/src/detail/surface_fem.hpp =====
+/**
+ * @file detail/surface_fem.hpp
+ * @brief The P1 finite elements of a triangle surface: its cotangent stiffness
+ * and lumped (one-third area) mass, shared by `geodesic_distance` and
+ * `laplacian_eigenmodes` so the two read the same operators.
+ *
+ * `build_surface_fem` takes the mesh's `triangle` blocks and refuses, naming
+ * the operation that fixes it, a volume cell (`extract_surface`), a quad or
+ * polygon (`convert_cells(mode="simplexify")`) or a higher-order surface cell
+ * (`linearize`); line and vertex blocks are ignored. A triangle whose doubled
+ * area is not above `1e-14` times its longest edge squared is degenerate and
+ * left out (counted). Everything is serial and in input order, so the
+ * operators are the same on every backend.
+ *
+ * A **core-private** header: nothing installed names it.
+ */
+
+// System includes
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace detail {
+
+/// One surface triangle and its cotangents (at corners 0, 1, 2).
+struct SurfaceFemTriangle {
+    std::array<std::int64_t, 3> mNodes;
+    std::array<double, 3> mCot;
+    double mDoubleArea;
+    /// The triangle's position among the triangle blocks' cells, in input order
+    /// (a degenerate triangle left out keeps its neighbours' numbers).
+    std::int64_t mIndex = 0;
+};
+
+struct SurfaceFem {
+    /// Every mesh point, as three coordinates (2-D points get z = 0).
+    std::vector<std::array<double, 3>> mPoints;
+    /// The non-degenerate triangles, in input order.
+    std::vector<SurfaceFemTriangle> mTriangles;
+    /// Every triangle of the triangle blocks, kept or not.
+    std::int64_t mNumInput = 0;
+    /// Triangles left out for (near) zero area.
+    std::int64_t mNumDegenerate = 0;
+    /// The mean edge length of the kept triangles (each edge once per triangle).
+    double mMeanEdge = 0.0;
+};
+
+/**
+ * @brief The surface of @p rMesh as P1 triangles (see the file comment).
+ * @param rOp the operation's name, which every refusal starts with.
+ * @throws std::invalid_argument on an out-of-scope cell, a triangle naming a
+ *         point outside the mesh, no triangle, or every triangle degenerate.
+ */
+SurfaceFem build_surface_fem(const Mesh& rMesh, const std::string& rOp);
+
+/**
+ * @brief The lumped mass (one third of each triangle's area per corner, into
+ * @p rMass, sized to the point count) and the cotangent stiffness triplets
+ * (appended to @p rStiffness), in triangle then corner order.
+ */
+void surface_fem_assemble(const SurfaceFem& rFem, std::vector<double>& rMass,
+                          std::vector<SparseTriplet>& rStiffness);
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/surface_fem.hpp =====
+// ===== begin src/cpp/src/detail/intrinsic_tri.hpp =====
+/**
+ * @file detail/intrinsic_tri.hpp
+ * @brief The intrinsic Delaunay triangulation of a triangle surface: edges are
+ * flipped in the metric of their lengths alone (Bobenko and Springborn 2007;
+ * Fisher et al. 2007), so no point moves, appears or changes its number, and
+ * every interior edge ends with a non-negative cotangent weight.
+ *
+ * `make_intrinsic_delaunay` rewrites the triangles of a `SurfaceFem` in place:
+ * corners, cotangents, doubled areas and the mean edge length. What reads
+ * those (`surface_fem_assemble`) works unchanged; what reads `mPoints` must not
+ * be handed the result, because a flipped edge is a geodesic across the old
+ * triangles, not the segment between its end points (`intrinsic_layout` gives
+ * a triangle's corners in its own plane instead).
+ *
+ * The result is a gluing of triangles, not a simplicial complex: two edges may
+ * join the same two points and an edge may join a point to itself. An edge used
+ * by one triangle (a boundary) or by more than two, and an edge across which a
+ * non-orientable piece cannot be oriented, is never flipped.
+ *
+ * Serial, first in first out from the edges in `(lo, hi)` order, so the result
+ * is the same on every backend. A **core-private** header (not installed).
+ */
+
+// System includes
+#include <array>
+#include <cstdint>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// What `make_intrinsic_delaunay` did.
+struct IntrinsicTriReport {
+    std::int64_t mNumFlips = 0;
+    /// Edges between two triangles, the ones that may be flipped.
+    std::int64_t mNumInteriorEdges = 0;
+    /// Edges of one triangle.
+    std::int64_t mNumBoundaryEdges = 0;
+    /// Edges of three or more triangles, or where the orientation conflicts.
+    std::int64_t mNumFixedEdges = 0;
+    /// Interior edges with a negative weight beyond the tolerance.
+    std::int64_t mNumNegativeBefore = 0;
+    std::int64_t mNumNegativeAfter = 0;
+    /// The least interior weight `(cot a + cot b) / 2`; 0 without an interior edge.
+    double mMinWeightBefore = 0.0;
+    double mMinWeightAfter = 0.0;
+    /// False when the flip cap stopped the loop.
+    bool mConverged = true;
+    /// Per triangle, the length of the side opposite each corner.
+    std::vector<std::array<double, 3>> mLengths;
+};
+
+/**
+ * @brief Make @p rFem's triangles intrinsically Delaunay (see the file comment).
+ * @param MaxFlips the flip cap; 0 takes 10^8 plus 1000 per triangle.
+ */
+IntrinsicTriReport make_intrinsic_delaunay(SurfaceFem& rFem, std::int64_t MaxFlips = 0);
+
+/// The corners of a triangle laid out in the plane z = 0: corner 0 at the
+/// origin, corner 1 on the x axis at @p Length01, corner 2 above it.
+std::array<std::array<double, 3>, 3> intrinsic_layout(const SurfaceFemTriangle& rTriangle,
+                                                      double Length01);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/intrinsic_tri.hpp =====
 // ===== begin src/cpp/src/detail/isosurface_stuffing.hpp =====
 /**
  * @file detail/isosurface_stuffing.hpp
@@ -64386,6 +64815,49 @@ inline FileSource open_source(const std::string& rPath, const std::string& rMess
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/open_source.hpp =====
+// ===== begin src/cpp/src/detail/operator_csr.hpp =====
+/**
+ * @file detail/operator_csr.hpp
+ * @brief `operator_from_triplets`: summed triplets as the public compressed-row
+ * `MeshOperatorResult`. A **core-private** header (not installed).
+ */
+
+// System includes
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// The @p Rows x @p Cols matrix of @p Triplets, duplicates summed, columns ascending.
+inline MeshOperatorResult operator_from_triplets(std::size_t Rows, std::size_t Cols,
+                                                 std::vector<SparseTriplet>&& Triplets,
+                                                 std::int64_t NumDegenerate) {
+    const SparseCsr csr = csr_from_triplets(Rows, Cols, std::move(Triplets));
+    MeshOperatorResult out;
+    out.mRows = static_cast<std::int64_t>(csr.mRows);
+    out.mCols = static_cast<std::int64_t>(csr.mCols);
+    out.mIndptr.assign(csr.mStart.begin(), csr.mStart.end());
+    out.mIndices.assign(csr.mCol.begin(), csr.mCol.end());
+    out.mValues = csr.mValue;
+    out.mNumDegenerate = NumDegenerate;
+    return out;
+}
+
+/// The lumped mass @p rMass as diagonal triplets, zero entries left out.
+inline std::vector<SparseTriplet> diagonal_triplets(const std::vector<double>& rMass) {
+    std::vector<SparseTriplet> out;
+    for (std::size_t i = 0; i < rMass.size(); ++i)
+        if (rMass[i] != 0.0)
+            out.push_back({i, i, rMass[i]});
+    return out;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/operator_csr.hpp =====
 // ===== begin src/cpp/src/detail/patch_output.hpp =====
 /**
  * @file detail/patch_output.hpp
@@ -66882,199 +67354,6 @@ std::vector<SketchWorldPiece> sketch_world_pieces(const Mesh& rMesh, const char*
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/sketch_pieces.hpp =====
-// ===== begin src/cpp/src/detail/sparse_solve.hpp =====
-/**
- * @file detail/sparse_solve.hpp
- * @brief Sparse linear algebra for the mesh operations and skin-to-CAD fits:
- * a compressed-row matrix assembled from triplets, its product with a vector,
- * Jacobi- and IC(0)-preconditioned conjugate gradients (with workspace reuse
- * and multi-RHS block solves), BiCGSTAB for non-symmetric systems, and a
- * zero-dependency RCM-ordered sparse direct LDL^T factorisation for repeated
- * SPD solves on a fixed matrix (roadmap 5.24).
- *
- * A **core-private** header (the `lsq_fit.hpp` precedent): no installed header
- * names it, and it adds nothing to the API or the ABI. Every result is the
- * same on every backend and at every thread count: the rows of a product are
- * independent, every dot product sums fixed chunks of `kSparseChunk` entries
- * in parallel and then the chunk sums serially in index order
- * (`parallel_reduce`), IC(0) and LDL^T factorisations run in deterministic order,
- * and multi-RHS solves run independent columns without cross-column FP drift.
- * Iteration caps are fixed, there is no randomness, and triplets with the same
- * row and column are summed in the order they were given.
- */
-
-// System includes
-#include <cstddef>
-#include <vector>
-
-namespace meshioplusplus {
-namespace detail {
-
-/// The entries every chunk of a deterministic dot product sums.
-inline constexpr std::size_t kSparseChunk = 4096;
-
-/// One `(row, column, value)` entry of a matrix being assembled.
-struct SparseTriplet {
-    std::size_t mRow = 0;
-    std::size_t mCol = 0;
-    double mValue = 0.0;
-};
-
-/// A compressed-row matrix: row `r`'s entries are `mCol` / `mValue` in
-/// `[mStart[r], mStart[r + 1])`, columns ascending and unique.
-struct SparseCsr {
-    std::size_t mRows = 0;
-    std::size_t mCols = 0;
-    std::vector<std::size_t> mStart;
-    std::vector<std::size_t> mCol;
-    std::vector<double> mValue;
-
-    /// The stored entries.
-    std::size_t NumNonzeros() const { return mValue.size(); }
-};
-
-/**
- * @brief Assemble a compressed-row matrix.
- * @param Rows, Cols the shape; every triplet must lie inside it.
- * @param rTriplets the entries, in any order; duplicates are summed in the
- *        order given (a stable sort by row, then column).
- * @throws std::invalid_argument on a triplet outside the shape.
- */
-SparseCsr csr_from_triplets(std::size_t Rows, std::size_t Cols,
-                            std::vector<SparseTriplet> rTriplets);
-
-/// `pY = A pX`, rows in parallel (each row serial, so deterministic).
-void csr_multiply(const SparseCsr& rA, const double* pX, double* pY);
-
-/// The diagonal of a square matrix (zero where none is stored).
-std::vector<double> csr_diagonal(const SparseCsr& rA);
-
-/// `sum(pA[i] * pB[i])` over fixed chunks (see the file comment).
-double sparse_dot(const double* pA, const double* pB, std::size_t N);
-
-/// How an iterative solve ended.
-struct SparseSolveReport {
-    bool mConverged = false;
-    std::size_t mIterations = 0;
-    /// The final `||b - A x|| / ||b||` (0 when `b` is zero).
-    double mRelativeResidual = 0.0;
-};
-
-/// Reusable Jacobi preconditioner and scratch vectors for repeated `csr_pcg`
-/// solves on one fixed matrix (roadmap 5.24.1).
-struct CsrPcgWorkspace {
-    std::size_t mRows = 0;
-    std::vector<double> mMinv;
-    std::vector<double> mR;
-    std::vector<double> mZ;
-    std::vector<double> mP;
-    std::vector<double> mAp;
-
-    /// Cache the inverse diagonal and size the scratch buffers for @p rA.
-    void Prepare(const SparseCsr& rA);
-};
-
-/**
- * @brief Solve a symmetric positive definite system by conjugate gradients
- * with a Jacobi (diagonal) preconditioner.
- * @param rA square, symmetric positive definite.
- * @param pB the right-hand side, `rA.mRows` entries.
- * @param pX the start on entry (zeros is fine), the solution on exit.
- * @param RelativeTolerance stop once `||b - A x|| <= RelativeTolerance ||b||`.
- * @param MaxIterations the cap; 0 takes `2 * rA.mRows + 10`.
- */
-SparseSolveReport csr_pcg(const SparseCsr& rA, const double* pB, double* pX,
-                          double RelativeTolerance = 1e-12, std::size_t MaxIterations = 0);
-
-/// `csr_pcg` reusing @p rWorkspace (bit-identical to the allocating overload).
-SparseSolveReport csr_pcg(const SparseCsr& rA, const double* pB, double* pX,
-                          CsrPcgWorkspace& rWorkspace, double RelativeTolerance = 1e-12,
-                          std::size_t MaxIterations = 0);
-
-/// Multi-RHS Jacobi-PCG on one fixed matrix @p rA, streaming @p rA once per
-/// iteration across active columns (or running independent columns in parallel
-/// when `rA.mRows` is small). Bit-identical per column to `csr_pcg`.
-std::vector<SparseSolveReport> csr_pcg_block(const SparseCsr& rA, std::size_t NumRhs,
-                                             const double* const* ppB, double* const* ppX,
-                                             CsrPcgWorkspace& rWorkspace,
-                                             double RelativeTolerance = 1e-12,
-                                             std::size_t MaxIterations = 0);
-
-/// Zero-fill incomplete Cholesky `IC(0)` preconditioner for a symmetric
-/// positive definite CSR matrix (roadmap 5.24.2). Deterministic, no external
-/// dependency; retries with diagonal shift and falls back to Jacobi if the
-/// matrix is not SPD.
-struct CsrIc0 {
-    std::size_t mRows = 0;
-    std::vector<std::size_t> mLStart;
-    std::vector<std::size_t> mLCol;
-    std::vector<double> mLVal;
-    std::vector<double> mDiagInv;
-    std::vector<double> mJacobiInv;
-    bool mValid = false;
-
-    /// Build the IC(0) factor for @p rA. Returns true when IC(0) succeeded;
-    /// when false, `Apply` falls back to `mJacobiInv`.
-    bool Build(const SparseCsr& rA);
-
-    /// Apply `M^-1 r` into `pZ` (`pZ` must not alias `pR`).
-    void Apply(const double* pR, double* pZ) const;
-};
-
-/// Conjugate gradients preconditioned by @p rPrecond, reusing @p rWorkspace.
-SparseSolveReport csr_ic0_pcg(const SparseCsr& rA, const CsrIc0& rPrecond, const double* pB,
-                              double* pX, CsrPcgWorkspace& rWorkspace,
-                              double RelativeTolerance = 1e-12, std::size_t MaxIterations = 0);
-
-/// Convenience overload: builds `CsrIc0` once and solves.
-SparseSolveReport csr_ic0_pcg(const SparseCsr& rA, const double* pB, double* pX,
-                              double RelativeTolerance = 1e-12, std::size_t MaxIterations = 0);
-
-/// Multi-RHS IC(0)-preconditioned conjugate gradients on one fixed matrix @p rA.
-std::vector<SparseSolveReport> csr_ic0_pcg_block(const SparseCsr& rA, const CsrIc0& rPrecond,
-                                                 std::size_t NumRhs, const double* const* ppB,
-                                                 double* const* ppX, CsrPcgWorkspace& rWorkspace,
-                                                 double RelativeTolerance = 1e-12,
-                                                 std::size_t MaxIterations = 0);
-
-/// Cached sparse direct `P A P^T = L D L^T` factorisation with RCM fill-
-/// reducing ordering and Davis's up-looking sparse LDL^T (roadmap 5.24.2).
-/// Zero external dependency and deterministic across backends and thread counts.
-struct CsrLdlt {
-    std::size_t mRows = 0;
-    std::vector<std::size_t> mPerm;     ///< permuted index -> original index
-    std::vector<std::size_t> mInvPerm;  ///< original index -> permuted index
-    std::vector<std::size_t> mLp;       ///< column pointers of unit lower L (size n + 1)
-    std::vector<std::size_t> mLi;       ///< row indices of L (strictly > col)
-    std::vector<double> mLx;            ///< entries of L
-    std::vector<double> mDInv;          ///< inverse diagonal entries `1 / D[j]`
-    bool mValid = false;
-
-    /// Factor SPD @p rA once. Returns false if symbolic `nnz(L)` exceeds
-    /// @p MaxLNonzeros or a non-positive pivot is encountered.
-    bool Factor(const SparseCsr& rA, std::size_t MaxLNonzeros = 4000000);
-
-    /// Solve `A x = b` using the cached factorisation and caller scratch @p rWork.
-    void Solve(const double* pB, double* pX, std::vector<double>& rWork) const;
-
-    /// Solve `A x = b` using the cached factorisation.
-    void Solve(const double* pB, double* pX) const;
-
-    /// Solve `NumRhs` systems independently (parallel across RHS columns).
-    void SolveBlock(std::size_t NumRhs, const double* const* ppB, double* const* ppX) const;
-};
-
-/**
- * @brief Solve a general square system by Jacobi-preconditioned BiCGSTAB (van
- * der Vorst, 1992). Arguments as `csr_pcg`; a breakdown (a vanishing inner
- * product) ends the solve unconverged with the best iterate so far.
- */
-SparseSolveReport csr_bicgstab(const SparseCsr& rA, const double* pB, double* pX,
-                               double RelativeTolerance = 1e-12, std::size_t MaxIterations = 0);
-
-}  // namespace detail
-}  // namespace meshioplusplus
-// ===== end src/cpp/src/detail/sparse_solve.hpp =====
 // ===== begin src/cpp/src/detail/splitmix.hpp =====
 /**
  * @file detail/splitmix.hpp
@@ -68311,77 +68590,6 @@ DistanceQuery build_distance_query_from_runs(const TriangleSoup& rSoup,
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/surface_edge_runs.hpp =====
-// ===== begin src/cpp/src/detail/surface_fem.hpp =====
-/**
- * @file detail/surface_fem.hpp
- * @brief The P1 finite elements of a triangle surface: its cotangent stiffness
- * and lumped (one-third area) mass, shared by `geodesic_distance` and
- * `laplacian_eigenmodes` so the two read the same operators.
- *
- * `build_surface_fem` takes the mesh's `triangle` blocks and refuses, naming
- * the operation that fixes it, a volume cell (`extract_surface`), a quad or
- * polygon (`convert_cells(mode="simplexify")`) or a higher-order surface cell
- * (`linearize`); line and vertex blocks are ignored. A triangle whose doubled
- * area is not above `1e-14` times its longest edge squared is degenerate and
- * left out (counted). Everything is serial and in input order, so the
- * operators are the same on every backend.
- *
- * A **core-private** header: nothing installed names it.
- */
-
-// System includes
-#include <array>
-#include <cstdint>
-#include <string>
-#include <vector>
-
-// Project includes
-
-namespace meshioplusplus {
-namespace detail {
-
-/// One surface triangle and its cotangents (at corners 0, 1, 2).
-struct SurfaceFemTriangle {
-    std::array<std::int64_t, 3> mNodes;
-    std::array<double, 3> mCot;
-    double mDoubleArea;
-    /// The triangle's position among the triangle blocks' cells, in input order
-    /// (a degenerate triangle left out keeps its neighbours' numbers).
-    std::int64_t mIndex = 0;
-};
-
-struct SurfaceFem {
-    /// Every mesh point, as three coordinates (2-D points get z = 0).
-    std::vector<std::array<double, 3>> mPoints;
-    /// The non-degenerate triangles, in input order.
-    std::vector<SurfaceFemTriangle> mTriangles;
-    /// Every triangle of the triangle blocks, kept or not.
-    std::int64_t mNumInput = 0;
-    /// Triangles left out for (near) zero area.
-    std::int64_t mNumDegenerate = 0;
-    /// The mean edge length of the kept triangles (each edge once per triangle).
-    double mMeanEdge = 0.0;
-};
-
-/**
- * @brief The surface of @p rMesh as P1 triangles (see the file comment).
- * @param rOp the operation's name, which every refusal starts with.
- * @throws std::invalid_argument on an out-of-scope cell, a triangle naming a
- *         point outside the mesh, no triangle, or every triangle degenerate.
- */
-SurfaceFem build_surface_fem(const Mesh& rMesh, const std::string& rOp);
-
-/**
- * @brief The lumped mass (one third of each triangle's area per corner, into
- * @p rMass, sized to the point count) and the cotangent stiffness triplets
- * (appended to @p rStiffness), in triangle then corner order.
- */
-void surface_fem_assemble(const SurfaceFem& rFem, std::vector<double>& rMass,
-                          std::vector<SparseTriplet>& rStiffness);
-
-}  // namespace detail
-}  // namespace meshioplusplus
-// ===== end src/cpp/src/detail/surface_fem.hpp =====
 // ===== begin src/cpp/src/detail/surface_project.hpp =====
 /**
  * @file detail/surface_project.hpp
@@ -76242,7 +76450,7 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
         {"ReconstructSurface",
          {"Normals", "K", "CellSize", "Resolution", "MaxDistance", "EstimateNormals", "NormalsK",
           "MaxCells"}},
-        {"LaplacianEigenmodes", {"NumModes", "Tolerance", "MaxIterations"}},
+        {"LaplacianEigenmodes", {"NumModes", "Tolerance", "MaxIterations", "IntrinsicDelaunay"}},
         {"Untangle", {"FixBoundary", "Rings", "Smooth", "MaxSweeps"}},
         {"PrepareMetric",
          {"Arrays", "Output", "TargetVertices", "Norm", "Hmin", "Hmax", "Gradation", "MaxSweeps"}},
@@ -76260,7 +76468,8 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
          {"System", "Axis", "Origin", "Reference", "Arrays", "Inverse", "RecordCoordinates",
           "TargetCrs"}},
         {"GeodesicDistance",
-         {"Sources", "SourceRegion", "TimeFactor", "Tolerance", "MaxIterations"}},
+         {"Sources", "SourceRegion", "TimeFactor", "Tolerance", "MaxIterations",
+          "IntrinsicDelaunay"}},
         {"Parameterize", {"Padding", "MaxDepth", "MaxStretch"}},
         {"EstimateError", {"Array", "Method", "Marking", "MarkingValue", "Output", "Marked"}},
         {"ErrorSize", {"Array", "TargetError", "Order", "MinSize", "MaxSize", "Output"}},
@@ -112401,6 +112610,309 @@ void warn_integer_precision(const std::string& rFormat, const Mesh& rMesh) {
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/integer_precision.cpp =====
+// ===== begin src/cpp/src/detail/intrinsic_tri.cpp =====
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <deque>
+#include <tuple>
+#include <utility>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+// A side is `3 * triangle + k`: the edge opposite corner k, walked from corner
+// k + 1 to corner k + 2. Glued sides walk their edge in opposite directions.
+constexpr std::int64_t kItriNoTwin = -1;
+
+std::int64_t itri_side(std::size_t Triangle, std::size_t K) {
+    return static_cast<std::int64_t>(3 * Triangle + K % 3);
+}
+
+class IntrinsicFlipper {
+public:
+    IntrinsicFlipper(std::vector<SurfaceFemTriangle>& rTriangles, IntrinsicTriReport& rReport)
+        : mrTriangles(rTriangles), mrReport(rReport), mrLengths(rReport.mLengths) {}
+
+    void Glue();
+    void Run(std::int64_t MaxFlips);
+    /// The least interior weight and the number of negative ones.
+    std::pair<double, std::int64_t> Weights() const;
+
+private:
+    double CotSum(std::int64_t Side, double& rScale) const {
+        const std::int64_t twin = mTwin[static_cast<std::size_t>(Side)];
+        const double a = mrTriangles[static_cast<std::size_t>(Side / 3)]
+                             .mCot[static_cast<std::size_t>(Side % 3)];
+        const double b = mrTriangles[static_cast<std::size_t>(twin / 3)]
+                             .mCot[static_cast<std::size_t>(twin % 3)];
+        rScale = 1.0 + std::fabs(a) + std::fabs(b);
+        return a + b;
+    }
+    /// Negative beyond rounding. The tolerance also keeps four points on one
+    /// circle, where both diagonals have weight 0, from flipping forever.
+    bool IsNegative(std::int64_t Side) const {
+        double scale = 0.0;
+        const double sum = CotSum(Side, scale);
+        return sum < -1e-13 * scale;
+    }
+    void Reverse(std::size_t Triangle);
+    void Push(std::int64_t Side) {
+        if (mTwin[static_cast<std::size_t>(Side)] == kItriNoTwin ||
+            mQueued[static_cast<std::size_t>(Side)])
+            return;
+        mQueued[static_cast<std::size_t>(Side)] = 1;
+        mQueue.push_back(Side);
+    }
+    bool Flip(std::int64_t Side);
+
+    std::vector<SurfaceFemTriangle>& mrTriangles;
+    IntrinsicTriReport& mrReport;
+    std::vector<std::array<double, 3>>& mrLengths;
+    std::vector<std::int64_t> mTwin;
+    std::vector<char> mQueued;
+    std::deque<std::int64_t> mQueue;
+};
+
+void IntrinsicFlipper::Reverse(std::size_t Triangle) {
+    SurfaceFemTriangle& r_t = mrTriangles[Triangle];
+    std::swap(r_t.mNodes[1], r_t.mNodes[2]);
+    std::swap(r_t.mCot[1], r_t.mCot[2]);
+    std::swap(mrLengths[Triangle][1], mrLengths[Triangle][2]);
+}
+
+void IntrinsicFlipper::Glue() {
+    const std::size_t nt = mrTriangles.size();
+    EdgeUseTable<std::int64_t> table;
+    table.Reserve(3 * nt);
+    for (std::size_t t = 0; t < nt; ++t)
+        for (std::size_t k = 0; k < 3; ++k)
+            table.Add(mrTriangles[t].mNodes[(k + 1) % 3], mrTriangles[t].mNodes[(k + 2) % 3],
+                      static_cast<std::int64_t>(t));
+    table.Build();
+
+    // The two-triangle edges of each triangle, for the orientation walk.
+    std::vector<std::array<std::int64_t, 3>> edges(nt, {-1, -1, -1});
+    std::vector<unsigned char> filled(nt, 0);
+    for (std::size_t e = 0; e < table.NumEdges(); ++e) {
+        if (table.Count(e) == 1)
+            ++mrReport.mNumBoundaryEdges;
+        else if (table.Count(e) > 2)
+            ++mrReport.mNumFixedEdges;
+        if (table.Count(e) != 2)
+            continue;
+        for (std::size_t u = 0; u < 2; ++u) {
+            const std::size_t t = static_cast<std::size_t>(table.At(e, u).mFace);
+            edges[t][filled[t]++] = static_cast<std::int64_t>(e);
+        }
+    }
+
+    // One orientation per piece, from its first triangle.
+    std::vector<signed char> reversed(nt, -1);
+    std::vector<std::size_t> stack;
+    for (std::size_t first = 0; first < nt; ++first) {
+        if (reversed[first] >= 0)
+            continue;
+        reversed[first] = 0;
+        stack.assign(1, first);
+        while (!stack.empty()) {
+            const std::size_t t = stack.back();
+            stack.pop_back();
+            for (std::size_t i = 0; i < filled[t]; ++i) {
+                const std::size_t e = static_cast<std::size_t>(edges[t][i]);
+                const auto a = table.At(e, 0), b = table.At(e, 1);
+                const std::size_t other = static_cast<std::size_t>(
+                    static_cast<std::size_t>(a.mFace) == t ? b.mFace : a.mFace);
+                if (reversed[other] >= 0)
+                    continue;
+                const bool same = a.mForward == b.mForward;
+                reversed[other] = static_cast<signed char>(same ? 1 - reversed[t] : reversed[t]);
+                stack.push_back(other);
+            }
+        }
+    }
+    for (std::size_t t = 0; t < nt; ++t)
+        if (reversed[t] == 1)
+            Reverse(t);
+
+    // Glue the pairs that now walk their edge in opposite directions.
+    mTwin.assign(3 * nt, kItriNoTwin);
+    mQueued.assign(3 * nt, 0);
+    const auto side_of = [&](std::size_t T, std::int64_t Lo, std::int64_t Hi) {
+        const auto& r_n = mrTriangles[T].mNodes;
+        std::size_t k = 0;
+        while (k < 2 && (r_n[k] == Lo || r_n[k] == Hi))
+            ++k;
+        return itri_side(T, k);
+    };
+    for (std::size_t e = 0; e < table.NumEdges(); ++e) {
+        if (table.Count(e) != 2)
+            continue;
+        const auto a = table.At(e, 0), b = table.At(e, 1);
+        const std::size_t ta = static_cast<std::size_t>(a.mFace);
+        const std::size_t tb = static_cast<std::size_t>(b.mFace);
+        if ((a.mForward != (reversed[ta] == 1)) == (b.mForward != (reversed[tb] == 1))) {
+            ++mrReport.mNumFixedEdges;
+            continue;
+        }
+        const std::int64_t sa = side_of(ta, table.Lo(e), table.Hi(e));
+        const std::int64_t sb = side_of(tb, table.Lo(e), table.Hi(e));
+        mTwin[static_cast<std::size_t>(sa)] = sb;
+        mTwin[static_cast<std::size_t>(sb)] = sa;
+        ++mrReport.mNumInteriorEdges;
+        Push(sa);
+    }
+}
+
+std::pair<double, std::int64_t> IntrinsicFlipper::Weights() const {
+    double least = 0.0;
+    std::int64_t negative = 0;
+    bool any = false;
+    for (std::size_t s = 0; s < mTwin.size(); ++s) {
+        const std::int64_t side = static_cast<std::int64_t>(s);
+        if (mTwin[s] < side)  // no twin, or seen from the twin
+            continue;
+        double scale = 0.0;
+        const double w = 0.5 * CotSum(side, scale);
+        least = any ? std::min(least, w) : w;
+        any = true;
+        negative += IsNegative(side) ? 1 : 0;
+    }
+    return {least, negative};
+}
+
+// Replace the edge a-b between the triangles (c, a, b) and (d, b, a) by c-d.
+// The two are laid out with a-b on the x axis, c above and d below, from the
+// stored areas and cotangents rather than from the lengths: a length keeps
+// nothing of a cap flatter than about 1e-8, where Heron's formula cancels.
+bool IntrinsicFlipper::Flip(std::int64_t Side) {
+    const std::int64_t twin = mTwin[static_cast<std::size_t>(Side)];
+    const std::size_t f = static_cast<std::size_t>(Side / 3),
+                      g = static_cast<std::size_t>(twin / 3);
+    if (f == g)
+        return false;
+    const std::size_t k = static_cast<std::size_t>(Side % 3);
+    const std::size_t m = static_cast<std::size_t>(twin % 3);
+    const SurfaceFemTriangle tf = mrTriangles[f], tg = mrTriangles[g];
+    const std::array<double, 3> lf = mrLengths[f], lg = mrLengths[g];
+    const std::size_t fa = (k + 1) % 3, fb = (k + 2) % 3, gb = (m + 1) % 3, ga = (m + 2) % 3;
+
+    const double length = lf[k];
+    const double hc = tf.mDoubleArea / length, hd = tg.mDoubleArea / length;
+    // c and d from a, and from b.
+    const double ca = hc * tf.mCot[fa], da = hd * tg.mCot[ga];
+    const double cb = -hc * tf.mCot[fb], db = -hd * tg.mCot[gb];
+    const double dx =
+        std::fabs(ca) + std::fabs(da) <= std::fabs(cb) + std::fabs(db) ? ca - da : cb - db;
+    const double dy = hc + hd;
+    const double diagonal = std::hypot(dx, dy);
+    const double area_a = hc * hd * (tf.mCot[fa] + tg.mCot[ga]);
+    const double area_b = hc * hd * (tf.mCot[fb] + tg.mCot[gb]);
+    const double long_a = std::max({diagonal, lf[fb], lg[gb]});
+    const double long_b = std::max({diagonal, lf[fa], lg[ga]});
+    if (!(area_a > 1e-14 * long_a * long_a) || !(area_b > 1e-14 * long_b * long_b))
+        return false;  // the same rule that leaves an input triangle out
+
+    // f becomes (a, d, c) and g becomes (b, c, d); side 0 of each is c-d.
+    SurfaceFemTriangle& r_f = mrTriangles[f];
+    SurfaceFemTriangle& r_g = mrTriangles[g];
+    r_f.mNodes = {tf.mNodes[fa], tg.mNodes[m], tf.mNodes[k]};
+    r_g.mNodes = {tf.mNodes[fb], tf.mNodes[k], tg.mNodes[m]};
+    r_f.mDoubleArea = area_a;
+    r_g.mDoubleArea = area_b;
+    r_f.mCot = {(ca * da - hc * hd) / area_a, (hd * dy - da * dx) / area_a,
+                (ca * dx + hc * dy) / area_a};
+    r_g.mCot = {(cb * db - hc * hd) / area_b, (cb * dx + hc * dy) / area_b,
+                (hd * dy - db * dx) / area_b};
+    mrLengths[f] = {diagonal, lf[fb], lg[gb]};
+    mrLengths[g] = {diagonal, lg[ga], lf[fa]};
+
+    // The four outer sides, old and new; one may be glued to another of them.
+    const std::array<std::int64_t, 4> was = {itri_side(f, fb), itri_side(g, gb), itri_side(g, ga),
+                                             itri_side(f, fa)};
+    const std::array<std::int64_t, 4> now = {itri_side(f, 1), itri_side(f, 2), itri_side(g, 1),
+                                             itri_side(g, 2)};
+    std::array<std::int64_t, 4> glued{};
+    for (std::size_t i = 0; i < 4; ++i) {
+        glued[i] = mTwin[static_cast<std::size_t>(was[i])];
+        for (std::size_t j = 0; j < 4; ++j)
+            if (glued[i] == was[j]) {
+                glued[i] = now[j];
+                break;
+            }
+    }
+    for (std::size_t i = 0; i < 4; ++i) {
+        mTwin[static_cast<std::size_t>(now[i])] = glued[i];
+        if (glued[i] != kItriNoTwin)
+            mTwin[static_cast<std::size_t>(glued[i])] = now[i];
+    }
+    mTwin[static_cast<std::size_t>(itri_side(f, 0))] = itri_side(g, 0);
+    mTwin[static_cast<std::size_t>(itri_side(g, 0))] = itri_side(f, 0);
+    for (const std::int64_t s : now)
+        Push(s);
+    return true;
+}
+
+void IntrinsicFlipper::Run(std::int64_t MaxFlips) {
+    // A queued side names a place, not an edge: a flip queues every place whose
+    // edge or whose cotangents it changed, so none is missed.
+    while (!mQueue.empty()) {
+        const std::int64_t side = mQueue.front();
+        mQueue.pop_front();
+        mQueued[static_cast<std::size_t>(side)] = 0;
+        if (!IsNegative(side))
+            continue;
+        if (mrReport.mNumFlips >= MaxFlips) {
+            mrReport.mConverged = false;
+            return;
+        }
+        if (Flip(side))
+            ++mrReport.mNumFlips;
+    }
+}
+
+}  // namespace
+
+IntrinsicTriReport make_intrinsic_delaunay(SurfaceFem& rFem, std::int64_t MaxFlips) {
+    IntrinsicTriReport report;
+    report.mLengths.reserve(rFem.mTriangles.size());
+    for (const SurfaceFemTriangle& t : rFem.mTriangles) {
+        std::array<double, 3> l{};
+        for (std::size_t k = 0; k < 3; ++k)
+            l[k] =
+                vec3_norm(vec3_sub(rFem.mPoints[static_cast<std::size_t>(t.mNodes[(k + 2) % 3])],
+                                   rFem.mPoints[static_cast<std::size_t>(t.mNodes[(k + 1) % 3])]));
+        report.mLengths.push_back(l);
+    }
+    if (MaxFlips <= 0)
+        MaxFlips = 100000000 + 1000 * static_cast<std::int64_t>(rFem.mTriangles.size());
+
+    IntrinsicFlipper flipper(rFem.mTriangles, report);
+    flipper.Glue();
+    std::tie(report.mMinWeightBefore, report.mNumNegativeBefore) = flipper.Weights();
+    flipper.Run(MaxFlips);
+    std::tie(report.mMinWeightAfter, report.mNumNegativeAfter) = flipper.Weights();
+
+    if (report.mNumFlips > 0) {
+        double sum = 0.0;
+        for (const std::array<double, 3>& r_l : report.mLengths)
+            sum += r_l[0] + r_l[1] + r_l[2];
+        rFem.mMeanEdge = sum / static_cast<double>(3 * report.mLengths.size());
+    }
+    return report;
+}
+
+std::array<std::array<double, 3>, 3> intrinsic_layout(const SurfaceFemTriangle& rTriangle,
+                                                      double Length01) {
+    const double h = rTriangle.mDoubleArea / Length01;
+    return {{{0.0, 0.0, 0.0}, {Length01, 0.0, 0.0}, {h * rTriangle.mCot[0], h, 0.0}}};
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/intrinsic_tri.cpp =====
 // ===== begin src/cpp/src/detail/isosurface_stuffing.cpp =====
 #include <algorithm>
 #include <array>
@@ -254261,8 +254773,11 @@ std::vector<vtpd_piece_ref> vtpd_parse_index(const std::string& rPath, pugi::xml
 }
 
 std::vector<std::pair<std::int64_t, Mesh>> vtpd_split_by_partition(const Mesh& rMesh) {
+    // Meshes are moved in: a braced list would copy them, and a KRATOS mesh has no copy.
+    std::vector<std::pair<std::int64_t, Mesh>> out;
     if (!rMesh.HasCellData("partition:part") || rMesh.NumCellBlocks() == 0) {
-        return {{0, detail::clone_mesh(rMesh)}};
+        out.emplace_back(0, detail::clone_mesh(rMesh));
+        return out;
     }
     std::set<std::int64_t> part_ids;
     for (std::size_t bi = 0; bi < rMesh.NumCellBlocks(); ++bi) {
@@ -254273,9 +254788,9 @@ std::vector<std::pair<std::int64_t, Mesh>> vtpd_split_by_partition(const Mesh& r
     }
     if (part_ids.size() <= 1) {
         const std::int64_t pid = part_ids.empty() ? 0 : *part_ids.begin();
-        return {{pid, detail::clone_mesh(rMesh)}};
+        out.emplace_back(pid, detail::clone_mesh(rMesh));
+        return out;
     }
-    std::vector<std::pair<std::int64_t, Mesh>> out;
     out.reserve(part_ids.size());
     for (const std::int64_t pid : part_ids) {
         CropResult cr =
@@ -281522,7 +282037,9 @@ EigenmodeResult laplacian_eigenmodes(const Mesh& rMesh, const EigenmodeOptions& 
         throw std::invalid_argument("laplacian_eigenmodes: the tolerance must be positive");
     if (rOptions.mNumModes < 1)
         throw std::invalid_argument("laplacian_eigenmodes: num_modes must be at least 1");
-    const detail::SurfaceFem fem = detail::build_surface_fem(rMesh, "laplacian_eigenmodes");
+    detail::SurfaceFem fem = detail::build_surface_fem(rMesh, "laplacian_eigenmodes");
+    if (rOptions.mIntrinsicDelaunay)
+        detail::make_intrinsic_delaunay(fem);
     const std::size_t n_all = rMesh.NumPoints();
     std::vector<double> mass_all;
     std::vector<detail::SparseTriplet> stiff_all;
@@ -288772,7 +289289,10 @@ GeodesicResult geodesic_distance(const Mesh& rMesh, const GeodesicOptions& rOpti
     if (!(rOptions.mTolerance > 0.0))
         throw std::invalid_argument("geodesic_distance: the tolerance must be positive");
     const std::size_t n = rMesh.NumPoints();
-    const detail::SurfaceFem fem = detail::build_surface_fem(rMesh, "geodesic_distance");
+    detail::SurfaceFem fem = detail::build_surface_fem(rMesh, "geodesic_distance");
+    std::vector<std::array<double, 3>> lengths;
+    if (rOptions.mIntrinsicDelaunay)
+        lengths = detail::make_intrinsic_delaunay(fem).mLengths;
     const std::vector<Vec3>& xyz = fem.mPoints;
     const std::vector<GeoTriangle>& good = fem.mTriangles;
     GeodesicResult result;
@@ -288850,10 +289370,20 @@ GeodesicResult geodesic_distance(const Mesh& rMesh, const GeodesicOptions& rOpti
 
     // --- 2. the normalised direction, and its integrated divergence -------
     std::vector<double> div(n, 0.0);
-    for (const GeoTriangle& t : good) {
-        const Vec3& p0 = xyz[static_cast<std::size_t>(t.mNodes[0])];
-        const Vec3& p1 = xyz[static_cast<std::size_t>(t.mNodes[1])];
-        const Vec3& p2 = xyz[static_cast<std::size_t>(t.mNodes[2])];
+    for (std::size_t it = 0; it < good.size(); ++it) {
+        const GeoTriangle& t = good[it];
+        // An intrinsic triangle has no plane in space: lay it out in its own.
+        // The divergence only takes dot products within the triangle.
+        std::array<Vec3, 3> flat{};
+        if (rOptions.mIntrinsicDelaunay)
+            flat = detail::intrinsic_layout(t, lengths[it][2]);
+        const auto corner = [&](std::size_t K) -> const Vec3& {
+            return rOptions.mIntrinsicDelaunay ? flat[K]
+                                               : xyz[static_cast<std::size_t>(t.mNodes[K])];
+        };
+        const Vec3& p0 = corner(0);
+        const Vec3& p1 = corner(1);
+        const Vec3& p2 = corner(2);
         const Vec3 normal = detail::vec3_cross(detail::vec3_sub(p1, p0), detail::vec3_sub(p2, p0));
         const double area2 = t.mDoubleArea;
         Vec3 unit_n{normal[0] / area2, normal[1] / area2, normal[2] / area2};
@@ -294591,6 +295121,68 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/interpolate.cpp =====
+// ===== begin src/cpp/src/operations/intrinsic_delaunay.cpp =====
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus {
+
+IntrinsicDelaunayResult intrinsic_delaunay(const Mesh& rMesh,
+                                           const IntrinsicDelaunayOptions& rOptions) {
+    if (rOptions.mMaxFlips < 0)
+        throw std::invalid_argument("intrinsic_delaunay: max_flips must not be negative");
+    detail::SurfaceFem fem = detail::build_surface_fem(rMesh, "intrinsic_delaunay");
+    const detail::IntrinsicTriReport report =
+        detail::make_intrinsic_delaunay(fem, rOptions.mMaxFlips);
+
+    IntrinsicDelaunayResult result;
+    std::vector<double> mass;
+    std::vector<detail::SparseTriplet> stiffness;
+    detail::surface_fem_assemble(fem, mass, stiffness);
+    const std::size_t n = fem.mPoints.size();
+    result.mLaplacian =
+        detail::operator_from_triplets(n, n, std::move(stiffness), fem.mNumDegenerate);
+    result.mMass =
+        detail::operator_from_triplets(n, n, detail::diagonal_triplets(mass), fem.mNumDegenerate);
+    result.mTriangles.reserve(3 * fem.mTriangles.size());
+    result.mEdgeLengths.reserve(3 * fem.mTriangles.size());
+    for (std::size_t t = 0; t < fem.mTriangles.size(); ++t)
+        for (std::size_t k = 0; k < 3; ++k) {
+            result.mTriangles.push_back(fem.mTriangles[t].mNodes[k]);
+            result.mEdgeLengths.push_back(report.mLengths[t][k]);
+        }
+    result.mNumFlips = report.mNumFlips;
+    result.mNumInteriorEdges = report.mNumInteriorEdges;
+    result.mNumBoundaryEdges = report.mNumBoundaryEdges;
+    result.mNumFixedEdges = report.mNumFixedEdges;
+    result.mNumNegativeBefore = report.mNumNegativeBefore;
+    result.mNumNegativeAfter = report.mNumNegativeAfter;
+    result.mMinCotanWeightBefore = report.mMinWeightBefore;
+    result.mMinCotanWeightAfter = report.mMinWeightAfter;
+    result.mNumDegenerate = fem.mNumDegenerate;
+    result.mConverged = report.mConverged;
+    if (!report.mConverged)
+        result.mWarnings.push_back("intrinsic_delaunay: stopped at the cap of " +
+                                   std::to_string(report.mNumFlips) + " flips");
+    if (report.mNumNegativeAfter > 0)
+        result.mWarnings.push_back(
+            "intrinsic_delaunay: " + std::to_string(report.mNumNegativeAfter) +
+            " interior edges keep a negative weight");
+    for (const std::string& r_w : result.mWarnings)
+        log::warn("{}", r_w);
+    return result;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/intrinsic_delaunay.cpp =====
 // ===== begin src/cpp/src/operations/ip_ops.cpp =====
 #include <algorithm>
 #include <cmath>
@@ -304924,7 +305516,14 @@ MeshOperatorResult mesh_operator(const Mesh& rMesh, const MeshOperatorOptions& r
     using detail::SparseTriplet;
     using detail::Vec3;
 
+    if (rOptions.mIntrinsicDelaunay && rOptions.mKind == MeshOperatorKind::Gradient)
+        throw std::invalid_argument(
+            "mesh_operator: the gradient needs the input triangles; an intrinsic triangle has no "
+            "plane in space");
     if (detail::mesh_is_pure_tetra(rMesh)) {
+        if (rOptions.mIntrinsicDelaunay)
+            throw std::invalid_argument(
+                "mesh_operator: intrinsic_delaunay is for a triangle surface, not tetrahedra");
         const detail::TetFem fem = detail::build_tet_fem(rMesh, "mesh_operator");
         const std::size_t n = fem.mPoints.size();
         std::size_t rows = n;
@@ -304939,9 +305538,7 @@ MeshOperatorResult mesh_operator(const Mesh& rMesh, const MeshOperatorOptions& r
                 std::vector<double> mass;
                 std::vector<SparseTriplet> stiffness;
                 detail::tet_fem_assemble(fem, mass, stiffness);
-                for (std::size_t i = 0; i < n; ++i)
-                    if (mass[i] != 0.0)
-                        triplets.push_back({i, i, mass[i]});
+                triplets = detail::diagonal_triplets(mass);
                 break;
             }
             case MeshOperatorKind::MassConsistent: {
@@ -304969,18 +305566,12 @@ MeshOperatorResult mesh_operator(const Mesh& rMesh, const MeshOperatorOptions& r
             default:
                 throw std::invalid_argument("mesh_operator: unknown kind");
         }
-        const detail::SparseCsr csr = detail::csr_from_triplets(rows, n, std::move(triplets));
-        MeshOperatorResult out;
-        out.mRows = static_cast<std::int64_t>(csr.mRows);
-        out.mCols = static_cast<std::int64_t>(csr.mCols);
-        out.mIndptr.assign(csr.mStart.begin(), csr.mStart.end());
-        out.mIndices.assign(csr.mCol.begin(), csr.mCol.end());
-        out.mValues = csr.mValue;
-        out.mNumDegenerate = fem.mNumDegenerate;
-        return out;
+        return detail::operator_from_triplets(rows, n, std::move(triplets), fem.mNumDegenerate);
     }
 
-    const detail::SurfaceFem fem = detail::build_surface_fem(rMesh, "mesh_operator");
+    detail::SurfaceFem fem = detail::build_surface_fem(rMesh, "mesh_operator");
+    if (rOptions.mIntrinsicDelaunay)
+        detail::make_intrinsic_delaunay(fem);
     const std::size_t n = fem.mPoints.size();
 
     std::size_t rows = n;
@@ -304995,9 +305586,7 @@ MeshOperatorResult mesh_operator(const Mesh& rMesh, const MeshOperatorOptions& r
             std::vector<double> mass;
             std::vector<SparseTriplet> stiffness;
             detail::surface_fem_assemble(fem, mass, stiffness);
-            for (std::size_t i = 0; i < n; ++i)
-                if (mass[i] != 0.0)
-                    triplets.push_back({i, i, mass[i]});
+            triplets = detail::diagonal_triplets(mass);
             break;
         }
         case MeshOperatorKind::MassConsistent: {
@@ -305036,15 +305625,7 @@ MeshOperatorResult mesh_operator(const Mesh& rMesh, const MeshOperatorOptions& r
             throw std::invalid_argument("mesh_operator: unknown kind");
     }
 
-    const detail::SparseCsr csr = detail::csr_from_triplets(rows, n, std::move(triplets));
-    MeshOperatorResult out;
-    out.mRows = static_cast<std::int64_t>(csr.mRows);
-    out.mCols = static_cast<std::int64_t>(csr.mCols);
-    out.mIndptr.assign(csr.mStart.begin(), csr.mStart.end());
-    out.mIndices.assign(csr.mCol.begin(), csr.mCol.end());
-    out.mValues = csr.mValue;
-    out.mNumDegenerate = fem.mNumDegenerate;
-    return out;
+    return detail::operator_from_triplets(rows, n, std::move(triplets), fem.mNumDegenerate);
 }
 
 }  // namespace meshioplusplus
@@ -317424,6 +318005,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
             throw std::invalid_argument(
                 pipe_err(rStep, "'NumModes' and 'MaxIterations' must be integers"));
         opts.mTolerance = pipe_number(rStep, "Tolerance", 1e-8);
+        opts.mIntrinsicDelaunay = pipe_flag(rStep, "IntrinsicDelaunay", false);
         EigenmodeResult er = laplacian_eigenmodes(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"Iterations", static_cast<double>(er.mIterations)},
@@ -317622,6 +318204,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mTimeFactor = pipe_number(rStep, "TimeFactor", 1.0);
         opts.mTolerance = pipe_number(rStep, "Tolerance", 1e-10);
         opts.mMaxIterations = static_cast<std::int64_t>(pipe_number(rStep, "MaxIterations", 0));
+        opts.mIntrinsicDelaunay = pipe_flag(rStep, "IntrinsicDelaunay", false);
         GeodesicResult gr = geodesic_distance(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"NumSources", static_cast<double>(gr.mNumSources)},
@@ -344453,8 +345036,8 @@ SpectralDescriptorsResult spectral_descriptors(const Mesh& rMesh,
     std::vector<double> modes_flat;
     std::size_t n_modes = 0;
 
-    if (rOptions.mReuseEigenmodes && rMesh.HasPointData(kLaplacianModesName) &&
-        rMesh.HasFieldData(kLaplacianEigenvaluesName)) {
+    if (rOptions.mReuseEigenmodes && !rOptions.mIntrinsicDelaunay &&
+        rMesh.HasPointData(kLaplacianModesName) && rMesh.HasFieldData(kLaplacianEigenvaluesName)) {
         const NDArray& modes_arr = rMesh.PointData(kLaplacianModesName);
         const NDArray& vals_arr = rMesh.FieldData(kLaplacianEigenvaluesName);
         if (modes_arr.Shape().size() == 2 && modes_arr.Shape()[0] == n_pts &&
@@ -344478,6 +345061,7 @@ SpectralDescriptorsResult spectral_descriptors(const Mesh& rMesh,
         eopt.mNumModes = rOptions.mNumModes;
         eopt.mTolerance = rOptions.mTolerance;
         eopt.mMaxIterations = rOptions.mMaxIterations;
+        eopt.mIntrinsicDelaunay = rOptions.mIntrinsicDelaunay;
         EigenmodeResult eres = laplacian_eigenmodes(rMesh, eopt);
         eigvals = std::move(eres.mEigenvalues);
         n_modes = eigvals.size();
@@ -351229,17 +351813,7 @@ MeshOperatorResult transfer_operator(const Mesh& rCoarse, const Mesh& rFine,
 
     const std::size_t out_rows = rOptions.mTranspose ? n_coarse : n_fine;
     const std::size_t out_cols = rOptions.mTranspose ? n_fine : n_coarse;
-    const detail::SparseCsr csr =
-        detail::csr_from_triplets(out_rows, out_cols, std::move(triplets));
-
-    MeshOperatorResult out;
-    out.mRows = static_cast<std::int64_t>(csr.mRows);
-    out.mCols = static_cast<std::int64_t>(csr.mCols);
-    out.mIndptr.assign(csr.mStart.begin(), csr.mStart.end());
-    out.mIndices.assign(csr.mCol.begin(), csr.mCol.end());
-    out.mValues = csr.mValue;
-    out.mNumDegenerate = num_unlocated;
-    return out;
+    return detail::operator_from_triplets(out_rows, out_cols, std::move(triplets), num_unlocated);
 }
 
 }  // namespace meshioplusplus

@@ -6794,6 +6794,11 @@
      {
       "default": "False",
       "kind": "KEYWORD_ONLY",
+      "name": "intrinsic_delaunay"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
       "name": "return_report"
      }
     ]
@@ -7565,6 +7570,32 @@
     ]
    }
   },
+  "intrinsic_delaunay": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "0",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_flips"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "sparse"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
+     }
+    ]
+   }
+  },
   "ip": {
    "kind": "module"
   },
@@ -7671,6 +7702,11 @@
       "default": "0",
       "kind": "KEYWORD_ONLY",
       "name": "max_iterations"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "intrinsic_delaunay"
      },
      {
       "default": "False",
@@ -8250,6 +8286,11 @@
       "default": "'laplacian'",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "kind"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "intrinsic_delaunay"
      },
      {
       "default": "None",
@@ -11964,6 +12005,11 @@
       "default": "''",
       "kind": "KEYWORD_ONLY",
       "name": "output"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "intrinsic_delaunay"
      },
      {
       "default": "False",

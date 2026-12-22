@@ -184,6 +184,7 @@
 #include "meshioplusplus/operations/adjacency.hpp"
 #include "meshioplusplus/operations/coordinates.hpp"
 #include "meshioplusplus/operations/geodesic.hpp"
+#include "meshioplusplus/operations/intrinsic_delaunay.hpp"
 #include "meshioplusplus/operations/mesh_operator.hpp"
 #include "meshioplusplus/operations/smooth_field.hpp"
 #include "meshioplusplus/operations/streamlines.hpp"
@@ -442,6 +443,19 @@ inline bool core_nogil_progress_cb(double Fraction, const char* pStage, void* pU
             return false;
     }
     return true;
+}
+
+// A compressed-row operator as {rows, cols, indptr, indices, values, num_degenerate}.
+py::dict core_operator_to_py(const meshioplusplus::MeshOperatorResult& rOperator) {
+    const auto& r = rOperator;
+    py::dict out;
+    out["rows"] = r.mRows;
+    out["cols"] = r.mCols;
+    out["indptr"] = py::array_t<std::int64_t>(r.mIndptr.size(), r.mIndptr.data());
+    out["indices"] = py::array_t<std::int64_t>(r.mIndices.size(), r.mIndices.data());
+    out["values"] = py::array_t<double>(r.mValues.size(), r.mValues.data());
+    out["num_degenerate"] = r.mNumDegenerate;
+    return out;
 }
 
 template <class TFn>
@@ -7587,8 +7601,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     // operations/eigenmodes.hpp.
     m.def(
         "laplacian_eigenmodes",
-        [](py::object pymesh, std::int64_t num_modes, double tolerance,
-           std::int64_t max_iterations) {
+        [](py::object pymesh, std::int64_t num_modes, double tolerance, std::int64_t max_iterations,
+           bool intrinsic_delaunay) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -7596,6 +7610,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             options.mNumModes = num_modes;
             options.mTolerance = tolerance;
             options.mMaxIterations = max_iterations;
+            options.mIntrinsicDelaunay = intrinsic_delaunay;
             meshioplusplus::EigenmodeResult r =
                 core_nogil([&] { return meshioplusplus::laplacian_eigenmodes(cpp, options); });
             py::dict out;
@@ -7608,7 +7623,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             return out;
         },
         py::arg("mesh"), py::arg("num_modes") = 10, py::arg("tolerance") = 1e-8,
-        py::arg("max_iterations") = 0);
+        py::arg("max_iterations") = 0, py::arg("intrinsic_delaunay") = false);
 
     // Rigid registration by iterative closest points. {matrix (16, row-major),
     // counters}. See operations/registration.hpp.
@@ -8073,7 +8088,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     m.def(
         "geodesic_distance",
         [](py::object pymesh, std::vector<std::int64_t> sources, const std::string& source_region,
-           double time_factor, double tolerance, std::int64_t max_iterations) {
+           double time_factor, double tolerance, std::int64_t max_iterations,
+           bool intrinsic_delaunay) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -8083,6 +8099,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             options.mTimeFactor = time_factor;
             options.mTolerance = tolerance;
             options.mMaxIterations = max_iterations;
+            options.mIntrinsicDelaunay = intrinsic_delaunay;
             meshioplusplus::GeodesicResult r =
                 core_nogil([&] { return meshioplusplus::geodesic_distance(cpp, options); });
             py::dict out;
@@ -8099,30 +8116,58 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         },
         py::arg("mesh"), py::arg("sources") = std::vector<std::int64_t>{},
         py::arg("source_region") = "", py::arg("time_factor") = 1.0, py::arg("tolerance") = 1e-10,
-        py::arg("max_iterations") = 0);
+        py::arg("max_iterations") = 0, py::arg("intrinsic_delaunay") = false);
 
     // The mesh's P1 operators (cotangent Laplacian, masses, per-triangle
     // gradient) as a compressed-row matrix. See operations/mesh_operator.hpp.
     m.def(
         "mesh_operator",
-        [](py::object pymesh, int kind) {
+        [](py::object pymesh, int kind, bool intrinsic_delaunay) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
             meshioplusplus::MeshOperatorOptions options;
             options.mKind = static_cast<meshioplusplus::MeshOperatorKind>(kind);
+            options.mIntrinsicDelaunay = intrinsic_delaunay;
             meshioplusplus::MeshOperatorResult r =
                 core_nogil([&] { return meshioplusplus::mesh_operator(cpp, options); });
+            return core_operator_to_py(r);
+        },
+        py::arg("mesh"), py::arg("kind") = 0, py::arg("intrinsic_delaunay") = false);
+
+    // The same operators over the intrinsic Delaunay triangulation, with it.
+    // See operations/intrinsic_delaunay.hpp.
+    m.def(
+        "intrinsic_delaunay",
+        [](py::object pymesh, std::int64_t max_flips) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::IntrinsicDelaunayOptions options;
+            options.mMaxFlips = max_flips;
+            meshioplusplus::IntrinsicDelaunayResult r =
+                core_nogil([&] { return meshioplusplus::intrinsic_delaunay(cpp, options); });
+            const std::array<py::ssize_t, 2> shape = {
+                static_cast<py::ssize_t>(r.mTriangles.size() / 3), 3};
             py::dict out;
-            out["rows"] = r.mRows;
-            out["cols"] = r.mCols;
-            out["indptr"] = py::array_t<std::int64_t>(r.mIndptr.size(), r.mIndptr.data());
-            out["indices"] = py::array_t<std::int64_t>(r.mIndices.size(), r.mIndices.data());
-            out["values"] = py::array_t<double>(r.mValues.size(), r.mValues.data());
+            out["laplacian"] = core_operator_to_py(r.mLaplacian);
+            out["mass"] = core_operator_to_py(r.mMass);
+            out["triangles"] = py::array_t<std::int64_t>(shape, r.mTriangles.data());
+            out["edge_lengths"] = py::array_t<double>(shape, r.mEdgeLengths.data());
+            out["num_flips"] = r.mNumFlips;
+            out["num_interior_edges"] = r.mNumInteriorEdges;
+            out["num_boundary_edges"] = r.mNumBoundaryEdges;
+            out["num_fixed_edges"] = r.mNumFixedEdges;
+            out["num_negative_before"] = r.mNumNegativeBefore;
+            out["num_negative_after"] = r.mNumNegativeAfter;
+            out["min_cotan_weight_before"] = r.mMinCotanWeightBefore;
+            out["min_cotan_weight_after"] = r.mMinCotanWeightAfter;
             out["num_degenerate"] = r.mNumDegenerate;
+            out["converged"] = r.mConverged;
+            out["warnings"] = r.mWarnings;
             return out;
         },
-        py::arg("mesh"), py::arg("kind") = 0);
+        py::arg("mesh"), py::arg("max_flips") = 0);
 
     // Screened-Poisson smoothing of a point field on a triangle surface.
     // {mesh, counters}. See operations/smooth_field.hpp.
@@ -8211,7 +8256,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         [](py::object pymesh, const std::string& kind, std::int64_t num_modes,
            std::int64_t num_scales, bool scale_invariant, bool reuse_eigenmodes,
            double wks_variance, double tolerance, std::int64_t max_iterations,
-           const std::string& output) {
+           const std::string& output, bool intrinsic_delaunay) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             meshioplusplus::SpectralDescriptorsOptions options;
@@ -8224,6 +8269,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             options.mTolerance = tolerance;
             options.mMaxIterations = max_iterations;
             options.mOutput = output;
+            options.mIntrinsicDelaunay = intrinsic_delaunay;
             auto r = core_nogil(
                 [&] { return meshioplusplus::spectral_descriptors(cpp_in.mMesh, options); });
             py::dict out;
@@ -8236,7 +8282,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("mesh"), py::arg("kind") = "hks", py::arg("num_modes") = 32,
         py::arg("num_scales") = 16, py::arg("scale_invariant") = false,
         py::arg("reuse_eigenmodes") = true, py::arg("wks_variance") = 0.0,
-        py::arg("tolerance") = 1e-8, py::arg("max_iterations") = 0, py::arg("output") = "");
+        py::arg("tolerance") = 1e-8, py::arg("max_iterations") = 0, py::arg("output") = "",
+        py::arg("intrinsic_delaunay") = false);
 
     // Inter-mesh sparse CSR prolongation / restriction operator. See
     // operations/transfer_operator.hpp.

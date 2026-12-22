@@ -9735,6 +9735,87 @@ TEST(CApi, FilterPointsRemovesAnOutlierAndMapsPoints) {
     mio_mesh_free(m);
 }
 
+// Two obtuse triangles across their long edge: one flip, and the edge between the
+// two near points carries weight 4.95 (the cotangent of 2 atan(0.1)).
+TEST(CApi, IntrinsicDelaunay) {
+    mio_mesh* kite = mio_mesh_create();
+    const double pts[] = {-1, 0, 0, 1, 0, 0, 0, 0.1, 0, 0, -0.1, 0};
+    ASSERT_EQ(mio_mesh_set_points(kite, MIO_FLOAT64, 4, 3, pts), MIO_OK);
+    const int64_t tris[] = {0, 1, 2, 1, 0, 3};
+    ASSERT_EQ(mio_mesh_add_cell_block(kite, "triangle", 2, 3, MIO_INT64, tris), MIO_OK);
+
+    mio_intrinsic_delaunay_opts opts;
+    mio_intrinsic_delaunay_opts_init(&opts);
+    EXPECT_EQ(opts.max_flips, 0);
+    mio_sparse_operator *k = nullptr, *m = nullptr;
+    mio_intrinsic_delaunay_report rep;
+    ASSERT_EQ(mio_intrinsic_delaunay(kite, &opts, &k, &m, &rep), MIO_OK) << mio_last_error();
+    EXPECT_EQ(rep.num_flips, 1);
+    EXPECT_EQ(rep.num_interior_edges, 1);
+    EXPECT_EQ(rep.num_boundary_edges, 4);
+    EXPECT_EQ(rep.num_negative_before, 1);
+    EXPECT_EQ(rep.num_negative_after, 0);
+    EXPECT_EQ(rep.converged, 1);
+    const auto entry = [](const mio_sparse_operator* pOp, int64_t I, int64_t J) {
+        int64_t n = 0;
+        const int64_t* ptr = mio_sparse_operator_indptr(pOp, &n);
+        const int64_t* col = mio_sparse_operator_indices(pOp, &n);
+        const double* val = mio_sparse_operator_values(pOp, &n);
+        for (int64_t p = ptr[I]; p < ptr[I + 1]; ++p)
+            if (col[p] == J)
+                return val[p];
+        return 0.0;
+    };
+    EXPECT_NEAR(entry(k, 2, 3), -4.95, 1e-12);
+    EXPECT_NEAR(entry(k, 0, 1), 0.0, 1e-12);
+    EXPECT_NEAR(entry(m, 0, 0), 0.1 / 3, 1e-14);
+    mio_sparse_operator_free(m);
+
+    // The flag of mio_mesh_operator_ex gives the same matrix; without it the
+    // plain call's.
+    mio_mesh_operator_opts mo;
+    mio_mesh_operator_opts_init(&mo);
+    mio_sparse_operator* plain = mio_mesh_operator_ex(kite, &mo);
+    ASSERT_NE(plain, nullptr) << mio_last_error();
+    EXPECT_NEAR(entry(plain, 0, 1), 4.95, 1e-12);
+    mio_sparse_operator_free(plain);
+    mo.intrinsic_delaunay = 1;
+    mio_sparse_operator* flagged = mio_mesh_operator_ex(kite, &mo);
+    ASSERT_NE(flagged, nullptr) << mio_last_error();
+    EXPECT_EQ(entry(flagged, 2, 3), entry(k, 2, 3));
+    mio_sparse_operator_free(flagged);
+    mio_sparse_operator_free(k);
+    mo.kind = MIO_OPERATOR_GRADIENT;
+    EXPECT_EQ(mio_mesh_operator_ex(kite, &mo), nullptr) << "no gradient without an embedding";
+
+    // Either output may be left out; a bad cap and a NULL mesh are errors.
+    EXPECT_EQ(mio_intrinsic_delaunay(kite, nullptr, nullptr, nullptr, &rep), MIO_OK);
+    opts.max_flips = -1;
+    EXPECT_NE(mio_intrinsic_delaunay(kite, &opts, &k, &m, &rep), MIO_OK);
+    EXPECT_NE(mio_intrinsic_delaunay(nullptr, nullptr, &k, &m, &rep), MIO_OK);
+
+    // The flag through the geodesic and eigenmode options.
+    mio_geodesic_opts go;
+    mio_geodesic_opts_init(&go);
+    const int64_t source = 0;
+    go.sources = &source;
+    go.num_sources = 1;
+    go.intrinsic_delaunay = 1;
+    mio_geodesic_report grep;
+    mio_mesh* dist = mio_geodesic_distance(kite, &go, &grep);
+    ASSERT_NE(dist, nullptr) << mio_last_error();
+    mio_mesh_free(dist);
+    mio_eigenmode_opts eo;
+    mio_eigenmode_opts_init(&eo);
+    eo.num_modes = 1;
+    eo.intrinsic_delaunay = 1;
+    mio_eigenmode_report erep;
+    mio_mesh* modes = mio_laplacian_eigenmodes(kite, &eo, &erep);
+    ASSERT_NE(modes, nullptr) << mio_last_error();
+    mio_mesh_free(modes);
+    mio_mesh_free(kite);
+}
+
 TEST(CApi, Roadmap9And15Operations) {
     // 1. mio_mesh_operator + mio_smooth_field on tet mesh (15.2)
     mio_mesh* tet = build_tet_mesh();

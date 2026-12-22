@@ -33,6 +33,7 @@
 #include "meshioplusplus/parallel.hpp"
 
 // Project includes (private, not installed)
+#include "../detail/intrinsic_tri.hpp"
 #include "../detail/jacobi_eigen.hpp"
 #include "../detail/sparse_solve.hpp"
 #include "../detail/splitmix.hpp"
@@ -116,7 +117,9 @@ EigenmodeResult laplacian_eigenmodes(const Mesh& rMesh, const EigenmodeOptions& 
         throw std::invalid_argument("laplacian_eigenmodes: the tolerance must be positive");
     if (rOptions.mNumModes < 1)
         throw std::invalid_argument("laplacian_eigenmodes: num_modes must be at least 1");
-    const detail::SurfaceFem fem = detail::build_surface_fem(rMesh, "laplacian_eigenmodes");
+    detail::SurfaceFem fem = detail::build_surface_fem(rMesh, "laplacian_eigenmodes");
+    if (rOptions.mIntrinsicDelaunay)
+        detail::make_intrinsic_delaunay(fem);
     const std::size_t n_all = rMesh.NumPoints();
     std::vector<double> mass_all;
     std::vector<detail::SparseTriplet> stiff_all;

@@ -429,6 +429,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
             throw std::invalid_argument(
                 pipe_err(rStep, "'NumModes' and 'MaxIterations' must be integers"));
         opts.mTolerance = pipe_number(rStep, "Tolerance", 1e-8);
+        opts.mIntrinsicDelaunay = pipe_flag(rStep, "IntrinsicDelaunay", false);
         EigenmodeResult er = laplacian_eigenmodes(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"Iterations", static_cast<double>(er.mIterations)},
@@ -627,6 +628,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mTimeFactor = pipe_number(rStep, "TimeFactor", 1.0);
         opts.mTolerance = pipe_number(rStep, "Tolerance", 1e-10);
         opts.mMaxIterations = static_cast<std::int64_t>(pipe_number(rStep, "MaxIterations", 0));
+        opts.mIntrinsicDelaunay = pipe_flag(rStep, "IntrinsicDelaunay", false);
         GeodesicResult gr = geodesic_distance(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"NumSources", static_cast<double>(gr.mNumSources)},

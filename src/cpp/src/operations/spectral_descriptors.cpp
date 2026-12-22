@@ -71,8 +71,8 @@ SpectralDescriptorsResult spectral_descriptors(const Mesh& rMesh,
     std::vector<double> modes_flat;
     std::size_t n_modes = 0;
 
-    if (rOptions.mReuseEigenmodes && rMesh.HasPointData(kLaplacianModesName) &&
-        rMesh.HasFieldData(kLaplacianEigenvaluesName)) {
+    if (rOptions.mReuseEigenmodes && !rOptions.mIntrinsicDelaunay &&
+        rMesh.HasPointData(kLaplacianModesName) && rMesh.HasFieldData(kLaplacianEigenvaluesName)) {
         const NDArray& modes_arr = rMesh.PointData(kLaplacianModesName);
         const NDArray& vals_arr = rMesh.FieldData(kLaplacianEigenvaluesName);
         if (modes_arr.Shape().size() == 2 && modes_arr.Shape()[0] == n_pts &&
@@ -96,6 +96,7 @@ SpectralDescriptorsResult spectral_descriptors(const Mesh& rMesh,
         eopt.mNumModes = rOptions.mNumModes;
         eopt.mTolerance = rOptions.mTolerance;
         eopt.mMaxIterations = rOptions.mMaxIterations;
+        eopt.mIntrinsicDelaunay = rOptions.mIntrinsicDelaunay;
         EigenmodeResult eres = laplacian_eigenmodes(rMesh, eopt);
         eigvals = std::move(eres.mEigenvalues);
         n_modes = eigvals.size();
