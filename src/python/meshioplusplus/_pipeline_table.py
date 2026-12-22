@@ -12,6 +12,9 @@ OP_TABLE = {
         "RemoveOrphans",
         "DropDegenerate",
         "DropDuplicateCells",
+        "Rtol",
+        "DegenerateArea",
+        "PointDataMerge",
     ),
     "Smooth": (
         "Method",
@@ -1257,6 +1260,9 @@ KEY_DEFAULTS = {
         ("RemoveOrphans", "flag", True),
         ("DropDegenerate", "flag", True),
         ("DropDuplicateCells", "flag", True),
+        ("Rtol", "number", 0.0),
+        ("DegenerateArea", "number", -1.0),
+        ("PointDataMerge", "text", "first"),
     ),
     "Smooth": (
         ("Method", "text", "taubin"),

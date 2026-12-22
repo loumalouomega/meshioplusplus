@@ -85,9 +85,97 @@ std::vector<HfTri> hf_min_area(const std::vector<Vec3>& rP, std::size_t N) {
     return tris;
 }
 
+// The angle between the normals of the triangles on the edge A-B with the third
+// corners C (which walks A -> B) and D: 0 when flat, pi when folded shut.
+double hf_dihedral(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) {
+    const Vec3 u = vec3_cross(vec3_sub(rB, rA), vec3_sub(rC, rA));
+    const Vec3 v = vec3_cross(vec3_sub(rD, rA), vec3_sub(rB, rA));
+    const double nu = vec3_norm(u), nv = vec3_norm(v);
+    if (!(nu > 0.0 && nv > 0.0))
+        return 0.0;
+    return std::acos(std::clamp(vec3_dot(u, v) / (nu * nv), -1.0, 1.0));
+}
+
+// Liepa's weight, compared by angle and then by area. Angles that agree to 1e-9
+// are equal, so that a flat loop is not decided by rounding.
+struct HfWeight {
+    double mAngle = 0.0;
+    double mArea = 0.0;
+    bool operator<(const HfWeight& rO) const {
+        if (std::abs(mAngle - rO.mAngle) > 1e-9)
+            return mAngle < rO.mAngle;
+        return mArea < rO.mArea * (1.0 - 1e-12);
+    }
+};
+
+using HfPairSet = std::vector<std::pair<std::size_t, std::size_t>>;  // sorted, first < second
+
+bool hf_has_pair(const HfPairSet& rPairs, std::size_t A, std::size_t B) {
+    return std::binary_search(rPairs.begin(), rPairs.end(),
+                              std::pair<std::size_t, std::size_t>(std::min(A, B), std::max(A, B)));
+}
+
+// The triangulation of the polygon 0 .. n-1 of least weight; empty when every one
+// uses a chord of rForbidden. rApex is the point across each loop edge.
+std::vector<HfTri> hf_min_dihedral(const std::vector<Vec3>& rP, const std::vector<Vec3>& rApex,
+                                   const HfPairSet& rForbidden) {
+    const std::size_t n = rP.size();
+    const double infinite = std::numeric_limits<double>::infinity();
+    std::vector<HfWeight> w(n * n);
+    std::vector<std::size_t> split(n * n, n);
+    // The point across the edge (I, J) of a triangle being weighed: the apex of
+    // the triangle chosen there, or the rim's.
+    const auto across = [&](std::size_t I, std::size_t J) -> const Vec3& {
+        return J == I + 1 ? rApex[I] : rP[split[I * n + J]];
+    };
+    for (std::size_t len = 2; len < n; ++len)
+        for (std::size_t i = 0; i + len < n; ++i) {
+            const std::size_t j = i + len;
+            HfWeight best{infinite, infinite};
+            std::size_t arg = n;
+            const bool closing = i == 0 && j == n - 1;
+            if (closing || !hf_has_pair(rForbidden, i, j))
+                for (std::size_t m = i + 1; m < j; ++m) {
+                    const HfWeight& r_a = w[i * n + m];
+                    const HfWeight& r_b = w[m * n + j];
+                    if (!(r_a.mAngle < infinite && r_b.mAngle < infinite))
+                        continue;
+                    HfWeight c;
+                    c.mArea = r_a.mArea + r_b.mArea + hf_area(rP[i], rP[m], rP[j]);
+                    c.mAngle = std::max({r_a.mAngle, r_b.mAngle,
+                                         hf_dihedral(rP[i], rP[m], rP[j], across(i, m)),
+                                         hf_dihedral(rP[m], rP[j], rP[i], across(m, j))});
+                    if (closing)
+                        c.mAngle =
+                            std::max(c.mAngle, hf_dihedral(rP[j], rP[i], rP[m], rApex[n - 1]));
+                    if (arg == n || c < best) {
+                        best = c;
+                        arg = m;
+                    }
+                }
+            w[i * n + j] = best;
+            split[i * n + j] = arg;
+        }
+    std::vector<HfTri> tris;
+    if (split[n - 1] == n)
+        return tris;
+    std::vector<std::pair<std::size_t, std::size_t>> stack{{0, n - 1}};
+    while (!stack.empty()) {
+        const auto [i, j] = stack.back();
+        stack.pop_back();
+        if (j < i + 2)
+            continue;
+        const std::size_t m = split[i * n + j];
+        tris.push_back({i, m, j});
+        stack.push_back({m, j});
+        stack.push_back({i, m});
+    }
+    return tris;
+}
+
 // Flip the interior edges to the Delaunay criterion until none flips (at
 // most 64 passes); an edge whose flip would duplicate an edge stays.
-void hf_relax(const std::vector<Vec3>& rP, std::vector<HfTri>& rTris) {
+void hf_relax(const std::vector<Vec3>& rP, std::vector<HfTri>& rTris, const HfPairSet& rForbidden) {
     for (int pass = 0; pass < 64; ++pass) {
         bool flipped = false;
         EdgeUseTable<std::size_t> uses;
@@ -115,7 +203,8 @@ void hf_relax(const std::vector<Vec3>& rP, std::vector<HfTri>& rTris) {
             for (const std::size_t v : t2)
                 if (v != a && v != b)
                     d = v;
-            if (uses.Find(c, d) != EdgeUseTable<std::size_t>::kNone)
+            if (uses.Find(c, d) != EdgeUseTable<std::size_t>::kNone ||
+                hf_has_pair(rForbidden, c, d))
                 continue;
             if (hf_angle(rP[c], rP[a], rP[b]) + hf_angle(rP[d], rP[a], rP[b]) <= kHfPi + 1e-12)
                 continue;
@@ -131,8 +220,8 @@ void hf_relax(const std::vector<Vec3>& rP, std::vector<HfTri>& rTris) {
 
 // Split triangles at their centroids to the spacing (Liepa's density rule),
 // relaxing after each pass; at most 32 passes.
-void hf_refine(std::vector<Vec3>& rP, std::vector<double>& rSigma, std::vector<HfTri>& rTris) {
-    const double alpha = std::sqrt(2.0);
+void hf_refine(std::vector<Vec3>& rP, std::vector<double>& rSigma, std::vector<HfTri>& rTris,
+               double Alpha, const HfPairSet& rForbidden, std::vector<HfTri>& rParents) {
     for (int pass = 0; pass < 32; ++pass) {
         bool split = false;
         const std::size_t nt = rTris.size();
@@ -143,7 +232,7 @@ void hf_refine(std::vector<Vec3>& rP, std::vector<double>& rSigma, std::vector<H
             const double sc = (rSigma[tri[0]] + rSigma[tri[1]] + rSigma[tri[2]]) / 3.0;
             bool ok = true;
             for (const std::size_t v : tri) {
-                const double d = alpha * vec3_norm(vec3_sub(c, rP[v]));
+                const double d = Alpha * vec3_norm(vec3_sub(c, rP[v]));
                 ok = ok && d > sc && d > rSigma[v];
             }
             if (!ok)
@@ -151,6 +240,7 @@ void hf_refine(std::vector<Vec3>& rP, std::vector<double>& rSigma, std::vector<H
             const std::size_t p = rP.size();
             rP.push_back(c);
             rSigma.push_back(sc);
+            rParents.push_back(tri);
             rTris[t] = {tri[0], tri[1], p};
             rTris.push_back({tri[1], tri[2], p});
             rTris.push_back({tri[2], tri[0], p});
@@ -158,7 +248,7 @@ void hf_refine(std::vector<Vec3>& rP, std::vector<double>& rSigma, std::vector<H
         }
         if (!split)
             return;
-        hf_relax(rP, rTris);
+        hf_relax(rP, rTris, rForbidden);
     }
 }
 
@@ -173,10 +263,37 @@ HoleFillPatch hole_fill(const HoleFillInput& rIn, std::int64_t Base) {
         p[i] = r_all[static_cast<std::size_t>(rIn.mLoop[i])];
         sigma[i] = rIn.mRimSpacing[i];
     }
-    std::vector<HfTri> tris = hf_min_area(p, n);
+    HfPairSet forbidden;
+    if (rIn.mAvoidRimChords) {
+        std::map<std::int64_t, std::size_t> at;
+        for (std::size_t i = 0; i < n; ++i)
+            at[rIn.mLoop[i]] = i;
+        for (std::size_t i = 0; i < n; ++i)
+            for (const std::int64_t q : rIn.mRimRing[i]) {
+                const auto it = at.find(q);
+                if (it != at.end() && it->second > i)
+                    forbidden.push_back({i, it->second});
+            }
+        std::sort(forbidden.begin(), forbidden.end());
+    }
+    std::vector<HfTri> tris;
+    if (rIn.mWeight == HoleWeight::Area) {
+        tris = hf_min_area(p, n);
+    } else {
+        std::vector<Vec3> apex(n);
+        for (std::size_t i = 0; i < n; ++i)
+            apex[i] = r_all[static_cast<std::size_t>(rIn.mRimApex[i])];
+        tris = hf_min_dihedral(p, apex, forbidden);
+        if (tris.empty()) {
+            HoleFillPatch none;
+            none.mImpossible = true;
+            return none;
+        }
+    }
+    std::vector<HfTri> parents;
     if (rIn.mRefine) {
-        hf_relax(p, tris);
-        hf_refine(p, sigma, tris);
+        hf_relax(p, tris, forbidden);
+        hf_refine(p, sigma, tris, rIn.mDensity, forbidden, parents);
     }
     const std::size_t np = p.size();
     // Global ids: the loop's own, then Base + k.
@@ -279,6 +396,8 @@ HoleFillPatch hole_fill(const HoleFillInput& rIn, std::int64_t Base) {
     out.mPoints.assign(p.begin() + static_cast<std::ptrdiff_t>(n), p.end());
     for (const HfTri& r_t : tris)
         out.mTriangles.push_back({gid(r_t[0]), gid(r_t[1]), gid(r_t[2])});
+    for (const HfTri& r_t : parents)
+        out.mParents.push_back({gid(r_t[0]), gid(r_t[1]), gid(r_t[2])});
     return out;
 }
 

@@ -49,6 +49,12 @@ namespace meshioplusplus::detail {
 
 enum class HoleFairing { None, Membrane, ThinPlate };
 
+/// What the triangulation of the loop minimises.
+enum class HoleWeight {
+    Area,          ///< the total area
+    DihedralArea,  ///< Liepa's: the largest dihedral angle, the rim's included, then the area
+};
+
 struct HoleFillInput {
     /// Every point of the surface; the loop's and the rings' ids index it.
     const std::vector<Vec3>* pPoints = nullptr;
@@ -61,6 +67,17 @@ struct HoleFillInput {
     std::vector<double> mRimSpacing;
     HoleFairing mFairing = HoleFairing::Membrane;
     bool mRefine = true;
+    HoleWeight mWeight = HoleWeight::Area;
+    /// For `DihedralArea`: per loop edge `(v_i, v_{i+1})`, the third corner of the
+    /// surface face across it.
+    std::vector<std::int64_t> mRimApex;
+    /// Refuse a triangulation, and an edge flip, joining two loop vertices that
+    /// are already joined outside the hole (`mRimRing`): the edge would get a
+    /// third face.
+    bool mAvoidRimChords = false;
+    /// How many times a centroid's distance to the corners must exceed the
+    /// spacing for a triangle to be split.
+    double mDensity = 1.4142135623730951;
 };
 
 struct HoleFillPatch {
@@ -68,6 +85,11 @@ struct HoleFillPatch {
     std::vector<Vec3> mPoints;
     /// The patch's triangles, wound as the surface, in point ids.
     std::vector<std::array<std::int64_t, 3>> mTriangles;
+    /// Per new point, the corners of the triangle it split: before any fairing it
+    /// was their mean. They are loop vertices or earlier new points.
+    std::vector<std::array<std::int64_t, 3>> mParents;
+    /// `mAvoidRimChords` ruled every triangulation out: the patch is empty.
+    bool mImpossible = false;
 };
 
 /// The faired patch over @p rIn's loop (see the file comment); the new points

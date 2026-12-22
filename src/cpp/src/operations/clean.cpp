@@ -27,7 +27,10 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 // Project includes
@@ -42,6 +45,7 @@
 #include "meshioplusplus/parallel.hpp"
 
 // Project includes (private, not installed)
+#include "../detail/bounding_box_utils.hpp"
 #include "../detail/slot_runs.hpp"
 #include "../detail/subset_gather.hpp"
 #include "../detail/weld.hpp"
@@ -165,10 +169,72 @@ CleanStaged clean_stage_ragged(const Mesh::CellView& rCells,
     return st;
 }
 
+// The distance `rtol` stands for: that fraction of the bounding-box diagonal.
+double clean_relative_tolerance(const Mesh& rMesh, double RelativeTolerance) {
+    const std::size_t n = rMesh.NumPoints();
+    const std::size_t dim = rMesh.PointDim();
+    const NDArray& points = rMesh.Points();
+    if (n == 0)
+        return 0.0;
+    Vec3 lo{}, hi{};
+    detail::BoundingBoxUtils::FromCoords(
+        n,
+        [&](std::size_t g) {
+            return detail::read_point(points, dim, static_cast<std::int64_t>(g));
+        },
+        lo.data(), hi.data());
+    return RelativeTolerance * detail::vec3_norm(detail::vec3_sub(hi, lo));
+}
+
+// The mean over each welded group of a floating-point array whose rows are the
+// points, written over the first point's rows `rOut` already holds. Serial and
+// in ascending point order, so the sums do not depend on the thread count.
+void clean_mean_point_data(const NDArray& rSource, const std::vector<std::int64_t>& rWeldRep,
+                           const std::vector<std::int64_t>& rNewPoint, std::int64_t NumOut,
+                           NDArray& rOut) {
+    const std::size_t n = rWeldRep.size();
+    const std::size_t comps = n == 0 ? 0 : rSource.Size() / n;
+    const std::size_t rows = static_cast<std::size_t>(NumOut);
+    detail::dispatch_dtype(rSource.Dtype(), [&]<class T>() {
+        if constexpr (std::is_floating_point_v<T>) {
+            const T* src = rSource.As<T>();
+            std::vector<double> sum(rows * comps, 0.0);
+            std::vector<std::int64_t> count(rows, 0);
+            for (std::size_t g = 0; g < n; ++g) {
+                const std::int64_t to = rNewPoint[static_cast<std::size_t>(rWeldRep[g])];
+                if (to < 0)
+                    continue;
+                const std::size_t row = static_cast<std::size_t>(to);
+                ++count[row];
+                for (std::size_t k = 0; k < comps; ++k)
+                    sum[row * comps + k] += static_cast<double>(src[g * comps + k]);
+            }
+            T* dst = rOut.As<T>();
+            for (std::size_t row = 0; row < rows; ++row)
+                if (count[row] > 1)
+                    for (std::size_t k = 0; k < comps; ++k)
+                        dst[row * comps + k] =
+                            static_cast<T>(sum[row * comps + k] / static_cast<double>(count[row]));
+        }
+    });
+}
+
 }  // namespace
 
 CleanResult clean(const Mesh& rMesh, const CleanOptions& rOpts) {
+    if (!std::isfinite(rOpts.rtol) || rOpts.rtol < 0.0)
+        throw std::invalid_argument("clean: rtol must be a finite number >= 0");
+    if (std::isnan(rOpts.degenerate_area))
+        throw std::invalid_argument("clean: degenerate_area must not be NaN");
+    const bool merge_mean = rOpts.point_data_merge == "mean";
+    if (!merge_mean && rOpts.point_data_merge != "first")
+        throw std::invalid_argument(
+            "clean: point_data_merge must be \"first\" or \"mean\", not \"" +
+            rOpts.point_data_merge + "\"");
     const double eps = 1e-14;
+    // The caller's own limit on a measure; without one the built-in rules apply.
+    const bool own_limit = rOpts.degenerate_area >= 0.0;
+    const double limit = rOpts.degenerate_area;
     CleanResult res;
 
     const NDArray& points = rMesh.Points();
@@ -179,8 +245,12 @@ CleanResult clean(const Mesh& rMesh, const CleanOptions& rOpts) {
     std::vector<std::int64_t> weld_rep;    // global point -> rep in [0, W)
     std::vector<std::int64_t> rep_source;  // rep -> first contributing global point
     std::int64_t W = 0;
-    if (rOpts.weld && n > 0 && dim > 0 && rOpts.atol > 0) {
-        W = clean_build_weld_map(points, n, dim, rOpts.atol, weld_rep, rep_source);
+    const double weld_tol = !rOpts.weld        ? 0.0
+                            : rOpts.rtol > 0.0 ? clean_relative_tolerance(rMesh, rOpts.rtol)
+                                               : rOpts.atol;
+    if (rOpts.weld && n > 0 && dim > 0 && weld_tol > 0) {
+        W = clean_build_weld_map(points, n, dim, weld_tol, weld_rep, rep_source);
+        res.mWeldTolerance = weld_tol;
     } else {
         weld_rep.resize(n);
         rep_source.resize(n);
@@ -295,7 +365,7 @@ CleanResult clean(const Mesh& rMesh, const CleanOptions& rOpts) {
                     } else {
                         const detail::PolyMeasure pm = detail::poly_measure(rings, coords.data());
                         const double scale = pm.mSurfaceArea * std::sqrt(pm.mSurfaceArea);
-                        if (!(std::abs(pm.mVolume) > eps * scale))
+                        if (!(std::abs(pm.mVolume) > (own_limit ? limit : eps * scale)))
                             degen = true;
                     }
                 }
@@ -399,7 +469,8 @@ CleanResult clean(const Mesh& rMesh, const CleanOptions& rOpts) {
                     for (std::size_t k = 0; k < sz; ++k)
                         coords[k] = detail::read_point(
                             points, dim, rep_source[static_cast<std::size_t>(row[k])]);
-                    if (!(detail::polygon_area(coords.data(), coords.size()) > eps)) {
+                    if (!(detail::polygon_area(coords.data(), coords.size()) >
+                          (own_limit ? limit : eps))) {
                         degenerate[c] = 1;
                         return;
                     }
@@ -467,7 +538,7 @@ CleanResult clean(const Mesh& rMesh, const CleanOptions& rOpts) {
                                                        static_cast<std::size_t>(corner_count));
                     else if (cdim == 3)
                         measure = std::abs(detail::cell_volume_from_corners(coords.data(), ct));
-                    if (!std::isnan(measure) && measure < eps)
+                    if (!std::isnan(measure) && (own_limit ? measure <= limit : measure < eps))
                         degenerate[c] = 1;
                 }
             });
@@ -555,6 +626,17 @@ CleanResult clean(const Mesh& rMesh, const CleanOptions& rOpts) {
     // --- emit points + point_data ------------------------------------------
     Mesh& out = res.mMesh;
     detail::subset_gather_points(rMesh, point_src, out);
+    if (merge_mean && res.mPointsWelded > 0) {
+        for (const std::string& name : rMesh.PointDataNames()) {
+            const NDArray& src = rMesh.PointData(name);
+            if (src.Shape().empty() || src.Shape()[0] != n)
+                continue;
+            NDArray merged = out.PointData(name);
+            merged.MakeOwned();
+            clean_mean_point_data(src, weld_rep, new_point, P, merged);
+            out.AddPointData(name, std::move(merged));
+        }
+    }
 
     // --- emit cells (remap rep-space -> final point index) ------------------
     res.mCellMaps.clear();

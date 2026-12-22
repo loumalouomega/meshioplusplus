@@ -1883,6 +1883,9 @@ def tool_clean(
     remove_orphans=True,
     drop_degenerate=True,
     drop_duplicate_cells=True,
+    rtol=None,
+    degenerate_area=None,
+    point_data_merge="first",
 ):
     """Weld/prune/de-duplicate a mesh; reports what was removed."""
     return _run_op(clean, locals())

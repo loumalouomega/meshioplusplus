@@ -461,6 +461,9 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
         opts.remove_orphans = pipe_flag(rStep, "RemoveOrphans", true);
         opts.drop_degenerate = pipe_flag(rStep, "DropDegenerate", true);
         opts.drop_duplicate_cells = pipe_flag(rStep, "DropDuplicateCells", true);
+        opts.rtol = pipe_number(rStep, "Rtol", 0.0);
+        opts.degenerate_area = pipe_number(rStep, "DegenerateArea", -1.0);
+        opts.point_data_merge = pipe_text(rStep, "PointDataMerge", "first");
         auto result = clean(mesh, opts);
         pipe_push_step(
             rReport, rStep,

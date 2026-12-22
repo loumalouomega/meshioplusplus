@@ -46,9 +46,13 @@
 #include "meshioplusplus/parallel.hpp"
 
 // Project includes (private, not installed)
+#include "../detail/bounding_box_utils.hpp"
 #include "../detail/hole_fill.hpp"
+#include "../detail/surface_outward.hpp"
+#include "../detail/surface_rings.hpp"
+#include "../detail/surface_topology.hpp"
 #include "../detail/typed_view.hpp"
-#include "../detail/union_find.hpp"
+#include "../detail/vertex_fans.hpp"
 #include "meshioplusplus/region.hpp"
 #include "../detail/geometry_utils.hpp"
 
@@ -164,114 +168,28 @@ RepairEdges repair_build_edges(const std::vector<RepairTri>& rTris) {
 }
 
 // --- bowtie splitting -----------------------------------------------------------
-// A vertex whose star is edge-disconnected is duplicated once per extra
-// component (geometry unchanged); the lowest-triangle group keeps the id.
-// Detection runs in parallel per vertex over the ORIGINAL connectivity into
-// disjoint slots; ids are handed out in a serial ascending-vertex pass, so
-// they are stable. Decisions at different vertices cannot interfere: two
-// triangles in different groups at v share no edge (v, w) by definition, so
-// w's own connectivity through v-edges is unaffected by the split.
-struct RepairStar {
-    std::vector<std::size_t> mOffsets;  // n + 1
-    std::vector<std::int64_t> mTri;     // ascending per vertex
-};
-
-RepairStar repair_build_star(const std::vector<RepairTri>& rTris, std::size_t n) {
-    RepairStar s;
-    s.mOffsets.assign(n + 1, 0);
-    for (const RepairTri& t : rTris)
-        for (const std::int64_t v : t)
-            ++s.mOffsets[static_cast<std::size_t>(v) + 1];
-    for (std::size_t i = 0; i < n; ++i)
-        s.mOffsets[i + 1] += s.mOffsets[i];
-    s.mTri.resize(s.mOffsets[n]);
-    std::vector<std::size_t> fill(s.mOffsets.begin(), s.mOffsets.end() - 1);
-    for (std::size_t t = 0; t < rTris.size(); ++t)
-        for (const std::int64_t v : rTris[t])
-            s.mTri[fill[static_cast<std::size_t>(v)]++] = static_cast<std::int64_t>(t);
-    return s;
-}
-
-std::int64_t repair_uf_find(std::vector<std::int64_t>& rParent, std::int64_t i) {
-    return detail::UnionFind<std::int64_t>::FindIn(rParent, i);
-}
-
-/// Splits bowties in place. Returns the number of vertices split; appends the
-/// source of every new point to @p rParentOfNew and returns the new point count
-/// through @p rNumPoints.
+/// Splits bowties in place (detail/vertex_fans.hpp): a vertex whose star is
+/// edge-disconnected gets one copy per extra fan, all the triangles of a
+/// non-manifold edge staying together. Returns the number of vertices split;
+/// appends the source of every new point to @p rParentOfNew and returns the new
+/// point count through @p rNumPoints.
 std::int64_t repair_split_bowties(std::vector<RepairTri>& rTris, std::size_t& rNumPoints,
                                   std::vector<std::int64_t>& rParentOfNew) {
-    const std::size_t n = rNumPoints;
-    const RepairStar star = repair_build_star(rTris, n);
-    // Per incident slot: the group (0 = keeps the id) of that triangle at v.
-    std::vector<std::int32_t> slot_group(star.mTri.size(), 0);
-    std::vector<std::int32_t> ngroups(n, 0);
-    parallel_for(n, [&](std::size_t v) {
-        const std::size_t lo = star.mOffsets[v], hi = star.mOffsets[v + 1];
-        const std::size_t m = hi - lo;
-        if (m < 2) {
-            ngroups[v] = m == 0 ? 0 : 1;
-            return;
-        }
-        std::vector<std::int64_t> parent(m);
-        for (std::size_t k = 0; k < m; ++k)
-            parent[k] = static_cast<std::int64_t>(k);
-        // The other two corners of every incident triangle; two triangles
-        // that share one of them share the edge (v, w).
-        std::vector<std::pair<std::int64_t, std::size_t>> others;
-        others.reserve(m * 2);
-        for (std::size_t k = 0; k < m; ++k) {
-            const RepairTri& t = rTris[static_cast<std::size_t>(star.mTri[lo + k])];
-            for (const std::int64_t w : t)
-                if (w != static_cast<std::int64_t>(v))
-                    others.push_back({w, k});
-        }
-        std::sort(others.begin(), others.end());
-        for (std::size_t a = 0; a + 1 < others.size(); ++a)
-            if (others[a].first == others[a + 1].first) {
-                const std::int64_t ra =
-                    repair_uf_find(parent, static_cast<std::int64_t>(others[a].second));
-                const std::int64_t rb =
-                    repair_uf_find(parent, static_cast<std::int64_t>(others[a + 1].second));
-                if (ra != rb)
-                    parent[static_cast<std::size_t>(std::max(ra, rb))] = std::min(ra, rb);
-            }
-        // Groups numbered by first appearance in ascending triangle order.
-        std::vector<std::int32_t> group_of_root(m, -1);
-        std::int32_t g = 0;
-        for (std::size_t k = 0; k < m; ++k) {
-            const std::size_t r =
-                static_cast<std::size_t>(repair_uf_find(parent, static_cast<std::int64_t>(k)));
-            if (group_of_root[r] < 0)
-                group_of_root[r] = g++;
-            slot_group[lo + k] = group_of_root[r];
-        }
-        ngroups[v] = g;
+    std::vector<std::int64_t> nodes(rTris.size() * 3);
+    parallel_for_bw(rTris.size(), [&](std::size_t t) {
+        std::copy(rTris[t].begin(), rTris[t].end(),
+                  nodes.begin() + static_cast<std::ptrdiff_t>(3 * t));
     });
-
-    std::int64_t split = 0;
-    std::size_t next_id = n;
-    for (std::size_t v = 0; v < n; ++v) {
-        if (ngroups[v] <= 1)
-            continue;
-        ++split;
-        std::vector<std::int64_t> new_id(static_cast<std::size_t>(ngroups[v]), -1);
-        for (std::int32_t g = 1; g < ngroups[v]; ++g) {
-            new_id[static_cast<std::size_t>(g)] = static_cast<std::int64_t>(next_id++);
-            rParentOfNew.push_back(static_cast<std::int64_t>(v));
-        }
-        for (std::size_t k = star.mOffsets[v]; k < star.mOffsets[v + 1]; ++k) {
-            const std::int32_t g = slot_group[k];
-            if (g == 0)
-                continue;
-            RepairTri& t = rTris[static_cast<std::size_t>(star.mTri[k])];
-            for (std::int64_t& c : t)
-                if (c == static_cast<std::int64_t>(v))
-                    c = new_id[static_cast<std::size_t>(g)];
-        }
-    }
-    rNumPoints = next_id;
-    return split;
+    const detail::VertexFanSplit split =
+        detail::split_vertex_fans(nullptr, rTris.size(), nodes.data(), rNumPoints);
+    if (split.mNumVertices == 0)
+        return 0;
+    parallel_for_bw(rTris.size(), [&](std::size_t t) {
+        rTris[t] = {nodes[3 * t], nodes[3 * t + 1], nodes[3 * t + 2]};
+    });
+    rNumPoints += split.mSourceOf.size();
+    rParentOfNew.insert(rParentOfNew.end(), split.mSourceOf.begin(), split.mSourceOf.end());
+    return split.mNumVertices;
 }
 
 // --- orientation ------------------------------------------------------------------
@@ -446,7 +364,7 @@ double repair_signed_volume(const std::vector<RepairTri>& rTris,
 
 // Flat and Curved fills (roadmap 7.8.6): each hole's rim rings and spacing
 // from the surface's own triangles, then detail::hole_fill.
-void repair_fill_faired(const std::vector<RepairHole>& rHoles, RepairFillStyle Style,
+void repair_fill_faired(const std::vector<RepairHole>& rHoles, RepairFillStyle Style, bool Refine,
                         std::vector<Vec3>& rXyz, std::vector<RepairTri>& rTris,
                         std::vector<std::int64_t>& rFillComponent,
                         std::vector<std::int64_t>& rFillHole,
@@ -475,6 +393,7 @@ void repair_fill_faired(const std::vector<RepairHole>& rHoles, RepairFillStyle S
         detail::HoleFillInput in;
         in.pPoints = &rXyz;
         in.mLoop = rHoles[h].mLoop;
+        in.mRefine = Refine;
         in.mFairing = Style == RepairFillStyle::Curved ? detail::HoleFairing::ThinPlate
                                                        : detail::HoleFairing::Membrane;
         for (const std::int64_t v : in.mLoop) {
@@ -516,6 +435,16 @@ RepairFillStyle repair_fill_style_from_name(const std::string& rName) {
 }
 
 RepairResult repair(const Mesh& rMesh, const RepairOptions& rOptions) {
+    const std::string& r_orient = rOptions.mOrient;
+    if (!r_orient.empty() && r_orient != "none" && r_orient != "consistent" &&
+        r_orient != "outward")
+        throw std::invalid_argument(std::string(kRepairPrefix) +
+                                    "orient must be 'none', 'consistent' or 'outward', not '" +
+                                    r_orient + "'");
+    const bool nesting = r_orient == "outward";
+    const bool fix_orientation = r_orient.empty() ? rOptions.mFixOrientation : r_orient != "none";
+    if (std::isnan(rOptions.mMaxHoleSize))
+        throw std::invalid_argument(std::string(kRepairPrefix) + "max_hole_size must not be NaN");
     repair_check_blocks(rMesh);
     RepairResult result;
 
@@ -608,7 +537,7 @@ RepairResult repair(const Mesh& rMesh, const RepairOptions& rOptions) {
         result.mLargestComponent = std::max(result.mLargestComponent, orient.mSize[c]);
         result.mNumUnorientable += orient.mUnorientable[c];
     }
-    if (!rOptions.mFixOrientation)
+    if (!fix_orientation)
         std::fill(orient.mFlip.begin(), orient.mFlip.end(), 0);
     parallel_for(ntri_in, [&](std::size_t t) {
         if (orient.mFlip[t])
@@ -627,6 +556,22 @@ RepairResult repair(const Mesh& rMesh, const RepairOptions& rOptions) {
         result.mNumHolesSkipped = found.mSkipped;
         result.mNumHolesFilled = static_cast<std::int64_t>(found.mFilled.size());
         holes = std::move(found.mFilled);
+        if (rOptions.mMaxHoleSize > 0.0) {
+            const double limit =
+                rOptions.mMaxHoleSize *
+                detail::BoundingBoxUtils::Diagonal(detail::BoundingBoxUtils::FromPoints(xyz));
+            const auto wide = [&](const RepairHole& rHole) {
+                std::vector<Vec3> rim;
+                for (const std::int64_t v : rHole.mLoop)
+                    rim.push_back(xyz[static_cast<std::size_t>(v)]);
+                return detail::BoundingBoxUtils::Diagonal(
+                           detail::BoundingBoxUtils::FromPoints(rim)) > limit;
+            };
+            holes.erase(std::remove_if(holes.begin(), holes.end(), wide), holes.end());
+            result.mNumHolesSkipped +=
+                result.mNumHolesFilled - static_cast<std::int64_t>(holes.size());
+            result.mNumHolesFilled = static_cast<std::int64_t>(holes.size());
+        }
         if (rOptions.mFillStyle == RepairFillStyle::Fan) {
             for (std::size_t h = 0; h < holes.size(); ++h) {
                 const std::vector<std::int64_t>& loop = holes[h].mLoop;
@@ -644,8 +589,8 @@ RepairResult repair(const Mesh& rMesh, const RepairOptions& rOptions) {
                 }
             }
         } else {
-            repair_fill_faired(holes, rOptions.mFillStyle, xyz, tris, fill_component, fill_hole,
-                               added_hole);
+            repair_fill_faired(holes, rOptions.mFillStyle, rOptions.mRefineHoles, xyz, tris,
+                               fill_component, fill_hole, added_hole);
         }
         result.mNumFacesAdded = static_cast<std::int64_t>(tris.size() - ntri_in);
     }
@@ -654,7 +599,28 @@ RepairResult repair(const Mesh& rMesh, const RepairOptions& rOptions) {
     const std::size_t ntri_out = tris.size();
 
     // --- phase 5: outward ----------------------------------------------------------------
-    if (rOptions.mFixOrientation && rOptions.mOrientOutward && result.mNumComponents > 0) {
+    if (nesting && ntri_out > 0) {
+        detail::SurfaceRings rings;
+        for (std::size_t t = 0; t < ntri_out; ++t) {
+            rings.mNodes.insert(rings.mNodes.end(), tris[t].begin(), tris[t].end());
+            rings.mStart.push_back(static_cast<std::int64_t>(rings.mNodes.size()));
+            rings.mCell.push_back(static_cast<std::int64_t>(t));
+        }
+        const detail::SurfaceTopology top = detail::build_surface_topology(rings, xyz.size());
+        const detail::OutwardTurns turns = detail::outward_turns(
+            top, xyz[0].data(),
+            1e-9 * detail::BoundingBoxUtils::Diagonal(detail::BoundingBoxUtils::FromPoints(xyz)));
+        result.mNumOrientedOutward = turns.mNumTurned;
+        for (std::size_t f = 0; f < top.NumFaces(); ++f) {
+            if (!turns.mTurn[static_cast<std::size_t>(top.mComponentOf[f])])
+                continue;
+            const auto t = static_cast<std::size_t>(top.mFaces.mCell[f]);
+            std::swap(tris[t][1], tris[t][2]);
+            if (t < ntri_in)
+                orient.mFlip[t] ^= 1;
+        }
+    } else if (r_orient.empty() && fix_orientation && rOptions.mOrientOutward &&
+               result.mNumComponents > 0) {
         const RepairEdges all_edges = repair_build_edges(tris);
         const std::size_t ncomp = orient.mSize.size();
         auto comp_of = [&](std::size_t t) {

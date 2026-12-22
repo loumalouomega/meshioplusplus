@@ -54,11 +54,11 @@
 
 // Project includes (private, not installed)
 #include "../detail/bounding_box_utils.hpp"
-#include "../detail/component_nesting.hpp"
-#include "../detail/fem_kernels.hpp"
 #include "../detail/geometry_utils.hpp"
 #include "../detail/json_value.hpp"
 #include "../detail/slot_runs.hpp"
+#include "../detail/solid_corners.hpp"
+#include "../detail/surface_outward.hpp"
 #include "../detail/surface_rings.hpp"
 #include "../detail/surface_topology.hpp"
 #include "../detail/typed_view.hpp"
@@ -76,10 +76,6 @@ using detail::SurfaceTopology;
 using detail::Vec3;
 
 constexpr const char* kDiagPrefix = "meshio++: diagnose: ";
-
-/// A corner whose three edges span less than this (of a cube corner's 1) is flat:
-/// it has no sign, so rounding does not make a cell tangled.
-constexpr double kDiagFlatCorner = 1e-12;
 
 /// The kinds of the `examples` section, in the order it lists them.
 enum DiagKind : std::size_t {
@@ -446,78 +442,20 @@ std::vector<std::int64_t> diag_largest(std::vector<std::int64_t> Values, std::in
 /// them face the wrong way.
 void diag_closed_components(const DiagContext& rCtx, const SurfaceTopology& rTopology,
                             DiagnoseSurface& rOut) {
-    // Their triangles (faces fanned from the first corner), component by component.
-    const std::size_t ncomp = rTopology.mComponents.size();
-    std::vector<std::size_t> closed;
-    std::vector<std::int64_t> index(ncomp, -1);
-    for (std::size_t c = 0; c < ncomp; ++c)
-        if (rTopology.mComponents[c].IsClosedOriented()) {
-            index[c] = static_cast<std::int64_t>(closed.size());
-            closed.push_back(c);
-        }
-    if (closed.empty())
+    const std::vector<detail::ClosedSide> sides =
+        detail::closed_component_sides(rTopology, rCtx.mXyz.data());
+    if (sides.empty())
         return;
-    const SurfaceRings& r_faces = rTopology.mFaces;
-    std::vector<std::int64_t> start(closed.size() + 1, 0);
-    for (std::size_t f = 0; f < r_faces.NumFaces(); ++f) {
-        const std::int64_t k = index[static_cast<std::size_t>(rTopology.mComponentOf[f])];
-        if (k >= 0)
-            start[static_cast<std::size_t>(k) + 1] += r_faces.mStart[f + 1] - r_faces.mStart[f] - 2;
-    }
-    for (std::size_t k = 0; k < closed.size(); ++k)
-        start[k + 1] += start[k];
-    detail::TriangleSoup soup;
-    soup.mCorners.resize(3 * static_cast<std::size_t>(start.back()));
-    soup.mSourceCell.resize(static_cast<std::size_t>(start.back()));
-    std::vector<std::int64_t> cursor(start.begin(), start.end() - 1);
-    for (std::size_t f = 0; f < r_faces.NumFaces(); ++f) {
-        const std::int64_t k = index[static_cast<std::size_t>(rTopology.mComponentOf[f])];
-        if (k < 0)
-            continue;
-        const std::int64_t* ring = r_faces.mNodes.data() + r_faces.mStart[f];
-        const std::int64_t size = r_faces.mStart[f + 1] - r_faces.mStart[f];
-        for (std::int64_t i = 1; i + 1 < size; ++i) {
-            const auto t = static_cast<std::size_t>(cursor[static_cast<std::size_t>(k)]++);
-            soup.mCorners[3 * t] = rCtx.Point(ring[0]);
-            soup.mCorners[3 * t + 1] = rCtx.Point(ring[i]);
-            soup.mCorners[3 * t + 2] = rCtx.Point(ring[i + 1]);
-            soup.mSourceCell[t] = r_faces.mCell[f];
-        }
-    }
-
-    std::vector<double> volume(closed.size()), area(closed.size());
-    parallel_for(
-        closed.size(),
-        [&](std::size_t k) {
-            const auto first = static_cast<std::size_t>(start[k]);
-            const auto count = static_cast<std::size_t>(start[k + 1]) - first;
-            const Vec3* p = soup.mCorners.data() + 3 * first;
-            volume[k] = detail::GeometryUtils::ClosedSurfaceVolume(
-                count,
-                [&](std::size_t t) {
-                    return std::array<Vec3, 3>{p[3 * t], p[3 * t + 1], p[3 * t + 2]};
-                },
-                p[0], false);
-            double twice = 0.0;
-            for (std::size_t t = 0; t < count; ++t)
-                twice +=
-                    detail::GeometryUtils::TriangleTwiceArea(p[3 * t], p[3 * t + 1], p[3 * t + 2]);
-            area[k] = 0.5 * twice;
-        },
-        1);
-    const std::vector<std::uint8_t> cavity = detail::odd_nesting(soup, start);
     double total = 0.0;
-    for (std::size_t k = 0; k < closed.size(); ++k) {
-        total += volume[k];
+    for (const detail::ClosedSide& r_side : sides) {
+        total += r_side.mVolume;
         // A component folded flat encloses nothing: it has no inside to face.
-        if (2.0 * std::fabs(volume[k]) <= rCtx.mTol * area[k])
-            continue;
-        if ((volume[k] < 0.0) == (cavity[k] != 0))
+        if (r_side.IsFlat(rCtx.mTol) || !r_side.FacesWrongWay())
             continue;
         ++rOut.mNumInsideOutComponents;
-        rCtx.List(
-            kInsideOutComponents,
-            r_faces.mCell[static_cast<std::size_t>(rTopology.mComponents[closed[k]].mFirstFace)]);
+        const detail::SurfaceComponent& r_component = rTopology.mComponents[r_side.mComponent];
+        rCtx.List(kInsideOutComponents,
+                  rTopology.mFaces.mCell[static_cast<std::size_t>(r_component.mFirstFace)]);
     }
     rOut.mSignedVolume = total;
 }
@@ -731,51 +669,6 @@ struct DiagSolid {
     bool mZeroVolume = false;
 };
 
-/// The corner frames of the four linear solids, each scaled so that the ideal
-/// cell gives 1 (`compute_quality`'s scaled Jacobian).
-void diag_corner_frames(const Vec3* pP, std::size_t Corners, DiagSolid& rOut) {
-    double least = 0.0, most = 0.0;
-    bool first = true;
-    const auto corner = [&](int At, int A, int B, int C, double Scale) {
-        const double j =
-            Scale * detail::corner_jacobian_ratio(detail::vec3_sub(pP[A], pP[At]),
-                                                  detail::vec3_sub(pP[B], pP[At]),
-                                                  detail::vec3_sub(pP[C], pP[At]), 0.0);
-        least = first ? j : std::min(least, j);
-        most = first ? j : std::max(most, j);
-        first = false;
-    };
-    constexpr double root2 = std::numbers::sqrt2;
-    constexpr double wedge = 2.0 / std::numbers::sqrt3;
-    switch (Corners) {
-        case 4:
-            corner(0, 1, 2, 3, root2);
-            corner(1, 2, 0, 3, root2);
-            corner(2, 0, 1, 3, root2);
-            corner(3, 0, 2, 1, root2);
-            break;
-        case 5:  // the base corners; the apex has four edges and no frame
-            for (int i = 0; i < 4; ++i)
-                corner(i, (i + 1) % 4, (i + 3) % 4, 4, root2);
-            break;
-        case 6:
-            for (int i = 0; i < 6; ++i)
-                corner(i, detail::kWedgeCornerEdges[i][0], detail::kWedgeCornerEdges[i][1],
-                       detail::kWedgeCornerEdges[i][2], wedge);
-            break;
-        case 8:
-            for (int i = 0; i < 8; ++i)
-                corner(i, detail::kHexCornerEdges[i][0], detail::kHexCornerEdges[i][1],
-                       detail::kHexCornerEdges[i][2], 1.0);
-            break;
-        default:
-            return;
-    }
-    rOut.mHasCorners = true;
-    rOut.mMinCorner = least;
-    rOut.mTangled = least < -kDiagFlatCorner && most > kDiagFlatCorner;
-}
-
 DiagSolid diag_solid(const DiagContext& rCtx, const Mesh::CellView& rCells, std::size_t Cell,
                      std::size_t Corners) {
     DiagSolid out;
@@ -802,7 +695,10 @@ DiagSolid diag_solid(const DiagContext& rCtx, const Mesh::CellView& rCells, std:
         return out;
     for (std::size_t k = 0; k < Corners; ++k)
         corners[k] = rCtx.Point(detail::read_int(rCells.Conn(), Cell * rCells.NodesPerCell() + k));
-    diag_corner_frames(corners.data(), Corners, out);
+    const detail::SolidCorners frames = detail::solid_corners(corners.data(), Corners);
+    out.mHasCorners = frames.mKnown;
+    out.mMinCorner = frames.mLeast;
+    out.mTangled = frames.IsTangled();
     return out;
 }
 

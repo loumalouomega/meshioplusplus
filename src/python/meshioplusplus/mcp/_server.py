@@ -795,9 +795,16 @@ def _register_operations(server: FastMCP) -> None:
         remove_orphans: bool = True,
         drop_degenerate: bool = True,
         drop_duplicate_cells: bool = True,
+        rtol: Optional[float] = None,
+        degenerate_area: Optional[float] = None,
+        point_data_merge: str = "first",
     ) -> dict:
         """Clean a mesh: optionally weld coincident points, then drop
-        degenerate cells, duplicate cells and orphan points. Reports counts."""
+        degenerate cells, duplicate cells and orphan points. Reports counts.
+        rtol replaces atol by a fraction of the bounding-box diagonal;
+        degenerate_area is the area or volume at or below which a cell is
+        dropped; point_data_merge (first | mean) sets the floating-point data
+        of a welded point."""
 
     @server.tool()
     @_forward(_tools.tool_crop)

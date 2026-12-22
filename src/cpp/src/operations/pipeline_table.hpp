@@ -26,7 +26,9 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
     // clang-format off
     static const std::vector<PipeOpSpec> table = {
         {"Quality", {}},
-        {"Clean", {"Weld", "Atol", "RemoveOrphans", "DropDegenerate", "DropDuplicateCells"}},
+        {"Clean",
+         {"Weld", "Atol", "RemoveOrphans", "DropDegenerate", "DropDuplicateCells", "Rtol",
+          "DegenerateArea", "PointDataMerge"}},
         {"Smooth",
          {"Method", "Iterations", "Lambda", "Mu", "FixBoundary", "PreserveFeatures", "FeatureAngle",
           "GuardInversion"}},

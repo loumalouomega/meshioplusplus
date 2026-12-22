@@ -3008,7 +3008,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     m.def(
         "clean",
         [](py::object pymesh, bool weld, double atol, bool remove_orphans, bool drop_degenerate,
-           bool drop_duplicate_cells) {
+           bool drop_duplicate_cells, double rtol, double degenerate_area,
+           const std::string& point_data_merge) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -3018,6 +3019,9 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             opts.remove_orphans = remove_orphans;
             opts.drop_degenerate = drop_degenerate;
             opts.drop_duplicate_cells = drop_duplicate_cells;
+            opts.rtol = rtol;
+            opts.degenerate_area = degenerate_area;
+            opts.point_data_merge = point_data_merge;
             meshioplusplus::CleanResult r =
                 core_nogil([&] { return meshioplusplus::clean(cpp, opts); });
             py::dict out = core_mesh_maps_dict(r);
@@ -3029,7 +3033,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         },
         py::arg("mesh"), py::arg("weld") = false, py::arg("atol") = 1e-8,
         py::arg("remove_orphans") = true, py::arg("drop_degenerate") = true,
-        py::arg("drop_duplicate_cells") = true);
+        py::arg("drop_duplicate_cells") = true, py::arg("rtol") = 0.0,
+        py::arg("degenerate_area") = -1.0, py::arg("point_data_merge") = "first");
 
     // Crop by bounding box / half-space. Return a dict with the pruned mesh and
     // the point/cell index maps. See operations/crop.hpp.

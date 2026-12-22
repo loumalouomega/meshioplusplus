@@ -1266,6 +1266,11 @@ def _apply_step(mesh, step, steps, warnings):
             remove_orphans=_flag(step, "RemoveOrphans", True),
             drop_degenerate=_flag(step, "DropDegenerate", True),
             drop_duplicate_cells=_flag(step, "DropDuplicateCells", True),
+            rtol=_number(step, "Rtol", 0.0),
+            degenerate_area=(
+                None if (limit := _number(step, "DegenerateArea", -1.0)) < 0 else limit
+            ),
+            point_data_merge=_text(step, "PointDataMerge", "first"),
             return_report=True,
         )
         entry["PointsWelded"] = report["points_welded"]

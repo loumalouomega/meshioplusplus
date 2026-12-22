@@ -760,7 +760,7 @@ MIO_ABI_LAYOUT(meshioplusplus::GltfReadOptions, 1, 1);
 // this and the pin would say so), two bools and a double (96/8).
 // SobolevOptions: a string, a double, a vector, a string, two bools, an int
 // and a double (112/8). Every *Result is unpinned, embedding a `Mesh`.
-MIO_ABI_LAYOUT(meshioplusplus::RepairOptions, 32, 8);
+MIO_ABI_LAYOUT(meshioplusplus::RepairOptions, 80, 8);
 static_assert(offsetof(meshioplusplus::RepairOptions, mFillStyle) == 24, "roadmap 7.8.6");
 MIO_ABI_LAYOUT(meshioplusplus::ShrinkwrapOptions, 96, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SobolevOptions, 112, 8);

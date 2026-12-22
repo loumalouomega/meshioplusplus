@@ -40,6 +40,7 @@
 // Project includes (private, not installed)
 #include "../detail/typed_view.hpp"
 #include "../detail/fem_kernels.hpp"
+#include "../detail/quadratic_jacobian.hpp"
 
 namespace meshioplusplus {
 
@@ -48,11 +49,14 @@ namespace {
 using detail::Vec3;
 
 /// A corner simplex: the corner node, its three edge ends (right-handed for a
-/// valid cell), and whether it is a tetrahedron (ideal: regular) or a
-/// hexahedron corner (ideal: a cube corner).
+/// valid cell), and what it is a corner of, which decides its ideal shape: a
+/// regular tetrahedron, a cube's corner, a corner of a prism over an equilateral
+/// triangle, a base corner of a pyramid with eight equal edges.
+enum class UtgIdeal : std::uint8_t { Tet = 0, Hex = 1, Wedge = 2, Pyramid = 3 };
+
 struct UtgCorner {
     std::array<std::int64_t, 4> mNodes;
-    bool mTet;
+    UtgIdeal mIdeal;
 };
 
 /// One corner incident to a vertex, with the 4-bit mask of local slots (0..3)
@@ -68,25 +72,34 @@ constexpr int utg_hex_corner(int C, int K) {
     return K == 0 ? C : detail::kHexCornerEdges[C][K - 1];
 }
 
-// The inverse of the regular tetrahedron's edge matrix (columns: its three
-// edges from corner 0, unit length), row-major.
-constexpr double kUtgTetWinv[3][3] = {{1.0, -0.57735026918962573, -0.40824829046386302},
-                                      {0.0, 1.1547005383792515, -0.40824829046386302},
-                                      {0.0, 0.0, 1.2247448713915890}};
+// Per ideal, the inverse of its edge matrix (columns: its three edges from the
+// corner, unit length), row-major and upper triangular.
+constexpr double kUtgWinv[4][3][3] = {
+    {{1.0, -0.57735026918962573, -0.40824829046386302},
+     {0.0, 1.1547005383792515, -0.40824829046386302},
+     {0.0, 0.0, 1.2247448713915890}},
+    {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
+    {{1.0, -0.57735026918962573, 0.0}, {0.0, 1.1547005383792515, 0.0}, {0.0, 0.0, 1.0}},
+    {{1.0, 0.0, -0.70710678118654757},
+     {0.0, 1.0, -0.70710678118654757},
+     {0.0, 0.0, 1.4142135623730951}}};
 
 // Derivative weights alpha_m[c] such that dS_{r,c}/d(x_{n_m})_i = delta_{r,i} * inv_unit *
 // alpha_m[c]: rows 1..3 are rows 0..2 of W^-1, row 0 is their negated sum.
-constexpr double kUtgTetAlpha[4][3] = {
-    {-(kUtgTetWinv[0][0] + kUtgTetWinv[1][0] + kUtgTetWinv[2][0]),
-     -(kUtgTetWinv[0][1] + kUtgTetWinv[1][1] + kUtgTetWinv[2][1]),
-     -(kUtgTetWinv[0][2] + kUtgTetWinv[1][2] + kUtgTetWinv[2][2])},
-    {kUtgTetWinv[0][0], kUtgTetWinv[0][1], kUtgTetWinv[0][2]},
-    {kUtgTetWinv[1][0], kUtgTetWinv[1][1], kUtgTetWinv[1][2]},
-    {kUtgTetWinv[2][0], kUtgTetWinv[2][1], kUtgTetWinv[2][2]},
-};
+using UtgAlpha = std::array<std::array<double, 3>, 4>;
 
-constexpr double kUtgHexAlpha[4][3] = {
-    {-1.0, -1.0, -1.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+constexpr UtgAlpha utg_alpha(const double (&rW)[3][3]) {
+    UtgAlpha a{};
+    for (std::size_t c = 0; c < 3; ++c) {
+        a[0][c] = -(rW[0][c] + rW[1][c] + rW[2][c]);
+        for (std::size_t r = 0; r < 3; ++r)
+            a[r + 1][c] = rW[r][c];
+    }
+    return a;
+}
+
+constexpr UtgAlpha kUtgAlpha[4] = {utg_alpha(kUtgWinv[0]), utg_alpha(kUtgWinv[1]),
+                                   utg_alpha(kUtgWinv[2]), utg_alpha(kUtgWinv[3])};
 
 struct UtgMeasure {
     double mDet;    ///< det S
@@ -108,17 +121,18 @@ inline void utg_shape_matrix(const std::vector<Vec3>& rX, const UtgCorner& rC, d
     const double a02 = (p3[0] - p0[0]) * InvScale;
     const double a12 = (p3[1] - p0[1]) * InvScale;
     const double a22 = (p3[2] - p0[2]) * InvScale;
-    if (rC.mTet) {
-        // W^-1 is upper triangular (w10 = w20 = w21 = 0).
+    if (rC.mIdeal != UtgIdeal::Hex) {
+        const auto& w = kUtgWinv[static_cast<std::size_t>(rC.mIdeal)];
+        // W^-1 is upper triangular (w10 = w20 = w21 = 0), and w00 is 1.
         rS[0][0] = a00;
         rS[1][0] = a10;
         rS[2][0] = a20;
-        rS[0][1] = a00 * kUtgTetWinv[0][1] + a01 * kUtgTetWinv[1][1];
-        rS[1][1] = a10 * kUtgTetWinv[0][1] + a11 * kUtgTetWinv[1][1];
-        rS[2][1] = a20 * kUtgTetWinv[0][1] + a21 * kUtgTetWinv[1][1];
-        rS[0][2] = a00 * kUtgTetWinv[0][2] + a01 * kUtgTetWinv[1][2] + a02 * kUtgTetWinv[2][2];
-        rS[1][2] = a10 * kUtgTetWinv[0][2] + a11 * kUtgTetWinv[1][2] + a12 * kUtgTetWinv[2][2];
-        rS[2][2] = a20 * kUtgTetWinv[0][2] + a21 * kUtgTetWinv[1][2] + a22 * kUtgTetWinv[2][2];
+        rS[0][1] = a00 * w[0][1] + a01 * w[1][1];
+        rS[1][1] = a10 * w[0][1] + a11 * w[1][1];
+        rS[2][1] = a20 * w[0][1] + a21 * w[1][1];
+        rS[0][2] = a00 * w[0][2] + a01 * w[1][2] + a02 * w[2][2];
+        rS[1][2] = a10 * w[0][2] + a11 * w[1][2] + a12 * w[2][2];
+        rS[2][2] = a20 * w[0][2] + a21 * w[1][2] + a22 * w[2][2];
     } else {
         rS[0][0] = a00;
         rS[0][1] = a01;
@@ -144,8 +158,13 @@ inline UtgMeasure utg_measure(const std::vector<Vec3>& rX, const UtgCorner& rC, 
     return m;
 }
 
-// det(kUtgTetWinv) = 1.0 * (2/sqrt(3)) * sqrt(3/2) = sqrt(2).
-constexpr double kUtgTetDetWinv = kUtgTetWinv[0][0] * kUtgTetWinv[1][1] * kUtgTetWinv[2][2];
+// det W^-1 per ideal: sqrt(2), 1, 2 / sqrt(3), sqrt(2).
+constexpr double utg_det_winv(const double (&rW)[3][3]) {
+    return rW[0][0] * rW[1][1] * rW[2][2];
+}
+
+constexpr double kUtgDetWinv[4] = {utg_det_winv(kUtgWinv[0]), utg_det_winv(kUtgWinv[1]),
+                                   utg_det_winv(kUtgWinv[2]), utg_det_winv(kUtgWinv[3])};
 
 inline double utg_det(const std::vector<Vec3>& rX, const UtgCorner& rC, double InvScale3) {
     const Vec3& p0 = rX[static_cast<std::size_t>(rC.mNodes[0])];
@@ -156,7 +175,7 @@ inline double utg_det(const std::vector<Vec3>& rX, const UtgCorner& rC, double I
     const double e01 = p2[0] - p0[0], e11 = p2[1] - p0[1], e21 = p2[2] - p0[2];
     const double e02 = p3[0] - p0[0], e12 = p3[1] - p0[1], e22 = p3[2] - p0[2];
     const double det_a = detail::triple_product({e00, e01, e02}, {e10, e11, e12}, {e20, e21, e22});
-    return det_a * (rC.mTet ? InvScale3 * kUtgTetDetWinv : InvScale3);
+    return det_a * (InvScale3 * kUtgDetWinv[static_cast<std::size_t>(rC.mIdeal)]);
 }
 
 inline bool utg_corner_positive(const std::vector<Vec3>& rX, const UtgCorner& rC) {
@@ -249,11 +268,11 @@ bool utg_term_and_grad(const std::vector<Vec3>& rX, const UtgCorner& rC, double 
     };
     const double cs = 2.0 * inv_3h23 * InvScale;
     const double cd = (2.0 * f / (3.0 * r)) * InvScale;
-    const auto& alpha = rC.mTet ? kUtgTetAlpha : kUtgHexAlpha;
+    const UtgAlpha& alpha = kUtgAlpha[static_cast<std::size_t>(rC.mIdeal)];
     for (int m = 0; m < 4; ++m) {
         if ((SlotMask & (1u << m)) == 0)
             continue;
-        const double* w = alpha[m];
+        const std::array<double, 3>& w = alpha[static_cast<std::size_t>(m)];
         for (int row = 0; row < 3; ++row) {
             const double sw = s[row][0] * w[0] + s[row][1] * w[1] + s[row][2] * w[2];
             const double cw = cof[row][0] * w[0] + cof[row][1] * w[1] + cof[row][2] * w[2];
@@ -261,6 +280,32 @@ bool utg_term_and_grad(const std::vector<Vec3>& rX, const UtgCorner& rC, double 
         }
     }
     return true;
+}
+
+// Count the quadratic solids whose map folds at a node.
+void utg_check_quadratic(const Mesh& rMesh, UntangleResult& rResult) {
+    std::vector<Vec3> p;
+    for (const auto cb : rMesh.CellRange()) {
+        if (cb.IsRagged())
+            continue;
+        const detail::QuadraticSolid solid =
+            detail::quadratic_solid(cell_type_from_name(cb.Type()));
+        const std::size_t n = solid.mNodes.size();
+        if (n == 0 || n != cb.NodesPerCell())
+            continue;
+        const detail::DoubleView xyz(rMesh.Points());
+        const detail::Int64View conn(cb.Conn());
+        const std::size_t dim = rMesh.PointDim();
+        rResult.mNumQuadraticChecked += static_cast<std::int64_t>(cb.NumCells());
+        p.assign(n, Vec3{0.0, 0.0, 0.0});
+        for (std::size_t c = 0; c < cb.NumCells(); ++c) {
+            for (std::size_t i = 0; i < n; ++i)
+                for (std::size_t k = 0; k < std::min<std::size_t>(dim, 3); ++k)
+                    p[i][k] = xyz[static_cast<std::size_t>(conn[c * n + i]) * dim + k];
+            if (!(solid.LeastJacobian(p) > 0.0))
+                ++rResult.mNumQuadraticInvalid;
+        }
+    }
 }
 
 }  // namespace
@@ -285,14 +330,15 @@ UntangleResult untangle(const Mesh& rMesh, const UntangleOptions& rOptions) {
 
     for (const auto cb : rMesh.CellRange()) {
         const std::string& type = cb.Type();
-        const bool tet = type == "tetra", hex = type == "hexahedron";
+        const bool tet = type == "tetra", hex = type == "hexahedron", wedge = type == "wedge",
+                   pyramid = type == "pyramid";
         const CellType ct = cb.IsRagged() ? CellType::Custom : cell_type_from_name(type);
         const int d = cb.IsRagged() ? (cb.IsPolyhedron() ? 3 : 2) : cell_type_dimension(ct);
         if (d < 3)
             continue;
         const std::size_t nc = cb.NumCells();
-        if (!tet && !hex) {
-            // Not measured: its nodes stay where they are.
+        if (!tet && !hex && !wedge && !pyramid) {
+            // Not moved: its nodes stay where they are.
             if (cb.IsRagged()) {
                 for (std::size_t c = 0; c < nc; ++c)
                     for (std::size_t f = 0; f < cb.NumFaces(c); ++f) {
@@ -313,7 +359,7 @@ UntangleResult untangle(const Mesh& rMesh, const UntangleOptions& rOptions) {
         const std::int64_t* pconn = conn_v.Data();
         const std::size_t npc = cb.NodesPerCell();
         const std::vector<detail::CellFaceDef>& faces = detail::cell_faces(ct);
-        corners.reserve(corners.size() + nc * (tet ? 1 : 8));
+        corners.reserve(corners.size() + nc * (tet ? 1 : pyramid ? 4 : npc));
         cell_first.reserve(cell_first.size() + nc + 1);
         node_cell_pairs.reserve(node_cell_pairs.size() + nc * npc);
         if (rOptions.mFixBoundary)
@@ -324,13 +370,23 @@ UntangleResult untangle(const Mesh& rMesh, const UntangleOptions& rOptions) {
             const auto id = static_cast<std::int64_t>(cell_first.size());
             cell_first.push_back(static_cast<std::int64_t>(corners.size()));
             if (tet) {
-                corners.push_back({{v[0], v[1], v[2], v[3]}, true});
+                corners.push_back({{v[0], v[1], v[2], v[3]}, UtgIdeal::Tet});
+            } else if (wedge) {
+                for (std::size_t corner = 0; corner < 6; ++corner) {
+                    const int(&e)[3] = detail::kWedgeCornerEdges[corner];
+                    corners.push_back({{v[corner], v[e[0]], v[e[1]], v[e[2]]}, UtgIdeal::Wedge});
+                }
+            } else if (pyramid) {
+                // The apex has four edges and no frame; the base corners decide.
+                for (std::size_t corner = 0; corner < 4; ++corner)
+                    corners.push_back({{v[corner], v[(corner + 1) % 4], v[(corner + 3) % 4], v[4]},
+                                       UtgIdeal::Pyramid});
             } else {
                 for (int corner = 0; corner < 8; ++corner) {
                     const auto at = [&](int K) {
                         return v[static_cast<std::size_t>(utg_hex_corner(corner, K))];
                     };
-                    corners.push_back({{at(0), at(1), at(2), at(3)}, false});
+                    corners.push_back({{at(0), at(1), at(2), at(3)}, UtgIdeal::Hex});
                 }
             }
             for (std::size_t k = 0; k < npc; ++k) {
@@ -350,8 +406,15 @@ UntangleResult untangle(const Mesh& rMesh, const UntangleOptions& rOptions) {
     }
     cell_first.push_back(static_cast<std::int64_t>(corners.size()));
     const std::size_t num_cells = cell_first.size() - 1;
-    if (num_cells == 0)
-        throw std::invalid_argument("untangle: the mesh has no tetrahedron or hexahedron");
+    UntangleResult result;
+    utg_check_quadratic(rMesh, result);
+    if (num_cells == 0 && result.mNumQuadraticChecked == 0)
+        throw std::invalid_argument(
+            "untangle: the mesh has no tetrahedron or hexahedron, and no wedge or pyramid");
+    if (num_cells == 0) {
+        result.mMesh = detail::clone_mesh(rMesh);
+        return result;
+    }
 
     // Flat CSR: node -> unique incident measured cells.
     std::vector<std::size_t> node_cell_start(n + 1, 0);
@@ -494,7 +557,6 @@ UntangleResult untangle(const Mesh& rMesh, const UntangleOptions& rOptions) {
         rInverted = res.mInv;
         rMinQ = res.mMinQ;
     };
-    UntangleResult result;
     count_and_quality(result.mNumInvertedBefore, result.mMinQualityBefore);
 
     // Every utg_term is non-negative, so backtracking against `Limit` (`f0`)

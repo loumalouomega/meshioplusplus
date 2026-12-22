@@ -43,6 +43,24 @@
           "kind": "flag",
           "default": true,
           "description": "Drop cells sharing identical vertex sets."
+        },
+        {
+          "name": "Rtol",
+          "kind": "number",
+          "default": 0.0,
+          "description": "Weld tolerance as a fraction of the bounding-box diagonal; above 0 it replaces Atol."
+        },
+        {
+          "name": "DegenerateArea",
+          "kind": "number",
+          "default": -1.0,
+          "description": "Drop cells of at most this area or volume; negative keeps the built-in 1e-14 rule."
+        },
+        {
+          "name": "PointDataMerge",
+          "kind": "text",
+          "default": "first",
+          "description": "Floating-point data of a welded point: first or mean."
         }
       ],
       "description": "counters PointsWelded, PointsRemovedOrphan, CellsDroppedDegenerate, CellsDroppedDuplicate",

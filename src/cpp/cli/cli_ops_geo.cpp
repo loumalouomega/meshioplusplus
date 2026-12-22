@@ -1638,6 +1638,9 @@ int cmd_transform(const std::vector<std::string>& rArgs) {
 int cmd_clean(const std::vector<std::string>& rArgs) {
     auto p = cli_parse(rArgs, cli_specs({io_flag_specs(),
                                          {{"atol", {}, true},
+                                          {"rtol", {}, true},
+                                          {"degenerate-area", {}, true},
+                                          {"point-data-merge", {}, true},
                                           {"weld", {}, false},
                                           {"remove-orphans", {}, false},
                                           {"drop-degenerate", {}, false},
@@ -1662,6 +1665,10 @@ int cmd_clean(const std::vector<std::string>& rArgs) {
         opts.drop_duplicate_cells = true;
     }
     cli_opt_double(p, "atol", opts.atol);
+    cli_opt_double(p, "rtol", opts.rtol);
+    cli_opt_double(p, "degenerate-area", opts.degenerate_area);
+    if (has_flag(p, "point-data-merge"))
+        opts.point_data_merge = opt_value(p, "point-data-merge");
 
     auto r = meshioplusplus::clean(mesh, opts);
     if (!has_flag(p, "quiet")) {

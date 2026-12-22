@@ -12,6 +12,23 @@ def add_args(parser):
         "--atol", type=float, default=1e-8, help="weld tolerance (default 1e-8)"
     )
     parser.add_argument(
+        "--rtol",
+        type=float,
+        help="weld tolerance as a fraction of the bounding-box diagonal, "
+        "in place of --atol",
+    )
+    parser.add_argument(
+        "--degenerate-area",
+        type=float,
+        help="drop cells whose area or volume is at most this (default: 1e-14)",
+    )
+    parser.add_argument(
+        "--point-data-merge",
+        choices=("first", "mean"),
+        default="first",
+        help="data of a welded point: the first point's, or the mean",
+    )
+    parser.add_argument(
         "--remove-orphans", action="store_true", help="drop unused points"
     )
     parser.add_argument(
@@ -47,7 +64,14 @@ def clean_cmd(args):
             drop_duplicate_cells=True,
         )
 
-    out, report = clean(mesh, return_report=True, **opts)
+    out, report = clean(
+        mesh,
+        rtol=args.rtol,
+        degenerate_area=args.degenerate_area,
+        point_data_merge=args.point_data_merge,
+        return_report=True,
+        **opts,
+    )
     print("cleaned mesh")
     print(f"  points welded:            {report['points_welded']}")
     print(f"  points removed (orphan):  {report['points_removed_orphan']}")
