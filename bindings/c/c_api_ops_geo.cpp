@@ -191,6 +191,7 @@ mio_mesh* mio_laplacian_eigenmodes(const mio_mesh* mesh, const mio_eigenmode_opt
         options.mNumModes = o.num_modes;
         options.mTolerance = o.tolerance;
         options.mMaxIterations = o.max_iterations;
+        options.mIntrinsicDelaunay = o.intrinsic_delaunay != 0;
         meshioplusplus::EigenmodeResult r =
             meshioplusplus::laplacian_eigenmodes(mesh->mMesh, options);
         if (report) {
@@ -917,6 +918,7 @@ mio_mesh* mio_geodesic_distance(const mio_mesh* mesh, const mio_geodesic_opts* o
         options.mTimeFactor = opts->time_factor;
         options.mTolerance = opts->tolerance;
         options.mMaxIterations = opts->max_iterations;
+        options.mIntrinsicDelaunay = opts->intrinsic_delaunay != 0;
         meshioplusplus::GeodesicResult r = meshioplusplus::geodesic_distance(mesh->mMesh, options);
         if (report) {
             *report = mio_geodesic_report{};

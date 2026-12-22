@@ -2298,13 +2298,14 @@ SEXP R_mio_morph(SEXP mesh, SEXP array, SEXP fix_boundary, SEXP constrained_arra
     return res;
 }
 
-SEXP R_mio_laplacian_eigenmodes(SEXP mesh, SEXP num_modes, SEXP tolerance,
-                                SEXP max_iterations) {
+SEXP R_mio_laplacian_eigenmodes(SEXP mesh, SEXP num_modes, SEXP tolerance, SEXP max_iterations,
+                                SEXP intrinsic_delaunay) {
     mio_eigenmode_opts opts;
     mio_eigenmode_opts_init(&opts);
     opts.num_modes = (int64_t)Rf_asReal(num_modes);
     opts.tolerance = Rf_asReal(tolerance);
     opts.max_iterations = (int64_t)Rf_asReal(max_iterations);
+    opts.intrinsic_delaunay = mio_r_bool(intrinsic_delaunay, "intrinsic_delaunay") ? 1 : 0;
     mio_eigenmode_report rep;
     mio_mesh *out = mio_laplacian_eigenmodes(mio_r_mesh(mesh), &opts, &rep);
     if (out == NULL) mio_r_fail("laplacian_eigenmodes");
@@ -2346,9 +2347,50 @@ static SEXP mio_r_unpack_sparse_op(mio_sparse_operator* op, const char* who) {
     return res;
 }
 
-SEXP R_mio_mesh_operator(SEXP mesh, SEXP kind) {
-    mio_sparse_operator* op = mio_mesh_operator(mio_r_mesh(mesh), (int32_t)Rf_asInteger(kind));
+SEXP R_mio_mesh_operator(SEXP mesh, SEXP kind, SEXP intrinsic_delaunay) {
+    mio_mesh_operator_opts opts;
+    mio_mesh_operator_opts_init(&opts);
+    opts.kind = (int32_t)Rf_asInteger(kind);
+    opts.intrinsic_delaunay = mio_r_bool(intrinsic_delaunay, "intrinsic_delaunay") ? 1 : 0;
+    mio_sparse_operator* op = opts.intrinsic_delaunay
+                                  ? mio_mesh_operator_ex(mio_r_mesh(mesh), &opts)
+                                  : mio_mesh_operator(mio_r_mesh(mesh), opts.kind);
     return mio_r_unpack_sparse_op(op, "mesh_operator");
+}
+
+/* intrinsic_delaunay(mesh, max_flips) */
+SEXP R_mio_intrinsic_delaunay(SEXP mesh, SEXP max_flips) {
+    mio_intrinsic_delaunay_opts opts;
+    mio_intrinsic_delaunay_opts_init(&opts);
+    opts.max_flips = (int64_t)mio_r_double(max_flips, "max_flips");
+    mio_intrinsic_delaunay_report rep;
+    mio_sparse_operator *k = NULL, *m = NULL;
+    if (mio_intrinsic_delaunay(mio_r_mesh(mesh), &opts, &k, &m, &rep) != MIO_OK)
+        mio_r_fail("intrinsic_delaunay");
+    SEXP sk = PROTECT(mio_r_unpack_sparse_op(k, "intrinsic_delaunay"));
+    SEXP sm = PROTECT(mio_r_unpack_sparse_op(m, "intrinsic_delaunay"));
+    SEXP cv = PROTECT(Rf_ScalarLogical(rep.converged != 0));
+    const char* keys[] = {"laplacian",
+                          "mass",
+                          "num_flips",
+                          "num_interior_edges",
+                          "num_boundary_edges",
+                          "num_fixed_edges",
+                          "num_negative_before",
+                          "num_negative_after",
+                          "min_cotan_weight_before",
+                          "min_cotan_weight_after",
+                          "num_degenerate",
+                          "converged"};
+    const SEXP values[] = {sk, sm, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, cv};
+    const double numbers[] = {(double)rep.num_flips,           (double)rep.num_interior_edges,
+                              (double)rep.num_boundary_edges,  (double)rep.num_fixed_edges,
+                              (double)rep.num_negative_before, (double)rep.num_negative_after,
+                              rep.min_cotan_weight_before,     rep.min_cotan_weight_after,
+                              (double)rep.num_degenerate};
+    SEXP res = mio_r_report_list(12, keys, values, numbers);
+    UNPROTECT(3);
+    return res;
 }
 
 SEXP R_mio_smooth_field(SEXP mesh, SEXP array, SEXP output, SEXP length, SEXP tolerance,
@@ -2728,7 +2770,7 @@ SEXP R_mio_convert_coordinates(SEXP mesh, SEXP system, SEXP axis, SEXP origin, S
 }
 
 SEXP R_mio_geodesic_distance(SEXP mesh, SEXP sources, SEXP source_region, SEXP time_factor,
-                             SEXP tolerance, SEXP max_iterations) {
+                             SEXP tolerance, SEXP max_iterations, SEXP intrinsic_delaunay) {
     mio_geodesic_opts opts;
     mio_geodesic_report report;
     mio_geodesic_opts_init(&opts);
@@ -2742,6 +2784,7 @@ SEXP R_mio_geodesic_distance(SEXP mesh, SEXP sources, SEXP source_region, SEXP t
     opts.time_factor = mio_r_double(time_factor, "time_factor");
     opts.tolerance = mio_r_double(tolerance, "tolerance");
     opts.max_iterations = (int64_t)mio_r_double(max_iterations, "max_iterations");
+    opts.intrinsic_delaunay = mio_r_bool(intrinsic_delaunay, "intrinsic_delaunay") ? 1 : 0;
     mio_mesh *out = mio_geodesic_distance(mio_r_mesh(mesh), &opts, &report);
     UNPROTECT(1);
     if (out == NULL) mio_r_fail("geodesic_distance");

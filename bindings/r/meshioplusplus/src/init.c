@@ -63,7 +63,7 @@ extern SEXP R_mio_edit_regions(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_remove_region(SEXP, SEXP);
 extern SEXP R_mio_match_periodic_nodes(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_adjacency(SEXP, SEXP);
-extern SEXP R_mio_geodesic_distance(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_geodesic_distance(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_parameterize(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_convert_coordinates(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_convex_hull(SEXP, SEXP);
@@ -75,8 +75,9 @@ extern SEXP R_mio_register_rigid(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
 extern SEXP R_mio_register_landmarks(SEXP, SEXP, SEXP);
 extern SEXP R_mio_find_symmetry_plane(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_auto_align(SEXP, SEXP, SEXP, SEXP, SEXP);
-extern SEXP R_mio_laplacian_eigenmodes(SEXP, SEXP, SEXP, SEXP);
-extern SEXP R_mio_mesh_operator(SEXP, SEXP);
+extern SEXP R_mio_laplacian_eigenmodes(SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_mesh_operator(SEXP, SEXP, SEXP);
+extern SEXP R_mio_intrinsic_delaunay(SEXP, SEXP);
 extern SEXP R_mio_smooth_field(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_streamlines(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_transfer_operator(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -387,7 +388,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_remove_region, 2),
                                               CALLDEF(R_mio_match_periodic_nodes, 6),
                                               CALLDEF(R_mio_adjacency, 2),
-                                              CALLDEF(R_mio_geodesic_distance, 6),
+                                              CALLDEF(R_mio_geodesic_distance, 7),
                                               CALLDEF(R_mio_parameterize, 4),
                                               CALLDEF(R_mio_convert_coordinates, 8),
                                               CALLDEF(R_mio_convex_hull, 2),
@@ -398,8 +399,9 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_register_landmarks, 3),
                                               CALLDEF(R_mio_find_symmetry_plane, 6),
                                               CALLDEF(R_mio_auto_align, 5),
-                                              CALLDEF(R_mio_laplacian_eigenmodes, 4),
-                                              CALLDEF(R_mio_mesh_operator, 2),
+                                              CALLDEF(R_mio_laplacian_eigenmodes, 5),
+                                              CALLDEF(R_mio_mesh_operator, 3),
+                                              CALLDEF(R_mio_intrinsic_delaunay, 2),
                                               CALLDEF(R_mio_smooth_field, 6),
                                               CALLDEF(R_mio_streamlines, 9),
                                               CALLDEF(R_mio_transfer_operator, 6),

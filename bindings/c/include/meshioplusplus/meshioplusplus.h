@@ -4860,7 +4860,9 @@ typedef struct mio_eigenmode_opts {
     int64_t num_modes;      /**< eigenpairs wanted, the smallest (at least 1) */
     double tolerance;       /**< the relative residual every pair must reach */
     int64_t max_iterations; /**< block iterations at most; 0 takes 300 */
-    int64_t reserved[4];    /**< must be zero; room for additive growth */
+    /** nonzero solves on the intrinsic Delaunay triangulation (see mio_intrinsic_delaunay) */
+    int64_t intrinsic_delaunay;
+    int64_t reserved[3]; /**< must be zero; room for additive growth */
 } mio_eigenmode_opts;
 
 /** What mio_laplacian_eigenmodes found (the eigenvalues are field data). */
@@ -5317,7 +5319,9 @@ typedef struct mio_geodesic_opts {
     double time_factor;        /**< heat time = time_factor * h^2, h the mean edge (default 1) */
     double tolerance;          /**< relative tolerance of both solves (default 1e-10) */
     int64_t max_iterations;    /**< iteration cap of each solve; 0 picks one (default) */
-    int64_t reserved[6];       /**< must be zero; room for additive growth */
+    /** nonzero solves on the intrinsic Delaunay triangulation (see mio_intrinsic_delaunay) */
+    int64_t intrinsic_delaunay;
+    int64_t reserved[5]; /**< must be zero; room for additive growth */
 } mio_geodesic_opts;
 
 /** Initialize geodesic options: no source, time factor 1, tolerance 1e-10. */
@@ -9939,6 +9943,67 @@ typedef enum mio_mesh_operator_kind {
 /** Assemble a P1 finite-element operator on triangles or tetrahedra (roadmap 15.2.2). */
 MIO_API mio_sparse_operator* mio_mesh_operator(const mio_mesh* mesh, int32_t kind);
 
+/** Options for mio_mesh_operator_ex (roadmap 17.1). Size: 32 bytes. */
+typedef struct mio_mesh_operator_opts {
+    int32_t kind;               /**< a mio_mesh_operator_kind */
+    int32_t intrinsic_delaunay; /**< nonzero assembles on the intrinsic Delaunay triangulation */
+    int64_t reserved[3];        /**< must be zero; room for additive growth */
+} mio_mesh_operator_opts;
+
+/** Initialize mesh-operator options: the Laplacian of the input triangles. */
+MIO_API void mio_mesh_operator_opts_init(mio_mesh_operator_opts* opts);
+
+/**
+ * mio_mesh_operator with options. `intrinsic_delaunay` is for a triangle
+ * surface: tetrahedra and MIO_OPERATOR_GRADIENT are refused with it. `opts`
+ * NULL uses the defaults.
+ */
+MIO_API mio_sparse_operator* mio_mesh_operator_ex(const mio_mesh* mesh,
+                                                  const mio_mesh_operator_opts* opts);
+
+/** Options for mio_intrinsic_delaunay (roadmap 17.1). Size: 32 bytes. */
+typedef struct mio_intrinsic_delaunay_opts {
+    int64_t max_flips;   /**< the flip cap; 0 picks one (default) */
+    int64_t reserved[3]; /**< must be zero; room for additive growth */
+} mio_intrinsic_delaunay_opts;
+
+/** Report for mio_intrinsic_delaunay. Size: 112 bytes. */
+typedef struct mio_intrinsic_delaunay_report {
+    int64_t num_flips;              /**< edges flipped */
+    int64_t num_interior_edges;     /**< edges between two triangles */
+    int64_t num_boundary_edges;     /**< edges of one triangle, never flipped */
+    int64_t num_fixed_edges;        /**< non-manifold or unorientable edges, never flipped */
+    int64_t num_negative_before;    /**< interior edges with a negative weight in the input */
+    int64_t num_negative_after;     /**< the same afterwards: 0 unless the cap was hit */
+    int64_t num_degenerate;         /**< zero-area triangles left out */
+    double min_cotan_weight_before; /**< the least interior weight in the input */
+    double min_cotan_weight_after;  /**< the least interior weight afterwards */
+    int32_t converged;              /**< zero when max_flips stopped the flips */
+    int32_t reserved_pad;           /**< zero */
+    int64_t reserved[4];            /**< zero; room for additive growth */
+} mio_intrinsic_delaunay_report;
+
+/** Initialize intrinsic-Delaunay options: an automatic flip cap. */
+MIO_API void mio_intrinsic_delaunay_opts_init(mio_intrinsic_delaunay_opts* opts);
+
+/**
+ * The cotangent Laplacian and the lumped mass of a triangle surface over its
+ * intrinsic Delaunay triangulation: edges are flipped in the metric of their
+ * lengths alone, so every interior edge gets a non-negative weight and no point
+ * moves. See doc/intrinsic_delaunay.md.
+ *
+ * @param opts NULL uses the defaults.
+ * @param laplacian receives the Laplacian (free with mio_sparse_operator_free);
+ *        may be NULL.
+ * @param mass receives the diagonal mass, likewise; may be NULL.
+ * @param report may be NULL.
+ */
+MIO_API mio_status mio_intrinsic_delaunay(const mio_mesh* mesh,
+                                          const mio_intrinsic_delaunay_opts* opts,
+                                          mio_sparse_operator** laplacian,
+                                          mio_sparse_operator** mass,
+                                          mio_intrinsic_delaunay_report* report);
+
 /** Options for mio_smooth_field (roadmap 15.2.2). Size: 64 bytes. */
 typedef struct mio_smooth_field_opts {
     const char* array;
@@ -10016,7 +10081,7 @@ typedef struct mio_spectral_descriptors_opts {
     int64_t num_modes;
     int64_t num_scales;
     int32_t reuse_eigenmodes;
-    int32_t reserved0;
+    int32_t intrinsic_delaunay; /**< nonzero as in mio_eigenmode_opts; never reuses modes */
     double wks_variance;
     double tolerance;
     int64_t max_iterations;

@@ -10,7 +10,8 @@ mio_geodesic_distance(
   source_region = NULL,
   time_factor = 1,
   tolerance = 1e-10,
-  max_iterations = 0
+  max_iterations = 0,
+  intrinsic_delaunay = FALSE
 )
 }
 \arguments{
@@ -25,6 +26,9 @@ mio_geodesic_distance(
 \item{tolerance}{Relative tolerance of both solves.}
 
 \item{max_iterations}{Iteration cap of each solve; 0 picks one.}
+
+\item{intrinsic_delaunay}{Solve on the intrinsic Delaunay triangulation of
+the surface, for needle triangles (see \code{mio_intrinsic_delaunay}).}
 }
 \value{
 A list of \code{mesh} (with point data \code{geodesic:distance}),

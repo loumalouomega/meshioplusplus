@@ -5613,17 +5613,19 @@ function morph(m::Mesh, array::AbstractString; fix_boundary::Bool=true,
 end
 
 """
-    laplacian_eigenmodes(m; num_modes=10, tolerance=1e-8, max_iterations=0)
+    laplacian_eigenmodes(m; num_modes=10, tolerance=1e-8, max_iterations=0,
+                         intrinsic_delaunay=false)
         -> (; mesh, iterations, max_residual, converged, num_degenerate)
 
 The lowest eigenpairs of a triangle surface's Laplace-Beltrami operator: the
 mesh carries point data `laplacian:modes` (n x num_modes, M-orthonormal) and
-field data `laplacian:eigenvalues` (ascending). See `doc/eigenmodes.md`.
+field data `laplacian:eigenvalues` (ascending). `intrinsic_delaunay`
+solves on the intrinsic Delaunay triangulation. See `doc/eigenmodes.md`.
 """
 function laplacian_eigenmodes(m::Mesh; num_modes::Integer=10, tolerance::Real=1e-8,
-                              max_iterations::Integer=0)
+                              max_iterations::Integer=0, intrinsic_delaunay::Bool=false)
     opts = _CEigenmodeOpts(Int64(num_modes), Float64(tolerance), Int64(max_iterations),
-                           ntuple(_ -> Int64(0), 4))
+                           Int64(intrinsic_delaunay), ntuple(_ -> Int64(0), 3))
     rep = Ref{_CEigenmodeReport}()
     ptr = ccall(_sym(:mio_laplacian_eigenmodes), Ptr{Cvoid},
                 (Ptr{Cvoid}, Ref{_CEigenmodeOpts}, Ref{_CEigenmodeReport}),
@@ -5915,7 +5917,7 @@ end
 
 """
     geodesic_distance(m, sources=Int[]; source_region="", time_factor=1.0,
-                      tolerance=1e-10, max_iterations=0)
+                      tolerance=1e-10, max_iterations=0, intrinsic_delaunay=false)
         -> (; mesh, num_sources, num_unreached, num_degenerate, max_distance,
              time_step, heat_iterations, poisson_iterations, converged)
 
@@ -5923,11 +5925,13 @@ Geodesic distance on a triangle surface by the heat method: `mesh` carries the
 point data `geodesic:distance`, the distance along the surface to the nearest
 source. `sources` are **1-based** point ids; `source_region` names a region
 whose points are sources too. A point in no triangle, or in a piece with no
-source, gets `NaN`. See `doc/geodesic.md`.
+source, gets `NaN`. `intrinsic_delaunay` solves on the intrinsic Delaunay
+triangulation (needle triangles). See `doc/geodesic.md`.
 """
 function geodesic_distance(m::Mesh, sources::AbstractVector{<:Integer}=Int[];
                            source_region::AbstractString="", time_factor::Real=1.0,
-                           tolerance::Real=1e-10, max_iterations::Integer=0)
+                           tolerance::Real=1e-10, max_iterations::Integer=0,
+                           intrinsic_delaunay::Bool=false)
     report = Ref{_CGeodesicReport}()
     ids = Int64[Int64(s) - 1 for s in sources]
     region_c = Vector{UInt8}(codeunits(String(source_region) * "\0"))
@@ -5935,7 +5939,7 @@ function geodesic_distance(m::Mesh, sources::AbstractVector{<:Integer}=Int[];
         opts = _CGeodesicOpts(isempty(ids) ? Ptr{Int64}(C_NULL) : pointer(ids),
                               Int64(length(ids)), Cstring(pointer(region_c)),
                               Float64(time_factor), Float64(tolerance), Int64(max_iterations),
-                              ntuple(_ -> Int64(0), 6))
+                              Int64(intrinsic_delaunay), ntuple(_ -> Int64(0), 5))
         ccall(_sym(:mio_geodesic_distance), Ptr{Cvoid},
               (Ptr{Cvoid}, Ref{_CGeodesicOpts}, Ptr{_CGeodesicReport}),
               _handle(m), Ref(opts), report)
@@ -6166,10 +6170,48 @@ end
 const _OPERATOR_KINDS = Dict(:laplacian => Int32(0), :mass_lumped => Int32(1),
                              :mass_consistent => Int32(2), :gradient => Int32(3))
 
-function mesh_operator(m::Mesh; kind::Symbol=:laplacian)
-    ptr = ccall(_sym(:mio_mesh_operator), Ptr{Cvoid}, (Ptr{Cvoid}, Int32),
-                _handle(m), _code(_OPERATOR_KINDS, kind, "kind"))
+function mesh_operator(m::Mesh; kind::Symbol=:laplacian, intrinsic_delaunay::Bool=false)
+    code = _code(_OPERATOR_KINDS, kind, "kind")
+    if intrinsic_delaunay
+        opts = _CMeshOperatorOpts(code, Int32(1), (Int64(0), Int64(0), Int64(0)))
+        ptr = ccall(_sym(:mio_mesh_operator_ex), Ptr{Cvoid},
+                    (Ptr{Cvoid}, Ref{_CMeshOperatorOpts}), _handle(m), Ref(opts))
+    else
+        ptr = ccall(_sym(:mio_mesh_operator), Ptr{Cvoid}, (Ptr{Cvoid}, Int32),
+                    _handle(m), code)
+    end
     _unpack_sparse_operator(ptr)
+end
+
+"""
+    intrinsic_delaunay(m; max_flips=0)
+        -> (; laplacian, mass, num_flips, num_interior_edges, num_boundary_edges,
+             num_fixed_edges, num_negative_before, num_negative_after,
+             min_cotan_weight_before, min_cotan_weight_after, num_degenerate,
+             converged)
+
+The cotangent Laplacian and lumped mass of a triangle surface over its intrinsic
+Delaunay triangulation: edges are flipped in the metric of their lengths alone,
+so every interior edge gets a non-negative weight and no point moves. The
+matrices are as `mesh_operator` returns them. See `doc/intrinsic_delaunay.md`.
+"""
+function intrinsic_delaunay(m::Mesh; max_flips::Integer=0)
+    opts = _CIntrinsicDelaunayOpts(Int64(max_flips), (Int64(0), Int64(0), Int64(0)))
+    rep = Ref{_CIntrinsicDelaunayReport}()
+    k = Ref{Ptr{Cvoid}}(C_NULL)
+    d = Ref{Ptr{Cvoid}}(C_NULL)
+    _check(ccall(_sym(:mio_intrinsic_delaunay), Cint,
+                 (Ptr{Cvoid}, Ref{_CIntrinsicDelaunayOpts}, Ptr{Ptr{Cvoid}}, Ptr{Ptr{Cvoid}},
+                  Ptr{_CIntrinsicDelaunayReport}), _handle(m), Ref(opts), k, d, rep))
+    r = rep[]
+    (laplacian=_unpack_sparse_operator(k[]), mass=_unpack_sparse_operator(d[]),
+     num_flips=Int(r.num_flips), num_interior_edges=Int(r.num_interior_edges),
+     num_boundary_edges=Int(r.num_boundary_edges), num_fixed_edges=Int(r.num_fixed_edges),
+     num_negative_before=Int(r.num_negative_before),
+     num_negative_after=Int(r.num_negative_after),
+     min_cotan_weight_before=Float64(r.min_cotan_weight_before),
+     min_cotan_weight_after=Float64(r.min_cotan_weight_after),
+     num_degenerate=Int(r.num_degenerate), converged=r.converged != 0)
 end
 
 function smooth_field(m::Mesh, array::AbstractString; output::AbstractString="",
@@ -6247,7 +6289,7 @@ function spectral_descriptors(m::Mesh; kind::Symbol=:hks, scale_invariant::Bool=
                               num_modes::Integer=32, num_scales::Integer=16,
                               reuse_eigenmodes::Bool=true, wks_variance::Real=0.0,
                               tolerance::Real=1e-8, max_iterations::Integer=0,
-                              output::AbstractString="")
+                              output::AbstractString="", intrinsic_delaunay::Bool=false)
     out_c = Vector{UInt8}(codeunits(String(output) * "\0"))
     used = Ref{Int64}(0)
     reused = Ref{Int32}(0)
@@ -6255,7 +6297,8 @@ function spectral_descriptors(m::Mesh; kind::Symbol=:hks, scale_invariant::Bool=
         opts = _CSpectralDescriptorsOpts(_code(_SPECTRAL_KINDS, kind, "kind"),
                                          scale_invariant ? Int32(1) : Int32(0),
                                          Int64(num_modes), Int64(num_scales),
-                                         reuse_eigenmodes ? Int32(1) : Int32(0), Int32(0),
+                                         reuse_eigenmodes ? Int32(1) : Int32(0),
+                                         Int32(intrinsic_delaunay),
                                          Cdouble(wks_variance), Cdouble(tolerance),
                                          Int64(max_iterations),
                                          isempty(output) ? Cstring(C_NULL) : Cstring(pointer(out_c)),

@@ -192,6 +192,31 @@ fn core_operations_and_surface_query() {
 }
 
 #[test]
+fn intrinsic_delaunay_flips_the_long_edge_of_a_kite() {
+    // Two obtuse triangles across their long edge.
+    let mut kite = Mesh::new().unwrap();
+    kite.set_points_f64(
+        &[-1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, -0.1, 0.0],
+        3,
+    )
+    .unwrap();
+    kite.add_cell_block_i64("triangle", &[0, 1, 2, 1, 0, 3], 3)
+        .unwrap();
+    let (laplacian, mass, report) = ops::intrinsic_delaunay(&kite, 0).unwrap();
+    assert_eq!(report.num_flips, 1);
+    assert_eq!(report.num_negative_before, 1);
+    assert_eq!(report.num_negative_after, 0);
+    assert_eq!(report.converged, 1);
+    assert_eq!((laplacian.rows, laplacian.cols), (4, 4));
+    assert!((mass.values.iter().sum::<f64>() - 0.2).abs() < 1e-12);
+    let kind = sys::mio_mesh_operator_kind::MIO_OPERATOR_LAPLACIAN;
+    let op = ops::mesh_operator(&kite, kind, true).unwrap();
+    assert_eq!(op, laplacian);
+    assert_ne!(ops::mesh_operator(&kite, kind, false).unwrap(), laplacian);
+    assert!(ops::intrinsic_delaunay(&kite, -1).is_err());
+}
+
+#[test]
 fn errors_carry_last_error_message() {
     let err = read("/nonexistent/path/does_not_exist_12345.vtu", None).unwrap_err();
     assert!(!err.message.is_empty(), "expected mio_last_error() message");

@@ -829,23 +829,44 @@ mio_morph <- function(mesh, array, fix_boundary = TRUE, constrained_array = NULL
 #' @param num_modes Eigenpairs wanted, the smallest.
 #' @param tolerance The relative residual every pair must reach.
 #' @param max_iterations Block iterations at most; 0 takes 300.
+#' @param intrinsic_delaunay Solve on the intrinsic Delaunay triangulation of
+#'   the surface (see `mio_intrinsic_delaunay`).
 #' @return A list of `mesh`, `iterations`, `max_residual` and `converged`.
 #' @export
 mio_laplacian_eigenmodes <- function(mesh, num_modes = 10, tolerance = 1e-8,
-                                     max_iterations = 0) {
+                                     max_iterations = 0, intrinsic_delaunay = FALSE) {
   .Call(
     R_mio_laplacian_eigenmodes, mesh, as.numeric(num_modes), as.numeric(tolerance),
-    as.numeric(max_iterations)
+    as.numeric(max_iterations), isTRUE(intrinsic_delaunay)
   )
 }
 
 #' @export
-mio_mesh_operator <- function(mesh, kind = "laplacian") {
+mio_mesh_operator <- function(mesh, kind = "laplacian", intrinsic_delaunay = FALSE) {
   kinds <- c(laplacian = 0L, mass_lumped = 1L, mass_consistent = 2L, gradient = 3L)
   if (!is.character(kind) || length(kind) != 1L || !(kind %in% names(kinds))) {
     stop("mio_mesh_operator: unknown kind '", kind, "'")
   }
-  .Call(R_mio_mesh_operator, mesh, kinds[[kind]])
+  .Call(R_mio_mesh_operator, mesh, kinds[[kind]], isTRUE(intrinsic_delaunay))
+}
+
+#' Intrinsic Delaunay Laplacian of a triangle surface
+#'
+#' The cotangent Laplacian and lumped mass over the intrinsic Delaunay
+#' triangulation of a triangle surface: edges are flipped in the metric of their
+#' lengths alone, so every interior edge gets a non-negative weight and no point
+#' moves. See `doc/intrinsic_delaunay.md`.
+#'
+#' @param mesh A `mio_mesh`.
+#' @param max_flips The flip cap; 0 picks one.
+#' @return A list of `laplacian` and `mass` (each as `mio_mesh_operator`
+#'   returns it), `num_flips`, `num_interior_edges`, `num_boundary_edges`,
+#'   `num_fixed_edges`, `num_negative_before`, `num_negative_after`,
+#'   `min_cotan_weight_before`, `min_cotan_weight_after`, `num_degenerate` and
+#'   `converged`.
+#' @export
+mio_intrinsic_delaunay <- function(mesh, max_flips = 0) {
+  .Call(R_mio_intrinsic_delaunay, mesh, as.numeric(max_flips))
 }
 
 #' @export
@@ -1119,16 +1140,20 @@ mio_convert_coordinates <- function(mesh, system = "cylindrical", axis = c(0, 0,
 #' @param time_factor The heat time is `time_factor * h^2`, `h` the mean edge.
 #' @param tolerance Relative tolerance of both solves.
 #' @param max_iterations Iteration cap of each solve; 0 picks one.
+#' @param intrinsic_delaunay Solve on the intrinsic Delaunay triangulation of
+#'   the surface, for needle triangles (see `mio_intrinsic_delaunay`).
 #' @return A list of `mesh` (with point data `geodesic:distance`),
 #'   `num_sources`, `num_unreached`, `max_distance`, `time_step` and
 #'   `converged`.
 #' @export
 mio_geodesic_distance <- function(mesh, sources = integer(0), source_region = NULL,
-                                  time_factor = 1, tolerance = 1e-10, max_iterations = 0) {
+                                  time_factor = 1, tolerance = 1e-10, max_iterations = 0,
+                                  intrinsic_delaunay = FALSE) {
   .Call(
     R_mio_geodesic_distance, mesh, as.numeric(sources),
     if (is.null(source_region)) NULL else as.character(source_region),
-    as.numeric(time_factor), as.numeric(tolerance), as.numeric(max_iterations)
+    as.numeric(time_factor), as.numeric(tolerance), as.numeric(max_iterations),
+    isTRUE(intrinsic_delaunay)
   )
 }
 
