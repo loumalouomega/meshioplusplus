@@ -205,16 +205,73 @@ def _ghost_cell_data(field_data, tag_blocks):
     }
 
 
+def _capture_partitioned_entities_binary(f, data_size, field_data):
+    """Exact binary byte-span walker for MSH 4.1 ``$PartitionedEntities``."""
+    import struct
+
+    sz_fmt = "<I" if data_size == 4 else "<Q"
+    chunks = []
+
+    def read_exact(n):
+        raw = f.read(n)
+        if len(raw) != n:
+            raise ReadError("Gmsh: truncated binary $PartitionedEntities")
+        chunks.append(raw)
+        return raw
+
+    def read_size_t():
+        return struct.unpack(sz_fmt, read_exact(data_size))[0]
+
+    read_size_t()  # numPartitions
+    num_ghost = read_size_t()
+    read_exact(num_ghost * 8)
+
+    n_pts = read_size_t()
+    n_crv = read_size_t()
+    n_srf = read_size_t()
+    n_vol = read_size_t()
+
+    for _ in range(n_pts):
+        read_exact(12)  # tag, parentDim, parentTag
+        n_part = read_size_t()
+        read_exact(n_part * 4)
+        read_exact(24)  # 3 doubles
+        n_phys = read_size_t()
+        read_exact(n_phys * 4)
+
+    for _ in range(n_crv + n_srf + n_vol):
+        read_exact(12)  # tag, parentDim, parentTag
+        n_part = read_size_t()
+        read_exact(n_part * 4)
+        read_exact(48)  # 6 doubles
+        n_phys = read_size_t()
+        read_exact(n_phys * 4)
+        n_bnd = read_size_t()
+        read_exact(n_bnd * 4)
+
+    # Consume optional newline + $EndPartitionedEntities line.
+    end_line = f.readline()
+    if end_line in (b"\n", b"\r\n"):
+        end_line = f.readline()
+    if end_line.decode("latin-1").strip() != "$EndPartitionedEntities":
+        raise ReadError(f"Gmsh: expected $EndPartitionedEntities, got {end_line!r}")
+    field_data[SECTION_PREFIX + "PartitionedEntities"] = np.frombuffer(
+        b"".join(chunks), dtype=np.uint8
+    ).copy()
+
+
 def _write_kept_sections(fh, field_data, binary):
-    """The kept sections back as ``$Name ... $EndName``; ASCII only."""
-    if binary:
-        return
+    """The kept sections back as ``$Name ... $EndName``."""
     for name in KEPT_SECTIONS:
+        if binary and name != "PartitionedEntities":
+            continue
         body = field_data.get(SECTION_PREFIX + name)
         if body is None:
             continue
         fh.write(f"${name}\n".encode())
         fh.write(np.asarray(body, dtype=np.uint8).tobytes())
+        if binary:
+            fh.write(b"\n")
         fh.write(f"$End{name}\n".encode())
 
 

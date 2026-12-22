@@ -19,12 +19,15 @@
 // formats/freesurfer.hpp.
 
 // System includes
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -147,35 +150,42 @@ void fs_add_annot(Mesh& rMesh, const std::string& rPath) {
         std::int32_t mIndex;
         std::string mName;
         std::int32_t mColour;
+        std::int32_t mR;
+        std::int32_t mG;
+        std::int32_t mB;
+        std::int32_t mT;
     };
     std::vector<Entry> entries;
+    std::string lut_name;
     if (c.mAt < c.mData.size() && c.I32() == 1) {
         const std::int32_t n = c.I32();
-        const auto rgb = [&] {
-            const std::int32_t r = c.I32(), g = c.I32(), b = c.I32();
-            c.I32();  // transparency
-            return r + g * 256 + b * 65536;
+        const auto rgba = [&] {
+            const std::int32_t r = c.I32(), g = c.I32(), b = c.I32(), t = c.I32();
+            return std::tuple<std::int32_t, std::int32_t, std::int32_t, std::int32_t, std::int32_t>(
+                r + g * 256 + b * 65536, r, g, b, t);
         };
         if (n > 0) {
-            fs_string(c);  // the colour table's file name
+            lut_name = fs_string(c);  // the colour table's file name
             const std::size_t count =
                 detail::checked_count(n, c.mData.size(), "freesurfer", "entry");
             for (std::size_t k = 0; k < count; ++k) {
                 const std::string name = fs_string(c);
-                entries.push_back({static_cast<std::int32_t>(k), name, rgb()});
+                const auto [col, r, g, b, t] = rgba();
+                entries.push_back({static_cast<std::int32_t>(k), name, col, r, g, b, t});
             }
         } else {
             if (-n != 2)
                 throw ReadError("meshio++: freesurfer: colour table version " + std::to_string(-n) +
                                 " is not read");
-            c.I32();       // the largest structure index
-            fs_string(c);  // the colour table's file name
+            c.I32();                  // the largest structure index
+            lut_name = fs_string(c);  // the colour table's file name
             const std::size_t count =
                 detail::checked_count(c.I32(), c.mData.size(), "freesurfer", "entry");
             for (std::size_t k = 0; k < count; ++k) {
                 const std::int32_t index = c.I32();
                 const std::string name = fs_string(c);
-                entries.push_back({index, name, rgb()});
+                const auto [col, r, g, b, t] = rgba();
+                entries.push_back({index, name, col, r, g, b, t});
             }
         }
     }
@@ -186,6 +196,19 @@ void fs_add_annot(Mesh& rMesh, const std::string& rPath) {
     for (std::int32_t k = 0; k < nv; ++k) {
         const auto it = by_colour.find(colour[static_cast<std::size_t>(k)]);
         index.As<std::int32_t>()[k] = it == by_colour.end() ? -1 : it->second;
+    }
+    if (!entries.empty()) {
+        NDArray ctab(DType::Int32, {entries.size(), 5});
+        for (std::size_t k = 0; k < entries.size(); ++k) {
+            ctab.As<std::int32_t>()[k * 5 + 0] = entries[k].mIndex;
+            ctab.As<std::int32_t>()[k * 5 + 1] = entries[k].mR;
+            ctab.As<std::int32_t>()[k * 5 + 2] = entries[k].mG;
+            ctab.As<std::int32_t>()[k * 5 + 3] = entries[k].mB;
+            ctab.As<std::int32_t>()[k * 5 + 4] = entries[k].mT;
+        }
+        rMesh.AddFieldData("freesurfer:annot_ctab", std::move(ctab));
+        if (!lut_name.empty())
+            rMesh.AddFieldData("freesurfer:annot_lut_name", fs_bytes(lut_name));
     }
     for (const Entry& e : entries) {
         std::vector<std::int64_t> ids;
@@ -281,6 +304,164 @@ void write_freesurfer(const std::string& rPath, const Mesh& rMesh) {
     os.write(out.data(), static_cast<std::streamsize>(out.size()));
     if (!os)
         throw WriteError("meshio++: freesurfer: failed writing " + rPath);
+}
+
+namespace {
+
+void fs_put_be32(std::string& rOut, std::uint32_t U) {
+    if constexpr (std::endian::native == std::endian::little)
+        U = detail::bswap32(U);
+    rOut.append(reinterpret_cast<const char*>(&U), 4);
+}
+
+void fs_put_string(std::string& rOut, std::string_view Text) {
+    fs_put_be32(rOut, static_cast<std::uint32_t>(Text.size() + 1));
+    rOut.append(Text.data(), Text.size());
+    rOut.push_back('\0');
+}
+
+void fs_write_all(const std::string& rPath, const std::string& rOut) {
+    auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
+    if (!os)
+        throw WriteError("meshio++: freesurfer: could not open file for writing: " + rPath);
+    os.write(rOut.data(), static_cast<std::streamsize>(rOut.size()));
+    if (!os)
+        throw WriteError("meshio++: freesurfer: failed writing " + rPath);
+}
+
+}  // namespace
+
+void write_freesurfer_curv(const std::string& rPath, const Mesh& rMesh,
+                           const std::string& rArrayName) {
+    if (!rMesh.HasPointData(rArrayName))
+        throw WriteError("meshio++: freesurfer: point_data has no array '" + rArrayName + "'");
+    const NDArray& arr = rMesh.PointData(rArrayName);
+    const std::size_t np = rMesh.NumPoints();
+    if (arr.Size() != np)
+        throw WriteError("meshio++: freesurfer: curv array '" + rArrayName + "' has " +
+                         std::to_string(arr.Size()) + " values, expected " + std::to_string(np));
+    std::size_t nf = 0;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        if (std::string(rMesh.Cells(b).Type()) == "triangle")
+            nf += rMesh.Cells(b).NumCells();
+    }
+    std::string out = "\xFF\xFF\xFF";
+    fs_put_be32(out, static_cast<std::uint32_t>(np));
+    fs_put_be32(out, static_cast<std::uint32_t>(nf));
+    fs_put_be32(out, 1u);
+    for (std::size_t i = 0; i < np; ++i)
+        fs_put_be32(out, std::bit_cast<std::uint32_t>(
+                             static_cast<float>(detail::read_double(arr, i))));
+    fs_write_all(rPath, out);
+}
+
+void write_freesurfer_annot(const std::string& rPath, const Mesh& rMesh,
+                            const std::string& rArrayName) {
+    if (!rMesh.HasPointData(rArrayName))
+        throw WriteError("meshio++: freesurfer: point_data has no array '" + rArrayName + "'");
+    const NDArray& labels_arr = rMesh.PointData(rArrayName);
+    const std::size_t np = rMesh.NumPoints();
+    if (labels_arr.Size() != np)
+        throw WriteError("meshio++: freesurfer: annot array '" + rArrayName + "' has " +
+                         std::to_string(labels_arr.Size()) + " values, expected " +
+                         std::to_string(np));
+
+    struct AnnotEntry {
+        std::int32_t mIndex;
+        std::string mName;
+        std::int32_t mR;
+        std::int32_t mG;
+        std::int32_t mB;
+        std::int32_t mT;
+    };
+
+    // Map point region tag -> name for lookup.
+    std::unordered_map<std::int32_t, std::string> region_names;
+    for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
+        const Region& r = rMesh.Region(i);
+        if (r.mKind == RegionKind::Point && r.mTag >= 0)
+            region_names.emplace(static_cast<std::int32_t>(r.mTag), r.mName);
+    }
+
+    std::vector<AnnotEntry> entries;
+    std::unordered_map<std::int32_t, std::int32_t> id_to_colour;
+
+    if (rMesh.HasFieldData("freesurfer:annot_ctab")) {
+        const NDArray& ctab = rMesh.FieldData("freesurfer:annot_ctab");
+        if (ctab.Shape().size() == 2 && ctab.Shape()[1] == 5) {
+            const std::size_t n_entries = ctab.Shape()[0];
+            for (std::size_t k = 0; k < n_entries; ++k) {
+                const auto id = static_cast<std::int32_t>(detail::read_int(ctab, k * 5 + 0));
+                const auto r = static_cast<std::int32_t>(detail::read_int(ctab, k * 5 + 1));
+                const auto g = static_cast<std::int32_t>(detail::read_int(ctab, k * 5 + 2));
+                const auto b = static_cast<std::int32_t>(detail::read_int(ctab, k * 5 + 3));
+                const auto t = static_cast<std::int32_t>(detail::read_int(ctab, k * 5 + 4));
+                const auto it = region_names.find(id);
+                std::string name =
+                    it != region_names.end() ? it->second : ("region_" + std::to_string(id));
+                entries.push_back({id, std::move(name), r, g, b, t});
+                id_to_colour.emplace(id, r + g * 256 + b * 65536);
+            }
+        }
+    }
+
+    if (entries.empty()) {
+        std::set<std::int32_t> ids;
+        for (std::size_t i = 0; i < np; ++i) {
+            const auto id = static_cast<std::int32_t>(detail::read_int(labels_arr, i));
+            if (id >= 0)
+                ids.insert(id);
+        }
+        std::size_t seq = 0;
+        for (std::int32_t id : ids) {
+            const auto r = static_cast<std::int32_t>((seq * 53u + 37u) & 0xFFu);
+            const auto g = static_cast<std::int32_t>((seq * 97u + 113u) & 0xFFu);
+            const auto b = static_cast<std::int32_t>((seq * 193u + 61u) & 0xFFu);
+            ++seq;
+            const auto it = region_names.find(id);
+            std::string name =
+                it != region_names.end() ? it->second : ("region_" + std::to_string(id));
+            entries.push_back({id, std::move(name), r, g, b, 0});
+            id_to_colour.emplace(id, r + g * 256 + b * 65536);
+        }
+    }
+
+    std::string lut_name = "meshio++";
+    if (rMesh.HasFieldData("freesurfer:annot_lut_name")) {
+        const NDArray& lut = rMesh.FieldData("freesurfer:annot_lut_name");
+        if (lut.Size() > 0)
+            lut_name.assign(reinterpret_cast<const char*>(lut.Data()), lut.Size());
+    }
+
+    std::string out;
+    fs_put_be32(out, static_cast<std::uint32_t>(np));
+    for (std::size_t i = 0; i < np; ++i) {
+        const auto id = static_cast<std::int32_t>(detail::read_int(labels_arr, i));
+        const auto it = id_to_colour.find(id);
+        const std::int32_t colour = it == id_to_colour.end() ? 0 : it->second;
+        fs_put_be32(out, static_cast<std::uint32_t>(i));
+        fs_put_be32(out, static_cast<std::uint32_t>(colour));
+    }
+
+    fs_put_be32(out, 1u);
+    fs_put_be32(out, static_cast<std::uint32_t>(-2));
+    std::int32_t max_id = 0;
+    for (const AnnotEntry& e : entries)
+        if (e.mIndex > max_id)
+            max_id = e.mIndex;
+    fs_put_be32(out, static_cast<std::uint32_t>(max_id + 1));
+    fs_put_string(out, lut_name);
+    fs_put_be32(out, static_cast<std::uint32_t>(entries.size()));
+    for (const AnnotEntry& e : entries) {
+        fs_put_be32(out, static_cast<std::uint32_t>(e.mIndex));
+        fs_put_string(out, e.mName);
+        fs_put_be32(out, static_cast<std::uint32_t>(e.mR));
+        fs_put_be32(out, static_cast<std::uint32_t>(e.mG));
+        fs_put_be32(out, static_cast<std::uint32_t>(e.mB));
+        fs_put_be32(out, static_cast<std::uint32_t>(e.mT));
+    }
+
+    fs_write_all(rPath, out);
 }
 
 }  // namespace meshioplusplus

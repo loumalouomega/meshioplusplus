@@ -131,6 +131,7 @@
 #include "meshioplusplus/formats/vtx.hpp"
 #include "meshioplusplus/formats/szplt.hpp"
 #include "meshioplusplus/formats/vtm.hpp"
+#include "meshioplusplus/formats/vtpd.hpp"
 #include "meshioplusplus/formats/vtp.hpp"
 #include "meshioplusplus/formats/vtu.hpp"
 #include "meshioplusplus/formats/wkt.hpp"
@@ -711,6 +712,14 @@ const std::vector<RegistryRow>& registry_rows() {
              },
          .mReadEx = meshioplusplus::read_vtm,
          .mMetadata = meshioplusplus::read_vtm_metadata},
+        {.mName = "vtpd",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_vtpd(path); },
+         .mWrite =
+             [](const std::string& p, const Mesh& mm) {
+                 meshioplusplus::write_vtpd(p, mm, /*binary=*/true, kRegistryZlib);
+             },
+         .mReadEx = meshioplusplus::read_vtpd,
+         .mMetadata = meshioplusplus::read_vtpd_metadata},
         // The ParaView index formats take a trailing defaulted ReadOptions, so they
         // are wrapped like vtm above.
         {.mName = "pvd",
@@ -1144,6 +1153,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".vts", "vts"},
         {".vtr", "vtr"},
         {".vtm", "vtm"},
+        {".vtpd", "vtpd"},
         {".pvd", "pvd"},
         {".pvti", "pvti"},
         {".pvtr", "pvtr"},

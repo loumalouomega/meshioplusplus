@@ -212,6 +212,10 @@ def json_schema(spec):
                 prop["type"] = _JSON_TYPES[k["kind"]]
             if "default" in k:
                 prop["default"] = k["default"]
+            if "description" in k:
+                prop["description"] = k["description"]
+            if "examples" in k:
+                prop["examples"] = k["examples"]
             props[name] = prop
         for name in extra_keys.get(op, ()):
             if name not in seen:
@@ -222,8 +226,11 @@ def json_schema(spec):
             "required": ["Op"],
             "properties": props,
         }
-        if "note" in st:
-            step_defs[op]["description"] = st["note"]
+        desc = st.get("description") or st.get("note")
+        if desc:
+            step_defs[op]["description"] = desc
+        if "examples" in st:
+            step_defs[op]["examples"] = st["examples"]
         step_refs.append({"$ref": f"#/$defs/{op}"})
 
     doc = {

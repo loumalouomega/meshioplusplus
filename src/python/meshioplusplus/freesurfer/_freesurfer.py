@@ -103,29 +103,31 @@ def _add_annot(mesh, path):
     colour = np.zeros(nv, dtype=np.int64)
     colour[pairs[:, 0]] = pairs[:, 1]
     entries = []
+    lut_name = ""
     if c.at < len(c.data) and c.i32() == 1:
         n = c.i32()
 
-        def rgb():
-            r, g, b, _ = (c.i32() for _ in range(4))
-            return r + g * 256 + b * 65536
+        def rgba():
+            r, g, b, t = (c.i32() for _ in range(4))
+            return r + g * 256 + b * 65536, r, g, b, t
 
         if n > 0:
-            c.string()
+            lut_name = c.string()
             if n > len(c.data):
                 raise ReadError(
                     "meshio++: freesurfer: colour-table entry count out of range"
                 )
             for k in range(n):
                 name = c.string()
-                entries.append((k, name, rgb()))
+                col, r, g, b, t = rgba()
+                entries.append((k, name, col, r, g, b, t))
         else:
             if -n != 2:
                 raise ReadError(
                     f"meshio++: freesurfer: colour table version {-n} is not read"
                 )
             c.i32()
-            c.string()
+            lut_name = c.string()
             count = c.i32()
             if count < 0 or count > len(c.data):
                 raise ReadError(
@@ -134,12 +136,23 @@ def _add_annot(mesh, path):
             for _ in range(count):
                 index = c.i32()
                 name = c.string()
-                entries.append((index, name, rgb()))
+                col, r, g, b, t = rgba()
+                entries.append((index, name, col, r, g, b, t))
     by_colour = {}
-    for index, _, col in entries:
+    for index, _, col, _, _, _, _ in entries:
         by_colour.setdefault(col, index)
     labels = np.array([by_colour.get(int(v), -1) for v in colour], dtype=np.int32)
-    for index, name, _ in entries:
+    if entries:
+        ctab = np.array(
+            [[index, r, g, b, t] for index, _, _, r, g, b, t in entries],
+            dtype=np.int32,
+        )
+        mesh.field_data["freesurfer:annot_ctab"] = ctab
+        if lut_name:
+            mesh.field_data["freesurfer:annot_lut_name"] = np.frombuffer(
+                lut_name.encode("latin-1"), np.uint8
+            ).copy()
+    for index, name, _, _, _, _, _ in entries:
         mesh.regions.append(
             Region(name, "point", np.flatnonzero(labels == index), tag=index)
         )
@@ -210,5 +223,102 @@ def write(filename, mesh):
     tail = mesh.field_data.get("freesurfer:tail")
     if tail is not None:
         out.append(np.asarray(tail, np.uint8).tobytes())
+    with open(filename, "wb") as f:
+        f.write(b"".join(out))
+
+
+def write_curv(filename, mesh, array_name):
+    if array_name not in mesh.point_data:
+        raise WriteError(
+            f"meshio++: freesurfer: point_data has no array '{array_name}'"
+        )
+    values = np.asarray(mesh.point_data[array_name], dtype=">f4").ravel()
+    np_ = len(mesh.points)
+    if values.size != np_:
+        raise WriteError(
+            f"meshio++: freesurfer: curv array '{array_name}' has {values.size} "
+            f"values, expected {np_}"
+        )
+    nf = sum(len(cb.data) for cb in mesh.cells if cb.type == "triangle")
+    out = [
+        b"\xff\xff\xff",
+        struct.pack(">3i", np_, nf, 1),
+        values.tobytes(),
+    ]
+    with open(filename, "wb") as f:
+        f.write(b"".join(out))
+
+
+def _pack_fs_string(text):
+    raw = text.encode("latin-1") + b"\x00"
+    return struct.pack(">i", len(raw)) + raw
+
+
+def write_annot(filename, mesh, array_name="freesurfer:annot"):
+    if array_name not in mesh.point_data:
+        raise WriteError(
+            f"meshio++: freesurfer: point_data has no array '{array_name}'"
+        )
+    labels = np.asarray(mesh.point_data[array_name], dtype=np.int32).ravel()
+    np_ = len(mesh.points)
+    if labels.size != np_:
+        raise WriteError(
+            f"meshio++: freesurfer: annot array '{array_name}' has {labels.size} "
+            f"values, expected {np_}"
+        )
+
+    region_names = {}
+    for r in mesh.regions:
+        if r.kind == "point" and r.tag is not None and r.tag >= 0:
+            region_names.setdefault(int(r.tag), r.name)
+
+    entries = []
+    id_to_colour = {}
+    ctab = mesh.field_data.get("freesurfer:annot_ctab")
+    if ctab is not None:
+        arr = np.asarray(ctab, dtype=np.int32)
+        if arr.ndim == 2 and arr.shape[1] == 5:
+            for row in arr:
+                idx, r, g, b, t = (int(v) for v in row)
+                name = region_names.get(idx, f"region_{idx}")
+                entries.append((idx, name, r, g, b, t))
+                id_to_colour[idx] = r + g * 256 + b * 65536
+
+    if not entries:
+        ids = sorted({int(v) for v in labels if v >= 0})
+        for seq, idx in enumerate(ids):
+            r = (seq * 53 + 37) & 0xFF
+            g = (seq * 97 + 113) & 0xFF
+            b = (seq * 193 + 61) & 0xFF
+            name = region_names.get(idx, f"region_{idx}")
+            entries.append((idx, name, r, g, b, 0))
+            id_to_colour[idx] = r + g * 256 + b * 65536
+
+    lut_raw = mesh.field_data.get("freesurfer:annot_lut_name")
+    lut_name = (
+        np.asarray(lut_raw, np.uint8).tobytes().decode("latin-1")
+        if lut_raw is not None and np.asarray(lut_raw).size > 0
+        else "meshio++"
+    )
+
+    pairs = np.empty((np_, 2), dtype=">i4")
+    pairs[:, 0] = np.arange(np_, dtype=np.int32)
+    pairs[:, 1] = np.array(
+        [id_to_colour.get(int(v), 0) for v in labels], dtype=np.int32
+    )
+
+    max_id = max((e[0] for e in entries), default=0)
+    out = [
+        struct.pack(">i", np_),
+        pairs.tobytes(),
+        struct.pack(">3i", 1, -2, max_id + 1),
+        _pack_fs_string(lut_name),
+        struct.pack(">i", len(entries)),
+    ]
+    for idx, name, r, g, b, t in entries:
+        out.append(struct.pack(">i", idx))
+        out.append(_pack_fs_string(name))
+        out.append(struct.pack(">4i", r, g, b, t))
+
     with open(filename, "wb") as f:
         f.write(b"".join(out))

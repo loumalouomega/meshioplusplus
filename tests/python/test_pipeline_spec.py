@@ -182,3 +182,23 @@ def test_every_spec_default_is_read_by_an_engine():
         if "kind" in entry and (op, key) not in read
     ]
     assert not stale, stale
+
+
+def test_schema_steps_have_descriptions_and_examples():
+    schema_path = ROOT / "doc" / "public" / "pipeline.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    missing = [
+        op
+        for op, defn in schema["$defs"].items()
+        if not defn.get("description") or not defn.get("examples")
+    ]
+    assert not missing, f"steps missing description or examples: {missing}"
+    missing_keys = [
+        f"{op}.{key}"
+        for op, defn in schema["$defs"].items()
+        for key, prop in defn.get("properties", {}).items()
+        if key != "Op"
+        and key in _spec_keys().get(op, {})
+        and not prop.get("description")
+    ]
+    assert not missing_keys, f"keys missing description: {missing_keys}"

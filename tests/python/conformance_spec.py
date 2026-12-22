@@ -1809,8 +1809,9 @@ SPEC: dict[str, dict] = {
     },
     "vti": {
         "error": "no cell type round-trips",
-        "note": "ImageData holds one regular hexahedral lattice; the canonical mesh is not "
-        "one ([VTI](./formats/vti.md)).",
+        "note": "Structured-only (ImageData regular hexahedral lattice); the canonical "
+        "unstructured mesh is not one. Round-trip verified by "
+        "`test_structured_vtk_round_trip` ([VTI](./formats/vti.md)).",
     },
     "vtk": {
         "cells": {
@@ -1897,6 +1898,23 @@ SPEC: dict[str, dict] = {
         "field_data": False,
         "regions": ["cell"],
     },
+    "vtpd": {
+        "cells": {
+            "vertex": "exact",
+            "line": "exact",
+            "triangle": "exact",
+            "quad": "exact",
+            "tetra": "exact",
+            "hexahedron": "exact",
+            "wedge": "exact",
+            "pyramid": "exact",
+        },
+        "points": "exact",
+        "point_data": {"p_f64": "float64", "p_i32": "int32", "p_vec": "float64"},
+        "cell_data": {"c_f64": "float64", "c_i32": "int32"},
+        "field_data": True,
+        "regions": ["cell", "point", "side"],
+    },
     "vtp": {
         "cells": {
             "vertex": "exact",
@@ -1912,8 +1930,9 @@ SPEC: dict[str, dict] = {
     },
     "vtr": {
         "error": "no cell type round-trips",
-        "note": "RectilinearGrid holds one axis-aligned lattice; the canonical mesh is not "
-        "one.",
+        "note": "Structured-only (RectilinearGrid axis-aligned lattice); the canonical "
+        "unstructured mesh is not one. Round-trip verified by "
+        "`test_structured_vtk_round_trip` ([VTR](./formats/vtr.md)).",
     },
     "pvti": {
         "error": "no cell type round-trips",
@@ -1929,7 +1948,9 @@ SPEC: dict[str, dict] = {
     },
     "vts": {
         "error": "no cell type round-trips",
-        "note": "StructuredGrid holds one curvilinear lattice; the canonical mesh is not one.",
+        "note": "Structured-only (StructuredGrid curvilinear lattice); the canonical "
+        "unstructured mesh is not one. Round-trip verified by "
+        "`test_structured_vtk_round_trip` ([VTS](./formats/vts.md)).",
     },
     "vtu": {
         "cells": {

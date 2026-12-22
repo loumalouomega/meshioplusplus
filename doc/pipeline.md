@@ -38,7 +38,7 @@ meshioplusplus pipeline settings.json --json     # machine-readable report
 
 ## Top-level schema
 
-A machine-readable JSON Schema (draft 2020-12) is published at [`pipeline.schema.json`](/pipeline.schema.json) and generated from `tools/pipeline_steps.json` by `tools/gen_pipeline_table.py` (`--check` verifies freshness).
+A machine-readable JSON Schema (draft 2020-12) is published at [`pipeline.schema.json`](/pipeline.schema.json) and generated from `tools/pipeline_steps.json` by `tools/gen_pipeline_table.py` (`--check` verifies freshness); every step and parameter carries inline `description` and `examples` metadata for editor autocompletion and hover documentation. Add `"$schema": "https://meshioplusplus.org/pipeline.schema.json"` at the top of a settings file (or map `*.pipeline.json` / `*.meshioplusplus.json` in your editor's `json.schemas` settings) for zero-setup validation in VS Code and JetBrains IDEs.
 
 | Key | Required | Meaning |
 | --- | --- | --- |

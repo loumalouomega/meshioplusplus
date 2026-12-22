@@ -425,6 +425,77 @@ std::string gmsh_capture_section(GmshCursor& rCur, const std::string& rName) {
     return body;
 }
 
+/// Exact binary byte-span walker for MSH 4.1 `$PartitionedEntities` so raw
+/// payload bytes containing `\n$EndPartitionedEntities` never truncate the section.
+std::string gmsh_capture_partitioned_entities_binary(GmshCursor& rCur, int data_size) {
+    const std::size_t sz_bytes = static_cast<std::size_t>(data_size);
+    const std::size_t start = rCur.mPos;
+    const auto read_size_t = [&]() -> std::uint64_t {
+        if (rCur.mBuf.size() - rCur.mPos < sz_bytes)
+            throw ReadError("Gmsh: truncated binary $PartitionedEntities");
+        std::uint64_t v = 0;
+        if (sz_bytes == 4) {
+            std::uint32_t u = 0;
+            std::memcpy(&u, rCur.mBuf.data() + rCur.mPos, 4);
+            v = u;
+        } else {
+            std::memcpy(&v, rCur.mBuf.data() + rCur.mPos, 8);
+        }
+        rCur.mPos += sz_bytes;
+        return v;
+    };
+    const auto skip_bytes = [&](std::uint64_t n) {
+        if (n > rCur.mBuf.size() - rCur.mPos)
+            throw ReadError("Gmsh: truncated binary $PartitionedEntities");
+        rCur.mPos += static_cast<std::size_t>(n);
+    };
+    const auto skip_mul = [&](std::uint64_t count, std::uint64_t stride) {
+        if (stride != 0 && count > (rCur.mBuf.size() - rCur.mPos) / stride)
+            throw ReadError("Gmsh: implausible count in binary $PartitionedEntities");
+        rCur.mPos += static_cast<std::size_t>(count * stride);
+    };
+
+    (void)read_size_t();  // numPartitions
+    const std::uint64_t num_ghost = read_size_t();
+    skip_mul(num_ghost, 8);  // (int32 ghostEntityTag, int32 partition)
+
+    const std::uint64_t n_pts = read_size_t();
+    const std::uint64_t n_crv = read_size_t();
+    const std::uint64_t n_srf = read_size_t();
+    const std::uint64_t n_vol = read_size_t();
+
+    for (std::uint64_t i = 0; i < n_pts; ++i) {
+        skip_bytes(12);  // int32 tag, parentDim, parentTag
+        const std::uint64_t n_part = read_size_t();
+        skip_mul(n_part, 4);
+        skip_bytes(24);  // 3 doubles (x, y, z)
+        const std::uint64_t n_phys = read_size_t();
+        skip_mul(n_phys, 4);
+    }
+    const std::uint64_t total_higher = n_crv + n_srf + n_vol;
+    for (std::uint64_t i = 0; i < total_higher; ++i) {
+        skip_bytes(12);  // int32 tag, parentDim, parentTag
+        const std::uint64_t n_part = read_size_t();
+        skip_mul(n_part, 4);
+        skip_bytes(48);  // 6 doubles (bbox)
+        const std::uint64_t n_phys = read_size_t();
+        skip_mul(n_phys, 4);
+        const std::uint64_t n_bnd = read_size_t();
+        skip_mul(n_bnd, 4);
+    }
+
+    const std::string body(rCur.mBuf.data() + start, rCur.mPos - start);
+    // Consume optional newline and the $EndPartitionedEntities marker line.
+    if (rCur.mPos < rCur.mBuf.size() && rCur.mBuf[rCur.mPos] == '\r')
+        ++rCur.mPos;
+    if (rCur.mPos < rCur.mBuf.size() && rCur.mBuf[rCur.mPos] == '\n')
+        ++rCur.mPos;
+    const std::string end_line = gmsh_trim(rCur.read_line());
+    if (end_line != "$EndPartitionedEntities")
+        throw ReadError("Gmsh: expected $EndPartitionedEntities, got '" + end_line + "'");
+    return body;
+}
+
 void gmsh_keep_section(std::unordered_map<std::string, NDArray>& rFieldData,
                        const std::string& rName, const std::string& rBody) {
     NDArray bytes(DType::UInt8, {rBody.size()});
@@ -1786,6 +1857,9 @@ Mesh read_gmsh41_body(GmshCursor& rCur, bool is_ascii, int data_size, const Read
             read_element_node_data(rCur, is_ascii, element_node_raw, rOpts, pTargetTime);
         else if (is_ascii && gmsh_is_kept_section(env))
             gmsh_keep_section(field_data, env, gmsh_capture_section(rCur, env));
+        else if (!is_ascii && env == "PartitionedEntities")
+            gmsh_keep_section(field_data, env,
+                              gmsh_capture_partitioned_entities_binary(rCur, data_size));
         else
             rCur.skip_to_end(env);
     }
@@ -2521,12 +2595,11 @@ inline std::size_t gmsh_perm_src(const std::vector<int>& rPerm, std::size_t J) {
     return rPerm.empty() ? J : static_cast<std::size_t>(rPerm[J]);
 }
 
-/// The kept sections (`field_data["gmsh:section:<Name>"]`) back as `$Name ... $EndName`; ASCII
-/// only.
+/// The kept sections (`field_data["gmsh:section:<Name>"]`) back as `$Name ... $EndName`.
 void gmsh_write_kept_sections(std::ostream& rOs, const Mesh& rMesh, bool binary) {
-    if (binary)
-        return;
     for (const char* kept : kGmshKeptSections) {
+        if (binary && std::strcmp(kept, "PartitionedEntities") != 0)
+            continue;
         const std::string key = std::string(kGmshSectionPrefix) + kept;
         if (!rMesh.HasFieldData(key))
             continue;
@@ -2535,6 +2608,8 @@ void gmsh_write_kept_sections(std::ostream& rOs, const Mesh& rMesh, bool binary)
         if (bytes.Size() > 0)
             rOs.write(reinterpret_cast<const char*>(bytes.Data()),
                       static_cast<std::streamsize>(bytes.Size()));
+        if (binary)
+            rOs << "\n";
         rOs << "$End" << kept << "\n";
     }
 }

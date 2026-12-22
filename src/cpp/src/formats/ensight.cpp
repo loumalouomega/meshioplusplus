@@ -54,6 +54,7 @@
 #include "../detail/text_cursor.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/complex_pairs.hpp"
+#include "../detail/structured_grid.hpp"
 
 namespace meshioplusplus {
 
@@ -414,47 +415,68 @@ struct EnsightVariableEntry {
     std::string mKind;
     std::string mName;
     std::string mFilePattern;  // relative to the case file's directory; may contain '*'
+    int mTimeSet = -1;         // declared [ts] id, or -1 when omitted
+};
+
+struct EnsightTimeSet {
+    std::vector<double> mTimeValues;
+    long mFileNameStart = 0;
+    long mFileNameIncrement = 1;
+    long mNumSteps = -1;
 };
 
 /// A `.case` file's GEOMETRY/TIME/VARIABLE sections, resolved against
-/// `rCasePath`'s directory. `mTimeValues` is the *first* `time set:` found
-/// (real-world Gold case files overwhelmingly have exactly one); a file with
-/// several is read against that one, which is a documented narrowing, not a
-/// silent wrong answer -- every variable's `[ts]` is otherwise ignored.
+/// `rCasePath`'s directory. `mTimeSets` holds every declared `time set: <id>`;
+/// `mTimeValues`, `mFileNameStart`, and `mFileNameIncrement` mirror the first
+/// time set for callers that do not pass a specific time-set id.
 struct EnsightCaseInfo {
     std::string mGeoPath;
     bool mGeoIsWildcard = false;
     std::string mGeoPattern;  // the `model:` file name, wildcard run unresolved
+    int mGeoTimeSet = -1;
     bool mChangeCoordsOnly = false;
     std::string mMeasuredPath;
     bool mMeasuredIsWildcard = false;
     std::string mMeasuredPattern;  // the `measured:` file name, wildcard run unresolved
+    int mMeasuredTimeSet = -1;
     std::vector<double> mTimeValues;
     long mFileNameStart = 0;
     long mFileNameIncrement = 1;
+    std::map<int, EnsightTimeSet> mTimeSets;
     std::vector<EnsightVariableEntry> mVariables;
     std::vector<std::pair<std::string, double>> mConstants;  // "constant per case:" entries
 };
 
-/// Splits a whitespace-separated record and drops its leading run of pure
-/// integer tokens (a `[ts] [fs]` prefix) -- the same rule `model:`/variable
-/// lines both use to make the leading timeset/fileset optional.
-std::vector<std::string> ensight_tokens_after_leading_ints(const std::string& rValue) {
+/// Splits a whitespace-separated record, returning its first leading integer
+/// (the optional `ts` id, or -1 when absent) and the tokens after all leading
+/// pure integers (`[ts] [fs]`).
+std::pair<int, std::vector<std::string>> ensight_leading_ints_and_tokens(
+    const std::string& rValue) {
     detail::TextStream toks(rValue);
     std::vector<std::string> tokens;
     std::string tok;
     while (toks >> tok)
         tokens.push_back(tok);
     std::size_t first = 0;
+    int ts_id = -1;
     while (first < tokens.size()) {
         char* end = nullptr;
-        (void)std::strtoll(tokens[first].c_str(), &end, 10);
+        const long long val = std::strtoll(tokens[first].c_str(), &end, 10);
         if (end == tokens[first].c_str() || *end != '\0')
             break;
+        if (first == 0)
+            ts_id = static_cast<int>(val);
         ++first;
     }
     tokens.erase(tokens.begin(), tokens.begin() + static_cast<std::ptrdiff_t>(first));
-    return tokens;
+    return {ts_id, std::move(tokens)};
+}
+
+/// Splits a whitespace-separated record and drops its leading run of pure
+/// integer tokens (a `[ts] [fs]` prefix) -- the same rule `model:`/variable
+/// lines both use to make the leading timeset/fileset optional.
+std::vector<std::string> ensight_tokens_after_leading_ints(const std::string& rValue) {
+    return ensight_leading_ints_and_tokens(rValue).second;
 }
 
 /// Parse the .case file: FORMAT/GEOMETRY (as before), plus TIME and
@@ -468,8 +490,8 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
     std::string measured_value;
     EnsightCaseInfo info;
     bool in_time_values = false;
-    bool have_time_set = false;
-    long num_steps = -1;
+    int cur_ts_id = -1;
+    int first_ts_id = -1;
     detail::TextStream stream(source.View());
     std::string raw;
     while (getline(stream, raw)) {
@@ -520,8 +542,8 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
                 if (rest_line.compare(0, kind.size(), kind) != 0)
                     continue;
                 const std::string kind_str(kind.substr(0, kind.size() - 1));  // drop trailing ':'
-                std::vector<std::string> toks =
-                    ensight_tokens_after_leading_ints(std::string(rest_line.substr(kind.size())));
+                auto [ts_id, toks] =
+                    ensight_leading_ints_and_tokens(std::string(rest_line.substr(kind.size())));
                 if (is_complex) {
                     // EnSight Gold syntax: `[ts] [fs] <name> <real_file> <imag_file> [frequency]`.
                     if (toks.size() >= 4) {
@@ -542,8 +564,8 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
                     std::string joined;
                     for (std::size_t i = 0; i < toks.size(); ++i)
                         joined += (i ? " " : "") + toks[i];
-                    info.mVariables.push_back({kind_str, joined + "_real", real_pat});
-                    info.mVariables.push_back({kind_str, joined + "_imag", imag_pat});
+                    info.mVariables.push_back({kind_str, joined + "_real", real_pat, ts_id});
+                    info.mVariables.push_back({kind_str, joined + "_imag", imag_pat, ts_id});
                 } else {
                     if (toks.size() < 2)
                         throw ReadError("EnSight: malformed '" + kind_str + "' line: " + line);
@@ -554,47 +576,58 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
                         joined += (i ? " " : "") + toks[i];
                     entry.mName = joined;
                     entry.mKind = kind_str;
+                    entry.mTimeSet = ts_id;
                     info.mVariables.push_back(std::move(entry));
                 }
                 break;
             }
         } else if (section == "TIME") {
             if (ensight_starts_with(line, "time set:")) {
-                // A second time set: only the first is honoured (see
-                // EnsightCaseInfo's own doc comment) -- clearing `section`
-                // stops every TIME branch below from matching until the next
-                // recognized section keyword resets it.
-                if (have_time_set) {
-                    section.clear();
-                    continue;
+                const char* rest = line.c_str() + std::strlen("time set:");
+                char* end = nullptr;
+                const long parsed = std::strtol(rest, &end, 10);
+                cur_ts_id = (end != rest) ? static_cast<int>(parsed)
+                                          : static_cast<int>(info.mTimeSets.size() + 1);
+                if (first_ts_id < 0)
+                    first_ts_id = cur_ts_id;
+                info.mTimeSets[cur_ts_id] = EnsightTimeSet{};
+                in_time_values = false;
+            } else if (cur_ts_id >= 0) {
+                EnsightTimeSet& ts = info.mTimeSets[cur_ts_id];
+                if (ensight_starts_with(line, "number of steps:")) {
+                    ts.mNumSteps =
+                        std::strtol(line.c_str() + std::strlen("number of steps:"), nullptr, 10);
+                } else if (ensight_starts_with(line, "filename start number:")) {
+                    ts.mFileNameStart = std::strtol(
+                        line.c_str() + std::strlen("filename start number:"), nullptr, 10);
+                } else if (ensight_starts_with(line, "filename increment:")) {
+                    ts.mFileNameIncrement = std::strtol(
+                        line.c_str() + std::strlen("filename increment:"), nullptr, 10);
+                } else if (ensight_starts_with(line, "time values:")) {
+                    in_time_values = true;
+                    const std::string rest = ensight_trim(line.substr(std::strlen("time values:")));
+                    detail::TextStream iss(rest);
+                    double v;
+                    while (iss >> v)
+                        ts.mTimeValues.push_back(v);
+                } else if (in_time_values) {
+                    detail::TextStream iss(line);
+                    double v;
+                    while (iss >> v)
+                        ts.mTimeValues.push_back(v);
+                    if (ts.mNumSteps >= 0 &&
+                        ts.mTimeValues.size() >= static_cast<std::size_t>(ts.mNumSteps))
+                        in_time_values = false;
                 }
-                have_time_set = true;
-            } else if (ensight_starts_with(line, "number of steps:")) {
-                num_steps =
-                    std::strtol(line.c_str() + std::strlen("number of steps:"), nullptr, 10);
-            } else if (ensight_starts_with(line, "filename start number:")) {
-                info.mFileNameStart =
-                    std::strtol(line.c_str() + std::strlen("filename start number:"), nullptr, 10);
-            } else if (ensight_starts_with(line, "filename increment:")) {
-                info.mFileNameIncrement =
-                    std::strtol(line.c_str() + std::strlen("filename increment:"), nullptr, 10);
-            } else if (ensight_starts_with(line, "time values:")) {
-                in_time_values = true;
-                const std::string rest = ensight_trim(line.substr(std::strlen("time values:")));
-                detail::TextStream iss(rest);
-                double v;
-                while (iss >> v)
-                    info.mTimeValues.push_back(v);
-            } else if (in_time_values) {
-                detail::TextStream iss(line);
-                double v;
-                while (iss >> v)
-                    info.mTimeValues.push_back(v);
-                if (num_steps >= 0 &&
-                    info.mTimeValues.size() >= static_cast<std::size_t>(num_steps))
-                    in_time_values = false;
             }
         }
+    }
+
+    if (first_ts_id >= 0) {
+        const EnsightTimeSet& first_ts = info.mTimeSets.at(first_ts_id);
+        info.mTimeValues = first_ts.mTimeValues;
+        info.mFileNameStart = first_ts.mFileNameStart;
+        info.mFileNameIncrement = first_ts.mFileNameIncrement;
     }
 
     if (format_type.find("ensight gold") == std::string::npos)
@@ -605,10 +638,11 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
 
     const std::string dir = ensight_dirname(rCasePath);
     if (!model_value.empty()) {
-        const std::vector<std::string> tokens = ensight_tokens_after_leading_ints(model_value);
+        const auto [geo_ts, tokens] = ensight_leading_ints_and_tokens(model_value);
         if (tokens.empty())
             throw ReadError("EnSight: malformed 'model:' line in case file");
         const std::string& filename = tokens.front();
+        info.mGeoTimeSet = geo_ts;
         info.mGeoIsWildcard = filename.find('*') != std::string::npos;
         info.mGeoPattern = filename;
         info.mChangeCoordsOnly =
@@ -616,10 +650,11 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
         info.mGeoPath = dir + filename;
     }
     if (!measured_value.empty()) {
-        const std::vector<std::string> mtoks = ensight_tokens_after_leading_ints(measured_value);
+        const auto [meas_ts, mtoks] = ensight_leading_ints_and_tokens(measured_value);
         if (mtoks.empty())
             throw ReadError("EnSight: malformed 'measured:' line in case file");
         const std::string& mfile = mtoks.front();
+        info.mMeasuredTimeSet = meas_ts;
         info.mMeasuredIsWildcard = mfile.find('*') != std::string::npos;
         info.mMeasuredPattern = mfile;
         info.mMeasuredPath = dir + mfile;
@@ -661,6 +696,7 @@ struct EnsightBlock {
     int mKind = 0;  // 0 rectangular, 1 polygon, 2 polyhedron
     std::int64_t mPartId = 0;
     std::size_t mNumCells = 0;
+    std::optional<std::array<std::int64_t, 3>> mStructuredDims;
 };
 
 // One part's node range (for per-node variables) and its blocks' cell ranges
@@ -807,6 +843,7 @@ Mesh ensight_parse_geo(EnsightCursor& rCur, std::vector<EnsightPartLayout>* pLay
             b.mPartId = part_id;
             b.mNumCells = lattice.size() / npc;
             b.mConn = std::move(conn);
+            b.mStructuredDims = std::array<std::int64_t, 3>{dims[0], dims[1], dims[2]};
             blocks.push_back(std::move(b));
             continue;
         }
@@ -1009,6 +1046,13 @@ Mesh ensight_parse_geo(EnsightCursor& rCur, std::vector<EnsightPartLayout>* pLay
             tags.push_back(std::move(a));
         }
         mesh.AddCellData("ensight:part", std::move(tags));
+    }
+
+    for (std::size_t i = 0; i < blocks.size(); ++i) {
+        if (blocks[i].mStructuredDims) {
+            const auto& d = *blocks[i].mStructuredDims;
+            detail::set_structured_dims(mesh, i, d[0], d[1], d[2]);
+        }
     }
 
     return mesh;
@@ -1330,16 +1374,27 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
     // static-geometry-plus-static-variables case) has exactly one step; a
     // non-default mTimeStep against it is a real request this reader cannot
     // honour, so it is refused rather than silently answering step 0.
-    const auto resolve_file_number = [&]() {
+    const auto resolve_file_number = [&](int ts_id = -1) {
+        const std::vector<double>* times = &case_info.mTimeValues;
+        long start = case_info.mFileNameStart;
+        long inc = case_info.mFileNameIncrement;
+        if (ts_id >= 0) {
+            const auto it = case_info.mTimeSets.find(ts_id);
+            if (it != case_info.mTimeSets.end()) {
+                times = &it->second.mTimeValues;
+                start = it->second.mFileNameStart;
+                inc = it->second.mFileNameIncrement;
+            }
+        }
         std::size_t step = 0;
-        if (!case_info.mTimeValues.empty()) {
-            step = rOptions.ResolveTimeStep(case_info.mTimeValues.size());
+        if (!times->empty()) {
+            step = rOptions.ResolveTimeStep(times->size());
         } else if (rOptions.mTimeStep != 0) {
             throw ReadError(
                 "EnSight: mTimeStep requested but the case file has no TIME section to resolve "
                 "it against");
         }
-        return case_info.mFileNameStart + static_cast<long>(step) * case_info.mFileNameIncrement;
+        return start + static_cast<long>(step) * inc;
     };
     const std::string dir = ensight_dirname(rPath);
 
@@ -1409,7 +1464,10 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
                 file_number = resolve_file_number();
                 have_file_number = true;
             }
-            meas_path = dir + ensight_resolve_wildcard(case_info.mMeasuredPattern, file_number);
+            const long meas_file_num = case_info.mMeasuredTimeSet >= 0
+                                           ? resolve_file_number(case_info.mMeasuredTimeSet)
+                                           : file_number;
+            meas_path = dir + ensight_resolve_wildcard(case_info.mMeasuredPattern, meas_file_num);
         }
         const std::vector<double> meas_pts =
             ensight_read_measured_geo(meas_path, measured_encoding);
@@ -1476,8 +1534,10 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
             continue;
         const std::size_t ncomp = ensight_variable_ncomp(var.mKind);
         const bool tensor_symm = ensight_starts_with(var.mKind, "tensor symm");
+        const long var_file_num =
+            var.mTimeSet >= 0 ? resolve_file_number(var.mTimeSet) : file_number;
         const std::string resolved = var.mFilePattern.find('*') != std::string::npos
-                                         ? ensight_resolve_wildcard(var.mFilePattern, file_number)
+                                         ? ensight_resolve_wildcard(var.mFilePattern, var_file_num)
                                          : var.mFilePattern;
         const std::string var_path = dir + resolved;
 
@@ -1785,8 +1845,39 @@ void ensight_write_geo_ascii(std::ostream& rOs, const Mesh& rMesh,
         std::snprintf(buf, sizeof(buf), "%10d\n", static_cast<int>(part.mId));
         out += buf;
         out += part.mName + "\n";
-        out += "coordinates\n";
         const std::size_t pn = part.NumNodes(np);
+        if (part.mBlocks.size() == 1) {
+            const auto dims = detail::get_structured_dims(rMesh, part.mBlocks[0]);
+            if (dims &&
+                static_cast<std::size_t>((*dims)[0] * (*dims)[1] * (*dims)[2]) == pn) {
+                const bool has_blank = rMesh.HasPointData("vtkGhostType");
+                out += has_blank ? "block iblanked\n" : "block\n";
+                std::snprintf(buf, sizeof(buf), "%10lld%10lld%10lld\n",
+                              static_cast<long long>((*dims)[0]),
+                              static_cast<long long>((*dims)[1]),
+                              static_cast<long long>((*dims)[2]));
+                out += buf;
+                for (std::size_t c = 0; c < 3; ++c) {
+                    for (std::size_t i = 0; i < pn; ++i) {
+                        const std::size_t src = static_cast<std::size_t>(part.Node(i));
+                        const double v = c < dim ? point_values[src * dim + c] : 0.0;
+                        detail::snprintf_c(buf, sizeof(buf), "%12.5e\n", v);
+                        out += buf;
+                    }
+                }
+                if (has_blank) {
+                    const NDArray& ghost = rMesh.PointData("vtkGhostType");
+                    for (std::size_t i = 0; i < pn; ++i) {
+                        const std::size_t src = static_cast<std::size_t>(part.Node(i));
+                        const int ib = detail::read_int(ghost, src) == 0 ? 1 : 0;
+                        std::snprintf(buf, sizeof(buf), "%10d\n", ib);
+                        out += buf;
+                    }
+                }
+                continue;
+            }
+        }
+        out += "coordinates\n";
         std::snprintf(buf, sizeof(buf), "%10lld\n", static_cast<long long>(pn));
         out += buf;
         for (std::size_t c = 0; c < 3; ++c) {
@@ -1896,6 +1987,40 @@ void ensight_write_geo_binary(std::ostream& rOs, const Mesh& rMesh,
         out.Str80("part");
         out.Int(part.mId);
         out.Str80(part.mName);
+        if (part.mBlocks.size() == 1) {
+            const auto dims = detail::get_structured_dims(rMesh, part.mBlocks[0]);
+            if (dims &&
+                static_cast<std::size_t>((*dims)[0] * (*dims)[1] * (*dims)[2]) == pn) {
+                const bool has_blank = rMesh.HasPointData("vtkGhostType");
+                out.Str80(has_blank ? "block iblanked" : "block");
+                const std::vector<std::int32_t> ijk = {
+                    static_cast<std::int32_t>((*dims)[0]),
+                    static_cast<std::int32_t>((*dims)[1]),
+                    static_cast<std::int32_t>((*dims)[2]),
+                };
+                out.Ints(ijk);
+                std::vector<float> col(pn * 3);
+                const detail::DoubleView point_values(points);
+                for (std::size_t c = 0; c < 3; ++c)
+                    for (std::size_t i = 0; i < pn; ++i) {
+                        const std::size_t src = static_cast<std::size_t>(part.Node(i));
+                        col[c * pn + i] =
+                            c < dim ? static_cast<float>(point_values[src * dim + c]) : 0.0f;
+                    }
+                for (std::size_t c = 0; c < 3; ++c)
+                    out.Floats(col.data() + c * pn, pn);
+                if (has_blank) {
+                    const NDArray& ghost = rMesh.PointData("vtkGhostType");
+                    std::vector<std::int32_t> ib(pn);
+                    for (std::size_t i = 0; i < pn; ++i) {
+                        const std::size_t src = static_cast<std::size_t>(part.Node(i));
+                        ib[i] = detail::read_int(ghost, src) == 0 ? 1 : 0;
+                    }
+                    out.Ints(ib);
+                }
+                continue;
+            }
+        }
         out.Str80("coordinates");
         out.Int(static_cast<std::int64_t>(pn));
         {

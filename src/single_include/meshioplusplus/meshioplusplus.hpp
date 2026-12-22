@@ -19458,6 +19458,14 @@ MESHIOPLUSPLUS_API Mesh read_freesurfer(const std::string& rPath);
 /** @brief Write one triangle block as a FreeSurfer triangle surface. */
 MESHIOPLUSPLUS_API void write_freesurfer(const std::string& rPath, const Mesh& rMesh);
 
+/** @brief Write a scalar point_data array as a new-format FreeSurfer `.curv` overlay. */
+MESHIOPLUSPLUS_API void write_freesurfer_curv(const std::string& rPath, const Mesh& rMesh,
+                                              const std::string& rArrayName);
+
+/** @brief Write point parcellation labels and colour table as a FreeSurfer `.annot` file. */
+MESHIOPLUSPLUS_API void write_freesurfer_annot(const std::string& rPath, const Mesh& rMesh,
+                                               const std::string& rArrayName = "freesurfer:annot");
+
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/freesurfer.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/formats/gid.hpp =====
@@ -26678,6 +26686,44 @@ MESHIOPLUSPLUS_API MeshMetadata read_vtp_metadata(const std::string& rPath,
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/vtp.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/formats/vtpd.hpp =====
+/**
+ * @file formats/vtpd.hpp
+ * @brief VTK XML PartitionedDataSet (`.vtpd`): an index file plus one `.vtu`
+ * (or `.vtp`/`.vti`/`.vtr`/`.vts`) piece per partition (roadmap 2.4.10.1).
+ */
+
+// System includes
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/**
+ * @brief Write a mesh as VTK XML PartitionedDataSet (`.vtpd`).
+ *
+ * When `cell_data["partition:part"]` is present, one `.vtu` piece is written
+ * per unique partition id into `<stem>/part_<p>.vtu`; otherwise one piece is
+ * written.
+ */
+MESHIOPLUSPLUS_API void write_vtpd(const std::string& rPath, const Mesh& rMesh, bool binary = true,
+                                   bool zlib = true);
+
+/** @brief Write a VTK XML PartitionedDataSet with an explicit per-piece block codec. */
+MESHIOPLUSPLUS_API void write_vtpd_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
+                                         detail::VtkCodec codec);
+
+/** @brief Read a VTK XML PartitionedDataSet (`.vtpd`), merging pieces with `partition:part`. */
+MESHIOPLUSPLUS_API Mesh read_vtpd(const std::string& rPath,
+                                  const ReadOptions& rOptions = ReadOptions{});
+
+/** @brief Read metadata summary from a VTK XML PartitionedDataSet without loading pieces. */
+MESHIOPLUSPLUS_API MeshMetadata read_vtpd_metadata(const std::string& rPath,
+                                                   const ReadOptions& rOptions = ReadOptions{});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/formats/vtpd.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/formats/vtr.hpp =====
 /**
  * @file formats/vtr.hpp
@@ -164461,47 +164507,68 @@ struct EnsightVariableEntry {
     std::string mKind;
     std::string mName;
     std::string mFilePattern;  // relative to the case file's directory; may contain '*'
+    int mTimeSet = -1;         // declared [ts] id, or -1 when omitted
+};
+
+struct EnsightTimeSet {
+    std::vector<double> mTimeValues;
+    long mFileNameStart = 0;
+    long mFileNameIncrement = 1;
+    long mNumSteps = -1;
 };
 
 /// A `.case` file's GEOMETRY/TIME/VARIABLE sections, resolved against
-/// `rCasePath`'s directory. `mTimeValues` is the *first* `time set:` found
-/// (real-world Gold case files overwhelmingly have exactly one); a file with
-/// several is read against that one, which is a documented narrowing, not a
-/// silent wrong answer -- every variable's `[ts]` is otherwise ignored.
+/// `rCasePath`'s directory. `mTimeSets` holds every declared `time set: <id>`;
+/// `mTimeValues`, `mFileNameStart`, and `mFileNameIncrement` mirror the first
+/// time set for callers that do not pass a specific time-set id.
 struct EnsightCaseInfo {
     std::string mGeoPath;
     bool mGeoIsWildcard = false;
     std::string mGeoPattern;  // the `model:` file name, wildcard run unresolved
+    int mGeoTimeSet = -1;
     bool mChangeCoordsOnly = false;
     std::string mMeasuredPath;
     bool mMeasuredIsWildcard = false;
     std::string mMeasuredPattern;  // the `measured:` file name, wildcard run unresolved
+    int mMeasuredTimeSet = -1;
     std::vector<double> mTimeValues;
     long mFileNameStart = 0;
     long mFileNameIncrement = 1;
+    std::map<int, EnsightTimeSet> mTimeSets;
     std::vector<EnsightVariableEntry> mVariables;
     std::vector<std::pair<std::string, double>> mConstants;  // "constant per case:" entries
 };
 
-/// Splits a whitespace-separated record and drops its leading run of pure
-/// integer tokens (a `[ts] [fs]` prefix) -- the same rule `model:`/variable
-/// lines both use to make the leading timeset/fileset optional.
-std::vector<std::string> ensight_tokens_after_leading_ints(const std::string& rValue) {
+/// Splits a whitespace-separated record, returning its first leading integer
+/// (the optional `ts` id, or -1 when absent) and the tokens after all leading
+/// pure integers (`[ts] [fs]`).
+std::pair<int, std::vector<std::string>> ensight_leading_ints_and_tokens(
+    const std::string& rValue) {
     detail::TextStream toks(rValue);
     std::vector<std::string> tokens;
     std::string tok;
     while (toks >> tok)
         tokens.push_back(tok);
     std::size_t first = 0;
+    int ts_id = -1;
     while (first < tokens.size()) {
         char* end = nullptr;
-        (void)std::strtoll(tokens[first].c_str(), &end, 10);
+        const long long val = std::strtoll(tokens[first].c_str(), &end, 10);
         if (end == tokens[first].c_str() || *end != '\0')
             break;
+        if (first == 0)
+            ts_id = static_cast<int>(val);
         ++first;
     }
     tokens.erase(tokens.begin(), tokens.begin() + static_cast<std::ptrdiff_t>(first));
-    return tokens;
+    return {ts_id, std::move(tokens)};
+}
+
+/// Splits a whitespace-separated record and drops its leading run of pure
+/// integer tokens (a `[ts] [fs]` prefix) -- the same rule `model:`/variable
+/// lines both use to make the leading timeset/fileset optional.
+std::vector<std::string> ensight_tokens_after_leading_ints(const std::string& rValue) {
+    return ensight_leading_ints_and_tokens(rValue).second;
 }
 
 /// Parse the .case file: FORMAT/GEOMETRY (as before), plus TIME and
@@ -164515,8 +164582,8 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
     std::string measured_value;
     EnsightCaseInfo info;
     bool in_time_values = false;
-    bool have_time_set = false;
-    long num_steps = -1;
+    int cur_ts_id = -1;
+    int first_ts_id = -1;
     detail::TextStream stream(source.View());
     std::string raw;
     while (getline(stream, raw)) {
@@ -164567,8 +164634,8 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
                 if (rest_line.compare(0, kind.size(), kind) != 0)
                     continue;
                 const std::string kind_str(kind.substr(0, kind.size() - 1));  // drop trailing ':'
-                std::vector<std::string> toks =
-                    ensight_tokens_after_leading_ints(std::string(rest_line.substr(kind.size())));
+                auto [ts_id, toks] =
+                    ensight_leading_ints_and_tokens(std::string(rest_line.substr(kind.size())));
                 if (is_complex) {
                     // EnSight Gold syntax: `[ts] [fs] <name> <real_file> <imag_file> [frequency]`.
                     if (toks.size() >= 4) {
@@ -164589,8 +164656,8 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
                     std::string joined;
                     for (std::size_t i = 0; i < toks.size(); ++i)
                         joined += (i ? " " : "") + toks[i];
-                    info.mVariables.push_back({kind_str, joined + "_real", real_pat});
-                    info.mVariables.push_back({kind_str, joined + "_imag", imag_pat});
+                    info.mVariables.push_back({kind_str, joined + "_real", real_pat, ts_id});
+                    info.mVariables.push_back({kind_str, joined + "_imag", imag_pat, ts_id});
                 } else {
                     if (toks.size() < 2)
                         throw ReadError("EnSight: malformed '" + kind_str + "' line: " + line);
@@ -164601,47 +164668,58 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
                         joined += (i ? " " : "") + toks[i];
                     entry.mName = joined;
                     entry.mKind = kind_str;
+                    entry.mTimeSet = ts_id;
                     info.mVariables.push_back(std::move(entry));
                 }
                 break;
             }
         } else if (section == "TIME") {
             if (ensight_starts_with(line, "time set:")) {
-                // A second time set: only the first is honoured (see
-                // EnsightCaseInfo's own doc comment) -- clearing `section`
-                // stops every TIME branch below from matching until the next
-                // recognized section keyword resets it.
-                if (have_time_set) {
-                    section.clear();
-                    continue;
+                const char* rest = line.c_str() + std::strlen("time set:");
+                char* end = nullptr;
+                const long parsed = std::strtol(rest, &end, 10);
+                cur_ts_id = (end != rest) ? static_cast<int>(parsed)
+                                          : static_cast<int>(info.mTimeSets.size() + 1);
+                if (first_ts_id < 0)
+                    first_ts_id = cur_ts_id;
+                info.mTimeSets[cur_ts_id] = EnsightTimeSet{};
+                in_time_values = false;
+            } else if (cur_ts_id >= 0) {
+                EnsightTimeSet& ts = info.mTimeSets[cur_ts_id];
+                if (ensight_starts_with(line, "number of steps:")) {
+                    ts.mNumSteps =
+                        std::strtol(line.c_str() + std::strlen("number of steps:"), nullptr, 10);
+                } else if (ensight_starts_with(line, "filename start number:")) {
+                    ts.mFileNameStart = std::strtol(
+                        line.c_str() + std::strlen("filename start number:"), nullptr, 10);
+                } else if (ensight_starts_with(line, "filename increment:")) {
+                    ts.mFileNameIncrement = std::strtol(
+                        line.c_str() + std::strlen("filename increment:"), nullptr, 10);
+                } else if (ensight_starts_with(line, "time values:")) {
+                    in_time_values = true;
+                    const std::string rest = ensight_trim(line.substr(std::strlen("time values:")));
+                    detail::TextStream iss(rest);
+                    double v;
+                    while (iss >> v)
+                        ts.mTimeValues.push_back(v);
+                } else if (in_time_values) {
+                    detail::TextStream iss(line);
+                    double v;
+                    while (iss >> v)
+                        ts.mTimeValues.push_back(v);
+                    if (ts.mNumSteps >= 0 &&
+                        ts.mTimeValues.size() >= static_cast<std::size_t>(ts.mNumSteps))
+                        in_time_values = false;
                 }
-                have_time_set = true;
-            } else if (ensight_starts_with(line, "number of steps:")) {
-                num_steps =
-                    std::strtol(line.c_str() + std::strlen("number of steps:"), nullptr, 10);
-            } else if (ensight_starts_with(line, "filename start number:")) {
-                info.mFileNameStart =
-                    std::strtol(line.c_str() + std::strlen("filename start number:"), nullptr, 10);
-            } else if (ensight_starts_with(line, "filename increment:")) {
-                info.mFileNameIncrement =
-                    std::strtol(line.c_str() + std::strlen("filename increment:"), nullptr, 10);
-            } else if (ensight_starts_with(line, "time values:")) {
-                in_time_values = true;
-                const std::string rest = ensight_trim(line.substr(std::strlen("time values:")));
-                detail::TextStream iss(rest);
-                double v;
-                while (iss >> v)
-                    info.mTimeValues.push_back(v);
-            } else if (in_time_values) {
-                detail::TextStream iss(line);
-                double v;
-                while (iss >> v)
-                    info.mTimeValues.push_back(v);
-                if (num_steps >= 0 &&
-                    info.mTimeValues.size() >= static_cast<std::size_t>(num_steps))
-                    in_time_values = false;
             }
         }
+    }
+
+    if (first_ts_id >= 0) {
+        const EnsightTimeSet& first_ts = info.mTimeSets.at(first_ts_id);
+        info.mTimeValues = first_ts.mTimeValues;
+        info.mFileNameStart = first_ts.mFileNameStart;
+        info.mFileNameIncrement = first_ts.mFileNameIncrement;
     }
 
     if (format_type.find("ensight gold") == std::string::npos)
@@ -164652,10 +164730,11 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
 
     const std::string dir = ensight_dirname(rCasePath);
     if (!model_value.empty()) {
-        const std::vector<std::string> tokens = ensight_tokens_after_leading_ints(model_value);
+        const auto [geo_ts, tokens] = ensight_leading_ints_and_tokens(model_value);
         if (tokens.empty())
             throw ReadError("EnSight: malformed 'model:' line in case file");
         const std::string& filename = tokens.front();
+        info.mGeoTimeSet = geo_ts;
         info.mGeoIsWildcard = filename.find('*') != std::string::npos;
         info.mGeoPattern = filename;
         info.mChangeCoordsOnly =
@@ -164663,10 +164742,11 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
         info.mGeoPath = dir + filename;
     }
     if (!measured_value.empty()) {
-        const std::vector<std::string> mtoks = ensight_tokens_after_leading_ints(measured_value);
+        const auto [meas_ts, mtoks] = ensight_leading_ints_and_tokens(measured_value);
         if (mtoks.empty())
             throw ReadError("EnSight: malformed 'measured:' line in case file");
         const std::string& mfile = mtoks.front();
+        info.mMeasuredTimeSet = meas_ts;
         info.mMeasuredIsWildcard = mfile.find('*') != std::string::npos;
         info.mMeasuredPattern = mfile;
         info.mMeasuredPath = dir + mfile;
@@ -164708,6 +164788,7 @@ struct EnsightBlock {
     int mKind = 0;  // 0 rectangular, 1 polygon, 2 polyhedron
     std::int64_t mPartId = 0;
     std::size_t mNumCells = 0;
+    std::optional<std::array<std::int64_t, 3>> mStructuredDims;
 };
 
 // One part's node range (for per-node variables) and its blocks' cell ranges
@@ -164854,6 +164935,7 @@ Mesh ensight_parse_geo(EnsightCursor& rCur, std::vector<EnsightPartLayout>* pLay
             b.mPartId = part_id;
             b.mNumCells = lattice.size() / npc;
             b.mConn = std::move(conn);
+            b.mStructuredDims = std::array<std::int64_t, 3>{dims[0], dims[1], dims[2]};
             blocks.push_back(std::move(b));
             continue;
         }
@@ -165056,6 +165138,13 @@ Mesh ensight_parse_geo(EnsightCursor& rCur, std::vector<EnsightPartLayout>* pLay
             tags.push_back(std::move(a));
         }
         mesh.AddCellData("ensight:part", std::move(tags));
+    }
+
+    for (std::size_t i = 0; i < blocks.size(); ++i) {
+        if (blocks[i].mStructuredDims) {
+            const auto& d = *blocks[i].mStructuredDims;
+            detail::set_structured_dims(mesh, i, d[0], d[1], d[2]);
+        }
     }
 
     return mesh;
@@ -165377,16 +165466,27 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
     // static-geometry-plus-static-variables case) has exactly one step; a
     // non-default mTimeStep against it is a real request this reader cannot
     // honour, so it is refused rather than silently answering step 0.
-    const auto resolve_file_number = [&]() {
+    const auto resolve_file_number = [&](int ts_id = -1) {
+        const std::vector<double>* times = &case_info.mTimeValues;
+        long start = case_info.mFileNameStart;
+        long inc = case_info.mFileNameIncrement;
+        if (ts_id >= 0) {
+            const auto it = case_info.mTimeSets.find(ts_id);
+            if (it != case_info.mTimeSets.end()) {
+                times = &it->second.mTimeValues;
+                start = it->second.mFileNameStart;
+                inc = it->second.mFileNameIncrement;
+            }
+        }
         std::size_t step = 0;
-        if (!case_info.mTimeValues.empty()) {
-            step = rOptions.ResolveTimeStep(case_info.mTimeValues.size());
+        if (!times->empty()) {
+            step = rOptions.ResolveTimeStep(times->size());
         } else if (rOptions.mTimeStep != 0) {
             throw ReadError(
                 "EnSight: mTimeStep requested but the case file has no TIME section to resolve "
                 "it against");
         }
-        return case_info.mFileNameStart + static_cast<long>(step) * case_info.mFileNameIncrement;
+        return start + static_cast<long>(step) * inc;
     };
     const std::string dir = ensight_dirname(rPath);
 
@@ -165456,7 +165556,10 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
                 file_number = resolve_file_number();
                 have_file_number = true;
             }
-            meas_path = dir + ensight_resolve_wildcard(case_info.mMeasuredPattern, file_number);
+            const long meas_file_num = case_info.mMeasuredTimeSet >= 0
+                                           ? resolve_file_number(case_info.mMeasuredTimeSet)
+                                           : file_number;
+            meas_path = dir + ensight_resolve_wildcard(case_info.mMeasuredPattern, meas_file_num);
         }
         const std::vector<double> meas_pts =
             ensight_read_measured_geo(meas_path, measured_encoding);
@@ -165523,8 +165626,10 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
             continue;
         const std::size_t ncomp = ensight_variable_ncomp(var.mKind);
         const bool tensor_symm = ensight_starts_with(var.mKind, "tensor symm");
+        const long var_file_num =
+            var.mTimeSet >= 0 ? resolve_file_number(var.mTimeSet) : file_number;
         const std::string resolved = var.mFilePattern.find('*') != std::string::npos
-                                         ? ensight_resolve_wildcard(var.mFilePattern, file_number)
+                                         ? ensight_resolve_wildcard(var.mFilePattern, var_file_num)
                                          : var.mFilePattern;
         const std::string var_path = dir + resolved;
 
@@ -165832,8 +165937,39 @@ void ensight_write_geo_ascii(std::ostream& rOs, const Mesh& rMesh,
         std::snprintf(buf, sizeof(buf), "%10d\n", static_cast<int>(part.mId));
         out += buf;
         out += part.mName + "\n";
-        out += "coordinates\n";
         const std::size_t pn = part.NumNodes(np);
+        if (part.mBlocks.size() == 1) {
+            const auto dims = detail::get_structured_dims(rMesh, part.mBlocks[0]);
+            if (dims &&
+                static_cast<std::size_t>((*dims)[0] * (*dims)[1] * (*dims)[2]) == pn) {
+                const bool has_blank = rMesh.HasPointData("vtkGhostType");
+                out += has_blank ? "block iblanked\n" : "block\n";
+                std::snprintf(buf, sizeof(buf), "%10lld%10lld%10lld\n",
+                              static_cast<long long>((*dims)[0]),
+                              static_cast<long long>((*dims)[1]),
+                              static_cast<long long>((*dims)[2]));
+                out += buf;
+                for (std::size_t c = 0; c < 3; ++c) {
+                    for (std::size_t i = 0; i < pn; ++i) {
+                        const std::size_t src = static_cast<std::size_t>(part.Node(i));
+                        const double v = c < dim ? point_values[src * dim + c] : 0.0;
+                        detail::snprintf_c(buf, sizeof(buf), "%12.5e\n", v);
+                        out += buf;
+                    }
+                }
+                if (has_blank) {
+                    const NDArray& ghost = rMesh.PointData("vtkGhostType");
+                    for (std::size_t i = 0; i < pn; ++i) {
+                        const std::size_t src = static_cast<std::size_t>(part.Node(i));
+                        const int ib = detail::read_int(ghost, src) == 0 ? 1 : 0;
+                        std::snprintf(buf, sizeof(buf), "%10d\n", ib);
+                        out += buf;
+                    }
+                }
+                continue;
+            }
+        }
+        out += "coordinates\n";
         std::snprintf(buf, sizeof(buf), "%10lld\n", static_cast<long long>(pn));
         out += buf;
         for (std::size_t c = 0; c < 3; ++c) {
@@ -165943,6 +166079,40 @@ void ensight_write_geo_binary(std::ostream& rOs, const Mesh& rMesh,
         out.Str80("part");
         out.Int(part.mId);
         out.Str80(part.mName);
+        if (part.mBlocks.size() == 1) {
+            const auto dims = detail::get_structured_dims(rMesh, part.mBlocks[0]);
+            if (dims &&
+                static_cast<std::size_t>((*dims)[0] * (*dims)[1] * (*dims)[2]) == pn) {
+                const bool has_blank = rMesh.HasPointData("vtkGhostType");
+                out.Str80(has_blank ? "block iblanked" : "block");
+                const std::vector<std::int32_t> ijk = {
+                    static_cast<std::int32_t>((*dims)[0]),
+                    static_cast<std::int32_t>((*dims)[1]),
+                    static_cast<std::int32_t>((*dims)[2]),
+                };
+                out.Ints(ijk);
+                std::vector<float> col(pn * 3);
+                const detail::DoubleView point_values(points);
+                for (std::size_t c = 0; c < 3; ++c)
+                    for (std::size_t i = 0; i < pn; ++i) {
+                        const std::size_t src = static_cast<std::size_t>(part.Node(i));
+                        col[c * pn + i] =
+                            c < dim ? static_cast<float>(point_values[src * dim + c]) : 0.0f;
+                    }
+                for (std::size_t c = 0; c < 3; ++c)
+                    out.Floats(col.data() + c * pn, pn);
+                if (has_blank) {
+                    const NDArray& ghost = rMesh.PointData("vtkGhostType");
+                    std::vector<std::int32_t> ib(pn);
+                    for (std::size_t i = 0; i < pn; ++i) {
+                        const std::size_t src = static_cast<std::size_t>(part.Node(i));
+                        ib[i] = detail::read_int(ghost, src) == 0 ? 1 : 0;
+                    }
+                    out.Ints(ib);
+                }
+                continue;
+            }
+        }
         out.Str80("coordinates");
         out.Int(static_cast<std::int64_t>(pn));
         {
@@ -174283,12 +174453,15 @@ void write_freefem(const std::string& rPath, const Mesh& rMesh) {
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/freefem.cpp =====
 // ===== begin src/cpp/src/formats/freesurfer.cpp =====
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -174403,35 +174576,42 @@ void fs_add_annot(Mesh& rMesh, const std::string& rPath) {
         std::int32_t mIndex;
         std::string mName;
         std::int32_t mColour;
+        std::int32_t mR;
+        std::int32_t mG;
+        std::int32_t mB;
+        std::int32_t mT;
     };
     std::vector<Entry> entries;
+    std::string lut_name;
     if (c.mAt < c.mData.size() && c.I32() == 1) {
         const std::int32_t n = c.I32();
-        const auto rgb = [&] {
-            const std::int32_t r = c.I32(), g = c.I32(), b = c.I32();
-            c.I32();  // transparency
-            return r + g * 256 + b * 65536;
+        const auto rgba = [&] {
+            const std::int32_t r = c.I32(), g = c.I32(), b = c.I32(), t = c.I32();
+            return std::tuple<std::int32_t, std::int32_t, std::int32_t, std::int32_t, std::int32_t>(
+                r + g * 256 + b * 65536, r, g, b, t);
         };
         if (n > 0) {
-            fs_string(c);  // the colour table's file name
+            lut_name = fs_string(c);  // the colour table's file name
             const std::size_t count =
                 detail::checked_count(n, c.mData.size(), "freesurfer", "entry");
             for (std::size_t k = 0; k < count; ++k) {
                 const std::string name = fs_string(c);
-                entries.push_back({static_cast<std::int32_t>(k), name, rgb()});
+                const auto [col, r, g, b, t] = rgba();
+                entries.push_back({static_cast<std::int32_t>(k), name, col, r, g, b, t});
             }
         } else {
             if (-n != 2)
                 throw ReadError("meshio++: freesurfer: colour table version " + std::to_string(-n) +
                                 " is not read");
-            c.I32();       // the largest structure index
-            fs_string(c);  // the colour table's file name
+            c.I32();                  // the largest structure index
+            lut_name = fs_string(c);  // the colour table's file name
             const std::size_t count =
                 detail::checked_count(c.I32(), c.mData.size(), "freesurfer", "entry");
             for (std::size_t k = 0; k < count; ++k) {
                 const std::int32_t index = c.I32();
                 const std::string name = fs_string(c);
-                entries.push_back({index, name, rgb()});
+                const auto [col, r, g, b, t] = rgba();
+                entries.push_back({index, name, col, r, g, b, t});
             }
         }
     }
@@ -174442,6 +174622,19 @@ void fs_add_annot(Mesh& rMesh, const std::string& rPath) {
     for (std::int32_t k = 0; k < nv; ++k) {
         const auto it = by_colour.find(colour[static_cast<std::size_t>(k)]);
         index.As<std::int32_t>()[k] = it == by_colour.end() ? -1 : it->second;
+    }
+    if (!entries.empty()) {
+        NDArray ctab(DType::Int32, {entries.size(), 5});
+        for (std::size_t k = 0; k < entries.size(); ++k) {
+            ctab.As<std::int32_t>()[k * 5 + 0] = entries[k].mIndex;
+            ctab.As<std::int32_t>()[k * 5 + 1] = entries[k].mR;
+            ctab.As<std::int32_t>()[k * 5 + 2] = entries[k].mG;
+            ctab.As<std::int32_t>()[k * 5 + 3] = entries[k].mB;
+            ctab.As<std::int32_t>()[k * 5 + 4] = entries[k].mT;
+        }
+        rMesh.AddFieldData("freesurfer:annot_ctab", std::move(ctab));
+        if (!lut_name.empty())
+            rMesh.AddFieldData("freesurfer:annot_lut_name", fs_bytes(lut_name));
     }
     for (const Entry& e : entries) {
         std::vector<std::int64_t> ids;
@@ -174537,6 +174730,164 @@ void write_freesurfer(const std::string& rPath, const Mesh& rMesh) {
     os.write(out.data(), static_cast<std::streamsize>(out.size()));
     if (!os)
         throw WriteError("meshio++: freesurfer: failed writing " + rPath);
+}
+
+namespace {
+
+void fs_put_be32(std::string& rOut, std::uint32_t U) {
+    if constexpr (std::endian::native == std::endian::little)
+        U = detail::bswap32(U);
+    rOut.append(reinterpret_cast<const char*>(&U), 4);
+}
+
+void fs_put_string(std::string& rOut, std::string_view Text) {
+    fs_put_be32(rOut, static_cast<std::uint32_t>(Text.size() + 1));
+    rOut.append(Text.data(), Text.size());
+    rOut.push_back('\0');
+}
+
+void fs_write_all(const std::string& rPath, const std::string& rOut) {
+    auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
+    if (!os)
+        throw WriteError("meshio++: freesurfer: could not open file for writing: " + rPath);
+    os.write(rOut.data(), static_cast<std::streamsize>(rOut.size()));
+    if (!os)
+        throw WriteError("meshio++: freesurfer: failed writing " + rPath);
+}
+
+}  // namespace
+
+void write_freesurfer_curv(const std::string& rPath, const Mesh& rMesh,
+                           const std::string& rArrayName) {
+    if (!rMesh.HasPointData(rArrayName))
+        throw WriteError("meshio++: freesurfer: point_data has no array '" + rArrayName + "'");
+    const NDArray& arr = rMesh.PointData(rArrayName);
+    const std::size_t np = rMesh.NumPoints();
+    if (arr.Size() != np)
+        throw WriteError("meshio++: freesurfer: curv array '" + rArrayName + "' has " +
+                         std::to_string(arr.Size()) + " values, expected " + std::to_string(np));
+    std::size_t nf = 0;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        if (std::string(rMesh.Cells(b).Type()) == "triangle")
+            nf += rMesh.Cells(b).NumCells();
+    }
+    std::string out = "\xFF\xFF\xFF";
+    fs_put_be32(out, static_cast<std::uint32_t>(np));
+    fs_put_be32(out, static_cast<std::uint32_t>(nf));
+    fs_put_be32(out, 1u);
+    for (std::size_t i = 0; i < np; ++i)
+        fs_put_be32(out, std::bit_cast<std::uint32_t>(
+                             static_cast<float>(detail::read_double(arr, i))));
+    fs_write_all(rPath, out);
+}
+
+void write_freesurfer_annot(const std::string& rPath, const Mesh& rMesh,
+                            const std::string& rArrayName) {
+    if (!rMesh.HasPointData(rArrayName))
+        throw WriteError("meshio++: freesurfer: point_data has no array '" + rArrayName + "'");
+    const NDArray& labels_arr = rMesh.PointData(rArrayName);
+    const std::size_t np = rMesh.NumPoints();
+    if (labels_arr.Size() != np)
+        throw WriteError("meshio++: freesurfer: annot array '" + rArrayName + "' has " +
+                         std::to_string(labels_arr.Size()) + " values, expected " +
+                         std::to_string(np));
+
+    struct AnnotEntry {
+        std::int32_t mIndex;
+        std::string mName;
+        std::int32_t mR;
+        std::int32_t mG;
+        std::int32_t mB;
+        std::int32_t mT;
+    };
+
+    // Map point region tag -> name for lookup.
+    std::unordered_map<std::int32_t, std::string> region_names;
+    for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
+        const Region& r = rMesh.Region(i);
+        if (r.mKind == RegionKind::Point && r.mTag >= 0)
+            region_names.emplace(static_cast<std::int32_t>(r.mTag), r.mName);
+    }
+
+    std::vector<AnnotEntry> entries;
+    std::unordered_map<std::int32_t, std::int32_t> id_to_colour;
+
+    if (rMesh.HasFieldData("freesurfer:annot_ctab")) {
+        const NDArray& ctab = rMesh.FieldData("freesurfer:annot_ctab");
+        if (ctab.Shape().size() == 2 && ctab.Shape()[1] == 5) {
+            const std::size_t n_entries = ctab.Shape()[0];
+            for (std::size_t k = 0; k < n_entries; ++k) {
+                const auto id = static_cast<std::int32_t>(detail::read_int(ctab, k * 5 + 0));
+                const auto r = static_cast<std::int32_t>(detail::read_int(ctab, k * 5 + 1));
+                const auto g = static_cast<std::int32_t>(detail::read_int(ctab, k * 5 + 2));
+                const auto b = static_cast<std::int32_t>(detail::read_int(ctab, k * 5 + 3));
+                const auto t = static_cast<std::int32_t>(detail::read_int(ctab, k * 5 + 4));
+                const auto it = region_names.find(id);
+                std::string name =
+                    it != region_names.end() ? it->second : ("region_" + std::to_string(id));
+                entries.push_back({id, std::move(name), r, g, b, t});
+                id_to_colour.emplace(id, r + g * 256 + b * 65536);
+            }
+        }
+    }
+
+    if (entries.empty()) {
+        std::set<std::int32_t> ids;
+        for (std::size_t i = 0; i < np; ++i) {
+            const auto id = static_cast<std::int32_t>(detail::read_int(labels_arr, i));
+            if (id >= 0)
+                ids.insert(id);
+        }
+        std::size_t seq = 0;
+        for (std::int32_t id : ids) {
+            const auto r = static_cast<std::int32_t>((seq * 53u + 37u) & 0xFFu);
+            const auto g = static_cast<std::int32_t>((seq * 97u + 113u) & 0xFFu);
+            const auto b = static_cast<std::int32_t>((seq * 193u + 61u) & 0xFFu);
+            ++seq;
+            const auto it = region_names.find(id);
+            std::string name =
+                it != region_names.end() ? it->second : ("region_" + std::to_string(id));
+            entries.push_back({id, std::move(name), r, g, b, 0});
+            id_to_colour.emplace(id, r + g * 256 + b * 65536);
+        }
+    }
+
+    std::string lut_name = "meshio++";
+    if (rMesh.HasFieldData("freesurfer:annot_lut_name")) {
+        const NDArray& lut = rMesh.FieldData("freesurfer:annot_lut_name");
+        if (lut.Size() > 0)
+            lut_name.assign(reinterpret_cast<const char*>(lut.Data()), lut.Size());
+    }
+
+    std::string out;
+    fs_put_be32(out, static_cast<std::uint32_t>(np));
+    for (std::size_t i = 0; i < np; ++i) {
+        const auto id = static_cast<std::int32_t>(detail::read_int(labels_arr, i));
+        const auto it = id_to_colour.find(id);
+        const std::int32_t colour = it == id_to_colour.end() ? 0 : it->second;
+        fs_put_be32(out, static_cast<std::uint32_t>(i));
+        fs_put_be32(out, static_cast<std::uint32_t>(colour));
+    }
+
+    fs_put_be32(out, 1u);
+    fs_put_be32(out, static_cast<std::uint32_t>(-2));
+    std::int32_t max_id = 0;
+    for (const AnnotEntry& e : entries)
+        if (e.mIndex > max_id)
+            max_id = e.mIndex;
+    fs_put_be32(out, static_cast<std::uint32_t>(max_id + 1));
+    fs_put_string(out, lut_name);
+    fs_put_be32(out, static_cast<std::uint32_t>(entries.size()));
+    for (const AnnotEntry& e : entries) {
+        fs_put_be32(out, static_cast<std::uint32_t>(e.mIndex));
+        fs_put_string(out, e.mName);
+        fs_put_be32(out, static_cast<std::uint32_t>(e.mR));
+        fs_put_be32(out, static_cast<std::uint32_t>(e.mG));
+        fs_put_be32(out, static_cast<std::uint32_t>(e.mB));
+        fs_put_be32(out, static_cast<std::uint32_t>(e.mT));
+    }
+
+    fs_write_all(rPath, out);
 }
 
 }  // namespace meshioplusplus
@@ -181787,6 +182138,77 @@ std::string gmsh_capture_section(GmshCursor& rCur, const std::string& rName) {
     return body;
 }
 
+/// Exact binary byte-span walker for MSH 4.1 `$PartitionedEntities` so raw
+/// payload bytes containing `\n$EndPartitionedEntities` never truncate the section.
+std::string gmsh_capture_partitioned_entities_binary(GmshCursor& rCur, int data_size) {
+    const std::size_t sz_bytes = static_cast<std::size_t>(data_size);
+    const std::size_t start = rCur.mPos;
+    const auto read_size_t = [&]() -> std::uint64_t {
+        if (rCur.mBuf.size() - rCur.mPos < sz_bytes)
+            throw ReadError("Gmsh: truncated binary $PartitionedEntities");
+        std::uint64_t v = 0;
+        if (sz_bytes == 4) {
+            std::uint32_t u = 0;
+            std::memcpy(&u, rCur.mBuf.data() + rCur.mPos, 4);
+            v = u;
+        } else {
+            std::memcpy(&v, rCur.mBuf.data() + rCur.mPos, 8);
+        }
+        rCur.mPos += sz_bytes;
+        return v;
+    };
+    const auto skip_bytes = [&](std::uint64_t n) {
+        if (n > rCur.mBuf.size() - rCur.mPos)
+            throw ReadError("Gmsh: truncated binary $PartitionedEntities");
+        rCur.mPos += static_cast<std::size_t>(n);
+    };
+    const auto skip_mul = [&](std::uint64_t count, std::uint64_t stride) {
+        if (stride != 0 && count > (rCur.mBuf.size() - rCur.mPos) / stride)
+            throw ReadError("Gmsh: implausible count in binary $PartitionedEntities");
+        rCur.mPos += static_cast<std::size_t>(count * stride);
+    };
+
+    (void)read_size_t();  // numPartitions
+    const std::uint64_t num_ghost = read_size_t();
+    skip_mul(num_ghost, 8);  // (int32 ghostEntityTag, int32 partition)
+
+    const std::uint64_t n_pts = read_size_t();
+    const std::uint64_t n_crv = read_size_t();
+    const std::uint64_t n_srf = read_size_t();
+    const std::uint64_t n_vol = read_size_t();
+
+    for (std::uint64_t i = 0; i < n_pts; ++i) {
+        skip_bytes(12);  // int32 tag, parentDim, parentTag
+        const std::uint64_t n_part = read_size_t();
+        skip_mul(n_part, 4);
+        skip_bytes(24);  // 3 doubles (x, y, z)
+        const std::uint64_t n_phys = read_size_t();
+        skip_mul(n_phys, 4);
+    }
+    const std::uint64_t total_higher = n_crv + n_srf + n_vol;
+    for (std::uint64_t i = 0; i < total_higher; ++i) {
+        skip_bytes(12);  // int32 tag, parentDim, parentTag
+        const std::uint64_t n_part = read_size_t();
+        skip_mul(n_part, 4);
+        skip_bytes(48);  // 6 doubles (bbox)
+        const std::uint64_t n_phys = read_size_t();
+        skip_mul(n_phys, 4);
+        const std::uint64_t n_bnd = read_size_t();
+        skip_mul(n_bnd, 4);
+    }
+
+    const std::string body(rCur.mBuf.data() + start, rCur.mPos - start);
+    // Consume optional newline and the $EndPartitionedEntities marker line.
+    if (rCur.mPos < rCur.mBuf.size() && rCur.mBuf[rCur.mPos] == '\r')
+        ++rCur.mPos;
+    if (rCur.mPos < rCur.mBuf.size() && rCur.mBuf[rCur.mPos] == '\n')
+        ++rCur.mPos;
+    const std::string end_line = gmsh_trim(rCur.read_line());
+    if (end_line != "$EndPartitionedEntities")
+        throw ReadError("Gmsh: expected $EndPartitionedEntities, got '" + end_line + "'");
+    return body;
+}
+
 void gmsh_keep_section(std::unordered_map<std::string, NDArray>& rFieldData,
                        const std::string& rName, const std::string& rBody) {
     NDArray bytes(DType::UInt8, {rBody.size()});
@@ -183148,6 +183570,9 @@ Mesh read_gmsh41_body(GmshCursor& rCur, bool is_ascii, int data_size, const Read
             read_element_node_data(rCur, is_ascii, element_node_raw, rOpts, pTargetTime);
         else if (is_ascii && gmsh_is_kept_section(env))
             gmsh_keep_section(field_data, env, gmsh_capture_section(rCur, env));
+        else if (!is_ascii && env == "PartitionedEntities")
+            gmsh_keep_section(field_data, env,
+                              gmsh_capture_partitioned_entities_binary(rCur, data_size));
         else
             rCur.skip_to_end(env);
     }
@@ -183883,12 +184308,11 @@ inline std::size_t gmsh_perm_src(const std::vector<int>& rPerm, std::size_t J) {
     return rPerm.empty() ? J : static_cast<std::size_t>(rPerm[J]);
 }
 
-/// The kept sections (`field_data["gmsh:section:<Name>"]`) back as `$Name ... $EndName`; ASCII
-/// only.
+/// The kept sections (`field_data["gmsh:section:<Name>"]`) back as `$Name ... $EndName`.
 void gmsh_write_kept_sections(std::ostream& rOs, const Mesh& rMesh, bool binary) {
-    if (binary)
-        return;
     for (const char* kept : kGmshKeptSections) {
+        if (binary && std::strcmp(kept, "PartitionedEntities") != 0)
+            continue;
         const std::string key = std::string(kGmshSectionPrefix) + kept;
         if (!rMesh.HasFieldData(key))
             continue;
@@ -183897,6 +184321,8 @@ void gmsh_write_kept_sections(std::ostream& rOs, const Mesh& rMesh, bool binary)
         if (bytes.Size() > 0)
             rOs.write(reinterpret_cast<const char*>(bytes.Data()),
                       static_cast<std::streamsize>(bytes.Size()));
+        if (binary)
+            rOs << "\n";
         rOs << "$End" << kept << "\n";
     }
 }
@@ -253781,6 +254207,172 @@ MeshMetadata read_vtp_metadata(const std::string& rPath, const ReadOptions&) {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/vtp_read.cpp =====
+// ===== begin src/cpp/src/formats/vtpd.cpp =====
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <set>
+#include <string>
+#include <vector>
+
+// External includes
+
+// Project includes
+
+namespace meshioplusplus {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+struct vtpd_piece_ref {
+    fs::path mPath;
+    std::string mName;
+    std::int64_t mIndex = 0;
+};
+
+std::vector<vtpd_piece_ref> vtpd_parse_index(const std::string& rPath, pugi::xml_document& rDoc) {
+    const pugi::xml_parse_result parsed = rDoc.load_file(rPath.c_str());
+    if (!parsed)
+        throw ReadError("Could not parse .vtpd XML: " + rPath + ": " + parsed.description());
+
+    const pugi::xml_node root = rDoc.child("VTKFile");
+    if (!root)
+        throw ReadError("Expected tag 'VTKFile': " + rPath);
+    if (std::string(root.attribute("type").as_string()) != "vtkPartitionedDataSet")
+        throw ReadError("Expected type vtkPartitionedDataSet: " + rPath);
+    const pugi::xml_node pds = root.child("vtkPartitionedDataSet");
+    if (!pds)
+        throw ReadError("Expected tag 'vtkPartitionedDataSet': " + rPath);
+
+    std::vector<vtpd_piece_ref> pieces;
+    std::size_t seq = 0;
+    for (pugi::xml_node ds : pds.children("DataSet")) {
+        const std::string file = ds.attribute("file").as_string("");
+        vtpd_piece_ref ref;
+        ref.mPath = pidx::resolve_path(rPath, file, "vtpd", "file");
+        ref.mIndex = ds.attribute("index").as_llong(static_cast<long long>(seq));
+        std::string name = ds.attribute("name").as_string("");
+        if (name.empty())
+            name = "part_" + std::to_string(ref.mIndex);
+        ref.mName = std::move(name);
+        pieces.push_back(std::move(ref));
+        ++seq;
+    }
+    return pieces;
+}
+
+std::vector<std::pair<std::int64_t, Mesh>> vtpd_split_by_partition(const Mesh& rMesh) {
+    if (!rMesh.HasCellData("partition:part") || rMesh.NumCellBlocks() == 0) {
+        return {{0, detail::clone_mesh(rMesh)}};
+    }
+    std::set<std::int64_t> part_ids;
+    for (std::size_t bi = 0; bi < rMesh.NumCellBlocks(); ++bi) {
+        const std::size_t n = rMesh.Cells(bi).NumCells();
+        const NDArray& pdata = rMesh.CellData("partition:part", bi);
+        for (std::size_t k = 0; k < n; ++k)
+            part_ids.insert(detail::read_int(pdata, k));
+    }
+    if (part_ids.size() <= 1) {
+        const std::int64_t pid = part_ids.empty() ? 0 : *part_ids.begin();
+        return {{pid, detail::clone_mesh(rMesh)}};
+    }
+    std::vector<std::pair<std::int64_t, Mesh>> out;
+    out.reserve(part_ids.size());
+    for (const std::int64_t pid : part_ids) {
+        CropResult cr = crop_predicate(rMesh, "partition:part", RefineCompare::Equal,
+                                       static_cast<double>(pid));
+        out.emplace_back(pid, std::move(cr.mMesh));
+    }
+    return out;
+}
+
+}  // namespace
+
+void write_vtpd(const std::string& rPath, const Mesh& rMesh, bool binary, bool zlib) {
+    write_vtpd_codec(rPath, rMesh, binary,
+                     (binary && zlib) ? detail::VtkCodec::Zlib : detail::VtkCodec::None);
+}
+
+void write_vtpd_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
+                      detail::VtkCodec codec) {
+    const fs::path index_path(rPath);
+    const std::string stem = index_path.stem().string();
+    const fs::path piece_dir =
+        index_path.parent_path().empty() ? fs::path(stem) : (index_path.parent_path() / stem);
+    std::error_code ec;
+    fs::create_directories(piece_dir, ec);
+    if (ec)
+        throw WriteError("Could not create .vtpd piece directory: " + piece_dir.string() + ": " +
+                         ec.message());
+
+    const auto pieces = vtpd_split_by_partition(rMesh);
+    std::string xml;
+    xml += "<?xml version=\"1.0\"?>\n";
+    xml += "<!-- " + detail::provenance_lines(detail::SlotTier::Bounded)[0] + " -->\n";
+    xml += "<VTKFile type=\"vtkPartitionedDataSet\" version=\"1.0\" byte_order=\"LittleEndian\">\n";
+    xml += "  <vtkPartitionedDataSet>\n";
+    for (const auto& [pid, piece] : pieces) {
+        const std::string rel = stem + "/part_" + std::to_string(pid) + ".vtu";
+        const fs::path abs_piece =
+            index_path.parent_path().empty() ? fs::path(rel) : (index_path.parent_path() / rel);
+        write_vtu_codec(abs_piece.string(), piece, binary, codec);
+        xml += "    <DataSet index=\"" + std::to_string(pid) + "\" file=\"" +
+               pidx::escape_attr(rel) + "\"/>\n";
+    }
+    xml += "  </vtkPartitionedDataSet>\n";
+    xml += "</VTKFile>\n";
+
+    auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
+    if (!os)
+        throw WriteError("Could not open .vtpd file for writing: " + rPath);
+    os.write(xml.data(), static_cast<std::streamsize>(xml.size()));
+    if (!os)
+        throw WriteError("Failed writing .vtpd file: " + rPath);
+}
+
+Mesh read_vtpd(const std::string& rPath, const ReadOptions& rOptions) {
+    pugi::xml_document doc;
+    const auto refs = vtpd_parse_index(rPath, doc);
+    if (refs.empty())
+        return pidx::empty_mesh();
+
+    const ReadOptions child_opts = pidx::child_options(rOptions);
+    if (rOptions.mPieceSet) {
+        const std::size_t idx = rOptions.ResolvePiece(refs.size());
+        return pidx::read_child(refs[idx].mPath, child_opts, /*Wide=*/true);
+    }
+
+    std::vector<Mesh> pieces;
+    std::vector<std::string> names;
+    pieces.reserve(refs.size());
+    names.reserve(refs.size());
+    for (const auto& ref : refs) {
+        pieces.push_back(pidx::read_child(ref.mPath, child_opts, /*Wide=*/true));
+        names.push_back(ref.mName);
+    }
+    return pidx::merge_pieces(std::move(pieces), names, /*AddPartitionPart=*/true);
+}
+
+MeshMetadata read_vtpd_metadata(const std::string& rPath, const ReadOptions& rOptions) {
+    pugi::xml_document doc;
+    const auto refs = vtpd_parse_index(rPath, doc);
+    if (refs.empty()) {
+        MeshMetadata m;
+        m.mFormat = "vtpd";
+        return m;
+    }
+    const ReadOptions child_opts = pidx::child_options(rOptions);
+    std::vector<MeshMetadata> parts;
+    parts.reserve(refs.size());
+    for (const auto& ref : refs)
+        parts.push_back(pidx::read_child_metadata(ref.mPath, child_opts, /*Wide=*/true));
+    return pidx::aggregate_metadata(parts, "vtpd");
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/formats/vtpd.cpp =====
 // ===== begin src/cpp/src/formats/vtr.cpp =====
 #include <cstddef>
 #include <cstdint>
@@ -354894,6 +355486,14 @@ const std::vector<RegistryRow>& registry_rows() {
              },
          .mReadEx = meshioplusplus::read_vtm,
          .mMetadata = meshioplusplus::read_vtm_metadata},
+        {.mName = "vtpd",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_vtpd(path); },
+         .mWrite =
+             [](const std::string& p, const Mesh& mm) {
+                 meshioplusplus::write_vtpd(p, mm, /*binary=*/true, kRegistryZlib);
+             },
+         .mReadEx = meshioplusplus::read_vtpd,
+         .mMetadata = meshioplusplus::read_vtpd_metadata},
         // The ParaView index formats take a trailing defaulted ReadOptions, so they
         // are wrapped like vtm above.
         {.mName = "pvd",
@@ -355327,6 +355927,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".vts", "vts"},
         {".vtr", "vtr"},
         {".vtm", "vtm"},
+        {".vtpd", "vtpd"},
         {".pvd", "pvd"},
         {".pvti", "pvti"},
         {".pvtr", "pvtr"},
