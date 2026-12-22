@@ -21,6 +21,11 @@ def add_args(parser):
         choices=OPERATORS,
         help="the operator (default: laplacian)",
     )
+    parser.add_argument(
+        "--intrinsic-delaunay",
+        action="store_true",
+        help="assemble on the intrinsic Delaunay triangulation (needle triangles)",
+    )
     parser.add_argument("--json", action="store_true", help="emit the report as JSON")
 
 
@@ -29,7 +34,11 @@ def mesh_operator_cmd(args):
 
     mesh = read(args.infile, file_format=args.input_format)
     (indptr, indices, values, shape), report = mesh_operator(
-        mesh, args.kind, sparse=False, return_report=True
+        mesh,
+        args.kind,
+        intrinsic_delaunay=args.intrinsic_delaunay,
+        sparse=False,
+        return_report=True,
     )
     np.savez(
         args.outfile,

@@ -3098,6 +3098,12 @@
           "kind": "number",
           "default": 0.0,
           "description": "Max Iterations parameter."
+        },
+        {
+          "name": "IntrinsicDelaunay",
+          "kind": "flag",
+          "default": false,
+          "description": "Solve on the intrinsic Delaunay triangulation of the surface."
         }
       ],
       "description": "attaches laplacian:modes point data and laplacian:eigenvalues field data (eigenmodes); counters Iterations, MaxResidual, Converged",
@@ -3496,6 +3502,12 @@
           "kind": "number",
           "default": 0,
           "description": "Max Iterations parameter."
+        },
+        {
+          "name": "IntrinsicDelaunay",
+          "kind": "flag",
+          "default": false,
+          "description": "Solve on the intrinsic Delaunay triangulation of the surface."
         }
       ],
       "description": "attaches geodesic:distance point data (geodesic distance); counters NumSources, NumUnreached, MaxDistance, Converged",

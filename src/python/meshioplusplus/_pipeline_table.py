@@ -552,6 +552,7 @@ OP_TABLE = {
         "NumModes",
         "Tolerance",
         "MaxIterations",
+        "IntrinsicDelaunay",
     ),
     "Untangle": (
         "FixBoundary",
@@ -622,6 +623,7 @@ OP_TABLE = {
         "TimeFactor",
         "Tolerance",
         "MaxIterations",
+        "IntrinsicDelaunay",
     ),
     "Parameterize": (
         "Padding",
@@ -1665,6 +1667,7 @@ KEY_DEFAULTS = {
         ("NumModes", "number", 10.0),
         ("Tolerance", "number", 1e-08),
         ("MaxIterations", "number", 0.0),
+        ("IntrinsicDelaunay", "flag", False),
     ),
     "Untangle": (
         ("FixBoundary", "flag", True),
@@ -1722,6 +1725,7 @@ KEY_DEFAULTS = {
         ("TimeFactor", "number", 1.0),
         ("Tolerance", "number", 1e-10),
         ("MaxIterations", "number", 0),
+        ("IntrinsicDelaunay", "flag", False),
     ),
     "Parameterize": (
         ("Padding", "number", 0.02),

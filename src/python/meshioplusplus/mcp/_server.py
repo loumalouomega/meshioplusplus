@@ -257,16 +257,36 @@ def _register_inspection(server: FastMCP) -> None:
         kept, the points do not move. Writes <array>:smooth (or output_name)."""
 
     @server.tool()
+    @_forward(_tools.tool_intrinsic_delaunay)
+    def intrinsic_delaunay(
+        input_path: str,
+        output_path: str,
+        max_flips: int = 0,
+        file_format: Optional[str] = None,
+    ) -> dict:
+        """The cotangent Laplacian and lumped mass of a triangle surface over its
+        intrinsic Delaunay triangulation, in an .npz file (laplacian_* and mass_*
+        indptr, indices, values and shape; triangles; edge_lengths). Edges
+        opposite two wide angles (needles, caps) are flipped in the metric of
+        their lengths alone, so every interior edge gets a non-negative weight
+        and no point moves. Reports num_flips, num_negative_before and _after,
+        min_cotan_weight_before and _after, the interior, boundary and fixed
+        edge counts, num_degenerate and converged."""
+
+    @server.tool()
     @_forward(_tools.tool_mesh_operator)
     def mesh_operator(
         input_path: str,
         output_path: str,
         kind: str = "laplacian",
         file_format: Optional[str] = None,
+        intrinsic_delaunay: bool = False,
     ) -> dict:
         """Export a P1 finite-element operator of a triangle surface or tetrahedral
         volume mesh as a sparse matrix in an .npz file (indptr, indices, values,
-        shape): kind is laplacian, mass_lumped, mass_consistent or gradient."""
+        shape): kind is laplacian, mass_lumped, mass_consistent or gradient.
+        intrinsic_delaunay (surfaces, not gradient) assembles on the intrinsic
+        Delaunay triangulation, for needle triangles."""
 
     @server.tool()
     @_forward(_tools.tool_spectral_descriptors)
@@ -284,8 +304,11 @@ def _register_inspection(server: FastMCP) -> None:
         output_name: str = "",
         input_format: Optional[str] = None,
         output_format: Optional[str] = None,
+        intrinsic_delaunay: bool = False,
     ) -> dict:
-        """Compute HKS or WKS spectral shape descriptors on a triangle surface."""
+        """Compute HKS or WKS spectral shape descriptors on a triangle surface.
+        intrinsic_delaunay computes the modes on the intrinsic Delaunay
+        triangulation, never reusing attached ones."""
 
     @server.tool()
     @_forward(_tools.tool_transfer_operator)
@@ -3603,6 +3626,7 @@ def _register_operations(server: FastMCP) -> None:
         max_iterations: int = 0,
         input_format: Optional[str] = None,
         output_format: Optional[str] = None,
+        intrinsic_delaunay: bool = False,
     ) -> dict:
         """The lowest eigenpairs of a triangle surface's Laplace-Beltrami
         operator (cotangent stiffness against lumped mass, Neumann on a
@@ -3610,7 +3634,8 @@ def _register_operations(server: FastMCP) -> None:
         M-orthonormal, and field data laplacian:eigenvalues, ascending -- a
         spectral positional encoding for graph networks, or a shape
         descriptor. Quads and polygons are refused naming convert_cells
-        simplexify, volumes naming extract_surface. Reports eigenvalues,
+        simplexify, volumes naming extract_surface. intrinsic_delaunay
+        solves on the intrinsic Delaunay triangulation (needle triangles). Reports eigenvalues,
         iterations, max_residual, converged."""
 
     @server.tool()
@@ -3810,6 +3835,7 @@ def _register_operations(server: FastMCP) -> None:
         time_factor: float = 1.0,
         tolerance: float = 1e-10,
         max_iterations: int = 0,
+        intrinsic_delaunay: bool = False,
     ) -> dict:
         """Geodesic distance on a triangle surface: the distance along the
         surface from the source points to every point, written as point_data
@@ -3822,7 +3848,9 @@ def _register_operations(server: FastMCP) -> None:
         quad, polygon or higher-order cell is refused naming the operation that
         makes triangles. A point in no triangle, or in a piece with no source,
         gets NaN (num_unreached). The method is first-order accurate (about 1%
-        on a sphere at h = 0.03); a larger time_factor smooths it. Reports
+        on a sphere at h = 0.03); a larger time_factor smooths it.
+        intrinsic_delaunay solves on the intrinsic Delaunay triangulation, for
+        needle triangles. Reports
         num_sources, num_unreached, num_degenerate, max_distance, time_step,
         heat_iterations, poisson_iterations and converged."""
 

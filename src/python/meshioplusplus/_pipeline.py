@@ -2430,6 +2430,7 @@ def _apply_step(mesh, step, steps, warnings):
             int(modes),
             tolerance=_number(step, "Tolerance", 1e-8),
             max_iterations=int(iters),
+            intrinsic_delaunay=_flag(step, "IntrinsicDelaunay", False),
             return_report=True,
         )
         entry["Iterations"] = float(report["iterations"])
@@ -2623,6 +2624,7 @@ def _apply_step(mesh, step, steps, warnings):
             time_factor=_number(step, "TimeFactor", 1.0),
             tolerance=_number(step, "Tolerance", 1e-10),
             max_iterations=int(_number(step, "MaxIterations", 0)),
+            intrinsic_delaunay=_flag(step, "IntrinsicDelaunay", False),
             return_report=True,
         )
         entry["NumSources"] = float(report["num_sources"])

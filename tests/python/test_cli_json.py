@@ -1129,6 +1129,15 @@ WRITING = [
         ],
     ),
     (
+        "intrinsic-delaunay",
+        lambda f, out: [
+            "intrinsic-delaunay",
+            f["sphere_a"],
+            out + ".npz",
+            "--json",
+        ],
+    ),
+    (
         "parameterize",
         lambda f, out: [
             "parameterize",

@@ -46,6 +46,7 @@ def geodesic_distance(
     time_factor: float = 1.0,
     tolerance: float = 1e-10,
     max_iterations: int = 0,
+    intrinsic_delaunay: bool = False,
     return_report: bool = False,
 ):
     """The distance along a triangle surface from ``sources`` to every point.
@@ -70,6 +71,9 @@ def geodesic_distance(
     :param tolerance: the relative tolerance of both solves.
     :param max_iterations: the iteration cap of each solve; 0 picks one from
         the point count.
+    :param intrinsic_delaunay: solve on the surface's intrinsic Delaunay
+        triangulation (``intrinsic_delaunay``), which gives needle and cap
+        triangles non-negative weights without moving a point.
     :param return_report: also return ``{"num_sources", "num_unreached",
         "num_degenerate", "max_distance", "time_step", "heat_iterations",
         "poisson_iterations", "converged"}``.
@@ -103,6 +107,7 @@ def geodesic_distance(
         float(time_factor),
         float(tolerance),
         int(max_iterations),
+        bool(intrinsic_delaunay),
     )
     out = res.pop("mesh")
     if not res["converged"]:
