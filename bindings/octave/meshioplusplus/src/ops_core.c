@@ -2369,6 +2369,7 @@ static mxArray* O_mio_mesh_operator(const mxArray** a) {
 }
 
 /* intrinsic_delaunay(mesh, max_flips) */
+// NOLINTNEXTLINE(misc-use-anonymous-namespace,readability-identifier-naming): a C source
 static mxArray* O_mio_intrinsic_delaunay(const mxArray** a) {
     mio_intrinsic_delaunay_opts opts;
     mio_intrinsic_delaunay_opts_init(&opts);

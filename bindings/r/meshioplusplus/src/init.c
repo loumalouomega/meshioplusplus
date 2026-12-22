@@ -63,6 +63,7 @@ extern SEXP R_mio_edit_regions(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_remove_region(SEXP, SEXP);
 extern SEXP R_mio_match_periodic_nodes(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_adjacency(SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_geodesic_distance(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_parameterize(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_convert_coordinates(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -75,9 +76,11 @@ extern SEXP R_mio_register_rigid(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
 extern SEXP R_mio_register_landmarks(SEXP, SEXP, SEXP);
 extern SEXP R_mio_find_symmetry_plane(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_auto_align(SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTBEGIN(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_laplacian_eigenmodes(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_mesh_operator(SEXP, SEXP, SEXP);
 extern SEXP R_mio_intrinsic_delaunay(SEXP, SEXP);
+// NOLINTEND(readability-identifier-naming)
 extern SEXP R_mio_smooth_field(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_streamlines(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_transfer_operator(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);

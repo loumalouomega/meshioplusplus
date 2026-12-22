@@ -2298,6 +2298,7 @@ SEXP R_mio_morph(SEXP mesh, SEXP array, SEXP fix_boundary, SEXP constrained_arra
     return res;
 }
 
+// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 SEXP R_mio_laplacian_eigenmodes(SEXP mesh, SEXP num_modes, SEXP tolerance, SEXP max_iterations,
                                 SEXP intrinsic_delaunay) {
     mio_eigenmode_opts opts;
@@ -2347,6 +2348,7 @@ static SEXP mio_r_unpack_sparse_op(mio_sparse_operator* op, const char* who) {
     return res;
 }
 
+// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 SEXP R_mio_mesh_operator(SEXP mesh, SEXP kind, SEXP intrinsic_delaunay) {
     mio_mesh_operator_opts opts;
     mio_mesh_operator_opts_init(&opts);
@@ -2359,6 +2361,7 @@ SEXP R_mio_mesh_operator(SEXP mesh, SEXP kind, SEXP intrinsic_delaunay) {
 }
 
 /* intrinsic_delaunay(mesh, max_flips) */
+// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 SEXP R_mio_intrinsic_delaunay(SEXP mesh, SEXP max_flips) {
     mio_intrinsic_delaunay_opts opts;
     mio_intrinsic_delaunay_opts_init(&opts);

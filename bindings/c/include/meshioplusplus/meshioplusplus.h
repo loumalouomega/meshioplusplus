@@ -9944,6 +9944,7 @@ typedef enum mio_mesh_operator_kind {
 MIO_API mio_sparse_operator* mio_mesh_operator(const mio_mesh* mesh, int32_t kind);
 
 /** Options for mio_mesh_operator_ex (roadmap 17.1). Size: 32 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_mesh_operator_opts {
     int32_t kind;               /**< a mio_mesh_operator_kind */
     int32_t intrinsic_delaunay; /**< nonzero assembles on the intrinsic Delaunay triangulation */
@@ -9962,12 +9963,14 @@ MIO_API mio_sparse_operator* mio_mesh_operator_ex(const mio_mesh* mesh,
                                                   const mio_mesh_operator_opts* opts);
 
 /** Options for mio_intrinsic_delaunay (roadmap 17.1). Size: 32 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_intrinsic_delaunay_opts {
     int64_t max_flips;   /**< the flip cap; 0 picks one (default) */
     int64_t reserved[3]; /**< must be zero; room for additive growth */
 } mio_intrinsic_delaunay_opts;
 
 /** Report for mio_intrinsic_delaunay. Size: 112 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_intrinsic_delaunay_report {
     int64_t num_flips;              /**< edges flipped */
     int64_t num_interior_edges;     /**< edges between two triangles */
