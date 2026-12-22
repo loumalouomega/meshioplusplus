@@ -164693,8 +164693,8 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
                     ts.mFileNameStart = std::strtol(
                         line.c_str() + std::strlen("filename start number:"), nullptr, 10);
                 } else if (ensight_starts_with(line, "filename increment:")) {
-                    ts.mFileNameIncrement = std::strtol(
-                        line.c_str() + std::strlen("filename increment:"), nullptr, 10);
+                    ts.mFileNameIncrement =
+                        std::strtol(line.c_str() + std::strlen("filename increment:"), nullptr, 10);
                 } else if (ensight_starts_with(line, "time values:")) {
                     in_time_values = true;
                     const std::string rest = ensight_trim(line.substr(std::strlen("time values:")));
@@ -165940,14 +165940,12 @@ void ensight_write_geo_ascii(std::ostream& rOs, const Mesh& rMesh,
         const std::size_t pn = part.NumNodes(np);
         if (part.mBlocks.size() == 1) {
             const auto dims = detail::get_structured_dims(rMesh, part.mBlocks[0]);
-            if (dims &&
-                static_cast<std::size_t>((*dims)[0] * (*dims)[1] * (*dims)[2]) == pn) {
+            if (dims && static_cast<std::size_t>((*dims)[0] * (*dims)[1] * (*dims)[2]) == pn) {
                 const bool has_blank = rMesh.HasPointData("vtkGhostType");
                 out += has_blank ? "block iblanked\n" : "block\n";
-                std::snprintf(buf, sizeof(buf), "%10lld%10lld%10lld\n",
-                              static_cast<long long>((*dims)[0]),
-                              static_cast<long long>((*dims)[1]),
-                              static_cast<long long>((*dims)[2]));
+                std::snprintf(
+                    buf, sizeof(buf), "%10lld%10lld%10lld\n", static_cast<long long>((*dims)[0]),
+                    static_cast<long long>((*dims)[1]), static_cast<long long>((*dims)[2]));
                 out += buf;
                 for (std::size_t c = 0; c < 3; ++c) {
                     for (std::size_t i = 0; i < pn; ++i) {
@@ -166081,8 +166079,7 @@ void ensight_write_geo_binary(std::ostream& rOs, const Mesh& rMesh,
         out.Str80(part.mName);
         if (part.mBlocks.size() == 1) {
             const auto dims = detail::get_structured_dims(rMesh, part.mBlocks[0]);
-            if (dims &&
-                static_cast<std::size_t>((*dims)[0] * (*dims)[1] * (*dims)[2]) == pn) {
+            if (dims && static_cast<std::size_t>((*dims)[0] * (*dims)[1] * (*dims)[2]) == pn) {
                 const bool has_blank = rMesh.HasPointData("vtkGhostType");
                 out.Str80(has_blank ? "block iblanked" : "block");
                 const std::vector<std::int32_t> ijk = {
@@ -174776,8 +174773,8 @@ void write_freesurfer_curv(const std::string& rPath, const Mesh& rMesh,
     fs_put_be32(out, static_cast<std::uint32_t>(nf));
     fs_put_be32(out, 1u);
     for (std::size_t i = 0; i < np; ++i)
-        fs_put_be32(out, std::bit_cast<std::uint32_t>(
-                             static_cast<float>(detail::read_double(arr, i))));
+        fs_put_be32(out,
+                    std::bit_cast<std::uint32_t>(static_cast<float>(detail::read_double(arr, i))));
     fs_write_all(rPath, out);
 }
 
@@ -254281,8 +254278,8 @@ std::vector<std::pair<std::int64_t, Mesh>> vtpd_split_by_partition(const Mesh& r
     std::vector<std::pair<std::int64_t, Mesh>> out;
     out.reserve(part_ids.size());
     for (const std::int64_t pid : part_ids) {
-        CropResult cr = crop_predicate(rMesh, "partition:part", RefineCompare::Equal,
-                                       static_cast<double>(pid));
+        CropResult cr =
+            crop_predicate(rMesh, "partition:part", RefineCompare::Equal, static_cast<double>(pid));
         out.emplace_back(pid, std::move(cr.mMesh));
     }
     return out;

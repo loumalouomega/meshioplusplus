@@ -9465,20 +9465,22 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     core_def_write(m, "gifti_write", &meshioplusplus::write_gifti);
     core_def_read(m, "gifti_read", "gifti", &meshioplusplus::read_gifti);
     core_def_write(m, "freesurfer_write", &meshioplusplus::write_freesurfer);
-    m.def("freesurfer_write_curv",
-          [](const std::string& path, const py::object& mesh, const std::string& array_name) {
-              meshioplusplus_py::PyMeshRefs refs;
-              auto m = meshioplusplus_py::py_to_mesh(mesh, refs);
-              core_nogil([&] { meshioplusplus::write_freesurfer_curv(path, m, array_name); });
-          },
-          py::arg("path"), py::arg("mesh"), py::arg("array_name"));
-    m.def("freesurfer_write_annot",
-          [](const std::string& path, const py::object& mesh, const std::string& array_name) {
-              meshioplusplus_py::PyMeshRefs refs;
-              auto m = meshioplusplus_py::py_to_mesh(mesh, refs);
-              core_nogil([&] { meshioplusplus::write_freesurfer_annot(path, m, array_name); });
-          },
-          py::arg("path"), py::arg("mesh"), py::arg("array_name") = "freesurfer:annot");
+    m.def(
+        "freesurfer_write_curv",
+        [](const std::string& path, const py::object& mesh, const std::string& array_name) {
+            meshioplusplus_py::PyMeshRefs refs;
+            auto m = meshioplusplus_py::py_to_mesh(mesh, refs);
+            core_nogil([&] { meshioplusplus::write_freesurfer_curv(path, m, array_name); });
+        },
+        py::arg("path"), py::arg("mesh"), py::arg("array_name"));
+    m.def(
+        "freesurfer_write_annot",
+        [](const std::string& path, const py::object& mesh, const std::string& array_name) {
+            meshioplusplus_py::PyMeshRefs refs;
+            auto m = meshioplusplus_py::py_to_mesh(mesh, refs);
+            core_nogil([&] { meshioplusplus::write_freesurfer_annot(path, m, array_name); });
+        },
+        py::arg("path"), py::arg("mesh"), py::arg("array_name") = "freesurfer:annot");
     m.def("freesurfer_read",
           guard_read("freesurfer",
                      [](const std::string& path, const std::vector<std::string>& curv,
