@@ -139970,7 +139970,6 @@ std::vector<double> surface_xyz(const Mesh& rMesh) {
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <utility>
 #include <vector>
 
 // Project includes
@@ -283313,7 +283312,6 @@ ExaggerateResult exaggerate(const Mesh& rMesh, const ExaggerateOptions& rOptions
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <memory>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
