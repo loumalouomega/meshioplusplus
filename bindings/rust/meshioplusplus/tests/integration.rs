@@ -238,3 +238,45 @@ fn xdmf_series_writer() {
     assert_eq!(writer.num_steps().unwrap(), 2);
     let _ = std::fs::remove_file(&xdmf_path);
 }
+
+#[test]
+fn recognize_holes_finds_three_tubes_in_a_row() {
+    // Three tubes 10 apart: a through hole of radius 2 inside a boss of radius 3.
+    let (mut points, mut quads) = (Vec::new(), Vec::new());
+    for t in 0..3i64 {
+        for ring in 0..4 {
+            for k in 0..24 {
+                let a = 2.0 * std::f64::consts::PI * f64::from(k) / 24.0;
+                let r = if ring % 2 == 0 { 2.0 } else { 3.0 };
+                let z = if ring < 2 { 0.0 } else { 4.0 };
+                points.extend([10.0 * t as f64 + r * a.cos(), r * a.sin(), z]);
+            }
+        }
+        for k in 0..24i64 {
+            let (a, a1) = (96 * t + k, 96 * t + (k + 1) % 24);
+            let [b, b1, c, c1, d, d1] = [a + 24, a1 + 24, a + 48, a1 + 48, a + 72, a1 + 72];
+            quads.extend([b, b1, d1, d, a, c, c1, a1, c, d, d1, c1, a, a1, b1, b]);
+        }
+    }
+    let mut tubes = Mesh::new().unwrap();
+    tubes.set_points_f64(&points, 3).unwrap();
+    tubes.add_cell_block_i64("quad", &quads, 4).unwrap();
+    let skin = ops::fit_primitives(&ops::segment(&tubes, 30.0).unwrap(), 1e-3).unwrap();
+    let found = ops::recognize_holes(&skin, None, 0.0, 1.0).unwrap();
+    assert_eq!((found.holes.len(), found.report.num_bosses), (3, 3));
+    let hole = &found.holes[1];
+    assert_eq!(
+        hole.info.kind,
+        sys::mio_hole_kind::MIO_HOLE_THROUGH.0 as i32
+    );
+    assert!((hole.info.centre[0] - 10.0).abs() < 1e-6);
+    assert!((hole.steps[0].0 - 4.0).abs() < 1e-6 && (hole.steps[0].1 - 4.0).abs() < 1e-6);
+    assert_eq!(hole.patches.len(), 1);
+    assert_eq!(found.patterns.len(), 1);
+    let row = &found.patterns[0];
+    assert_eq!(row.info.grid_count, [3, 1]);
+    assert!((row.info.grid_pitch[0] - 10.0).abs() < 1e-6);
+    assert_eq!(row.members, [0, 1, 2]);
+    assert!(row.missing.is_empty() && row.outliers.is_empty());
+    assert!(ops::recognize_holes(&tubes, None, 0.0, 1.0).is_err());
+}

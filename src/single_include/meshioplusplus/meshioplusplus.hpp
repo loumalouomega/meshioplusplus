@@ -41034,6 +41034,217 @@ MESHIOPLUSPLUS_API std::string quality_gate_summary(const QualityGateResult& rRe
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/quality_gate.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/recognize_holes.hpp =====
+/**
+ * @file operations/recognize_holes.hpp
+ * @brief The drilled holes of a fitted plate and the patterns they make
+ * (roadmap 17.5.1, 17.5.2).
+ *
+ * `fit_primitives` finds cylinders, and `fit_cad` builds faces from them, but a
+ * cylinder may be a bore, a boss or one step of a counterbore.
+ * `recognize_holes(skin)` reads the features back off the annotated skin
+ * (`segment:patch` and the `fit:patch_*` table), without changing it.
+ *
+ * ### Holes
+ *
+ * A **wall** is a set of cylinder patches that touch, share an axis and have one
+ * radius, so a wall a seam splits is one, with every source triangle. Its
+ * facets' normals say on which side the material is: towards the axis it is a
+ * hole, away from it a boss (counted, not listed). Its two rims are then traced
+ * to what lies across them:
+ *
+ *  - a plane across the axis facing **out** of the bore is an opening, unless
+ *    all it touches is a wider coaxial wall, when it is a shoulder;
+ *  - one facing **back** into it is a floor when it touches nothing else, and a
+ *    shoulder when all else it touches is one narrower coaxial wall.
+ *
+ * Walls joined by shoulders are one hole. Two openings make it `Through`, one
+ * and a floor `Blind`, and more than one wall `Counterbore`. Anything else is
+ * left `Unclassified` with a `HoleReason`: an open scan, a wall that does not go
+ * all the way round, a conical floor, a patch `fit_cad` demoted to facets, a
+ * face `face_support` found no scan behind.
+ *
+ * ### Patterns
+ *
+ * Holes with one direction, one opening plane and the same steps are projected
+ * onto that plane and searched for rectangular grids (at least 2 x 2, or a row
+ * of 3) and equally spaced circles. Every member is on a site of its own, within
+ * the tolerance of where the other members put it; missing sites and the holes
+ * beside them are reported, and no hole is invented. When a grid and a circle
+ * explain the same holes (a square of four), the pattern is `Ambiguous` and
+ * carries both.
+ *
+ * Holes, and the members of a pattern, are ordered by position, so shuffling
+ * the skin's cells changes nothing. Serial.
+ */
+
+// System includes
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// Cell data (Int64): the hole a cell bounds (its walls, floor and shoulders), or -1.
+inline constexpr const char* kHoleIdName = "hole:id";
+/// Cell data (Int64): the `HoleKind` of that hole, or -1.
+inline constexpr const char* kHoleKindName = "hole:kind";
+/// Cell data (Int64): the pattern that hole belongs to, or -1.
+inline constexpr const char* kHolePatternName = "hole:pattern";
+
+/// What a hole is.
+enum class HoleKind : std::int32_t { Unclassified = 0, Through = 1, Blind = 2, Counterbore = 3 };
+
+/// Why a hole is `Unclassified`.
+enum class HoleReason : std::int32_t {
+    None = 0,
+    OpenBoundary = 1,      ///< the wall borders the edge of an open surface
+    AmbiguousWall = 2,     ///< the wall's normals or edges do not say which side is material
+    PartialWall = 3,       ///< the wall does not go all the way round its axis
+    InterruptedWall = 4,   ///< another face cuts through the wall
+    DemotedWall = 5,       ///< `fit_cad` left the wall as facets
+    DemotedNeighbour = 6,  ///< `fit_cad` left the face across a rim as facets
+    NonPlanarRim = 7,      ///< the face across a rim is not a plane (a drill point, a chamfer)
+    ObliqueRim = 8,        ///< the plane across a rim is not square to the axis
+    FloorFeatures = 9,     ///< the floor carries something other than one narrower step
+    InferredFace = 10,     ///< `face_support` found no scan behind one of its faces
+    Undercut = 11,         ///< a step wider than one nearer the opening
+    Enclosed = 12          ///< a cavity with a floor at both ends
+};
+
+/// The scan behind a hole's faces (`face_support`'s classes, the worst of them).
+enum class HoleSupport : std::int32_t { Unknown = -1, Measured = 0, Partial = 1, Inferred = 2 };
+
+/// How a pattern places its holes.
+enum class HolePatternModel : std::int32_t {
+    Grid = 1,
+    Circle = 2,
+    Ambiguous = 3  ///< a grid and a circle both explain the same holes
+};
+
+/// `"unclassified"`, `"through"`, `"blind"` or `"counterbore"`.
+MESHIOPLUSPLUS_API const char* hole_kind_name(HoleKind Kind) noexcept;
+/// The snake_case name of a reason (`"open_boundary"`); `""` for `None`.
+MESHIOPLUSPLUS_API const char* hole_reason_name(HoleReason Reason) noexcept;
+/// `"unknown"`, `"measured"`, `"partial"` or `"inferred"`.
+MESHIOPLUSPLUS_API const char* hole_support_name(HoleSupport Support) noexcept;
+/// `"grid"`, `"circle"` or `"ambiguous"`.
+MESHIOPLUSPLUS_API const char* hole_pattern_model_name(HolePatternModel Model) noexcept;
+
+struct RecognizeHolesOptions {
+    /// The largest distance, in the mesh's units, between what counts as one
+    /// position, radius, depth or plane; at most 0 takes three times the largest
+    /// `fit:patch_tolerance`, as `fit_cad` does.
+    double mTolerance = 0.0;
+    /// The largest angle, in degrees, between directions that count as parallel.
+    double mAngleToleranceDeg = 1.0;
+    /// The name of the mesh's length unit, copied to the report.
+    std::string mUnits;
+};
+
+/// One wall of a hole.
+struct HoleStep {
+    double mDiameter = 0.0;
+    double mDepth = 0.0;
+};
+
+struct RecognizedHole {
+    HoleKind mKind = HoleKind::Unclassified;
+    HoleReason mReason = HoleReason::None;
+    bool mThrough = false;  ///< open at both ends (a counterbore may be either)
+    /// The unit axis, from the opening into the material. A through hole of one
+    /// diameter has two openings: its first component of any size is positive.
+    std::array<double, 3> mAxis{0.0, 0.0, 0.0};
+    /// Where the axis meets the opening; for an unclassified hole, a point of
+    /// the axis beside the wall.
+    std::array<double, 3> mCentre{0.0, 0.0, 0.0};
+    double mDiameter = 0.0;        ///< of the narrowest step
+    double mDepth = 0.0;           ///< of all the steps together
+    std::vector<HoleStep> mSteps;  ///< from the opening inwards
+    /// The largest distance of a wall's points from its cylinder.
+    double mResidual = 0.0;
+    HoleSupport mSupport = HoleSupport::Unknown;
+    std::int64_t mPattern = -1;          ///< index into `mPatterns`
+    std::vector<std::int64_t> mPatches;  ///< `segment:patch` labels: walls, shoulders, floor
+    std::vector<std::int64_t> mFaces;    ///< the solid's `fit_cad:face` numbers, when known
+};
+
+/// A hole that is no member of a pattern but lies beside one of its empty sites.
+struct HoleOutlier {
+    std::int64_t mHole = -1;
+    double mDistance = 0.0;                      ///< from that site
+    std::array<double, 3> mSite{0.0, 0.0, 0.0};  ///< that site
+};
+
+struct HolePattern {
+    HolePatternModel mModel = HolePatternModel::Grid;
+    std::array<double, 3> mAxis{0.0, 0.0, 0.0};  ///< the members' shared direction
+    double mDiameter = 0.0;                      ///< the members' mean `mDiameter`
+    double mDepth = 0.0;                         ///< the members' mean `mDepth`
+    double mResidual = 0.0;                      ///< the largest distance of a member from its site
+    /// Indices into `mHoles`, by site: along the first grid direction, then
+    /// the second; counter-clockwise about `mAxis` for a circle.
+    std::vector<std::int64_t> mMembers;
+    std::vector<std::array<double, 3>> mMissing;  ///< sites with no hole
+    std::vector<HoleOutlier> mOutliers;
+
+    ///@name The grid (`Grid` and `Ambiguous`)
+    ///@{
+    std::array<std::int64_t, 2> mGridCount{0, 0};   ///< the second is 1 for a row
+    std::array<double, 2> mGridPitch{0.0, 0.0};     ///< the second is 0 for a row
+    std::array<double, 3> mGridOrigin{0, 0, 0};     ///< the first site
+    std::array<double, 3> mGridDirection{0, 0, 0};  ///< of the first pitch, a unit vector
+    ///@}
+
+    ///@name The circle (`Circle` and `Ambiguous`)
+    ///@{
+    std::int64_t mCircleCount = 0;  ///< sites
+    double mCircleRadius = 0.0;     ///< through the hole centres
+    std::array<double, 3> mCircleCentre{0, 0, 0};
+    std::array<double, 3> mCircleStart{0, 0, 0};  ///< the first site
+    ///@}
+};
+
+struct RecognizeHolesResult {
+    Mesh mMesh;  ///< the skin with `hole:id`, `hole:kind` and `hole:pattern`
+    std::vector<RecognizedHole> mHoles;
+    std::vector<HolePattern> mPatterns;
+    std::int64_t mNumClassified = 0;
+    std::int64_t mNumBosses = 0;  ///< walls with their material inside
+    double mTolerance = 0.0;      ///< the distance tolerance used
+    std::string mUnits;
+};
+
+/**
+ * @brief The holes of a fitted skin and their patterns (see the file comment).
+ *
+ * @p rSkin may be the mesh `fit_cad`'s native backend returns, which carries the
+ * fit table and its faces: demoted patches are then read off it.
+ *
+ * @throws std::invalid_argument on a mesh without `segment:patch` or the
+ * `fit:patch_*` table, a volume mesh, or a tolerance that is not finite.
+ */
+MESHIOPLUSPLUS_API RecognizeHolesResult recognize_holes(const Mesh& rSkin,
+                                                        const RecognizeHolesOptions& rOptions = {});
+
+/**
+ * @brief The same, with the solid `fit_cad` built from @p rSkin.
+ *
+ * The OpenCASCADE backend returns a new mesh of the solid without the fit
+ * table. Its `fit_cad:patch`, `fit_cad:face` and `fit_cad:type` cell data say
+ * which patches became analytic faces, and `fit_cad:face_support`, when
+ * `face_support` added it, which of those the scan supports.
+ *
+ * @throws std::invalid_argument also on a solid without those cell data.
+ */
+MESHIOPLUSPLUS_API RecognizeHolesResult recognize_holes(const Mesh& rSkin, const Mesh& rSolid,
+                                                        const RecognizeHolesOptions& rOptions = {});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/recognize_holes.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/reconstruct_surface.hpp =====
 /**
  * @file operations/reconstruct_surface.hpp
@@ -66018,6 +66229,98 @@ private:
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/point_locator.hpp =====
+// ===== begin src/cpp/src/detail/point_patterns.hpp =====
+/**
+ * @file detail/point_patterns.hpp
+ * @brief The rectangular grids, rows and equally spaced circles a set of
+ * planar points is made of -- the hole patterns of `recognize_holes`.
+ *
+ * A pattern is **sites**, not a cloud: every member is on a site of its own.
+ *
+ *  - **Grid.** `o + i p u + j q v`, `u` and `v` orthonormal, at least 2 x 2, or
+ *    one row of at least 3. A lattice only appears through its extent: `i` and
+ *    `j` start at 0 and their steps have no common divisor.
+ *  - **Circle.** `c + r (cos, sin)(phi + 2 pi k / n)`, at least 3 sites.
+ *
+ * Candidates come from pairs (grid) and triples (circle) of near neighbours,
+ * are grown over the points and refined by Gauss-Newton. A member must lie
+ * within the tolerance of its site in the pattern fitted to the **other**
+ * members, so a displaced point is not hidden by the fit bending towards it; the
+ * worst is dropped until all pass. A pattern with missing sites is kept only
+ * with four members or more and at most a quarter of its sites missing.
+ *
+ * The pattern with the most members wins (then the fewest missing sites, then
+ * the grid), its points are taken out, and the rest are searched again. When a
+ * grid and a circle explain the same points (a square), both are given.
+ *
+ * Every loop follows the order of the points, so an input sorted by position
+ * gives one answer whatever its original order. Serial.
+ *
+ * A **core-private** header (the `lsq_fit.hpp` precedent): nothing installed
+ * names it.
+ */
+
+// System includes
+#include <array>
+#include <cstddef>
+#include <vector>
+
+namespace meshioplusplus::detail {
+
+using PatternPoint = std::array<double, 2>;
+
+/// A rectangular grid, or one row (`mCount[1] == 1`, `mPitch[1] == 0`).
+struct PointGrid {
+    std::array<int, 2> mCount{0, 0};  ///< sites along `mU` and `mV`
+    std::array<double, 2> mPitch{0.0, 0.0};
+    PatternPoint mOrigin{0.0, 0.0};  ///< site (0, 0)
+    PatternPoint mU{1.0, 0.0};       ///< `mV` is `mU` turned by +90 degrees
+    PatternPoint mV{0.0, 1.0};
+};
+
+/// Equally spaced sites on a circle, counter-clockwise from `mPhase`.
+struct PointCircle {
+    int mCount = 0;
+    double mRadius = 0.0;
+    PatternPoint mCentre{0.0, 0.0};
+    double mPhase = 0.0;  ///< the angle of site 0, in `[0, 2 pi / mCount)`
+};
+
+/// A point that is no member but lies nearest a missing site.
+struct PatternOutlier {
+    std::size_t mPoint = 0;
+    std::size_t mSite = 0;
+    double mDistance = 0.0;
+};
+
+/// One pattern. A grid's site `(i, j)` is numbered `i + j * mCount[0]`.
+struct PointPattern {
+    bool mIsGrid = false;
+    bool mIsCircle = false;  ///< with `mIsGrid`: both explain the same points
+    PointGrid mGrid;
+    PointCircle mCircle;
+    std::vector<std::size_t> mMembers;  ///< point indices, by site (the grid's when both)
+    std::vector<std::size_t> mSites;    ///< the site of each member
+    std::vector<std::size_t> mMissing;  ///< sites with no member
+    std::vector<PatternOutlier> mOutliers;
+    double mResidual = 0.0;  ///< the largest distance of a member from its site
+
+    /// The position of a site (the grid's when both).
+    PatternPoint SitePoint(std::size_t Site) const;
+    /// The least distance between two neighbouring sites.
+    double Spacing() const;
+};
+
+/**
+ * @brief The patterns among @p rPoints, best first.
+ * @param Tolerance the largest distance of a member from its site; > 0. A pattern
+ *        whose sites are closer than four times this is not looked for.
+ */
+std::vector<PointPattern> find_point_patterns(const std::vector<PatternPoint>& rPoints,
+                                              double Tolerance);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/point_patterns.hpp =====
 // ===== begin src/cpp/src/detail/polyhedron_groups.hpp =====
 /**
  * @file detail/polyhedron_groups.hpp
@@ -76773,6 +77076,8 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
           "Forbid"}},
         // The scan's support of each face of a fit_cad solid (roadmap 7.7.1).
         {"FaceSupport", {"Scan", "Tolerance", "MeasuredShare", "InferredShare", "HoleData"}},
+        // The holes of a fitted skin and the patterns they make (roadmap 17.5).
+        {"RecognizeHoles", {"Solid", "Tolerance", "AngleTolerance", "Units"}},
         // Segment, fit and build a solid in rounds towards a target (roadmap 7.7.2).
         {"FitCadIterate",
          {"Step", "PartClass", "TargetWithin", "TargetExplained", "SegmentTolerance",
@@ -124939,6 +125244,568 @@ std::string png_encode_rgba(const unsigned char* pRgba, std::size_t Width, std::
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/png_write.cpp =====
+// ===== begin src/cpp/src/detail/point_patterns.cpp =====
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <numbers>
+#include <numeric>
+#include <utility>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+constexpr double kPpPi = std::numbers::pi;
+constexpr std::size_t kPpNeighbours = 8;  // seeds per point
+constexpr std::size_t kPpMaxPitches = 8;  // second pitches tried per seed
+constexpr double kPpMinSpacing = 4.0;  // sites closer than this many tolerances are not told apart
+constexpr double kPpSlack = 1e-6;      // a tie between two unit-vector components
+
+double pp_dist(const PatternPoint& rA, const PatternPoint& rB) {
+    return std::hypot(rA[0] - rB[0], rA[1] - rB[1]);
+}
+
+// A pattern under construction: a model, and the integer site of each member.
+struct PpFit {
+    bool mGrid = true;
+    PointGrid mG;
+    PointCircle mC;
+    struct Member {
+        std::size_t mPoint;
+        int mI, mJ;  // a circle's site is mI
+    };
+    std::vector<Member> mMembers;
+    std::size_t mNumSites = 0;
+
+    std::size_t NumMissing() const { return mNumSites - mMembers.size(); }
+
+    PatternPoint At(int I, int J) const {
+        if (mGrid) {
+            const double s = I * mG.mPitch[0], t = J * mG.mPitch[1];
+            return {mG.mOrigin[0] + s * mG.mU[0] + t * mG.mV[0],
+                    mG.mOrigin[1] + s * mG.mU[1] + t * mG.mV[1]};
+        }
+        const double a = mC.mPhase + 2.0 * kPpPi * I / mC.mCount;
+        return {mC.mCentre[0] + mC.mRadius * std::cos(a), mC.mCentre[1] + mC.mRadius * std::sin(a)};
+    }
+};
+
+// Least squares over the members but `Skip`: a grid's origin, angle and
+// pitches (one pitch for a row), a circle's centre, radius and phase. False
+// when those members do not determine it.
+bool pp_refine(const std::vector<PatternPoint>& rP, PpFit& rFit, std::size_t Skip) {
+    bool row = true;
+    for (const PpFit::Member& m : rFit.mMembers)
+        row = row && m.mJ == rFit.mMembers.front().mJ;
+    const std::size_t n = rFit.mGrid && !row ? 5 : 4;
+    for (int it = 0; it < 6; ++it) {
+        std::vector<double> a(n * n, 0.0), g(n, 0.0);
+        for (std::size_t k = 0; k < rFit.mMembers.size(); ++k) {
+            if (k == Skip)
+                continue;
+            const PpFit::Member& m = rFit.mMembers[k];
+            const PatternPoint at = rFit.At(m.mI, m.mJ);
+            const PatternPoint r{rP[m.mPoint][0] - at[0], rP[m.mPoint][1] - at[1]};
+            double jac[2][5] = {{1.0, 0.0, 0.0, 0.0, 0.0}, {0.0, 1.0, 0.0, 0.0, 0.0}};
+            for (std::size_t c = 0; c < 2; ++c) {
+                if (rFit.mGrid) {
+                    const PointGrid& q = rFit.mG;
+                    // d/d angle: u turns into v, v into -u.
+                    jac[c][2] = m.mI * q.mPitch[0] * q.mV[c] - m.mJ * q.mPitch[1] * q.mU[c];
+                    jac[c][3] = m.mI * q.mU[c];
+                    jac[c][4] = m.mJ * q.mV[c];
+                } else {
+                    const PointCircle& q = rFit.mC;
+                    const double t = q.mPhase + 2.0 * kPpPi * m.mI / q.mCount;
+                    jac[c][2] = c == 0 ? std::cos(t) : std::sin(t);
+                    jac[c][3] = q.mRadius * (c == 0 ? -std::sin(t) : std::cos(t));
+                }
+            }
+            for (std::size_t c = 0; c < 2; ++c)
+                for (std::size_t i = 0; i < n; ++i) {
+                    g[i] += jac[c][i] * r[c];
+                    for (std::size_t j = 0; j <= i; ++j)
+                        a[i * n + j] += jac[c][i] * jac[c][j];
+                }
+        }
+        // Scaled to a unit diagonal, so a rank deficiency shows at any size.
+        std::vector<double> d(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            if (!(a[i * n + i] > 0.0))
+                return false;
+            d[i] = 1.0 / std::sqrt(a[i * n + i]);
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            g[i] *= d[i];
+            for (std::size_t j = 0; j <= i; ++j)
+                a[i * n + j] *= d[i] * d[j];
+        }
+        if (!chol_factor(a, n))
+            return false;
+        for (std::size_t i = 0; i < n; ++i)
+            if (a[i * n + i] < 1e-5)
+                return false;
+        chol_solve(a, n, g.data());
+        for (std::size_t i = 0; i < n; ++i)
+            g[i] *= d[i];
+        if (rFit.mGrid) {
+            PointGrid& q = rFit.mG;
+            q.mOrigin = {q.mOrigin[0] + g[0], q.mOrigin[1] + g[1]};
+            const double t = std::atan2(q.mU[1], q.mU[0]) + g[2];
+            q.mU = {std::cos(t), std::sin(t)};
+            q.mV = {-q.mU[1], q.mU[0]};
+            q.mPitch[0] += g[3];
+            if (n == 5)
+                q.mPitch[1] += g[4];
+            if (!(q.mPitch[0] > 0.0) || (n == 5 && !(q.mPitch[1] > 0.0)))
+                return false;
+        } else {
+            PointCircle& q = rFit.mC;
+            q.mCentre = {q.mCentre[0] + g[0], q.mCentre[1] + g[1]};
+            q.mRadius += g[2];
+            q.mPhase += g[3];
+            if (!(q.mRadius > 0.0))
+                return false;
+        }
+    }
+    return true;
+}
+
+// Give every point within `Tol` of a site that site (the nearest point when two
+// want one), sites up to `Reach` steps from the seed.
+void pp_assign(const std::vector<PatternPoint>& rP, const std::vector<std::size_t>& rFree,
+               PpFit& rFit, double Tol, int Reach) {
+    struct Claim {
+        int mJ, mI;
+        double mDist;
+        std::size_t mPoint;
+    };
+    std::vector<Claim> claims;
+    for (std::size_t p : rFree) {
+        int i = 0, j = 0;
+        if (rFit.mGrid) {
+            const PointGrid& q = rFit.mG;
+            const PatternPoint d{rP[p][0] - q.mOrigin[0], rP[p][1] - q.mOrigin[1]};
+            const double s = (d[0] * q.mU[0] + d[1] * q.mU[1]) / q.mPitch[0];
+            const double t =
+                q.mPitch[1] > 0.0 ? (d[0] * q.mV[0] + d[1] * q.mV[1]) / q.mPitch[1] : 0.0;
+            if (!(std::fabs(s) <= Reach + 0.5 && std::fabs(t) <= Reach + 0.5))
+                continue;
+            i = static_cast<int>(std::lround(s));
+            j = static_cast<int>(std::lround(t));
+        } else {
+            const PointCircle& q = rFit.mC;
+            const double t =
+                std::atan2(rP[p][1] - q.mCentre[1], rP[p][0] - q.mCentre[0]) - q.mPhase;
+            const long k = std::lround(t / (2.0 * kPpPi) * q.mCount);
+            i = static_cast<int>(((k % q.mCount) + q.mCount) % q.mCount);
+        }
+        const double dist = pp_dist(rP[p], rFit.At(i, j));
+        if (dist <= Tol)
+            claims.push_back({j, i, dist, p});
+    }
+    std::stable_sort(claims.begin(), claims.end(), [](const Claim& rA, const Claim& rB) {
+        return rA.mJ != rB.mJ   ? rA.mJ < rB.mJ
+               : rA.mI != rB.mI ? rA.mI < rB.mI
+                                : rA.mDist < rB.mDist;
+    });
+    rFit.mMembers.clear();
+    for (const Claim& c : claims)
+        if (rFit.mMembers.empty() || rFit.mMembers.back().mI != c.mI ||
+            rFit.mMembers.back().mJ != c.mJ)
+            rFit.mMembers.push_back({c.mPoint, c.mI, c.mJ});
+}
+
+// Drop the member furthest from its site in the pattern the others make, until
+// every one is within `Tol`, then refit; false when too few are left.
+bool pp_prune(const std::vector<PatternPoint>& rP, PpFit& rFit, double Tol) {
+    while (rFit.mMembers.size() >= 3) {
+        if (!pp_refine(rP, rFit, rFit.mMembers.size()))
+            return false;
+        double worst = 0.0;
+        std::size_t at = 0;
+        for (std::size_t k = 0; k < rFit.mMembers.size(); ++k) {
+            const PpFit::Member& m = rFit.mMembers[k];
+            PpFit others = rFit;
+            const PpFit& r_from = pp_refine(rP, others, k) ? others : rFit;
+            const double d = pp_dist(rP[m.mPoint], r_from.At(m.mI, m.mJ));
+            if (d > worst) {
+                worst = d;
+                at = k;
+            }
+        }
+        if (worst <= Tol)
+            return true;
+        rFit.mMembers.erase(rFit.mMembers.begin() + static_cast<std::ptrdiff_t>(at));
+    }
+    return false;
+}
+
+// Number a grid's sites from 0 in steps with no common divisor, and count
+// them; false when what is left is no pattern.
+bool pp_normalise_grid(PpFit& rFit) {
+    int lo[2] = {rFit.mMembers.front().mI, rFit.mMembers.front().mJ};
+    int hi[2] = {lo[0], lo[1]};
+    for (const PpFit::Member& m : rFit.mMembers) {
+        lo[0] = std::min(lo[0], m.mI);
+        hi[0] = std::max(hi[0], m.mI);
+        lo[1] = std::min(lo[1], m.mJ);
+        hi[1] = std::max(hi[1], m.mJ);
+    }
+    int step[2] = {0, 0};
+    for (const PpFit::Member& m : rFit.mMembers) {
+        step[0] = std::gcd(step[0], m.mI - lo[0]);
+        step[1] = std::gcd(step[1], m.mJ - lo[1]);
+    }
+    if (step[0] == 0)
+        return false;  // all in one column: the row along v is another candidate
+    rFit.mG.mOrigin = rFit.At(lo[0], lo[1]);
+    for (PpFit::Member& m : rFit.mMembers) {
+        m.mI = (m.mI - lo[0]) / step[0];
+        m.mJ = step[1] > 0 ? (m.mJ - lo[1]) / step[1] : 0;
+    }
+    rFit.mG.mPitch[0] *= step[0];
+    rFit.mG.mPitch[1] *= step[1];
+    rFit.mG.mCount[0] = (hi[0] - lo[0]) / step[0] + 1;
+    rFit.mG.mCount[1] = step[1] > 0 ? (hi[1] - lo[1]) / step[1] + 1 : 1;
+    rFit.mNumSites =
+        static_cast<std::size_t>(rFit.mG.mCount[0]) * static_cast<std::size_t>(rFit.mG.mCount[1]);
+    return rFit.mG.mCount[0] >= 2 && (rFit.mG.mCount[1] >= 2 || rFit.mG.mCount[0] >= 3);
+}
+
+// Whether the members are enough evidence for the sites.
+bool pp_supported(const PpFit& rFit) {
+    const std::size_t missing = rFit.NumMissing();
+    return rFit.mMembers.size() >= 3 &&
+           (missing == 0 || (rFit.mMembers.size() >= 4 && 4 * missing <= rFit.mNumSites));
+}
+
+// Whether `rA` explains more than `rB`.
+bool pp_better(const PpFit& rA, const PpFit& rB) {
+    if (rA.mMembers.size() != rB.mMembers.size())
+        return rA.mMembers.size() > rB.mMembers.size();
+    return rA.NumMissing() < rB.NumMissing();
+}
+
+// Each free point's nearest free neighbours, nearest first.
+std::vector<std::vector<std::size_t>> pp_neighbours(const std::vector<PatternPoint>& rP,
+                                                    const std::vector<std::size_t>& rFree) {
+    std::vector<std::vector<std::size_t>> out(rFree.size());
+    std::vector<std::pair<double, std::size_t>> near;
+    for (std::size_t i = 0; i < rFree.size(); ++i) {
+        near.clear();
+        for (std::size_t q : rFree)
+            if (q != rFree[i])
+                near.emplace_back(pp_dist(rP[rFree[i]], rP[q]), q);
+        const std::size_t k = std::min(kPpNeighbours, near.size());
+        std::partial_sort(near.begin(), near.begin() + static_cast<std::ptrdiff_t>(k), near.end());
+        for (std::size_t j = 0; j < k; ++j)
+            out[i].push_back(near[j].second);
+    }
+    return out;
+}
+
+// The second pitches worth trying beside a seed row: the distinct offsets of
+// the points that sit over one of its sites, least first; and none at all.
+std::vector<double> pp_second_pitches(const std::vector<PatternPoint>& rP,
+                                      const std::vector<std::size_t>& rFree, const PointGrid& rG,
+                                      double Tol) {
+    std::vector<double> t;
+    for (std::size_t p : rFree) {
+        const PatternPoint d{rP[p][0] - rG.mOrigin[0], rP[p][1] - rG.mOrigin[1]};
+        const double s = d[0] * rG.mU[0] + d[1] * rG.mU[1];
+        const double off = std::fabs(d[0] * rG.mV[0] + d[1] * rG.mV[1]);
+        if (off > kPpMinSpacing * Tol && std::fabs(s) <= 1.5 * rG.mPitch[0] &&
+            std::fabs(s - std::round(s / rG.mPitch[0]) * rG.mPitch[0]) <= 2.0 * Tol)
+            t.push_back(off);
+    }
+    std::sort(t.begin(), t.end());
+    std::vector<double> out{0.0};
+    for (double v : t)
+        if (v - out.back() > 2.0 * Tol && out.size() <= kPpMaxPitches)
+            out.push_back(v);
+    return out;
+}
+
+// The best grid or row among the free points.
+bool pp_best_grid(const std::vector<PatternPoint>& rP, const std::vector<std::size_t>& rFree,
+                  const std::vector<std::vector<std::size_t>>& rNear, double Tol, PpFit& rBest) {
+    bool found = false;
+    for (std::size_t a = 0; a < rFree.size(); ++a)
+        for (std::size_t b : rNear[a]) {
+            const PatternPoint& p = rP[rFree[a]];
+            const double len = pp_dist(p, rP[b]);
+            if (!(len > kPpMinSpacing * Tol))
+                continue;
+            PpFit seed;
+            seed.mG.mOrigin = p;
+            seed.mG.mU = {(rP[b][0] - p[0]) / len, (rP[b][1] - p[1]) / len};
+            seed.mG.mV = {-seed.mG.mU[1], seed.mG.mU[0]};
+            seed.mG.mPitch = {len, 0.0};
+            for (double pitch : pp_second_pitches(rP, rFree, seed.mG, Tol)) {
+                PpFit fit = seed;
+                fit.mG.mPitch[1] = pitch;
+                // Grown ring by ring: a pitch read off one pair is only good
+                // for the sites beside it.
+                const int far = static_cast<int>(rFree.size());
+                bool ok = true;
+                for (int reach = 1;; reach = std::min(2 * reach, far)) {
+                    pp_assign(rP, rFree, fit, Tol, reach);
+                    if (fit.mMembers.size() >= 3)
+                        ok = pp_refine(rP, fit, fit.mMembers.size());
+                    if (!ok || reach >= far)
+                        break;
+                }
+                if (!ok || fit.mMembers.size() < 3 ||
+                    (found && fit.mMembers.size() < rBest.mMembers.size()))
+                    continue;
+                // Pruning costs a refit per member: not for a lattice that
+                // already has as many empty sites as the best.
+                if (found && fit.mMembers.size() == rBest.mMembers.size()) {
+                    PpFit sites = fit;
+                    if (!pp_normalise_grid(sites) || !pp_better(sites, rBest))
+                        continue;
+                }
+                if (!pp_prune(rP, fit, Tol) || !pp_normalise_grid(fit) || !pp_supported(fit) ||
+                    !pp_refine(rP, fit, fit.mMembers.size()))
+                    continue;
+                if (!found || pp_better(fit, rBest)) {
+                    rBest = fit;
+                    found = true;
+                    if (fit.mMembers.size() == rFree.size() && fit.NumMissing() == 0)
+                        return true;
+                }
+            }
+        }
+    return found;
+}
+
+// The circle through three points; false when they are (nearly) in line.
+bool pp_circumcircle(const PatternPoint& rA, const PatternPoint& rB, const PatternPoint& rC,
+                     PointCircle& rOut) {
+    const double bx = rB[0] - rA[0], by = rB[1] - rA[1];
+    const double cx = rC[0] - rA[0], cy = rC[1] - rA[1];
+    const double b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+    const double det = 2.0 * (bx * cy - by * cx);
+    if (!(std::fabs(det) > 1e-6 * std::sqrt(b2 * c2)))
+        return false;
+    const double ux = (cy * b2 - by * c2) / det, uy = (bx * c2 - cx * b2) / det;
+    rOut.mCentre = {rA[0] + ux, rA[1] + uy};
+    rOut.mRadius = std::hypot(ux, uy);
+    return true;
+}
+
+// The best equally spaced circle among the free points.
+bool pp_best_circle(const std::vector<PatternPoint>& rP, const std::vector<std::size_t>& rFree,
+                    const std::vector<std::vector<std::size_t>>& rNear, double Tol, PpFit& rBest) {
+    bool found = false;
+    std::vector<std::size_t> on;
+    for (std::size_t a = 0; a < rFree.size(); ++a)
+        for (std::size_t b = 0; b < rNear[a].size(); ++b)
+            for (std::size_t c = b + 1; c < rNear[a].size(); ++c) {
+                PpFit seed;
+                seed.mGrid = false;
+                const PatternPoint& p = rP[rFree[a]];
+                if (!pp_circumcircle(p, rP[rNear[a][b]], rP[rNear[a][c]], seed.mC))
+                    continue;
+                // A circle read off three neighbours is loose further round.
+                on.clear();
+                for (std::size_t q : rFree)
+                    if (std::fabs(pp_dist(rP[q], seed.mC.mCentre) - seed.mC.mRadius) <= 4.0 * Tol)
+                        on.push_back(q);
+                if (on.size() < 3 || (found && on.size() < rBest.mMembers.size()))
+                    continue;
+                seed.mC.mPhase = std::atan2(p[1] - seed.mC.mCentre[1], p[0] - seed.mC.mCentre[0]);
+                PpFit pick = seed;
+                for (int n = 3; 3 * static_cast<std::size_t>(n) <= 4 * on.size(); ++n) {
+                    if (2.0 * seed.mC.mRadius * std::sin(kPpPi / n) <= kPpMinSpacing * Tol)
+                        break;
+                    PpFit fit = seed;
+                    fit.mC.mCount = n;
+                    fit.mNumSites = static_cast<std::size_t>(n);
+                    pp_assign(rP, on, fit, 4.0 * Tol, 0);
+                    if (fit.mMembers.size() > pick.mMembers.size())
+                        pick = fit;
+                }
+                if (pick.mMembers.size() < 3 || !pp_refine(rP, pick, pick.mMembers.size()))
+                    continue;
+                pp_assign(rP, rFree, pick, Tol, 0);
+                if (found && pick.mMembers.size() < rBest.mMembers.size())
+                    continue;
+                if (!pp_prune(rP, pick, Tol) || !pp_supported(pick))
+                    continue;
+                if (!found || pp_better(pick, rBest)) {
+                    rBest = pick;
+                    found = true;
+                    if (pick.mMembers.size() == rFree.size() && pick.NumMissing() == 0)
+                        return true;
+                }
+            }
+    return found;
+}
+
+// The grid named one way whatever seed found it: `u` along the longer count,
+// then the larger pitch, then the first axis; `u` pointing along that axis; and
+// site (0, 0) the corner that follows.
+void pp_canonical_grid(PpFit& rFit, double Tol) {
+    PointGrid& g = rFit.mG;
+    bool swap = false;
+    if (g.mCount[1] > 1) {
+        if (g.mCount[0] != g.mCount[1])
+            swap = g.mCount[1] > g.mCount[0];
+        else if (std::fabs(g.mPitch[0] - g.mPitch[1]) > Tol)
+            swap = g.mPitch[1] > g.mPitch[0];
+        else
+            swap = std::fabs(g.mV[0]) > std::fabs(g.mU[0]) + kPpSlack;
+    }
+    // A quarter turn: the new u is v, and the new v is -u.
+    const auto flip = [&](bool Quarter) {
+        const int nu = g.mCount[0], nv = g.mCount[1];
+        const PatternPoint corner = Quarter ? rFit.At(nu - 1, 0) : rFit.At(nu - 1, nv - 1);
+        for (PpFit::Member& m : rFit.mMembers) {
+            const int i = m.mI, j = m.mJ;
+            m.mI = Quarter ? j : nu - 1 - i;
+            m.mJ = Quarter ? nu - 1 - i : nv - 1 - j;
+        }
+        g.mOrigin = corner;
+        const PatternPoint u = g.mU;
+        g.mU = Quarter ? g.mV : PatternPoint{-u[0], -u[1]};
+        g.mV = {-g.mU[1], g.mU[0]};
+        if (Quarter) {
+            std::swap(g.mCount[0], g.mCount[1]);
+            std::swap(g.mPitch[0], g.mPitch[1]);
+        }
+    };
+    if (swap)
+        flip(true);
+    if (g.mU[0] < -kPpSlack || (std::fabs(g.mU[0]) <= kPpSlack && g.mU[1] < 0.0))
+        flip(false);
+}
+
+// Site 0 the first at or after the first axis, counter-clockwise.
+void pp_canonical_circle(PpFit& rFit, double Tol) {
+    PointCircle& c = rFit.mC;
+    const double step = 2.0 * kPpPi / c.mCount;
+    const double slack = std::min(0.25 * step, Tol / c.mRadius);
+    const int turns = static_cast<int>(std::floor((c.mPhase + slack) / step));
+    c.mPhase -= turns * step;
+    for (PpFit::Member& m : rFit.mMembers)
+        m.mI = (((m.mI + turns) % c.mCount) + c.mCount) % c.mCount;
+}
+
+std::vector<std::size_t> pp_member_set(const PpFit& rFit) {
+    std::vector<std::size_t> out;
+    out.reserve(rFit.mMembers.size());
+    for (const PpFit::Member& m : rFit.mMembers)
+        out.push_back(m.mPoint);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+// The winning fit as a pattern: members by site, the empty sites, and the
+// free points beside them.
+PointPattern pp_report(const std::vector<PatternPoint>& rP, const std::vector<std::size_t>& rFree,
+                       const PpFit& rFit) {
+    PointPattern out;
+    out.mIsGrid = rFit.mGrid;
+    out.mIsCircle = !rFit.mGrid;
+    out.mGrid = rFit.mG;
+    out.mCircle = rFit.mC;
+    std::vector<std::pair<std::size_t, std::size_t>> at;
+    std::vector<char> taken(rFit.mNumSites, 0);
+    for (const PpFit::Member& m : rFit.mMembers) {
+        const std::size_t site = static_cast<std::size_t>(m.mI) +
+                                 static_cast<std::size_t>(m.mJ) *
+                                     static_cast<std::size_t>(rFit.mGrid ? rFit.mG.mCount[0] : 0);
+        at.emplace_back(site, m.mPoint);
+        taken[site] = 1;
+        out.mResidual = std::max(out.mResidual, pp_dist(rP[m.mPoint], rFit.At(m.mI, m.mJ)));
+    }
+    std::sort(at.begin(), at.end());
+    for (const auto& r_m : at) {
+        out.mSites.push_back(r_m.first);
+        out.mMembers.push_back(r_m.second);
+    }
+    for (std::size_t s = 0; s < taken.size(); ++s)
+        if (!taken[s])
+            out.mMissing.push_back(s);
+    const std::vector<std::size_t> members = pp_member_set(rFit);
+    for (std::size_t p : rFree) {
+        if (out.mMissing.empty() || std::binary_search(members.begin(), members.end(), p))
+            continue;
+        PatternOutlier o{p, 0, 0.5 * out.Spacing()};
+        bool near = false;
+        for (std::size_t s : out.mMissing) {
+            const double d = pp_dist(rP[p], out.SitePoint(s));
+            if (d < o.mDistance) {
+                o.mDistance = d;
+                o.mSite = s;
+                near = true;
+            }
+        }
+        if (near)
+            out.mOutliers.push_back(o);
+    }
+    return out;
+}
+
+}  // namespace
+
+PatternPoint PointPattern::SitePoint(std::size_t Site) const {
+    PpFit f;
+    f.mGrid = mIsGrid;
+    f.mG = mGrid;
+    f.mC = mCircle;
+    if (!mIsGrid)
+        return f.At(static_cast<int>(Site), 0);
+    const std::size_t n = static_cast<std::size_t>(mGrid.mCount[0]);
+    return f.At(static_cast<int>(Site % n), static_cast<int>(Site / n));
+}
+
+double PointPattern::Spacing() const {
+    if (!mIsGrid)
+        return 2.0 * mCircle.mRadius * std::sin(kPpPi / mCircle.mCount);
+    return mGrid.mCount[1] > 1 ? std::min(mGrid.mPitch[0], mGrid.mPitch[1]) : mGrid.mPitch[0];
+}
+
+std::vector<PointPattern> find_point_patterns(const std::vector<PatternPoint>& rPoints,
+                                              double Tolerance) {
+    std::vector<PointPattern> out;
+    std::vector<std::size_t> free(rPoints.size());
+    std::iota(free.begin(), free.end(), std::size_t{0});
+    while (free.size() >= 3) {
+        const std::vector<std::vector<std::size_t>> near = pp_neighbours(rPoints, free);
+        PpFit grid, circle;
+        const bool has_grid = pp_best_grid(rPoints, free, near, Tolerance, grid);
+        const bool has_circle = pp_best_circle(rPoints, free, near, Tolerance, circle);
+        if (!has_grid && !has_circle)
+            break;
+        if (has_grid)
+            pp_canonical_grid(grid, Tolerance);
+        if (has_circle)
+            pp_canonical_circle(circle, Tolerance);
+        const bool take_grid = has_grid && !(has_circle && pp_better(circle, grid));
+        PointPattern p = pp_report(rPoints, free, take_grid ? grid : circle);
+        const std::vector<std::size_t> members = pp_member_set(take_grid ? grid : circle);
+        if (has_grid && has_circle && pp_member_set(grid) == pp_member_set(circle)) {
+            p.mIsGrid = p.mIsCircle = true;
+            p.mGrid = grid.mG;
+            p.mCircle = circle.mC;
+        }
+        out.push_back(std::move(p));
+        std::vector<std::size_t> rest;
+        std::set_difference(free.begin(), free.end(), members.begin(), members.end(),
+                            std::back_inserter(rest));
+        free.swap(rest);
+    }
+    return out;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/point_patterns.cpp =====
 // ===== begin src/cpp/src/detail/polyhedron.cpp =====
 #include <algorithm>
 #include <cmath>
@@ -317239,6 +318106,22 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
                         {"ShareWithin", r.mShareWithin}});
         return std::move(r.mMesh);
     }
+    if (op == "RecognizeHoles") {
+        RecognizeHolesOptions o;
+        o.mTolerance = pipe_number(rStep, "Tolerance", 0.0);
+        o.mAngleToleranceDeg = pipe_number(rStep, "AngleTolerance", 1.0);
+        o.mUnits = pipe_text(rStep, "Units", "");
+        const std::string solid_path = pipe_text(rStep, "Solid", "");
+        RecognizeHolesResult r = solid_path.empty()
+                                     ? recognize_holes(mesh, o)
+                                     : recognize_holes(mesh, pipe_read_extra(solid_path), o);
+        pipe_push_step(rReport, rStep,
+                       {{"NumHoles", static_cast<double>(r.mHoles.size())},
+                        {"NumClassified", static_cast<double>(r.mNumClassified)},
+                        {"NumPatterns", static_cast<double>(r.mPatterns.size())},
+                        {"NumBosses", static_cast<double>(r.mNumBosses)}});
+        return std::move(r.mMesh);
+    }
     if (op == "FitCadIterate") {
         FitCadIterateOptions o;
         o.mPartClass = fit_cad_part_class_from_name(pipe_text(rStep, "PartClass", "any"));
@@ -325265,6 +326148,1098 @@ std::string quality_gate_summary(const QualityGateResult& rResult) {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/quality_gate.cpp =====
+// ===== begin src/cpp/src/operations/recognize_holes.cpp =====
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <numbers>
+#include <numeric>
+#include <set>
+#include <stdexcept>
+#include <unordered_map>
+#include <utility>
+
+// Project includes
+
+namespace meshioplusplus {
+
+namespace {
+
+using detail::Vec3;
+
+constexpr double kRhPi = std::numbers::pi;
+constexpr std::size_t kRhParams = 10;
+// The most holes one pattern search takes: it tries every hole's neighbours.
+constexpr std::size_t kRhMaxGroup = 256;
+// Two components of a unit vector this close are tied.
+constexpr double kRhSlack = 1e-6;
+
+[[noreturn]] void rh_fail(const std::string& rWhy) {
+    throw std::invalid_argument("meshio++: recognize_holes: " + rWhy);
+}
+
+// One fitted patch, by row of the `fit:patch_*` table.
+struct RhPatch {
+    std::int64_t mLabel = -1;
+    std::int64_t mType = 0;  // 0 when unfitted, or its parameters are not finite
+    std::array<double, kRhParams> mParams{};
+    bool mDemoted = false;
+    int mSupport = -1;                 // the worst HoleSupport of its faces
+    std::vector<std::int64_t> mFaces;  // ascending
+
+    Vec3 Point() const { return {mParams[0], mParams[1], mParams[2]}; }
+    Vec3 Axis() const { return detail::vec3_normalize(Vec3{mParams[3], mParams[4], mParams[5]}); }
+};
+
+// A connected piece of one patch. A label normally has one; a hand-made or
+// merged labelling may give two holes the same.
+struct RhRegion {
+    std::size_t mPatch = 0;
+    std::vector<std::size_t> mFacets;
+    double mArea = 0.0;
+    Vec3 mNormal{0.0, 0.0, 0.0};  // area-weighted, out of the material
+};
+
+// A closed run of a wall's boundary that goes once round its axis.
+struct RhRim {
+    double mHeight = 0.0;               // along the wall's axis, from its point
+    std::set<std::size_t> mNeighbours;  // the regions across it
+};
+
+// What lies at one end of a wall.
+enum class RhEnd { Bad, Opening, Floor, Step };
+
+// A cylinder with material on one side: one or more touching regions.
+struct RhWall {
+    std::vector<std::size_t> mRegions;
+    Vec3 mPoint{0.0, 0.0, 0.0};
+    Vec3 mAxis{0.0, 0.0, 1.0};
+    double mRadius = 0.0;
+    double mResidual = 0.0;
+    double mLow = 0.0, mHigh = 0.0;  // its extent along the axis
+    bool mHole = false;
+    HoleReason mReason = HoleReason::None;
+    std::array<RhRim, 2> mRims;  // the lower one first
+    std::array<RhEnd, 2> mEnds{RhEnd::Bad, RhEnd::Bad};
+    std::array<std::size_t, 2> mNext{0, 0};    // the wall across a Step
+    std::array<std::size_t, 2> mPlanes{0, 0};  // the plane group at each end
+
+    Vec3 At(double Height) const {
+        return detail::vec3_add(mPoint, detail::vec3_scale(mAxis, Height));
+    }
+    double Depth() const { return mRims[1].mHeight - mRims[0].mHeight; }
+};
+
+// Coplanar plane regions that touch, and what else they touch.
+struct RhPlaneGroup {
+    std::vector<std::size_t> mRegions;
+    std::set<std::size_t> mRims;  // 2 * wall + end
+    bool mOther = false;          // an edge shared with anything but a rim
+};
+
+// The first of the components of `rV` within the slack of the largest, so that
+// rounding does not choose between two equal ones.
+std::size_t rh_main_axis(const Vec3& rV) {
+    const double most = std::max({std::fabs(rV[0]), std::fabs(rV[1]), std::fabs(rV[2])});
+    for (std::size_t k = 0; k < 2; ++k)
+        if (std::fabs(rV[k]) >= most - kRhSlack)
+            return k;
+    return 2;
+}
+
+// Two unit vectors spanning the plane across `rAxis`, right-handed with it: the
+// first the projection of the coordinate axis furthest from it.
+std::pair<Vec3, Vec3> rh_frame(const Vec3& rAxis) {
+    const double least = std::min({std::fabs(rAxis[0]), std::fabs(rAxis[1]), std::fabs(rAxis[2])});
+    std::size_t k = 0;
+    while (std::fabs(rAxis[k]) > least + kRhSlack)
+        ++k;
+    Vec3 e{0.0, 0.0, 0.0};
+    e[k] = 1.0;
+    const Vec3 u = detail::vec3_normalize(
+        detail::vec3_sub(e, detail::vec3_scale(rAxis, detail::vec3_dot(e, rAxis))));
+    return {u, detail::vec3_cross(rAxis, u)};
+}
+
+// Points ordered by x, then y, then z, positions within the tolerance of each
+// other counting as equal, so rounding and the input order do not matter.
+void rh_position_order(const std::vector<Vec3>& rPts, double Tol, std::size_t Axis,
+                       std::vector<std::size_t>::iterator Begin,
+                       std::vector<std::size_t>::iterator End) {
+    std::stable_sort(Begin, End,
+                     [&](std::size_t A, std::size_t B) { return rPts[A][Axis] < rPts[B][Axis]; });
+    if (Axis == 2)
+        return;
+    for (auto from = Begin; from != End;) {
+        auto to = from + 1;
+        while (to != End && rPts[*to][Axis] - rPts[*(to - 1)][Axis] <= Tol)
+            ++to;
+        rh_position_order(rPts, Tol, Axis + 1, from, to);
+        from = to;
+    }
+}
+
+// The whole recognition, stage by stage.
+class RhRun {
+public:
+    RhRun(const Mesh& rSkin, const Mesh* pSolid, const RecognizeHolesOptions& rOptions)
+        : mrSkin(rSkin), mrOptions(rOptions) {
+        for (const double v : {rOptions.mTolerance, rOptions.mAngleToleranceDeg})
+            if (!std::isfinite(v))
+                rh_fail("a tolerance is not finite");
+        if (rOptions.mAngleToleranceDeg < 0.0 || rOptions.mAngleToleranceDeg > 45.0)
+            rh_fail("angle_tolerance is 0 to 45 degrees");
+        ReadPatches();
+        ReadFacets();
+        SetTolerance();
+        ReadSolid(pSolid);
+        MakeRegions();
+    }
+
+    RecognizeHolesResult Run() {
+        MakeWalls();
+        for (std::size_t w = 0; w < mWalls.size(); ++w)
+            if (mWalls[w].mHole && mWalls[w].mReason == HoleReason::None)
+                TraceRims(w);
+        MakePlaneGroups();
+        for (std::size_t w = 0; w < mWalls.size(); ++w)
+            if (mWalls[w].mHole && mWalls[w].mReason == HoleReason::None)
+                ReadEnds(w);
+        MakeHoles();
+        MakePatterns();
+        WriteData();
+        mResult.mTolerance = mTol;
+        mResult.mUnits = mrOptions.mUnits;
+        return std::move(mResult);
+    }
+
+private:
+    void ReadPatches();
+    void ReadFacets();
+    void SetTolerance();
+    void ReadSolid(const Mesh* pSolid);
+    void MakeRegions();
+    void MakeWalls();
+    void MeasureWall(RhWall& rWall) const;
+    void TraceRims(std::size_t W);
+    void MakePlaneGroups();
+    void ReadEnds(std::size_t W);
+    RhEnd ReadEnd(std::size_t W, std::size_t End);
+    void MakeHoles();
+    RecognizedHole MakeHole(std::vector<std::size_t> Chain, std::vector<std::size_t>& rRegions);
+    void MakePatterns();
+    void AddPatterns(const std::vector<std::size_t>& rGroup);
+    void WriteData();
+
+    const RhPatch& PatchOf(std::size_t Region) const { return mPatches[mRegions[Region].mPatch]; }
+    // Whether two directions agree, up to sign: within the angle tolerance, or
+    // closer than the distance tolerance can tell over `Length`.
+    bool Parallel(const Vec3& rA, const Vec3& rB, double Length) const {
+        const double sine = detail::vec3_norm(detail::vec3_cross(rA, rB));
+        return sine <= std::sin(mrOptions.mAngleToleranceDeg * kRhPi / 180.0) ||
+               sine * Length <= mTol;
+    }
+    double AxisDistance(const Vec3& rPoint, const Vec3& rOn, const Vec3& rAxis) const {
+        return detail::vec3_norm(detail::vec3_cross(detail::vec3_sub(rPoint, rOn), rAxis));
+    }
+    Vec3 PointAt(std::int64_t V) const {
+        const auto v = 3 * static_cast<std::size_t>(V);
+        return {mXyz[v], mXyz[v + 1], mXyz[v + 2]};
+    }
+
+    const Mesh& mrSkin;
+    const RecognizeHolesOptions& mrOptions;
+    double mTol = 0.0;
+    std::vector<RhPatch> mPatches;
+    std::unordered_map<std::int64_t, std::size_t> mPatchOfLabel;
+    double mLargestPatchTolerance = 0.0;
+
+    std::vector<double> mXyz;
+    detail::SurfaceRings mRings;
+    std::vector<Vec3> mNormal;  // per facet: twice its area, out of the material
+    detail::EdgeUseTable<std::int64_t> mEdges;
+    std::vector<std::int64_t> mFacetPatch;  // per facet: its patch, or -1
+
+    std::vector<RhRegion> mRegions;
+    std::vector<std::int64_t> mRegionOf;  // per facet, or -1
+    std::vector<RhWall> mWalls;
+    std::vector<std::int64_t> mWallOf;                        // per region, or -1
+    std::unordered_map<std::size_t, std::size_t> mRimOfEdge;  // edge -> 2 * wall + end
+    std::vector<RhPlaneGroup> mPlanes;
+    std::vector<std::int64_t> mPlaneOf;  // per region, or -1
+    std::vector<std::vector<std::size_t>> mHoleRegions;
+    RecognizeHolesResult mResult;
+};
+
+void RhRun::ReadPatches() {
+    for (const char* name :
+         {"fit:patch_id", "fit:patch_type", "fit:patch_params", "fit:patch_tolerance"})
+        if (!mrSkin.HasFieldData(name))
+            rh_fail(std::string("the mesh has no '") + name +
+                    "' field data (run fit_primitives first)");
+    if (!mrSkin.HasCellData(kSegmentPatchName))
+        rh_fail("the mesh has no segment:patch cell data (run segment first)");
+    const NDArray& ids = mrSkin.FieldData("fit:patch_id");
+    const NDArray& types = mrSkin.FieldData("fit:patch_type");
+    const NDArray& params = mrSkin.FieldData("fit:patch_params");
+    const NDArray& tols = mrSkin.FieldData("fit:patch_tolerance");
+    const std::size_t n = ids.Size();
+    if (types.Size() != n || tols.Size() != n || params.Size() != n * kRhParams)
+        rh_fail("the fit:patch_* arrays disagree on the number of patches");
+    mPatches.resize(n);
+    for (std::size_t r = 0; r < n; ++r) {
+        RhPatch& p = mPatches[r];
+        p.mLabel = detail::read_int(ids, r);
+        p.mType = detail::read_int(types, r);
+        for (std::size_t k = 0; k < kRhParams; ++k) {
+            p.mParams[k] = detail::read_double(params, r * kRhParams + k);
+            if (!std::isfinite(p.mParams[k]))
+                p.mType = 0;
+        }
+        mPatchOfLabel.emplace(p.mLabel, r);
+        const double tol = detail::read_double(tols, r);
+        if (p.mType != 0 && std::isfinite(tol))
+            mLargestPatchTolerance = std::max(mLargestPatchTolerance, tol);
+    }
+}
+
+void RhRun::ReadFacets() {
+    const std::vector<std::int64_t> bases = detail::block_bases(mrSkin);
+    const auto cells = static_cast<std::size_t>(detail::total_cells(bases));
+    mRings = detail::surface_rings(mrSkin, std::vector<std::uint8_t>(cells, 1),
+                                   "meshio++: recognize_holes: ");
+    mXyz = detail::surface_xyz(mrSkin);
+    std::vector<std::int64_t> patch(cells, -1);
+    for (std::size_t b = 0; b < mrSkin.NumCellBlocks(); ++b) {
+        const NDArray& a = mrSkin.CellData(kSegmentPatchName, b);
+        const std::size_t nc = mrSkin.Cells(b).NumCells();
+        if (a.Size() != nc)
+            rh_fail("cell data 'segment:patch' must hold one label per cell");
+        for (std::size_t c = 0; c < nc; ++c) {
+            const auto it = mPatchOfLabel.find(detail::read_int(a, c));
+            if (it != mPatchOfLabel.end())
+                patch[static_cast<std::size_t>(bases[b]) + c] =
+                    static_cast<std::int64_t>(it->second);
+        }
+    }
+    const std::size_t nf = mRings.NumFaces();
+    mNormal.assign(nf, Vec3{0.0, 0.0, 0.0});
+    mFacetPatch.assign(nf, -1);
+    mEdges.Reserve(mRings.mNodes.size());
+    double volume = 0.0;
+    for (std::size_t f = 0; f < nf; ++f) {
+        mFacetPatch[f] = patch[static_cast<std::size_t>(mRings.mCell[f])];
+        const auto b = static_cast<std::size_t>(mRings.mStart[f]);
+        const auto e = static_cast<std::size_t>(mRings.mStart[f + 1]);
+        const Vec3 p0 = PointAt(mRings.mNodes[b]);
+        for (std::size_t k = b; k < e; ++k) {
+            const std::int64_t u = mRings.mNodes[k], v = mRings.mNodes[k + 1 < e ? k + 1 : b];
+            mEdges.Add(u, v, static_cast<std::int64_t>(f));
+            const Vec3 pu = detail::vec3_sub(PointAt(u), p0), pv = detail::vec3_sub(PointAt(v), p0);
+            mNormal[f] = detail::vec3_add(mNormal[f], detail::vec3_cross(pu, pv));
+        }
+        volume += detail::vec3_dot(p0, mNormal[f]);
+    }
+    mEdges.Build();
+    // A closed skin wound inside out: its normals are turned round.
+    bool closed = nf > 0;
+    for (std::size_t e = 0; e < mEdges.NumEdges() && closed; ++e)
+        closed = mEdges.Count(e) == 2;
+    if (closed && volume < 0.0)
+        for (Vec3& n : mNormal)
+            n = detail::vec3_scale(n, -1.0);
+}
+
+void RhRun::SetTolerance() {
+    mTol = mrOptions.mTolerance;
+    if (!(mTol > 0.0))
+        mTol = 3.0 * mLargestPatchTolerance;
+    if (mTol > 0.0)
+        return;
+    std::vector<Vec3> pts(mXyz.size() / 3);
+    for (std::size_t i = 0; i < pts.size(); ++i)
+        pts[i] = PointAt(static_cast<std::int64_t>(i));
+    if (!pts.empty())
+        mTol = 1e-3 * detail::BoundingBoxUtils::Diagonal(detail::BoundingBoxUtils::FromPoints(pts));
+    if (!(mTol > 0.0))
+        rh_fail("the skin has no extent to take a tolerance from; give tolerance");
+}
+
+// Which patches the solid holds as facets, which faces each became, and how
+// well a scan supports them.
+void RhRun::ReadSolid(const Mesh* pSolid) {
+    if (pSolid == nullptr) {
+        if (!mrSkin.HasCellData(kFitCadPatchName) || !mrSkin.HasCellData(kFitCadTypeName) ||
+            !mrSkin.HasCellData(kFitCadFaceName))
+            return;
+        pSolid = &mrSkin;
+    }
+    const Mesh& solid = *pSolid;
+    for (const char* name : {kFitCadPatchName, kFitCadTypeName, kFitCadFaceName})
+        if (!solid.HasCellData(name))
+            rh_fail(std::string("the solid has no ") + name + " cell data (a fit_cad result)");
+    const NDArray* p_support = solid.HasFieldData(kFitCadFaceSupportName)
+                                   ? &solid.FieldData(kFitCadFaceSupportName)
+                                   : nullptr;
+    // A merged face carries one of its patches' labels, so a patch absent from
+    // the solid is no sign of a demotion; one present only as facets is.
+    std::vector<char> facets(mPatches.size(), 0), analytic(mPatches.size(), 0);
+    std::vector<std::set<std::int64_t>> faces(mPatches.size());
+    for (std::size_t b = 0; b < solid.NumCellBlocks(); ++b) {
+        const NDArray& patch = solid.CellData(kFitCadPatchName, b);
+        const NDArray& type = solid.CellData(kFitCadTypeName, b);
+        const NDArray& face = solid.CellData(kFitCadFaceName, b);
+        const std::size_t nc = solid.Cells(b).NumCells();
+        if (patch.Size() != nc || type.Size() != nc || face.Size() != nc)
+            rh_fail("the solid's fit_cad: cell data must hold one value per cell");
+        for (std::size_t c = 0; c < nc; ++c) {
+            const auto it = mPatchOfLabel.find(detail::read_int(patch, c));
+            if (it == mPatchOfLabel.end())
+                continue;
+            (detail::read_int(type, c) == 0 ? facets : analytic)[it->second] = 1;
+            faces[it->second].insert(detail::read_int(face, c));
+        }
+    }
+    for (std::size_t r = 0; r < mPatches.size(); ++r) {
+        RhPatch& p = mPatches[r];
+        p.mDemoted = facets[r] && !analytic[r];
+        p.mFaces.assign(faces[r].begin(), faces[r].end());
+        for (std::int64_t f : p.mFaces)
+            if (p_support != nullptr && f >= 0 && static_cast<std::size_t>(f) < p_support->Size())
+                p.mSupport = std::max(p.mSupport, static_cast<int>(detail::read_int(
+                                                      *p_support, static_cast<std::size_t>(f))));
+    }
+}
+
+void RhRun::MakeRegions() {
+    const std::size_t nf = mRings.NumFaces();
+    detail::UnionFind<std::int64_t> sets(nf);
+    for (std::size_t e = 0; e < mEdges.NumEdges(); ++e) {
+        if (mEdges.Count(e) != 2)
+            continue;
+        const std::int64_t a = mEdges.At(e, 0).mFace, b = mEdges.At(e, 1).mFace;
+        if (mFacetPatch[static_cast<std::size_t>(a)] == mFacetPatch[static_cast<std::size_t>(b)])
+            sets.Unite(a, b);
+    }
+    mRegionOf.assign(nf, -1);
+    for (std::size_t f = 0; f < nf; ++f) {
+        if (mFacetPatch[f] < 0)
+            continue;
+        const auto root = static_cast<std::size_t>(sets.Find(static_cast<std::int64_t>(f)));
+        if (root == f) {
+            mRegionOf[f] = static_cast<std::int64_t>(mRegions.size());
+            mRegions.emplace_back();
+            mRegions.back().mPatch = static_cast<std::size_t>(mFacetPatch[f]);
+        }
+        mRegionOf[f] = mRegionOf[root];
+        RhRegion& r = mRegions[static_cast<std::size_t>(mRegionOf[f])];
+        r.mFacets.push_back(f);
+        r.mArea += 0.5 * detail::vec3_norm(mNormal[f]);
+        r.mNormal = detail::vec3_add(r.mNormal, mNormal[f]);
+    }
+}
+
+// Cylinder regions that touch on one axis with one radius, joined into walls.
+void RhRun::MakeWalls() {
+    const std::size_t nr = mRegions.size();
+    const auto cylinder = [&](std::size_t R) {
+        return PatchOf(R).mType == 3 && PatchOf(R).mParams[6] > 0.0;
+    };
+    detail::UnionFind<std::int64_t> sets(nr);
+    for (std::size_t e = 0; e < mEdges.NumEdges(); ++e) {
+        if (mEdges.Count(e) != 2)
+            continue;
+        const std::int64_t a = mRegionOf[static_cast<std::size_t>(mEdges.At(e, 0).mFace)];
+        const std::int64_t b = mRegionOf[static_cast<std::size_t>(mEdges.At(e, 1).mFace)];
+        if (a < 0 || b < 0 || a == b || sets.Find(a) == sets.Find(b))
+            continue;
+        const auto ra = static_cast<std::size_t>(a), rb = static_cast<std::size_t>(b);
+        if (!cylinder(ra) || !cylinder(rb))
+            continue;
+        const RhPatch &pa = PatchOf(ra), &pb = PatchOf(rb);
+        if (std::fabs(pa.mParams[6] - pb.mParams[6]) <= mTol &&
+            Parallel(pa.Axis(), pb.Axis(), 2.0 * pa.mParams[6]) &&
+            AxisDistance(pb.Point(), pa.Point(), pa.Axis()) <= mTol)
+            sets.Unite(a, b);
+    }
+    mWallOf.assign(nr, -1);
+    for (std::size_t r = 0; r < nr; ++r) {
+        if (!cylinder(r))
+            continue;
+        const auto root = static_cast<std::size_t>(sets.Find(static_cast<std::int64_t>(r)));
+        if (root == r) {
+            mWallOf[r] = static_cast<std::int64_t>(mWalls.size());
+            mWalls.emplace_back();
+        }
+        mWallOf[r] = mWallOf[root];
+        mWalls[static_cast<std::size_t>(mWallOf[r])].mRegions.push_back(r);
+    }
+    for (RhWall& w : mWalls) {
+        MeasureWall(w);
+        mResult.mNumBosses += w.mHole || w.mReason != HoleReason::None ? 0 : 1;
+    }
+}
+
+// The wall's cylinder (its regions' by area), the side its material is on, its
+// extent and how far its points lie from it.
+void RhRun::MeasureWall(RhWall& rWall) const {
+    const Vec3 along = PatchOf(rWall.mRegions.front()).Axis();
+    double area = 0.0;
+    Vec3 point{0.0, 0.0, 0.0}, axis{0.0, 0.0, 0.0};
+    for (std::size_t r : rWall.mRegions) {
+        const RhPatch& p = PatchOf(r);
+        const double a = mRegions[r].mArea;
+        const Vec3 d = p.Axis();
+        axis = detail::vec3_add(axis,
+                                detail::vec3_scale(d, detail::vec3_dot(d, along) < 0.0 ? -a : a));
+        point = detail::vec3_add(point, detail::vec3_scale(p.Point(), a));
+        rWall.mRadius += a * p.mParams[6];
+        area += a;
+        if (p.mDemoted)
+            rWall.mReason = HoleReason::DemotedWall;
+    }
+    if (!(area > 0.0)) {
+        rWall.mReason = HoleReason::AmbiguousWall;
+        return;
+    }
+    rWall.mAxis = detail::vec3_normalize(axis);
+    if (rWall.mAxis[rh_main_axis(rWall.mAxis)] < 0.0)
+        rWall.mAxis = detail::vec3_scale(rWall.mAxis, -1.0);
+    rWall.mPoint = detail::vec3_scale(point, 1.0 / area);
+    rWall.mRadius /= area;
+
+    double outward = 0.0;
+    bool first = true;
+    for (std::size_t r : rWall.mRegions)
+        for (std::size_t f : mRegions[r].mFacets) {
+            const auto b = static_cast<std::size_t>(mRings.mStart[f]);
+            const auto e = static_cast<std::size_t>(mRings.mStart[f + 1]);
+            Vec3 centre{0.0, 0.0, 0.0};
+            for (std::size_t k = b; k < e; ++k) {
+                const Vec3 d = detail::vec3_sub(PointAt(mRings.mNodes[k]), rWall.mPoint);
+                const double h = detail::vec3_dot(d, rWall.mAxis);
+                const Vec3 radial = detail::vec3_sub(d, detail::vec3_scale(rWall.mAxis, h));
+                rWall.mResidual =
+                    std::max(rWall.mResidual, std::fabs(detail::vec3_norm(radial) - rWall.mRadius));
+                rWall.mLow = first ? h : std::min(rWall.mLow, h);
+                rWall.mHigh = first ? h : std::max(rWall.mHigh, h);
+                first = false;
+                centre = detail::vec3_add(centre, radial);
+            }
+            outward += 0.5 * detail::vec3_dot(mNormal[f], detail::vec3_normalize(centre));
+        }
+    // A facet's normal and the direction from the axis agree or oppose; a
+    // wall wound both ways averages out.
+    const double side = outward / area;
+    rWall.mHole = side < 0.0;
+    if (std::fabs(side) < 0.5) {
+        rWall.mHole = true;
+        rWall.mReason = HoleReason::AmbiguousWall;
+    }
+}
+
+// The wall's boundary as closed runs: two that go once round the axis are its
+// rims, and anything else leaves it unclassified.
+void RhRun::TraceRims(std::size_t W) {
+    RhWall& wall = mWalls[W];
+    struct Side {
+        std::int64_t mTo, mRegion;
+        std::size_t mEdge;
+    };
+    std::map<std::int64_t, Side> next;
+    for (std::size_t r : wall.mRegions)
+        for (std::size_t f : mRegions[r].mFacets) {
+            const auto b = static_cast<std::size_t>(mRings.mStart[f]);
+            const auto e = static_cast<std::size_t>(mRings.mStart[f + 1]);
+            for (std::size_t k = b; k < e; ++k) {
+                const std::int64_t u = mRings.mNodes[k], v = mRings.mNodes[k + 1 < e ? k + 1 : b];
+                const std::size_t edge = mEdges.Find(u, v);
+                if (mEdges.Count(edge) < 2) {
+                    wall.mReason = HoleReason::OpenBoundary;
+                    return;
+                }
+                const auto one = mEdges.At(edge, 0), two = mEdges.At(edge, 1);
+                if (mEdges.Count(edge) > 2 || one.mForward == two.mForward) {
+                    wall.mReason = HoleReason::AmbiguousWall;
+                    return;
+                }
+                const std::int64_t other =
+                    one.mFace == static_cast<std::int64_t>(f) ? two.mFace : one.mFace;
+                const std::int64_t region = mRegionOf[static_cast<std::size_t>(other)];
+                if (region >= 0 &&
+                    mWallOf[static_cast<std::size_t>(region)] == static_cast<std::int64_t>(W))
+                    continue;
+                if (!next.emplace(u, Side{v, region, edge}).second) {
+                    wall.mReason = HoleReason::InterruptedWall;  // the boundary touches itself
+                    return;
+                }
+            }
+        }
+    const auto [e1, e2] = rh_frame(wall.mAxis);
+    std::vector<RhRim> rims;
+    std::vector<std::vector<std::size_t>> edges;
+    std::size_t runs = 0;
+    while (!next.empty()) {
+        const std::int64_t start = next.begin()->first;
+        RhRim rim;
+        std::vector<std::size_t> run;
+        double turn = 0.0, low = 0.0, high = 0.0, previous = 0.0;
+        std::int64_t v = start;
+        do {
+            const auto it = next.find(v);
+            if (it == next.end()) {
+                wall.mReason = HoleReason::AmbiguousWall;
+                return;
+            }
+            const auto angle = [&](std::int64_t P, double& rHeight) {
+                const Vec3 d = detail::vec3_sub(PointAt(P), wall.mPoint);
+                rHeight = detail::vec3_dot(d, wall.mAxis);
+                return std::atan2(detail::vec3_dot(d, e2), detail::vec3_dot(d, e1));
+            };
+            double h = 0.0;
+            if (run.empty()) {
+                previous = angle(v, h);
+                low = high = h;
+            }
+            const double at = angle(it->second.mTo, h);
+            turn += std::remainder(at - previous, 2.0 * kRhPi);
+            previous = at;
+            low = std::min(low, h);
+            high = std::max(high, h);
+            rim.mHeight += h;
+            run.push_back(it->second.mEdge);
+            // An unlabelled facet across the rim is no face at all.
+            rim.mNeighbours.insert(it->second.mRegion < 0
+                                       ? mRegions.size()
+                                       : static_cast<std::size_t>(it->second.mRegion));
+            v = it->second.mTo;
+            next.erase(it);
+        } while (v != start);
+        ++runs;
+        if (std::fabs(turn) < kRhPi)
+            continue;
+        rim.mHeight /= static_cast<double>(run.size());
+        if (high - low > mTol)
+            wall.mReason = HoleReason::ObliqueRim;
+        rims.push_back(std::move(rim));
+        edges.push_back(std::move(run));
+    }
+    if (rims.size() != 2 || runs != 2) {
+        wall.mReason = rims.empty() ? HoleReason::PartialWall : HoleReason::InterruptedWall;
+        return;
+    }
+    const std::size_t lower = rims[0].mHeight <= rims[1].mHeight ? 0 : 1;
+    for (std::size_t end = 0; end < 2; ++end) {
+        const std::size_t k = end == 0 ? lower : 1 - lower;
+        wall.mRims[end] = rims[k];
+        for (std::size_t edge : edges[k])
+            mRimOfEdge[edge * 2 + end] = 2 * W + end;
+    }
+}
+
+// Touching plane regions on one plane, and the rims and other faces each
+// group borders. An edge between two walls' rims is keyed once per wall.
+void RhRun::MakePlaneGroups() {
+    const std::size_t nr = mRegions.size();
+    const auto normal = [&](std::size_t R) {
+        const Vec3 n = PatchOf(R).Axis();
+        return detail::vec3_dot(n, mRegions[R].mNormal) < 0.0 ? detail::vec3_scale(n, -1.0) : n;
+    };
+    const auto plane = [&](std::int64_t R) {
+        return R >= 0 && PatchOf(static_cast<std::size_t>(R)).mType == 1;
+    };
+    detail::UnionFind<std::int64_t> sets(nr);
+    const auto pair_of = [&](std::size_t E) {
+        return std::make_pair(mRegionOf[static_cast<std::size_t>(mEdges.At(E, 0).mFace)],
+                              mRegionOf[static_cast<std::size_t>(mEdges.At(E, 1).mFace)]);
+    };
+    for (std::size_t e = 0; e < mEdges.NumEdges(); ++e) {
+        if (mEdges.Count(e) != 2)
+            continue;
+        const auto [a, b] = pair_of(e);
+        if (!plane(a) || !plane(b) || a == b || sets.Find(a) == sets.Find(b))
+            continue;
+        const auto ra = static_cast<std::size_t>(a), rb = static_cast<std::size_t>(b);
+        const Vec3 na = normal(ra), nb = normal(rb);
+        const Vec3 between = detail::vec3_sub(PatchOf(rb).Point(), PatchOf(ra).Point());
+        if (detail::vec3_dot(na, nb) > 0.0 && Parallel(na, nb, 0.0) &&
+            std::fabs(detail::vec3_dot(between, na)) <= mTol)
+            sets.Unite(a, b);
+    }
+    mPlaneOf.assign(nr, -1);
+    for (std::size_t r = 0; r < nr; ++r) {
+        if (!plane(static_cast<std::int64_t>(r)))
+            continue;
+        const auto root = static_cast<std::size_t>(sets.Find(static_cast<std::int64_t>(r)));
+        if (root == r) {
+            mPlaneOf[r] = static_cast<std::int64_t>(mPlanes.size());
+            mPlanes.emplace_back();
+        }
+        mPlaneOf[r] = mPlaneOf[root];
+        mPlanes[static_cast<std::size_t>(mPlaneOf[r])].mRegions.push_back(r);
+    }
+    for (std::size_t e = 0; e < mEdges.NumEdges(); ++e) {
+        std::int64_t groups[2] = {-1, -1};
+        for (std::size_t k = 0; k < std::min<std::size_t>(2, mEdges.Count(e)); ++k) {
+            const std::int64_t r = mRegionOf[static_cast<std::size_t>(mEdges.At(e, k).mFace)];
+            groups[k] = r < 0 ? -1 : mPlaneOf[static_cast<std::size_t>(r)];
+        }
+        if (groups[0] == groups[1] && mEdges.Count(e) == 2)
+            continue;
+        for (std::int64_t g : groups) {
+            if (g < 0)
+                continue;
+            RhPlaneGroup& r_group = mPlanes[static_cast<std::size_t>(g)];
+            bool rim = false;
+            for (std::size_t end = 0; end < 2; ++end) {
+                const auto it = mRimOfEdge.find(e * 2 + end);
+                if (it != mRimOfEdge.end()) {
+                    r_group.mRims.insert(it->second);
+                    rim = true;
+                }
+            }
+            r_group.mOther = r_group.mOther || !rim;
+        }
+    }
+}
+
+void RhRun::ReadEnds(std::size_t W) {
+    RhWall& wall = mWalls[W];
+    for (std::size_t end = 0; end < 2; ++end) {
+        wall.mEnds[end] = ReadEnd(W, end);
+        if (wall.mReason != HoleReason::None)
+            return;
+    }
+    for (std::size_t r : wall.mRegions)
+        if (PatchOf(r).mSupport == static_cast<int>(HoleSupport::Inferred))
+            wall.mReason = HoleReason::InferredFace;
+}
+
+RhEnd RhRun::ReadEnd(std::size_t W, std::size_t End) {
+    RhWall& wall = mWalls[W];
+    const auto bad = [&](HoleReason Why) {
+        wall.mReason = Why;
+        return RhEnd::Bad;
+    };
+    const Vec3 outward = detail::vec3_scale(wall.mAxis, End == 0 ? -1.0 : 1.0);
+    std::int64_t group = -1;
+    int facing = 0;
+    for (std::size_t r : wall.mRims[End].mNeighbours) {
+        if (r >= mRegions.size())
+            return bad(HoleReason::NonPlanarRim);
+        const RhPatch& p = PatchOf(r);
+        if (p.mDemoted)
+            return bad(HoleReason::DemotedNeighbour);
+        if (p.mType != 1)
+            return bad(HoleReason::NonPlanarRim);
+        if (!Parallel(p.Axis(), wall.mAxis, std::max(2.0 * wall.mRadius, wall.Depth())))
+            return bad(HoleReason::ObliqueRim);
+        if (p.mSupport == static_cast<int>(HoleSupport::Inferred))
+            return bad(HoleReason::InferredFace);
+        const int way = detail::vec3_dot(mRegions[r].mNormal, outward) > 0.0 ? 1 : -1;
+        if ((group >= 0 && group != mPlaneOf[r]) || (facing != 0 && facing != way))
+            return bad(HoleReason::NonPlanarRim);
+        group = mPlaneOf[r];
+        facing = way;
+    }
+    const RhPlaneGroup& plane = mPlanes[static_cast<std::size_t>(group)];
+    wall.mPlanes[End] = static_cast<std::size_t>(group);
+    // The one other rim the plane borders, when that is all it borders.
+    if (!plane.mOther && plane.mRims.size() == 2 && plane.mRims.count(2 * W + End)) {
+        const std::size_t rim =
+            *plane.mRims.begin() == 2 * W + End ? *plane.mRims.rbegin() : *plane.mRims.begin();
+        const RhWall& next = mWalls[rim / 2];
+        const bool coaxial = rim / 2 != W && Parallel(next.mAxis, wall.mAxis, wall.Depth()) &&
+                             AxisDistance(next.mPoint, wall.mPoint, wall.mAxis) <= mTol;
+        const bool wider = next.mRadius > wall.mRadius;
+        if (coaxial && wider == (facing > 0)) {
+            wall.mNext[End] = rim / 2;
+            return RhEnd::Step;
+        }
+    }
+    if (facing > 0)
+        return RhEnd::Opening;
+    if (!plane.mOther && plane.mRims.size() == 1)
+        return RhEnd::Floor;
+    return bad(HoleReason::FloorFeatures);
+}
+
+// The walls joined by shoulders, as holes, in the order of their positions.
+void RhRun::MakeHoles() {
+    detail::UnionFind<std::int64_t> sets(mWalls.size());
+    for (std::size_t w = 0; w < mWalls.size(); ++w)
+        for (std::size_t end = 0; end < 2; ++end)
+            if (mWalls[w].mEnds[end] == RhEnd::Step)
+                sets.Unite(static_cast<std::int64_t>(w),
+                           static_cast<std::int64_t>(mWalls[w].mNext[end]));
+    std::map<std::int64_t, std::vector<std::size_t>> chains;
+    for (std::size_t w = 0; w < mWalls.size(); ++w)
+        if (mWalls[w].mHole)
+            chains[sets.Find(static_cast<std::int64_t>(w))].push_back(w);
+    std::vector<RecognizedHole> holes;
+    std::vector<std::vector<std::size_t>> regions;
+    std::vector<Vec3> at;
+    for (auto& r_chain : chains) {
+        std::vector<std::size_t> own;
+        holes.push_back(MakeHole(std::move(r_chain.second), own));
+        regions.push_back(std::move(own));
+        at.push_back(holes.back().mCentre);
+    }
+    std::vector<std::size_t> order(holes.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    rh_position_order(at, mTol, 0, order.begin(), order.end());
+    for (std::size_t k : order) {
+        mResult.mNumClassified += holes[k].mKind != HoleKind::Unclassified ? 1 : 0;
+        mResult.mHoles.push_back(std::move(holes[k]));
+        mHoleRegions.push_back(std::move(regions[k]));
+    }
+}
+
+RecognizedHole RhRun::MakeHole(std::vector<std::size_t> Chain, std::vector<std::size_t>& rRegions) {
+    RecognizedHole hole;
+    // The walls from one end of the chain to the other, and which end of
+    // each is met first.
+    std::vector<std::pair<std::size_t, std::size_t>> walk;
+    HoleReason why = HoleReason::None;
+    for (std::size_t w : Chain) {
+        const HoleReason r = mWalls[w].mReason;
+        if (r != HoleReason::None && (why == HoleReason::None || r < why))
+            why = r;
+    }
+    if (why == HoleReason::None) {
+        std::size_t w = Chain.front(), enter = 0;
+        for (std::size_t c : Chain)
+            for (std::size_t end = 0; end < 2; ++end)
+                if (mWalls[c].mEnds[end] != RhEnd::Step) {
+                    w = c;
+                    enter = end;
+                }
+        while (walk.size() < Chain.size()) {
+            walk.emplace_back(w, enter);
+            const std::size_t leave = 1 - enter;
+            if (mWalls[w].mEnds[leave] != RhEnd::Step)
+                break;
+            const std::size_t next = mWalls[w].mNext[leave];
+            enter = mWalls[next].mEnds[0] == RhEnd::Step && mWalls[next].mNext[0] == w ? 0 : 1;
+            w = next;
+        }
+        if (walk.size() != Chain.size())
+            why = HoleReason::AmbiguousWall;
+    }
+    const auto turn_round = [&] {
+        std::reverse(walk.begin(), walk.end());
+        for (auto& r_step : walk)
+            r_step.second = 1 - r_step.second;
+    };
+    if (why == HoleReason::None) {
+        const auto last_end = [&] {
+            return mWalls[walk.back().first].mEnds[1 - walk.back().second];
+        };
+        if (mWalls[walk.front().first].mEnds[walk.front().second] == RhEnd::Floor)
+            turn_round();
+        const RhEnd from = mWalls[walk.front().first].mEnds[walk.front().second];
+        hole.mThrough = from == RhEnd::Opening && last_end() == RhEnd::Opening;
+        if (from != RhEnd::Opening)
+            why = HoleReason::Enclosed;
+        // Down to the narrowest step and, for a through hole, up again.
+        bool widening = false;
+        for (std::size_t k = 1; k < walk.size(); ++k) {
+            const bool up = mWalls[walk[k].first].mRadius > mWalls[walk[k - 1].first].mRadius;
+            if (why == HoleReason::None && ((widening && !up) || (up && !hole.mThrough)))
+                why = HoleReason::Undercut;
+            widening = widening || up;
+        }
+    }
+    if (why == HoleReason::None) {
+        // A through hole is entered at its wider end, or along its axis.
+        const double a = mWalls[walk.front().first].mRadius, b = mWalls[walk.back().first].mRadius;
+        if (hole.mThrough && (std::fabs(a - b) > mTol ? b > a : walk.front().second == 1))
+            turn_round();
+    }
+
+    double area = 0.0;
+    const RhWall& lead = mWalls[why == HoleReason::None ? walk.front().first : Chain.front()];
+    const double lead_way = why == HoleReason::None && walk.front().second == 1 ? -1.0 : 1.0;
+    const Vec3 ahead = detail::vec3_scale(lead.mAxis, lead_way);
+    Vec3 axis{0.0, 0.0, 0.0};
+    std::set<std::int64_t> patches, faces;
+    std::set<std::size_t> planes;
+    int support = -1;
+    const auto take = [&](std::size_t R) {
+        rRegions.push_back(R);
+        patches.insert(PatchOf(R).mLabel);
+        faces.insert(PatchOf(R).mFaces.begin(), PatchOf(R).mFaces.end());
+        support = std::max(support, PatchOf(R).mSupport);
+    };
+    for (std::size_t w : Chain) {
+        const RhWall& wall = mWalls[w];
+        double own = 0.0;
+        for (std::size_t r : wall.mRegions) {
+            take(r);
+            own += mRegions[r].mArea;
+        }
+        axis = detail::vec3_add(
+            axis,
+            detail::vec3_scale(wall.mAxis, detail::vec3_dot(wall.mAxis, ahead) < 0.0 ? -own : own));
+        area += own;
+        hole.mResidual = std::max(hole.mResidual, wall.mResidual);
+        for (std::size_t end = 0; end < 2; ++end)
+            if (wall.mEnds[end] == RhEnd::Step || wall.mEnds[end] == RhEnd::Floor)
+                planes.insert(wall.mPlanes[end]);
+    }
+    for (std::size_t p : planes)
+        for (std::size_t r : mPlanes[p].mRegions)
+            take(r);
+    hole.mAxis = area > 0.0 ? detail::vec3_normalize(axis) : ahead;
+    hole.mPatches.assign(patches.begin(), patches.end());
+    hole.mFaces.assign(faces.begin(), faces.end());
+    hole.mSupport = static_cast<HoleSupport>(std::clamp(support, -1, 2));
+    hole.mReason = why;
+    if (why != HoleReason::None) {
+        hole.mThrough = false;
+        hole.mCentre = lead.At(0.5 * (lead.mLow + lead.mHigh));
+        double least = lead.mRadius;
+        for (std::size_t w : Chain) {
+            least = std::min(least, mWalls[w].mRadius);
+            const HoleStep step{2.0 * mWalls[w].mRadius, mWalls[w].mHigh - mWalls[w].mLow};
+            if (Chain.size() == 1)
+                hole.mSteps.push_back(step);
+        }
+        hole.mDiameter = 2.0 * least;
+        hole.mDepth = Chain.size() == 1 ? hole.mSteps.front().mDepth : 0.0;
+        return hole;
+    }
+    hole.mKind = walk.size() > 1 ? HoleKind::Counterbore
+                 : hole.mThrough ? HoleKind::Through
+                                 : HoleKind::Blind;
+    hole.mCentre = lead.At(lead.mRims[walk.front().second].mHeight);
+    hole.mDiameter = 2.0 * lead.mRadius;
+    for (const auto& r_step : walk) {
+        const RhWall& wall = mWalls[r_step.first];
+        hole.mSteps.push_back({2.0 * wall.mRadius, wall.Depth()});
+        hole.mDiameter = std::min(hole.mDiameter, 2.0 * wall.mRadius);
+        hole.mDepth += wall.Depth();
+    }
+    return hole;
+}
+
+// The classified holes gathered by direction, opening plane and steps, each
+// gathering searched for patterns.
+void RhRun::MakePatterns() {
+    const std::vector<RecognizedHole>& holes = mResult.mHoles;
+    std::vector<std::vector<std::size_t>> groups;
+    for (std::size_t h = 0; h < holes.size(); ++h) {
+        const RecognizedHole& a = holes[h];
+        if (a.mKind == HoleKind::Unclassified)
+            continue;
+        bool placed = false;
+        for (std::vector<std::size_t>& r_group : groups) {
+            const RecognizedHole& b = holes[r_group.front()];
+            bool same =
+                a.mKind == b.mKind && a.mThrough == b.mThrough &&
+                a.mSteps.size() == b.mSteps.size() && detail::vec3_dot(a.mAxis, b.mAxis) > 0.0 &&
+                Parallel(a.mAxis, b.mAxis, std::max(a.mDepth, a.mDiameter)) &&
+                std::fabs(detail::vec3_dot(detail::vec3_sub(a.mCentre, b.mCentre), b.mAxis)) <=
+                    mTol;
+            for (std::size_t s = 0; same && s < a.mSteps.size(); ++s)
+                same = 0.5 * std::fabs(a.mSteps[s].mDiameter - b.mSteps[s].mDiameter) <= mTol &&
+                       std::fabs(a.mSteps[s].mDepth - b.mSteps[s].mDepth) <= mTol;
+            if (same) {
+                r_group.push_back(h);
+                placed = true;
+                break;
+            }
+        }
+        if (!placed)
+            groups.push_back({h});
+    }
+    for (const std::vector<std::size_t>& r_group : groups) {
+        if (r_group.size() > kRhMaxGroup)
+            log::warn(
+                "recognize_holes: {} alike holes on one plane are not searched for patterns (at "
+                "most {})",
+                r_group.size(), kRhMaxGroup);
+        else if (r_group.size() >= 3)
+            AddPatterns(r_group);
+    }
+}
+
+void RhRun::AddPatterns(const std::vector<std::size_t>& rGroup) {
+    std::vector<RecognizedHole>& holes = mResult.mHoles;
+    Vec3 sum{0.0, 0.0, 0.0};
+    for (std::size_t h : rGroup)
+        sum = detail::vec3_add(sum, holes[h].mAxis);
+    const Vec3 axis = detail::vec3_normalize(sum);
+    const auto [e1, e2] = rh_frame(axis);
+    const Vec3 origin = holes[rGroup.front()].mCentre;
+    std::vector<detail::PatternPoint> pts;
+    for (std::size_t h : rGroup) {
+        const Vec3 d = detail::vec3_sub(holes[h].mCentre, origin);
+        pts.push_back({detail::vec3_dot(d, e1), detail::vec3_dot(d, e2)});
+    }
+    const auto turn = [&, &e1 = e1, &e2 = e2](const detail::PatternPoint& rP) {
+        return detail::vec3_add(detail::vec3_scale(e1, rP[0]), detail::vec3_scale(e2, rP[1]));
+    };
+    const auto lift = [&](const detail::PatternPoint& rP) {
+        return detail::vec3_add(origin, turn(rP));
+    };
+    for (const detail::PointPattern& p : detail::find_point_patterns(pts, mTol)) {
+        const auto id = static_cast<std::int64_t>(mResult.mPatterns.size());
+        HolePattern out;
+        out.mModel = p.mIsGrid && p.mIsCircle ? HolePatternModel::Ambiguous
+                     : p.mIsGrid              ? HolePatternModel::Grid
+                                              : HolePatternModel::Circle;
+        out.mAxis = axis;
+        out.mResidual = p.mResidual;
+        for (std::size_t m : p.mMembers) {
+            RecognizedHole& hole = holes[rGroup[m]];
+            hole.mPattern = id;
+            out.mMembers.push_back(static_cast<std::int64_t>(rGroup[m]));
+            out.mDiameter += hole.mDiameter;
+            out.mDepth += hole.mDepth;
+        }
+        out.mDiameter /= static_cast<double>(p.mMembers.size());
+        out.mDepth /= static_cast<double>(p.mMembers.size());
+        for (std::size_t s : p.mMissing)
+            out.mMissing.push_back(lift(p.SitePoint(s)));
+        for (const detail::PatternOutlier& o : p.mOutliers)
+            out.mOutliers.push_back({static_cast<std::int64_t>(rGroup[o.mPoint]), o.mDistance,
+                                     lift(p.SitePoint(o.mSite))});
+        if (p.mIsGrid) {
+            out.mGridCount = {p.mGrid.mCount[0], p.mGrid.mCount[1]};
+            out.mGridPitch = p.mGrid.mPitch;
+            out.mGridOrigin = lift(p.mGrid.mOrigin);
+            out.mGridDirection = turn(p.mGrid.mU);
+        }
+        if (p.mIsCircle) {
+            const detail::PointCircle& c = p.mCircle;
+            out.mCircleCount = c.mCount;
+            out.mCircleRadius = c.mRadius;
+            out.mCircleCentre = lift(c.mCentre);
+            out.mCircleStart = lift({c.mCentre[0] + c.mRadius * std::cos(c.mPhase),
+                                     c.mCentre[1] + c.mRadius * std::sin(c.mPhase)});
+        }
+        mResult.mPatterns.push_back(std::move(out));
+    }
+}
+
+void RhRun::WriteData() {
+    mResult.mMesh = detail::clone_mesh(mrSkin);
+    const std::vector<std::int64_t> bases = detail::block_bases(mrSkin);
+    std::vector<std::int64_t> of(static_cast<std::size_t>(detail::total_cells(bases)), -1);
+    for (std::size_t h = 0; h < mHoleRegions.size(); ++h)
+        for (std::size_t r : mHoleRegions[h])
+            for (std::size_t f : mRegions[r].mFacets)
+                of[static_cast<std::size_t>(mRings.mCell[f])] = static_cast<std::int64_t>(h);
+    std::vector<NDArray> ids, kinds, patterns;
+    for (std::size_t b = 0; b < mrSkin.NumCellBlocks(); ++b) {
+        const std::size_t nc = mrSkin.Cells(b).NumCells();
+        NDArray id = NDArray::Uninit(DType::Int64, {nc});
+        NDArray kind = NDArray::Uninit(DType::Int64, {nc});
+        NDArray pattern = NDArray::Uninit(DType::Int64, {nc});
+        for (std::size_t c = 0; c < nc; ++c) {
+            const std::int64_t h = of[static_cast<std::size_t>(bases[b]) + c];
+            const RecognizedHole* p_hole =
+                h < 0 ? nullptr : &mResult.mHoles[static_cast<std::size_t>(h)];
+            id.As<std::int64_t>()[c] = h;
+            kind.As<std::int64_t>()[c] =
+                p_hole == nullptr ? -1 : static_cast<std::int64_t>(p_hole->mKind);
+            pattern.As<std::int64_t>()[c] = p_hole == nullptr ? -1 : p_hole->mPattern;
+        }
+        ids.push_back(std::move(id));
+        kinds.push_back(std::move(kind));
+        patterns.push_back(std::move(pattern));
+    }
+    mResult.mMesh.AddCellData(kHoleIdName, std::move(ids));
+    mResult.mMesh.AddCellData(kHoleKindName, std::move(kinds));
+    mResult.mMesh.AddCellData(kHolePatternName, std::move(patterns));
+}
+
+}  // namespace
+
+const char* hole_kind_name(HoleKind Kind) noexcept {
+    switch (Kind) {
+        case HoleKind::Unclassified:
+            return "unclassified";
+        case HoleKind::Through:
+            return "through";
+        case HoleKind::Blind:
+            return "blind";
+        case HoleKind::Counterbore:
+            return "counterbore";
+    }
+    return "";
+}
+
+const char* hole_reason_name(HoleReason Reason) noexcept {
+    switch (Reason) {
+        case HoleReason::None:
+            return "";
+        case HoleReason::OpenBoundary:
+            return "open_boundary";
+        case HoleReason::AmbiguousWall:
+            return "ambiguous_wall";
+        case HoleReason::PartialWall:
+            return "partial_wall";
+        case HoleReason::InterruptedWall:
+            return "interrupted_wall";
+        case HoleReason::DemotedWall:
+            return "demoted_wall";
+        case HoleReason::DemotedNeighbour:
+            return "demoted_neighbour";
+        case HoleReason::NonPlanarRim:
+            return "non_planar_rim";
+        case HoleReason::ObliqueRim:
+            return "oblique_rim";
+        case HoleReason::FloorFeatures:
+            return "floor_features";
+        case HoleReason::InferredFace:
+            return "inferred_face";
+        case HoleReason::Undercut:
+            return "undercut";
+        case HoleReason::Enclosed:
+            return "enclosed";
+    }
+    return "";
+}
+
+const char* hole_support_name(HoleSupport Support) noexcept {
+    switch (Support) {
+        case HoleSupport::Unknown:
+            return "unknown";
+        case HoleSupport::Measured:
+            return "measured";
+        case HoleSupport::Partial:
+            return "partial";
+        case HoleSupport::Inferred:
+            return "inferred";
+    }
+    return "";
+}
+
+const char* hole_pattern_model_name(HolePatternModel Model) noexcept {
+    switch (Model) {
+        case HolePatternModel::Grid:
+            return "grid";
+        case HolePatternModel::Circle:
+            return "circle";
+        case HolePatternModel::Ambiguous:
+            return "ambiguous";
+    }
+    return "";
+}
+
+RecognizeHolesResult recognize_holes(const Mesh& rSkin, const RecognizeHolesOptions& rOptions) {
+    return RhRun(rSkin, nullptr, rOptions).Run();
+}
+
+RecognizeHolesResult recognize_holes(const Mesh& rSkin, const Mesh& rSolid,
+                                     const RecognizeHolesOptions& rOptions) {
+    return RhRun(rSkin, &rSolid, rOptions).Run();
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/recognize_holes.cpp =====
 // ===== begin src/cpp/src/operations/reconstruct_surface.cpp =====
 #include <algorithm>
 #include <array>

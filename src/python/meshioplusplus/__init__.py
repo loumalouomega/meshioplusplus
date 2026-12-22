@@ -331,6 +331,7 @@ if TYPE_CHECKING:
     )
     from ._quality import attach_quality, compute_quality
     from ._quality_gate import check_quality
+    from ._recognize_holes import recognize_holes
     from ._reconstruct_surface import reconstruct_surface
     from ._refine import refine
     from ._refine_patches import refine_patches
@@ -713,6 +714,7 @@ _LAZY_ATTRS = {
     "profile_features_from_text": "_profile_solid",
     "constrain_primitives": "_fit_cad_loop",
     "face_support": "_fit_cad_loop",
+    "recognize_holes": "_recognize_holes",
     "fit_cad_iterate": "_fit_cad_loop",
     "thicken": "_offset_surface",
     "hollow": "_offset_surface",
@@ -941,6 +943,7 @@ __all__ = [
     "profile_features_from_text",
     "constrain_primitives",
     "face_support",
+    "recognize_holes",
     "fit_cad_iterate",
     "thicken",
     "hollow",

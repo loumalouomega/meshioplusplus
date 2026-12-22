@@ -2017,6 +2017,22 @@ def _apply_step(mesh, step, steps, warnings):
         entry["NumPartial"] = float(rep["num_partial"])
         entry["NumInferred"] = float(rep["num_inferred"])
         entry["ShareWithin"] = float(rep["share_within"])
+    elif op == "RecognizeHoles":
+        from ._recognize_holes import recognize_holes
+
+        solid_path = _text(step, "Solid", "")
+        mesh, rep = recognize_holes(
+            mesh,
+            read(solid_path) if solid_path else None,
+            tolerance=_number(step, "Tolerance", 0.0),
+            angle_tolerance=_number(step, "AngleTolerance", 1.0),
+            units=_text(step, "Units", ""),
+            return_report=True,
+        )
+        entry["NumHoles"] = float(len(rep["holes"]))
+        entry["NumClassified"] = float(rep["num_classified"])
+        entry["NumPatterns"] = float(len(rep["patterns"]))
+        entry["NumBosses"] = float(rep["num_bosses"])
     elif op == "FitCadIterate":
         from ._fit_cad_loop import fit_cad_iterate
 

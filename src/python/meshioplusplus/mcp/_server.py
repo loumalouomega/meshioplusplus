@@ -1040,6 +1040,30 @@ def _register_operations(server: FastMCP) -> None:
         tolerance; output_path writes the solid with fit_cad:face_support."""
 
     @server.tool()
+    @_forward(_tools.tool_recognize_holes)
+    def recognize_holes(
+        input_path: str,
+        solid_path: Optional[str] = None,
+        output_path: Optional[str] = None,
+        tolerance: float = 0.0,
+        angle_tolerance: float = 1.0,
+        units: str = "",
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """Read the drilled holes off a fit_primitives skin and the grids and
+        bolt circles they make. solid_path is its fit_cad result (optional:
+        says which patches became faces and, after face_support, which the
+        scan supports). tolerance is in the mesh's units (0: three times the
+        largest patch tolerance), angle_tolerance in degrees. Reports holes
+        (kind through, blind, counterbore or unclassified with a reason;
+        axis, centre, diameter, depth, steps, residual, support, pattern,
+        patches, faces), patterns (model grid, circle, or ambiguous when both
+        explain the same holes; members, missing, outliers, grid, circle),
+        num_classified, num_bosses, tolerance and units; output_path writes
+        the skin with hole:id, hole:kind and hole:pattern."""
+
+    @server.tool()
     @_forward(_tools.tool_fit_cad_iterate)
     def fit_cad_iterate(
         input_path: str,

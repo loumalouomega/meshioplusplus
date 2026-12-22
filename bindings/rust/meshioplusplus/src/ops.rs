@@ -429,3 +429,156 @@ pub fn intrinsic_delaunay(
     let (laplacian, mass) = (RawOperator::new(laplacian), RawOperator::new(mass));
     Ok((laplacian?.copy_out(), mass?.copy_out(), report))
 }
+
+/// Split a surface into smooth patches at its creases (`mio_segment`):
+/// `feature_angle` is the largest dihedral angle, in degrees, still crossed.
+pub fn segment(mesh: &Mesh, feature_angle: f64) -> Result<Mesh> {
+    unsafe {
+        let mut opts = sys::mio_segment_opts::default();
+        sys::mio_segment_opts_init(&mut opts);
+        opts.feature_angle = feature_angle;
+        Mesh::from_raw(sys::mio_segment(mesh.as_ptr(), &opts, std::ptr::null_mut()))
+    }
+}
+
+/// Fit a plane, sphere, cylinder, cone or torus to each patch of a segmented
+/// skin (`mio_fit_primitives`); `tolerance` is a fraction of each patch's
+/// bounding-box diagonal.
+pub fn fit_primitives(mesh: &Mesh, tolerance: f64) -> Result<Mesh> {
+    unsafe {
+        let mut opts = sys::mio_fit_primitives_opts::default();
+        sys::mio_fit_primitives_opts_init(&mut opts);
+        opts.tolerance = tolerance;
+        Mesh::from_raw(sys::mio_fit_primitives(
+            mesh.as_ptr(),
+            &opts,
+            std::ptr::null_mut(),
+        ))
+    }
+}
+
+/// One hole of [`recognize_holes`].
+#[derive(Debug, Clone)]
+pub struct RecognizedHole {
+    /// Its kind, reason, axis, centre and dimensions; `pattern` is 0-based, -1
+    /// for none.
+    pub info: sys::mio_hole,
+    /// The diameter and depth of each step, from the opening inwards.
+    pub steps: Vec<(f64, f64)>,
+    /// Its `segment:patch` labels.
+    pub patches: Vec<i64>,
+    /// Its `fit_cad:face` numbers, with a solid.
+    pub faces: Vec<i64>,
+}
+
+/// One pattern of [`recognize_holes`].
+#[derive(Debug, Clone)]
+pub struct HolePattern {
+    /// Its model, shared dimensions, grid and circle.
+    pub info: sys::mio_hole_pattern,
+    /// Indices into the holes, by site.
+    pub members: Vec<i64>,
+    /// The sites with no hole.
+    pub missing: Vec<[f64; 3]>,
+    /// The holes beside an empty site, with their distance and that site.
+    pub outliers: Vec<(i64, f64, [f64; 3])>,
+}
+
+/// What [`recognize_holes`] found.
+#[derive(Debug)]
+pub struct RecognizedHoles {
+    /// The skin with `hole:id`, `hole:kind` and `hole:pattern` cell data.
+    pub mesh: Mesh,
+    pub holes: Vec<RecognizedHole>,
+    pub patterns: Vec<HolePattern>,
+    pub report: sys::mio_recognize_holes_report,
+}
+
+fn triples(flat: &[f64]) -> Vec<[f64; 3]> {
+    flat.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect()
+}
+
+/// The holes of a fitted skin and the grids and bolt circles they make
+/// (`mio_recognize_holes`). `solid` is the `fit_cad` result of `skin`;
+/// `tolerance` 0 takes three times the largest patch tolerance.
+pub fn recognize_holes(
+    skin: &Mesh,
+    solid: Option<&Mesh>,
+    tolerance: f64,
+    angle_tolerance_deg: f64,
+) -> Result<RecognizedHoles> {
+    let mut report = sys::mio_recognize_holes_report::default();
+    let mesh = unsafe {
+        let mut opts = sys::mio_recognize_holes_opts::default();
+        sys::mio_recognize_holes_opts_init(&mut opts);
+        opts.tolerance = tolerance;
+        opts.angle_tolerance_deg = angle_tolerance_deg;
+        Mesh::from_raw(sys::mio_recognize_holes(
+            skin.as_ptr(),
+            solid.map_or(std::ptr::null(), Mesh::as_ptr),
+            &opts,
+            &mut report,
+        ))?
+    };
+    let mut holes = Vec::new();
+    for k in 0..report.num_holes {
+        let mut info = sys::mio_hole::default();
+        check_status(unsafe { sys::mio_recognize_holes_hole(k, &mut info) })?;
+        let mut diameters = vec![0.0; info.num_steps as usize];
+        let mut depths = vec![0.0; info.num_steps as usize];
+        let mut patches = vec![0i64; info.num_patches as usize];
+        let mut faces = vec![0i64; info.num_faces as usize];
+        check_status(unsafe {
+            sys::mio_recognize_holes_hole_lists(
+                k,
+                diameters.as_mut_ptr(),
+                depths.as_mut_ptr(),
+                patches.as_mut_ptr(),
+                faces.as_mut_ptr(),
+            )
+        })?;
+        holes.push(RecognizedHole {
+            info,
+            steps: diameters.into_iter().zip(depths).collect(),
+            patches,
+            faces,
+        });
+    }
+    let mut patterns = Vec::new();
+    for k in 0..report.num_patterns {
+        let mut info = sys::mio_hole_pattern::default();
+        check_status(unsafe { sys::mio_recognize_holes_pattern(k, &mut info) })?;
+        let mut members = vec![0i64; info.num_members as usize];
+        let mut missing = vec![0.0; 3 * info.num_missing as usize];
+        let mut outliers = vec![0i64; info.num_outliers as usize];
+        let mut distances = vec![0.0; info.num_outliers as usize];
+        let mut sites = vec![0.0; 3 * info.num_outliers as usize];
+        check_status(unsafe {
+            sys::mio_recognize_holes_pattern_lists(
+                k,
+                members.as_mut_ptr(),
+                missing.as_mut_ptr(),
+                outliers.as_mut_ptr(),
+                distances.as_mut_ptr(),
+                sites.as_mut_ptr(),
+            )
+        })?;
+        patterns.push(HolePattern {
+            info,
+            members,
+            missing: triples(&missing),
+            outliers: outliers
+                .into_iter()
+                .zip(distances)
+                .zip(triples(&sites))
+                .map(|((hole, distance), site)| (hole, distance, site))
+                .collect(),
+        });
+    }
+    Ok(RecognizedHoles {
+        mesh,
+        holes,
+        patterns,
+        report,
+    })
+}

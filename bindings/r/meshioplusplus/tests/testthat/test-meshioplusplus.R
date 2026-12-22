@@ -1669,6 +1669,36 @@ test_that("feature edges, Hausdorff, region edits and periodic pairs", {
   mio_release(it$mesh)
   expect_error(mio_fit_cad_iterate(m, part_class = "plastic"), "part_class")
   expect_error(mio_constrain_primitives(m), "fit_primitives")
+  # recognize_holes (roadmap 17.5): three tubes in a row.
+  a <- 2 * pi * (0:23) / 24
+  ring <- function(t, r, z) rbind(10 * t + r * cos(a), r * sin(a), z)
+  tube_points <- do.call(cbind, lapply(0:2, function(t)
+    cbind(ring(t, 2, 0), ring(t, 3, 0), ring(t, 2, 4), ring(t, 3, 4))))
+  tube_quads <- do.call(cbind, lapply(0:2, function(t) {
+    i <- 96 * t + 1:24
+    j <- 96 * t + c(2:24, 1)
+    cbind(rbind(i + 24, j + 24, j + 72, i + 72), rbind(i, i + 48, j + 48, j),
+          rbind(i + 48, i + 72, j + 72, j + 48), rbind(i, j, j + 24, i + 24))
+  }))
+  tubes <- mio_mesh()
+  mio_set_points(tubes, tube_points)
+  mio_add_cell_block(tubes, "quad", tube_quads)
+  tube_seg <- mio_segment(tubes)
+  tube_fit <- mio_fit_primitives(tube_seg$mesh)
+  rh <- mio_recognize_holes(tube_fit$mesh)
+  expect_equal(length(rh$holes), 3)
+  expect_equal(rh$num_bosses, 3)
+  expect_equal(rh$holes[[2]]$kind, "through")
+  expect_equal(rh$holes[[2]]$centre[1], 10, tolerance = 1e-6)
+  expect_equal(rh$holes[[2]]$step_diameters, 4, tolerance = 1e-6)
+  expect_equal(rh$holes[[2]]$pattern, 1)
+  expect_equal(length(rh$patterns), 1)
+  expect_equal(rh$patterns[[1]]$model, "grid")
+  expect_equal(rh$patterns[[1]]$grid_count, c(3, 1))
+  expect_equal(rh$patterns[[1]]$members, 1:3)
+  expect_equal(dim(rh$patterns[[1]]$missing), c(3L, 0L))
+  expect_error(mio_recognize_holes(tubes), "fit_primitives|segment")
+  for (h in list(rh$mesh, tube_fit$mesh, tube_seg$mesh, tubes)) mio_release(h)
   expect_error(mio_profile_solid(m, "extrude:1"), "sketch")
   expect_error(mio_profile_solid(m, "loft:1"), "feature")
   ms <- mio_measure(m, '{"elements": [

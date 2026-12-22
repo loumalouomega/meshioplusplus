@@ -423,6 +423,107 @@ static mxArray *O_mio_constrain_primitives(const mxArray **a) {
     return mio_o_struct(11, keys, values);
 }
 
+// NOLINTBEGIN(misc-use-anonymous-namespace,readability-identifier-naming): a C source
+/* An n x 3 matrix from n rows of 3. */
+static mxArray *oc_sites(const double *v, int64_t n) {
+    return mio_o_rows_from_c(v, MIO_FLOAT64, n, 3, 0.0);
+}
+
+/* The k-th hole of the last mio_recognize_holes: codes as numbers, the pattern
+ * 1-based with 0 for none. */
+static mxArray *oc_hole(int64_t k) {
+    mio_hole h;
+    mio_o_check(mio_recognize_holes_hole(k, &h), "recognize_holes hole");
+    mxArray *di = mio_o_column(h.num_steps), *de = mio_o_column(h.num_steps);
+    int64_t *pa = (int64_t *)mxMalloc((size_t)(h.num_patches + 1) * sizeof(int64_t));
+    int64_t *fa = (int64_t *)mxMalloc((size_t)(h.num_faces + 1) * sizeof(int64_t));
+    mio_o_check(mio_recognize_holes_hole_lists(k, mxGetPr(di), mxGetPr(de), pa, fa),
+                "recognize_holes hole");
+    const char *keys[] = {"kind",           "reason",      "support", "through",  "axis",
+                          "centre",         "diameter",    "depth",   "residual", "pattern",
+                          "step_diameters", "step_depths", "patches", "faces"};
+    mxArray *values[] = {mio_o_scalar((double)h.kind),
+                         mio_o_scalar((double)h.reason),
+                         mio_o_scalar((double)h.support),
+                         mio_o_logical(h.through),
+                         mio_o_row3(h.axis),
+                         mio_o_row3(h.centre),
+                         mio_o_scalar(h.diameter),
+                         mio_o_scalar(h.depth),
+                         mio_o_scalar(h.residual),
+                         mio_o_scalar((double)h.pattern + 1.0),
+                         di, de,
+                         mio_o_int64_column(pa, h.num_patches),
+                         mio_o_int64_column(fa, h.num_faces)};
+    return mio_o_struct(14, keys, values);
+}
+
+/* The k-th pattern: 1-based members, sites as n x 3 matrices. */
+static mxArray *oc_hole_pattern(int64_t k) {
+    mio_hole_pattern p;
+    mio_o_check(mio_recognize_holes_pattern(k, &p), "recognize_holes pattern");
+    const size_t no = (size_t)p.num_outliers;
+    int64_t *me = (int64_t *)mxMalloc((size_t)(p.num_members + 1) * sizeof(int64_t));
+    int64_t *oh = (int64_t *)mxMalloc((no + 1) * sizeof(int64_t));
+    double *mi = (double *)mxMalloc((size_t)(3 * p.num_missing + 1) * sizeof(double));
+    double *os = (double *)mxMalloc((3 * no + 1) * sizeof(double));
+    mxArray *distances = mio_o_column(p.num_outliers);
+    mio_o_check(mio_recognize_holes_pattern_lists(k, me, mi, oh, mxGetPr(distances), os),
+                "recognize_holes pattern");
+    mxArray *count = mio_o_matrix(1, 2), *pitch = mio_o_matrix(1, 2);
+    for (int i = 0; i < 2; ++i) {
+        mxGetPr(count)[i] = (double)p.grid_count[i];
+        mxGetPr(pitch)[i] = p.grid_pitch[i];
+    }
+    const char *keys[] = {"model",         "axis",           "diameter",     "depth",
+                          "residual",      "members",        "missing",      "outlier_holes",
+                          "outlier_distances", "outlier_sites", "grid_count", "grid_pitch",
+                          "grid_origin",   "grid_direction", "circle_count", "circle_radius",
+                          "circle_centre", "circle_start"};
+    mxArray *values[] = {mio_o_scalar((double)p.model),
+                         mio_o_row3(p.axis),
+                         mio_o_scalar(p.diameter),
+                         mio_o_scalar(p.depth),
+                         mio_o_scalar(p.residual),
+                         mio_o_shift_map(me, p.num_members),
+                         oc_sites(mi, p.num_missing),
+                         mio_o_shift_map(oh, p.num_outliers),
+                         distances,
+                         oc_sites(os, p.num_outliers),
+                         count, pitch,
+                         mio_o_row3(p.grid_origin),
+                         mio_o_row3(p.grid_direction),
+                         mio_o_scalar((double)p.circle_count),
+                         mio_o_scalar(p.circle_radius),
+                         mio_o_row3(p.circle_centre),
+                         mio_o_row3(p.circle_start)};
+    return mio_o_struct(18, keys, values);
+}
+
+/* recognize_holes(skin, solid, tolerance, angle_tolerance) (roadmap 17.5);
+ * solid may be []. */
+static mxArray *O_mio_recognize_holes(const mxArray **a) {
+    mio_recognize_holes_opts opts;
+    mio_recognize_holes_opts_init(&opts);
+    opts.tolerance = mio_o_double(a[2], "tolerance");
+    opts.angle_tolerance_deg = mio_o_double(a[3], "angle_tolerance");
+    mio_recognize_holes_report r;
+    mio_mesh *out = mio_recognize_holes(
+        mio_o_mesh(a[0]), mio_o_is_null(a[1]) ? NULL : mio_o_mesh(a[1]), &opts, &r);
+    if (out == NULL) mio_o_fail("recognize_holes");
+    mxArray *mesh = mio_o_wrap_mesh(out);
+    mxArray *holes = mio_o_cell(r.num_holes), *patterns = mio_o_cell(r.num_patterns);
+    for (int64_t k = 0; k < r.num_holes; ++k) mxSetCell(holes, (mwIndex)k, oc_hole(k));
+    for (int64_t k = 0; k < r.num_patterns; ++k)
+        mxSetCell(patterns, (mwIndex)k, oc_hole_pattern(k));
+    const char *keys[] = {"mesh",           "holes",      "patterns",
+                          "num_classified", "num_bosses", "tolerance"};
+    mxArray *values[] = {mesh, holes, patterns, mio_o_scalar((double)r.num_classified),
+                         mio_o_scalar((double)r.num_bosses), mio_o_scalar(r.tolerance)};
+    return mio_o_struct(6, keys, values);
+}
+// NOLINTEND(misc-use-anonymous-namespace,readability-identifier-naming)
+
 /* face_support(solid, scan, tolerance, measured_share, inferred_share, hole_data)
  * (roadmap 7.7.1). */
 static mxArray *O_mio_face_support(const mxArray **a) {
@@ -2815,6 +2916,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_offset_surface, 3),
     MIO_O_ENTRY(mio_constrain_primitives, 7),
     MIO_O_ENTRY(mio_profile_solid, 6),
+    MIO_O_ENTRY(mio_recognize_holes, 4),
     MIO_O_ENTRY(mio_face_support, 6),
     MIO_O_ENTRY(mio_fit_cad_iterate, 11),
     MIO_O_ENTRY(mio_thicken, 4),

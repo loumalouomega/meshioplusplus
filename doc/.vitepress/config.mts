@@ -141,6 +141,7 @@ export default defineConfig({
               { text: "Fit primitives", link: "/fit_primitives" },
               { text: "Fit CAD", link: "/fit_cad" },
               { text: "Constrain primitives", link: "/constrain_primitives" },
+              { text: "Recognise holes", link: "/recognize_holes" },
               { text: "Closing the CAD loop", link: "/fit_cad_loop" },
               { text: "Profile solids", link: "/profile_solid" },
               { text: "Skin to CAD", link: "/cad_fit" },

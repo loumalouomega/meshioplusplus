@@ -425,6 +425,36 @@ function t_feature_segment()
     expect_equal(fs.num_measured, fs.num_faces);
     expect_error(@() mio.fit_cad_iterate(m, 'part_class', 'plastic'), 'part_class');
     expect_error(@() mio.constrain_primitives(m), 'fit_primitives');
+    % recognize_holes (roadmap 17.5): three tubes in a row.
+    a = 2 * pi * (0:23)' / 24;
+    tube_points = zeros(0, 3);
+    tube_quads = zeros(0, 4);
+    for t = 0:2
+        for ring = [2 0; 3 0; 2 4; 3 4]'
+            tube_points = [tube_points; ...
+                10 * t + ring(1) * cos(a), ring(1) * sin(a), ring(2) * ones(24, 1)];
+        end
+        i = 96 * t + (1:24)';
+        j = 96 * t + [2:24, 1]';
+        tube_quads = [tube_quads; i + 24, j + 24, j + 72, i + 72; i, i + 48, j + 48, j; ...
+            i + 48, i + 72, j + 72, j + 48; i, j, j + 24, i + 24];
+    end
+    tubes = mio.mesh();
+    mio.set_points(tubes, tube_points);
+    mio.add_cell_block(tubes, 'quad', tube_quads);
+    tube_seg = mio.segment(tubes);
+    tube_fit = mio.fit_primitives(tube_seg.mesh);
+    rh = mio.recognize_holes(tube_fit.mesh);
+    expect_equal(numel(rh.holes), 3);
+    expect_equal(rh.num_bosses, 3);
+    expect_equal(rh.holes{2}.kind, 'through');
+    assert(abs(rh.holes{2}.centre(1) - 10) < 1e-6);
+    assert(abs(rh.holes{2}.step_diameters - 4) < 1e-6);
+    expect_equal(numel(rh.patterns), 1);
+    expect_equal(rh.patterns{1}.model, 'grid');
+    expect_equal(rh.patterns{1}.grid_count, [3 1]);
+    expect_equal(rh.patterns{1}.members, [1; 2; 3]);
+    expect_error(@() mio.recognize_holes(tubes), '(fit_primitives|segment)');
     expect_error(@() mio.profile_solid(m, 'extrude:1'), 'sketch');
     ms = mio.measure(m, ['{"elements": [' ...
         '{"name": "A", "fit": "plane", "seeds": [[0.5, 0.5, 0.0]]},' ...

@@ -145,6 +145,7 @@
 #include "meshioplusplus/operations/parameterize.hpp"
 #include "meshioplusplus/operations/point_normals.hpp"
 #include "meshioplusplus/operations/quality_gate.hpp"
+#include "meshioplusplus/operations/recognize_holes.hpp"
 #include "meshioplusplus/operations/reconstruct_surface.hpp"
 #include "meshioplusplus/operations/refine_patches.hpp"
 #include "meshioplusplus/operations/region_ops.hpp"
@@ -3014,6 +3015,42 @@ int main(int argc, char** argv) {
             of(pD, r.mMesh);
             i64(pD, r.mNumConstrained);
             i64(pD, r.mNumGroups);
+        });
+        // An 8 x 8 grid of tubes, fitted: 64 through holes in one pattern.
+        const BenchLazyMesh tubes_fitted([&] {
+            const auto around = static_cast<std::int64_t>(4 * n);
+            const std::vector<std::size_t> shape{static_cast<std::size_t>(256 * around), 3};
+            mio::NDArray points(mio::DType::Float64, shape);
+            mio::NDArray quads(mio::DType::Int64, {shape[0], 4});
+            double* p = points.As<double>();
+            std::int64_t* q = quads.As<std::int64_t>();
+            for (std::int64_t t = 0; t < 64; ++t)
+                for (std::int64_t ring = 0; ring < 4; ++ring)
+                    for (std::int64_t k = 0; k < around; ++k) {
+                        // Rings: bottom inner and outer, top outer and inner.
+                        const double a = 6.283185307179586 * static_cast<double>(k) /
+                                         static_cast<double>(around);
+                        const double r = ring == 0 || ring == 3 ? 2.0 : 3.0;
+                        *p++ = 10.0 * static_cast<double>(t % 8) + r * std::cos(a);
+                        *p++ = 8.0 * static_cast<double>(t / 8) + r * std::sin(a);
+                        *p++ = ring < 2 ? 0.0 : 4.0;
+                        const std::int64_t low = (4 * t + ring) * around;
+                        const std::int64_t up = (4 * t + (ring + 1) % 4) * around;
+                        const std::int64_t k1 = (k + 1) % around;
+                        for (const std::int64_t id : {low + k, low + k1, up + k1, up + k})
+                            *q++ = id;
+                    }
+            Mesh tubes;
+            tubes.AssignPoints(std::move(points));
+            tubes.AddCellBlock("quad", std::move(quads));
+            return mio::fit_primitives(mio::segment(tubes).mMesh).mMesh;
+        });
+        row("recognize_holes", [&](MeshDigest* pD) {
+            auto r = mio::recognize_holes(tubes_fitted);
+            of(pD, r.mMesh);
+            i64(pD, r.mNumClassified);
+            i64(pD, r.mNumBosses);
+            i64(pD, static_cast<std::int64_t>(r.mPatterns.size()));
         });
         row("fit_cad_iterate", [&](MeshDigest* pD) {
             mio::FitCadIterateOptions o;

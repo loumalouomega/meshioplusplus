@@ -146,6 +146,7 @@
 #include "meshioplusplus/operations/coordinates.hpp"
 #include "meshioplusplus/operations/hull.hpp"
 #include "meshioplusplus/operations/point_normals.hpp"
+#include "meshioplusplus/operations/recognize_holes.hpp"
 #include "meshioplusplus/operations/reconstruct_surface.hpp"
 #include "meshioplusplus/operations/remesh_quads.hpp"
 #include "meshioplusplus/operations/cut.hpp"
@@ -4322,6 +4323,115 @@ val constrain_primitives_js(const val& rMeshObj, const val& rOptions) {
             unmet.call<void>("push", t);
         }
         out.set("unmet", unmet);
+        return out;
+    });
+}
+
+/// A JS array of the numbers in `rList`.
+template <class TList>
+val numbers_to_js(const TList& rList) {
+    val out = val::array();
+    for (const auto v : rList)
+        out.call<void>("push", static_cast<double>(v));
+    return out;
+}
+
+/// Roadmap 17.5: `{solid, tolerance, angleTolerance, units}`.
+val recognize_holes_js(const val& rSkin, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::RecognizeHolesOptions o;
+        val solid = val::null();
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(rOptions, "the hole options",
+                                {"solid", "tolerance", "angleTolerance", "units"});
+            if (rOptions.hasOwnProperty("solid"))
+                solid = rOptions["solid"];
+            if (rOptions.hasOwnProperty("tolerance"))
+                o.mTolerance = rOptions["tolerance"].as<double>();
+            if (rOptions.hasOwnProperty("angleTolerance"))
+                o.mAngleToleranceDeg = rOptions["angleTolerance"].as<double>();
+            if (rOptions.hasOwnProperty("units"))
+                o.mUnits = rOptions["units"].as<std::string>();
+        }
+        const bool alone = solid.isUndefined() || solid.isNull();
+        const meshioplusplus::RecognizeHolesResult r =
+            alone ? meshioplusplus::recognize_holes(val_to_mesh(rSkin), o)
+                  : meshioplusplus::recognize_holes(val_to_mesh(rSkin), val_to_mesh(solid), o);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        val holes = val::array();
+        for (const meshioplusplus::RecognizedHole& r_hole : r.mHoles) {
+            val d = val::object();
+            d.set("kind", std::string(hole_kind_name(r_hole.mKind)));
+            d.set("reason", std::string(hole_reason_name(r_hole.mReason)));
+            d.set("through", r_hole.mThrough);
+            d.set("axis", numbers_to_js(r_hole.mAxis));
+            d.set("centre", numbers_to_js(r_hole.mCentre));
+            d.set("diameter", r_hole.mDiameter);
+            d.set("depth", r_hole.mDepth);
+            val steps = val::array();
+            for (const meshioplusplus::HoleStep& r_step : r_hole.mSteps) {
+                val s = val::object();
+                s.set("diameter", r_step.mDiameter);
+                s.set("depth", r_step.mDepth);
+                steps.call<void>("push", s);
+            }
+            d.set("steps", steps);
+            d.set("residual", r_hole.mResidual);
+            d.set("support", std::string(hole_support_name(r_hole.mSupport)));
+            d.set("pattern", static_cast<double>(r_hole.mPattern));
+            d.set("patches", numbers_to_js(r_hole.mPatches));
+            d.set("faces", numbers_to_js(r_hole.mFaces));
+            holes.call<void>("push", d);
+        }
+        out.set("holes", holes);
+        val patterns = val::array();
+        for (const meshioplusplus::HolePattern& r_pat : r.mPatterns) {
+            val d = val::object();
+            d.set("model", std::string(hole_pattern_model_name(r_pat.mModel)));
+            d.set("axis", numbers_to_js(r_pat.mAxis));
+            d.set("diameter", r_pat.mDiameter);
+            d.set("depth", r_pat.mDepth);
+            d.set("residual", r_pat.mResidual);
+            d.set("members", numbers_to_js(r_pat.mMembers));
+            val missing = val::array();
+            for (const auto& r_site : r_pat.mMissing)
+                missing.call<void>("push", numbers_to_js(r_site));
+            d.set("missing", missing);
+            val outliers = val::array();
+            for (const meshioplusplus::HoleOutlier& r_out : r_pat.mOutliers) {
+                val q = val::object();
+                q.set("hole", static_cast<double>(r_out.mHole));
+                q.set("distance", r_out.mDistance);
+                q.set("site", numbers_to_js(r_out.mSite));
+                outliers.call<void>("push", q);
+            }
+            d.set("outliers", outliers);
+            d.set("grid", val::null());
+            if (r_pat.mModel != meshioplusplus::HolePatternModel::Circle) {
+                val g = val::object();
+                g.set("count", numbers_to_js(r_pat.mGridCount));
+                g.set("pitch", numbers_to_js(r_pat.mGridPitch));
+                g.set("origin", numbers_to_js(r_pat.mGridOrigin));
+                g.set("direction", numbers_to_js(r_pat.mGridDirection));
+                d.set("grid", g);
+            }
+            d.set("circle", val::null());
+            if (r_pat.mModel != meshioplusplus::HolePatternModel::Grid) {
+                val c = val::object();
+                c.set("count", static_cast<double>(r_pat.mCircleCount));
+                c.set("radius", r_pat.mCircleRadius);
+                c.set("centre", numbers_to_js(r_pat.mCircleCentre));
+                c.set("start", numbers_to_js(r_pat.mCircleStart));
+                d.set("circle", c);
+            }
+            patterns.call<void>("push", d);
+        }
+        out.set("patterns", patterns);
+        out.set("numClassified", static_cast<double>(r.mNumClassified));
+        out.set("numBosses", static_cast<double>(r.mNumBosses));
+        out.set("tolerance", r.mTolerance);
+        out.set("units", r.mUnits);
         return out;
     });
 }
@@ -12298,6 +12408,7 @@ EMSCRIPTEN_BINDINGS(meshioplusplus_wasm) {
     emscripten::function("offsetSurface", &offset_surface_js);
     emscripten::function("profileSolid", &profile_solid_js);
     emscripten::function("constrainPrimitives", &constrain_primitives_js);
+    emscripten::function("recognizeHoles", &recognize_holes_js);
     emscripten::function("faceSupport", &face_support_js);
     emscripten::function("fitCadIterate", &fit_cad_iterate_js);
     emscripten::function("alignDatums", &align_datums_js);

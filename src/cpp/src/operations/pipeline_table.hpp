@@ -116,6 +116,8 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
           "Forbid"}},
         // The scan's support of each face of a fit_cad solid (roadmap 7.7.1).
         {"FaceSupport", {"Scan", "Tolerance", "MeasuredShare", "InferredShare", "HoleData"}},
+        // The holes of a fitted skin and the patterns they make (roadmap 17.5).
+        {"RecognizeHoles", {"Solid", "Tolerance", "AngleTolerance", "Units"}},
         // Segment, fit and build a solid in rounds towards a target (roadmap 7.7.2).
         {"FitCadIterate",
          {"Step", "PartClass", "TargetWithin", "TargetExplained", "SegmentTolerance",

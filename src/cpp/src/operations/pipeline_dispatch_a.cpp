@@ -82,6 +82,7 @@
 #include "meshioplusplus/operations/hull.hpp"
 #include "meshioplusplus/operations/filter_points.hpp"
 #include "meshioplusplus/operations/point_normals.hpp"
+#include "meshioplusplus/operations/recognize_holes.hpp"
 #include "meshioplusplus/operations/reconstruct_surface.hpp"
 #include "meshioplusplus/operations/remesh_quads.hpp"
 #include "meshioplusplus/operations/cut.hpp"
@@ -708,6 +709,22 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
                         {"NumPartial", static_cast<double>(r.mNumPartial)},
                         {"NumInferred", static_cast<double>(r.mNumInferred)},
                         {"ShareWithin", r.mShareWithin}});
+        return std::move(r.mMesh);
+    }
+    if (op == "RecognizeHoles") {
+        RecognizeHolesOptions o;
+        o.mTolerance = pipe_number(rStep, "Tolerance", 0.0);
+        o.mAngleToleranceDeg = pipe_number(rStep, "AngleTolerance", 1.0);
+        o.mUnits = pipe_text(rStep, "Units", "");
+        const std::string solid_path = pipe_text(rStep, "Solid", "");
+        RecognizeHolesResult r = solid_path.empty()
+                                     ? recognize_holes(mesh, o)
+                                     : recognize_holes(mesh, pipe_read_extra(solid_path), o);
+        pipe_push_step(rReport, rStep,
+                       {{"NumHoles", static_cast<double>(r.mHoles.size())},
+                        {"NumClassified", static_cast<double>(r.mNumClassified)},
+                        {"NumPatterns", static_cast<double>(r.mPatterns.size())},
+                        {"NumBosses", static_cast<double>(r.mNumBosses)}});
         return std::move(r.mMesh);
     }
     if (op == "FitCadIterate") {

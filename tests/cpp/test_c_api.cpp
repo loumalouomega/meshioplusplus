@@ -9468,6 +9468,101 @@ TEST(CApi, TheReverseEngineeringLoop) {
     mio_mesh_free(box);
 }
 
+namespace {
+
+// Three tubes in a row, 10 apart: each a through hole of radius 2 inside a
+// round boss of radius 3, 4 tall.
+mio_mesh* build_tubes() {
+    constexpr int64_t n = 24;
+    std::vector<double> pts;
+    std::vector<int64_t> quads;
+    for (int64_t t = 0; t < 3; ++t) {
+        for (int ring = 0; ring < 4; ++ring)
+            for (int64_t k = 0; k < n; ++k) {
+                const double a = 2.0 * 3.14159265358979323846 * static_cast<double>(k) / n;
+                const double r = ring % 2 == 0 ? 2.0 : 3.0;
+                pts.insert(pts.end(), {10.0 * static_cast<double>(t) + r * std::cos(a),
+                                       r * std::sin(a), ring < 2 ? 0.0 : 4.0});
+            }
+        for (int64_t k = 0; k < n; ++k) {
+            const int64_t a = 4 * n * t + k, a1 = 4 * n * t + (k + 1) % n;
+            const int64_t b = a + n, b1 = a1 + n, c = b + n, c1 = b1 + n, d = c + n, d1 = c1 + n;
+            for (const std::array<int64_t, 4>& q :
+                 {std::array<int64_t, 4>{b, b1, d1, d}, {a, c, c1, a1}, {c, d, d1, c1},
+                  {a, a1, b1, b}})
+                quads.insert(quads.end(), q.begin(), q.end());
+        }
+    }
+    mio_mesh* m = mio_mesh_create();
+    EXPECT_EQ(mio_mesh_set_points(m, MIO_FLOAT64, 12 * n, 3, pts.data()), MIO_OK);
+    EXPECT_EQ(mio_mesh_add_cell_block(m, "quad", 12 * n, 4, MIO_INT64, quads.data()), MIO_OK);
+    return m;
+}
+
+}  // namespace
+
+TEST(CApi, RecognizeHoles) {
+    mio_mesh* tubes = build_tubes();
+    mio_mesh* seg = mio_segment(tubes, nullptr, nullptr);
+    ASSERT_NE(seg, nullptr) << mio_last_error();
+    mio_mesh* skin = mio_fit_primitives(seg, nullptr, nullptr);
+    ASSERT_NE(skin, nullptr) << mio_last_error();
+    mio_recognize_holes_opts o;
+    mio_recognize_holes_opts_init(&o);
+    EXPECT_EQ(o.angle_tolerance_deg, 1.0);
+    mio_recognize_holes_report r;
+    mio_mesh* out = mio_recognize_holes(skin, nullptr, &o, &r);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_EQ(r.num_holes, 3);
+    EXPECT_EQ(r.num_classified, 3);
+    EXPECT_EQ(r.num_bosses, 3);
+    ASSERT_EQ(r.num_patterns, 1);
+    EXPECT_GT(r.tolerance, 0.0);
+    mio_hole h;
+    ASSERT_EQ(mio_recognize_holes_hole(1, &h), MIO_OK);
+    EXPECT_EQ(h.kind, MIO_HOLE_THROUGH);
+    EXPECT_EQ(h.reason, MIO_HOLE_REASON_NONE);
+    EXPECT_EQ(h.support, -1);
+    EXPECT_EQ(h.through, 1);
+    EXPECT_NEAR(h.centre[0], 10.0, 1e-6);
+    EXPECT_NEAR(std::fabs(h.axis[2]), 1.0, 1e-9);
+    EXPECT_NEAR(h.diameter, 4.0, 1e-6);
+    EXPECT_NEAR(h.depth, 4.0, 1e-6);
+    EXPECT_EQ(h.pattern, 0);
+    ASSERT_EQ(h.num_steps, 1);
+    ASSERT_EQ(h.num_patches, 1);
+    EXPECT_EQ(h.num_faces, 0);
+    double diameter = 0.0, depth = 0.0;
+    int64_t patch = -1;
+    EXPECT_EQ(mio_recognize_holes_hole_lists(1, &diameter, &depth, &patch, nullptr), MIO_OK);
+    EXPECT_NEAR(diameter, 4.0, 1e-6);
+    EXPECT_NEAR(depth, 4.0, 1e-6);
+    EXPECT_GE(patch, 0);
+    mio_hole_pattern p;
+    ASSERT_EQ(mio_recognize_holes_pattern(0, &p), MIO_OK);
+    EXPECT_EQ(p.model, MIO_HOLE_PATTERN_GRID);
+    EXPECT_EQ(p.grid_count[0], 3);
+    EXPECT_EQ(p.grid_count[1], 1);
+    EXPECT_NEAR(p.grid_pitch[0], 10.0, 1e-6);
+    EXPECT_EQ(p.circle_count, 0);
+    ASSERT_EQ(p.num_members, 3);
+    EXPECT_EQ(p.num_missing, 0);
+    EXPECT_EQ(p.num_outliers, 0);
+    int64_t members[3] = {-1, -1, -1};
+    EXPECT_EQ(mio_recognize_holes_pattern_lists(0, members, nullptr, nullptr, nullptr, nullptr),
+              MIO_OK);
+    EXPECT_EQ(members[1], 1);
+    EXPECT_NE(mio_recognize_holes_hole(3, &h), MIO_OK);
+    EXPECT_NE(mio_recognize_holes_pattern(-1, &p), MIO_OK);
+    EXPECT_EQ(mio_recognize_holes(seg, nullptr, nullptr, &r), nullptr);  // no fit:patch_* table
+    mio_mesh* solid = mio_recognize_holes(skin, tubes, nullptr, &r);
+    EXPECT_EQ(solid, nullptr);  // no fit_cad cell data
+    mio_mesh_free(out);
+    mio_mesh_free(skin);
+    mio_mesh_free(seg);
+    mio_mesh_free(tubes);
+}
+
 TEST(CApi, ProfileSolidFeaturesAndRefusals) {
     mio_profile_feature f[3];
     EXPECT_EQ(mio_profile_features_from_text("extrude:2:symmetric;fillet:0.1", f, 3), 2);

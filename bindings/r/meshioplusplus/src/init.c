@@ -116,6 +116,8 @@ extern SEXP R_mio_clip(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_offset_surface(SEXP, SEXP, SEXP);
 extern SEXP R_mio_constrain_primitives(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_profile_solid(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
+extern SEXP R_mio_recognize_holes(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_face_support(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_fit_cad_iterate(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_thicken(SEXP, SEXP, SEXP, SEXP);
@@ -437,6 +439,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_offset_surface, 3),
                                               CALLDEF(R_mio_constrain_primitives, 7),
                                               CALLDEF(R_mio_profile_solid, 6),
+                                              CALLDEF(R_mio_recognize_holes, 4),
                                               CALLDEF(R_mio_face_support, 6),
                                               CALLDEF(R_mio_fit_cad_iterate, 11),
                                               CALLDEF(R_mio_thicken, 4),

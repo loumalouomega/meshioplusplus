@@ -60,6 +60,7 @@
 #include "meshioplusplus/operations/coordinates.hpp"
 #include "meshioplusplus/operations/hull.hpp"
 #include "meshioplusplus/operations/point_normals.hpp"
+#include "meshioplusplus/operations/recognize_holes.hpp"
 #include "meshioplusplus/operations/reconstruct_surface.hpp"
 #include "meshioplusplus/operations/remesh_quads.hpp"
 #include "meshioplusplus/operations/cut.hpp"
@@ -678,6 +679,8 @@ struct CapiLoopLast {
     std::vector<meshioplusplus::PrimitiveRelationRecord> mRelations;
     std::vector<meshioplusplus::PrimitiveRelation> mUnmet;
     std::vector<meshioplusplus::FitCadIterateRound> mRounds;
+    std::vector<meshioplusplus::RecognizedHole> mHoles;
+    std::vector<meshioplusplus::HolePattern> mHolePatterns;
 };
 struct CapiMeshCadState {
     std::vector<meshioplusplus::MeshCadFaceRecord> mFaces;

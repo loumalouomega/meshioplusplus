@@ -9923,6 +9923,42 @@
     ]
    }
   },
+  "recognize_holes": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "skin"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "solid"
+     },
+     {
+      "default": "0.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "tolerance"
+     },
+     {
+      "default": "1.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "angle_tolerance"
+     },
+     {
+      "default": "''",
+      "kind": "KEYWORD_ONLY",
+      "name": "units"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
+     }
+    ]
+   }
+  },
   "reconstruct_surface": {
    "kind": "function",
    "signature": {

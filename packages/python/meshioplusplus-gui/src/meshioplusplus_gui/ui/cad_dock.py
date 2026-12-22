@@ -12,10 +12,12 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -43,6 +45,10 @@ HINTS = {
     "Move": "Translation along the global axes in mm.",
 }
 HINTS["Chamfer"] = HINTS["Fillet"]
+HINTS["HoleGrid"] = (
+    "Re-drills the recovered grid about its centre. A single row ignores Pitch_Y."
+)
+HINTS["HoleCircle"] = "Re-drills the recovered bolt circle about its centre."
 
 
 class CadDock(QDockWidget):
@@ -65,6 +71,12 @@ class CadDock(QDockWidget):
         self.convert = QPushButton("Edit a copy of the STEP source")
         self.convert.clicked.connect(self.edit_source)
         layout.addWidget(self.convert)
+        self.holes = QPushButton("Recover hole pattern…")
+        self.holes.setToolTip(
+            "Recognise the holes of the active document and open an editable solid"
+        )
+        self.holes.clicked.connect(self.recover_holes)
+        layout.addWidget(self.holes)
         self.tree = QListWidget()
         self.tree.setAccessibleName("Feature history")
         self.tree.setMaximumHeight(220)
@@ -135,6 +147,7 @@ class CadDock(QDockWidget):
             if doc
             else ()
         )
+        self.holes.setEnabled(bool(doc))
         if self.current != key:
             self.current = key
             self.tree.clear()
@@ -174,7 +187,12 @@ class CadDock(QDockWidget):
         self.index = index
         part = self.part()
         feature = part.features[index] if index is not None else None
+        # A recovered pattern is offered only while it is edited.
+        while self.tool.count() > len(solid.TOOLS):
+            self.tool.removeItem(self.tool.count() - 1)
         if feature:
+            if feature["tool"] in solid.PATTERNS:
+                self.tool.addItem(icon("cad_" + feature["tool"]), feature["tool"])
             self.tool.setCurrentText(feature["tool"])
         tool = self.tool.currentText()
         primitive = tool in solid.PROFILES or tool == "Combine"
@@ -210,7 +228,7 @@ class CadDock(QDockWidget):
             self.form.removeRow(0)
         self.fields = {}
         values = feature["parameters"] if feature else {}
-        for key, default in solid.TOOLS[tool].items():
+        for key, default in {**solid.TOOLS, **solid.PATTERNS}[tool].items():
             value = values.get(key, default)
             if key == "source":
                 widget = QComboBox()
@@ -310,6 +328,49 @@ class CadDock(QDockWidget):
             True,
             then=self.window._reset_camera,
         )
+
+    def recover_holes(self):
+        """List the patterns of the active document and open the chosen one."""
+        from .. import hole_patterns
+
+        doc = self.window.session.document()
+        if doc is None:
+            return
+        try:
+            _, report = hole_patterns.recognise(doc.mesh)
+        except (ValueError, NotImplementedError) as exc:
+            QMessageBox.information(self, "Recover hole pattern", str(exc))
+            return
+        choices = {}
+        for i, p in enumerate(report["patterns"]):
+            for kind in ("grid", "circle"):
+                if p[kind]:
+                    text = f"{i + 1}: {kind}, {len(p['members'])} holes, diameter {p['diameter']:.5g}"
+                    choices[text] = (i, kind)
+        if not choices:
+            QMessageBox.information(
+                self,
+                "Recover hole pattern",
+                f"{len(report['holes'])} hole(s) found, but no grid or bolt circle.",
+            )
+            return
+        text, ok = QInputDialog.getItem(
+            self, "Recover hole pattern", "Pattern", list(choices), 0, False
+        )
+        if ok:
+            index, kind = choices[text]
+            self.window.run_command(
+                call_text(
+                    "session",
+                    "recover_hole_pattern",
+                    index,
+                    model=kind,
+                    document=doc.name,
+                )
+                + "\nsession.show_layers(isolate=True)",
+                True,
+                then=self.window._reset_camera,
+            )
 
     def open_model(self):
         path, _ = QFileDialog.getOpenFileName(
