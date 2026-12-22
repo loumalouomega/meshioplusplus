@@ -16,7 +16,10 @@ status=0
 for src in \
     src/cpp/providers/occt/occt_brep.cpp \
     src/cpp/providers/occt/occt_provider.cpp \
-    src/cpp/providers/occt/fit_cad_occt.cpp
+    src/cpp/providers/occt/fit_cad_occt.cpp \
+    src/cpp/providers/occt/fit_cad_occt_primitives.cpp \
+    src/cpp/providers/occt/fit_cad_occt_freeform.cpp \
+    src/cpp/providers/occt/fit_cad_occt_topology.cpp
 do
     echo "== $src"
     g++ -std=c++20 -fsyntax-only -DMESHIOPLUSPLUS_HAS_OCCT \

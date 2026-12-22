@@ -48334,6 +48334,376 @@ void register_netgen();
 
 }  // namespace meshioplusplus::providers
 // ===== end src/cpp/providers/netgen/netgen_provider.hpp =====
+// ===== begin src/cpp/providers/occt/fit_cad_occt_internal.hpp =====
+/**
+ * @file providers/occt/fit_cad_occt_internal.hpp
+ * @brief What the units of the OpenCASCADE `fit_cad` backend share.
+ *
+ * Provider-private (not installed). The backend is one run object, `FcRun`,
+ * whose stages live in four units:
+ *
+ *  - `fit_cad_occt.cpp`: the skin and fit table read in, the stage order, the
+ *    report and the STEP file;
+ *  - `fit_cad_occt_primitives.cpp`: analytic, kinematic, fillet, thread,
+ *    chamfer and blend surfaces;
+ *  - `fit_cad_occt_freeform.cpp`: B-spline faces, their tiles, the patch
+ *    networks and the re-segmentation rung;
+ *  - `fit_cad_occt_topology.cpp`: edges, wires, faces, sewing, the checks and
+ *    the demotion loop.
+ */
+
+#ifdef MESHIOPLUSPLUS_HAS_OCCT
+
+// System includes
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+#include "detail/bspline_curve.hpp"
+#include "detail/closed_facets.hpp"
+#include "detail/feature_fit.hpp"
+#include "detail/fit_cad_native.hpp"
+#include "detail/patch_flatten.hpp"
+#include "detail/step_brep.hpp"
+
+// External includes (OpenCASCADE)
+#include <Geom_Curve.hxx>
+#include <Geom_Surface.hxx>
+#include <Standard_Handle.hxx>
+#include <TColStd_Array1OfInteger.hxx>
+#include <TColStd_Array1OfReal.hxx>
+#include <TopoDS_Face.hxx>
+#include <TopoDS_Shape.hxx>
+#include <gp_Pnt.hxx>
+#include <gp_Vec.hxx>
+
+namespace meshioplusplus::detail::fco_detail {
+
+inline constexpr const char* kFcPrefix = "fit_cad: ";
+inline constexpr std::size_t kFcParams = 10;
+inline constexpr double kFcPi = 3.14159265358979323846;
+// Freeform tiles: a patch no single B-spline follows is halved up to this many
+// times (at most 2^depth tiles), and a tile with fewer triangles stays facets.
+inline constexpr int kFcTileMaxDepth = 9;
+inline constexpr std::size_t kFcTileMinTriangles = 24;
+
+template <class T>
+using FcHandle = opencascade::handle<T>;
+
+// What a fillet or thread face is, beyond its type, for the report.
+inline constexpr std::uint8_t kFcVariable = 1, kFcBlend = 2, kFcRounded = 4, kFcConic = 8,
+                              kFcTapered = 16, kFcVariablePitch = 32, kFcGeneral = 64,
+                              kFcAdaptive = 128;
+
+// A point of the skin.
+inline gp_Pnt fc_point(const std::vector<double>& rXyz, std::int64_t V) {
+    const std::size_t i = static_cast<std::size_t>(V) * 3;
+    return gp_Pnt(rXyz[i], rXyz[i + 1], rXyz[i + 2]);
+}
+
+// A full clamped knot vector as OpenCASCADE's distinct knots and their
+// multiplicities (1-based arrays).
+struct FcKnots {
+    explicit FcKnots(int N) : mKnots(1, N), mMults(1, N) {}
+    TColStd_Array1OfReal mKnots;
+    TColStd_Array1OfInteger mMults;
+};
+
+FcKnots fc_occt_knots(const std::vector<double>& rFull);
+
+// A detail::BsplineSurface as OpenCASCADE's.
+FcHandle<Geom_Surface> fc_occt_bspline(const detail::BsplineSurface& rS);
+
+// A detail::BsplineCurve as OpenCASCADE's.
+FcHandle<Geom_Curve> fc_occt_bspline_curve(const detail::BsplineCurve& rC);
+
+inline std::uint64_t fc_edge_key(std::int64_t U, std::int64_t V) {
+    const std::uint64_t lo = static_cast<std::uint64_t>(std::min(U, V));
+    const std::uint64_t hi = static_cast<std::uint64_t>(std::max(U, V));
+    return (hi << 32) ^ lo ^ (hi >> 32);
+}
+
+struct FcEdgeKeyHash {
+    std::size_t operator()(const std::pair<std::int64_t, std::int64_t>& rKey) const {
+        return static_cast<std::size_t>(fc_edge_key(rKey.first, rKey.second) *
+                                        0x9E3779B97F4A7C15ull);
+    }
+};
+
+// One fitted patch row of the `fit:patch_*` table.
+struct FcPatch {
+    std::int64_t mLabel = -1;
+    std::int32_t mType = 0;
+    std::array<double, kFcParams> mParams{};
+    double mTolerance = 0.0;
+    bool mAccepted = false;  // a type in the mask with finite parameters
+};
+
+// The skin, its facets and patch labels: everything a build round reads.
+struct FcSkin {
+    detail::ClosedFacets mFacets;
+    std::vector<std::int64_t> mRow;  // per facet: its patch row, or -1
+    std::vector<FcPatch> mPatches;
+    std::vector<std::size_t> mPiece;  // per facet: its edge-connected piece
+    std::size_t mNumPieces = 0;
+    double mScale = 1.0;  // bounding-box diagonal
+    // Per undirected edge, the facets on either side: the one walking it lo->hi first.
+    std::unordered_map<std::pair<std::int64_t, std::int64_t>, std::array<std::int64_t, 2>,
+                       FcEdgeKeyHash>
+        mEdgeFacets;
+};
+
+// What `fit_cad` learned about one patch row on its way, for its
+// `FitCadFaceRecord` (v17.12.0).
+struct FcRowInfo {
+    std::uint8_t mReason = 0;  // a FitCadDemotionReason, 0 while not demoted
+    bool mTried = false;       // tried as a freeform surface
+    FitCadParamMethod mParam = FitCadParamMethod::None;
+    std::int64_t mNumControl = 0;
+    std::int64_t mIterations = 0;
+    std::int64_t mRefinements = 0;
+    std::int64_t mEscalations = 0;
+    double mMaxDist = std::numeric_limits<double>::quiet_NaN();
+    double mRmsDist = std::numeric_limits<double>::quiet_NaN();
+    double mReverseMaxDist = std::numeric_limits<double>::quiet_NaN();
+    double mMaxG1AngleDeg = std::numeric_limits<double>::quiet_NaN();
+    // Outside the legacy mode: the distance the face may lie from its patch
+    // (the tolerance, or the patch's noise floor when larger); 0 otherwise.
+    double mAllowance = 0.0;
+};
+
+// `rInfo[R]`, grown to hold it (split pieces append rows).
+FcRowInfo& fc_row(std::vector<FcRowInfo>& rInfo, std::size_t R);
+
+// What one build round produced.
+struct FcBuild {
+    TopoDS_Shape mShape;
+    std::vector<std::int64_t> mFaceGroup;  // per final face (explorer order): its group
+    std::vector<TopoDS_Face> mFaces;       // final faces, explorer order
+    std::vector<std::uint8_t> mBadRow;     // per patch row: demote it
+    // Facets of coplanar groups whose faces failed: one face each next time.
+    std::vector<std::size_t> mUnmerge;
+    std::int64_t mNumExact = 0;
+    std::int64_t mNumApprox = 0;
+    std::int64_t mNumSnapped = 0;   // vertices the least-squares junction solve placed
+    std::int64_t mNumExtended = 0;  // exact edges found on extended surfaces
+    bool mValid = false;
+};
+
+// The triangles of every face of a meshed shape, welded where faces share
+// points exactly.
+struct FcTriangulation {
+    std::vector<double> mXyz;
+    std::vector<std::int64_t> mTri;   // three per triangle
+    std::vector<std::int64_t> mFace;  // per triangle: the face index
+    bool mComplete = true;            // every face carried a triangulation
+};
+
+FcTriangulation fc_triangulate(const std::vector<TopoDS_Face>& rFaces);
+
+Mesh fc_triangle_mesh(const std::vector<double>& rXyz, const std::vector<std::int64_t>& rTri);
+
+// The distance from every point of @p rXyz to the triangles of @p rTo.
+std::vector<double> fc_unsigned_distances(const Mesh& rTo, const std::vector<double>& rXyz);
+
+// Whether every shell of @p rShape is closed.
+bool fc_closed(const TopoDS_Shape& rShape);
+
+// The nearest point of @p rS to @p rP, and its parameters; false when the
+// projection fails.
+bool fc_project(const FcHandle<Geom_Surface>& rS, const gp_Pnt& rP, gp_Pnt& rOut,
+                double* pU = nullptr, double* pV = nullptr);
+
+// Move @p rP onto every surface at once; the largest distance left to any.
+double fc_onto_all(const std::vector<FcHandle<Geom_Surface>>& rSurfaces, gp_Pnt& rP, double Scale,
+                   double Close = 0.0);
+
+// The surface's own unit normal at the projection of @p rP, or a zero vector.
+gp_Vec fc_normal_at(const FcHandle<Geom_Surface>& rS, const gp_Pnt& rP);
+
+// The closest point of a surface and its unit normal there, for the
+// OpenCASCADE-free fits of `detail/feature_fit`.
+detail::ClosestPoint fc_closest(const FcHandle<Geom_Surface>& rS);
+detail::NormalAt fc_normal(const FcHandle<Geom_Surface>& rS);
+
+// Whether @p rS lies within half the tolerance of a patch's vertices and
+// within the tolerance of its facet centres.
+bool fc_surface_fits(const FcHandle<Geom_Surface>& rS, const std::vector<gp_Pnt>& rPts,
+                     const std::vector<std::array<std::size_t, 3>>& rTris, double Tol,
+                     bool LooseBoundary = false, bool Cached = false);
+
+// Empty the projector cache behind fc_project.
+void fc_clear_projectors();
+
+// Forget every cached projector now and when the scope ends.
+struct FcProjectorScope {
+    FcProjectorScope() { fc_clear_projectors(); }
+    ~FcProjectorScope() { fc_clear_projectors(); }
+    FcProjectorScope(const FcProjectorScope&) = delete;
+    FcProjectorScope& operator=(const FcProjectorScope&) = delete;
+};
+
+// A patch as local triangles, with the rows across its boundary.
+struct FcPatchGeometry {
+    double mPerimeter = 0.0;
+    std::vector<std::pair<double, std::int64_t>> mByLength;  // (-shared length, row)
+    std::vector<gp_Pnt> mPts;
+    std::vector<std::array<std::size_t, 3>> mTris;
+    std::vector<detail::PatchVec> mFlat;
+};
+
+// A patch as the freeform fits read it: local triangles, the facet each came
+// from, and the points twice.
+struct FcFreeformPatch {
+    std::vector<detail::PatchVec> mFlat;
+    std::vector<gp_Pnt> mPts;
+    std::vector<std::array<std::size_t, 3>> mTris;
+    std::vector<std::size_t> mTriFacet;
+};
+
+/// One build of the solid: the skin, the surface each patch row has so far,
+/// and the stages that fit, build, check and report. A row is an entry of
+/// `mSkin.mPatches`; splitting a patch appends rows, so every per-row vector
+/// may lag behind until its stage resizes it.
+class FcRun {
+public:
+    FcRun(const Mesh& rWork, const FitCadOptions& rOptions);
+    FcRun(const FcRun&) = delete;
+    FcRun& operator=(const FcRun&) = delete;
+
+    void FitAnalytic();
+    void FitKinematicEarly();
+    void FitFeatures();
+    void FitKinematicLate();
+    void FitFreeform();
+    void FitBlends();
+    void FitVertexBlends();
+    void SetAllowances();
+    void ExtendSurfaces();
+    void BuildAndDemote();
+    /// The report; writes the STEP file when @p rStepPath is not empty.
+    FitCadResult Finish(const std::string& rStepPath, const detail::FcnRefined& rRefined,
+                        TopoDS_Shape* pShape);
+
+private:
+    // Reading the skin (fit_cad_occt.cpp).
+    void ReadFitTable();
+    void LabelFacets();
+    void LinkFacets();
+    void MeasureSkin();
+    void SetTolerance();
+    // The report (fit_cad_occt.cpp).
+    void ReportSolid();
+    void CountFace(std::size_t FaceIndex, std::int64_t Group, std::uint8_t Feature);
+    void ReportMesh();
+    void ReportFreeform();
+    void ReportFaces();
+    // Patch queries (fit_cad_occt_primitives.cpp).
+    bool ParamsFinite(std::size_t R) const;
+    bool Unexplained(std::size_t R) const;
+    void PatchMesh(std::size_t R, std::vector<gp_Pnt>& rPts,
+                   std::vector<std::array<std::size_t, 3>>& rTris,
+                   std::vector<detail::PatchVec>& rFlat) const;
+    std::vector<std::int64_t> PatchGlobals(std::size_t R) const;
+    std::int64_t RowAcross(std::size_t R, std::int64_t Ga, std::int64_t Gb, std::int64_t* pMine,
+                           std::int64_t* pTheirs) const;
+    FcHandle<Geom_Surface> Orient(std::size_t R, FcHandle<Geom_Surface> S) const;
+    bool IsPrimitive(std::size_t R) const;
+    std::vector<std::pair<double, std::int64_t>> Neighbours(std::size_t R,
+                                                            double& rPerimeter) const;
+    void Accept(std::size_t R, const FcHandle<Geom_Surface>& rS, std::int64_t Type,
+                std::uint8_t Feature);
+    std::size_t AppendRow(std::vector<std::size_t> Facets, double Tolerance);
+    // Feature faces (fit_cad_occt_primitives.cpp).
+    bool BlendLike(std::size_t R) const;
+    void KinematicPass(bool Late);
+    bool TryFillet(std::size_t R, const FcPatchGeometry& rP);
+    void TryThread(std::size_t R, const FcPatchGeometry& rP);
+    void TrySectionBlend(std::size_t R, const FcPatchGeometry& rP);
+    // Freeform faces (fit_cad_occt_freeform.cpp).
+    std::vector<std::size_t> RunNetwork(const std::vector<std::size_t>& rRows, bool AsFacets);
+    std::vector<std::size_t> FreeformRows(bool Tried) const;
+    bool RefitRow(std::size_t R, std::int64_t Escalations);
+    bool BisectFacets(const std::vector<std::size_t>& rFacets,
+                      std::vector<std::vector<std::size_t>>& rPieces,
+                      std::vector<std::size_t>& rKept) const;
+    void HalveAndRefit(std::size_t R);
+    void RefitOrHalve(std::size_t R);
+    bool ResegmentAndRefit(std::size_t R);
+    bool FitFreeformRow(std::size_t R);
+    std::size_t AppendPiece(std::vector<std::size_t> Facets, double Tolerance,
+                            std::uint8_t TileDepth, std::int64_t GeneralDepth);
+    void AcceptFreeform(std::size_t R, const FcHandle<Geom_Surface>& rS);
+    FcHandle<Geom_Surface> GeneralSurface(std::size_t R, const FcFreeformPatch& rP,
+                                          FcRowInfo& rInfo);
+    bool SplitGeneral(std::size_t R, const FcFreeformPatch& rP, std::int64_t Escalations);
+    void SplitIntoTiles(std::size_t R, const FcFreeformPatch& rP);
+    // Building and demoting (fit_cad_occt_topology.cpp).
+    void BuildOnce();
+    void CheckFacesAgainstSkin();
+    void CheckSkinAgainstFaces();
+    std::vector<std::uint8_t> RowsToDrop(bool Widen) const;
+    bool Escalate(const std::vector<std::size_t>& rRows);
+
+    const Mesh* mpWork;
+    const FitCadOptions& mrOptions;
+    FcSkin mSkin;
+    ClosedFacets& mrFacets;  // mSkin's
+    std::size_t mNumFacets = 0;
+    // The rows known to the stage running: it grows when patches are split.
+    std::size_t mNumRows = 0;
+    std::size_t mNumInputPatches = 0;
+    std::unordered_map<std::int64_t, std::int64_t> mRowOf;  // by patch label
+    std::vector<std::int64_t> mSkinTri;                     // three points per triangle
+    std::vector<double> mPieceVolume;
+    Mesh mSkinMesh;
+    double mTol = 0.0;
+    double mDeflection = 0.0;
+
+    // Per row.
+    std::vector<std::vector<std::size_t>> mFacetsOf;
+    std::vector<FcHandle<Geom_Surface>> mSurfaces;
+    std::vector<std::uint8_t> mAnalytic;  // has a surface it is built with
+    std::vector<FcRowInfo> mRowInfo;      // what it went through (v17.12.0)
+    std::vector<std::uint8_t> mFeature;   // kFc* flags
+    std::vector<std::uint8_t> mKinematicRow;
+    std::vector<std::uint8_t> mIsPiece, mTileDepth;
+    // The general freeform stage's halvings so far, and what it built.
+    std::vector<std::int64_t> mGeneralDepth, mGeneralRefinements, mGeneralPoles;
+    std::vector<std::uint8_t> mNetworkRow, mNetworkTried;
+    std::vector<std::uint8_t> mEarlyCut;  // early re-segmentation cuts in its line
+    std::vector<std::uint8_t> mResegDepth;
+    std::vector<double> mAllowance;  // how far its face may lie from the skin
+    std::vector<FcHandle<Geom_Surface>> mExtended;
+    std::int64_t mNextLabel = 0;
+
+    // The patch networks (v17.12.0).
+    std::vector<detail::StepEdgeCurve> mNetworkCurves;
+    std::int64_t mNumNetworkEdges = 0, mNumNetworkEv = 0, mNetworkCoupled = 0;
+    double mNetworkG1 = 0.0, mNetworkG1Away = 0.0, mNetworkG1Ev = 0.0;
+
+    // The build.
+    int mEscalationRounds = 0;
+    FcBuild mBuild;
+    FcTriangulation mTri;
+    std::vector<std::uint8_t> mNoMerge;  // per facet: a face of its own
+    std::vector<std::int64_t> mFaceType, mFacePatch;
+    FitCadResult mResult;
+};
+
+}  // namespace meshioplusplus::detail::fco_detail
+
+#endif  // MESHIOPLUSPLUS_HAS_OCCT
+// ===== end src/cpp/providers/occt/fit_cad_occt_internal.hpp =====
 // ===== begin src/cpp/providers/occt/occt_brep.hpp =====
 /**
  * @file detail/occt_brep.hpp
@@ -58822,7 +59192,7 @@ PrimitiveConstraintReport constrain_primitives(Mesh& rMesh, double FaceTolerance
 /**
  * @file detail/fit_cad_native.hpp
  * @brief The native `fit_cad` backend's helpers that the OpenCASCADE backend
- *        (providers/occt/fit_cad_occt.cpp) builds on.
+ *        (providers/occt/fit_cad_occt*.cpp) builds on.
  *
  * Core-internal and not installed. Both backends share the freeform networks,
  * the refinement and the report; the OpenCASCADE backend lives in the
@@ -359180,55 +359550,15 @@ void register_netgen() {
 #ifdef MESHIOPLUSPLUS_HAS_OCCT
 
 // System includes
-#include <string>
-
-// System includes
-#include <algorithm>
-#include <atomic>
-#include <cmath>
-#include <cstdint>
-#include <limits>
-#include <stdexcept>
-#include <vector>
-
-// Project includes
-
-// Project includes (private, not installed)
-#include "detail/closed_facets.hpp"
-#include "detail/cut_graph.hpp"
-#include "detail/freeform_adaptive.hpp"
-#include "detail/kinematic_fit.hpp"
-#include "detail/patch_flatten.hpp"
-#include "detail/patch_network.hpp"
-#include "detail/primitive_constraints.hpp"
-#include "detail/quad_layout.hpp"
-#include "detail/step_brep.hpp"
-#include "detail/surface_rings.hpp"
-
-// System includes
-#include <array>
-#include <functional>
-#include <map>
-#include <numeric>
-#include <queue>
-#include <set>
-#include <tuple>
-#include <unordered_map>
-#include <unordered_set>
-
-
-// System includes
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
-#include <memory>
-#include <map>
 #include <numeric>
 #include <stdexcept>
+#include <string>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -359238,135 +359568,38 @@ void register_netgen() {
 
 // Project includes (private, not installed)
 #include "detail/closed_facets.hpp"
+#include "detail/fit_cad_native.hpp"
 #include "detail/library_lock.hpp"
-#include "detail/lsq_fit.hpp"
-#include "detail/feature_fit.hpp"
-#include "detail/bspline_fit.hpp"
-#include "detail/cut_graph.hpp"
-#include "detail/freeform_adaptive.hpp"
-#include "detail/param_disc.hpp"
 #include "detail/patch_flatten.hpp"
-#include "detail/primitive_geom.hpp"
 
 // External includes (OpenCASCADE)
-#include <APIHeaderSection_MakeHeader.hxx>
-#include <BRepBuilderAPI_MakeEdge.hxx>
-#include <BRepBuilderAPI_MakeFace.hxx>
-#include <BRepBuilderAPI_Sewing.hxx>
 #include <BRepCheck_Analyzer.hxx>
-#include <BRepCheck_ListOfStatus.hxx>
-#include <BRepCheck_Result.hxx>
 #include <BRepGProp.hxx>
-#include <BRepTools.hxx>
-#include <BRepTools_History.hxx>
-#include <BRepMesh_IncrementalMesh.hxx>
-#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
-#include <Geom2dAPI_Interpolate.hxx>
-#include <Geom2d_BSplineCurve.hxx>
-#include <Standard_Version.hxx>
-#if OCC_VERSION_MAJOR < 8
-#include <TColStd_HArray1OfReal.hxx>
-#include <TColgp_HArray1OfPnt2d.hxx>
-#else
-#include <NCollection_HArray1.hxx>
-#endif
-#include <TopoDS_Iterator.hxx>
-#include <gp_Pnt2d.hxx>
-#include <GeomAPI_IntSS.hxx>
-#include <GeomAPI_PointsToBSpline.hxx>
-#include <Approx_ParametrizationType.hxx>
-#include <GeomAPI_PointsToBSplineSurface.hxx>
-#include <Geom_BSplineSurface.hxx>
-#include <Geom_BoundedSurface.hxx>
-#include <GeomConvert.hxx>
-#include <GeomLib.hxx>
-#include <GeomFill_Pipe.hxx>
-#include <Geom_OffsetSurface.hxx>
-#include <TColStd_Array1OfInteger.hxx>
-#include <TColStd_Array1OfReal.hxx>
-#include <TColgp_Array2OfPnt.hxx>
-#include <GeomAPI_ProjectPointOnCurve.hxx>
-#include <GeomAPI_ProjectPointOnSurf.hxx>
-#include <GeomLProp_SLProps.hxx>
-#include <GeomPlate_BuildPlateSurface.hxx>
-#include <GeomPlate_MakeApprox.hxx>
-#include <GeomPlate_PointConstraint.hxx>
-#include <GeomPlate_Surface.hxx>
 #include <Geom_BSplineCurve.hxx>
-#include <Geom_ConicalSurface.hxx>
+#include <Geom_BSplineSurface.hxx>
 #include <Geom_Curve.hxx>
-#include <Geom_CylindricalSurface.hxx>
-#include <Geom_Plane.hxx>
-#include <Geom_SphericalSurface.hxx>
 #include <Geom_Surface.hxx>
-#include <Geom_ToroidalSurface.hxx>
-#include <Geom_TrimmedCurve.hxx>
-#include <Geom_RectangularTrimmedSurface.hxx>
-#include <Geom_SurfaceOfLinearExtrusion.hxx>
-#include <Geom_SurfaceOfRevolution.hxx>
-#include <IFSelect_ReturnStatus.hxx>
-#include <Interface_Static.hxx>
 #include <Message.hxx>
 #include <Message_Messenger.hxx>
 #include <Poly_Triangulation.hxx>
-#include <Precision.hxx>
-#include <STEPControl_Writer.hxx>
-#include <StepBasic_Product.hxx>
-#include <StepData_StepModel.hxx>
-#include <ShapeFix_Face.hxx>
-#include <ShapeUpgrade_UnifySameDomain.hxx>
-#include <ShapeFix_Solid.hxx>
 #include <Standard_Failure.hxx>
 #include <TColgp_Array1OfPnt.hxx>
-#include <TCollection_HAsciiString.hxx>
+#include <TColgp_Array2OfPnt.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopLoc_Location.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <TopoDS.hxx>
-#include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
-#include <TopoDS_Shell.hxx>
-#include <TopoDS_Solid.hxx>
-#include <TopoDS_Vertex.hxx>
-#include <TopoDS_Wire.hxx>
-#include <gp_Ax3.hxx>
-#include <gp_Cone.hxx>
-#include <gp_Cylinder.hxx>
-#include <gp_Pln.hxx>
 #include <gp_Pnt.hxx>
-#include <gp_Sphere.hxx>
-#include <gp_Torus.hxx>
-#include "detail/fit_cad_native.hpp"
 
-namespace meshioplusplus {
-
+namespace meshioplusplus::detail::fco_detail {
 
 namespace {
-
-constexpr const char* kFcPrefix = "fit_cad: ";
-constexpr std::size_t kFcParams = 10;
-constexpr double kFcPi = 3.14159265358979323846;
-// Freeform tiles: a patch no single B-spline follows is halved up to this many
-// times (at most 2^depth tiles), and a tile with fewer triangles stays facets.
-constexpr int kFcTileMaxDepth = 9;
-constexpr std::size_t kFcTileMinTriangles = 24;
-
-template <class T>
-using FcHandle = opencascade::handle<T>;
-
-// OpenCASCADE 8.0 deprecates the HArray classes in favour of NCollection_HArray1.
-#if OCC_VERSION_MAJOR < 8
-using FcPnt2dArray = TColgp_HArray1OfPnt2d;
-using FcRealArray = TColStd_HArray1OfReal;
-#else
-using FcPnt2dArray = NCollection_HArray1<gp_Pnt2d>;
-using FcRealArray = NCollection_HArray1<double>;
-#endif
 
 // The OpenCASCADE messenger prints transfer statistics to stdout; a library
 // must not, so its printers are detached for the duration of the call.
@@ -359389,1417 +359622,6 @@ private:
     FcHandle<Message_Messenger> mMessenger;
     detail::OcctPrinters mSaved;
 };
-
-gp_Pnt fc_point(const std::vector<double>& rXyz, std::int64_t V) {
-    const std::size_t i = static_cast<std::size_t>(V) * 3;
-    return gp_Pnt(rXyz[i], rXyz[i + 1], rXyz[i + 2]);
-}
-
-// A full clamped knot vector as OpenCASCADE's distinct knots and their
-// multiplicities (1-based arrays).
-struct FcKnots {
-    explicit FcKnots(int N) : mKnots(1, N), mMults(1, N) {}
-    TColStd_Array1OfReal mKnots;
-    TColStd_Array1OfInteger mMults;
-};
-
-FcKnots fc_occt_knots(const std::vector<double>& rFull) {
-    std::vector<double> kv;
-    std::vector<int> mv;
-    for (double k : rFull) {
-        if (!kv.empty() && k == kv.back()) {
-            ++mv.back();
-        } else {
-            kv.push_back(k);
-            mv.push_back(1);
-        }
-    }
-    FcKnots out(static_cast<int>(kv.size()));
-    for (std::size_t i = 0; i < kv.size(); ++i) {
-        out.mKnots.SetValue(static_cast<int>(i) + 1, kv[i]);
-        out.mMults.SetValue(static_cast<int>(i) + 1, mv[i]);
-    }
-    return out;
-}
-
-// A detail::BsplineSurface as OpenCASCADE's, its full clamped knot vectors as
-// distinct knots and multiplicities.
-FcHandle<Geom_Surface> fc_occt_bspline(const detail::BsplineSurface& rS) {
-    TColgp_Array2OfPnt poles(1, static_cast<int>(rS.mNu), 1, static_cast<int>(rS.mNv));
-    for (std::size_t j = 0; j < rS.mNv; ++j)
-        for (std::size_t i = 0; i < rS.mNu; ++i) {
-            const double* p = &rS.mPoles[3 * (i + rS.mNu * j)];
-            poles.SetValue(static_cast<int>(i) + 1, static_cast<int>(j) + 1,
-                           gp_Pnt(p[0], p[1], p[2]));
-        }
-    const FcKnots u = fc_occt_knots(rS.mKnotsU);
-    const FcKnots v = fc_occt_knots(rS.mKnotsV);
-    return new Geom_BSplineSurface(poles, u.mKnots, v.mKnots, u.mMults, v.mMults, rS.mDegreeU,
-                                   rS.mDegreeV);
-}
-
-// A detail::BsplineCurve as OpenCASCADE's, likewise.
-FcHandle<Geom_Curve> fc_occt_bspline_curve(const detail::BsplineCurve& rC) {
-    const int n = static_cast<int>(rC.mPoles.size());
-    TColgp_Array1OfPnt poles(1, n);
-    for (int i = 0; i < n; ++i) {
-        const detail::PatchVec& q = rC.mPoles[static_cast<std::size_t>(i)];
-        poles.SetValue(i + 1, gp_Pnt(q[0], q[1], q[2]));
-    }
-    const FcKnots k = fc_occt_knots(rC.mKnots);
-    return new Geom_BSplineCurve(poles, k.mKnots, k.mMults, rC.mDegree);
-}
-
-std::uint64_t fc_edge_key(std::int64_t U, std::int64_t V) {
-    const std::uint64_t lo = static_cast<std::uint64_t>(std::min(U, V));
-    const std::uint64_t hi = static_cast<std::uint64_t>(std::max(U, V));
-    return (hi << 32) ^ lo ^ (hi >> 32);
-}
-
-struct FcEdgeKeyHash {
-    std::size_t operator()(const std::pair<std::int64_t, std::int64_t>& rKey) const {
-        return static_cast<std::size_t>(fc_edge_key(rKey.first, rKey.second) *
-                                        0x9E3779B97F4A7C15ull);
-    }
-};
-
-// One fitted patch row of the `fit:patch_*` table.
-struct FcPatch {
-    std::int64_t mLabel = -1;
-    std::int32_t mType = 0;
-    std::array<double, kFcParams> mParams{};
-    double mTolerance = 0.0;
-    bool mAccepted = false;  // a type in the mask with finite parameters
-};
-
-// The nearest point of @p rS to @p rP; false when the projection fails.
-// One projector per surface for the length of a fit_cad call: building one
-// samples the surface, which on a B-spline costs far more than a projection,
-// and the edge builder projects the same few surfaces tens of thousands of
-// times. Keyed by handle, so a surface lives as long as its entry; cleared by
-// `FcProjectorScope` when fit_cad returns.
-struct FcProjector {
-    FcHandle<Geom_Surface> mSurface;
-    std::unique_ptr<GeomAPI_ProjectPointOnSurf> mProj;
-};
-thread_local std::vector<FcProjector> tFcProjectors;
-
-struct FcProjectorScope {
-    FcProjectorScope() { tFcProjectors.clear(); }
-    ~FcProjectorScope() { tFcProjectors.clear(); }
-};
-
-GeomAPI_ProjectPointOnSurf& fc_projector(const FcHandle<Geom_Surface>& rS) {
-    for (FcProjector& p : tFcProjectors)
-        if (p.mSurface == rS)
-            return *p.mProj;
-    double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
-    rS->Bounds(u0, u1, v0, v1);
-    auto proj = std::make_unique<GeomAPI_ProjectPointOnSurf>();
-    proj->Init(rS, u0, u1, v0, v1);
-    tFcProjectors.push_back({rS, std::move(proj)});
-    return *tFcProjectors.back().mProj;
-}
-
-bool fc_project(const FcHandle<Geom_Surface>& rS, const gp_Pnt& rP, gp_Pnt& rOut,
-                double* pU = nullptr, double* pV = nullptr) {
-    GeomAPI_ProjectPointOnSurf& proj = fc_projector(rS);
-    proj.Perform(rP);
-    if (!proj.IsDone() || proj.NbPoints() == 0)
-        return false;
-    rOut = proj.NearestPoint();
-    if (pU && pV)
-        proj.LowerDistanceParameters(*pU, *pV);
-    return true;
-}
-
-// Move @p rP onto every surface of @p rSurfaces at once, by averaged
-// alternating projection; returns the largest remaining distance to any of
-// them, or +inf when a projection fails. With @p Close, it also stops once
-// the point lies within that distance of every surface: between tangent
-// surfaces the averaging creeps, and a fillet's or a thread's edge needs no
-// more than a small fraction of the tolerance.
-double fc_onto_all(const std::vector<FcHandle<Geom_Surface> >& rSurfaces, gp_Pnt& rP,
-                   double Scale, double Close = 0.0) {
-    const double inf = std::numeric_limits<double>::infinity();
-    if (rSurfaces.empty())
-        return 0.0;
-    for (int it = 0; it < 200; ++it) {
-        gp_XYZ sum(0.0, 0.0, 0.0);
-        double max_dist = 0.0;
-        for (const auto& s : rSurfaces) {
-            gp_Pnt q;
-            if (!fc_project(s, rP, q))
-                return inf;
-            sum += q.XYZ();
-            max_dist = std::max(max_dist, q.Distance(rP));
-        }
-        if (Close > 0.0 && max_dist <= Close)
-            break;
-        const gp_Pnt next(sum / static_cast<double>(rSurfaces.size()));
-        const double moved = next.Distance(rP);
-        rP = next;
-        if (moved <= 1e-13 * Scale)
-            break;
-    }
-    double worst = 0.0;
-    for (const auto& s : rSurfaces) {
-        gp_Pnt q;
-        if (!fc_project(s, rP, q))
-            return inf;
-        worst = std::max(worst, q.Distance(rP));
-    }
-    return worst;
-}
-
-// The fitted surface of a patch, or a null handle when the parameters do not
-// make one (a cone whose patch lies behind its apex, a degenerate torus).
-FcHandle<Geom_Surface> fc_surface(const FcPatch& rPatch, const std::vector<gp_Pnt>& rPts) {
-    const double* p = rPatch.mParams.data();
-    const gp_Pnt o(p[0], p[1], p[2]);
-    const gp_Vec a(p[3], p[4], p[5]);
-    if (rPatch.mType != 2 && a.Magnitude() < 1e-12)
-        return {};
-    switch (rPatch.mType) {
-        case 1:
-            return new Geom_Plane(gp_Pln(o, gp_Dir(a)));
-        case 2: {
-            // The pole axis is the one, of 64 spread over the sphere, whose
-            // poles stay furthest from the patch: a patch smaller than a
-            // hemisphere then has loops that close in parameter space and need
-            // no seam, and no pole sits in a hole the face does not cover.
-            if (!(p[6] > 0.0))
-                return {};
-            gp_Dir best(0.0, 0.0, 1.0);
-            double best_score = -1.0;
-            constexpr int kAxes = 64;
-            for (int k = 0; k < kAxes; ++k) {
-                const double z = 1.0 - (k + 0.5) / kAxes;  // a hemisphere suffices: +-axis
-                const double rr = std::sqrt(std::max(0.0, 1.0 - z * z));
-                const double phi = k * 2.399963229728653;  // the golden angle
-                const gp_Vec ax(rr * std::cos(phi), rr * std::sin(phi), z);
-                double worst = 0.0;
-                for (const gp_Pnt& q : rPts) {
-                    const gp_Vec d(o, q);
-                    const double len = d.Magnitude();
-                    if (len > 0.0)
-                        worst = std::max(worst, std::fabs(d.Dot(ax)) / len);
-                }
-                if (1.0 - worst > best_score) {
-                    best_score = 1.0 - worst;
-                    best = gp_Dir(ax);
-                }
-            }
-            return new Geom_SphericalSurface(gp_Sphere(gp_Ax3(o, best), p[6]));
-        }
-        case 3:
-            if (!(p[6] > 0.0))
-                return {};
-            return new Geom_CylindricalSurface(gp_Cylinder(gp_Ax3(o, gp_Dir(a)), p[6]));
-        case 4: {
-            // OpenCASCADE's cone is a reference circle and a half-angle: take the
-            // circle at the patch's mean height above the apex.
-            const double ang = p[8] * kFcPi / 180.0;
-            if (!(ang > 0.0 && ang < kFcPi / 2) || rPts.empty())
-                return {};
-            const gp_Dir ax(a);
-            double h = 0.0;
-            for (const gp_Pnt& q : rPts)
-                h += gp_Vec(o, q).Dot(gp_Vec(ax));
-            h /= static_cast<double>(rPts.size());
-            if (!(h > 0.0))
-                return {};
-            const gp_Pnt at = o.Translated(gp_Vec(ax) * h);
-            return new Geom_ConicalSurface(gp_Cone(gp_Ax3(at, ax), ang, h * std::tan(ang)));
-        }
-        case 5:
-            if (!(p[6] > 0.0 && p[7] > 0.0 && p[7] < p[6]))
-                return {};
-            return new Geom_ToroidalSurface(gp_Torus(gp_Ax3(o, gp_Dir(a)), p[6], p[7]));
-        default:
-            return {};
-    }
-}
-
-// The surface's own unit normal at the projection of @p rP, or a zero vector.
-gp_Vec fc_normal_at(const FcHandle<Geom_Surface>& rS, const gp_Pnt& rP) {
-    gp_Pnt q;
-    double u = 0.0, v = 0.0;
-    if (!fc_project(rS, rP, q, &u, &v))
-        return gp_Vec(0.0, 0.0, 0.0);
-    GeomLProp_SLProps props(rS, u, v, 1, Precision::Confusion());
-    if (!props.IsNormalDefined())
-        return gp_Vec(0.0, 0.0, 0.0);
-    return gp_Vec(props.Normal());
-}
-
-// Give every edge of @p rWires a parameter-space curve on @p rFace that is
-// continuous around each loop and across loops, in one period window. Left to
-// itself, ShapeFix projects each edge into the surface's own [0, 2 pi) window,
-// so a loop running along a seam (a cylinder's boundary through its u = 0
-// line, a fillet's tangent circle on a torus's v = 0 equator) comes out in
-// pieces a period apart, and the missing-seam repair then drops a whole wire.
-void fc_set_pcurves(const TopoDS_Face& rFace, const std::vector<TopoDS_Wire>& rWires,
-                    const FcHandle<Geom_Surface>& rS, double Tol) {
-    const double uper = rS->IsUPeriodic() ? rS->UPeriod() : 0.0;
-    const double vper = rS->IsVPeriodic() ? rS->VPeriod() : 0.0;
-    auto nearest_copy = [](double X, double Ref, double Per) {
-        return Per > 0.0 ? X + Per * std::round((Ref - X) / Per) : X;
-    };
-    constexpr int kSamples = 33;
-    BRep_Builder builder;
-    bool have_prev = false;
-    double pu = 0.0, pv = 0.0;
-    for (const TopoDS_Wire& w : rWires)
-        for (TopoDS_Iterator it(w); it.More(); it.Next()) {
-            const TopoDS_Edge e = TopoDS::Edge(it.Value());
-            double a = 0.0, b = 0.0;
-            const FcHandle<Geom_Curve> c = BRep_Tool::Curve(e, a, b);
-            if (c.IsNull())
-                throw Standard_Failure("an edge has no 3-D curve");
-            const bool rev = e.Orientation() == TopAbs_REVERSED;
-            std::vector<gp_Pnt2d> uv(kSamples);
-            for (int k = 0; k < kSamples; ++k) {
-                const int j = rev ? kSamples - 1 - k : k;  // walk in loop order
-                const double t = a + (b - a) * j / (kSamples - 1);
-                GeomAPI_ProjectPointOnSurf proj(c->Value(t), rS);
-                if (!proj.IsDone() || proj.NbPoints() == 0)
-                    throw Standard_Failure("an edge does not project onto its face");
-                double u = 0.0, v = 0.0;
-                proj.LowerDistanceParameters(u, v);
-                if (have_prev) {
-                    u = nearest_copy(u, pu, uper);
-                    v = nearest_copy(v, pv, vper);
-                }
-                pu = u;
-                pv = v;
-                have_prev = true;
-                uv[static_cast<std::size_t>(j)] = gp_Pnt2d(u, v);
-            }
-            FcHandle<FcPnt2dArray> pts = new FcPnt2dArray(1, kSamples);
-            FcHandle<FcRealArray> par = new FcRealArray(1, kSamples);
-            for (int k = 0; k < kSamples; ++k) {
-                pts->SetValue(k + 1, uv[static_cast<std::size_t>(k)]);
-                par->SetValue(k + 1, a + (b - a) * k / (kSamples - 1));
-            }
-            Geom2dAPI_Interpolate interp(pts, par, Standard_False, 1e-12);
-            interp.Perform();
-            if (!interp.IsDone())
-                throw Standard_Failure("no parameter-space curve through an edge");
-            builder.UpdateEdge(e, interp.Curve(), rFace,
-                               std::max(BRep_Tool::Tolerance(e), 1e-3 * Tol));
-        }
-}
-
-// The B-rep check's complaints about @p rShape and its sub-shapes, for the
-// debug log; empty when it is valid.
-std::string fc_check_report(const TopoDS_Shape& rShape) {
-    BRepCheck_Analyzer check(rShape);
-    if (check.IsValid())
-        return {};
-    std::string out;
-    for (TopAbs_ShapeEnum kind : {TopAbs_FACE, TopAbs_WIRE, TopAbs_EDGE, TopAbs_VERTEX})
-        for (TopExp_Explorer ex(rShape, kind); ex.More(); ex.Next()) {
-            const FcHandle<BRepCheck_Result> res = check.Result(ex.Current());
-            if (res.IsNull())
-                continue;
-            for (BRepCheck_ListIteratorOfListOfStatus it(res->Status()); it.More(); it.Next())
-                if (it.Value() != BRepCheck_NoError)
-                    out += " " + std::to_string(static_cast<int>(kind)) + ":" +
-                           std::to_string(static_cast<int>(it.Value()));
-        }
-    return out;
-}
-
-// The skin, its facets and patch labels: everything a build round reads.
-struct FcSkin {
-    detail::ClosedFacets mFacets;
-    std::vector<std::int64_t> mRow;  // per facet: its patch row, or -1
-    std::vector<FcPatch> mPatches;
-    std::vector<std::size_t> mPiece;  // per facet: its edge-connected piece
-    std::size_t mNumPieces = 0;
-    double mScale = 1.0;  // bounding-box diagonal
-    // Per undirected edge, the facets on either side: the one walking it lo->hi first.
-    std::unordered_map<std::pair<std::int64_t, std::int64_t>, std::array<std::int64_t, 2>,
-                       FcEdgeKeyHash>
-        mEdgeFacets;
-};
-
-// What `fit_cad` learned about one patch row on its way, for its
-// `FitCadFaceRecord` (v17.12.0).
-struct FcRowInfo {
-    std::uint8_t mReason = 0;  // a FitCadDemotionReason, 0 while not demoted
-    bool mTried = false;       // tried as a freeform surface
-    FitCadParamMethod mParam = FitCadParamMethod::None;
-    std::int64_t mNumControl = 0;
-    std::int64_t mIterations = 0;
-    std::int64_t mRefinements = 0;
-    std::int64_t mEscalations = 0;
-    double mMaxDist = std::numeric_limits<double>::quiet_NaN();
-    double mRmsDist = std::numeric_limits<double>::quiet_NaN();
-    double mReverseMaxDist = std::numeric_limits<double>::quiet_NaN();
-    double mMaxG1AngleDeg = std::numeric_limits<double>::quiet_NaN();
-    // Outside the legacy mode: the distance the face may lie from its patch
-    // (the tolerance, or the patch's noise floor when larger); 0 otherwise.
-    double mAllowance = 0.0;
-};
-
-// `rInfo[R]`, grown to hold it (split pieces append rows).
-FcRowInfo& fc_row(std::vector<FcRowInfo>& rInfo, std::size_t R) {
-    if (R >= rInfo.size())
-        rInfo.resize(R + 1);
-    return rInfo[R];
-}
-
-// What one build round produced.
-struct FcBuild {
-    TopoDS_Shape mShape;
-    std::vector<std::int64_t> mFaceGroup;  // per final face (explorer order): its group
-    std::vector<TopoDS_Face> mFaces;       // final faces, explorer order
-    std::vector<std::uint8_t> mBadRow;     // per patch row: demote it
-    // Facets of coplanar groups whose faces failed: one face each next time.
-    std::vector<std::size_t> mUnmerge;
-    std::int64_t mNumExact = 0;
-    std::int64_t mNumApprox = 0;
-    std::int64_t mNumSnapped = 0;   // vertices the least-squares junction solve placed
-    std::int64_t mNumExtended = 0;  // exact edges found on extended surfaces
-    bool mValid = false;
-};
-
-// A chain of patch-boundary mesh edges between two vertices that become B-rep
-// vertices, with the two groups on either side.
-struct FcChain {
-    std::vector<std::int64_t> mVerts;
-    std::int64_t mGroupFwd = -1;  // the group whose facets walk mVerts forwards
-    std::int64_t mGroupBwd = -1;
-    TopoDS_Edge mEdge;
-    bool mFromStart = true;  // the edge's first vertex is mVerts.front()
-    bool mOk = false;
-};
-
-// Build the solid for one choice of analytic patches. Every failure is
-// recorded against the patch rows it touches in `mBadRow`, never thrown.
-FcBuild fc_build(const FcSkin& rSkin, const std::vector<FcHandle<Geom_Surface>>& rSurface,
-                 const std::vector<std::uint8_t>& rAnalytic, double Tol, bool ExactEdges,
-                 bool MergeFaces, const std::vector<std::uint8_t>& rNoMerge, double SewTol = 0.0,
-                 bool SnapJunctions = false,
-                 const std::vector<FcHandle<Geom_Surface>>* pExtended = nullptr,
-                 const std::vector<detail::StepEdgeCurve>* pNetworkCurves = nullptr,
-                 const std::vector<std::uint8_t>* pNetworkRow = nullptr,
-                 bool FreeformApprox = false) {
-    const detail::ClosedFacets& fc = rSkin.mFacets;
-    const std::vector<double>& xyz = fc.mXyz;
-    const std::size_t nf = fc.NumFacets();
-    const std::int64_t np = static_cast<std::int64_t>(rSkin.mPatches.size());
-    const std::size_t npts = xyz.size() / 3;
-    FcBuild out;
-    out.mBadRow.assign(rSkin.mPatches.size(), 0);
-
-    // The facets outside every analytic face, gathered into edge-connected
-    // coplanar groups -- largest facet first, every corner within 1e-6 of the
-    // skin's diagonal of that facet's plane -- each one planar face named
-    // `np + its seed facet`, so a demoted or unexplained flat patch is one
-    // polygon (holes and all), not a face per triangle.
-    std::vector<std::int64_t> flat_group(nf, -1);
-    {
-        auto analytic_facet = [&](std::size_t F) {
-            const std::int64_t r = rSkin.mRow[F];
-            return r >= 0 && rAnalytic[static_cast<std::size_t>(r)];
-        };
-        std::vector<double> area(nf, 0.0);
-        for (std::size_t f = 0; f < nf; ++f) {
-            const std::int64_t b = fc.mStart[f], n = fc.mStart[f + 1] - b;
-            gp_XYZ twice(0.0, 0.0, 0.0);
-            for (std::int64_t k = 0; k < n; ++k)
-                twice +=
-                    fc_point(xyz, fc.mNodes[static_cast<std::size_t>(b + k)])
-                        .XYZ()
-                        .Crossed(fc_point(xyz, fc.mNodes[static_cast<std::size_t>(b + (k + 1) % n)])
-                                     .XYZ());
-            area[f] = 0.5 * twice.Modulus();
-        }
-        std::vector<std::size_t> order(nf);
-        std::iota(order.begin(), order.end(), std::size_t{0});
-        std::stable_sort(order.begin(), order.end(),
-                         [&](std::size_t A, std::size_t B) { return area[A] > area[B]; });
-        const double eps = 1e-6 * rSkin.mScale;
-        std::vector<std::size_t> queue;
-        for (std::size_t seed : order) {
-            if (flat_group[seed] != -1 || analytic_facet(seed))
-                continue;
-            const std::int64_t id = np + static_cast<std::int64_t>(seed);
-            if (rNoMerge[seed]) {
-                flat_group[seed] = id;
-                continue;
-            }
-            const gp_XYZ p0 =
-                fc_point(xyz, fc.mNodes[static_cast<std::size_t>(fc.mStart[seed])]).XYZ();
-            const gp_XYZ n0(fc.mNormals[seed * 3], fc.mNormals[seed * 3 + 1],
-                            fc.mNormals[seed * 3 + 2]);
-            flat_group[seed] = id;
-            queue.assign(1, seed);
-            for (std::size_t q = 0; q < queue.size(); ++q) {
-                const std::size_t f = queue[q];
-                const std::int64_t b = fc.mStart[f], n = fc.mStart[f + 1] - b;
-                for (std::int64_t k = 0; k < n; ++k) {
-                    const std::int64_t u = fc.mNodes[static_cast<std::size_t>(b + k)];
-                    const std::int64_t v = fc.mNodes[static_cast<std::size_t>(b + (k + 1) % n)];
-                    auto it = rSkin.mEdgeFacets.find({std::min(u, v), std::max(u, v)});
-                    if (it == rSkin.mEdgeFacets.end())
-                        continue;
-                    const std::int64_t other = it->second[0] == static_cast<std::int64_t>(f)
-                                                   ? it->second[1]
-                                                   : it->second[0];
-                    if (other < 0)
-                        continue;
-                    const std::size_t o = static_cast<std::size_t>(other);
-                    if (flat_group[o] != -1 || analytic_facet(o) || rNoMerge[o])
-                        continue;
-                    if (gp_XYZ(fc.mNormals[o * 3], fc.mNormals[o * 3 + 1], fc.mNormals[o * 3 + 2])
-                            .Dot(n0) <= 0.0)
-                        continue;
-                    bool flat = true;
-                    for (std::int64_t j = fc.mStart[o]; j < fc.mStart[o + 1] && flat; ++j)
-                        flat =
-                            std::fabs(
-                                (fc_point(xyz, fc.mNodes[static_cast<std::size_t>(j)]).XYZ() - p0)
-                                    .Dot(n0)) <= eps;
-                    if (!flat)
-                        continue;
-                    flat_group[o] = id;
-                    queue.push_back(o);
-                }
-            }
-        }
-    }
-
-    auto group_of = [&](std::size_t F) -> std::int64_t {
-        const std::int64_t r = rSkin.mRow[F];
-        return r >= 0 && rAnalytic[static_cast<std::size_t>(r)] ? r : flat_group[F];
-    };
-    auto is_analytic = [&](std::int64_t G) { return G >= 0 && G < np; };
-    // `mBadRow` holds the first `FitCadDemotionReason` a row is blamed for.
-    auto mark_bad = [&](std::int64_t G, FitCadDemotionReason Why, const char* pWhy) {
-        if (!is_analytic(G))
-            return;
-        if (!out.mBadRow[static_cast<std::size_t>(G)]) {
-            log::debug("fit_cad: demoting patch {}: {}",
-                       rSkin.mPatches[static_cast<std::size_t>(G)].mLabel, pWhy);
-            out.mBadRow[static_cast<std::size_t>(G)] = static_cast<std::uint8_t>(Why);
-        }
-    };
-
-    // The groups around every point, and whether a facet group is among them.
-    std::vector<std::pair<std::int64_t, std::int64_t>> vg;
-    vg.reserve(fc.mNodes.size());
-    for (std::size_t f = 0; f < nf; ++f)
-        for (std::int64_t k = fc.mStart[f]; k < fc.mStart[f + 1]; ++k)
-            vg.emplace_back(fc.mNodes[static_cast<std::size_t>(k)], group_of(f));
-    std::sort(vg.begin(), vg.end());
-    vg.erase(std::unique(vg.begin(), vg.end()), vg.end());
-    std::vector<std::int64_t> vg_start(npts + 1, 0);
-    for (const auto& p : vg)
-        ++vg_start[static_cast<std::size_t>(p.first) + 1];
-    for (std::size_t v = 0; v < npts; ++v)
-        vg_start[v + 1] += vg_start[v];
-    std::vector<std::uint8_t> touches_facet(npts, 0);
-    for (const auto& p : vg)
-        if (!is_analytic(p.second))
-            touches_facet[static_cast<std::size_t>(p.first)] = 1;
-
-    // Boundary edges between groups, deterministic: ascending (lo, hi).
-    std::vector<std::pair<std::int64_t, std::int64_t>> bedges;
-    for (const auto& kv : rSkin.mEdgeFacets) {
-        const std::int64_t ga = group_of(static_cast<std::size_t>(kv.second[0]));
-        const std::int64_t gb = group_of(static_cast<std::size_t>(kv.second[1]));
-        if (ga != gb)
-            bedges.push_back(kv.first);
-    }
-    std::sort(bedges.begin(), bedges.end());
-    // Chains: from every junction along unvisited boundary edges, then the
-    // closed loops no junction lies on. A chain that closes is split in two.
-    std::vector<FcChain> chains;
-    auto add_chain = [&](std::vector<std::int64_t> Verts) {
-        if (Verts.front() == Verts.back()) {
-            const std::size_t mid = Verts.size() / 2;
-            FcChain a, b;
-            a.mVerts.assign(Verts.begin(), Verts.begin() + static_cast<std::ptrdiff_t>(mid) + 1);
-            b.mVerts.assign(Verts.begin() + static_cast<std::ptrdiff_t>(mid), Verts.end());
-            chains.push_back(std::move(a));
-            chains.push_back(std::move(b));
-        } else {
-            FcChain c;
-            c.mVerts = std::move(Verts);
-            chains.push_back(std::move(c));
-        }
-    };
-    detail::step_boundary_chains(
-        npts, bedges,
-        [&](std::int64_t V, std::size_t NumNeighbours) {
-            const std::size_t v = static_cast<std::size_t>(V);
-            return touches_facet[v] || vg_start[v + 1] - vg_start[v] >= 3 || NumNeighbours != 2;
-        },
-        add_chain);
-
-    // The groups either side of each chain, from the facets of its first edge.
-    for (FcChain& c : chains) {
-        const std::int64_t u = c.mVerts[0], w = c.mVerts[1];
-        const auto& two = rSkin.mEdgeFacets.at({std::min(u, w), std::max(u, w)});
-        const std::size_t fwd = static_cast<std::size_t>(u < w ? two[0] : two[1]);
-        const std::size_t bwd = static_cast<std::size_t>(u < w ? two[1] : two[0]);
-        c.mGroupFwd = group_of(fwd);
-        c.mGroupBwd = group_of(bwd);
-    }
-
-    // B-rep vertices at the chain ends. A point among analytic faces only is
-    // moved onto their surfaces; a point beside a facet keeps the mesh position.
-    BRep_Builder builder;
-    std::unordered_map<std::int64_t, TopoDS_Vertex> vertex;
-    auto groups_at = [&](std::int64_t V) {
-        std::vector<std::int64_t> g;
-        const std::size_t v = static_cast<std::size_t>(V);
-        for (std::int64_t k = vg_start[v]; k < vg_start[v + 1]; ++k)
-            g.push_back(vg[static_cast<std::size_t>(k)].second);
-        return g;
-    };
-    for (const FcChain& c : chains)
-        for (std::int64_t v : {c.mVerts.front(), c.mVerts.back()}) {
-            if (vertex.count(v))
-                continue;
-            gp_Pnt p = fc_point(xyz, v);
-            double vtol = Precision::Confusion();
-            if (!touches_facet[static_cast<std::size_t>(v)]) {
-                std::vector<FcHandle<Geom_Surface>> surfs;
-                for (std::int64_t g : groups_at(v))
-                    surfs.push_back(rSurface[static_cast<std::size_t>(g)]);
-                if (SnapJunctions && surfs.size() >= 2) {
-                    // The least-squares junction point first; the averaged
-                    // projection below when it misses the same acceptance.
-                    std::vector<detail::ClosestPoint> closest;
-                    std::vector<detail::NormalAt> normal;
-                    for (const auto& srf : surfs) {
-                        closest.emplace_back(
-                            [srf](const detail::PatchVec& rX, detail::PatchVec& rFoot) {
-                                gp_Pnt f;
-                                if (!fc_project(srf, gp_Pnt(rX[0], rX[1], rX[2]), f))
-                                    return false;
-                                rFoot = {f.X(), f.Y(), f.Z()};
-                                return true;
-                            });
-                        normal.emplace_back(
-                            [srf](const detail::PatchVec& rX, detail::PatchVec& rN) {
-                                const gp_Vec n = fc_normal_at(srf, gp_Pnt(rX[0], rX[1], rX[2]));
-                                const double len = n.Magnitude();
-                                if (!(len > 0.0))
-                                    return false;
-                                rN = {n.X() / len, n.Y() / len, n.Z() / len};
-                                return true;
-                            });
-                    }
-                    const detail::JunctionPoint jp = detail::junction_closest(
-                        closest, normal, {p.X(), p.Y(), p.Z()}, rSkin.mScale);
-                    const gp_Pnt q(jp.mPoint[0], jp.mPoint[1], jp.mPoint[2]);
-                    if (jp.mOk && jp.mMaxDistance <= Tol && q.Distance(p) <= Tol) {
-                        builder.MakeVertex(vertex[v], q, std::max(vtol, 1.5 * jp.mMaxDistance));
-                        ++out.mNumSnapped;
-                        continue;
-                    }
-                }
-                gp_Pnt q = p;
-                const double d = fc_onto_all(surfs, q, rSkin.mScale);
-                if (d <= Tol && q.Distance(p) <= Tol) {
-                    p = q;
-                    vtol = std::max(vtol, 1.5 * d);
-                } else {
-                    double worst = 0.0;
-                    for (const auto& s : surfs) {
-                        gp_Pnt r;
-                        if (fc_project(s, p, r))
-                            worst = std::max(worst, r.Distance(p));
-                    }
-                    vtol = std::max(vtol, 1.5 * worst);
-                }
-            }
-            TopoDS_Vertex tv;
-            builder.MakeVertex(tv, p, vtol);
-            vertex.emplace(v, tv);
-        }
-
-    // A vertex sits on a curve when its tolerance covers the gap.
-    auto fit_vertex = [&](const TopoDS_Vertex& rV, const gp_Pnt& rOn) {
-        const double d = BRep_Tool::Pnt(rV).Distance(rOn);
-        if (d > BRep_Tool::Tolerance(rV))
-            builder.UpdateVertex(rV, 1.01 * d);
-    };
-
-    // The patch networks' shared curves, by the mesh edges they run along
-    // (v17.12.0): the edge between two network patches is a piece of one.
-    const detail::StepCurveIndex curve_at(pNetworkCurves);
-    const auto network_group = [&](std::int64_t G) {
-        return pNetworkRow != nullptr && G >= 0 && G < np &&
-               static_cast<std::size_t>(G) < pNetworkRow->size() &&
-               (*pNetworkRow)[static_cast<std::size_t>(G)] != 0;
-    };
-
-    // Edges.
-    for (FcChain& c : chains) {
-        const TopoDS_Vertex& va = vertex.at(c.mVerts.front());
-        const TopoDS_Vertex& vb = vertex.at(c.mVerts.back());
-        try {
-            // Between two network patches along one shared curve: its exact
-            // piece, which both patches' boundaries are.
-            std::size_t curve = 0;
-            double t0 = 0.0, t1 = 0.0;
-            if (!curve_at.Empty() && c.mVerts.front() != c.mVerts.back() &&
-                network_group(c.mGroupFwd) && network_group(c.mGroupBwd) &&
-                curve_at.ChainOnCurve(c.mVerts, curve, t0, t1)) {
-                const detail::BsplineCurve piece =
-                    detail::bspline_curve_segment((*pNetworkCurves)[curve].mCurve, t0, t1);
-                const FcHandle<Geom_Curve> cv = fc_occt_bspline_curve(piece);
-                fit_vertex(va, cv->Value(piece.T0()));
-                fit_vertex(vb, cv->Value(piece.T1()));
-                BRepBuilderAPI_MakeEdge me(cv, va, vb, piece.T0(), piece.T1());
-                if (me.IsDone()) {
-                    c.mEdge = me.Edge();
-                    c.mFromStart = true;
-                    c.mOk = true;
-                    ++out.mNumExact;
-                    continue;
-                }
-            }
-            if (!is_analytic(c.mGroupFwd) || !is_analytic(c.mGroupBwd)) {
-                if (c.mVerts.size() != 2)
-                    throw Standard_Failure("a facet chain spans several mesh edges");
-                BRepBuilderAPI_MakeEdge me(va, vb);
-                if (!me.IsDone())
-                    throw Standard_Failure("degenerate facet edge");
-                c.mEdge = me.Edge();
-                c.mOk = true;
-                continue;
-            }
-            const auto& s1 = rSurface[static_cast<std::size_t>(c.mGroupFwd)];
-            const auto& s2 = rSurface[static_cast<std::size_t>(c.mGroupBwd)];
-            std::vector<gp_Pnt> pts;
-            for (std::int64_t v : c.mVerts)
-                pts.push_back(fc_point(xyz, v));
-            const gp_Pnt pa = BRep_Tool::Pnt(va), pb = BRep_Tool::Pnt(vb);
-
-            // A fillet meets its walls tangentially and a thread flank is a
-            // long B-spline: intersecting either is slow and unstable, so their
-            // edges go straight to the approximation.
-            auto swept = [&](std::int64_t G) {
-                const std::int32_t t = rSkin.mPatches[static_cast<std::size_t>(G)].mType;
-                return t == kFitCadFilletType || t == kFitCadHelicalType ||
-                       t == kFitCadVertexBlendType || t == kFitCadChamferType ||
-                       t == kFitCadExtrusionType || t == kFitCadRevolutionType;
-            };
-            // Two B-splines (a network patch and its freeform neighbours, which
-            // meet it tangentially or nearly so, and in the freeform modes any
-            // two) intersect slowly and unstably, and their intersection is
-            // no truer to the skin than the chain moved onto both: those
-            // edges go straight to the approximation.
-            const auto bspline = [&](std::int64_t G) {
-                return rSkin.mPatches[static_cast<std::size_t>(G)].mType == kFitCadBsplineType;
-            };
-            const bool network_pair =
-                (FreeformApprox || network_group(c.mGroupFwd) || network_group(c.mGroupBwd)) &&
-                bspline(c.mGroupFwd) && bspline(c.mGroupBwd);
-            if (ExactEdges && !swept(c.mGroupFwd) && !swept(c.mGroupBwd) && !network_pair) {
-                FcHandle<Geom_Curve> best;
-                double best_dev = std::numeric_limits<double>::infinity();
-                // The intersection branch nearest the chain, kept when nearer
-                // than the best so far.
-                auto intersect = [&](const FcHandle<Geom_Surface>& rA,
-                                     const FcHandle<Geom_Surface>& rB) {
-                    GeomAPI_IntSS inter(rA, rB, Precision::Confusion());
-                    if (!inter.IsDone())
-                        return;
-                    for (int i = 1; i <= inter.NbLines(); ++i) {
-                        FcHandle<Geom_Curve> cv = inter.Line(i);
-                        // A trimmed circle or ellipse: its periodic basis, so
-                        // either arc of a closed boundary can be cut from it.
-                        while (cv->IsKind(STANDARD_TYPE(Geom_TrimmedCurve)))
-                            cv = FcHandle<Geom_TrimmedCurve>::DownCast(cv)->BasisCurve();
-                        double dev = 0.0;
-                        for (const gp_Pnt& q : pts) {
-                            GeomAPI_ProjectPointOnCurve pc(q, cv);
-                            dev = std::max(dev, pc.NbPoints() > 0
-                                                    ? pc.LowerDistance()
-                                                    : std::numeric_limits<double>::infinity());
-                            if (dev > best_dev)
-                                break;
-                        }
-                        if (dev < best_dev) {
-                            best_dev = dev;
-                            best = cv;
-                        }
-                    }
-                };
-                intersect(s1, s2);
-                bool extended_branch = false;
-                if ((best.IsNull() || best_dev > Tol) && pExtended) {
-                    // No branch along the chain: a freeform surface may stop
-                    // short of it. Its extension's branch, when one fits.
-                    const auto ext = [&](std::int64_t G) {
-                        const std::size_t g = static_cast<std::size_t>(G);
-                        return g < pExtended->size() ? (*pExtended)[g] : FcHandle<Geom_Surface>();
-                    };
-                    const FcHandle<Geom_Surface> e1 = ext(c.mGroupFwd), e2 = ext(c.mGroupBwd);
-                    if (!e1.IsNull() || !e2.IsNull()) {
-                        intersect(e1.IsNull() ? s1 : e1, e2.IsNull() ? s2 : e2);
-                        extended_branch = !best.IsNull() && best_dev <= Tol;
-                    }
-                }
-                if (!best.IsNull() && best_dev <= Tol) {
-                    // A point inside the chain picks which arc of a closed
-                    // curve it is; a single mesh edge has only its midpoint.
-                    const gp_Pnt mid =
-                        pts.size() > 2 ? pts[pts.size() / 2] : gp_Pnt((pa.XYZ() + pb.XYZ()) / 2.0);
-                    GeomAPI_ProjectPointOnCurve ea(pa, best), eb(pb, best), em(mid, best);
-                    if (ea.NbPoints() > 0 && eb.NbPoints() > 0 && em.NbPoints() > 0) {
-                        double ua = ea.LowerDistanceParameter(), ub = eb.LowerDistanceParameter();
-                        double um = em.LowerDistanceParameter();
-                        bool ok = false, from_start = true;
-                        double lo = 0.0, hi = 0.0;
-                        if (best->IsPeriodic()) {
-                            const double t = best->Period();
-                            auto wrap = [t](double X) { return X - t * std::floor(X / t); };
-                            const double span = wrap(ub - ua), mid = wrap(um - ua);
-                            if (span > Precision::PConfusion()) {
-                                if (mid < span) {
-                                    lo = ua;
-                                    hi = ua + span;
-                                } else {
-                                    lo = ub;
-                                    hi = ub + wrap(ua - ub);
-                                    from_start = false;
-                                }
-                                ok = hi - lo > Precision::PConfusion();
-                            }
-                        } else if (ua < um && um < ub) {
-                            lo = ua;
-                            hi = ub;
-                            ok = true;
-                        } else if (ub < um && um < ua) {
-                            lo = ub;
-                            hi = ua;
-                            from_start = false;
-                            ok = true;
-                        }
-                        // A branch of the extensions is kept only where it
-                        // stays on both faces' own surfaces: the faces are
-                        // trimmed on those, not on the extensions.
-                        for (int k = 0; ok && extended_branch && k <= 16; ++k) {
-                            const gp_Pnt at = best->Value(lo + (hi - lo) * k / 16.0);
-                            for (const auto& srf : {s1, s2}) {
-                                gp_Pnt on;
-                                if (!fc_project(srf, at, on) || on.Distance(at) > Tol) {
-                                    ok = false;
-                                    break;
-                                }
-                            }
-                        }
-                        if (ok) {
-                            const TopoDS_Vertex& v0 = from_start ? va : vb;
-                            const TopoDS_Vertex& v1 = from_start ? vb : va;
-                            fit_vertex(v0, best->Value(lo));
-                            fit_vertex(v1, best->Value(hi));
-                            BRepBuilderAPI_MakeEdge me(best, v0, v1, lo, hi);
-                            if (me.IsDone()) {
-                                c.mEdge = me.Edge();
-                                c.mFromStart = from_start;
-                                c.mOk = true;
-                                ++out.mNumExact;
-                                out.mNumExtended += extended_branch ? 1 : 0;
-                                continue;
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Approximate. A chain along a tangent junction (a fillet meeting a
-            // wall) zigzags between two rows of mesh points, and the two
-            // surfaces meet too shallowly for projection to settle it: smooth
-            // the chain first (the binomial filter cancels an alternating
-            // zigzag), move it onto both surfaces, fit a low-degree B-spline
-            // and keep it only if it stays within the tolerance of both.
-            const std::vector<FcHandle<Geom_Surface>> both{s1, s2};
-            std::vector<gp_Pnt> q = pts;
-            q.front() = pa;
-            q.back() = pb;
-            for (int pass = 0; pass < 2 && q.size() > 2; ++pass) {
-                std::vector<gp_Pnt> r = q;
-                for (std::size_t i = 1; i + 1 < q.size(); ++i)
-                    r[i] = gp_Pnt((q[i - 1].XYZ() + 2.0 * q[i].XYZ() + q[i + 1].XYZ()) / 4.0);
-                q.swap(r);
-            }
-            for (std::size_t i = 1; i + 1 < q.size(); ++i) {
-                gp_Pnt on = q[i];
-                const double d =
-                    fc_onto_all(both, on, rSkin.mScale,
-                                swept(c.mGroupFwd) || swept(c.mGroupBwd) ? 0.1 * Tol : 0.0);
-                if (d <= Tol && on.Distance(pts[i]) <= Tol)
-                    q[i] = on;
-            }
-            if (q.size() == 2) {
-                BRepBuilderAPI_MakeEdge me(va, vb);
-                if (!me.IsDone())
-                    throw Standard_Failure("degenerate edge");
-                c.mEdge = me.Edge();
-            } else {
-                TColgp_Array1OfPnt arr(1, static_cast<int>(q.size()));
-                for (std::size_t i = 0; i < q.size(); ++i)
-                    arr.SetValue(static_cast<int>(i) + 1, q[i]);
-                const int n = static_cast<int>(q.size());
-                const int deg_max = std::min(5, n - 1);
-                const int deg_min = std::min(3, deg_max);
-                const GeomAbs_Shape cont = deg_min >= 3   ? GeomAbs_C2
-                                           : deg_min == 2 ? GeomAbs_C1
-                                                          : GeomAbs_C0;
-                GeomAPI_PointsToBSpline fit(arr, deg_min, deg_max, cont, 0.25 * Tol);
-                if (!fit.IsDone())
-                    throw Standard_Failure("no B-spline through the chain");
-                const FcHandle<Geom_Curve> cv(fit.Curve());
-                const double f0 = cv->FirstParameter(), f1 = cv->LastParameter();
-                for (int k = 0; k <= 64; ++k) {
-                    const gp_Pnt at = cv->Value(f0 + (f1 - f0) * k / 64.0);
-                    for (const auto& srf : both) {
-                        gp_Pnt on;
-                        if (!fc_project(srf, at, on) || on.Distance(at) > Tol)
-                            throw Standard_Failure("the chain's B-spline leaves a surface");
-                    }
-                }
-                fit_vertex(va, cv->Value(f0));
-                fit_vertex(vb, cv->Value(f1));
-                BRepBuilderAPI_MakeEdge me(cv, va, vb, f0, f1);
-                if (!me.IsDone())
-                    throw Standard_Failure("no edge on the chain's B-spline");
-                c.mEdge = me.Edge();
-            }
-            c.mFromStart = true;
-            c.mOk = true;
-            ++out.mNumApprox;
-        } catch (const Standard_Failure& rErr) {
-            log::debug("fit_cad: no edge on a chain of {} point(s): {}", c.mVerts.size(),
-                       rErr.GetMessageString());
-            mark_bad(c.mGroupFwd, FitCadDemotionReason::TrimFailed,
-                     "an edge on its boundary failed");
-            mark_bad(c.mGroupBwd, FitCadDemotionReason::TrimFailed,
-                     "an edge on its boundary failed");
-        }
-    }
-
-    // Around vertex V, after the boundary edge X -> V of group G (walked that
-    // way by a facet of G): the vertex W of G's next boundary edge V -> W,
-    // found by turning through G's facets around V. -1 when the fan breaks.
-    auto walker = [&](std::int64_t U, std::int64_t V) -> std::int64_t {  // the facet walking U -> V
-        auto it = rSkin.mEdgeFacets.find({std::min(U, V), std::max(U, V)});
-        if (it == rSkin.mEdgeFacets.end())
-            return -1;
-        return U < V ? it->second[0] : it->second[1];
-    };
-    auto fan_next = [&](std::int64_t G, std::int64_t X, std::int64_t V) -> std::int64_t {
-        return detail::step_fan_next(fc.mStart, fc.mNodes, nf, walker, group_of, G, X, V);
-    };
-
-    // Wires and faces: each group's oriented chains, linked into loops.
-    std::map<std::int64_t, std::vector<std::pair<std::size_t, bool>>>
-        uses;  // group -> (chain, fwd)
-    for (std::size_t i = 0; i < chains.size(); ++i) {
-        uses[chains[i].mGroupFwd].emplace_back(i, true);
-        uses[chains[i].mGroupBwd].emplace_back(i, false);
-    }
-    std::vector<std::pair<TopoDS_Face, std::int64_t>> faces;  // with their group
-    for (const auto& kv : uses) {
-        const std::int64_t g = kv.first;
-        bool broken = false;
-        for (const auto& u : kv.second)
-            broken = broken || !chains[u.first].mOk;
-        if (broken) {
-            mark_bad(g, FitCadDemotionReason::TrimFailed, "an edge on its boundary failed");
-            continue;
-        }
-        // start vertex -> unused oriented chains
-        std::map<std::int64_t, std::vector<std::size_t>> from;
-        auto head = [&](std::size_t K) {
-            const auto& u = kv.second[K];
-            const FcChain& c = chains[u.first];
-            return u.second ? c.mVerts.front() : c.mVerts.back();
-        };
-        auto tail = [&](std::size_t K) {
-            const auto& u = kv.second[K];
-            const FcChain& c = chains[u.first];
-            return u.second ? c.mVerts.back() : c.mVerts.front();
-        };
-        auto second = [&](std::size_t K) {
-            const auto& u = kv.second[K];
-            const FcChain& c = chains[u.first];
-            return u.second ? c.mVerts[1] : c.mVerts[c.mVerts.size() - 2];
-        };
-        auto before_tail = [&](std::size_t K) {
-            const auto& u = kv.second[K];
-            const FcChain& c = chains[u.first];
-            return u.second ? c.mVerts[c.mVerts.size() - 2] : c.mVerts[1];
-        };
-        for (std::size_t k = 0; k < kv.second.size(); ++k)
-            from[head(k)].push_back(k);
-        std::vector<std::uint8_t> used(kv.second.size(), 0);
-        std::vector<TopoDS_Wire> wires;
-        for (std::size_t k0 = 0; k0 < kv.second.size() && !broken; ++k0) {
-            if (used[k0])
-                continue;
-            TopoDS_Wire w;
-            builder.MakeWire(w);
-            std::size_t k = k0;
-            const std::int64_t first = head(k0);
-            for (;;) {
-                used[k] = 1;
-                const auto& u = kv.second[k];
-                const FcChain& c = chains[u.first];
-                // Walked forwards along the mesh chain exactly when the edge's
-                // orientation agrees with the walk.
-                const bool along = u.second == c.mFromStart;
-                builder.Add(w, along ? c.mEdge : TopoDS::Edge(c.mEdge.Reversed()));
-                const std::int64_t end = tail(k);
-                // The next chain leaves `end` along the next boundary edge of
-                // this group around the facet fan, so a loop that touches
-                // itself at a vertex (a pinch) stays two loops, never a figure
-                // of eight.
-                const std::int64_t w = fan_next(g, before_tail(k), end);
-                std::size_t next = kv.second.size();
-                for (std::size_t cand : from[end])
-                    if (second(cand) == w) {
-                        next = cand;
-                        break;
-                    }
-                if (next == k0)
-                    break;
-                if (next == kv.second.size() || used[next] || end == first) {
-                    broken = true;
-                    break;
-                }
-                k = next;
-            }
-            w.Closed(Standard_True);
-            wires.push_back(w);
-        }
-        if (broken) {
-            mark_bad(g, FitCadDemotionReason::TrimFailed, "its boundary does not close into loops");
-            continue;
-        }
-        try {
-            if (is_analytic(g)) {
-                TopoDS_Face f;
-                const FcHandle<Geom_Surface>& surf = rSurface[static_cast<std::size_t>(g)];
-                builder.MakeFace(f, surf, Precision::Confusion());
-                for (const TopoDS_Wire& w : wires)
-                    builder.Add(f, w);
-                // Planes need no parameter-space curves; a sphere's loop around
-                // its pole is left to the missing-seam repair, which closes it
-                // with a degenerated edge.
-                const std::int32_t type = rSkin.mPatches[static_cast<std::size_t>(g)].mType;
-                if (type >= 2)
-                    fc_set_pcurves(f, wires, surf, Tol);
-                ShapeFix_Face fix(f);
-                fix.SetPrecision(Precision::Confusion());
-                fix.SetMaxTolerance(Tol);
-                fix.FixAddNaturalBoundMode() = 0;
-                fix.FixMissingSeamMode() = 1;
-                fix.FixOrientationMode() = 1;
-                // OpenCASCADE 7.6 can crash fixing the degenerated edge at a
-                // cone's apex; a cone face here is trimmed away from it.
-                if (type == 4)
-                    fix.FixPeriodicDegeneratedMode() = 0;
-                fix.Perform();
-                faces.emplace_back(fix.Face(), g);
-            } else {
-                // A coplanar facet group: a plane through its seed facet,
-                // bounded by every loop of the group (holes included).
-                const std::size_t facet = static_cast<std::size_t>(g - np);
-                const gp_Pnt p0 =
-                    fc_point(xyz, fc.mNodes[static_cast<std::size_t>(fc.mStart[facet])]);
-                const gp_Dir n(fc.mNormals[facet * 3], fc.mNormals[facet * 3 + 1],
-                               fc.mNormals[facet * 3 + 2]);
-                if (wires.size() == 1) {
-                    BRepBuilderAPI_MakeFace mf(gp_Pln(p0, n), wires.front(), Standard_True);
-                    if (!mf.IsDone())
-                        throw Standard_Failure("no planar facet face");
-                    faces.emplace_back(mf.Face(), g);
-                } else {
-                    TopoDS_Face f;
-                    builder.MakeFace(f, new Geom_Plane(p0, n), Precision::Confusion());
-                    for (const TopoDS_Wire& w : wires)
-                        builder.Add(f, w);
-                    ShapeFix_Face fix(f);
-                    fix.SetPrecision(Precision::Confusion());
-                    fix.SetMaxTolerance(Tol);
-                    fix.FixAddNaturalBoundMode() = 0;
-                    fix.FixOrientationMode() = 1;
-                    fix.Perform();
-                    faces.emplace_back(fix.Face(), g);
-                }
-            }
-        } catch (const Standard_Failure&) {
-            if (is_analytic(g))
-                mark_bad(g, FitCadDemotionReason::TrimFailed,
-                         "OpenCASCADE could not make its face");
-            else
-                for (std::size_t f = 0; f < nf; ++f)
-                    if (flat_group[f] == g)
-                        out.mUnmerge.push_back(f);
-        }
-    }
-    // A patch with no boundary at all (a whole sphere or torus) is its
-    // surface's natural face.
-    {
-        std::vector<std::uint8_t> bounded(rSkin.mPatches.size(), 0), present(bounded.size(), 0);
-        for (const FcChain& c : chains)
-            for (std::int64_t g : {c.mGroupFwd, c.mGroupBwd})
-                if (is_analytic(g))
-                    bounded[static_cast<std::size_t>(g)] = 1;
-        for (std::size_t f = 0; f < nf; ++f)
-            if (is_analytic(group_of(f)))
-                present[static_cast<std::size_t>(group_of(f))] = 1;
-        for (std::int64_t g = 0; g < np; ++g) {
-            const std::size_t r = static_cast<std::size_t>(g);
-            if (!present[r] || bounded[r])
-                continue;
-            const std::int32_t type = rSkin.mPatches[r].mType;
-            if (type != 2 && type != 5) {
-                mark_bad(g, FitCadDemotionReason::TrimFailed,
-                         "it has no boundary, and its surface is not closed");
-                continue;
-            }
-            BRepBuilderAPI_MakeFace mf(rSurface[r], Precision::Confusion());
-            if (!mf.IsDone()) {
-                mark_bad(g, FitCadDemotionReason::TrimFailed,
-                         "OpenCASCADE could not make its face");
-                continue;
-            }
-            faces.emplace_back(mf.Face(), g);
-        }
-    }
-    for (std::uint8_t b : out.mBadRow)
-        if (b)
-            return out;
-    if (!out.mUnmerge.empty())
-        return out;
-
-    // Sew the faces (their edges are shared already; sewing closes what the
-    // face repair re-made) and close each shell into a solid.
-    BRepBuilderAPI_Sewing sew(SewTol > 0.0 ? SewTol : Tol);
-    for (const auto& f : faces)
-        sew.Add(f.first);
-    sew.Perform();
-    const TopoDS_Shape sewed = sew.SewedShape();
-    std::unordered_map<const void*, std::int64_t> group_of_face;
-    for (const auto& f : faces) {
-        const TopoDS_Shape m = sew.IsModified(f.first) ? sew.Modified(f.first) : f.first;
-        for (TopExp_Explorer ex(m, TopAbs_FACE); ex.More(); ex.Next())
-            group_of_face[ex.Current().TShape().get()] = f.second;
-    }
-    auto face_group = [&](const TopoDS_Shape& rFace) -> std::int64_t {
-        auto it = group_of_face.find(rFace.TShape().get());
-        return it == group_of_face.end() ? -1 : it->second;
-    };
-    log::debug("fit_cad: sewing {} face(s): {} free, {} multiple, {} degenerated edge(s)",
-               faces.size(), sew.NbFreeEdges(), sew.NbMultipleEdges(), sew.NbDegeneratedShapes());
-    if (sew.NbFreeEdges() > 0 || sew.NbMultipleEdges() > 0) {
-        TopTools_IndexedDataMapOfShapeListOfShape anc;
-        TopExp::MapShapesAndAncestors(sewed, TopAbs_EDGE, TopAbs_FACE, anc);
-        bool any = false;
-        auto blame = [&](const TopoDS_Shape& rEdge) {
-            const int i = anc.FindIndex(rEdge);
-            if (i == 0)
-                return;
-            for (TopTools_ListOfShape::Iterator it(anc.FindFromIndex(i)); it.More(); it.Next()) {
-                const std::int64_t g = face_group(it.Value());
-                if (is_analytic(g)) {
-                    mark_bad(g, FitCadDemotionReason::SewFailed,
-                             "sewing left a free or multiple edge on it");
-                    any = true;
-                }
-            }
-        };
-        for (int i = 1; i <= sew.NbFreeEdges(); ++i)
-            blame(sew.FreeEdge(i));
-        for (int i = 1; i <= sew.NbMultipleEdges(); ++i)
-            blame(sew.MultipleEdge(i));
-        if (!any) {
-            // Free edges among facets only: blame the analytic faces that
-            // touch their ends, whose trimming moved those vertices.
-            TopTools_IndexedDataMapOfShapeListOfShape vanc;
-            TopExp::MapShapesAndAncestors(sewed, TopAbs_VERTEX, TopAbs_FACE, vanc);
-            auto blame_ends = [&](const TopoDS_Shape& rEdge) {
-                for (TopExp_Explorer vx(rEdge, TopAbs_VERTEX); vx.More(); vx.Next()) {
-                    const int i = vanc.FindIndex(vx.Current());
-                    if (i == 0)
-                        continue;
-                    for (TopTools_ListOfShape::Iterator it(vanc.FindFromIndex(i)); it.More();
-                         it.Next()) {
-                        const std::int64_t g = face_group(it.Value());
-                        if (is_analytic(g)) {
-                            mark_bad(g, FitCadDemotionReason::SewFailed,
-                                     "sewing left a free edge beside it");
-                            any = true;
-                        }
-                    }
-                }
-            };
-            for (int i = 1; i <= sew.NbFreeEdges(); ++i)
-                blame_ends(sew.FreeEdge(i));
-            for (int i = 1; i <= sew.NbMultipleEdges(); ++i)
-                blame_ends(sew.MultipleEdge(i));
-        }
-        if (!any)
-            for (std::int64_t r = 0; r < np; ++r)
-                if (rAnalytic[static_cast<std::size_t>(r)])
-                    mark_bad(r, FitCadDemotionReason::SewFailed,
-                             "sewing left free edges among facets");
-        for (std::uint8_t b : out.mBadRow)
-            if (b)
-                return out;
-    }
-
-    std::vector<TopoDS_Solid> solids;
-    // Sewing hands back a lone face (a whole sphere or torus) as it is: give
-    // it a shell of its own.
-    std::vector<TopoDS_Shell> loose;
-    for (TopExp_Explorer ex(sewed, TopAbs_FACE, TopAbs_SHELL); ex.More(); ex.Next()) {
-        TopoDS_Shell sh;
-        builder.MakeShell(sh);
-        builder.Add(sh, ex.Current());
-        sh.Closed(BRep_Tool::IsClosed(sh));
-        loose.push_back(sh);
-    }
-    for (const TopoDS_Shell& sh : loose) {
-        ShapeFix_Solid sfs;
-        const TopoDS_Solid s = sfs.SolidFromShell(sh);
-        if (!s.IsNull())
-            solids.push_back(s);
-    }
-    for (TopExp_Explorer ex(sewed, TopAbs_SHELL); ex.More(); ex.Next()) {
-        ShapeFix_Solid sfs;
-        const TopoDS_Solid s = sfs.SolidFromShell(TopoDS::Shell(ex.Current()));
-        if (!s.IsNull())
-            solids.push_back(s);
-    }
-    if (solids.size() == 1) {
-        out.mShape = solids.front();
-    } else {
-        TopoDS_Compound cmp;
-        builder.MakeCompound(cmp);
-        for (const TopoDS_Solid& s : solids)
-            builder.Add(cmp, s);
-        out.mShape = cmp;
-    }
-
-    // Faces on one surface merge (a coplanar facet group into the analytic
-    // plane beside it, two patches of one cylinder) and collinear edges join:
-    // kept only when the solid stays valid with the same volume. A merged
-    // face takes an analytic group over a facet group.
-    std::unordered_map<const void*, std::int64_t> merged_group;
-    bool merged = false;
-    if (MergeFaces && !out.mShape.IsNull()) {
-        try {
-            ShapeUpgrade_UnifySameDomain usd(out.mShape, Standard_True, Standard_True,
-                                             Standard_False);
-            usd.Build();
-            const TopoDS_Shape shape = usd.Shape();
-            GProp_GProps before, after;
-            BRepGProp::VolumeProperties(out.mShape, before);
-            BRepGProp::VolumeProperties(shape, after);
-            const double v0 = std::fabs(before.Mass());
-            if (!shape.IsNull() && BRepCheck_Analyzer(shape).IsValid() &&
-                std::fabs(std::fabs(after.Mass()) - v0) <= 1e-6 * std::max(v0, 1e-300)) {
-                const FcHandle<BRepTools_History> history = usd.History();
-                auto take = [&](const TopoDS_Shape& rFace, std::int64_t G) {
-                    auto ins = merged_group.emplace(rFace.TShape().get(), G);
-                    if (!ins.second && !is_analytic(ins.first->second) && is_analytic(G))
-                        ins.first->second = G;
-                };
-                for (TopExp_Explorer ex(out.mShape, TopAbs_FACE); ex.More(); ex.Next()) {
-                    const std::int64_t g = face_group(ex.Current());
-                    const TopTools_ListOfShape& mods = history->Modified(ex.Current());
-                    if (mods.IsEmpty() && !history->IsRemoved(ex.Current()))
-                        take(ex.Current(), g);
-                    for (TopTools_ListOfShape::Iterator it(mods); it.More(); it.Next())
-                        take(it.Value(), g);
-                }
-                out.mShape = shape;
-                merged = true;
-            }
-        } catch (const Standard_Failure& rErr) {
-            log::debug("fit_cad: merging faces on one surface failed: {}", rErr.GetMessageString());
-        }
-    }
-
-    // Per face, the group: by the face's own shape, else (a face a repair
-    // rebuilt) by the facet nearest a point inside it.
-    auto nearest_group = [&](const TopoDS_Face& rFace) -> std::int64_t {
-        double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
-        BRepTools::UVBounds(rFace, u0, u1, v0, v1);
-        const FcHandle<Geom_Surface> srf = BRep_Tool::Surface(rFace);
-        if (srf.IsNull())
-            return -1;
-        const gp_Pnt at = srf->Value(0.5 * (u0 + u1), 0.5 * (v0 + v1));
-        double best = std::numeric_limits<double>::infinity();
-        std::int64_t g = -1;
-        for (std::size_t f = 0; f < nf; ++f) {
-            gp_XYZ c(0.0, 0.0, 0.0);
-            for (std::int64_t k = fc.mStart[f]; k < fc.mStart[f + 1]; ++k)
-                c += fc_point(xyz, fc.mNodes[static_cast<std::size_t>(k)]).XYZ();
-            c /= static_cast<double>(fc.mStart[f + 1] - fc.mStart[f]);
-            const double d = (c - at.XYZ()).SquareModulus();
-            if (d < best) {
-                best = d;
-                g = group_of(f);
-            }
-        }
-        return g;
-    };
-    for (TopExp_Explorer ex(out.mShape, TopAbs_FACE); ex.More(); ex.Next()) {
-        const TopoDS_Face face = TopoDS::Face(ex.Current());
-        out.mFaces.push_back(face);
-        std::int64_t g = -1;
-        if (merged) {
-            auto it = merged_group.find(face.TShape().get());
-            g = it == merged_group.end() ? -1 : it->second;
-        } else {
-            g = face_group(face);
-        }
-        out.mFaceGroup.push_back(g >= 0 ? g : nearest_group(face));
-    }
-
-    BRepCheck_Analyzer check(out.mShape);
-    out.mValid = check.IsValid() && !solids.empty();
-    if (!out.mValid) {
-        bool any = false;
-        // A face can pass the check alone and fail it in the solid (its wires
-        // unorientable there): ask the solid's own analysis first.
-        auto fails = [&](const TopoDS_Face& rFace) {
-            const FcHandle<BRepCheck_Result> res = check.Result(rFace);
-            if (!res.IsNull())
-                for (BRepCheck_ListIteratorOfListOfStatus it(res->Status()); it.More(); it.Next())
-                    if (it.Value() != BRepCheck_NoError)
-                        return true;
-            return !BRepCheck_Analyzer(rFace).IsValid();
-        };
-        for (std::size_t i = 0; i < out.mFaces.size(); ++i) {
-            const std::int64_t g = out.mFaceGroup[i];
-            if (g < 0 || !fails(out.mFaces[i]))
-                continue;
-            log::debug("fit_cad: face {} fails the B-rep check (shape kind:status){}", i,
-                       fc_check_report(out.mFaces[i]));
-            if (is_analytic(g)) {
-                mark_bad(g, FitCadDemotionReason::BRepCheckFailed,
-                         "its face fails the B-rep check");
-            } else {
-                // A coplanar group's polygon: its facets become faces of
-                // their own, as the faceted writer writes them.
-                for (std::size_t f = 0; f < nf; ++f)
-                    if (flat_group[f] == g)
-                        out.mUnmerge.push_back(f);
-            }
-            any = true;
-        }
-        if (!out.mUnmerge.empty())
-            return out;
-        if (!any)
-            for (std::int64_t r = 0; r < np; ++r)
-                if (rAnalytic[static_cast<std::size_t>(r)])
-                    mark_bad(r, FitCadDemotionReason::BRepCheckFailed,
-                             "the solid fails the B-rep check");
-    }
-    return out;
-}
-
-// The triangles of every face of a meshed shape, welded where faces share
-// points exactly.
-struct FcTriangulation {
-    std::vector<double> mXyz;
-    std::vector<std::int64_t> mTri;   // three per triangle
-    std::vector<std::int64_t> mFace;  // per triangle: the face index
-    bool mComplete = true;            // every face carried a triangulation
-};
-
-FcTriangulation fc_triangulate(const std::vector<TopoDS_Face>& rFaces) {
-    FcTriangulation out;
-    detail::OcctNodeIds id;
-    for (std::size_t fi = 0; fi < rFaces.size(); ++fi) {
-        const TopoDS_Face& face = rFaces[fi];
-        TopLoc_Location loc;
-        const FcHandle<Poly_Triangulation> tri = BRep_Tool::Triangulation(face, loc);
-        if (tri.IsNull()) {
-            out.mComplete = false;
-            continue;
-        }
-        const std::vector<std::int64_t> local =
-            detail::occt_weld_nodes(*tri, loc.Transformation(), id, out.mXyz);
-        const bool reversed = face.Orientation() == TopAbs_REVERSED;
-        detail::occt_welded_triangles(
-            *tri, reversed, local,
-            [&](std::int64_t ia, std::int64_t ib, std::int64_t ic, int, int, int) {
-                out.mTri.insert(out.mTri.end(), {ia, ib, ic});
-                out.mFace.push_back(static_cast<std::int64_t>(fi));
-            });
-    }
-    return out;
-}
-
-Mesh fc_triangle_mesh(const std::vector<double>& rXyz, const std::vector<std::int64_t>& rTri) {
-    Mesh m;
-    const std::size_t np = rXyz.size() / 3, nt = rTri.size() / 3;
-    NDArray pts = NDArray::Uninit(DType::Float64, {np, 3});
-    std::copy(rXyz.begin(), rXyz.end(), pts.As<double>());
-    NDArray conn = NDArray::Uninit(DType::Int64, {nt, 3});
-    std::copy(rTri.begin(), rTri.end(), conn.As<std::int64_t>());
-    m.AssignPoints(std::move(pts));
-    m.AddCellBlock("triangle", std::move(conn));
-    return m;
-}
-
-std::vector<double> fc_unsigned_distances(const Mesh& rTo, const std::vector<double>& rXyz) {
-    const detail::TriangleSoup soup = detail::build_triangle_soup(rTo, "");
-    SurfaceDistanceOptions opt;
-    opt.mSign = SdfSign::Unsigned;
-    opt.mWatertightCheck = SdfWatertightCheck::Off;
-    const detail::DistanceQuery q = detail::build_distance_query(soup, opt);
-    std::vector<detail::Vec3> pts(rXyz.size() / 3);
-    for (std::size_t i = 0; i < pts.size(); ++i)
-        pts[i] = {rXyz[i * 3], rXyz[i * 3 + 1], rXyz[i * 3 + 2]};
-    const std::vector<detail::DistanceHit> hits = detail::query_distances(q, pts, opt);
-    std::vector<double> d(hits.size());
-    for (std::size_t i = 0; i < hits.size(); ++i)
-        d[i] = std::fabs(hits[i].mSignedDistance);
-    return d;
-}
-
-// Whether every shell of @p rShape is closed: no edge borders one face only
-// (a seam, used twice by its face, counts as closed).
-bool fc_closed(const TopoDS_Shape& rShape) {
-    if (rShape.IsNull())
-        return false;
-    bool any = false;
-    for (TopExp_Explorer sh(rShape, TopAbs_SHELL); sh.More(); sh.Next()) {
-        any = true;
-        TopTools_IndexedDataMapOfShapeListOfShape faces_of;
-        TopExp::MapShapesAndAncestors(sh.Current(), TopAbs_EDGE, TopAbs_FACE, faces_of);
-        for (int i = 1; i <= faces_of.Extent(); ++i) {
-            const TopoDS_Edge& e = TopoDS::Edge(faces_of.FindKey(i));
-            if (BRep_Tool::Degenerated(e))
-                continue;
-            const TopTools_ListOfShape& fl = faces_of.FindFromIndex(i);
-            if (fl.Extent() >= 2)
-                continue;
-            if (fl.Extent() == 1 && BRep_Tool::IsClosed(e, TopoDS::Face(fl.First())))
-                continue;
-            return false;
-        }
-    }
-    return any;
-}
 
 // The two-sided distance between each face's re-mesh and the skin: from the
 // re-mesh's vertices and triangle centres to the skin, and from the skin's
@@ -360895,7 +359717,729 @@ void fc_write_step(const TopoDS_Shape& rShape, const std::string& rPath) {
     detail::occt_write_step(rShape, rPath, "meshio++ fit_cad", kFcPrefix);
 }
 
-gp_Pnt fc_pnt(const detail::PatchVec& rV) { return gp_Pnt(rV[0], rV[1], rV[2]); }
+// Refuse the options no build can honour.
+void fc_check_options(const FitCadOptions& rOptions) {
+    if (std::isnan(rOptions.mTolerance) || std::isinf(rOptions.mTolerance))
+        throw std::invalid_argument(std::string(kFcPrefix) + "tolerance must be finite");
+    if (std::isnan(rOptions.mMeshDeflection) || std::isinf(rOptions.mMeshDeflection))
+        throw std::invalid_argument(std::string(kFcPrefix) + "mesh_deflection must be finite");
+    if ((rOptions.mTypes & ~kFitAllTypes) != 0)
+        throw std::invalid_argument(std::string(kFcPrefix) +
+                                    "types may name only plane, sphere, cylinder, cone and torus");
+    if (rOptions.mMaxDemotionRounds < 0)
+        throw std::invalid_argument(std::string(kFcPrefix) + "max_demotion_rounds must be >= 0");
+    if (rOptions.mFreeformDegree < 3 || rOptions.mFreeformDegree > 8)
+        throw std::invalid_argument(std::string(kFcPrefix) + "freeform_degree must be 3 to 8");
+    if (rOptions.mFreeformMaxControl < 4 || rOptions.mFreeformMaxControl > 1024)
+        throw std::invalid_argument(std::string(kFcPrefix) +
+                                    "freeform_max_control must be 4 to 1024");
+}
+
+}  // namespace
+
+FcTriangulation fc_triangulate(const std::vector<TopoDS_Face>& rFaces) {
+    FcTriangulation out;
+    detail::OcctNodeIds id;
+    for (std::size_t fi = 0; fi < rFaces.size(); ++fi) {
+        const TopoDS_Face& face = rFaces[fi];
+        TopLoc_Location loc;
+        const FcHandle<Poly_Triangulation> tri = BRep_Tool::Triangulation(face, loc);
+        if (tri.IsNull()) {
+            out.mComplete = false;
+            continue;
+        }
+        const std::vector<std::int64_t> local =
+            detail::occt_weld_nodes(*tri, loc.Transformation(), id, out.mXyz);
+        const bool reversed = face.Orientation() == TopAbs_REVERSED;
+        detail::occt_welded_triangles(
+            *tri, reversed, local,
+            [&](std::int64_t ia, std::int64_t ib, std::int64_t ic, int, int, int) {
+                out.mTri.insert(out.mTri.end(), {ia, ib, ic});
+                out.mFace.push_back(static_cast<std::int64_t>(fi));
+            });
+    }
+    return out;
+}
+
+Mesh fc_triangle_mesh(const std::vector<double>& rXyz, const std::vector<std::int64_t>& rTri) {
+    Mesh m;
+    const std::size_t np = rXyz.size() / 3, nt = rTri.size() / 3;
+    NDArray pts = NDArray::Uninit(DType::Float64, {np, 3});
+    std::copy(rXyz.begin(), rXyz.end(), pts.As<double>());
+    NDArray conn = NDArray::Uninit(DType::Int64, {nt, 3});
+    std::copy(rTri.begin(), rTri.end(), conn.As<std::int64_t>());
+    m.AssignPoints(std::move(pts));
+    m.AddCellBlock("triangle", std::move(conn));
+    return m;
+}
+
+std::vector<double> fc_unsigned_distances(const Mesh& rTo, const std::vector<double>& rXyz) {
+    const detail::TriangleSoup soup = detail::build_triangle_soup(rTo, "");
+    SurfaceDistanceOptions opt;
+    opt.mSign = SdfSign::Unsigned;
+    opt.mWatertightCheck = SdfWatertightCheck::Off;
+    const detail::DistanceQuery q = detail::build_distance_query(soup, opt);
+    std::vector<detail::Vec3> pts(rXyz.size() / 3);
+    for (std::size_t i = 0; i < pts.size(); ++i)
+        pts[i] = {rXyz[i * 3], rXyz[i * 3 + 1], rXyz[i * 3 + 2]};
+    const std::vector<detail::DistanceHit> hits = detail::query_distances(q, pts, opt);
+    std::vector<double> d(hits.size());
+    for (std::size_t i = 0; i < hits.size(); ++i)
+        d[i] = std::fabs(hits[i].mSignedDistance);
+    return d;
+}
+
+// Whether every shell of @p rShape is closed: no edge borders one face only
+// (a seam, used twice by its face, counts as closed).
+bool fc_closed(const TopoDS_Shape& rShape) {
+    if (rShape.IsNull())
+        return false;
+    bool any = false;
+    for (TopExp_Explorer sh(rShape, TopAbs_SHELL); sh.More(); sh.Next()) {
+        any = true;
+        TopTools_IndexedDataMapOfShapeListOfShape faces_of;
+        TopExp::MapShapesAndAncestors(sh.Current(), TopAbs_EDGE, TopAbs_FACE, faces_of);
+        for (int i = 1; i <= faces_of.Extent(); ++i) {
+            const TopoDS_Edge& e = TopoDS::Edge(faces_of.FindKey(i));
+            if (BRep_Tool::Degenerated(e))
+                continue;
+            const TopTools_ListOfShape& fl = faces_of.FindFromIndex(i);
+            if (fl.Extent() >= 2)
+                continue;
+            if (fl.Extent() == 1 && BRep_Tool::IsClosed(e, TopoDS::Face(fl.First())))
+                continue;
+            return false;
+        }
+    }
+    return any;
+}
+
+FcKnots fc_occt_knots(const std::vector<double>& rFull) {
+    std::vector<double> kv;
+    std::vector<int> mv;
+    for (double k : rFull) {
+        if (!kv.empty() && k == kv.back()) {
+            ++mv.back();
+        } else {
+            kv.push_back(k);
+            mv.push_back(1);
+        }
+    }
+    FcKnots out(static_cast<int>(kv.size()));
+    for (std::size_t i = 0; i < kv.size(); ++i) {
+        out.mKnots.SetValue(static_cast<int>(i) + 1, kv[i]);
+        out.mMults.SetValue(static_cast<int>(i) + 1, mv[i]);
+    }
+    return out;
+}
+
+// A detail::BsplineSurface as OpenCASCADE's, its full clamped knot vectors as
+// distinct knots and multiplicities.
+FcHandle<Geom_Surface> fc_occt_bspline(const detail::BsplineSurface& rS) {
+    TColgp_Array2OfPnt poles(1, static_cast<int>(rS.mNu), 1, static_cast<int>(rS.mNv));
+    for (std::size_t j = 0; j < rS.mNv; ++j)
+        for (std::size_t i = 0; i < rS.mNu; ++i) {
+            const double* p = &rS.mPoles[3 * (i + rS.mNu * j)];
+            poles.SetValue(static_cast<int>(i) + 1, static_cast<int>(j) + 1,
+                           gp_Pnt(p[0], p[1], p[2]));
+        }
+    const FcKnots u = fc_occt_knots(rS.mKnotsU);
+    const FcKnots v = fc_occt_knots(rS.mKnotsV);
+    return new Geom_BSplineSurface(poles, u.mKnots, v.mKnots, u.mMults, v.mMults, rS.mDegreeU,
+                                   rS.mDegreeV);
+}
+
+// A detail::BsplineCurve as OpenCASCADE's, likewise.
+FcHandle<Geom_Curve> fc_occt_bspline_curve(const detail::BsplineCurve& rC) {
+    const int n = static_cast<int>(rC.mPoles.size());
+    TColgp_Array1OfPnt poles(1, n);
+    for (int i = 0; i < n; ++i) {
+        const detail::PatchVec& q = rC.mPoles[static_cast<std::size_t>(i)];
+        poles.SetValue(i + 1, gp_Pnt(q[0], q[1], q[2]));
+    }
+    const FcKnots k = fc_occt_knots(rC.mKnots);
+    return new Geom_BSplineCurve(poles, k.mKnots, k.mMults, rC.mDegree);
+}
+
+// `rInfo[R]`, grown to hold it (split pieces append rows).
+FcRowInfo& fc_row(std::vector<FcRowInfo>& rInfo, std::size_t R) {
+    if (R >= rInfo.size())
+        rInfo.resize(R + 1);
+    return rInfo[R];
+}
+
+// The skin read in: its facets, labels, fit table, edges and measures.
+FcRun::FcRun(const Mesh& rWork, const FitCadOptions& rOptions)
+    : mpWork(&rWork), mrOptions(rOptions), mrFacets(mSkin.mFacets) {
+    mSkin.mFacets = detail::closed_facets(rWork, kFcPrefix);
+    mNumFacets = mrFacets.NumFacets();
+    if (mNumFacets == 0)
+        throw std::invalid_argument(std::string(kFcPrefix) + "no surface facets");
+    if (mrFacets.mNumSkipped > 0)
+        log::warn("fit_cad: {} cell(s) that are not surface facets (lines, vertices) are ignored",
+                  mrFacets.mNumSkipped);
+    ReadFitTable();
+    LabelFacets();
+    LinkFacets();
+    MeasureSkin();
+    SetTolerance();
+}
+
+// The fit table, and the first label a split patch may take.
+void FcRun::ReadFitTable() {
+    for (const char* name :
+         {"fit:patch_id", "fit:patch_type", "fit:patch_params", "fit:patch_tolerance"})
+        if (!mpWork->HasFieldData(name))
+            throw std::invalid_argument(std::string(kFcPrefix) + "no field data named '" + name +
+                                        "' (run fit_primitives first)");
+    const NDArray& ids = mpWork->FieldData("fit:patch_id");
+    const NDArray& types = mpWork->FieldData("fit:patch_type");
+    const NDArray& params = mpWork->FieldData("fit:patch_params");
+    const NDArray& tols = mpWork->FieldData("fit:patch_tolerance");
+    // `mNumRows` grows when patches are split; `mNumInputPatches` stays.
+    mNumRows = ids.Size();
+    mNumInputPatches = mNumRows;
+    if (types.Size() != mNumRows || tols.Size() != mNumRows ||
+        params.Size() != mNumRows * kFcParams)
+        throw std::invalid_argument(std::string(kFcPrefix) +
+                                    "the fit:patch_* arrays disagree on the number of patches");
+    // After `refine_patches`, its verdict stands: a patch it found no
+    // primitive for within the tolerance (a freeform or facets proxy) is
+    // unexplained here too, even when `fit_primitives`, by its own measure,
+    // accepts one (a torus's inner side for a saddle, say).
+    const std::unordered_map<std::int64_t, std::int64_t> refine_proxy =
+        detail::native_refine_proxy(*mpWork);
+    mSkin.mPatches.resize(mNumRows);
+    for (std::size_t r = 0; r < mNumRows; ++r) {
+        FcPatch& p = mSkin.mPatches[r];
+        p.mLabel = detail::read_int(ids, r);
+        p.mType = static_cast<std::int32_t>(detail::read_int(types, r));
+        const auto verdict = refine_proxy.find(p.mLabel);
+        if (verdict != refine_proxy.end() &&
+            (verdict->second == static_cast<std::int64_t>(RefineProxy::Facets) ||
+             verdict->second == static_cast<std::int64_t>(RefineProxy::Freeform)))
+            p.mType = 0;
+        bool finite = true;
+        for (std::size_t k = 0; k < kFcParams; ++k) {
+            p.mParams[k] = detail::read_double(params, r * kFcParams + k);
+            finite = finite && std::isfinite(p.mParams[k]);
+        }
+        p.mTolerance = detail::read_double(tols, r);
+        p.mAccepted = p.mType >= 1 && p.mType <= 5 && finite &&
+                      (mrOptions.mTypes & (1u << static_cast<unsigned>(p.mType))) != 0;
+        mRowOf.emplace(p.mLabel, static_cast<std::int64_t>(r));
+        mNextLabel = std::max(mNextLabel, p.mLabel + 1);
+    }
+}
+
+// Each facet's patch row.
+void FcRun::LabelFacets() {
+    const std::vector<std::int64_t> bases = detail::block_bases(*mpWork);
+    std::vector<std::int64_t> label(static_cast<std::size_t>(detail::total_cells(bases)), -1);
+    for (std::size_t b = 0; b < mpWork->NumCellBlocks(); ++b) {
+        const NDArray& a = mpWork->CellData("segment:patch", b);
+        const std::size_t nc = mpWork->Cells(b).NumCells();
+        if (a.Size() != nc)
+            throw std::invalid_argument(std::string(kFcPrefix) +
+                                        "cell data 'segment:patch' must hold one label per cell");
+        for (std::size_t c = 0; c < nc; ++c)
+            label[static_cast<std::size_t>(bases[b]) + c] = detail::read_int(a, c);
+    }
+    mSkin.mRow.assign(mNumFacets, -1);
+    for (std::size_t f = 0; f < mNumFacets; ++f) {
+        auto it = mRowOf.find(label[static_cast<std::size_t>(mrFacets.mCell[f])]);
+        if (it != mRowOf.end())
+            mSkin.mRow[f] = it->second;
+    }
+}
+
+// Edges and pieces.
+void FcRun::LinkFacets() {
+    std::vector<std::size_t> parent(mNumFacets);
+    std::iota(parent.begin(), parent.end(), std::size_t{0});
+    auto find = [&](std::size_t X) {
+        while (parent[X] != X) {
+            parent[X] = parent[parent[X]];
+            X = parent[X];
+        }
+        return X;
+    };
+    mSkin.mEdgeFacets.reserve(mrFacets.mNodes.size());
+    for (std::size_t f = 0; f < mNumFacets; ++f) {
+        const std::int64_t b = mrFacets.mStart[f], s = mrFacets.mStart[f + 1] - b;
+        for (std::int64_t k = 0; k < s; ++k) {
+            const std::int64_t u = mrFacets.mNodes[static_cast<std::size_t>(b + k)];
+            const std::int64_t v = mrFacets.mNodes[static_cast<std::size_t>(b + (k + 1) % s)];
+            auto ins = mSkin.mEdgeFacets.emplace(std::make_pair(std::min(u, v), std::max(u, v)),
+                                                 std::array<std::int64_t, 2>{-1, -1});
+            ins.first->second[u < v ? 0 : 1] = static_cast<std::int64_t>(f);
+            const std::int64_t other = ins.first->second[u < v ? 1 : 0];
+            if (other >= 0) {
+                const std::size_t ra = find(f), rb = find(static_cast<std::size_t>(other));
+                if (ra != rb)
+                    parent[std::max(ra, rb)] = std::min(ra, rb);
+            }
+        }
+    }
+    mSkin.mPiece.assign(mNumFacets, 0);
+    std::vector<std::size_t> roots;
+    for (std::size_t f = 0; f < mNumFacets; ++f) {
+        const std::size_t r = find(f);
+        if (r == f)
+            roots.push_back(f);
+        mSkin.mPiece[f] = static_cast<std::size_t>(std::lower_bound(roots.begin(), roots.end(), r) -
+                                                   roots.begin());
+    }
+    mSkin.mNumPieces = roots.size();
+}
+
+// Scale, skin volume and the skin as triangles.
+void FcRun::MeasureSkin() {
+    double lo[3] = {std::numeric_limits<double>::infinity(),
+                    std::numeric_limits<double>::infinity(),
+                    std::numeric_limits<double>::infinity()};
+    double hi[3] = {-lo[0], -lo[1], -lo[2]};
+    mPieceVolume.assign(mSkin.mNumPieces, 0.0);
+    for (std::size_t f = 0; f < mNumFacets; ++f) {
+        const std::int64_t b = mrFacets.mStart[f], s = mrFacets.mStart[f + 1] - b;
+        for (std::int64_t k = 0; k < s; ++k) {
+            const std::size_t v =
+                static_cast<std::size_t>(mrFacets.mNodes[static_cast<std::size_t>(b + k)]);
+            for (int j = 0; j < 3; ++j) {
+                lo[j] = std::min(lo[j], mrFacets.mXyz[v * 3 + static_cast<std::size_t>(j)]);
+                hi[j] = std::max(hi[j], mrFacets.mXyz[v * 3 + static_cast<std::size_t>(j)]);
+            }
+        }
+        const std::int64_t a0 = mrFacets.mNodes[static_cast<std::size_t>(b)];
+        const gp_Pnt p0 = fc_point(mrFacets.mXyz, a0);
+        for (std::int64_t k = 1; k + 1 < s; ++k) {
+            const std::int64_t a1 = mrFacets.mNodes[static_cast<std::size_t>(b + k)];
+            const std::int64_t a2 = mrFacets.mNodes[static_cast<std::size_t>(b + k + 1)];
+            mSkinTri.insert(mSkinTri.end(), {a0, a1, a2});
+            const gp_Pnt p1 = fc_point(mrFacets.mXyz, a1), p2 = fc_point(mrFacets.mXyz, a2);
+            mPieceVolume[mSkin.mPiece[f]] +=
+                gp_Vec(p0.XYZ()).Dot(gp_Vec(p1.XYZ()).Crossed(gp_Vec(p2.XYZ()))) / 6.0;
+        }
+    }
+    mSkin.mScale = std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
+                             (hi[2] - lo[2]) * (hi[2] - lo[2]));
+    mSkinMesh = fc_triangle_mesh(mrFacets.mXyz, mSkinTri);
+}
+
+// The distance tolerance and the deflection of the re-mesh.
+void FcRun::SetTolerance() {
+    mTol = mrOptions.mTolerance;
+    if (!(mTol > 0.0)) {
+        double largest = 0.0;
+        for (const FcPatch& p : mSkin.mPatches)
+            if (p.mAccepted && std::isfinite(p.mTolerance))
+                largest = std::max(largest, p.mTolerance);
+        mTol = largest > 0.0 ? 3.0 * largest : 1e-3 * mSkin.mScale;
+    }
+    if (!(mTol > 0.0))
+        throw std::invalid_argument(std::string(kFcPrefix) +
+                                    "the skin has no extent to take a tolerance from");
+    mDeflection = mrOptions.mMeshDeflection > 0.0 ? mrOptions.mMeshDeflection : 0.25 * mTol;
+    mResult.mTolerance = mTol;
+}
+
+// Face @p FaceIndex, built from @p Group, into the counts by type.
+void FcRun::CountFace(std::size_t FaceIndex, std::int64_t Group, std::uint8_t Feature) {
+    const std::int64_t mi = static_cast<std::int64_t>(mNumRows);
+    switch (mFaceType[FaceIndex]) {
+        case 1:
+            ++mResult.mCounts.mNumPlane;
+            break;
+        case 2:
+            ++mResult.mCounts.mNumSphere;
+            break;
+        case 3:
+            ++mResult.mCounts.mNumCylinder;
+            break;
+        case 4:
+            ++mResult.mCounts.mNumCone;
+            break;
+        case 5:
+            ++mResult.mCounts.mNumTorus;
+            break;
+        case kFitCadBsplineType:
+            ++mResult.mNumBspline;
+            if (Group >= 0 && Group < mi && mNetworkRow[static_cast<std::size_t>(Group)])
+                ++mResult.mNumNetworkPatches;
+            else if (Feature & kFcAdaptive)
+                ++mResult.mNumFreeformAdaptive;
+            if (Feature & kFcGeneral) {
+                const std::size_t gr = static_cast<std::size_t>(Group);
+                ++mResult.mNumFreeformGeneral;
+                mResult.mNumFreeformRefinements +=
+                    gr < mGeneralRefinements.size() ? mGeneralRefinements[gr] : 0;
+                mResult.mAvgFreeformPoles +=
+                    static_cast<double>(gr < mGeneralPoles.size() ? mGeneralPoles[gr] : 0);
+            }
+            break;
+        case kFitCadFilletType:
+            ++mResult.mNumFillet;
+            mResult.mNumVariableFillet += (Feature & kFcVariable) ? 1 : 0;
+            mResult.mNumBlend += (Feature & kFcBlend) ? 1 : 0;
+            mResult.mNumConicBlend += (Feature & kFcConic) ? 1 : 0;
+            break;
+        case kFitCadExtrusionType:
+            ++mResult.mNumExtrusion;
+            break;
+        case kFitCadRevolutionType:
+            ++mResult.mNumRevolution;
+            break;
+        case kFitCadHelicalType:
+            ++mResult.mNumHelical;
+            if (Group >= 0 && static_cast<std::size_t>(Group) < mKinematicRow.size() &&
+                mKinematicRow[static_cast<std::size_t>(Group)])
+                ++mResult.mNumKinematicHelical;
+            mResult.mNumRoundedThread += (Feature & kFcRounded) ? 1 : 0;
+            mResult.mNumTaperedThread += (Feature & kFcTapered) ? 1 : 0;
+            mResult.mNumVariablePitchThread += (Feature & kFcVariablePitch) ? 1 : 0;
+            break;
+        case kFitCadVertexBlendType:
+            ++mResult.mNumVertexBlend;
+            break;
+        case kFitCadChamferType:
+            ++mResult.mNumChamfer;
+            break;
+        default:
+            ++mResult.mCounts.mNumFacetedFaces;
+            break;
+    }
+}
+
+// The solid's own numbers and its faces by type.
+void FcRun::ReportSolid() {
+    mResult.mValid = mBuild.mValid;
+    mResult.mCounts.mNumPatches = static_cast<std::int64_t>(mNumInputPatches);
+    mResult.mNumExactEdges = mBuild.mNumExact;
+    mResult.mNumApproxEdges = mBuild.mNumApprox;
+    mResult.mNumSnappedJunctions = mBuild.mNumSnapped;
+    mResult.mNumExtendedEdges = mBuild.mNumExtended;
+    mResult.mClosed = fc_closed(mBuild.mShape);
+    for (std::size_t r = 0; r < mNumRows; ++r)
+        if (mSkin.mPatches[r].mAccepted && !mFacetsOf[r].empty() && !mAnalytic[r])
+            ++mResult.mCounts.mNumDemoted;
+    for (TopExp_Explorer ex(mBuild.mShape, TopAbs_SOLID); ex.More(); ex.Next())
+        ++mResult.mNumSolids;
+    GProp_GProps props;
+    BRepGProp::VolumeProperties(mBuild.mShape, props);
+    mResult.mVolume = props.Mass();
+    for (double v : mPieceVolume)
+        mResult.mSkinVolume += std::fabs(v);
+    mResult.mVolumeRatio = mResult.mSkinVolume > 0.0 ? mResult.mVolume / mResult.mSkinVolume
+                                                     : std::numeric_limits<double>::quiet_NaN();
+    mResult.mCounts.mNumFaces = static_cast<std::int64_t>(mBuild.mFaces.size());
+    mFaceType.assign(mBuild.mFaces.size(), 0);
+    mFacePatch.assign(mBuild.mFaces.size(), -1);
+    const std::int64_t mi = static_cast<std::int64_t>(mNumRows);
+    for (std::size_t i = 0; i < mBuild.mFaces.size(); ++i) {
+        const std::int64_t g = mBuild.mFaceGroup[i];
+        if (g >= 0 && g < mi) {
+            const FcPatch& p = mSkin.mPatches[static_cast<std::size_t>(g)];
+            mFaceType[i] = p.mType;
+            mFacePatch[i] = p.mLabel;
+        } else if (g >= mi) {
+            const std::int64_t r = mSkin.mRow[static_cast<std::size_t>(g - mi)];
+            mFacePatch[i] = r >= 0 ? mSkin.mPatches[static_cast<std::size_t>(r)].mLabel : -1;
+        }
+        const std::uint8_t feat =
+            g >= 0 && g < mi ? mFeature[static_cast<std::size_t>(g)] : std::uint8_t(0);
+        CountFace(i, g, feat);
+    }
+    if (mResult.mNumFreeformGeneral > 0)
+        mResult.mAvgFreeformPoles /= static_cast<double>(mResult.mNumFreeformGeneral);
+}
+
+// The re-meshed solid.
+void FcRun::ReportMesh() {
+    mResult.mMesh = fc_triangle_mesh(mTri.mXyz, mTri.mTri);
+    const std::size_t nt = mTri.mFace.size();
+    NDArray cface = NDArray::Uninit(DType::Int64, {nt});
+    NDArray ctype = NDArray::Uninit(DType::Int64, {nt});
+    NDArray cpatch = NDArray::Uninit(DType::Int64, {nt});
+    for (std::size_t t = 0; t < nt; ++t) {
+        const std::size_t i = static_cast<std::size_t>(mTri.mFace[t]);
+        cface.As<std::int64_t>()[t] = static_cast<std::int64_t>(i);
+        ctype.As<std::int64_t>()[t] = mFaceType[i];
+        cpatch.As<std::int64_t>()[t] = mFacePatch[i];
+    }
+    std::vector<NDArray> blocks;
+    blocks.push_back(std::move(cface));
+    mResult.mMesh.AddCellData(kFitCadFaceName, std::move(blocks));
+    blocks.clear();
+    blocks.push_back(std::move(ctype));
+    mResult.mMesh.AddCellData(kFitCadTypeName, std::move(blocks));
+    blocks.clear();
+    blocks.push_back(std::move(cpatch));
+    mResult.mMesh.AddCellData(kFitCadPatchName, std::move(blocks));
+    if (nt > 0)
+        mResult.mMaxDeviation = hausdorff_distance(mSkinMesh, mResult.mMesh).mDistance;
+    else
+        mResult.mMaxDeviation = std::numeric_limits<double>::infinity();
+    if (mrOptions.mFaceDeviation && nt > 0)
+        fc_face_deviation(mrFacets.mXyz, mSkinTri, mTri, mBuild.mFaces.size(), mResult);
+}
+
+// A record per patch tried as a surface.
+void FcRun::ReportFaces() {
+    const std::int64_t mi = static_cast<std::int64_t>(mNumRows);
+    std::vector<std::int64_t> first_face(mNumRows, -1);
+    for (std::size_t i = mBuild.mFaces.size(); i-- > 0;) {
+        const std::int64_t g = mBuild.mFaceGroup[i];
+        if (g >= 0 && g < mi)
+            first_face[static_cast<std::size_t>(g)] = static_cast<std::int64_t>(i);
+    }
+    double sum_sq = 0.0;
+    std::size_t num_freeform = 0;
+    for (std::size_t r = 0; r < mNumRows; ++r) {
+        const FcRowInfo& info = fc_row(mRowInfo, r);
+        if (mFacetsOf[r].empty() || (mSurfaces[r].IsNull() && !info.mTried))
+            continue;
+        FitCadFaceRecord rec;
+        rec.mPatch = mSkin.mPatches[r].mLabel;
+        mResult.mNumEscalations += info.mEscalations;
+        rec.mParamMethod = info.mParam;
+        rec.mNumControl = info.mNumControl;
+        rec.mIterations = info.mIterations;
+        rec.mRefinements = info.mRefinements;
+        rec.mEscalationSteps = info.mEscalations;
+        rec.mMaxDist = info.mMaxDist;
+        rec.mRmsDist = info.mRmsDist;
+        rec.mReverseMaxDist = info.mReverseMaxDist;
+        rec.mMaxG1AngleDeg = info.mMaxG1AngleDeg;
+        if (mAnalytic[r] && first_face[r] >= 0) {
+            rec.mFace = first_face[r];
+            rec.mKind = mSkin.mPatches[r].mType;
+            if (rec.mKind == kFitCadBsplineType && std::isfinite(info.mMaxDist)) {
+                mResult.mMaxFreeformDistance =
+                    std::max(mResult.mMaxFreeformDistance, info.mMaxDist);
+                sum_sq += std::isfinite(info.mRmsDist) ? info.mRmsDist * info.mRmsDist : 0.0;
+                ++num_freeform;
+            }
+        } else {
+            rec.mDemotionReason = static_cast<FitCadDemotionReason>(
+                info.mReason ? info.mReason
+                             : static_cast<std::uint8_t>(FitCadDemotionReason::Other));
+        }
+        mResult.mFaces.push_back(rec);
+    }
+    if (num_freeform > 0)
+        mResult.mRmsFreeformDistance = std::sqrt(sum_sq / static_cast<double>(num_freeform));
+}
+
+// The freeform-mode report (v17.12.0): the facet area share of the
+// re-mesh, and a record per patch tried as a surface.
+void FcRun::ReportFreeform() {
+    mResult.mBrepChecked = true;
+    if (mResult.mNumNetworkPatches > 0) {
+        mResult.mNumNetworkEdges = mNumNetworkEdges;
+        mResult.mNumExtraordinaryVertices = mNumNetworkEv;
+        mResult.mMaxG1AngleDeg = mNetworkG1;
+        mResult.mMaxG1AngleAwayDeg = mNetworkG1Away;
+        mResult.mMaxG1AngleAtEvDeg = mNetworkG1Ev;
+        mResult.mNumCoupledRegions = mNetworkCoupled;
+    }
+    mResult.mFreeformMode = mrOptions.mFreeformMode;
+    const std::size_t nt = mTri.mFace.size();
+    std::vector<std::int64_t> tri_type(nt);
+    for (std::size_t t = 0; t < nt; ++t)
+        tri_type[t] = mFaceType[static_cast<std::size_t>(mTri.mFace[t])];
+    mResult.mFacetAreaFraction = detail::native_facet_area_fraction(mTri.mXyz, mTri.mTri, tri_type);
+    ReportFaces();
+    if (mrOptions.mFreeformMode != FitCadFreeformMode::Legacy)
+        mResult.mMesh.AddFieldData(kFitCadFaceTableName, detail::native_face_table(mResult.mFaces));
+}
+
+// The report, the solid as NURBS and as STEP.
+FitCadResult FcRun::Finish(const std::string& rStepPath, const FcnRefined& rRefined,
+                           TopoDS_Shape* pShape) {
+    ReportSolid();
+    ReportMesh();
+    ReportFreeform();
+    if (!mResult.mValid)
+        log::warn("fit_cad: the solid does not pass OpenCASCADE's B-rep check");
+    if (mResult.mCounts.mNumDemoted > 0)
+        log::info("fit_cad: {} fitted patch(es) demoted to facets", mResult.mCounts.mNumDemoted);
+    // The solid as NURBS, its faces in the order fit_cad:face numbers them.
+    try {
+        mResult.mBrep = detail::occt_nurbs(mBuild.mShape).mInfo;
+    } catch (const Standard_Failure& rErr) {
+        log::warn("fit_cad: the solid could not be converted to NURBS: {}",
+                  rErr.GetMessageString());
+    }
+    if (!rStepPath.empty())
+        fc_write_step(mBuild.mShape, rStepPath);
+    if (pShape)
+        *pShape = mBuild.mShape;
+    detail::native_report_refined(rRefined, *mpWork, mResult);
+    return std::move(mResult);
+}
+
+namespace {
+
+// One build; the solid also goes to @p pShape when given.
+FitCadResult fc_occt_fit_cad_once(const Mesh& rMesh, const std::string& rStepPath,
+                                  const FitCadOptions& rOptions, TopoDS_Shape* pShape) {
+    const FcProjectorScope projectors;
+    fc_check_options(rOptions);
+
+    detail::LibraryLock lock;
+    FcQuietMessenger quiet;
+
+    // The annotated skin: segment and fit first when the labels are missing.
+    Mesh owned;
+    detail::FcnRefined refined;
+    const Mesh& work = *detail::native_prepare(rMesh, owned, rOptions, refined);
+
+    FcRun run(work, rOptions);
+    run.FitAnalytic();
+    run.FitKinematicEarly();
+    run.FitFeatures();
+    run.FitKinematicLate();
+    run.FitFreeform();
+    run.FitBlends();
+    run.FitVertexBlends();
+    run.SetAllowances();
+    run.ExtendSurfaces();
+    run.BuildAndDemote();
+    return run.Finish(rStepPath, refined, pShape);
+}
+
+// The OpenCASCADE backend. With `mRefineSegmentation`, the solid is built from
+// the refined patches and from the patches as given, and the refined one is
+// kept unless the other is better -- valid where it is not, then fewer facet
+// faces, fewer demotions, fewer faces: the refinement knows primitives only,
+// and may cut into strips a blend or a corner the feature fits explain whole.
+FitCadResult fc_occt_fit_cad(const Mesh& rMesh, const std::string& rStepPath,
+                             const FitCadOptions& rOptions) {
+    if (!rOptions.mRefineSegmentation)
+        return fc_occt_fit_cad_once(rMesh, rStepPath, rOptions, nullptr);
+    TopoDS_Shape refined_shape, plain_shape;
+    FitCadResult refined = fc_occt_fit_cad_once(rMesh, "", rOptions, &refined_shape);
+    FitCadOptions plain_options = rOptions;
+    plain_options.mRefineSegmentation = false;
+    FitCadResult plain = fc_occt_fit_cad_once(rMesh, "", plain_options, &plain_shape);
+    const auto rank = [](const FitCadResult& rR) {
+        return std::make_tuple(rR.mValid ? 0 : 1, rR.mCounts.mNumFacetedFaces,
+                               rR.mCounts.mNumDemoted, rR.mCounts.mNumFaces);
+    };
+    const bool keep = rank(refined) <= rank(plain);
+    log::info(
+        "fit_cad: the refined patches build {} face(s), {} faceted; the patches as given "
+        "{}, {} faceted: {} kept",
+        refined.mCounts.mNumFaces, refined.mCounts.mNumFacetedFaces, plain.mCounts.mNumFaces,
+        plain.mCounts.mNumFacetedFaces, keep ? "the refinement" : "the patches as given");
+    if (!keep) {
+        // The refinement's report stays, its per-patch data does not: it
+        // describes patches the solid was not built from.
+        plain.mRefined = refined.mRefined;
+        plain.mRefineIterations = refined.mRefineIterations;
+        plain.mNumRefineSplits = refined.mNumRefineSplits;
+        plain.mNumRefineMerges = refined.mNumRefineMerges;
+        plain.mInitialExplainedAreaFraction = refined.mInitialExplainedAreaFraction;
+        plain.mExplainedAreaFraction = refined.mExplainedAreaFraction;
+    }
+    FitCadResult& out = keep ? refined : plain;
+    out.mRefinementKept = keep;
+    if (!rStepPath.empty()) {
+        detail::LibraryLock lock;
+        FcQuietMessenger quiet;
+        fc_write_step(keep ? refined_shape : plain_shape, rStepPath);
+    }
+    return std::move(out);
+}
+
+}  // namespace
+
+}  // namespace meshioplusplus::detail::fco_detail
+
+namespace meshioplusplus::detail {
+
+FitCadResult occt_fit_cad(const Mesh& rMesh, const std::string& rStepPath,
+                          const FitCadOptions& rOptions) {
+    return fco_detail::fc_occt_fit_cad(rMesh, rStepPath, rOptions);
+}
+
+CadStepCheck occt_check_step(const std::string& rPath) {
+    CadStepCheck out;
+    detail::LibraryLock lock;
+    fco_detail::FcQuietMessenger quiet;
+    try {
+        const TopoDS_Shape shape = occt_read_cad_file(rPath, false, "step");
+        if (shape.IsNull())
+            return out;
+        out.mRead = true;
+        out.mValid = BRepCheck_Analyzer(shape).IsValid();
+        out.mClosed = fco_detail::fc_closed(shape);
+        GProp_GProps props;
+        BRepGProp::VolumeProperties(shape, props);
+        out.mVolume = props.Mass();
+        for (TopExp_Explorer ex(shape, TopAbs_SOLID); ex.More(); ex.Next())
+            ++out.mNumSolids;
+        for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next())
+            ++out.mNumFaces;
+    } catch (const Standard_Failure& rErr) {
+        log::debug("fit_cad: reading '{}' back failed: {}", rPath, rErr.GetMessageString());
+        out.mValid = false;
+    } catch (const std::exception& rErr) {
+        log::debug("fit_cad: reading '{}' back failed: {}", rPath, rErr.what());
+        out.mValid = false;
+    }
+    return out;
+}
+
+}  // namespace meshioplusplus::detail
+
+#endif  // MESHIOPLUSPLUS_HAS_OCCT
+// ===== end src/cpp/providers/occt/fit_cad_occt.cpp =====
+// ===== begin src/cpp/providers/occt/fit_cad_occt_freeform.cpp =====
+#ifdef MESHIOPLUSPLUS_HAS_OCCT
+
+// System includes
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <map>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+#include "detail/bspline_fit.hpp"
+#include "detail/closed_facets.hpp"
+#include "detail/cut_graph.hpp"
+#include "detail/fit_cad_native.hpp"
+#include "detail/freeform_adaptive.hpp"
+#include "detail/param_disc.hpp"
+#include "detail/patch_flatten.hpp"
+#include "detail/patch_network.hpp"
+#include "detail/quad_layout.hpp"
+#include "detail/step_brep.hpp"
+
+// External includes (OpenCASCADE)
+#include <Approx_ParametrizationType.hxx>
+#include <GeomAPI_PointsToBSplineSurface.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <Geom_Surface.hxx>
+#include <Standard_Failure.hxx>
+#include <TColgp_Array2OfPnt.hxx>
+#include <gp_Pnt.hxx>
+
+namespace meshioplusplus::detail::fco_detail {
+
+namespace {
+
+gp_Pnt fc_pnt(const detail::PatchVec& rV) {
+    return gp_Pnt(rV[0], rV[1], rV[2]);
+}
 
 // A B-spline face surface for a patch no primitive explains, or a null handle.
 // @p rTris: the patch's triangles as local vertex indices; @p rPts: its points.
@@ -360954,12 +360498,14 @@ FcHandle<Geom_Surface> fc_freeform(const std::vector<gp_Pnt>& rPts,
         if (!(s1 > s0) || !(t1 > t0))
             continue;
         // Bins over the triangles in (s, t), for locating grid points.
-        const std::size_t nb = std::max<std::size_t>(
-            1, static_cast<std::size_t>(std::sqrt(static_cast<double>(nt))));
+        const std::size_t nb =
+            std::max<std::size_t>(1, static_cast<std::size_t>(std::sqrt(static_cast<double>(nt))));
         std::vector<std::vector<std::size_t>> bins(nb * nb);
         auto bin = [&](double S, double T, std::size_t& rI, std::size_t& rJ) {
-            rI = std::min(nb - 1, static_cast<std::size_t>(std::max(0.0, (S - s0) / (s1 - s0) * nb)));
-            rJ = std::min(nb - 1, static_cast<std::size_t>(std::max(0.0, (T - t0) / (t1 - t0) * nb)));
+            rI = std::min(nb - 1,
+                          static_cast<std::size_t>(std::max(0.0, (S - s0) / (s1 - s0) * nb)));
+            rJ = std::min(nb - 1,
+                          static_cast<std::size_t>(std::max(0.0, (T - t0) / (t1 - t0) * nb)));
         };
         for (std::size_t t = 0; t < nt; ++t) {
             double ls = flat.mS[rTris[t][0]], hs = ls, lt = flat.mT[rTris[t][0]], ht = lt;
@@ -361018,19 +360564,19 @@ FcHandle<Geom_Surface> fc_freeform(const std::vector<gp_Pnt>& rPts,
             static_cast<std::int64_t>(std::sqrt(static_cast<double>(rPts.size()))), g_min,
             MaxControl);
         for (;; g = std::min(MaxControl, 2 * g)) {
-            const std::int64_t nu =
-                std::clamp<std::int64_t>(static_cast<std::int64_t>(std::lround(
-                                             static_cast<double>(g) / std::sqrt(aspect))),
-                                         g_min, MaxControl);
-            const std::int64_t nv =
-                std::clamp<std::int64_t>(static_cast<std::int64_t>(std::lround(
-                                             static_cast<double>(g) * std::sqrt(aspect))),
-                                         g_min, MaxControl);
+            const std::int64_t nu = std::clamp<std::int64_t>(
+                static_cast<std::int64_t>(std::lround(static_cast<double>(g) / std::sqrt(aspect))),
+                g_min, MaxControl);
+            const std::int64_t nv = std::clamp<std::int64_t>(
+                static_cast<std::int64_t>(std::lround(static_cast<double>(g) * std::sqrt(aspect))),
+                g_min, MaxControl);
             TColgp_Array2OfPnt grid(1, static_cast<int>(nu), 1, static_cast<int>(nv));
             for (std::int64_t j = 0; j < nv; ++j)
                 for (std::int64_t i = 0; i < nu; ++i) {
-                    const double S = s0 + (s1 - s0) * static_cast<double>(i) / static_cast<double>(nu - 1);
-                    const double T = t0 + (t1 - t0) * static_cast<double>(j) / static_cast<double>(nv - 1);
+                    const double S =
+                        s0 + (s1 - s0) * static_cast<double>(i) / static_cast<double>(nu - 1);
+                    const double T =
+                        t0 + (t1 - t0) * static_cast<double>(j) / static_cast<double>(nv - 1);
                     grid.SetValue(static_cast<int>(i) + 1, static_cast<int>(j) + 1,
                                   fc_pnt(flat.At(S, T, height(S, T))));
                 }
@@ -361093,48 +360639,6 @@ FcHandle<Geom_Surface> fc_freeform(const std::vector<gp_Pnt>& rPts,
         }
     }
     return {};
-}
-
-// Whether @p rS lies within half the tolerance of every vertex of a patch and
-// within the tolerance of every facet centre, by projection: the test a
-// fillet or thread face passes before it replaces a freeform fit. With
-// @p LooseBoundary, a vertex on the patch's boundary may lie the whole
-// tolerance away: a blend stays tangent to fitted neighbours, which are
-// themselves held only to half of it, and the edge it shares with them is
-// moved onto both and checked there. @p Cached projects through the
-// surface's cached projector, which a long helical face needs: building a
-// projector samples the whole surface.
-bool fc_surface_fits(const FcHandle<Geom_Surface>& rS, const std::vector<gp_Pnt>& rPts,
-                     const std::vector<std::array<std::size_t, 3>>& rTris, double Tol,
-                     bool LooseBoundary = false, bool Cached = false) {
-    auto within = [&](const gp_Pnt& rP, double Allowance) {
-        if (Cached) {
-            gp_Pnt foot;
-            return fc_project(rS, rP, foot) && foot.Distance(rP) <= Allowance;
-        }
-        GeomAPI_ProjectPointOnSurf proj(rP, rS);
-        return proj.IsDone() && proj.NbPoints() > 0 && proj.LowerDistance() <= Allowance;
-    };
-    std::vector<std::uint8_t> boundary(rPts.size(), 0);
-    if (LooseBoundary) {
-        std::map<std::pair<std::size_t, std::size_t>, int> uses;
-        for (const auto& t : rTris)
-            for (int k = 0; k < 3; ++k) {
-                const std::size_t a = t[static_cast<std::size_t>(k)];
-                const std::size_t b = t[static_cast<std::size_t>((k + 1) % 3)];
-                ++uses[{std::min(a, b), std::max(a, b)}];
-            }
-        for (const auto& kv : uses)
-            if (kv.second == 1)
-                boundary[kv.first.first] = boundary[kv.first.second] = 1;
-    }
-    for (std::size_t i = 0; i < rPts.size(); ++i)
-        if (!within(rPts[i], boundary[i] ? Tol : 0.5 * Tol))
-            return false;
-    for (const auto& t : rTris)
-        if (!within(gp_Pnt((rPts[t[0]].XYZ() + rPts[t[1]].XYZ() + rPts[t[2]].XYZ()) / 3.0), Tol))
-            return false;
-    return true;
 }
 
 // The adaptive freeform face (v17.12.0, outside the legacy mode): the
@@ -361257,6 +360761,769 @@ FcHandle<Geom_Surface> fc_freeform_general(const std::vector<gp_Pnt>& rPts,
     rPoles = fit.mSurface.NumPoles();
     return surf;
 }
+
+}  // namespace
+
+// The patch network (v17.12.0; network mode before the freeform faces,
+// auto mode for the patches they leave): the rows grouped into regions,
+// each laid out and fitted as one network, as the native backend does
+// (`detail::native_networks`). A region with a layout gives every layout patch a row
+// of its own: one within the tolerance with its surface, the rest for the
+// freeform faces (`network`) or as facets with their reason (`auto`).
+// Neighbouring patches share their boundary curves exactly, so the edges
+// between them are built from surfaces that meet.
+std::vector<std::size_t> FcRun::RunNetwork(const std::vector<std::size_t>& rRows, bool AsFacets) {
+    std::vector<std::size_t> failed;
+    std::vector<std::vector<std::size_t>> items;
+    for (std::size_t r : rRows)
+        items.push_back(mFacetsOf[r]);
+    for (const detail::FcnRegionNetwork& reg :
+         detail::native_networks(mrFacets, items, mrOptions, mTol)) {
+        if (!reg.mLayout.mOk)
+            continue;
+        bool any = false;
+        for (const detail::NetworkPatch& np : reg.mNet.mPatches)
+            any = any || np.mOk;
+        // Auto: a region the network fits nowhere keeps the adaptive
+        // faces' rows and reasons.
+        if (!any && AsFacets)
+            continue;
+        const std::size_t first = rRows[reg.mItems.front()];
+        const double ptol = mSkin.mPatches[first].mTolerance;
+        const std::int64_t escalations = fc_row(mRowInfo, first).mEscalations + 1;
+        for (std::size_t i : reg.mItems)
+            mFacetsOf[rRows[i]].clear();
+        for (std::size_t i = 0; i < reg.mLayout.mPatches.size(); ++i) {
+            const std::vector<std::size_t>& pf = reg.mPatchFacets[i];
+            if (pf.empty())
+                continue;
+            const detail::NetworkPatch& np = reg.mNet.mPatches[i];
+            const std::size_t row = AppendPiece(pf, ptol, 0, 0);
+            mNetworkRow.resize(row + 1, 0);
+            mNetworkTried.resize(row + 1, 1);
+            mFeature.resize(row + 1, 0);
+            FcRowInfo& info = fc_row(mRowInfo, row);
+            info.mEscalations = escalations;
+            FcHandle<Geom_Surface> s;
+            if (np.mOk) {
+                try {
+                    s = fc_occt_bspline(np.mSurface);
+                } catch (const Standard_Failure& rErr) {
+                    log::debug("fit_cad: network patch {} has no OpenCASCADE surface: {}",
+                               mSkin.mPatches[row].mLabel, rErr.GetMessageString());
+                }
+            }
+            if (s.IsNull()) {
+                if (AsFacets) {
+                    info.mTried = true;
+                    info.mReason =
+                        static_cast<std::uint8_t>(np.mReason == FitCadDemotionReason::None
+                                                      ? FitCadDemotionReason::HausdorffExceeded
+                                                      : np.mReason);
+                    failed.push_back(row);
+                }
+                continue;
+            }
+            AcceptFreeform(row, s);
+            mFeature[row] = kFcAdaptive;
+            mNetworkRow[row] = 1;
+            info.mTried = true;
+            info.mParam = FitCadParamMethod::Square;
+            info.mNumControl = static_cast<std::int64_t>(np.mSurface.NumPoles());
+            info.mIterations = np.mIterations;
+            info.mRefinements = np.mRefinements;
+            info.mMaxDist = np.mMaxDist;
+            info.mRmsDist = np.mRmsDist;
+            info.mReverseMaxDist = np.mReverseMaxDist;
+            info.mMaxG1AngleDeg = np.mMaxG1AngleDeg;
+            info.mAllowance = np.mAllowance > mTol ? np.mAllowance : 0.0;
+        }
+        if (any) {
+            for (std::size_t c = 0; c < reg.mLayout.mChains.size(); ++c) {
+                if (reg.mNet.mChains[c].mPoles.size() < 2)
+                    continue;
+                detail::StepEdgeCurve ec;
+                for (std::size_t v : reg.mLayout.mChains[c].mVerts)
+                    ec.mVerts.push_back(reg.mGlobal[v]);
+                ec.mParams = reg.mNet.mChainParams[c];
+                ec.mCurve = reg.mNet.mChains[c];
+                mNetworkCurves.push_back(std::move(ec));
+            }
+            mNumNetworkEdges += static_cast<std::int64_t>(reg.mNet.mNumEdges);
+            mNumNetworkEv += static_cast<std::int64_t>(reg.mNet.mNumExtraordinary);
+            mNetworkG1 = std::max(mNetworkG1, reg.mNet.mMaxG1AngleDeg);
+            mNetworkG1Away = std::max(mNetworkG1Away, reg.mNet.mMaxG1AngleAwayDeg);
+            mNetworkG1Ev = std::max(mNetworkG1Ev, reg.mNet.mMaxG1AngleAtEvDeg);
+            mNetworkCoupled += reg.mNet.mCoupledKept ? 1 : 0;
+        }
+    }
+    return failed;
+}
+
+// The rows without a face no primitive explains; with @p Tried, those already
+// tried as one.
+std::vector<std::size_t> FcRun::FreeformRows(bool Tried) const {
+    std::vector<std::size_t> rows;
+    for (std::size_t r = 0; r < mSkin.mPatches.size(); ++r) {
+        if (mFacetsOf[r].empty() || !Unexplained(r))
+            continue;
+        if (!Tried || (r < mRowInfo.size() && mRowInfo[r].mTried))
+            rows.push_back(r);
+    }
+    return rows;
+}
+
+// A row (a piece of a demoted face, a patch of a network) fitted as an
+// adaptive face; true when it is one.
+bool FcRun::RefitRow(std::size_t R, std::int64_t Escalations) {
+    std::vector<gp_Pnt> ppts;
+    std::vector<std::array<std::size_t, 3>> ptris;
+    std::vector<detail::PatchVec> pflat;
+    PatchMesh(R, ppts, ptris, pflat);
+    FcRowInfo info;
+    info.mEscalations = Escalations;
+    FcHandle<Geom_Surface> srf;
+    try {
+        srf = fc_freeform_adaptive(ppts, ptris, mTol, mrOptions, info);
+    } catch (const Standard_Failure& rErr) {
+        log::debug("fit_cad: no adaptive face for patch {}: {}", mSkin.mPatches[R].mLabel,
+                   rErr.GetMessageString());
+    }
+    info.mTried = true;
+    if (srf.IsNull()) {
+        if (!info.mReason)
+            info.mReason = static_cast<std::uint8_t>(FitCadDemotionReason::HausdorffExceeded);
+        fc_row(mRowInfo, R) = info;
+        return false;
+    }
+    fc_row(mRowInfo, R) = info;
+    AcceptFreeform(R, srf);
+    mFeature.resize(std::max(mFeature.size(), R + 1), 0);
+    mFeature[R] = kFcAdaptive;
+    return true;
+}
+
+// Facets halved across their longest extent: the pieces, and the facets
+// of the pieces under the size floor left out (false: no halving).
+bool FcRun::BisectFacets(const std::vector<std::size_t>& rFacets,
+                         std::vector<std::vector<std::size_t>>& rPieces,
+                         std::vector<std::size_t>& rKept) const {
+    std::unordered_map<std::int64_t, std::size_t> local;
+    std::vector<detail::PatchVec> flat;
+    std::vector<std::array<std::size_t, 3>> tris;
+    const auto vid = [&](std::int64_t V) {
+        auto ins = local.emplace(V, flat.size());
+        if (ins.second) {
+            const std::size_t v = static_cast<std::size_t>(V);
+            flat.push_back(
+                {mrFacets.mXyz[v * 3], mrFacets.mXyz[v * 3 + 1], mrFacets.mXyz[v * 3 + 2]});
+        }
+        return ins.first->second;
+    };
+    for (std::size_t f : rFacets) {
+        const std::int64_t b = mrFacets.mStart[f], n = mrFacets.mStart[f + 1] - b;
+        const std::size_t a0 = vid(mrFacets.mNodes[static_cast<std::size_t>(b)]);
+        for (std::int64_t k = 1; k + 1 < n; ++k)
+            tris.push_back({a0, vid(mrFacets.mNodes[static_cast<std::size_t>(b + k)]),
+                            vid(mrFacets.mNodes[static_cast<std::size_t>(b + k + 1)])});
+    }
+    std::size_t num = 0;
+    const std::vector<std::int64_t> piece =
+        detail::patch_bisect(flat, tris, kFcTileMinTriangles, num);
+    if (num < 2)
+        return false;
+    // A facet goes with its first triangle's piece.
+    rPieces.assign(num, {});
+    std::size_t t = 0;
+    for (std::size_t f : rFacets) {
+        const std::int64_t n = mrFacets.mStart[f + 1] - mrFacets.mStart[f];
+        const std::int64_t at = piece[t];
+        if (at >= 0)
+            rPieces[static_cast<std::size_t>(at)].push_back(f);
+        else
+            rKept.push_back(f);
+        t += static_cast<std::size_t>(std::max<std::int64_t>(n - 2, 0));
+    }
+    return true;
+}
+
+// An adaptive face the checks demote, cut across its longest extent into
+// halves and those again into quarters where they are large enough, each
+// piece fitted in turn (v17.12.0): the tiles of the general faces,
+// reached from the checks rather than the fit, two tile levels a round.
+void FcRun::HalveAndRefit(std::size_t R) {
+    if (R >= mTileDepth.size() || mTileDepth[R] >= kFcTileMaxDepth)
+        return;
+    std::vector<std::vector<std::size_t>> halves, pf;
+    std::vector<std::size_t> kept;
+    if (!BisectFacets(mFacetsOf[R], halves, kept))
+        return;
+    std::uint8_t depth = static_cast<std::uint8_t>(mTileDepth[R] + 1);
+    for (std::vector<std::size_t>& h : halves) {
+        std::vector<std::vector<std::size_t>> quarters;
+        if (depth < kFcTileMaxDepth && BisectFacets(h, quarters, kept)) {
+            for (std::vector<std::size_t>& q : quarters)
+                pf.push_back(std::move(q));
+        } else {
+            pf.push_back(std::move(h));
+        }
+    }
+    if (pf.size() > halves.size())
+        depth = static_cast<std::uint8_t>(depth + 1);
+    mFacetsOf[R] = std::move(kept);
+    fc_row(mRowInfo, R).mReason = static_cast<std::uint8_t>(FitCadDemotionReason::TooSmall);
+    const std::int64_t escalations = fc_row(mRowInfo, R).mEscalations + 1;
+    for (std::vector<std::size_t>& facets : pf) {
+        if (facets.empty())
+            continue;
+        const std::size_t row =
+            AppendPiece(std::move(facets), mSkin.mPatches[R].mTolerance, depth, mGeneralDepth[R]);
+        mFeature.resize(row + 1, 0);
+        mNetworkRow.resize(row + 1, 0);
+        mNetworkTried.resize(row + 1, 1);
+        ++mResult.mNumSplitPatches;
+        RefitRow(row, escalations);
+    }
+}
+
+// A row with no face fitted again as it is; failing that, halved.
+void FcRun::RefitOrHalve(std::size_t R) {
+    if (!RefitRow(R, fc_row(mRowInfo, R).mEscalations + 1))
+        HalveAndRefit(R);
+}
+
+// The re-segmentation rung (v17.12.0): a row left as facets cut by its
+// normals (detail::native_resegment) and each piece fitted as an adaptive face, at
+// most `mResegmentRounds` cuts deep; true when it was cut.
+bool FcRun::ResegmentAndRefit(std::size_t R) {
+    const std::uint8_t depth = R < mResegDepth.size() ? mResegDepth[R] : 0;
+    if (depth >= mrOptions.mResegmentRounds || mFacetsOf[R].empty())
+        return false;
+    std::vector<std::vector<std::size_t>> cut = detail::native_resegment(mrFacets, mFacetsOf[R], 2);
+    if (cut.empty())
+        return false;
+    log::debug("fit_cad: patch {} re-segmented into {} piece(s)", mSkin.mPatches[R].mLabel,
+               cut.size());
+    ++mResult.mNumResegmented;
+    mFacetsOf[R].clear();
+    const std::int64_t escalations = fc_row(mRowInfo, R).mEscalations + 1;
+    for (std::vector<std::size_t>& facets : cut) {
+        const std::size_t row = AppendPiece(std::move(facets), mSkin.mPatches[R].mTolerance,
+                                            mTileDepth[R], mGeneralDepth[R]);
+        mFeature.resize(row + 1, 0);
+        mNetworkRow.resize(row + 1, 0);
+        mNetworkTried.resize(row + 1, 1);
+        mResegDepth.resize(row + 1, 0);
+        mResegDepth[row] = static_cast<std::uint8_t>(depth + 1);
+        RefitRow(row, escalations);
+    }
+    return true;
+}
+
+// A new row for a piece of a split patch, @p TileDepth tiles and
+// @p GeneralDepth general halvings deep; its index.
+std::size_t FcRun::AppendPiece(std::vector<std::size_t> Facets, double Tolerance,
+                               std::uint8_t TileDepth, std::int64_t GeneralDepth) {
+    const std::size_t row = AppendRow(std::move(Facets), Tolerance);
+    mIsPiece.push_back(1);
+    mTileDepth.push_back(TileDepth);
+    mGeneralDepth.push_back(GeneralDepth);
+    return row;
+}
+
+// Row @p R becomes the B-spline face @p rS.
+void FcRun::AcceptFreeform(std::size_t R, const FcHandle<Geom_Surface>& rS) {
+    mSurfaces[R] = Orient(R, rS);
+    mAnalytic[R] = 1;
+    mSkin.mPatches[R].mType = static_cast<std::int32_t>(kFitCadBsplineType);
+    mSkin.mPatches[R].mAccepted = true;
+}
+
+// The general freeform face, only where the plane and the unrolled cylinder
+// fall short, so every earlier face stays; outside the legacy mode, the
+// adaptive one (v17.12.0). Null when there is none.
+FcHandle<Geom_Surface> FcRun::GeneralSurface(std::size_t R, const FcFreeformPatch& rP,
+                                             FcRowInfo& rInfo) {
+    const bool adaptive = mrOptions.mFreeformMode != FitCadFreeformMode::Legacy;
+    std::int64_t refinements = 0;
+    std::size_t poles = 0;
+    FcHandle<Geom_Surface> s;
+    if (adaptive) {
+        const std::int64_t escalated = rInfo.mEscalations;
+        rInfo = FcRowInfo{};
+        rInfo.mEscalations = escalated;
+        s = fc_freeform_adaptive(rP.mPts, rP.mTris, mTol, mrOptions, rInfo);
+    } else {
+        s = fc_freeform_general(rP.mPts, rP.mTris, mTol, mrOptions, refinements, poles, &rInfo);
+    }
+    if (s.IsNull())
+        return s;
+    mFeature.resize(mSkin.mPatches.size(), 0);
+    mFeature[R] = static_cast<std::uint8_t>(mFeature[R] | (adaptive ? kFcAdaptive : kFcGeneral));
+    mGeneralRefinements.resize(mSkin.mPatches.size(), 0);
+    mGeneralPoles.resize(mSkin.mPatches.size(), 0);
+    mGeneralRefinements[R] = refinements;
+    mGeneralPoles[R] = static_cast<std::int64_t>(poles);
+    return s;
+}
+
+// A patch with no general freeform face halved along its normals' spread, its
+// halves appended as rows; outside the legacy mode, a patch that is not a disc
+// is first cut along its topology into discs. True when it was split.
+bool FcRun::SplitGeneral(std::size_t R, const FcFreeformPatch& rP, std::int64_t Escalations) {
+    if (mGeneralDepth[R] >= mrOptions.mMaxFreeformSplits || rP.mTris.size() < 32)
+        return false;
+    const bool adaptive = mrOptions.mFreeformMode != FitCadFreeformMode::Legacy;
+    std::size_t num_pieces = 0;
+    std::vector<std::int64_t> piece;
+    const std::uint8_t cuts = R < mEarlyCut.size() ? mEarlyCut[R] : 0;
+    bool cut_here = false;
+    if (adaptive && cuts < mrOptions.mResegmentRounds) {
+        // Across sharp edges, cut along them first (at most
+        // `mResegmentRounds` times in its line: the re-segmentation rung);
+        // the pieces keep the halvings left.
+        num_pieces = detail::native_resegment_pieces(mrFacets, mFacetsOf[R], rP.mTriFacet, piece);
+        if (num_pieces > 0) {
+            cut_here = true;
+            ++mResult.mNumResegmented;
+        }
+    }
+    if (adaptive && num_pieces < 2)
+        piece = detail::patch_split_to_discs(rP.mFlat, rP.mTris, kFcTileMinTriangles, num_pieces);
+    if (num_pieces < 2)
+        piece = detail::patch_bisect(rP.mFlat, rP.mTris, num_pieces);
+    if (num_pieces < 2)
+        return false;
+    // A facet goes with its first triangle's piece.
+    std::vector<std::vector<std::size_t>> piece_facets(num_pieces);
+    for (std::size_t t = 0; t < rP.mTris.size(); ++t) {
+        if (t > 0 && rP.mTriFacet[t] == rP.mTriFacet[t - 1])
+            continue;
+        piece_facets[static_cast<std::size_t>(piece[t])].push_back(rP.mTriFacet[t]);
+    }
+    log::debug("fit_cad: patch {} has no general freeform face; halved into {} piece(s)",
+               mSkin.mPatches[R].mLabel, num_pieces);
+    mFacetsOf[R].clear();
+    // The split is a rung of the ladder its pieces inherit.
+    const std::int64_t escalations = Escalations + (adaptive ? 1 : 0);
+    for (std::vector<std::size_t>& pf : piece_facets) {
+        // A piece is as deep in tiles as its parent (the depth was missing
+        // here before v17.12.0).
+        const std::size_t row = AppendPiece(std::move(pf), mSkin.mPatches[R].mTolerance,
+                                            mTileDepth[R], mGeneralDepth[R] + (cut_here ? 0 : 1));
+        mEarlyCut.resize(row + 1, 0);
+        mEarlyCut[row] = static_cast<std::uint8_t>(cuts + (cut_here ? 1 : 0));
+        fc_row(mRowInfo, row).mEscalations = escalations;
+    }
+    mResult.mNumSplitPatches += static_cast<std::int64_t>(num_pieces);
+    return true;
+}
+
+// A patch that folds over both flattenings is split into pieces one of them
+// parametrises; one that flattens, or a piece, but that no single B-spline
+// follows within the tolerance is halved across its longest extent, and each
+// half is tried in turn, to a depth: a tile.
+void FcRun::SplitIntoTiles(std::size_t R, const FcFreeformPatch& rP) {
+    std::size_t num_pieces = 0;
+    std::vector<std::int64_t> piece;
+    std::uint8_t piece_depth = mTileDepth[R];
+    const bool folds = !mIsPiece[R] && !detail::patch_flattenable(rP.mFlat, rP.mTris);
+    if (folds) {
+        piece = detail::patch_split_until_flat(rP.mFlat, rP.mTris, {}, num_pieces);
+    } else if (mrOptions.mFreeformGeneral && mTileDepth[R] < kFcTileMaxDepth) {
+        piece = detail::patch_bisect(rP.mFlat, rP.mTris, kFcTileMinTriangles, num_pieces);
+        piece_depth = static_cast<std::uint8_t>(mTileDepth[R] + 1);
+    }
+    if (num_pieces == 0)
+        return;
+    // A facet goes with its first triangle's piece.
+    std::vector<std::vector<std::size_t>> piece_facets(num_pieces);
+    std::vector<std::size_t> kept;
+    for (std::size_t t = 0; t < rP.mTris.size(); ++t) {
+        if (t > 0 && rP.mTriFacet[t] == rP.mTriFacet[t - 1])
+            continue;
+        if (piece[t] >= 0)
+            piece_facets[static_cast<std::size_t>(piece[t])].push_back(rP.mTriFacet[t]);
+        else
+            kept.push_back(rP.mTriFacet[t]);
+    }
+    log::debug(
+        "fit_cad: patch {} {}; split into {} piece(s), {} facet(s) left", mSkin.mPatches[R].mLabel,
+        folds ? "folds over every flattening" : "has no single B-spline within the tolerance",
+        num_pieces, kept.size());
+    mFacetsOf[R] = std::move(kept);
+    // What the pieces leave behind is under their size floor.
+    fc_row(mRowInfo, R).mReason = static_cast<std::uint8_t>(FitCadDemotionReason::TooSmall);
+    for (std::vector<std::size_t>& pf : piece_facets)
+        AppendPiece(std::move(pf), mSkin.mPatches[R].mTolerance, piece_depth, mGeneralDepth[R]);
+    mResult.mNumSplitPatches += static_cast<std::int64_t>(num_pieces);
+}
+
+// Row @p R tried as a freeform face, split when it has none; false when there
+// is nothing to try.
+bool FcRun::FitFreeformRow(std::size_t R) {
+    if (mFacetsOf[R].empty() || !Unexplained(R))
+        return false;
+    // The patch as local triangles (polygons fanned), points renumbered.
+    FcFreeformPatch p;
+    detail::native_local_triangles(mrFacets, mFacetsOf[R], p.mFlat, p.mTris, p.mTriFacet);
+    p.mPts.reserve(p.mFlat.size());
+    for (const detail::PatchVec& q : p.mFlat)
+        p.mPts.emplace_back(q[0], q[1], q[2]);
+    fc_row(mRowInfo, R).mTried = true;
+    try {
+        FcRowInfo info;
+        info.mEscalations = fc_row(mRowInfo, R).mEscalations;
+        FcHandle<Geom_Surface> s = fc_freeform(p.mPts, p.mTris, mTol, mrOptions.mFreeformDegree,
+                                               mrOptions.mFreeformMaxControl, &info);
+        if (s.IsNull() && mrOptions.mFreeformGeneral) {
+            s = GeneralSurface(R, p, info);
+            if (s.IsNull() && SplitGeneral(R, p, info.mEscalations))
+                return true;
+        }
+        info.mTried = true;
+        fc_row(mRowInfo, R) = info;
+        if (!s.IsNull())
+            AcceptFreeform(R, s);
+        else if (mrOptions.mFreeformSplit)
+            SplitIntoTiles(R, p);
+    } catch (const Standard_Failure& rErr) {
+        log::debug("fit_cad: no freeform face for patch {}: {}", mSkin.mPatches[R].mLabel,
+                   rErr.GetMessageString());
+    }
+    return true;
+}
+
+// Freeform faces (roadmap 6.3.2): a B-spline for each patch no primitive
+// explains, oriented like the analytic ones. A patch that folds over both
+// its flattenings is split, and the pieces, appended as new rows, are
+// fitted in turn by this same loop.
+void FcRun::FitFreeform() {
+    std::int64_t num_freeform_tried = 0;
+    mIsPiece.assign(mNumRows, 0);
+    mTileDepth.assign(mNumRows, 0);
+    mGeneralDepth.assign(mNumRows, 0);
+    mGeneralRefinements.assign(mNumRows, 0);
+    mGeneralPoles.assign(mNumRows, 0);
+    mNetworkRow.assign(mNumRows, 0);
+    mNetworkTried.assign(mNumRows, 0);
+    if (mrOptions.mFreeform && mrOptions.mFreeformMode == FitCadFreeformMode::Network)
+        RunNetwork(FreeformRows(false), false);
+    for (std::size_t r = 0; mrOptions.mFreeform && r < mSkin.mPatches.size(); ++r)
+        num_freeform_tried += FitFreeformRow(r) ? 1 : 0;
+    if (mrOptions.mFreeform && mrOptions.mFreeformMode == FitCadFreeformMode::Auto) {
+        const std::vector<std::size_t> rows = FreeformRows(true);
+        mNetworkTried.resize(mSkin.mPatches.size(), 0);
+        for (std::size_t r : rows)
+            mNetworkTried[r] = 1;
+        // A patch of the network that misses is a cleaner piece than the
+        // tile it came from: fitted as an adaptive face, or halved, first.
+        if (!rows.empty())
+            for (std::size_t r : RunNetwork(rows, true))
+                RefitOrHalve(r);
+    }
+    // What the adaptive faces and the network leave as facets is re-segmented
+    // and fitted again; a piece that fails is cut again, up to the rounds.
+    if (mrOptions.mFreeform && mrOptions.mFreeformMode != FitCadFreeformMode::Legacy)
+        for (const std::size_t r0 : FreeformRows(true))
+            for (std::vector<std::size_t> todo{r0}; !todo.empty();) {
+                const std::size_t r = todo.back();
+                todo.pop_back();
+                if (mAnalytic[r] || (r < mNetworkRow.size() && mNetworkRow[r]))
+                    continue;
+                const std::size_t from = mSkin.mPatches.size();
+                if (ResegmentAndRefit(r))
+                    for (std::size_t q = mSkin.mPatches.size(); q-- > from;)
+                        todo.push_back(q);
+            }
+    mNumRows = mSkin.mPatches.size();
+    if (num_freeform_tried > 0)
+        log::debug("fit_cad: {} patch(es) tried as freeform B-spline faces", num_freeform_tried);
+    mFeature.resize(mNumRows, 0);
+    mNetworkRow.resize(mNumRows, 0);
+    mNetworkTried.resize(mNumRows, 0);
+}
+
+}  // namespace meshioplusplus::detail::fco_detail
+
+#endif  // MESHIOPLUSPLUS_HAS_OCCT
+// ===== end src/cpp/providers/occt/fit_cad_occt_freeform.cpp =====
+// ===== begin src/cpp/providers/occt/fit_cad_occt_primitives.cpp =====
+#ifdef MESHIOPLUSPLUS_HAS_OCCT
+
+// System includes
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <map>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+#include "detail/closed_facets.hpp"
+#include "detail/cut_graph.hpp"
+#include "detail/feature_fit.hpp"
+#include "detail/kinematic_fit.hpp"
+#include "detail/patch_flatten.hpp"
+
+// External includes (OpenCASCADE)
+#include <Approx_ParametrizationType.hxx>
+#include <GeomAPI_IntSS.hxx>
+#include <GeomAPI_PointsToBSplineSurface.hxx>
+#include <GeomAPI_ProjectPointOnCurve.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <GeomConvert.hxx>
+#include <GeomFill_Pipe.hxx>
+#include <GeomLProp_SLProps.hxx>
+#include <GeomPlate_BuildPlateSurface.hxx>
+#include <GeomPlate_MakeApprox.hxx>
+#include <GeomPlate_PointConstraint.hxx>
+#include <GeomPlate_Surface.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <Geom_ConicalSurface.hxx>
+#include <Geom_Curve.hxx>
+#include <Geom_CylindricalSurface.hxx>
+#include <Geom_OffsetSurface.hxx>
+#include <Geom_Plane.hxx>
+#include <Geom_RectangularTrimmedSurface.hxx>
+#include <Geom_SphericalSurface.hxx>
+#include <Geom_Surface.hxx>
+#include <Geom_SurfaceOfLinearExtrusion.hxx>
+#include <Geom_SurfaceOfRevolution.hxx>
+#include <Geom_ToroidalSurface.hxx>
+#include <Geom_TrimmedCurve.hxx>
+#include <Precision.hxx>
+#include <Standard_Failure.hxx>
+#include <TColgp_Array2OfPnt.hxx>
+#include <gp_Ax3.hxx>
+#include <gp_Cone.hxx>
+#include <gp_Cylinder.hxx>
+#include <gp_Pln.hxx>
+#include <gp_Pnt.hxx>
+#include <gp_Sphere.hxx>
+#include <gp_Torus.hxx>
+
+namespace meshioplusplus::detail::fco_detail {
+
+namespace {
+
+// One projector per surface for the length of a fit_cad call: building one
+// samples the surface, which on a B-spline costs far more than a projection,
+// and the edge builder projects the same few surfaces tens of thousands of
+// times. Keyed by handle, so a surface lives as long as its entry; cleared by
+// `FcProjectorScope` when fit_cad returns.
+struct FcProjector {
+    FcHandle<Geom_Surface> mSurface;
+    std::unique_ptr<GeomAPI_ProjectPointOnSurf> mProj;
+};
+thread_local std::vector<FcProjector> tFcProjectors;
+
+}  // namespace
+
+void fc_clear_projectors() {
+    tFcProjectors.clear();
+}
+
+namespace {
+
+GeomAPI_ProjectPointOnSurf& fc_projector(const FcHandle<Geom_Surface>& rS) {
+    for (FcProjector& p : tFcProjectors)
+        if (p.mSurface == rS)
+            return *p.mProj;
+    double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+    rS->Bounds(u0, u1, v0, v1);
+    auto proj = std::make_unique<GeomAPI_ProjectPointOnSurf>();
+    proj->Init(rS, u0, u1, v0, v1);
+    tFcProjectors.push_back({rS, std::move(proj)});
+    return *tFcProjectors.back().mProj;
+}
+
+}  // namespace
+
+bool fc_project(const FcHandle<Geom_Surface>& rS, const gp_Pnt& rP, gp_Pnt& rOut, double* pU,
+                double* pV) {
+    GeomAPI_ProjectPointOnSurf& proj = fc_projector(rS);
+    proj.Perform(rP);
+    if (!proj.IsDone() || proj.NbPoints() == 0)
+        return false;
+    rOut = proj.NearestPoint();
+    if (pU && pV)
+        proj.LowerDistanceParameters(*pU, *pV);
+    return true;
+}
+
+// Move @p rP onto every surface of @p rSurfaces at once, by averaged
+// alternating projection; returns the largest remaining distance to any of
+// them, or +inf when a projection fails. With @p Close, it also stops once
+// the point lies within that distance of every surface: between tangent
+// surfaces the averaging creeps, and a fillet's or a thread's edge needs no
+// more than a small fraction of the tolerance.
+double fc_onto_all(const std::vector<FcHandle<Geom_Surface>>& rSurfaces, gp_Pnt& rP, double Scale,
+                   double Close) {
+    const double inf = std::numeric_limits<double>::infinity();
+    if (rSurfaces.empty())
+        return 0.0;
+    for (int it = 0; it < 200; ++it) {
+        gp_XYZ sum(0.0, 0.0, 0.0);
+        double max_dist = 0.0;
+        for (const auto& s : rSurfaces) {
+            gp_Pnt q;
+            if (!fc_project(s, rP, q))
+                return inf;
+            sum += q.XYZ();
+            max_dist = std::max(max_dist, q.Distance(rP));
+        }
+        if (Close > 0.0 && max_dist <= Close)
+            break;
+        const gp_Pnt next(sum / static_cast<double>(rSurfaces.size()));
+        const double moved = next.Distance(rP);
+        rP = next;
+        if (moved <= 1e-13 * Scale)
+            break;
+    }
+    double worst = 0.0;
+    for (const auto& s : rSurfaces) {
+        gp_Pnt q;
+        if (!fc_project(s, rP, q))
+            return inf;
+        worst = std::max(worst, q.Distance(rP));
+    }
+    return worst;
+}
+
+// The fitted surface of a patch, or a null handle when the parameters do not
+// make one (a cone whose patch lies behind its apex, a degenerate torus).
+FcHandle<Geom_Surface> fc_surface(const FcPatch& rPatch, const std::vector<gp_Pnt>& rPts) {
+    const double* p = rPatch.mParams.data();
+    const gp_Pnt o(p[0], p[1], p[2]);
+    const gp_Vec a(p[3], p[4], p[5]);
+    if (rPatch.mType != 2 && a.Magnitude() < 1e-12)
+        return {};
+    switch (rPatch.mType) {
+        case 1:
+            return new Geom_Plane(gp_Pln(o, gp_Dir(a)));
+        case 2: {
+            // The pole axis is the one, of 64 spread over the sphere, whose
+            // poles stay furthest from the patch: a patch smaller than a
+            // hemisphere then has loops that close in parameter space and need
+            // no seam, and no pole sits in a hole the face does not cover.
+            if (!(p[6] > 0.0))
+                return {};
+            gp_Dir best(0.0, 0.0, 1.0);
+            double best_score = -1.0;
+            constexpr int kAxes = 64;
+            for (int k = 0; k < kAxes; ++k) {
+                const double z = 1.0 - (k + 0.5) / kAxes;  // a hemisphere suffices: +-axis
+                const double rr = std::sqrt(std::max(0.0, 1.0 - z * z));
+                const double phi = k * 2.399963229728653;  // the golden angle
+                const gp_Vec ax(rr * std::cos(phi), rr * std::sin(phi), z);
+                double worst = 0.0;
+                for (const gp_Pnt& q : rPts) {
+                    const gp_Vec d(o, q);
+                    const double len = d.Magnitude();
+                    if (len > 0.0)
+                        worst = std::max(worst, std::fabs(d.Dot(ax)) / len);
+                }
+                if (1.0 - worst > best_score) {
+                    best_score = 1.0 - worst;
+                    best = gp_Dir(ax);
+                }
+            }
+            return new Geom_SphericalSurface(gp_Sphere(gp_Ax3(o, best), p[6]));
+        }
+        case 3:
+            if (!(p[6] > 0.0))
+                return {};
+            return new Geom_CylindricalSurface(gp_Cylinder(gp_Ax3(o, gp_Dir(a)), p[6]));
+        case 4: {
+            // OpenCASCADE's cone is a reference circle and a half-angle: take the
+            // circle at the patch's mean height above the apex.
+            const double ang = p[8] * kFcPi / 180.0;
+            if (!(ang > 0.0 && ang < kFcPi / 2) || rPts.empty())
+                return {};
+            const gp_Dir ax(a);
+            double h = 0.0;
+            for (const gp_Pnt& q : rPts)
+                h += gp_Vec(o, q).Dot(gp_Vec(ax));
+            h /= static_cast<double>(rPts.size());
+            if (!(h > 0.0))
+                return {};
+            const gp_Pnt at = o.Translated(gp_Vec(ax) * h);
+            return new Geom_ConicalSurface(gp_Cone(gp_Ax3(at, ax), ang, h * std::tan(ang)));
+        }
+        case 5:
+            if (!(p[6] > 0.0 && p[7] > 0.0 && p[7] < p[6]))
+                return {};
+            return new Geom_ToroidalSurface(gp_Torus(gp_Ax3(o, gp_Dir(a)), p[6], p[7]));
+        default:
+            return {};
+    }
+}
+
+// The surface's own unit normal at the projection of @p rP, or a zero vector.
+gp_Vec fc_normal_at(const FcHandle<Geom_Surface>& rS, const gp_Pnt& rP) {
+    gp_Pnt q;
+    double u = 0.0, v = 0.0;
+    if (!fc_project(rS, rP, q, &u, &v))
+        return gp_Vec(0.0, 0.0, 0.0);
+    GeomLProp_SLProps props(rS, u, v, 1, Precision::Confusion());
+    if (!props.IsNormalDefined())
+        return gp_Vec(0.0, 0.0, 0.0);
+    return gp_Vec(props.Normal());
+}
+
+// Whether @p rS lies within half the tolerance of every vertex of a patch and
+// within the tolerance of every facet centre, by projection: the test a
+// fillet or thread face passes before it replaces a freeform fit. With
+// @p LooseBoundary, a vertex on the patch's boundary may lie the whole
+// tolerance away: a blend stays tangent to fitted neighbours, which are
+// themselves held only to half of it, and the edge it shares with them is
+// moved onto both and checked there. @p Cached projects through the
+// surface's cached projector, which a long helical face needs: building a
+// projector samples the whole surface.
+bool fc_surface_fits(const FcHandle<Geom_Surface>& rS, const std::vector<gp_Pnt>& rPts,
+                     const std::vector<std::array<std::size_t, 3>>& rTris, double Tol,
+                     bool LooseBoundary, bool Cached) {
+    auto within = [&](const gp_Pnt& rP, double Allowance) {
+        if (Cached) {
+            gp_Pnt foot;
+            return fc_project(rS, rP, foot) && foot.Distance(rP) <= Allowance;
+        }
+        GeomAPI_ProjectPointOnSurf proj(rP, rS);
+        return proj.IsDone() && proj.NbPoints() > 0 && proj.LowerDistance() <= Allowance;
+    };
+    std::vector<std::uint8_t> boundary(rPts.size(), 0);
+    if (LooseBoundary) {
+        std::map<std::pair<std::size_t, std::size_t>, int> uses;
+        for (const auto& t : rTris)
+            for (int k = 0; k < 3; ++k) {
+                const std::size_t a = t[static_cast<std::size_t>(k)];
+                const std::size_t b = t[static_cast<std::size_t>((k + 1) % 3)];
+                ++uses[{std::min(a, b), std::max(a, b)}];
+            }
+        for (const auto& kv : uses)
+            if (kv.second == 1)
+                boundary[kv.first.first] = boundary[kv.first.second] = 1;
+    }
+    for (std::size_t i = 0; i < rPts.size(); ++i)
+        if (!within(rPts[i], boundary[i] ? Tol : 0.5 * Tol))
+            return false;
+    for (const auto& t : rTris)
+        if (!within(gp_Pnt((rPts[t[0]].XYZ() + rPts[t[1]].XYZ() + rPts[t[2]].XYZ()) / 3.0), Tol))
+            return false;
+    return true;
+}
+
+namespace {
 
 // @p rS moved by @p Offset along its normal, as the equivalent elementary
 // surface when there is one (a plane, or a cylinder of another radius), so
@@ -361408,8 +361675,8 @@ FcHandle<Geom_Surface> fc_helicoid_surface(const detail::HelicoidFit& rH, double
     const double rho0 = rH.mRhoMin - drho, rho1 = rH.mRhoMax + drho;
     const double th0 = rH.mThetaMin - dth, th1 = rH.mThetaMax + dth;
     const int nrho = 4;
-    const int nth = std::clamp(static_cast<int>(std::ceil((th1 - th0) / (2.0 * kFcPi) * 48.0)) + 1,
-                               8, 2048);
+    const int nth =
+        std::clamp(static_cast<int>(std::ceil((th1 - th0) / (2.0 * kFcPi) * 48.0)) + 1, 8, 2048);
     TColgp_Array2OfPnt grid(1, nrho, 1, nth);
     for (int j = 0; j < nth; ++j)
         for (int i = 0; i < nrho; ++i) {
@@ -361423,6 +361690,8 @@ FcHandle<Geom_Surface> fc_helicoid_surface(const detail::HelicoidFit& rH, double
         return {};
     return FcHandle<Geom_Surface>(fit.Surface());
 }
+
+}  // namespace
 
 // The closest point of @p rS, through its cached projector, for the
 // OpenCASCADE-free fits of `detail/feature_fit`.
@@ -361448,6 +361717,8 @@ detail::NormalAt fc_normal(const FcHandle<Geom_Surface>& rS) {
         return true;
     };
 }
+
+namespace {
 
 // A chamfer or conic blend (roadmap 6.3.2), as a B-spline interpolating its
 // cross-sections along the first rail -- straight chords, or the conic arcs
@@ -361692,1526 +361963,2131 @@ FcHandle<Geom_Surface> fc_helical_surface(const detail::HelicalFit& rH, double T
     return FcHandle<Geom_Surface>(fit.Surface());
 }
 
-// One build; the solid also goes to @p pShape when given.
-FitCadResult fc_occt_fit_cad_once(const Mesh& rMesh, const std::string& rStepPath,
-                                  const FitCadOptions& rOptions, TopoDS_Shape* pShape) {
-    const FcProjectorScope projectors;
-    if (std::isnan(rOptions.mTolerance) || std::isinf(rOptions.mTolerance))
-        throw std::invalid_argument(std::string(kFcPrefix) + "tolerance must be finite");
-    if (std::isnan(rOptions.mMeshDeflection) || std::isinf(rOptions.mMeshDeflection))
-        throw std::invalid_argument(std::string(kFcPrefix) + "mesh_deflection must be finite");
-    if ((rOptions.mTypes & ~kFitAllTypes) != 0)
-        throw std::invalid_argument(std::string(kFcPrefix) +
-                                    "types may name only plane, sphere, cylinder, cone and torus");
-    if (rOptions.mMaxDemotionRounds < 0)
-        throw std::invalid_argument(std::string(kFcPrefix) + "max_demotion_rounds must be >= 0");
-    if (rOptions.mFreeformDegree < 3 || rOptions.mFreeformDegree > 8)
-        throw std::invalid_argument(std::string(kFcPrefix) + "freeform_degree must be 3 to 8");
-    if (rOptions.mFreeformMaxControl < 4 || rOptions.mFreeformMaxControl > 1024)
-        throw std::invalid_argument(std::string(kFcPrefix) +
-                                    "freeform_max_control must be 4 to 1024");
+}  // namespace
 
-    detail::LibraryLock lock;
-    FcQuietMessenger quiet;
-
-    // The annotated skin: segment and fit first when the labels are missing.
-    Mesh owned;
-    detail::FcnRefined refined;
-    const Mesh& work = *detail::native_prepare(rMesh, owned, rOptions, refined);
-
-    FcSkin skin;
-    skin.mFacets = detail::closed_facets(work, kFcPrefix);
-    detail::ClosedFacets& fc = skin.mFacets;
-    const std::size_t nf = fc.NumFacets();
-    if (nf == 0)
-        throw std::invalid_argument(std::string(kFcPrefix) + "no surface facets");
-    if (fc.mNumSkipped > 0)
-        log::warn("fit_cad: {} cell(s) that are not surface facets (lines, vertices) are ignored",
-                  fc.mNumSkipped);
-
-    // The fit table.
-    for (const char* name :
-         {"fit:patch_id", "fit:patch_type", "fit:patch_params", "fit:patch_tolerance"})
-        if (!work.HasFieldData(name))
-            throw std::invalid_argument(std::string(kFcPrefix) + "no field data named '" + name +
-                                        "' (run fit_primitives first)");
-    const NDArray& ids = work.FieldData("fit:patch_id");
-    const NDArray& types = work.FieldData("fit:patch_type");
-    const NDArray& params = work.FieldData("fit:patch_params");
-    const NDArray& tols = work.FieldData("fit:patch_tolerance");
-    // `m` grows when freeform patches are split; `num_input_patches` stays.
-    std::size_t m = ids.Size();
-    const std::size_t num_input_patches = m;
-    if (types.Size() != m || tols.Size() != m || params.Size() != m * kFcParams)
-        throw std::invalid_argument(std::string(kFcPrefix) +
-                                    "the fit:patch_* arrays disagree on the number of patches");
-    // After `refine_patches`, its verdict stands: a patch it found no
-    // primitive for within the tolerance (a freeform or facets proxy) is
-    // unexplained here too, even when `fit_primitives`, by its own measure,
-    // accepts one (a torus's inner side for a saddle, say).
-    const std::unordered_map<std::int64_t, std::int64_t> refine_proxy =
-        detail::native_refine_proxy(work);
-    std::unordered_map<std::int64_t, std::int64_t> row_of;
-    skin.mPatches.resize(m);
-    for (std::size_t r = 0; r < m; ++r) {
-        FcPatch& p = skin.mPatches[r];
-        p.mLabel = detail::read_int(ids, r);
-        p.mType = static_cast<std::int32_t>(detail::read_int(types, r));
-        const auto verdict = refine_proxy.find(p.mLabel);
-        if (verdict != refine_proxy.end() &&
-            (verdict->second == static_cast<std::int64_t>(RefineProxy::Facets) ||
-             verdict->second == static_cast<std::int64_t>(RefineProxy::Freeform)))
-            p.mType = 0;
-        bool finite = true;
-        for (std::size_t k = 0; k < kFcParams; ++k) {
-            p.mParams[k] = detail::read_double(params, r * kFcParams + k);
-            finite = finite && std::isfinite(p.mParams[k]);
-        }
-        p.mTolerance = detail::read_double(tols, r);
-        p.mAccepted = p.mType >= 1 && p.mType <= 5 && finite &&
-                      (rOptions.mTypes & (1u << static_cast<unsigned>(p.mType))) != 0;
-        row_of.emplace(p.mLabel, static_cast<std::int64_t>(r));
-    }
-
-    // Each facet's patch row.
-    const std::vector<std::int64_t> bases = detail::block_bases(work);
-    std::vector<std::int64_t> label(static_cast<std::size_t>(detail::total_cells(bases)), -1);
-    for (std::size_t b = 0; b < work.NumCellBlocks(); ++b) {
-        const NDArray& a = work.CellData("segment:patch", b);
-        const std::size_t nc = work.Cells(b).NumCells();
-        if (a.Size() != nc)
-            throw std::invalid_argument(std::string(kFcPrefix) +
-                                        "cell data 'segment:patch' must hold one label per cell");
-        for (std::size_t c = 0; c < nc; ++c)
-            label[static_cast<std::size_t>(bases[b]) + c] = detail::read_int(a, c);
-    }
-    skin.mRow.assign(nf, -1);
-    for (std::size_t f = 0; f < nf; ++f) {
-        auto it = row_of.find(label[static_cast<std::size_t>(fc.mCell[f])]);
-        if (it != row_of.end())
-            skin.mRow[f] = it->second;
-    }
-
-    // Edges and pieces.
-    std::vector<std::size_t> parent(nf);
-    std::iota(parent.begin(), parent.end(), std::size_t{0});
-    auto find = [&](std::size_t X) {
-        while (parent[X] != X) {
-            parent[X] = parent[parent[X]];
-            X = parent[X];
-        }
-        return X;
-    };
-    skin.mEdgeFacets.reserve(fc.mNodes.size());
-    for (std::size_t f = 0; f < nf; ++f) {
-        const std::int64_t b = fc.mStart[f], s = fc.mStart[f + 1] - b;
-        for (std::int64_t k = 0; k < s; ++k) {
-            const std::int64_t u = fc.mNodes[static_cast<std::size_t>(b + k)];
-            const std::int64_t v = fc.mNodes[static_cast<std::size_t>(b + (k + 1) % s)];
-            auto ins = skin.mEdgeFacets.emplace(std::make_pair(std::min(u, v), std::max(u, v)),
-                                                std::array<std::int64_t, 2>{-1, -1});
-            ins.first->second[u < v ? 0 : 1] = static_cast<std::int64_t>(f);
-            const std::int64_t other = ins.first->second[u < v ? 1 : 0];
-            if (other >= 0) {
-                const std::size_t ra = find(f), rb = find(static_cast<std::size_t>(other));
-                if (ra != rb)
-                    parent[std::max(ra, rb)] = std::min(ra, rb);
-            }
-        }
-    }
-    skin.mPiece.assign(nf, 0);
-    std::vector<std::size_t> roots;
-    for (std::size_t f = 0; f < nf; ++f) {
-        const std::size_t r = find(f);
-        if (r == f)
-            roots.push_back(f);
-        skin.mPiece[f] = static_cast<std::size_t>(std::lower_bound(roots.begin(), roots.end(), r) -
-                                                  roots.begin());
-    }
-    skin.mNumPieces = roots.size();
-
-    // Scale, skin volume and the skin as triangles.
-    double lo[3] = {std::numeric_limits<double>::infinity(),
-                    std::numeric_limits<double>::infinity(),
-                    std::numeric_limits<double>::infinity()};
-    double hi[3] = {-lo[0], -lo[1], -lo[2]};
-    std::vector<std::int64_t> skin_tri;
-    std::vector<double> piece_volume(skin.mNumPieces, 0.0);
-    for (std::size_t f = 0; f < nf; ++f) {
-        const std::int64_t b = fc.mStart[f], s = fc.mStart[f + 1] - b;
-        for (std::int64_t k = 0; k < s; ++k) {
-            const std::size_t v =
-                static_cast<std::size_t>(fc.mNodes[static_cast<std::size_t>(b + k)]);
-            for (int j = 0; j < 3; ++j) {
-                lo[j] = std::min(lo[j], fc.mXyz[v * 3 + static_cast<std::size_t>(j)]);
-                hi[j] = std::max(hi[j], fc.mXyz[v * 3 + static_cast<std::size_t>(j)]);
-            }
-        }
-        const std::int64_t a0 = fc.mNodes[static_cast<std::size_t>(b)];
-        const gp_Pnt p0 = fc_point(fc.mXyz, a0);
-        for (std::int64_t k = 1; k + 1 < s; ++k) {
-            const std::int64_t a1 = fc.mNodes[static_cast<std::size_t>(b + k)];
-            const std::int64_t a2 = fc.mNodes[static_cast<std::size_t>(b + k + 1)];
-            skin_tri.insert(skin_tri.end(), {a0, a1, a2});
-            const gp_Pnt p1 = fc_point(fc.mXyz, a1), p2 = fc_point(fc.mXyz, a2);
-            piece_volume[skin.mPiece[f]] +=
-                gp_Vec(p0.XYZ()).Dot(gp_Vec(p1.XYZ()).Crossed(gp_Vec(p2.XYZ()))) / 6.0;
-        }
-    }
-    skin.mScale = std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
-                            (hi[2] - lo[2]) * (hi[2] - lo[2]));
-    const Mesh skin_mesh = fc_triangle_mesh(fc.mXyz, skin_tri);
-
-    FitCadResult result;
-    double tol = rOptions.mTolerance;
-    if (!(tol > 0.0)) {
-        double largest = 0.0;
-        for (const FcPatch& p : skin.mPatches)
-            if (p.mAccepted && std::isfinite(p.mTolerance))
-                largest = std::max(largest, p.mTolerance);
-        tol = largest > 0.0 ? 3.0 * largest : 1e-3 * skin.mScale;
-    }
-    if (!(tol > 0.0))
-        throw std::invalid_argument(std::string(kFcPrefix) +
-                                    "the skin has no extent to take a tolerance from");
-    const double deflection =
-        rOptions.mMeshDeflection > 0.0 ? rOptions.mMeshDeflection : 0.25 * tol;
-    result.mTolerance = tol;
-
-    // The fitted surfaces, each oriented so its normal points out of the skin.
-    std::vector<std::vector<std::size_t>> facets_of(m);
-    for (std::size_t f = 0; f < nf; ++f)
-        if (skin.mRow[f] >= 0)
-            facets_of[static_cast<std::size_t>(skin.mRow[f])].push_back(f);
-    for (std::size_t r = 0; r < m; ++r)
-        log::debug("fit_cad: patch {}: fitted type {}, {} facet(s)", skin.mPatches[r].mLabel,
-                   skin.mPatches[r].mType, facets_of[r].size());
-    std::vector<FcHandle<Geom_Surface>> surface(m);
-    std::vector<std::uint8_t> analytic(m, 0);
+// The fitted surfaces, each oriented so its normal points out of the skin.
+void FcRun::FitAnalytic() {
+    mFacetsOf.assign(mNumRows, {});
+    for (std::size_t f = 0; f < mNumFacets; ++f)
+        if (mSkin.mRow[f] >= 0)
+            mFacetsOf[static_cast<std::size_t>(mSkin.mRow[f])].push_back(f);
+    for (std::size_t r = 0; r < mNumRows; ++r)
+        log::debug("fit_cad: patch {}: fitted type {}, {} facet(s)", mSkin.mPatches[r].mLabel,
+                   mSkin.mPatches[r].mType, mFacetsOf[r].size());
+    mSurfaces.assign(mNumRows, {});
+    mAnalytic.assign(mNumRows, 0);
     // What each row went through, for `FitCadResult::mFaces` (v17.12.0).
-    std::vector<FcRowInfo> row_info(m);
-    for (std::size_t r = 0; r < m; ++r) {
-        if (!skin.mPatches[r].mAccepted || facets_of[r].empty())
+    mRowInfo.assign(mNumRows, {});
+    mFeature.assign(mNumRows, 0);
+    for (std::size_t r = 0; r < mNumRows; ++r) {
+        if (!mSkin.mPatches[r].mAccepted || mFacetsOf[r].empty())
             continue;
         std::vector<std::int64_t> verts;
-        for (std::size_t f : facets_of[r])
-            for (std::int64_t k = fc.mStart[f]; k < fc.mStart[f + 1]; ++k)
-                verts.push_back(fc.mNodes[static_cast<std::size_t>(k)]);
+        for (std::size_t f : mFacetsOf[r])
+            for (std::int64_t k = mrFacets.mStart[f]; k < mrFacets.mStart[f + 1]; ++k)
+                verts.push_back(mrFacets.mNodes[static_cast<std::size_t>(k)]);
         std::sort(verts.begin(), verts.end());
         verts.erase(std::unique(verts.begin(), verts.end()), verts.end());
         std::vector<gp_Pnt> pts;
         for (std::int64_t v : verts)
-            pts.push_back(fc_point(fc.mXyz, v));
+            pts.push_back(fc_point(mrFacets.mXyz, v));
         try {
-            FcHandle<Geom_Surface> s = fc_surface(skin.mPatches[r], pts);
+            FcHandle<Geom_Surface> s = fc_surface(mSkin.mPatches[r], pts);
             if (s.IsNull())
                 continue;
-            const std::size_t step = std::max<std::size_t>(1, facets_of[r].size() / 64);
-            double agree = 0.0;
-            for (std::size_t i = 0; i < facets_of[r].size(); i += step) {
-                const std::size_t f = facets_of[r][i];
-                gp_XYZ c(0.0, 0.0, 0.0);
-                for (std::int64_t k = fc.mStart[f]; k < fc.mStart[f + 1]; ++k)
-                    c += fc_point(fc.mXyz, fc.mNodes[static_cast<std::size_t>(k)]).XYZ();
-                c /= static_cast<double>(fc.mStart[f + 1] - fc.mStart[f]);
-                const gp_Vec n = fc_normal_at(s, gp_Pnt(c));
-                agree += n.X() * fc.mNormals[f * 3] + n.Y() * fc.mNormals[f * 3 + 1] +
-                         n.Z() * fc.mNormals[f * 3 + 2];
-            }
-            if (agree < 0.0)
-                s = s->UReversed();
-            surface[r] = s;
-            analytic[r] = 1;
+            mSurfaces[r] = Orient(r, s);
+            mAnalytic[r] = 1;
         } catch (const Standard_Failure&) {
         }
     }
+}
 
-    // Fillets and threads (roadmap 6.3.1): a patch no primitive explains that
-    // runs between two analytic faces is tried as a constant-radius
-    // rolling-ball fillet, then as one whose radius varies along it, and a
-    // patch as a straight-flank thread about the axis of a cylinder or cone
-    // beside it, then as a helical face of any profile about that axis or the
-    // screw it fits itself, before the freeform fallback.
-    auto patch_mesh = [&](std::size_t R, std::vector<gp_Pnt>& rPts,
-                          std::vector<std::array<std::size_t, 3>>& rTris,
-                          std::vector<detail::PatchVec>& rFlat) {
-        std::unordered_map<std::int64_t, std::size_t> local;
-        rPts.clear();
-        rTris.clear();
-        auto vid = [&](std::int64_t V) {
-            auto ins = local.emplace(V, rPts.size());
-            if (ins.second)
-                rPts.push_back(fc_point(fc.mXyz, V));
-            return ins.first->second;
-        };
-        for (std::size_t f : facets_of[R]) {
-            const std::int64_t b = fc.mStart[f], n = fc.mStart[f + 1] - b;
-            const std::size_t a0 = vid(fc.mNodes[static_cast<std::size_t>(b)]);
-            for (std::int64_t k = 1; k + 1 < n; ++k)
-                rTris.push_back({a0, vid(fc.mNodes[static_cast<std::size_t>(b + k)]),
-                                 vid(fc.mNodes[static_cast<std::size_t>(b + k + 1)])});
-        }
-        rFlat.resize(rPts.size());
-        for (std::size_t i = 0; i < rPts.size(); ++i)
-            rFlat[i] = {rPts[i].X(), rPts[i].Y(), rPts[i].Z()};
+// Row R as local triangles, its points numbered as they are first seen, and the
+// points again for the OpenCASCADE-free fits.
+void FcRun::PatchMesh(std::size_t R, std::vector<gp_Pnt>& rPts,
+                      std::vector<std::array<std::size_t, 3>>& rTris,
+                      std::vector<detail::PatchVec>& rFlat) const {
+    std::unordered_map<std::int64_t, std::size_t> local;
+    rPts.clear();
+    rTris.clear();
+    auto vid = [&](std::int64_t V) {
+        auto ins = local.emplace(V, rPts.size());
+        if (ins.second)
+            rPts.push_back(fc_point(mrFacets.mXyz, V));
+        return ins.first->second;
     };
-    // The global vertex of each local one of patch_mesh, in its first-seen order.
-    auto patch_globals = [&](std::size_t R) {
-        std::vector<std::int64_t> global;
-        std::unordered_map<std::int64_t, std::size_t> seen;
-        for (std::size_t f : facets_of[R])
-            for (std::int64_t k = fc.mStart[f]; k < fc.mStart[f + 1]; ++k) {
-                const std::int64_t g = fc.mNodes[static_cast<std::size_t>(k)];
-                if (seen.emplace(g, global.size()).second)
-                    global.push_back(g);
-            }
-        return global;
-    };
-    // Across the mesh edge (Ga, Gb) from patch R: the other row, or -1, and
-    // that facet and R's own (-1 where there is none).
-    auto row_across = [&](std::size_t R, std::int64_t Ga, std::int64_t Gb, std::int64_t* pMine,
-                          std::int64_t* pTheirs) -> std::int64_t {
-        auto it = skin.mEdgeFacets.find({std::min(Ga, Gb), std::max(Ga, Gb)});
-        std::int64_t mine = -1, theirs = -1, row = -1;
-        if (it != skin.mEdgeFacets.end())
-            for (std::int64_t g : it->second) {
-                if (g < 0)
-                    continue;
-                const std::int64_t q = skin.mRow[static_cast<std::size_t>(g)];
-                if (q == static_cast<std::int64_t>(R)) {
-                    mine = g;
-                } else if (q >= 0) {
-                    theirs = g;
-                    row = q;
-                }
-            }
-        if (pMine)
-            *pMine = mine;
-        if (pTheirs)
-            *pTheirs = theirs;
-        return row;
-    };
-    auto orient = [&](std::size_t R, FcHandle<Geom_Surface> S) {
-        const std::size_t step = std::max<std::size_t>(1, facets_of[R].size() / 64);
-        double agree = 0.0;
-        for (std::size_t i = 0; i < facets_of[R].size(); i += step) {
-            const std::size_t f = facets_of[R][i];
-            gp_XYZ c(0.0, 0.0, 0.0);
-            for (std::int64_t k = fc.mStart[f]; k < fc.mStart[f + 1]; ++k)
-                c += fc_point(fc.mXyz, fc.mNodes[static_cast<std::size_t>(k)]).XYZ();
-            c /= static_cast<double>(fc.mStart[f + 1] - fc.mStart[f]);
-            const gp_Vec nrm = fc_normal_at(S, gp_Pnt(c));
-            agree += nrm.X() * fc.mNormals[f * 3] + nrm.Y() * fc.mNormals[f * 3 + 1] +
-                     nrm.Z() * fc.mNormals[f * 3 + 2];
-        }
-        return agree < 0.0 ? FcHandle<Geom_Surface>(S->UReversed()) : S;
-    };
-    auto is_primitive = [&](std::size_t R) {
-        const std::int32_t t = skin.mPatches[R].mType;
-        return analytic[R] && t >= 1 && t <= 5;
-    };
-    // The rows across a patch's boundary, by the length they share (longest
-    // first), and the patch's perimeter.
-    auto neighbours = [&](std::size_t R, double& rPerimeter) {
-        std::map<std::int64_t, double> shared;
-        rPerimeter = 0.0;
-        for (std::size_t f : facets_of[R])
-            for (std::int64_t k = fc.mStart[f]; k < fc.mStart[f + 1]; ++k) {
-                const std::int64_t a = fc.mNodes[static_cast<std::size_t>(k)];
-                const std::int64_t b = fc.mNodes[static_cast<std::size_t>(
-                    k + 1 < fc.mStart[f + 1] ? k + 1 : fc.mStart[f])];
-                auto it = skin.mEdgeFacets.find({std::min(a, b), std::max(a, b)});
-                if (it == skin.mEdgeFacets.end())
-                    continue;
-                for (std::int64_t g : it->second) {
-                    if (g < 0 || static_cast<std::size_t>(g) == f)
-                        continue;
-                    const std::int64_t q = skin.mRow[static_cast<std::size_t>(g)];
-                    if (q == static_cast<std::int64_t>(R))
-                        continue;
-                    const double len = fc_point(fc.mXyz, a).Distance(fc_point(fc.mXyz, b));
-                    rPerimeter += len;
-                    if (q >= 0)
-                        shared[q] += len;
-                }
-            }
-        std::vector<std::pair<double, std::int64_t>> by_length;
-        for (const auto& kv : shared)
-            by_length.emplace_back(-kv.second, kv.first);
-        std::sort(by_length.begin(), by_length.end());
-        return by_length;
-    };
-    // What a fillet or thread face is, beyond its type, for the report.
-    constexpr std::uint8_t kFcVariable = 1, kFcBlend = 2, kFcRounded = 4, kFcConic = 8,
-                           kFcTapered = 16, kFcVariablePitch = 32, kFcGeneral = 64,
-                           kFcAdaptive = 128;
-    std::vector<std::uint8_t> feature(m, 0);
-    auto accept = [&](std::size_t R, const FcHandle<Geom_Surface>& rS, std::int64_t Type,
-                      std::uint8_t Feature) {
-        surface[R] = orient(R, rS);
-        analytic[R] = 1;
-        skin.mPatches[R].mType = static_cast<std::int32_t>(Type);
-        skin.mPatches[R].mAccepted = true;
-        feature[R] = Feature;
-    };
-    // Kinematic surfaces (`mKinematicSurfaces`), by `detail::kinematic_fit`
-    // as the native backend does. Before the fillets and threads, a patch no
-    // primitive explains is tried as a surface of linear extrusion or of
-    // revolution unless it is a blend's: between two primitives along most
-    // of its boundary, other than two parallel planes, which meet nowhere (a
-    // chamfer's straight sections would claim the wall between them and
-    // fail). A band (a wall closed round) is cut into two discs, appended as
-    // rows, both of which must fit. After the threads (whose own fit knows
-    // their neighbours), what is left is tried as any of the three.
-    std::vector<std::uint8_t> kinematic_row(skin.mPatches.size(), 0);
-    std::int64_t next_label = 0;
-    for (const FcPatch& p : skin.mPatches)
-        next_label = std::max(next_label, p.mLabel + 1);
-    const auto blend_like = [&](std::size_t R) {
-        double perimeter = 0.0;
-        const std::vector<std::pair<double, std::int64_t>> by_length = neighbours(R, perimeter);
-        if (by_length.size() < 2)
-            return false;
-        const std::size_t q1 = static_cast<std::size_t>(by_length[0].second);
-        const std::size_t q2 = static_cast<std::size_t>(by_length[1].second);
-        if (!is_primitive(q1) || !is_primitive(q2) ||
-            -(by_length[0].first + by_length[1].first) < 0.6 * perimeter)
-            return false;
-        const FcPatch& a = skin.mPatches[q1];
-        const FcPatch& b = skin.mPatches[q2];
-        if (a.mType != 1 || b.mType != 1)
-            return true;
-        const gp_Vec na(a.mParams[3], a.mParams[4], a.mParams[5]);
-        const gp_Vec nb(b.mParams[3], b.mParams[4], b.mParams[5]);
-        return na.Crossed(nb).Magnitude() > 1e-6 * na.Magnitude() * nb.Magnitude();
-    };
-    const auto kinematic_pass = [&](bool Late) {
-        detail::KinematicOptions ko;
-        ko.mTolerance = tol;
-        ko.mHelical = Late;
-        // The patch's triangles and the facet each came from.
-        const auto tri_facets = [&](std::size_t R) {
-            std::vector<std::size_t> out;
-            for (std::size_t f : facets_of[R])
-                for (std::int64_t k = 1; k + 1 < fc.mStart[f + 1] - fc.mStart[f]; ++k)
-                    out.push_back(f);
-            return out;
-        };
-        // The OpenCASCADE surface of a fit, or null.
-        const auto occt_surface = [&](const detail::KinematicFit& rFit) -> FcHandle<Geom_Surface> {
-            if (rFit.mKind == detail::KinematicKind::Helical)
-                return fc_occt_bspline(rFit.mSurface);
-            const detail::BsplineCurve& c = rFit.mProfile;
-            const FcHandle<Geom_Curve> curve = fc_occt_bspline_curve(rFit.SweptCurve());
-            const gp_Dir axis(rFit.mAxis[0], rFit.mAxis[1], rFit.mAxis[2]);
-            if (rFit.mKind == detail::KinematicKind::Extrusion) {
-                const FcHandle<Geom_Surface> ext = new Geom_SurfaceOfLinearExtrusion(curve, axis);
-                return FcHandle<Geom_Surface>(
-                    new Geom_RectangularTrimmedSurface(ext, rFit.mV0, rFit.mV1, Standard_False));
-            }
-            // A surface of revolution, as its exact rational B-spline over the
-            // angles and the whole profile: the NURBS form is then the
-            // surface itself, its trims inside its domain.
-            const FcHandle<Geom_Surface> rev = new Geom_SurfaceOfRevolution(
-                curve, gp_Ax1(gp_Pnt(rFit.mOrigin[0], rFit.mOrigin[1], rFit.mOrigin[2]), axis));
-            const FcHandle<Geom_Surface> exact = GeomConvert::SurfaceToBSplineSurface(
-                new Geom_RectangularTrimmedSurface(rev, rFit.mV0, rFit.mV1, c.T0(), c.T1()));
-            return exact;
-        };
-        // Fit row R's facets; its surface and record when it is a face.
-        struct Kin {
-            FcHandle<Geom_Surface> mSurface;
-            std::int64_t mType = 0;
-            FcRowInfo mInfo;
-        };
-        const auto fit_facets = [&](const std::vector<gp_Pnt>& rPts,
-                                    const std::vector<std::array<std::size_t, 3>>& rTris,
-                                    const std::vector<detail::PatchVec>& rFlat,
-                                    std::int64_t Label) -> Kin {
-            Kin k;
-            const detail::KinematicFit fit = detail::kinematic_fit(rFlat, rTris, ko);
-            log::debug("fit_cad: kinematic fit of patch {} ({} triangles): {}", Label, rTris.size(),
-                       fit.mOk ? "type " + std::to_string(static_cast<int>(fit.mKind)) : fit.mWhy);
-            if (!fit.mOk)
-                return k;
-            try {
-                FcHandle<Geom_Surface> srf = occt_surface(fit);
-                if (!srf.IsNull() && fc_surface_fits(srf, rPts, rTris, tol, false, true)) {
-                    k.mSurface = srf;
-                    k.mType = static_cast<std::int64_t>(fit.mKind);
-                    k.mInfo.mTried = true;
-                    k.mInfo.mNumControl = static_cast<std::int64_t>(
-                        fit.mKind == detail::KinematicKind::Helical ? fit.mSurface.NumPoles()
-                                                                    : fit.mProfile.mPoles.size());
-                    k.mInfo.mMaxDist = fit.mMaxDist;
-                    k.mInfo.mRmsDist = fit.mRmsDist;
-                    k.mInfo.mReverseMaxDist = fit.mReverseMaxDist;
-                } else {
-                    log::debug("fit_cad: patch {}: the kinematic surface strays from it", Label);
-                }
-            } catch (const Standard_Failure& rErr) {
-                log::debug("fit_cad: patch {} has no kinematic surface: {}", Label,
-                           rErr.GetMessageString());
-            }
-            return k;
-        };
-        const auto take = [&](std::size_t R, const Kin& rK) {
-            accept(R, rK.mSurface, rK.mType, 0);
-            fc_row(row_info, R) = rK.mInfo;
-            kinematic_row.resize(std::max(kinematic_row.size(), R + 1), 0);
-            kinematic_row[R] = 1;
-        };
-        const std::size_t rows = skin.mPatches.size();
-        for (std::size_t r = 0; r < rows; ++r) {
-            bool finite = true;
-            for (double x : skin.mPatches[r].mParams)
-                finite = finite && std::isfinite(x);
-            const std::int32_t type = skin.mPatches[r].mType;
-            if (facets_of[r].empty() || analytic[r] || (type >= 1 && type <= 5 && finite) ||
-                (!Late && blend_like(r)))
-                continue;
-            std::vector<gp_Pnt> pts;
-            std::vector<std::array<std::size_t, 3>> tris;
-            std::vector<detail::PatchVec> flat;
-            patch_mesh(r, pts, tris, flat);
-            if (!detail::kinematic_is_band(tris)) {
-                const Kin k = fit_facets(pts, tris, flat, skin.mPatches[r].mLabel);
-                if (!k.mSurface.IsNull())
-                    take(r, k);
-                continue;
-            }
-            if (Late)
-                continue;  // a band was cut before the threads
-            std::size_t num = 0;
-            const std::vector<std::int64_t> piece =
-                detail::patch_split_to_discs(flat, tris, 24, num);
-            if (num != 2)
-                continue;
-            const std::vector<std::size_t> tf = tri_facets(r);
-            std::vector<std::vector<std::size_t>> pf(2);
-            for (std::size_t t = 0; t < tris.size(); ++t) {
-                if (t > 0 && tf[t] == tf[t - 1])
-                    continue;
-                pf[static_cast<std::size_t>(piece[t])].push_back(tf[t]);
-            }
-            // Both halves fitted before either becomes a row.
-            Kin halves[2];
-            bool ok = true;
-            const std::vector<std::size_t> whole = facets_of[r];
-            for (std::size_t h = 0; h < 2 && ok; ++h) {
-                facets_of[r] = pf[h];
-                std::vector<gp_Pnt> hp;
-                std::vector<std::array<std::size_t, 3>> ht;
-                std::vector<detail::PatchVec> hf;
-                patch_mesh(r, hp, ht, hf);
-                halves[h] = fit_facets(hp, ht, hf, skin.mPatches[r].mLabel);
-                ok = !halves[h].mSurface.IsNull();
-            }
-            facets_of[r] = whole;
-            if (!ok)
-                continue;
-            facets_of[r].clear();
-            for (std::size_t h = 0; h < 2; ++h) {
-                FcPatch np;
-                np.mLabel = next_label++;
-                np.mType = 0;
-                np.mParams.fill(std::numeric_limits<double>::quiet_NaN());
-                np.mTolerance = skin.mPatches[r].mTolerance;
-                const std::size_t row = skin.mPatches.size();
-                for (std::size_t f : pf[h])
-                    skin.mRow[f] = static_cast<std::int64_t>(row);
-                skin.mPatches.push_back(np);
-                facets_of.push_back(pf[h]);
-                surface.emplace_back();
-                analytic.push_back(0);
-                feature.resize(row + 1, 0);
-                take(row, halves[h]);
-            }
-        }
-    };
-    if (rOptions.mKinematicSurfaces) {
-        kinematic_pass(false);
-        // The halves are rows from here on.
-        m = skin.mPatches.size();
+    for (std::size_t f : mFacetsOf[R]) {
+        const std::int64_t b = mrFacets.mStart[f], n = mrFacets.mStart[f + 1] - b;
+        const std::size_t a0 = vid(mrFacets.mNodes[static_cast<std::size_t>(b)]);
+        for (std::int64_t k = 1; k + 1 < n; ++k)
+            rTris.push_back({a0, vid(mrFacets.mNodes[static_cast<std::size_t>(b + k)]),
+                             vid(mrFacets.mNodes[static_cast<std::size_t>(b + k + 1)])});
     }
+    rFlat.resize(rPts.size());
+    for (std::size_t i = 0; i < rPts.size(); ++i)
+        rFlat[i] = {rPts[i].X(), rPts[i].Y(), rPts[i].Z()};
+}
 
-    for (std::size_t r = 0; (rOptions.mFillets || rOptions.mThreads) && r < m; ++r) {
-        {
-            bool finite = true;
-            for (double x : skin.mPatches[r].mParams)
-                finite = finite && std::isfinite(x);
-            const std::int32_t type = skin.mPatches[r].mType;
-            if (facets_of[r].empty() || analytic[r] || (type >= 1 && type <= 5 && finite))
-                continue;
+// The global vertex of each local one of PatchMesh, in its first-seen order.
+std::vector<std::int64_t> FcRun::PatchGlobals(std::size_t R) const {
+    std::vector<std::int64_t> global;
+    std::unordered_map<std::int64_t, std::size_t> seen;
+    for (std::size_t f : mFacetsOf[R])
+        for (std::int64_t k = mrFacets.mStart[f]; k < mrFacets.mStart[f + 1]; ++k) {
+            const std::int64_t g = mrFacets.mNodes[static_cast<std::size_t>(k)];
+            if (seen.emplace(g, global.size()).second)
+                global.push_back(g);
         }
-        double perimeter = 0.0;
-        const std::vector<std::pair<double, std::int64_t>> by_length = neighbours(r, perimeter);
+    return global;
+}
+
+// Across the mesh edge (Ga, Gb) from patch R: the other row, or -1, and
+// that facet and R's own (-1 where there is none).
+std::int64_t FcRun::RowAcross(std::size_t R, std::int64_t Ga, std::int64_t Gb, std::int64_t* pMine,
+                              std::int64_t* pTheirs) const {
+    auto it = mSkin.mEdgeFacets.find({std::min(Ga, Gb), std::max(Ga, Gb)});
+    std::int64_t mine = -1, theirs = -1, row = -1;
+    if (it != mSkin.mEdgeFacets.end())
+        for (std::int64_t g : it->second) {
+            if (g < 0)
+                continue;
+            const std::int64_t q = mSkin.mRow[static_cast<std::size_t>(g)];
+            if (q == static_cast<std::int64_t>(R)) {
+                mine = g;
+            } else if (q >= 0) {
+                theirs = g;
+                row = q;
+            }
+        }
+    if (pMine)
+        *pMine = mine;
+    if (pTheirs)
+        *pTheirs = theirs;
+    return row;
+}
+
+// @p S, or its reverse, so that its normal points out of row R's facets.
+FcHandle<Geom_Surface> FcRun::Orient(std::size_t R, FcHandle<Geom_Surface> S) const {
+    const std::size_t step = std::max<std::size_t>(1, mFacetsOf[R].size() / 64);
+    double agree = 0.0;
+    for (std::size_t i = 0; i < mFacetsOf[R].size(); i += step) {
+        const std::size_t f = mFacetsOf[R][i];
+        gp_XYZ c(0.0, 0.0, 0.0);
+        for (std::int64_t k = mrFacets.mStart[f]; k < mrFacets.mStart[f + 1]; ++k)
+            c += fc_point(mrFacets.mXyz, mrFacets.mNodes[static_cast<std::size_t>(k)]).XYZ();
+        c /= static_cast<double>(mrFacets.mStart[f + 1] - mrFacets.mStart[f]);
+        const gp_Vec nrm = fc_normal_at(S, gp_Pnt(c));
+        agree += nrm.X() * mrFacets.mNormals[f * 3] + nrm.Y() * mrFacets.mNormals[f * 3 + 1] +
+                 nrm.Z() * mrFacets.mNormals[f * 3 + 2];
+    }
+    return agree < 0.0 ? FcHandle<Geom_Surface>(S->UReversed()) : S;
+}
+
+bool FcRun::ParamsFinite(std::size_t R) const {
+    const auto& r_params = mSkin.mPatches[R].mParams;
+    return std::all_of(r_params.begin(), r_params.end(), [](double X) { return std::isfinite(X); });
+}
+
+// A patch still without a face, that no accepted primitive explains.
+bool FcRun::Unexplained(std::size_t R) const {
+    const std::int32_t type = mSkin.mPatches[R].mType;
+    return !mAnalytic[R] && !(type >= 1 && type <= 5 && ParamsFinite(R));
+}
+
+// A new row owning @p Facets, with no surface yet; its index.
+std::size_t FcRun::AppendRow(std::vector<std::size_t> Facets, double Tolerance) {
+    const std::size_t row = mSkin.mPatches.size();
+    FcPatch piece;
+    piece.mLabel = mNextLabel++;
+    piece.mType = 0;
+    piece.mParams.fill(std::numeric_limits<double>::quiet_NaN());
+    piece.mTolerance = Tolerance;
+    for (std::size_t f : Facets)
+        mSkin.mRow[f] = static_cast<std::int64_t>(row);
+    mSkin.mPatches.push_back(piece);
+    mFacetsOf.push_back(std::move(Facets));
+    mSurfaces.emplace_back();
+    mAnalytic.push_back(0);
+    return row;
+}
+
+bool FcRun::IsPrimitive(std::size_t R) const {
+    const std::int32_t t = mSkin.mPatches[R].mType;
+    return mAnalytic[R] && t >= 1 && t <= 5;
+}
+
+// The rows across a patch's boundary, by the length they share (longest
+// first), and the patch's perimeter.
+std::vector<std::pair<double, std::int64_t>> FcRun::Neighbours(std::size_t R,
+                                                               double& rPerimeter) const {
+    std::map<std::int64_t, double> shared;
+    rPerimeter = 0.0;
+    for (std::size_t f : mFacetsOf[R])
+        for (std::int64_t k = mrFacets.mStart[f]; k < mrFacets.mStart[f + 1]; ++k) {
+            const std::int64_t a = mrFacets.mNodes[static_cast<std::size_t>(k)];
+            const std::int64_t b = mrFacets.mNodes[static_cast<std::size_t>(
+                k + 1 < mrFacets.mStart[f + 1] ? k + 1 : mrFacets.mStart[f])];
+            auto it = mSkin.mEdgeFacets.find({std::min(a, b), std::max(a, b)});
+            if (it == mSkin.mEdgeFacets.end())
+                continue;
+            for (std::int64_t g : it->second) {
+                if (g < 0 || static_cast<std::size_t>(g) == f)
+                    continue;
+                const std::int64_t q = mSkin.mRow[static_cast<std::size_t>(g)];
+                if (q == static_cast<std::int64_t>(R))
+                    continue;
+                const double len = fc_point(mrFacets.mXyz, a).Distance(fc_point(mrFacets.mXyz, b));
+                rPerimeter += len;
+                if (q >= 0)
+                    shared[q] += len;
+            }
+        }
+    std::vector<std::pair<double, std::int64_t>> by_length;
+    for (const auto& kv : shared)
+        by_length.emplace_back(-kv.second, kv.first);
+    std::sort(by_length.begin(), by_length.end());
+    return by_length;
+}
+
+// Row R becomes the face @p rS of type @p Type.
+void FcRun::Accept(std::size_t R, const FcHandle<Geom_Surface>& rS, std::int64_t Type,
+                   std::uint8_t Feature) {
+    mSurfaces[R] = Orient(R, rS);
+    mAnalytic[R] = 1;
+    mSkin.mPatches[R].mType = static_cast<std::int32_t>(Type);
+    mSkin.mPatches[R].mAccepted = true;
+    mFeature[R] = Feature;
+}
+
+// Whether row R runs between two primitives along most of its boundary, other
+// than two parallel planes.
+bool FcRun::BlendLike(std::size_t R) const {
+    double perimeter = 0.0;
+    const std::vector<std::pair<double, std::int64_t>> by_length = Neighbours(R, perimeter);
+    if (by_length.size() < 2)
+        return false;
+    const std::size_t q1 = static_cast<std::size_t>(by_length[0].second);
+    const std::size_t q2 = static_cast<std::size_t>(by_length[1].second);
+    if (!IsPrimitive(q1) || !IsPrimitive(q2) ||
+        -(by_length[0].first + by_length[1].first) < 0.6 * perimeter)
+        return false;
+    const FcPatch& a = mSkin.mPatches[q1];
+    const FcPatch& b = mSkin.mPatches[q2];
+    if (a.mType != 1 || b.mType != 1)
+        return true;
+    const gp_Vec na(a.mParams[3], a.mParams[4], a.mParams[5]);
+    const gp_Vec nb(b.mParams[3], b.mParams[4], b.mParams[5]);
+    return na.Crossed(nb).Magnitude() > 1e-6 * na.Magnitude() * nb.Magnitude();
+}
+
+// Kinematic surfaces (`mKinematicSurfaces`), by `detail::kinematic_fit`
+// as the native backend does. Before the fillets and threads, a patch no
+// primitive explains is tried as a surface of linear extrusion or of
+// revolution unless it is a blend's: between two primitives along most
+// of its boundary, other than two parallel planes, which meet nowhere (a
+// chamfer's straight sections would claim the wall between them and
+// fail). A band (a wall closed round) is cut into two discs, appended as
+// rows, both of which must fit. After the threads (whose own fit knows
+// their neighbours), what is left is tried as any of the three.
+void FcRun::FitKinematicEarly() {
+    if (!mrOptions.mKinematicSurfaces)
+        return;
+    KinematicPass(false);
+    // The halves are rows from here on.
+    mNumRows = mSkin.mPatches.size();
+}
+
+void FcRun::FitKinematicLate() {
+    if (mrOptions.mKinematicSurfaces)
+        KinematicPass(true);
+}
+
+void FcRun::KinematicPass(bool Late) {
+    detail::KinematicOptions ko;
+    ko.mTolerance = mTol;
+    ko.mHelical = Late;
+    // The patch's triangles and the facet each came from.
+    const auto tri_facets = [&](std::size_t R) {
+        std::vector<std::size_t> out;
+        for (std::size_t f : mFacetsOf[R])
+            for (std::int64_t k = 1; k + 1 < mrFacets.mStart[f + 1] - mrFacets.mStart[f]; ++k)
+                out.push_back(f);
+        return out;
+    };
+    // The OpenCASCADE surface of a fit, or null.
+    const auto occt_surface = [&](const detail::KinematicFit& rFit) -> FcHandle<Geom_Surface> {
+        if (rFit.mKind == detail::KinematicKind::Helical)
+            return fc_occt_bspline(rFit.mSurface);
+        const detail::BsplineCurve& c = rFit.mProfile;
+        const FcHandle<Geom_Curve> curve = fc_occt_bspline_curve(rFit.SweptCurve());
+        const gp_Dir axis(rFit.mAxis[0], rFit.mAxis[1], rFit.mAxis[2]);
+        if (rFit.mKind == detail::KinematicKind::Extrusion) {
+            const FcHandle<Geom_Surface> ext = new Geom_SurfaceOfLinearExtrusion(curve, axis);
+            return FcHandle<Geom_Surface>(
+                new Geom_RectangularTrimmedSurface(ext, rFit.mV0, rFit.mV1, Standard_False));
+        }
+        // A surface of revolution, as its exact rational B-spline over the
+        // angles and the whole profile: the NURBS form is then the
+        // surface itself, its trims inside its domain.
+        const FcHandle<Geom_Surface> rev = new Geom_SurfaceOfRevolution(
+            curve, gp_Ax1(gp_Pnt(rFit.mOrigin[0], rFit.mOrigin[1], rFit.mOrigin[2]), axis));
+        const FcHandle<Geom_Surface> exact = GeomConvert::SurfaceToBSplineSurface(
+            new Geom_RectangularTrimmedSurface(rev, rFit.mV0, rFit.mV1, c.T0(), c.T1()));
+        return exact;
+    };
+    // Fit row R's facets; its surface and record when it is a face.
+    struct Kin {
+        FcHandle<Geom_Surface> mSurface;
+        std::int64_t mType = 0;
+        FcRowInfo mInfo;
+    };
+    const auto fit_facets =
+        [&](const std::vector<gp_Pnt>& rPts, const std::vector<std::array<std::size_t, 3>>& rTris,
+            const std::vector<detail::PatchVec>& rFlat, std::int64_t Label) -> Kin {
+        Kin k;
+        const detail::KinematicFit fit = detail::kinematic_fit(rFlat, rTris, ko);
+        log::debug("fit_cad: kinematic fit of patch {} ({} triangles): {}", Label, rTris.size(),
+                   fit.mOk ? "type " + std::to_string(static_cast<int>(fit.mKind)) : fit.mWhy);
+        if (!fit.mOk)
+            return k;
+        try {
+            FcHandle<Geom_Surface> srf = occt_surface(fit);
+            if (!srf.IsNull() && fc_surface_fits(srf, rPts, rTris, mTol, false, true)) {
+                k.mSurface = srf;
+                k.mType = static_cast<std::int64_t>(fit.mKind);
+                k.mInfo.mTried = true;
+                k.mInfo.mNumControl = static_cast<std::int64_t>(
+                    fit.mKind == detail::KinematicKind::Helical ? fit.mSurface.NumPoles()
+                                                                : fit.mProfile.mPoles.size());
+                k.mInfo.mMaxDist = fit.mMaxDist;
+                k.mInfo.mRmsDist = fit.mRmsDist;
+                k.mInfo.mReverseMaxDist = fit.mReverseMaxDist;
+            } else {
+                log::debug("fit_cad: patch {}: the kinematic surface strays from it", Label);
+            }
+        } catch (const Standard_Failure& rErr) {
+            log::debug("fit_cad: patch {} has no kinematic surface: {}", Label,
+                       rErr.GetMessageString());
+        }
+        return k;
+    };
+    const auto take = [&](std::size_t R, const Kin& rK) {
+        Accept(R, rK.mSurface, rK.mType, 0);
+        fc_row(mRowInfo, R) = rK.mInfo;
+        mKinematicRow.resize(std::max(mKinematicRow.size(), R + 1), 0);
+        mKinematicRow[R] = 1;
+    };
+    const std::size_t rows = mSkin.mPatches.size();
+    for (std::size_t r = 0; r < rows; ++r) {
+        const bool finite = ParamsFinite(r);
+        const std::int32_t type = mSkin.mPatches[r].mType;
+        if (mFacetsOf[r].empty() || mAnalytic[r] || (type >= 1 && type <= 5 && finite) ||
+            (!Late && BlendLike(r)))
+            continue;
         std::vector<gp_Pnt> pts;
         std::vector<std::array<std::size_t, 3>> tris;
         std::vector<detail::PatchVec> flat;
-        patch_mesh(r, pts, tris, flat);
+        PatchMesh(r, pts, tris, flat);
+        if (!detail::kinematic_is_band(tris)) {
+            const Kin k = fit_facets(pts, tris, flat, mSkin.mPatches[r].mLabel);
+            if (!k.mSurface.IsNull())
+                take(r, k);
+            continue;
+        }
+        if (Late)
+            continue;  // a band was cut before the threads
+        std::size_t num = 0;
+        const std::vector<std::int64_t> piece = detail::patch_split_to_discs(flat, tris, 24, num);
+        if (num != 2)
+            continue;
+        const std::vector<std::size_t> tf = tri_facets(r);
+        std::vector<std::vector<std::size_t>> pf(2);
+        for (std::size_t t = 0; t < tris.size(); ++t) {
+            if (t > 0 && tf[t] == tf[t - 1])
+                continue;
+            pf[static_cast<std::size_t>(piece[t])].push_back(tf[t]);
+        }
+        // Both halves fitted before either becomes a row.
+        Kin halves[2];
+        bool ok = true;
+        const std::vector<std::size_t> whole = mFacetsOf[r];
+        for (std::size_t h = 0; h < 2 && ok; ++h) {
+            mFacetsOf[r] = pf[h];
+            std::vector<gp_Pnt> hp;
+            std::vector<std::array<std::size_t, 3>> ht;
+            std::vector<detail::PatchVec> hf;
+            PatchMesh(r, hp, ht, hf);
+            halves[h] = fit_facets(hp, ht, hf, mSkin.mPatches[r].mLabel);
+            ok = !halves[h].mSurface.IsNull();
+        }
+        mFacetsOf[r] = whole;
+        if (!ok)
+            continue;
+        mFacetsOf[r].clear();
+        for (std::size_t h = 0; h < 2; ++h) {
+            const std::size_t row = AppendRow(pf[h], mSkin.mPatches[r].mTolerance);
+            mFeature.resize(row + 1, 0);
+            take(row, halves[h]);
+        }
+    }
+}
+
+// A patch between two analytic faces as a rolling-ball fillet, of one radius or
+// of a radius varying along its rail; true when it is one.
+bool FcRun::TryFillet(std::size_t r, const FcPatchGeometry& rP) {
+    const std::vector<std::pair<double, std::int64_t>>& by_length = rP.mByLength;
+    const std::vector<gp_Pnt>& pts = rP.mPts;
+    const std::vector<std::array<std::size_t, 3>>& tris = rP.mTris;
+    const std::vector<detail::PatchVec>& flat = rP.mFlat;
+    const double perimeter = rP.mPerimeter;
+    const std::size_t q1 = static_cast<std::size_t>(by_length[0].second);
+    const std::size_t q2 = static_cast<std::size_t>(by_length[1].second);
+    const double along = -(by_length[0].first + by_length[1].first);
+    if (IsPrimitive(q1) && IsPrimitive(q2) && along >= 0.6 * perimeter) {
+        const detail::FilletFit ff = detail::fillet_fit(
+            flat, tris, mSkin.mPatches[q1].mType, mSkin.mPatches[q1].mParams.data(),
+            mSkin.mPatches[q2].mType, mSkin.mPatches[q2].mParams.data(), 0.5 * mTol, mSkin.mScale);
+        if (ff.mOk && ff.mRms <= mTol) {
+            FcHandle<Geom_Surface> fs = fc_fillet_surface(mSurfaces[q1], mSurfaces[q2], ff, mTol);
+            if (!fs.IsNull() && fc_surface_fits(fs, pts, tris, mTol)) {
+                Accept(r, fs, kFitCadFilletType, 0);
+                log::debug("fit_cad: patch {} is a fillet of radius {}", mSkin.mPatches[r].mLabel,
+                           ff.mRadius);
+                return true;
+            }
+        }
+        log::debug("fit_cad: patch {} is not a rolling-ball fillet (rms {})",
+                   mSkin.mPatches[r].mLabel, ff.mRms);
+        // No one radius explains it: a radius varying along the
+        // rail, the face built through its cross-sections.
+        const detail::ClosestPoint s1 = fc_closest(mSurfaces[q1]);
+        const detail::ClosestPoint s2 = fc_closest(mSurfaces[q2]);
+        const detail::RollingBallFit rb =
+            detail::rolling_ball_fit(flat, tris, s1, s2, 0.5 * mTol, mSkin.mScale, mTol);
+        if (rb.mOk) {
+            FcHandle<Geom_Surface> fs = fc_rolling_ball_surface(rb, s1, s2, mTol, mSkin.mScale);
+            if (!fs.IsNull() && fc_surface_fits(fs, pts, tris, mTol, false, true)) {
+                Accept(r, fs, kFitCadFilletType, rb.mVariable ? kFcVariable : 0);
+                log::debug("fit_cad: patch {} is a fillet of radius {} to {}",
+                           mSkin.mPatches[r].mLabel, rb.mRadius.At(0.0), rb.mRadius.At(rb.mLength));
+                return true;
+            }
+            log::debug("fit_cad: patch {}: the fillet of varying radius {}",
+                       mSkin.mPatches[r].mLabel,
+                       fs.IsNull() ? "has no cross-section" : "strays from it");
+        } else {
+            log::debug("fit_cad: patch {} is no fillet of varying radius",
+                       mSkin.mPatches[r].mLabel);
+        }
+    }
+    return false;
+}
+
+// A patch as a thread face: a straight flank, then any profile, then one of
+// varying pitch or on a taper.
+void FcRun::TryThread(std::size_t r, const FcPatchGeometry& rP) {
+    const std::vector<std::pair<double, std::int64_t>>& by_length = rP.mByLength;
+    const std::vector<gp_Pnt>& pts = rP.mPts;
+    const std::vector<std::array<std::size_t, 3>>& tris = rP.mTris;
+    const std::vector<detail::PatchVec>& flat = rP.mFlat;
+    // The axis of a neighbouring cylinder or cone, the one sharing
+    // the most boundary first: the first whose axis the flank
+    // winds about wins (a neighbour can be a cone of the end cap).
+    const double* seed = nullptr;
+    std::int32_t seed_type = 0;
+    bool threaded = false;
+    std::vector<std::pair<const double*, std::int32_t>> axes;
+    for (const auto& nb : by_length) {
+        const std::size_t q = static_cast<std::size_t>(nb.second);
+        const std::int32_t t = mSkin.mPatches[q].mType;
+        if (!IsPrimitive(q) || (t != 3 && t != 4))
+            continue;
+        const double* pp = mSkin.mPatches[q].mParams.data();
+        axes.emplace_back(pp, t);
+        if (threaded)
+            continue;
+        if (seed == nullptr) {
+            seed = pp;
+            seed_type = t;
+        }
+        const detail::HelicoidFit hf =
+            detail::helicoid_fit(flat, tris, {pp[0], pp[1], pp[2]}, {pp[3], pp[4], pp[5]});
+        if (hf.mOk && hf.mMax <= 0.5 * mTol) {
+            FcHandle<Geom_Surface> hs = fc_helicoid_surface(hf, mTol);
+            if (!hs.IsNull() && fc_surface_fits(hs, pts, tris, mTol)) {
+                // A straight flank beside a cone is cut on its taper:
+                // the same ruled helicoid, of an apparent pitch.
+                Accept(r, hs, kFitCadHelicalType, t == 4 ? kFcTapered : 0);
+                threaded = true;
+                log::debug("fit_cad: patch {} is a thread flank of pitch {}",
+                           mSkin.mPatches[r].mLabel, hf.Pitch());
+            }
+        } else {
+            log::debug("fit_cad: patch {} is not a thread flank (max {})", mSkin.mPatches[r].mLabel,
+                       hf.mMax);
+        }
+        if (threaded) {
+            seed = pp;
+            seed_type = t;
+        }
+    }
+    // Any profile, about one of those axes or the screw the patch fits.
+    if (!threaded) {
+        detail::HelicalFit hf;
+        for (const auto& ax : axes) {
+            const double* pp = ax.first;
+            const detail::PatchVec o{pp[0], pp[1], pp[2]};
+            const detail::PatchVec a{pp[3], pp[4], pp[5]};
+            hf = detail::helical_fit(flat, tris, &o, &a, mTol);
+            if (hf.mOk) {
+                seed = pp;
+                seed_type = ax.second;
+                break;
+            }
+        }
+        if (!hf.mOk)
+            hf = detail::helical_fit(flat, tris, nullptr, nullptr, mTol);
+        if (hf.mOk) {
+            FcHandle<Geom_Surface> hs = fc_helical_surface(hf, mTol);
+            if (!hs.IsNull() && fc_surface_fits(hs, pts, tris, mTol, false, true)) {
+                Accept(r, hs, kFitCadHelicalType, hf.mStraight ? 0 : kFcRounded);
+                log::debug("fit_cad: patch {} is a helical face of pitch {}{}",
+                           mSkin.mPatches[r].mLabel, hf.Pitch(), hf.mStraight ? "" : ", rounded");
+            } else {
+                log::debug("fit_cad: patch {}: the helical face strays from it",
+                           mSkin.mPatches[r].mLabel);
+            }
+        }
+    }
+    // Tapered and variable-pitch threads (roadmap 6.3.3), tried
+    // only where every constant screw failed: a straight flank
+    // whose pitch changes along it, then any profile on a screw
+    // whose pitch changes and that moves out along a taper.
+    if (!mAnalytic[r] && seed != nullptr) {
+        const detail::HelicoidFit hv = detail::helicoid_fit(flat, tris, {seed[0], seed[1], seed[2]},
+                                                            {seed[3], seed[4], seed[5]}, true);
+        if (hv.mOk && hv.mMax <= 0.5 * mTol &&
+            std::fabs(hv.PitchAt(hv.mThetaMax) - hv.PitchAt(hv.mThetaMin)) > mTol) {
+            FcHandle<Geom_Surface> hs = fc_helicoid_surface(hv, mTol);
+            if (!hs.IsNull() && fc_surface_fits(hs, pts, tris, mTol)) {
+                Accept(r, hs, kFitCadHelicalType,
+                       static_cast<std::uint8_t>(kFcVariablePitch |
+                                                 (seed_type == 4 ? kFcTapered : 0)));
+                log::debug("fit_cad: patch {} is a thread flank of pitch {} to {}",
+                           mSkin.mPatches[r].mLabel, hv.PitchAt(hv.mThetaMin),
+                           hv.PitchAt(hv.mThetaMax));
+            }
+        }
+    }
+    if (!mAnalytic[r]) {
+        // The taper starts at the neighbouring cone's, if any: its
+        // axis points into the cone, where the radius grows.
+        const double taper0 = seed_type == 4 ? std::tan(seed[8] * kFcPi / 180.0) : 0.0;
+        detail::HelicalFit hg;
+        if (seed != nullptr) {
+            const detail::PatchVec o{seed[0], seed[1], seed[2]};
+            const detail::PatchVec a{seed[3], seed[4], seed[5]};
+            hg = detail::helical_fit(flat, tris, &o, &a, mTol, true, taper0);
+        } else {
+            hg = detail::helical_fit(flat, tris, nullptr, nullptr, mTol, true, 0.0);
+        }
+        if (hg.mOk) {
+            const double g0 = hg.Advance(hg.mThetaMin), g1 = hg.Advance(hg.mThetaMax);
+            const bool tapered = std::fabs(hg.mTaper * (g1 - g0)) > mTol;
+            const bool varying =
+                std::fabs(hg.PitchAt(hg.mThetaMax) - hg.PitchAt(hg.mThetaMin)) > mTol;
+            FcHandle<Geom_Surface> hs;
+            if (tapered || varying)
+                hs = fc_helical_surface(hg, mTol);
+            if (!hs.IsNull() && fc_surface_fits(hs, pts, tris, mTol, false, true)) {
+                Accept(r, hs, kFitCadHelicalType,
+                       static_cast<std::uint8_t>((hg.mStraight ? 0 : kFcRounded) |
+                                                 (tapered ? kFcTapered : 0) |
+                                                 (varying ? kFcVariablePitch : 0)));
+                log::debug(
+                    "fit_cad: patch {} is a helical face of pitch {} to {}, "
+                    "taper {}{}",
+                    mSkin.mPatches[r].mLabel, hg.PitchAt(hg.mThetaMin), hg.PitchAt(hg.mThetaMax),
+                    hg.mTaper, hg.mStraight ? "" : ", rounded");
+            }
+        }
+    }
+}
+
+// Chamfers and conic blends (roadmap 6.3.2): a patch between two
+// analytic faces that no rolling ball and no thread explains,
+// its cross-sections straight or conic arcs tangent to both.
+void FcRun::TrySectionBlend(std::size_t r, const FcPatchGeometry& rP) {
+    const std::vector<std::pair<double, std::int64_t>>& by_length = rP.mByLength;
+    const std::vector<gp_Pnt>& pts = rP.mPts;
+    const std::vector<std::array<std::size_t, 3>>& tris = rP.mTris;
+    const std::vector<detail::PatchVec>& flat = rP.mFlat;
+    const double perimeter = rP.mPerimeter;
+    const std::size_t q1 = static_cast<std::size_t>(by_length[0].second);
+    const std::size_t q2 = static_cast<std::size_t>(by_length[1].second);
+    const double along = -(by_length[0].first + by_length[1].first);
+    const std::vector<std::int64_t> global = PatchGlobals(r);
+    if (mAnalytic[q1] && mAnalytic[q2] && along >= 0.6 * perimeter &&
+        global.size() == flat.size()) {
+        // The rails are the boundary edges across from each neighbour.
+        const auto side = [&](std::size_t A, std::size_t B) {
+            const std::int64_t q = RowAcross(r, global[A], global[B], nullptr, nullptr);
+            return q == static_cast<std::int64_t>(q1)   ? 1
+                   : q == static_cast<std::int64_t>(q2) ? 2
+                                                        : 0;
+        };
+        const detail::SectionBlendFit sb = detail::section_blend_fit(
+            flat, tris, fc_closest(mSurfaces[q1]), fc_normal(mSurfaces[q1]),
+            fc_closest(mSurfaces[q2]), fc_normal(mSurfaces[q2]), mTol, side);
+        if (!sb.mOk)
+            log::debug(
+                "fit_cad: patch {} is no chamfer or conic blend (rails of {} "
+                "and {} points)",
+                mSkin.mPatches[r].mLabel, sb.mRail1.size(), sb.mRail2.size());
+        if (sb.mOk) {
+            FcHandle<Geom_Surface> fs = fc_section_blend_surface(sb);
+            if (!fs.IsNull() && fc_surface_fits(fs, pts, tris, mTol, !sb.mChamfer, true)) {
+                if (sb.mChamfer)
+                    Accept(r, fs, kFitCadChamferType, 0);
+                else
+                    Accept(r, fs, kFitCadFilletType, kFcConic);
+                log::debug("fit_cad: patch {} is a {}", mSkin.mPatches[r].mLabel,
+                           sb.mChamfer ? "chamfer" : "conic blend");
+            } else {
+                log::debug("fit_cad: patch {}: the {} {}", mSkin.mPatches[r].mLabel,
+                           sb.mChamfer ? "chamfer" : "conic blend",
+                           fs.IsNull() ? "has no surface" : "strays from it");
+            }
+        }
+    }
+}
+
+// Fillets and threads (roadmap 6.3.1): a patch no primitive explains that
+// runs between two analytic faces is tried as a constant-radius
+// rolling-ball fillet, then as one whose radius varies along it, and a
+// patch as a straight-flank thread about the axis of a cylinder or cone
+// beside it, then as a helical face of any profile about that axis or the
+// screw it fits itself, before the freeform fallback.
+void FcRun::FitFeatures() {
+    for (std::size_t r = 0; (mrOptions.mFillets || mrOptions.mThreads) && r < mNumRows; ++r) {
+        if (mFacetsOf[r].empty() || !Unexplained(r))
+            continue;
+        FcPatchGeometry p;
+        p.mByLength = Neighbours(r, p.mPerimeter);
+        PatchMesh(r, p.mPts, p.mTris, p.mFlat);
         try {
-            if (rOptions.mFillets && by_length.size() >= 2) {
-                const std::size_t q1 = static_cast<std::size_t>(by_length[0].second);
-                const std::size_t q2 = static_cast<std::size_t>(by_length[1].second);
-                const double along = -(by_length[0].first + by_length[1].first);
-                if (is_primitive(q1) && is_primitive(q2) && along >= 0.6 * perimeter) {
-                    const detail::FilletFit ff = detail::fillet_fit(
-                        flat, tris, skin.mPatches[q1].mType, skin.mPatches[q1].mParams.data(),
-                        skin.mPatches[q2].mType, skin.mPatches[q2].mParams.data(), 0.5 * tol,
-                        skin.mScale);
-                    if (ff.mOk && ff.mRms <= tol) {
-                        FcHandle<Geom_Surface> fs =
-                            fc_fillet_surface(surface[q1], surface[q2], ff, tol);
-                        if (!fs.IsNull() && fc_surface_fits(fs, pts, tris, tol)) {
-                            accept(r, fs, kFitCadFilletType, 0);
-                            log::debug("fit_cad: patch {} is a fillet of radius {}",
-                                       skin.mPatches[r].mLabel, ff.mRadius);
-                            continue;
-                        }
-                    }
-                    log::debug("fit_cad: patch {} is not a rolling-ball fillet (rms {})",
-                               skin.mPatches[r].mLabel, ff.mRms);
-                    // No one radius explains it: a radius varying along the
-                    // rail, the face built through its cross-sections.
-                    const detail::ClosestPoint s1 = fc_closest(surface[q1]);
-                    const detail::ClosestPoint s2 = fc_closest(surface[q2]);
-                    const detail::RollingBallFit rb =
-                        detail::rolling_ball_fit(flat, tris, s1, s2, 0.5 * tol, skin.mScale, tol);
-                    if (rb.mOk) {
-                        FcHandle<Geom_Surface> fs =
-                            fc_rolling_ball_surface(rb, s1, s2, tol, skin.mScale);
-                        if (!fs.IsNull() && fc_surface_fits(fs, pts, tris, tol, false, true)) {
-                            accept(r, fs, kFitCadFilletType, rb.mVariable ? kFcVariable : 0);
-                            log::debug("fit_cad: patch {} is a fillet of radius {} to {}",
-                                       skin.mPatches[r].mLabel, rb.mRadius.At(0.0),
-                                       rb.mRadius.At(rb.mLength));
-                            continue;
-                        }
-                        log::debug("fit_cad: patch {}: the fillet of varying radius {}",
-                                   skin.mPatches[r].mLabel,
-                                   fs.IsNull() ? "has no cross-section" : "strays from it");
-                    } else {
-                        log::debug("fit_cad: patch {} is no fillet of varying radius",
-                                   skin.mPatches[r].mLabel);
-                    }
-                }
-            }
-            if (rOptions.mThreads) {
-                // The axis of a neighbouring cylinder or cone, the one sharing
-                // the most boundary first: the first whose axis the flank
-                // winds about wins (a neighbour can be a cone of the end cap).
-                const double* seed = nullptr;
-                std::int32_t seed_type = 0;
-                bool threaded = false;
-                std::vector<std::pair<const double*, std::int32_t>> axes;
-                for (const auto& nb : by_length) {
-                    const std::size_t q = static_cast<std::size_t>(nb.second);
-                    const std::int32_t t = skin.mPatches[q].mType;
-                    if (!is_primitive(q) || (t != 3 && t != 4))
-                        continue;
-                    const double* pp = skin.mPatches[q].mParams.data();
-                    axes.emplace_back(pp, t);
-                    if (threaded)
-                        continue;
-                    if (seed == nullptr) {
-                        seed = pp;
-                        seed_type = t;
-                    }
-                    const detail::HelicoidFit hf =
-                        detail::helicoid_fit(flat, tris, {pp[0], pp[1], pp[2]}, {pp[3], pp[4], pp[5]});
-                    if (hf.mOk && hf.mMax <= 0.5 * tol) {
-                        FcHandle<Geom_Surface> hs = fc_helicoid_surface(hf, tol);
-                        if (!hs.IsNull() && fc_surface_fits(hs, pts, tris, tol)) {
-                            // A straight flank beside a cone is cut on its taper:
-                            // the same ruled helicoid, of an apparent pitch.
-                            accept(r, hs, kFitCadHelicalType, t == 4 ? kFcTapered : 0);
-                            threaded = true;
-                            log::debug("fit_cad: patch {} is a thread flank of pitch {}",
-                                       skin.mPatches[r].mLabel, hf.Pitch());
-                        }
-                    } else {
-                        log::debug("fit_cad: patch {} is not a thread flank (max {})",
-                                   skin.mPatches[r].mLabel, hf.mMax);
-                    }
-                    if (threaded) {
-                        seed = pp;
-                        seed_type = t;
-                    }
-                }
-                // Any profile, about one of those axes or the screw the patch fits.
-                if (!threaded) {
-                    detail::HelicalFit hf;
-                    for (const auto& ax : axes) {
-                        const double* pp = ax.first;
-                        const detail::PatchVec o{pp[0], pp[1], pp[2]};
-                        const detail::PatchVec a{pp[3], pp[4], pp[5]};
-                        hf = detail::helical_fit(flat, tris, &o, &a, tol);
-                        if (hf.mOk) {
-                            seed = pp;
-                            seed_type = ax.second;
-                            break;
-                        }
-                    }
-                    if (!hf.mOk)
-                        hf = detail::helical_fit(flat, tris, nullptr, nullptr, tol);
-                    if (hf.mOk) {
-                        FcHandle<Geom_Surface> hs = fc_helical_surface(hf, tol);
-                        if (!hs.IsNull() && fc_surface_fits(hs, pts, tris, tol, false, true)) {
-                            accept(r, hs, kFitCadHelicalType, hf.mStraight ? 0 : kFcRounded);
-                            log::debug("fit_cad: patch {} is a helical face of pitch {}{}",
-                                       skin.mPatches[r].mLabel, hf.Pitch(),
-                                       hf.mStraight ? "" : ", rounded");
-                        } else {
-                            log::debug("fit_cad: patch {}: the helical face strays from it",
-                                       skin.mPatches[r].mLabel);
-                        }
-                    }
-                }
-                // Tapered and variable-pitch threads (roadmap 6.3.3), tried
-                // only where every constant screw failed: a straight flank
-                // whose pitch changes along it, then any profile on a screw
-                // whose pitch changes and that moves out along a taper.
-                if (!analytic[r] && seed != nullptr) {
-                    const detail::HelicoidFit hv = detail::helicoid_fit(
-                        flat, tris, {seed[0], seed[1], seed[2]}, {seed[3], seed[4], seed[5]}, true);
-                    if (hv.mOk && hv.mMax <= 0.5 * tol &&
-                        std::fabs(hv.PitchAt(hv.mThetaMax) - hv.PitchAt(hv.mThetaMin)) > tol) {
-                        FcHandle<Geom_Surface> hs = fc_helicoid_surface(hv, tol);
-                        if (!hs.IsNull() && fc_surface_fits(hs, pts, tris, tol)) {
-                            accept(r, hs, kFitCadHelicalType,
-                                   static_cast<std::uint8_t>(kFcVariablePitch |
-                                                             (seed_type == 4 ? kFcTapered : 0)));
-                            log::debug("fit_cad: patch {} is a thread flank of pitch {} to {}",
-                                       skin.mPatches[r].mLabel, hv.PitchAt(hv.mThetaMin),
-                                       hv.PitchAt(hv.mThetaMax));
-                        }
-                    }
-                }
-                if (!analytic[r]) {
-                    // The taper starts at the neighbouring cone's, if any: its
-                    // axis points into the cone, where the radius grows.
-                    const double taper0 = seed_type == 4 ? std::tan(seed[8] * kFcPi / 180.0) : 0.0;
-                    detail::HelicalFit hg;
-                    if (seed != nullptr) {
-                        const detail::PatchVec o{seed[0], seed[1], seed[2]};
-                        const detail::PatchVec a{seed[3], seed[4], seed[5]};
-                        hg = detail::helical_fit(flat, tris, &o, &a, tol, true, taper0);
-                    } else {
-                        hg = detail::helical_fit(flat, tris, nullptr, nullptr, tol, true, 0.0);
-                    }
-                    if (hg.mOk) {
-                        const double g0 = hg.Advance(hg.mThetaMin), g1 = hg.Advance(hg.mThetaMax);
-                        const bool tapered = std::fabs(hg.mTaper * (g1 - g0)) > tol;
-                        const bool varying =
-                            std::fabs(hg.PitchAt(hg.mThetaMax) - hg.PitchAt(hg.mThetaMin)) > tol;
-                        FcHandle<Geom_Surface> hs;
-                        if (tapered || varying)
-                            hs = fc_helical_surface(hg, tol);
-                        if (!hs.IsNull() && fc_surface_fits(hs, pts, tris, tol, false, true)) {
-                            accept(r, hs, kFitCadHelicalType,
-                                   static_cast<std::uint8_t>((hg.mStraight ? 0 : kFcRounded) |
-                                                             (tapered ? kFcTapered : 0) |
-                                                             (varying ? kFcVariablePitch : 0)));
-                            log::debug(
-                                "fit_cad: patch {} is a helical face of pitch {} to {}, "
-                                "taper {}{}",
-                                skin.mPatches[r].mLabel, hg.PitchAt(hg.mThetaMin),
-                                hg.PitchAt(hg.mThetaMax), hg.mTaper,
-                                hg.mStraight ? "" : ", rounded");
-                        }
-                    }
-                }
-            }
-            // Chamfers and conic blends (roadmap 6.3.2): a patch between two
-            // analytic faces that no rolling ball and no thread explains,
-            // its cross-sections straight or conic arcs tangent to both.
-            if (!analytic[r] && rOptions.mFillets && by_length.size() >= 2) {
-                const std::size_t q1 = static_cast<std::size_t>(by_length[0].second);
-                const std::size_t q2 = static_cast<std::size_t>(by_length[1].second);
-                const double along = -(by_length[0].first + by_length[1].first);
-                const std::vector<std::int64_t> global = patch_globals(r);
-                if (analytic[q1] && analytic[q2] && along >= 0.6 * perimeter &&
-                    global.size() == flat.size()) {
-                    // The rails are the boundary edges across from each neighbour.
-                    const auto side = [&](std::size_t A, std::size_t B) {
-                        const std::int64_t q =
-                            row_across(r, global[A], global[B], nullptr, nullptr);
-                        return q == static_cast<std::int64_t>(q1)   ? 1
-                               : q == static_cast<std::int64_t>(q2) ? 2
-                                                                    : 0;
-                    };
-                    const detail::SectionBlendFit sb = detail::section_blend_fit(
-                        flat, tris, fc_closest(surface[q1]), fc_normal(surface[q1]),
-                        fc_closest(surface[q2]), fc_normal(surface[q2]), tol, side);
-                    if (!sb.mOk)
-                        log::debug(
-                            "fit_cad: patch {} is no chamfer or conic blend (rails of {} "
-                            "and {} points)",
-                            skin.mPatches[r].mLabel, sb.mRail1.size(), sb.mRail2.size());
-                    if (sb.mOk) {
-                        FcHandle<Geom_Surface> fs = fc_section_blend_surface(sb);
-                        if (!fs.IsNull() &&
-                            fc_surface_fits(fs, pts, tris, tol, !sb.mChamfer, true)) {
-                            if (sb.mChamfer)
-                                accept(r, fs, kFitCadChamferType, 0);
-                            else
-                                accept(r, fs, kFitCadFilletType, kFcConic);
-                            log::debug("fit_cad: patch {} is a {}", skin.mPatches[r].mLabel,
-                                       sb.mChamfer ? "chamfer" : "conic blend");
-                        } else {
-                            log::debug("fit_cad: patch {}: the {} {}", skin.mPatches[r].mLabel,
-                                       sb.mChamfer ? "chamfer" : "conic blend",
-                                       fs.IsNull() ? "has no surface" : "strays from it");
-                        }
-                    }
-                }
-            }
+            if (mrOptions.mFillets && p.mByLength.size() >= 2 && TryFillet(r, p))
+                continue;
+            if (mrOptions.mThreads)
+                TryThread(r, p);
+            if (!mAnalytic[r] && mrOptions.mFillets && p.mByLength.size() >= 2)
+                TrySectionBlend(r, p);
         } catch (const Standard_Failure& rErr) {
             log::debug("fit_cad: no fillet or thread face for patch {}: {}",
-                       skin.mPatches[r].mLabel, rErr.GetMessageString());
+                       mSkin.mPatches[r].mLabel, rErr.GetMessageString());
         }
     }
+}
 
-    // Freeform faces (roadmap 6.3.2): a B-spline for each patch no primitive
-    // explains, oriented like the analytic ones. A patch that folds over both
-    // its flattenings is split, and the pieces, appended as new rows, are
-    // fitted in turn by this same loop.
-    std::int64_t num_freeform_tried = 0;
-    std::vector<std::uint8_t> is_piece(m, 0), tile_depth(m, 0);
-    // The general freeform stage's halvings so far, and what it built per row.
-    std::vector<std::int64_t> general_depth(m, 0);
-    std::vector<std::int64_t> general_refinements(m, 0), general_poles(m, 0);
-    // The patch network (v17.12.0; network mode before the freeform faces,
-    // auto mode for the patches they leave): the rows grouped into regions,
-    // each laid out and fitted as one network, as the native backend does
-    // (`detail::native_networks`). A region with a layout gives every layout patch a row
-    // of its own: one within the tolerance with its surface, the rest for the
-    // freeform faces (`network`) or as facets with their reason (`auto`).
-    // Neighbouring patches share their boundary curves exactly, so the edges
-    // between them are built from surfaces that meet.
-    std::vector<std::uint8_t> network_row(m, 0), network_tried(m, 0);
-    std::vector<detail::StepEdgeCurve> network_curves;
-    std::int64_t num_network_edges = 0, num_network_ev = 0;
-    double network_g1 = 0.0, network_g1_away = 0.0, network_g1_ev = 0.0;
-    std::int64_t network_coupled = 0;
-    const auto occt_network = [&](const std::vector<std::size_t>& rRows, bool AsFacets) {
-        std::vector<std::size_t> failed;
-        std::vector<std::vector<std::size_t>> items;
-        for (std::size_t r : rRows)
-            items.push_back(facets_of[r]);
-        for (const detail::FcnRegionNetwork& reg : detail::native_networks(fc, items, rOptions, tol)) {
-            if (!reg.mLayout.mOk)
-                continue;
-            bool any = false;
-            for (const detail::NetworkPatch& np : reg.mNet.mPatches)
-                any = any || np.mOk;
-            // Auto: a region the network fits nowhere keeps the adaptive
-            // faces' rows and reasons.
-            if (!any && AsFacets)
-                continue;
-            const std::size_t first = rRows[reg.mItems.front()];
-            const double ptol = skin.mPatches[first].mTolerance;
-            const std::int64_t escalations = fc_row(row_info, first).mEscalations + 1;
-            for (std::size_t i : reg.mItems)
-                facets_of[rRows[i]].clear();
-            for (std::size_t i = 0; i < reg.mLayout.mPatches.size(); ++i) {
-                const std::vector<std::size_t>& pf = reg.mPatchFacets[i];
-                if (pf.empty())
-                    continue;
-                const detail::NetworkPatch& np = reg.mNet.mPatches[i];
-                FcPatch piece;
-                piece.mLabel = next_label++;
-                piece.mType = 0;
-                piece.mParams.fill(std::numeric_limits<double>::quiet_NaN());
-                piece.mTolerance = ptol;
-                const std::size_t row = skin.mPatches.size();
-                for (std::size_t f : pf)
-                    skin.mRow[f] = static_cast<std::int64_t>(row);
-                skin.mPatches.push_back(piece);
-                facets_of.push_back(pf);
-                surface.emplace_back();
-                analytic.push_back(0);
-                is_piece.push_back(1);
-                tile_depth.push_back(0);
-                general_depth.push_back(0);
-                network_row.resize(row + 1, 0);
-                network_tried.resize(row + 1, 1);
-                feature.resize(row + 1, 0);
-                FcRowInfo& info = fc_row(row_info, row);
-                info.mEscalations = escalations;
-                FcHandle<Geom_Surface> s;
-                if (np.mOk) {
-                    try {
-                        s = fc_occt_bspline(np.mSurface);
-                    } catch (const Standard_Failure& rErr) {
-                        log::debug("fit_cad: network patch {} has no OpenCASCADE surface: {}",
-                                   piece.mLabel, rErr.GetMessageString());
-                    }
-                }
-                if (s.IsNull()) {
-                    if (AsFacets) {
-                        info.mTried = true;
-                        info.mReason =
-                            static_cast<std::uint8_t>(np.mReason == FitCadDemotionReason::None
-                                                          ? FitCadDemotionReason::HausdorffExceeded
-                                                          : np.mReason);
-                        failed.push_back(row);
-                    }
-                    continue;
-                }
-                surface[row] = orient(row, s);
-                analytic[row] = 1;
-                skin.mPatches[row].mType = static_cast<std::int32_t>(kFitCadBsplineType);
-                skin.mPatches[row].mAccepted = true;
-                feature[row] = kFcAdaptive;
-                network_row[row] = 1;
-                info.mTried = true;
-                info.mParam = FitCadParamMethod::Square;
-                info.mNumControl = static_cast<std::int64_t>(np.mSurface.NumPoles());
-                info.mIterations = np.mIterations;
-                info.mRefinements = np.mRefinements;
-                info.mMaxDist = np.mMaxDist;
-                info.mRmsDist = np.mRmsDist;
-                info.mReverseMaxDist = np.mReverseMaxDist;
-                info.mMaxG1AngleDeg = np.mMaxG1AngleDeg;
-                info.mAllowance = np.mAllowance > tol ? np.mAllowance : 0.0;
-            }
-            if (any) {
-                for (std::size_t c = 0; c < reg.mLayout.mChains.size(); ++c) {
-                    if (reg.mNet.mChains[c].mPoles.size() < 2)
-                        continue;
-                    detail::StepEdgeCurve ec;
-                    for (std::size_t v : reg.mLayout.mChains[c].mVerts)
-                        ec.mVerts.push_back(reg.mGlobal[v]);
-                    ec.mParams = reg.mNet.mChainParams[c];
-                    ec.mCurve = reg.mNet.mChains[c];
-                    network_curves.push_back(std::move(ec));
-                }
-                num_network_edges += static_cast<std::int64_t>(reg.mNet.mNumEdges);
-                num_network_ev += static_cast<std::int64_t>(reg.mNet.mNumExtraordinary);
-                network_g1 = std::max(network_g1, reg.mNet.mMaxG1AngleDeg);
-                network_g1_away = std::max(network_g1_away, reg.mNet.mMaxG1AngleAwayDeg);
-                network_g1_ev = std::max(network_g1_ev, reg.mNet.mMaxG1AngleAtEvDeg);
-                network_coupled += reg.mNet.mCoupledKept ? 1 : 0;
-            }
-        }
-        return failed;
+// Blends (roadmap 6.3.1): a patch between two fitted faces, one of them a
+// freeform B-spline, tried as a rolling-ball blend of constant or varying
+// radius. The neighbours are taken as the freeform stage left them, so
+// the result does not depend on the order the patches are tried in.
+void FcRun::FitBlends() {
+    if (!mrOptions.mFillets)
+        return;
+    const std::vector<FcHandle<Geom_Surface>> before = mSurfaces;
+    const std::vector<std::uint8_t> analytic_before = mAnalytic;
+    std::vector<std::int32_t> type_before(mNumRows);
+    for (std::size_t r = 0; r < mNumRows; ++r)
+        type_before[r] = mSkin.mPatches[r].mType;
+    auto fitted = [&](std::size_t Q) {
+        return analytic_before[Q] &&
+               ((type_before[Q] >= 1 &&
+                 type_before[Q] <= static_cast<std::int32_t>(kFitCadBsplineType)) ||
+                type_before[Q] == kFitCadExtrusionType || type_before[Q] == kFitCadRevolutionType);
     };
-    const auto freeform_rows = [&](bool Tried) {
-        std::vector<std::size_t> rows;
-        for (std::size_t r = 0; r < skin.mPatches.size(); ++r) {
-            bool finite = true;
-            for (double x : skin.mPatches[r].mParams)
-                finite = finite && std::isfinite(x);
-            const std::int32_t type = skin.mPatches[r].mType;
-            if (facets_of[r].empty() || analytic[r] || (type >= 1 && type <= 5 && finite))
-                continue;
-            if (!Tried || (r < row_info.size() && row_info[r].mTried))
-                rows.push_back(r);
-        }
-        return rows;
-    };
-    // A row (a piece of a demoted face, a patch of a network) fitted as an
-    // adaptive face; true when it is one.
-    const auto refit_row = [&](std::size_t R, std::int64_t Escalations) {
-        std::vector<gp_Pnt> ppts;
-        std::vector<std::array<std::size_t, 3>> ptris;
-        std::vector<detail::PatchVec> pflat;
-        patch_mesh(R, ppts, ptris, pflat);
-        FcRowInfo info;
-        info.mEscalations = Escalations;
-        FcHandle<Geom_Surface> srf;
-        try {
-            srf = fc_freeform_adaptive(ppts, ptris, tol, rOptions, info);
-        } catch (const Standard_Failure& rErr) {
-            log::debug("fit_cad: no adaptive face for patch {}: {}", skin.mPatches[R].mLabel,
-                       rErr.GetMessageString());
-        }
-        info.mTried = true;
-        if (srf.IsNull()) {
-            if (!info.mReason)
-                info.mReason = static_cast<std::uint8_t>(FitCadDemotionReason::HausdorffExceeded);
-            fc_row(row_info, R) = info;
-            return false;
-        }
-        fc_row(row_info, R) = info;
-        surface[R] = orient(R, srf);
-        analytic[R] = 1;
-        skin.mPatches[R].mType = static_cast<std::int32_t>(kFitCadBsplineType);
-        skin.mPatches[R].mAccepted = true;
-        feature.resize(std::max(feature.size(), R + 1), 0);
-        feature[R] = kFcAdaptive;
-        return true;
-    };
-    // Facets halved across their longest extent: the pieces, and the facets
-    // of the pieces under the size floor left out (false: no halving).
-    const auto bisect_facets = [&](const std::vector<std::size_t>& rFacets,
-                                   std::vector<std::vector<std::size_t>>& rPieces,
-                                   std::vector<std::size_t>& rKept) {
-        std::unordered_map<std::int64_t, std::size_t> local;
-        std::vector<detail::PatchVec> flat;
-        std::vector<std::array<std::size_t, 3>> tris;
-        const auto vid = [&](std::int64_t V) {
-            auto ins = local.emplace(V, flat.size());
-            if (ins.second) {
-                const std::size_t v = static_cast<std::size_t>(V);
-                flat.push_back({fc.mXyz[v * 3], fc.mXyz[v * 3 + 1], fc.mXyz[v * 3 + 2]});
-            }
-            return ins.first->second;
-        };
-        for (std::size_t f : rFacets) {
-            const std::int64_t b = fc.mStart[f], n = fc.mStart[f + 1] - b;
-            const std::size_t a0 = vid(fc.mNodes[static_cast<std::size_t>(b)]);
-            for (std::int64_t k = 1; k + 1 < n; ++k)
-                tris.push_back({a0, vid(fc.mNodes[static_cast<std::size_t>(b + k)]),
-                                vid(fc.mNodes[static_cast<std::size_t>(b + k + 1)])});
-        }
-        std::size_t num = 0;
-        const std::vector<std::int64_t> piece =
-            detail::patch_bisect(flat, tris, kFcTileMinTriangles, num);
-        if (num < 2)
-            return false;
-        // A facet goes with its first triangle's piece.
-        rPieces.assign(num, {});
-        std::size_t t = 0;
-        for (std::size_t f : rFacets) {
-            const std::int64_t n = fc.mStart[f + 1] - fc.mStart[f];
-            const std::int64_t at = piece[t];
-            if (at >= 0)
-                rPieces[static_cast<std::size_t>(at)].push_back(f);
-            else
-                rKept.push_back(f);
-            t += static_cast<std::size_t>(std::max<std::int64_t>(n - 2, 0));
-        }
-        return true;
-    };
-    // An adaptive face the checks demote, cut across its longest extent into
-    // halves and those again into quarters where they are large enough, each
-    // piece fitted in turn (v17.12.0): the tiles of the general faces,
-    // reached from the checks rather than the fit, two tile levels a round.
-    const auto halve_and_refit = [&](std::size_t R) {
-        if (R >= tile_depth.size() || tile_depth[R] >= kFcTileMaxDepth)
-            return;
-        std::vector<std::vector<std::size_t>> halves, pf;
-        std::vector<std::size_t> kept;
-        if (!bisect_facets(facets_of[R], halves, kept))
-            return;
-        std::uint8_t depth = static_cast<std::uint8_t>(tile_depth[R] + 1);
-        for (std::vector<std::size_t>& h : halves) {
-            std::vector<std::vector<std::size_t>> quarters;
-            if (depth < kFcTileMaxDepth && bisect_facets(h, quarters, kept)) {
-                for (std::vector<std::size_t>& q : quarters)
-                    pf.push_back(std::move(q));
-            } else {
-                pf.push_back(std::move(h));
-            }
-        }
-        if (pf.size() > halves.size())
-            depth = static_cast<std::uint8_t>(depth + 1);
-        facets_of[R] = std::move(kept);
-        fc_row(row_info, R).mReason = static_cast<std::uint8_t>(FitCadDemotionReason::TooSmall);
-        const std::int64_t escalations = fc_row(row_info, R).mEscalations + 1;
-        for (std::vector<std::size_t>& facets : pf) {
-            if (facets.empty())
-                continue;
-            FcPatch np;
-            np.mLabel = next_label++;
-            np.mType = 0;
-            np.mParams.fill(std::numeric_limits<double>::quiet_NaN());
-            np.mTolerance = skin.mPatches[R].mTolerance;
-            const std::size_t row = skin.mPatches.size();
-            for (std::size_t f : facets)
-                skin.mRow[f] = static_cast<std::int64_t>(row);
-            skin.mPatches.push_back(np);
-            facets_of.push_back(std::move(facets));
-            surface.emplace_back();
-            analytic.push_back(0);
-            is_piece.push_back(1);
-            tile_depth.push_back(depth);
-            general_depth.push_back(general_depth[R]);
-            feature.resize(row + 1, 0);
-            network_row.resize(row + 1, 0);
-            network_tried.resize(row + 1, 1);
-            ++result.mNumSplitPatches;
-            refit_row(row, escalations);
-        }
-    };
-    // A row with no face fitted again as it is; failing that, halved.
-    const auto refit_or_halve = [&](std::size_t R) {
-        if (!refit_row(R, fc_row(row_info, R).mEscalations + 1))
-            halve_and_refit(R);
-    };
-    // The re-segmentation rung (v17.12.0): a row left as facets cut by its
-    // normals (detail::native_resegment) and each piece fitted as an adaptive face, at
-    // most `mResegmentRounds` cuts deep; true when it was cut.
-    std::vector<std::uint8_t> reseg_depth;
-    // Per row, the early re-segmentation cuts in its line.
-    std::vector<std::uint8_t> early_cut;
-    const auto resegment_and_refit = [&](std::size_t R) {
-        const std::uint8_t depth = R < reseg_depth.size() ? reseg_depth[R] : 0;
-        if (depth >= rOptions.mResegmentRounds || facets_of[R].empty())
-            return false;
-        std::vector<std::vector<std::size_t>> cut = detail::native_resegment(fc, facets_of[R], 2);
-        if (cut.empty())
-            return false;
-        log::debug("fit_cad: patch {} re-segmented into {} piece(s)", skin.mPatches[R].mLabel,
-                   cut.size());
-        ++result.mNumResegmented;
-        facets_of[R].clear();
-        const std::int64_t escalations = fc_row(row_info, R).mEscalations + 1;
-        for (std::vector<std::size_t>& facets : cut) {
-            FcPatch np;
-            np.mLabel = next_label++;
-            np.mType = 0;
-            np.mParams.fill(std::numeric_limits<double>::quiet_NaN());
-            np.mTolerance = skin.mPatches[R].mTolerance;
-            const std::size_t row = skin.mPatches.size();
-            for (std::size_t f : facets)
-                skin.mRow[f] = static_cast<std::int64_t>(row);
-            skin.mPatches.push_back(np);
-            facets_of.push_back(std::move(facets));
-            surface.emplace_back();
-            analytic.push_back(0);
-            is_piece.push_back(1);
-            tile_depth.push_back(tile_depth[R]);
-            general_depth.push_back(general_depth[R]);
-            feature.resize(row + 1, 0);
-            network_row.resize(row + 1, 0);
-            network_tried.resize(row + 1, 1);
-            reseg_depth.resize(row + 1, 0);
-            reseg_depth[row] = static_cast<std::uint8_t>(depth + 1);
-            refit_row(row, escalations);
-        }
-        return true;
-    };
-
-    // The kinematic faces after the threads (see above).
-    if (rOptions.mKinematicSurfaces)
-        kinematic_pass(true);
-
-    if (rOptions.mFreeform && rOptions.mFreeformMode == FitCadFreeformMode::Network)
-        occt_network(freeform_rows(false), false);
-    for (std::size_t r = 0; rOptions.mFreeform && r < skin.mPatches.size(); ++r) {
-        bool finite = true;
-        for (double x : skin.mPatches[r].mParams)
-            finite = finite && std::isfinite(x);
-        const std::int32_t type = skin.mPatches[r].mType;
-        if (facets_of[r].empty() || analytic[r] || (type >= 1 && type <= 5 && finite))
+    for (std::size_t r = 0; r < mNumRows; ++r) {
+        const bool finite = ParamsFinite(r);
+        const std::int32_t type = type_before[r];
+        const bool freeform =
+            analytic_before[r] && type == static_cast<std::int32_t>(kFitCadBsplineType);
+        const bool unexplained = !analytic_before[r] && !(type >= 1 && type <= 5 && finite);
+        // A network patch is a face of its own network, not a blend.
+        if (mFacetsOf[r].empty() || (!freeform && !unexplained) || mNetworkRow[r])
             continue;
-        ++num_freeform_tried;
-        // The patch as local triangles (polygons fanned), points renumbered.
-        std::vector<detail::PatchVec> flat_pts;
-        std::vector<std::array<std::size_t, 3>> tris;
-        std::vector<std::size_t> tri_facet;
-        detail::native_local_triangles(fc, facets_of[r], flat_pts, tris, tri_facet);
+        double perimeter = 0.0;
+        const std::vector<std::pair<double, std::int64_t>> by_length = Neighbours(r, perimeter);
+        if (by_length.size() < 2)
+            continue;
+        const std::size_t q1 = static_cast<std::size_t>(by_length[0].second);
+        const std::size_t q2 = static_cast<std::size_t>(by_length[1].second);
+        const double along = -(by_length[0].first + by_length[1].first);
+        const std::int32_t bs = static_cast<std::int32_t>(kFitCadBsplineType);
+        if (!fitted(q1) || !fitted(q2) || along < 0.6 * perimeter ||
+            (type_before[q1] != bs && type_before[q2] != bs))
+            continue;
+        // Nor is a gap left inside a network, between two of its patches.
+        if (mNetworkRow[q1] && mNetworkRow[q2])
+            continue;
         std::vector<gp_Pnt> pts;
-        pts.reserve(flat_pts.size());
-        for (const detail::PatchVec& q : flat_pts)
-            pts.emplace_back(q[0], q[1], q[2]);
-        fc_row(row_info, r).mTried = true;
+        std::vector<std::array<std::size_t, 3>> tris;
+        std::vector<detail::PatchVec> flat;
+        PatchMesh(r, pts, tris, flat);
         try {
-            FcRowInfo info;
-            info.mEscalations = fc_row(row_info, r).mEscalations;
-            FcHandle<Geom_Surface> s = fc_freeform(pts, tris, tol, rOptions.mFreeformDegree,
-                                                   rOptions.mFreeformMaxControl, &info);
-            if (s.IsNull() && rOptions.mFreeformGeneral) {
-                // The general freeform face, only where the plane and the
-                // unrolled cylinder fall short, so every earlier face stays;
-                // outside the legacy mode, the adaptive one (v17.12.0).
-                const bool adaptive = rOptions.mFreeformMode != FitCadFreeformMode::Legacy;
-                std::int64_t refinements = 0;
-                std::size_t poles = 0;
-                if (adaptive) {
-                    const std::int64_t escalated = info.mEscalations;
-                    info = FcRowInfo{};
-                    info.mEscalations = escalated;
-                    s = fc_freeform_adaptive(pts, tris, tol, rOptions, info);
-                } else {
-                    s = fc_freeform_general(pts, tris, tol, rOptions, refinements, poles, &info);
-                }
-                if (!s.IsNull()) {
-                    feature.resize(skin.mPatches.size(), 0);
-                    feature[r] = static_cast<std::uint8_t>(feature[r] |
-                                                           (adaptive ? kFcAdaptive : kFcGeneral));
-                    general_refinements.resize(skin.mPatches.size(), 0);
-                    general_poles.resize(skin.mPatches.size(), 0);
-                    general_refinements[r] = refinements;
-                    general_poles[r] = static_cast<std::int64_t>(poles);
-                } else if (general_depth[r] < rOptions.mMaxFreeformSplits && tris.size() >= 32) {
-                    // Halve it along its normals' spread and fit the halves;
-                    // outside the legacy mode, a patch that is not a disc is
-                    // first cut along its topology into discs.
-                    std::size_t num_pieces = 0;
-                    std::vector<std::int64_t> piece;
-                    const std::uint8_t cuts = r < early_cut.size() ? early_cut[r] : 0;
-                    bool cut_here = false;
-                    if (adaptive && cuts < rOptions.mResegmentRounds) {
-                        // Across sharp edges, cut along them first (at most
-                        // `mResegmentRounds` times in its line: the
-                        // re-segmentation rung); the pieces keep the halvings
-                        // left.
-                        num_pieces =
-                            detail::native_resegment_pieces(fc, facets_of[r], tri_facet, piece);
-                        if (num_pieces > 0) {
-                            cut_here = true;
-                            ++result.mNumResegmented;
-                        }
-                    }
-                    if (adaptive && num_pieces < 2)
-                        piece = detail::patch_split_to_discs(flat_pts, tris, kFcTileMinTriangles,
-                                                             num_pieces);
-                    if (num_pieces < 2)
-                        piece = detail::patch_bisect(flat_pts, tris, num_pieces);
-                    if (num_pieces >= 2) {
-                        // A facet goes with its first triangle's piece.
-                        std::vector<std::vector<std::size_t>> piece_facets(num_pieces);
-                        for (std::size_t tt = 0; tt < tris.size(); ++tt) {
-                            if (tt > 0 && tri_facet[tt] == tri_facet[tt - 1])
-                                continue;
-                            piece_facets[static_cast<std::size_t>(piece[tt])].push_back(
-                                tri_facet[tt]);
-                        }
-                        log::debug(
-                            "fit_cad: patch {} has no general freeform face; halved "
-                            "into {} piece(s)",
-                            skin.mPatches[r].mLabel, num_pieces);
-                        facets_of[r].clear();
-                        // The split is a rung of the ladder its pieces inherit.
-                        const std::int64_t escalations = info.mEscalations + (adaptive ? 1 : 0);
-                        for (std::vector<std::size_t>& pf : piece_facets) {
-                            FcPatch np;
-                            np.mLabel = next_label++;
-                            np.mType = 0;
-                            np.mParams.fill(std::numeric_limits<double>::quiet_NaN());
-                            np.mTolerance = skin.mPatches[r].mTolerance;
-                            const std::int64_t row =
-                                static_cast<std::int64_t>(skin.mPatches.size());
-                            for (std::size_t f : pf)
-                                skin.mRow[f] = row;
-                            skin.mPatches.push_back(np);
-                            facets_of.push_back(std::move(pf));
-                            surface.emplace_back();
-                            analytic.push_back(0);
-                            is_piece.push_back(1);
-                            // A piece is as deep in tiles as its parent (the
-                            // depth was missing here before v17.12.0).
-                            tile_depth.push_back(tile_depth[r]);
-                            general_depth.push_back(general_depth[r] + (cut_here ? 0 : 1));
-                            early_cut.resize(static_cast<std::size_t>(row) + 1, 0);
-                            early_cut[static_cast<std::size_t>(row)] =
-                                static_cast<std::uint8_t>(cuts + (cut_here ? 1 : 0));
-                            fc_row(row_info, static_cast<std::size_t>(row)).mEscalations =
-                                escalations;
-                        }
-                        result.mNumSplitPatches += static_cast<std::int64_t>(num_pieces);
-                        continue;
-                    }
-                }
-            }
-            info.mTried = true;
-            fc_row(row_info, r) = info;
-            if (s.IsNull()) {
-                if (!rOptions.mFreeformSplit)
-                    continue;
-
-                // A patch that folds over both flattenings is split into
-                // pieces one of them parametrises; one that flattens, or a
-                // piece, but that no single B-spline follows within the
-                // tolerance is halved across its longest extent, and each half
-                // is tried in turn, to a depth: a tile.
-                std::size_t num_pieces = 0;
-                std::vector<std::int64_t> piece;
-                std::uint8_t piece_depth = tile_depth[r];
-                const bool folds = !is_piece[r] && !detail::patch_flattenable(flat_pts, tris);
-                if (folds) {
-                    piece = detail::patch_split_until_flat(flat_pts, tris, {}, num_pieces);
-                } else if (rOptions.mFreeformGeneral && tile_depth[r] < kFcTileMaxDepth) {
-                    piece = detail::patch_bisect(flat_pts, tris, kFcTileMinTriangles, num_pieces);
-                    piece_depth = static_cast<std::uint8_t>(tile_depth[r] + 1);
-                }
-                if (num_pieces == 0)
-                    continue;
-                // A facet goes with its first triangle's piece.
-                std::vector<std::vector<std::size_t>> piece_facets(num_pieces);
-                std::vector<std::size_t> kept;
-                for (std::size_t t = 0; t < tris.size(); ++t) {
-                    if (t > 0 && tri_facet[t] == tri_facet[t - 1])
-                        continue;
-                    if (piece[t] >= 0)
-                        piece_facets[static_cast<std::size_t>(piece[t])].push_back(tri_facet[t]);
-                    else
-                        kept.push_back(tri_facet[t]);
-                }
-                log::debug("fit_cad: patch {} {}; split into {} piece(s), {} facet(s) left",
-                           skin.mPatches[r].mLabel,
-                           folds ? "folds over every flattening"
-                                 : "has no single B-spline within the tolerance",
-                           num_pieces, kept.size());
-                facets_of[r] = std::move(kept);
-                // What the pieces leave behind is under their size floor.
-                fc_row(row_info, r).mReason =
-                    static_cast<std::uint8_t>(FitCadDemotionReason::TooSmall);
-                for (std::vector<std::size_t>& pf : piece_facets) {
-                    FcPatch np;
-                    np.mLabel = next_label++;
-                    np.mType = 0;
-                    np.mParams.fill(std::numeric_limits<double>::quiet_NaN());
-                    np.mTolerance = skin.mPatches[r].mTolerance;
-                    const std::int64_t row = static_cast<std::int64_t>(skin.mPatches.size());
-                    for (std::size_t f : pf)
-                        skin.mRow[f] = row;
-                    skin.mPatches.push_back(np);
-                    facets_of.push_back(std::move(pf));
-                    surface.emplace_back();
-                    analytic.push_back(0);
-                    is_piece.push_back(1);
-                    tile_depth.push_back(piece_depth);
-                    general_depth.push_back(general_depth[r]);
-                }
-                result.mNumSplitPatches += static_cast<std::int64_t>(num_pieces);
+            const detail::ClosestPoint s1 = fc_closest(before[q1]);
+            const detail::ClosestPoint s2 = fc_closest(before[q2]);
+            const detail::RollingBallFit rb =
+                detail::rolling_ball_fit(flat, tris, s1, s2, 0.5 * mTol, mSkin.mScale, mTol);
+            if (!rb.mOk) {
+                log::debug("fit_cad: patch {} is no rolling-ball blend", mSkin.mPatches[r].mLabel);
                 continue;
             }
-            const std::size_t step = std::max<std::size_t>(1, facets_of[r].size() / 64);
-            double agree = 0.0;
-            for (std::size_t i = 0; i < facets_of[r].size(); i += step) {
-                const std::size_t f = facets_of[r][i];
-                gp_XYZ c(0.0, 0.0, 0.0);
-                for (std::int64_t k = fc.mStart[f]; k < fc.mStart[f + 1]; ++k)
-                    c += fc_point(fc.mXyz, fc.mNodes[static_cast<std::size_t>(k)]).XYZ();
-                c /= static_cast<double>(fc.mStart[f + 1] - fc.mStart[f]);
-                const gp_Vec nrm = fc_normal_at(s, gp_Pnt(c));
-                agree += nrm.X() * fc.mNormals[f * 3] + nrm.Y() * fc.mNormals[f * 3 + 1] +
-                         nrm.Z() * fc.mNormals[f * 3 + 2];
+            FcHandle<Geom_Surface> fs = fc_rolling_ball_surface(rb, s1, s2, mTol, mSkin.mScale);
+            if (fs.IsNull() || !fc_surface_fits(fs, pts, tris, mTol, true, true)) {
+                log::debug("fit_cad: patch {}: the blend {}", mSkin.mPatches[r].mLabel,
+                           fs.IsNull() ? "has no cross-section" : "strays from it");
+                continue;
             }
-            if (agree < 0.0)
-                s = s->UReversed();
-            surface[r] = s;
-            analytic[r] = 1;
-            skin.mPatches[r].mType = static_cast<std::int32_t>(kFitCadBsplineType);
-            skin.mPatches[r].mAccepted = true;
+            Accept(r, fs, kFitCadFilletType,
+                   static_cast<std::uint8_t>(kFcBlend | (rb.mVariable ? kFcVariable : 0)));
+            log::debug("fit_cad: patch {} is a blend of radius {} to {}", mSkin.mPatches[r].mLabel,
+                       rb.mRadius.At(0.0), rb.mRadius.At(rb.mLength));
         } catch (const Standard_Failure& rErr) {
-            log::debug("fit_cad: no freeform face for patch {}: {}", skin.mPatches[r].mLabel,
+            log::debug("fit_cad: no blend face for patch {}: {}", mSkin.mPatches[r].mLabel,
                        rErr.GetMessageString());
         }
     }
-    if (rOptions.mFreeform && rOptions.mFreeformMode == FitCadFreeformMode::Auto) {
-        const std::vector<std::size_t> rows = freeform_rows(true);
-        network_tried.resize(skin.mPatches.size(), 0);
-        for (std::size_t r : rows)
-            network_tried[r] = 1;
-        // A patch of the network that misses is a cleaner piece than the
-        // tile it came from: fitted as an adaptive face, or halved, first.
-        if (!rows.empty())
-            for (std::size_t r : occt_network(rows, true))
-                refit_or_halve(r);
-    }
-    // What the adaptive faces and the network leave as facets is re-segmented
-    // and fitted again; a piece that fails is cut again, up to the rounds.
-    if (rOptions.mFreeform && rOptions.mFreeformMode != FitCadFreeformMode::Legacy)
-        for (const std::size_t r0 : freeform_rows(true))
-            for (std::vector<std::size_t> todo{r0}; !todo.empty();) {
-                const std::size_t r = todo.back();
-                todo.pop_back();
-                if (analytic[r] || (r < network_row.size() && network_row[r]))
-                    continue;
-                const std::size_t from = skin.mPatches.size();
-                if (resegment_and_refit(r))
-                    for (std::size_t q = skin.mPatches.size(); q-- > from;)
-                        todo.push_back(q);
-            }
-    m = skin.mPatches.size();
-    if (num_freeform_tried > 0)
-        log::debug("fit_cad: {} patch(es) tried as freeform B-spline faces", num_freeform_tried);
-    feature.resize(m, 0);
-    network_row.resize(m, 0);
-    network_tried.resize(m, 0);
+}
 
-    // Blends (roadmap 6.3.1): a patch between two fitted faces, one of them a
-    // freeform B-spline, tried as a rolling-ball blend of constant or varying
-    // radius. The neighbours are taken as the freeform stage left them, so
-    // the result does not depend on the order the patches are tried in.
-    if (rOptions.mFillets) {
-        const std::vector<FcHandle<Geom_Surface>> before = surface;
-        const std::vector<std::uint8_t> analytic_before = analytic;
-        std::vector<std::int32_t> type_before(m);
-        for (std::size_t r = 0; r < m; ++r)
-            type_before[r] = skin.mPatches[r].mType;
-        auto fitted = [&](std::size_t Q) {
-            return analytic_before[Q] &&
-                   ((type_before[Q] >= 1 &&
-                     type_before[Q] <= static_cast<std::int32_t>(kFitCadBsplineType)) ||
-                    type_before[Q] == kFitCadExtrusionType ||
-                    type_before[Q] == kFitCadRevolutionType);
+// Vertex blends (roadmap 6.3.1): a patch no primitive explains (or only
+// a freeform face does) whose boundary is one loop around three or more
+// fitted faces, meeting each along one run without a crease -- the
+// corner where blends meet, set back from each other -- tried as a plate
+// surface tangent to every one of them. A neighbour at a crease (a cap,
+// a wall the patch merely ends at) rules it out, so a freeform face
+// between such faces is left as it was.
+void FcRun::FitVertexBlends() {
+    if (!mrOptions.mFillets)
+        return;
+    const double crease = std::cos(20.0 * kFcPi / 180.0);
+    for (std::size_t r = 0; r < mNumRows; ++r) {
+        const bool finite = ParamsFinite(r);
+        const std::int32_t type = mSkin.mPatches[r].mType;
+        const bool freeform = mAnalytic[r] && type == static_cast<std::int32_t>(kFitCadBsplineType);
+        const bool unexplained = !mAnalytic[r] && !(type >= 1 && type <= 5 && finite);
+        // A network patch is a face of its own network, not a blend.
+        if (mFacetsOf[r].empty() || (!freeform && !unexplained) ||
+            (r < mNetworkRow.size() && mNetworkRow[r]))
+            continue;
+        std::vector<gp_Pnt> pts;
+        std::vector<std::array<std::size_t, 3>> tris;
+        std::vector<detail::PatchVec> flat;
+        PatchMesh(r, pts, tris, flat);
+        const std::vector<std::int64_t> global = PatchGlobals(r);
+        if (global.size() != pts.size())
+            continue;
+        bool creased = false;
+        auto across = [&](std::size_t A, std::size_t B) -> std::int64_t {
+            std::int64_t mine = -1, theirs = -1;
+            const std::int64_t row = RowAcross(r, global[A], global[B], &mine, &theirs);
+            if (mine >= 0 && theirs >= 0) {
+                const std::size_t a = static_cast<std::size_t>(mine) * 3;
+                const std::size_t b = static_cast<std::size_t>(theirs) * 3;
+                const double c = mrFacets.mNormals[a] * mrFacets.mNormals[b] +
+                                 mrFacets.mNormals[a + 1] * mrFacets.mNormals[b + 1] +
+                                 mrFacets.mNormals[a + 2] * mrFacets.mNormals[b + 2];
+                creased = creased || c < crease;
+            }
+            return row;
         };
-        for (std::size_t r = 0; r < m; ++r) {
-            bool finite = true;
-            for (double x : skin.mPatches[r].mParams)
-                finite = finite && std::isfinite(x);
-            const std::int32_t type = type_before[r];
-            const bool freeform =
-                analytic_before[r] && type == static_cast<std::int32_t>(kFitCadBsplineType);
-            const bool unexplained = !analytic_before[r] && !(type >= 1 && type <= 5 && finite);
-            // A network patch is a face of its own network, not a blend.
-            if (facets_of[r].empty() || (!freeform && !unexplained) || network_row[r])
+        const detail::VertexBlendBoundary vb = detail::vertex_blend_boundary(tris, across);
+        if (!vb.mOk || creased)
+            continue;
+        bool fitted_all = true;
+        for (std::int64_t q : vb.mNeighbours)
+            fitted_all = fitted_all && mAnalytic[static_cast<std::size_t>(q)] &&
+                         !mSurfaces[static_cast<std::size_t>(q)].IsNull();
+        if (!fitted_all)
+            continue;
+        try {
+            std::vector<std::uint8_t> on_loop(pts.size(), 0);
+            for (std::size_t v : vb.mLoop)
+                on_loop[v] = 1;
+            FcHandle<Geom_Surface> vs =
+                fc_vertex_blend_surface(pts, vb.mLoop, vb.mAcross, on_loop, mSurfaces, mTol);
+            if (vs.IsNull() || !fc_surface_fits(vs, pts, tris, mTol, true, true)) {
+                log::debug("fit_cad: patch {}: the vertex blend {}", mSkin.mPatches[r].mLabel,
+                           vs.IsNull() ? "has no plate" : "strays from it");
                 continue;
-            double perimeter = 0.0;
-            const std::vector<std::pair<double, std::int64_t>> by_length = neighbours(r, perimeter);
-            if (by_length.size() < 2)
-                continue;
-            const std::size_t q1 = static_cast<std::size_t>(by_length[0].second);
-            const std::size_t q2 = static_cast<std::size_t>(by_length[1].second);
-            const double along = -(by_length[0].first + by_length[1].first);
-            const std::int32_t bs = static_cast<std::int32_t>(kFitCadBsplineType);
-            if (!fitted(q1) || !fitted(q2) || along < 0.6 * perimeter ||
-                (type_before[q1] != bs && type_before[q2] != bs))
-                continue;
-            // Nor is a gap left inside a network, between two of its patches.
-            if (network_row[q1] && network_row[q2])
-                continue;
-            std::vector<gp_Pnt> pts;
-            std::vector<std::array<std::size_t, 3>> tris;
-            std::vector<detail::PatchVec> flat;
-            patch_mesh(r, pts, tris, flat);
-            try {
-                const detail::ClosestPoint s1 = fc_closest(before[q1]);
-                const detail::ClosestPoint s2 = fc_closest(before[q2]);
-                const detail::RollingBallFit rb =
-                    detail::rolling_ball_fit(flat, tris, s1, s2, 0.5 * tol, skin.mScale, tol);
-                if (!rb.mOk) {
-                    log::debug("fit_cad: patch {} is no rolling-ball blend",
-                               skin.mPatches[r].mLabel);
+            }
+            // Tangent to every neighbour along the loop, within 3 degrees.
+            bool tangent = true;
+            const double tol_angle = std::cos(3.0 * kFcPi / 180.0);
+            for (std::size_t i = 0; i < vb.mLoop.size() && tangent; ++i) {
+                const gp_Vec a = fc_normal_at(vs, pts[vb.mLoop[i]]);
+                const gp_Vec b = fc_normal_at(mSurfaces[static_cast<std::size_t>(vb.mAcross[i])],
+                                              pts[vb.mLoop[i]]);
+                if (a.Magnitude() <= 0.0 || b.Magnitude() <= 0.0)
                     continue;
+                tangent = std::fabs(a.Dot(b)) >= tol_angle * a.Magnitude() * b.Magnitude();
+            }
+            if (!tangent) {
+                log::debug(
+                    "fit_cad: patch {}: the vertex blend is not tangent to its "
+                    "neighbours",
+                    mSkin.mPatches[r].mLabel);
+                continue;
+            }
+            Accept(r, vs, kFitCadVertexBlendType, 0);
+            log::debug("fit_cad: patch {} is a vertex blend among {} faces",
+                       mSkin.mPatches[r].mLabel, vb.mNeighbours.size());
+        } catch (const Standard_Failure& rErr) {
+            log::debug("fit_cad: no vertex blend for patch {}: {}", mSkin.mPatches[r].mLabel,
+                       rErr.GetMessageString());
+        }
+    }
+}
+
+}  // namespace meshioplusplus::detail::fco_detail
+
+#endif  // MESHIOPLUSPLUS_HAS_OCCT
+// ===== end src/cpp/providers/occt/fit_cad_occt_primitives.cpp =====
+// ===== begin src/cpp/providers/occt/fit_cad_occt_topology.cpp =====
+#ifdef MESHIOPLUSPLUS_HAS_OCCT
+
+// System includes
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <map>
+#include <numeric>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+#include "detail/closed_facets.hpp"
+#include "detail/feature_fit.hpp"
+#include "detail/patch_flatten.hpp"
+#include "detail/primitive_geom.hpp"
+#include "detail/step_brep.hpp"
+
+// External includes (OpenCASCADE)
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_Sewing.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepCheck_ListOfStatus.hxx>
+#include <BRepCheck_Result.hxx>
+#include <BRepGProp.hxx>
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepTools.hxx>
+#include <BRepTools_History.hxx>
+#include <BRep_Builder.hxx>
+#include <BRep_Tool.hxx>
+#include <GProp_GProps.hxx>
+#include <Geom2dAPI_Interpolate.hxx>
+#include <Geom2d_BSplineCurve.hxx>
+#include <GeomAPI_IntSS.hxx>
+#include <GeomAPI_PointsToBSpline.hxx>
+#include <GeomAPI_ProjectPointOnCurve.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <GeomAbs_Shape.hxx>
+#include <GeomLib.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <Geom_BoundedSurface.hxx>
+#include <Geom_Curve.hxx>
+#include <Geom_Plane.hxx>
+#include <Geom_Surface.hxx>
+#include <Geom_TrimmedCurve.hxx>
+#include <Precision.hxx>
+#include <ShapeFix_Face.hxx>
+#include <ShapeFix_Solid.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
+#include <Standard_Failure.hxx>
+#include <Standard_Version.hxx>
+#include <TColgp_Array1OfPnt.hxx>
+#include <TopAbs_ShapeEnum.hxx>
+#include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopLoc_Location.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopTools_ListOfShape.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
+#include <TopoDS_Edge.hxx>
+#include <TopoDS_Face.hxx>
+#include <TopoDS_Iterator.hxx>
+#include <TopoDS_Shell.hxx>
+#include <TopoDS_Solid.hxx>
+#include <TopoDS_Vertex.hxx>
+#include <TopoDS_Wire.hxx>
+#include <gp_Pln.hxx>
+#include <gp_Pnt.hxx>
+#include <gp_Pnt2d.hxx>
+#if OCC_VERSION_MAJOR < 8
+#include <TColStd_HArray1OfReal.hxx>
+#include <TColgp_HArray1OfPnt2d.hxx>
+#else
+#include <NCollection_HArray1.hxx>
+#endif
+
+namespace meshioplusplus::detail::fco_detail {
+
+namespace {
+
+// OpenCASCADE 8.0 deprecates the HArray classes in favour of NCollection_HArray1.
+#if OCC_VERSION_MAJOR < 8
+using FcPnt2dArray = TColgp_HArray1OfPnt2d;
+using FcRealArray = TColStd_HArray1OfReal;
+#else
+using FcPnt2dArray = NCollection_HArray1<gp_Pnt2d>;
+using FcRealArray = NCollection_HArray1<double>;
+#endif
+
+// Give every edge of @p rWires a parameter-space curve on @p rFace that is
+// continuous around each loop and across loops, in one period window. Left to
+// itself, ShapeFix projects each edge into the surface's own [0, 2 pi) window,
+// so a loop running along a seam (a cylinder's boundary through its u = 0
+// line, a fillet's tangent circle on a torus's v = 0 equator) comes out in
+// pieces a period apart, and the missing-seam repair then drops a whole wire.
+void fc_set_pcurves(const TopoDS_Face& rFace, const std::vector<TopoDS_Wire>& rWires,
+                    const FcHandle<Geom_Surface>& rS, double Tol) {
+    const double uper = rS->IsUPeriodic() ? rS->UPeriod() : 0.0;
+    const double vper = rS->IsVPeriodic() ? rS->VPeriod() : 0.0;
+    auto nearest_copy = [](double X, double Ref, double Per) {
+        return Per > 0.0 ? X + Per * std::round((Ref - X) / Per) : X;
+    };
+    constexpr int kSamples = 33;
+    BRep_Builder builder;
+    bool have_prev = false;
+    double pu = 0.0, pv = 0.0;
+    for (const TopoDS_Wire& w : rWires)
+        for (TopoDS_Iterator it(w); it.More(); it.Next()) {
+            const TopoDS_Edge e = TopoDS::Edge(it.Value());
+            double a = 0.0, b = 0.0;
+            const FcHandle<Geom_Curve> c = BRep_Tool::Curve(e, a, b);
+            if (c.IsNull())
+                throw Standard_Failure("an edge has no 3-D curve");
+            const bool rev = e.Orientation() == TopAbs_REVERSED;
+            std::vector<gp_Pnt2d> uv(kSamples);
+            for (int k = 0; k < kSamples; ++k) {
+                const int j = rev ? kSamples - 1 - k : k;  // walk in loop order
+                const double t = a + (b - a) * j / (kSamples - 1);
+                GeomAPI_ProjectPointOnSurf proj(c->Value(t), rS);
+                if (!proj.IsDone() || proj.NbPoints() == 0)
+                    throw Standard_Failure("an edge does not project onto its face");
+                double u = 0.0, v = 0.0;
+                proj.LowerDistanceParameters(u, v);
+                if (have_prev) {
+                    u = nearest_copy(u, pu, uper);
+                    v = nearest_copy(v, pv, vper);
                 }
-                FcHandle<Geom_Surface> fs = fc_rolling_ball_surface(rb, s1, s2, tol, skin.mScale);
-                if (fs.IsNull() || !fc_surface_fits(fs, pts, tris, tol, true, true)) {
-                    log::debug("fit_cad: patch {}: the blend {}", skin.mPatches[r].mLabel,
-                               fs.IsNull() ? "has no cross-section" : "strays from it");
+                pu = u;
+                pv = v;
+                have_prev = true;
+                uv[static_cast<std::size_t>(j)] = gp_Pnt2d(u, v);
+            }
+            FcHandle<FcPnt2dArray> pts = new FcPnt2dArray(1, kSamples);
+            FcHandle<FcRealArray> par = new FcRealArray(1, kSamples);
+            for (int k = 0; k < kSamples; ++k) {
+                pts->SetValue(k + 1, uv[static_cast<std::size_t>(k)]);
+                par->SetValue(k + 1, a + (b - a) * k / (kSamples - 1));
+            }
+            Geom2dAPI_Interpolate interp(pts, par, Standard_False, 1e-12);
+            interp.Perform();
+            if (!interp.IsDone())
+                throw Standard_Failure("no parameter-space curve through an edge");
+            builder.UpdateEdge(e, interp.Curve(), rFace,
+                               std::max(BRep_Tool::Tolerance(e), 1e-3 * Tol));
+        }
+}
+
+// The B-rep check's complaints about @p rShape and its sub-shapes, for the
+// debug log; empty when it is valid.
+std::string fc_check_report(const TopoDS_Shape& rShape) {
+    BRepCheck_Analyzer check(rShape);
+    if (check.IsValid())
+        return {};
+    std::string out;
+    for (TopAbs_ShapeEnum kind : {TopAbs_FACE, TopAbs_WIRE, TopAbs_EDGE, TopAbs_VERTEX})
+        for (TopExp_Explorer ex(rShape, kind); ex.More(); ex.Next()) {
+            const FcHandle<BRepCheck_Result> res = check.Result(ex.Current());
+            if (res.IsNull())
+                continue;
+            for (BRepCheck_ListIteratorOfListOfStatus it(res->Status()); it.More(); it.Next())
+                if (it.Value() != BRepCheck_NoError)
+                    out += " " + std::to_string(static_cast<int>(kind)) + ":" +
+                           std::to_string(static_cast<int>(it.Value()));
+        }
+    return out;
+}
+
+// A chain of patch-boundary mesh edges between two vertices that become B-rep
+// vertices, with the two groups on either side.
+struct FcChain {
+    std::vector<std::int64_t> mVerts;
+    std::int64_t mGroupFwd = -1;  // the group whose facets walk mVerts forwards
+    std::int64_t mGroupBwd = -1;
+    TopoDS_Edge mEdge;
+    bool mFromStart = true;  // the edge's first vertex is mVerts.front()
+    bool mOk = false;
+};
+
+// What one build reads.
+struct FcBuildInput {
+    const FcSkin& mrSkin;
+    const std::vector<FcHandle<Geom_Surface>>& mrSurfaces;
+    const std::vector<std::uint8_t>& mrAnalytic;
+    const std::vector<std::uint8_t>& mrNoMerge;
+    const FitCadOptions& mrOptions;
+    double mTol;
+    const std::vector<FcHandle<Geom_Surface>>* mpExtended;
+    const std::vector<detail::StepEdgeCurve>* mpNetworkCurves;
+    const std::vector<std::uint8_t>* mpNetworkRow;
+};
+
+// One build of the solid for one choice of analytic patches. A group is a
+// patch row (below `mNumPatches`) or a coplanar facet group
+// (`mNumPatches` + its seed facet).
+class FcBuilder {
+public:
+    explicit FcBuilder(const FcBuildInput& rIn)
+        : mrSkin(rIn.mrSkin),
+          mrFacets(rIn.mrSkin.mFacets),
+          mrXyz(rIn.mrSkin.mFacets.mXyz),
+          mrSurface(rIn.mrSurfaces),
+          mrAnalytic(rIn.mrAnalytic),
+          mrNoMerge(rIn.mrNoMerge),
+          mrOptions(rIn.mrOptions),
+          mTol(rIn.mTol),
+          mFreeformApprox(rIn.mrOptions.mFreeformMode != FitCadFreeformMode::Legacy),
+          mpExtended(rIn.mpExtended),
+          mpNetworkCurves(rIn.mpNetworkCurves),
+          mpNetworkRow(rIn.mpNetworkRow),
+          mNumFacets(mrFacets.NumFacets()),
+          mNumPatches(static_cast<std::int64_t>(mrSkin.mPatches.size())),
+          mNumPoints(mrXyz.size() / 3),
+          mFlatGroup(mNumFacets, -1),
+          mCurveAt(rIn.mpNetworkCurves) {
+        mOut.mBadRow.assign(mrSkin.mPatches.size(), 0);
+    }
+
+    FcBuild Build();
+
+private:
+    std::int64_t GroupOf(std::size_t F) const;
+    bool IsAnalytic(std::int64_t G) const { return G >= 0 && G < mNumPatches; }
+    void MarkBad(std::int64_t G, FitCadDemotionReason Why, const char* pWhy);
+    bool AnyBad() const;
+    void GroupFlatFacets();
+    void FindChains();
+    std::vector<std::int64_t> GroupsAt(std::int64_t V) const;
+    bool SnapVertex(std::int64_t V, const gp_Pnt& rP,
+                    const std::vector<FcHandle<Geom_Surface>>& rSurfaces, double VertexTol);
+    void PlaceVertices();
+    void FitVertex(const TopoDS_Vertex& rV, const gp_Pnt& rOn);
+    bool NetworkGroup(std::int64_t G) const;
+    bool Swept(std::int64_t G) const;
+    bool WantsExactEdge(const FcChain& rC) const;
+    bool NetworkEdge(FcChain& rC);
+    void FacetEdge(FcChain& rC);
+    bool ExactEdge(FcChain& rC, const std::vector<gp_Pnt>& rPts);
+    bool TrimBranch(FcChain& rC, const std::vector<gp_Pnt>& rPts,
+                    const FcHandle<Geom_Curve>& rCurve, bool Extended);
+    void ApproximateEdge(FcChain& rC, const std::vector<gp_Pnt>& rPts);
+    void MakeEdges();
+    std::int64_t Walker(std::int64_t U, std::int64_t V) const;
+    std::int64_t FanNext(std::int64_t G, std::int64_t X, std::int64_t V) const;
+    bool LinkWires(std::int64_t G, const std::vector<std::pair<std::size_t, bool>>& rUses,
+                   std::vector<TopoDS_Wire>& rWires);
+    void MakeAnalyticFace(std::int64_t G, const std::vector<TopoDS_Wire>& rWires);
+    void MakeFlatFace(std::int64_t G, const std::vector<TopoDS_Wire>& rWires);
+    void MakeFaces();
+    void MakeUnboundedFaces();
+    std::int64_t FaceGroup(const TopoDS_Shape& rFace) const;
+    void BlameSewing(BRepBuilderAPI_Sewing& rSew);
+    bool Sew();
+    void MakeSolids();
+    void Merge();
+    std::int64_t NearestGroup(const TopoDS_Face& rFace) const;
+    void NameFaces();
+    void Check();
+
+    const FcSkin& mrSkin;
+    const detail::ClosedFacets& mrFacets;
+    const std::vector<double>& mrXyz;
+    const std::vector<FcHandle<Geom_Surface>>& mrSurface;
+    const std::vector<std::uint8_t>& mrAnalytic;
+    const std::vector<std::uint8_t>& mrNoMerge;
+    const FitCadOptions& mrOptions;
+    double mTol;
+    bool mFreeformApprox;
+    const std::vector<FcHandle<Geom_Surface>>* mpExtended;
+    const std::vector<detail::StepEdgeCurve>* mpNetworkCurves;
+    const std::vector<std::uint8_t>* mpNetworkRow;
+    std::size_t mNumFacets;
+    std::int64_t mNumPatches;
+    std::size_t mNumPoints;
+
+    FcBuild mOut;
+    BRep_Builder mBuilder;
+    std::vector<std::int64_t> mFlatGroup;  // per facet: its coplanar group, or -1
+    // The groups around every point (sorted pairs, and each point's start),
+    // and whether a facet group is among them.
+    std::vector<std::pair<std::int64_t, std::int64_t>> mPointGroups;
+    std::vector<std::int64_t> mPointGroupStart;
+    std::vector<std::uint8_t> mTouchesFacet;
+    std::vector<FcChain> mChains;
+    std::unordered_map<std::int64_t, TopoDS_Vertex> mVertex;
+    // The patch networks' shared curves, by the mesh edges they run along
+    // (v17.12.0): the edge between two network patches is a piece of one.
+    detail::StepCurveIndex mCurveAt;
+    std::vector<std::pair<TopoDS_Face, std::int64_t>> mFaces;  // with their group
+    TopoDS_Shape mSewed;
+    std::unordered_map<const void*, std::int64_t> mGroupOfFace;
+    std::vector<TopoDS_Solid> mSolids;
+    std::unordered_map<const void*, std::int64_t> mMergedGroup;
+    bool mMerged = false;
+};
+
+// The facets outside every analytic face, gathered into edge-connected
+// coplanar groups -- largest facet first, every corner within 1e-6 of the
+// skin's diagonal of that facet's plane -- each one planar face named
+// `np + its seed facet`, so a demoted or unexplained flat patch is one
+// polygon (holes and all), not a face per triangle.
+void FcBuilder::GroupFlatFacets() {
+    auto analytic_facet = [&](std::size_t F) {
+        const std::int64_t r = mrSkin.mRow[F];
+        return r >= 0 && mrAnalytic[static_cast<std::size_t>(r)];
+    };
+    std::vector<double> area(mNumFacets, 0.0);
+    for (std::size_t f = 0; f < mNumFacets; ++f) {
+        const std::int64_t b = mrFacets.mStart[f], n = mrFacets.mStart[f + 1] - b;
+        gp_XYZ twice(0.0, 0.0, 0.0);
+        for (std::int64_t k = 0; k < n; ++k)
+            twice +=
+                fc_point(mrXyz, mrFacets.mNodes[static_cast<std::size_t>(b + k)])
+                    .XYZ()
+                    .Crossed(
+                        fc_point(mrXyz, mrFacets.mNodes[static_cast<std::size_t>(b + (k + 1) % n)])
+                            .XYZ());
+        area[f] = 0.5 * twice.Modulus();
+    }
+    std::vector<std::size_t> order(mNumFacets);
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::stable_sort(order.begin(), order.end(),
+                     [&](std::size_t A, std::size_t B) { return area[A] > area[B]; });
+    const double eps = 1e-6 * mrSkin.mScale;
+    std::vector<std::size_t> queue;
+    for (std::size_t seed : order) {
+        if (mFlatGroup[seed] != -1 || analytic_facet(seed))
+            continue;
+        const std::int64_t id = mNumPatches + static_cast<std::int64_t>(seed);
+        if (mrNoMerge[seed]) {
+            mFlatGroup[seed] = id;
+            continue;
+        }
+        const gp_XYZ p0 =
+            fc_point(mrXyz, mrFacets.mNodes[static_cast<std::size_t>(mrFacets.mStart[seed])]).XYZ();
+        const gp_XYZ n0(mrFacets.mNormals[seed * 3], mrFacets.mNormals[seed * 3 + 1],
+                        mrFacets.mNormals[seed * 3 + 2]);
+        mFlatGroup[seed] = id;
+        queue.assign(1, seed);
+        for (std::size_t q = 0; q < queue.size(); ++q) {
+            const std::size_t f = queue[q];
+            const std::int64_t b = mrFacets.mStart[f], n = mrFacets.mStart[f + 1] - b;
+            for (std::int64_t k = 0; k < n; ++k) {
+                const std::int64_t u = mrFacets.mNodes[static_cast<std::size_t>(b + k)];
+                const std::int64_t v = mrFacets.mNodes[static_cast<std::size_t>(b + (k + 1) % n)];
+                auto it = mrSkin.mEdgeFacets.find({std::min(u, v), std::max(u, v)});
+                if (it == mrSkin.mEdgeFacets.end())
                     continue;
-                }
-                accept(r, fs, kFitCadFilletType,
-                       static_cast<std::uint8_t>(kFcBlend | (rb.mVariable ? kFcVariable : 0)));
-                log::debug("fit_cad: patch {} is a blend of radius {} to {}",
-                           skin.mPatches[r].mLabel, rb.mRadius.At(0.0), rb.mRadius.At(rb.mLength));
-            } catch (const Standard_Failure& rErr) {
-                log::debug("fit_cad: no blend face for patch {}: {}", skin.mPatches[r].mLabel,
-                           rErr.GetMessageString());
+                const std::int64_t other =
+                    it->second[0] == static_cast<std::int64_t>(f) ? it->second[1] : it->second[0];
+                if (other < 0)
+                    continue;
+                const std::size_t o = static_cast<std::size_t>(other);
+                if (mFlatGroup[o] != -1 || analytic_facet(o) || mrNoMerge[o])
+                    continue;
+                if (gp_XYZ(mrFacets.mNormals[o * 3], mrFacets.mNormals[o * 3 + 1],
+                           mrFacets.mNormals[o * 3 + 2])
+                        .Dot(n0) <= 0.0)
+                    continue;
+                bool flat = true;
+                for (std::int64_t j = mrFacets.mStart[o]; j < mrFacets.mStart[o + 1] && flat; ++j)
+                    flat =
+                        std::fabs(
+                            (fc_point(mrXyz, mrFacets.mNodes[static_cast<std::size_t>(j)]).XYZ() -
+                             p0)
+                                .Dot(n0)) <= eps;
+                if (!flat)
+                    continue;
+                mFlatGroup[o] = id;
+                queue.push_back(o);
             }
         }
     }
+}
 
-    // Vertex blends (roadmap 6.3.1): a patch no primitive explains (or only
-    // a freeform face does) whose boundary is one loop around three or more
-    // fitted faces, meeting each along one run without a crease -- the
-    // corner where blends meet, set back from each other -- tried as a plate
-    // surface tangent to every one of them. A neighbour at a crease (a cap,
-    // a wall the patch merely ends at) rules it out, so a freeform face
-    // between such faces is left as it was.
-    if (rOptions.mFillets) {
-        const double crease = std::cos(20.0 * kFcPi / 180.0);
-        for (std::size_t r = 0; r < m; ++r) {
-            bool finite = true;
-            for (double x : skin.mPatches[r].mParams)
-                finite = finite && std::isfinite(x);
-            const std::int32_t type = skin.mPatches[r].mType;
-            const bool freeform =
-                analytic[r] && type == static_cast<std::int32_t>(kFitCadBsplineType);
-            const bool unexplained = !analytic[r] && !(type >= 1 && type <= 5 && finite);
-            // A network patch is a face of its own network, not a blend.
-            if (facets_of[r].empty() || (!freeform && !unexplained) ||
-                (r < network_row.size() && network_row[r]))
+std::int64_t FcBuilder::GroupOf(std::size_t F) const {
+    const std::int64_t r = mrSkin.mRow[F];
+    return r >= 0 && mrAnalytic[static_cast<std::size_t>(r)] ? r : mFlatGroup[F];
+}
+
+// `mBadRow` holds the first `FitCadDemotionReason` a row is blamed for.
+void FcBuilder::MarkBad(std::int64_t G, FitCadDemotionReason Why, const char* pWhy) {
+    if (!IsAnalytic(G))
+        return;
+    if (!mOut.mBadRow[static_cast<std::size_t>(G)]) {
+        log::debug("fit_cad: demoting patch {}: {}",
+                   mrSkin.mPatches[static_cast<std::size_t>(G)].mLabel, pWhy);
+        mOut.mBadRow[static_cast<std::size_t>(G)] = static_cast<std::uint8_t>(Why);
+    }
+}
+
+void FcBuilder::FindChains() {
+    // The groups around every point, and whether a facet group is among them.
+    mPointGroups.reserve(mrFacets.mNodes.size());
+    for (std::size_t f = 0; f < mNumFacets; ++f)
+        for (std::int64_t k = mrFacets.mStart[f]; k < mrFacets.mStart[f + 1]; ++k)
+            mPointGroups.emplace_back(mrFacets.mNodes[static_cast<std::size_t>(k)], GroupOf(f));
+    std::sort(mPointGroups.begin(), mPointGroups.end());
+    mPointGroups.erase(std::unique(mPointGroups.begin(), mPointGroups.end()), mPointGroups.end());
+    mPointGroupStart.assign(mNumPoints + 1, 0);
+    for (const auto& p : mPointGroups)
+        ++mPointGroupStart[static_cast<std::size_t>(p.first) + 1];
+    for (std::size_t v = 0; v < mNumPoints; ++v)
+        mPointGroupStart[v + 1] += mPointGroupStart[v];
+    mTouchesFacet.assign(mNumPoints, 0);
+    for (const auto& p : mPointGroups)
+        if (!IsAnalytic(p.second))
+            mTouchesFacet[static_cast<std::size_t>(p.first)] = 1;
+
+    // Boundary edges between groups, deterministic: ascending (lo, hi).
+    std::vector<std::pair<std::int64_t, std::int64_t>> bedges;
+    for (const auto& kv : mrSkin.mEdgeFacets) {
+        const std::int64_t ga = GroupOf(static_cast<std::size_t>(kv.second[0]));
+        const std::int64_t gb = GroupOf(static_cast<std::size_t>(kv.second[1]));
+        if (ga != gb)
+            bedges.push_back(kv.first);
+    }
+    std::sort(bedges.begin(), bedges.end());
+    // Chains: from every junction along unvisited boundary edges, then the
+    // closed loops no junction lies on. A chain that closes is split in two.
+    auto add_chain = [&](std::vector<std::int64_t> Verts) {
+        if (Verts.front() == Verts.back()) {
+            const std::size_t mid = Verts.size() / 2;
+            FcChain a, b;
+            a.mVerts.assign(Verts.begin(), Verts.begin() + static_cast<std::ptrdiff_t>(mid) + 1);
+            b.mVerts.assign(Verts.begin() + static_cast<std::ptrdiff_t>(mid), Verts.end());
+            mChains.push_back(std::move(a));
+            mChains.push_back(std::move(b));
+        } else {
+            FcChain c;
+            c.mVerts = std::move(Verts);
+            mChains.push_back(std::move(c));
+        }
+    };
+    detail::step_boundary_chains(
+        mNumPoints, bedges,
+        [&](std::int64_t V, std::size_t NumNeighbours) {
+            const std::size_t v = static_cast<std::size_t>(V);
+            return mTouchesFacet[v] || mPointGroupStart[v + 1] - mPointGroupStart[v] >= 3 ||
+                   NumNeighbours != 2;
+        },
+        add_chain);
+
+    // The groups either side of each chain, from the facets of its first edge.
+    for (FcChain& c : mChains) {
+        const std::int64_t u = c.mVerts[0], w = c.mVerts[1];
+        const auto& two = mrSkin.mEdgeFacets.at({std::min(u, w), std::max(u, w)});
+        const std::size_t fwd = static_cast<std::size_t>(u < w ? two[0] : two[1]);
+        const std::size_t bwd = static_cast<std::size_t>(u < w ? two[1] : two[0]);
+        c.mGroupFwd = GroupOf(fwd);
+        c.mGroupBwd = GroupOf(bwd);
+    }
+}
+
+std::vector<std::int64_t> FcBuilder::GroupsAt(std::int64_t V) const {
+    std::vector<std::int64_t> g;
+    const std::size_t v = static_cast<std::size_t>(V);
+    for (std::int64_t k = mPointGroupStart[v]; k < mPointGroupStart[v + 1]; ++k)
+        g.push_back(mPointGroups[static_cast<std::size_t>(k)].second);
+    return g;
+}
+
+// B-rep vertices at the chain ends. A point among analytic faces only is
+// moved onto their surfaces; a point beside a facet keeps the mesh position.
+void FcBuilder::PlaceVertices() {
+    for (const FcChain& c : mChains)
+        for (std::int64_t v : {c.mVerts.front(), c.mVerts.back()}) {
+            if (mVertex.count(v))
                 continue;
-            std::vector<gp_Pnt> pts;
-            std::vector<std::array<std::size_t, 3>> tris;
-            std::vector<detail::PatchVec> flat;
-            patch_mesh(r, pts, tris, flat);
-            const std::vector<std::int64_t> global = patch_globals(r);
-            if (global.size() != pts.size())
-                continue;
-            bool creased = false;
-            auto across = [&](std::size_t A, std::size_t B) -> std::int64_t {
-                std::int64_t mine = -1, theirs = -1;
-                const std::int64_t row = row_across(r, global[A], global[B], &mine, &theirs);
-                if (mine >= 0 && theirs >= 0) {
-                    const std::size_t a = static_cast<std::size_t>(mine) * 3;
-                    const std::size_t b = static_cast<std::size_t>(theirs) * 3;
-                    const double c = fc.mNormals[a] * fc.mNormals[b] +
-                                     fc.mNormals[a + 1] * fc.mNormals[b + 1] +
-                                     fc.mNormals[a + 2] * fc.mNormals[b + 2];
-                    creased = creased || c < crease;
-                }
-                return row;
-            };
-            const detail::VertexBlendBoundary vb = detail::vertex_blend_boundary(tris, across);
-            if (!vb.mOk || creased)
-                continue;
-            bool fitted_all = true;
-            for (std::int64_t q : vb.mNeighbours)
-                fitted_all = fitted_all && analytic[static_cast<std::size_t>(q)] &&
-                             !surface[static_cast<std::size_t>(q)].IsNull();
-            if (!fitted_all)
-                continue;
-            try {
-                std::vector<std::uint8_t> on_loop(pts.size(), 0);
-                for (std::size_t v : vb.mLoop)
-                    on_loop[v] = 1;
-                FcHandle<Geom_Surface> vs =
-                    fc_vertex_blend_surface(pts, vb.mLoop, vb.mAcross, on_loop, surface, tol);
-                if (vs.IsNull() || !fc_surface_fits(vs, pts, tris, tol, true, true)) {
-                    log::debug("fit_cad: patch {}: the vertex blend {}", skin.mPatches[r].mLabel,
-                               vs.IsNull() ? "has no plate" : "strays from it");
-                    continue;
-                }
-                // Tangent to every neighbour along the loop, within 3 degrees.
-                bool tangent = true;
-                const double tol_angle = std::cos(3.0 * kFcPi / 180.0);
-                for (std::size_t i = 0; i < vb.mLoop.size() && tangent; ++i) {
-                    const gp_Vec a = fc_normal_at(vs, pts[vb.mLoop[i]]);
-                    const gp_Vec b = fc_normal_at(surface[static_cast<std::size_t>(vb.mAcross[i])],
-                                                  pts[vb.mLoop[i]]);
-                    if (a.Magnitude() <= 0.0 || b.Magnitude() <= 0.0)
+            gp_Pnt p = fc_point(mrXyz, v);
+            double vtol = Precision::Confusion();
+            if (!mTouchesFacet[static_cast<std::size_t>(v)]) {
+                std::vector<FcHandle<Geom_Surface>> surfs;
+                for (std::int64_t g : GroupsAt(v))
+                    surfs.push_back(mrSurface[static_cast<std::size_t>(g)]);
+                if (mrOptions.mSnapJunctions && surfs.size() >= 2) {
+                    // The least-squares junction point first; the averaged
+                    // projection below when it misses the same acceptance.
+                    std::vector<detail::ClosestPoint> closest;
+                    std::vector<detail::NormalAt> normal;
+                    for (const auto& srf : surfs) {
+                        closest.emplace_back(
+                            [srf](const detail::PatchVec& rX, detail::PatchVec& rFoot) {
+                                gp_Pnt f;
+                                if (!fc_project(srf, gp_Pnt(rX[0], rX[1], rX[2]), f))
+                                    return false;
+                                rFoot = {f.X(), f.Y(), f.Z()};
+                                return true;
+                            });
+                        normal.emplace_back(
+                            [srf](const detail::PatchVec& rX, detail::PatchVec& rN) {
+                                const gp_Vec n = fc_normal_at(srf, gp_Pnt(rX[0], rX[1], rX[2]));
+                                const double len = n.Magnitude();
+                                if (!(len > 0.0))
+                                    return false;
+                                rN = {n.X() / len, n.Y() / len, n.Z() / len};
+                                return true;
+                            });
+                    }
+                    const detail::JunctionPoint jp = detail::junction_closest(
+                        closest, normal, {p.X(), p.Y(), p.Z()}, mrSkin.mScale);
+                    const gp_Pnt q(jp.mPoint[0], jp.mPoint[1], jp.mPoint[2]);
+                    if (jp.mOk && jp.mMaxDistance <= mTol && q.Distance(p) <= mTol) {
+                        mBuilder.MakeVertex(mVertex[v], q, std::max(vtol, 1.5 * jp.mMaxDistance));
+                        ++mOut.mNumSnapped;
                         continue;
-                    tangent = std::fabs(a.Dot(b)) >= tol_angle * a.Magnitude() * b.Magnitude();
+                    }
                 }
-                if (!tangent) {
-                    log::debug(
-                        "fit_cad: patch {}: the vertex blend is not tangent to its "
-                        "neighbours",
-                        skin.mPatches[r].mLabel);
-                    continue;
+                gp_Pnt q = p;
+                const double d = fc_onto_all(surfs, q, mrSkin.mScale);
+                if (d <= mTol && q.Distance(p) <= mTol) {
+                    p = q;
+                    vtol = std::max(vtol, 1.5 * d);
+                } else {
+                    double worst = 0.0;
+                    for (const auto& s : surfs) {
+                        gp_Pnt r;
+                        if (fc_project(s, p, r))
+                            worst = std::max(worst, r.Distance(p));
+                    }
+                    vtol = std::max(vtol, 1.5 * worst);
                 }
-                accept(r, vs, kFitCadVertexBlendType, 0);
-                log::debug("fit_cad: patch {} is a vertex blend among {} faces",
-                           skin.mPatches[r].mLabel, vb.mNeighbours.size());
-            } catch (const Standard_Failure& rErr) {
-                log::debug("fit_cad: no vertex blend for patch {}: {}", skin.mPatches[r].mLabel,
-                           rErr.GetMessageString());
+            }
+            TopoDS_Vertex tv;
+            mBuilder.MakeVertex(tv, p, vtol);
+            mVertex.emplace(v, tv);
+        }
+}
+
+// A vertex sits on a curve when its tolerance covers the gap.
+void FcBuilder::FitVertex(const TopoDS_Vertex& rV, const gp_Pnt& rOn) {
+    const double d = BRep_Tool::Pnt(rV).Distance(rOn);
+    if (d > BRep_Tool::Tolerance(rV))
+        mBuilder.UpdateVertex(rV, 1.01 * d);
+}
+
+bool FcBuilder::NetworkGroup(std::int64_t G) const {
+    return mpNetworkRow != nullptr && G >= 0 && G < mNumPatches &&
+           static_cast<std::size_t>(G) < mpNetworkRow->size() &&
+           (*mpNetworkRow)[static_cast<std::size_t>(G)] != 0;
+}
+
+// Between two network patches along one shared curve: its exact
+// piece, which both patches' boundaries are.
+bool FcBuilder::NetworkEdge(FcChain& rC) {
+    const TopoDS_Vertex& va = mVertex.at(rC.mVerts.front());
+    const TopoDS_Vertex& vb = mVertex.at(rC.mVerts.back());
+    std::size_t curve = 0;
+    double t0 = 0.0, t1 = 0.0;
+    if (!mCurveAt.Empty() && rC.mVerts.front() != rC.mVerts.back() && NetworkGroup(rC.mGroupFwd) &&
+        NetworkGroup(rC.mGroupBwd) && mCurveAt.ChainOnCurve(rC.mVerts, curve, t0, t1)) {
+        const detail::BsplineCurve piece =
+            detail::bspline_curve_segment((*mpNetworkCurves)[curve].mCurve, t0, t1);
+        const FcHandle<Geom_Curve> cv = fc_occt_bspline_curve(piece);
+        FitVertex(va, cv->Value(piece.T0()));
+        FitVertex(vb, cv->Value(piece.T1()));
+        BRepBuilderAPI_MakeEdge me(cv, va, vb, piece.T0(), piece.T1());
+        if (me.IsDone()) {
+            rC.mEdge = me.Edge();
+            rC.mFromStart = true;
+            rC.mOk = true;
+            ++mOut.mNumExact;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Beside a facet: the mesh edge itself.
+void FcBuilder::FacetEdge(FcChain& rC) {
+    const TopoDS_Vertex& va = mVertex.at(rC.mVerts.front());
+    const TopoDS_Vertex& vb = mVertex.at(rC.mVerts.back());
+    if (rC.mVerts.size() != 2)
+        throw Standard_Failure("a facet chain spans several mesh edges");
+    BRepBuilderAPI_MakeEdge me(va, vb);
+    if (!me.IsDone())
+        throw Standard_Failure("degenerate facet edge");
+    rC.mEdge = me.Edge();
+    rC.mOk = true;
+}
+
+// A fillet meets its walls tangentially and a thread flank is a
+// long B-spline: intersecting either is slow and unstable, so their
+// edges go straight to the approximation.
+bool FcBuilder::Swept(std::int64_t G) const {
+    const std::int32_t t = mrSkin.mPatches[static_cast<std::size_t>(G)].mType;
+    return t == kFitCadFilletType || t == kFitCadHelicalType || t == kFitCadVertexBlendType ||
+           t == kFitCadChamferType || t == kFitCadExtrusionType || t == kFitCadRevolutionType;
+}
+
+// Whether a chain between two analytic faces is tried as their intersection.
+bool FcBuilder::WantsExactEdge(const FcChain& rC) const {
+    // Two B-splines (a network patch and its freeform neighbours, which
+    // meet it tangentially or nearly so, and in the freeform modes any
+    // two) intersect slowly and unstably, and their intersection is
+    // no truer to the skin than the chain moved onto both: those
+    // edges go straight to the approximation.
+    const auto bspline = [&](std::int64_t G) {
+        return mrSkin.mPatches[static_cast<std::size_t>(G)].mType == kFitCadBsplineType;
+    };
+    const bool network_pair =
+        (mFreeformApprox || NetworkGroup(rC.mGroupFwd) || NetworkGroup(rC.mGroupBwd)) &&
+        bspline(rC.mGroupFwd) && bspline(rC.mGroupBwd);
+    return mrOptions.mExactEdges && !Swept(rC.mGroupFwd) && !Swept(rC.mGroupBwd) && !network_pair;
+}
+
+// The branch of the two surfaces' intersection nearest the chain, kept within
+// the tolerance of it; true when the edge was made.
+bool FcBuilder::ExactEdge(FcChain& rC, const std::vector<gp_Pnt>& rPts) {
+    const auto& s1 = mrSurface[static_cast<std::size_t>(rC.mGroupFwd)];
+    const auto& s2 = mrSurface[static_cast<std::size_t>(rC.mGroupBwd)];
+    FcHandle<Geom_Curve> best;
+    double best_dev = std::numeric_limits<double>::infinity();
+    // The intersection branch nearest the chain, kept when nearer
+    // than the best so far.
+    auto intersect = [&](const FcHandle<Geom_Surface>& rA, const FcHandle<Geom_Surface>& rB) {
+        GeomAPI_IntSS inter(rA, rB, Precision::Confusion());
+        if (!inter.IsDone())
+            return;
+        for (int i = 1; i <= inter.NbLines(); ++i) {
+            FcHandle<Geom_Curve> cv = inter.Line(i);
+            // A trimmed circle or ellipse: its periodic basis, so
+            // either arc of a closed boundary can be cut from it.
+            while (cv->IsKind(STANDARD_TYPE(Geom_TrimmedCurve)))
+                cv = FcHandle<Geom_TrimmedCurve>::DownCast(cv)->BasisCurve();
+            double dev = 0.0;
+            for (const gp_Pnt& q : rPts) {
+                GeomAPI_ProjectPointOnCurve pc(q, cv);
+                dev = std::max(dev, pc.NbPoints() > 0 ? pc.LowerDistance()
+                                                      : std::numeric_limits<double>::infinity());
+                if (dev > best_dev)
+                    break;
+            }
+            if (dev < best_dev) {
+                best_dev = dev;
+                best = cv;
+            }
+        }
+    };
+    intersect(s1, s2);
+    bool extended_branch = false;
+    if ((best.IsNull() || best_dev > mTol) && mpExtended) {
+        // No branch along the chain: a freeform surface may stop
+        // short of it. Its extension's branch, when one fits.
+        const auto ext = [&](std::int64_t G) {
+            const std::size_t g = static_cast<std::size_t>(G);
+            return g < mpExtended->size() ? (*mpExtended)[g] : FcHandle<Geom_Surface>();
+        };
+        const FcHandle<Geom_Surface> e1 = ext(rC.mGroupFwd), e2 = ext(rC.mGroupBwd);
+        if (!e1.IsNull() || !e2.IsNull()) {
+            intersect(e1.IsNull() ? s1 : e1, e2.IsNull() ? s2 : e2);
+            extended_branch = !best.IsNull() && best_dev <= mTol;
+        }
+    }
+    return !best.IsNull() && best_dev <= mTol && TrimBranch(rC, rPts, best, extended_branch);
+}
+
+// The edge on the arc of an intersection curve that runs along the chain.
+bool FcBuilder::TrimBranch(FcChain& rC, const std::vector<gp_Pnt>& rPts,
+                           const FcHandle<Geom_Curve>& rCurve, bool Extended) {
+    const TopoDS_Vertex& va = mVertex.at(rC.mVerts.front());
+    const TopoDS_Vertex& vb = mVertex.at(rC.mVerts.back());
+    const gp_Pnt pa = BRep_Tool::Pnt(va), pb = BRep_Tool::Pnt(vb);
+    const auto& s1 = mrSurface[static_cast<std::size_t>(rC.mGroupFwd)];
+    const auto& s2 = mrSurface[static_cast<std::size_t>(rC.mGroupBwd)];
+    // A point inside the chain picks which arc of a closed
+    // curve it is; a single mesh edge has only its midpoint.
+    const gp_Pnt mid =
+        rPts.size() > 2 ? rPts[rPts.size() / 2] : gp_Pnt((pa.XYZ() + pb.XYZ()) / 2.0);
+    GeomAPI_ProjectPointOnCurve ea(pa, rCurve), eb(pb, rCurve), em(mid, rCurve);
+    if (ea.NbPoints() > 0 && eb.NbPoints() > 0 && em.NbPoints() > 0) {
+        double ua = ea.LowerDistanceParameter(), ub = eb.LowerDistanceParameter();
+        double um = em.LowerDistanceParameter();
+        bool ok = false, from_start = true;
+        double lo = 0.0, hi = 0.0;
+        if (rCurve->IsPeriodic()) {
+            const double t = rCurve->Period();
+            auto wrap = [t](double X) { return X - t * std::floor(X / t); };
+            const double span = wrap(ub - ua), inside = wrap(um - ua);
+            if (span > Precision::PConfusion()) {
+                if (inside < span) {
+                    lo = ua;
+                    hi = ua + span;
+                } else {
+                    lo = ub;
+                    hi = ub + wrap(ua - ub);
+                    from_start = false;
+                }
+                ok = hi - lo > Precision::PConfusion();
+            }
+        } else if (ua < um && um < ub) {
+            lo = ua;
+            hi = ub;
+            ok = true;
+        } else if (ub < um && um < ua) {
+            lo = ub;
+            hi = ua;
+            from_start = false;
+            ok = true;
+        }
+        // A branch of the extensions is kept only where it
+        // stays on both faces' own surfaces: the faces are
+        // trimmed on those, not on the extensions.
+        for (int k = 0; ok && Extended && k <= 16; ++k) {
+            const gp_Pnt at = rCurve->Value(lo + (hi - lo) * k / 16.0);
+            for (const auto& srf : {s1, s2}) {
+                gp_Pnt on;
+                if (!fc_project(srf, at, on) || on.Distance(at) > mTol) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if (ok) {
+            const TopoDS_Vertex& v0 = from_start ? va : vb;
+            const TopoDS_Vertex& v1 = from_start ? vb : va;
+            FitVertex(v0, rCurve->Value(lo));
+            FitVertex(v1, rCurve->Value(hi));
+            BRepBuilderAPI_MakeEdge me(rCurve, v0, v1, lo, hi);
+            if (me.IsDone()) {
+                rC.mEdge = me.Edge();
+                rC.mFromStart = from_start;
+                rC.mOk = true;
+                ++mOut.mNumExact;
+                mOut.mNumExtended += Extended ? 1 : 0;
+                return true;
             }
         }
     }
+    return false;
+}
 
-    // How far each face may lie from the skin: the tolerance, or further
-    // where the skin's own facets lie further from the fitted surface (a
-    // coarse tessellation's chords sag away from its cylinder by their
-    // sagitta, measured at each facet's centre and edge midpoints).
-    std::vector<double> allowance(m, tol);
-    for (std::size_t r = 0; r < m; ++r) {
-        const FcPatch& p = skin.mPatches[r];
+// Approximate. A chain along a tangent junction (a fillet meeting a
+// wall) zigzags between two rows of mesh points, and the two
+// surfaces meet too shallowly for projection to settle it: smooth
+// the chain first (the binomial filter cancels an alternating
+// zigzag), move it onto both surfaces, fit a low-degree B-spline
+// and keep it only if it stays within the tolerance of both.
+void FcBuilder::ApproximateEdge(FcChain& rC, const std::vector<gp_Pnt>& rPts) {
+    const TopoDS_Vertex& va = mVertex.at(rC.mVerts.front());
+    const TopoDS_Vertex& vb = mVertex.at(rC.mVerts.back());
+    const gp_Pnt pa = BRep_Tool::Pnt(va), pb = BRep_Tool::Pnt(vb);
+    const auto& s1 = mrSurface[static_cast<std::size_t>(rC.mGroupFwd)];
+    const auto& s2 = mrSurface[static_cast<std::size_t>(rC.mGroupBwd)];
+    const std::vector<FcHandle<Geom_Surface>> both{s1, s2};
+    std::vector<gp_Pnt> q = rPts;
+    q.front() = pa;
+    q.back() = pb;
+    for (int pass = 0; pass < 2 && q.size() > 2; ++pass) {
+        std::vector<gp_Pnt> r = q;
+        for (std::size_t i = 1; i + 1 < q.size(); ++i)
+            r[i] = gp_Pnt((q[i - 1].XYZ() + 2.0 * q[i].XYZ() + q[i + 1].XYZ()) / 4.0);
+        q.swap(r);
+    }
+    for (std::size_t i = 1; i + 1 < q.size(); ++i) {
+        gp_Pnt on = q[i];
+        const double d = fc_onto_all(both, on, mrSkin.mScale,
+                                     Swept(rC.mGroupFwd) || Swept(rC.mGroupBwd) ? 0.1 * mTol : 0.0);
+        if (d <= mTol && on.Distance(rPts[i]) <= mTol)
+            q[i] = on;
+    }
+    if (q.size() == 2) {
+        BRepBuilderAPI_MakeEdge me(va, vb);
+        if (!me.IsDone())
+            throw Standard_Failure("degenerate edge");
+        rC.mEdge = me.Edge();
+    } else {
+        TColgp_Array1OfPnt arr(1, static_cast<int>(q.size()));
+        for (std::size_t i = 0; i < q.size(); ++i)
+            arr.SetValue(static_cast<int>(i) + 1, q[i]);
+        const int n = static_cast<int>(q.size());
+        const int deg_max = std::min(5, n - 1);
+        const int deg_min = std::min(3, deg_max);
+        const GeomAbs_Shape cont = deg_min >= 3   ? GeomAbs_C2
+                                   : deg_min == 2 ? GeomAbs_C1
+                                                  : GeomAbs_C0;
+        GeomAPI_PointsToBSpline fit(arr, deg_min, deg_max, cont, 0.25 * mTol);
+        if (!fit.IsDone())
+            throw Standard_Failure("no B-spline through the chain");
+        const FcHandle<Geom_Curve> cv(fit.Curve());
+        const double f0 = cv->FirstParameter(), f1 = cv->LastParameter();
+        for (int k = 0; k <= 64; ++k) {
+            const gp_Pnt at = cv->Value(f0 + (f1 - f0) * k / 64.0);
+            for (const auto& srf : both) {
+                gp_Pnt on;
+                if (!fc_project(srf, at, on) || on.Distance(at) > mTol)
+                    throw Standard_Failure("the chain's B-spline leaves a surface");
+            }
+        }
+        FitVertex(va, cv->Value(f0));
+        FitVertex(vb, cv->Value(f1));
+        BRepBuilderAPI_MakeEdge me(cv, va, vb, f0, f1);
+        if (!me.IsDone())
+            throw Standard_Failure("no edge on the chain's B-spline");
+        rC.mEdge = me.Edge();
+    }
+    rC.mFromStart = true;
+    rC.mOk = true;
+    ++mOut.mNumApprox;
+}
+
+void FcBuilder::MakeEdges() {
+    for (FcChain& c : mChains) {
+        try {
+            if (NetworkEdge(c))
+                continue;
+            if (!IsAnalytic(c.mGroupFwd) || !IsAnalytic(c.mGroupBwd)) {
+                FacetEdge(c);
+                continue;
+            }
+            std::vector<gp_Pnt> pts;
+            for (std::int64_t v : c.mVerts)
+                pts.push_back(fc_point(mrXyz, v));
+            if (WantsExactEdge(c) && ExactEdge(c, pts))
+                continue;
+            ApproximateEdge(c, pts);
+        } catch (const Standard_Failure& rErr) {
+            log::debug("fit_cad: no edge on a chain of {} point(s): {}", c.mVerts.size(),
+                       rErr.GetMessageString());
+            MarkBad(c.mGroupFwd, FitCadDemotionReason::TrimFailed,
+                    "an edge on its boundary failed");
+            MarkBad(c.mGroupBwd, FitCadDemotionReason::TrimFailed,
+                    "an edge on its boundary failed");
+        }
+    }
+}
+
+// The facet walking the edge U -> V, or -1.
+std::int64_t FcBuilder::Walker(std::int64_t U, std::int64_t V) const {
+    auto it = mrSkin.mEdgeFacets.find({std::min(U, V), std::max(U, V)});
+    if (it == mrSkin.mEdgeFacets.end())
+        return -1;
+    return U < V ? it->second[0] : it->second[1];
+}
+
+// Around vertex V, after the boundary edge X -> V of group G (walked that
+// way by a facet of G): the vertex W of G's next boundary edge V -> W,
+// found by turning through G's facets around V. -1 when the fan breaks.
+std::int64_t FcBuilder::FanNext(std::int64_t G, std::int64_t X, std::int64_t V) const {
+    return detail::step_fan_next(
+        mrFacets.mStart, mrFacets.mNodes, mNumFacets,
+        [&](std::int64_t A, std::int64_t B) { return Walker(A, B); },
+        [&](std::size_t F) { return GroupOf(F); }, G, X, V);
+}
+
+// A group's oriented chains linked into closed wires; false when they do not close.
+bool FcBuilder::LinkWires(std::int64_t G, const std::vector<std::pair<std::size_t, bool>>& rUses,
+                          std::vector<TopoDS_Wire>& rWires) {
+    bool broken = false;
+    // start vertex -> unused oriented chains
+    std::map<std::int64_t, std::vector<std::size_t>> from;
+    auto head = [&](std::size_t K) {
+        const auto& u = rUses[K];
+        const FcChain& c = mChains[u.first];
+        return u.second ? c.mVerts.front() : c.mVerts.back();
+    };
+    auto tail = [&](std::size_t K) {
+        const auto& u = rUses[K];
+        const FcChain& c = mChains[u.first];
+        return u.second ? c.mVerts.back() : c.mVerts.front();
+    };
+    auto second = [&](std::size_t K) {
+        const auto& u = rUses[K];
+        const FcChain& c = mChains[u.first];
+        return u.second ? c.mVerts[1] : c.mVerts[c.mVerts.size() - 2];
+    };
+    auto before_tail = [&](std::size_t K) {
+        const auto& u = rUses[K];
+        const FcChain& c = mChains[u.first];
+        return u.second ? c.mVerts[c.mVerts.size() - 2] : c.mVerts[1];
+    };
+    for (std::size_t k = 0; k < rUses.size(); ++k)
+        from[head(k)].push_back(k);
+    std::vector<std::uint8_t> used(rUses.size(), 0);
+
+    for (std::size_t k0 = 0; k0 < rUses.size() && !broken; ++k0) {
+        if (used[k0])
+            continue;
+        TopoDS_Wire w;
+        mBuilder.MakeWire(w);
+        std::size_t k = k0;
+        const std::int64_t first = head(k0);
+        for (;;) {
+            used[k] = 1;
+            const auto& u = rUses[k];
+            const FcChain& c = mChains[u.first];
+            // Walked forwards along the mesh chain exactly when the edge's
+            // orientation agrees with the walk.
+            const bool along = u.second == c.mFromStart;
+            mBuilder.Add(w, along ? c.mEdge : TopoDS::Edge(c.mEdge.Reversed()));
+            const std::int64_t end = tail(k);
+            // The next chain leaves `end` along the next boundary edge of
+            // this group around the facet fan, so a loop that touches
+            // itself at a vertex (a pinch) stays two loops, never a figure
+            // of eight.
+            const std::int64_t onto = FanNext(G, before_tail(k), end);
+            std::size_t next = rUses.size();
+            for (std::size_t cand : from[end])
+                if (second(cand) == onto) {
+                    next = cand;
+                    break;
+                }
+            if (next == k0)
+                break;
+            if (next == rUses.size() || used[next] || end == first) {
+                broken = true;
+                break;
+            }
+            k = next;
+        }
+        w.Closed(Standard_True);
+        rWires.push_back(w);
+    }
+    return !broken;
+}
+
+void FcBuilder::MakeAnalyticFace(std::int64_t G, const std::vector<TopoDS_Wire>& rWires) {
+    TopoDS_Face f;
+    const FcHandle<Geom_Surface>& surf = mrSurface[static_cast<std::size_t>(G)];
+    mBuilder.MakeFace(f, surf, Precision::Confusion());
+    for (const TopoDS_Wire& w : rWires)
+        mBuilder.Add(f, w);
+    // Planes need no parameter-space curves; a sphere's loop around
+    // its pole is left to the missing-seam repair, which closes it
+    // with a degenerated edge.
+    const std::int32_t type = mrSkin.mPatches[static_cast<std::size_t>(G)].mType;
+    if (type >= 2)
+        fc_set_pcurves(f, rWires, surf, mTol);
+    ShapeFix_Face fix(f);
+    fix.SetPrecision(Precision::Confusion());
+    fix.SetMaxTolerance(mTol);
+    fix.FixAddNaturalBoundMode() = 0;
+    fix.FixMissingSeamMode() = 1;
+    fix.FixOrientationMode() = 1;
+    // OpenCASCADE 7.6 can crash fixing the degenerated edge at a
+    // cone's apex; a cone face here is trimmed away from it.
+    if (type == 4)
+        fix.FixPeriodicDegeneratedMode() = 0;
+    fix.Perform();
+    mFaces.emplace_back(fix.Face(), G);
+}
+
+void FcBuilder::MakeFlatFace(std::int64_t G, const std::vector<TopoDS_Wire>& rWires) {
+    // A coplanar facet group: a plane through its seed facet,
+    // bounded by every loop of the group (holes included).
+    const std::size_t facet = static_cast<std::size_t>(G - mNumPatches);
+    const gp_Pnt p0 =
+        fc_point(mrXyz, mrFacets.mNodes[static_cast<std::size_t>(mrFacets.mStart[facet])]);
+    const gp_Dir n(mrFacets.mNormals[facet * 3], mrFacets.mNormals[facet * 3 + 1],
+                   mrFacets.mNormals[facet * 3 + 2]);
+    if (rWires.size() == 1) {
+        BRepBuilderAPI_MakeFace mf(gp_Pln(p0, n), rWires.front(), Standard_True);
+        if (!mf.IsDone())
+            throw Standard_Failure("no planar facet face");
+        mFaces.emplace_back(mf.Face(), G);
+    } else {
+        TopoDS_Face f;
+        mBuilder.MakeFace(f, new Geom_Plane(p0, n), Precision::Confusion());
+        for (const TopoDS_Wire& w : rWires)
+            mBuilder.Add(f, w);
+        ShapeFix_Face fix(f);
+        fix.SetPrecision(Precision::Confusion());
+        fix.SetMaxTolerance(mTol);
+        fix.FixAddNaturalBoundMode() = 0;
+        fix.FixOrientationMode() = 1;
+        fix.Perform();
+        mFaces.emplace_back(fix.Face(), G);
+    }
+}
+
+void FcBuilder::MakeFaces() {
+    // Wires and faces: each group's oriented chains, linked into loops.
+    std::map<std::int64_t, std::vector<std::pair<std::size_t, bool>>>
+        uses;  // group -> (chain, fwd)
+    for (std::size_t i = 0; i < mChains.size(); ++i) {
+        uses[mChains[i].mGroupFwd].emplace_back(i, true);
+        uses[mChains[i].mGroupBwd].emplace_back(i, false);
+    }
+    for (const auto& kv : uses) {
+        const std::int64_t g = kv.first;
+        bool broken = false;
+        for (const auto& u : kv.second)
+            broken = broken || !mChains[u.first].mOk;
+        if (broken) {
+            MarkBad(g, FitCadDemotionReason::TrimFailed, "an edge on its boundary failed");
+            continue;
+        }
+        std::vector<TopoDS_Wire> wires;
+        if (!LinkWires(g, kv.second, wires)) {
+            MarkBad(g, FitCadDemotionReason::TrimFailed, "its boundary does not close into loops");
+            continue;
+        }
+        try {
+            if (IsAnalytic(g))
+                MakeAnalyticFace(g, wires);
+            else
+                MakeFlatFace(g, wires);
+        } catch (const Standard_Failure&) {
+            if (IsAnalytic(g))
+                MarkBad(g, FitCadDemotionReason::TrimFailed, "OpenCASCADE could not make its face");
+            else
+                for (std::size_t f = 0; f < mNumFacets; ++f)
+                    if (mFlatGroup[f] == g)
+                        mOut.mUnmerge.push_back(f);
+        }
+    }
+}
+
+// A patch with no boundary at all (a whole sphere or torus) is its
+// surface's natural face.
+void FcBuilder::MakeUnboundedFaces() {
+    std::vector<std::uint8_t> bounded(mrSkin.mPatches.size(), 0), present(bounded.size(), 0);
+    for (const FcChain& c : mChains)
+        for (std::int64_t g : {c.mGroupFwd, c.mGroupBwd})
+            if (IsAnalytic(g))
+                bounded[static_cast<std::size_t>(g)] = 1;
+    for (std::size_t f = 0; f < mNumFacets; ++f)
+        if (IsAnalytic(GroupOf(f)))
+            present[static_cast<std::size_t>(GroupOf(f))] = 1;
+    for (std::int64_t g = 0; g < mNumPatches; ++g) {
+        const std::size_t r = static_cast<std::size_t>(g);
+        if (!present[r] || bounded[r])
+            continue;
+        const std::int32_t type = mrSkin.mPatches[r].mType;
+        if (type != 2 && type != 5) {
+            MarkBad(g, FitCadDemotionReason::TrimFailed,
+                    "it has no boundary, and its surface is not closed");
+            continue;
+        }
+        BRepBuilderAPI_MakeFace mf(mrSurface[r], Precision::Confusion());
+        if (!mf.IsDone()) {
+            MarkBad(g, FitCadDemotionReason::TrimFailed, "OpenCASCADE could not make its face");
+            continue;
+        }
+        mFaces.emplace_back(mf.Face(), g);
+    }
+}
+
+std::int64_t FcBuilder::FaceGroup(const TopoDS_Shape& rFace) const {
+    auto it = mGroupOfFace.find(rFace.TShape().get());
+    return it == mGroupOfFace.end() ? -1 : it->second;
+}
+
+// The analytic faces a free or multiple edge touches, or else those beside it.
+void FcBuilder::BlameSewing(BRepBuilderAPI_Sewing& rSew) {
+    TopTools_IndexedDataMapOfShapeListOfShape anc;
+    TopExp::MapShapesAndAncestors(mSewed, TopAbs_EDGE, TopAbs_FACE, anc);
+    bool any = false;
+    auto blame = [&](const TopoDS_Shape& rEdge) {
+        const int i = anc.FindIndex(rEdge);
+        if (i == 0)
+            return;
+        for (TopTools_ListOfShape::Iterator it(anc.FindFromIndex(i)); it.More(); it.Next()) {
+            const std::int64_t g = FaceGroup(it.Value());
+            if (IsAnalytic(g)) {
+                MarkBad(g, FitCadDemotionReason::SewFailed,
+                        "sewing left a free or multiple edge on it");
+                any = true;
+            }
+        }
+    };
+    for (int i = 1; i <= rSew.NbFreeEdges(); ++i)
+        blame(rSew.FreeEdge(i));
+    for (int i = 1; i <= rSew.NbMultipleEdges(); ++i)
+        blame(rSew.MultipleEdge(i));
+    if (!any) {
+        // Free edges among facets only: blame the analytic faces that
+        // touch their ends, whose trimming moved those vertices.
+        TopTools_IndexedDataMapOfShapeListOfShape vanc;
+        TopExp::MapShapesAndAncestors(mSewed, TopAbs_VERTEX, TopAbs_FACE, vanc);
+        auto blame_ends = [&](const TopoDS_Shape& rEdge) {
+            for (TopExp_Explorer vx(rEdge, TopAbs_VERTEX); vx.More(); vx.Next()) {
+                const int i = vanc.FindIndex(vx.Current());
+                if (i == 0)
+                    continue;
+                for (TopTools_ListOfShape::Iterator it(vanc.FindFromIndex(i)); it.More();
+                     it.Next()) {
+                    const std::int64_t g = FaceGroup(it.Value());
+                    if (IsAnalytic(g)) {
+                        MarkBad(g, FitCadDemotionReason::SewFailed,
+                                "sewing left a free edge beside it");
+                        any = true;
+                    }
+                }
+            }
+        };
+        for (int i = 1; i <= rSew.NbFreeEdges(); ++i)
+            blame_ends(rSew.FreeEdge(i));
+        for (int i = 1; i <= rSew.NbMultipleEdges(); ++i)
+            blame_ends(rSew.MultipleEdge(i));
+    }
+    if (!any)
+        for (std::int64_t r = 0; r < mNumPatches; ++r)
+            if (mrAnalytic[static_cast<std::size_t>(r)])
+                MarkBad(r, FitCadDemotionReason::SewFailed, "sewing left free edges among facets");
+}
+
+// Sew the faces (their edges are shared already; sewing closes what the
+// face repair re-made) and close each shell into a solid.
+bool FcBuilder::Sew() {
+    BRepBuilderAPI_Sewing sew(mrOptions.mSewTolerance > 0.0 ? mrOptions.mSewTolerance : mTol);
+    for (const auto& f : mFaces)
+        sew.Add(f.first);
+    sew.Perform();
+    mSewed = sew.SewedShape();
+    for (const auto& f : mFaces) {
+        const TopoDS_Shape m = sew.IsModified(f.first) ? sew.Modified(f.first) : f.first;
+        for (TopExp_Explorer ex(m, TopAbs_FACE); ex.More(); ex.Next())
+            mGroupOfFace[ex.Current().TShape().get()] = f.second;
+    }
+    log::debug("fit_cad: sewing {} face(s): {} free, {} multiple, {} degenerated edge(s)",
+               mFaces.size(), sew.NbFreeEdges(), sew.NbMultipleEdges(), sew.NbDegeneratedShapes());
+    if (sew.NbFreeEdges() > 0 || sew.NbMultipleEdges() > 0) {
+        BlameSewing(sew);
+        return !AnyBad();
+    }
+    return true;
+}
+
+void FcBuilder::MakeSolids() {
+    // Sewing hands back a lone face (a whole sphere or torus) as it is: give
+    // it a shell of its own.
+    std::vector<TopoDS_Shell> loose;
+    for (TopExp_Explorer ex(mSewed, TopAbs_FACE, TopAbs_SHELL); ex.More(); ex.Next()) {
+        TopoDS_Shell sh;
+        mBuilder.MakeShell(sh);
+        mBuilder.Add(sh, ex.Current());
+        sh.Closed(BRep_Tool::IsClosed(sh));
+        loose.push_back(sh);
+    }
+    for (const TopoDS_Shell& sh : loose) {
+        ShapeFix_Solid sfs;
+        const TopoDS_Solid s = sfs.SolidFromShell(sh);
+        if (!s.IsNull())
+            mSolids.push_back(s);
+    }
+    for (TopExp_Explorer ex(mSewed, TopAbs_SHELL); ex.More(); ex.Next()) {
+        ShapeFix_Solid sfs;
+        const TopoDS_Solid s = sfs.SolidFromShell(TopoDS::Shell(ex.Current()));
+        if (!s.IsNull())
+            mSolids.push_back(s);
+    }
+    if (mSolids.size() == 1) {
+        mOut.mShape = mSolids.front();
+    } else {
+        TopoDS_Compound cmp;
+        mBuilder.MakeCompound(cmp);
+        for (const TopoDS_Solid& s : mSolids)
+            mBuilder.Add(cmp, s);
+        mOut.mShape = cmp;
+    }
+}
+
+// Faces on one surface merge (a coplanar facet group into the analytic
+// plane beside it, two patches of one cylinder) and collinear edges join:
+// kept only when the solid stays valid with the same volume. A merged
+// face takes an analytic group over a facet group.
+void FcBuilder::Merge() {
+    if (mrOptions.mMergeFaces && !mOut.mShape.IsNull()) {
+        try {
+            ShapeUpgrade_UnifySameDomain usd(mOut.mShape, Standard_True, Standard_True,
+                                             Standard_False);
+            usd.Build();
+            const TopoDS_Shape shape = usd.Shape();
+            GProp_GProps before, after;
+            BRepGProp::VolumeProperties(mOut.mShape, before);
+            BRepGProp::VolumeProperties(shape, after);
+            const double v0 = std::fabs(before.Mass());
+            if (!shape.IsNull() && BRepCheck_Analyzer(shape).IsValid() &&
+                std::fabs(std::fabs(after.Mass()) - v0) <= 1e-6 * std::max(v0, 1e-300)) {
+                const FcHandle<BRepTools_History> history = usd.History();
+                auto take = [&](const TopoDS_Shape& rFace, std::int64_t G) {
+                    auto ins = mMergedGroup.emplace(rFace.TShape().get(), G);
+                    if (!ins.second && !IsAnalytic(ins.first->second) && IsAnalytic(G))
+                        ins.first->second = G;
+                };
+                for (TopExp_Explorer ex(mOut.mShape, TopAbs_FACE); ex.More(); ex.Next()) {
+                    const std::int64_t g = FaceGroup(ex.Current());
+                    const TopTools_ListOfShape& mods = history->Modified(ex.Current());
+                    if (mods.IsEmpty() && !history->IsRemoved(ex.Current()))
+                        take(ex.Current(), g);
+                    for (TopTools_ListOfShape::Iterator it(mods); it.More(); it.Next())
+                        take(it.Value(), g);
+                }
+                mOut.mShape = shape;
+                mMerged = true;
+            }
+        } catch (const Standard_Failure& rErr) {
+            log::debug("fit_cad: merging faces on one surface failed: {}", rErr.GetMessageString());
+        }
+    }
+}
+
+// Per face, the group: by the face's own shape, else (a face a repair
+// rebuilt) by the facet nearest a point inside it.
+std::int64_t FcBuilder::NearestGroup(const TopoDS_Face& rFace) const {
+    double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+    BRepTools::UVBounds(rFace, u0, u1, v0, v1);
+    const FcHandle<Geom_Surface> srf = BRep_Tool::Surface(rFace);
+    if (srf.IsNull())
+        return -1;
+    const gp_Pnt at = srf->Value(0.5 * (u0 + u1), 0.5 * (v0 + v1));
+    double best = std::numeric_limits<double>::infinity();
+    std::int64_t g = -1;
+    for (std::size_t f = 0; f < mNumFacets; ++f) {
+        gp_XYZ c(0.0, 0.0, 0.0);
+        for (std::int64_t k = mrFacets.mStart[f]; k < mrFacets.mStart[f + 1]; ++k)
+            c += fc_point(mrXyz, mrFacets.mNodes[static_cast<std::size_t>(k)]).XYZ();
+        c /= static_cast<double>(mrFacets.mStart[f + 1] - mrFacets.mStart[f]);
+        const double d = (c - at.XYZ()).SquareModulus();
+        if (d < best) {
+            best = d;
+            g = GroupOf(f);
+        }
+    }
+    return g;
+}
+
+void FcBuilder::NameFaces() {
+    for (TopExp_Explorer ex(mOut.mShape, TopAbs_FACE); ex.More(); ex.Next()) {
+        const TopoDS_Face face = TopoDS::Face(ex.Current());
+        mOut.mFaces.push_back(face);
+        std::int64_t g = -1;
+        if (mMerged) {
+            auto it = mMergedGroup.find(face.TShape().get());
+            g = it == mMergedGroup.end() ? -1 : it->second;
+        } else {
+            g = FaceGroup(face);
+        }
+        mOut.mFaceGroup.push_back(g >= 0 ? g : NearestGroup(face));
+    }
+}
+
+void FcBuilder::Check() {
+    BRepCheck_Analyzer check(mOut.mShape);
+    mOut.mValid = check.IsValid() && !mSolids.empty();
+    if (!mOut.mValid) {
+        bool any = false;
+        // A face can pass the check alone and fail it in the solid (its wires
+        // unorientable there): ask the solid's own analysis first.
+        auto fails = [&](const TopoDS_Face& rFace) {
+            const FcHandle<BRepCheck_Result> res = check.Result(rFace);
+            if (!res.IsNull())
+                for (BRepCheck_ListIteratorOfListOfStatus it(res->Status()); it.More(); it.Next())
+                    if (it.Value() != BRepCheck_NoError)
+                        return true;
+            return !BRepCheck_Analyzer(rFace).IsValid();
+        };
+        for (std::size_t i = 0; i < mOut.mFaces.size(); ++i) {
+            const std::int64_t g = mOut.mFaceGroup[i];
+            if (g < 0 || !fails(mOut.mFaces[i]))
+                continue;
+            log::debug("fit_cad: face {} fails the B-rep check (shape kind:status){}", i,
+                       fc_check_report(mOut.mFaces[i]));
+            if (IsAnalytic(g)) {
+                MarkBad(g, FitCadDemotionReason::BRepCheckFailed, "its face fails the B-rep check");
+            } else {
+                // A coplanar group's polygon: its facets become faces of
+                // their own, as the faceted writer writes them.
+                for (std::size_t f = 0; f < mNumFacets; ++f)
+                    if (mFlatGroup[f] == g)
+                        mOut.mUnmerge.push_back(f);
+            }
+            any = true;
+        }
+        if (!mOut.mUnmerge.empty())
+            return;
+        if (!any)
+            for (std::int64_t r = 0; r < mNumPatches; ++r)
+                if (mrAnalytic[static_cast<std::size_t>(r)])
+                    MarkBad(r, FitCadDemotionReason::BRepCheckFailed,
+                            "the solid fails the B-rep check");
+    }
+}
+
+bool FcBuilder::AnyBad() const {
+    return std::any_of(mOut.mBadRow.begin(), mOut.mBadRow.end(),
+                       [](std::uint8_t B) { return B != 0; });
+}
+
+// Build the solid. Every failure is recorded against the patch rows it
+// touches in `mBadRow`, never thrown.
+FcBuild FcBuilder::Build() {
+    GroupFlatFacets();
+    FindChains();
+    PlaceVertices();
+    MakeEdges();
+    MakeFaces();
+    MakeUnboundedFaces();
+    if (AnyBad() || !mOut.mUnmerge.empty() || !Sew())
+        return std::move(mOut);
+    MakeSolids();
+    Merge();
+    NameFaces();
+    Check();
+    return std::move(mOut);
+}
+
+}  // namespace
+
+// How far each face may lie from the skin: the tolerance, or further
+// where the skin's own facets lie further from the fitted surface (a
+// coarse tessellation's chords sag away from its cylinder by their
+// sagitta, measured at each facet's centre and edge midpoints).
+void FcRun::SetAllowances() {
+    mAllowance.assign(mNumRows, mTol);
+    for (std::size_t r = 0; r < mNumRows; ++r) {
+        const FcPatch& p = mSkin.mPatches[r];
         if (!p.mAccepted || p.mType < 1 || p.mType > 5 ||
-            static_cast<std::size_t>(r) >= facets_of.size())
+            static_cast<std::size_t>(r) >= mFacetsOf.size())
             continue;
         double sag = 0.0;
-        for (std::size_t f : facets_of[r]) {
-            const std::int64_t b = fc.mStart[f], n = fc.mStart[f + 1] - b;
+        for (std::size_t f : mFacetsOf[r]) {
+            const std::int64_t b = mrFacets.mStart[f], n = mrFacets.mStart[f + 1] - b;
             double c[3] = {0.0, 0.0, 0.0};
             for (std::int64_t k = 0; k < n; ++k) {
                 const double* a =
-                    &fc.mXyz[static_cast<std::size_t>(fc.mNodes[static_cast<std::size_t>(b + k)]) *
-                             3];
+                    &mrFacets.mXyz[static_cast<std::size_t>(
+                                       mrFacets.mNodes[static_cast<std::size_t>(b + k)]) *
+                                   3];
                 const double* e =
-                    &fc.mXyz[static_cast<std::size_t>(
-                                 fc.mNodes[static_cast<std::size_t>(b + (k + 1) % n)]) *
-                             3];
+                    &mrFacets.mXyz[static_cast<std::size_t>(
+                                       mrFacets.mNodes[static_cast<std::size_t>(b + (k + 1) % n)]) *
+                                   3];
                 const double mid[3] = {0.5 * (a[0] + e[0]), 0.5 * (a[1] + e[1]),
                                        0.5 * (a[2] + e[2])};
                 sag =
@@ -363222,180 +364098,265 @@ FitCadResult fc_occt_fit_cad_once(const Mesh& rMesh, const std::string& rStepPat
             sag = std::max(sag, detail::primitive_point_distance(p.mType, p.mParams.data(), c));
         }
         if (std::isfinite(sag))
-            allowance[r] = std::max(tol, 1.05 * sag);
+            mAllowance[r] = std::max(mTol, 1.05 * sag);
     }
     // An adaptive freeform face (outside the legacy mode) may lie as far from
     // its patch as the patch's own noise floor allows.
-    for (std::size_t r = 0; r < m && r < row_info.size(); ++r)
-        if (row_info[r].mAllowance > tol)
-            allowance[r] = row_info[r].mAllowance;
+    for (std::size_t r = 0; r < mNumRows && r < mRowInfo.size(); ++r)
+        if (mRowInfo[r].mAllowance > mTol)
+            mAllowance[r] = mRowInfo[r].mAllowance;
+}
 
-    // Freeform surfaces run on past their patches, so an edge with a
-    // neighbour just outside the fitted area is still an intersection; the
-    // extensions are intersected only where the surfaces themselves find no
-    // branch along a chain, and each face keeps its own surface.
-    std::vector<FcHandle<Geom_Surface>> extended;
-    if (rOptions.mExtendSurfaces)
-        for (std::size_t r = 0; r < m; ++r) {
-            if (skin.mPatches[r].mType != kFitCadBsplineType || surface[r].IsNull() ||
-                facets_of[r].empty())
-                continue;
-            const FcHandle<Geom_BSplineSurface> bs =
-                FcHandle<Geom_BSplineSurface>::DownCast(surface[r]);
-            if (bs.IsNull())
-                continue;
-            double blo[3] = {std::numeric_limits<double>::infinity(),
-                             std::numeric_limits<double>::infinity(),
-                             std::numeric_limits<double>::infinity()};
-            double bhi[3] = {-blo[0], -blo[1], -blo[2]};
-            for (std::size_t f : facets_of[r])
-                for (std::int64_t k = fc.mStart[f]; k < fc.mStart[f + 1]; ++k) {
-                    const std::size_t a =
-                        static_cast<std::size_t>(fc.mNodes[static_cast<std::size_t>(k)]);
-                    for (int j = 0; j < 3; ++j) {
-                        blo[j] = std::min(blo[j], fc.mXyz[a * 3 + static_cast<std::size_t>(j)]);
-                        bhi[j] = std::max(bhi[j], fc.mXyz[a * 3 + static_cast<std::size_t>(j)]);
-                    }
+// Freeform surfaces run on past their patches, so an edge with a
+// neighbour just outside the fitted area is still an intersection; the
+// extensions are intersected only where the surfaces themselves find no
+// branch along a chain, and each face keeps its own surface.
+void FcRun::ExtendSurfaces() {
+    if (!mrOptions.mExtendSurfaces)
+        return;
+    for (std::size_t r = 0; r < mNumRows; ++r) {
+        if (mSkin.mPatches[r].mType != kFitCadBsplineType || mSurfaces[r].IsNull() ||
+            mFacetsOf[r].empty())
+            continue;
+        const FcHandle<Geom_BSplineSurface> bs =
+            FcHandle<Geom_BSplineSurface>::DownCast(mSurfaces[r]);
+        if (bs.IsNull())
+            continue;
+        double blo[3] = {std::numeric_limits<double>::infinity(),
+                         std::numeric_limits<double>::infinity(),
+                         std::numeric_limits<double>::infinity()};
+        double bhi[3] = {-blo[0], -blo[1], -blo[2]};
+        for (std::size_t f : mFacetsOf[r])
+            for (std::int64_t k = mrFacets.mStart[f]; k < mrFacets.mStart[f + 1]; ++k) {
+                const std::size_t a =
+                    static_cast<std::size_t>(mrFacets.mNodes[static_cast<std::size_t>(k)]);
+                for (int j = 0; j < 3; ++j) {
+                    blo[j] = std::min(blo[j], mrFacets.mXyz[a * 3 + static_cast<std::size_t>(j)]);
+                    bhi[j] = std::max(bhi[j], mrFacets.mXyz[a * 3 + static_cast<std::size_t>(j)]);
                 }
-            const double len = 0.1 * std::sqrt((bhi[0] - blo[0]) * (bhi[0] - blo[0]) +
-                                               (bhi[1] - blo[1]) * (bhi[1] - blo[1]) +
-                                               (bhi[2] - blo[2]) * (bhi[2] - blo[2]));
-            if (!(len > 0.0))
-                continue;
-            try {
-                FcHandle<Geom_BoundedSurface> ext =
-                    FcHandle<Geom_BoundedSurface>::DownCast(bs->Copy());
-                for (const bool in_u : {true, false}) {
-                    if (in_u ? (bs->IsUPeriodic() || bs->IsUClosed())
-                             : (bs->IsVPeriodic() || bs->IsVClosed()))
-                        continue;
-                    for (const bool after : {true, false})
-                        GeomLib::ExtendSurfByLength(ext, len, 1, in_u, after);
-                }
-                if (!ext.IsNull()) {
-                    extended.resize(m);
-                    extended[r] = ext;
-                }
-            } catch (const Standard_Failure& rErr) {
-                log::debug("fit_cad: patch {}'s B-spline surface could not be extended: {}",
-                           skin.mPatches[r].mLabel, rErr.GetMessageString());
+            }
+        const double len = 0.1 * std::sqrt((bhi[0] - blo[0]) * (bhi[0] - blo[0]) +
+                                           (bhi[1] - blo[1]) * (bhi[1] - blo[1]) +
+                                           (bhi[2] - blo[2]) * (bhi[2] - blo[2]));
+        if (!(len > 0.0))
+            continue;
+        try {
+            FcHandle<Geom_BoundedSurface> ext = FcHandle<Geom_BoundedSurface>::DownCast(bs->Copy());
+            for (const bool in_u : {true, false}) {
+                if (in_u ? (bs->IsUPeriodic() || bs->IsUClosed())
+                         : (bs->IsVPeriodic() || bs->IsVClosed()))
+                    continue;
+                for (const bool after : {true, false})
+                    GeomLib::ExtendSurfByLength(ext, len, 1, in_u, after);
+            }
+            if (!ext.IsNull()) {
+                mExtended.resize(mNumRows);
+                mExtended[r] = ext;
+            }
+        } catch (const Standard_Failure& rErr) {
+            log::debug("fit_cad: patch {}'s B-spline surface could not be extended: {}",
+                       mSkin.mPatches[r].mLabel, rErr.GetMessageString());
+        }
+    }
+}
+
+// One build; a kernel exception blames every analytic row.
+void FcRun::BuildOnce() {
+    try {
+        mBuild = FcBuilder({mSkin, mSurfaces, mAnalytic, mNoMerge, mrOptions, mTol,
+                            mExtended.empty() ? nullptr : &mExtended,
+                            mNetworkCurves.empty() ? nullptr : &mNetworkCurves, &mNetworkRow})
+                     .Build();
+    } catch (const Standard_Failure& rErr) {
+        mBuild = FcBuild{};
+        mBuild.mBadRow.assign(mNumRows, 0);
+        for (std::size_t r = 0; r < mNumRows; ++r)
+            mBuild.mBadRow[r] =
+                mAnalytic[r] ? static_cast<std::uint8_t>(FitCadDemotionReason::Other) : 0;
+        log::debug("fit_cad: OpenCASCADE failed building the solid: {}", rErr.GetMessageString());
+    }
+}
+
+// Rows whose face does not mesh, or lies further from the skin than allowed.
+void FcRun::CheckFacesAgainstSkin() {
+    if (!mTri.mComplete) {
+        for (std::size_t i = 0; i < mBuild.mFaces.size(); ++i) {
+            TopLoc_Location loc;
+            const std::int64_t g = mBuild.mFaceGroup[i];
+            if (BRep_Tool::Triangulation(mBuild.mFaces[i], loc).IsNull() && g >= 0 &&
+                g < static_cast<std::int64_t>(mNumRows)) {
+                log::debug("fit_cad: demoting patch {}: its face does not mesh",
+                           mSkin.mPatches[static_cast<std::size_t>(g)].mLabel);
+                mBuild.mBadRow[static_cast<std::size_t>(g)] =
+                    static_cast<std::uint8_t>(FitCadDemotionReason::KernelMeshCoarse);
             }
         }
+    }
+    const std::vector<double> to_skin = fc_unsigned_distances(mSkinMesh, mTri.mXyz);
+    for (std::size_t t = 0; t < mTri.mFace.size(); ++t) {
+        const std::int64_t g = mBuild.mFaceGroup[static_cast<std::size_t>(mTri.mFace[t])];
+        if (g < 0 || g >= static_cast<std::int64_t>(mNumRows))
+            continue;
+        for (int k = 0; k < 3; ++k) {
+            const double d =
+                to_skin[static_cast<std::size_t>(mTri.mTri[t * 3 + static_cast<std::size_t>(k)])];
+            if (d > mAllowance[static_cast<std::size_t>(g)] &&
+                !mBuild.mBadRow[static_cast<std::size_t>(g)]) {
+                const std::size_t v = mTri.mTri[t * 3 + static_cast<std::size_t>(k)];
+                log::debug(
+                    "fit_cad: demoting patch {}: its face lies {} from the "
+                    "skin, at ({}, {}, {})",
+                    mSkin.mPatches[static_cast<std::size_t>(g)].mLabel, d, mTri.mXyz[v * 3],
+                    mTri.mXyz[v * 3 + 1], mTri.mXyz[v * 3 + 2]);
+                mBuild.mBadRow[static_cast<std::size_t>(g)] =
+                    static_cast<std::uint8_t>(FitCadDemotionReason::HausdorffExceeded);
+            }
+        }
+    }
+}
 
-    // An adaptive face the checks demote, halved across its longest extent and
-    // each half fitted in turn (v17.12.0): the tiles of the general faces,
-    // reached from the checks rather than the fit.
-    // Build, check, demote and rebuild.
-    int escalation_rounds = 0;
-    FcBuild build;
-    FcTriangulation tri;
-    std::vector<std::uint8_t> no_merge(nf, 0);
+// Rows whose patch lies further from the solid than allowed.
+void FcRun::CheckSkinAgainstFaces() {
+    const Mesh solid = fc_triangle_mesh(mTri.mXyz, mTri.mTri);
+    const std::vector<double> to_solid = fc_unsigned_distances(solid, mrFacets.mXyz);
+    for (std::size_t f = 0; f < mNumFacets; ++f) {
+        const std::int64_t r = mSkin.mRow[f];
+        if (r < 0 || !mAnalytic[static_cast<std::size_t>(r)])
+            continue;
+        for (std::int64_t k = mrFacets.mStart[f]; k < mrFacets.mStart[f + 1]; ++k) {
+            const double d =
+                to_solid[static_cast<std::size_t>(mrFacets.mNodes[static_cast<std::size_t>(k)])];
+            const double limit = static_cast<std::size_t>(r) < mRowInfo.size() &&
+                                         mRowInfo[static_cast<std::size_t>(r)].mAllowance > mTol
+                                     ? mAllowance[static_cast<std::size_t>(r)]
+                                     : mTol;
+            if (d > limit && !mBuild.mBadRow[static_cast<std::size_t>(r)]) {
+                const gp_Pnt at =
+                    fc_point(mrFacets.mXyz, mrFacets.mNodes[static_cast<std::size_t>(k)]);
+                log::debug(
+                    "fit_cad: demoting patch {}: the skin lies {} from it, "
+                    "at ({}, {}, {})",
+                    mSkin.mPatches[static_cast<std::size_t>(r)].mLabel, d, at.X(), at.Y(), at.Z());
+                mBuild.mBadRow[static_cast<std::size_t>(r)] =
+                    static_cast<std::uint8_t>(FitCadDemotionReason::HausdorffExceeded);
+            }
+        }
+    }
+}
+
+// The rows a failed round demotes; `Widen` takes the neighbours along.
+std::vector<std::uint8_t> FcRun::RowsToDrop(bool Widen) const {
+    std::vector<std::uint8_t> drop(mBuild.mBadRow.begin(), mBuild.mBadRow.end());
+    if (Widen)
+        for (const auto& kv : mSkin.mEdgeFacets) {
+            const std::int64_t ra = mSkin.mRow[static_cast<std::size_t>(kv.second[0])];
+            const std::int64_t rb = mSkin.mRow[static_cast<std::size_t>(kv.second[1])];
+            if (ra < 0 || rb < 0 || ra == rb)
+                continue;
+            // A neighbour taken along keeps its own reason, if it has one.
+            constexpr auto kOther = static_cast<std::uint8_t>(FitCadDemotionReason::Other);
+            if (mBuild.mBadRow[static_cast<std::size_t>(ra)] && !drop[static_cast<std::size_t>(rb)])
+                drop[static_cast<std::size_t>(rb)] = kOther;
+            if (mBuild.mBadRow[static_cast<std::size_t>(rb)] && !drop[static_cast<std::size_t>(ra)])
+                drop[static_cast<std::size_t>(ra)] = kOther;
+        }
+    // In the freeform modes, a failing round that involves one of their
+    // faces demotes only those first: an analytic neighbour failing with
+    // it (on an edge or a sliver they share) usually stands once the
+    // freeform face is facets, as it would have in the legacy mode.
+    if (mrOptions.mFreeformMode != FitCadFreeformMode::Legacy && !Widen) {
+        const auto freeform = [&](std::size_t R) {
+            return R < mFeature.size() && (mFeature[R] & (kFcAdaptive | kFcGeneral)) != 0;
+        };
+        bool any_freeform = false;
+        for (std::size_t r = 0; r < mNumRows; ++r)
+            any_freeform = any_freeform || (drop[r] && mAnalytic[r] && freeform(r));
+        if (any_freeform)
+            for (std::size_t r = 0; r < mNumRows; ++r)
+                if (!freeform(r))
+                    drop[r] = 0;
+    }
+    return drop;
+}
+
+// Outside the legacy mode (v17.12.0), an adaptive face the checks
+// demote climbs one more rung before it is facets: under `auto` the
+// patch network of its region, then (and in the other modes) its
+// halves, each fitted in turn, down to the tile depth. Such a round
+// is not a demotion round: each rung is climbed once per row.
+// True when it added rows.
+bool FcRun::Escalate(const std::vector<std::size_t>& rRows) {
+    ++mEscalationRounds;
+    const std::size_t before = mSkin.mPatches.size();
+    std::vector<std::size_t> halve;
+    std::vector<std::size_t> fresh;
+    if (mrOptions.mFreeformMode == FitCadFreeformMode::Auto)
+        for (std::size_t r : rRows)
+            if (!mNetworkTried[r]) {
+                mNetworkTried[r] = 1;
+                fresh.push_back(r);
+            }
+    std::vector<std::size_t> missed;
+    if (!fresh.empty())
+        missed = RunNetwork(fresh, true);
+    for (std::size_t r : rRows)
+        if (!mFacetsOf[r].empty())
+            halve.push_back(r);
+    const std::size_t networked = mSkin.mPatches.size();
+    for (std::size_t r : halve)
+        HalveAndRefit(r);
+    for (std::size_t r : missed)
+        RefitOrHalve(r);
+    mNumRows = mSkin.mPatches.size();
+    mAllowance.resize(mNumRows, mTol);
+    for (std::size_t r = before; r < mNumRows; ++r)
+        if (r < mRowInfo.size() && mRowInfo[r].mAllowance > mTol)
+            mAllowance[r] = mRowInfo[r].mAllowance;
+    mFeature.resize(mNumRows, 0);
+    mNetworkRow.resize(mNumRows, 0);
+    mNetworkTried.resize(mNumRows, 1);
+    if (mNumRows <= before)
+        return false;
+    log::debug(
+        "fit_cad: {} demoted adaptive face(s) rebuilt as {} network row(s) and {} "
+        "half(s)",
+        rRows.size(), networked - before, mNumRows - networked);
+    return true;
+}
+
+// Build, check, demote and rebuild.
+void FcRun::BuildAndDemote() {
+    mNoMerge.assign(mNumFacets, 0);
     for (std::int64_t round = 0;; ++round) {
         bool any = false;
-        for (std::uint8_t a : analytic)
+        for (std::uint8_t a : mAnalytic)
             any = any || a;
-        try {
-            build = fc_build(skin, surface, analytic, tol, rOptions.mExactEdges,
-                             rOptions.mMergeFaces, no_merge, rOptions.mSewTolerance,
-                             rOptions.mSnapJunctions, extended.empty() ? nullptr : &extended,
-                             network_curves.empty() ? nullptr : &network_curves, &network_row,
-                             rOptions.mFreeformMode != FitCadFreeformMode::Legacy);
-        } catch (const Standard_Failure& rErr) {
-            build = FcBuild{};
-            build.mBadRow.assign(m, 0);
-            for (std::size_t r = 0; r < m; ++r)
-                build.mBadRow[r] =
-                    analytic[r] ? static_cast<std::uint8_t>(FitCadDemotionReason::Other) : 0;
-            log::debug("fit_cad: OpenCASCADE failed building the solid: {}",
-                       rErr.GetMessageString());
-        }
+        BuildOnce();
         bool bad = false;
-        for (std::uint8_t b : build.mBadRow)
+        for (std::uint8_t b : mBuild.mBadRow)
             bad = bad || b;
-        if (!build.mUnmerge.empty()) {
+        if (!mBuild.mUnmerge.empty()) {
             // Rebuild with those coplanar groups split into their facets;
             // not a demotion round, and it ends as each pass splits a group.
             bool split = false;
-            for (std::size_t f : build.mUnmerge) {
-                split = split || !no_merge[f];
-                no_merge[f] = 1;
+            for (std::size_t f : mBuild.mUnmerge) {
+                split = split || !mNoMerge[f];
+                mNoMerge[f] = 1;
             }
             if (split) {
                 --round;
                 continue;
             }
         }
-        if (!bad && !build.mShape.IsNull()) {
-            BRepMesh_IncrementalMesh mesher(build.mShape, deflection, Standard_False, 0.5,
+        if (!bad && !mBuild.mShape.IsNull()) {
+            BRepMesh_IncrementalMesh mesher(mBuild.mShape, mDeflection, Standard_False, 0.5,
                                             Standard_False);
-            tri = fc_triangulate(build.mFaces);
+            mTri = fc_triangulate(mBuild.mFaces);
             if (any) {
-                // Faces against the skin, and the skin against the solid.
-                if (!tri.mComplete) {
-                    for (std::size_t i = 0; i < build.mFaces.size(); ++i) {
-                        TopLoc_Location loc;
-                        const std::int64_t g = build.mFaceGroup[i];
-                        if (BRep_Tool::Triangulation(build.mFaces[i], loc).IsNull() && g >= 0 &&
-                            g < static_cast<std::int64_t>(m)) {
-                            log::debug("fit_cad: demoting patch {}: its face does not mesh",
-                                       skin.mPatches[static_cast<std::size_t>(g)].mLabel);
-                            build.mBadRow[static_cast<std::size_t>(g)] =
-                                static_cast<std::uint8_t>(FitCadDemotionReason::KernelMeshCoarse);
-                        }
-                    }
-                }
-                const std::vector<double> to_skin = fc_unsigned_distances(skin_mesh, tri.mXyz);
-                for (std::size_t t = 0; t < tri.mFace.size(); ++t) {
-                    const std::int64_t g = build.mFaceGroup[static_cast<std::size_t>(tri.mFace[t])];
-                    if (g < 0 || g >= static_cast<std::int64_t>(m))
-                        continue;
-                    for (int k = 0; k < 3; ++k) {
-                        const double d = to_skin[static_cast<std::size_t>(
-                            tri.mTri[t * 3 + static_cast<std::size_t>(k)])];
-                        if (d > allowance[static_cast<std::size_t>(g)] &&
-                            !build.mBadRow[static_cast<std::size_t>(g)]) {
-                            const std::size_t v = tri.mTri[t * 3 + static_cast<std::size_t>(k)];
-                            log::debug(
-                                "fit_cad: demoting patch {}: its face lies {} from the "
-                                "skin, at ({}, {}, {})",
-                                skin.mPatches[static_cast<std::size_t>(g)].mLabel, d,
-                                tri.mXyz[v * 3], tri.mXyz[v * 3 + 1], tri.mXyz[v * 3 + 2]);
-                            build.mBadRow[static_cast<std::size_t>(g)] =
-                                static_cast<std::uint8_t>(FitCadDemotionReason::HausdorffExceeded);
-                        }
-                    }
-                }
-                if (!tri.mTri.empty()) {
-                    const Mesh solid = fc_triangle_mesh(tri.mXyz, tri.mTri);
-                    const std::vector<double> to_solid = fc_unsigned_distances(solid, fc.mXyz);
-                    for (std::size_t f = 0; f < nf; ++f) {
-                        const std::int64_t r = skin.mRow[f];
-                        if (r < 0 || !analytic[static_cast<std::size_t>(r)])
-                            continue;
-                        for (std::int64_t k = fc.mStart[f]; k < fc.mStart[f + 1]; ++k) {
-                            const double d = to_solid[static_cast<std::size_t>(
-                                fc.mNodes[static_cast<std::size_t>(k)])];
-                            const double limit =
-                                static_cast<std::size_t>(r) < row_info.size() &&
-                                        row_info[static_cast<std::size_t>(r)].mAllowance > tol
-                                    ? allowance[static_cast<std::size_t>(r)]
-                                    : tol;
-                            if (d > limit && !build.mBadRow[static_cast<std::size_t>(r)]) {
-                                const gp_Pnt at =
-                                    fc_point(fc.mXyz, fc.mNodes[static_cast<std::size_t>(k)]);
-                                log::debug(
-                                    "fit_cad: demoting patch {}: the skin lies {} from it, "
-                                    "at ({}, {}, {})",
-                                    skin.mPatches[static_cast<std::size_t>(r)].mLabel, d, at.X(),
-                                    at.Y(), at.Z());
-                                build.mBadRow[static_cast<std::size_t>(r)] =
-                                    static_cast<std::uint8_t>(
-                                        FitCadDemotionReason::HausdorffExceeded);
-                            }
-                        }
-                    }
-                }
-                for (std::uint8_t b : build.mBadRow)
+                CheckFacesAgainstSkin();
+                if (!mTri.mTri.empty())
+                    CheckSkinAgainstFaces();
+                for (std::uint8_t b : mBuild.mBadRow)
                     bad = bad || b;
             }
         }
@@ -363405,396 +364366,30 @@ FitCadResult fc_occt_fit_cad_once(const Mesh& rMesh, const std::string& rStepPat
         // `max_demotion_rounds` a failing patch takes its analytic neighbours
         // with it, which converges faster than one at a time and still keeps
         // the faces far from any failure.
-        const bool widen = round >= rOptions.mMaxDemotionRounds;
-        std::vector<std::uint8_t> drop(build.mBadRow.begin(), build.mBadRow.end());
-        if (widen)
-            for (const auto& kv : skin.mEdgeFacets) {
-                const std::int64_t ra = skin.mRow[static_cast<std::size_t>(kv.second[0])];
-                const std::int64_t rb = skin.mRow[static_cast<std::size_t>(kv.second[1])];
-                if (ra < 0 || rb < 0 || ra == rb)
-                    continue;
-                // A neighbour taken along keeps its own reason, if it has one.
-                constexpr auto kOther = static_cast<std::uint8_t>(FitCadDemotionReason::Other);
-                if (build.mBadRow[static_cast<std::size_t>(ra)] &&
-                    !drop[static_cast<std::size_t>(rb)])
-                    drop[static_cast<std::size_t>(rb)] = kOther;
-                if (build.mBadRow[static_cast<std::size_t>(rb)] &&
-                    !drop[static_cast<std::size_t>(ra)])
-                    drop[static_cast<std::size_t>(ra)] = kOther;
-            }
-        // In the freeform modes, a failing round that involves one of their
-        // faces demotes only those first: an analytic neighbour failing with
-        // it (on an edge or a sliver they share) usually stands once the
-        // freeform face is facets, as it would have in the legacy mode.
-        if (rOptions.mFreeformMode != FitCadFreeformMode::Legacy && !widen) {
-            const auto freeform = [&](std::size_t R) {
-                return R < feature.size() && (feature[R] & (kFcAdaptive | kFcGeneral)) != 0;
-            };
-            bool any_freeform = false;
-            for (std::size_t r = 0; r < m; ++r)
-                any_freeform = any_freeform || (drop[r] && analytic[r] && freeform(r));
-            if (any_freeform)
-                for (std::size_t r = 0; r < m; ++r)
-                    if (!freeform(r))
-                        drop[r] = 0;
-        }
+        const bool widen = round >= mrOptions.mMaxDemotionRounds;
+        const std::vector<std::uint8_t> drop = RowsToDrop(widen);
         std::vector<std::size_t> escalate;
-        for (std::size_t r = 0; r < m; ++r)
-            if (drop[r] && analytic[r]) {
-                analytic[r] = 0;
-                fc_row(row_info, r).mReason = drop[r];
-                if ((feature[r] & kFcAdaptive) != 0 && !network_row[r])
+        for (std::size_t r = 0; r < mNumRows; ++r)
+            if (drop[r] && mAnalytic[r]) {
+                mAnalytic[r] = 0;
+                fc_row(mRowInfo, r).mReason = drop[r];
+                if ((mFeature[r] & kFcAdaptive) != 0 && !mNetworkRow[r])
                     escalate.push_back(r);
             }
-        // Outside the legacy mode (v17.12.0), an adaptive face the checks
-        // demote climbs one more rung before it is facets: under `auto` the
-        // patch network of its region, then (and in the other modes) its
-        // halves, each fitted in turn, down to the tile depth. Such a round
-        // is not a demotion round: each rung is climbed once per row.
-        if (rOptions.mFreeform && rOptions.mFreeformMode != FitCadFreeformMode::Legacy &&
-            !escalate.empty() && escalation_rounds < rOptions.mMaxDemotionRounds) {
-            ++escalation_rounds;
-            const std::size_t before = skin.mPatches.size();
-            std::vector<std::size_t> halve;
-            std::vector<std::size_t> fresh;
-            if (rOptions.mFreeformMode == FitCadFreeformMode::Auto)
-                for (std::size_t r : escalate)
-                    if (!network_tried[r]) {
-                        network_tried[r] = 1;
-                        fresh.push_back(r);
-                    }
-            std::vector<std::size_t> missed;
-            if (!fresh.empty())
-                missed = occt_network(fresh, true);
-            for (std::size_t r : escalate)
-                if (!facets_of[r].empty())
-                    halve.push_back(r);
-            const std::size_t networked = skin.mPatches.size();
-            for (std::size_t r : halve)
-                halve_and_refit(r);
-            for (std::size_t r : missed)
-                refit_or_halve(r);
-            m = skin.mPatches.size();
-            allowance.resize(m, tol);
-            for (std::size_t r = before; r < m; ++r)
-                if (r < row_info.size() && row_info[r].mAllowance > tol)
-                    allowance[r] = row_info[r].mAllowance;
-            feature.resize(m, 0);
-            network_row.resize(m, 0);
-            network_tried.resize(m, 1);
-            if (m > before) {
-                log::debug(
-                    "fit_cad: {} demoted adaptive face(s) rebuilt as {} network row(s) and {} "
-                    "half(s)",
-                    escalate.size(), networked - before, m - networked);
-                --round;
-            }
-        }
+        if (mrOptions.mFreeform && mrOptions.mFreeformMode != FitCadFreeformMode::Legacy &&
+            !escalate.empty() && mEscalationRounds < mrOptions.mMaxDemotionRounds &&
+            Escalate(escalate))
+            --round;
     }
-    if (build.mShape.IsNull())
+    if (mBuild.mShape.IsNull())
         throw std::runtime_error(std::string(kFcPrefix) +
                                  "OpenCASCADE could not build even the faceted solid");
-
-    // The report.
-    result.mValid = build.mValid;
-    result.mCounts.mNumPatches = static_cast<std::int64_t>(num_input_patches);
-    result.mNumExactEdges = build.mNumExact;
-    result.mNumApproxEdges = build.mNumApprox;
-    result.mNumSnappedJunctions = build.mNumSnapped;
-    result.mNumExtendedEdges = build.mNumExtended;
-    result.mClosed = fc_closed(build.mShape);
-    for (std::size_t r = 0; r < m; ++r)
-        if (skin.mPatches[r].mAccepted && !facets_of[r].empty() && !analytic[r])
-            ++result.mCounts.mNumDemoted;
-    for (TopExp_Explorer ex(build.mShape, TopAbs_SOLID); ex.More(); ex.Next())
-        ++result.mNumSolids;
-    GProp_GProps props;
-    BRepGProp::VolumeProperties(build.mShape, props);
-    result.mVolume = props.Mass();
-    for (double v : piece_volume)
-        result.mSkinVolume += std::fabs(v);
-    result.mVolumeRatio = result.mSkinVolume > 0.0 ? result.mVolume / result.mSkinVolume
-                                                   : std::numeric_limits<double>::quiet_NaN();
-    result.mCounts.mNumFaces = static_cast<std::int64_t>(build.mFaces.size());
-    std::vector<std::int64_t> face_type(build.mFaces.size(), 0),
-        face_patch(build.mFaces.size(), -1);
-    const std::int64_t mi = static_cast<std::int64_t>(m);
-    for (std::size_t i = 0; i < build.mFaces.size(); ++i) {
-        const std::int64_t g = build.mFaceGroup[i];
-        if (g >= 0 && g < mi) {
-            const FcPatch& p = skin.mPatches[static_cast<std::size_t>(g)];
-            face_type[i] = p.mType;
-            face_patch[i] = p.mLabel;
-        } else if (g >= mi) {
-            const std::int64_t r = skin.mRow[static_cast<std::size_t>(g - mi)];
-            face_patch[i] = r >= 0 ? skin.mPatches[static_cast<std::size_t>(r)].mLabel : -1;
-        }
-        const std::uint8_t feat =
-            g >= 0 && g < mi ? feature[static_cast<std::size_t>(g)] : std::uint8_t(0);
-        switch (face_type[i]) {
-            case 1:
-                ++result.mCounts.mNumPlane;
-                break;
-            case 2:
-                ++result.mCounts.mNumSphere;
-                break;
-            case 3:
-                ++result.mCounts.mNumCylinder;
-                break;
-            case 4:
-                ++result.mCounts.mNumCone;
-                break;
-            case 5:
-                ++result.mCounts.mNumTorus;
-                break;
-            case kFitCadBsplineType:
-                ++result.mNumBspline;
-                if (g >= 0 && g < mi && network_row[static_cast<std::size_t>(g)])
-                    ++result.mNumNetworkPatches;
-                else if (feat & kFcAdaptive)
-                    ++result.mNumFreeformAdaptive;
-                if (feat & kFcGeneral) {
-                    const std::size_t gr = static_cast<std::size_t>(g);
-                    ++result.mNumFreeformGeneral;
-                    result.mNumFreeformRefinements +=
-                        gr < general_refinements.size() ? general_refinements[gr] : 0;
-                    result.mAvgFreeformPoles +=
-                        static_cast<double>(gr < general_poles.size() ? general_poles[gr] : 0);
-                }
-                break;
-            case kFitCadFilletType:
-                ++result.mNumFillet;
-                result.mNumVariableFillet += (feat & kFcVariable) ? 1 : 0;
-                result.mNumBlend += (feat & kFcBlend) ? 1 : 0;
-                result.mNumConicBlend += (feat & kFcConic) ? 1 : 0;
-                break;
-            case kFitCadExtrusionType:
-                ++result.mNumExtrusion;
-                break;
-            case kFitCadRevolutionType:
-                ++result.mNumRevolution;
-                break;
-            case kFitCadHelicalType:
-                ++result.mNumHelical;
-                if (g >= 0 && static_cast<std::size_t>(g) < kinematic_row.size() &&
-                    kinematic_row[static_cast<std::size_t>(g)])
-                    ++result.mNumKinematicHelical;
-                result.mNumRoundedThread += (feat & kFcRounded) ? 1 : 0;
-                result.mNumTaperedThread += (feat & kFcTapered) ? 1 : 0;
-                result.mNumVariablePitchThread += (feat & kFcVariablePitch) ? 1 : 0;
-                break;
-            case kFitCadVertexBlendType:
-                ++result.mNumVertexBlend;
-                break;
-            case kFitCadChamferType:
-                ++result.mNumChamfer;
-                break;
-            default:
-                ++result.mCounts.mNumFacetedFaces;
-                break;
-        }
-    }
-    if (result.mNumFreeformGeneral > 0)
-        result.mAvgFreeformPoles /= static_cast<double>(result.mNumFreeformGeneral);
-
-    // The re-meshed solid.
-    result.mMesh = fc_triangle_mesh(tri.mXyz, tri.mTri);
-    const std::size_t nt = tri.mFace.size();
-    NDArray cface = NDArray::Uninit(DType::Int64, {nt});
-    NDArray ctype = NDArray::Uninit(DType::Int64, {nt});
-    NDArray cpatch = NDArray::Uninit(DType::Int64, {nt});
-    for (std::size_t t = 0; t < nt; ++t) {
-        const std::size_t i = static_cast<std::size_t>(tri.mFace[t]);
-        cface.As<std::int64_t>()[t] = static_cast<std::int64_t>(i);
-        ctype.As<std::int64_t>()[t] = face_type[i];
-        cpatch.As<std::int64_t>()[t] = face_patch[i];
-    }
-    std::vector<NDArray> blocks;
-    blocks.push_back(std::move(cface));
-    result.mMesh.AddCellData(kFitCadFaceName, std::move(blocks));
-    blocks.clear();
-    blocks.push_back(std::move(ctype));
-    result.mMesh.AddCellData(kFitCadTypeName, std::move(blocks));
-    blocks.clear();
-    blocks.push_back(std::move(cpatch));
-    result.mMesh.AddCellData(kFitCadPatchName, std::move(blocks));
-    if (nt > 0)
-        result.mMaxDeviation = hausdorff_distance(skin_mesh, result.mMesh).mDistance;
-    else
-        result.mMaxDeviation = std::numeric_limits<double>::infinity();
-    if (rOptions.mFaceDeviation && nt > 0)
-        fc_face_deviation(fc.mXyz, skin_tri, tri, build.mFaces.size(), result);
-
-    // The freeform-mode report (v17.12.0): the facet area share of the
-    // re-mesh, and a record per patch tried as a surface.
-    result.mBrepChecked = true;
-    if (result.mNumNetworkPatches > 0) {
-        result.mNumNetworkEdges = num_network_edges;
-        result.mNumExtraordinaryVertices = num_network_ev;
-        result.mMaxG1AngleDeg = network_g1;
-        result.mMaxG1AngleAwayDeg = network_g1_away;
-        result.mMaxG1AngleAtEvDeg = network_g1_ev;
-        result.mNumCoupledRegions = network_coupled;
-    }
-    result.mFreeformMode = rOptions.mFreeformMode;
-    {
-        std::vector<std::int64_t> tri_type(nt);
-        for (std::size_t t = 0; t < nt; ++t)
-            tri_type[t] = face_type[static_cast<std::size_t>(tri.mFace[t])];
-        result.mFacetAreaFraction = detail::native_facet_area_fraction(tri.mXyz, tri.mTri, tri_type);
-        std::vector<std::int64_t> first_face(m, -1);
-        for (std::size_t i = build.mFaces.size(); i-- > 0;) {
-            const std::int64_t g = build.mFaceGroup[i];
-            if (g >= 0 && g < mi)
-                first_face[static_cast<std::size_t>(g)] = static_cast<std::int64_t>(i);
-        }
-        double sum_sq = 0.0;
-        std::size_t num_freeform = 0;
-        for (std::size_t r = 0; r < m; ++r) {
-            const FcRowInfo& info = fc_row(row_info, r);
-            if (facets_of[r].empty() || (surface[r].IsNull() && !info.mTried))
-                continue;
-            FitCadFaceRecord rec;
-            rec.mPatch = skin.mPatches[r].mLabel;
-            result.mNumEscalations += info.mEscalations;
-            rec.mParamMethod = info.mParam;
-            rec.mNumControl = info.mNumControl;
-            rec.mIterations = info.mIterations;
-            rec.mRefinements = info.mRefinements;
-            rec.mEscalationSteps = info.mEscalations;
-            rec.mMaxDist = info.mMaxDist;
-            rec.mRmsDist = info.mRmsDist;
-            rec.mReverseMaxDist = info.mReverseMaxDist;
-            rec.mMaxG1AngleDeg = info.mMaxG1AngleDeg;
-            if (analytic[r] && first_face[r] >= 0) {
-                rec.mFace = first_face[r];
-                rec.mKind = skin.mPatches[r].mType;
-                if (rec.mKind == kFitCadBsplineType && std::isfinite(info.mMaxDist)) {
-                    result.mMaxFreeformDistance =
-                        std::max(result.mMaxFreeformDistance, info.mMaxDist);
-                    sum_sq += std::isfinite(info.mRmsDist) ? info.mRmsDist * info.mRmsDist : 0.0;
-                    ++num_freeform;
-                }
-            } else {
-                rec.mDemotionReason = static_cast<FitCadDemotionReason>(
-                    info.mReason ? info.mReason
-                                 : static_cast<std::uint8_t>(FitCadDemotionReason::Other));
-            }
-            result.mFaces.push_back(rec);
-        }
-        if (num_freeform > 0)
-            result.mRmsFreeformDistance = std::sqrt(sum_sq / static_cast<double>(num_freeform));
-    }
-    if (rOptions.mFreeformMode != FitCadFreeformMode::Legacy)
-        result.mMesh.AddFieldData(kFitCadFaceTableName, detail::native_face_table(result.mFaces));
-
-    if (!result.mValid)
-        log::warn("fit_cad: the solid does not pass OpenCASCADE's B-rep check");
-    if (result.mCounts.mNumDemoted > 0)
-        log::info("fit_cad: {} fitted patch(es) demoted to facets", result.mCounts.mNumDemoted);
-    // The solid as NURBS, its faces in the order fit_cad:face numbers them.
-    try {
-        result.mBrep = detail::occt_nurbs(build.mShape).mInfo;
-    } catch (const Standard_Failure& rErr) {
-        log::warn("fit_cad: the solid could not be converted to NURBS: {}",
-                  rErr.GetMessageString());
-    }
-    if (!rStepPath.empty())
-        fc_write_step(build.mShape, rStepPath);
-    if (pShape)
-        *pShape = build.mShape;
-    detail::native_report_refined(refined, work, result);
-    return result;
 }
 
-// The OpenCASCADE backend. With `mRefineSegmentation`, the solid is built from
-// the refined patches and from the patches as given, and the refined one is
-// kept unless the other is better -- valid where it is not, then fewer facet
-// faces, fewer demotions, fewer faces: the refinement knows primitives only,
-// and may cut into strips a blend or a corner the feature fits explain whole.
-FitCadResult fc_occt_fit_cad(const Mesh& rMesh, const std::string& rStepPath,
-                             const FitCadOptions& rOptions) {
-    if (!rOptions.mRefineSegmentation)
-        return fc_occt_fit_cad_once(rMesh, rStepPath, rOptions, nullptr);
-    TopoDS_Shape refined_shape, plain_shape;
-    FitCadResult refined = fc_occt_fit_cad_once(rMesh, "", rOptions, &refined_shape);
-    FitCadOptions plain_options = rOptions;
-    plain_options.mRefineSegmentation = false;
-    FitCadResult plain = fc_occt_fit_cad_once(rMesh, "", plain_options, &plain_shape);
-    const auto rank = [](const FitCadResult& rR) {
-        return std::make_tuple(rR.mValid ? 0 : 1, rR.mCounts.mNumFacetedFaces,
-                               rR.mCounts.mNumDemoted, rR.mCounts.mNumFaces);
-    };
-    const bool keep = rank(refined) <= rank(plain);
-    log::info(
-        "fit_cad: the refined patches build {} face(s), {} faceted; the patches as given "
-        "{}, {} faceted: {} kept",
-        refined.mCounts.mNumFaces, refined.mCounts.mNumFacetedFaces, plain.mCounts.mNumFaces,
-        plain.mCounts.mNumFacetedFaces, keep ? "the refinement" : "the patches as given");
-    if (!keep) {
-        // The refinement's report stays, its per-patch data does not: it
-        // describes patches the solid was not built from.
-        plain.mRefined = refined.mRefined;
-        plain.mRefineIterations = refined.mRefineIterations;
-        plain.mNumRefineSplits = refined.mNumRefineSplits;
-        plain.mNumRefineMerges = refined.mNumRefineMerges;
-        plain.mInitialExplainedAreaFraction = refined.mInitialExplainedAreaFraction;
-        plain.mExplainedAreaFraction = refined.mExplainedAreaFraction;
-    }
-    FitCadResult& out = keep ? refined : plain;
-    out.mRefinementKept = keep;
-    if (!rStepPath.empty()) {
-        detail::LibraryLock lock;
-        FcQuietMessenger quiet;
-        fc_write_step(keep ? refined_shape : plain_shape, rStepPath);
-    }
-    return std::move(out);
-}
-
-}  // namespace
-
-
-namespace detail {
-
-FitCadResult occt_fit_cad(const Mesh& rMesh, const std::string& rStepPath,
-                          const FitCadOptions& rOptions) {
-    return fc_occt_fit_cad(rMesh, rStepPath, rOptions);
-}
-
-CadStepCheck occt_check_step(const std::string& rPath) {
-    CadStepCheck out;
-    detail::LibraryLock lock;
-    FcQuietMessenger quiet;
-    try {
-        const TopoDS_Shape shape = occt_read_cad_file(rPath, false, "step");
-        if (shape.IsNull())
-            return out;
-        out.mRead = true;
-        out.mValid = BRepCheck_Analyzer(shape).IsValid();
-        out.mClosed = fc_closed(shape);
-        GProp_GProps props;
-        BRepGProp::VolumeProperties(shape, props);
-        out.mVolume = props.Mass();
-        for (TopExp_Explorer ex(shape, TopAbs_SOLID); ex.More(); ex.Next())
-            ++out.mNumSolids;
-        for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next())
-            ++out.mNumFaces;
-    } catch (const Standard_Failure& rErr) {
-        log::debug("fit_cad: reading '{}' back failed: {}", rPath, rErr.GetMessageString());
-        out.mValid = false;
-    } catch (const std::exception& rErr) {
-        log::debug("fit_cad: reading '{}' back failed: {}", rPath, rErr.what());
-        out.mValid = false;
-    }
-    return out;
-}
-
-}  // namespace detail
-
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail::fco_detail
 
 #endif  // MESHIOPLUSPLUS_HAS_OCCT
-// ===== end src/cpp/providers/occt/fit_cad_occt.cpp =====
+// ===== end src/cpp/providers/occt/fit_cad_occt_topology.cpp =====
 // ===== begin src/cpp/providers/occt/occt_brep.cpp =====
 #ifdef MESHIOPLUSPLUS_HAS_OCCT
 
