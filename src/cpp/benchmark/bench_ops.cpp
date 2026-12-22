@@ -854,7 +854,8 @@ int main(int argc, char** argv) {
             mio::PipelineStep surface_step;
             surface_step.mOp = "ExtractSurface";
             mio::PipelineReport report;
-            of(pD, mio::run_pipeline_steps(jittered, {smooth_step, surface_step}, report));
+            of(pD, mio::run_pipeline_steps(mio::detail::clone_mesh(jittered),
+                                           {smooth_step, surface_step}, report));
         });
         // The volume with a vector point field and a vector cell field, so the
         // transform rows rotate data as well as points (roadmap 5.14).
@@ -913,8 +914,8 @@ int main(int argc, char** argv) {
             rotate.mParams["RotateAxis"] = std::vector<double>{1.0, 2.0, 3.0};
             rotate.mParams["RotateDegrees"] = 40.0;
             mio::PipelineReport report;
-            const Mesh out =
-                mio::run_pipeline_steps(with_vectors, {translate, scale, rotate}, report);
+            const Mesh out = mio::run_pipeline_steps(mio::detail::clone_mesh(with_vectors),
+                                                     {translate, scale, rotate}, report);
             const std::filesystem::path dir =
                 std::filesystem::temp_directory_path() / "meshioplusplus_bench_transform_chain";
             std::filesystem::create_directories(dir);
@@ -2839,7 +2840,7 @@ int main(int argc, char** argv) {
             o.mArrayName = "u";
             auto r = mio::estimate_error(with_field, o);
             target_error = 0.5 * r.mGlobalError;
-            return r.mMesh;
+            return std::move(r.mMesh);
         });
         row("error_size", [&](MeshDigest* pD) {
             const Mesh& rIn = with_error;  // built first: it sets target_error

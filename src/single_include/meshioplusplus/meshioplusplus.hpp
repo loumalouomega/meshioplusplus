@@ -254773,8 +254773,11 @@ std::vector<vtpd_piece_ref> vtpd_parse_index(const std::string& rPath, pugi::xml
 }
 
 std::vector<std::pair<std::int64_t, Mesh>> vtpd_split_by_partition(const Mesh& rMesh) {
+    // Meshes are moved in: a braced list would copy them, and a KRATOS mesh has no copy.
+    std::vector<std::pair<std::int64_t, Mesh>> out;
     if (!rMesh.HasCellData("partition:part") || rMesh.NumCellBlocks() == 0) {
-        return {{0, detail::clone_mesh(rMesh)}};
+        out.emplace_back(0, detail::clone_mesh(rMesh));
+        return out;
     }
     std::set<std::int64_t> part_ids;
     for (std::size_t bi = 0; bi < rMesh.NumCellBlocks(); ++bi) {
@@ -254785,9 +254788,9 @@ std::vector<std::pair<std::int64_t, Mesh>> vtpd_split_by_partition(const Mesh& r
     }
     if (part_ids.size() <= 1) {
         const std::int64_t pid = part_ids.empty() ? 0 : *part_ids.begin();
-        return {{pid, detail::clone_mesh(rMesh)}};
+        out.emplace_back(pid, detail::clone_mesh(rMesh));
+        return out;
     }
-    std::vector<std::pair<std::int64_t, Mesh>> out;
     out.reserve(part_ids.size());
     for (const std::int64_t pid : part_ids) {
         CropResult cr =

@@ -1438,7 +1438,7 @@ SEXP R_mio_fit_cad(SEXP mesh, SEXP step_path, SEXP tolerance, SEXP exact_edges, 
                               report_ex4.max_g1_angle_at_ev_deg,
                               (double)report_ex4.num_coupled_regions};
     SEXP res = mio_r_report_list(81, names, values, numbers);
-    UNPROTECT(11);
+    UNPROTECT(12);
     return res;
 }
 

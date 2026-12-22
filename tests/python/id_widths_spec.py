@@ -150,6 +150,7 @@ EXPECTED = {
     "vtkhdf": {"cell": "exact int64", "point": "exact int64"},
     "vtm": {"cell": "exact int64", "point": "exact int64"},
     "vtp": {"cell": "exact int64", "point": "exact int64"},
+    "vtpd": {"cell": "exact int64", "point": "exact int64"},
     "vtu": {"cell": "exact int64", "point": "exact int64"},
     "vtx": {"error": "not observed"},
     "wkt": {"cell": "dropped", "point": "dropped"},
