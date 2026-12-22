@@ -83,6 +83,10 @@ struct GeodesicOptions {
     /// Iteration cap of each solve; 0 takes twice the point count plus 10, at
     /// least 1000 (Gauss-Seidel on a tiny surface can need more than 2 n + 10).
     std::int64_t mMaxIterations = 0;
+    /// Solve on the intrinsic Delaunay triangulation of the surface
+    /// (`operations/intrinsic_delaunay.hpp`), for needle and cap triangles;
+    /// the mean edge `h` is then the intrinsic one.
+    bool mIntrinsicDelaunay = false;
 };
 
 /// What `geodesic_distance` did.

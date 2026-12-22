@@ -100,6 +100,7 @@
 #include "meshioplusplus/operations/hessian.hpp"
 #include "meshioplusplus/operations/interfaces.hpp"
 #include "meshioplusplus/operations/interpolate.hpp"
+#include "meshioplusplus/operations/intrinsic_delaunay.hpp"
 #include "meshioplusplus/operations/isosurface.hpp"
 #include "meshioplusplus/operations/merge.hpp"
 #include "meshioplusplus/operations/merge_partitions.hpp"
@@ -2495,6 +2496,15 @@ int main(int argc, char** argv) {
             of(pD, r.mMesh);
             i64(pD, static_cast<std::int64_t>(r.mPieces.size()));
             f64(pD, r.mMaxResidual);
+        });
+        row("intrinsic_delaunay", [&](MeshDigest* pD) {
+            auto r = mio::intrinsic_delaunay(surface);
+            i64(pD, r.mNumFlips);
+            i64(pD, r.mNumNegativeBefore);
+            for (const double v : r.mLaplacian.mValues)
+                f64(pD, v);
+            for (const std::int64_t v : r.mLaplacian.mIndices)
+                i64(pD, v);
         });
         row("geodesic", [&](MeshDigest* pD) {
             mio::GeodesicOptions o;

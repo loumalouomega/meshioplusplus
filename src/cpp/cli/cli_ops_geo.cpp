@@ -25,6 +25,7 @@ int cmd_eigenmodes(const std::vector<std::string>& rArgs) {
                                          {{"num-modes", {"-k"}, true},
                                           {"tolerance", {}, true},
                                           {"max-iterations", {}, true},
+                                          {"intrinsic-delaunay", {}, false},
                                           {"json", {}, false}}}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("eigenmodes requires INFILE OUTFILE");
@@ -32,6 +33,7 @@ int cmd_eigenmodes(const std::vector<std::string>& rArgs) {
     cli_opt_int64(p, "num-modes", o.mNumModes);
     cli_opt_double(p, "tolerance", o.mTolerance);
     cli_opt_int64(p, "max-iterations", o.mMaxIterations);
+    o.mIntrinsicDelaunay = has_flag(p, "intrinsic-delaunay");
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
     meshioplusplus::EigenmodeResult r = meshioplusplus::laplacian_eigenmodes(mesh, o);
     write_mesh_cli(p.positionals[1], r.mMesh, opt_value(p, "output-format"));
@@ -980,6 +982,7 @@ int cmd_geodesic(const std::vector<std::string>& rArgs) {
                                           {"time-factor", {}, true},
                                           {"tolerance", {}, true},
                                           {"max-iterations", {}, true},
+                                          {"intrinsic-delaunay", {}, false},
                                           {"json", {}, false}}}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("geodesic requires INFILE OUTFILE");
@@ -1004,6 +1007,7 @@ int cmd_geodesic(const std::vector<std::string>& rArgs) {
     cli_opt_double(p, "time-factor", o.mTimeFactor);
     cli_opt_double(p, "tolerance", o.mTolerance);
     cli_opt_int64(p, "max-iterations", o.mMaxIterations);
+    o.mIntrinsicDelaunay = has_flag(p, "intrinsic-delaunay");
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
     meshioplusplus::GeodesicResult r = meshioplusplus::geodesic_distance(mesh, o);
     write_mesh_cli(p.positionals[1], r.mMesh, opt_value(p, "output-format"));

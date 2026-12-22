@@ -26,6 +26,8 @@
 #include "meshioplusplus/detail/geometry.hpp"
 
 // Project includes (private, not installed)
+#include "../detail/intrinsic_tri.hpp"
+#include "../detail/operator_csr.hpp"
 #include "../detail/sparse_solve.hpp"
 #include "../detail/surface_fem.hpp"
 #include "../detail/tet_fem.hpp"
@@ -36,7 +38,14 @@ MeshOperatorResult mesh_operator(const Mesh& rMesh, const MeshOperatorOptions& r
     using detail::SparseTriplet;
     using detail::Vec3;
 
+    if (rOptions.mIntrinsicDelaunay && rOptions.mKind == MeshOperatorKind::Gradient)
+        throw std::invalid_argument(
+            "mesh_operator: the gradient needs the input triangles; an intrinsic triangle has no "
+            "plane in space");
     if (detail::mesh_is_pure_tetra(rMesh)) {
+        if (rOptions.mIntrinsicDelaunay)
+            throw std::invalid_argument(
+                "mesh_operator: intrinsic_delaunay is for a triangle surface, not tetrahedra");
         const detail::TetFem fem = detail::build_tet_fem(rMesh, "mesh_operator");
         const std::size_t n = fem.mPoints.size();
         std::size_t rows = n;
@@ -51,9 +60,7 @@ MeshOperatorResult mesh_operator(const Mesh& rMesh, const MeshOperatorOptions& r
                 std::vector<double> mass;
                 std::vector<SparseTriplet> stiffness;
                 detail::tet_fem_assemble(fem, mass, stiffness);
-                for (std::size_t i = 0; i < n; ++i)
-                    if (mass[i] != 0.0)
-                        triplets.push_back({i, i, mass[i]});
+                triplets = detail::diagonal_triplets(mass);
                 break;
             }
             case MeshOperatorKind::MassConsistent: {
@@ -81,18 +88,12 @@ MeshOperatorResult mesh_operator(const Mesh& rMesh, const MeshOperatorOptions& r
             default:
                 throw std::invalid_argument("mesh_operator: unknown kind");
         }
-        const detail::SparseCsr csr = detail::csr_from_triplets(rows, n, std::move(triplets));
-        MeshOperatorResult out;
-        out.mRows = static_cast<std::int64_t>(csr.mRows);
-        out.mCols = static_cast<std::int64_t>(csr.mCols);
-        out.mIndptr.assign(csr.mStart.begin(), csr.mStart.end());
-        out.mIndices.assign(csr.mCol.begin(), csr.mCol.end());
-        out.mValues = csr.mValue;
-        out.mNumDegenerate = fem.mNumDegenerate;
-        return out;
+        return detail::operator_from_triplets(rows, n, std::move(triplets), fem.mNumDegenerate);
     }
 
-    const detail::SurfaceFem fem = detail::build_surface_fem(rMesh, "mesh_operator");
+    detail::SurfaceFem fem = detail::build_surface_fem(rMesh, "mesh_operator");
+    if (rOptions.mIntrinsicDelaunay)
+        detail::make_intrinsic_delaunay(fem);
     const std::size_t n = fem.mPoints.size();
 
     std::size_t rows = n;
@@ -107,9 +108,7 @@ MeshOperatorResult mesh_operator(const Mesh& rMesh, const MeshOperatorOptions& r
             std::vector<double> mass;
             std::vector<SparseTriplet> stiffness;
             detail::surface_fem_assemble(fem, mass, stiffness);
-            for (std::size_t i = 0; i < n; ++i)
-                if (mass[i] != 0.0)
-                    triplets.push_back({i, i, mass[i]});
+            triplets = detail::diagonal_triplets(mass);
             break;
         }
         case MeshOperatorKind::MassConsistent: {
@@ -148,15 +147,7 @@ MeshOperatorResult mesh_operator(const Mesh& rMesh, const MeshOperatorOptions& r
             throw std::invalid_argument("mesh_operator: unknown kind");
     }
 
-    const detail::SparseCsr csr = detail::csr_from_triplets(rows, n, std::move(triplets));
-    MeshOperatorResult out;
-    out.mRows = static_cast<std::int64_t>(csr.mRows);
-    out.mCols = static_cast<std::int64_t>(csr.mCols);
-    out.mIndptr.assign(csr.mStart.begin(), csr.mStart.end());
-    out.mIndices.assign(csr.mCol.begin(), csr.mCol.end());
-    out.mValues = csr.mValue;
-    out.mNumDegenerate = fem.mNumDegenerate;
-    return out;
+    return detail::operator_from_triplets(rows, n, std::move(triplets), fem.mNumDegenerate);
 }
 
 }  // namespace meshioplusplus

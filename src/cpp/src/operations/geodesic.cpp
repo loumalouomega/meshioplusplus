@@ -45,6 +45,7 @@
 #include "meshioplusplus/detail/geometry.hpp"
 
 // Project includes (private, not installed)
+#include "../detail/intrinsic_tri.hpp"
 #include "../detail/sparse_solve.hpp"
 #include "../detail/surface_fem.hpp"
 #include "../detail/union_find.hpp"
@@ -132,7 +133,10 @@ GeodesicResult geodesic_distance(const Mesh& rMesh, const GeodesicOptions& rOpti
     if (!(rOptions.mTolerance > 0.0))
         throw std::invalid_argument("geodesic_distance: the tolerance must be positive");
     const std::size_t n = rMesh.NumPoints();
-    const detail::SurfaceFem fem = detail::build_surface_fem(rMesh, "geodesic_distance");
+    detail::SurfaceFem fem = detail::build_surface_fem(rMesh, "geodesic_distance");
+    std::vector<std::array<double, 3>> lengths;
+    if (rOptions.mIntrinsicDelaunay)
+        lengths = detail::make_intrinsic_delaunay(fem).mLengths;
     const std::vector<Vec3>& xyz = fem.mPoints;
     const std::vector<GeoTriangle>& good = fem.mTriangles;
     GeodesicResult result;
@@ -210,10 +214,20 @@ GeodesicResult geodesic_distance(const Mesh& rMesh, const GeodesicOptions& rOpti
 
     // --- 2. the normalised direction, and its integrated divergence -------
     std::vector<double> div(n, 0.0);
-    for (const GeoTriangle& t : good) {
-        const Vec3& p0 = xyz[static_cast<std::size_t>(t.mNodes[0])];
-        const Vec3& p1 = xyz[static_cast<std::size_t>(t.mNodes[1])];
-        const Vec3& p2 = xyz[static_cast<std::size_t>(t.mNodes[2])];
+    for (std::size_t it = 0; it < good.size(); ++it) {
+        const GeoTriangle& t = good[it];
+        // An intrinsic triangle has no plane in space: lay it out in its own.
+        // The divergence only takes dot products within the triangle.
+        std::array<Vec3, 3> flat;
+        if (rOptions.mIntrinsicDelaunay)
+            flat = detail::intrinsic_layout(t, lengths[it][2]);
+        const auto corner = [&](std::size_t K) -> const Vec3& {
+            return rOptions.mIntrinsicDelaunay ? flat[K]
+                                               : xyz[static_cast<std::size_t>(t.mNodes[K])];
+        };
+        const Vec3& p0 = corner(0);
+        const Vec3& p1 = corner(1);
+        const Vec3& p2 = corner(2);
         const Vec3 normal = detail::vec3_cross(detail::vec3_sub(p1, p0), detail::vec3_sub(p2, p0));
         const double area2 = t.mDoubleArea;
         Vec3 unit_n{normal[0] / area2, normal[1] / area2, normal[2] / area2};

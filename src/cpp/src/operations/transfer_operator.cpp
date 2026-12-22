@@ -37,6 +37,7 @@
 #include "meshioplusplus/operations/refine.hpp"
 #include "meshioplusplus/parallel.hpp"
 
+#include "../detail/operator_csr.hpp"
 #include "../detail/point_knn.hpp"
 #include "../detail/point_locator.hpp"
 #include "../detail/sparse_solve.hpp"
@@ -320,17 +321,7 @@ MeshOperatorResult transfer_operator(const Mesh& rCoarse, const Mesh& rFine,
 
     const std::size_t out_rows = rOptions.mTranspose ? n_coarse : n_fine;
     const std::size_t out_cols = rOptions.mTranspose ? n_fine : n_coarse;
-    const detail::SparseCsr csr =
-        detail::csr_from_triplets(out_rows, out_cols, std::move(triplets));
-
-    MeshOperatorResult out;
-    out.mRows = static_cast<std::int64_t>(csr.mRows);
-    out.mCols = static_cast<std::int64_t>(csr.mCols);
-    out.mIndptr.assign(csr.mStart.begin(), csr.mStart.end());
-    out.mIndices.assign(csr.mCol.begin(), csr.mCol.end());
-    out.mValues = csr.mValue;
-    out.mNumDegenerate = num_unlocated;
-    return out;
+    return detail::operator_from_triplets(out_rows, out_cols, std::move(triplets), num_unlocated);
 }
 
 }  // namespace meshioplusplus

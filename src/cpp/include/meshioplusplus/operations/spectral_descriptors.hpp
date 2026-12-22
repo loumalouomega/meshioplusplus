@@ -77,6 +77,10 @@ struct SpectralDescriptorsOptions {
     std::int64_t mMaxIterations = 0;
     /// Output point-data array name; empty defaults to `spectral:hks` or `spectral:wks`.
     std::string mOutput;
+    /// Forwarded to `laplacian_eigenmodes`; attached eigenmodes are then computed
+    /// afresh whatever `mReuseEigenmodes` says, since nothing records which
+    /// triangulation they came from.
+    bool mIntrinsicDelaunay = false;
 };
 
 /// Result of `spectral_descriptors`.
