@@ -25,7 +25,7 @@ meshioplusplus diagnose scan.stl --json
 | `repairable` | defects were found, and a meshio++ operation fixes each kind |
 | `defective` | at least one kind has no operation that fixes it yet |
 
-Unreferenced points, needles and caps are reported but are not defects, so a CAD export with slivers can still be clean. A border is a defect: a surface that is meant to be open is never `clean`, and `--fail-on` (below) is the gate for it. A check that did not run counts for nothing and is listed in `skipped`.
+Unreferenced points, duplicate points, needles and caps are reported but are not defects by themselves, so a CAD export with slivers can still be clean. Duplicate points that keep cells apart leave open edges, and those count; the ones [`repair`](./repair.md) makes where it parts two bodies that touch in a point are wanted. A border is a defect: a surface that is meant to be open is never `clean`, and `--fail-on` (below) is the gate for it. A check that did not run counts for nothing and is listed in `skipped`.
 
 ## The surface section
 
@@ -34,7 +34,7 @@ Unreferenced points, needles and caps are reported but are not defects, so a CAD
 | Key | What it counts | Mended by |
 |---|---|---|
 | `num_unreferenced_points` | points no cell uses | not a defect; `clean` |
-| `num_duplicate_points` | points within the tolerance of an earlier one | `clean(weld=True)` |
+| `num_duplicate_points` | points within the tolerance of an earlier one | not a defect by itself; `clean(weld=True)` |
 | `num_degenerate_cells` | cells that name a point twice | `clean` |
 | `num_zero_area_cells` | the other cells no thicker than the tolerance | `clean` for a measure below 1e-14; see the limits |
 | `num_needles` | triangles whose shortest edge is below `needle_ratio` times their longest | not a defect |
@@ -65,11 +65,11 @@ A closed component should face outward, unless it lies inside an odd number of o
 | `num_non_conforming_faces` | faces of three or more cells, and pairs of faces that overlap without matching | nothing yet |
 | `num_unwelded_faces` | pairs of faces on coincident points with different ids | `clean(weld=True)` |
 | `num_hanging_nodes` | points on a face of a cell that does not use them | nothing yet |
-| `min_scaled_jacobian` | per cell type, the least [scaled Jacobian](./quality.md) of a corner; `None` for a polyhedron | |
+| `min_scaled_jacobian` | per cell type, the least [scaled Jacobian](./mesh_quality.md) of a corner; `None` for a polyhedron | |
 
 A mirrored cell and a tangled one both have corners of negative sign. The first has nothing else, so renumbering its nodes mends it; the second needs its points moved. The four corners of a tetrahedron always agree, so a tetrahedron is never tangled.
 
-The faces are compared by [`check_conformity`](./check_conformity.md), the self-intersections by [`find_intersections`](./find_intersections.md) and the `quality` section is [`compute_quality`](./quality.md)'s summary, so each count is the one those operations give.
+The faces are compared by [`check_conformity`](./check_conformity.md), the self-intersections by [`find_intersections`](./find_intersections.md) and the `quality` section is [`compute_quality`](./mesh_quality.md)'s summary, so each count is the one those operations give. A value that is not a number, such as the mean of a metric no cell has, is `None`.
 
 ## Options
 

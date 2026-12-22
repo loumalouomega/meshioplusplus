@@ -32168,9 +32168,9 @@ MESHIOPLUSPLUS_API Mesh attach_quality(const Mesh& rMesh);
  * ### Verdict
  *
  * `clean` when no defect was found, `repairable` when a meshio++ operation fixes
- * each kind that was, else `defective`. Unreferenced points, needles and caps are
- * reported but are no defect. A check that was skipped or turned off counts for
- * nothing, and is listed in `mSkipped`.
+ * each kind that was, else `defective`. Unreferenced and duplicate points, needles
+ * and caps are reported but are no defect by themselves. A check that was skipped or turned off
+ * counts for nothing, and is listed in `mSkipped`.
  *
  * Deterministic: identical across mesh backends, parallel backends and thread
  * counts. The mesh is not changed.
@@ -99816,7 +99816,7 @@ enum class CnProbe : std::uint8_t { Even, Odd, OnWall };
 
 // The component's extreme vertices: lowest and highest along each axis.
 std::array<Vec3, 6> cn_extremes(const TriangleSoup& rSoup, std::size_t Begin, std::size_t End) {
-    std::array<Vec3, 6> out;
+    std::array<Vec3, 6> out{};
     out.fill(rSoup.mCorners[3 * Begin]);
     for (std::size_t i = 3 * Begin; i < 3 * End; ++i) {
         const Vec3& r_p = rSoup.mCorners[i];
@@ -283314,6 +283314,7 @@ ExaggerateResult exaggerate(const Mesh& rMesh, const ExaggerateOptions& rOptions
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -283447,8 +283448,8 @@ void diag_check_options(const DiagnoseOptions& rOptions) {
 int diag_block_dimension(const Mesh::CellView& rCells) {
     if (rCells.IsPolyhedron())
         return 3;
-    const std::string type(rCells.Type());
-    if (rCells.IsRagged() || type.rfind("polygon", 0) == 0)
+    const std::string& type = rCells.Type();
+    if (rCells.IsRagged() || type.starts_with("polygon"))
         return 2;
     return cell_type_dimension(cell_type_from_name(type));
 }
@@ -283910,8 +283911,8 @@ DiagSurfaceNotes diag_surface(const DiagContext& rCtx) {
         if (diag_block_dimension(cb) != 2 || cb.NumCells() == 0)
             continue;
         out.mNumCells += static_cast<std::int64_t>(cb.NumCells());
-        const std::string type(cb.Type());
-        const bool polygon = type.rfind("polygon", 0) == 0;
+        const std::string& type = cb.Type();
+        const bool polygon = type.starts_with("polygon");
         const std::string name = "block " + std::to_string(block) + " ('" + type + "')";
         if (!polygon && (cb.IsRagged() || detail::cell_edges(cell_type_from_name(type)).size() < 3))
             rCtx.mrReport.mSkipped.push_back(
@@ -284005,8 +284006,8 @@ void diag_corner_frames(const Vec3* pP, std::size_t Corners, DiagSolid& rOut) {
         most = first ? j : std::max(most, j);
         first = false;
     };
-    static const double root2 = std::sqrt(2.0);
-    static const double wedge = 2.0 / std::sqrt(3.0);
+    constexpr double root2 = std::numbers::sqrt2;
+    constexpr double wedge = 2.0 / std::numbers::sqrt3;
     switch (Corners) {
         case 4:
             corner(0, 1, 2, 3, root2);
@@ -284057,7 +284058,7 @@ DiagSolid diag_solid(const DiagContext& rCtx, const Mesh::CellView& rCells, std:
     if (rCells.IsPolyhedron())
         return out;
     // cell_rings numbers the nodes as the faces meet them: read the corners in order.
-    std::array<Vec3, 8> corners;
+    std::array<Vec3, 8> corners{};
     if (Corners > corners.size())
         return out;
     for (std::size_t k = 0; k < Corners; ++k)
@@ -284090,7 +284091,7 @@ void diag_volume(const DiagContext& rCtx) {
                 detail::BoundingBoxUtils::ExpandAxis(
                     box, d, rCtx.mXyz[3 * static_cast<std::size_t>(p) + d]);
         });
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const std::size_t corners =
             cb.IsPolyhedron()
                 ? 0
@@ -284151,13 +284152,15 @@ std::int64_t diag_sum(const DiagnoseByType<std::int64_t>& rCounts) {
 }
 
 DiagnoseVerdict diag_verdict(const DiagnoseReport& rReport, const DiagSurfaceNotes& rNotes) {
+    // Duplicate points are no defect by themselves: `repair` leaves some where it
+    // parts two bodies that touch. Where they keep cells apart, the edges are open.
     std::int64_t mendable = 0;  // clean, repair or flip_normals fixes it
     std::int64_t lasting = 0;   // nothing does yet
     if (rReport.mSurface) {
         const DiagnoseSurface& s = *rReport.mSurface;
-        mendable += s.mNumDuplicatePoints + s.mNumDegenerateCells + s.mNumZeroAreaCells +
-                    s.mNumDuplicateCells + s.mNumBoundaryEdges + s.mNumNonManifoldVertices +
-                    s.mNumInconsistentEdges + s.mNumInsideOutComponents;
+        mendable += s.mNumDegenerateCells + s.mNumZeroAreaCells + s.mNumDuplicateCells +
+                    s.mNumBoundaryEdges + s.mNumNonManifoldVertices + s.mNumInconsistentEdges +
+                    s.mNumInsideOutComponents;
         lasting += rNotes.mLastingNonManifoldEdges + s.mNumUnorientableComponents +
                    s.mNumSelfIntersectingPairs.value_or(0) + s.mNumTJunctions;
     }
@@ -284418,7 +284421,7 @@ std::vector<std::string> diagnose_failures(const DiagnoseReport& rReport,
         if (gate == gates.end()) {
             std::string known;
             for (const DiagGate& r_gate : gates)
-                known += std::string(known.empty() ? "" : ", ") + r_gate.mpKey;
+                known.append(known.empty() ? "" : ", ").append(r_gate.mpKey);
             throw std::invalid_argument(std::string(kDiagPrefix) + "unknown defect count '" +
                                         r_key + "' (expected one of " + known + ")");
         }

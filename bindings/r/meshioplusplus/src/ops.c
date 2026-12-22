@@ -3107,6 +3107,7 @@ SEXP R_mio_check_tetrahedra(SEXP mesh, SEXP zero_volume_factor) {
 
 /* diagnose: every defect of a mesh. The mesh is not changed. Returns
  * list(verdict, report_json). */
+// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 SEXP R_mio_diagnose(SEXP mesh, SEXP tolerance, SEXP relative, SEXP check_intersections,
                     SEXP quality, SEXP needle_ratio, SEXP cap_angle, SEXP max_listed) {
     mio_diagnose_opts opts;

@@ -124,7 +124,7 @@ def test_report_layout():
     assert report["volume"]["num_cells"] == 12
     assert report["volume"]["num_inverted_cells"] == {"tetra": 0}
     assert report["volume"]["min_scaled_jacobian"]["tetra"] > 0
-    assert report["quality"]["num_cells"] == 24
+    assert report["quality"]["num_cells"] == 28
 
 
 def test_quality_section_is_compute_quality():
@@ -136,7 +136,11 @@ def test_quality_section_is_compute_quality():
     assert set(got["metrics"]) == set(expected["metrics"])
     for name, metric in got["metrics"].items():
         for key in ("min", "max", "mean"):
-            assert metric[key] == pytest.approx(expected["metrics"][name][key])
+            value = expected["metrics"][name][key]
+            if np.isnan(value):  # no cell has the metric
+                assert metric[key] is None
+            else:
+                assert metric[key] == pytest.approx(value)
     assert mio.diagnose(mesh, quality=False)["quality"] is None
 
 

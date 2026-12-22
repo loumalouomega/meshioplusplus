@@ -193,6 +193,7 @@ static mxArray *O_mio_check_tetrahedra(const mxArray **a) {
 
 /* diagnose: every defect of a mesh. The mesh is not changed. Returns
  * struct(verdict, report_json). */
+// NOLINTNEXTLINE(misc-use-anonymous-namespace,readability-identifier-naming): O_mio_* table naming
 static mxArray* O_mio_diagnose(const mxArray** a) {
     mio_diagnose_opts opts;
     mio_diagnose_opts_init(&opts);

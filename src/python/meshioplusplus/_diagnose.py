@@ -89,8 +89,8 @@ def diagnose(
         - ``quality``: the quality summary, or ``None`` when turned off;
         - ``verdict``: ``"clean"`` when no defect was found, ``"repairable"``
           when a meshio++ operation fixes each kind that was, else
-          ``"defective"``. Unreferenced points, needles and caps are reported
-          but are no defect;
+          ``"defective"``. Unreferenced and duplicate points, needles and caps
+          are reported but are no defect by themselves;
         - ``examples``: the ids of the offenders, by kind;
         - ``skipped``: the checks that did not run, each with its reason;
         - ``warnings``.

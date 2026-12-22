@@ -8389,6 +8389,7 @@ MIO_API int64_t mio_check_tetrahedra_warnings(char* buf, int64_t buflen);
 /* ---- diagnose ------------------------------------------------------------ */
 
 /** Options of mio_diagnose. Initialise with mio_diagnose_opts_init. 64 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_diagnose_opts {
     double tolerance;            /**< the length below which two things coincide (init: 1e-9) */
     double needle_ratio;         /**< shortest over longest edge of a needle (init: 0.01) */
@@ -8402,6 +8403,7 @@ typedef struct mio_diagnose_opts {
 } mio_diagnose_opts;
 
 /** The verdict of mio_diagnose. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef enum mio_diagnose_verdict {
     MIO_DIAGNOSE_CLEAN = 0,      /**< no defect found */
     MIO_DIAGNOSE_REPAIRABLE = 1, /**< a meshio++ operation fixes each kind found */

@@ -1850,7 +1850,7 @@ def _apply_step(mesh, step, steps, warnings):
             cap_angle=_number(step, "CapAngle", 177.0),
             quality=False,
             max_listed=0,
-            fail_on=_svec(step, "FailOn"),
+            fail_on=_svec(step, "FailOn") or [],
         )
         if _flag(step, "Require", True) and res["failed"]:
             raise RuntimeError("meshio++: pipeline: Diagnose failed\n" + res["summary"])

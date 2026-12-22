@@ -34,6 +34,7 @@
 
 #include "meshioplusplus/operations/diagnose.hpp"
 #include "meshioplusplus/operations/quality.hpp"
+#include "meshioplusplus/operations/repair.hpp"
 
 #include "../../src/cpp/src/detail/component_nesting.hpp"
 #include "../../src/cpp/src/detail/surface_topology.hpp"
@@ -214,6 +215,12 @@ TEST(Diagnose, T09TouchingCubes) {
     EXPECT_DOUBLE_EQ(*s.mSignedVolume, 2.0);
     EXPECT_EQ(s.mNumInsideOutComponents, 0);
     EXPECT_EQ(r.mVerdict, DiagnoseVerdict::Repairable);
+
+    // Parting the cubes leaves two points in one place, which is no defect.
+    const DiagnoseReport parted = diagnose(meshioplusplus::repair(t09_touching_cubes()).mMesh);
+    EXPECT_EQ(parted.mSurface->mNumDuplicatePoints, 1);
+    EXPECT_EQ(parted.mSurface->mNumNonManifoldVertices, 0);
+    EXPECT_EQ(parted.mVerdict, DiagnoseVerdict::Clean);
 }
 
 TEST(Diagnose, T10NonManifoldEdges) {

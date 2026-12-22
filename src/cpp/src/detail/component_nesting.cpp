@@ -45,7 +45,7 @@ enum class CnProbe : std::uint8_t { Even, Odd, OnWall };
 
 // The component's extreme vertices: lowest and highest along each axis.
 std::array<Vec3, 6> cn_extremes(const TriangleSoup& rSoup, std::size_t Begin, std::size_t End) {
-    std::array<Vec3, 6> out;
+    std::array<Vec3, 6> out{};
     out.fill(rSoup.mCorners[3 * Begin]);
     for (std::size_t i = 3 * Begin; i < 3 * End; ++i) {
         const Vec3& r_p = rSoup.mCorners[i];

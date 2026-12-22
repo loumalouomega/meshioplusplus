@@ -47,9 +47,9 @@
  * ### Verdict
  *
  * `clean` when no defect was found, `repairable` when a meshio++ operation fixes
- * each kind that was, else `defective`. Unreferenced points, needles and caps are
- * reported but are no defect. A check that was skipped or turned off counts for
- * nothing, and is listed in `mSkipped`.
+ * each kind that was, else `defective`. Unreferenced and duplicate points, needles
+ * and caps are reported but are no defect by themselves. A check that was skipped or turned off
+ * counts for nothing, and is listed in `mSkipped`.
  *
  * Deterministic: identical across mesh backends, parallel backends and thread
  * counts. The mesh is not changed.

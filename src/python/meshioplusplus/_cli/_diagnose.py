@@ -77,7 +77,7 @@ def diagnose_cmd(args):
             needle_ratio=args.needle_ratio,
             cap_angle=args.cap_angle,
             max_listed=args.max_listed,
-            fail_on=[key for key in args.fail_on.split(",") if key],
+            fail_on=[key.strip() for key in args.fail_on.split(",") if key.strip()],
         )
     except Exception as exc:  # noqa: BLE001 -- reported, exit status 2
         print(f"error: {exc}", file=sys.stderr)
