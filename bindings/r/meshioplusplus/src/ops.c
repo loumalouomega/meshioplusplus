@@ -439,16 +439,19 @@ SEXP R_mio_constrain_primitives(SEXP mesh, SEXP face_tolerance, SEXP angle_toler
     return res;
 }
 
-// NOLINTBEGIN(misc-use-anonymous-namespace,readability-identifier-naming): a C source, R_mio_* table naming
+// NOLINTBEGIN(misc-use-anonymous-namespace,readability-identifier-naming): a C source, R_mio_*
+// table naming
 /* A fresh numeric vector of `n` doubles, or of int64 values plus `offset`. */
-static SEXP r_reals(const double *v, R_xlen_t n) {
+static SEXP r_reals(const double* v, R_xlen_t n) {
     SEXP out = Rf_allocVector(REALSXP, n);
-    if (n > 0) memcpy(REAL(out), v, (size_t)n * sizeof(double));
+    if (n > 0)
+        memcpy(REAL(out), v, (size_t)n * sizeof(double));
     return out;
 }
-static SEXP r_ids(const int64_t *v, R_xlen_t n, double offset) {
+static SEXP r_ids(const int64_t* v, R_xlen_t n, double offset) {
     SEXP out = Rf_allocVector(REALSXP, n);
-    for (R_xlen_t i = 0; i < n; ++i) REAL(out)[i] = (double)v[i] + offset;
+    for (R_xlen_t i = 0; i < n; ++i)
+        REAL(out)[i] = (double)v[i] + offset;
     return out;
 }
 
@@ -457,10 +460,10 @@ static SEXP r_ids(const int64_t *v, R_xlen_t n, double offset) {
 static SEXP r_hole(int64_t k) {
     mio_hole h;
     mio_r_check(mio_recognize_holes_hole(k, &h), "recognize_holes hole");
-    double *di = (double *)R_alloc((size_t)h.num_steps + 1, sizeof(double));
-    double *de = (double *)R_alloc((size_t)h.num_steps + 1, sizeof(double));
-    int64_t *pa = (int64_t *)R_alloc((size_t)h.num_patches + 1, sizeof(int64_t));
-    int64_t *fa = (int64_t *)R_alloc((size_t)h.num_faces + 1, sizeof(int64_t));
+    double* di = (double*)R_alloc((size_t)h.num_steps + 1, sizeof(double));
+    double* de = (double*)R_alloc((size_t)h.num_steps + 1, sizeof(double));
+    int64_t* pa = (int64_t*)R_alloc((size_t)h.num_patches + 1, sizeof(int64_t));
+    int64_t* fa = (int64_t*)R_alloc((size_t)h.num_faces + 1, sizeof(int64_t));
     mio_r_check(mio_recognize_holes_hole_lists(k, di, de, pa, fa), "recognize_holes hole");
     SEXP axis = PROTECT(r_reals(h.axis, 3));
     SEXP centre = PROTECT(r_reals(h.centre, 3));
@@ -468,7 +471,7 @@ static SEXP r_hole(int64_t k) {
     SEXP depths = PROTECT(r_reals(de, (R_xlen_t)h.num_steps));
     SEXP patches = PROTECT(r_ids(pa, (R_xlen_t)h.num_patches, 0.0));
     SEXP faces = PROTECT(r_ids(fa, (R_xlen_t)h.num_faces, 0.0));
-    const char *names[] = {"kind",           "reason",      "support", "through", "axis",
+    const char* names[] = {"kind",           "reason",      "support", "through",  "axis",
                            "centre",         "diameter",    "depth",   "residual", "pattern",
                            "step_diameters", "step_depths", "patches", "faces"};
     const SEXP values[] = {NULL, NULL, NULL, NULL,      axis,   centre,  NULL,
@@ -485,14 +488,14 @@ static SEXP r_hole_pattern(int64_t k) {
     mio_hole_pattern p;
     mio_r_check(mio_recognize_holes_pattern(k, &p), "recognize_holes pattern");
     const size_t nm = (size_t)p.num_members, no = (size_t)p.num_outliers;
-    int64_t *me = (int64_t *)R_alloc(nm + 1, sizeof(int64_t));
-    int64_t *oh = (int64_t *)R_alloc(no + 1, sizeof(int64_t));
+    int64_t* me = (int64_t*)R_alloc(nm + 1, sizeof(int64_t));
+    int64_t* oh = (int64_t*)R_alloc(no + 1, sizeof(int64_t));
     SEXP missing = PROTECT(Rf_allocMatrix(REALSXP, 3, (int)p.num_missing));
     SEXP distances = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t)no));
     SEXP sites = PROTECT(Rf_allocMatrix(REALSXP, 3, (int)no));
-    mio_r_check(mio_recognize_holes_pattern_lists(k, me, REAL(missing), oh, REAL(distances),
-                                                  REAL(sites)),
-                "recognize_holes pattern");
+    mio_r_check(
+        mio_recognize_holes_pattern_lists(k, me, REAL(missing), oh, REAL(distances), REAL(sites)),
+        "recognize_holes pattern");
     SEXP members = PROTECT(r_ids(me, (R_xlen_t)nm, 1.0));
     SEXP outliers = PROTECT(r_ids(oh, (R_xlen_t)no, 1.0));
     SEXP axis = PROTECT(r_reals(p.axis, 3));
@@ -502,16 +505,17 @@ static SEXP r_hole_pattern(int64_t k) {
     SEXP direction = PROTECT(r_reals(p.grid_direction, 3));
     SEXP centre = PROTECT(r_reals(p.circle_centre, 3));
     SEXP start = PROTECT(r_reals(p.circle_start, 3));
-    const char *names[] = {"model",          "axis",           "diameter",     "depth",
-                           "residual",       "members",        "missing",      "outlier_holes",
-                           "outlier_distances", "outlier_sites", "grid_count", "grid_pitch",
-                           "grid_origin",    "grid_direction", "circle_count", "circle_radius",
-                           "circle_centre",  "circle_start"};
-    const SEXP values[] = {NULL,    axis,     NULL,      NULL,  NULL,  members,
-                           missing, outliers, distances, sites, count, pitch,
-                           origin,  direction, NULL,     NULL,  centre, start};
-    const double numbers[] = {p.model,    p.diameter,             p.depth,
-                              p.residual, (double)p.circle_count, p.circle_radius};
+    const char* names[] = {"model",         "axis",           "diameter",
+                           "depth",         "residual",       "members",
+                           "missing",       "outlier_holes",  "outlier_distances",
+                           "outlier_sites", "grid_count",     "grid_pitch",
+                           "grid_origin",   "grid_direction", "circle_count",
+                           "circle_radius", "circle_centre",  "circle_start"};
+    const SEXP values[] = {NULL,    axis,      NULL,      NULL,  NULL,   members,
+                           missing, outliers,  distances, sites, count,  pitch,
+                           origin,  direction, NULL,      NULL,  centre, start};
+    const double numbers[] = {
+        p.model, p.diameter, p.depth, p.residual, (double)p.circle_count, p.circle_radius};
     SEXP res = mio_r_report_list(18, names, values, numbers);
     UNPROTECT(12);
     return res;
@@ -525,16 +529,18 @@ SEXP R_mio_recognize_holes(SEXP skin, SEXP solid, SEXP tolerance, SEXP angle_tol
     opts.tolerance = mio_r_double(tolerance, "tolerance");
     opts.angle_tolerance_deg = mio_r_double(angle_tolerance, "angle_tolerance");
     mio_recognize_holes_report r;
-    mio_mesh *out = mio_recognize_holes(
-        mio_r_mesh(skin), Rf_isNull(solid) ? NULL : mio_r_mesh(solid), &opts, &r);
-    if (out == NULL) mio_r_fail("recognize_holes");
+    mio_mesh* out = mio_recognize_holes(mio_r_mesh(skin),
+                                        Rf_isNull(solid) ? NULL : mio_r_mesh(solid), &opts, &r);
+    if (out == NULL)
+        mio_r_fail("recognize_holes");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
     SEXP holes = PROTECT(Rf_allocVector(VECSXP, (R_xlen_t)r.num_holes));
-    for (int64_t k = 0; k < r.num_holes; ++k) SET_VECTOR_ELT(holes, (R_xlen_t)k, r_hole(k));
+    for (int64_t k = 0; k < r.num_holes; ++k)
+        SET_VECTOR_ELT(holes, (R_xlen_t)k, r_hole(k));
     SEXP patterns = PROTECT(Rf_allocVector(VECSXP, (R_xlen_t)r.num_patterns));
     for (int64_t k = 0; k < r.num_patterns; ++k)
         SET_VECTOR_ELT(patterns, (R_xlen_t)k, r_hole_pattern(k));
-    const char *names[] = {"mesh",           "holes",      "patterns",
+    const char* names[] = {"mesh",           "holes",      "patterns",
                            "num_classified", "num_bosses", "tolerance"};
     const SEXP values[] = {mo, holes, patterns, NULL, NULL, NULL};
     const double numbers[] = {(double)r.num_classified, (double)r.num_bosses, r.tolerance};
