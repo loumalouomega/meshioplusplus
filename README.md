@@ -687,6 +687,10 @@ out = meshioplusplus.geodesic_distance(skin, "inlet")   # the points of a region
 d = out.point_data["geodesic:distance"]
 ```
 
+#### Intrinsic Delaunay triangulation
+
+**`meshioplusplus.intrinsic_delaunay(mesh)`** returns the cotangent Laplacian and lumped mass of a triangle surface over its intrinsic Delaunay triangulation: edges are flipped in the metric of their lengths alone, so needle and cap triangles leave no negative weight on an interior edge while no point moves. `mesh_operator`, `geodesic_distance`, `laplacian_eigenmodes` and `spectral_descriptors` take it as `intrinsic_delaunay=True`. C++ core only, on every binding. See `doc/intrinsic_delaunay.md`.
+
 #### Streamlines
 
 **`meshioplusplus.streamlines(mesh, "U", seeds=200)`** follows a point vector field through the mesh and returns the paths as a mesh of line segments with `IntegrationTime` (the field's own time, negative behind the seed), `Speed`, `SeedId` and the field, by fixed-step RK4 or adaptive Dormand–Prince 5(4), in a volume or on a surface, from a count of seeds or explicit points; the reason each line stopped is in the report. C++ core only. See `doc/streamlines.md`.
@@ -1442,7 +1446,7 @@ pip install "meshioplusplus[mcp]"     # the mcp SDK needs Python >= 3.10
 claude mcp add meshioplusplus -- meshioplusplus-mcp
 ```
 
-Then ask the agent to convert, inspect, slice, partition, … and it drives the 242 tools itself. Tools are file-path based (optionally sandboxed with `--root DIR`), parsed inputs are cached between calls and re-read when a file changes, and every report is strict JSON. `meshioplusplus-mcp --http` (`pip install "meshioplusplus[dashboard]"`) serves the same tools over HTTP — MCP over streamable HTTP for agents, plus the JSON API the browser [dataset dashboard](https://loumalouomega.github.io/meshioplusplus/dashboard.html) uses as its local companion process. See [the MCP docs](https://loumalouomega.github.io/meshioplusplus/mcp.html) for the tool table and client setup.
+Then ask the agent to convert, inspect, slice, partition, … and it drives the 243 tools itself. Tools are file-path based (optionally sandboxed with `--root DIR`), parsed inputs are cached between calls and re-read when a file changes, and every report is strict JSON. `meshioplusplus-mcp --http` (`pip install "meshioplusplus[dashboard]"`) serves the same tools over HTTP — MCP over streamable HTTP for agents, plus the JSON API the browser [dataset dashboard](https://loumalouomega.github.io/meshioplusplus/dashboard.html) uses as its local companion process. See [the MCP docs](https://loumalouomega.github.io/meshioplusplus/mcp.html) for the tool table and client setup.
 
 </details>
 

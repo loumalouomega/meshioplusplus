@@ -1174,7 +1174,6 @@ def roadmap_map():
         (
             "§17 intrinsic · recon · deform",
             [
-                ("intrinsic Delaunay flips", "M"),
                 ("Screened Poisson · BPA", "L"),
                 ("ARAP + cage deformation", "M"),
                 ("SLIM flip-free UVs · pack", "M"),
