@@ -284422,8 +284422,12 @@ std::vector<std::string> diagnose_failures(const DiagnoseReport& rReport,
             std::string known;
             for (const DiagGate& r_gate : gates)
                 known.append(known.empty() ? "" : ", ").append(r_gate.mpKey);
-            throw std::invalid_argument(std::string(kDiagPrefix) + "unknown defect count '" +
-                                        r_key + "' (expected one of " + known + ")");
+            throw std::invalid_argument(std::string(kDiagPrefix)
+                                            .append("unknown defect count '")
+                                            .append(r_key)
+                                            .append("' (expected one of ")
+                                            .append(known)
+                                            .append(")"));
         }
         if (!gate->mChecked)
             throw std::invalid_argument(std::string(kDiagPrefix) + "'" + r_key +

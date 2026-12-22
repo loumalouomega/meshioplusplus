@@ -101,6 +101,7 @@ def test_oss_fuzz_build_publishes_registry_targets(tmp_path, list_fails, fuzz_sh
         "meshioplusplus_fuzz_op_repair": "#!/bin/sh\nexit 0\n",
         "meshioplusplus_fuzz_op_convert_cells": "#!/bin/sh\nexit 0\n",
         "meshioplusplus_fuzz_op_decimate": "#!/bin/sh\nexit 0\n",
+        "meshioplusplus_fuzz_op_diagnose": "#!/bin/sh\nexit 0\n",
         "meshioplusplus_fuzz_op_extract_surface": "#!/bin/sh\nexit 0\n",
         "meshioplusplus_fuzz_op_tetrahedralize": "#!/bin/sh\nexit 0\n",
         "meshioplusplus_fuzz_replay": (
