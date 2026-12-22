@@ -5107,6 +5107,52 @@
   "dex": {
    "kind": "module"
   },
+  "diagnose": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "1e-09",
+      "kind": "KEYWORD_ONLY",
+      "name": "tolerance"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "relative"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "check_intersections"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "quality"
+     },
+     {
+      "default": "0.01",
+      "kind": "KEYWORD_ONLY",
+      "name": "needle_ratio"
+     },
+     {
+      "default": "177.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "cap_angle"
+     },
+     {
+      "default": "100",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_listed"
+     }
+    ]
+   }
+  },
   "diff": {
    "kind": "function",
    "signature": {
