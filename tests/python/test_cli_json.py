@@ -1129,11 +1129,14 @@ WRITING = [
         ],
     ),
     (
-        "intrinsic-delaunay",
+        "geodesic-intrinsic",
         lambda f, out: [
-            "intrinsic-delaunay",
+            "geodesic",
             f["sphere_a"],
-            out + ".npz",
+            out + ".vtu",
+            "--source",
+            "0",
+            "--intrinsic-delaunay",
             "--json",
         ],
     ),
