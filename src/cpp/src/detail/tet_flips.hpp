@@ -386,6 +386,10 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
                                    const std::vector<std::uint8_t>& rFixed, double eps_vol6,
                                    double Threshold);
 
+// The same climb for the one vertex V.
+bool tet_flip_smooth_one(std::vector<double>& rXyz, const std::vector<TetFlipTet>& rTets,
+                         const TetFlipStar& rStar, std::size_t V, double eps_vol6);
+
 std::vector<std::uint8_t> tet_flip_boundary_mask(std::size_t N,
                                                  const std::vector<TetFlipTet>& rTets);
 

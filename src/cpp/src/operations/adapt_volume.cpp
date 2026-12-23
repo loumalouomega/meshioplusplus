@@ -76,6 +76,7 @@
 #include "../detail/fem_kernels.hpp"
 #include "../detail/size_field_utils.hpp"
 #include "../detail/surface_envelope.hpp"
+#include "../detail/tet_cavity.hpp"
 #include "../detail/tet_flips.hpp"
 #include "../detail/tet_remesh.hpp"
 #include "../detail/tet_scope.hpp"
@@ -223,6 +224,9 @@ private:
                           std::vector<detail::TetFlipTet>& rFixed,
                           std::vector<std::int32_t>& rFixedClass);
     std::int64_t SwapPass();
+    /// The expensive repairs of the worst cells: true when either applied.
+    bool CavityPass();
+    void NewInteriorVertex(const detail::TetInsertedVertex& rFrom, const Vec3& rP);
 
     // the boundary: reference skin, envelope, normals
     void BuildReference();
@@ -1195,6 +1199,60 @@ std::int64_t AdvRemesher::SwapPass() {
     return applied;
 }
 
+void AdvRemesher::NewInteriorVertex(const detail::TetInsertedVertex& rFrom, const Vec3& rP) {
+    const std::size_t most = static_cast<std::size_t>(
+        std::max_element(rFrom.mWeight.begin(), rFrom.mWeight.end()) - rFrom.mWeight.begin());
+    const std::size_t nearest = static_cast<std::size_t>(rFrom.mFrom[most]);
+    mStore.AddVertex(rP, mStore.mSize[nearest], TetVertexKind::Interior, -1, 0.0,
+                     mStore.mSource[nearest]);
+    for (detail::DecimFloatData& f : mFloatData)
+        for (std::size_t k = 0; k < f.mNumComponents; ++k) {
+            double sum = 0.0;
+            for (std::size_t c = 0; c < 4; ++c)
+                sum += rFrom.mWeight[c] *
+                       f.mValues[static_cast<std::size_t>(rFrom.mFrom[c]) * f.mNumComponents + k];
+            f.mValues.push_back(sum);
+        }
+    // A region of whole tetrahedra takes it; one of boundary points does not.
+    bool any_interior = false;
+    for (const std::int64_t v : rFrom.mFrom)
+        any_interior = any_interior || mStore.Kind(v) == TetVertexKind::Interior;
+    for (auto& member : mPointMember)
+        member.push_back(static_cast<std::uint8_t>(
+            any_interior &&
+            std::all_of(rFrom.mFrom.begin(), rFrom.mFrom.end(),
+                        [&](std::int64_t V) { return member[static_cast<std::size_t>(V)] != 0; })));
+    mVersion.push_back(0);
+}
+
+bool AdvRemesher::CavityPass() {
+    std::vector<std::vector<detail::TetFlipTet>> by_class;
+    std::vector<detail::TetFlipTet> fixed;
+    std::vector<std::int32_t> fixed_class;
+    TetsByClass(by_class, fixed, fixed_class);
+    detail::TetCavityOptions options;
+    options.mBelow = mrOptions.mImproveBelow;
+    options.mEpsVol6 = mEpsVol6;
+    std::vector<double> xyz = mStore.mXyz;
+    std::vector<detail::TetInsertedVertex> inserted;
+    std::int64_t made = 0;
+    for (auto& tets : by_class) {
+        if (mrOptions.mInsertVertices)
+            detail::tet_cavity_insert(xyz, tets, options, inserted);
+        if (mrOptions.mReconnect)
+            made += detail::tet_cavity_reconnect(xyz, tets, options);
+    }
+    mrResult.mNumInserted += static_cast<std::int64_t>(inserted.size());
+    mrResult.mNumReconnected += made;
+    if (inserted.empty() && made == 0)
+        return false;
+    for (const detail::TetInsertedVertex& v : inserted)
+        NewInteriorVertex(
+            v, detail::tet_flip_point(xyz, static_cast<std::int64_t>(mStore.NumVertices())));
+    StoreTetsByClass(by_class, fixed, fixed_class);
+    return true;
+}
+
 // --- the boundary ------------------------------------------------------------------
 
 void AdvRemesher::BuildReference() {
@@ -1995,6 +2053,18 @@ void AdvRemesher::Run() {
         Time("polish", t0);
         Verify("polish");
     }
+    if (mrOptions.mInsertVertices || mrOptions.mReconnect) {
+        t0 = AdvClock::now();
+        for (int round = 0; round < 5 && CavityPass(); ++round) {
+            Verify("cavities");
+            if (mrOptions.mEnableSwap)
+                mrResult.mNumSwapped += SwapPass();
+            if (mrOptions.mEnableSmooth)
+                mrResult.mNumSmoothed += SmoothInteriorPass(false);
+        }
+        Time("cavities", t0);
+        Verify("cavities");
+    }
 
     t0 = AdvClock::now();
     const AdvMeasures after = Measure();
@@ -2010,6 +2080,8 @@ void AdvRemesher::Run() {
     Time("output", t0);
     for (const char* stage : {"setup", "collapse", "split", "swap", "smooth", "polish", "output"})
         mrResult.mTimings.emplace_back(stage, mTimes.count(stage) ? mTimes[stage] : 0.0);
+    if (mTimes.count("cavities"))
+        mrResult.mTimings.emplace_back("cavities", mTimes["cavities"]);
 }
 
 }  // namespace

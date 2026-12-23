@@ -1211,6 +1211,12 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
     return improved;
 }
 
+bool tet_flip_smooth_one(std::vector<double>& rXyz, const std::vector<TetFlipTet>& rTets,
+                         const TetFlipStar& rStar, std::size_t V, double eps_vol6) {
+    static thread_local TetFlipSmoothScratch scratch;
+    return tet_flip_smooth_vertex(rXyz, rTets, rStar, V, eps_vol6, scratch);
+}
+
 // The boundary vertices: those on a face only one tet has.
 std::vector<std::uint8_t> tet_flip_boundary_mask(std::size_t N,
                                                  const std::vector<TetFlipTet>& rTets) {
