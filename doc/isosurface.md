@@ -83,6 +83,36 @@ The honest consequence: a hexahedron or wedge contour is the **union of its simp
 
 ![The marching-tetrahedra cases shared with slice: the sign mask of a simplex selects a triangle, a quad, a segment or nothing](/diagrams/marching_cases.svg)
 
+## Dual contouring: `method="dual"`
+
+Marching tetrahedra put a vertex on every edge the level set crosses, which gives many thin triangles and cuts off every crease of the field. `method="dual"` (Ju, Losasso, Schaefer and Warren, SIGGRAPH 2002) puts one vertex *inside* each crossed cell and one face around each crossed interior edge, on the input's own cells, without simplexifying them:
+
+```python
+shell = meshioplusplus.isosurface(vol, "f", 0.0, method="dual")
+shell = meshioplusplus.isosurface(vol, "f", 0.0, method="dual", gradient="grad_f")
+```
+
+- **The vertex** is the least-squares meeting point of the planes at the cell's crossings, so three of them meeting at a corner put it there. Directions the planes leave undecided keep the crossings' mean (a truncated eigenvalue solve), and the vertex never leaves its cell. A cell the surface passes twice gets a vertex per piece (Nielson 2004), which keeps the result manifold.
+- **The faces** are `quad`s where four cells meet around the edge and `triangle`s elsewhere.
+- **The planes' normals** are the field's gradient: a 3-component `point_data` array named by `gradient`, or one fitted to the field when it is not given. The fit rounds a crease by about a cell.
+- **It ends inside the mesh's boundary**, in the middle of the boundary cells: an edge on the boundary has no ring of cells round it. Pad the grid if the surface must reach further.
+- **Refused by name:** meshes without volume cells, high-order cells, a face shared by three cells, and `gradient` with `method="tetra"`.
+- Faces are not checked against each other: where one cell holds a corner sharper than its own size they can pass through each other. [`find_intersections`](/find_intersections) tells. Compiled core only.
+
+Two fields on an n × n × n grid, a sphere's distance and a turned cube's max-norm; *off* is the largest distance of a vertex from the true surface, and the cube's gradient was supplied in the last row of each pair:
+
+| field, n | method | faces | least angle | faces with an angle < 20° | off (max) | off (mean) |
+| --- | --- | --- | --- | --- | --- | --- |
+| sphere, 48 | tetra | 29 448 | 1.3° | 10.0% | 1.1e-3 | |
+| sphere, 48 | dual | 6 510 | 52.1° | 0% | 8.9e-4 | |
+| sphere, 96 | tetra | 117 456 | 0.5° | 9.2% | 2.7e-4 | |
+| sphere, 96 | dual | 25 686 | 50.5° | 0% | 2.5e-4 | |
+| cube, 48 | tetra | 19 832 | 1.9° | 8.8% | 0.024 | 3.5e-4 |
+| cube, 48 | dual | 4 190 | 1.5° | 1.0% | 0.017 | 6.7e-4 |
+| cube, 48 | dual, `gradient` | 4 190 | 14.5° | 0.05% | 0.017 | 2.7e-4 |
+
+The corners of the cube are not reached exactly, even with the gradient: the *crossings* come from interpolating the field linearly along each edge, and a max-norm field is not linear across a crease. Sharp geometry is better served by [`octree_mesh`](/octree_mesh), which has the surface itself.
+
 ## Degeneracy rule — plateaus
 
 A node whose value is exactly the isovalue (`d_i == 0`) is classified on the **positive** side (`d_i >= 0`). This one rule makes the sign mask *total*, which is what keeps the contour well-defined at the awkward cases:
@@ -104,7 +134,7 @@ With `record_parent_ids=True`, an Int64 `iso:parent_cell` `cell_data` array reco
 
 ## Determinism
 
-Output is byte-identical across the three mesh backends, across thread counts, and across the C++-core / numpy-fallback boundary (pinned by `tests/python/test_isosurface.py::test_cpp_matches_python`): the field-evaluation and coordinate/`point_data` passes are parallel, and since v16.19.0 every simplex is cut in parallel too, its crossing points numbered by first-seen order over the shared sort-based facet table rather than a serial `(block, cell, ring-edge)` traversal. The crossing `t` is still computed from the sorted endpoint pair so both sides of a shared edge agree bit-for-bit, and the contours are concatenated in ascending isovalue order.
+Output is byte-identical across the three mesh backends, across thread counts, and, for `method="tetra"`, across the C++-core / numpy-fallback boundary (pinned by `tests/python/test_isosurface.py::test_cpp_matches_python`): the field-evaluation and coordinate/`point_data` passes are parallel, and since v16.19.0 every simplex is cut in parallel too, its crossing points numbered by first-seen order over the shared sort-based facet table rather than a serial `(block, cell, ring-edge)` traversal. The crossing `t` is still computed from the sorted endpoint pair so both sides of a shared edge agree bit-for-bit, and the contours are concatenated in ascending isovalue order.
 
 ## CLI
 
@@ -112,6 +142,7 @@ Output is byte-identical across the three mesh backends, across thread counts, a
 meshioplusplus isosurface IN OUT --array T --values 350
 meshioplusplus isosurface part.vtu shells.vtu --array T --values 300,350,400
 meshioplusplus isosurface part.vtu shell.vtu --array v --values=-1.5 --component 2
+meshioplusplus isosurface part.vtu shell.vtu --array f --values 0 --method dual --gradient grad_f
 ```
 
 Negative isovalues use the `--values=…` form (a bare `--values -1.5` would be read as a new option). Available in both the Python CLI and the native `meshioplusplus` binary — see the [CLI reference](/cli#meshioplusplus-isosurface).
@@ -125,16 +156,19 @@ The operation is exposed on every binding surface:
 double isovalues[2] = {300.0, 350.0};
 mio_mesh* shells = mio_isosurface(mesh, "T", isovalues, 2,
                                   /*component=*/-1, /*record_parent_ids=*/1);
+mio_mesh* dual = mio_isosurface_ex(mesh, "T", isovalues, 2, -1, 1, MIO_ISOSURFACE_DUAL, NULL);
 ```
 
 ```fortran
 ! Fortran: type-bound procedure (like m%slice / m%crop_plane)
 shells = mesh%isosurface('T', [300.d0, 350.d0], record_parent_ids=.true.)
+shells = mesh%isosurface('T', [300.d0, 350.d0], method='dual')
 ```
 
 ```js
 // WASM
 const shells = m.isosurface(mesh, 'T', [300, 350], -1, true);
+const dual = m.isosurface(mesh, 'T', [300, 350], -1, true, 'dual', 'gradT');
 ```
 
 `component` crosses the flat ABIs as an `int` with **negative meaning magnitude** (`None` in Python). As everywhere on the flat bindings, `point_sets`/`cell_sets` never cross — and here they are not carried at all, since the contour is entirely new topology. The browser [viewer](/viewer)'s isosurface chip runs this operation.

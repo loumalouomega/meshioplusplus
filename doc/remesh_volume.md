@@ -18,7 +18,7 @@ Both CLIs expose it as a verb:
 
 ```bash
 meshioplusplus remesh-volume part.vtu out.vtu --cell-size 0.5
-meshioplusplus remesh-volume part.vtu out.vtu --resolution 64,64,64 --warp-fraction 0.2
+meshioplusplus remesh-volume part.vtu out.vtu --resolution 64,64,64 --method cut --warp-fraction 0.2
 ```
 
 ## Why a lattice, not Delaunay / CVD / ODT remeshing
@@ -31,44 +31,48 @@ Isosurface stuffing needs no predicate at all — only a signed-distance field, 
 
 Implemented from the **published description only** of Labelle & Shewchuk, "Isosurface Stuffing: Fast Tetrahedral Meshes with Good Dihedral Angles" (SIGGRAPH 2007). Neither the paper's own reference implementation (Stellar, non-commercial licence) nor TetGen (AGPL-3.0, also by Shewchuk) is read or vendored here — the same clean-room posture [`doc/remesh.md`](/remesh) documents for its ACVD attribution, applied to a second reference. See `CITATION.cff`.
 
+## The two methods
+
+`method="stuffing"` (the default) is Labelle and Shewchuk's construction, stencils included. `method="cut"` is what this operation did up to v21.3.0, kept bit for bit for callers that need its output. **Breaking:** the default changed after v21.3.0, because the old one could leave non-manifold edges on the boundary and moved it off the surface.
+
+| | `stuffing` (default) | `cut` |
+| --- | --- | --- |
+| lattice tetrahedra | the BCC ones, 60° and 90° | 12 per cell, 45°, 60°, 90° and 120° |
+| boundary | closed and manifold; every vertex on the input surface | hole-free, but some edges non-manifold when `warp_fraction > 0` |
+| dihedral angles | in [10.7°, 164.8°] while no warp is refused | unbounded (3.5° to 174.5° in the table below) |
+| `warp_fraction` | refused by name: the paper's own two fractions are used | how far a vertex may move, as a fraction of the cell (0.35) |
+
 ## The algorithm
 
-1. **Lattice.** A body-centered cubic lattice — two interleaved simple cubic lattices, the second offset by half a cell on every axis — is generated over the (padded) bounding box, sized with the exact same vocabulary [`compute_sdf`](/sdf)/`VoxelOptions` use (`resolution` / `cell_size` / `bounds` / `padding` / `padding_relative`), reused verbatim rather than reinvented. A per-axis `resolution` that would resolve to non-cubic cells is refused by name.
+1. **Lattice.** A body-centered cubic lattice — two interleaved simple cubic lattices, the second offset by half a cell on every axis — over the (padded) bounding box, sized with the vocabulary [`compute_sdf`](/sdf) uses (`resolution` / `cell_size` / `bounds` / `padding` / `padding_relative`). A per-axis `resolution` that would resolve to non-cubic cells is refused by name.
+2. **Sign.** Every lattice vertex is inside, outside or on the surface, by its signed distance.
+3. **Warp.** A cut point nearer a vertex than a fixed fraction of its edge (0.24799 on a long edge, 0.40173 on a short one) draws the vertex onto the surface. The vertex is then *on* the surface, so its edges are no longer cut. This is the step `cut` gets wrong: it moves the vertex but keeps its inside or outside label, then cuts the edge again at the moved position, and two different faces can land on the same edge.
+4. **Fill.** Each tetrahedron is filled by the stencil of its counts of inside, on-surface and outside vertices, the diagonals of quadrilateral faces chosen by the parity rule so that neighbours agree. The stencils are the ones [`octree_mesh`](/octree_mesh) uses. A tetrahedron with all four vertices on the surface keeps no lattice shape; one whose angles miss the bound is left out.
 
-   Its natural tetrahedralization — 12 congruent tets per cell, each cell's body-center connected across one fixed diagonal of each of the cell's 6 faces — gives every **uncut** tet a dihedral angle from the fixed set **{45°, 60°, 90°, 120°}**, independent of cell size (every cell is a translate of the same unit construction). This is this project's own derivation, not a transcription of Labelle & Shewchuk's own tetrahedralization (never read): the paper reports a tighter {60°, 90°, 120°} set for its own construction; this one is a deliberately simpler, independently-derived and numerically-verified alternative — the 12-tet table tiles the unit cell with no gap or overlap, every tet is positively oriented, and the tets' volumes sum to the cell's own — that still delivers a small, mesh-size-independent bound, reported honestly as what it is rather than as a reproduction of the paper's exact angles.
-2. **Classify.** Every lattice vertex gets a signed distance to the surface and an inside/outside label from that sign, fixed for the rest of the algorithm.
-3. **Warp.** A lattice vertex within `warp_fraction * h` of the surface (`h` the lattice's own cell size) is moved — its label unchanged — onto the nearest point on the surface. This is what removes the arbitrarily thin slivers a naive cut would otherwise leave near the boundary; warping is **load-bearing, not an optimization** (see "The warp/quality tradeoff, measured" below).
-4. **Cut.** A tet whose four vertices share one label is kept whole or discarded. A straddling tet is cut by a small sign-mask case table — the same idea marching tetrahedra uses for a level *surface* ([`detail/marching.hpp`](/slice)), here applied to fill the interior volume instead. Each crossing edge gets one cut point, reusing an incident vertex's warped position when one of the edge's two endpoints was warped, falling back to linear interpolation otherwise.
+A vertex whose warp would turn a neighbouring tetrahedron over keeps its place (`num_warp_refused`). That happens where two parts of the surface come closer than a cell, and there the angle bound no longer holds; the report says so in `warnings`, and `min_dihedral` and `max_dihedral` always hold what was reached. Choose a smaller `cell_size` for such parts.
 
-Determinism follows the repo's standard phase split: signed distances and warps are computed in parallel into disjoint per-vertex slots; since v16.19.0 the cut, weld and compaction passes run in parallel too, deduplicating cut points over the shared sort-based facet table by ascending edge key (the `refine.cpp`/`surface.cpp` idiom) instead of a serial pass, so two lattice tets sharing a face still agree bit-for-bit on that face's cut points.
+Determinism follows the repo's standard phase split: signed distances and cut points are computed in parallel into disjoint slots, and cut points are keyed by their edge, so two tetrahedra sharing a face agree bit for bit and the output does not depend on the thread count.
 
 ![A body-centred cubic lattice cell with its tetrahedra, then the classify, warp and cut steps of isosurface stuffing on a 2-D cut](/diagrams/remesh_volume_bcc.svg)
 
-## The warp/quality tradeoff, measured
+## The two methods, measured
 
-Every claim below is a measurement on this repo's own test fixtures (a 12×24 or 16×32 UV sphere), not an assertion carried over from the paper — the `RemeshOptions::max_anisotropy` precedent from the surface `remesh` operation, applied here.
+A 24 × 12 UV sphere of radius 1 and the unit cube, one core of the development machine. *Off surface* is the largest distance from the output's boundary to the input, *missed* the largest distance from the input to the output's boundary.
 
-Warping genuinely improves boundary-tet quality, even at a small fraction — on a 16×32 sphere at `cell_size=0.3`, the worst (minimum) dihedral angle in the mesh rises from about 0.1° unwarped to several degrees at even a small `warp_fraction`, and keeps improving as the fraction grows toward its default:
+| input, `cell_size` | method | tetrahedra | non-manifold edges | dihedral angles | off surface | missed |
+| --- | --- | --- | --- | --- | --- | --- |
+| sphere, 0.25 | cut | 3 338 | 78 | 15.6° – 152.7° | 0.287 | 0.034 |
+| sphere, 0.25 | stuffing | 3 414 | 0 | 21.9° – 132.4° | 2e-16 | 0.024 |
+| sphere, 0.1 | cut | 50 770 | 459 | 5.4° – 171.9° | 0.118 | 0.014 |
+| sphere, 0.1 | stuffing | 51 462 | 0 | 19.2° – 143.1° | 2e-16 | 0.0086 |
+| sphere, 0.05 | cut | 400 454 | 2 386 | 3.5° – 174.5° | 0.060 | 0.0049 |
+| sphere, 0.05 | stuffing | 399 848 | 0 | 18.7° – 145.2° | 2e-16 | 0.0046 |
+| cube, 0.1 | cut | 11 178 | 459 | 33.1° – 126.3° | 0.073 | 0.070 |
+| cube, 0.1 | stuffing | 13 254 | 0 | 22.7° – 141.3° | 1e-16 | 0.033 |
 
-| `warp_fraction` | vertices warped | worst min dihedral |
-| --- | --- | --- |
-| 0.00 (off) | 0 | ~0.1° |
-| 0.01 | 14 | ~0.9° |
-| 0.05 | 47 | ~4.6° |
-| 0.10 | 48 | ~10.0° |
+The cost is close: 0.5 s against 0.6 s at 51 000 tetrahedra, 2.1 s against 0.9 s at 400 000. Over 240 random closed shapes the worst angles of `stuffing` were 10.877° and 164.676°, inside the paper's bound.
 
-Reusing a warped vertex's position for every cut edge it touches — the mechanism that carries this quality benefit into the cut region — can also leave a **small number of the output's own boundary edges non-manifold**, on some inputs, at `warp_fraction > 0` only. This is reported honestly as `RemeshVolumeResult.num_non_manifold_edges` rather than hidden. On a 12×24 sphere at `cell_size=0.25` (the fixture `tests/cpp/test_remesh_volume.cpp` uses):
-
-| `warp_fraction` | vertices warped | non-manifold edges | boundary triangles | fraction |
-| --- | --- | --- | --- | --- |
-| 0.00 (off) | 0 | 0 (exact) | 1360 | 0.0% |
-| 0.01 | 2 | 0 | — | — |
-| 0.05 | 39 | 5 | — | — |
-| 0.15 | 103 | 17 | — | — |
-| 0.25 | 199 | 64 | — | — |
-| 0.35 (default) | 273 | 78 | 1360 | 3.8% |
-
-In every measured case, **orientation stays exact** (`num_inverted == 0`) and the boundary stays **hole-free** (`boundary_edges == 0`, `inconsistent_pairs == 0`) — the defect is confined to a small fraction of edges being shared by more than two boundary triangles, never a hole or a winding disagreement. A caller needing an exactly watertight boundary should either set `warp_fraction=0` (mathematically exact, at the cost of the quality improvement above) or post-process the result with [`clean(weld=True)`](/clean).
+Sharp edges and corners of the input are not kept by either method: the *missed* column on the cube is that rounding. [`octree_mesh`](/octree_mesh) recovers features, and [`tetrahedralize`](/tetrahedralize) keeps the surface itself.
 
 ## What does NOT survive
 
