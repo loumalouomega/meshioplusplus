@@ -64,6 +64,9 @@ def optimize_volume(
     return_report=False,
     objective="worst",
     max_ring_size=7,
+    insert_vertices=False,
+    reconnect=False,
+    improve_below=20.0,
 ):
     """ODT-remesh ``mesh``: relocate vertices and flip connectivity.
 
@@ -88,6 +91,7 @@ def optimize_volume(
     :param return_report: also return a run-summary dict (``num_flips``,
         ``num_23_flips``, ``num_32_flips``, ``num_edge_removals``,
         ``num_multi_face_removals``, ``num_worst_smoothed``,
+        ``num_inserted``, ``num_reconnected``,
         ``num_vertices_moved``, ``num_tets``, ``min_quality_before``,
         ``min_quality_after``, ``min_dihedral_before``, ``min_dihedral_after``).
     :param objective: ``"worst"`` (the default) raises the least dihedral
@@ -97,6 +101,14 @@ def optimize_volume(
         behaviour up to v18.0.0, which can lower the least dihedral angle.
     :param max_ring_size: ``"worst"`` only: the largest ring an edge removal
         or a multi-face removal acts on, at least 3.
+    :param insert_vertices: ``"worst"`` only: after the sweeps, insert vertices
+        in the tets whose least dihedral angle is still below
+        ``improve_below``, where that raises it. The new points follow the
+        input's in the output and take interpolated ``point_data``.
+    :param reconnect: ``"worst"`` only: after the sweeps, search every
+        triangulation of small cavities around those tets for a better one.
+    :param improve_below: the least dihedral angle, in degrees, below which
+        those two try a tet.
     :returns: the optimised mesh, or ``(mesh, report)`` if ``return_report``.
     :raises ValueError: when the mesh contains a non-``tetra`` 3D block (run
         ``convert_cells(mode="simplexify")`` first), a ragged/polyhedron block,
@@ -131,6 +143,9 @@ def optimize_volume(
         None if frozen is None else [int(v) for v in frozen],
         str(objective),
         int(max_ring_size),
+        bool(insert_vertices),
+        bool(reconnect),
+        float(improve_below),
     )
     out = res["mesh"]
     if not return_report:
@@ -146,6 +161,8 @@ def optimize_volume(
         "num_edge_removals": res["num_edge_removals"],
         "num_multi_face_removals": res["num_multi_face_removals"],
         "num_worst_smoothed": res["num_worst_smoothed"],
+        "num_inserted": res["num_inserted"],
+        "num_reconnected": res["num_reconnected"],
         "min_dihedral_before": res["min_dihedral_before"],
         "min_dihedral_after": res["min_dihedral_after"],
     }

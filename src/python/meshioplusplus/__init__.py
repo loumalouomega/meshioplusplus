@@ -126,6 +126,7 @@ if TYPE_CHECKING:
         z88,
         zarr,
     )
+    from ._adapt_surface import adapt_surface
     from ._adapt_volume import adapt_volume
     from ._adjacency import adjacency, write_graph
     from ._agglomerate import agglomerate
@@ -208,7 +209,7 @@ if TYPE_CHECKING:
     from ._hausdorff import hausdorff_distance
     from ._hessian import hessian
     from ._high_order import change_basis, critical_points, evaluate_cells
-    from ._hull import convex_hull, delaunay_2d
+    from ._hull import convex_hull, delaunay_2d, delaunay_3d
     from ._iga import (
         iga_bezier_extract,
         iga_closest_point,
@@ -481,6 +482,7 @@ _LAZY_ATTRS = {
     "laplacian_eigenmodes": "_eigenmodes",
     "convex_hull": "_hull",
     "delaunay_2d": "_hull",
+    "delaunay_3d": "_hull",
     "estimate_normals": "_point_normals",
     "mass_properties": "_mass_properties",
     "cast_rays": "_cast_rays",
@@ -662,6 +664,7 @@ _LAZY_ATTRS = {
     "compute_normals": "_normals",
     "optimize_volume": "_optimize_volume",
     "adapt_volume": "_adapt_volume",
+    "adapt_surface": "_adapt_surface",
     "partition": "_partition",
     "partition_labels": "_partition",
     "match_periodic_nodes": "_periodic",
@@ -1014,6 +1017,7 @@ __all__ = [
     "laplacian_eigenmodes",
     "convex_hull",
     "delaunay_2d",
+    "delaunay_3d",
     "estimate_normals",
     "mass_properties",
     "cast_rays",
@@ -1038,6 +1042,7 @@ __all__ = [
     "remesh",
     "remesh_volume",
     "adapt_volume",
+    "adapt_surface",
     "adapt",
     "metric_from_hessian",
     "has_mmg",

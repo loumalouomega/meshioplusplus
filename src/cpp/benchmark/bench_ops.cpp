@@ -176,6 +176,7 @@
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/operations/octree_mesh.hpp"
 #include "meshioplusplus/operations/optimize_volume.hpp"
+#include "meshioplusplus/operations/adapt_surface.hpp"
 #include "meshioplusplus/operations/adapt_volume.hpp"
 #include "meshioplusplus/operations/partition.hpp"
 #include "meshioplusplus/operations/periodic.hpp"
@@ -1462,6 +1463,14 @@ int main(int argc, char** argv) {
             if (pD)
                 pD->U64(static_cast<std::uint64_t>(r.mNumFlips));
         });
+        row("optimize_volume_cavities", [&](MeshDigest* pD) {
+            mio::OptimizeVolumeOptions o;
+            o.mInsertVertices = o.mReconnect = true;
+            auto r = mio::optimize_volume(jittered, o);
+            of(pD, r.mMesh);
+            i64(pD, r.mNumInserted);
+            i64(pD, r.mNumReconnected);
+        });
         row("agglomerate", [&](MeshDigest* pD) {
             auto r = mio::agglomerate(volume);
             of(pD, r.mMesh);
@@ -1825,6 +1834,20 @@ int main(int argc, char** argv) {
             mio::RemeshVolumeOptions o;
             o.mCellSize = 1.5 / static_cast<double>(n);
             of(pD, mio::remesh_volume(surface, o).mMesh);
+        });
+        // The output of v21.3.0 and before (its `remesh_volume` row).
+        row("remesh_volume_cut", [&](MeshDigest* pD) {
+            mio::RemeshVolumeOptions o;
+            o.mCellSize = 1.5 / static_cast<double>(n);
+            o.mMethod = mio::RemeshVolumeMethod::Cut;
+            of(pD, mio::remesh_volume(surface, o).mMesh);
+        });
+        row("adapt_surface", [&](MeshDigest* pD) {
+            auto r = mio::adapt_surface(inflated);
+            of(pD, r.mMesh);
+            i64(pD, r.mNumCollapsed);
+            i64(pD, r.mNumSwapped);
+            f64(pD, r.mMaxDeviation);
         });
         // The octree around the cube's surface (the baseline of the next two
         // rows), and `octree_mesh`'s castellated and tetrahedral outputs on a
@@ -2258,6 +2281,15 @@ int main(int argc, char** argv) {
             t.mBackend = mio::TetrahedralizeBackend::Octree;
             of(pD, mio::tetrahedralize(mio::mesh_cad_surface(box, o).mMesh, t).mMesh);
         });
+        row("tetrahedralize_native", [&](MeshDigest* pD) {
+            const mio::BrepInfo box = cad_box();
+            mio::MeshCadSurfaceOptions o;
+            o.mTargetSize = 2.0 * octree_step;
+            mio::TetrahedralizeOptions t;
+            t.mBackend = mio::TetrahedralizeBackend::Named;
+            t.mProvider = "native";
+            of(pD, mio::tetrahedralize(mio::mesh_cad_surface(box, o).mMesh, t).mMesh);
+        });
         row("sample_distance", [&](MeshDigest* pD) {
             const NDArray d = mio::sample_distance(surface, jittered->Points());
             if (pD)
@@ -2342,6 +2374,12 @@ int main(int argc, char** argv) {
             o.mArrayName = "u";
             o.mIsovalues = {0.3, 0.6};
             of(pD, mio::isosurface(with_field, o));
+        });
+        row("isosurface_dual", [&](MeshDigest* pD) {
+            mio::IsosurfaceOptions o;
+            o.mArrayName = "u";
+            o.mIsovalues = {0.3, 0.6};
+            of(pD, mio::isosurface(with_field, o, mio::IsosurfaceMethod::Dual));
         });
         row("slice", [&](MeshDigest* pD) {
             mio::SliceOptions o;
@@ -2631,6 +2669,18 @@ int main(int argc, char** argv) {
             auto r = mio::delaunay_2d(bottom);
             of(pD, r.mMesh);
             i64(pD, r.mNumDuplicates);
+        });
+        row("delaunay_2d_refined", [&](MeshDigest* pD) {
+            mio::Delaunay2dOptions o;
+            o.mMinAngle = 25.0;
+            auto r = mio::delaunay_2d(bottom, o);
+            of(pD, r.mMesh);
+            i64(pD, r.mNumAdded);
+        });
+        row("delaunay_3d", [&](MeshDigest* pD) {
+            auto r = mio::delaunay_3d(jittered);
+            of(pD, r.mMesh);
+            i64(pD, r.mNumHullFacets);
         });
         row("deviation", [&](MeshDigest* pD) {
             auto r = mio::deviation(inflated, surface);

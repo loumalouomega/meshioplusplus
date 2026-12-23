@@ -18,8 +18,9 @@ Angles" (SIGGRAPH 2007) only. Neither the paper's own reference
 implementation (Stellar, non-commercial) nor TetGen (AGPL-3.0, also by
 Shewchuk) is read or vendored here -- the same clean-room posture
 ``doc/remesh.md`` documents for its ACVD attribution. See
-``doc/remesh_volume.md`` for the algorithm and its measured warp/quality
-tradeoff.
+``doc/remesh_volume.md`` for the algorithm and the measurements. ``method="cut"``
+is the construction this operation had up to v21.3.0, without that paper's
+angle bound.
 
 **This operation is C++-core only, with no numpy fallback at all** -- like
 :func:`remesh`/:func:`subdivide`/:func:`agglomerate`/:func:`decimate_volume`.
@@ -63,6 +64,7 @@ def remesh_volume(
     grid_cell_size=0.0,
     max_winding_work=2.0e9,
     return_report=False,
+    method="stuffing",
 ):
     """Retetrahedralize ``mesh`` at a caller-chosen resolution.
 
@@ -86,12 +88,12 @@ def remesh_volume(
         after cutting (the true output count depends on how much of the
         lattice the surface excludes). Unlike ``max_cells``, this has no
         "lifts the limit" value -- the check is unconditional.
-    :param warp_fraction: fraction of a lattice vertex's own shortest
-        incident edge length within which it may be warped onto the
+    :param warp_fraction: ``method="cut"`` only (another value than the default
+        is refused under ``"stuffing"``, whose thresholds are fixed): the
+        fraction of a cell within which a lattice vertex may be warped onto the
         surface. ``0`` disables warping (a plain, unwarped cut -- watertight
         and correctly oriented, but with arbitrarily bad boundary dihedral
-        angles); see ``doc/remesh_volume.md`` for the measured sweep this
-        default was chosen from.
+        angles).
     :param sign, weight, watertight_check, surface_region, grid_cell_size,
         max_winding_work: passed through to the surface-distance query
         every lattice vertex is classified with (:func:`sample_distance`'s
@@ -101,11 +103,18 @@ def remesh_volume(
     :param return_report: also return a run summary dict (``input_quality``
         -- the verdict for the INPUT surface, not the output --
         ``num_tets``, ``num_vertices_warped``, ``num_tets_rejected``,
-        ``num_non_manifold_edges``).
+        ``num_non_manifold_edges`` and ``min_dihedral``/``max_dihedral`` of the
+        output, ``num_warp_refused``, ``warnings``: what misses the method's
+        promise, such as a part thinner than the cells).
+    :param method: ``"stuffing"`` (the default: every dihedral angle in
+        [10.7, 164.8] degrees and a manifold boundary, where the surface's parts
+        lie further apart than the cells) or ``"cut"`` (the output of v21.3.0
+        and before).
     :returns: the output tet mesh, or ``(mesh, report)`` if ``return_report``.
     :raises ValueError: when neither or both of ``resolution``/``cell_size``
         are set, on a non-positive resolution/cell size, on a negative
-        ``warp_fraction``, when the root lattice would exceed ``max_cells``,
+        ``warp_fraction`` or, under ``"stuffing"``, one that is not the
+        default, on another ``method``, when the root lattice would exceed ``max_cells``,
         when the cut output would exceed ``max_tets``, and on any input the
         surface extraction itself refuses (a higher-order or ragged
         surface block, an empty surface).
@@ -115,10 +124,8 @@ def remesh_volume(
 
     A caller wanting a genuinely high-quality boundary composes with
     :func:`extract_surface` + :func:`remesh` on the result -- this operation
-    only ever approximates the boundary at lattice scale. See
-    ``mNumNonManifoldEdges``'s own doc comment in ``remesh_volume.hpp`` (and
-    ``doc/remesh_volume.md``) for the measured, bounded manifoldness effect
-    warping can have on the OUTPUT boundary specifically.
+    only ever approximates the boundary at lattice scale, and it rounds sharp
+    edges off at that scale (``octree_mesh`` keeps them).
     """
     try:
         from . import _core
@@ -150,6 +157,7 @@ def remesh_volume(
         surface_region,
         float(grid_cell_size),
         float(max_winding_work),
+        method=str(method),
     )
     out = res["mesh"]
     if not return_report:
@@ -160,5 +168,9 @@ def remesh_volume(
         "num_vertices_warped": res["num_vertices_warped"],
         "num_tets_rejected": res["num_tets_rejected"],
         "num_non_manifold_edges": res["num_non_manifold_edges"],
+        "num_warp_refused": res["num_warp_refused"],
+        "min_dihedral": res["min_dihedral"],
+        "max_dihedral": res["max_dihedral"],
+        "warnings": [str(w) for w in res["warnings"]],
     }
     return out, report

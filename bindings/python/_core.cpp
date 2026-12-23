@@ -294,6 +294,7 @@
 #include "meshioplusplus/operations/remesh.hpp"
 #include "meshioplusplus/operations/remesh_volume.hpp"
 #include "meshioplusplus/operations/optimize_volume.hpp"
+#include "meshioplusplus/operations/adapt_surface.hpp"
 #include "meshioplusplus/operations/adapt_volume.hpp"
 #include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/read_options.hpp"
@@ -1975,6 +1976,9 @@ meshioplusplus::AdaptVolumeOptions core_adapt_volume_options(const py::dict& rOp
     if (rOpts.contains("boundary_sizing"))
         o.mBoundarySizing = meshioplusplus::adapt_volume_boundary_sizing_from_name(
             rOpts["boundary_sizing"].cast<std::string>());
+    flag("insert_vertices", o.mInsertVertices);
+    flag("reconnect", o.mReconnect);
+    num("improve_below", o.mImproveBelow);
     return o;
 }
 
@@ -2016,6 +2020,8 @@ py::dict core_adapt_volume_report(const meshioplusplus::AdaptVolumeResult& rR) {
     out["num_ridge_vertices"] = rR.mNumRidgeVertices;
     out["num_chains"] = rR.mNumChains;
     out["num_patches"] = rR.mNumPatches;
+    out["num_inserted"] = rR.mNumInserted;
+    out["num_reconnected"] = rR.mNumReconnected;
     out["iterations"] = rR.mIterations;
     py::list timings;
     for (const auto& t : rR.mTimings)
@@ -4194,10 +4200,12 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     m.def(
         "isosurface",
         [](py::object pymesh, const std::string& array, const std::vector<double>& isovalues,
-           int component, bool record_parent_ids) {
+           int component, bool record_parent_ids, const std::string& method,
+           const std::string& gradient) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
+            const auto how = meshioplusplus::isosurface_method_from_name(method);
             meshioplusplus::IsosurfaceOptions options;
             options.mArrayName = array;
             options.mIsovalues = isovalues;
@@ -4205,11 +4213,12 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
                 options.mComponent = component;
             options.mRecordParentIds = record_parent_ids;
             meshioplusplus::Mesh out =
-                core_nogil([&] { return meshioplusplus::isosurface(cpp, options); });
+                core_nogil([&] { return meshioplusplus::isosurface(cpp, options, how, gradient); });
             return meshioplusplus_py::mesh_to_py(std::move(out));
         },
         py::arg("mesh"), py::arg("array"), py::arg("isovalues"), py::arg("component") = -1,
-        py::arg("record_parent_ids") = false);
+        py::arg("record_parent_ids") = false, py::arg("method") = "tetra",
+        py::arg("gradient") = "");
 
     // Regular grids. `grid` builds a lattice from nothing -- the library's first
     // mesh *generator* -- and `voxelize` builds one around a mesh, optionally
@@ -5563,7 +5572,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
            bool attach_distance, bool attach_quality, bool pillow, const std::string& hex_grading,
            std::int64_t untangle_iterations, std::int64_t max_cells, std::int64_t max_tets,
            bool volume_fix, double zero_volume_factor, double cap_flatness, double crossing_margin,
-           double crossing_gap, bool post_adapt, py::dict adapt) {
+           double crossing_gap, bool post_adapt, py::dict adapt, std::int64_t hex_retries,
+           const std::string& hex_balance) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -5610,6 +5620,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             o.mCrossingMargin = crossing_margin;
             o.mCrossingGap = crossing_gap;
             o.mPostAdapt = post_adapt;
+            o.mHexRetries = hex_retries;
+            o.mHexBalance = meshioplusplus::octree_mesh_hex_balance_from_name(hex_balance);
             o.mAdapt = core_adapt_volume_options(adapt);
             meshioplusplus::OctreeMeshResult r =
                 core_nogil([&] { return meshioplusplus::octree_mesh(cpp, o); });
@@ -5663,6 +5675,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             out["num_split"] = r.mNumSplit;
             out["num_slivers"] = r.mNumSlivers;
             out["num_untangled"] = r.mNumUntangled;
+            out["num_hex_retries"] = r.mNumHexRetries;
             py::dict quality;
             core_quality_dict(quality, r.mQuality);
             out["quality"] = quality;
@@ -5694,7 +5707,98 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("volume_fix") = true, py::arg("zero_volume_factor") = 1.0e-6,
         py::arg("cap_flatness") = 0.01, py::arg("crossing_margin") = 0.01,
         py::arg("crossing_gap") = 0.05, py::arg("post_adapt") = false,
-        py::arg("adapt") = py::dict());
+        py::arg("adapt") = py::dict(), py::arg("hex_retries") = 4,
+        py::arg("hex_balance") = "strong");
+
+    // adapt_surface: isotropic remeshing of a surface within a distance of it.
+    // Core only (doc/adapt_surface.md); the keywords are the shim's.
+    m.def(
+        "adapt_surface",
+        [](py::object pymesh, double hmin, double hmax, double hgrad, double hausd,
+           bool hausd_relative, const std::string& size_array, const std::string& sizing,
+           double min_angle, double feature_angle, double corner_angle, double max_normal_deviation,
+           bool preserve_boundary, bool preserve_features, int max_iterations, py::object frozen,
+           const std::vector<std::string>& material_arrays, bool collapse, bool split, bool swap,
+           bool smooth) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::AdaptSurfaceOptions o;
+            o.mHmin = hmin;
+            o.mHmax = hmax;
+            o.mHgrad = hgrad;
+            o.mHausd = hausd;
+            o.mHausdRelative = hausd_relative;
+            o.mSizeArray = size_array;
+            o.mSizing = meshioplusplus::adapt_surface_sizing_from_name(sizing);
+            o.mMinAngle = min_angle;
+            o.mFeatureAngle = feature_angle;
+            o.mCornerAngle = corner_angle;
+            o.mMaxNormalDeviation = max_normal_deviation;
+            o.mPreserveBoundary = preserve_boundary;
+            o.mPreserveFeatures = preserve_features;
+            o.mMaxIterations = max_iterations;
+            if (!frozen.is_none())
+                o.mFrozen = frozen.cast<std::vector<std::uint8_t>>();
+            o.mMaterialArrays = material_arrays;
+            o.mEnableCollapse = collapse;
+            o.mEnableSplit = split;
+            o.mEnableSwap = swap;
+            o.mEnableSmooth = smooth;
+            meshioplusplus::AdaptSurfaceResult r =
+                core_nogil([&] { return meshioplusplus::adapt_surface(cpp, o); });
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
+            out["num_triangles_before"] = r.mNumTrianglesBefore;
+            out["num_triangles_after"] = r.mNumTrianglesAfter;
+            out["num_points_before"] = r.mNumPointsBefore;
+            out["num_points_after"] = r.mNumPointsAfter;
+            out["num_collapsed"] = r.mNumCollapsed;
+            out["num_split"] = r.mNumSplit;
+            out["num_swapped"] = r.mNumSwapped;
+            out["num_smoothed"] = r.mNumSmoothed;
+            out["num_rejected_by_link"] = r.mNumRejectedByLink;
+            out["num_rejected_by_inversion"] = r.mNumRejectedByInversion;
+            out["num_rejected_by_quality"] = r.mNumRejectedByQuality;
+            out["num_rejected_by_length"] = r.mNumRejectedByLength;
+            out["num_rejected_by_class"] = r.mNumRejectedByClass;
+            out["num_rejected_by_hausdorff"] = r.mNumRejectedByHausdorff;
+            out["num_rejected_by_normal"] = r.mNumRejectedByNormal;
+            out["min_angle_before"] = r.mMinAngleBefore;
+            out["min_angle_after"] = r.mMinAngleAfter;
+            out["max_angle_before"] = r.mMaxAngleBefore;
+            out["max_angle_after"] = r.mMaxAngleAfter;
+            out["mean_min_angle_before"] = r.mMeanMinAngleBefore;
+            out["mean_min_angle_after"] = r.mMeanMinAngleAfter;
+            out["num_below_min_angle"] = r.mNumBelowMinAngle;
+            out["num_below_at_sharp_corners"] = r.mNumBelowAtSharpCorners;
+            out["max_deviation"] = r.mMaxDeviation;
+            out["hmin"] = r.mHmin;
+            out["hmax"] = r.mHmax;
+            out["hausd"] = r.mHausd;
+            out["area_before"] = r.mAreaBefore;
+            out["area_after"] = r.mAreaAfter;
+            out["num_corners"] = r.mNumCorners;
+            out["num_ridge_vertices"] = r.mNumRidgeVertices;
+            out["num_chains"] = r.mNumChains;
+            out["num_patches"] = r.mNumPatches;
+            out["iterations"] = r.mIterations;
+            py::list timings;
+            for (const auto& t : r.mTimings)
+                timings.append(py::make_tuple(t.first, t.second));
+            out["timings"] = timings;
+            out["warnings"] = r.mWarnings;
+            return out;
+        },
+        py::arg("mesh"), py::arg("hmin") = 0.0, py::arg("hmax") = 0.0, py::arg("hgrad") = 1.3,
+        py::arg("hausd") = 0.0, py::arg("hausd_relative") = false, py::arg("size_array") = "",
+        py::arg("sizing") = "geometry", py::arg("min_angle") = 30.0,
+        py::arg("feature_angle") = 30.0, py::arg("corner_angle") = 30.0,
+        py::arg("max_normal_deviation") = 30.0, py::arg("preserve_boundary") = false,
+        py::arg("preserve_features") = true, py::arg("max_iterations") = 10,
+        py::arg("frozen") = py::none(), py::arg("material_arrays") = std::vector<std::string>{},
+        py::arg("collapse") = true, py::arg("split") = true, py::arg("swap") = true,
+        py::arg("smooth") = true);
 
     // Size-field tetrahedral remeshing (operations/adapt_volume.hpp,
     // doc/adapt_volume.md): every option is a keyword, read by
@@ -5929,10 +6033,11 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
            double padding, double padding_relative, std::int64_t max_cells, std::int64_t max_tets,
            double warp_fraction, const std::string& sign, const std::string& weight,
            const std::string& watertight_check, const std::string& surface_region,
-           double grid_cell_size, double max_winding_work) {
+           double grid_cell_size, double max_winding_work, const std::string& method) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
+            const auto how = meshioplusplus::remesh_volume_method_from_name(method);
             meshioplusplus::RemeshVolumeOptions options;
             core_grid_extent(options, resolution, cell_size, bounds, padding, padding_relative);
             options.mMaxCells = max_cells;
@@ -5941,7 +6046,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             core_distance_options(options.mDistance, sign, weight, nullptr, watertight_check,
                                   surface_region, grid_cell_size, max_winding_work);
             meshioplusplus::RemeshVolumeResult r =
-                core_nogil([&] { return meshioplusplus::remesh_volume(cpp, options); });
+                core_nogil([&] { return meshioplusplus::remesh_volume(cpp, options, how); });
             py::dict out;
             out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
             out["input_quality"] = core_surface_quality_dict(r.mQuality);
@@ -5949,6 +6054,10 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             out["num_vertices_warped"] = r.mNumVerticesWarped;
             out["num_tets_rejected"] = r.mNumTetsRejected;
             out["num_non_manifold_edges"] = r.mNumNonManifoldEdges;
+            out["num_warp_refused"] = r.mNumWarpRefused;
+            out["min_dihedral"] = r.mMinDihedral;
+            out["max_dihedral"] = r.mMaxDihedral;
+            out["warnings"] = r.mWarnings;
             return out;
         },
         py::arg("mesh"), py::arg("resolution") = py::none(), py::arg("cell_size") = py::none(),
@@ -5957,7 +6066,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("warp_fraction") = 0.35, py::arg("sign") = "pseudonormal",
         py::arg("weight") = "angle", py::arg("watertight_check") = "warn",
         py::arg("surface_region") = "", py::arg("grid_cell_size") = 0.0,
-        py::arg("max_winding_work") = 2.0e9);
+        py::arg("max_winding_work") = 2.0e9, py::arg("method") = "stuffing");
 
     // ODT remeshing: raise a tet mesh's worst element quality by relocating
     // vertices AND flipping connectivity (2-3/3-2, predicate-free). The point
@@ -5968,13 +6077,16 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         "optimize_volume",
         [](py::object pymesh, int max_iterations, bool relocate, bool flip, bool preserve_boundary,
            double min_improvement, py::object frozen, const std::string& objective,
-           int max_ring_size) {
+           int max_ring_size, bool insert_vertices, bool reconnect, double improve_below) {
             auto cpp_in = core_mesh_in(pymesh);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
             meshioplusplus::OptimizeVolumeOptions options;
             options.mObjective = meshioplusplus::optimize_volume_objective_from_name(objective);
             options.mMaxRingSize = max_ring_size;
+            options.mInsertVertices = insert_vertices;
+            options.mReconnect = reconnect;
+            options.mImproveBelow = improve_below;
             options.mMaxIterations = max_iterations;
             options.mRelocate = relocate;
             options.mFlip = flip;
@@ -5996,6 +6108,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             out["num_edge_removals"] = r.mNumEdgeRemovals;
             out["num_multi_face_removals"] = r.mNumMultiFaceRemovals;
             out["num_worst_smoothed"] = r.mNumWorstSmoothed;
+            out["num_inserted"] = r.mNumInserted;
+            out["num_reconnected"] = r.mNumReconnected;
             out["min_dihedral_before"] = r.mMinDihedralBefore;
             out["min_dihedral_after"] = r.mMinDihedralAfter;
             return out;
@@ -6003,7 +6117,9 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("mesh"), py::arg("max_iterations") = 10, py::arg("relocate") = true,
         py::arg("flip") = true, py::arg("preserve_boundary") = true,
         py::arg("min_improvement") = 1e-6, py::arg("frozen") = py::none(),
-        py::arg("objective") = "worst", py::arg("max_ring_size") = 7);
+        py::arg("objective") = "worst", py::arg("max_ring_size") = 7,
+        py::arg("insert_vertices") = false, py::arg("reconnect") = false,
+        py::arg("improve_below") = 20.0);
 
     // Field differential operators: the gradient / divergence / curl of a
     // point_data field, by Green-Gauss or least squares. `component` is negative
@@ -8456,20 +8572,62 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("mesh"), py::arg("dimension") = 0);
     m.def(
         "delaunay_2d",
-        [](py::object pymesh) {
+        [](py::object pymesh, double alpha, bool constraints, double min_angle, double max_size,
+           std::int64_t max_points) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
-            meshioplusplus::Delaunay2dResult r =
-                core_nogil([&] { return meshioplusplus::delaunay_2d(cpp); });
+            meshioplusplus::Delaunay2dOptions o;
+            o.mAlpha = alpha;
+            o.mConstraints = constraints;
+            o.mMinAngle = min_angle;
+            o.mMaxSize = max_size;
+            o.mMaxPoints = max_points;
+            meshioplusplus::Delaunay2dOptionsResult r =
+                core_nogil([&] { return meshioplusplus::delaunay_2d(cpp, o); });
             py::dict out;
             out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
             out["num_triangles"] = r.mNumTriangles;
             out["num_duplicates"] = r.mNumDuplicates;
             out["num_boundary"] = r.mNumBoundary;
+            out["num_trimmed"] = r.mNumTrimmed;
+            out["num_unused"] = r.mNumUnused;
+            out["num_constraint_edges"] = r.mNumConstraintEdges;
+            out["num_added"] = r.mNumAdded;
+            out["num_forced"] = r.mNumForced;
+            out["num_unresolved"] = r.mNumUnresolved;
+            out["least_angle"] = r.mLeastAngle;
+            out["longest_edge"] = r.mLongestEdge;
+            out["warnings"] = r.mWarnings;
             return out;
         },
-        py::arg("mesh"));
+        py::arg("mesh"), py::arg("alpha") = 0.0, py::arg("constraints") = false,
+        py::arg("min_angle") = 0.0, py::arg("max_size") = 0.0, py::arg("max_points") = 1000000);
+    m.def(
+        "delaunay_3d",
+        [](py::object pymesh, double alpha) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::Delaunay3dOptions o;
+            o.mAlpha = alpha;
+            meshioplusplus::Delaunay3dResult r =
+                core_nogil([&] { return meshioplusplus::delaunay_3d(cpp, o); });
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
+            out["num_tetrahedra"] = r.mNumTetrahedra;
+            out["num_duplicates"] = r.mNumDuplicates;
+            out["num_trimmed"] = r.mNumTrimmed;
+            out["num_unused"] = r.mNumUnused;
+            out["num_hull_facets"] = r.mNumHullFacets;
+            out["num_boundary_facets"] = r.mNumBoundaryFacets;
+            out["num_open_edges"] = r.mNumOpenEdges;
+            out["num_non_manifold_edges"] = r.mNumNonManifoldEdges;
+            out["volume"] = r.mVolume;
+            out["warnings"] = r.mWarnings;
+            return out;
+        },
+        py::arg("mesh"), py::arg("alpha") = 0.0);
 
     // Geodesic distance by the heat method. {mesh, counters}. See
     // operations/geodesic.hpp.

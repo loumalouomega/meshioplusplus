@@ -295,6 +295,7 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
             pipe_number(rStep, "MaxCells", static_cast<double>(o.mMaxCells)));
         o.mFaceArray = pipe_text(rStep, "FaceArray", o.mFaceArray.c_str());
         o.mPostOptimize = pipe_flag(rStep, "PostOptimize", false);
+        o.mStrictBoundary = pipe_flag(rStep, "StrictBoundary", false);
         TetrahedralizeResult r = tetrahedralize(mesh, o);
         for (const std::string& w : r.mWarnings)
             rReport.mWarnings.push_back("Tetrahedralize: " + w);
@@ -305,6 +306,8 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
                         {"NumRegions", static_cast<double>(r.mNumRegions)},
                         {"NumBoundaryTriangles", static_cast<double>(r.mNumBoundaryTriangles)},
                         {"BoundaryPreserved", r.mBoundaryPreserved ? 1.0 : 0.0},
+                        {"BoundarySubdivided", r.mBoundarySubdivided ? 1.0 : 0.0},
+                        {"NumBoundaryPointsAdded", static_cast<double>(r.mNumBoundaryPointsAdded)},
                         {"HausdorffToSurface", r.mHausdorffToSurface},
                         {"MinDihedralDeg", r.mMinDihedralDeg},
                         {"MaxDihedralDeg", r.mMaxDihedralDeg},

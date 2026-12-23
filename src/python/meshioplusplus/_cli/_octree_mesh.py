@@ -2,6 +2,7 @@ from .._helpers import read, write
 from .._octree_mesh import (
     CONFORMITIES,
     FILLS,
+    HEX_BALANCES,
     HEX_GRADINGS,
     OUTPUTS,
     SKIN_GRADINGS,
@@ -187,6 +188,21 @@ def add_args(parser):
         help="hexahedral output: untangling iterations",
     )
     parser.add_argument(
+        "--hex-retries",
+        type=int,
+        default=4,
+        help="hexahedral output: other grids to try while a scaled Jacobian is "
+        "below 0.2 (default: 4)",
+    )
+    parser.add_argument(
+        "--hex-balance",
+        type=str,
+        default="strong",
+        choices=list(HEX_BALANCES),
+        help="graded hexahedra: balance the octree across faces, edges and corners, "
+        "or across faces alone",
+    )
+    parser.add_argument(
         "--max-cells", type=int, default=20000000, help="refuse above this many leaves"
     )
     parser.add_argument(
@@ -290,6 +306,8 @@ def octree_mesh_cmd(args):
         cap_flatness=args.cap_flatness,
         crossing_margin=args.crossing_margin,
         crossing_gap=args.crossing_gap,
+        hex_retries=args.hex_retries,
+        hex_balance=args.hex_balance,
         post_adapt=args.post_adapt,
         adapt_hmin=args.adapt_hmin,
         adapt_hmax=args.adapt_hmax,

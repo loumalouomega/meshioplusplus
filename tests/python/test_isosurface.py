@@ -328,3 +328,44 @@ def test_determinism_two_runs():
     assert a.points.tobytes() == b.points.tobytes()
     for x, y in zip(a.cells, b.cells):
         assert np.asarray(x.data).tobytes() == np.asarray(y.data).tobytes()
+
+
+def _hexes(n, f):
+    grid = mp.grid((n, n, n), origin=(-1.0,) * 3, spacing=(2.0 / n,) * 3)
+    grid.point_data["f"] = f(np.asarray(grid.points))
+    return grid
+
+
+def test_dual_method_sharpens_a_cube_with_its_gradient():
+    turn = np.linalg.qr(np.array([[1.0, 0.3, 0.2], [-0.3, 1.0, 0.1], [0.1, -0.2, 1.0]]))
+    axes = turn[0]
+
+    def box(p):
+        return np.abs(p @ axes).max(axis=1) - 0.5
+
+    grid = _hexes(12, box)
+    local = np.asarray(grid.points) @ axes
+    axis = np.abs(local).argmax(axis=1)
+    rows = np.arange(len(local))
+    grid.point_data["n"] = np.sign(local[rows, axis])[:, None] * axes[:, axis].T
+    dual = mp.isosurface(grid, "f", 0.0, method="dual", gradient="n")
+    plain = mp.isosurface(grid, "f", 0.0, method="dual")
+    error = [np.abs(box(np.asarray(m.points))).mean() for m in (dual, plain)]
+    assert error[0] < 0.8 * error[1]
+    faces = np.vstack([c.data for c in dual.cells])
+    edges = np.sort(
+        np.vstack(
+            [faces[:, [i, (i + 1) % faces.shape[1]]] for i in range(faces.shape[1])]
+        )
+    )
+    _, count = np.unique(edges, axis=0, return_counts=True)
+    assert set(count.tolist()) == {2}
+    assert set(np.concatenate(dual.cell_data["iso:value"]).tolist()) == {0.0}
+
+
+def test_dual_method_refusals():
+    grid = _hexes(4, lambda p: p[:, 0])
+    with pytest.raises(ValueError, match="method"):
+        mp.isosurface(grid, "f", 0.0, method="best")
+    with pytest.raises((ValueError, KeyError), match="nope"):
+        mp.isosurface(grid, "f", 0.0, method="dual", gradient="nope")

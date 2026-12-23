@@ -2457,6 +2457,122 @@
     ]
    }
   },
+  "adapt_surface": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "0.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "hmin"
+     },
+     {
+      "default": "0.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "hmax"
+     },
+     {
+      "default": "1.3",
+      "kind": "KEYWORD_ONLY",
+      "name": "hgrad"
+     },
+     {
+      "default": "0.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "hausd"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "hausd_relative"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "size_array"
+     },
+     {
+      "default": "'geometry'",
+      "kind": "KEYWORD_ONLY",
+      "name": "sizing"
+     },
+     {
+      "default": "30.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "min_angle"
+     },
+     {
+      "default": "30.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "feature_angle"
+     },
+     {
+      "default": "30.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "corner_angle"
+     },
+     {
+      "default": "30.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_normal_deviation"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "preserve_boundary"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "preserve_features"
+     },
+     {
+      "default": "10",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_iterations"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "frozen"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "material_arrays"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "collapse"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "split"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "swap"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "smooth"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
+     }
+    ]
+   }
+  },
   "adapt_volume": {
    "kind": "function",
    "signature": {
@@ -2579,6 +2695,21 @@
       "default": "'input'",
       "kind": "KEYWORD_ONLY",
       "name": "boundary_sizing"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "insert_vertices"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "reconnect"
+     },
+     {
+      "default": "20.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "improve_below"
      },
      {
       "default": "False",
@@ -4932,6 +5063,52 @@
      {
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "points"
+     },
+     {
+      "default": "0.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_size"
+     },
+     {
+      "default": "0.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "min_angle"
+     },
+     {
+      "default": "0.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "alpha"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "constraints"
+     },
+     {
+      "default": "1000000",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_points"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
+     }
+    ]
+   }
+  },
+  "delaunay_3d": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "points"
+     },
+     {
+      "default": "0.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "alpha"
      },
      {
       "default": "False",
@@ -7824,6 +8001,16 @@
       "default": "False",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "record_parent_ids"
+     },
+     {
+      "default": "'tetra'",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "method"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "gradient"
      }
     ]
    }
@@ -9209,6 +9396,16 @@
       "name": "adapt_options"
      },
      {
+      "default": "4",
+      "kind": "KEYWORD_ONLY",
+      "name": "hex_retries"
+     },
+     {
+      "default": "'strong'",
+      "kind": "KEYWORD_ONLY",
+      "name": "hex_balance"
+     },
+     {
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "return_report"
@@ -9305,6 +9502,21 @@
       "default": "7",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "max_ring_size"
+     },
+     {
+      "default": "False",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "insert_vertices"
+     },
+     {
+      "default": "False",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "reconnect"
+     },
+     {
+      "default": "20.0",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "improve_below"
      }
     ]
    }
@@ -10729,6 +10941,11 @@
       "default": "False",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "return_report"
+     },
+     {
+      "default": "'stuffing'",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "method"
      }
     ]
    }
@@ -13049,6 +13266,11 @@
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "post_optimize"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "strict_boundary"
      },
      {
       "default": "False",

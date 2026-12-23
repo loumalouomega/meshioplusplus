@@ -1112,7 +1112,8 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
             surface_watertight_check(extract_surface(out)).mNonManifoldEdges;
     rvol_dihedral_range(cells, result);
 
-    // What did not meet the method's promise. The old cut makes none.
+    // What did not meet the method's promise. The old cut promises nothing; its
+    // non-manifold edges are reported all the same.
     if (Method == RemeshVolumeMethod::Stuffing && !cells.mTets.empty()) {
         const auto warn = [&](const std::string& rWhat) {
             result.mWarnings.push_back(rWhat);
@@ -1132,6 +1133,10 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
             warn("the least dihedral angle is " + std::to_string(result.mMinDihedral) +
                  " degrees, under stuffing's bound of 10.7");
     }
+    if (Method == RemeshVolumeMethod::Cut && result.mNumNonManifoldEdges > 0)
+        result.mWarnings.push_back(std::to_string(result.mNumNonManifoldEdges) +
+                                   " non-manifold boundary edge(s), from warping (see "
+                                   "doc/remesh_volume.md)");
 
     return result;
 }

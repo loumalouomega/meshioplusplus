@@ -239,8 +239,13 @@ const CliVerb kCliVerbs[] = {
      "  metric                  Intersect, normalise, clamp and grade metric fields\n",
      &cmd_metric},
     {"delaunay", nullptr,
-     "  delaunay                Delaunay triangulation of the points in the x, y plane\n",
+     "  delaunay                Delaunay triangulation of the points in the x, y plane,\n"
+     "                            [--constraints] [--alpha R] [--max-size H]\n"
+     "                            [--min-angle A]\n",
      &cmd_delaunay},
+    {"delaunay-3d", nullptr,
+     "  delaunay-3d             Delaunay tetrahedra of the points, within --alpha\n",
+     &cmd_delaunay_3d},
     {"geodesic", nullptr,
      "  geodesic                Surface distance from source points (heat method)\n",
      &cmd_geodesic},
@@ -483,6 +488,7 @@ const CliVerb kCliVerbs[] = {
      "                            [--max-volume V] [--grading G]\n"
      "                            [--optimize-steps N] [--max-cells N]\n"
      "                            [--face-array NAME] [--post-optimize]\n"
+     "                            [--strict-boundary]\n"
      "                            [--backend auto|netgen|octree|tetgen|gmsh|ftetwild]\n"
      "                            [--json]\n",
      &cmd_tetrahedralize},
@@ -514,7 +520,8 @@ const CliVerb kCliVerbs[] = {
      &cmd_project_to_cad},
     {"isosurface", nullptr,
      "  isosurface              Level set of a scalar point_data field (contours)\n"
-     "                            --array NAME --values v1,v2 [--component I]\n",
+     "                            --array NAME --values v1,v2 [--component I]\n"
+     "                            [--method tetra|dual] [--gradient NAME]\n",
      &cmd_isosurface},
     {"sdf", nullptr,
      "  sdf                     Signed distance field: a grid over a surface,\n"
@@ -597,8 +604,8 @@ const CliVerb kCliVerbs[] = {
     {"remesh-volume", nullptr,
      "  remesh-volume           Retetrahedralize a volume (or closed surface) by\n"
      "                            isosurface stuffing; --cell-size or --resolution\n"
-     "                            is required, --warp-fraction trades boundary\n"
-     "                            quality for a small chance of non-manifold edges\n",
+     "                            is required, --method cut gives the output of\n"
+     "                            v21.3.0 and before\n",
      &cmd_remesh_volume},
     {"optimize-volume", nullptr,
      "  optimize-volume         ODT-remesh a tetrahedral mesh: relocate vertices and\n"
@@ -609,6 +616,11 @@ const CliVerb kCliVerbs[] = {
      "  adapt-volume            Remesh a tetrahedral mesh to a graded size field: collapse,\n"
      "                            split, swap and smooth under a Hausdorff bound\n",
      &cmd_adapt_volume},
+    {"adapt-surface", nullptr,
+     "  adapt-surface           Remesh a surface to a graded size field within a distance\n"
+     "                            of it: [--hausd D] [--hausd-relative] [--hmax H]\n"
+     "                            [--min-angle A] [--json]\n",
+     &cmd_adapt_surface},
     {"partition", nullptr,
      "  partition               Decompose into N balanced parts (SFC / KaHIP)\n"
      "                            OUT pattern needs {part}, or is a .pvtu/.pvtp index\n"

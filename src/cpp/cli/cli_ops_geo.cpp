@@ -787,11 +787,23 @@ int cmd_hull(const std::vector<std::string>& rArgs) {
 // delaunay: the Delaunay triangulation of a mesh's points in the x, y plane.
 // See operations/hull.hpp.
 int cmd_delaunay(const std::vector<std::string>& rArgs) {
-    auto p = cli_parse(rArgs, cli_specs({io_flag_specs(), {{"json", {}, false}}}));
+    auto p = cli_parse(rArgs, cli_specs({io_flag_specs(),
+                                         {{"max-size", {}, true},
+                                          {"min-angle", {}, true},
+                                          {"alpha", {}, true},
+                                          {"constraints", {}, false},
+                                          {"max-points", {}, true},
+                                          {"json", {}, false}}}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("delaunay requires INFILE OUTFILE");
+    meshioplusplus::Delaunay2dOptions o;
+    cli_opt_double(p, "max-size", o.mMaxSize);
+    cli_opt_double(p, "min-angle", o.mMinAngle);
+    cli_opt_double(p, "alpha", o.mAlpha);
+    o.mConstraints = has_flag(p, "constraints");
+    cli_opt_int64(p, "max-points", o.mMaxPoints);
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
-    meshioplusplus::Delaunay2dResult r = meshioplusplus::delaunay_2d(mesh);
+    meshioplusplus::Delaunay2dOptionsResult r = meshioplusplus::delaunay_2d(mesh, o);
     write_mesh_cli(p.positionals[1], r.mMesh, opt_value(p, "output-format"));
     if (has_flag(p, "json")) {
         meshioplusplus::cli::JsonOut json(std::cout);
@@ -800,13 +812,61 @@ int cmd_delaunay(const std::vector<std::string>& rArgs) {
         json.Field("num_triangles", r.mNumTriangles);
         json.Field("num_duplicates", r.mNumDuplicates);
         json.Field("num_boundary", r.mNumBoundary);
+        json.Field("num_trimmed", r.mNumTrimmed);
+        json.Field("num_unused", r.mNumUnused);
+        json.Field("num_constraint_edges", r.mNumConstraintEdges);
+        json.Field("num_added", r.mNumAdded);
+        json.Field("num_forced", r.mNumForced);
+        json.Field("num_unresolved", r.mNumUnresolved);
+        json.Field("least_angle", r.mLeastAngle);
+        json.Field("longest_edge", r.mLongestEdge);
+        cli_names_json(json, "warnings", r.mWarnings);
         json.EndObject();
         return 0;
     }
     std::cout << "Delaunay triangulation: " << r.mNumTriangles << " triangles";
     if (r.mNumDuplicates > 0)
         std::cout << ", " << r.mNumDuplicates << " duplicate point(s) left out";
+    if (r.mNumAdded > 0)
+        std::cout << ", " << r.mNumAdded << " point(s) added";
     std::cout << "\n";
+    cli_print_warnings(std::cout, "warning: ", r.mWarnings);
+    return 0;
+}
+
+// delaunay-3d: the Delaunay tetrahedra of a mesh's points. See operations/hull.hpp.
+int cmd_delaunay_3d(const std::vector<std::string>& rArgs) {
+    auto p =
+        cli_parse(rArgs, cli_specs({io_flag_specs(), {{"alpha", {}, true}, {"json", {}, false}}}));
+    if (p.positionals.size() != 2)
+        throw std::runtime_error("delaunay-3d requires INFILE OUTFILE");
+    meshioplusplus::Delaunay3dOptions o;
+    cli_opt_double(p, "alpha", o.mAlpha);
+    Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
+    meshioplusplus::Delaunay3dResult r = meshioplusplus::delaunay_3d(mesh, o);
+    write_mesh_cli(p.positionals[1], r.mMesh, opt_value(p, "output-format"));
+    if (has_flag(p, "json")) {
+        meshioplusplus::cli::JsonOut json(std::cout);
+        json.BeginObject();
+        json.Field("output", p.positionals[1]);
+        json.Field("num_tetrahedra", r.mNumTetrahedra);
+        json.Field("num_duplicates", r.mNumDuplicates);
+        json.Field("num_trimmed", r.mNumTrimmed);
+        json.Field("num_unused", r.mNumUnused);
+        json.Field("num_hull_facets", r.mNumHullFacets);
+        json.Field("num_boundary_facets", r.mNumBoundaryFacets);
+        json.Field("num_open_edges", r.mNumOpenEdges);
+        json.Field("num_non_manifold_edges", r.mNumNonManifoldEdges);
+        json.Field("volume", r.mVolume);
+        cli_names_json(json, "warnings", r.mWarnings);
+        json.EndObject();
+        return 0;
+    }
+    std::cout << "Delaunay tetrahedra: " << r.mNumTetrahedra;
+    if (r.mNumDuplicates > 0)
+        std::cout << ", " << r.mNumDuplicates << " duplicate point(s) left out";
+    std::cout << "; volume " << r.mVolume << "\n";
+    cli_print_warnings(std::cout, "warning: ", r.mWarnings);
     return 0;
 }
 

@@ -52,6 +52,22 @@ def add_args(parser):
         help="worst only: the largest ring an edge or multi-face removal takes (default: 7)",
     )
     parser.add_argument(
+        "--insert-vertices",
+        action="store_true",
+        help="worst only: last, insert vertices in the tets still below --improve-below",
+    )
+    parser.add_argument(
+        "--reconnect",
+        action="store_true",
+        help="worst only: last, search small cavities around those tets for better ones",
+    )
+    parser.add_argument(
+        "--improve-below",
+        type=float,
+        default=20.0,
+        help="the least dihedral angle those two work below, degrees (default: 20)",
+    )
+    parser.add_argument(
         "--quiet", "-q", action="store_true", help="suppress the summary"
     )
 
@@ -69,6 +85,9 @@ def optimize_volume_cmd(args):
         return_report=True,
         objective=args.objective,
         max_ring_size=args.max_ring_size,
+        insert_vertices=args.insert_vertices,
+        reconnect=args.reconnect,
+        improve_below=args.improve_below,
     )
 
     if not args.quiet:
@@ -83,6 +102,10 @@ def optimize_volume_cmd(args):
                 f"{report['num_multi_face_removals']}"
             )
             print(f"  worst-cell smoothing moves: {report['num_worst_smoothed']}")
+        if args.insert_vertices:
+            print(f"  vertices inserted:        {report['num_inserted']}")
+        if args.reconnect:
+            print(f"  cavities reconnected:     {report['num_reconnected']}")
         print(f"  vertices moved:           {report['num_vertices_moved']}")
         print(f"  tets:                     {report['num_tets']}")
         print(

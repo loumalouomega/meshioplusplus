@@ -52,6 +52,11 @@ def add_args(parser):
         "and the points kept",
     )
     parser.add_argument(
+        "--strict-boundary",
+        action="store_true",
+        help="fail when points had to be added on the surface, rather than report it",
+    )
+    parser.add_argument(
         "--backend",
         type=str,
         default="auto",
@@ -80,6 +85,7 @@ def tetrahedralize_cmd(args):
         max_cells=args.max_cells,
         face_array=args.face_array,
         post_optimize=args.post_optimize,
+        strict_boundary=args.strict_boundary,
         return_report=True,
     )
     if args.json:

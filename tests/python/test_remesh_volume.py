@@ -129,11 +129,37 @@ def test_zero_warp_fraction_is_exactly_watertight():
         _octahedron(),
         cell_size=0.4,
         warp_fraction=0.0,
+        method="cut",
         watertight_check="off",
         return_report=True,
     )
     assert report["num_non_manifold_edges"] == 0
     assert report["num_vertices_warped"] == 0
+
+
+@needs_core
+def test_stuffing_is_the_default_and_manifold():
+    out, report = remesh_volume(
+        _octahedron(), cell_size=0.2, watertight_check="off", return_report=True
+    )
+    assert report["num_non_manifold_edges"] == 0
+    assert report["min_dihedral"] > 10.0 and report["max_dihedral"] < 165.0
+    same = remesh_volume(
+        _octahedron(), cell_size=0.2, watertight_check="off", method="stuffing"
+    )
+    np.testing.assert_array_equal(out.points, same.points)
+    cut = remesh_volume(
+        _octahedron(), cell_size=0.2, watertight_check="off", method="cut"
+    )
+    assert len(cut.cells[0].data) != len(out.cells[0].data)
+
+
+@needs_core
+def test_method_and_warp_fraction_refusals():
+    with pytest.raises(ValueError, match='method="cut"'):
+        remesh_volume(_octahedron(), cell_size=0.4, warp_fraction=0.2)
+    with pytest.raises(ValueError, match="method"):
+        remesh_volume(_octahedron(), cell_size=0.4, method="best")
 
 
 @needs_core

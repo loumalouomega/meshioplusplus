@@ -155,6 +155,7 @@
 #include "meshioplusplus/operations/remesh.hpp"
 #include "meshioplusplus/operations/remesh_volume.hpp"
 #include "meshioplusplus/operations/optimize_volume.hpp"
+#include "meshioplusplus/operations/adapt_surface.hpp"
 #include "meshioplusplus/operations/adapt_volume.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "../detail/ghost_names.hpp"
@@ -771,10 +772,40 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         return std::move(rr.mMesh);
     }
     if (op == "Delaunay2D") {
-        Delaunay2dResult dr = delaunay_2d(mesh);
+        Delaunay2dOptions opts;
+        opts.mMaxSize = pipe_number(rStep, "MaxSize", 0.0);
+        opts.mMinAngle = pipe_number(rStep, "MinAngle", 0.0);
+        opts.mAlpha = pipe_number(rStep, "Alpha", 0.0);
+        opts.mConstraints = pipe_flag(rStep, "Constraints", false);
+        opts.mMaxPoints = static_cast<std::int64_t>(pipe_number(rStep, "MaxPoints", 1000000.0));
+        Delaunay2dOptionsResult dr = delaunay_2d(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"NumTriangles", static_cast<double>(dr.mNumTriangles)},
-                        {"NumDuplicates", static_cast<double>(dr.mNumDuplicates)}});
+                        {"NumDuplicates", static_cast<double>(dr.mNumDuplicates)},
+                        {"NumTrimmed", static_cast<double>(dr.mNumTrimmed)},
+                        {"NumAdded", static_cast<double>(dr.mNumAdded)},
+                        {"NumForced", static_cast<double>(dr.mNumForced)},
+                        {"NumUnresolved", static_cast<double>(dr.mNumUnresolved)},
+                        {"LeastAngle", dr.mLeastAngle},
+                        {"LongestEdge", dr.mLongestEdge}});
+        for (const std::string& w : dr.mWarnings)
+            rReport.mWarnings.push_back("delaunay_2d: " + w);
+        return std::move(dr.mMesh);
+    }
+
+    if (op == "Delaunay3D") {
+        Delaunay3dOptions opts;
+        opts.mAlpha = pipe_number(rStep, "Alpha", 0.0);
+        Delaunay3dResult dr = delaunay_3d(mesh, opts);
+        pipe_push_step(rReport, rStep,
+                       {{"NumTetrahedra", static_cast<double>(dr.mNumTetrahedra)},
+                        {"NumDuplicates", static_cast<double>(dr.mNumDuplicates)},
+                        {"NumTrimmed", static_cast<double>(dr.mNumTrimmed)},
+                        {"NumUnused", static_cast<double>(dr.mNumUnused)},
+                        {"NumBoundaryFacets", static_cast<double>(dr.mNumBoundaryFacets)},
+                        {"Volume", dr.mVolume}});
+        for (const std::string& w : dr.mWarnings)
+            rReport.mWarnings.push_back("delaunay_3d: " + w);
         return std::move(dr.mMesh);
     }
     if (op == "ConvertCoordinates") {
@@ -992,16 +1023,19 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mDistance.mSign = sdf_sign_from_name(pipe_text(rStep, "Sign", "pseudonormal"));
         opts.mDistance.mWatertightCheck =
             sdf_watertight_check_from_name(pipe_text(rStep, "WatertightCheck", "warn"));
-        RemeshVolumeResult rv = remesh_volume(mesh, opts);
+        const RemeshVolumeMethod how =
+            remesh_volume_method_from_name(pipe_text(rStep, "Method", "stuffing"));
+        RemeshVolumeResult rv = remesh_volume(mesh, opts, how);
         pipe_push_step(rReport, rStep,
                        {{"NumTets", static_cast<double>(rv.mNumTets)},
                         {"NumVerticesWarped", static_cast<double>(rv.mNumVerticesWarped)},
                         {"NumTetsRejected", static_cast<double>(rv.mNumTetsRejected)},
-                        {"NumNonManifoldEdges", static_cast<double>(rv.mNumNonManifoldEdges)}});
-        if (rv.mNumNonManifoldEdges > 0)
-            rReport.mWarnings.push_back(
-                "remesh_volume: " + std::to_string(rv.mNumNonManifoldEdges) +
-                " non-manifold boundary edge(s), from warping (see doc/remesh_volume.md)");
+                        {"NumNonManifoldEdges", static_cast<double>(rv.mNumNonManifoldEdges)},
+                        {"NumWarpRefused", static_cast<double>(rv.mNumWarpRefused)},
+                        {"MinDihedral", rv.mMinDihedral},
+                        {"MaxDihedral", rv.mMaxDihedral}});
+        for (const std::string& w : rv.mWarnings)
+            rReport.mWarnings.push_back("remesh_volume: " + w);
         return std::move(rv.mMesh);
     }
     if (op == "OptimizeVolume") {
@@ -1018,6 +1052,9 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mObjective =
             optimize_volume_objective_from_name(pipe_text(rStep, "Objective", "worst"));
         opts.mMaxRingSize = static_cast<std::int32_t>(pipe_number(rStep, "MaxRingSize", 7.0));
+        opts.mInsertVertices = pipe_flag(rStep, "InsertVertices", false);
+        opts.mReconnect = pipe_flag(rStep, "Reconnect", false);
+        opts.mImproveBelow = pipe_number(rStep, "ImproveBelow", 20.0);
         OptimizeVolumeResult ov = optimize_volume(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"NumFlips", static_cast<double>(ov.mNumFlips)},
@@ -1030,6 +1067,8 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
                         {"NumEdgeRemovals", static_cast<double>(ov.mNumEdgeRemovals)},
                         {"NumMultiFaceRemovals", static_cast<double>(ov.mNumMultiFaceRemovals)},
                         {"NumWorstSmoothed", static_cast<double>(ov.mNumWorstSmoothed)},
+                        {"NumInserted", static_cast<double>(ov.mNumInserted)},
+                        {"NumReconnected", static_cast<double>(ov.mNumReconnected)},
                         {"MinDihedralBefore", ov.mMinDihedralBefore},
                         {"MinDihedralAfter", ov.mMinDihedralAfter}});
         return std::move(ov.mMesh);
@@ -1061,6 +1100,9 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mEnableSmooth = pipe_flag(rStep, "Smooth", true);
         opts.mBoundarySizing =
             adapt_volume_boundary_sizing_from_name(pipe_text(rStep, "BoundarySizing", "input"));
+        opts.mInsertVertices = pipe_flag(rStep, "InsertVertices", false);
+        opts.mReconnect = pipe_flag(rStep, "Reconnect", false);
+        opts.mImproveBelow = pipe_number(rStep, "ImproveBelow", 20.0);
         AdaptVolumeResult av = adapt_volume(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"NumTetsBefore", static_cast<double>(av.mNumTetsBefore)},
@@ -1071,12 +1113,57 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
                         {"NumSplit", static_cast<double>(av.mNumSplit)},
                         {"NumSwapped", static_cast<double>(av.mNumSwapped)},
                         {"NumSmoothed", static_cast<double>(av.mNumSmoothed)},
+                        {"NumInserted", static_cast<double>(av.mNumInserted)},
+                        {"NumReconnected", static_cast<double>(av.mNumReconnected)},
                         {"MinDihedralBefore", av.mMinDihedralBefore},
                         {"MinDihedralAfter", av.mMinDihedralAfter},
                         {"MaxDihedralAfter", av.mMaxDihedralAfter},
                         {"MaxBoundaryDeviation", av.mMaxBoundaryDeviation},
                         {"Iterations", static_cast<double>(av.mIterations)}});
         return std::move(av.mMesh);
+    }
+
+    if (op == "AdaptSurface") {
+        // Size-field surface remeshing: new points and triangles, data and
+        // regions carried.
+        AdaptSurfaceOptions opts;
+        opts.mHmin = pipe_number(rStep, "Hmin", 0.0);
+        opts.mHmax = pipe_number(rStep, "Hmax", 0.0);
+        opts.mHgrad = pipe_number(rStep, "Hgrad", 1.3);
+        opts.mHausd = pipe_number(rStep, "Hausd", 0.0);
+        opts.mHausdRelative = pipe_flag(rStep, "HausdRelative", false);
+        opts.mSizeArray = pipe_text(rStep, "SizeArray", "");
+        opts.mSizing = adapt_surface_sizing_from_name(pipe_text(rStep, "Sizing", "geometry"));
+        opts.mMinAngle = pipe_number(rStep, "MinAngle", 30.0);
+        opts.mFeatureAngle = pipe_number(rStep, "FeatureAngle", 30.0);
+        opts.mCornerAngle = pipe_number(rStep, "CornerAngle", 30.0);
+        opts.mMaxNormalDeviation = pipe_number(rStep, "MaxNormalDeviation", 30.0);
+        opts.mPreserveBoundary = pipe_flag(rStep, "PreserveBoundary", false);
+        opts.mPreserveFeatures = pipe_flag(rStep, "PreserveFeatures", true);
+        opts.mMaxIterations = static_cast<int>(pipe_number(rStep, "MaxIterations", 10.0));
+        opts.mEnableCollapse = pipe_flag(rStep, "Collapse", true);
+        opts.mEnableSplit = pipe_flag(rStep, "Split", true);
+        opts.mEnableSwap = pipe_flag(rStep, "Swap", true);
+        opts.mEnableSmooth = pipe_flag(rStep, "Smooth", true);
+        opts.mMaterialArrays = pipe_svec(rStep, "MaterialArrays");
+        AdaptSurfaceResult as = adapt_surface(mesh, opts);
+        pipe_push_step(rReport, rStep,
+                       {{"NumTrianglesBefore", static_cast<double>(as.mNumTrianglesBefore)},
+                        {"NumTrianglesAfter", static_cast<double>(as.mNumTrianglesAfter)},
+                        {"NumPointsBefore", static_cast<double>(as.mNumPointsBefore)},
+                        {"NumPointsAfter", static_cast<double>(as.mNumPointsAfter)},
+                        {"NumCollapsed", static_cast<double>(as.mNumCollapsed)},
+                        {"NumSplit", static_cast<double>(as.mNumSplit)},
+                        {"NumSwapped", static_cast<double>(as.mNumSwapped)},
+                        {"NumSmoothed", static_cast<double>(as.mNumSmoothed)},
+                        {"MinAngleBefore", as.mMinAngleBefore},
+                        {"MinAngleAfter", as.mMinAngleAfter},
+                        {"NumBelowMinAngle", static_cast<double>(as.mNumBelowMinAngle)},
+                        {"MaxDeviation", as.mMaxDeviation},
+                        {"Iterations", static_cast<double>(as.mIterations)}});
+        for (const std::string& w : as.mWarnings)
+            rReport.mWarnings.push_back("adapt_surface: " + w);
+        return std::move(as.mMesh);
     }
     if (op == "Generate") {
         // A mesh from parameters (operations/primitives.hpp). Like Voxelize it
@@ -1360,6 +1447,9 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mCapFlatness = pipe_number(rStep, "CapFlatness", 0.01);
         opts.mCrossingMargin = pipe_number(rStep, "CrossingMargin", 0.01);
         opts.mCrossingGap = pipe_number(rStep, "CrossingGap", 0.05);
+        opts.mHexRetries = static_cast<std::int64_t>(pipe_number(rStep, "HexRetries", 4.0));
+        opts.mHexBalance =
+            octree_mesh_hex_balance_from_name(pipe_text(rStep, "HexBalance", "strong"));
         opts.mPostAdapt = pipe_flag(rStep, "PostAdapt", false);
         opts.mAdapt.mHmin = pipe_number(rStep, "AdaptHmin", 0.0);
         opts.mAdapt.mHmax = pipe_number(rStep, "AdaptHmax", 0.0);
@@ -1465,7 +1555,9 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         if (comp >= 0)
             opts.mComponent = comp;
         opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
-        Mesh contour = isosurface(mesh, opts);
+        const IsosurfaceMethod how =
+            isosurface_method_from_name(pipe_text(rStep, "Method", "tetra"));
+        Mesh contour = isosurface(mesh, opts, how, pipe_text(rStep, "Gradient", ""));
         pipe_push_step(rReport, rStep,
                        {{"ContourCells", static_cast<double>(pipe_total_cells(contour))}});
         if (pipe_total_cells(contour) == 0)

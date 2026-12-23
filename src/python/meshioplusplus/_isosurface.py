@@ -33,6 +33,11 @@ The C++ core (``_core.isosurface``) does the work; this module is the thin shim
 reproduces the C++ result **byte for byte**, pinned by
 ``tests/python/test_isosurface.py::test_cpp_matches_python``.
 
+``method="dual"`` replaces the cutter by dual contouring (Ju, Losasso, Schaefer
+and Warren, 2002): one vertex inside each crossed cell, where the planes of the
+field's gradient meet, so the faces are well shaped and creases stay sharp. That
+method is C++-core only.
+
 Public API:
 
 * :func:`isosurface` -- the level set(s) of a scalar field.
@@ -244,6 +249,8 @@ def isosurface(
     isovalues,
     component=None,
     record_parent_ids: bool = False,
+    method: str = "tetra",
+    gradient=None,
 ):
     """Compute the isosurface(s) of a scalar ``point_data`` field.
 
@@ -265,6 +272,18 @@ def isosurface(
         when true, attach an Int64 ``iso:parent_cell`` ``cell_data`` array
         recording, per contour cell, the global (block-major) index of the input
         cell it was cut from.
+    method :
+        ``"tetra"`` (the default) cuts every cell on its own: vertices lie on
+        the mesh's edges, for any cell type and for 2D meshes. ``"dual"``
+        places one vertex per crossed cell and surface component and one face
+        around each crossed interior edge: better-shaped faces, and creases and
+        corners where the other bevels. Conforming, linear volume meshes only;
+        the surface ends half a cell inside the mesh's boundary; compiled core
+        only.
+    gradient :
+        ``"dual"`` only: name of a 3-component ``point_data`` array holding the
+        field's gradient. ``None`` fits it to the field, which rounds a crease
+        of the field by about a cell.
 
     Returns
     -------
@@ -294,6 +313,12 @@ def isosurface(
     else:
         isovalues = [float(v) for v in np.asarray(isovalues, dtype=np.float64).ravel()]
     component = None if component is None else int(component)
+    if method not in ("tetra", "dual"):
+        raise ValueError(
+            f"meshio++: isosurface: method must be 'tetra' or 'dual', not {method!r}"
+        )
+    if gradient is not None and method != "dual":
+        raise ValueError("meshio++: isosurface: gradient applies to method='dual' only")
 
     out = None
     try:
@@ -305,11 +330,19 @@ def isosurface(
             isovalues,
             -1 if component is None else component,
             bool(record_parent_ids),
+            method,
+            "" if gradient is None else str(gradient),
         )
     except Exception as exc:
         if not core_op_declined(exc, "isosurface"):
             raise
         out = None
+    if out is None and method == "dual":
+        raise NotImplementedError(
+            "meshio++: isosurface: method='dual' is C++-core only and has no numpy "
+            "fallback -- install a build with the compiled meshioplusplus._core "
+            "extension"
+        )
     if out is None:
         out = _isosurface_py(mesh, array, isovalues, component, record_parent_ids)
     return out

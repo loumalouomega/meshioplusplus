@@ -14,7 +14,9 @@ __all__: list[str] = [
     "AbaqusFilSeriesWriter",
     "AnsysRstSeriesWriter",
     "CancelToken",
+    "CgnsSeriesWriter",
     "EnsightSeriesWriter",
+    "ExodusTimeSeriesWriter",
     "FemapSeriesWriter",
     "FrdSeriesWriter",
     "GltfSeriesWriter",
@@ -22,13 +24,18 @@ __all__: list[str] = [
     "LsdynaBinoutSeriesWriter",
     "LsdynaD3plotSeriesWriter",
     "MarcT19SeriesWriter",
+    "MedSeriesWriter",
+    "NastranH5SeriesWriter",
     "NastranOp2SeriesWriter",
     "OpenFoamSeriesWriter",
     "RadiossAnimSeriesWriter",
     "RadiossThSeriesWriter",
+    "SelafinSeriesWriter",
     "SurfaceQuery",
     "TecplotSeriesWriter",
+    "UgridNcSeriesWriter",
     "UnvSeriesWriter",
+    "VtkhdfTimeSeriesWriter",
     "XdmfTimeSeriesWriter",
     "XpltSeriesWriter",
     "abaqus_fil_read",
@@ -37,6 +44,7 @@ __all__: list[str] = [
     "abaqus_read",
     "abaqus_write",
     "adapt",
+    "adapt_surface",
     "adapt_volume",
     "adcirc_read",
     "adcirc_time_values",
@@ -72,6 +80,9 @@ __all__: list[str] = [
     "cast_rays",
     "cell_data_to_point_data",
     "cells_to_sides",
+    "cgns_read",
+    "cgns_read_base",
+    "cgns_write",
     "change_basis",
     "check_conformity",
     "check_quality",
@@ -121,6 +132,7 @@ __all__: list[str] = [
     "deform_ffd",
     "deform_rbf",
     "delaunay_2d",
+    "delaunay_3d",
     "denoise_surface",
     "detect_color_depth",
     "detect_format",
@@ -128,6 +140,7 @@ __all__: list[str] = [
     "deviation_regions",
     "dex_read",
     "dex_write",
+    "diagnose",
     "diff",
     "discretize_levelset",
     "disk",
@@ -151,6 +164,8 @@ __all__: list[str] = [
     "estimate_normals",
     "evaluate_cells",
     "exaggerate",
+    "exodus_read",
+    "exodus_write",
     "extract_skeleton",
     "extract_skin",
     "extract_surface",
@@ -167,6 +182,7 @@ __all__: list[str] = [
     "field_unit_from_name",
     "field_unit_from_text",
     "field_unit_name",
+    "fill_holes",
     "filter_points",
     "find_interface",
     "find_intersections",
@@ -175,6 +191,7 @@ __all__: list[str] = [
     "fit_cad_iterate",
     "fit_curves",
     "fit_primitives",
+    "fix_cell_orientation",
     "flac3d_read",
     "flac3d_write",
     "flip_normals",
@@ -186,6 +203,8 @@ __all__: list[str] = [
     "freefem_write",
     "freesurfer_read",
     "freesurfer_write",
+    "freesurfer_write_annot",
+    "freesurfer_write_curv",
     "geo_sphere",
     "geodesic_distance",
     "geodesic_voronoi",
@@ -202,11 +221,15 @@ __all__: list[str] = [
     "gradient",
     "graph_partitioner_names",
     "grid",
+    "h5m_read",
+    "h5m_write",
     "has_boolean_provider",
     "has_crs_provider",
     "hausdorff_distance",
     "helix",
     "hessian",
+    "hmf_read",
+    "hmf_write",
     "honeycomb",
     "icosa_sphere",
     "iga_bezier_extract_brep",
@@ -224,8 +247,6 @@ __all__: list[str] = [
     "iga_sample_brep",
     "iga_sample_nurbs",
     "iges_read",
-    "openscad_available",
-    "openscad_read",
     "interpolate",
     "intrinsic_delaunay",
     "ip_read",
@@ -264,6 +285,11 @@ __all__: list[str] = [
     "mdpa_write_info",
     "measure",
     "measure_element_primitive",
+    "med_mesh_names",
+    "med_read",
+    "med_read_named",
+    "med_write",
+    "med_write_multi",
     "medit_read_ascii",
     "medit_read_binary",
     "medit_sol_read",
@@ -272,6 +298,7 @@ __all__: list[str] = [
     "medit_write_ascii",
     "medit_write_binary",
     "merge",
+    "merge_partitions",
     "mesh_boolean",
     "mesh_cad_surface",
     "mesh_domain",
@@ -292,6 +319,8 @@ __all__: list[str] = [
     "mphbin_write",
     "mphtxt_read",
     "mphtxt_write",
+    "nastran_h5_read",
+    "nastran_h5_write",
     "nastran_op2_read",
     "nastran_op2_time_values",
     "nastran_op2_write",
@@ -320,6 +349,10 @@ __all__: list[str] = [
     "openfoam_read_region_properties",
     "openfoam_write",
     "openfoam_write_region_properties",
+    "openscad_available",
+    "openscad_read",
+    "openvdb_read",
+    "openvdb_write",
     "optimize_volume",
     "parameterize",
     "parse_quality_thresholds",
@@ -362,14 +395,19 @@ __all__: list[str] = [
     "pvd_read",
     "pvd_write_codec",
     "pvti_read",
+    "pvti_write",
     "pvtp_read",
     "pvtp_write_codec",
     "pvtp_write_pieces_codec",
     "pvtr_read",
+    "pvtr_write",
     "pvts_read",
+    "pvts_write",
     "pvtu_read",
     "pvtu_write_codec",
     "pvtu_write_pieces_codec",
+    "pyfr_read",
+    "pyfr_write",
     "radioss_anim_read",
     "radioss_anim_write",
     "radioss_read",
@@ -397,12 +435,15 @@ __all__: list[str] = [
     "remesh_quads",
     "remesh_quads_backends",
     "remesh_volume",
+    "remove_degenerate_faces",
     "remove_islands",
     "render",
     "render_text",
     "reorder",
     "repair",
+    "repair_ladder",
     "resample_plan",
+    "resolve_self_intersections",
     "resolve_write_format",
     "revolve",
     "run_pipeline_file",
@@ -436,10 +477,12 @@ __all__: list[str] = [
     "spherical_shell",
     "split",
     "split_interface",
+    "split_non_manifold",
     "srgb_to_linear_table",
     "step_read",
     "step_write",
     "step_write_elements",
+    "stitch",
     "stl_read",
     "stl_write",
     "streamlines",
@@ -476,6 +519,9 @@ __all__: list[str] = [
     "triangulate_polygon_2d",
     "tube",
     "tui",
+    "ugrid_nc_read",
+    "ugrid_nc_time_values",
+    "ugrid_nc_write",
     "ugrid_read",
     "ugrid_write",
     "undo_green",
@@ -489,12 +535,17 @@ __all__: list[str] = [
     "vti_write_codec",
     "vtk_read",
     "vtk_write",
+    "vtkhdf_read",
+    "vtkhdf_write",
     "vtm_read",
     "vtm_write",
     "vtm_write_codec",
     "vtp_read",
     "vtp_write",
     "vtp_write_codec",
+    "vtpd_read",
+    "vtpd_write",
+    "vtpd_write_codec",
     "vtr_read",
     "vtr_write",
     "vtr_write_codec",
@@ -507,6 +558,7 @@ __all__: list[str] = [
     "vtu_write_codec",
     "wkt_read",
     "wkt_write",
+    "wrap",
     "write_graph",
     "write_snapshot",
     "xdmf_read",
@@ -518,14 +570,6 @@ __all__: list[str] = [
     "xyz_write",
     "z88_read",
     "z88_write",
-    "split_non_manifold",
-    "fill_holes",
-    "fix_cell_orientation",
-    "stitch",
-    "remove_degenerate_faces",
-    "resolve_self_intersections",
-    "wrap",
-    "repair_ladder",
 ]
 
 class CancelToken:
@@ -550,8 +594,35 @@ class SurfaceQuery:
     @property
     def num_triangles(self) -> int: ...
 
+class SelafinSeriesWriter:
+    def __init__(self, path: str) -> None: ...
+    def close(self) -> None: ...
+    def write(
+        self, time: typing.SupportsFloat | typing.SupportsIndex, mesh: typing.Any
+    ) -> None: ...
+    @property
+    def num_steps(self) -> int: ...
+
 class FemapSeriesWriter:
     def __init__(self, path: str) -> None: ...
+    def finalize(self) -> None: ...
+    def num_steps(self) -> int: ...
+    def write(
+        self, time: typing.SupportsFloat | typing.SupportsIndex, mesh: typing.Any
+    ) -> None: ...
+
+class MedSeriesWriter:
+    def __init__(self, path: str) -> None: ...
+    def finalize(self) -> None: ...
+    def num_steps(self) -> int: ...
+    def write(
+        self, time: typing.SupportsFloat | typing.SupportsIndex, mesh: typing.Any
+    ) -> None: ...
+
+class CgnsSeriesWriter:
+    def __init__(
+        self, path: str, gzip_level: typing.SupportsInt | typing.SupportsIndex = 4
+    ) -> None: ...
     def finalize(self) -> None: ...
     def num_steps(self) -> int: ...
     def write(
@@ -603,6 +674,14 @@ class FrdSeriesWriter:
     def __init__(
         self, path: str, long_ids: bool = True, binary: bool = False
     ) -> None: ...
+    def finalize(self) -> None: ...
+    def num_steps(self) -> int: ...
+    def write(
+        self, time: typing.SupportsFloat | typing.SupportsIndex, mesh: typing.Any
+    ) -> None: ...
+
+class NastranH5SeriesWriter:
+    def __init__(self, path: str) -> None: ...
     def finalize(self) -> None: ...
     def num_steps(self) -> int: ...
     def write(
@@ -698,6 +777,23 @@ class RadiossAnimSeriesWriter:
         self, time: typing.SupportsFloat | typing.SupportsIndex, mesh: typing.Any
     ) -> None: ...
 
+class ExodusTimeSeriesWriter:
+    def __enter__(self) -> typing.Any: ...
+    def __exit__(
+        self, arg0: typing.Any, arg1: typing.Any, arg2: typing.Any
+    ) -> bool: ...
+    def __init__(self, path: str) -> None: ...
+    def finalize(self) -> None: ...
+    def flush(self) -> None: ...
+    def write_data(
+        self, time: typing.SupportsFloat | typing.SupportsIndex, mesh: typing.Any
+    ) -> None: ...
+    def write_points_cells(self, mesh: typing.Any) -> None: ...
+    @property
+    def finalized(self) -> bool: ...
+    @property
+    def num_steps(self) -> int: ...
+
 class XdmfTimeSeriesWriter:
     """
     Transient XDMF3 writer: one static grid plus one <Grid> per time step.
@@ -780,6 +876,93 @@ class XdmfTimeSeriesWriter:
         How many steps have been written so far.
         """
 
+class VtkhdfTimeSeriesWriter:
+    """
+    Transient VTKHDF writer: one static grid, then one step at a time.
+
+    The C++ core's writer, reachable explicitly. Both methods take a whole ``Mesh``:
+    ``write_points_cells`` uses its points/cells, ``write_data`` its point/cell/field
+    data. Usable as a context manager; ``__exit__`` finalizes.
+
+    >>> with _core.VtkhdfTimeSeriesWriter("out.vtkhdf") as w:
+    ...     w.write_points_cells(mesh)
+    ...     for k in range(3):
+    ...         w.write_data(k * 0.5, mesh)
+    """
+
+    def __enter__(self) -> typing.Any: ...
+    def __exit__(
+        self, arg0: typing.Any, arg1: typing.Any, arg2: typing.Any
+    ) -> bool: ...
+    def __init__(
+        self,
+        path: str,
+        gzip_level: typing.SupportsInt | typing.SupportsIndex = -1,
+        mode: str = "truncate",
+    ) -> None: ...
+    def finalize(self) -> None:
+        """
+        Flush and close the file. Idempotent; the destructor would do this too, but only an explicit call can raise on failure.
+        """
+
+    def flush(self) -> None:
+        """
+        H5Fflush: everything written so far is durable. Cheap.
+        """
+
+    def write_data(
+        self, time: typing.SupportsFloat | typing.SupportsIndex, mesh: typing.Any
+    ) -> None:
+        """
+        Append one step's point_data/cell_data/field_data at simulation time `time`.
+        """
+
+    def write_data_arrays(
+        self,
+        time: typing.SupportsFloat | typing.SupportsIndex,
+        point_data: dict,
+        cell_data: dict = {},
+    ) -> None:
+        """
+        Append one step from name -> array dicts, with no Mesh in between. Arrays are written in dict order.
+        """
+
+    def write_points_cells(self, mesh: typing.Any) -> None:
+        """
+        Write the static grid (points + cells). Once, before write_data.
+        """
+
+    @property
+    def auto_flush(self) -> bool:
+        """
+        Flush after every write_data (default True: a flush here is cheap, and a run that is killed leaves a file ParaView opens).
+        """
+
+    @auto_flush.setter
+    def auto_flush(self, arg1: bool) -> None: ...
+    @property
+    def finalized(self) -> bool:
+        """
+        Whether finalize() has already run.
+        """
+
+    @property
+    def num_steps(self) -> int:
+        """
+        How many steps have been written so far.
+        """
+
+class UgridNcSeriesWriter:
+    def __init__(self, path: str) -> None: ...
+    def close(self) -> None: ...
+    def write_data(
+        self, arg0: typing.SupportsFloat | typing.SupportsIndex, arg1: typing.Any
+    ) -> None: ...
+    def write_points_cells(self, arg0: typing.Any) -> None: ...
+    def write_step(
+        self, arg0: typing.SupportsFloat | typing.SupportsIndex, arg1: typing.Any
+    ) -> None: ...
+
 class OpenFoamSeriesWriter:
     def __init__(
         self,
@@ -845,6 +1028,29 @@ def adapt(
     size: str = "",
     metric: str = "",
     params: dict = {},
+) -> dict: ...
+def adapt_surface(
+    mesh: typing.Any,
+    hmin: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    hmax: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    hgrad: typing.SupportsFloat | typing.SupportsIndex = 1.3,
+    hausd: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    hausd_relative: bool = False,
+    size_array: str = "",
+    sizing: str = "geometry",
+    min_angle: typing.SupportsFloat | typing.SupportsIndex = 30.0,
+    feature_angle: typing.SupportsFloat | typing.SupportsIndex = 30.0,
+    corner_angle: typing.SupportsFloat | typing.SupportsIndex = 30.0,
+    max_normal_deviation: typing.SupportsFloat | typing.SupportsIndex = 30.0,
+    preserve_boundary: bool = False,
+    preserve_features: bool = True,
+    max_iterations: typing.SupportsInt | typing.SupportsIndex = 10,
+    frozen: typing.Any = None,
+    material_arrays: collections.abc.Sequence[str] = [],
+    collapse: bool = True,
+    split: bool = True,
+    swap: bool = True,
+    smooth: bool = True,
 ) -> dict: ...
 def adapt_volume(mesh: typing.Any, **kwargs) -> dict: ...
 def adcirc_read(
@@ -1062,6 +1268,15 @@ def cell_data_to_point_data(
 def cells_to_sides(
     mesh: typing.Any, region_name: str = "", drop_facet_blocks: bool = False
 ) -> tuple[typing.Any, dict]: ...
+def cgns_read(
+    path: str, time_step: typing.SupportsInt | typing.SupportsIndex = 0
+) -> typing.Any: ...
+def cgns_read_base(
+    path: str, base: str, time_step: typing.SupportsInt | typing.SupportsIndex = 0
+) -> typing.Any: ...
+def cgns_write(
+    arg0: str, arg1: typing.Any, arg2: typing.SupportsInt | typing.SupportsIndex
+) -> None: ...
 def change_basis(
     mesh: typing.Any, target: str = "bezier", transform_fields: bool = True
 ) -> dict: ...
@@ -1069,106 +1284,6 @@ def check_conformity(
     mesh: typing.Any,
     tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-09,
     attach_flags: bool = True,
-) -> dict: ...
-def split_non_manifold(
-    mesh: typing.Any, vertices: bool, edges: bool, record_parent_ids: bool
-) -> dict: ...
-def fill_holes(
-    mesh: typing.Any,
-    max_hole_edges: typing.SupportsInt | typing.SupportsIndex,
-    max_hole_size: typing.SupportsFloat | typing.SupportsIndex,
-    relative: bool,
-    fill_style: str,
-    refine: bool,
-    density: typing.SupportsFloat | typing.SupportsIndex,
-    keep_boundaries: collections.abc.Sequence[str],
-    fill_value: typing.SupportsFloat | typing.SupportsIndex,
-    region_for_new_cells: str,
-    record_parent_ids: bool,
-) -> dict: ...
-def fix_cell_orientation(
-    mesh: typing.Any, types: collections.abc.Sequence[str]
-) -> dict: ...
-def stitch(
-    mesh: typing.Any,
-    tolerance: typing.SupportsFloat | typing.SupportsIndex,
-    relative: bool,
-    t_junctions: bool,
-    only_within_component: bool,
-    record_parent_ids: bool,
-) -> dict: ...
-def remove_degenerate_faces(
-    mesh: typing.Any,
-    needle_ratio: typing.SupportsFloat | typing.SupportsIndex,
-    cap_angle: typing.SupportsFloat | typing.SupportsIndex,
-    max_iterations: typing.SupportsInt | typing.SupportsIndex,
-    preserve_boundary: bool,
-    preserve_features: bool,
-    feature_angle: typing.SupportsFloat | typing.SupportsIndex,
-    record_parent_ids: bool,
-) -> dict: ...
-def resolve_self_intersections(
-    mesh: typing.Any,
-    ring: typing.SupportsInt | typing.SupportsIndex,
-    max_iterations: typing.SupportsInt | typing.SupportsIndex,
-    max_hole_edges: typing.SupportsInt | typing.SupportsIndex,
-    fill_value: typing.SupportsFloat | typing.SupportsIndex,
-    region_for_new_cells: str,
-    record_parent_ids: bool,
-) -> dict: ...
-def wrap(
-    mesh: typing.Any,
-    cell_size: typing.SupportsFloat | typing.SupportsIndex,
-    offset: typing.SupportsFloat | typing.SupportsIndex,
-    relative: bool,
-    isovalue: typing.SupportsFloat | typing.SupportsIndex,
-    project: bool,
-    max_cells: typing.SupportsInt | typing.SupportsIndex,
-    sharp_edges: bool,
-    feature_angle: typing.SupportsFloat | typing.SupportsIndex,
-    close_gaps: typing.SupportsFloat | typing.SupportsIndex,
-    transfer_data: bool,
-    local: bool,
-    rings: typing.SupportsInt | typing.SupportsIndex,
-    max_hole_size: typing.SupportsFloat | typing.SupportsIndex,
-    keep_boundaries: collections.abc.Sequence[str],
-) -> dict: ...
-def repair_ladder(
-    mesh: typing.Any,
-    steps: collections.abc.Sequence[str],
-    max_rounds: typing.SupportsInt | typing.SupportsIndex,
-    weld_tolerance: typing.SupportsFloat | typing.SupportsIndex,
-    relative: bool,
-    check_intersections: bool,
-    resolve_self_intersections: bool,
-    remove_islands: bool,
-    stitch_tolerance: typing.SupportsFloat | typing.SupportsIndex,
-    max_hole_edges: typing.SupportsInt | typing.SupportsIndex,
-    max_hole_size: typing.SupportsFloat | typing.SupportsIndex,
-    fill_style: str,
-    keep_boundaries: collections.abc.Sequence[str],
-    needle_ratio: typing.SupportsFloat | typing.SupportsIndex,
-    cap_angle: typing.SupportsFloat | typing.SupportsIndex,
-    feature_angle: typing.SupportsFloat | typing.SupportsIndex,
-    ring: typing.SupportsInt | typing.SupportsIndex,
-    min_island_diagonal: typing.SupportsFloat | typing.SupportsIndex,
-    fill_value: typing.SupportsFloat | typing.SupportsIndex,
-    region_for_new_cells: str,
-    record_parent_ids: bool,
-    fallback: str,
-    fallback_cell_size: typing.SupportsFloat | typing.SupportsIndex,
-    fallback_sharp_edges: bool,
-) -> dict: ...
-def diagnose(
-    mesh: typing.Any,
-    tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-09,
-    relative: bool = True,
-    check_intersections: bool = True,
-    quality: bool = True,
-    needle_ratio: typing.SupportsFloat | typing.SupportsIndex = 0.01,
-    cap_angle: typing.SupportsFloat | typing.SupportsIndex = 177.0,
-    max_listed: typing.SupportsInt | typing.SupportsIndex = 100,
-    fail_on: collections.abc.Sequence[str] = [],
 ) -> dict: ...
 def check_quality(
     mesh: typing.Any,
@@ -1198,6 +1313,9 @@ def clean(
     remove_orphans: bool = True,
     drop_degenerate: bool = True,
     drop_duplicate_cells: bool = True,
+    rtol: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    degenerate_area: typing.SupportsFloat | typing.SupportsIndex = -1.0,
+    point_data_merge: str = "first",
 ) -> dict: ...
 def clip(
     mesh: typing.Any,
@@ -1556,7 +1674,17 @@ def deform_rbf(
     regularization: typing.SupportsFloat | typing.SupportsIndex = 0.0,
     region: str = "",
 ) -> dict: ...
-def delaunay_2d(mesh: typing.Any) -> dict: ...
+def delaunay_2d(
+    mesh: typing.Any,
+    alpha: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    constraints: bool = False,
+    min_angle: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    max_size: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    max_points: typing.SupportsInt | typing.SupportsIndex = 1000000,
+) -> dict: ...
+def delaunay_3d(
+    mesh: typing.Any, alpha: typing.SupportsFloat | typing.SupportsIndex = 0.0
+) -> dict: ...
 def denoise_surface(
     mesh: typing.Any,
     method: str = "bilateral",
@@ -1597,6 +1725,17 @@ def deviation_regions(
 ) -> dict: ...
 def dex_read(arg0: str) -> typing.Any: ...
 def dex_write(arg0: str, arg1: typing.Any) -> None: ...
+def diagnose(
+    mesh: typing.Any,
+    tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-09,
+    relative: bool = True,
+    check_intersections: bool = True,
+    quality: bool = True,
+    needle_ratio: typing.SupportsFloat | typing.SupportsIndex = 0.01,
+    cap_angle: typing.SupportsFloat | typing.SupportsIndex = 177.0,
+    max_listed: typing.SupportsInt | typing.SupportsIndex = 100,
+    fail_on: collections.abc.Sequence[str] = [],
+) -> dict: ...
 def diff(
     mesh_a: typing.Any,
     mesh_b: typing.Any,
@@ -1722,6 +1861,12 @@ def exaggerate(
     clamp: typing.SupportsFloat | typing.SupportsIndex = 0.0,
     smooth_fraction: typing.SupportsFloat | typing.SupportsIndex = 0.01,
 ) -> dict: ...
+def exodus_read(
+    path: str,
+    time_step: typing.SupportsInt | typing.SupportsIndex = 0,
+    piece: typing.Any = None,
+) -> typing.Any: ...
+def exodus_write(arg0: str, arg1: typing.Any) -> None: ...
 def extract_skeleton(
     mesh: typing.Any,
     max_iterations: typing.SupportsInt | typing.SupportsIndex = 10,
@@ -1806,6 +1951,19 @@ def field_unit_name(
         "FixedSize(8)",
     ],
 ) -> str: ...
+def fill_holes(
+    mesh: typing.Any,
+    max_hole_edges: typing.SupportsInt | typing.SupportsIndex,
+    max_hole_size: typing.SupportsFloat | typing.SupportsIndex,
+    relative: bool,
+    fill_style: str,
+    refine: bool,
+    density: typing.SupportsFloat | typing.SupportsIndex,
+    keep_boundaries: collections.abc.Sequence[str],
+    fill_value: typing.SupportsFloat | typing.SupportsIndex,
+    region_for_new_cells: str,
+    record_parent_ids: bool,
+) -> dict: ...
 def filter_points(
     mesh: typing.Any,
     statistical_k: typing.SupportsInt | typing.SupportsIndex = 0,
@@ -1951,6 +2109,9 @@ def fit_primitives(
     used_points: str = "auto",
     criterion: str = "least_squares",
 ) -> dict: ...
+def fix_cell_orientation(
+    mesh: typing.Any, types: collections.abc.Sequence[str]
+) -> dict: ...
 def flac3d_read(arg0: str) -> typing.Any: ...
 def flac3d_write(arg0: str, arg1: typing.Any, arg2: str, arg3: bool) -> None: ...
 def flip_normals(mesh: typing.Any, region: str = "") -> dict: ...
@@ -1972,6 +2133,10 @@ def freesurfer_read(
     path: str, curv: collections.abc.Sequence[str] = [], annot: str = ""
 ) -> typing.Any: ...
 def freesurfer_write(arg0: str, arg1: typing.Any) -> None: ...
+def freesurfer_write_annot(
+    path: str, mesh: typing.Any, array_name: str = "freesurfer:annot"
+) -> None: ...
+def freesurfer_write_curv(path: str, mesh: typing.Any, array_name: str) -> None: ...
 def geo_sphere(
     radius: typing.SupportsFloat | typing.SupportsIndex = 1.0,
     n: typing.SupportsInt | typing.SupportsIndex = 4,
@@ -2081,6 +2246,13 @@ def grid(
     ] = [1.0, 1.0, 1.0],
     max_cells: typing.SupportsInt | typing.SupportsIndex = 20000000,
 ) -> typing.Any: ...
+def h5m_read(arg0: str) -> typing.Any: ...
+def h5m_write(
+    arg0: str,
+    arg1: typing.Any,
+    arg2: bool,
+    arg3: typing.SupportsInt | typing.SupportsIndex,
+) -> None: ...
 def has_boolean_provider() -> bool: ...
 def has_crs_provider() -> bool: ...
 def hausdorff_distance(
@@ -2112,6 +2284,10 @@ def hessian(
     output: str = "",
     overwrite: bool = False,
 ) -> dict: ...
+def hmf_read(arg0: str) -> typing.Any: ...
+def hmf_write(
+    arg0: str, arg1: typing.Any, arg2: typing.SupportsInt | typing.SupportsIndex
+) -> None: ...
 def honeycomb(
     dims: typing.Annotated[
         collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex],
@@ -2230,20 +2406,6 @@ def iges_read(
     heal: bool = False,
     sew_tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0,
 ) -> typing.Any: ...
-def openscad_available(binary: str = "") -> bool: ...
-def openscad_read(
-    path: str,
-    deflection: typing.SupportsFloat | typing.SupportsIndex = 0.0,
-    angular_deflection: typing.SupportsFloat | typing.SupportsIndex = 0.5,
-    heal: bool = False,
-    sew_tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0,
-    use_max_fn: typing.SupportsInt | typing.SupportsIndex = 16,
-    defines: list[tuple[str, str]] = ...,
-    backend: str = "",
-    library_paths: list[str] = ...,
-    binary: str = "",
-    timeout_ms: typing.SupportsInt | typing.SupportsIndex = 120000,
-) -> typing.Any: ...
 def interpolate(
     source: typing.Any,
     target: typing.Any,
@@ -2274,6 +2436,8 @@ def isosurface(
     isovalues: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex],
     component: typing.SupportsInt | typing.SupportsIndex = -1,
     record_parent_ids: bool = False,
+    method: str = "tetra",
+    gradient: str = "",
 ) -> typing.Any: ...
 def laplacian_eigenmodes(
     mesh: typing.Any,
@@ -2387,6 +2551,36 @@ def measure(mesh: typing.Any, spec: str) -> dict: ...
 def measure_element_primitive(
     mesh: typing.Any, name: str
 ) -> tuple[int, list[float]]: ...
+def med_mesh_names(arg0: str) -> list[str]: ...
+def med_read(
+    path: str,
+    time_step: typing.SupportsInt | typing.SupportsIndex = 0,
+    lenient: bool = False,
+) -> typing.Any: ...
+def med_read_named(
+    path: str, name: str, time_step: typing.SupportsInt | typing.SupportsIndex = 0
+) -> typing.Any: ...
+def med_write(
+    arg0: str,
+    arg1: typing.Any,
+    arg2: collections.abc.Mapping[
+        typing.SupportsInt | typing.SupportsIndex, collections.abc.Sequence[str]
+    ],
+    arg3: collections.abc.Mapping[
+        typing.SupportsInt | typing.SupportsIndex, collections.abc.Sequence[str]
+    ],
+    arg4: collections.abc.Sequence[collections.abc.Sequence[str]],
+    arg5: str,
+    arg6: str,
+    arg7: str,
+    arg8: str,
+    arg9: collections.abc.Mapping[typing.SupportsInt | typing.SupportsIndex, str],
+    arg10: collections.abc.Mapping[typing.SupportsInt | typing.SupportsIndex, str],
+    arg11: str,
+) -> None: ...
+def med_write_multi(
+    arg0: str, arg1: list, arg2: collections.abc.Sequence[str], arg3: str
+) -> None: ...
 def medit_read_ascii(arg0: str) -> typing.Any: ...
 def medit_read_binary(arg0: str) -> typing.Any: ...
 def medit_sol_read(arg0: str) -> typing.Any: ...
@@ -2401,6 +2595,9 @@ def merge(
     source_tag: bool = True,
     data_policy: str = "intersection",
     drop_duplicate_cells: bool = False,
+) -> dict: ...
+def merge_partitions(
+    pieces: collections.abc.Sequence, drop_ghosts: bool = True
 ) -> dict: ...
 def mesh_boolean(
     a: typing.Any, b: typing.Any, op: str = "union", backend: str = ""
@@ -2534,6 +2731,13 @@ def mphbin_read(arg0: str) -> typing.Any: ...
 def mphbin_write(arg0: str, arg1: typing.Any) -> None: ...
 def mphtxt_read(arg0: str) -> typing.Any: ...
 def mphtxt_write(arg0: str, arg1: typing.Any) -> None: ...
+def nastran_h5_read(
+    path: str,
+    points_only: bool = False,
+    arrays: typing.Any = None,
+    time_step: typing.SupportsInt | typing.SupportsIndex = 0,
+) -> typing.Any: ...
+def nastran_h5_write(arg0: str, arg1: typing.Any) -> None: ...
 def nastran_op2_read(
     path: str,
     points_only: bool = False,
@@ -2657,6 +2861,8 @@ def octree_mesh(
     crossing_gap: typing.SupportsFloat | typing.SupportsIndex = 0.05,
     post_adapt: bool = False,
     adapt: dict = {},
+    hex_retries: typing.SupportsInt | typing.SupportsIndex = 4,
+    hex_balance: str = "strong",
 ) -> dict: ...
 def off_read(arg0: str) -> typing.Any: ...
 def off_write(arg0: str, arg1: typing.Any) -> None: ...
@@ -2695,6 +2901,30 @@ def openfoam_write(
     compress: bool = False,
 ) -> None: ...
 def openfoam_write_region_properties(path: str, regions: dict) -> None: ...
+def openscad_available(binary: str = "") -> bool: ...
+def openscad_read(
+    path: str,
+    deflection: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    angular_deflection: typing.SupportsFloat | typing.SupportsIndex = 0.5,
+    heal: bool = False,
+    sew_tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    use_max_fn: typing.SupportsInt | typing.SupportsIndex = 16,
+    defines: collections.abc.Sequence[tuple[str, str]] = [],
+    backend: str = "",
+    library_paths: collections.abc.Sequence[str] = [],
+    binary: str = "",
+    timeout_ms: typing.SupportsInt | typing.SupportsIndex = 120000,
+) -> typing.Any: ...
+def openvdb_read(path: str) -> typing.Any:
+    """
+    Read an OpenVDB (.vdb) sparse-volume file.
+    """
+
+def openvdb_write(path: str, mesh: typing.Any) -> None:
+    """
+    Write a uniform 3D lattice mesh to OpenVDB (.vdb).
+    """
+
 def optimize_volume(
     mesh: typing.Any,
     max_iterations: typing.SupportsInt | typing.SupportsIndex = 10,
@@ -2705,6 +2935,9 @@ def optimize_volume(
     frozen: typing.Any = None,
     objective: str = "worst",
     max_ring_size: typing.SupportsInt | typing.SupportsIndex = 7,
+    insert_vertices: bool = False,
+    reconnect: bool = False,
+    improve_below: typing.SupportsFloat | typing.SupportsIndex = 20.0,
 ) -> dict: ...
 def parameterize(
     mesh: typing.Any,
@@ -2877,6 +3110,7 @@ def pvti_read(
     arrays: typing.Any = None,
     piece: typing.Any = None,
 ) -> typing.Any: ...
+def pvti_write(path: str, mesh: typing.Any, binary: bool = True) -> None: ...
 def pvtp_read(
     path: str,
     points_only: bool = False,
@@ -2900,12 +3134,14 @@ def pvtr_read(
     arrays: typing.Any = None,
     piece: typing.Any = None,
 ) -> typing.Any: ...
+def pvtr_write(path: str, mesh: typing.Any, binary: bool = True) -> None: ...
 def pvts_read(
     path: str,
     points_only: bool = False,
     arrays: typing.Any = None,
     piece: typing.Any = None,
 ) -> typing.Any: ...
+def pvts_write(path: str, mesh: typing.Any, binary: bool = True) -> None: ...
 def pvtu_read(
     path: str,
     points_only: bool = False,
@@ -2923,6 +3159,8 @@ def pvtu_write_codec(
 def pvtu_write_pieces_codec(
     path: str, pieces: list, binary: bool = True, codec: str = "zlib"
 ) -> None: ...
+def pyfr_read(path: str, solution: str = "") -> typing.Any: ...
+def pyfr_write(arg0: str, arg1: typing.Any) -> None: ...
 def radioss_anim_read(arg0: str) -> typing.Any: ...
 def radioss_anim_write(arg0: str, arg1: typing.Any) -> None: ...
 def radioss_read(arg0: str) -> typing.Any: ...
@@ -3126,6 +3364,17 @@ def remesh_volume(
     surface_region: str = "",
     grid_cell_size: typing.SupportsFloat | typing.SupportsIndex = 0.0,
     max_winding_work: typing.SupportsFloat | typing.SupportsIndex = 2000000000.0,
+    method: str = "stuffing",
+) -> dict: ...
+def remove_degenerate_faces(
+    mesh: typing.Any,
+    needle_ratio: typing.SupportsFloat | typing.SupportsIndex,
+    cap_angle: typing.SupportsFloat | typing.SupportsIndex,
+    max_iterations: typing.SupportsInt | typing.SupportsIndex,
+    preserve_boundary: bool,
+    preserve_features: bool,
+    feature_angle: typing.SupportsFloat | typing.SupportsIndex,
+    record_parent_ids: bool,
 ) -> dict: ...
 def remove_islands(
     mesh: typing.Any,
@@ -3153,12 +3402,47 @@ def repair(
     max_hole_size: typing.SupportsFloat | typing.SupportsIndex = 0.0,
     refine: bool = True,
 ) -> dict: ...
+def repair_ladder(
+    mesh: typing.Any,
+    steps: collections.abc.Sequence[str],
+    max_rounds: typing.SupportsInt | typing.SupportsIndex,
+    weld_tolerance: typing.SupportsFloat | typing.SupportsIndex,
+    relative: bool,
+    check_intersections: bool,
+    resolve_self_intersections: bool,
+    remove_islands: bool,
+    stitch_tolerance: typing.SupportsFloat | typing.SupportsIndex,
+    max_hole_edges: typing.SupportsInt | typing.SupportsIndex,
+    max_hole_size: typing.SupportsFloat | typing.SupportsIndex,
+    fill_style: str,
+    keep_boundaries: collections.abc.Sequence[str],
+    needle_ratio: typing.SupportsFloat | typing.SupportsIndex,
+    cap_angle: typing.SupportsFloat | typing.SupportsIndex,
+    feature_angle: typing.SupportsFloat | typing.SupportsIndex,
+    ring: typing.SupportsInt | typing.SupportsIndex,
+    min_island_diagonal: typing.SupportsFloat | typing.SupportsIndex,
+    fill_value: typing.SupportsFloat | typing.SupportsIndex,
+    region_for_new_cells: str,
+    record_parent_ids: bool,
+    fallback: str,
+    fallback_cell_size: typing.SupportsFloat | typing.SupportsIndex,
+    fallback_sharp_edges: bool,
+) -> dict: ...
 def resample_plan(
     source: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex],
     targets: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex],
     method: str = "linear",
     clamp: bool = False,
 ) -> list: ...
+def resolve_self_intersections(
+    mesh: typing.Any,
+    ring: typing.SupportsInt | typing.SupportsIndex,
+    max_iterations: typing.SupportsInt | typing.SupportsIndex,
+    max_hole_edges: typing.SupportsInt | typing.SupportsIndex,
+    fill_value: typing.SupportsFloat | typing.SupportsIndex,
+    region_for_new_cells: str,
+    record_parent_ids: bool,
+) -> dict: ...
 def resolve_write_format(path: str, format: str = "") -> str: ...
 def revolve(
     mesh: typing.Any,
@@ -3388,6 +3672,9 @@ def split(mesh: typing.Any, by: str, tag_name: str = "") -> list: ...
 def split_interface(
     mesh: typing.Any, side: typing.Any, add_cohesive: bool = False
 ) -> dict: ...
+def split_non_manifold(
+    mesh: typing.Any, vertices: bool, edges: bool, record_parent_ids: bool
+) -> dict: ...
 def srgb_to_linear_table() -> list[int]: ...
 def step_read(
     path: str,
@@ -3407,6 +3694,14 @@ def step_write_elements(
     mesh: typing.Any,
     patches: collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex] = [],
     segments: typing.SupportsInt | typing.SupportsIndex = 64,
+) -> dict: ...
+def stitch(
+    mesh: typing.Any,
+    tolerance: typing.SupportsFloat | typing.SupportsIndex,
+    relative: bool,
+    t_junctions: bool,
+    only_within_component: bool,
+    record_parent_ids: bool,
 ) -> dict: ...
 def stl_read(arg0: str) -> typing.Any: ...
 def stl_write(
@@ -3521,6 +3816,7 @@ def tetrahedralize(
     max_cells: typing.SupportsInt | typing.SupportsIndex = 50000000,
     face_array: str = "cad:face",
     post_optimize: bool = False,
+    strict_boundary: bool = False,
 ) -> dict: ...
 def tetrahedralize_backends() -> list[str]:
     """
@@ -3639,6 +3935,11 @@ def tui(
     session: str = "",
     music: dict = {},
 ) -> dict: ...
+def ugrid_nc_read(
+    path: str, time_step: typing.SupportsInt | typing.SupportsIndex = 0
+) -> typing.Any: ...
+def ugrid_nc_time_values(path: str) -> list[float]: ...
+def ugrid_nc_write(arg0: str, arg1: typing.Any) -> None: ...
 def ugrid_read(arg0: str) -> typing.Any: ...
 def ugrid_write(arg0: str, arg1: typing.Any) -> None: ...
 def undo_green(coarse: typing.Any, fine: typing.Any) -> dict: ...
@@ -3707,6 +4008,21 @@ def vti_write_codec(
 ) -> None: ...
 def vtk_read(arg0: str) -> typing.Any: ...
 def vtk_write(arg0: str, arg1: typing.Any, arg2: bool, arg3: bool) -> None: ...
+def vtkhdf_read(
+    path: str,
+    points_only: bool = False,
+    arrays: typing.Any = None,
+    time_step: typing.SupportsInt | typing.SupportsIndex = 0,
+    piece: typing.Any = None,
+    lenient: bool = False,
+) -> typing.Any: ...
+def vtkhdf_write(
+    path: str,
+    mesh: typing.Any,
+    gzip_level: typing.SupportsInt | typing.SupportsIndex = 4,
+    dataset_type: str = "UnstructuredGrid",
+    version: typing.Any = None,
+) -> None: ...
 def vtm_read(
     path: str, points_only: bool = False, arrays: typing.Any = None
 ) -> typing.Any: ...
@@ -3719,6 +4035,13 @@ def vtp_read(
 ) -> typing.Any: ...
 def vtp_write(arg0: str, arg1: typing.Any, arg2: bool, arg3: bool) -> None: ...
 def vtp_write_codec(
+    path: str, mesh: typing.Any, binary: bool = True, codec: str = "zlib"
+) -> None: ...
+def vtpd_read(
+    path: str, points_only: bool = False, arrays: typing.Any = None
+) -> typing.Any: ...
+def vtpd_write(arg0: str, arg1: typing.Any, arg2: bool, arg3: bool) -> None: ...
+def vtpd_write_codec(
     path: str, mesh: typing.Any, binary: bool = True, codec: str = "zlib"
 ) -> None: ...
 def vtr_read(
@@ -3745,6 +4068,23 @@ def vtu_write_codec(
 ) -> None: ...
 def wkt_read(arg0: str) -> typing.Any: ...
 def wkt_write(arg0: str, arg1: typing.Any) -> None: ...
+def wrap(
+    mesh: typing.Any,
+    cell_size: typing.SupportsFloat | typing.SupportsIndex,
+    offset: typing.SupportsFloat | typing.SupportsIndex,
+    relative: bool,
+    isovalue: typing.SupportsFloat | typing.SupportsIndex,
+    project: bool,
+    max_cells: typing.SupportsInt | typing.SupportsIndex,
+    sharp_edges: bool,
+    feature_angle: typing.SupportsFloat | typing.SupportsIndex,
+    close_gaps: typing.SupportsFloat | typing.SupportsIndex,
+    transfer_data: bool,
+    local: bool,
+    rings: typing.SupportsInt | typing.SupportsIndex,
+    max_hole_size: typing.SupportsFloat | typing.SupportsIndex,
+    keep_boundaries: collections.abc.Sequence[str],
+) -> dict: ...
 def write_graph(
     path: str,
     indptr: typing.Annotated[numpy.typing.ArrayLike, numpy.int64],
@@ -3794,15 +4134,15 @@ __has_cutcells__: bool = False
 __has_draco__: bool = False
 __has_e57__: bool = False
 __has_gidpost__: bool = True
-__has_gidpost_hdf5__: bool = False
-__has_hdf5__: bool = False
+__has_gidpost_hdf5__: bool = True
+__has_hdf5__: bool = True
 __has_json__: bool = True
 __has_kahip__: bool = False
 __has_laz__: bool = False
 __has_lz4__: bool = False
 __has_lzma__: bool = False
 __has_meshopt__: bool = False
-__has_netcdf__: bool = False
+__has_netcdf__: bool = True
 __has_tecio__: bool = False
 __has_zlib__: bool = True
 __has_zstd__: bool = False

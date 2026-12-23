@@ -26,6 +26,7 @@
 
 // Project includes
 #include "meshioplusplus/exceptions.hpp"
+#include "meshioplusplus/operations/adapt_surface.hpp"
 #include "meshioplusplus/operations/adapt_volume.hpp"
 #include "meshioplusplus/operations/surface.hpp"
 #include "meshioplusplus/operations/octree_mesh.hpp"
@@ -146,4 +147,13 @@ TEST(Progress, OptimizeVolumeAndAdaptVolumeCancel) {
         ScopedProgressContext guard(&cancel_ctx);
         EXPECT_THROW(adapt_volume(vol, av_opts), CancelledError);
     }
+}
+
+TEST(Progress, AdaptSurfaceCancels) {
+    const Mesh skin = uv_sphere(1.0, 32, 16);
+    std::atomic<bool> cancel{true};
+    ProgressContext cancel_ctx;
+    cancel_ctx.mCancel = &cancel;
+    ScopedProgressContext guard(&cancel_ctx);
+    EXPECT_THROW(adapt_surface(skin), CancelledError);
 }

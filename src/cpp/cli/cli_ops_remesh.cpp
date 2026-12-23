@@ -258,7 +258,8 @@ int cmd_tetrahedralize(const std::vector<std::string>& rArgs) {
                                           {"optimize-steps", {}, true},
                                           {"max-cells", {}, true},
                                           {"face-array", {}, true},
-                                          {"post-optimize", {}, false}},
+                                          {"post-optimize", {}, false},
+                                          {"strict-boundary", {}, false}},
                                          report_flag_specs()}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("tetrahedralize requires exactly INFILE and OUTFILE");
@@ -286,6 +287,7 @@ int cmd_tetrahedralize(const std::vector<std::string>& rArgs) {
     cli_opt_int64(p, "max-cells", o.mMaxCells);
     cli_opt_string(p, "face-array", o.mFaceArray);
     o.mPostOptimize = has_flag(p, "post-optimize");
+    o.mStrictBoundary = has_flag(p, "strict-boundary");
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
     auto r = meshioplusplus::tetrahedralize(mesh, o);
     if (has_flag(p, "json")) {
@@ -296,7 +298,9 @@ int cmd_tetrahedralize(const std::vector<std::string>& rArgs) {
         json.Field("num_new_points", r.mNumNewPoints);
         json.Field("num_regions", r.mNumRegions);
         json.Field("num_boundary_triangles", r.mNumBoundaryTriangles);
+        json.Field("num_boundary_points_added", r.mNumBoundaryPointsAdded);
         json.Field("boundary_preserved", r.mBoundaryPreserved);
+        json.Field("boundary_subdivided", r.mBoundarySubdivided);
         json.Field("hausdorff_to_surface", r.mHausdorffToSurface);
         json.Field("min_dihedral_deg", r.mMinDihedralDeg);
         json.Field("max_dihedral_deg", r.mMaxDihedralDeg);
@@ -854,6 +858,7 @@ int cmd_remesh_volume(const std::vector<std::string>& rArgs) {
                                           {"max-cells", {}, true},
                                           {"max-tets", {}, true},
                                           {"warp-fraction", {}, true},
+                                          {"method", {}, true},
                                           {"sign", {}, true},
                                           {"watertight-check", {}, true},
                                           {"quiet", {"-q"}, false}}}));
@@ -889,7 +894,9 @@ int cmd_remesh_volume(const std::vector<std::string>& rArgs) {
         meshioplusplus::sdf_watertight_check_from_name(opt_value(p, "watertight-check", "warn"));
 
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
-    meshioplusplus::RemeshVolumeResult r = meshioplusplus::remesh_volume(mesh, options);
+    const meshioplusplus::RemeshVolumeMethod method =
+        meshioplusplus::remesh_volume_method_from_name(opt_value(p, "method", "stuffing"));
+    meshioplusplus::RemeshVolumeResult r = meshioplusplus::remesh_volume(mesh, options, method);
 
     if (!has_flag(p, "quiet")) {
         std::cout << "retetrahedralized\n";
@@ -897,6 +904,9 @@ int cmd_remesh_volume(const std::vector<std::string>& rArgs) {
         std::cout << "  vertices warped:          " << r.mNumVerticesWarped << "\n";
         std::cout << "  tets rejected (degen.):   " << r.mNumTetsRejected << "\n";
         std::cout << "  non-manifold edges:       " << r.mNumNonManifoldEdges << "\n";
+        std::cout << "  dihedral angles:          " << r.mMinDihedral << " .. " << r.mMaxDihedral
+                  << " degrees\n";
+        cli_print_warnings(std::cout, "  warning: ", r.mWarnings);
     }
     write_mesh_cli(p.positionals[1], r.mMesh, opt_value(p, "output-format"));
     return 0;
@@ -926,6 +936,9 @@ int cmd_adapt_volume(const std::vector<std::string>& rArgs) {
                                           {"no-swap", {}, false},
                                           {"no-smooth", {}, false},
                                           {"boundary-sizing", {}, true},
+                                          {"insert-vertices", {}, false},
+                                          {"reconnect", {}, false},
+                                          {"improve-below", {}, true},
                                           {"json", {}, false}}}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("adapt-volume requires INFILE OUTFILE");
@@ -959,6 +972,9 @@ int cmd_adapt_volume(const std::vector<std::string>& rArgs) {
     o.mEnableSmooth = !has_flag(p, "no-smooth");
     o.mBoundarySizing =
         mio::adapt_volume_boundary_sizing_from_name(opt_value(p, "boundary-sizing", "input"));
+    o.mInsertVertices = has_flag(p, "insert-vertices");
+    o.mReconnect = has_flag(p, "reconnect");
+    cli_opt_double(p, "improve-below", o.mImproveBelow);
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
     mio::AdaptVolumeResult r = mio::adapt_volume(mesh, o);
     write_mesh_cli(p.positionals[1], r.mMesh, opt_value(p, "output-format"));
@@ -975,6 +991,9 @@ int cmd_adapt_volume(const std::vector<std::string>& rArgs) {
     std::cout << "collapsed " << r.mNumCollapsed << ", split " << r.mNumSplit << ", swapped "
               << r.mNumSwapped << ", smoothed " << r.mNumSmoothed << " in " << r.mIterations
               << " iteration(s)\n";
+    if (o.mInsertVertices || o.mReconnect)
+        std::cout << "inserted " << r.mNumInserted << " vertices, reconnected " << r.mNumReconnected
+                  << " cavities\n";
     char buf[160];
     mio::detail::snprintf_c(buf, sizeof(buf),
                             "dihedral [%.2f, %.2f] -> [%.2f, %.2f] degrees; boundary within "
@@ -982,6 +1001,113 @@ int cmd_adapt_volume(const std::vector<std::string>& rArgs) {
                             r.mMinDihedralBefore, r.mMaxDihedralBefore, r.mMinDihedralAfter,
                             r.mMaxDihedralAfter, r.mMaxBoundaryDeviation, r.mHausd);
     std::cout << buf << "\n";
+    return 0;
+}
+
+// adapt-surface: size-field surface remeshing within a distance of the input.
+// See operations/adapt_surface.hpp.
+int cmd_adapt_surface(const std::vector<std::string>& rArgs) {
+    auto p = cli_parse(rArgs, cli_specs({io_flag_specs(),
+                                         {{"hmin", {}, true},
+                                          {"hmax", {}, true},
+                                          {"hgrad", {}, true},
+                                          {"hausd", {}, true},
+                                          {"hausd-relative", {}, false},
+                                          {"size-array", {}, true},
+                                          {"sizing", {}, true},
+                                          {"min-angle", {}, true},
+                                          {"feature-angle", {}, true},
+                                          {"corner-angle", {}, true},
+                                          {"max-normal-deviation", {}, true},
+                                          {"preserve-boundary", {}, false},
+                                          {"no-preserve-features", {}, false},
+                                          {"max-iterations", {}, true},
+                                          {"material-arrays", {}, true},
+                                          {"no-collapse", {}, false},
+                                          {"no-split", {}, false},
+                                          {"no-swap", {}, false},
+                                          {"no-smooth", {}, false},
+                                          {"json", {}, false}}}));
+    if (p.positionals.size() != 2)
+        throw std::runtime_error("adapt-surface requires INFILE OUTFILE");
+    namespace mio = meshioplusplus;
+    mio::AdaptSurfaceOptions o;
+    cli_opt_double(p, "hmin", o.mHmin);
+    cli_opt_double(p, "hmax", o.mHmax);
+    cli_opt_double(p, "hgrad", o.mHgrad);
+    cli_opt_double(p, "hausd", o.mHausd);
+    o.mHausdRelative = has_flag(p, "hausd-relative");
+    cli_opt_string(p, "size-array", o.mSizeArray);
+    o.mSizing = mio::adapt_surface_sizing_from_name(opt_value(p, "sizing", "geometry"));
+    cli_opt_double(p, "min-angle", o.mMinAngle);
+    cli_opt_double(p, "feature-angle", o.mFeatureAngle);
+    cli_opt_double(p, "corner-angle", o.mCornerAngle);
+    cli_opt_double(p, "max-normal-deviation", o.mMaxNormalDeviation);
+    o.mPreserveBoundary = has_flag(p, "preserve-boundary");
+    o.mPreserveFeatures = !has_flag(p, "no-preserve-features");
+    cli_opt_int(p, "max-iterations", o.mMaxIterations);
+    o.mMaterialArrays = data_split_names(opt_value(p, "material-arrays"));
+    o.mEnableCollapse = !has_flag(p, "no-collapse");
+    o.mEnableSplit = !has_flag(p, "no-split");
+    o.mEnableSwap = !has_flag(p, "no-swap");
+    o.mEnableSmooth = !has_flag(p, "no-smooth");
+    Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
+    mio::AdaptSurfaceResult r = mio::adapt_surface(mesh, o);
+    write_mesh_cli(p.positionals[1], r.mMesh, opt_value(p, "output-format"));
+    if (has_flag(p, "json")) {
+        // Timings differ from run to run; the JSON holds what is reproducible.
+        mio::cli::JsonOut json(std::cout);
+        json.BeginObject();
+        json.Field("output", p.positionals[1]);
+        json.Field("num_triangles_before", r.mNumTrianglesBefore);
+        json.Field("num_triangles_after", r.mNumTrianglesAfter);
+        json.Field("num_points_before", r.mNumPointsBefore);
+        json.Field("num_points_after", r.mNumPointsAfter);
+        json.Field("num_collapsed", r.mNumCollapsed);
+        json.Field("num_split", r.mNumSplit);
+        json.Field("num_swapped", r.mNumSwapped);
+        json.Field("num_smoothed", r.mNumSmoothed);
+        json.Field("num_rejected_by_link", r.mNumRejectedByLink);
+        json.Field("num_rejected_by_inversion", r.mNumRejectedByInversion);
+        json.Field("num_rejected_by_quality", r.mNumRejectedByQuality);
+        json.Field("num_rejected_by_length", r.mNumRejectedByLength);
+        json.Field("num_rejected_by_class", r.mNumRejectedByClass);
+        json.Field("num_rejected_by_hausdorff", r.mNumRejectedByHausdorff);
+        json.Field("num_rejected_by_normal", r.mNumRejectedByNormal);
+        json.Field("num_below_min_angle", r.mNumBelowMinAngle);
+        json.Field("num_below_at_sharp_corners", r.mNumBelowAtSharpCorners);
+        json.Field("num_corners", r.mNumCorners);
+        json.Field("num_ridge_vertices", r.mNumRidgeVertices);
+        json.Field("num_chains", r.mNumChains);
+        json.Field("num_patches", r.mNumPatches);
+        json.Field("iterations", r.mIterations);
+        json.Field("min_angle_before", r.mMinAngleBefore);
+        json.Field("min_angle_after", r.mMinAngleAfter);
+        json.Field("max_angle_before", r.mMaxAngleBefore);
+        json.Field("max_angle_after", r.mMaxAngleAfter);
+        json.Field("mean_min_angle_before", r.mMeanMinAngleBefore);
+        json.Field("mean_min_angle_after", r.mMeanMinAngleAfter);
+        json.Field("max_deviation", r.mMaxDeviation);
+        json.Field("hmin", r.mHmin);
+        json.Field("hmax", r.mHmax);
+        json.Field("hausd", r.mHausd);
+        json.Field("area_before", r.mAreaBefore);
+        json.Field("area_after", r.mAreaAfter);
+        cli_names_json(json, "warnings", r.mWarnings);
+        json.EndObject();
+        return 0;
+    }
+    std::cout << "triangles " << r.mNumTrianglesBefore << " -> " << r.mNumTrianglesAfter
+              << ", points " << r.mNumPointsBefore << " -> " << r.mNumPointsAfter << "\n";
+    std::cout << "collapsed " << r.mNumCollapsed << ", split " << r.mNumSplit << ", swapped "
+              << r.mNumSwapped << ", smoothed " << r.mNumSmoothed << " in " << r.mIterations
+              << " iteration(s)\n";
+    char buf[160];
+    mio::detail::snprintf_c(buf, sizeof(buf),
+                            "least angle %.2f -> %.2f degrees; surface within %.4g (hausd %.4g)",
+                            r.mMinAngleBefore, r.mMinAngleAfter, r.mMaxDeviation, r.mHausd);
+    std::cout << buf << "\n";
+    cli_print_warnings(std::cout, "warning: ", r.mWarnings);
     return 0;
 }
 
@@ -994,6 +1120,9 @@ int cmd_optimize_volume(const std::vector<std::string>& rArgs) {
                                           {"min-improvement", {}, true},
                                           {"objective", {}, true},
                                           {"max-ring-size", {}, true},
+                                          {"insert-vertices", {}, false},
+                                          {"reconnect", {}, false},
+                                          {"improve-below", {}, true},
                                           {"quiet", {"-q"}, false}}}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("optimize-volume requires exactly INFILE and OUTFILE");
@@ -1012,6 +1141,9 @@ int cmd_optimize_volume(const std::vector<std::string>& rArgs) {
         meshioplusplus::optimize_volume_objective_from_name(opt_value(p, "objective", "worst"));
     if (p.values.count("max-ring-size"))
         options.mMaxRingSize = static_cast<std::int32_t>(std::stoll(opt_value(p, "max-ring-size")));
+    options.mInsertVertices = has_flag(p, "insert-vertices");
+    options.mReconnect = has_flag(p, "reconnect");
+    cli_opt_double(p, "improve-below", options.mImproveBelow);
 
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
     meshioplusplus::OptimizeVolumeResult r = meshioplusplus::optimize_volume(mesh, options);
@@ -1025,6 +1157,10 @@ int cmd_optimize_volume(const std::vector<std::string>& rArgs) {
                       << r.mNumMultiFaceRemovals << "\n";
             std::cout << "  worst-cell smoothing moves: " << r.mNumWorstSmoothed << "\n";
         }
+        if (options.mInsertVertices)
+            std::cout << "  vertices inserted:        " << r.mNumInserted << "\n";
+        if (options.mReconnect)
+            std::cout << "  cavities reconnected:     " << r.mNumReconnected << "\n";
         std::cout << "  vertices moved:           " << r.mNumVerticesMoved << "\n";
         std::cout << "  tets:                     " << r.mNumTets << "\n";
         std::cout << "  min quality before/after: " << r.mMinQualityBefore << " / "

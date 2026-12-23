@@ -38,7 +38,9 @@ _REPORT_KEYS = {
     "num_new_points",
     "num_regions",
     "num_boundary_triangles",
+    "num_boundary_points_added",
     "boundary_preserved",
+    "boundary_subdivided",
     "hausdorff_to_surface",
     "min_dihedral_deg",
     "max_dihedral_deg",
@@ -263,11 +265,10 @@ def test_the_octree_backend_fits_the_sphere():
 @needs_core
 def test_the_octree_backend_keeps_two_regions():
     surface = _boxes((0.0, 3.0), (1.0, 2.0))
-    with pytest.warns(RuntimeWarning, match="regions"):
-        out, report = mio.tetrahedralize(
-            surface, backend="octree", max_size=0.25, return_report=True
-        )
-    assert report["num_regions"] == 2
+    out, report = mio.tetrahedralize(
+        surface, backend="octree", max_size=0.25, return_report=True
+    )
+    assert report["num_regions"] == 2 and report["warnings"] == []
     assert report["volume"] == pytest.approx(27.0, rel=0.02)
     regions = np.concatenate(
         [
@@ -277,6 +278,12 @@ def test_the_octree_backend_keeps_two_regions():
         ]
     )
     assert set(regions.tolist()) == {0, 1}
+    # One mesh over both regions: they share the points of their interface.
+    tets = np.vstack([c.data for c in out.cells if c.type == "tetra"])
+    shared = np.intersect1d(tets[regions == 0], tets[regions == 1])
+    assert len(shared) > 8
+    p = np.asarray(out.points)
+    assert len(np.unique(p, axis=0)) == len(p)
     with pytest.raises(ValueError, match="max_cells"):
         mio.tetrahedralize(surface, backend="octree", max_cells=10)
 
