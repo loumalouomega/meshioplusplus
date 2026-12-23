@@ -380,9 +380,7 @@ def test_quadric_bunny_stays_on_the_surface(clusters, dtype):
         meshioplusplus.sample_distance(mesh, out.points, watertight_check="off")
     ).max()
     x = mesh.points[mesh.cells[0].data].astype(float)
-    area = 0.5 * np.linalg.norm(
-        np.cross(x[:, 1] - x[:, 0], x[:, 2] - x[:, 0]), axis=1
-    )
+    area = 0.5 * np.linalg.norm(np.cross(x[:, 1] - x[:, 0], x[:, 2] - x[:, 0]), axis=1)
     assert far < np.sqrt(area.sum() / clusters)
     p = out.points[out.cells[0].data]
     e = np.stack([p[:, 2] - p[:, 1], p[:, 0] - p[:, 2], p[:, 1] - p[:, 0]], axis=1)

@@ -1468,8 +1468,10 @@ int main(int argc, char** argv) {
             o.mInsertVertices = o.mReconnect = true;
             auto r = mio::optimize_volume(jittered, o);
             of(pD, r.mMesh);
-            i64(pD, r.mNumInserted);
-            i64(pD, r.mNumReconnected);
+            if (pD) {
+                pD->U64(static_cast<std::uint64_t>(r.mNumInserted));
+                pD->U64(static_cast<std::uint64_t>(r.mNumReconnected));
+            }
         });
         row("agglomerate", [&](MeshDigest* pD) {
             auto r = mio::agglomerate(volume);
@@ -1844,9 +1846,10 @@ int main(int argc, char** argv) {
         row("adapt_surface", [&](MeshDigest* pD) {
             auto r = mio::adapt_surface(inflated);
             of(pD, r.mMesh);
-            i64(pD, r.mNumCollapsed);
-            i64(pD, r.mNumSwapped);
-            f64(pD, r.mMaxDeviation);
+            if (pD) {
+                pD->U64(static_cast<std::uint64_t>(r.mNumCollapsed));
+                pD->U64(static_cast<std::uint64_t>(r.mNumSwapped));
+            }
         });
         // The octree around the cube's surface (the baseline of the next two
         // rows), and `octree_mesh`'s castellated and tetrahedral outputs on a
@@ -2597,8 +2600,10 @@ int main(int argc, char** argv) {
         });
         row("intrinsic_delaunay", [&](MeshDigest* pD) {
             auto r = mio::intrinsic_delaunay(surface);
-            i64(pD, r.mNumFlips);
-            i64(pD, r.mNumNegativeBefore);
+            if (pD) {
+                pD->U64(static_cast<std::uint64_t>(r.mNumFlips));
+                pD->U64(static_cast<std::uint64_t>(r.mNumNegativeBefore));
+            }
             for (const double v : r.mLaplacian.mValues)
                 f64(pD, v);
             for (const std::int64_t v : r.mLaplacian.mIndices)
@@ -2609,8 +2614,10 @@ int main(int argc, char** argv) {
             o.mSources = {0};
             auto r = mio::geodesic_distance(surface, o);
             of(pD, r.mMesh);
-            i64(pD, r.mHeatIterations);
-            i64(pD, r.mPoissonIterations);
+            if (pD) {
+                pD->U64(static_cast<std::uint64_t>(r.mHeatIterations));
+                pD->U64(static_cast<std::uint64_t>(r.mPoissonIterations));
+            }
         });
         row("streamlines", [&](MeshDigest* pD) {
             mio::StreamlinesOptions o;
@@ -2766,13 +2773,17 @@ int main(int argc, char** argv) {
         row("untangle", [&](MeshDigest* pD) {
             auto r = mio::untangle(tangled);
             of(pD, r.mMesh);
-            i64(pD, r.mNumInvertedAfter);
-            i64(pD, r.mMoves);
+            if (pD) {
+                pD->U64(static_cast<std::uint64_t>(r.mNumInvertedAfter));
+                pD->U64(static_cast<std::uint64_t>(r.mMoves));
+            }
         });
         row("check_tetrahedra", [&](MeshDigest* pD) {
             auto r = mio::check_tetrahedra(tangled);
-            i64(pD, r.mNumInverted);
-            i64(pD, r.mNumOverlaps);
+            if (pD) {
+                pD->U64(static_cast<std::uint64_t>(r.mNumInverted));
+                pD->U64(static_cast<std::uint64_t>(r.mNumOverlaps));
+            }
             f64(pD, r.mMinVolume);
         });
         row("morph", [&](MeshDigest* pD) {
@@ -2962,10 +2973,14 @@ int main(int argc, char** argv) {
             o.mVoxelSize = 0.04;
             o.mMinDistance = 0.05;
             const mio::PointFilterResult r = mio::filter_points(cloud, o);
-            i64(pD, r.mNumRemovedStatistical);
-            i64(pD, r.mNumRemovedRadius);
-            i64(pD, r.mNumRemovedVoxel);
-            i64(pD, r.mNumRemovedPoisson);
+            if (pD) {
+                pD->U64(static_cast<std::uint64_t>(r.mNumRemovedStatistical));
+                pD->U64(static_cast<std::uint64_t>(r.mNumRemovedRadius));
+            }
+            if (pD) {
+                pD->U64(static_cast<std::uint64_t>(r.mNumRemovedVoxel));
+                pD->U64(static_cast<std::uint64_t>(r.mNumRemovedPoisson));
+            }
             if (pD)
                 pD->Bytes(r.mPointMap.data(), r.mPointMap.size() * sizeof r.mPointMap[0]);
         });
@@ -3209,8 +3224,10 @@ int main(int argc, char** argv) {
         row("constrain_primitives", [&](MeshDigest* pD) {
             auto r = mio::constrain_primitives(box_fitted);
             of(pD, r.mMesh);
-            i64(pD, r.mNumConstrained);
-            i64(pD, r.mNumGroups);
+            if (pD) {
+                pD->U64(static_cast<std::uint64_t>(r.mNumConstrained));
+                pD->U64(static_cast<std::uint64_t>(r.mNumGroups));
+            }
         });
         // An 8 x 8 grid of tubes, fitted: 64 through holes in one pattern.
         const BenchLazyMesh tubes_fitted([&] {
@@ -3244,8 +3261,10 @@ int main(int argc, char** argv) {
         row("recognize_holes", [&](MeshDigest* pD) {
             auto r = mio::recognize_holes(tubes_fitted);
             of(pD, r.mMesh);
-            i64(pD, r.mNumClassified);
-            i64(pD, r.mNumBosses);
+            if (pD) {
+                pD->U64(static_cast<std::uint64_t>(r.mNumClassified));
+                pD->U64(static_cast<std::uint64_t>(r.mNumBosses));
+            }
             i64(pD, static_cast<std::int64_t>(r.mPatterns.size()));
         });
         row("fit_cad_iterate", [&](MeshDigest* pD) {
