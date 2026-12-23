@@ -130,18 +130,21 @@ def _run(rows, case, frac, method, mesh, skin, volume_ref, seconds, extra=""):
     )
 
 
+def _only_tets(mesh):
+    """The mesh without the triangles some meshers return beside the tetrahedra."""
+    return mp.Mesh(mesh.points, [b for b in mesh.cells if b.type == "tetra"])
+
+
 def _mmg3d_file_route(exe, tets, hmin, hmax, hgrad, hausd):
     """mmg3d run as a separate program on a Medit file; its tetrahedra back."""
     with tempfile.TemporaryDirectory() as d:
         src, dst = os.path.join(d, "in.mesh"), os.path.join(d, "out.mesh")
-        mp.write(
-            src, mp.Mesh(tets.points, [b for b in tets.cells if b.type == "tetra"])
-        )
+        mp.write(src, _only_tets(tets))
         args = [exe, "-in", src, "-out", dst, "-hmin", repr(hmin), "-hmax", repr(hmax)]
         args += ["-hgrad", repr(hgrad), "-hausd", repr(hausd), "-v", "-1"]
         subprocess.run(args, check=True, capture_output=True, timeout=3600)
         out = mp.read(dst)
-        return mp.Mesh(out.points, [b for b in out.cells if b.type == "tetra"])
+        return _only_tets(out)
 
 
 def main(argv=None):
@@ -158,7 +161,11 @@ def main(argv=None):
     ap.add_argument(
         "--mmg3d", default=None, help="an mmg3d program, for the file route"
     )
-    ap.add_argument("--boundary-sizing", default="input", choices=("input", "geometry"))
+    ap.add_argument(
+        "--boundary-sizing",
+        default="input",
+        help="input, geometry, or geometry+ (with insert_vertices and reconnect), comma separated",
+    )
     args = ap.parse_args(argv)
     names = args.cases.split(",") + (["buddha", "dragon"] if args.fetch else [])
     have_mmg = getattr(mp, "has_mmg", lambda: False)()
@@ -184,28 +191,33 @@ def main(argv=None):
             )
             _run(rows, case, frac, "octree_mesh", tets, skin, volume_ref, t_oct)
             hmax = rep["max_size"]
-            t0 = time.perf_counter()
-            out, arep = mp.adapt_volume(
-                tets,
-                hmin=min_size,
-                hmax=hmax,
-                hgrad=args.hgrad,
-                hausd=args.hausd,
-                boundary_sizing=args.boundary_sizing,
-                return_report=True,
-            )
-            t_ad = time.perf_counter() - t0
-            _run(
-                rows,
-                case,
-                frac,
-                f"adapt_volume {args.boundary_sizing[:4]} {args.hgrad:g}",
-                out,
-                skin,
-                volume_ref,
-                t_ad,
-                f"hausd {arep['hausd']:.3g} it {arep['iterations']}",
-            )
+            for sizing in args.boundary_sizing.split(","):
+                # "geometry+" also inserts vertices and reconnects at the end
+                more = sizing.endswith("+")
+                t0 = time.perf_counter()
+                out, arep = mp.adapt_volume(
+                    tets,
+                    hmin=min_size,
+                    hmax=hmax,
+                    hgrad=args.hgrad,
+                    hausd=args.hausd,
+                    boundary_sizing=sizing.rstrip("+"),
+                    insert_vertices=more,
+                    reconnect=more,
+                    return_report=True,
+                )
+                t_ad = time.perf_counter() - t0
+                _run(
+                    rows,
+                    case,
+                    frac,
+                    f"adapt_volume {sizing[:4]}{'+' if more else ''} {args.hgrad:g}",
+                    out,
+                    skin,
+                    volume_ref,
+                    t_ad,
+                    f"hausd {arep['hausd']:.3g} it {arep['iterations']}",
+                )
             if have_mmg:
                 t0 = time.perf_counter()
                 try:
@@ -255,7 +267,7 @@ def main(argv=None):
                         case,
                         frac,
                         backend,
-                        tg,
+                        _only_tets(tg),
                         skin,
                         volume_ref,
                         time.perf_counter() - t0,
