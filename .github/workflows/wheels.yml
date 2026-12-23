@@ -121,15 +121,16 @@ jobs:
           # rejected the wheel for GLIBC_2.32-2.38 symbols pulled directly from
           # libc.so.6/libm.so.6 - gcc-toolset-13's own runtime calls glibc functions
           # newer than AlmaLinux 8 ships, and unlike libstdc++, glibc can't be statically
-          # linked out of a normal .so. manylinux_2_34 (AlmaLinux 9, glibc 2.34) is a
-          # much closer match to what gcc-toolset-13 actually targets, but even there
-          # MESHIOPLUSPLUS_STATIC_RUNTIME is still required for the GLIBCXX/CXXABI side
-          # (libstdc++'s SONAME version tracks the compiler, not the target glibc, so
-          # gcc-toolset-13 always wants GLIBCXX_3.4.32 regardless of image).
-          # Verified end-to-end in a real manylinux_2_34 container (build -> `ldd`/
-          # `objdump -T` show zero libstdc++/GLIBCXX/CXXABI deps and GLIBC capped at
-          # 2.34 -> `auditwheel -v repair` succeeds -> installed the repaired wheel into
-          # a clean venv and ran the full pytest suite: 1018 passed).
+          # linked out of a normal .so. manylinux_2_34 (AlmaLinux 9, glibc 2.34)
+          # matches what gcc-toolset-13 targets, and gcc-toolset-13's libstdc++.so
+          # linker script links /usr/lib64/libstdc++.so.6 dynamically alongside
+          # libstdc++_nonshared.a for GCC 12/13 additions (capping GLIBCXX at
+          # 3.4.29 and CXXABI at 1.3.13, within manylinux_2_34). Do NOT enable
+          # MESHIOPLUSPLUS_STATIC_RUNTIME on the split Linux wheels: an exported
+          # static libstdc++ lets STB_GNU_UNIQUE locale facet IDs bind to the
+          # system libstdc++.so.6 (loaded by NumPy) while std::locale::_S_classic
+          # stays in the static copy, segfaulting on distros with a newer
+          # libstdc++ (issue #306).
           # cibuildwheel v2.21's built-in alias table doesn't include manylinux_2_34
           # yet (it tried to pull the literal image name "manylinux_2_34" from Docker
           # Hub and failed) - the full quay.io reference works regardless of alias table.
@@ -140,15 +141,15 @@ jobs:
           # has no static-link option GCC recognizes ("-static-libgomp" isn't a real GCC
           # flag, unlike -static-libgcc/-static-libstdc++), so it would stay a dynamic
           # dependency and could still hit a versioned-symbol rejection. THREADS is a
-          # std::thread pool inside the core (roadmap 5.2): it needs nothing beyond the
-          # statically linked libstdc++ and glibc 2.34's built-in libpthread, so the
-          # wheels run the parallel paths with no runtime to bundle. TBB/OpenMP builds
+          # std::thread pool inside the core (roadmap 5.2): it needs nothing beyond
+          # libstdc++.so.6 and glibc 2.34's built-in libpthread, so the wheels run
+          # the parallel paths with no extra runtime to bundle. TBB/OpenMP builds
           # remain available from source.
           CIBW_ENVIRONMENT_LINUX: >-
             CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
             CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
             CMAKE_PREFIX_PATH="/project/build/deps"
-            CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON -DMESHIOPLUSPLUS_WITH_ZSTD=ON -DMESHIOPLUSPLUS_WITH_LZ4=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON -DMESHIOPLUSPLUS_WITH_KAHIP=ON -DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=ON -DKAHIP_ROOT=/project/build/deps -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON -DCUTCELLS_ROOT=/project/build/deps -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_ZLIB_STATIC=ON -DMESHIOPLUSPLUS_PARALLEL_BACKEND=THREADS -DMESHIOPLUSPLUS_STATIC_RUNTIME=ON -DMESHIOPLUSPLUS_WITH_OCCT=OFF -DMESHIOPLUSPLUS_PYTHON_SHARED_CORE=ON -DMESHIOPLUSPLUS_HARDENING=ON"
+            CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON -DMESHIOPLUSPLUS_WITH_ZSTD=ON -DMESHIOPLUSPLUS_WITH_LZ4=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON -DMESHIOPLUSPLUS_WITH_KAHIP=ON -DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=ON -DKAHIP_ROOT=/project/build/deps -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON -DCUTCELLS_ROOT=/project/build/deps -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_ZLIB_STATIC=ON -DMESHIOPLUSPLUS_PARALLEL_BACKEND=THREADS -DMESHIOPLUSPLUS_WITH_OCCT=OFF -DMESHIOPLUSPLUS_PYTHON_SHARED_CORE=ON -DMESHIOPLUSPLUS_HARDENING=ON"
           # -v surfaces which specific symbol/library trips the manylinux policy check,
           # instead of auditwheel's generic "too-recent versioned symbols" message.
           CIBW_REPAIR_WHEEL_COMMAND_LINUX: "auditwheel -v repair -w {dest_dir} {wheel}"
@@ -254,7 +255,6 @@ jobs:
           CIBW_ENVIRONMENT_LINUX: >-
             CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
             CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
-            CMAKE_ARGS="-DMESHIOPLUSPLUS_STATIC_RUNTIME=ON"
             OpenCASCADE_DIR="/project/build/occt-shared/lib/cmake/opencascade"
             PIP_FIND_LINKS="/project/base-wheelhouse"
           CIBW_ENVIRONMENT_MACOS: >-
@@ -351,7 +351,7 @@ jobs:
           CIBW_ENVIRONMENT_LINUX: >-
             CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
             CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
-            CMAKE_ARGS="-DMESHIOPLUSPLUS_STATIC_RUNTIME=ON -DMESHIOPLUSPLUS_NETGEN_VERSION=6.2.2401"
+            CMAKE_ARGS="-DMESHIOPLUSPLUS_NETGEN_VERSION=6.2.2401"
             NETGEN_ROOT="/project/build/netgen-prefix"
             PIP_FIND_LINKS="/project/base-wheelhouse"
           CIBW_ENVIRONMENT_MACOS: >-
@@ -451,7 +451,6 @@ jobs:
           CIBW_ENVIRONMENT_LINUX: >-
             CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
             CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
-            CMAKE_ARGS="-DMESHIOPLUSPLUS_STATIC_RUNTIME=ON"
             CMAKE_PREFIX_PATH="/project/build/mmg-prefix"
             PIP_FIND_LINKS="/project/base-wheelhouse"
           CIBW_ENVIRONMENT_MACOS: >-
@@ -539,7 +538,6 @@ jobs:
           CIBW_ENVIRONMENT_LINUX: >-
             CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
             CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
-            CMAKE_ARGS="-DMESHIOPLUSPLUS_STATIC_RUNTIME=ON"
             CMAKE_PREFIX_PATH="/project/build/manifold-prefix"
             MANIFOLD_ROOT="/project/build/manifold-prefix"
             PIP_FIND_LINKS="/project/base-wheelhouse"

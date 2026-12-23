@@ -1869,6 +1869,17 @@ if(MESHIOPLUSPLUS_PYTHON_SHARED_CORE)
     message(FATAL_ERROR "meshio++: MESHIOPLUSPLUS_PYTHON_SHARED_CORE needs the Python build "
                         "on the MESHIO mesh backend")
   endif()
+  if(MESHIOPLUSPLUS_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT APPLE)
+    message(FATAL_ERROR
+      "meshio++: MESHIOPLUSPLUS_STATIC_RUNTIME cannot be combined with "
+      "MESHIOPLUSPLUS_PYTHON_SHARED_CORE on GNU/Linux: exporting static "
+      "libstdc++ symbols lets STB_GNU_UNIQUE locale facet IDs bind to system "
+      "libstdc++.so.6 (loaded by NumPy) while std::locale::_S_classic stays in "
+      "the static copy (segfaulting on newer distros, #306), whereas hiding "
+      "them breaks cross-DSO exceptions. Link libstdc++.so.6 dynamically "
+      "instead (gcc-toolset-13 on manylinux_2_34 pairs it with "
+      "libstdc++_nonshared.a within GLIBCXX_3.4.29).")
+  endif()
   set(MESHIOPLUSPLUS_INSTALL_CPP ON CACHE BOOL "" FORCE)
   set(MESHIOPLUSPLUS_INSTALL_CPP_BACKENDS "MESHIO" CACHE STRING "" FORCE)
   # Only the shared library is compiled.
@@ -1927,8 +1938,9 @@ function(meshioplusplus_add_core_variant backend)
 
   if(MESHIOPLUSPLUS_PYTHON_SHARED_CORE AND MESHIOPLUSPLUS_PREFER_STATIC_DEPS AND
      CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    # The static dependencies' own symbols stay local to the core. Never ALL:
-    # that would hide libstdc++ too, whose symbols must stay exported (below).
+    # The static dependencies' own symbols stay local to the core. Only those
+    # archives are hidden (never ALL, which could hide compiler-runtime helper
+    # archives such as libstdc++_nonshared.a or libgcc.a).
     # macOS needs nothing: its two-level namespace binds each symbol to the
     # image that defines it, so h5py's HDF5 and ours cannot interpose; Windows
     # DLLs export only what they list.
@@ -1959,15 +1971,6 @@ function(meshioplusplus_add_core_variant backend)
         COMMENT "meshio++: writing the core's export table"
         VERBATIM)
       target_link_options(${_lib} PRIVATE "/DEF:${_mio_core_def}")
-    endif()
-    # manylinux's libstdc++ is older than the compiler's, so the wheels link it
-    # statically, one copy per shared object. That works across the core, `_core`
-    # and an add-on only while the runtime's symbols stay EXPORTED (no
-    # --exclude-libs): the first-loaded copy then serves every object, which is
-    # what lets an exception cross between them (measured: with the runtime
-    # hidden, the first cross-object throw aborts).
-    if(MESHIOPLUSPLUS_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-      target_link_options(${_lib} PRIVATE -static-libgcc -static-libstdc++)
     endif()
   endif()
 
@@ -2146,16 +2149,17 @@ if(MESHIOPLUSPLUS_BUILD_PYTHON)
   # LDFLAGS env-var seeding of CMAKE_MODULE_LINKER_FLAGS was tried first and
   # silently didn't apply to this MODULE target, hence targeting it directly.
   # --exclude-libs keeps the static archives' symbols (libstdc++'s, and the
-  # static OpenCASCADE's of the wheels) out of the extension's dynamic symbol
-  # table: Python has often loaded the system libstdc++.so already (numpy links
-  # it), and exported copies of std::cout or the locale facet ids would be
-  # interposed by it, mixing two runtimes -- OpenCASCADE's first stream write
-  # then crashes in a facet of the other copy.
-  # With a shared core the runtime stays exported (see the core variant): the
-  # objects pass exceptions between them through the first-loaded copy.
-  if(MESHIOPLUSPLUS_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  # static OpenCASCADE's of the monolithic wheels) out of the extension's
+  # dynamic symbol table: Python has often loaded the system libstdc++.so
+  # already (numpy links it), and exported copies of std::cout or the
+  # STB_GNU_UNIQUE locale facet ids would be interposed by it, mixing two
+  # runtimes. With a shared core, static runtime on GNU/Linux is rejected at
+  # configure time above so the core, _core, add-ons and NumPy share system
+  # libstdc++.so.6.
+  if(MESHIOPLUSPLUS_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+     NOT MESHIOPLUSPLUS_PYTHON_SHARED_CORE)
     target_link_options(_core PRIVATE -static-libgcc -static-libstdc++)
-    if(NOT APPLE AND NOT MESHIOPLUSPLUS_PYTHON_SHARED_CORE)
+    if(NOT APPLE)
       target_link_options(_core PRIVATE -Wl,--exclude-libs,ALL)
     endif()
   endif()
