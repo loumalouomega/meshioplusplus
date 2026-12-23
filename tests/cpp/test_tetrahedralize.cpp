@@ -195,9 +195,122 @@ TEST(Tetrahedralize, TheOctreeBackendFillsTheSphere) {
     EXPECT_EQ(digest(mio::tetrahedralize(s, o).mMesh), digest(r.mMesh));
 }
 
-// The octree backend keeps the regions and the CAD faces: a box in a box
-// gives two regions (not sharing points, warned), and the capped cylinder's
-// faces become Side regions on the fitted boundary.
+namespace {
+
+/// Checks a filled nest: every facet between two regions is one listed triangle, the
+/// regions share its points, the listed triangles are the facets of one tetrahedron
+/// and those between regions, each once. Returns the volume of each region.
+std::vector<double> expect_conforming(const mio::TetrahedralizeResult& rR) {
+    const mio::Mesh& m = rR.mMesh;
+    const auto cells = m.Cells(0);
+    const mio::NDArray& region = m.CellData(mio::kTetrahedralizeRegion, 0);
+    const double* p = m.Points().As<double>();
+    std::vector<double> volume(static_cast<std::size_t>(rR.mNumRegions), 0.0);
+    std::map<std::array<std::int64_t, 3>, std::vector<std::int64_t>> sides;
+    for (std::size_t c = 0; c < cells.NumCells(); ++c) {
+        std::array<std::int64_t, 4> t{};
+        for (std::size_t k = 0; k < 4; ++k)
+            t[k] = mio::detail::read_int(cells.Conn(), 4 * c + k);
+        const auto e = [&](std::size_t K, std::size_t D) {
+            return p[3 * t[K] + static_cast<std::int64_t>(D)] -
+                   p[3 * t[0] + static_cast<std::int64_t>(D)];
+        };
+        const double v = (e(1, 0) * (e(2, 1) * e(3, 2) - e(2, 2) * e(3, 1)) -
+                          e(1, 1) * (e(2, 0) * e(3, 2) - e(2, 2) * e(3, 0)) +
+                          e(1, 2) * (e(2, 0) * e(3, 1) - e(2, 1) * e(3, 0))) /
+                         6.0;
+        EXPECT_GT(v, 0.0) << c;
+        const std::int64_t of = mio::detail::read_int(region, c);
+        volume.at(static_cast<std::size_t>(of)) += v;
+        for (std::size_t skip = 0; skip < 4; ++skip) {
+            std::array<std::int64_t, 3> f{};
+            for (std::size_t k = 0, j = 0; k < 4; ++k)
+                if (k != skip)
+                    f[j++] = t[k];
+            std::sort(f.begin(), f.end());
+            sides[f].push_back(of);
+        }
+    }
+    std::size_t want = 0, interfaces = 0;
+    for (const auto& [f, of] : sides) {
+        EXPECT_LE(of.size(), 2u);
+        interfaces += of.size() == 2 && of[0] != of[1];
+        want += of.size() == 1 || of[0] != of[1];
+    }
+    EXPECT_GT(interfaces, 0u);
+    const auto tri = m.Cells(1);
+    EXPECT_EQ(tri.NumCells(), want);
+    std::map<std::array<std::int64_t, 3>, int> listed;
+    for (std::size_t c = 0; c < tri.NumCells(); ++c) {
+        std::array<std::int64_t, 3> f{};
+        for (std::size_t k = 0; k < 3; ++k)
+            f[k] = mio::detail::read_int(tri.Conn(), 3 * c + k);
+        std::sort(f.begin(), f.end());
+        EXPECT_EQ(++listed[f], 1);
+        const auto at = sides.find(f);
+        EXPECT_TRUE(at != sides.end() &&
+                    (at->second.size() == 1 || at->second[0] != at->second[1]));
+    }
+    return volume;
+}
+
+void add_mesh(std::vector<double>& rX, std::vector<std::int64_t>& rT, const mio::Mesh& rM,
+              double Scale, double Shift) {
+    const auto base = static_cast<std::int64_t>(rX.size() / 3);
+    const double* p = rM.Points().As<double>();
+    for (std::size_t i = 0; i < 3 * rM.NumPoints(); ++i)
+        rX.push_back(Scale * p[i] + (i % 3 == 0 ? Shift : 0.0));
+    for (std::size_t i = 0; i < 3 * rM.Cells(0).NumCells(); ++i)
+        rT.push_back(base + mio::detail::read_int(rM.Cells(0).Conn(), i));
+}
+
+}  // namespace
+
+// Nested regions share the points and facets between them, whatever the nesting:
+// one inside another, two beside each other inside a third, and three deep.
+TEST(Tetrahedralize, TheOctreeBackendConformsAcrossNestedRegions) {
+    const mio::Mesh ball = skin(brep_solids::sphere(1.0), 0.25);
+    const double unit = 4.0 / 3.0 * kPi;
+    mio::TetrahedralizeOptions o;
+    o.mBackend = mio::TetrahedralizeBackend::Octree;
+    o.mMaxSize = 0.12;
+    struct Case {
+        std::vector<std::array<double, 2>> mBalls;  // scale, shift
+        std::vector<double> mVolumes;
+    };
+    const Case cases[] = {
+        {{{1.0, 0.0}, {0.5, 0.0}}, {unit * 0.875, unit * 0.125}},
+        {{{1.0, 0.0}, {0.3, -0.45}, {0.3, 0.45}},
+         {unit * (1.0 - 0.054), unit * 0.027, unit * 0.027}},
+        {{{1.0, 0.0}, {0.7, 0.0}, {0.4, 0.0}}, {unit * 0.657, unit * 0.279, unit * 0.064}},
+    };
+    for (const Case& r_case : cases) {
+        std::vector<double> x;
+        std::vector<std::int64_t> t;
+        for (const auto& [scale, shift] : r_case.mBalls)
+            add_mesh(x, t, ball, scale, shift);
+        const auto r = mio::tetrahedralize(triangles(x, t), o);
+        EXPECT_TRUE(r.mWarnings.empty()) << r.mWarnings.front();
+        ASSERT_EQ(static_cast<std::size_t>(r.mNumRegions), r_case.mVolumes.size());
+        const std::vector<double> volume = expect_conforming(r);
+        for (std::size_t i = 0; i < volume.size(); ++i)
+            EXPECT_NEAR(volume[i], r_case.mVolumes[i], 0.1 * r_case.mVolumes[i]) << i;
+        EXPECT_LT(r.mHausdorffToSurface, 0.05);
+        EXPECT_GT(r.mMinDihedralDeg, 5.0);
+        EXPECT_EQ(digest(mio::tetrahedralize(triangles(x, t), o).mMesh), digest(r.mMesh));
+    }
+    // The improvement keeps the regions and what they share.
+    o.mPostOptimize = true;
+    std::vector<double> x;
+    std::vector<std::int64_t> t;
+    for (const auto& [scale, shift] : cases[0].mBalls)
+        add_mesh(x, t, ball, scale, shift);
+    (void)expect_conforming(mio::tetrahedralize(triangles(x, t), o));
+}
+
+// The octree backend keeps the regions and the CAD faces: a box in a box gives two
+// regions that share their interface, and the capped cylinder's faces become Side
+// regions on the fitted boundary.
 TEST(Tetrahedralize, TheOctreeBackendKeepsRegionsAndFaces) {
     std::vector<double> x;
     std::vector<std::int64_t> t;
@@ -208,8 +321,8 @@ TEST(Tetrahedralize, TheOctreeBackendKeepsRegionsAndFaces) {
     o.mMaxSize = 0.1;
     const auto r = mio::tetrahedralize(triangles(x, t), o);
     ASSERT_EQ(r.mNumRegions, 2);
-    ASSERT_EQ(r.mWarnings.size(), 1u);
-    EXPECT_NE(r.mWarnings[0].find("regions"), std::string::npos);
+    EXPECT_TRUE(r.mWarnings.empty());
+    (void)expect_conforming(r);
     double vol[2] = {0.0, 0.0};
     const double* p = r.mMesh.Points().As<double>();
     const auto cells = r.mMesh.Cells(0);

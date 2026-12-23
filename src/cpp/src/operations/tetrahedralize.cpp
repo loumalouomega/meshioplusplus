@@ -57,6 +57,9 @@ namespace {
 
 constexpr const char* kTetPrefix = "meshio++: tetrahedralize: ";
 constexpr double kTetPi = 3.14159265358979323846;
+// The deepest nest octree_mesh cleaves (its cap on the levels of the winding
+// number).
+constexpr std::int64_t kTetMaxNestDepth = 16;
 
 using detail::Vec3;
 
@@ -205,11 +208,14 @@ void tet_post_optimize(std::vector<Vec3>& rPoints, std::vector<std::array<std::i
  * The boundary of a fitted mesh (the octree backend, or a mesher that does not
  * keep the surface): the facets one tetrahedron has, outward, in @p rBnd, and
  * in @p rBndFace each one's face_array value, the one of the surface triangle
- * nearest its centroid (-1 without a face_array).
+ * nearest its centroid (-1 without a face_array). A facet that two regions
+ * share is an interface: it is listed once, facing out of the deeper region
+ * (@p rDepth, how many shells hold a region), as the surface's own triangle.
  */
 void tet_fitted_boundary(const std::vector<Vec3>& rPoints,
                          const std::vector<std::array<std::int64_t, 4>>& rTets,
-                         const std::vector<Vec3>& rX,
+                         const std::vector<std::int64_t>& rTetRegion,
+                         const std::vector<std::int64_t>& rDepth, const std::vector<Vec3>& rX,
                          const std::vector<std::array<std::int64_t, 3>>& rTris,
                          const std::vector<std::int64_t>& rTriFace, bool HasFace,
                          std::vector<std::array<std::int64_t, 3>>& rBnd,
@@ -223,26 +229,42 @@ void tet_fitted_boundary(const std::vector<Vec3>& rPoints,
     auto& bnd = rBnd;
     auto& bnd_face = rBndFace;
     // The boundary: the facets one tetrahedron has, outward, in the order
-    // of their tetrahedra.
+    // of their tetrahedra; of the two that share an interface, the deeper
+    // region's (the lower region's at the same depth).
     static constexpr int kSide[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
-    std::map<std::array<std::int64_t, 3>, std::int64_t> uses;
-    for (const auto& r_t : tets)
+    // Per facet the regions of its one or two tetrahedra (-1: none).
+    std::map<std::array<std::int64_t, 3>, std::array<std::int64_t, 2>> uses;
+    for (std::size_t t = 0; t < tets.size(); ++t)
         for (const auto& r_k : kSide) {
+            const auto& r_t = tets[t];
             std::array<std::int64_t, 3> k{r_t[static_cast<std::size_t>(r_k[0])],
                                           r_t[static_cast<std::size_t>(r_k[1])],
                                           r_t[static_cast<std::size_t>(r_k[2])]};
             std::sort(k.begin(), k.end());
-            ++uses[k];
+            const auto [it, fresh] =
+                uses.emplace(k, std::array<std::int64_t, 2>{rTetRegion[t], -1});
+            if (!fresh)
+                it->second[1] = rTetRegion[t];
         }
-    for (const auto& r_t : tets)
+    const auto deeper = [&](std::int64_t A, std::int64_t B) {
+        const std::int64_t a = rDepth[static_cast<std::size_t>(A)];
+        const std::int64_t b = rDepth[static_cast<std::size_t>(B)];
+        return a != b ? a > b : A < B;
+    };
+    for (std::size_t t = 0; t < tets.size(); ++t)
         for (int f = 0; f < 4; ++f) {
+            const auto& r_t = tets[t];
             std::array<std::int64_t, 3> v{r_t[static_cast<std::size_t>(kSide[f][0])],
                                           r_t[static_cast<std::size_t>(kSide[f][1])],
                                           r_t[static_cast<std::size_t>(kSide[f][2])]};
             std::array<std::int64_t, 3> k = v;
             std::sort(k.begin(), k.end());
-            if (uses.at(k) != 1)
-                continue;
+            const auto& r_sides = uses.at(k);
+            if (r_sides[1] >= 0) {
+                const std::int64_t other = r_sides[0] == rTetRegion[t] ? r_sides[1] : r_sides[0];
+                if (other == rTetRegion[t] || !deeper(rTetRegion[t], other))
+                    continue;
+            }
             // Facing away from the tetrahedron's fourth corner.
             const Vec3& r_a = points[static_cast<std::size_t>(v[0])];
             const Vec3 n =
@@ -291,6 +313,113 @@ double tet_boundary_hausdorff(const std::vector<Vec3>& rPoints,
     ho.mFaceSamples = 1;
     return hausdorff_distance(tet_triangle_mesh(rPoints, rBnd), tet_triangle_mesh(rX, rTris), ho)
         .mDistance;
+}
+
+/// One region's or one nest's surface as a mesh of its own points, ascending.
+struct TetSkin {
+    Mesh mMesh;
+    double mDiagonal = 0.0;
+};
+
+TetSkin tet_skin_mesh(const std::vector<Vec3>& rX,
+                      const std::vector<std::array<std::int64_t, 3>>& rFaces) {
+    std::vector<std::int64_t> used;
+    used.reserve(3 * rFaces.size());
+    for (const auto& r_f : rFaces)
+        used.insert(used.end(), r_f.begin(), r_f.end());
+    std::sort(used.begin(), used.end());
+    used.erase(std::unique(used.begin(), used.end()), used.end());
+    std::vector<Vec3> points;
+    points.reserve(used.size());
+    detail::BoundingBox3 box = detail::BoundingBoxUtils::Empty();
+    for (const std::int64_t v : used) {
+        points.push_back(rX[static_cast<std::size_t>(v)]);
+        detail::BoundingBoxUtils::Expand(box, points.back());
+    }
+    std::vector<std::array<std::int64_t, 3>> local(rFaces.size());
+    for (std::size_t f = 0; f < rFaces.size(); ++f)
+        for (std::size_t k = 0; k < 3; ++k)
+            local[f][k] = std::lower_bound(used.begin(), used.end(), rFaces[f][k]) - used.begin();
+    TetSkin out;
+    out.mMesh = tet_triangle_mesh(points, local);
+    out.mDiagonal = detail::BoundingBoxUtils::Diagonal(box);
+    return out;
+}
+
+/**
+ * The region of each tetrahedron of a nest meshed in one call: its material is
+ * the number of the nest's shells around it, and two shells at one depth give
+ * the same material, so each face-connected component of a material is given
+ * the shell of that depth that winds round it the most (measured at its
+ * largest tetrahedron). @p rShells the nest's shells, @p rWinding the winding
+ * number of a shell at a point. Empty when a shell gets no component: its
+ * region is too small for the lattice, or it touches another of its depth.
+ */
+template <typename Winding>
+std::vector<std::int64_t> tet_nest_regions(const std::vector<Vec3>& rPoints,
+                                           const std::vector<std::array<std::int64_t, 4>>& rTets,
+                                           const std::vector<std::int64_t>& rMaterial,
+                                           const std::vector<std::size_t>& rShells,
+                                           const std::vector<std::int64_t>& rDepth,
+                                           const Winding& rWinding) {
+    static constexpr int kSide[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
+    const std::size_t nt = rTets.size();
+    std::vector<std::pair<std::array<std::int64_t, 3>, std::size_t>> facets;
+    facets.reserve(4 * nt);
+    for (std::size_t t = 0; t < nt; ++t)
+        for (const auto& r_f : kSide) {
+            std::array<std::int64_t, 3> k{rTets[t][static_cast<std::size_t>(r_f[0])],
+                                          rTets[t][static_cast<std::size_t>(r_f[1])],
+                                          rTets[t][static_cast<std::size_t>(r_f[2])]};
+            std::sort(k.begin(), k.end());
+            facets.emplace_back(k, t);
+        }
+    std::sort(facets.begin(), facets.end());
+    detail::UnionFind<std::size_t> sets(nt);
+    for (std::size_t i = 1; i < facets.size(); ++i)
+        if (facets[i].first == facets[i - 1].first &&
+            rMaterial[facets[i].second] == rMaterial[facets[i - 1].second])
+            sets.Unite(facets[i - 1].second, facets[i].second);
+    // Each component's largest tetrahedron (the first of equal ones).
+    std::map<std::size_t, std::pair<double, std::size_t>> largest;
+    const auto corner = [&](std::size_t T, std::size_t K) -> const Vec3& {
+        return rPoints[static_cast<std::size_t>(rTets[T][K])];
+    };
+    for (std::size_t t = 0; t < nt; ++t) {
+        const double v =
+            detail::tet_volume6(corner(t, 0), corner(t, 1), corner(t, 2), corner(t, 3));
+        const auto [it, fresh] = largest.emplace(sets.Find(t), std::make_pair(v, t));
+        if (!fresh && v > it->second.first)
+            it->second = {v, t};
+    }
+    std::map<std::size_t, std::int64_t> region_of;
+    std::vector<std::int64_t> hit;
+    for (const auto& [root, best] : largest) {
+        Vec3 q{0.0, 0.0, 0.0};
+        for (std::size_t k = 0; k < 4; ++k)
+            q = detail::vec3_add(q, detail::vec3_scale(corner(best.second, k), 0.25));
+        double most = -1.0;
+        std::int64_t region = -1;
+        for (const std::size_t s : rShells) {
+            if (rDepth[s] != rMaterial[best.second])
+                continue;
+            const double w = std::fabs(rWinding(s, q));
+            if (w > most) {
+                most = w;
+                region = static_cast<std::int64_t>(s);
+            }
+        }
+        region_of[root] = region;
+        hit.push_back(region);
+    }
+    std::sort(hit.begin(), hit.end());
+    hit.erase(std::unique(hit.begin(), hit.end()), hit.end());
+    if (hit.size() != rShells.size() || (!hit.empty() && hit.front() < 0))
+        return {};
+    std::vector<std::int64_t> out(nt);
+    for (std::size_t t = 0; t < nt; ++t)
+        out[t] = region_of.at(sets.Find(t));
+    return out;
 }
 
 }  // namespace
@@ -477,23 +606,32 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
     // Nesting: shell s lies in shell r when the winding number of r at one of
     // s's points is 1; s's region is in its innermost container's.
     std::vector<std::int64_t> container(ns, -1);
+    const auto winding = [&](std::size_t R, const Vec3& rAt) {
+        double w = 0.0;
+        for (const std::size_t t : shells[R]) {
+            const auto v = oriented(t);
+            w += detail::tri_solid_angle(x[static_cast<std::size_t>(v[0])],
+                                         x[static_cast<std::size_t>(v[1])],
+                                         x[static_cast<std::size_t>(v[2])], rAt);
+        }
+        return w / (4.0 * kTetPi);
+    };
     for (std::size_t s = 0; s < ns; ++s) {
         const detail::Vec3 q = x[static_cast<std::size_t>(tris[shells[s][0]][0])];
         for (std::size_t r = 0; r < ns; ++r) {
             if (r == s || !(volume[r] > volume[s]))
                 continue;
-            double w = 0.0;
-            for (const std::size_t t : shells[r]) {
-                const auto v = oriented(t);
-                w += detail::tri_solid_angle(x[static_cast<std::size_t>(v[0])],
-                                             x[static_cast<std::size_t>(v[1])],
-                                             x[static_cast<std::size_t>(v[2])], q);
-            }
-            if (std::fabs(w) / (4.0 * kTetPi) > 0.5 &&
+            if (std::fabs(winding(r, q)) > 0.5 &&
                 (container[s] < 0 || volume[r] < volume[static_cast<std::size_t>(container[s])]))
                 container[s] = static_cast<std::int64_t>(r);
         }
     }
+    // How many shells hold each region, itself counted (a container encloses
+    // strictly more volume, so the chain ends).
+    std::vector<std::int64_t> depth(ns, 1);
+    for (std::size_t s = 0; s < ns; ++s)
+        for (std::int64_t r = container[s]; r >= 0; r = container[static_cast<std::size_t>(r)])
+            ++depth[s];
 
     double maxh = o.mMaxSize > 0.0 ? o.mMaxSize : 0.0;
     if (o.mMaxVolume > 0.0) {
@@ -600,7 +738,8 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             }
         }
         if (fitted_mesher) {
-            tet_fitted_boundary(points, tets, x, tris, tri_face, has_face, bnd, bnd_face);
+            tet_fitted_boundary(points, tets, tet_region, depth, x, tris, tri_face, has_face, bnd,
+                                bnd_face);
             result.mHausdorffToSurface = tet_boundary_hausdorff(points, bnd, x, tris);
             if (ns > 1)
                 result.mWarnings.push_back(
@@ -617,11 +756,13 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
         }
     } else {
         // The native route (octree_mesh's isosurface stuffing, Labelle and
-        // Shewchuk 2007), region by region from the same faces Netgen takes:
-        // the winding number of a region's faces is 1 inside it and 0 in its
-        // holes, so the stuffing cuts its outer and its inner surfaces. The
-        // boundary is fitted to the surface within the distance reported,
-        // not kept, and two regions do not share their interface's points.
+        // Shewchuk 2007). A region on its own is meshed from the same faces
+        // Netgen takes: the winding number of its faces is 1 inside it. Shells
+        // inside one another are meshed in one call, every shell outward: the
+        // winding number is then the number of shells around a point, a
+        // material per depth, and lattice cleaving cuts the materials so that
+        // two regions share their interface's points. The boundary is fitted
+        // to the surface within the distance reported, not kept.
         result.mBackend = "octree";
         result.mBoundaryPreserved = false;
         double edge_sum = 0.0;
@@ -633,50 +774,32 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             }
         const double mean_edge = edge_sum / (3.0 * static_cast<double>(nt));
         const double skin_size = maxh > 0.0 ? std::min(maxh, mean_edge) : mean_edge;
-        for (std::size_t s = 0; s < ns; ++s) {
-            progress_checkpoint(
-                static_cast<double>(s) / static_cast<double>(std::max<std::size_t>(1, ns)),
-                "tetrahedralize:region");
-            const std::vector<std::array<std::int64_t, 3>> faces = region_faces(s);
-            std::map<std::int64_t, std::int64_t> local;
-            std::vector<std::int64_t> used;
-            for (const auto& r_f : faces)
-                for (const std::int64_t v : r_f)
-                    if (local.emplace(v, 0).second)
-                        used.push_back(v);
-            std::sort(used.begin(), used.end());
-            for (std::size_t i = 0; i < used.size(); ++i)
-                local[used[i]] = static_cast<std::int64_t>(i);
-            Mesh skin;
-            NDArray sp = NDArray::Uninit(DType::Float64, {used.size(), std::size_t{3}});
-            for (std::size_t i = 0; i < used.size(); ++i)
-                for (std::size_t k = 0; k < 3; ++k)
-                    sp.As<double>()[3 * i + k] = x[static_cast<std::size_t>(used[i])][k];
-            skin.AssignPoints(std::move(sp));
-            NDArray sc = NDArray::Uninit(DType::Int64, {faces.size(), std::size_t{3}});
-            for (std::size_t f = 0; f < faces.size(); ++f)
-                for (std::size_t k = 0; k < 3; ++k)
-                    sc.As<std::int64_t>()[3 * f + k] = local.at(faces[f][k]);
-            skin.AddCellBlock("triangle", std::move(sc));
+        // octree_mesh on some faces: its tetrahedra (indices into `points`,
+        // which its points join) and their materials.
+        struct Lattice {
+            std::vector<std::array<std::int64_t, 4>> mTets;
+            std::vector<std::int64_t> mMaterial;
+            double mHausdorff = 0.0;
+        };
+        const auto lattice = [&](const std::vector<std::array<std::int64_t, 3>>& rFaces,
+                                 OctreeMeshConformity Conformity) {
+            const TetSkin skin = tet_skin_mesh(x, rFaces);
             OctreeMeshOptions oo;
             oo.mOutput = OctreeMeshOutput::Tetra;
+            oo.mConformity = Conformity;
             oo.mSkinGrading = OctreeMeshSkinGrading::Uniform;
             oo.mSurfaceSize = skin_size;
             oo.mMinSize = skin_size;
             // The largest leaf: max_size, or octree_mesh's default (an eighth
             // of the region's diagonal), never under the skin's size.
-            detail::BoundingBox3 region_box = detail::BoundingBoxUtils::Empty();
-            for (const std::int64_t v : used)
-                detail::BoundingBoxUtils::Expand(region_box, x[static_cast<std::size_t>(v)]);
-            const double diagonal = detail::BoundingBoxUtils::Diagonal(region_box);
-            oo.mMaxSize = std::max(maxh > 0.0 ? maxh : diagonal / 8.0, skin_size);
+            oo.mMaxSize = std::max(maxh > 0.0 ? maxh : skin.mDiagonal / 8.0, skin_size);
             oo.mFitIterations = o.mOptimizeSteps;
             oo.mMaxTets =
                 std::max<std::int64_t>(1, o.mMaxCells - static_cast<std::int64_t>(tets.size()));
             oo.mAttachDistance = false;
             OctreeMeshResult om;
             try {
-                om = octree_mesh(skin, oo);
+                om = octree_mesh(skin.mMesh, oo);
             } catch (const std::invalid_argument& rE) {
                 // The lattice's own budget, which max_cells sets.
                 if (std::string(rE.what()).find("max_tets") == std::string::npos)
@@ -684,13 +807,15 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
                 throw std::length_error(std::string(kTetPrefix) + "the mesh would have more than " +
                                         std::to_string(o.mMaxCells) + " tetrahedra (max_cells)");
             }
-            result.mHausdorffToSurface = std::max(result.mHausdorffToSurface, om.mHausdorffToSkin);
+            Lattice out;
+            out.mHausdorff = om.mHausdorffToSkin;
             const std::size_t base = points.size();
             const NDArray& r_op = om.mMesh.Points();
             for (std::size_t i = 0; i < om.mMesh.NumPoints(); ++i)
                 points.push_back({detail::read_double(r_op, 3 * i),
                                   detail::read_double(r_op, 3 * i + 1),
                                   detail::read_double(r_op, 3 * i + 2)});
+            const bool materials = om.mMesh.HasCellData(kOctreeMeshMaterialName);
             for (std::size_t b = 0; b < om.mMesh.NumCellBlocks(); ++b) {
                 const auto cells = om.mMesh.Cells(b);
                 if (std::string(cells.Type()) != "tetra")
@@ -705,15 +830,93 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
                                             points[static_cast<std::size_t>(t[2])],
                                             points[static_cast<std::size_t>(t[3])]) < 0.0)
                         std::swap(t[1], t[2]);
-                    tets.push_back(t);
-                    tet_region.push_back(static_cast<std::int64_t>(s));
+                    out.mTets.push_back(t);
+                    out.mMaterial.push_back(
+                        materials
+                            ? detail::read_int(om.mMesh.CellData(kOctreeMeshMaterialName, b), c)
+                            : 1);
                 }
             }
-            if (static_cast<std::int64_t>(tets.size()) > o.mMaxCells)
+            if (static_cast<std::int64_t>(tets.size() + out.mTets.size()) > o.mMaxCells)
                 throw std::length_error(std::string(kTetPrefix) + "the mesh would have more than " +
                                         std::to_string(o.mMaxCells) + " tetrahedra (max_cells)");
+            return out;
+        };
+        // The nests: each outermost shell with the shells inside it.
+        std::vector<std::vector<std::size_t>> nests(ns);
+        for (std::size_t s = 0; s < ns; ++s) {
+            std::size_t root = s;
+            while (container[root] >= 0)
+                root = static_cast<std::size_t>(container[root]);
+            nests[root].push_back(s);
         }
-        tet_fitted_boundary(points, tets, x, tris, tri_face, has_face, bnd, bnd_face);
+        std::size_t done = 0, apart = 0;
+        bool nested = false;
+        for (const std::vector<std::size_t>& r_nest : nests) {
+            if (r_nest.empty())
+                continue;
+            const auto step = [&] {
+                progress_checkpoint(
+                    static_cast<double>(done) / static_cast<double>(std::max<std::size_t>(1, ns)),
+                    "tetrahedralize:region");
+            };
+            std::int64_t deepest = 0;
+            for (const std::size_t s : r_nest)
+                deepest = std::max(deepest, depth[s]);
+            // Cleaving takes a bounded number of materials, the outside one
+            // of them.
+            if (r_nest.size() > 1 && deepest <= kTetMaxNestDepth) {
+                step();
+                std::vector<std::array<std::int64_t, 3>> faces;
+                for (const std::size_t s : r_nest)
+                    for (const std::size_t t : shells[s])
+                        faces.push_back(oriented(t));
+                const std::size_t base = points.size();
+                Lattice l = lattice(faces, OctreeMeshConformity::Cleaving);
+                const std::vector<std::int64_t> region =
+                    tet_nest_regions(points, l.mTets, l.mMaterial, r_nest, depth, winding);
+                if (!region.empty()) {
+                    tets.insert(tets.end(), l.mTets.begin(), l.mTets.end());
+                    tet_region.insert(tet_region.end(), region.begin(), region.end());
+                    done += r_nest.size();
+                    nested = true;
+                    continue;
+                }
+                points.resize(base);
+            }
+            if (r_nest.size() > 1)
+                apart += r_nest.size();
+            for (const std::size_t s : r_nest) {
+                step();
+                Lattice l = lattice(region_faces(s), OctreeMeshConformity::Stuffing);
+                result.mHausdorffToSurface = std::max(result.mHausdorffToSurface, l.mHausdorff);
+                tets.insert(tets.end(), l.mTets.begin(), l.mTets.end());
+                tet_region.insert(tet_region.end(), l.mTets.size(), static_cast<std::int64_t>(s));
+                ++done;
+            }
+        }
+        if (nested) {
+            // The tetrahedra region by region, as a region on its own gives.
+            std::vector<std::size_t> order(tets.size());
+            std::iota(order.begin(), order.end(), std::size_t{0});
+            std::stable_sort(order.begin(), order.end(), [&](std::size_t A, std::size_t B) {
+                return tet_region[A] < tet_region[B];
+            });
+            std::vector<std::array<std::int64_t, 4>> sorted_tets(tets.size());
+            std::vector<std::int64_t> sorted_region(tets.size());
+            for (std::size_t i = 0; i < order.size(); ++i) {
+                sorted_tets[i] = tets[order[i]];
+                sorted_region[i] = tet_region[order[i]];
+            }
+            tets = std::move(sorted_tets);
+            tet_region = std::move(sorted_region);
+        }
+        tet_fitted_boundary(points, tets, tet_region, depth, x, tris, tri_face, has_face, bnd,
+                            bnd_face);
+        // One call's own distance is its outer skin's: the interfaces count too.
+        if (nested)
+            result.mHausdorffToSurface =
+                std::max(result.mHausdorffToSurface, tet_boundary_hausdorff(points, bnd, x, tris));
         if (o.mBackend == TetrahedralizeBackend::Auto)
             result.mWarnings.push_back(
                 "no Netgen backend is built in: the native octree backend fits the boundary "
@@ -721,10 +924,12 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
                 std::to_string(result.mHausdorffToSurface) +
                 " of the surface instead of keeping its triangles (build with "
                 "-DMESHIOPLUSPLUS_WITH_NETGEN=ON to keep them)");
-        if (ns > 1)
+        if (apart > 0)
             result.mWarnings.push_back(
-                "the octree backend meshes each of the " + std::to_string(ns) +
-                " regions on its own: they do not share points across their interfaces");
+                "the octree backend meshes " + std::to_string(apart) +
+                " nested regions on their own (more than " + std::to_string(kTetMaxNestDepth) +
+                " deep, touching one another, or too small for max_size): they do not share "
+                "points across their interfaces");
         for (const std::string& r_w : result.mWarnings)
             log::warn("{}{}", kTetPrefix, r_w);
     }
