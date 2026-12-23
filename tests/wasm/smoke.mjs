@@ -1813,6 +1813,12 @@ step('optimizeVolume: ODT-remeshes a tetrahedral mesh', () => {
     assert.throws(() => m.optimizeVolume(tetCube, 5, true, true, true, 1e-6, 'best'), /objective/);
     const more = m.optimizeVolume(tetCube, 5, true, true, true, 1e-6, 'worst', 7, true, true, 30);
     assert.ok(more.minDihedralAfter >= more.minDihedralBefore && more.numInserted >= 0);
+    // The default bound (20 degrees) reaches the core: 80 scattered points have worse tets.
+    const points = new Float64Array(240).map(
+        (_, k) => ((Math.floor(k / 3) + 1) * Math.sqrt([2, 3, 5][k % 3])) % 1);
+    const cloud = m.delaunay3d({ points, dim: 3, cells: [] }).mesh;
+    const bound = m.optimizeVolume(cloud, 10, true, true, true, 1e-6, 'worst', 7, true, true);
+    assert.ok(bound.numInserted + bound.numReconnected > 0);
 });
 
 step('adaptVolume: coarsens a tetrahedral mesh to a size field', () => {
@@ -2086,7 +2092,13 @@ step('isosurface: the f = z level set of the unit cube has area 1', () => {
     // Out of range is an empty contour, not an error; a cell field has no level set.
     assert.equal(m.isosurface(field, 'f', 5).cells.length, 0);
     assert.throws(() => m.isosurface(cube, 'nope', 0.5));
-    assert.equal(m.isosurface(field, 'f', 0.5, -1, false, 'dual').cells.length > 0, true);
+    // Dual contouring faces go round interior edges: a grid has some, one cube none.
+    const lattice = m.grid([4, 4, 4]);
+    const z = lattice.points.filter((_, i) => i % 3 === 2);
+    const dual = m.isosurface(
+        { ...lattice, point_data: { f: Float64Array.from(z) } }, 'f', 1.5, -1, false, 'dual');
+    assert.equal(dual.cells[0].type, 'quad');
+    assert.equal(dual.cells[0].data.length / 4, 9);
     assert.throws(() => m.isosurface(field, 'f', 0.5, -1, false, 'best'), /method/);
 });
 

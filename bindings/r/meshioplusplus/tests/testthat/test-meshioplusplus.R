@@ -719,6 +719,15 @@ test_that("adapt_volume coarsens a tet box within its bounds", {
   on.exit(mio_release(o$mesh), add = TRUE)
   expect_gte(o$min_dihedral_after, o$min_dihedral_before)
   expect_gte(o$num_inserted, 0)
+  # The default bound (20 degrees) reaches the core: 80 scattered points have worse tets.
+  scattered <- mio_mesh()
+  on.exit(mio_release(scattered), add = TRUE)
+  mio_set_points(scattered, outer(sqrt(c(2, 3, 5)), 1:80) %% 1)
+  cloud <- mio_delaunay_3d(scattered)
+  on.exit(mio_release(cloud$mesh), add = TRUE)
+  o <- mio_optimize_volume(cloud$mesh, insert_vertices = TRUE)
+  on.exit(mio_release(o$mesh), add = TRUE)
+  expect_gt(o$num_inserted, 0)
 })
 
 test_that("adapt_surface stays within its bound", {

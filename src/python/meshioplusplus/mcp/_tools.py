@@ -6888,7 +6888,7 @@ def tool_optimize_volume(
     max_ring_size=7,
     insert_vertices=False,
     reconnect=False,
-    improve_below=0.0,
+    improve_below=20.0,
 ):
     """ODT-remesh a tetrahedral mesh: raise its least dihedral angle (objective
     "worst", never lowering it) or its ODT energy ("energy") by relocating
@@ -6958,7 +6958,7 @@ def tool_adapt_volume(
     boundary_sizing="input",
     insert_vertices=False,
     reconnect=False,
-    improve_below=0.0,
+    improve_below=20.0,
 ):
     """Remesh a tetrahedral mesh to a graded isotropic size field (collapse,
     split, swap, smooth) under a boundary Hausdorff bound, keeping corners,

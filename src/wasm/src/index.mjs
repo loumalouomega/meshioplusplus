@@ -1309,7 +1309,7 @@ export async function loadMeshioPlusPlus(
             maxRingSize = 7,
             insertVertices = false,
             reconnect = false,
-            improveBelow = 0,
+            improveBelow = 20,
         ) =>
             Module.optimizeVolume(mesh, maxIterations, relocate, flip, preserveBoundary,
                 minImprovement, objective, maxRingSize, insertVertices, reconnect, improveBelow),

@@ -2804,6 +2804,22 @@ def test_doc_states_the_registry_tool_count():
     ), "doc/mcp.md must state the number of tools in TOOL_REGISTRY"
 
 
+def test_tool_defaults_are_the_operations_defaults():
+    # A number or flag a tool defaults differently changes what the operation does.
+    different = {("tool_diagnose", "max_listed")}  # an agent reads the listing
+    found = set()
+    for name, tool in vars(_tools).items():
+        operation = getattr(meshioplusplus, name.replace("tool_", "", 1), None)
+        if not name.startswith("tool_") or not callable(operation):
+            continue
+        parameters = inspect.signature(operation).parameters
+        for key, parameter in inspect.signature(tool).parameters.items():
+            if key in parameters and isinstance(parameter.default, (bool, int, float)):
+                if parameter.default != parameters[key].default:
+                    found.add((name, key))
+    assert found == different
+
+
 def test_every_operation_has_a_tool():
     everything = meshioplusplus.__all__
     formats = set(everything[: everything.index("_cli")])

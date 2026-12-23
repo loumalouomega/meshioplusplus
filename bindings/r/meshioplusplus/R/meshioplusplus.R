@@ -1478,7 +1478,7 @@ mio_smooth <- function(mesh, method = "taubin", iterations = 10L, lambda = -1,
 #' @param insert_vertices add a point inside the cavity of a cell whose least
 #'   dihedral angle is under `improve_below`, where that raises it.
 #' @param reconnect re-tetrahedralize such a cavity without a new point.
-#' @param improve_below the bound of both, in degrees; 0 takes the operation's own.
+#' @param improve_below the least dihedral angle those two work below, in degrees.
 #' @return a named list with `mesh` and the counters `num_flips`,
 #'   `num_23_flips`, `num_32_flips`, `num_vertices_moved`, `num_tets`,
 #'   `min_quality_before`, `min_quality_after`, `num_edge_removals`,
@@ -1489,7 +1489,7 @@ mio_optimize_volume <- function(mesh, max_iterations = 10L, relocate = TRUE, fli
                                 preserve_boundary = TRUE, min_improvement = 1e-6,
                                 objective = "worst", max_ring_size = 7L,
                                 insert_vertices = FALSE, reconnect = FALSE,
-                                improve_below = 0) {
+                                improve_below = 20) {
   .Call(
     R_mio_optimize_volume, mesh, as.integer(max_iterations), isTRUE(relocate),
     isTRUE(flip), isTRUE(preserve_boundary), as.numeric(min_improvement),
@@ -1525,7 +1525,7 @@ mio_optimize_volume <- function(mesh, max_iterations = 10L, relocate = TRUE, fli
 #' @param insert_vertices add a point inside the cavity of a cell whose least
 #'   dihedral angle is under `improve_below`, where that raises it.
 #' @param reconnect re-tetrahedralize such a cavity without a new point.
-#' @param improve_below the bound of both, in degrees; 0 takes the operation's own.
+#' @param improve_below the least dihedral angle those two work below, in degrees.
 #' @return a named list with `mesh` and every counter of the report
 #'   (`num_tets_before`, `num_tets_after`, ..., `max_boundary_deviation`,
 #'   `hmin`, `hmax`, `hausd`, `volume_before`, `volume_after`, `num_inserted`,
@@ -1538,7 +1538,7 @@ mio_adapt_volume <- function(mesh, hmin = 0, hmax = 0, hgrad = 1.3, hausd = 0,
                              max_iterations = 10L, collapse = TRUE, split = TRUE,
                              swap = TRUE, smooth = TRUE, boundary_sizing = "input",
                              insert_vertices = FALSE, reconnect = FALSE,
-                             improve_below = 0) {
+                             improve_below = 20) {
   .Call(
     R_mio_adapt_volume, mesh, as.numeric(hmin), as.numeric(hmax), as.numeric(hgrad),
     as.numeric(hausd), isTRUE(hausd_relative),

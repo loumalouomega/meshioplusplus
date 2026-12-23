@@ -24,7 +24,7 @@ mio_adapt_volume(
   boundary_sizing = "input",
   insert_vertices = FALSE,
   reconnect = FALSE,
-  improve_below = 0
+  improve_below = 20
 )
 }
 \arguments{
@@ -60,7 +60,7 @@ dihedral angle is under `improve_below`, where that raises it.}
 
 \item{reconnect}{re-tetrahedralize such a cavity without a new point.}
 
-\item{improve_below}{the bound of both, in degrees; 0 takes the operation's own.}
+\item{improve_below}{the least dihedral angle those two work below, in degrees.}
 }
 \value{
 a named list with `mesh` and every counter of the report

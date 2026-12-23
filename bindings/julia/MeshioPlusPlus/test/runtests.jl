@@ -1043,6 +1043,15 @@ end
     @test ov.min_dihedral_after >= ov.min_dihedral_before
     @test ov.num_inserted >= 0 && ov.num_reconnected >= 0
     close(ov.mesh)
+    # The default bound (20 degrees) reaches the core: 80 scattered points have worse tets.
+    scattered = Mesh()
+    set_points!(scattered, Float64[mod(i * sqrt(p), 1) for p in (2, 3, 5), i in 1:80])
+    cloud = delaunay_3d(scattered).mesh
+    close(scattered)
+    ov = optimize_volume(cloud; insert_vertices=true)
+    @test ov.num_inserted > 0
+    close(ov.mesh)
+    close(cloud)
     av = adapt_volume(m; hmin=1.0, hmax=2.0, max_iterations=2, insert_vertices=true)
     @test av.num_inserted >= 0
     close(av.mesh)

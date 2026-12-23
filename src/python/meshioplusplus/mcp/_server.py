@@ -1980,7 +1980,7 @@ def _register_operations(server: FastMCP) -> None:
         guarantee). fill='all'/'inside'/'cover' chooses the castellated leaves.
         hex_grading='graded' grades the hexahedra with the octree (dual
         transition schemes) instead of one grid at the skin's size;
-        hex_balance='weak' balances that octree across faces and edges only.
+        hex_balance='weak' balances that octree across faces only.
         When a hexahedron's scaled Jacobian is under 0.2, hex_retries other
         grids are tried and the best result kept (num_hex_retries).
         The tetrahedral output ends with a volume fix (volume_fix, default on):
@@ -5408,7 +5408,7 @@ def _register_operations(server: FastMCP) -> None:
         boundary_sizing: str = "input",
         insert_vertices: bool = False,
         reconnect: bool = False,
-        improve_below: float = 0.0,
+        improve_below: float = 20.0,
     ) -> dict:
         """Remesh a valid but over-refined tetrahedral mesh (typically
         octree_mesh's tet output) into fewer, better-shaped tetrahedra: each
@@ -5448,7 +5448,7 @@ def _register_operations(server: FastMCP) -> None:
         max_ring_size: int = 7,
         insert_vertices: bool = False,
         reconnect: bool = False,
-        improve_below: float = 0.0,
+        improve_below: float = 20.0,
     ) -> dict:
         """ODT-remesh a tetrahedral mesh: raise its worst element quality by
         relocating vertices AND changing connectivity.
@@ -5457,8 +5457,8 @@ def _register_operations(server: FastMCP) -> None:
         multi-face removal over rings of up to max_ring_size tets, and
         worst-cell smoothing; "energy" is the ODT energy with scaled-Jacobian
         flips, which can lower it. insert_vertices adds a point inside the
-        cavity of each cell under improve_below degrees (0: 25), and reconnect
-        re-tetrahedralizes that cavity without a point ("worst" only; reported
+        cavity of each cell under improve_below degrees, and reconnect
+        re-tetrahedralizes a small cavity around it without a point ("worst" only; reported
         as num_inserted and num_reconnected). Reports the flip counts, num_edge_removals,
         num_multi_face_removals, num_worst_smoothed, and the least scaled
         Jacobian and dihedral angle (min_dihedral_before/after) in and out.

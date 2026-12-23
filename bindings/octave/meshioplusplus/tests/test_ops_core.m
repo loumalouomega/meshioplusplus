@@ -137,6 +137,12 @@ function t_clean_smooth_crop()
     expect_error(@() mio.adapt_volume(m, 'quality_metric', 'best'), 'quality_metric');
     ov = mio.optimize_volume(m, 'insert_vertices', true, 'reconnect', true, 'improve_below', 30);
     assert(ov.min_dihedral_after >= ov.min_dihedral_before && ov.num_inserted >= 0);
+    % The default bound (20 degrees) reaches the core: 80 scattered points have worse tets.
+    scattered = mio.mesh();
+    mio.set_points(scattered, mod((1:80)' * sqrt([2 3 5]), 1));
+    cloud = mio.delaunay_3d(scattered);
+    ov = mio.optimize_volume(cloud.mesh, 'insert_vertices', true);
+    assert(ov.num_inserted > 0);
     av = mio.adapt_volume(m, 'hmin', 1.0, 'hmax', 2.0, 'insert_vertices', true);
     assert(av.num_inserted >= 0 && av.num_reconnected == 0);
 

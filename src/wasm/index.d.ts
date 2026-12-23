@@ -6994,7 +6994,7 @@ export interface OctreeMeshOptions {
   crossingGap?: number;
   /** Hexahedral output: how many other grids are tried when a hexahedron's scaled Jacobian is under 0.2 (default 4). */
   hexRetries?: number;
-  /** Graded hexahedral output: the octree's 2:1 balance across faces, edges and corners (`'strong'`, the default) or faces and edges only (`'weak'`). */
+  /** Graded hexahedral output: the octree's 2:1 balance across faces, edges and corners (`'strong'`, the default) or faces only (`'weak'`). */
   hexBalance?: OctreeMeshHexBalance;
 }
 

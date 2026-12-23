@@ -340,10 +340,10 @@ module meshioplusplus
         integer(c_int32_t) :: objective = 0
         integer(c_int32_t) :: max_ring_size = 7
         !> ABI 50: nonzero inserts vertices / re-tetrahedralizes the cavities of
-        !> cells under `improve_below` degrees (0: the operation's own bound).
+        !> cells under `improve_below` degrees (20).
         integer(c_int32_t) :: insert_vertices = 0
         integer(c_int32_t) :: reconnect = 0
-        real(c_double) :: improve_below = 0.0_c_double
+        real(c_double) :: improve_below = 20.0_c_double
         integer(c_int64_t) :: reserved(6) = 0
     end type
 
@@ -378,10 +378,10 @@ module meshioplusplus
         integer(c_int32_t) :: boundary_sizing = 0
         integer(c_int32_t) :: reserved32 = 0
         !> ABI 50: nonzero inserts vertices / re-tetrahedralizes the cavities of
-        !> cells under `improve_below` degrees (0: the operation's own bound).
+        !> cells under `improve_below` degrees (20).
         integer(c_int32_t) :: insert_vertices = 0
         integer(c_int32_t) :: reconnect = 0
-        real(c_double) :: improve_below = 0.0_c_double
+        real(c_double) :: improve_below = 20.0_c_double
         integer(c_int64_t) :: reserved(5) = 0
     end type
 

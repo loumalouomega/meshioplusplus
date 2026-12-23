@@ -208,7 +208,7 @@ end
     optimize_volume(mesh; max_iterations=10, relocate=true, flip=true,
                     preserve_boundary=true, min_improvement=1e-6,
                     objective="worst", max_ring_size=7, insert_vertices=false,
-                    reconnect=false, improve_below=0.0)
+                    reconnect=false, improve_below=20.0)
         -> (; mesh, num_flips, num_23_flips, num_32_flips, num_edge_removals,
               num_multi_face_removals, num_vertices_moved, num_worst_smoothed,
               num_tets, min_quality_before, min_quality_after,
@@ -227,7 +227,7 @@ connectivity). Tet-only, raises on any other block. The point set is invariant,
 so point data and named Point regions carry; cell data and Cell/Side regions are
 dropped. With `preserve_boundary` the boundary surface is exactly preserved.
 `insert_vertices` adds a point inside the cavity of a cell whose least dihedral
-angle is under `improve_below` degrees (0: the operation's own bound), and
+angle is under `improve_below` degrees (20), and
 `reconnect` re-tetrahedralizes such a cavity without one.
 See `doc/optimize_volume.md`.
 """
@@ -235,7 +235,7 @@ function optimize_volume(m::Mesh; max_iterations::Integer=10, relocate::Bool=tru
                          flip::Bool=true, preserve_boundary::Bool=true,
                          min_improvement::Real=1e-6, objective::AbstractString="worst",
                          max_ring_size::Integer=7, insert_vertices::Bool=false,
-                         reconnect::Bool=false, improve_below::Real=0.0)
+                         reconnect::Bool=false, improve_below::Real=20.0)
     obj = objective == "worst" ? Int32(0) : objective == "energy" ? Int32(1) :
           throw(ArgumentError("meshio++: optimize_volume: objective must be \"worst\" or \"energy\""))
     opts = _COptimizeVolumeOpts(Int32(max_iterations), Int32(relocate), Int32(flip),
