@@ -1,6 +1,6 @@
 Name: meshioplusplus
-Version: 21.3.0
-Date: 2026-12-18
+Version: 22.0.0
+Date: 2026-12-23
 Author: Vicente Mataix Ferrandiz <tote1989@gmail.com>
 Maintainer: Vicente Mataix Ferrandiz <tote1989@gmail.com>
 Title: Read, write and operate on scientific computing and FEM mesh formats
