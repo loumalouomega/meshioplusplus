@@ -390,8 +390,13 @@ bool tet_flip_edge_removal_eval(const std::vector<double>& rXyz,
         return false;  // a boundary edge (open fan) or a non-manifold one
     // Orient the ring so that (r_i, r_j, r_l, u) is positive for i < j < l.
     const Vec3 pu = tet_flip_point(rXyz, uu), pv = tet_flip_point(rXyz, vv);
-    if (detail::tet_volume6(pu, pv, tet_flip_point(rXyz, ring[0]), tet_flip_point(rXyz, ring[1])) >
-        0.0)
+    double turn =
+        detail::tet_volume6(pu, pv, tet_flip_point(rXyz, ring[0]), tet_flip_point(rXyz, ring[1]));
+    // The sign of a flat tet says nothing: that of another then.
+    for (std::size_t i = 1; std::fabs(turn) <= eps_vol6 && i < ring.size(); ++i)
+        turn = detail::tet_volume6(pu, pv, tet_flip_point(rXyz, ring[i]),
+                                   tet_flip_point(rXyz, ring[(i + 1) % ring.size()]));
+    if (turn > 0.0)
         std::reverse(ring.begin() + 1, ring.end());
 
     double old_sum = 0.0;

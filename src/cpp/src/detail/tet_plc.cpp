@@ -1733,12 +1733,17 @@ void TetPlc::Classify() {
 }
 
 void TetPlc::Build(const std::vector<Vec3>& rPoints,
-                   const std::vector<std::array<std::int64_t, 3>>& rTriangles) {
+                   const std::vector<std::array<std::int64_t, 3>>& rTriangles,
+                   const std::vector<std::int32_t>& rStuck) {
     // Flipping missing edges into place takes far fewer points than splitting
     // them, but then a triangle can be out of reach. Its longest edge gets a
     // point beforehand, and it all starts again; in the end without flips,
     // where every triangle is known to be within reach.
     std::vector<std::int32_t> extra, before;
+    for (const std::int32_t s : rStuck) {
+        extra.resize(std::max(extra.size(), static_cast<std::size_t>(s) + 1), 0);
+        ++extra[static_cast<std::size_t>(s)];
+    }
     for (std::int64_t attempt = 0; attempt < kMaxAttempts; ++attempt) {
         try {
             Build(rPoints, rTriangles, true, extra);
@@ -1903,29 +1908,67 @@ double TetPlc::PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& 
     double best = -1.0;
     Vec3 where{};
     Vec3& r_p = mPoints[static_cast<std::size_t>(P)];
+    const auto attempt = [&](const Vec3& rWay, double Step) {
+        r_p = vec3_add(s, vec3_scale(rWay, Step));
+        double least = 180.0;
+        for (const Tri& f : rFaces) {
+            if (Orient(f[0], f[1], f[2], P) <= 0)
+                return false;
+            least = std::min(least, tet_min_dihedral(mPoints[static_cast<std::size_t>(f[0])],
+                                                     mPoints[static_cast<std::size_t>(f[1])],
+                                                     mPoints[static_cast<std::size_t>(f[2])], r_p));
+        }
+        if (least > best) {
+            best = least;
+            where = r_p;
+        }
+        return true;
+    };
     for (const Vec3& way : {centre, vec3_scale(rInward, reach)}) {
         double step = 1.0;
         int found = 0;
-        for (int i = 0; i < 40 && found < 4; ++i, step *= 0.5) {
-            r_p = vec3_add(s, vec3_scale(way, step));
-            double least = 180.0;
-            for (const Tri& f : rFaces) {
-                if (Orient(f[0], f[1], f[2], P) <= 0) {
-                    least = -1.0;
-                    break;
-                }
-                const Vec3 x[4] = {mPoints[static_cast<std::size_t>(f[0])],
-                                   mPoints[static_cast<std::size_t>(f[1])],
-                                   mPoints[static_cast<std::size_t>(f[2])], r_p};
-                least = std::min(least, tet_min_dihedral(x[0], x[1], x[2], x[3]));
-            }
-            if (least < 0.0)
+        for (int i = 0; i < 40 && found < 4; ++i, step *= 0.5)
+            found += attempt(way, step) ? 1 : 0;
+    }
+    if (best < 0.0) {
+        // Between faces that nearly close: away from all those within a step
+        // at once, along the least vector of the hull of their normals
+        // (Gilbert's iteration).
+        std::vector<Vec3> normal;
+        std::vector<double> height;
+        for (const Tri& f : rFaces) {
+            const Vec3& a = mPoints[static_cast<std::size_t>(f[0])];
+            // orient3d is positive against the normal.
+            const Vec3 n = vec3_cross(vec3_sub(mPoints[static_cast<std::size_t>(f[2])], a),
+                                      vec3_sub(mPoints[static_cast<std::size_t>(f[1])], a));
+            const double length = std::sqrt(vec3_dot(n, n));
+            if (!(length > 0.0))
                 continue;
-            ++found;
-            if (least > best) {
-                best = least;
-                where = r_p;
+            normal.push_back(vec3_scale(n, 1.0 / length));
+            height.push_back(vec3_dot(normal.back(), vec3_sub(s, a)));
+        }
+        int found = 0;
+        double step = reach;
+        for (int i = 0; i < 52 && found < 4; ++i, step *= 0.5) {
+            Vec3 d = rInward;
+            for (int k = 0; k < 200; ++k) {
+                std::size_t worst = normal.size();
+                double least = std::numeric_limits<double>::max();
+                for (std::size_t j = 0; j < normal.size(); ++j)
+                    if (const double w = vec3_dot(normal[j], d);
+                        height[j] < 2.0 * step && w < least) {
+                        least = w;
+                        worst = j;
+                    }
+                const double square = vec3_dot(d, d);
+                if (worst == normal.size() || square - least <= 1e-3 * square)
+                    break;
+                const Vec3 e = vec3_sub(normal[worst], d);
+                const double t = -vec3_dot(d, e) / vec3_dot(e, e);
+                d = vec3_add(d, vec3_scale(e, std::min(1.0, std::max(0.0, t))));
             }
+            if (const double length = std::sqrt(vec3_dot(d, d)); length > 0.0)
+                found += attempt(d, step / length) ? 1 : 0;
         }
     }
     r_p = where;
@@ -2181,6 +2224,49 @@ bool TetPlc::FlipAway(Cell C, double Below) {
     return false;
 }
 
+// Move a point inside onto the neighbour that leaves the best cells, when they
+// are better than the worst of its own and that one is bad.
+bool TetPlc::Collapse(Vertex P, double Below) {
+    if (!Alive(mVertexCell[static_cast<std::size_t>(P)]) ||
+        SlotOf(mVertexCell[static_cast<std::size_t>(P)], P) < 0)
+        return true;  // collapsed already
+    const std::vector<Cell> star = Star(P);
+    double best = Worst(star);
+    if (best >= Below)
+        return false;
+    std::vector<Tri> faces;
+    std::vector<Vertex> around;
+    for (const Cell c : star) {
+        faces.push_back(Facet(c, SlotOf(c, P)));
+        around.insert(around.end(), faces.back().begin(), faces.back().end());
+    }
+    std::sort(around.begin(), around.end());
+    around.erase(std::unique(around.begin(), around.end()), around.end());
+    std::vector<Tet> made;
+    for (const Vertex q : around) {
+        std::vector<Tet> cells;
+        bool fine = true;
+        for (const Tri& f : faces) {
+            if (f[0] == q || f[1] == q || f[2] == q)
+                continue;
+            cells.push_back({f[0], f[1], f[2], q});
+            fine = fine && Orient(f[0], f[1], f[2], q) > 0;
+            if (!fine)
+                break;
+        }
+        if (!fine)
+            continue;
+        if (const double worst = Worst(cells); worst > best) {
+            best = worst;
+            made = std::move(cells);
+        }
+    }
+    if (made.empty())
+        return false;
+    Swap(star, made);
+    return true;
+}
+
 void TetPlc::Finish(bool MovePoints) {
     const auto n = static_cast<Cell>(mCells.size());
     for (Cell c = 0; c < n; ++c) {
@@ -2223,8 +2309,27 @@ void TetPlc::Finish(bool MovePoints) {
         left = std::move(again);
     }
     mCounts.mPointsLeft = static_cast<std::int64_t>(left.size());
-    if (left.empty())
+    if (left.empty()) {
+        // Points that moved in from edges close together are closer still.
+        std::vector<Vertex> close;
+        for (std::size_t v = 0; v < mPoints.size(); ++v)
+            if (mInputOf[v] < 0 && mEdgePointOf[v] < 0)
+                close.push_back(static_cast<Vertex>(v));
+        for (std::size_t before = close.size() + 1; close.size() < before;) {
+            before = close.size();
+            close.erase(std::remove_if(close.begin(), close.end(),
+                                       [&](Vertex P) { return Collapse(P, 5.0); }),
+                        close.end());
+        }
         return;
+    }
+    for (const Vertex v : left) {
+        const EdgePoint& r_e =
+            mEdgePoints[static_cast<std::size_t>(mEdgePointOf[static_cast<std::size_t>(v)])];
+        for (std::size_t s = 0; s < mSegments.size(); ++s)
+            if (mSegments[s].mA == r_e.mA && mSegments[s].mB == r_e.mB)
+                mStuck.push_back(static_cast<std::int32_t>(s));
+    }
     for (std::size_t c = 0; c < mCells.size(); ++c) {
         const Tet& v = mCells[c];
         if (v[0] != kFree && !(orient3d(At(v[0]), At(v[1]), At(v[2]), At(v[3])) > 0.0))

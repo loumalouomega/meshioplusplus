@@ -1067,13 +1067,19 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
         static_cast<std::int64_t>(points.size()) -
         (use_native || (use_netgen && !fitted_mesher) ? static_cast<std::int64_t>(np) : 0);
     double lo = 180.0, hi = 0.0;
+    std::int64_t flat = 0;
     for (const auto& r_t : tets) {
         const std::array<Vec3, 4> c{
             points[static_cast<std::size_t>(r_t[0])], points[static_cast<std::size_t>(r_t[1])],
             points[static_cast<std::size_t>(r_t[2])], points[static_cast<std::size_t>(r_t[3])]};
-        result.mVolume += detail::tet_volume6(c[0], c[1], c[2], c[3]) / 6.0;
+        const double volume6 = detail::tet_volume6(c[0], c[1], c[2], c[3]);
+        flat += volume6 > 0.0 ? 0 : 1;
+        result.mVolume += volume6 / 6.0;
         tet_dihedrals(c, lo, hi);
     }
+    if (flat > 0)
+        result.mWarnings.push_back(std::to_string(flat) +
+                                   " tetrahedra are so flat that their volume rounds to nothing");
     result.mMinDihedralDeg = tets.empty() ? 0.0 : lo;
     result.mMaxDihedralDeg = tets.empty() ? 0.0 : hi;
 

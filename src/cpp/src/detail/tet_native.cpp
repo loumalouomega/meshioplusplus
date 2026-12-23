@@ -45,6 +45,8 @@ namespace {
 // of the size asked for there.
 constexpr double kTetNativeClearance = 0.6;
 
+constexpr int kTetNativeAttempts = 4;
+
 // The sweeps of `optimize_volume` in a step: the slivers between the lattice
 // and the surface take about nine to go.
 constexpr int kTetNativeSweeps = 3;
@@ -248,17 +250,48 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
             r_v = index[static_cast<std::size_t>(r_v)];
 
     TetNativeResult out;
-    TetPlc plc;
-    progress_checkpoint(0.0, "tetrahedralize:surface");
-    plc.Build(x, triangles);
-    progress_checkpoint(0.4, "tetrahedralize:interior");
     std::vector<Vec3> points;
     std::vector<double> sizes;
     TetNativeLattice(tet_native_sources(x, triangles), rOptions).Points(points, sizes);
-    for (double& r_s : sizes)
-        r_s *= kTetNativeClearance;
-    plc.InsertInterior(points, sizes);
-    plc.Finish(!tet_native_keep);
+    // Now and then a point is stuck on the surface's edges. Then again, with one
+    // more point on each such edge and the lattice further from the surface; in
+    // the end by splitting edges alone, without the lattice, which always leaves
+    // room but takes many points.
+    TetPlc plc;
+    std::vector<std::int32_t> stuck;
+    bool found = false;
+    for (int attempt = 0; attempt < kTetNativeAttempts; ++attempt) {
+        const bool last = attempt + 1 == kTetNativeAttempts;
+        TetPlc made;
+        progress_checkpoint(0.0, "tetrahedralize:surface");
+        if (last)
+            made.BuildBySplitting(x, triangles);
+        else
+            made.Build(x, triangles, stuck);
+        progress_checkpoint(0.4, "tetrahedralize:interior");
+        if (!last) {
+            std::vector<double> clear = sizes;
+            for (double& r_s : clear)
+                r_s *= kTetNativeClearance * (1 << attempt);
+            made.InsertInterior(points, clear);
+        }
+        std::string trouble;
+        try {
+            made.Finish(!tet_native_keep);
+        } catch (const std::runtime_error& rErr) {
+            trouble = rErr.what();  // points left whose rounding turns a cell over
+        }
+        stuck.insert(stuck.end(), made.Stuck().begin(), made.Stuck().end());
+        const std::int64_t left = made.GetCounts().mPointsLeft;
+        if (trouble.empty() && (!found || left < plc.GetCounts().mPointsLeft)) {
+            plc = std::move(made);
+            found = true;
+        }
+        if (found && (left == 0 || tet_native_keep))
+            break;
+        if (last && !found)
+            throw std::runtime_error(trouble);
+    }
     out.mCounts = plc.GetCounts();
     TetPlc::Result& r_cells = out.mCells;
     r_cells = plc.Take();

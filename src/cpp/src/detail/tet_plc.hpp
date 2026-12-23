@@ -57,6 +57,7 @@
  *     point close enough to it on the inner side of both triangles: there it
  *     goes, one copy per region, or onto a neighbour where that fits, and the
  *     triangles are whole again. The points that leave the best cells go first.
+ *     Those that end up too close to another are then collapsed onto it.
  *
  * Other ties between cospherical points are broken as in `Dt3d`, by the points'
  * coordinates, so no decision depends on an address or a counter.
@@ -110,9 +111,18 @@ public:
      * @brief Steps 1 to 4 for the triangles @p rTriangles over @p rPoints.
      * @throws std::runtime_error naming two triangles that cross, a point on
      * a triangle it is not a corner of, or a step that could not finish.
+     * @param rStuck what `Stuck` said of an earlier try: those edges get a
+     * point beforehand, which leads elsewhere.
      */
     void Build(const std::vector<Vec3>& rPoints,
-               const std::vector<std::array<std::int64_t, 3>>& rTriangles);
+               const std::vector<std::array<std::int64_t, 3>>& rTriangles,
+               const std::vector<std::int32_t>& rStuck = {});
+    /// The same by splitting edges alone, never by flips: many more points, but
+    /// nothing is out of reach.
+    void BuildBySplitting(const std::vector<Vec3>& rPoints,
+                          const std::vector<std::array<std::int64_t, 3>>& rTriangles) {
+        Build(rPoints, rTriangles, false, {});
+    }
 
     /// The number of components between the walls; component 0 is the outside.
     std::int32_t NumComponents() const { return mNumComponents; }
@@ -133,7 +143,8 @@ public:
     }
 
     /**
-     * @brief Drop the outside and do step 5. Points that cannot move in stay,
+     * @brief Drop the outside, do step 5 and collapse the points inside that
+     * lie too close to another. Points that cannot move in stay,
      * their triangles split (`Counts::mPointsLeft`).
      * @throws std::runtime_error when the rounded points leave a tetrahedron
      * that is not positive.
@@ -141,6 +152,8 @@ public:
     void Finish(bool MovePoints = true);
 
     const Counts& GetCounts() const { return mCounts; }
+    /// The edges of the surface whose points `Finish` could not move in.
+    const std::vector<std::int32_t>& Stuck() const { return mStuck; }
 
     /// The result: the input's points, then the added ones; the tetrahedra,
     /// positively oriented in the usual sense, with their components; and the
@@ -253,6 +266,7 @@ private:
     void Build(const std::vector<Vec3>& rPoints,
                const std::vector<std::array<std::int64_t, 3>>& rTriangles, bool Flips,
                const std::vector<std::int32_t>& rExtra);
+    std::vector<std::int32_t> mStuck;
     std::vector<std::int32_t> mOutOfReach;  // triangles whose hole could not be filled
     static constexpr std::int64_t kMaxAttempts = 8;
     void ReadTriangles(const std::vector<std::array<std::int64_t, 3>>& rTriangles);
@@ -291,6 +305,7 @@ private:
     double Worst(const std::vector<Tet>& rCells) const;
     double Worst(const std::vector<Cell>& rCells) const;
     bool FlipAway(Cell C, double Below);
+    bool Collapse(Vertex P, double Below);
     double PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& rFaces,
                        const Vec3& rInward);
     static bool ClipEars(std::vector<Vertex> Polygon, std::vector<Tri>& rOut,

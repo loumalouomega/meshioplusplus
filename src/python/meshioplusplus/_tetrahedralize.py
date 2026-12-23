@@ -77,6 +77,7 @@ _REPORT_INTS = (
     "num_new_points",
     "num_regions",
     "num_boundary_triangles",
+    "num_boundary_points_added",
 )
 _REPORT_FLOATS = (
     "hausdorff_to_surface",
@@ -105,6 +106,7 @@ def tetrahedralize(
     max_cells: int = 50_000_000,
     face_array: str = "cad:face",
     post_optimize: bool = False,
+    strict_boundary: bool = False,
     return_report: bool = False,
 ):
     """Fill the closed triangle surface ``mesh`` with tetrahedra.
@@ -174,6 +176,8 @@ def tetrahedralize(
     max_cells = _int_option("max_cells", max_cells, 1, 2**63 - 1)
     if not isinstance(post_optimize, bool):
         raise ValueError(f"{_PREFIX}post_optimize must be True or False")
+    if not isinstance(strict_boundary, bool):
+        raise ValueError(f"{_PREFIX}strict_boundary must be True or False")
     _core = _core_or_raise("tetrahedralize")
     res = _core.tetrahedralize(
         mesh,
@@ -185,6 +189,7 @@ def tetrahedralize(
         max_cells=max_cells,
         face_array=str(face_array),
         post_optimize=post_optimize,
+        strict_boundary=strict_boundary,
     )
     out = res["mesh"]
     found = [str(w) for w in res["warnings"]]
@@ -194,6 +199,7 @@ def tetrahedralize(
         return out
     report = {k: int(res[k]) for k in _REPORT_INTS}
     report["boundary_preserved"] = bool(res["boundary_preserved"])
+    report["boundary_subdivided"] = bool(res["boundary_subdivided"])
     report.update({k: float(res[k]) for k in _REPORT_FLOATS})
     report["backend"] = str(res["backend"])
     report["warnings"] = found
