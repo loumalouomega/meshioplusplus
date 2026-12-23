@@ -97,12 +97,16 @@ static mxArray *O_mio_clean(const mxArray **a) {
     opts.degenerate_area = mio_o_double(a[7], "degenerate_area");
     opts.mean_point_data = mio_o_bool(a[8], "mean_point_data");
     mio_clean_report rep;
-    mio_mesh *out = mio_clean_ex(mio_o_mesh(a[0]), &opts, &rep);
+    mio_mesh* out = mio_clean_ex(mio_o_mesh(a[0]), &opts, &rep);
     if (out == NULL) mio_o_fail("clean");
-    const char *names[] = {"mesh", "points_welded", "points_removed_orphan",
-                           "cells_dropped_degenerate", "cells_dropped_duplicate",
+    const char* names[] = {"mesh",
+                           "points_welded",
+                           "points_removed_orphan",
+                           "cells_dropped_degenerate",
+                           "cells_dropped_duplicate",
                            "weld_tolerance"};
-    mxArray *values[] = {mio_o_wrap_mesh(out), mio_o_scalar((double)rep.points_welded),
+    mxArray* values[] = {mio_o_wrap_mesh(out),
+                         mio_o_scalar((double)rep.points_welded),
                          mio_o_scalar((double)rep.points_removed_orphan),
                          mio_o_scalar((double)rep.cells_dropped_degenerate),
                          mio_o_scalar((double)rep.cells_dropped_duplicate),
@@ -2393,10 +2397,15 @@ static mxArray *O_mio_untangle(const mxArray **a) {
     mio_untangle_report rep;
     mio_mesh *out = mio_untangle(mio_o_mesh(a[0]), &opts, &rep);
     if (out == NULL) mio_o_fail("untangle");
-    const char *keys[] = {"mesh",          "num_inverted_before", "num_inverted_after",
-                          "min_quality_before", "min_quality_after", "sweeps",
-                          "num_quadratic_checked", "num_quadratic_invalid"};
-    mxArray *values[] = {mio_o_wrap_mesh(out),
+    const char* keys[] = {"mesh",
+                          "num_inverted_before",
+                          "num_inverted_after",
+                          "min_quality_before",
+                          "min_quality_after",
+                          "sweeps",
+                          "num_quadratic_checked",
+                          "num_quadratic_invalid"};
+    mxArray* values[] = {mio_o_wrap_mesh(out),
                          mio_o_scalar((double)rep.num_inverted_before),
                          mio_o_scalar((double)rep.num_inverted_after),
                          mio_o_scalar(rep.min_quality_before),

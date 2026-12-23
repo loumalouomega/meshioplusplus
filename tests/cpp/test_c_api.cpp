@@ -9375,9 +9375,9 @@ TEST(CApi, Diagnose) {
         int32_t verdict = -1;
         ASSERT_EQ(mio_diagnose(mesh, nullptr, &verdict), MIO_OK) << mio_last_error();
         EXPECT_EQ(verdict, count == 4 ? MIO_DIAGNOSE_CLEAN : MIO_DIAGNOSE_REPAIRABLE);
-        EXPECT_NE(report().find(count == 4 ? "\"num_boundary_edges\": 0"
-                                           : "\"num_boundary_edges\": 3"),
-                  std::string::npos);
+        EXPECT_NE(
+            report().find(count == 4 ? "\"num_boundary_edges\": 0" : "\"num_boundary_edges\": 3"),
+            std::string::npos);
 
         mio_diagnose_opts opts;
         mio_diagnose_opts_init(&opts);

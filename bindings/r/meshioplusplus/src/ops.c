@@ -70,8 +70,7 @@ SEXP R_mio_transform(SEXP mesh, SEXP matrix, SEXP rotate_vector_data) {
 }
 
 SEXP R_mio_clean(SEXP mesh, SEXP weld, SEXP atol, SEXP remove_orphans, SEXP drop_degenerate,
-                 SEXP drop_duplicate_cells, SEXP rtol, SEXP degenerate_area,
-                 SEXP mean_point_data) {
+                 SEXP drop_duplicate_cells, SEXP rtol, SEXP degenerate_area, SEXP mean_point_data) {
     mio_clean_opts opts;
     mio_clean_opts_init(&opts);
     opts.weld = mio_r_bool(weld, "weld");
@@ -83,11 +82,14 @@ SEXP R_mio_clean(SEXP mesh, SEXP weld, SEXP atol, SEXP remove_orphans, SEXP drop
     opts.degenerate_area = mio_r_double(degenerate_area, "degenerate_area");
     opts.mean_point_data = mio_r_bool(mean_point_data, "mean_point_data");
     mio_clean_report rep;
-    mio_mesh *out = mio_clean_ex(mio_r_mesh(mesh), &opts, &rep);
+    mio_mesh* out = mio_clean_ex(mio_r_mesh(mesh), &opts, &rep);
     if (out == NULL) mio_r_fail("clean");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
-    const char *names[] = {"mesh", "points_welded", "points_removed_orphan",
-                           "cells_dropped_degenerate", "cells_dropped_duplicate",
+    const char* names[] = {"mesh",
+                           "points_welded",
+                           "points_removed_orphan",
+                           "cells_dropped_degenerate",
+                           "cells_dropped_duplicate",
                            "weld_tolerance"};
     const SEXP values[] = {mo, NULL, NULL, NULL, NULL, NULL};
     const double numbers[] = {(double)rep.points_welded, (double)rep.points_removed_orphan,
@@ -2386,12 +2388,20 @@ SEXP R_mio_untangle(SEXP mesh, SEXP fix_boundary, SEXP rings, SEXP smooth, SEXP 
     mio_mesh *out = mio_untangle(mio_r_mesh(mesh), &opts, &rep);
     if (out == NULL) mio_r_fail("untangle");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
-    const char *keys[] = {"mesh", "num_inverted_before", "num_inverted_after",
-                          "min_quality_before", "min_quality_after", "sweeps",
-                          "num_quadratic_checked", "num_quadratic_invalid"};
+    const char* keys[] = {"mesh",
+                          "num_inverted_before",
+                          "num_inverted_after",
+                          "min_quality_before",
+                          "min_quality_after",
+                          "sweeps",
+                          "num_quadratic_checked",
+                          "num_quadratic_invalid"};
     const SEXP values[] = {mo, NULL, NULL, NULL, NULL, NULL, NULL, NULL};
-    const double numbers[] = {(double)rep.num_inverted_before, (double)rep.num_inverted_after,
-                              rep.min_quality_before, rep.min_quality_after, (double)rep.sweeps,
+    const double numbers[] = {(double)rep.num_inverted_before,
+                              (double)rep.num_inverted_after,
+                              rep.min_quality_before,
+                              rep.min_quality_after,
+                              (double)rep.sweeps,
                               (double)rep.num_quadratic_checked,
                               (double)rep.num_quadratic_invalid};
     SEXP res = mio_r_report_list(8, keys, values, numbers);
@@ -3122,10 +3132,10 @@ SEXP R_mio_check_tetrahedra(SEXP mesh, SEXP zero_volume_factor) {
 }
 
 /* The outcome of a repair operation: list(mesh, report_json). */
-static SEXP r_repair_result(mio_mesh *out, const char *what) {
+static SEXP r_repair_result(mio_mesh* out, const char* what) {
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
     SEXP js = PROTECT(mio_r_getbuffer(mio_repair_report_json, what));
-    const char *names[] = {"mesh", "report_json"};
+    const char* names[] = {"mesh", "report_json"};
     SEXP values[] = {mo, js};
     SEXP res = mio_r_named_list(2, names, values);
     UNPROTECT(2);
@@ -3139,13 +3149,16 @@ SEXP R_mio_split_non_manifold(SEXP mesh, SEXP vertices, SEXP edges, SEXP record_
     opts.vertices = mio_r_bool(vertices, "vertices");
     opts.edges = mio_r_bool(edges, "edges");
     opts.record_parent_ids = mio_r_bool(record_parent_ids, "record_parent_ids");
-    mio_mesh *out = mio_split_non_manifold(mio_r_mesh(mesh), &opts);
-    if (out == NULL) mio_r_fail("split_non_manifold");
+    mio_mesh* out = mio_split_non_manifold(mio_r_mesh(mesh), &opts);
+    if (out == NULL)
+        mio_r_fail("split_non_manifold");
     return r_repair_result(out, "split_non_manifold");
 }
 
 /* fill_holes: see doc/fill_holes.md. Returns list(mesh, report_json). */
-SEXP R_mio_fill_holes(SEXP mesh, SEXP max_hole_edges, SEXP max_hole_size, SEXP relative, SEXP fill_style, SEXP refine, SEXP density, SEXP keep_boundaries, SEXP fill_value, SEXP region_for_new_cells, SEXP record_parent_ids) {
+SEXP R_mio_fill_holes(SEXP mesh, SEXP max_hole_edges, SEXP max_hole_size, SEXP relative,
+                      SEXP fill_style, SEXP refine, SEXP density, SEXP keep_boundaries,
+                      SEXP fill_value, SEXP region_for_new_cells, SEXP record_parent_ids) {
     mio_fill_holes_opts opts;
     mio_fill_holes_opts_init(&opts);
     opts.max_hole_edges = mio_r_int64(max_hole_edges, "max_hole_edges");
@@ -3155,13 +3168,15 @@ SEXP R_mio_fill_holes(SEXP mesh, SEXP max_hole_edges, SEXP max_hole_size, SEXP r
     opts.refine = mio_r_bool(refine, "refine");
     opts.density = mio_r_double(density, "density");
     SEXP keep_boundaries_s;
-    opts.keep_boundaries = mio_r_names(keep_boundaries, &opts.num_keep_boundaries, &keep_boundaries_s);
+    opts.keep_boundaries =
+        mio_r_names(keep_boundaries, &opts.num_keep_boundaries, &keep_boundaries_s);
     opts.fill_value = mio_r_double(fill_value, "fill_value");
     opts.region_for_new_cells = mio_r_string(region_for_new_cells, "region_for_new_cells");
     opts.record_parent_ids = mio_r_bool(record_parent_ids, "record_parent_ids");
-    mio_mesh *out = mio_fill_holes(mio_r_mesh(mesh), &opts);
+    mio_mesh* out = mio_fill_holes(mio_r_mesh(mesh), &opts);
     UNPROTECT(1);
-    if (out == NULL) mio_r_fail("fill_holes");
+    if (out == NULL)
+        mio_r_fail("fill_holes");
     return r_repair_result(out, "fill_holes");
 }
 
@@ -3171,14 +3186,16 @@ SEXP R_mio_fix_cell_orientation(SEXP mesh, SEXP types) {
     mio_fix_cell_orientation_opts_init(&opts);
     SEXP types_s;
     opts.types = mio_r_names(types, &opts.num_types, &types_s);
-    mio_mesh *out = mio_fix_cell_orientation(mio_r_mesh(mesh), &opts);
+    mio_mesh* out = mio_fix_cell_orientation(mio_r_mesh(mesh), &opts);
     UNPROTECT(1);
-    if (out == NULL) mio_r_fail("fix_cell_orientation");
+    if (out == NULL)
+        mio_r_fail("fix_cell_orientation");
     return r_repair_result(out, "fix_cell_orientation");
 }
 
 /* stitch: see doc/stitch.md. Returns list(mesh, report_json). */
-SEXP R_mio_stitch(SEXP mesh, SEXP tolerance, SEXP relative, SEXP t_junctions, SEXP only_within_component, SEXP record_parent_ids) {
+SEXP R_mio_stitch(SEXP mesh, SEXP tolerance, SEXP relative, SEXP t_junctions,
+                  SEXP only_within_component, SEXP record_parent_ids) {
     mio_stitch_opts opts;
     mio_stitch_opts_init(&opts);
     opts.tolerance = mio_r_double(tolerance, "tolerance");
@@ -3186,13 +3203,17 @@ SEXP R_mio_stitch(SEXP mesh, SEXP tolerance, SEXP relative, SEXP t_junctions, SE
     opts.t_junctions = mio_r_bool(t_junctions, "t_junctions");
     opts.only_within_component = mio_r_bool(only_within_component, "only_within_component");
     opts.record_parent_ids = mio_r_bool(record_parent_ids, "record_parent_ids");
-    mio_mesh *out = mio_stitch(mio_r_mesh(mesh), &opts);
-    if (out == NULL) mio_r_fail("stitch");
+    mio_mesh* out = mio_stitch(mio_r_mesh(mesh), &opts);
+    if (out == NULL)
+        mio_r_fail("stitch");
     return r_repair_result(out, "stitch");
 }
 
 /* remove_degenerate_faces: see doc/remove_degenerate_faces.md. Returns list(mesh, report_json). */
-SEXP R_mio_remove_degenerate_faces(SEXP mesh, SEXP needle_ratio, SEXP cap_angle, SEXP max_iterations, SEXP preserve_boundary, SEXP preserve_features, SEXP feature_angle, SEXP record_parent_ids) {
+SEXP R_mio_remove_degenerate_faces(SEXP mesh, SEXP needle_ratio, SEXP cap_angle,
+                                   SEXP max_iterations, SEXP preserve_boundary,
+                                   SEXP preserve_features, SEXP feature_angle,
+                                   SEXP record_parent_ids) {
     mio_remove_degenerate_faces_opts opts;
     mio_remove_degenerate_faces_opts_init(&opts);
     opts.needle_ratio = mio_r_double(needle_ratio, "needle_ratio");
@@ -3202,13 +3223,17 @@ SEXP R_mio_remove_degenerate_faces(SEXP mesh, SEXP needle_ratio, SEXP cap_angle,
     opts.preserve_features = mio_r_bool(preserve_features, "preserve_features");
     opts.feature_angle = mio_r_double(feature_angle, "feature_angle");
     opts.record_parent_ids = mio_r_bool(record_parent_ids, "record_parent_ids");
-    mio_mesh *out = mio_remove_degenerate_faces(mio_r_mesh(mesh), &opts);
-    if (out == NULL) mio_r_fail("remove_degenerate_faces");
+    mio_mesh* out = mio_remove_degenerate_faces(mio_r_mesh(mesh), &opts);
+    if (out == NULL)
+        mio_r_fail("remove_degenerate_faces");
     return r_repair_result(out, "remove_degenerate_faces");
 }
 
-/* resolve_self_intersections: see doc/resolve_self_intersections.md. Returns list(mesh, report_json). */
-SEXP R_mio_resolve_self_intersections(SEXP mesh, SEXP ring, SEXP max_iterations, SEXP max_hole_edges, SEXP fill_value, SEXP region_for_new_cells, SEXP record_parent_ids) {
+/* resolve_self_intersections: see doc/resolve_self_intersections.md. Returns list(mesh,
+ * report_json). */
+SEXP R_mio_resolve_self_intersections(SEXP mesh, SEXP ring, SEXP max_iterations,
+                                      SEXP max_hole_edges, SEXP fill_value,
+                                      SEXP region_for_new_cells, SEXP record_parent_ids) {
     mio_resolve_self_intersections_opts opts;
     mio_resolve_self_intersections_opts_init(&opts);
     opts.ring = mio_r_int(ring, "ring");
@@ -3217,13 +3242,15 @@ SEXP R_mio_resolve_self_intersections(SEXP mesh, SEXP ring, SEXP max_iterations,
     opts.fill_value = mio_r_double(fill_value, "fill_value");
     opts.region_for_new_cells = mio_r_string(region_for_new_cells, "region_for_new_cells");
     opts.record_parent_ids = mio_r_bool(record_parent_ids, "record_parent_ids");
-    mio_mesh *out = mio_resolve_self_intersections(mio_r_mesh(mesh), &opts);
-    if (out == NULL) mio_r_fail("resolve_self_intersections");
+    mio_mesh* out = mio_resolve_self_intersections(mio_r_mesh(mesh), &opts);
+    if (out == NULL)
+        mio_r_fail("resolve_self_intersections");
     return r_repair_result(out, "resolve_self_intersections");
 }
 
 /* wrap: see doc/wrap.md. Returns list(mesh, report_json). */
-SEXP R_mio_wrap(SEXP mesh, SEXP cell_size, SEXP offset, SEXP relative, SEXP isovalue, SEXP project, SEXP max_cells) {
+SEXP R_mio_wrap(SEXP mesh, SEXP cell_size, SEXP offset, SEXP relative, SEXP isovalue, SEXP project,
+                SEXP max_cells) {
     mio_wrap_opts opts;
     mio_wrap_opts_init(&opts);
     opts.cell_size = mio_r_double(cell_size, "cell_size");
@@ -3232,13 +3259,20 @@ SEXP R_mio_wrap(SEXP mesh, SEXP cell_size, SEXP offset, SEXP relative, SEXP isov
     opts.isovalue = mio_r_double(isovalue, "isovalue");
     opts.project = mio_r_bool(project, "project");
     opts.max_cells = mio_r_int64(max_cells, "max_cells");
-    mio_mesh *out = mio_wrap(mio_r_mesh(mesh), &opts);
-    if (out == NULL) mio_r_fail("wrap");
+    mio_mesh* out = mio_wrap(mio_r_mesh(mesh), &opts);
+    if (out == NULL)
+        mio_r_fail("wrap");
     return r_repair_result(out, "wrap");
 }
 
 /* repair_ladder: see doc/repair.md. Returns list(mesh, report_json). */
-SEXP R_mio_repair_ladder(SEXP mesh, SEXP steps, SEXP max_rounds, SEXP weld_tolerance, SEXP relative, SEXP check_intersections, SEXP resolve_self_intersections, SEXP remove_islands, SEXP stitch_tolerance, SEXP max_hole_edges, SEXP max_hole_size, SEXP fill_style, SEXP keep_boundaries, SEXP needle_ratio, SEXP cap_angle, SEXP feature_angle, SEXP ring, SEXP min_island_diagonal, SEXP fill_value, SEXP region_for_new_cells, SEXP record_parent_ids) {
+SEXP R_mio_repair_ladder(SEXP mesh, SEXP steps, SEXP max_rounds, SEXP weld_tolerance, SEXP relative,
+                         SEXP check_intersections, SEXP resolve_self_intersections,
+                         SEXP remove_islands, SEXP stitch_tolerance, SEXP max_hole_edges,
+                         SEXP max_hole_size, SEXP fill_style, SEXP keep_boundaries,
+                         SEXP needle_ratio, SEXP cap_angle, SEXP feature_angle, SEXP ring,
+                         SEXP min_island_diagonal, SEXP fill_value, SEXP region_for_new_cells,
+                         SEXP record_parent_ids) {
     mio_repair_ladder_opts opts;
     mio_repair_ladder_opts_init(&opts);
     SEXP steps_s;
@@ -3247,14 +3281,16 @@ SEXP R_mio_repair_ladder(SEXP mesh, SEXP steps, SEXP max_rounds, SEXP weld_toler
     opts.weld_tolerance = mio_r_double(weld_tolerance, "weld_tolerance");
     opts.relative = mio_r_bool(relative, "relative");
     opts.check_intersections = mio_r_bool(check_intersections, "check_intersections");
-    opts.resolve_self_intersections = mio_r_bool(resolve_self_intersections, "resolve_self_intersections");
+    opts.resolve_self_intersections =
+        mio_r_bool(resolve_self_intersections, "resolve_self_intersections");
     opts.remove_islands = mio_r_bool(remove_islands, "remove_islands");
     opts.stitch_tolerance = mio_r_double(stitch_tolerance, "stitch_tolerance");
     opts.max_hole_edges = mio_r_int64(max_hole_edges, "max_hole_edges");
     opts.max_hole_size = mio_r_double(max_hole_size, "max_hole_size");
     opts.fill_style = mio_r_int(fill_style, "fill_style");
     SEXP keep_boundaries_s;
-    opts.keep_boundaries = mio_r_names(keep_boundaries, &opts.num_keep_boundaries, &keep_boundaries_s);
+    opts.keep_boundaries =
+        mio_r_names(keep_boundaries, &opts.num_keep_boundaries, &keep_boundaries_s);
     opts.needle_ratio = mio_r_double(needle_ratio, "needle_ratio");
     opts.cap_angle = mio_r_double(cap_angle, "cap_angle");
     opts.feature_angle = mio_r_double(feature_angle, "feature_angle");
@@ -3263,9 +3299,10 @@ SEXP R_mio_repair_ladder(SEXP mesh, SEXP steps, SEXP max_rounds, SEXP weld_toler
     opts.fill_value = mio_r_double(fill_value, "fill_value");
     opts.region_for_new_cells = mio_r_string(region_for_new_cells, "region_for_new_cells");
     opts.record_parent_ids = mio_r_bool(record_parent_ids, "record_parent_ids");
-    mio_mesh *out = mio_repair_ladder(mio_r_mesh(mesh), &opts);
+    mio_mesh* out = mio_repair_ladder(mio_r_mesh(mesh), &opts);
     UNPROTECT(2);
-    if (out == NULL) mio_r_fail("repair_ladder");
+    if (out == NULL)
+        mio_r_fail("repair_ladder");
     return r_repair_result(out, "repair_ladder");
 }
 

@@ -192,15 +192,16 @@ static mxArray *O_mio_check_tetrahedra(const mxArray **a) {
 }
 
 /* The outcome of a repair operation: struct(mesh, report_json). */
-static mxArray *oc_repair_result(mio_mesh *out, const char *what) {
-    if (out == NULL) mio_o_fail(what);
-    const char *names[] = {"mesh", "report_json"};
-    mxArray *v[] = {mio_o_wrap_mesh(out), mio_o_getbuffer(mio_repair_report_json, what)};
+static mxArray* oc_repair_result(mio_mesh* out, const char* what) {
+    if (out == NULL)
+        mio_o_fail(what);
+    const char* names[] = {"mesh", "report_json"};
+    mxArray* v[] = {mio_o_wrap_mesh(out), mio_o_getbuffer(mio_repair_report_json, what)};
     return mio_o_struct(2, names, v);
 }
 
 /* split_non_manifold: see doc/split_non_manifold.md. Returns struct(mesh, report_json). */
-static mxArray *O_mio_split_non_manifold(const mxArray **a) {
+static mxArray* O_mio_split_non_manifold(const mxArray** a) {
     mio_split_non_manifold_opts opts;
     mio_split_non_manifold_opts_init(&opts);
     opts.vertices = mio_o_bool(a[1], "vertices");
@@ -210,7 +211,7 @@ static mxArray *O_mio_split_non_manifold(const mxArray **a) {
 }
 
 /* fill_holes: see doc/fill_holes.md. Returns struct(mesh, report_json). */
-static mxArray *O_mio_fill_holes(const mxArray **a) {
+static mxArray* O_mio_fill_holes(const mxArray** a) {
     mio_fill_holes_opts opts;
     mio_fill_holes_opts_init(&opts);
     opts.max_hole_edges = mio_o_int64(a[1], "max_hole_edges");
@@ -227,15 +228,16 @@ static mxArray *O_mio_fill_holes(const mxArray **a) {
 }
 
 /* fix_cell_orientation: see doc/fix_cell_orientation.md. Returns struct(mesh, report_json). */
-static mxArray *O_mio_fix_cell_orientation(const mxArray **a) {
+static mxArray* O_mio_fix_cell_orientation(const mxArray** a) {
     mio_fix_cell_orientation_opts opts;
     mio_fix_cell_orientation_opts_init(&opts);
     opts.types = mio_o_names(a[1], &opts.num_types, "types");
-    return oc_repair_result(mio_fix_cell_orientation(mio_o_mesh(a[0]), &opts), "fix_cell_orientation");
+    return oc_repair_result(mio_fix_cell_orientation(mio_o_mesh(a[0]), &opts),
+                            "fix_cell_orientation");
 }
 
 /* stitch: see doc/stitch.md. Returns struct(mesh, report_json). */
-static mxArray *O_mio_stitch(const mxArray **a) {
+static mxArray* O_mio_stitch(const mxArray** a) {
     mio_stitch_opts opts;
     mio_stitch_opts_init(&opts);
     opts.tolerance = mio_o_double(a[1], "tolerance");
@@ -246,8 +248,9 @@ static mxArray *O_mio_stitch(const mxArray **a) {
     return oc_repair_result(mio_stitch(mio_o_mesh(a[0]), &opts), "stitch");
 }
 
-/* remove_degenerate_faces: see doc/remove_degenerate_faces.md. Returns struct(mesh, report_json). */
-static mxArray *O_mio_remove_degenerate_faces(const mxArray **a) {
+/* remove_degenerate_faces: see doc/remove_degenerate_faces.md. Returns struct(mesh, report_json).
+ */
+static mxArray* O_mio_remove_degenerate_faces(const mxArray** a) {
     mio_remove_degenerate_faces_opts opts;
     mio_remove_degenerate_faces_opts_init(&opts);
     opts.needle_ratio = mio_o_double(a[1], "needle_ratio");
@@ -257,11 +260,13 @@ static mxArray *O_mio_remove_degenerate_faces(const mxArray **a) {
     opts.preserve_features = mio_o_bool(a[5], "preserve_features");
     opts.feature_angle = mio_o_double(a[6], "feature_angle");
     opts.record_parent_ids = mio_o_bool(a[7], "record_parent_ids");
-    return oc_repair_result(mio_remove_degenerate_faces(mio_o_mesh(a[0]), &opts), "remove_degenerate_faces");
+    return oc_repair_result(mio_remove_degenerate_faces(mio_o_mesh(a[0]), &opts),
+                            "remove_degenerate_faces");
 }
 
-/* resolve_self_intersections: see doc/resolve_self_intersections.md. Returns struct(mesh, report_json). */
-static mxArray *O_mio_resolve_self_intersections(const mxArray **a) {
+/* resolve_self_intersections: see doc/resolve_self_intersections.md. Returns struct(mesh,
+ * report_json). */
+static mxArray* O_mio_resolve_self_intersections(const mxArray** a) {
     mio_resolve_self_intersections_opts opts;
     mio_resolve_self_intersections_opts_init(&opts);
     opts.ring = mio_o_int(a[1], "ring");
@@ -270,11 +275,12 @@ static mxArray *O_mio_resolve_self_intersections(const mxArray **a) {
     opts.fill_value = mio_o_double(a[4], "fill_value");
     opts.region_for_new_cells = mio_o_string(a[5], "region_for_new_cells");
     opts.record_parent_ids = mio_o_bool(a[6], "record_parent_ids");
-    return oc_repair_result(mio_resolve_self_intersections(mio_o_mesh(a[0]), &opts), "resolve_self_intersections");
+    return oc_repair_result(mio_resolve_self_intersections(mio_o_mesh(a[0]), &opts),
+                            "resolve_self_intersections");
 }
 
 /* wrap: see doc/wrap.md. Returns struct(mesh, report_json). */
-static mxArray *O_mio_wrap(const mxArray **a) {
+static mxArray* O_mio_wrap(const mxArray** a) {
     mio_wrap_opts opts;
     mio_wrap_opts_init(&opts);
     opts.cell_size = mio_o_double(a[1], "cell_size");
@@ -287,7 +293,7 @@ static mxArray *O_mio_wrap(const mxArray **a) {
 }
 
 /* repair_ladder: see doc/repair.md. Returns struct(mesh, report_json). */
-static mxArray *O_mio_repair_ladder(const mxArray **a) {
+static mxArray* O_mio_repair_ladder(const mxArray** a) {
     mio_repair_ladder_opts opts;
     mio_repair_ladder_opts_init(&opts);
     opts.steps = mio_o_names(a[1], &opts.num_steps, "steps");
