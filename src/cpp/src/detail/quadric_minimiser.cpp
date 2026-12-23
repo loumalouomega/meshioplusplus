@@ -52,8 +52,7 @@ QuadricMinimum quadric_minimise(std::array<double, 9> A, const Vec3& rB, const V
             if (least == 3 || w[k] < w[least])
                 least = k;
         }
-        if (!(MaxStep > 0.0) || out.mRank == 0 ||
-            vec3_norm(vec3_sub(out.mPoint, rFrom)) <= MaxStep)
+        if (!(MaxStep > 0.0) || out.mRank == 0 || vec3_norm(vec3_sub(out.mPoint, rFrom)) <= MaxStep)
             return out;
         kept[least] = false;
     }

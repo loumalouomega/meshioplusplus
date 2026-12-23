@@ -298,8 +298,10 @@ TEST(RemeshVolume, WarpingImprovesTheWorstDihedralAngleOverAnUnwarpedCut) {
     RemeshVolumeOptions unwarped = warped;
     unwarped.mWarpFraction = 0.0;
 
-    const QualityReport qw = compute_quality(remesh_volume(sphere, warped, RemeshVolumeMethod::Cut).mMesh);
-    const QualityReport qu = compute_quality(remesh_volume(sphere, unwarped, RemeshVolumeMethod::Cut).mMesh);
+    const QualityReport qw =
+        compute_quality(remesh_volume(sphere, warped, RemeshVolumeMethod::Cut).mMesh);
+    const QualityReport qu =
+        compute_quality(remesh_volume(sphere, unwarped, RemeshVolumeMethod::Cut).mMesh);
 
     // A worst-case dihedral comparison: warping should not make the very
     // worst angle in the mesh worse, and in practice measurably improves it
