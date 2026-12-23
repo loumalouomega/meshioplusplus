@@ -37,6 +37,13 @@ using meshioplusplus::CleanOptions;
 using meshioplusplus::CleanResult;
 using meshioplusplus::Mesh;
 
+TEST(Clean, RefusesCellsThatNameMissingPoints) {
+    for (const std::int64_t bad : {std::int64_t{3}, std::int64_t{-1}}) {
+        const Mesh m = mt::make_mesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, "triangle", {{0, 1, bad}});
+        EXPECT_THROW(clean(m), std::invalid_argument);
+    }
+}
+
 TEST(Clean, WeldReducesPointCount) {
     // node 3 coincides with node 0
     Mesh m = mt::make_mesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 0}}, "triangle",

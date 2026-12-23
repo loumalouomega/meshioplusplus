@@ -111,10 +111,10 @@ struct UtgMeasure {
 // S = A W^-1 in place, for the wedge and the pyramid: out of line, so that the hot loops
 // over tetrahedra and hexahedra stay as small as they were.
 MIO_NOINLINE void utg_apply_ideal(const double (&rW)[3][3], double (&rS)[3][3]) {
-    for (int r = 0; r < 3; ++r) {
-        const double a0 = rS[r][0], a1 = rS[r][1], a2 = rS[r][2];
-        rS[r][1] = a0 * rW[0][1] + a1 * rW[1][1];
-        rS[r][2] = a0 * rW[0][2] + a1 * rW[1][2] + a2 * rW[2][2];
+    for (double(&r_row)[3] : rS) {
+        const double a0 = r_row[0], a1 = r_row[1], a2 = r_row[2];
+        r_row[1] = a0 * rW[0][1] + a1 * rW[1][1];
+        r_row[2] = a0 * rW[0][2] + a1 * rW[1][2] + a2 * rW[2][2];
     }
 }
 

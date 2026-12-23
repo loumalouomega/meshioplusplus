@@ -45,6 +45,7 @@
 #include "meshioplusplus/parallel.hpp"
 
 // Project includes (private, not installed)
+#include "../detail/always_inline.hpp"
 #include "../detail/bounding_box_utils.hpp"
 #include "../detail/slot_runs.hpp"
 #include "../detail/subset_gather.hpp"
@@ -124,6 +125,14 @@ struct CleanStaged {
     std::vector<std::uint64_t> mNode;  // cells + 1, each cell's first node in mFlat
 };
 
+/// The welded point of point @p Point; a cell can name one the mesh does not have.
+MIO_ALWAYS_INLINE std::int64_t clean_rep(const std::vector<std::int64_t>& rRep,
+                                         std::int64_t Point) {
+    if (static_cast<std::uint64_t>(Point) >= rRep.size())
+        throw std::invalid_argument("clean: a cell names a point the mesh does not have");
+    return rRep[static_cast<std::size_t>(Point)];
+}
+
 CleanStaged clean_stage_ragged(const Mesh::CellView& rCells,
                                const std::vector<std::int64_t>& rRep) {
     CleanStaged st;
@@ -157,13 +166,13 @@ CleanStaged clean_stage_ragged(const Mesh::CellView& rCells,
                 const auto face = rCells.Face(c, f);
                 st.mRow[st.mCell[c] + f] = pos;
                 for (std::size_t k = 0; k < face.second; ++k)
-                    st.mFlat[pos++] = rRep[static_cast<std::size_t>(face.first[k])];
+                    st.mFlat[pos++] = clean_rep(rRep, face.first[k]);
             }
         } else {
             st.mRow[c] = pos;
             const std::int64_t* row = rCells.Row(c);
             for (std::size_t k = 0; k < nnodes[c]; ++k)
-                st.mFlat[pos++] = rRep[static_cast<std::size_t>(row[k])];
+                st.mFlat[pos++] = clean_rep(rRep, row[k]);
         }
     });
     return st;
@@ -513,8 +522,7 @@ CleanResult clean(const Mesh& rMesh, const CleanOptions& rOpts) {
             parallel_for(nc, [&](std::size_t c) {
                 std::int64_t* row = rows.data() + c * npc;
                 for (std::size_t k = 0; k < npc; ++k)
-                    row[k] =
-                        weld_rep[static_cast<std::size_t>(detail::read_int(conn, c * npc + k))];
+                    row[k] = clean_rep(weld_rep, detail::read_int(conn, c * npc + k));
                 if (!rOpts.drop_degenerate)
                     return;
                 // degenerate: repeated corner node, or near-zero measure.

@@ -10,6 +10,16 @@ from meshioplusplus._clean import _clean_py
 from . import repair_meshes
 
 
+@pytest.mark.parametrize("bad", [3, -1])
+@pytest.mark.parametrize(
+    "run", [clean, lambda mesh: _clean_py(mesh, True, 0.0, True, True, True)]
+)
+def test_cells_that_name_missing_points_are_refused(run, bad):
+    mesh = meshioplusplus.Mesh(np.eye(3), [("triangle", np.array([[0, 1, bad]]))])
+    with pytest.raises(ValueError, match="does not have"):
+        run(mesh)
+
+
 def test_weld_reduces_point_count():
     # node 3 coincides with node 0
     pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 0]], float)

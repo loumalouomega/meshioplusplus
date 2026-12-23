@@ -188,8 +188,10 @@ RepairLadderResult repair_ladder(const Mesh& rMesh, const RepairLadderOptions& r
             std::string names;
             for (const char* p_name : kRldSteps)
                 names.append(names.empty() ? "" : ", ").append(p_name);
-            throw std::invalid_argument("meshio++: repair: unknown step '" + r_step +
-                                        "'; the steps are " + names);
+            throw std::invalid_argument(std::string("meshio++: repair: unknown step '")
+                                            .append(r_step)
+                                            .append("'; the steps are ")
+                                            .append(names));
         }
     RepairLadderResult out;
     out.mBefore = rld_diagnose(rMesh, rOptions);

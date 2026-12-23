@@ -104,6 +104,8 @@ def _clean_py(
             raise NotImplementedError(
                 "clean numpy fallback: ragged/polyhedron blocks are C++-core only"
             )
+        if data.size and not (0 <= data.min() and data.max() < n):
+            raise ValueError("clean: a cell names a point the mesh does not have")
         npc = data.shape[1]
         cc = min(_corner_count(cb.type, npc), npc)
         seen = set()

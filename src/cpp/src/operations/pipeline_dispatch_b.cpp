@@ -356,7 +356,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
                                             .append(": ")
                                             .append(r_s.mReason));
         for (const std::string& r_w : rR.mWarnings)
-            rReport.mWarnings.push_back(op + ": " + r_w);
+            rReport.mWarnings.push_back(std::string(op).append(": ").append(r_w));
     };
     if (op == "SplitNonManifold") {
         SplitNonManifoldOptions opts;

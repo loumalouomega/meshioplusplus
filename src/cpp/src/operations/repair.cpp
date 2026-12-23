@@ -705,7 +705,8 @@ RepairResult repair(const Mesh& rMesh, const RepairOptions& rOptions) {
                     cell_map[static_cast<std::size_t>(parent)] = static_cast<std::int64_t>(c);
             }
             NDArray cm = NDArray::Uninit(DType::Int64, {cell_map.size()});
-            std::memcpy(cm.Data(), cell_map.data(), cell_map.size() * sizeof(std::int64_t));
+            if (!cell_map.empty())
+                std::memcpy(cm.Data(), cell_map.data(), cell_map.size() * sizeof(std::int64_t));
             result.mCellMaps.push_back(std::move(cm));
             ++bi;
         }

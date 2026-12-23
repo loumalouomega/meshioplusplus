@@ -140139,7 +140139,9 @@ SubsetResult build_cell_subset(const Mesh& rMesh,
             if (drop_empty_blocks && kept.empty())
                 continue;
             NDArray ids = NDArray::Uninit(DType::Int64, {kept.size()});
-            std::memcpy(ids.As<std::int64_t>(), kept.data(), kept.size() * sizeof(std::int64_t));
+            if (!kept.empty())
+                std::memcpy(ids.As<std::int64_t>(), kept.data(),
+                            kept.size() * sizeof(std::int64_t));
             idblocks.push_back(std::move(ids));
         }
         out.AddCellData(rCellIdName, std::move(idblocks));
@@ -140152,7 +140154,8 @@ SubsetResult build_cell_subset(const Mesh& rMesh,
 
     // 7) index maps.
     res.mPointMap = NDArray::Uninit(DType::Int64, {n});
-    std::memcpy(res.mPointMap.As<std::int64_t>(), new_point.data(), n * sizeof(std::int64_t));
+    if (n > 0)
+        std::memcpy(res.mPointMap.As<std::int64_t>(), new_point.data(), n * sizeof(std::int64_t));
 
     b = 0;
     for (const auto cb : rMesh.CellRange()) {
@@ -274595,6 +274598,14 @@ struct CleanStaged {
     std::vector<std::uint64_t> mNode;  // cells + 1, each cell's first node in mFlat
 };
 
+/// The welded point of point @p Point; a cell can name one the mesh does not have.
+MIO_ALWAYS_INLINE std::int64_t clean_rep(const std::vector<std::int64_t>& rRep,
+                                         std::int64_t Point) {
+    if (static_cast<std::uint64_t>(Point) >= rRep.size())
+        throw std::invalid_argument("clean: a cell names a point the mesh does not have");
+    return rRep[static_cast<std::size_t>(Point)];
+}
+
 CleanStaged clean_stage_ragged(const Mesh::CellView& rCells,
                                const std::vector<std::int64_t>& rRep) {
     CleanStaged st;
@@ -274628,13 +274639,13 @@ CleanStaged clean_stage_ragged(const Mesh::CellView& rCells,
                 const auto face = rCells.Face(c, f);
                 st.mRow[st.mCell[c] + f] = pos;
                 for (std::size_t k = 0; k < face.second; ++k)
-                    st.mFlat[pos++] = rRep[static_cast<std::size_t>(face.first[k])];
+                    st.mFlat[pos++] = clean_rep(rRep, face.first[k]);
             }
         } else {
             st.mRow[c] = pos;
             const std::int64_t* row = rCells.Row(c);
             for (std::size_t k = 0; k < nnodes[c]; ++k)
-                st.mFlat[pos++] = rRep[static_cast<std::size_t>(row[k])];
+                st.mFlat[pos++] = clean_rep(rRep, row[k]);
         }
     });
     return st;
@@ -274984,8 +274995,7 @@ CleanResult clean(const Mesh& rMesh, const CleanOptions& rOpts) {
             parallel_for(nc, [&](std::size_t c) {
                 std::int64_t* row = rows.data() + c * npc;
                 for (std::size_t k = 0; k < npc; ++k)
-                    row[k] =
-                        weld_rep[static_cast<std::size_t>(detail::read_int(conn, c * npc + k))];
+                    row[k] = clean_rep(weld_rep, detail::read_int(conn, c * npc + k));
                 if (!rOpts.drop_degenerate)
                     return;
                 // degenerate: repeated corner node, or near-zero measure.
@@ -324190,7 +324200,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
                                             .append(": ")
                                             .append(r_s.mReason));
         for (const std::string& r_w : rR.mWarnings)
-            rReport.mWarnings.push_back(op + ": " + r_w);
+            rReport.mWarnings.push_back(std::string(op).append(": ").append(r_w));
     };
     if (op == "SplitNonManifold") {
         SplitNonManifoldOptions opts;
@@ -344931,7 +344941,8 @@ RepairResult repair(const Mesh& rMesh, const RepairOptions& rOptions) {
                     cell_map[static_cast<std::size_t>(parent)] = static_cast<std::int64_t>(c);
             }
             NDArray cm = NDArray::Uninit(DType::Int64, {cell_map.size()});
-            std::memcpy(cm.Data(), cell_map.data(), cell_map.size() * sizeof(std::int64_t));
+            if (!cell_map.empty())
+                std::memcpy(cm.Data(), cell_map.data(), cell_map.size() * sizeof(std::int64_t));
             result.mCellMaps.push_back(std::move(cm));
             ++bi;
         }
@@ -345249,8 +345260,10 @@ RepairLadderResult repair_ladder(const Mesh& rMesh, const RepairLadderOptions& r
             std::string names;
             for (const char* p_name : kRldSteps)
                 names.append(names.empty() ? "" : ", ").append(p_name);
-            throw std::invalid_argument("meshio++: repair: unknown step '" + r_step +
-                                        "'; the steps are " + names);
+            throw std::invalid_argument(std::string("meshio++: repair: unknown step '")
+                                            .append(r_step)
+                                            .append("'; the steps are ")
+                                            .append(names));
         }
     RepairLadderResult out;
     out.mBefore = rld_diagnose(rMesh, rOptions);
@@ -362514,10 +362527,10 @@ struct UtgMeasure {
 // S = A W^-1 in place, for the wedge and the pyramid: out of line, so that the hot loops
 // over tetrahedra and hexahedra stay as small as they were.
 MIO_NOINLINE void utg_apply_ideal(const double (&rW)[3][3], double (&rS)[3][3]) {
-    for (int r = 0; r < 3; ++r) {
-        const double a0 = rS[r][0], a1 = rS[r][1], a2 = rS[r][2];
-        rS[r][1] = a0 * rW[0][1] + a1 * rW[1][1];
-        rS[r][2] = a0 * rW[0][2] + a1 * rW[1][2] + a2 * rW[2][2];
+    for (double(&r_row)[3] : rS) {
+        const double a0 = r_row[0], a1 = r_row[1], a2 = r_row[2];
+        r_row[1] = a0 * rW[0][1] + a1 * rW[1][1];
+        r_row[2] = a0 * rW[0][2] + a1 * rW[1][2] + a2 * rW[2][2];
     }
 }
 
