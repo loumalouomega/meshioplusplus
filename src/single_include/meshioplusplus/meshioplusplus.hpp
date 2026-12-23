@@ -116187,6 +116187,18 @@ struct ImsFans {
     }
 };
 
+// Whether a triangle of the soup has an area. A flat one has no distance that is a
+// number everywhere, so a surface of them only is nothing to wrap.
+bool ims_has_area(const TriangleSoup& rSoup, double Diagonal) {
+    const double least = 1e-12 * Diagonal * Diagonal;
+    for (std::size_t t = 0; t < rSoup.NumTriangles(); ++t)
+        if (vec3_norm(GeometryUtils::TriangleNormal(
+                rSoup.mCorners[3 * t], rSoup.mCorners[3 * t + 1], rSoup.mCorners[3 * t + 2])) >
+            least)
+            return true;
+    return false;
+}
+
 // The triangles that meet where rHit is: one, those on an edge, or those at a corner.
 std::vector<std::int64_t> ims_faces_at(const OctreeSkin& rSkin, const ImsFans& rFans,
                                        const SurfaceProjection& rHit) {
@@ -117129,6 +117141,8 @@ double implicit_surface_rings(const ImplicitOptions& rOptions) {
 
 ImplicitSurface implicit_surface(const ImplicitInput& rInput, const ImplicitOptions& rOptions,
                                  const char* pPrefix) {
+    if (!ims_has_area(rInput.Skin().mSoup, rInput.Diagonal()))
+        return {};
     const double cell = rOptions.mCellSize, offset = rOptions.mOffset;
     const double radius = 0.5 * rOptions.mClose;
     const ImsLattice lattice = ims_lattice(rInput, rOptions, offset + radius, pPrefix);

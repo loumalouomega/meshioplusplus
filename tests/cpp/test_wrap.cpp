@@ -147,6 +147,25 @@ double wrt_farthest(const Mesh& rFrom, const Mesh& rTo) {
     return out;
 }
 
+TEST(Wrap, SurfaceWithoutAreaGivesNothing) {
+    rf::TriTable flat;
+    flat.mPoints = {{0, 0, 5}, {10, 0, 0}};
+    flat.mTriangles = {{0, 0, 1}};
+    const Mesh in = rf::to_mesh(flat);
+    for (const double offset : {0.0, 0.02}) {
+        WrapOptions o = wrt_cells(0.05);
+        o.mSharpEdges = o.mTransferData = true;
+        o.mOffset = offset;
+        o.mCloseGaps = 0.05;
+        const WrapResult r = wrap(in, o);
+        EXPECT_EQ(r.Count("num_faces"), 0);
+        EXPECT_FALSE(r.mWarnings.empty());
+    }
+    WrapOptions local = wrt_cells(0.05);
+    local.mLocal = true;
+    EXPECT_EQ(wrap(in, local).Count("num_faces_added"), 0);
+}
+
 TEST(Wrap, SharpEdgesReachTheCorners) {
     const Mesh cube = wrt_turned_cube();
     for (const double cell : {0.029, 0.05}) {

@@ -86,6 +86,7 @@ The counts are `num_points`, `num_faces`, `num_components`, `num_projected`, `nu
 - Sharp edges are rounded to the size of a cell unless `sharp_edges` is set, which can leave a few flat triangles beside an edge, and cut a corner off where the points on its edges would make triangles cross; [`remove_degenerate_faces`](./remove_degenerate_faces.md) takes most of them out.
 - Whether a point is inside is asked of the winding number, which needs faces that mostly agree about their side. A soup whose triangles face at random needs an `offset`.
 - An open sheet encloses nothing: without an `offset` the result is empty, with a warning.
+- A surface whose triangles are all flat has no area: the result is empty, with a warning.
 - A gap narrower than a cell can be closed, and a wall thinner than a cell can be lost.
 - The surface is manifold in its connectivity. Projection may bring two sheets close enough to touch; [`diagnose`](./diagnose.md) tells.
 
