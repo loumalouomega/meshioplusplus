@@ -2,7 +2,7 @@
 """Extract every warning literal into doc/warnings.md and a shrinking baseline.
 
 Implements roadmap 3.29: scans C++ (``mWarnings.push_back``,
-``rWarnings.push_back``, ``log::warn``) and Python (``warnings.warn``) for the
+``rWarnings.push_back``, or ``emplace_back``, ``log::warn``) and Python (``warnings.warn``) for the
 leading string literal up to its first format placeholder, matches each literal
 against ``tests/`` to find tests that check it, and writes:
 
@@ -27,7 +27,7 @@ BASELINE_OUT = ROOT / "tools" / "warnings_baseline.txt"
 _CPP_PATTERNS = (
     (
         "push_warning",
-        re.compile(r'\b[mr]Warnings\.push_back\(\s*"([^"\\]*(?:\\.[^"\\]*)*)'),
+        re.compile(r'\b[mr]Warnings\.(?:push|emplace)_back\(\s*"([^"\\]*(?:\\.[^"\\]*)*)'),
     ),
     ("log::warn", re.compile(r'\blog::warn\(\s*"([^"\\]*(?:\\.[^"\\]*)*)')),
 )
