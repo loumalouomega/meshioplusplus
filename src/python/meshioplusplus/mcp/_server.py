@@ -1279,9 +1279,16 @@ def _register_operations(server: FastMCP) -> None:
         output_format: Optional[str] = None,
         component: Optional[int] = None,
         record_parent_ids: bool = False,
+        method: str = "tetra",
+        gradient: Optional[str] = None,
     ) -> dict:
         """Contour a point_data scalar at one or more isovalues; the output
-        carries iso:value / iso:index cell data per contour."""
+        carries iso:value / iso:index cell data per contour. method="tetra"
+        (default) cuts marching tetrahedra; "dual" puts one vertex in each
+        cell the surface crosses, which gives well-shaped faces and keeps the
+        creases and corners of the field. gradient (dual only) names the
+        3-component point data of the field's gradient, else it is estimated.
+        See doc/isosurface.md."""
 
     @server.tool()
     @_forward(_tools.tool_grid)
@@ -1945,6 +1952,8 @@ def _register_operations(server: FastMCP) -> None:
         cap_flatness: float = 0.01,
         crossing_margin: float = 0.01,
         crossing_gap: float = 0.05,
+        hex_retries: int = 4,
+        hex_balance: str = "strong",
         post_adapt: bool = False,
         adapt_hmin: float = 0.0,
         adapt_hmax: float = 0.0,
@@ -1970,7 +1979,10 @@ def _register_operations(server: FastMCP) -> None:
         skin_grading='uniform' keeps the skin at one level (the stuffing angle
         guarantee). fill='all'/'inside'/'cover' chooses the castellated leaves.
         hex_grading='graded' grades the hexahedra with the octree (dual
-        transition schemes) instead of one grid at the skin's size.
+        transition schemes) instead of one grid at the skin's size;
+        hex_balance='weak' balances that octree across faces and edges only.
+        When a hexahedron's scaled Jacobian is under 0.2, hex_retries other
+        grids are tried and the best result kept (num_hex_retries).
         The tetrahedral output ends with a volume fix (volume_fix, default on):
         degenerate tetrahedra (volume under zero_volume_factor of the longest
         edge cubed) are collapsed, flat caps (cap_flatness) dropped or split,
@@ -4165,12 +4177,41 @@ def _register_operations(server: FastMCP) -> None:
         output_path: str,
         input_format: Optional[str] = None,
         output_format: Optional[str] = None,
+        max_size: float = 0.0,
+        min_angle: float = 0.0,
+        alpha: float = 0.0,
+        constraints: bool = False,
+        max_points: int = 1_000_000,
     ) -> dict:
         """The Delaunay triangulation of a file's points in the x, y plane:
         scattered xyz/pcd points turned into a terrain (each point keeps its
         z and point data). One counter-clockwise triangle block covering the
         convex hull; a point coinciding in x, y with an earlier one is left
-        out. Reports num_triangles, num_duplicates and num_boundary."""
+        out. constraints keeps the file's line cells as edges; alpha drops the
+        triangles of a larger circumradius; max_size and min_angle (degrees,
+        up to 60) add at most max_points points until no edge is longer and
+        no angle smaller, except where two constraints force it. Reports
+        num_triangles, num_duplicates, num_boundary, num_trimmed, num_unused,
+        num_constraint_edges, num_added, num_forced, num_unresolved,
+        least_angle, longest_edge and warnings. See doc/hull.md."""
+
+    @server.tool()
+    @_forward(_tools.tool_delaunay_3d)
+    def delaunay_3d(
+        input_path: str,
+        output_path: str,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+        alpha: float = 0.0,
+    ) -> dict:
+        """The Delaunay tetrahedra of a file's points: every point kept with
+        its data, one tetra block covering the convex hull, independent of the
+        order of the points; a point coinciding with an earlier one is in no
+        tetrahedron. alpha drops the tetrahedra of a larger circumradius, so a
+        point cloud gives a body. Reports num_tetrahedra, num_duplicates,
+        num_trimmed, num_unused, num_hull_facets, num_boundary_facets,
+        num_open_edges, num_non_manifold_edges, volume and warnings.
+        C++-core-only. See doc/hull.md."""
 
     @server.tool()
     @_forward(_tools.tool_geodesic_distance)
@@ -4817,6 +4858,7 @@ def _register_operations(server: FastMCP) -> None:
         max_cells: int = 50_000_000,
         face_array: str = "cad:face",
         post_optimize: bool = False,
+        strict_boundary: bool = False,
     ) -> dict:
         """Fill a closed, manifold, consistently oriented triangle surface
         (a mesh_cad_surface result, a boundary layer's cap) with tetrahedra
@@ -4833,13 +4875,15 @@ def _register_operations(server: FastMCP) -> None:
         optimize_steps the backend's volume optimisation passes; face_array
         (cad:face) is carried to the triangles; post_optimize runs
         optimize_volume on each region afterwards (worst-element objective,
-        the boundary and the points kept). backend "netgen" in a build
+        the boundary and the points kept); strict_boundary refuses a result
+        whose boundary triangles had to be divided. backend "netgen" in a build
         without it (the meshioplusplus-netgen package, or
         -DMESHIOPLUSPLUS_WITH_NETGEN in a source build) returns an error naming
         both. Reports num_tetrahedra, num_points,
         num_new_points, num_regions, num_boundary_triangles,
         boundary_preserved, hausdorff_to_surface, min_dihedral_deg,
-        max_dihedral_deg, volume, backend, warnings, netgen_available and
+        max_dihedral_deg, volume, backend, num_boundary_points_added,
+        boundary_subdivided, warnings, netgen_available and
         backends_available (every backend name besides auto)."""
 
     @server.tool()
@@ -5277,15 +5321,62 @@ def _register_operations(server: FastMCP) -> None:
         max_tets: int = 20000000,
         warp_fraction: float = 0.35,
         watertight_check: str = "warn",
+        method: str = "stuffing",
     ) -> dict:
         """Retetrahedralize a volume mesh (or closed surface) at a chosen
         resolution by isosurface stuffing -- the volumetric sibling of remesh.
         Give exactly one of resolution (nx, ny, nz) or cell_size. Like remesh,
         the output has NO correspondence to the input -- point_data/cell_data/
-        named regions are dropped, field_data is carried. warp_fraction (0-1,
-        default 0.35) trades boundary tet quality for a small, measured chance
-        of non-manifold boundary edges (reported as num_non_manifold_edges);
-        0 gives an exactly watertight but lower-quality boundary."""
+        named regions are dropped, field_data is carried. method="stuffing"
+        (default) warps the lattice onto the surface and fills the cut cells
+        from the stencils of Labelle and Shewchuk, so the boundary is closed
+        and manifold; "cut" gives the output of v21.3.0 and before, where
+        warp_fraction (0-1, 0.35) trades a chance of non-manifold boundary
+        edges for better boundary tetrahedra. Reports num_tets,
+        num_vertices_warped, num_warp_refused, num_non_manifold_edges,
+        min_dihedral, max_dihedral and warnings."""
+
+    @server.tool()
+    @_forward(_tools.tool_adapt_surface)
+    def adapt_surface(
+        input_path: str,
+        output_path: str,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+        hmin: float = 0.0,
+        hmax: float = 0.0,
+        hgrad: float = 1.3,
+        hausd: float = 0.0,
+        hausd_relative: bool = False,
+        size_array: Optional[str] = None,
+        sizing: str = "geometry",
+        min_angle: float = 30.0,
+        feature_angle: float = 30.0,
+        corner_angle: float = 30.0,
+        max_normal_deviation: float = 30.0,
+        preserve_boundary: bool = False,
+        preserve_features: bool = True,
+        max_iterations: int = 10,
+        material_arrays: Optional[List[str]] = None,
+        collapse: bool = True,
+        split: bool = True,
+        swap: bool = True,
+        smooth: bool = True,
+    ) -> dict:
+        """Remesh a surface (triangles, quadrilaterals or polygons in,
+        triangles out) into fewer, better-shaped triangles: each iteration
+        collapses edges shorter than 4/5 of the target size, splits those
+        longer than 4/3, swaps and smooths, never leaving the input by more
+        than hausd (default 1e-3 of the diagonal). sizing "geometry" (default)
+        takes the size from the curvature, up to hmax where flat; "input"
+        keeps the input's own resolution; size_array names a point field.
+        hgrad bounds how fast the size grows. Corners stay, ridge vertices
+        slide along their chain; material_arrays (cell data), regions and the
+        rim are kept. A last pass works towards min_angle degrees; what stays
+        under it is counted in num_below_min_angle. Reports the counts, the
+        edits, the refusals by guard, the angles, max_deviation, the areas,
+        timings and warnings. It bounds the distance, not self-intersection.
+        C++-core-only. See doc/adapt_surface.md."""
 
     @server.tool()
     @_forward(_tools.tool_adapt_volume)
@@ -5315,6 +5406,9 @@ def _register_operations(server: FastMCP) -> None:
         swap: bool = True,
         smooth: bool = True,
         boundary_sizing: str = "input",
+        insert_vertices: bool = False,
+        reconnect: bool = False,
+        improve_below: float = 0.0,
     ) -> dict:
         """Remesh a valid but over-refined tetrahedral mesh (typically
         octree_mesh's tet output) into fewer, better-shaped tetrahedra: each
@@ -5330,7 +5424,9 @@ def _register_operations(server: FastMCP) -> None:
         exact orientation tests and the quality floor quality_min.
         preserve_boundary freezes the boundary bit for bit; boundary_sizing
         "geometry" sizes the boundary by curvature (hmax where flat, as MMG
-        does) instead of keeping its resolution. Reports the counts
+        does) instead of keeping its resolution. insert_vertices and reconnect
+        finish with a pass over the cells under improve_below degrees (see
+        optimize_volume). Reports the counts
         before/after, the edits, the refusals by guard (num_rejected_by_*),
         the dihedral range, max_boundary_deviation (the symmetric Hausdorff
         distance to the input boundary), the volumes, region_volume_change and
@@ -5350,20 +5446,26 @@ def _register_operations(server: FastMCP) -> None:
         min_improvement: float = 1e-6,
         objective: str = "worst",
         max_ring_size: int = 7,
+        insert_vertices: bool = False,
+        reconnect: bool = False,
+        improve_below: float = 0.0,
     ) -> dict:
         """ODT-remesh a tetrahedral mesh: raise its worst element quality by
-        relocating vertices AND changing connectivity, predicate-free.
+        relocating vertices AND changing connectivity.
         objective="worst" (the default) raises the least dihedral angle and
         never lowers it -- guarded ODT relocation, 2-3 flips, edge removal and
         multi-face removal over rings of up to max_ring_size tets, and
         worst-cell smoothing; "energy" is the ODT energy with scaled-Jacobian
-        flips, which can lower it. Reports the flip counts, num_edge_removals,
+        flips, which can lower it. insert_vertices adds a point inside the
+        cavity of each cell under improve_below degrees (0: 25), and reconnect
+        re-tetrahedralizes that cavity without a point ("worst" only; reported
+        as num_inserted and num_reconnected). Reports the flip counts, num_edge_removals,
         num_multi_face_removals, num_worst_smoothed, and the least scaled
         Jacobian and dihedral angle (min_dihedral_before/after) in and out.
         The genuine "ODT remeshing" sibling of remesh_volume (which generates a
         fresh lattice mesh) and of smooth method="odt" (which only moves points
         on fixed connectivity). Tet-only and C++-core-only. The point set is
-        invariant, so point_data and named Point regions carry; cell_data and
+        invariant (inserted points are appended), so point_data and named Point regions carry; cell_data and
         Cell/Side regions are dropped. With preserve_boundary the boundary
         surface is exactly preserved."""
 

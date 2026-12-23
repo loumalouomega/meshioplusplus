@@ -44,7 +44,15 @@ from collections import OrderedDict
 
 import numpy as np
 
-from .. import GeometryGuard, GridArray, GridSpec, adapt, adapt_volume, agglomerate
+from .. import (
+    GeometryGuard,
+    GridArray,
+    GridSpec,
+    adapt,
+    adapt_surface,
+    adapt_volume,
+    agglomerate,
+)
 from .. import align_datums as _align_datums_op
 from .. import (
     annulus,
@@ -95,6 +103,7 @@ from .. import (
     decimate,
     decimate_volume,
     delaunay_2d,
+    delaunay_3d,
     detect,
     deviation,
     deviation_regions,
@@ -2588,6 +2597,8 @@ def tool_isosurface(
     output_format=None,
     component=None,
     record_parent_ids=False,
+    method="tetra",
+    gradient=None,
 ):
     """Contour a point_data scalar at one or more isovalues."""
     mesh = _load(input_path, input_format)
@@ -2597,6 +2608,8 @@ def tool_isosurface(
         isovalues,
         component=component,
         record_parent_ids=record_parent_ids,
+        method=method,
+        gradient=gradient,
     )
     return _result(_store(out, output_path, output_format), out)
 
@@ -3417,6 +3430,8 @@ def tool_octree_mesh(
     cap_flatness=0.01,
     crossing_margin=0.01,
     crossing_gap=0.05,
+    hex_retries=4,
+    hex_balance="strong",
     post_adapt=False,
     adapt_hmin=0.0,
     adapt_hmax=0.0,
@@ -5391,17 +5406,26 @@ def tool_convex_hull(
     )
 
 
-def tool_delaunay_2d(input_path, output_path, input_format=None, output_format=None):
+def tool_delaunay_2d(
+    input_path,
+    output_path,
+    input_format=None,
+    output_format=None,
+    max_size=0.0,
+    min_angle=0.0,
+    alpha=0.0,
+    constraints=False,
+    max_points=1_000_000,
+):
     """The Delaunay triangulation of a file's points in the x, y plane."""
-    mesh = _load(input_path, input_format)
-    out, report = delaunay_2d(mesh, return_report=True)
-    return _result(
-        _store(out, output_path, output_format),
-        out,
-        num_triangles=int(report["num_triangles"]),
-        num_duplicates=int(report["num_duplicates"]),
-        num_boundary=int(report["num_boundary"]),
-    )
+    return _run_op(delaunay_2d, locals())
+
+
+def tool_delaunay_3d(
+    input_path, output_path, input_format=None, output_format=None, alpha=0.0
+):
+    """The Delaunay tetrahedra of a file's points."""
+    return _run_op(delaunay_3d, locals())
 
 
 def tool_sequence_statistics(
@@ -6840,6 +6864,7 @@ def tool_remesh_volume(
     max_tets=20000000,
     warp_fraction=0.35,
     watertight_check="warn",
+    method="stuffing",
 ):
     """Retetrahedralize a volume mesh (or closed surface) at a chosen
     resolution by isosurface stuffing -- the volumetric sibling of `remesh`.
@@ -6861,14 +6886,48 @@ def tool_optimize_volume(
     min_improvement=1e-6,
     objective="worst",
     max_ring_size=7,
+    insert_vertices=False,
+    reconnect=False,
+    improve_below=0.0,
 ):
     """ODT-remesh a tetrahedral mesh: raise its least dihedral angle (objective
     "worst", never lowering it) or its ODT energy ("energy") by relocating
-    vertices AND changing connectivity, predicate-free. Tet-only and
+    vertices AND changing connectivity. Tet-only and
     C++-core-only (no pure-Python fallback). The point set is invariant, so
     point data and named Point regions carry; cell data and Cell/Side regions
     are dropped (a flip has no cell correspondence)."""
     return _run_op(optimize_volume, locals())
+
+
+def tool_adapt_surface(
+    input_path,
+    output_path,
+    input_format=None,
+    output_format=None,
+    hmin=0.0,
+    hmax=0.0,
+    hgrad=1.3,
+    hausd=0.0,
+    hausd_relative=False,
+    size_array=None,
+    sizing="geometry",
+    min_angle=30.0,
+    feature_angle=30.0,
+    corner_angle=30.0,
+    max_normal_deviation=30.0,
+    preserve_boundary=False,
+    preserve_features=True,
+    max_iterations=10,
+    material_arrays=None,
+    collapse=True,
+    split=True,
+    swap=True,
+    smooth=True,
+):
+    """Remesh a surface to a graded size field (collapse, split, swap, smooth)
+    while staying within hausd of it, keeping corners, ridges, materials,
+    regions and the rim. C++-core-only."""
+    return _run_op(adapt_surface, locals())
 
 
 def tool_adapt_volume(
@@ -6897,6 +6956,9 @@ def tool_adapt_volume(
     swap=True,
     smooth=True,
     boundary_sizing="input",
+    insert_vertices=False,
+    reconnect=False,
+    improve_below=0.0,
 ):
     """Remesh a tetrahedral mesh to a graded isotropic size field (collapse,
     split, swap, smooth) under a boundary Hausdorff bound, keeping corners,
@@ -7355,13 +7417,14 @@ def tool_tetrahedralize(
     max_cells=50_000_000,
     face_array="cad:face",
     post_optimize=False,
+    strict_boundary=False,
 ):
     """Fill a closed triangle surface with tetrahedra: its triangles kept
     (Netgen) or its boundary fitted (the native octree backend; auto takes
     Netgen when built in). Returns num_tetrahedra, num_points, num_new_points,
     num_regions, num_boundary_triangles, boundary_preserved,
     hausdorff_to_surface, min_dihedral_deg, max_dihedral_deg, volume,
-    backend and warnings alongside the mesh summary, netgen_available
+    backend, num_boundary_points_added, boundary_subdivided and warnings alongside the mesh summary, netgen_available
     (whether the Netgen backend is installed: the meshioplusplus-netgen
     package) and backends_available (every name backend takes besides auto:
     octree, netgen, and the installed tetgen and gmsh programs, run as
@@ -7380,6 +7443,7 @@ def tool_tetrahedralize(
         max_cells=max_cells,
         face_array=face_array,
         post_optimize=post_optimize,
+        strict_boundary=strict_boundary,
         return_report=True,
     )
     return _result(
@@ -9691,6 +9755,14 @@ TOOL_REGISTRY = OrderedDict(
             },
         ),
         (
+            "delaunay_3d",
+            {
+                "fn": tool_delaunay_3d,
+                "wraps": ("delaunay_3d",),
+                "gated": None,
+            },
+        ),
+        (
             "convert_coordinates",
             {
                 "fn": tool_convert_coordinates,
@@ -10043,6 +10115,10 @@ TOOL_REGISTRY = OrderedDict(
         (
             "optimize_volume",
             {"fn": tool_optimize_volume, "wraps": ("optimize_volume",), "gated": None},
+        ),
+        (
+            "adapt_surface",
+            {"fn": tool_adapt_surface, "wraps": ("adapt_surface",), "gated": None},
         ),
         (
             "adapt_volume",

@@ -1539,6 +1539,23 @@ def test_adapt_volume_tool(tmp_path):
     assert "num_rejected_by_link" in out and "region_volume_change" in out
     with pytest.raises(ValueError, match="quality_metric"):
         _tools.tool_adapt_volume(src, str(tmp_path / "x.vtu"), quality_metric="best")
+    more = _dump(
+        _tools.tool_adapt_volume(
+            src, str(tmp_path / "b.vtu"), hmax=0.4, insert_vertices=True, reconnect=True
+        )
+    )
+    assert more["num_inserted"] >= 0 and more["num_reconnected"] >= 0
+
+
+def test_adapt_surface_tool(tmp_path):
+    src = str(tmp_path / "ball.vtp")
+    meshioplusplus.write(src, meshioplusplus.uv_sphere(nu=32, nv=16))
+    out = _dump(_tools.tool_adapt_surface(src, str(tmp_path / "a.vtp"), hausd=0.01))
+    assert out["max_deviation"] <= out["hausd"]
+    assert out["min_angle_after"] > out["min_angle_before"]
+    assert "num_rejected_by_hausdorff" in out and "warnings" in out
+    with pytest.raises(ValueError, match="sizing"):
+        _tools.tool_adapt_surface(src, str(tmp_path / "x.vtp"), sizing="best")
 
 
 def test_select_writes_a_region(tmp_path):
@@ -2520,6 +2537,10 @@ def test_convex_hull_and_delaunay_tools(tmp_path):
     assert tri["num_triangles"] == 2 * 200 - tri["num_boundary"] - 2
     back = meshioplusplus.read(str(tmp_path / "t.vtu"))
     np.testing.assert_allclose(back.points, pts)
+    fine = _dump(_tools.tool_delaunay_2d(src, str(tmp_path / "f.vtu"), min_angle=20.0))
+    assert fine["least_angle"] >= 20.0 or fine["num_forced"] > 0
+    tets = _dump(_tools.tool_delaunay_3d(src, str(tmp_path / "d.vtu")))
+    assert tets["num_tetrahedra"] > 0 and tets["num_open_edges"] == 0
 
 
 def test_geodesic_distance_tool(tmp_path):
