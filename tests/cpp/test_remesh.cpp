@@ -32,7 +32,9 @@
 
 // Project includes
 #include "meshioplusplus/operations/remesh.hpp"
+#include "meshioplusplus/operations/sdf.hpp"
 #include "meshioplusplus/cell_type.hpp"
+#include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/operations/quality.hpp"
 #include "mesh_fixtures.hpp"
@@ -389,6 +391,64 @@ TEST(Remesh, AutoSubdivisionSplitsNeedles) {
                   detail::read_double(r.mMesh.Points(), i));
 }
 
+namespace {
+
+/// @p rM with its points as @p Type, @p Dim coordinates each.
+Mesh with_points(const Mesh& rM, DType Type, std::size_t Dim) {
+    Mesh out;
+    NDArray p = NDArray::Uninit(Type, {rM.NumPoints(), Dim});
+    for (std::size_t i = 0; i < rM.NumPoints(); ++i)
+        for (std::size_t k = 0; k < Dim; ++k)
+            detail::write_double(p, i * Dim + k, detail::read_double(rM.Points(), 3 * i + k));
+    out.AssignPoints(std::move(p));
+    out.AddCellBlock("triangle", detail::data_owned_copy(rM.Cells(0).Conn()));
+    return out;
+}
+
+}  // namespace
+
+// A binary STL reads as Float32, and its needles are split as a Float64
+// surface's are: the fixture's coordinates are exact in both types.
+TEST(Remesh, NeedlesAreSplitWhateverThePointType) {
+    const Mesh in = cube_with_capped_bottom(32);
+    for (std::size_t i = 0; i < 3 * in.NumPoints(); ++i) {
+        const double v = detail::read_double(in.Points(), i);
+        ASSERT_EQ(static_cast<double>(static_cast<float>(v)), v) << "not exact in float32";
+    }
+    RemeshOptions o;
+    o.mNumClusters = 3000;
+    o.mSubsampleRatio = 1.0;
+    const Mesh a = remesh(in, o).mMesh;
+    const Mesh b = remesh(with_points(in, DType::Float32, 3), o).mMesh;
+    EXPECT_LT(max_aspect(b), 10.0);
+    ASSERT_EQ(b.Cells(0).NumCells(), a.Cells(0).NumCells());
+    for (std::size_t i = 0; i < 3 * a.Cells(0).NumCells(); ++i)
+        ASSERT_EQ(detail::read_int(b.Cells(0).Conn(), i), detail::read_int(a.Cells(0).Conn(), i));
+}
+
+// Points of two coordinates, as either type: the same surface as with z = 0.
+TEST(Remesh, NeedlesOfAPlanarMeshAreSplit) {
+    std::vector<std::vector<double>> p;
+    std::vector<std::vector<std::int64_t>> f;
+    for (int i = 0; i <= 64; ++i)
+        p.push_back({i / 16.0, 0.0, 0.0});
+    p.push_back({0.0, 1.0, 0.0});
+    for (std::int64_t i = 0; i < 64; ++i)
+        f.push_back({i, i + 1, 65});
+    const Mesh in = mt::make_mesh(p, "triangle", f);
+    RemeshOptions o;
+    o.mNumClusters = 100;
+    o.mSubsampleRatio = 0.5;
+    const Mesh want = remesh(in, o).mMesh;
+    for (const DType type : {DType::Float64, DType::Float32}) {
+        const Mesh got = remesh(with_points(in, type, 2), o).mMesh;
+        ASSERT_EQ(got.Cells(0).NumCells(), want.Cells(0).NumCells());
+        for (std::size_t i = 0; i < 3 * want.Cells(0).NumCells(); ++i)
+            ASSERT_EQ(detail::read_int(got.Cells(0).Conn(), i),
+                      detail::read_int(want.Cells(0).Conn(), i));
+    }
+}
+
 TEST(Remesh, SubdivideZeroSkipsRefinement) {
     RemeshOptions o;
     o.mNumClusters = 10;
@@ -527,6 +587,43 @@ TEST(Remesh, QuadricMetricPreservesSharpCornersBetterThanIsotropic) {
     // ratio, which would be fragile to unrelated tie-break changes.
     EXPECT_LT(quad_dev, iso_dev * 0.7)
         << "quadric max deviation " << quad_dev << " vs isotropic " << iso_dev;
+}
+
+/// The cylinder of radius 1 and height 2 as a CAD kernel meshes it: 2 N
+/// triangles around, a fan of N on each cap.
+Mesh fanned_cylinder(int N) {
+    std::vector<std::vector<double>> p{{0.0, 0.0, 0.0}, {0.0, 0.0, 2.0}};
+    std::vector<std::vector<std::int64_t>> t;
+    for (int i = 0; i < N; ++i) {
+        const double a = 2.0 * 3.14159265358979 * i / N;
+        p.push_back({std::cos(a), std::sin(a), 0.0});
+        p.push_back({std::cos(a), std::sin(a), 2.0});
+        const std::int64_t lo = 2 + 2 * i, hi = lo + 1;
+        const std::int64_t next = 2 + 2 * ((i + 1) % N), up = next + 1;
+        t.push_back({lo, next, up});
+        t.push_back({lo, up, hi});
+        t.push_back({0, next, lo});
+        t.push_back({1, hi, up});
+    }
+    return mt::make_mesh(p, "triangle", t);
+}
+
+// A cluster's quadric hardly fixes the directions its planes nearly hold: the
+// plain solve put some vertices of this cylinder 0.6 of its size away.
+TEST(Remesh, QuadricVerticesStayWithinAClusterOfTheSurface) {
+    const Mesh in = fanned_cylinder(64);
+    for (const std::int64_t clusters : {500, 2000}) {
+        RemeshOptions o;
+        o.mNumClusters = clusters;
+        o.mMetric = RemeshMetric::Quadric;
+        const RemeshResult r = remesh(in, o);
+        const NDArray d = sample_distance(in, r.mMesh.Points());
+        double far = 0.0;
+        for (std::size_t i = 0; i < r.mMesh.NumPoints(); ++i)
+            far = std::max(far, std::fabs(detail::read_double(d, i)));
+        // The spacing of the clusters: sqrt(area / clusters).
+        EXPECT_LT(far, 0.1 * std::sqrt(6.0 * 3.14159265358979 / static_cast<double>(clusters)));
+    }
 }
 
 /// A Gaussian bump on a flat square: curvature is large near the centre and

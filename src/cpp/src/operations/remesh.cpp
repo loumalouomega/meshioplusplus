@@ -71,10 +71,14 @@
 #include "../detail/geometry_utils.hpp"
 #include "../detail/surface_rings.hpp"
 #include "../detail/math_utils.hpp"
+#include "../detail/quadric_minimiser.hpp"
+#include "../detail/typed_view.hpp"
 
 namespace meshioplusplus {
 
 namespace {
+
+using detail::Vec3;
 
 // Anonymous-namespace helpers are uniquely prefixed `remesh_` because the
 // amalgamation concatenates every operations TU into one translation unit.
@@ -687,9 +691,36 @@ inline void remesh_centroid_of(const double* pSgamma, double Srho, double pOut[3
     }
 }
 
+/// The step below which a direction of a cluster's quadric counts as fixed by
+/// its planes: 0.02 of the largest eigenvalue, the least two planes a crease of
+/// about 16 degrees makes (tan^2 of half the angle).
+constexpr double kRemeshQuadricRank = 0.02;
+
+/// The representative point of a `Quadric` cluster: the minimiser of its
+/// summed quadric nearest to the cluster's centroid. The quadric is moved to
+/// the centroid first, and a direction its planes hardly fix (a nearly flat
+/// cluster has two) keeps the centroid's coordinate, where a full solve would
+/// put the vertex far off the surface. @p MaxStep, when positive, bounds the
+/// distance from the centroid.
+inline void remesh_representative(const double* pQ, const double* pCentroid, double MaxStep,
+                                  double* pOut) {
+    const Vec3 c{pCentroid[0], pCentroid[1], pCentroid[2]};
+    const Vec3 b{-(pQ[0] * c[0] + pQ[1] * c[1] + pQ[2] * c[2] + pQ[3]),
+                 -(pQ[1] * c[0] + pQ[4] * c[1] + pQ[5] * c[2] + pQ[6]),
+                 -(pQ[2] * c[0] + pQ[5] * c[1] + pQ[7] * c[2] + pQ[8])};
+    const Vec3 at =
+        detail::quadric_minimise({pQ[0], pQ[1], pQ[2], pQ[1], pQ[4], pQ[5], pQ[2], pQ[5], pQ[7]}, b,
+                                 c, kRemeshQuadricRank, MaxStep)
+            .mPoint;
+    std::copy(at.begin(), at.end(), pOut);
+}
+
 /// Quadric error of a cluster whose combined quadric is `pQ`, evaluated at
 /// its own optimal point (`pCentroidFallback` used when that solve is
-/// ill-conditioned -- an exactly planar cluster, the expected case).
+/// ill-conditioned -- an exactly planar cluster, the expected case). Only the
+/// error at the point counts here, which is the same along a direction the
+/// planes hardly fix, so this keeps the plain solve: `remesh_representative`
+/// here took four times as long and gave no better a mesh.
 inline double remesh_quadric_badness(const double* pQ, const double* pCentroidFallback) {
     double pt[3];
     detail::decim_quadric_optimal_point(pQ, pCentroidFallback, pt);
@@ -1070,7 +1101,8 @@ std::int64_t remesh_renumber(std::vector<std::int64_t>& rClusters, std::int64_t 
 /// cannot be reused here). Isotropic mode's position is the area-weighted
 /// centroid; quadric mode's is `decim_quadric_optimal_point` of the summed
 /// per-cluster quadric, falling back to that same centroid.
-std::vector<double> remesh_final_positions(const std::vector<std::int64_t>& rClusters,
+std::vector<double> remesh_final_positions(const std::vector<double>& rXyz,
+                                           const std::vector<std::int64_t>& rClusters,
                                            const std::vector<double>& rArea,
                                            const std::vector<double>& rWeighted,
                                            const std::vector<double>& rVertexQuad,
@@ -1096,6 +1128,21 @@ std::vector<double> remesh_final_positions(const std::vector<std::int64_t>& rClu
                     rVertexQuad[i * 10 + static_cast<std::size_t>(k)];
     }
 
+    // Quadric mode keeps a vertex within its own cluster's reach of the
+    // centroid: the largest distance to one of its points.
+    std::vector<double> radius;
+    if (Metric == RemeshMetric::Quadric) {
+        radius.assign(n_clus, 0.0);
+        for (std::size_t i = 0; i < NumPoints; ++i) {
+            const std::size_t c = static_cast<std::size_t>(rClusters[i]);
+            double centroid[3];
+            remesh_centroid_of(sgamma.data() + c * 3, srho[c], centroid);
+            const double d[3] = {rXyz[i * 3] - centroid[0], rXyz[i * 3 + 1] - centroid[1],
+                                 rXyz[i * 3 + 2] - centroid[2]};
+            radius[c] = std::max(radius[c], std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+        }
+    }
+
     std::vector<double> out(n_clus * 3, 0.0);
     for (std::size_t c = 0; c < n_clus; ++c) {
         double centroid[3];
@@ -1107,10 +1154,12 @@ std::vector<double> remesh_final_positions(const std::vector<std::int64_t>& rClu
                 out[c * 3 + 2] = centroid[2];
                 break;
             case RemeshMetric::Quadric:
+                remesh_representative(quad.data() + c * 10, centroid, radius[c],
+                                      out.data() + c * 3);
+                break;
             case RemeshMetric::Anisotropic: {
-                // Both metrics place the dual vertex at their own quadric's
-                // optimal point -- Anisotropic's quadric already encodes the
-                // curvature-tensor shape, so no separate placement rule exists.
+                // Anisotropic's quadric already encodes the curvature-tensor
+                // shape, so its optimal point needs no separate placement rule.
                 double pt[3];
                 detail::decim_quadric_optimal_point(quad.data() + c * 10, centroid, pt);
                 out[c * 3] = pt[0];
@@ -1341,36 +1390,29 @@ std::vector<std::uint8_t> remesh_detect_nonmanifold_vertices(
 int remesh_split_long_triangles(Mesh& rWork, std::int64_t Clusters, std::int64_t MaxTriangles) {
     constexpr int kMaxRounds = 8;
     // Per triangle (block-major) its longest edge squared; with @p pArea, the
-    // surface's area too. Typed pointers over float64 points and int32 or
-    // int64 connectivity; false for any other type (nothing is split then).
-    const auto scan = [](const Mesh& rM, std::vector<double>& rLongest2, double* pArea) -> bool {
+    // surface's area too. Points and connectivity of any type (a binary STL's
+    // are float32) and points of two coordinates, through the typed views:
+    // detail::read_int's weak out-of-line copy would come from this file and
+    // shift every other row's instruction count (the linker keeps the first
+    // one it sees).
+    const auto scan = [](const Mesh& rM, std::vector<double>& rLongest2, double* pArea) {
         rLongest2.clear();
         std::size_t total = 0;
         for (std::size_t b = 0; b < rM.NumCellBlocks(); ++b)
             total += rM.Cells(b).NumCells();
         rLongest2.reserve(total);
-        const NDArray& pts = rM.Points();
-        if (pts.Dtype() != DType::Float64)
-            return false;
-        const double* x = pts.As<double>();
+        const bool padded = rM.PointDim() != 3;
+        const std::vector<double> flat = padded ? detail::surface_xyz(rM) : std::vector<double>{};
+        const detail::DoubleView typed(rM.Points());
+        const double* x = padded ? flat.data() : typed.Data();
         double area = 0.0;
         for (std::size_t b = 0; b < rM.NumCellBlocks(); ++b) {
             const auto cells = rM.Cells(b);
-            const NDArray& conn = cells.Conn();
-            // Only the 32- and 64-bit index types are scanned: another type
-            // would need detail::read_int, whose weak out-of-line copy then
-            // comes from this file and shifts every other row's instruction
-            // count (the linker keeps the first one it sees).
-            const std::int64_t* c64 =
-                conn.Dtype() == DType::Int64 ? conn.As<std::int64_t>() : nullptr;
-            const std::int32_t* c32 =
-                conn.Dtype() == DType::Int32 ? conn.As<std::int32_t>() : nullptr;
-            if (c64 == nullptr && c32 == nullptr)
-                return false;
+            const detail::Int64View conn(cells.Conn());
             for (std::size_t t = 0; t < cells.NumCells(); ++t) {
                 const double* q[3];
                 for (std::size_t k = 0; k < 3; ++k)
-                    q[k] = x + 3 * static_cast<std::size_t>(c64 ? c64[3 * t + k] : c32[3 * t + k]);
+                    q[k] = x + 3 * static_cast<std::size_t>(conn[3 * t + k]);
                 const double u[3] = {q[1][0] - q[0][0], q[1][1] - q[0][1], q[1][2] - q[0][2]};
                 const double v[3] = {q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]};
                 const double w[3] = {q[2][0] - q[1][0], q[2][1] - q[1][1], q[2][2] - q[1][2]};
@@ -1385,19 +1427,21 @@ int remesh_split_long_triangles(Mesh& rWork, std::int64_t Clusters, std::int64_t
         }
         if (pArea)
             *pArea = area;
-        return true;
     };
     std::vector<double> longest2;
     double area = 0.0;
-    if (!scan(rWork, longest2, &area) || !(area > 0.0) || Clusters <= 0)
+    if (Clusters <= 0)
+        return 0;
+    scan(rWork, longest2, &area);
+    if (!(area > 0.0))
         return 0;
     const double limit =
         0.5 * std::sqrt(2.0 * area / (std::sqrt(3.0) * static_cast<double>(Clusters)));
     const double limit2 = limit * limit;
     int rounds = 0;
     for (; rounds < kMaxRounds; ++rounds) {
-        if (rounds > 0 && !scan(rWork, longest2, nullptr))
-            break;
+        if (rounds > 0)
+            scan(rWork, longest2, nullptr);
         RefineOptions ro;
         ro.mLevels = 1;
         ro.mClosure = RefineClosure::RedGreen;
@@ -1414,6 +1458,14 @@ int remesh_split_long_triangles(Mesh& rWork, std::int64_t Clusters, std::int64_t
                 "spacing; splitting them further would pass the max_subdivide bound",
                 ro.mCells.size());
             break;
+        }
+        // The midpoints are taken in float64, or a float32 surface would be
+        // split at rounded places.
+        if (const NDArray& r_pts = rWork.Points(); r_pts.Dtype() != DType::Float64) {
+            const detail::DoubleView typed(r_pts);
+            NDArray wide = NDArray::Uninit(DType::Float64, r_pts.Shape());
+            std::copy_n(typed.Data(), r_pts.Size(), wide.As<double>());
+            rWork.AssignPoints(std::move(wide));
         }
         rWork = refine(rWork, ro).mMesh;
     }
@@ -1633,7 +1685,7 @@ RemeshResult remesh(const Mesh& rMesh, const RemeshOptions& rOptions) {
         std::count(final_bad.begin(), final_bad.end(), std::uint8_t{1});
 
     const std::vector<double> positions = remesh_final_positions(
-        clusters, area, weighted, vertex_quad, metric, n_clus, surf.mNumPoints);
+        surf.mXyz, clusters, area, weighted, vertex_quad, metric, n_clus, surf.mNumPoints);
     const std::vector<double> normals = remesh_cluster_normals(surf, clusters, n_clus);
     const std::vector<std::int64_t> faces = remesh_dual_faces(surf, clusters, positions, normals);
     const std::vector<std::int64_t> boundary_lines =
