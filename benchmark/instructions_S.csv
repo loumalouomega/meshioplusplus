@@ -173,12 +173,12 @@ offset_surface,10368,15748848
 thicken,10368,18885355
 remove_islands,10368,8775832
 tessellate,10368,189828632
-untangle,10368,217458870
+untangle,10368,225607931
 check_tetrahedra,10368,22425368
 morph,10368,64975484
 check_conformity,10368,140665997
-diagnose,10368,198829418
-diagnose_volume,10368,130690032
+diagnose,10368,198785724
+diagnose_volume,10368,130782202
 refine_patches,10368,11393620
 measure,10368,14232663
 auto_align,10368,25498708
@@ -211,3 +211,11 @@ merge_ragged,10368,36672564
 constrain_primitives,10368,1538446
 recognize_holes,10368,74709328
 fit_cad_iterate,10368,85885188
+fill_holes,10368,3014528
+fix_cell_orientation,10368,9241173
+remove_degenerate_faces,10368,2916017
+repair_ladder,10368,604554777
+resolve_self_intersections,10368,380849648
+split_non_manifold,10368,18395392
+stitch,10368,49479107
+wrap,10368,4384645814

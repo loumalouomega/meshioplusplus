@@ -38,6 +38,7 @@
 #include "meshioplusplus/parallel.hpp"
 
 // Project includes (private, not installed)
+#include "../detail/always_inline.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/fem_kernels.hpp"
 #include "../detail/quadratic_jacobian.hpp"
@@ -106,8 +107,18 @@ struct UtgMeasure {
     double mFrob2;  ///< |S|_F^2
 };
 
-inline void utg_shape_matrix(const std::vector<Vec3>& rX, const UtgCorner& rC, double InvScale,
-                             double rS[3][3]) {
+// S = A W^-1 in place, for the wedge and the pyramid: out of line, so that the hot loops
+// over tetrahedra and hexahedra stay as small as they were.
+MIO_NOINLINE void utg_apply_ideal(const double (&rW)[3][3], double pS[3][3]) {
+    for (int r = 0; r < 3; ++r) {
+        const double a0 = pS[r][0], a1 = pS[r][1], a2 = pS[r][2];
+        pS[r][1] = a0 * rW[0][1] + a1 * rW[1][1];
+        pS[r][2] = a0 * rW[0][2] + a1 * rW[1][2] + a2 * rW[2][2];
+    }
+}
+
+MIO_ALWAYS_INLINE void utg_shape_matrix(const std::vector<Vec3>& rX, const UtgCorner& rC,
+                                        double InvScale, double rS[3][3]) {
     const Vec3& p0 = rX[static_cast<std::size_t>(rC.mNodes[0])];
     const Vec3& p1 = rX[static_cast<std::size_t>(rC.mNodes[1])];
     const Vec3& p2 = rX[static_cast<std::size_t>(rC.mNodes[2])];
@@ -121,9 +132,9 @@ inline void utg_shape_matrix(const std::vector<Vec3>& rX, const UtgCorner& rC, d
     const double a02 = (p3[0] - p0[0]) * InvScale;
     const double a12 = (p3[1] - p0[1]) * InvScale;
     const double a22 = (p3[2] - p0[2]) * InvScale;
-    if (rC.mIdeal != UtgIdeal::Hex) {
-        const auto& w = kUtgWinv[static_cast<std::size_t>(rC.mIdeal)];
+    if (rC.mIdeal == UtgIdeal::Tet) {
         // W^-1 is upper triangular (w10 = w20 = w21 = 0), and w00 is 1.
+        constexpr const auto& w = kUtgWinv[0];
         rS[0][0] = a00;
         rS[1][0] = a10;
         rS[2][0] = a20;
@@ -143,10 +154,13 @@ inline void utg_shape_matrix(const std::vector<Vec3>& rX, const UtgCorner& rC, d
         rS[2][0] = a20;
         rS[2][1] = a21;
         rS[2][2] = a22;
+        if (rC.mIdeal != UtgIdeal::Hex)
+            utg_apply_ideal(kUtgWinv[static_cast<std::size_t>(rC.mIdeal)], rS);
     }
 }
 
-inline UtgMeasure utg_measure(const std::vector<Vec3>& rX, const UtgCorner& rC, double InvScale) {
+MIO_ALWAYS_INLINE UtgMeasure utg_measure(const std::vector<Vec3>& rX, const UtgCorner& rC,
+                                         double InvScale) {
     double s[3][3];
     utg_shape_matrix(rX, rC, InvScale, s);
     UtgMeasure m{};
@@ -175,10 +189,12 @@ inline double utg_det(const std::vector<Vec3>& rX, const UtgCorner& rC, double I
     const double e01 = p2[0] - p0[0], e11 = p2[1] - p0[1], e21 = p2[2] - p0[2];
     const double e02 = p3[0] - p0[0], e12 = p3[1] - p0[1], e22 = p3[2] - p0[2];
     const double det_a = detail::triple_product({e00, e01, e02}, {e10, e11, e12}, {e20, e21, e22});
+    if (rC.mIdeal == UtgIdeal::Tet)
+        return det_a * (InvScale3 * kUtgDetWinv[0]);
     return det_a * (InvScale3 * kUtgDetWinv[static_cast<std::size_t>(rC.mIdeal)]);
 }
 
-inline bool utg_corner_positive(const std::vector<Vec3>& rX, const UtgCorner& rC) {
+MIO_ALWAYS_INLINE bool utg_corner_positive(const std::vector<Vec3>& rX, const UtgCorner& rC) {
     const Vec3& p0 = rX[static_cast<std::size_t>(rC.mNodes[0])];
     const Vec3& p1 = rX[static_cast<std::size_t>(rC.mNodes[1])];
     const Vec3& p2 = rX[static_cast<std::size_t>(rC.mNodes[2])];
@@ -225,7 +241,7 @@ inline double utg_cbrt_pos(double X) {
     return y;
 }
 
-inline double utg_term(const UtgMeasure& rM, double Delta) {
+MIO_ALWAYS_INLINE double utg_term(const UtgMeasure& rM, double Delta) {
     const double h = 0.5 * (rM.mDet + std::sqrt(rM.mDet * rM.mDet + 4.0 * Delta * Delta));
     if (!(h > 0.0))
         return std::numeric_limits<double>::infinity();
@@ -282,8 +298,9 @@ bool utg_term_and_grad(const std::vector<Vec3>& rX, const UtgCorner& rC, double 
     return true;
 }
 
-// Count the quadratic solids whose map folds at a node.
-void utg_check_quadratic(const Mesh& rMesh, UntangleResult& rResult) {
+// The quadratic solids, and those of them whose map folds at a node.
+MIO_NOINLINE std::array<std::int64_t, 2> utg_check_quadratic(const Mesh& rMesh) {
+    std::array<std::int64_t, 2> count{0, 0};
     std::vector<Vec3> p;
     for (const auto cb : rMesh.CellRange()) {
         if (cb.IsRagged())
@@ -296,16 +313,17 @@ void utg_check_quadratic(const Mesh& rMesh, UntangleResult& rResult) {
         const detail::DoubleView xyz(rMesh.Points());
         const detail::Int64View conn(cb.Conn());
         const std::size_t dim = rMesh.PointDim();
-        rResult.mNumQuadraticChecked += static_cast<std::int64_t>(cb.NumCells());
+        count[0] += static_cast<std::int64_t>(cb.NumCells());
         p.assign(n, Vec3{0.0, 0.0, 0.0});
         for (std::size_t c = 0; c < cb.NumCells(); ++c) {
             for (std::size_t i = 0; i < n; ++i)
                 for (std::size_t k = 0; k < std::min<std::size_t>(dim, 3); ++k)
                     p[i][k] = xyz[static_cast<std::size_t>(conn[c * n + i]) * dim + k];
             if (!(solid.LeastJacobian(p) > 0.0))
-                ++rResult.mNumQuadraticInvalid;
+                ++count[1];
         }
     }
+    return count;
 }
 
 }  // namespace
@@ -406,12 +424,14 @@ UntangleResult untangle(const Mesh& rMesh, const UntangleOptions& rOptions) {
     }
     cell_first.push_back(static_cast<std::int64_t>(corners.size()));
     const std::size_t num_cells = cell_first.size() - 1;
-    UntangleResult result;
-    utg_check_quadratic(rMesh, result);
-    if (num_cells == 0 && result.mNumQuadraticChecked == 0)
+    const auto [num_quadratic, num_folded] = utg_check_quadratic(rMesh);
+    if (num_cells == 0 && num_quadratic == 0)
         throw std::invalid_argument(
             "untangle: the mesh has no tetrahedron or hexahedron, and no wedge or pyramid");
     if (num_cells == 0) {
+        UntangleResult result;
+        result.mNumQuadraticChecked = num_quadratic;
+        result.mNumQuadraticInvalid = num_folded;
         result.mMesh = detail::clone_mesh(rMesh);
         return result;
     }
@@ -557,6 +577,9 @@ UntangleResult untangle(const Mesh& rMesh, const UntangleOptions& rOptions) {
         rInverted = res.mInv;
         rMinQ = res.mMinQ;
     };
+    UntangleResult result;
+    result.mNumQuadraticChecked = num_quadratic;
+    result.mNumQuadraticInvalid = num_folded;
     count_and_quality(result.mNumInvertedBefore, result.mMinQualityBefore);
 
     // Every utg_term is non-negative, so backtracking against `Limit` (`f0`)

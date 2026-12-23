@@ -16,7 +16,7 @@ report["num_inverted_before"], report["num_inverted_after"], report["min_quality
 
 ## What it minimises
 
-The untangling and smoothing functional of Escobar, Rodríguez, Montenegro, Montero and González-Yuste ("Simultaneous untangling and smoothing of tetrahedral meshes", CMAME 192, 2003). Every corner simplex `c`, a tetrahedron itself or a corner of a hexahedron, wedge or pyramid with its three edges (Knupp's corner Jacobians; the apex of a pyramid, where four edges meet, counts as the four corners each triple of them makes), contributes
+The untangling and smoothing functional of Escobar, Rodríguez, Montenegro, Montero and González-Yuste ("Simultaneous untangling and smoothing of tetrahedral meshes", CMAME 192, 2003). Every corner simplex `c`, a tetrahedron itself or a corner of a hexahedron, wedge or pyramid with its three edges (Knupp's corner Jacobians; a pyramid counts by the corners of its base, since four edges meet at its apex), contributes
 
 ```
 |S|² / (3 h(det S)^(2/3)),      h(s) = (s + sqrt(s² + 4 δ²)) / 2
