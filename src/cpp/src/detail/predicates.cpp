@@ -583,6 +583,38 @@ Expansion exp_mul(const Expansion& rE, const Expansion& rF) {
     // The shorter one scaled by: one scaling per component of `rF`.
     return rE.size() < rF.size() ? pred_mul(rF, rE) : pred_mul(rE, rF);
 }
+Expansion exp_compress(const Expansion& rE) {
+    MESHIOPLUSPLUS_PRED_NO_CONTRACT
+    if (rE.size() < 2)
+        return rE;
+    // Down: each component absorbs the ones below it, what is left over goes on.
+    Expansion g(rE.size());
+    std::size_t bottom = rE.size() - 1;
+    double q = rE.back();
+    for (std::size_t i = rE.size() - 1; i-- > 0;) {
+        const double sum = q + rE[i];
+        const double rest = rE[i] - (sum - q);
+        if (rest != 0.0) {
+            g[bottom--] = sum;
+            q = rest;
+        } else {
+            q = sum;
+        }
+    }
+    g[bottom] = q;
+    // And up again, dropping the zeros.
+    Expansion out;
+    for (std::size_t i = bottom + 1; i < rE.size(); ++i) {
+        const double sum = g[i] + q;
+        const double rest = q - (sum - g[i]);
+        if (rest != 0.0)
+            out.push_back(rest);
+        q = sum;
+    }
+    if (q != 0.0)
+        out.push_back(q);
+    return out;
+}
 double exp_estimate(const Expansion& rE) {
     return pred_estimate(rE);
 }

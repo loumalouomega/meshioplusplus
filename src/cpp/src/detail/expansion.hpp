@@ -49,6 +49,9 @@ Expansion exp_sum(const Expansion& rE, const Expansion& rF);
 Expansion exp_sub(const Expansion& rE, const Expansion& rF);
 Expansion exp_scale(const Expansion& rE, double B);
 Expansion exp_mul(const Expansion& rE, const Expansion& rF);
+/// The same value in as few components as it takes, or nearly (Shewchuk's
+/// COMPRESS): products of products stay short.
+Expansion exp_compress(const Expansion& rE);
 /// The value rounded to a double; its sign is the exact sign.
 double exp_estimate(const Expansion& rE);
 /// The exact sign: -1, 0 or 1.

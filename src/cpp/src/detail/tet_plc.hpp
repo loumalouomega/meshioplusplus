@@ -1,0 +1,271 @@
+//  ██████   ██████ ██████████  █████████  █████   █████ █████    ███████
+// ░░██████ ██████ ░░███░░░░░█ ███░░░░░███░░███   ░░███ ░░███   ███░░░░░███      ███         ███
+//  ░███░█████░███  ░███  █ ░ ░███    ░░░  ░███    ░███  ░███  ███     ░░███    ░███        ░███
+//  ░███░░███ ░███  ░██████   ░░█████████  ░███████████  ░███ ░███      ░███ ███████████ ███████████
+//  ░███ ░░░  ░███  ░███░░█    ░░░░░░░░███ ░███░░░░░███  ░███ ░███      ░███░░░░░███░░░ ░░░░░███░░░
+//  ░███      ░███  ░███ ░   █ ███    ░███ ░███    ░███  ░███ ░░███     ███     ░███        ░███
+//  █████     █████ ██████████░░█████████  █████   █████ █████ ░░░███████░      ░░░         ░░░
+// ░░░░░     ░░░░░ ░░░░░░░░░░  ░░░░░░░░░  ░░░░░   ░░░░░ ░░░░░    ░░░░░░░
+//
+//
+//  License:         MIT License
+//                   SPDX-License-Identifier: MIT
+//                   meshio++ default license: LICENSE
+//
+//  Main authors:    Vicente Mataix Ferrandiz
+//
+//
+
+#pragma once
+
+/**
+ * @file detail/tet_plc.hpp
+ * @brief `TetPlc`: tetrahedra inside a triangle surface whose triangles they
+ * keep, by constrained Delaunay tetrahedralization.
+ *
+ * The method is that of L. Diazzi, D. Panozzo, A. Vaxman and M. Attene,
+ * "Constrained Delaunay Tetrahedrization: A Robust and Practical Approach"
+ * (ACM TOG 42(6), 2023), written from the paper, with the choices named here:
+ *
+ *  1. **Points.** The Delaunay tetrahedra of the surface's points (`Dt3d`).
+ *  2. **Edges.** An edge of the surface that is not an edge of the mesh is
+ *     split, at the power of two nearest its middle as seen from the input
+ *     point it starts at (so that edges meeting at a small angle are cut at
+ *     equal distances, J. Ruppert's concentric shells), until every piece is
+ *     one. A split point is held as `a + t (b - a)`, whose coordinates are
+ *     short floating-point expansions, so every predicate on it is exact.
+ *  3. **Triangles.** The cells a missing piece of a triangle passes through
+ *     are taken out, and the two halves of the hole filled by gift wrapping:
+ *     on each face goes the visible vertex with the empty sphere. With every
+ *     edge strongly Delaunay such a filling exists (J. R. Shewchuk), so the
+ *     quicker cavity re-triangulation, which can fail, is not used.
+ *  4. **Regions.** The triangles are walls; the components between them are
+ *     numbered, and the one outside dropped.
+ *  5. **Split points off the surface** (P.-L. George, H. Borouchaki and
+ *     E. Saltel, "Ultimate robustness in meshing an arbitrary polyhedron",
+ *     Int. J. Numer. Meth. Engng 58, 2003). A split point on an edge between
+ *     two triangles sees all of its star in each region, and so does every
+ *     point close enough to it on the inner side of both triangles: there it
+ *     goes, one copy per region, and the triangles are whole again.
+ *
+ * Ties between cospherical points are broken as in `Dt3d`, by the points'
+ * coordinates, so no decision depends on an address or a counter.
+ *
+ * A **core-private** header: nothing installed names it.
+ */
+
+// System includes
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+#include "meshioplusplus/detail/geometry.hpp"
+
+// Project includes (private, not installed)
+#include "expansion.hpp"
+
+namespace meshioplusplus {
+namespace detail {
+
+class TetPlc {
+public:
+    using Vertex = std::int32_t;
+    using Cell = std::int32_t;
+    /// A cell's vertices, `orient3d(v0, v1, v2, v3) > 0`.
+    using Tet = std::array<Vertex, 4>;
+    using Tri = std::array<Vertex, 3>;
+
+    static constexpr Vertex kInfinite = -1;
+    static constexpr std::int32_t kNone = -1;
+
+    /// What a run did.
+    struct Counts {
+        std::int64_t mMissingEdges = 0;      ///< surface edges the Delaunay mesh lacked
+        std::int64_t mEdgePoints = 0;        ///< points put on the surface's edges
+        std::int64_t mMissingTriangles = 0;  ///< triangles it lacked
+        std::int64_t mLargestHole = 0;       ///< the most cells taken out for one
+        std::int64_t mPointsMovedIn = 0;     ///< points inside in the place of edge points
+        std::int64_t mPointsLeft = 0;        ///< edge points that stay on it
+        std::int64_t mInteriorPoints = 0;
+        std::int64_t mRestarts = 0;  ///< builds started again with more edge points
+    };
+
+    /**
+     * @brief Steps 1 to 4 for the triangles @p rTriangles over @p rPoints.
+     * @throws std::runtime_error naming two triangles that cross, a point on
+     * a triangle it is not a corner of, or a step that could not finish.
+     */
+    void Build(const std::vector<Vec3>& rPoints,
+               const std::vector<std::array<std::int64_t, 3>>& rTriangles);
+
+    /// The number of components between the walls; component 0 is the outside.
+    std::int32_t NumComponents() const { return mNumComponents; }
+    /// The components on the two sides of a triangle: first the one its normal
+    /// points into.
+    std::array<std::int32_t, 2> Sides(std::size_t Triangle) const { return mSides[Triangle]; }
+
+    /**
+     * @brief Insert points inside the components, keeping every wall. A point
+     * outside, or on a vertex, is skipped. Call before `Finish`.
+     */
+    void InsertInterior(const std::vector<Vec3>& rPoints);
+
+    /**
+     * @brief Drop the outside and do step 5. Points that cannot move in stay,
+     * their triangles split (`Counts::mPointsLeft`).
+     * @throws std::runtime_error when the rounded points leave a tetrahedron
+     * that is not positive.
+     */
+    void Finish();
+
+    const Counts& GetCounts() const { return mCounts; }
+
+    /// The result: the input's points, then the added ones; the tetrahedra,
+    /// positively oriented in the usual sense, with their components; and the
+    /// surface's triangles as they are, each with the input triangle it is
+    /// (part of).
+    struct Result {
+        std::vector<Vec3> mPoints;
+        std::vector<std::array<std::int64_t, 4>> mTets;
+        std::vector<std::int32_t> mComponent;
+        std::vector<std::array<std::int64_t, 3>> mTriangles;
+        std::vector<std::int64_t> mParent;
+    };
+    Result Take() const;
+
+private:
+    static constexpr Vertex kFree = -2;
+
+    // A point on the segment between two input points, at `mT` of the way.
+    struct EdgePoint {
+        Vertex mA, mB;
+        double mT;
+        std::array<Expansion, 3> mX;
+    };
+    struct Segment {
+        Vertex mA, mB;
+        std::vector<std::pair<double, Vertex>> mChain;   // its points in order, ends included
+        std::array<std::int64_t, 2> mTriangles{-1, -1};  // two of its triangles, for messages
+    };
+
+    // --- points and predicates
+    std::vector<Vec3> mPoints;
+    std::vector<std::int32_t> mEdgePointOf;  // into mEdgePoints, or -1
+    std::vector<EdgePoint> mEdgePoints;
+    std::vector<std::int64_t> mInputOf;
+    std::vector<Vertex> mVertexOf;
+    double mMagnitude = 0.0;
+
+    Vertex AddVertex(const Vec3& rP, std::int64_t Input);
+    Vertex AddEdgePoint(Vertex A, Vertex B, double T);
+    bool Exact(Vertex V) const { return mEdgePointOf[static_cast<std::size_t>(V)] < 0; }
+    const double* At(Vertex V) const { return mPoints[static_cast<std::size_t>(V)].data(); }
+    std::array<Expansion, 3> Coordinates(Vertex V) const;
+    int Orient(Vertex A, Vertex B, Vertex C, Vertex D) const;
+    int InSphereSign(Vertex A, Vertex B, Vertex C, Vertex D, Vertex E) const;
+    bool Less(Vertex A, Vertex B) const;
+    /// Whether `E` is in the sphere of the positive `A B C D`, ties perturbed.
+    bool InSphere(const Tet& rV, Vertex E) const;
+
+    // --- cells
+    std::vector<Tet> mCells;
+    std::vector<std::int32_t> mLinks;  // 4 per cell: 4 * neighbour + its facet, or kNone
+    std::vector<std::int32_t> mWall;   // 4 per cell: the triangle on the facet, or kNone
+    std::vector<std::int32_t> mComponentOf;
+    std::vector<Cell> mFreeSlots;
+    std::vector<Cell> mVertexCell;
+    std::vector<std::uint32_t> mStamp;
+    std::uint32_t mRound = 0;
+    Cell mLast = 0;
+
+    static std::size_t Slot(Cell C, int K) {
+        return 4 * static_cast<std::size_t>(C) + static_cast<std::size_t>(K);
+    }
+    const Tet& V(Cell C) const { return mCells[static_cast<std::size_t>(C)]; }
+    bool Alive(Cell C) const { return V(C)[0] != kFree; }
+    int GhostSlot(Cell C) const;
+    int SlotOf(Cell C, Vertex A) const;
+    Tri Facet(Cell C, int K) const;
+    static Tri Key(Tri T);
+    static std::uint64_t EdgeKey(Vertex A, Vertex B);
+    void Kill(Cell C);
+
+    using Walls = std::map<Tri, std::int32_t>;
+    /// Put the cells @p rNew where @p rOld were: every facet of a new one is
+    /// that of another new one, of a neighbour of the hole, or in @p pWalls.
+    void Replace(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew,
+                 std::int32_t Component, const Walls* pWalls = nullptr);
+
+    std::vector<Cell> Star(Vertex A) const;
+    bool HasEdge(Vertex A, Vertex B) const;
+    /// The cell and slot of the facet with these corners, or kNone.
+    std::int32_t FindFacet(const Tri& rT) const;
+    /// The cells around the edge of `C` between two of its vertices.
+    void AroundEdge(Cell C, Vertex A, Vertex B, std::vector<Cell>& rOut) const;
+
+    Cell Locate(Vertex P) const;
+    bool Conflicts(Cell C, Vertex P) const;
+    /// Whether `B` lies on the segment from `A` to `C`, strictly between them.
+    bool Between(Vertex A, Vertex B, Vertex C) const;
+    /// Replace the cells in conflict with `P`, from `Seed` and not through a
+    /// wall, by the join of their facets with it. False, changing nothing,
+    /// when `P` lies on a wall.
+    bool InsertVertex(Vertex P, Cell Seed);
+
+    // --- the surface
+    std::vector<Tri> mTriangles;                             // as vertices; coincident ones once
+    std::vector<std::int64_t> mTriangleInput;                // one input triangle of each
+    std::vector<std::pair<std::int32_t, bool>> mTriangleOf;  // of an input one: which, flipped
+    std::vector<std::array<std::int32_t, 3>> mTriangleSegments;  // from corner k to k + 1
+    std::vector<Segment> mSegments;
+    std::unordered_map<std::uint64_t, std::int32_t> mSegmentOf;  // of a subsegment
+    std::vector<std::pair<Vertex, Vertex>> mLost;                // subsegments a change took out
+
+    bool mFlips = true;
+    void Build(const std::vector<Vec3>& rPoints,
+               const std::vector<std::array<std::int64_t, 3>>& rTriangles, bool Flips,
+               const std::vector<std::int32_t>& rExtra);
+    int mDbg = 0;
+    std::vector<std::int32_t> mOutOfReach;  // triangles whose hole could not be filled
+    static constexpr std::int64_t kMaxAttempts = 8;
+    void ReadTriangles(const std::vector<std::array<std::int64_t, 3>>& rTriangles);
+    void RecoverEdges();
+    bool FlipTo(Vertex A, Vertex B);
+    bool RingOf(Vertex P, Vertex Q, Vertex From, std::vector<Cell>& rRing,
+                std::vector<Vertex>& rLoop) const;
+    bool FillRing(const std::vector<Vertex>& rArc, Vertex P, Vertex Q,
+                  std::vector<Tet>& rMade) const;
+    void SplitSubsegment(Vertex A, Vertex B);
+    std::vector<Vertex> Outline(std::int32_t T) const;
+    std::vector<Tri> SplitTriangle(const std::vector<Vertex>& rOutline) const;
+    void RecoverTriangle(std::int32_t T);
+    void RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces);
+    bool GiftWrap(const std::vector<Tri>& rShell, const std::vector<Vertex>& rVertices,
+                  std::vector<Tet>& rOut) const;
+    bool Fits(const Tet& rTet, const std::vector<Tri>& rShell,
+              const std::vector<Vertex>& rVertices) const;
+    bool Pierces(Vertex P, Vertex Q, const Tri& rT) const;
+    bool Cross(Vertex P, Vertex Q, Vertex X, Vertex Y, const Tet& rTet) const;
+    void Classify();
+
+    std::int32_t mNumComponents = 0;
+    std::vector<std::array<std::int32_t, 2>> mSides;
+
+    std::vector<std::vector<Cell>> mEdgePointCells;  // of each edge point, from Finish on
+    bool MoveIn(Vertex S);
+    bool Loosen(Vertex S);
+    double PlaceInside(Vertex P, Vertex S, const std::vector<Tri>& rFaces, const Vec3& rInward);
+    static bool ClipEars(std::vector<Vertex> Polygon, std::vector<Tri>& rOut,
+                         const std::function<int(Vertex, Vertex, Vertex)>& rTurn);
+
+    Counts mCounts;
+};
+
+}  // namespace detail
+}  // namespace meshioplusplus

@@ -127,6 +127,9 @@ public:
     /// The cell across the facet opposite vertex slot @p Facet.
     Cell Neighbour(Cell C, int Facet) const { return static_cast<Cell>(Link(C, Facet) >> 2); }
 
+    /// The same with the facet through which that cell meets this one: `4 * cell + facet`.
+    std::uint32_t Across(Cell C, int Facet) const { return Link(C, Facet); }
+
     /// The kept tetrahedra as input points (`InputOf`), positively oriented in
     /// the usual sense (the last vertex on the side the first three turn
     /// counter-clockwise about), each written from its least index, sorted: an
