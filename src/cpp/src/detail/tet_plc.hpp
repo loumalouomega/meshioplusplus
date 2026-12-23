@@ -159,6 +159,7 @@ private:
     std::vector<std::int32_t> mEdgePointOf;  // into mEdgePoints, or -1
     std::vector<EdgePoint> mEdgePoints;
     std::vector<std::int64_t> mInputOf;
+    std::vector<std::int64_t> mRank;  // of an input point; -1 for another
     std::vector<Vertex> mVertexOf;
     double mMagnitude = 0.0;
 
@@ -244,7 +245,10 @@ private:
     static constexpr int kMaxDepth = 2;
     bool FlipTo(Vertex A, Vertex B, int Depth);
     bool RemoveEdge(Cell C, Vertex P, Vertex Q, Vertex A, Vertex B, int Depth);
-    bool FlipIn(Vertex A, Vertex B, int Depth);
+    bool FlipBetween(Vertex A, Vertex B, int Depth, bool Points);
+    bool SwapDiagonal(Cell C, Vertex P, Vertex Q, Vertex A);
+    void Forget(std::size_t Keep);
+    bool FlipIn(Vertex A, Vertex B, int Depth, bool Points);
     bool FlipIn(const Tri& rT);
     bool RingOf(Vertex P, Vertex Q, Vertex From, std::vector<Cell>& rRing,
                 std::vector<Vertex>& rLoop, int& rTurn) const;
@@ -272,7 +276,8 @@ private:
     double Worst(const std::vector<Tet>& rCells) const;
     double Worst(const std::vector<Cell>& rCells) const;
     bool FlipAway(Cell C, double Below);
-    double PlaceInside(Vertex P, Vertex S, const std::vector<Tri>& rFaces, const Vec3& rInward);
+    double PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& rFaces,
+                       const Vec3& rInward);
     static bool ClipEars(std::vector<Vertex> Polygon, std::vector<Tri>& rOut,
                          const std::function<int(Vertex, Vertex, Vertex)>& rTurn);
 

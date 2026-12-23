@@ -94,8 +94,13 @@ public:
      * Vertex ids are the kernel's own, in insertion order: `VertexOf` maps an
      * input point to its vertex. Of coincident points the first stays; the
      * others map to its vertex and are counted by `NumDuplicates`.
+     *
+     * @param rRanks one distinct number per point, the order that decides
+     * between cospherical points in place of the coordinates': of four on a
+     * circle, the greatest has the diagonal pass it by. Empty for the
+     * coordinates' order.
      */
-    bool Build(const std::vector<Vec3>& rPoints);
+    bool Build(const std::vector<Vec3>& rPoints, const std::vector<std::int64_t>& rRanks = {});
 
     /**
      * @brief Insert one more point after `Build`: its vertex id, or the id of
@@ -195,6 +200,8 @@ private:
         return -1;
     }
     bool Conflicts(Cell C, const Vec3& rP) const;
+    std::vector<std::int64_t> mRank;  // of each vertex; empty: the coordinates decide
+    std::int64_t mNewRank = 0;        // of the point being inserted
     bool ConflictsFinite(Cell C, const Vec3& rP) const;
     Cell NewCell(const Tet& rVertices);
     bool Start(const std::vector<Vec3>& rPoints, const std::vector<std::int64_t>& rOrder,

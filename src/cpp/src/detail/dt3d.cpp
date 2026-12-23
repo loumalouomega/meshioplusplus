@@ -119,13 +119,16 @@ bool dt3d_collinear(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
 /// the four with `e` in its place. The greatest point has the largest
 /// infinitesimal, so the first cofactor that is not zero, from the greatest
 /// point down, is the sign. `e`'s own never is, so the scan ends.
-bool dt3d_in_sphere(const std::array<const double*, 4>& rV, const double* pE) {
+bool dt3d_in_sphere(const std::array<const double*, 4>& rV, const double* pE,
+                    const std::array<std::int64_t, 5>* pRanks = nullptr) {
     const double s = insphere(rV[0], rV[1], rV[2], rV[3], pE);
     if (s != 0.0)
         return s > 0.0;
     std::array<int, 5> by_rank{0, 1, 2, 3, 4};
     const auto at = [&](int K) { return K == 4 ? pE : rV[static_cast<std::size_t>(K)]; };
     std::sort(by_rank.begin(), by_rank.end(), [&](int A, int B) {
+        if (pRanks)
+            return (*pRanks)[static_cast<std::size_t>(B)] < (*pRanks)[static_cast<std::size_t>(A)];
         return std::lexicographical_compare(at(B), at(B) + 3, at(A), at(A) + 3);
     });
     for (const int k : by_rank) {
@@ -151,9 +154,14 @@ void Dt3d::Join(Cell A, int FacetA, Cell B, int FacetB) {
 
 bool Dt3d::ConflictsFinite(Cell C, const Vec3& rP) const {
     const Tet& v = mCells[static_cast<std::size_t>(C)];
-    return dt3d_in_sphere(
-        {Point(v[0]).data(), Point(v[1]).data(), Point(v[2]).data(), Point(v[3]).data()},
-        rP.data());
+    const std::array<const double*, 4> x{Point(v[0]).data(), Point(v[1]).data(), Point(v[2]).data(),
+                                         Point(v[3]).data()};
+    if (mRank.empty())
+        return dt3d_in_sphere(x, rP.data());
+    std::array<std::int64_t, 5> ranks{0, 0, 0, 0, mNewRank};
+    for (std::size_t k = 0; k < 4; ++k)
+        ranks[k] = mRank[static_cast<std::size_t>(v[k])];
+    return dt3d_in_sphere(x, rP.data(), &ranks);
 }
 
 bool Dt3d::Conflicts(Cell C, const Vec3& rP) const {
@@ -269,7 +277,7 @@ bool Dt3d::Start(const std::vector<Vec3>& rPoints, const std::vector<std::int64_
     return true;
 }
 
-bool Dt3d::Build(const std::vector<Vec3>& rPoints) {
+bool Dt3d::Build(const std::vector<Vec3>& rPoints, const std::vector<std::int64_t>& rRanks) {
     *this = Dt3d();
     const std::size_t n = rPoints.size();
     if (n < 4)
@@ -290,11 +298,18 @@ bool Dt3d::Build(const std::vector<Vec3>& rPoints) {
     mVertexOf.assign(n, kNone);
     for (std::size_t k = 0; k < 4; ++k)
         mVertexOf[static_cast<std::size_t>(first[k])] = static_cast<Vertex>(k);
+    if (!rRanks.empty()) {
+        mRank.reserve(n);
+        for (const std::int64_t i : first)
+            mRank.push_back(rRanks[static_cast<std::size_t>(i)]);
+    }
     for (const std::int64_t i : order) {
         Vertex& r_v = mVertexOf[static_cast<std::size_t>(i)];
         if (r_v != kNone)
             continue;
         const auto fresh = static_cast<Vertex>(mPoints.size());
+        if (!rRanks.empty())
+            mNewRank = rRanks[static_cast<std::size_t>(i)];
         r_v = Insert(rPoints[static_cast<std::size_t>(i)]);
         // The first of coincident points in the input's order stands for them.
         std::int64_t& r_input = mInputOf[static_cast<std::size_t>(r_v)];
@@ -433,6 +448,8 @@ Dt3d::Vertex Dt3d::Insert(const Vec3& rPoint) {
         return at;
     OpenHole(seed, rPoint);
     const Vertex v = AddVertex(rPoint, -1);
+    if (!mRank.empty())
+        mRank.push_back(mNewRank);
     FillHole(v);
     return v;
 }
