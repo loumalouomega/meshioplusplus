@@ -96,6 +96,7 @@ extern SEXP R_mio_extract_skin(SEXP, SEXP);
 extern SEXP R_mio_attach_quality(SEXP);
 extern SEXP R_mio_quality_counts(SEXP);
 extern SEXP R_mio_transform(SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_clean(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_smooth(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_optimize_volume(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -161,6 +162,7 @@ extern SEXP R_mio_filter_points(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_subsample_points(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_locate_points(SEXP, SEXP, SEXP);
 extern SEXP R_mio_check_quality(SEXP, SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_repair(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_shrinkwrap(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_sobolev_deform(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -227,7 +229,7 @@ extern SEXP R_mio_metric_from_hessian(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_error_size(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_check_conformity(SEXP, SEXP, SEXP);
 extern SEXP R_mio_check_tetrahedra(SEXP, SEXP);
-// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
+// NOLINTBEGIN(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_split_non_manifold(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_fill_holes(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_fix_cell_orientation(SEXP, SEXP);
@@ -238,6 +240,7 @@ extern SEXP R_mio_wrap(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_repair_ladder(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                                 SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_diagnose(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTEND(readability-identifier-naming)
 extern SEXP R_mio_extrude(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_revolve(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_mirror(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);

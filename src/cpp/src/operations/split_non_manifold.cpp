@@ -45,9 +45,9 @@ using detail::Vec3;
 
 // One face on a non-manifold edge.
 struct SnmFace {
-    std::int64_t mSlot;  // of the topology: the use of the edge
-    bool mForward;       // walks it from the lower to the higher point id
-    Vec3 mApex;          // the face's corner farthest from the edge's line
+    std::int64_t mSlot = 0;  // of the topology: the use of the edge
+    bool mForward = false;   // walks it from the lower to the higher point id
+    Vec3 mApex{};            // the face's corner farthest from the edge's line
     double mAngle = 0.0;
 };
 

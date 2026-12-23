@@ -132,22 +132,22 @@ inline RefDual quadratic_shape(const QuadraticSolid& rSolid, std::size_t I, cons
     }
     // The wedges: a triangle's functions times a line's.
     const RefDual rest = 1.0 + -1.0 * (x[0] + x[1]);
-    const std::vector<RefDual> l{rest, x[0], x[1]};
+    const std::vector<RefDual> tri{rest, x[0], x[1]};
     const std::vector<double> node{1.0 - at[0] - at[1], at[0], at[1]};
     if (rSolid.mType == CellType::Wedge18)
-        return simplex(l, node) * line(x[2], at[2]);
+        return simplex(tri, node) * line(x[2], at[2]);
     RefDual linear{0.0, {}};
     bool corner = false;
     for (std::size_t k = 0; k < 3; ++k)
         if (node[k] == 1.0) {
-            linear = l[k];
+            linear = tri[k];
             corner = true;
         }
     if (!corner)
-        return simplex(l, node) * half(x[2], at[2]);
+        return simplex(tri, node) * half(x[2], at[2]);
     if (at[2] == 0.0)
         return linear * line(x[2], 0.0);
-    return simplex(l, node) * half(x[2], at[2]) + -0.5 * (linear * line(x[2], 0.0));
+    return simplex(tri, node) * half(x[2], at[2]) + -0.5 * (linear * line(x[2], 0.0));
 }
 
 /// The solid of @p Type; no nodes when it is not a quadratic one that this knows.

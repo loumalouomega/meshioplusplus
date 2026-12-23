@@ -47,7 +47,7 @@ template <class TOpts, class TInit>
 TOpts capi_repair_opts(const TOpts* pOpts, TInit Init) {
     if (pOpts)
         return *pOpts;
-    TOpts out;
+    TOpts out{};
     Init(&out);
     return out;
 }

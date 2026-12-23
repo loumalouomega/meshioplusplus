@@ -72,7 +72,7 @@ RepairStepResult fix_cell_orientation(const Mesh& rMesh,
     for (const auto cb : rMesh.CellRange()) {
         const std::size_t block = b++, nc = cb.NumCells(), base = state.size();
         state.resize(base + nc, kFcoGood);
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const std::string name = "block " + std::to_string(block) + " ('" + type + "')";
         if (nc == 0)
             continue;

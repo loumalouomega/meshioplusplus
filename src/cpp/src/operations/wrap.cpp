@@ -183,7 +183,7 @@ void wrp_project(const detail::DistanceQuery& rQuery, const std::vector<WrpTri>&
     const auto fits = [&](std::size_t P, const Vec3& rTo) {
         for (std::int64_t i = start[P]; i < start[P + 1]; ++i) {
             const auto t = static_cast<std::size_t>(around[static_cast<std::size_t>(i)]);
-            std::array<Vec3, 3> c;
+            std::array<Vec3, 3> c{};
             for (std::size_t k = 0; k < 3; ++k) {
                 const auto q = static_cast<std::size_t>(rTris[t][k]);
                 c[k] = q == P ? rTo : rPoints[q];
@@ -337,10 +337,10 @@ WrapResult wrap(const Mesh& rMesh, const WrapOptions& rOptions) {
     out.mCounts.emplace_back("num_lattice_cells", static_cast<std::int64_t>(lattice.mTets.size()));
     out.mDefectsRemain = points.empty();
     if (points.empty())
-        out.mWarnings.push_back(
+        out.mWarnings.emplace_back(
             "the surface encloses nothing at this isovalue; give an offset to wrap an open sheet");
     if (offset > 0.0 && offset < cell)
-        out.mWarnings.push_back(
+        out.mWarnings.emplace_back(
             "the offset is smaller than cell_size: thin parts of the wrap can be missed");
 
     NDArray xyz(DType::Float64, {points.size(), std::size_t{3}});

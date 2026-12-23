@@ -562,6 +562,7 @@ RepairResult repair(const Mesh& rMesh, const RepairOptions& rOptions) {
                 detail::BoundingBoxUtils::Diagonal(detail::BoundingBoxUtils::FromPoints(xyz));
             const auto wide = [&](const RepairHole& rHole) {
                 std::vector<Vec3> rim;
+                rim.reserve(rHole.mLoop.size());
                 for (const std::int64_t v : rHole.mLoop)
                     rim.push_back(xyz[static_cast<std::size_t>(v)]);
                 return detail::BoundingBoxUtils::Diagonal(

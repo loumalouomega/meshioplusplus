@@ -228,9 +228,8 @@ CleanResult clean(const Mesh& rMesh, const CleanOptions& rOpts) {
         throw std::invalid_argument("clean: degenerate_area must not be NaN");
     const bool merge_mean = rOpts.point_data_merge == "mean";
     if (!merge_mean && rOpts.point_data_merge != "first")
-        throw std::invalid_argument(
-            "clean: point_data_merge must be \"first\" or \"mean\", not \"" +
-            rOpts.point_data_merge + "\"");
+        throw std::invalid_argument(R"(clean: point_data_merge must be "first" or "mean", not ")" +
+                                    rOpts.point_data_merge + "\"");
     const double eps = 1e-14;
     // The caller's own limit on a measure; without one the built-in rules apply.
     const bool own_limit = rOpts.degenerate_area >= 0.0;

@@ -168,10 +168,10 @@ std::vector<std::string> repair_ladder_default_steps(const RepairLadderOptions& 
         "clean",          "split_non_manifold",     "orient", "stitch", "fill_holes",
         "orient_outward", "remove_degenerate_faces"};
     if (rOptions.mResolveSelfIntersections)
-        out.push_back("resolve_self_intersections");
+        out.emplace_back("resolve_self_intersections");
     if (rOptions.mRemoveIslands)
-        out.push_back("remove_islands");
-    out.push_back("remove_orphans");
+        out.emplace_back("remove_islands");
+    out.emplace_back("remove_orphans");
     return out;
 }
 
@@ -187,7 +187,7 @@ RepairLadderResult repair_ladder(const Mesh& rMesh, const RepairLadderOptions& r
         if (std::find(kRldSteps.begin(), kRldSteps.end(), r_step) == kRldSteps.end()) {
             std::string names;
             for (const char* p_name : kRldSteps)
-                names += std::string(names.empty() ? "" : ", ") + p_name;
+                names.append(names.empty() ? "" : ", ").append(p_name);
             throw std::invalid_argument("meshio++: repair: unknown step '" + r_step +
                                         "'; the steps are " + names);
         }

@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <numbers>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -344,11 +345,16 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
     // skipped or warned about joins the pipeline's warnings.
     const auto repair_done = [&](const RepairStepReport& rR) {
         std::vector<std::pair<std::string, double>> counters;
+        counters.reserve(rR.mCounts.size());
         for (const auto& [name, value] : rR.mCounts)
             counters.emplace_back(pipe_b_counter_name(name), static_cast<double>(value));
         pipe_push_step(rReport, rStep, std::move(counters));
         for (const RepairSkipped& r_s : rR.mSkipped)
-            rReport.mWarnings.push_back(op + ": skipped " + r_s.mWhat + ": " + r_s.mReason);
+            rReport.mWarnings.push_back(std::string(op)
+                                            .append(": skipped ")
+                                            .append(r_s.mWhat)
+                                            .append(": ")
+                                            .append(r_s.mReason));
         for (const std::string& r_w : rR.mWarnings)
             rReport.mWarnings.push_back(op + ": " + r_w);
     };
@@ -368,7 +374,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mRelative = pipe_flag(rStep, "Relative", true);
         opts.mFillStyle = repair_fill_style_from_name(pipe_text(rStep, "FillStyle", "curved"));
         opts.mRefine = pipe_flag(rStep, "Refine", true);
-        opts.mDensity = pipe_number(rStep, "Density", 1.4142135623730951);
+        opts.mDensity = pipe_number(rStep, "Density", std::numbers::sqrt2);
         opts.mKeepBoundaries = pipe_svec(rStep, "KeepBoundaries");
         opts.mFillValue = pipe_number(rStep, "FillValue", std::numeric_limits<double>::quiet_NaN());
         opts.mRegionForNewCells = pipe_text(rStep, "RegionForNewCells", "");

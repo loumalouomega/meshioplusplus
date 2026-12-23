@@ -4630,6 +4630,7 @@ MIO_API mio_mesh* mio_compute_normals(const mio_mesh* mesh, const mio_normals_op
                                       mio_normals_report* report);
 
 /** How mio_repair fills a hole (roadmap 7.8.6; doc/repair.md). */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef enum mio_repair_fill_style {
     MIO_REPAIR_FILL_FAN = 0,   /**< one centroid point and a fan (the default) */
     MIO_REPAIR_FILL_FLAT = 1,  /**< minimum-area, refined, membrane-faired (Liepa 2003) */
@@ -4637,6 +4638,7 @@ typedef enum mio_repair_fill_style {
 } mio_repair_fill_style;
 
 /** How mio_repair orients, in place of its two flags. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef enum mio_repair_orient {
     MIO_REPAIR_ORIENT_FLAGS = 0,      /**< by fix_orientation and orient_outward */
     MIO_REPAIR_ORIENT_NONE = 1,       /**< leave the faces as they are */
@@ -8413,6 +8415,7 @@ MIO_API int64_t mio_repair_report_json(char* buf, int64_t buflen);
 
 /** Options of mio_split_non_manifold. Initialise with mio_split_non_manifold_opts_init. 48 bytes.
  */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_split_non_manifold_opts {
     int32_t vertices;          /**< split the points whose faces form several fans (init: 1) */
     int32_t edges;             /**< split the edges used by more than two faces (init: 1) */
@@ -8436,6 +8439,7 @@ MIO_API mio_mesh* mio_split_non_manifold(const mio_mesh* mesh,
                                          const mio_split_non_manifold_opts* opts);
 
 /** Options of mio_fill_holes. Initialise with mio_fill_holes_opts_init. 104 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_fill_holes_opts {
     const char* const* keep_boundaries; /**< regions whose holes stay open: side regions, cell
                                            regions of lines or point regions (init: NULL) */
@@ -8472,6 +8476,7 @@ MIO_API mio_mesh* mio_fill_holes(const mio_mesh* mesh, const mio_fill_holes_opts
 
 /** Options of mio_fix_cell_orientation. Initialise with mio_fix_cell_orientation_opts_init. 48
  * bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_fix_cell_orientation_opts {
     const char* const* types; /**< the cell types to look at; all when not given (init: NULL) */
     int64_t num_types;        /**< how many types there are (init: 0) */
@@ -8492,6 +8497,7 @@ MIO_API mio_mesh* mio_fix_cell_orientation(const mio_mesh* mesh,
                                            const mio_fix_cell_orientation_opts* opts);
 
 /** Options of mio_stitch. Initialise with mio_stitch_opts_init. 56 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_stitch_opts {
     double tolerance;    /**< how far apart two points may be to be joined (init: 1e-06) */
     int32_t relative;    /**< tolerance is a fraction of the bounding-box diagonal (init: 1) */
@@ -8516,6 +8522,7 @@ MIO_API mio_mesh* mio_stitch(const mio_mesh* mesh, const mio_stitch_opts* opts);
 
 /** Options of mio_remove_degenerate_faces. Initialise with mio_remove_degenerate_faces_opts_init.
  * 72 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_remove_degenerate_faces_opts {
     double needle_ratio; /**< a triangle whose shortest edge is below this fraction of its longest
                             is a needle (init: 0.01) */
@@ -8545,6 +8552,7 @@ MIO_API mio_mesh* mio_remove_degenerate_faces(const mio_mesh* mesh,
 
 /** Options of mio_resolve_self_intersections. Initialise with
  * mio_resolve_self_intersections_opts_init. 72 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_resolve_self_intersections_opts {
     const char*
         region_for_new_cells; /**< the cell region the new cells join; NULL for none (init: NULL) */
@@ -8575,6 +8583,7 @@ MIO_API mio_mesh* mio_resolve_self_intersections(const mio_mesh* mesh,
                                                  const mio_resolve_self_intersections_opts* opts);
 
 /** Options of mio_wrap. Initialise with mio_wrap_opts_init. 72 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_wrap_opts {
     double cell_size; /**< the size of the lattice cells at the input (init: 0.01) */
     double offset;   /**< everything within this distance of the input counts as inside (init: 0) */
@@ -8601,6 +8610,7 @@ MIO_API void mio_wrap_opts_init(mio_wrap_opts* opts);
 MIO_API mio_mesh* mio_wrap(const mio_mesh* mesh, const mio_wrap_opts* opts);
 
 /** Options of mio_repair_ladder. Initialise with mio_repair_ladder_opts_init. 176 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_repair_ladder_opts {
     const char* const*
         steps; /**< the steps of a round, in order: clean, split_non_manifold, orient, stitch,
@@ -8654,6 +8664,7 @@ MIO_API void mio_repair_ladder_opts_init(mio_repair_ladder_opts* opts);
 MIO_API mio_mesh* mio_repair_ladder(const mio_mesh* mesh, const mio_repair_ladder_opts* opts);
 
 /** Options of mio_clean_ex. Initialise with mio_clean_opts_init. 80 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_clean_opts {
     double atol; /**< weld points at most this far apart (init: 1e-8) */
     double rtol; /**< above 0, weld within this fraction of the bounding-box diagonal instead (init:
@@ -8671,6 +8682,7 @@ typedef struct mio_clean_opts {
 } mio_clean_opts;
 
 /** What mio_clean_ex removed. 64 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_clean_report {
     int64_t points_welded;
     int64_t points_removed_orphan;

@@ -192,6 +192,7 @@ static mxArray *O_mio_check_tetrahedra(const mxArray **a) {
 }
 
 /* The outcome of a repair operation: struct(mesh, report_json). */
+// NOLINTBEGIN(misc-use-anonymous-namespace,readability-identifier-naming): a C source, O_mio_*
 static mxArray* oc_repair_result(mio_mesh* out, const char* what) {
     if (out == NULL)
         mio_o_fail(what);
@@ -318,6 +319,7 @@ static mxArray* O_mio_repair_ladder(const mxArray** a) {
     opts.record_parent_ids = mio_o_bool(a[20], "record_parent_ids");
     return oc_repair_result(mio_repair_ladder(mio_o_mesh(a[0]), &opts), "repair_ladder");
 }
+// NOLINTEND(misc-use-anonymous-namespace,readability-identifier-naming)
 
 /* diagnose: every defect of a mesh. The mesh is not changed. Returns
  * struct(verdict, report_json). */

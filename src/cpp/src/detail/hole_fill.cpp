@@ -79,8 +79,8 @@ std::vector<HfTri> hf_min_area(const std::vector<Vec3>& rP, std::size_t N) {
             continue;
         const std::size_t m = split[i * N + j];
         tris.push_back({i, m, j});
-        stack.push_back({m, j});
-        stack.push_back({i, m});
+        stack.emplace_back(m, j);
+        stack.emplace_back(i, m);
     }
     return tris;
 }
@@ -167,8 +167,8 @@ std::vector<HfTri> hf_min_dihedral(const std::vector<Vec3>& rP, const std::vecto
             continue;
         const std::size_t m = split[i * n + j];
         tris.push_back({i, m, j});
-        stack.push_back({m, j});
-        stack.push_back({i, m});
+        stack.emplace_back(m, j);
+        stack.emplace_back(i, m);
     }
     return tris;
 }
@@ -272,7 +272,7 @@ HoleFillPatch hole_fill(const HoleFillInput& rIn, std::int64_t Base) {
             for (const std::int64_t q : rIn.mRimRing[i]) {
                 const auto it = at.find(q);
                 if (it != at.end() && it->second > i)
-                    forbidden.push_back({i, it->second});
+                    forbidden.emplace_back(i, it->second);
             }
         std::sort(forbidden.begin(), forbidden.end());
     }

@@ -80,11 +80,11 @@ SurfaceEdit::SurfaceEdit(const Mesh& rMesh, const char* pOp, SurfaceFaces Faces)
     mBlockBase.push_back(0);
     std::vector<std::int64_t> ring;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const std::int64_t base = mBlockBase.back();
         mBlockBase.push_back(base + static_cast<std::int64_t>(cb.NumCells()));
         const CellType ct = cell_type_from_name(type);
-        const bool polygon = !cb.IsPolyhedron() && type.rfind("polygon", 0) == 0;
+        const bool polygon = !cb.IsPolyhedron() && type.starts_with("polygon");
         if (cb.IsPolyhedron() || (!polygon && cell_type_dimension(ct) != 2)) {
             mBlockIsSurface.push_back(0);
             continue;
@@ -362,7 +362,7 @@ void SurfaceEdit::Emit(const SurfaceEmitOptions& rOptions, RepairStepResult& rRe
     rResult.mCellMaps.clear();
     std::size_t b = 0;
     for (const auto cb : r_in.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const std::size_t nc = cb.NumCells();
         const auto base = static_cast<std::size_t>(mBlockBase[b]);
         if (!mBlockIsSurface[b]) {
@@ -438,7 +438,7 @@ void SurfaceEdit::Emit(const SurfaceEmitOptions& rOptions, RepairStepResult& rRe
                     flat.push_back(number[static_cast<std::size_t>(mNodes[mBegin[f] + k])]);
                 offsets.push_back(static_cast<std::int64_t>(flat.size()));
             }
-            out.AddPolygonBlock(type.rfind("polygon", 0) == 0 ? type : std::string("polygon"),
+            out.AddPolygonBlock(type.starts_with("polygon") ? type : std::string("polygon"),
                                 std::move(flat), std::move(offsets));
         }
         rResult.mCellMaps.push_back(sed_int64(map));
@@ -579,7 +579,7 @@ void SurfaceEdit::Emit(const SurfaceEmitOptions& rOptions, RepairStepResult& rRe
                 entries.push_back(number[q]);
         if (entries.size() == before)
             continue;
-        changed.push_back({r.mName, r.mKind, r.mDim, r.mTag, sed_int64(entries)});
+        changed.emplace_back(r.mName, r.mKind, r.mDim, r.mTag, sed_int64(entries));
     }
     if (!rOptions.mRegionForNewCells.empty() && !made.empty()) {
         std::int64_t base = 0;

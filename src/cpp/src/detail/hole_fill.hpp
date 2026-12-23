@@ -40,6 +40,7 @@
 // System includes
 #include <array>
 #include <cstdint>
+#include <numbers>
 #include <vector>
 
 // Project includes
@@ -77,7 +78,7 @@ struct HoleFillInput {
     bool mAvoidRimChords = false;
     /// How many times a centroid's distance to the corners must exceed the
     /// spacing for a triangle to be split.
-    double mDensity = 1.4142135623730951;
+    double mDensity = std::numbers::sqrt2;
 };
 
 struct HoleFillPatch {

@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -76,14 +77,14 @@ constexpr int utg_hex_corner(int C, int K) {
 // Per ideal, the inverse of its edge matrix (columns: its three edges from the
 // corner, unit length), row-major and upper triangular.
 constexpr double kUtgWinv[4][3][3] = {
-    {{1.0, -0.57735026918962573, -0.40824829046386302},
+    {{1.0, -std::numbers::inv_sqrt3, -0.40824829046386302},
      {0.0, 1.1547005383792515, -0.40824829046386302},
      {0.0, 0.0, 1.2247448713915890}},
     {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
-    {{1.0, -0.57735026918962573, 0.0}, {0.0, 1.1547005383792515, 0.0}, {0.0, 0.0, 1.0}},
+    {{1.0, -std::numbers::inv_sqrt3, 0.0}, {0.0, 1.1547005383792515, 0.0}, {0.0, 0.0, 1.0}},
     {{1.0, 0.0, -0.70710678118654757},
      {0.0, 1.0, -0.70710678118654757},
-     {0.0, 0.0, 1.4142135623730951}}};
+     {0.0, 0.0, std::numbers::sqrt2}}};
 
 // Derivative weights alpha_m[c] such that dS_{r,c}/d(x_{n_m})_i = delta_{r,i} * inv_unit *
 // alpha_m[c]: rows 1..3 are rows 0..2 of W^-1, row 0 is their negated sum.
@@ -109,16 +110,16 @@ struct UtgMeasure {
 
 // S = A W^-1 in place, for the wedge and the pyramid: out of line, so that the hot loops
 // over tetrahedra and hexahedra stay as small as they were.
-MIO_NOINLINE void utg_apply_ideal(const double (&rW)[3][3], double pS[3][3]) {
+MIO_NOINLINE void utg_apply_ideal(const double (&rW)[3][3], double (&rS)[3][3]) {
     for (int r = 0; r < 3; ++r) {
-        const double a0 = pS[r][0], a1 = pS[r][1], a2 = pS[r][2];
-        pS[r][1] = a0 * rW[0][1] + a1 * rW[1][1];
-        pS[r][2] = a0 * rW[0][2] + a1 * rW[1][2] + a2 * rW[2][2];
+        const double a0 = rS[r][0], a1 = rS[r][1], a2 = rS[r][2];
+        rS[r][1] = a0 * rW[0][1] + a1 * rW[1][1];
+        rS[r][2] = a0 * rW[0][2] + a1 * rW[1][2] + a2 * rW[2][2];
     }
 }
 
 MIO_ALWAYS_INLINE void utg_shape_matrix(const std::vector<Vec3>& rX, const UtgCorner& rC,
-                                        double InvScale, double rS[3][3]) {
+                                        double InvScale, double (&rS)[3][3]) {
     const Vec3& p0 = rX[static_cast<std::size_t>(rC.mNodes[0])];
     const Vec3& p1 = rX[static_cast<std::size_t>(rC.mNodes[1])];
     const Vec3& p2 = rX[static_cast<std::size_t>(rC.mNodes[2])];

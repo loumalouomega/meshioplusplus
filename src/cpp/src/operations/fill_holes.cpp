@@ -64,18 +64,18 @@ struct FhLoops {
 };
 
 FhLoops fh_trace(const SurfaceTopology& rTop) {
-    constexpr std::int64_t kNone = -1, kSeveral = -2;
+    constexpr std::int64_t none = -1, several = -2;
     // Per fan, the boundary edge a loop leaves its vertex by: the one the fan's
     // face runs toward the vertex.
-    std::vector<std::int64_t> leaves(rTop.mFanNode.size(), kNone);
-    std::vector<std::int64_t> enters(rTop.mFanNode.size(), kNone);
+    std::vector<std::int64_t> leaves(rTop.mFanNode.size(), none);
+    std::vector<std::int64_t> enters(rTop.mFanNode.size(), none);
     std::vector<std::int64_t> boundary;
     for (std::size_t e = 0; e < rTop.NumEdges(); ++e)
         if (rTop.mEdges.Size(e) == 1)
             boundary.push_back(rTop.Use(e, 0));
     std::sort(boundary.begin(), boundary.end());
     const auto note = [&](std::int64_t& rSlot, std::int64_t Value) {
-        rSlot = rSlot == kNone ? Value : kSeveral;
+        rSlot = rSlot == none ? Value : several;
     };
     const auto fan = [&](std::int64_t Slot) {
         return static_cast<std::size_t>(rTop.mFanOf[static_cast<std::size_t>(Slot)]);
@@ -328,6 +328,7 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
     std::vector<const FhLoop*> fill;
     for (const FhLoop& r_loop : loops.mSimple) {
         std::vector<Vec3> xyz;
+        xyz.reserve(r_loop.mPoints.size());
         for (const std::int64_t v : r_loop.mPoints)
             xyz.push_back(edit.Point(v));
         if (fh_is_kept(kept, r_loop)) {
@@ -434,7 +435,7 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
             const double weight = 1.0 / static_cast<double>(n);
             for (const std::int64_t v : r_loop) {
                 centre = detail::vec3_add(centre, edit.Point(v));
-                sources.push_back({v, weight});
+                sources.emplace_back(v, weight);
             }
             const std::int64_t c = edit.AddPoint(detail::vec3_scale(centre, weight), sources);
             for (std::size_t k = 0; k < n; ++k)

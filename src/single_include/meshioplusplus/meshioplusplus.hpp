@@ -33568,6 +33568,7 @@ MESHIOPLUSPLUS_API std::string repair_step_summary(const RepairStepReport& rRepo
 // System includes
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -33589,7 +33590,7 @@ struct FillHolesOptions {
     /// no new point, except the centre of a fan.
     bool mRefine = true;
     /// The higher, the finer the patch.
-    double mDensity = 1.4142135623730951;
+    double mDensity = std::numbers::sqrt2;
     /// Regions whose holes stay open: a loop with an edge in a Side region or in a
     /// Cell region of lines, or with every point in a Point region.
     std::vector<std::string> mKeepBoundaries;
@@ -61532,6 +61533,7 @@ HexUntangleReport hex_untangle(std::vector<Vec3>& rPoints,
 // System includes
 #include <array>
 #include <cstdint>
+#include <numbers>
 #include <vector>
 
 // Project includes
@@ -61568,7 +61570,7 @@ struct HoleFillInput {
     bool mAvoidRimChords = false;
     /// How many times a centroid's distance to the corners must exceed the
     /// spacing for a triangle to be split.
-    double mDensity = 1.4142135623730951;
+    double mDensity = std::numbers::sqrt2;
 };
 
 struct HoleFillPatch {
@@ -68004,22 +68006,22 @@ inline RefDual quadratic_shape(const QuadraticSolid& rSolid, std::size_t I, cons
     }
     // The wedges: a triangle's functions times a line's.
     const RefDual rest = 1.0 + -1.0 * (x[0] + x[1]);
-    const std::vector<RefDual> l{rest, x[0], x[1]};
+    const std::vector<RefDual> tri{rest, x[0], x[1]};
     const std::vector<double> node{1.0 - at[0] - at[1], at[0], at[1]};
     if (rSolid.mType == CellType::Wedge18)
-        return simplex(l, node) * line(x[2], at[2]);
+        return simplex(tri, node) * line(x[2], at[2]);
     RefDual linear{0.0, {}};
     bool corner = false;
     for (std::size_t k = 0; k < 3; ++k)
         if (node[k] == 1.0) {
-            linear = l[k];
+            linear = tri[k];
             corner = true;
         }
     if (!corner)
-        return simplex(l, node) * half(x[2], at[2]);
+        return simplex(tri, node) * half(x[2], at[2]);
     if (at[2] == 0.0)
         return linear * line(x[2], 0.0);
-    return simplex(l, node) * half(x[2], at[2]) + -0.5 * (linear * line(x[2], 0.0));
+    return simplex(tri, node) * half(x[2], at[2]) + -0.5 * (linear * line(x[2], 0.0));
 }
 
 /// The solid of @p Type; no nodes when it is not a quadratic one that this knows.
@@ -99721,7 +99723,7 @@ namespace {
 
 // Append a block of rCells as it is.
 void add_block_copy(Mesh& rOut, const Mesh::CellView& rCells) {
-    const std::string type(rCells.Type());
+    const std::string& type = rCells.Type();
     if (rCells.IsPolyhedron()) {
         std::vector<std::int64_t> flat, rows{0}, faces{0};
         for (std::size_t c = 0; c < rCells.NumCells(); ++c) {
@@ -99766,7 +99768,7 @@ Mesh flip_cells(const Mesh& rMesh, const std::vector<std::uint8_t>& rMask, const
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
         const BlockFlip& r_flip = flips[b];
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const std::size_t nc = cb.NumCells();
         const auto flipped = [&](std::size_t c) {
             return rMask[static_cast<std::size_t>(bases[b]) + c] != 0;
@@ -114926,8 +114928,8 @@ std::vector<HfTri> hf_min_area(const std::vector<Vec3>& rP, std::size_t N) {
             continue;
         const std::size_t m = split[i * N + j];
         tris.push_back({i, m, j});
-        stack.push_back({m, j});
-        stack.push_back({i, m});
+        stack.emplace_back(m, j);
+        stack.emplace_back(i, m);
     }
     return tris;
 }
@@ -115014,8 +115016,8 @@ std::vector<HfTri> hf_min_dihedral(const std::vector<Vec3>& rP, const std::vecto
             continue;
         const std::size_t m = split[i * n + j];
         tris.push_back({i, m, j});
-        stack.push_back({m, j});
-        stack.push_back({i, m});
+        stack.emplace_back(m, j);
+        stack.emplace_back(i, m);
     }
     return tris;
 }
@@ -115119,7 +115121,7 @@ HoleFillPatch hole_fill(const HoleFillInput& rIn, std::int64_t Base) {
             for (const std::int64_t q : rIn.mRimRing[i]) {
                 const auto it = at.find(q);
                 if (it != at.end() && it->second > i)
-                    forbidden.push_back({i, it->second});
+                    forbidden.emplace_back(i, it->second);
             }
         std::sort(forbidden.begin(), forbidden.end());
     }
@@ -141123,11 +141125,11 @@ SurfaceEdit::SurfaceEdit(const Mesh& rMesh, const char* pOp, SurfaceFaces Faces)
     mBlockBase.push_back(0);
     std::vector<std::int64_t> ring;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const std::int64_t base = mBlockBase.back();
         mBlockBase.push_back(base + static_cast<std::int64_t>(cb.NumCells()));
         const CellType ct = cell_type_from_name(type);
-        const bool polygon = !cb.IsPolyhedron() && type.rfind("polygon", 0) == 0;
+        const bool polygon = !cb.IsPolyhedron() && type.starts_with("polygon");
         if (cb.IsPolyhedron() || (!polygon && cell_type_dimension(ct) != 2)) {
             mBlockIsSurface.push_back(0);
             continue;
@@ -141405,7 +141407,7 @@ void SurfaceEdit::Emit(const SurfaceEmitOptions& rOptions, RepairStepResult& rRe
     rResult.mCellMaps.clear();
     std::size_t b = 0;
     for (const auto cb : r_in.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const std::size_t nc = cb.NumCells();
         const auto base = static_cast<std::size_t>(mBlockBase[b]);
         if (!mBlockIsSurface[b]) {
@@ -141481,7 +141483,7 @@ void SurfaceEdit::Emit(const SurfaceEmitOptions& rOptions, RepairStepResult& rRe
                     flat.push_back(number[static_cast<std::size_t>(mNodes[mBegin[f] + k])]);
                 offsets.push_back(static_cast<std::int64_t>(flat.size()));
             }
-            out.AddPolygonBlock(type.rfind("polygon", 0) == 0 ? type : std::string("polygon"),
+            out.AddPolygonBlock(type.starts_with("polygon") ? type : std::string("polygon"),
                                 std::move(flat), std::move(offsets));
         }
         rResult.mCellMaps.push_back(sed_int64(map));
@@ -141622,7 +141624,7 @@ void SurfaceEdit::Emit(const SurfaceEmitOptions& rOptions, RepairStepResult& rRe
                 entries.push_back(number[q]);
         if (entries.size() == before)
             continue;
-        changed.push_back({r.mName, r.mKind, r.mDim, r.mTag, sed_int64(entries)});
+        changed.emplace_back(r.mName, r.mKind, r.mDim, r.mTag, sed_int64(entries));
     }
     if (!rOptions.mRegionForNewCells.empty() && !made.empty()) {
         std::int64_t base = 0;
@@ -274697,9 +274699,8 @@ CleanResult clean(const Mesh& rMesh, const CleanOptions& rOpts) {
         throw std::invalid_argument("clean: degenerate_area must not be NaN");
     const bool merge_mean = rOpts.point_data_merge == "mean";
     if (!merge_mean && rOpts.point_data_merge != "first")
-        throw std::invalid_argument(
-            "clean: point_data_merge must be \"first\" or \"mean\", not \"" +
-            rOpts.point_data_merge + "\"");
+        throw std::invalid_argument(R"(clean: point_data_merge must be "first" or "mean", not ")" +
+                                    rOpts.point_data_merge + "\"");
     const double eps = 1e-14;
     // The caller's own limit on a measure; without one the built-in rules apply.
     const bool own_limit = rOpts.degenerate_area >= 0.0;
@@ -289801,18 +289802,18 @@ struct FhLoops {
 };
 
 FhLoops fh_trace(const SurfaceTopology& rTop) {
-    constexpr std::int64_t kNone = -1, kSeveral = -2;
+    constexpr std::int64_t none = -1, several = -2;
     // Per fan, the boundary edge a loop leaves its vertex by: the one the fan's
     // face runs toward the vertex.
-    std::vector<std::int64_t> leaves(rTop.mFanNode.size(), kNone);
-    std::vector<std::int64_t> enters(rTop.mFanNode.size(), kNone);
+    std::vector<std::int64_t> leaves(rTop.mFanNode.size(), none);
+    std::vector<std::int64_t> enters(rTop.mFanNode.size(), none);
     std::vector<std::int64_t> boundary;
     for (std::size_t e = 0; e < rTop.NumEdges(); ++e)
         if (rTop.mEdges.Size(e) == 1)
             boundary.push_back(rTop.Use(e, 0));
     std::sort(boundary.begin(), boundary.end());
     const auto note = [&](std::int64_t& rSlot, std::int64_t Value) {
-        rSlot = rSlot == kNone ? Value : kSeveral;
+        rSlot = rSlot == none ? Value : several;
     };
     const auto fan = [&](std::int64_t Slot) {
         return static_cast<std::size_t>(rTop.mFanOf[static_cast<std::size_t>(Slot)]);
@@ -290065,6 +290066,7 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
     std::vector<const FhLoop*> fill;
     for (const FhLoop& r_loop : loops.mSimple) {
         std::vector<Vec3> xyz;
+        xyz.reserve(r_loop.mPoints.size());
         for (const std::int64_t v : r_loop.mPoints)
             xyz.push_back(edit.Point(v));
         if (fh_is_kept(kept, r_loop)) {
@@ -290171,7 +290173,7 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
             const double weight = 1.0 / static_cast<double>(n);
             for (const std::int64_t v : r_loop) {
                 centre = detail::vec3_add(centre, edit.Point(v));
-                sources.push_back({v, weight});
+                sources.emplace_back(v, weight);
             }
             const std::int64_t c = edit.AddPoint(detail::vec3_scale(centre, weight), sources);
             for (std::size_t k = 0; k < n; ++k)
@@ -295037,7 +295039,7 @@ RepairStepResult fix_cell_orientation(const Mesh& rMesh,
     for (const auto cb : rMesh.CellRange()) {
         const std::size_t block = b++, nc = cb.NumCells(), base = state.size();
         state.resize(base + nc, kFcoGood);
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const std::string name = "block " + std::to_string(block) + " ('" + type + "')";
         if (nc == 0)
             continue;
@@ -323981,6 +323983,7 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <numbers>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -324176,11 +324179,16 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
     // skipped or warned about joins the pipeline's warnings.
     const auto repair_done = [&](const RepairStepReport& rR) {
         std::vector<std::pair<std::string, double>> counters;
+        counters.reserve(rR.mCounts.size());
         for (const auto& [name, value] : rR.mCounts)
             counters.emplace_back(pipe_b_counter_name(name), static_cast<double>(value));
         pipe_push_step(rReport, rStep, std::move(counters));
         for (const RepairSkipped& r_s : rR.mSkipped)
-            rReport.mWarnings.push_back(op + ": skipped " + r_s.mWhat + ": " + r_s.mReason);
+            rReport.mWarnings.push_back(std::string(op)
+                                            .append(": skipped ")
+                                            .append(r_s.mWhat)
+                                            .append(": ")
+                                            .append(r_s.mReason));
         for (const std::string& r_w : rR.mWarnings)
             rReport.mWarnings.push_back(op + ": " + r_w);
     };
@@ -324200,7 +324208,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mRelative = pipe_flag(rStep, "Relative", true);
         opts.mFillStyle = repair_fill_style_from_name(pipe_text(rStep, "FillStyle", "curved"));
         opts.mRefine = pipe_flag(rStep, "Refine", true);
-        opts.mDensity = pipe_number(rStep, "Density", 1.4142135623730951);
+        opts.mDensity = pipe_number(rStep, "Density", std::numbers::sqrt2);
         opts.mKeepBoundaries = pipe_svec(rStep, "KeepBoundaries");
         opts.mFillValue = pipe_number(rStep, "FillValue", std::numeric_limits<double>::quiet_NaN());
         opts.mRegionForNewCells = pipe_text(rStep, "RegionForNewCells", "");
@@ -344780,6 +344788,7 @@ RepairResult repair(const Mesh& rMesh, const RepairOptions& rOptions) {
                 detail::BoundingBoxUtils::Diagonal(detail::BoundingBoxUtils::FromPoints(xyz));
             const auto wide = [&](const RepairHole& rHole) {
                 std::vector<Vec3> rim;
+                rim.reserve(rHole.mLoop.size());
                 for (const std::int64_t v : rHole.mLoop)
                     rim.push_back(xyz[static_cast<std::size_t>(v)]);
                 return detail::BoundingBoxUtils::Diagonal(
@@ -345220,10 +345229,10 @@ std::vector<std::string> repair_ladder_default_steps(const RepairLadderOptions& 
         "clean",          "split_non_manifold",     "orient", "stitch", "fill_holes",
         "orient_outward", "remove_degenerate_faces"};
     if (rOptions.mResolveSelfIntersections)
-        out.push_back("resolve_self_intersections");
+        out.emplace_back("resolve_self_intersections");
     if (rOptions.mRemoveIslands)
-        out.push_back("remove_islands");
-    out.push_back("remove_orphans");
+        out.emplace_back("remove_islands");
+    out.emplace_back("remove_orphans");
     return out;
 }
 
@@ -345239,7 +345248,7 @@ RepairLadderResult repair_ladder(const Mesh& rMesh, const RepairLadderOptions& r
         if (std::find(kRldSteps.begin(), kRldSteps.end(), r_step) == kRldSteps.end()) {
             std::string names;
             for (const char* p_name : kRldSteps)
-                names += std::string(names.empty() ? "" : ", ") + p_name;
+                names.append(names.empty() ? "" : ", ").append(p_name);
             throw std::invalid_argument("meshio++: repair: unknown step '" + r_step +
                                         "'; the steps are " + names);
         }
@@ -354025,9 +354034,9 @@ using detail::Vec3;
 
 // One face on a non-manifold edge.
 struct SnmFace {
-    std::int64_t mSlot;  // of the topology: the use of the edge
-    bool mForward;       // walks it from the lower to the higher point id
-    Vec3 mApex;          // the face's corner farthest from the edge's line
+    std::int64_t mSlot = 0;  // of the topology: the use of the edge
+    bool mForward = false;   // walks it from the lower to the higher point id
+    Vec3 mApex{};            // the face's corner farthest from the edge's line
     double mAngle = 0.0;
 };
 
@@ -354620,7 +354629,7 @@ public:
             return false;
         auto& r_a = mCorners[static_cast<std::size_t>(a)];
         const auto& r_b = mCorners[static_cast<std::size_t>(b)];
-        mLog.push_back({a, b, r_a.size()});
+        mLog.emplace_back(a, b, r_a.size());
         r_a.insert(r_a.end(), r_b.begin(), r_b.end());
         mParent[static_cast<std::size_t>(b)] = a;
         return true;
@@ -362428,6 +362437,7 @@ ConvertUnitsResult convert_units(const Mesh& rMesh, const ConvertUnitsOptions& r
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -362470,14 +362480,14 @@ constexpr int utg_hex_corner(int C, int K) {
 // Per ideal, the inverse of its edge matrix (columns: its three edges from the
 // corner, unit length), row-major and upper triangular.
 constexpr double kUtgWinv[4][3][3] = {
-    {{1.0, -0.57735026918962573, -0.40824829046386302},
+    {{1.0, -std::numbers::inv_sqrt3, -0.40824829046386302},
      {0.0, 1.1547005383792515, -0.40824829046386302},
      {0.0, 0.0, 1.2247448713915890}},
     {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}},
-    {{1.0, -0.57735026918962573, 0.0}, {0.0, 1.1547005383792515, 0.0}, {0.0, 0.0, 1.0}},
+    {{1.0, -std::numbers::inv_sqrt3, 0.0}, {0.0, 1.1547005383792515, 0.0}, {0.0, 0.0, 1.0}},
     {{1.0, 0.0, -0.70710678118654757},
      {0.0, 1.0, -0.70710678118654757},
-     {0.0, 0.0, 1.4142135623730951}}};
+     {0.0, 0.0, std::numbers::sqrt2}}};
 
 // Derivative weights alpha_m[c] such that dS_{r,c}/d(x_{n_m})_i = delta_{r,i} * inv_unit *
 // alpha_m[c]: rows 1..3 are rows 0..2 of W^-1, row 0 is their negated sum.
@@ -362503,16 +362513,16 @@ struct UtgMeasure {
 
 // S = A W^-1 in place, for the wedge and the pyramid: out of line, so that the hot loops
 // over tetrahedra and hexahedra stay as small as they were.
-MIO_NOINLINE void utg_apply_ideal(const double (&rW)[3][3], double pS[3][3]) {
+MIO_NOINLINE void utg_apply_ideal(const double (&rW)[3][3], double (&rS)[3][3]) {
     for (int r = 0; r < 3; ++r) {
-        const double a0 = pS[r][0], a1 = pS[r][1], a2 = pS[r][2];
-        pS[r][1] = a0 * rW[0][1] + a1 * rW[1][1];
-        pS[r][2] = a0 * rW[0][2] + a1 * rW[1][2] + a2 * rW[2][2];
+        const double a0 = rS[r][0], a1 = rS[r][1], a2 = rS[r][2];
+        rS[r][1] = a0 * rW[0][1] + a1 * rW[1][1];
+        rS[r][2] = a0 * rW[0][2] + a1 * rW[1][2] + a2 * rW[2][2];
     }
 }
 
 MIO_ALWAYS_INLINE void utg_shape_matrix(const std::vector<Vec3>& rX, const UtgCorner& rC,
-                                        double InvScale, double rS[3][3]) {
+                                        double InvScale, double (&rS)[3][3]) {
     const Vec3& p0 = rX[static_cast<std::size_t>(rC.mNodes[0])];
     const Vec3& p1 = rX[static_cast<std::size_t>(rC.mNodes[1])];
     const Vec3& p2 = rX[static_cast<std::size_t>(rC.mNodes[2])];
@@ -363891,7 +363901,7 @@ void wrp_project(const detail::DistanceQuery& rQuery, const std::vector<WrpTri>&
     const auto fits = [&](std::size_t P, const Vec3& rTo) {
         for (std::int64_t i = start[P]; i < start[P + 1]; ++i) {
             const auto t = static_cast<std::size_t>(around[static_cast<std::size_t>(i)]);
-            std::array<Vec3, 3> c;
+            std::array<Vec3, 3> c{};
             for (std::size_t k = 0; k < 3; ++k) {
                 const auto q = static_cast<std::size_t>(rTris[t][k]);
                 c[k] = q == P ? rTo : rPoints[q];
@@ -364045,10 +364055,10 @@ WrapResult wrap(const Mesh& rMesh, const WrapOptions& rOptions) {
     out.mCounts.emplace_back("num_lattice_cells", static_cast<std::int64_t>(lattice.mTets.size()));
     out.mDefectsRemain = points.empty();
     if (points.empty())
-        out.mWarnings.push_back(
+        out.mWarnings.emplace_back(
             "the surface encloses nothing at this isovalue; give an offset to wrap an open sheet");
     if (offset > 0.0 && offset < cell)
-        out.mWarnings.push_back(
+        out.mWarnings.emplace_back(
             "the offset is smaller than cell_size: thin parts of the wrap can be missed");
 
     NDArray xyz(DType::Float64, {points.size(), std::size_t{3}});

@@ -170,7 +170,7 @@ namespace {
 
 // Append a block of rCells as it is.
 void add_block_copy(Mesh& rOut, const Mesh::CellView& rCells) {
-    const std::string type(rCells.Type());
+    const std::string& type = rCells.Type();
     if (rCells.IsPolyhedron()) {
         std::vector<std::int64_t> flat, rows{0}, faces{0};
         for (std::size_t c = 0; c < rCells.NumCells(); ++c) {
@@ -215,7 +215,7 @@ Mesh flip_cells(const Mesh& rMesh, const std::vector<std::uint8_t>& rMask, const
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
         const BlockFlip& r_flip = flips[b];
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const std::size_t nc = cb.NumCells();
         const auto flipped = [&](std::size_t c) {
             return rMask[static_cast<std::size_t>(bases[b]) + c] != 0;

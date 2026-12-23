@@ -90,7 +90,7 @@ public:
             return false;
         auto& r_a = mCorners[static_cast<std::size_t>(a)];
         const auto& r_b = mCorners[static_cast<std::size_t>(b)];
-        mLog.push_back({a, b, r_a.size()});
+        mLog.emplace_back(a, b, r_a.size());
         r_a.insert(r_a.end(), r_b.begin(), r_b.end());
         mParent[static_cast<std::size_t>(b)] = a;
         return true;

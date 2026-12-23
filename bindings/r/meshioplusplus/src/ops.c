@@ -3132,6 +3132,7 @@ SEXP R_mio_check_tetrahedra(SEXP mesh, SEXP zero_volume_factor) {
 }
 
 /* The outcome of a repair operation: list(mesh, report_json). */
+// NOLINTBEGIN(misc-use-anonymous-namespace,readability-identifier-naming): a C source, R_mio_*
 static SEXP r_repair_result(mio_mesh* out, const char* what) {
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
     SEXP js = PROTECT(mio_r_getbuffer(mio_repair_report_json, what));
@@ -3305,6 +3306,7 @@ SEXP R_mio_repair_ladder(SEXP mesh, SEXP steps, SEXP max_rounds, SEXP weld_toler
         mio_r_fail("repair_ladder");
     return r_repair_result(out, "repair_ladder");
 }
+// NOLINTEND(misc-use-anonymous-namespace,readability-identifier-naming)
 
 /* diagnose: every defect of a mesh. The mesh is not changed. Returns
  * list(verdict, report_json). */

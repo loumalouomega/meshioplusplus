@@ -54,6 +54,7 @@
 // System includes
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -79,7 +80,7 @@ struct FillHolesOptions {
     /// no new point, except the centre of a fan.
     bool mRefine = true;
     /// The higher, the finer the patch.
-    double mDensity = 1.4142135623730951;
+    double mDensity = std::numbers::sqrt2;
     /// Regions whose holes stay open: a loop with an edge in a Side region or in a
     /// Cell region of lines, or with every point in a Point region.
     std::vector<std::string> mKeepBoundaries;
