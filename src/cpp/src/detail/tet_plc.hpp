@@ -111,10 +111,16 @@ public:
     std::array<std::int32_t, 2> Sides(std::size_t Triangle) const { return mSides[Triangle]; }
 
     /**
-     * @brief Insert points inside the components, keeping every wall. A point
-     * outside, or on a vertex, is skipped. Call before `Finish`.
+     * @brief Insert points inside the components, keeping every wall, before
+     * `Finish`. Left out are those outside, and those closer to a vertex or a
+     * wall than their entry of @p rClearance.
      */
-    void InsertInterior(const std::vector<Vec3>& rPoints);
+    void InsertInterior(const std::vector<Vec3>& rPoints, const std::vector<double>& rClearance);
+    /// The first of the input points that coincide with this one: its index in
+    /// the result.
+    std::int64_t Canonical(std::size_t Input) const {
+        return mInputOf[static_cast<std::size_t>(mVertexOf[Input])];
+    }
 
     /**
      * @brief Drop the outside and do step 5. Points that cannot move in stay,
@@ -222,7 +228,7 @@ private:
     /// Replace the cells in conflict with `P`, from `Seed` and not through a
     /// wall, by the join of their facets with it. False, changing nothing,
     /// when `P` lies on a wall.
-    bool InsertVertex(Vertex P, Cell Seed);
+    bool InsertVertex(Vertex P, Cell Seed, double Clearance = 0.0);
 
     // --- the surface
     std::vector<Tri> mTriangles;                             // as vertices; coincident ones once

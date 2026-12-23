@@ -70,6 +70,10 @@
 namespace meshioplusplus {
 namespace detail {
 
+/// An order to insert points in: the rounds of BRIO, the last holding about
+/// half of the points, each along a Hilbert curve; ties by index.
+std::vector<std::int64_t> dt3d_order(const std::vector<Vec3>& rPoints);
+
 class Dt3d {
 public:
     using Vertex = std::int32_t;

@@ -32,6 +32,9 @@
 #include <stdexcept>
 #include <string>
 
+// Project includes
+#include "meshioplusplus/detail/point_triangle.hpp"
+
 // Project includes (private, not installed)
 #include "dt3d.hpp"
 #include "fem_kernels.hpp"
@@ -556,7 +559,7 @@ bool TetPlc::Conflicts(Cell C, Vertex P) const {
     return InSphere(V(mLinks[Slot(C, ghost)] / 4), P);
 }
 
-bool TetPlc::InsertVertex(Vertex P, Cell Seed) {
+bool TetPlc::InsertVertex(Vertex P, Cell Seed, double Clearance) {
     // The cells P lies in or on: the hole whatever the spheres say.
     std::vector<Cell> core{Seed};
     for (std::size_t i = 0; i < core.size(); ++i) {
@@ -643,6 +646,25 @@ bool TetPlc::InsertVertex(Vertex P, Cell Seed) {
         }
         if (refused.size() == before)
             break;
+    }
+    if (Clearance > 0.0) {
+        const Vec3 p = mPoints[static_cast<std::size_t>(P)];
+        const double least = Clearance * Clearance;
+        for (const Cell c : hole)
+            for (int k = 0; k < 4; ++k) {
+                const Vec3 d = vec3_sub(
+                    mPoints[static_cast<std::size_t>(V(c)[static_cast<std::size_t>(k)])], p);
+                if (vec3_dot(d, d) < least)
+                    return false;
+                if (mWall[Slot(c, k)] == kNone)
+                    continue;
+                const Tri f = Facet(c, k);
+                if (closest_point_on_triangle(p, mPoints[static_cast<std::size_t>(f[0])],
+                                              mPoints[static_cast<std::size_t>(f[1])],
+                                              mPoints[static_cast<std::size_t>(f[2])])
+                        .mDistanceSq < least)
+                    return false;
+            }
     }
     const std::int32_t component = mComponentOf[static_cast<std::size_t>(Seed)];
     std::vector<std::pair<Vertex, Vertex>> held;
@@ -1170,7 +1192,6 @@ bool TetPlc::FlipIn(const Tri& rT) {
     }
     return false;
 }
-
 
 void TetPlc::RecoverEdges() {
     std::vector<std::uint64_t> have;
@@ -1853,23 +1874,22 @@ void TetPlc::Build(const std::vector<Vec3>& rPoints,
     Classify();
 }
 
-void TetPlc::InsertInterior(const std::vector<Vec3>& rPoints) {
-    for (const Vec3& p : rPoints) {
-        const Vertex v = AddVertex(p, -1);
+void TetPlc::InsertInterior(const std::vector<Vec3>& rPoints,
+                            const std::vector<double>& rClearance) {
+    if (rPoints.empty())
+        return;
+    for (const std::int64_t i : dt3d_order(rPoints)) {
+        const std::size_t keep = mPoints.size();
+        const Vertex v = AddVertex(rPoints[static_cast<std::size_t>(i)], -1);
         const Cell c = Locate(v);
-        const bool inside = c != kNone && mComponentOf[static_cast<std::size_t>(c)] > 0 &&
-                            std::none_of(V(c).begin(), V(c).end(), [&](Vertex A) {
-                                return mPoints[static_cast<std::size_t>(A)] == p;
-                            });
-        if (inside && InsertVertex(v, c)) {
-            ++mCounts.mInteriorPoints;
-            continue;
+        if (c != kNone && mComponentOf[static_cast<std::size_t>(c)] > 0) {
+            mLast = c;
+            if (InsertVertex(v, c, rClearance[static_cast<std::size_t>(i)])) {
+                ++mCounts.mInteriorPoints;
+                continue;
+            }
         }
-        mPoints.pop_back();
-        mEdgePointOf.pop_back();
-        mInputOf.pop_back();
-        mRank.pop_back();
-        mVertexCell.pop_back();
+        Forget(keep);
     }
 }
 
@@ -2229,7 +2249,8 @@ void TetPlc::Finish() {
                         .push_back(c);
     std::vector<Vertex> left;
     for (std::size_t v = 0; v < mPoints.size(); ++v)
-        if (mEdgePointOf[v] >= 0)
+        if (mEdgePointOf[v] >= 0 &&
+            !mEdgePointCells[static_cast<std::size_t>(mEdgePointOf[v])].empty())
             left.push_back(static_cast<Vertex>(v));
     // The moves that leave good cells first: a point squeezed in just under the
     // surface leaves no room for its neighbours.

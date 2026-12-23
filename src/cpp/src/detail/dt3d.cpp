@@ -47,56 +47,6 @@ std::uint64_t dt3d_mix(std::uint64_t X) {
     return X ^ (X >> 31);
 }
 
-/// The insertion order: the rounds of BRIO, the last holding about half of the
-/// points, each along a Hilbert curve; ties by index.
-std::vector<std::int64_t> dt3d_order(const std::vector<Vec3>& rPoints) {
-    const std::size_t n = rPoints.size();
-    Vec3 lo = rPoints[0], hi = rPoints[0];
-    for (const Vec3& p : rPoints)
-        for (std::size_t k = 0; k < 3; ++k) {
-            lo[k] = std::min(lo[k], p[k]);
-            hi[k] = std::max(hi[k], p[k]);
-        }
-    constexpr int kBits = 20;
-    constexpr double kCells = static_cast<double>((1u << kBits) - 1);
-    const double extent = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
-    // The first round keeps a few dozen points.
-    int rounds = 0;
-    while ((n >> rounds) > 64)
-        ++rounds;
-    // Descending round, then the curve, then the index: one key of 6 + 60 bits
-    // does not fit, so the round is a field of its own.
-    struct Key {
-        std::int32_t mRound;
-        std::uint64_t mCurve;
-        std::int64_t mIndex;
-        bool operator<(const Key& rO) const {
-            if (mRound != rO.mRound)
-                return mRound > rO.mRound;
-            return mCurve != rO.mCurve ? mCurve < rO.mCurve : mIndex < rO.mIndex;
-        }
-    };
-    std::vector<Key> keys(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        std::uint32_t q[3] = {0, 0, 0};
-        if (extent > 0.0)
-            for (std::size_t k = 0; k < 3; ++k)
-                q[k] = static_cast<std::uint32_t>((rPoints[i][k] - lo[k]) / extent * kCells);
-        std::uint64_t h = dt3d_mix(i);
-        std::int32_t round = 0;
-        while (round < rounds && (h & 1) != 0) {
-            ++round;
-            h >>= 1;
-        }
-        keys[i] = {round, sfc_hilbert_key(q, kBits), static_cast<std::int64_t>(i)};
-    }
-    std::sort(keys.begin(), keys.end());
-    std::vector<std::int64_t> order(n);
-    for (std::size_t i = 0; i < n; ++i)
-        order[i] = keys[i].mIndex;
-    return order;
-}
-
 /// Whether three points lie on one line: exactly when every projection does.
 bool dt3d_collinear(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
     for (std::size_t drop = 0; drop < 3; ++drop) {
@@ -144,6 +94,54 @@ bool dt3d_in_sphere(const std::array<const double*, 4>& rV, const double* pE,
 }
 
 }  // namespace
+
+std::vector<std::int64_t> dt3d_order(const std::vector<Vec3>& rPoints) {
+    const std::size_t n = rPoints.size();
+    Vec3 lo = rPoints[0], hi = rPoints[0];
+    for (const Vec3& p : rPoints)
+        for (std::size_t k = 0; k < 3; ++k) {
+            lo[k] = std::min(lo[k], p[k]);
+            hi[k] = std::max(hi[k], p[k]);
+        }
+    constexpr int kBits = 20;
+    constexpr double kCells = static_cast<double>((1u << kBits) - 1);
+    const double extent = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
+    // The first round keeps a few dozen points.
+    int rounds = 0;
+    while ((n >> rounds) > 64)
+        ++rounds;
+    // Descending round, then the curve, then the index: one key of 6 + 60 bits
+    // does not fit, so the round is a field of its own.
+    struct Key {
+        std::int32_t mRound;
+        std::uint64_t mCurve;
+        std::int64_t mIndex;
+        bool operator<(const Key& rO) const {
+            if (mRound != rO.mRound)
+                return mRound > rO.mRound;
+            return mCurve != rO.mCurve ? mCurve < rO.mCurve : mIndex < rO.mIndex;
+        }
+    };
+    std::vector<Key> keys(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        std::uint32_t q[3] = {0, 0, 0};
+        if (extent > 0.0)
+            for (std::size_t k = 0; k < 3; ++k)
+                q[k] = static_cast<std::uint32_t>((rPoints[i][k] - lo[k]) / extent * kCells);
+        std::uint64_t h = dt3d_mix(i);
+        std::int32_t round = 0;
+        while (round < rounds && (h & 1) != 0) {
+            ++round;
+            h >>= 1;
+        }
+        keys[i] = {round, sfc_hilbert_key(q, kBits), static_cast<std::int64_t>(i)};
+    }
+    std::sort(keys.begin(), keys.end());
+    std::vector<std::int64_t> order(n);
+    for (std::size_t i = 0; i < n; ++i)
+        order[i] = keys[i].mIndex;
+    return order;
+}
 
 void Dt3d::Join(Cell A, int FacetA, Cell B, int FacetB) {
     mLinks[4 * static_cast<std::size_t>(A) + static_cast<std::size_t>(FacetA)] =
