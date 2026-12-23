@@ -14,6 +14,8 @@ report["warnings"]          # why pairs are left, if any are
 meshioplusplus resolve-self-intersections in.vtu out.vtu --json     # exit status 0 done, 1 some of it is left, 2 could not run
 ```
 
+![Two overlapping spheres; after resolve_self_intersections they are two closed bodies, the new cells green; wrap makes one body of them](/images/repair_intersections.png)
+
 ## How
 
 In rounds: the cells of the pairs that [`find_intersections`](./find_intersections.md) finds exactly are removed, with `ring` rings of cells around them and the small pieces that come off; [`split_non_manifold`](./split_non_manifold.md) parts the points left with several fans; and [`fill_holes`](./fill_holes.md) closes the holes with curved patches. A round that does not lower the number of pairs, or that leaves a hole, is taken back and tried again: first with flat patches, which do not bulge into what is next to them, then with a wider ring. After three of those, or `max_iterations` rounds, the operation stops and reports the pairs that remain, so it always ends.

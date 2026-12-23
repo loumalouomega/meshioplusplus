@@ -76,6 +76,8 @@ Points are the originals, then the split copies, then the hole centroids (or a f
 
 ## The repair ladder {#the-repair-ladder}
 
+![A soup of loose triangles with two holes, every edge red, and the closed sphere the ladder makes of it, new cells green](/images/repair_ladder.png)
+
 `repair` does three things once. `repair_ladder` runs every repair operation of meshio++ in order, repeats them while that helps, and gives the [`diagnose`](./diagnose.md) report before and after:
 
 ```python

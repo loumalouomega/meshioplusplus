@@ -28,6 +28,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - **Breaking:** `untangle` also moves the nodes of wedges and pyramids, which it used to hold in place, so a mesh with inverted ones comes out different. It also counts the quadratic cells whose Jacobian is not positive (`num_quadratic_invalid`).
 - **Fixed:** `clean` crashed on a cell that names a point the mesh does not have; it now refuses such a mesh with an error.
 - **Fixed:** `flip_normals` dropped the property sets of a mesh.
+- **Fixed:** the Medit reader overflowed on a point id of -2^63.
 - **Fixed:** the fuzz targets of the mesh operations did not compile.
 - **Added:** the desktop application rebuilds a drilled plate from a recognised pattern. **CAD → Recover** opens the fitted solid with the pattern as one feature, whose diameter, pitches or circle radius can be edited. An edit that breaks through an edge, runs into a boss or another hole, or does not survive a STEP file is refused and the previous model stays ([editing a hole pattern](doc/gui.md#editing-a-hole-pattern), roadmap 17.5.3).
 - **Added:** Rust's safe crate wraps `segment` and `fit_primitives`.

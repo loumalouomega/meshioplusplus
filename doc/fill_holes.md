@@ -17,6 +17,8 @@ report["num_holes"], report["num_holes_filled"], report["skipped"]
 meshioplusplus fill-holes in.vtu out.vtu --json     # exit status 0 done, 1 some of it is left, 2 could not run
 ```
 
+![A sphere with a cap cut off, its border red, and the same sphere with a curved patch, green](/images/repair_fill_holes.png)
+
 ## Which holes
 
 The border is walked cell fan by cell fan, and a walk that meets a point twice is cut there into simple loops, so two holes that touch in a point are two holes. A loop stays open, and is listed in `skipped` with the reason, when it

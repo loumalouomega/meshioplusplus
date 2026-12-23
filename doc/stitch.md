@@ -15,6 +15,8 @@ report["num_edges_stitched"], report["num_t_junctions_split"], report["num_pairs
 meshioplusplus stitch in.vtu out.vtu --json     # exit status 0 done, 1 some of it is left, 2 could not run
 ```
 
+![Two plates with four and six edges along the line they share: open before, joined after](/images/repair_stitch.png)
+
 ## How
 
 **Pairs.** Two border edges are joined when each end of one is within the tolerance of the opposite end of the other and their cells walk them in opposite directions. The closest go first, then those of the lower cells, and the lower point of each pair stays, with its position and data. A join is refused, and counted in `num_pairs_refused`, when it would bring two corners of one cell together, give an edge a third cell, or lay two cells on each other. Edges that run the same way are counted in `num_same_direction` and not joined: orient the surface first.

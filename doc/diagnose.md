@@ -17,6 +17,8 @@ meshioplusplus diagnose scan.stl           # exit status 0 clean, 1 not, 2 could
 meshioplusplus diagnose scan.stl --json
 ```
 
+![A sphere with two holes, red, and a patch of triangles that face the other way, orange; beside it the same sphere after clean and repair](/images/repair_diagnose.png)
+
 ## The verdict
 
 | Verdict | Meaning |
@@ -52,6 +54,8 @@ Unreferenced points, duplicate points, needles and caps are reported but are not
 The rest describes the surface: `num_points`, `num_cells`, `num_edges`, `num_components` (cells joined over edges of two cells), `component_sizes` and `boundary_loop_lengths` (largest first), `euler_characteristic` (points used, minus edges, plus cells), `genus` (summed over the components, `None` unless all are closed, manifold and orientable), `is_manifold`, `is_oriented`, `is_watertight` (every edge has two cells that walk it in opposite directions) and `signed_volume` (of the closed, consistently wound components together, `None` without one).
 
 A closed component should face outward, unless it lies inside an odd number of others: then it is the wall of a cavity and should face inward. `num_inside_out_components` takes that into account, so a hollow body with its cavity facing inward is clean. The depth of a component is found by the winding number of the others at its extreme points, in close to linear time.
+
+![A hollow sphere cut open, both borders red; two spheres that pass through each other, the triangles that meet in purple](/images/repair_diagnose_inside.png)
 
 ## The volume section
 

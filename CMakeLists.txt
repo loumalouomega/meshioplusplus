@@ -2565,8 +2565,12 @@ endif()
 # feeds files, so any compiler runs the committed regression inputs in ctest.
 # The operation targets (tests/fuzz/fuzz_mesh_cad.cpp: mesh_cad_surface and
 # triangulate_polygon_2d, roadmap 6.1.5) take the target from the binary's
-# name the same way, and replay through meshioplusplus_fuzz_ops_replay.
+# name the same way, and replay through meshioplusplus_fuzz_ops_replay; those over a
+# mesh (tests/fuzz/fuzz_ops_mesh.cpp) replay through meshioplusplus_fuzz_op_mesh_replay.
 # --------------------------------------------------------------------------
+set(_mio_fuzz_mesh_ops clean repair convert_cells decimate diagnose extract_surface
+                       tetrahedralize split_non_manifold fill_holes fix_cell_orientation
+                       stitch remove_degenerate_faces repair_ladder wrap)
 if(MESHIOPLUSPLUS_BUILD_FUZZERS)
   add_executable(meshioplusplus_fuzz_read tests/fuzz/fuzz_read.cpp)
   target_link_libraries(meshioplusplus_fuzz_read PRIVATE meshioplusplus_core_obj)
@@ -2595,9 +2599,7 @@ if(MESHIOPLUSPLUS_BUILD_FUZZERS)
   add_executable(meshioplusplus_fuzz_pipeline_json tests/fuzz/fuzz_parsers.cpp)
   target_link_libraries(meshioplusplus_fuzz_pipeline_json PRIVATE meshioplusplus_core_obj)
   set(_mio_extra_fuzzers meshioplusplus_fuzz_roundtrip meshioplusplus_fuzz_pipeline_json)
-  foreach(_op IN ITEMS clean repair convert_cells decimate diagnose extract_surface
-                       tetrahedralize split_non_manifold fill_holes fix_cell_orientation
-                       stitch remove_degenerate_faces repair_ladder wrap)
+  foreach(_op IN LISTS _mio_fuzz_mesh_ops)
     add_executable(meshioplusplus_fuzz_op_${_op} tests/fuzz/fuzz_ops_mesh.cpp)
     target_link_libraries(meshioplusplus_fuzz_op_${_op} PRIVATE meshioplusplus_core_obj)
     list(APPEND _mio_extra_fuzzers meshioplusplus_fuzz_op_${_op})
@@ -2639,6 +2641,9 @@ if(MESHIOPLUSPLUS_BUILD_TESTS OR MESHIOPLUSPLUS_BUILD_FUZZERS)
   add_executable(meshioplusplus_fuzz_ops_replay tests/fuzz/fuzz_mesh_cad.cpp
                  tests/fuzz/replay_main.cpp)
   target_link_libraries(meshioplusplus_fuzz_ops_replay PRIVATE meshioplusplus_core_obj)
+  add_executable(meshioplusplus_fuzz_op_mesh_replay tests/fuzz/fuzz_ops_mesh.cpp
+                 tests/fuzz/replay_main.cpp)
+  target_link_libraries(meshioplusplus_fuzz_op_mesh_replay PRIVATE meshioplusplus_core_obj)
   add_executable(meshioplusplus_fuzz_seeds tests/fuzz/seed_main.cpp)
   target_link_libraries(meshioplusplus_fuzz_seeds PRIVATE meshioplusplus_core_obj)
 endif()
@@ -2651,7 +2656,11 @@ if(MESHIOPLUSPLUS_BUILD_TESTS)
   foreach(_d IN LISTS _mio_fuzz_regression_dirs)
     if(IS_DIRECTORY ${_d})
       get_filename_component(_fmt ${_d} NAME)
-      if(_fmt MATCHES "^op_")
+      string(REGEX REPLACE "^op_" "" _op ${_fmt})
+      if(_fmt MATCHES "^op_" AND _op IN_LIST _mio_fuzz_mesh_ops)
+        add_test(NAME fuzz_regression_${_fmt}
+                 COMMAND meshioplusplus_fuzz_op_mesh_replay -format=${_fmt} ${_d})
+      elseif(_fmt MATCHES "^op_")
         add_test(NAME fuzz_regression_${_fmt}
                  COMMAND meshioplusplus_fuzz_ops_replay -format=${_fmt} ${_d})
       else()

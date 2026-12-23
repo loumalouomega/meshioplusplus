@@ -18,6 +18,8 @@ out = mio.wrap(part, local=True, cell_size=0.005)       # only round holes, fins
 meshioplusplus wrap in.vtu out.vtu --json     # exit status 0 done, 1 some of it is left, 2 could not run
 ```
 
+![Two overlapping spheres joined with new cells, green, only round the seam; a cube wrapped with ragged edges, and with sharp ones](/images/repair_wrap_local_sharp.png)
+
 ## How
 
 1. The generalised winding number says of any point how far the input goes round it: 1 inside a closed body, 0 outside, something between near a hole. With `offset`, every point within that distance of the input counts as inside too.
@@ -37,6 +39,8 @@ With an `offset` the surface of the grown body is round outside a convex edge, s
 ## Closing gaps {#closing-gaps}
 
 `close_gaps` fills slots, cracks and the space between parts where the surface faces itself across no more than that width, and leaves the rest where it was: nothing gets thicker, and an inner corner is not rounded. It is a morphological closing: the body is grown by half the width and shrunk again, and of what that fills only the places between two facing pieces of the input are kept.
+
+![Three pillars on a base: the wide gap stays, the narrow one is filled with close_gaps](/images/repair_wrap_close_gaps.png)
 
 The width is in the units of `cell_size` and should be at least two cells; the report warns when it is less. Half of it plus the `offset` may be at most 63 cells. The cost grows with the width over the cell size.
 

@@ -210938,7 +210938,7 @@ void medit_add_vertex_vectors(Mesh& rMesh, const std::vector<double>& rRows,
     double* fp = full.As<double>();
     std::fill(fp, fp + np * dim, std::nan(""));
     for (std::size_t k = 0; k + 1 < rAt.size(); k += 2) {
-        const std::int64_t v = rAt[k] - 1, r = rAt[k + 1] - 1;
+        const std::int64_t v = detail::zero_based(rAt[k]), r = detail::zero_based(rAt[k + 1]);
         if (v < 0 || static_cast<std::size_t>(v) >= np || r < 0 ||
             static_cast<std::size_t>(r) >= nrows)
             throw ReadError(std::string("Medit: ") + pAtKeyword + " names a vertex or " + pWhat +
@@ -211087,14 +211087,14 @@ Mesh read_medit_ascii(const std::string& rPath) {
                         return false;
                     const std::size_t i = q / row, j = q % row;
                     if (j + 1 < row)
-                        dp[i * (row - 1) + j] = v - 1;
+                        dp[i * (row - 1) + j] = detail::zero_based(v);
                     else
                         rp[i] = v;
                     return true;
                 });
             for (std::int64_t i = 0; !parsed && i < n; ++i) {
                 for (int j = 0; j < k; ++j)
-                    dp[i * k + j] = tok.next_int() - 1;
+                    dp[i * k + j] = detail::zero_based(tok.next_int());
                 rp[i] = tok.next_int();
             }
             blocks.push_back({type, std::move(data), std::move(ref)});
@@ -211112,7 +211112,7 @@ Mesh read_medit_ascii(const std::string& rPath) {
             const std::int64_t n = tok.next_count();
             std::vector<std::int64_t> ids(static_cast<std::size_t>(n));
             for (std::int64_t& id : ids)
-                id = tok.next_int() - 1;
+                id = detail::zero_based(tok.next_int());
             id_lists.emplace_back(id_list, std::move(ids));
         } else if (kw == "Normals") {
             const std::int64_t n = tok.next_count();
@@ -211550,7 +211550,7 @@ Mesh read_medit_binary(const std::string& rPath) {
             NDArray ref(DType::Int64, {n});
             for (std::size_t i = 0; i < n; ++i) {
                 for (std::size_t j = 0; j < k; ++j)
-                    data.As<std::int64_t>()[i * k + j] = c.Int(isize) - 1;
+                    data.As<std::int64_t>()[i * k + j] = detail::zero_based(c.Int(isize));
                 ref.As<std::int64_t>()[i] = c.Int(isize);
             }
             blocks.push_back({cell->mType, std::move(data), std::move(ref)});
@@ -211585,7 +211585,7 @@ Mesh read_medit_binary(const std::string& rPath) {
                 detail::checked_count(c.Int(isize), c.Left() / isize, "Medit", "entry");
             std::vector<std::int64_t> ids(n);
             for (std::int64_t& id : ids)
-                id = c.Int(isize) - 1;
+                id = detail::zero_based(c.Int(isize));
             id_lists.emplace_back(medit_id_list(idl->mKeyword), std::move(ids));
         } else {
             // A section meshio++ has no home for: skipped through the position of the next one.

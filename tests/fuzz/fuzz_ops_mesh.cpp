@@ -85,6 +85,10 @@ void fuzz_ops_cleanup() {
 
 extern "C" int LLVMFuzzerInitialize(int* pArgc, char*** pArgv) {
     gOpName = fuzz_ops_name_from_args(*pArgc, *pArgv);
+    // The regression directories are named op_<name>.
+    if (gOpName.rfind("op_", 0) == 0) {
+        gOpName.erase(0, 3);
+    }
     gOpDir = std::filesystem::temp_directory_path() /
              ("mio_fuzz_op_" + std::to_string(static_cast<long>(::getpid())));
     std::filesystem::create_directories(gOpDir);
@@ -180,6 +184,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* pData, size_t Size) {
             opts.mLocal = (num_cells & 4U) != 0;
             opts.mCloseGaps = mesh.NumPoints() % 3 == 0 ? 0.3 : 0.0;
             (void)meshioplusplus::wrap(mesh, opts);
+        } else {
+            fuzz_ops_finding("unknown operation");
         }
     } catch (const std::invalid_argument&) {
     } catch (const std::length_error&) {
