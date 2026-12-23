@@ -309,6 +309,24 @@ TEST(Tetrahedralize, TheOctreeBackendConformsAcrossNestedRegions) {
     (void)expect_conforming(mio::tetrahedralize(triangles(x, t), o));
 }
 
+// Each surface takes its own edges and corners: the corners of a box nearly as
+// large as the ball around it pulled the ball's boundary in to them.
+TEST(Tetrahedralize, AnInnerRegionsCornersLeaveTheOuterSkin) {
+    std::vector<double> x;
+    std::vector<std::int64_t> t;
+    add_mesh(x, t, skin(brep_solids::sphere(1.0), 0.1), 1.0, 0.0);
+    add_box(x, t, -0.5, 0.5);
+    mio::TetrahedralizeOptions o;
+    o.mBackend = mio::TetrahedralizeBackend::Octree;
+    o.mMaxSize = 0.17;  // more than the 0.13 between a corner and the ball
+    const auto r = mio::tetrahedralize(triangles(x, t), o);
+    ASSERT_EQ(r.mNumRegions, 2);
+    const std::vector<double> volume = expect_conforming(r);
+    EXPECT_NEAR(volume[1], 1.0, 1e-9);  // the box's edges are followed
+    EXPECT_LT(r.mHausdorffToSurface, 0.02);
+    EXPECT_GT(r.mMinDihedralDeg, 10.0);
+}
+
 // The octree backend keeps the regions and the CAD faces: a box in a box gives two
 // regions that share their interface, and the capped cylinder's faces become Side
 // regions on the fitted boundary.

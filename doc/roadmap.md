@@ -1528,3 +1528,10 @@ Full context, code anchors, and probes: [23_mesh_generation.md](./roadmap_detail
   - **23.9.1** Count such tetrahedra on the shapes of the [quality tables](./octree_mesh.md) and decide between dropping them, as `remesh_volume` does, and clearing `guarantee_applies`.
   - **23.9.2** Either way the output or the report changes: record it in the changelog and re-record the affected baselines.
 - **Done when.** `guarantee_applies` is true only for a mesh whose angles all lie between 10.7 and 164.8 degrees, on random closed shapes as many as the 240 of [`remesh_volume`](./remesh_volume.md). ([Details →](./roadmap_details/23_mesh_generation.md#octree-stuffing-bound))
+
+### 23.10 The features of an inner shell in `octree_mesh` **S** {#octree-inner-features}
+
+- **State today.** Without `conformity="cleaving"`, a shell inside another one bounds nothing: the solid is what the outer shell encloses. Its corners still take part in the feature snapping, and one closer than 1.5 cells to the outer skin pulls that skin in to it (a cube of side 1 in a ball of radius 1 at cell size 0.17: 0.13, against 0.007 with cleaving).
+- **Steps.**
+  - **23.10.1** Leave the features of a shell deeper than the first out of the snapping, for the tetrahedra and the hexahedra, with `octree_mesh_triangle_shells`.
+- **Done when.** The distance to the outer skin is the same with and without the inner shell. The output changes for nested skins only.

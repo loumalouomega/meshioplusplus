@@ -73,7 +73,7 @@ The default output is a conforming, graded tetrahedral mesh of the skin's inside
 
 ![A cube meshed with its corners and edges kept, coloured by each tetrahedron's smallest dihedral angle](/images/octree_mesh_cube.png)
 
-`conformity="cleaving"` meshes nested shells (a skin whose winding number reaches 2 or more, such as a sphere inside a sphere; the hexahedral output does too, [below](#the-hexahedral-output)): the interface at each winding level `winding_threshold + k` is stuffed in turn through the tetrahedra between the previous interfaces, with the earlier interfaces held fixed, so the materials conform. It follows the idea of lattice cleaving (Bronson, Levine and Whitaker, IEEE TVCG 2014), one interface at a time rather than with its multi-material stencils. The materials are the `octree_mesh:material` cell data and the `material_<k>` cell regions.
+`conformity="cleaving"` meshes nested shells (a skin whose winding number reaches 2 or more, such as a sphere inside a sphere; the hexahedral output does too, [below](#the-hexahedral-output)): the interface at each winding level `winding_threshold + k` is stuffed in turn through the tetrahedra between the previous interfaces, with the earlier interfaces held fixed, so the materials conform. It follows the idea of lattice cleaving (Bronson, Levine and Whitaker, IEEE TVCG 2014), one interface at a time rather than with its multi-material stencils. The materials are the `octree_mesh:material` cell data and the `material_<k>` cell regions. The edges and corners of each shell are recovered on its own surface.
 
 | name | kind | meaning |
 |---|---|---|

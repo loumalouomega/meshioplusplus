@@ -1047,46 +1047,15 @@ OctmhFit octmh_fit(const OctmhFitInput& rIn, OctmhPlacement Placement) {
     return out;
 }
 
-// The material of a winding number @p W: 1 inside the skin, L inside the
-// (L-1)-th nested shell, at most @p Levels.
-std::int32_t octmh_material(double W, double Threshold, std::int32_t Levels) {
-    return std::clamp<std::int32_t>(static_cast<std::int32_t>(std::floor(W - Threshold)) + 1, 1,
-                                    Levels);
-}
-
-// The shells of the skin under cleaving: each soup triangle takes the material
-// just inside it (the winding number a thousandth of its shortest edge inside
-// its centroid), each skin point the shell of its triangles, and each shell a
-// closest-point query of its own triangles.
+// The shells of the skin under cleaving: the shell of each soup triangle and of
+// each skin point, and for each shell a closest-point query of its triangles.
 OctmhShells octmh_shells(const OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
                          std::int32_t Levels) {
     const TriangleSoup& soup = rS.mSkin.mSoup;
     const std::size_t nt = soup.NumTriangles();
-    std::vector<Vec3> probe(nt);
-    for (std::size_t t = 0; t < nt; ++t) {
-        const Vec3& a = soup.mCorners[3 * t];
-        const Vec3& b = soup.mCorners[3 * t + 1];
-        const Vec3& c = soup.mCorners[3 * t + 2];
-        const Vec3 centroid = vec3_scale(vec3_add(vec3_add(a, b), c), 1.0 / 3.0);
-        const Vec3 n = vec3_cross(vec3_sub(b, a), vec3_sub(c, a));
-        const double edge = std::min(
-            {vec3_norm(vec3_sub(b, a)), vec3_norm(vec3_sub(c, b)), vec3_norm(vec3_sub(a, c))});
-        probe[t] =
-            vec3_norm(n) > 0.0
-                ? vec3_sub(centroid,
-                           vec3_scale(vec3_normalize(n),
-                                      rS.mWindingSign * std::max(1e-3 * edge, 1e-9 * rS.mDiagonal)))
-                : centroid;
-    }
-    const std::vector<double> w = fast_windings(rS.mBvh, probe, rO.mWindingBeta);
     OctmhShells out;
-    out.mTriShell.resize(nt);
-    for (std::size_t t = 0; t < nt; ++t)
-        out.mTriShell[t] = octmh_material(rS.mWindingSign * w[t], rO.mWindingThreshold, Levels);
-    out.mPointShell.assign(rS.mSkin.mPoints.size(), 0);
-    for (std::size_t t = 0; t < rS.mSkin.mTris.size(); ++t)
-        for (std::int64_t v : rS.mSkin.mTris[t])
-            out.mPointShell[static_cast<std::size_t>(v)] = out.mTriShell[t];
+    out.mTriShell = octree_mesh_triangle_shells(rS, rO, Levels);
+    out.mPointShell = octree_mesh_point_shells(rS, out.mTriShell);
     SurfaceDistanceOptions dopt;
     dopt.mWatertightCheck = SdfWatertightCheck::Off;
     out.mSoup.resize(static_cast<std::size_t>(Levels));
@@ -1199,7 +1168,7 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
         double wmax = rO.mWindingThreshold;
         for (double w : cells.mWinding)
             wmax = std::max(wmax, w);
-        levels = octmh_material(wmax, rO.mWindingThreshold, 16);
+        levels = octree_mesh_material(wmax, rO.mWindingThreshold, 16);
     }
     std::vector<std::int32_t> material;
     OctmhShells shells;
@@ -1207,7 +1176,7 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
         shells = octmh_shells(rS, rO, levels);
         material.resize(num_grid);
         for (std::size_t h = 0; h < num_grid; ++h)
-            material[h] = octmh_material(cells.mWinding[h], rO.mWindingThreshold, levels);
+            material[h] = octree_mesh_material(cells.mWinding[h], rO.mWindingThreshold, levels);
         if (rO.mHexGrading == OctreeMeshHexGrading::Graded) {
             // As at the skin: a centre within a tenth of its cell of its
             // interface (a shell on a lattice plane) is kept by a hair.

@@ -162,6 +162,22 @@ struct OctreeMeshTets {
 void octree_mesh_stuffed_lattice(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions,
                                  OctreeMeshResult& rResult, OctreeMeshTets& rOut);
 
+/// The material of a winding number @p W: 1 inside the skin, L inside the
+/// (L-1)-th nested shell, at most @p Levels.
+std::int32_t octree_mesh_material(double W, double Threshold, std::int32_t Levels);
+
+/// Per triangle of the skin its shell under cleaving: the material just inside
+/// it (the winding number a thousandth of its shortest edge inside its
+/// centroid), so 1 is the outer skin and L the interface between the
+/// materials L-1 and L.
+std::vector<std::int32_t> octree_mesh_triangle_shells(const OctreeMeshSetup& rSetup,
+                                                      const OctreeMeshOptions& rOptions,
+                                                      std::int32_t Levels);
+
+/// Per skin point the shell of its triangles (0: no triangle uses it).
+std::vector<std::int32_t> octree_mesh_point_shells(const OctreeMeshSetup& rSetup,
+                                                   const std::vector<std::int32_t>& rTriShell);
+
 /// Snap the tetrahedra's boundary onto the skin's feature corners and chains.
 void octree_mesh_snap_features(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions,
                                OctreeMeshResult& rResult, OctreeMeshTets& rTets);

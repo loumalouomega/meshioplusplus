@@ -45,7 +45,7 @@ Implemented from the **published description only** of Labelle & Shewchuk, "Isos
 ## The algorithm
 
 1. **Lattice.** A body-centered cubic lattice — two interleaved simple cubic lattices, the second offset by half a cell on every axis — over the (padded) bounding box, sized with the vocabulary [`compute_sdf`](/sdf) uses (`resolution` / `cell_size` / `bounds` / `padding` / `padding_relative`). A per-axis `resolution` that would resolve to non-cubic cells is refused by name.
-2. **Sign.** Every lattice vertex is inside, outside or on the surface, by its signed distance.
+2. **Sign.** Every lattice vertex is inside, outside or on the surface, by its signed distance. The default sign comes from the nearest triangle, so a shell inside another one must face inwards, which makes it a cavity. One that faces outwards leaves an empty gap between the two, half way to the outer shell; [`tetrahedralize`](/tetrahedralize) meshes such regions together.
 3. **Warp.** A cut point nearer a vertex than a fixed fraction of its edge (0.24799 on a long edge, 0.40173 on a short one) draws the vertex onto the surface. The vertex is then *on* the surface, so its edges are no longer cut. This is the step `cut` gets wrong: it moves the vertex but keeps its inside or outside label, then cuts the edge again at the moved position, and two different faces can land on the same edge.
 4. **Fill.** Each tetrahedron is filled by the stencil of its counts of inside, on-surface and outside vertices, the diagonals of quadrilateral faces chosen by the parity rule so that neighbours agree. The stencils are the ones [`octree_mesh`](/octree_mesh) uses. A tetrahedron with all four vertices on the surface keeps no lattice shape; one whose angles miss the bound is left out.
 

@@ -80452,6 +80452,22 @@ struct OctreeMeshTets {
 void octree_mesh_stuffed_lattice(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions,
                                  OctreeMeshResult& rResult, OctreeMeshTets& rOut);
 
+/// The material of a winding number @p W: 1 inside the skin, L inside the
+/// (L-1)-th nested shell, at most @p Levels.
+std::int32_t octree_mesh_material(double W, double Threshold, std::int32_t Levels);
+
+/// Per triangle of the skin its shell under cleaving: the material just inside
+/// it (the winding number a thousandth of its shortest edge inside its
+/// centroid), so 1 is the outer skin and L the interface between the
+/// materials L-1 and L.
+std::vector<std::int32_t> octree_mesh_triangle_shells(const OctreeMeshSetup& rSetup,
+                                                      const OctreeMeshOptions& rOptions,
+                                                      std::int32_t Levels);
+
+/// Per skin point the shell of its triangles (0: no triangle uses it).
+std::vector<std::int32_t> octree_mesh_point_shells(const OctreeMeshSetup& rSetup,
+                                                   const std::vector<std::int32_t>& rTriShell);
+
 /// Snap the tetrahedra's boundary onto the skin's feature corners and chains.
 void octree_mesh_snap_features(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions,
                                OctreeMeshResult& rResult, OctreeMeshTets& rTets);
@@ -138563,8 +138579,7 @@ QuadricMinimum quadric_minimise(std::array<double, 9> A, const Vec3& rB, const V
             if (least == 3 || w[k] < w[least])
                 least = k;
         }
-        if (!(MaxStep > 0.0) || out.mRank == 0 ||
-            vec3_norm(vec3_sub(out.mPoint, rFrom)) <= MaxStep)
+        if (!(MaxStep > 0.0) || out.mRank == 0 || vec3_norm(vec3_sub(out.mPoint, rFrom)) <= MaxStep)
             return out;
         kept[least] = false;
     }
@@ -329334,46 +329349,15 @@ OctmhFit octmh_fit(const OctmhFitInput& rIn, OctmhPlacement Placement) {
     return out;
 }
 
-// The material of a winding number @p W: 1 inside the skin, L inside the
-// (L-1)-th nested shell, at most @p Levels.
-std::int32_t octmh_material(double W, double Threshold, std::int32_t Levels) {
-    return std::clamp<std::int32_t>(static_cast<std::int32_t>(std::floor(W - Threshold)) + 1, 1,
-                                    Levels);
-}
-
-// The shells of the skin under cleaving: each soup triangle takes the material
-// just inside it (the winding number a thousandth of its shortest edge inside
-// its centroid), each skin point the shell of its triangles, and each shell a
-// closest-point query of its own triangles.
+// The shells of the skin under cleaving: the shell of each soup triangle and of
+// each skin point, and for each shell a closest-point query of its triangles.
 OctmhShells octmh_shells(const OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
                          std::int32_t Levels) {
     const TriangleSoup& soup = rS.mSkin.mSoup;
     const std::size_t nt = soup.NumTriangles();
-    std::vector<Vec3> probe(nt);
-    for (std::size_t t = 0; t < nt; ++t) {
-        const Vec3& a = soup.mCorners[3 * t];
-        const Vec3& b = soup.mCorners[3 * t + 1];
-        const Vec3& c = soup.mCorners[3 * t + 2];
-        const Vec3 centroid = vec3_scale(vec3_add(vec3_add(a, b), c), 1.0 / 3.0);
-        const Vec3 n = vec3_cross(vec3_sub(b, a), vec3_sub(c, a));
-        const double edge = std::min(
-            {vec3_norm(vec3_sub(b, a)), vec3_norm(vec3_sub(c, b)), vec3_norm(vec3_sub(a, c))});
-        probe[t] =
-            vec3_norm(n) > 0.0
-                ? vec3_sub(centroid,
-                           vec3_scale(vec3_normalize(n),
-                                      rS.mWindingSign * std::max(1e-3 * edge, 1e-9 * rS.mDiagonal)))
-                : centroid;
-    }
-    const std::vector<double> w = fast_windings(rS.mBvh, probe, rO.mWindingBeta);
     OctmhShells out;
-    out.mTriShell.resize(nt);
-    for (std::size_t t = 0; t < nt; ++t)
-        out.mTriShell[t] = octmh_material(rS.mWindingSign * w[t], rO.mWindingThreshold, Levels);
-    out.mPointShell.assign(rS.mSkin.mPoints.size(), 0);
-    for (std::size_t t = 0; t < rS.mSkin.mTris.size(); ++t)
-        for (std::int64_t v : rS.mSkin.mTris[t])
-            out.mPointShell[static_cast<std::size_t>(v)] = out.mTriShell[t];
+    out.mTriShell = octree_mesh_triangle_shells(rS, rO, Levels);
+    out.mPointShell = octree_mesh_point_shells(rS, out.mTriShell);
     SurfaceDistanceOptions dopt;
     dopt.mWatertightCheck = SdfWatertightCheck::Off;
     out.mSoup.resize(static_cast<std::size_t>(Levels));
@@ -329486,7 +329470,7 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
         double wmax = rO.mWindingThreshold;
         for (double w : cells.mWinding)
             wmax = std::max(wmax, w);
-        levels = octmh_material(wmax, rO.mWindingThreshold, 16);
+        levels = octree_mesh_material(wmax, rO.mWindingThreshold, 16);
     }
     std::vector<std::int32_t> material;
     OctmhShells shells;
@@ -329494,7 +329478,7 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
         shells = octmh_shells(rS, rO, levels);
         material.resize(num_grid);
         for (std::size_t h = 0; h < num_grid; ++h)
-            material[h] = octmh_material(cells.mWinding[h], rO.mWindingThreshold, levels);
+            material[h] = octree_mesh_material(cells.mWinding[h], rO.mWindingThreshold, levels);
         if (rO.mHexGrading == OctreeMeshHexGrading::Graded) {
             // As at the skin: a centre within a tenth of its cell of its
             // interface (a shell on a lattice plane) is kept by a hair.
@@ -330378,6 +330362,7 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <string>
 #include <tuple>
@@ -330608,6 +330593,48 @@ FeatureGraph octree_mesh_drop_short_chains(const OctreeMeshSetup& rS, const Feat
     return out;
 }
 
+std::int32_t octree_mesh_material(double W, double Threshold, std::int32_t Levels) {
+    return std::clamp<std::int32_t>(static_cast<std::int32_t>(std::floor(W - Threshold)) + 1, 1,
+                                    Levels);
+}
+
+std::vector<std::int32_t> octree_mesh_triangle_shells(const OctreeMeshSetup& rS,
+                                                      const OctreeMeshOptions& rO,
+                                                      std::int32_t Levels) {
+    const TriangleSoup& soup = rS.mSkin.mSoup;
+    const std::size_t nt = soup.NumTriangles();
+    std::vector<Vec3> probe(nt);
+    for (std::size_t t = 0; t < nt; ++t) {
+        const Vec3& a = soup.mCorners[3 * t];
+        const Vec3& b = soup.mCorners[3 * t + 1];
+        const Vec3& c = soup.mCorners[3 * t + 2];
+        const Vec3 centroid = vec3_scale(vec3_add(vec3_add(a, b), c), 1.0 / 3.0);
+        const Vec3 n = vec3_cross(vec3_sub(b, a), vec3_sub(c, a));
+        const double edge = std::min(
+            {vec3_norm(vec3_sub(b, a)), vec3_norm(vec3_sub(c, b)), vec3_norm(vec3_sub(a, c))});
+        probe[t] =
+            vec3_norm(n) > 0.0
+                ? vec3_sub(centroid,
+                           vec3_scale(vec3_normalize(n),
+                                      rS.mWindingSign * std::max(1e-3 * edge, 1e-9 * rS.mDiagonal)))
+                : centroid;
+    }
+    const std::vector<double> w = fast_windings(rS.mBvh, probe, rO.mWindingBeta);
+    std::vector<std::int32_t> shell(nt);
+    for (std::size_t t = 0; t < nt; ++t)
+        shell[t] = octree_mesh_material(rS.mWindingSign * w[t], rO.mWindingThreshold, Levels);
+    return shell;
+}
+
+std::vector<std::int32_t> octree_mesh_point_shells(const OctreeMeshSetup& rS,
+                                                   const std::vector<std::int32_t>& rTriShell) {
+    std::vector<std::int32_t> shell(rS.mSkin.mPoints.size(), 0);
+    for (std::size_t t = 0; t < rS.mSkin.mTris.size(); ++t)
+        for (std::int64_t v : rS.mSkin.mTris[t])
+            shell[static_cast<std::size_t>(v)] = rTriShell[t];
+    return shell;
+}
+
 double octree_mesh_local_size(const OctreeMeshSetup& rS, const Vec3& rP) {
     const LinearOctree& tree = rS.mOctree.mTree;
     const double fine = rS.mFrame.Fine();
@@ -330626,26 +330653,67 @@ void octree_mesh_snap_features(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
     rTets.mFeature.assign(rTets.mPoints.size(), 0);
     if (!rO.mPreserveFeatures || rS.mFeatures.empty())
         return;
-    std::vector<std::array<std::int64_t, 2>> edges;
-    for (const OctreeFeatureEdge& e : rS.mFeatures)
-        edges.push_back({e.mA, e.mB});
+    // With cleaving, the features of each shell belong to the surface between two
+    // materials: a corner of an inner shell must not take a vertex of the outer skin.
+    const std::int32_t levels = std::max(1, rTets.mNumMaterials - 1);
+    std::vector<std::int32_t> shell_of;
+    // Per point, the least and the greatest material around it.
+    std::vector<std::array<std::int32_t, 2>> around;
+    if (levels > 1) {
+        shell_of = octree_mesh_point_shells(rS, octree_mesh_triangle_shells(rS, rO, levels));
+        around.assign(rTets.mPoints.size(), {std::numeric_limits<std::int32_t>::max(), 0});
+        for (std::size_t t = 0; t < rTets.mTets.size(); ++t)
+            for (const std::int64_t v : rTets.mTets[t]) {
+                auto& r_around = around[static_cast<std::size_t>(v)];
+                r_around[0] = std::min(r_around[0], rTets.mMaterial[t]);
+                r_around[1] = std::max(r_around[1], rTets.mMaterial[t]);
+            }
+    }
     // The chains shorter than the local leaf are noise the lattice cannot follow (a scan's
     // creases); snapping them leaves slivers, so they are left out, as the hexahedral output
     // does (roadmap 7.9.4).
     std::int64_t short_chains = 0;
-    const FeatureGraph graph = octree_mesh_drop_short_chains(
-        rS, feature_graph(rS.mSkin.mPoints, edges, rO.mCornerAngle), 0.0, short_chains);
-    std::vector<std::uint8_t> inside(rTets.mTets.size()), guarded(rTets.mTets.size());
-    for (std::size_t t = 0; t < inside.size(); ++t) {
-        inside[t] = rTets.mMaterial[t] > 0;
-        // The tetrahedra the output keeps; the others are about to be dropped.
-        guarded[t] = inside[t] || rO.mKeepOutside;
-    }
+    FeatureSnapReport rep;
     std::vector<std::uint8_t> claimed(rTets.mPoints.size(), 0);
-    const FeatureSnapReport rep = feature_snap(
-        rTets.mPoints, rTets.mTets, inside, guarded, graph, rS.mSkin.mPoints,
-        [&](const Vec3& rP) { return octree_mesh_local_size(rS, rP); },
-        1e-12 * std::pow(rS.mFrame.mMinSize, 3.0), claimed, rTets.mFeature);
+    std::vector<std::uint8_t> inside(rTets.mTets.size()), guarded(rTets.mTets.size());
+    for (std::int32_t level = 1; level <= levels; ++level) {
+        std::vector<std::array<std::int64_t, 2>> edges;
+        for (const OctreeFeatureEdge& e : rS.mFeatures)
+            if (levels == 1 || (shell_of[static_cast<std::size_t>(e.mA)] == level &&
+                                shell_of[static_cast<std::size_t>(e.mB)] == level))
+                edges.push_back({e.mA, e.mB});
+        std::int64_t dropped = 0;
+        const FeatureGraph graph = octree_mesh_drop_short_chains(
+            rS, feature_graph(rS.mSkin.mPoints, edges, rO.mCornerAngle), 0.0, dropped);
+        short_chains += dropped;
+        for (std::size_t t = 0; t < inside.size(); ++t) {
+            inside[t] = rTets.mMaterial[t] >= level;
+            // The tetrahedra the output keeps; the others are about to be dropped.
+            guarded[t] = rTets.mMaterial[t] > 0 || rO.mKeepOutside;
+        }
+        // An interface's vertex that also lies on another surface stays there.
+        std::vector<std::uint8_t> pinned = claimed;
+        if (level > 1)
+            for (std::size_t p = 0; p < pinned.size(); ++p)
+                if (around[p][1] - around[p][0] > 1)
+                    pinned[p] = 1;
+        const std::vector<std::uint8_t> before = pinned;
+        const FeatureSnapReport one = feature_snap(
+            rTets.mPoints, rTets.mTets, inside, guarded, graph, rS.mSkin.mPoints,
+            [&](const Vec3& rP) { return octree_mesh_local_size(rS, rP); },
+            1e-12 * std::pow(rS.mFrame.mMinSize, 3.0), pinned, rTets.mFeature);
+        for (std::size_t p = 0; p < pinned.size(); ++p)
+            if (pinned[p] && !before[p])
+                claimed[p] = 1;
+        rep.mNumCorners += one.mNumCorners;
+        rep.mNumCornersSnapped += one.mNumCornersSnapped;
+        rep.mNumChains += one.mNumChains;
+        rep.mNumChainsMissed += one.mNumChainsMissed;
+        rep.mNumMoved += one.mNumMoved;
+        // Only the outer boundary's gaps are filled.
+        if (level == 1)
+            rep.mGaps = one.mGaps;
+    }
     rR.mNumCorners = rep.mNumCorners;
     rR.mNumCornersSnapped = rep.mNumCornersSnapped;
     rR.mNumFeatureChains = rep.mNumChains + short_chains;
