@@ -27,7 +27,9 @@ BASELINE_OUT = ROOT / "tools" / "warnings_baseline.txt"
 _CPP_PATTERNS = (
     (
         "push_warning",
-        re.compile(r'\b[mr]Warnings\.(?:push|emplace)_back\(\s*"([^"\\]*(?:\\.[^"\\]*)*)'),
+        re.compile(
+            r'\b[mr]Warnings\.(?:push|emplace)_back\(\s*"([^"\\]*(?:\\.[^"\\]*)*)'
+        ),
     ),
     ("log::warn", re.compile(r'\blog::warn\(\s*"([^"\\]*(?:\\.[^"\\]*)*)')),
 )
