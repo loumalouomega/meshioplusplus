@@ -90,6 +90,31 @@ if sys.platform != "win32":
         )
         assert not leaked, f"the core exports its dependencies' symbols: {leaked[:10]}"
 
+        # The Linux split wheel must link libstdc++.so.6 dynamically rather than
+        # exporting a static libstdc++ copy, whose STB_GNU_UNIQUE locale facet
+        # IDs collide with the system libstdc++.so.6 loaded by NumPy (#306).
+        leaked_facets = sorted(
+            {
+                line.split()[-1]
+                for line in exported.splitlines()
+                if re.match(r"_Z(?:GV)?NSt.*2idE$", line.split()[-1])
+            }
+        )
+        assert not leaked_facets, (
+            "the core exports libstdc++ locale facet IDs (static libstdc++ leak, "
+            f"#306): {leaked_facets[:10]}"
+        )
+        if shutil.which("readelf"):
+            dynamic = subprocess.run(
+                ["readelf", "-d", core_lib],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            assert (
+                "libstdc++.so.6" in dynamic
+            ), "the Linux shared core must dynamically link libstdc++.so.6 (#306)"
+
     # h5py (its own HDF5) and the native core (the static one) in one process, on
     # the same file: each reads what the other wrote. STRICT_CORE makes a fallback
     # to the h5py implementation an error, so this proves the native path.
@@ -123,5 +148,34 @@ if sys.platform != "win32":
         with netCDF4.Dataset(exo) as ds:  # netCDF4's own copies of both
             assert "num_nodes" in ds.dimensions
         assert mp.read(exo).points.shape == (3, 3)
+
+# Inline-XML XDMF read in a fresh process where NumPy loads system libstdc++.so.6
+# first: exercises std::istringstream numeric extraction (xdmf_parse_dims) without
+# needing HDF5 (issue #306).
+xdmf_path = os.path.join(tempfile.mkdtemp(), "tri.xdmf")
+with open(xdmf_path, "w", encoding="utf-8") as fh:
+    fh.write(
+        '<Xdmf Version="3.0"><Domain><Grid Name="Grid">'
+        '<Geometry GeometryType="XYZ">'
+        '<DataItem DataType="Float" Dimensions="3 3" Format="XML">'
+        "0 0 0 1 0 0 0 1 0</DataItem></Geometry>"
+        '<Topology TopologyType="Triangle" NumberOfElements="1">'
+        '<DataItem DataType="Int" Dimensions="1 3" Format="XML">'
+        "0 1 2</DataItem></Topology>"
+        "</Grid></Domain></Xdmf>\n"
+    )
+env = os.environ.copy()
+env["MESHIOPLUSPLUS_STRICT_CORE"] = "1"
+subprocess.run(
+    [
+        sys.executable,
+        "-c",
+        "import numpy, meshioplusplus as mp; "
+        f"m = mp.read({xdmf_path!r}); "
+        "assert m.points.shape == (3, 3) and len(m.cells) == 1",
+    ],
+    env=env,
+    check=True,
+)
 
 print("base wheel smoke OK:", mp.__version__)
