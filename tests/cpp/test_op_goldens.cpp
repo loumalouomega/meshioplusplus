@@ -35,6 +35,7 @@
  * there).
  */
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -42,6 +43,8 @@
 
 #include "brep_solids.hpp"
 #include "golden_fixtures.hpp"
+#include "repair_fixtures.hpp"
+#include "meshioplusplus/detail/vtk_xml.hpp"
 #include "meshioplusplus/operations/agglomerate.hpp"
 #include "meshioplusplus/operations/clean.hpp"
 #include "meshioplusplus/operations/convert_cells.hpp"
@@ -59,7 +62,15 @@
 #include "meshioplusplus/operations/refine.hpp"
 #include "meshioplusplus/operations/remesh.hpp"
 #include "meshioplusplus/operations/remesh_volume.hpp"
+#include "meshioplusplus/operations/fill_holes.hpp"
+#include "meshioplusplus/operations/fix_cell_orientation.hpp"
+#include "meshioplusplus/operations/remove_degenerate_faces.hpp"
 #include "meshioplusplus/operations/repair.hpp"
+#include "meshioplusplus/operations/repair_ladder.hpp"
+#include "meshioplusplus/operations/resolve_self_intersections.hpp"
+#include "meshioplusplus/operations/split_non_manifold.hpp"
+#include "meshioplusplus/operations/stitch.hpp"
+#include "meshioplusplus/operations/wrap.hpp"
 #include "meshioplusplus/operations/sdf.hpp"
 #include "meshioplusplus/operations/shrinkwrap.hpp"
 #include "meshioplusplus/operations/slice.hpp"
@@ -457,6 +468,57 @@ std::uint64_t og_repair() {
     return d.Value();
 }
 
+// A repair operation: the mesh, its maps, its counts and the report's text. The flags of
+// the new cells are widened first, as NATIVE and KRATOS store every integer.
+std::uint64_t og_step(mio::RepairStepResult Result) {
+    for (const std::string& r_name : Result.mMesh.CellDataNames()) {
+        std::vector<NDArray> blocks;
+        for (std::size_t b = 0; b < Result.mMesh.NumCellBlocks(); ++b) {
+            const NDArray& r_from = Result.mMesh.CellData(r_name, b);
+            NDArray wide = NDArray::Uninit(DType::Int64, r_from.Shape());
+            const std::vector<std::int64_t> values = mio::detail::vtu_to_int64(r_from);
+            std::copy(values.begin(), values.end(), wide.As<std::int64_t>());
+            blocks.push_back(std::move(wide));
+        }
+        Result.mMesh.AddCellData(r_name, std::move(blocks));
+    }
+    MeshDigest d;
+    d.Of(Result.mMesh);
+    d.Array(Result.mPointMap);
+    d.Arrays(Result.mCellMaps);
+    for (const char c : mio::repair_step_report_json(Result, 0))
+        d.U64(static_cast<std::uint64_t>(static_cast<unsigned char>(c)));
+    return d.Value();
+}
+
+// The defects of `og_broken_surface`, one operation each. No `acos` or fairing on the
+// way, so the digests do not depend on the C library.
+std::uint64_t og_fill_holes() {
+    mio::FillHolesOptions o;
+    o.mMaxHoleSize = 0.0;
+    o.mFillStyle = mio::RepairFillStyle::Fan;
+    o.mRecordParentIds = true;
+    return og_step(mio::fill_holes(og_broken_surface(), o));
+}
+std::uint64_t og_split_non_manifold() {
+    return og_step(mio::split_non_manifold(repair_fixtures::t10_tetrahedra_on_an_edge()));
+}
+std::uint64_t og_stitch() {
+    const Mesh soup =
+        repair_fixtures::to_mesh(repair_fixtures::exploded(repair_fixtures::cube_table()));
+    return og_step(mio::stitch(soup)) ^ og_step(mio::stitch(repair_fixtures::t11_t_junction()));
+}
+std::uint64_t og_remove_degenerate_faces() {
+    return og_step(mio::remove_degenerate_faces(repair_fixtures::t12_needle_and_cap()));
+}
+std::uint64_t og_fix_cell_orientation() {
+    std::uint64_t digest = 0;
+    for (const char* p_type : {"tetra", "tetra10", "pyramid", "wedge", "hexahedron"})
+        digest =
+            31 * digest + og_step(mio::fix_cell_orientation(repair_fixtures::t16_solid(p_type)));
+    return digest;
+}
+
 std::uint64_t og_diff() {
     const Mesh a = og_with_field(4);
     Mesh b = og_with_field(4);
@@ -645,6 +707,11 @@ const OgCase kOgCases[] = {
     {"tessellate", og_tessellate, 0xe8f9a3d7c9e61089ull},
     {"interpolate", og_interpolate, 0x7a243a2a64708882ull},
     {"repair", og_repair, 0x9d08b9e5c5d7c69ull},
+    {"split_non_manifold", og_split_non_manifold, 0xb6a5b817d91f1c09ull},
+    {"fill_holes", og_fill_holes, 0xb6e847ec48d5d857ull},
+    {"fix_cell_orientation", og_fix_cell_orientation, 0x06ca5cb87c4fcb73ull},
+    {"stitch", og_stitch, 0x1d3c4baf3853258eull},
+    {"remove_degenerate_faces", og_remove_degenerate_faces, 0xb7daa2342d9a0d75ull},
     {"diff", og_diff, 0x5c8d33b762693b9full},
     // Re-recorded for roadmap 3.4.4: the P1 stiffness is `detail::simplex_p1_stiffness`,
     // whose K[0][0] is the negated sum of the first column (morph's form) where this

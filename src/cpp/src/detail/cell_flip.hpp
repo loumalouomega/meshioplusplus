@@ -54,6 +54,7 @@
 // Project includes
 #include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/exceptions.hpp"
+#include "meshioplusplus/mesh.hpp"
 
 namespace meshioplusplus::detail {
 
@@ -123,5 +124,13 @@ inline std::int64_t block_flip_facet(const BlockFlip& rFlip, std::int64_t F, std
         return -1;
     return (*rFlip.pFacets)[static_cast<std::size_t>(F)];
 }
+
+/**
+ * @brief A copy of @p rMesh with the cells of @p rMask (one entry per global
+ * cell) turned over, and the entries of the Side regions moved to the facet the
+ * turn gives.
+ * @throws Unsupported when a cell to turn is of a type with no flip.
+ */
+Mesh flip_cells(const Mesh& rMesh, const std::vector<std::uint8_t>& rMask, const char* pOp);
 
 }  // namespace meshioplusplus::detail

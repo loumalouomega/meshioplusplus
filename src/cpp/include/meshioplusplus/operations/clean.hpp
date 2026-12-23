@@ -37,6 +37,7 @@
 
 // System includes
 #include <cstdint>
+#include <string>
 #include <vector>
 
 // Project includes
@@ -52,6 +53,17 @@ struct CleanOptions {
     bool remove_orphans = true;        ///< Drop points referenced by no surviving cell.
     bool drop_degenerate = true;       ///< Drop degenerate cells (repeated node / zero measure).
     bool drop_duplicate_cells = true;  ///< Drop exact-duplicate cells (keep-first per block).
+    /// Weld tolerance as a fraction of the bounding-box diagonal; > 0 replaces
+    /// `atol`, 0 leaves `atol` in charge. Has no effect unless `weld` is set.
+    double rtol = 0.0;
+    /// Drop cells whose measure (area, or volume) is at most this value. A
+    /// negative value keeps the built-in rule: below 1e-14, for a polyhedron
+    /// relative to its size.
+    double degenerate_area = -1.0;
+    /// What a welded point's floating-point data becomes: "first" keeps the
+    /// first point's row, "mean" averages the rows of all the points fused into
+    /// it. Coordinates and integer data always keep the first.
+    std::string point_data_merge = "first";
 };
 
 /**
@@ -72,6 +84,7 @@ struct CleanResult {
     std::int64_t mPointsRemovedOrphan = 0;     ///< Points removed as orphans.
     std::int64_t mCellsDroppedDegenerate = 0;  ///< Cells dropped as degenerate.
     std::int64_t mCellsDroppedDuplicate = 0;   ///< Cells dropped as exact duplicates.
+    double mWeldTolerance = 0.0;               ///< The weld distance used; 0 without a weld.
 };
 
 /**
@@ -80,6 +93,8 @@ struct CleanResult {
  * @param rMesh the mesh to clean (unmodified).
  * @param rOpts the cleanup options.
  * @return a `CleanResult` with the cleaned mesh, index maps, and removal counts.
+ * @throws std::invalid_argument for a non-finite or negative `rtol`, a NaN
+ *         `degenerate_area`, or an unknown `point_data_merge`.
  */
 MESHIOPLUSPLUS_API CleanResult clean(const Mesh& rMesh, const CleanOptions& rOpts = {});
 

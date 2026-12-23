@@ -51,6 +51,11 @@ def repair(
     record_provenance: bool = False,
     return_report: bool = False,
     fill_style: str = "fan",
+    orient: str | None = None,
+    max_hole_size: float = 0.0,
+    refine: bool = True,
+    steps: str | list[str] | None = None,
+    max_rounds: int = 3,
 ):
     """Repair a surface mesh's orientation, holes and pinched vertices.
 
@@ -94,6 +99,23 @@ def repair(
         triangulation of the loop refined to the rim's edge density and
         faired as a membrane, Liepa 2003) or ``"curved"`` (faired as a thin
         plate, continuing the surface's curvature).
+    :param orient: ``"none"``, ``"consistent"`` (neighbours agree) or
+        ``"outward"`` (closed components also face outward), in place of
+        ``fix_orientation`` and ``orient_outward``. Unlike those, ``"outward"``
+        tells a cavity, a closed component inside an odd number of others,
+        whose wall it faces inward, and turns an open component to the side it
+        wraps round. ``None`` goes by the two flags.
+    :param max_hole_size: leave holes open whose bounding-box diagonal is above
+        this fraction of the mesh's; ``0`` means no limit.
+    :param refine: refine and fair the patches of ``"flat"`` and ``"curved"``;
+        without it they add no point.
+    :param steps: run :func:`repair_ladder` instead: ``"auto"`` for its default
+        steps, or a list of step names. ``max_hole_edges``, ``max_hole_size``,
+        ``fill_style`` and a positive ``weld_tolerance`` (a length) are handed
+        on, ``record_provenance`` becomes its ``record_parent_ids``, and the
+        report is that function's. ``None``, the default, runs the passes above
+        once.
+    :param max_rounds: with ``steps``, the rounds at most.
     :param return_report: also return the run summary dict (the counters,
         ``quality_before``/``quality_after``, ``point_map`` and ``cell_maps``).
     :returns: the repaired mesh, or ``(mesh, report)`` if ``return_report``.
@@ -101,6 +123,40 @@ def repair(
     :raises NotImplementedError: when the compiled C++ core is unavailable --
         this operation has no pure-Python fallback.
     """
+    if steps is not None:
+        from ._repair_ladder import repair_ladder
+
+        off = {
+            "fix_orientation": fix_orientation,
+            "orient_outward": orient_outward,
+            "fill_holes": fill_holes,
+            "split_non_manifold": split_non_manifold,
+            "refine": refine,
+            "orient": orient is None,
+        }
+        given = [name for name, default in off.items() if not default]
+        if given:
+            raise ValueError(
+                f"meshio++: repair: {', '.join(given)} cannot be combined with "
+                "steps, which names what to do"
+            )
+        weld = (
+            {"weld_tolerance": float(weld_tolerance), "relative": False}
+            if weld_tolerance > 0
+            else {}
+        )
+        return repair_ladder(
+            mesh,
+            steps=None if steps == "auto" else steps,
+            max_rounds=max_rounds,
+            max_hole_edges=max_hole_edges,
+            max_hole_size=max_hole_size,
+            fill_style=fill_style,
+            record_parent_ids=record_provenance,
+            return_report=return_report,
+            **weld,
+        )
+
     try:
         from . import _core
     except ImportError:
@@ -125,6 +181,9 @@ def repair(
         float(weld_tolerance),
         bool(record_provenance),
         str(fill_style),
+        "" if orient is None else str(orient),
+        float(max_hole_size),
+        bool(refine),
     )
     out = res.pop("mesh")
     return (out, res) if return_report else out

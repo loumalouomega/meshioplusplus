@@ -1233,6 +1233,21 @@ def roadmap_map():
             ],
             [],
         ),
+        (
+            "§22 mesh repair",
+            [
+                ("clean: weld options", "S"),
+                ("cut non-manifold edges", "M"),
+                ("fill_holes", "M"),
+                ("nesting · mirrored cells", "M"),
+                ("stitch · T-junctions", "M"),
+                ("needles and caps", "M"),
+                ("self-intersections", "M"),
+                ("repair ladder", "M"),
+                ("wrap (design first)", "L"),
+            ],
+            [(6, 7)],
+        ),
     ]
     per_row = 4
     col_w = 176

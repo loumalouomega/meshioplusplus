@@ -96,7 +96,8 @@ extern SEXP R_mio_extract_skin(SEXP, SEXP);
 extern SEXP R_mio_attach_quality(SEXP);
 extern SEXP R_mio_quality_counts(SEXP);
 extern SEXP R_mio_transform(SEXP, SEXP, SEXP);
-extern SEXP R_mio_clean(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
+extern SEXP R_mio_clean(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_smooth(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_optimize_volume(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_adapt_volume(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
@@ -161,7 +162,8 @@ extern SEXP R_mio_filter_points(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_subsample_points(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_locate_points(SEXP, SEXP, SEXP);
 extern SEXP R_mio_check_quality(SEXP, SEXP, SEXP, SEXP);
-extern SEXP R_mio_repair(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
+extern SEXP R_mio_repair(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_shrinkwrap(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_sobolev_deform(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_remesh_volume(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
@@ -227,6 +229,20 @@ extern SEXP R_mio_metric_from_hessian(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_error_size(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_check_conformity(SEXP, SEXP, SEXP);
 extern SEXP R_mio_check_tetrahedra(SEXP, SEXP);
+// NOLINTBEGIN(readability-identifier-naming): R_mio_* table naming
+extern SEXP R_mio_split_non_manifold(SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_fill_holes(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_fix_cell_orientation(SEXP, SEXP);
+extern SEXP R_mio_stitch(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_remove_degenerate_faces(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_resolve_self_intersections(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_wrap(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
+                       SEXP, SEXP);
+extern SEXP R_mio_repair_ladder(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
+                                SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
+                                SEXP, SEXP);
+extern SEXP R_mio_diagnose(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTEND(readability-identifier-naming)
 extern SEXP R_mio_extrude(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_revolve(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_mirror(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -420,7 +436,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_attach_quality, 1),
                                               CALLDEF(R_mio_quality_counts, 1),
                                               CALLDEF(R_mio_transform, 3),
-                                              CALLDEF(R_mio_clean, 6),
+                                              CALLDEF(R_mio_clean, 9),
                                               CALLDEF(R_mio_smooth, 10),
                                               CALLDEF(R_mio_optimize_volume, 8),
                                               CALLDEF(R_mio_adapt_volume, 17),
@@ -476,7 +492,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_subsample_points, 8),
                                               CALLDEF(R_mio_locate_points, 3),
                                               CALLDEF(R_mio_check_quality, 4),
-                                              CALLDEF(R_mio_repair, 9),
+                                              CALLDEF(R_mio_repair, 12),
                                               CALLDEF(R_mio_shrinkwrap, 9),
                                               CALLDEF(R_mio_sobolev_deform, 8),
                                               CALLDEF(R_mio_remesh_volume, 14),
@@ -531,6 +547,15 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_error_size, 8),
                                               CALLDEF(R_mio_check_conformity, 3),
                                               CALLDEF(R_mio_check_tetrahedra, 2),
+                                              CALLDEF(R_mio_split_non_manifold, 4),
+                                              CALLDEF(R_mio_fill_holes, 11),
+                                              CALLDEF(R_mio_fix_cell_orientation, 2),
+                                              CALLDEF(R_mio_stitch, 6),
+                                              CALLDEF(R_mio_remove_degenerate_faces, 8),
+                                              CALLDEF(R_mio_resolve_self_intersections, 7),
+                                              CALLDEF(R_mio_wrap, 15),
+                                              CALLDEF(R_mio_repair_ladder, 24),
+                                              CALLDEF(R_mio_diagnose, 8),
                                               CALLDEF(R_mio_extrude, 7),
                                               CALLDEF(R_mio_revolve, 8),
                                               CALLDEF(R_mio_mirror, 7),

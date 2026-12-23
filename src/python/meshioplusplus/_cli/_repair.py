@@ -50,6 +50,25 @@ def add_args(parser):
         "membrane (flat) or a thin plate (curved) (default: fan)",
     )
     parser.add_argument(
+        "--orient",
+        choices=("none", "consistent", "outward"),
+        default=None,
+        help="in place of the two orientation flags; outward also tells a cavity, "
+        "which faces inward",
+    )
+    parser.add_argument(
+        "--max-hole-size",
+        type=float,
+        default=0.0,
+        help="leave holes open above this fraction of the bounding-box diagonal "
+        "(default: 0, no limit)",
+    )
+    parser.add_argument(
+        "--no-refine",
+        action="store_true",
+        help="do not refine the patches of flat and curved",
+    )
+    parser.add_argument(
         "--quiet", "-q", action="store_true", help="suppress the report"
     )
 
@@ -77,6 +96,9 @@ def repair_cmd(args):
         record_provenance=args.record_provenance,
         return_report=True,
         fill_style=args.fill_style,
+        orient=args.orient,
+        max_hole_size=args.max_hole_size,
+        refine=not args.no_refine,
     )
 
     if not args.quiet:

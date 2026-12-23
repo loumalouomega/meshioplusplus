@@ -265,6 +265,76 @@ int64_t mio_check_tetrahedra_warnings(char* buf, int64_t buflen) {
     });
 }
 
+static_assert(sizeof(mio_diagnose_opts) == 64, "mio_diagnose_opts layout");
+static_assert(offsetof(mio_diagnose_opts, max_listed) == 24 &&
+                  offsetof(mio_diagnose_opts, relative) == 32 &&
+                  offsetof(mio_diagnose_opts, reserved) == 48,
+              "mio_diagnose_opts layout");
+static_assert(MIO_DIAGNOSE_CLEAN == static_cast<int>(meshioplusplus::DiagnoseVerdict::Clean) &&
+                  MIO_DIAGNOSE_REPAIRABLE ==
+                      static_cast<int>(meshioplusplus::DiagnoseVerdict::Repairable) &&
+                  MIO_DIAGNOSE_DEFECTIVE ==
+                      static_cast<int>(meshioplusplus::DiagnoseVerdict::Defective),
+              "mio_diagnose_verdict values");
+
+}  // extern "C"
+
+namespace {
+
+/// The JSON report of this thread's last mio_diagnose call.
+std::string& capi_diagnose_report() {
+    thread_local std::string report;
+    return report;
+}
+
+}  // namespace
+
+extern "C" {
+
+void mio_diagnose_opts_init(mio_diagnose_opts* opts) {
+    if (!opts)
+        return;
+    const meshioplusplus::DiagnoseOptions defaults;
+    *opts = mio_diagnose_opts{};
+    opts->tolerance = defaults.mTolerance;
+    opts->needle_ratio = defaults.mNeedleRatio;
+    opts->cap_angle = defaults.mCapAngle;
+    opts->max_listed = defaults.mMaxListed;
+    opts->relative = defaults.mRelative ? 1 : 0;
+    opts->check_intersections = defaults.mCheckIntersections ? 1 : 0;
+    opts->quality = defaults.mQuality ? 1 : 0;
+}
+
+mio_status mio_diagnose(const mio_mesh* mesh, const mio_diagnose_opts* opts, int32_t* verdict) {
+    return guarded([&]() -> mio_status {
+        capi_diagnose_report().clear();
+        capi_require_arg(mesh, "diagnose: mesh");
+        meshioplusplus::DiagnoseOptions o;
+        if (opts) {
+            o.mTolerance = opts->tolerance;
+            o.mNeedleRatio = opts->needle_ratio;
+            o.mCapAngle = opts->cap_angle;
+            o.mMaxListed = opts->max_listed;
+            o.mRelative = opts->relative != 0;
+            o.mCheckIntersections = opts->check_intersections != 0;
+            o.mQuality = opts->quality != 0;
+        }
+        const meshioplusplus::DiagnoseReport r = meshioplusplus::diagnose(mesh->mMesh, o);
+        capi_diagnose_report() = meshioplusplus::diagnose_report_json(r);
+        if (verdict)
+            *verdict = static_cast<int32_t>(r.mVerdict);
+        return MIO_OK;
+    });
+}
+
+int64_t mio_diagnose_report_json(char* buf, int64_t buflen) {
+    return capi_guarded_count([&]() {
+        if (buflen < 0)
+            throw std::invalid_argument("meshio++: negative report buffer length");
+        return copy_string(capi_diagnose_report(), buf, buflen);
+    });
+}
+
 static_assert(sizeof(mio_boundary_layer_opts) == 64, "mio_boundary_layer_opts layout");
 static_assert(offsetof(mio_boundary_layer_opts, num_layers) == 24,
               "mio_boundary_layer_opts layout");

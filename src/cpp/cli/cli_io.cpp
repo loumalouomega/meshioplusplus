@@ -1112,6 +1112,47 @@ int cmd_check_conformity(const std::vector<std::string>& rArgs) {
     return r.mConforming ? 0 : 1;
 }
 
+int cmd_diagnose(const std::vector<std::string>& rArgs) {
+    // 0 clean, 1 not, 2 could not examine -- the `check` verb's convention.
+    meshioplusplus::DiagnoseReport r;
+    std::vector<std::string> failed;
+    bool json = false;
+    try {
+        auto p = cli_parse(rArgs, cli_specs({input_flag_specs(),
+                                             {{"tolerance", {}, true},
+                                              {"absolute", {}, false},
+                                              {"no-intersections", {}, false},
+                                              {"no-quality", {}, false},
+                                              {"needle-ratio", {}, true},
+                                              {"cap-angle", {}, true},
+                                              {"max-listed", {}, true},
+                                              {"fail-on", {}, true},
+                                              {"json", {}, false}}}));
+        if (p.positionals.size() != 1)
+            throw std::runtime_error("diagnose requires INFILE");
+        json = has_flag(p, "json");
+        meshioplusplus::DiagnoseOptions options;
+        cli_opt_double(p, "tolerance", options.mTolerance);
+        options.mRelative = !has_flag(p, "absolute");
+        options.mCheckIntersections = !has_flag(p, "no-intersections");
+        options.mQuality = !has_flag(p, "no-quality");
+        cli_opt_double(p, "needle-ratio", options.mNeedleRatio);
+        cli_opt_double(p, "cap-angle", options.mCapAngle);
+        cli_opt_int64(p, "max-listed", options.mMaxListed);
+        Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
+        r = meshioplusplus::diagnose(mesh, options);
+        failed = meshioplusplus::diagnose_failures(r, data_split_names(opt_value(p, "fail-on")));
+    } catch (const std::exception& e) {
+        std::cerr << "error: " << e.what() << "\n";
+        return 2;
+    }
+    if (json)
+        std::cout << meshioplusplus::diagnose_report_json(r) << "\n";
+    else
+        std::cout << meshioplusplus::diagnose_summary(r);
+    return failed.empty() ? 0 : 1;
+}
+
 int cmd_check_tetrahedra(const std::vector<std::string>& rArgs) {
     // 0 valid, 1 not, 2 could not check -- the `check` verb's convention.
     meshioplusplus::TetrahedraCheckResult r;

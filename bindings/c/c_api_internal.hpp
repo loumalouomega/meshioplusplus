@@ -144,6 +144,7 @@
 #include "meshioplusplus/operations/error_size.hpp"
 #include "meshioplusplus/operations/check_conformity.hpp"
 #include "meshioplusplus/operations/check_tetrahedra.hpp"
+#include "meshioplusplus/operations/diagnose.hpp"
 #include "meshioplusplus/operations/gradient.hpp"
 #include "meshioplusplus/operations/hessian.hpp"
 #include "meshioplusplus/operations/slice.hpp"

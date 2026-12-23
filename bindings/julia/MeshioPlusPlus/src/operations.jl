@@ -124,25 +124,35 @@ end
 
 """
     clean(mesh; weld=false, atol=1e-12, remove_orphans=true, drop_degenerate=true,
-          drop_duplicate_cells=true)
+          drop_duplicate_cells=true, rtol=0.0, degenerate_area=-1.0, point_data_merge="first")
         -> (; mesh, points_welded, points_removed_orphan,
-              cells_dropped_degenerate, cells_dropped_duplicate)
+              cells_dropped_degenerate, cells_dropped_duplicate, weld_tolerance)
 
 One-pass weld / prune / de-duplicate. The default set matches the CLI's
-no-flag behaviour: no welding, the other three steps on.
+no-flag behaviour: no welding, the other three steps on. With `weld`, `rtol` above 0
+is a tolerance as a fraction of the bounding-box diagonal, in place of `atol`, and
+`point_data_merge="mean"` gives a welded point the mean of the floating-point data
+instead of the first point's. `degenerate_area` drops the cells of at most that area or
+volume; negative keeps the built-in threshold.
 """
 function clean(m::Mesh; weld::Bool=false, atol::Real=1e-12, remove_orphans::Bool=true,
-               drop_degenerate::Bool=true, drop_duplicate_cells::Bool=true)
-    w = Ref{Int64}(0); o = Ref{Int64}(0); dg = Ref{Int64}(0); du = Ref{Int64}(0)
-    ptr = ccall(_sym(:mio_clean), Ptr{Cvoid},
-                (Ptr{Cvoid}, Cint, Cdouble, Cint, Cint, Cint,
-                 Ptr{Int64}, Ptr{Int64}, Ptr{Int64}, Ptr{Int64}),
-                _handle(m), weld ? Cint(1) : Cint(0), Float64(atol),
-                remove_orphans ? Cint(1) : Cint(0), drop_degenerate ? Cint(1) : Cint(0),
-                drop_duplicate_cells ? Cint(1) : Cint(0), w, o, dg, du)
-    (mesh=Mesh(_check_ptr(ptr)), points_welded=Int(w[]),
-     points_removed_orphan=Int(o[]), cells_dropped_degenerate=Int(dg[]),
-     cells_dropped_duplicate=Int(du[]))
+               drop_degenerate::Bool=true, drop_duplicate_cells::Bool=true, rtol::Real=0.0,
+               degenerate_area::Real=-1.0, point_data_merge::AbstractString="first")
+    point_data_merge in ("first", "mean") ||
+        throw(ArgumentError("meshio++: clean: point_data_merge must be first or mean"))
+    opts = _CCleanOpts(Cdouble(atol), Cdouble(rtol), Cdouble(degenerate_area), Int32(weld),
+                       Int32(remove_orphans), Int32(drop_degenerate),
+                       Int32(drop_duplicate_cells), Int32(point_data_merge == "mean"), Int32(0),
+                       (0, 0, 0, 0))
+    report = Ref{_CCleanReport}()
+    ptr = ccall(_sym(:mio_clean_ex), Ptr{Cvoid},
+                (Ptr{Cvoid}, Ref{_CCleanOpts}, Ref{_CCleanReport}), _handle(m), Ref(opts), report)
+    out = Mesh(_check_ptr(ptr))
+    r = report[]
+    (mesh=out, points_welded=Int(r.points_welded),
+     points_removed_orphan=Int(r.points_removed_orphan),
+     cells_dropped_degenerate=Int(r.cells_dropped_degenerate),
+     cells_dropped_duplicate=Int(r.cells_dropped_duplicate), weld_tolerance=r.weld_tolerance)
 end
 
 """
@@ -1220,6 +1230,366 @@ function check_tetrahedra(m::Mesh; zero_volume_factor::Real=1e-6)
      min_volume=Float64(r.min_volume), max_volume=Float64(r.max_volume),
      valid=r.valid != 0,
      warnings=isempty(text) ? String[] : String.(Base.split(text, '\n')))
+end
+
+"""The code of a hole filling style's name."""
+function _repair_style(op, name)
+    name == "fan" ? Int32(0) : name == "flat" ? Int32(1) : name == "curved" ? Int32(2) :
+    throw(ArgumentError("meshio++: $op: fill_style must be fan, flat or curved"))
+end
+
+"""The code of a repair ladder fallback's name."""
+function _repair_fallback(op, name)
+    name == "none" ? Int32(0) : name == "local" ? Int32(1) : name == "full" ? Int32(2) :
+    throw(ArgumentError("meshio++: $op: fallback must be none, local or full"))
+end
+
+"""The JSON report of this thread's last repair operation."""
+_repair_report_json() = _getstring((buf, n) -> ccall(_sym(:mio_repair_report_json), Int64,
+                                                     (Ptr{UInt8}, Int64), buf, n))
+
+"""
+    split_non_manifold(mesh; vertices=true, edges=true, record_parent_ids=false) -> (; mesh,
+        report_json)
+
+Cut a surface apart where it is not manifold. Edges used by more than two faces are cut so
+that at most two faces share each, and points whose faces form several fans get one copy per
+fan. No face is added or removed and nothing moves. Returns the new mesh and `report_json`,
+the report as JSON text, whose ids are 0-based. See `doc/split_non_manifold.md`.
+
+- `vertices`: split the points whose faces form several fans.
+- `edges`: split the edges used by more than two faces.
+- `record_parent_ids`: attach repair:parent_cell and repair:source_point.
+"""
+function split_non_manifold(m::Mesh; vertices::Bool=true, edges::Bool=true,
+                            record_parent_ids::Bool=false)
+    opts = _CSplitNonManifoldOpts(Int32(vertices), Int32(edges),
+            Int32(record_parent_ids), Int32(0), (0, 0, 0, 0))
+    ptr = ccall(_sym(:mio_split_non_manifold), Ptr{Cvoid}, (Ptr{Cvoid}, Ref{_CSplitNonManifoldOpts}),
+                _handle(m), Ref(opts))
+    out = Mesh(_check_ptr(ptr))
+    (mesh=out, report_json=_repair_report_json())
+end
+
+"""
+    fill_holes(mesh; max_hole_edges=100, max_hole_size=0.1, relative=true,
+        fill_style="curved", refine=true, density=sqrt(2), keep_boundaries=String[],
+        fill_value=NaN, region_for_new_cells="", record_parent_ids=false) -> (; mesh,
+        report_json)
+
+Close the holes of a surface with patches. Each hole is closed by the triangulation of its
+rim that bends least, refined to the density of the rim and faired, after Liepa (2003).
+Returns the new mesh and `report_json`, the report as JSON text, whose ids are 0-based. See
+`doc/fill_holes.md`.
+
+- `max_hole_edges`: the most edges a hole may have to be closed; 0 for no limit.
+- `max_hole_size`: the longest bounding-box diagonal of a hole to close; 0 for no limit.
+- `relative`: max_hole_size is a fraction of the mesh's bounding-box diagonal.
+- `fill_style`: how a hole is filled: fan, flat or curved.
+- `refine`: refine the patch to the density of the rim.
+- `density`: the higher, the finer the patch.
+- `keep_boundaries`: regions whose holes stay open: side regions, cell regions of lines or
+  point regions.
+- `fill_value`: the floating-point data of the new cells; NaN when not given.
+- `region_for_new_cells`: the cell region the new cells join.
+- `record_parent_ids`: attach repair:parent_cell and repair:source_point.
+"""
+function fill_holes(m::Mesh; max_hole_edges::Integer=100, max_hole_size::Real=0.1,
+                    relative::Bool=true, fill_style::AbstractString="curved",
+                    refine::Bool=true, density::Real=sqrt(2),
+                    keep_boundaries::Vector{<:AbstractString}=String[],
+                    fill_value::Real=NaN, region_for_new_cells::AbstractString="",
+                    record_parent_ids::Bool=false)
+    style = _repair_style("fill_holes", fill_style)
+    region_for_new_cells_c = Base.cconvert(Cstring, String(region_for_new_cells))
+    ptr = _with_names(keep_boundaries) do keep_boundaries_p, num_keep_boundaries
+        GC.@preserve region_for_new_cells_c begin
+            opts = _CFillHolesOpts(keep_boundaries_p, num_keep_boundaries,
+                    Base.unsafe_convert(Cstring, region_for_new_cells_c),
+                    Cdouble(max_hole_size), Cdouble(density), Cdouble(fill_value),
+                    Int64(max_hole_edges), Int32(relative), style, Int32(refine),
+                    Int32(record_parent_ids), (0, 0, 0, 0))
+            ccall(_sym(:mio_fill_holes), Ptr{Cvoid}, (Ptr{Cvoid}, Ref{_CFillHolesOpts}),
+                  _handle(m), Ref(opts))
+        end
+    end
+    out = Mesh(_check_ptr(ptr))
+    (mesh=out, report_json=_repair_report_json())
+end
+
+"""
+    fix_cell_orientation(mesh; types=String[]) -> (; mesh, report_json)
+
+Turn the mirrored volume cells of a mesh right side out. A volume cell whose corners are all
+inside out is renumbered. A cell with corners of both signs is tangled: it is left alone and
+counted, for untangle. Returns the new mesh and `report_json`, the report as JSON text,
+whose ids are 0-based. See `doc/fix_cell_orientation.md`.
+
+- `types`: the cell types to look at; all when not given.
+"""
+function fix_cell_orientation(m::Mesh; types::Vector{<:AbstractString}=String[])
+    ptr = _with_names(types) do types_p, num_types
+        opts = _CFixCellOrientationOpts(types_p, num_types, (0, 0, 0, 0))
+        ccall(_sym(:mio_fix_cell_orientation), Ptr{Cvoid}, (Ptr{Cvoid}, Ref{_CFixCellOrientationOpts}),
+              _handle(m), Ref(opts))
+    end
+    out = Mesh(_check_ptr(ptr))
+    (mesh=out, report_json=_repair_report_json())
+end
+
+"""
+    stitch(mesh; tolerance=1e-06, relative=true, t_junctions=true,
+        only_within_component=false, record_parent_ids=false) -> (; mesh, report_json)
+
+Join the boundary edges of a surface that lie on each other. Boundary edges that run
+opposite ways between the same places within the tolerance are joined, the lower point
+staying, and edges are cut where a boundary point lies on them (T-junctions). Returns the
+new mesh and `report_json`, the report as JSON text, whose ids are 0-based. See
+`doc/stitch.md`.
+
+- `tolerance`: how far apart two points may be to be joined.
+- `relative`: tolerance is a fraction of the bounding-box diagonal.
+- `t_junctions`: cut edges where a boundary point lies on them.
+- `only_within_component`: join only edges of one connected component.
+- `record_parent_ids`: attach repair:parent_cell and repair:source_point.
+"""
+function stitch(m::Mesh; tolerance::Real=1e-06, relative::Bool=true, t_junctions::Bool=true,
+                only_within_component::Bool=false, record_parent_ids::Bool=false)
+    opts = _CStitchOpts(Cdouble(tolerance), Int32(relative), Int32(t_junctions),
+            Int32(only_within_component), Int32(record_parent_ids), (0, 0, 0, 0))
+    ptr = ccall(_sym(:mio_stitch), Ptr{Cvoid}, (Ptr{Cvoid}, Ref{_CStitchOpts}),
+                _handle(m), Ref(opts))
+    out = Mesh(_check_ptr(ptr))
+    (mesh=out, report_json=_repair_report_json())
+end
+
+"""
+    remove_degenerate_faces(mesh; needle_ratio=0.01, cap_angle=177.0, max_iterations=10,
+        preserve_boundary=true, preserve_features=true, feature_angle=30.0,
+        record_parent_ids=false) -> (; mesh, report_json)
+
+Remove the needles and caps of a triangle surface. Needles are collapsed and caps are
+flipped or cut away, where that keeps the surface manifold and turns no face over. Returns
+the new mesh and `report_json`, the report as JSON text, whose ids are 0-based. See
+`doc/remove_degenerate_faces.md`.
+
+- `needle_ratio`: a triangle whose shortest edge is below this fraction of its longest is a
+  needle.
+- `cap_angle`: a triangle with an angle of at least this, in degrees, is a cap.
+- `max_iterations`: rounds at most.
+- `preserve_boundary`: keep the boundary where it is.
+- `preserve_features`: keep the edges where the faces meet at more than feature_angle.
+- `feature_angle`: the angle of a feature edge, in degrees.
+- `record_parent_ids`: attach repair:parent_cell and repair:source_point.
+"""
+function remove_degenerate_faces(m::Mesh; needle_ratio::Real=0.01, cap_angle::Real=177.0,
+                                 max_iterations::Integer=10, preserve_boundary::Bool=true,
+                                 preserve_features::Bool=true, feature_angle::Real=30.0,
+                                 record_parent_ids::Bool=false)
+    opts = _CRemoveDegenerateFacesOpts(Cdouble(needle_ratio), Cdouble(cap_angle),
+            Cdouble(feature_angle), Int32(max_iterations), Int32(preserve_boundary),
+            Int32(preserve_features), Int32(record_parent_ids), (0, 0, 0, 0))
+    ptr = ccall(_sym(:mio_remove_degenerate_faces), Ptr{Cvoid}, (Ptr{Cvoid}, Ref{_CRemoveDegenerateFacesOpts}),
+                _handle(m), Ref(opts))
+    out = Mesh(_check_ptr(ptr))
+    (mesh=out, report_json=_repair_report_json())
+end
+
+"""
+    resolve_self_intersections(mesh; ring=1, max_iterations=10, max_hole_edges=100,
+        fill_value=NaN, region_for_new_cells="", record_parent_ids=false) -> (; mesh,
+        report_json)
+
+Cut the self-intersections out of a surface and close the gaps. The faces that pass through
+each other and the faces round them are removed and patched, in rounds, while that lowers
+the number of intersecting pairs. This is no union of bodies: a component that would lose
+more than half of its faces is left alone. Returns the new mesh and `report_json`, the
+report as JSON text, whose ids are 0-based. See `doc/resolve_self_intersections.md`.
+
+- `ring`: rings of faces to remove round the intersecting ones.
+- `max_iterations`: rounds at most.
+- `max_hole_edges`: the most edges a hole may have to be closed; 0 for no limit.
+- `fill_value`: the floating-point data of the new cells; NaN when not given.
+- `region_for_new_cells`: the cell region the new cells join.
+- `record_parent_ids`: attach repair:parent_cell and repair:source_point.
+"""
+function resolve_self_intersections(m::Mesh; ring::Integer=1, max_iterations::Integer=10,
+                                    max_hole_edges::Integer=100, fill_value::Real=NaN,
+                                    region_for_new_cells::AbstractString="",
+                                    record_parent_ids::Bool=false)
+    region_for_new_cells_c = Base.cconvert(Cstring, String(region_for_new_cells))
+    ptr = GC.@preserve region_for_new_cells_c begin
+        opts = _CResolveSelfIntersectionsOpts(Base.unsafe_convert(Cstring,
+                region_for_new_cells_c), Cdouble(fill_value), Int64(max_hole_edges),
+                Int32(ring), Int32(max_iterations), Int32(record_parent_ids), Int32(0), (0,
+                0, 0, 0))
+        ccall(_sym(:mio_resolve_self_intersections), Ptr{Cvoid}, (Ptr{Cvoid}, Ref{_CResolveSelfIntersectionsOpts}),
+              _handle(m), Ref(opts))
+    end
+    out = Mesh(_check_ptr(ptr))
+    (mesh=out, report_json=_repair_report_json())
+end
+
+"""
+    wrap(mesh; cell_size=0.01, offset=0.0, relative=true, isovalue=0.5, project=true,
+        max_cells=20000000, sharp_edges=false, feature_angle=30.0, close_gaps=0.0,
+        transfer_data=false, local_only=false, rings=1, max_hole_size=0.1,
+        keep_boundaries=String[]) -> (; mesh, report_json)
+
+A new closed manifold surface round what a surface encloses. For surfaces past mending:
+soups, overlapping bodies, large holes. The new surface follows the winding number of the
+input, or a distance to it with an offset. It has no data and no regions of the input unless
+transfer_data is set. With local_only, only the places with defects are rebuilt and every other
+cell stays as it is. Returns the new mesh and `report_json`, the report as JSON text, whose
+ids are 0-based. See `doc/wrap.md`.
+
+- `cell_size`: the size of the lattice cells at the input.
+- `offset`: everything within this distance of the input counts as inside.
+- `relative`: cell_size and offset are fractions of the bounding-box diagonal.
+- `isovalue`: the winding number that counts as inside, between 0 and 1.
+- `project`: move the points onto the input where it is near (not with an offset).
+- `max_cells`: the most lattice cells to make.
+- `sharp_edges`: put points on the edges and corners of the input.
+- `feature_angle`: the least angle between two faces that makes the edge between them sharp,
+  in degrees.
+- `close_gaps`: fill the gaps up to this width without making the rest thicker; 0 for none;
+  in the units of cell_size.
+- `transfer_data`: give the new cells and points the data and the cell regions of the
+  nearest input.
+- `local_only`: rebuild only the places with defects and keep every other cell; the option
+  `local` of the other interfaces, a reserved word here.
+- `rings`: with local_only: rings of cells round a defect to rebuild as well.
+- `max_hole_size`: with local_only: the longest bounding-box diagonal of a hole to close, in the
+  units of cell_size; 0 for no limit.
+- `keep_boundaries`: with local_only: regions whose holes stay open: side regions, cell regions
+  of lines or point regions.
+"""
+function wrap(m::Mesh; cell_size::Real=0.01, offset::Real=0.0, relative::Bool=true,
+              isovalue::Real=0.5, project::Bool=true, max_cells::Integer=20000000,
+              sharp_edges::Bool=false, feature_angle::Real=30.0, close_gaps::Real=0.0,
+              transfer_data::Bool=false, local_only::Bool=false, rings::Integer=1,
+              max_hole_size::Real=0.1, keep_boundaries::Vector{<:AbstractString}=String[])
+    ptr = _with_names(keep_boundaries) do keep_boundaries_p, num_keep_boundaries
+        opts = _CWrapOpts(keep_boundaries_p, num_keep_boundaries, Cdouble(cell_size),
+                Cdouble(offset), Cdouble(isovalue), Cdouble(feature_angle),
+                Cdouble(close_gaps), Cdouble(max_hole_size), Int64(max_cells),
+                Int32(relative), Int32(project), Int32(sharp_edges), Int32(transfer_data),
+                Int32(local_only), Int32(rings), (0, 0, 0, 0))
+        ccall(_sym(:mio_wrap), Ptr{Cvoid}, (Ptr{Cvoid}, Ref{_CWrapOpts}),
+              _handle(m), Ref(opts))
+    end
+    out = Mesh(_check_ptr(ptr))
+    (mesh=out, report_json=_repair_report_json())
+end
+
+"""
+    repair_ladder(mesh; steps=String[], max_rounds=3, weld_tolerance=1e-09, relative=true,
+        check_intersections=true, resolve_self_intersections=false, remove_islands=false,
+        stitch_tolerance=1e-06, max_hole_edges=100, max_hole_size=0.1, fill_style="curved",
+        keep_boundaries=String[], needle_ratio=0.01, cap_angle=177.0, feature_angle=30.0,
+        ring=1, min_island_diagonal=0.01, fill_value=NaN, region_for_new_cells="",
+        record_parent_ids=false, fallback="none", fallback_cell_size=0.01,
+        fallback_sharp_edges=false) -> (; mesh, report_json)
+
+Repair a surface in rounds of steps, with a diagnosis before and after. The steps repeat
+while diagnose counts fewer defects and at most max_rounds times; a round that makes things
+worse is taken back. With a fallback, what the rounds leave is wrapped, and that is kept
+when it has fewer defects. Returns the new mesh and `report_json`, the report as JSON text,
+whose ids are 0-based. See `doc/repair.md`.
+
+- `steps`: the steps of a round, in order: clean, split_non_manifold, orient, stitch,
+  fill_holes, orient_outward, remove_degenerate_faces, resolve_self_intersections,
+  remove_islands, remove_orphans; the default ones when not given.
+- `max_rounds`: rounds at most.
+- `weld_tolerance`: the distance within which points are joined.
+- `relative`: weld_tolerance is a fraction of the bounding-box diagonal.
+- `check_intersections`: count self-intersections in the diagnoses.
+- `resolve_self_intersections`: add that step to the default ones.
+- `remove_islands`: add that step to the default ones.
+- `stitch_tolerance`: stitch's tolerance, as a fraction of the bounding-box diagonal.
+- `max_hole_edges`: the most edges a hole may have to be closed; 0 for no limit.
+- `max_hole_size`: the largest hole to close, as a fraction of the mesh's bounding-box
+  diagonal; 0 for no limit.
+- `fill_style`: how a hole is filled: fan, flat or curved.
+- `keep_boundaries`: regions whose holes stay open: side regions, cell regions of lines or
+  point regions.
+- `needle_ratio`: a triangle whose shortest edge is below this fraction of its longest is a
+  needle.
+- `cap_angle`: a triangle with an angle of at least this, in degrees, is a cap.
+- `feature_angle`: the angle of an edge that remove_degenerate_faces keeps, in degrees.
+- `ring`: rings of faces that resolve_self_intersections removes.
+- `min_island_diagonal`: remove_islands drops the components below this fraction of the
+  mesh's bounding-box diagonal.
+- `fill_value`: the floating-point data of the new cells; NaN when not given.
+- `region_for_new_cells`: the cell region the new cells join.
+- `record_parent_ids`: attach repair:parent_cell and repair:source_point.
+- `fallback`: what to do when the rounds leave defects: none, local (wrap the places that
+  have some) or full (wrap the whole surface).
+- `fallback_cell_size`: the lattice cells of the fallback, as a fraction of the bounding-box
+  diagonal.
+- `fallback_sharp_edges`: put points on the edges and corners of the input in the fallback.
+"""
+function repair_ladder(m::Mesh; steps::Vector{<:AbstractString}=String[],
+                       max_rounds::Integer=3, weld_tolerance::Real=1e-09,
+                       relative::Bool=true, check_intersections::Bool=true,
+                       resolve_self_intersections::Bool=false, remove_islands::Bool=false,
+                       stitch_tolerance::Real=1e-06, max_hole_edges::Integer=100,
+                       max_hole_size::Real=0.1, fill_style::AbstractString="curved",
+                       keep_boundaries::Vector{<:AbstractString}=String[],
+                       needle_ratio::Real=0.01, cap_angle::Real=177.0,
+                       feature_angle::Real=30.0, ring::Integer=1,
+                       min_island_diagonal::Real=0.01, fill_value::Real=NaN,
+                       region_for_new_cells::AbstractString="",
+                       record_parent_ids::Bool=false, fallback::AbstractString="none",
+                       fallback_cell_size::Real=0.01, fallback_sharp_edges::Bool=false)
+    style = _repair_style("repair_ladder", fill_style)
+    fallback_code = _repair_fallback("repair_ladder", fallback)
+    region_for_new_cells_c = Base.cconvert(Cstring, String(region_for_new_cells))
+    ptr = _with_names(steps) do steps_p, num_steps
+        _with_names(keep_boundaries) do keep_boundaries_p, num_keep_boundaries
+            GC.@preserve region_for_new_cells_c begin
+                opts = _CRepairLadderOpts(steps_p, num_steps, keep_boundaries_p,
+                        num_keep_boundaries, Base.unsafe_convert(Cstring, region_for_new_cells_c),
+                        Cdouble(weld_tolerance), Cdouble(stitch_tolerance), Cdouble(max_hole_size),
+                        Cdouble(needle_ratio), Cdouble(cap_angle), Cdouble(feature_angle),
+                        Cdouble(min_island_diagonal), Cdouble(fill_value),
+                        Cdouble(fallback_cell_size), Int64(max_hole_edges), Int32(max_rounds),
+                        Int32(relative), Int32(check_intersections),
+                        Int32(resolve_self_intersections), Int32(remove_islands), style,
+                        Int32(ring), Int32(record_parent_ids), fallback_code,
+                        Int32(fallback_sharp_edges), (0, 0, 0, 0))
+                ccall(_sym(:mio_repair_ladder), Ptr{Cvoid}, (Ptr{Cvoid}, Ref{_CRepairLadderOpts}),
+                      _handle(m), Ref(opts))
+            end
+        end
+    end
+    out = Mesh(_check_ptr(ptr))
+    (mesh=out, report_json=_repair_report_json())
+end
+
+"""
+    diagnose(mesh; tolerance=1e-9, relative=true, check_intersections=true, quality=true,
+             needle_ratio=0.01, cap_angle=177.0, max_listed=100) -> (; verdict, report_json)
+
+What is wrong with `mesh`: the defects of its 2-D cells, as they are stored, and of its volume
+cells. `verdict` is `"clean"` (no defect), `"repairable"` (a meshio++ operation fixes each kind
+found) or `"defective"`; `report_json` is the full report as JSON text, whose ids are 0-based.
+`tolerance` is a fraction of the bounding-box diagonal, or a length when `relative` is false.
+`check_intersections=false` skips the slowest check. The mesh is not changed. See
+`doc/diagnose.md`.
+"""
+function diagnose(m::Mesh; tolerance::Real=1e-9, relative::Bool=true,
+                  check_intersections::Bool=true, quality::Bool=true,
+                  needle_ratio::Real=0.01, cap_angle::Real=177.0, max_listed::Integer=100)
+    opts = _CDiagnoseOpts(Cdouble(tolerance), Cdouble(needle_ratio), Cdouble(cap_angle),
+                          Int64(max_listed), Int32(relative), Int32(check_intersections),
+                          Int32(quality), Int32(0), (0, 0))
+    verdict = Ref{Int32}(0)
+    _check(ccall(_sym(:mio_diagnose), Cint, (Ptr{Cvoid}, Ref{_CDiagnoseOpts}, Ref{Int32}),
+                 _handle(m), Ref(opts), verdict))
+    text = _getstring((buf, n) -> ccall(_sym(:mio_diagnose_report_json), Int64,
+                                        (Ptr{UInt8}, Int64), buf, n))
+    (verdict=("clean", "repairable", "defective")[verdict[] + 1], report_json=text)
 end
 
 """
@@ -5473,7 +5843,7 @@ _quality_tuple(q::_CSurfaceQuality) =
 """
     repair(m; fix_orientation=true, orient_outward=true, fill_holes=true,
            split_non_manifold=true, max_hole_edges=10, weld_tolerance=0.0, fill_style="fan",
-           record_provenance=false)
+           record_provenance=false, orient="", max_hole_size=0.0, refine=true)
         -> (; mesh, quality_before, quality_after, num_flipped, num_components,
              largest_component, num_oriented_outward, num_unorientable,
              num_vertices_split, num_holes_detected, num_holes_filled,
@@ -5484,16 +5854,23 @@ triangulate (blocks 1:1) -> split bowties -> orient by the topological
 half-edge rule per connected component -> fan-fill boundary loops of at most
 `max_hole_edges` edges (`<= 0` means no limit) -> orient closed components
 outward. Lower-dimensional blocks ride along; fill triangles land in one
-trailing `triangle` block. The C++ index maps are not exposed on the flat ABI.
-See `doc/repair.md`.
+trailing `triangle` block. `orient`, `"none"`, `"consistent"` or `"outward"`,
+replaces the two orientation flags; `"outward"` also turns a cavity's wall inward.
+`max_hole_size` above 0 leaves holes above that fraction of the bounding-box diagonal
+open, and `refine=false` keeps `"flat"` and `"curved"` patches from adding points.
+The C++ index maps are not exposed on the flat ABI. See `doc/repair.md`.
 """
 function repair(m::Mesh; fix_orientation::Bool=true, orient_outward::Bool=true,
                 fill_holes::Bool=true, split_non_manifold::Bool=true,
                 max_hole_edges::Integer=10, weld_tolerance::Real=0.0,
-                record_provenance::Bool=false, fill_style::AbstractString="fan")
+                record_provenance::Bool=false, fill_style::AbstractString="fan",
+                orient::AbstractString="", max_hole_size::Real=0.0, refine::Bool=true)
     style = fill_style == "fan" ? Int32(0) : fill_style == "flat" ? Int32(1) :
             fill_style == "curved" ? Int32(2) :
             throw(ArgumentError("meshio++: repair: fill_style must be fan, flat or curved"))
+    turn = findfirst(==(orient), ("", "none", "consistent", "outward"))
+    turn === nothing &&
+        throw(ArgumentError("meshio++: repair: orient must be none, consistent or outward"))
     report = Ref{_CRepairReport}()
     opts = _CRepairOpts(fix_orientation ? Int32(1) : Int32(0),
                         orient_outward ? Int32(1) : Int32(0),
@@ -5501,7 +5878,8 @@ function repair(m::Mesh; fix_orientation::Bool=true, orient_outward::Bool=true,
                         split_non_manifold ? Int32(1) : Int32(0),
                         record_provenance ? Int32(1) : Int32(0), style,
                         Int64(max_hole_edges), Float64(weld_tolerance),
-                        (Int64(0), Int64(0), Int64(0), Int64(0), Int64(0)))
+                        Float64(max_hole_size), Int32(turn - 1), Int32(!refine),
+                        (Int64(0), Int64(0), Int64(0)))
     ptr = ccall(_sym(:mio_repair), Ptr{Cvoid},
                 (Ptr{Cvoid}, Ref{_CRepairOpts}, Ptr{_CRepairReport}),
                 _handle(m), Ref(opts), report)
@@ -5637,10 +6015,11 @@ end
 """
     untangle(m; fix_boundary=true, rings=2, smooth=false, max_sweeps=100)
         -> (; mesh, num_inverted_before, num_inverted_after, min_quality_before,
-              min_quality_after, sweeps, moves)
+              min_quality_after, sweeps, moves, num_quadratic_checked, num_quadratic_invalid)
 
-Untangle tetrahedra and hexahedra: move nodes until every corner has a positive
-signed volume (Escobar et al.'s functional). See `doc/untangle.md`.
+Untangle tetrahedra, hexahedra, wedges and pyramids: move nodes until every corner has
+a positive signed volume (Escobar et al.'s functional). Quadratic cells are checked,
+not moved. See `doc/untangle.md`.
 """
 function untangle(m::Mesh; fix_boundary::Bool=true, rings::Integer=2, smooth::Bool=false,
                   max_sweeps::Integer=100)
@@ -5654,7 +6033,9 @@ function untangle(m::Mesh; fix_boundary::Bool=true, rings::Integer=2, smooth::Bo
     h = rep[]
     (mesh=Mesh(r), num_inverted_before=Int(h.num_inverted_before),
      num_inverted_after=Int(h.num_inverted_after), min_quality_before=h.min_quality_before,
-     min_quality_after=h.min_quality_after, sweeps=Int(h.sweeps), moves=Int(h.moves))
+     min_quality_after=h.min_quality_after, sweeps=Int(h.sweeps), moves=Int(h.moves),
+     num_quadratic_checked=Int(h.num_quadratic_checked),
+     num_quadratic_invalid=Int(h.num_quadratic_invalid))
 end
 
 """

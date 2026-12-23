@@ -112,6 +112,15 @@ export hessian
 export estimate_error, error_size
 export check_conformity
 export check_tetrahedra
+export diagnose
+export split_non_manifold
+export fill_holes
+export fix_cell_orientation
+export stitch
+export remove_degenerate_faces
+export resolve_self_intersections
+export wrap
+export repair_ladder
 export remesh
 export remesh_volume
 export grid, voxelize, octree, octree_mesh

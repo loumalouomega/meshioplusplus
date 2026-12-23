@@ -11,6 +11,8 @@ import pytest
 import meshioplusplus as mp
 from meshioplusplus import _core
 
+from . import repair_meshes
+
 pytestmark = pytest.mark.skipif(
     not hasattr(_core, "untangle"), reason="needs the C++ core"
 )
@@ -119,3 +121,31 @@ def test_pipeline_step_in_both_engines(tmp_path):
     cpp = mp.read(str(tmp_path / "cpp.vtu"))
     np.testing.assert_array_equal(cpp.points, py.points)
     assert rep_py["steps"][0] == rep_cpp["steps"][0]
+
+
+@pytest.mark.parametrize("cell_type", ["wedge", "pyramid"])
+def test_wedges_and_pyramids(cell_type):
+    mesh = repair_meshes.solid(cell_type, mirrored=False)
+    # A second cell on each face would hold the boundary; here only one node is free.
+    points = mesh.points.copy()
+    points[-1] = points[0] + [0.1, 0.1, -0.4]
+    pushed = mp.Mesh(points, mesh.cells)
+    pushed.point_sets["held"] = np.arange(len(points) - 1)
+    out, rep = mp.untangle(
+        pushed, fix_boundary=False, frozen="held", return_report=True
+    )
+    assert rep["num_inverted_before"] == 1 and rep["num_inverted_after"] == 0
+    assert np.array_equal(out.points[:-1], points[:-1])
+    assert rep["min_quality_after"] > 0
+
+
+def test_quadratic_cells_are_checked_not_moved():
+    mesh = repair_meshes.solid("tetra10", mirrored=False)
+    tets = mp.convert_cells(mesh, mode="linearize")
+    both = mp.Mesh(mesh.points, [*tets.cells, *mesh.cells])
+    out, rep = mp.untangle(both, return_report=True)
+    assert rep["num_quadratic_checked"] == 1 and rep["num_quadratic_invalid"] == 0
+    points = mesh.points.copy()
+    points[4] = [1.5, 0, 0]  # a mid-edge node past its corner
+    _, rep = mp.untangle(mp.Mesh(points, both.cells), return_report=True)
+    assert rep["num_quadratic_invalid"] == 1

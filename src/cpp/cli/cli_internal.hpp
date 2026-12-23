@@ -111,6 +111,15 @@
 #include "meshioplusplus/operations/curvature.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/operations/check_conformity.hpp"
+#include "meshioplusplus/operations/diagnose.hpp"
+#include "meshioplusplus/operations/split_non_manifold.hpp"
+#include "meshioplusplus/operations/fill_holes.hpp"
+#include "meshioplusplus/operations/fix_cell_orientation.hpp"
+#include "meshioplusplus/operations/stitch.hpp"
+#include "meshioplusplus/operations/remove_degenerate_faces.hpp"
+#include "meshioplusplus/operations/resolve_self_intersections.hpp"
+#include "meshioplusplus/operations/wrap.hpp"
+#include "meshioplusplus/operations/repair_ladder.hpp"
 #include "meshioplusplus/operations/check_tetrahedra.hpp"
 #include "meshioplusplus/operations/find_intersections.hpp"
 #include "meshioplusplus/operations/thickness.hpp"
@@ -415,6 +424,7 @@ int cmd_curvature(const std::vector<std::string>& rArgs);
 int cmd_normals(const std::vector<std::string>& rArgs);
 int cmd_check(const std::vector<std::string>& rArgs);
 int cmd_check_conformity(const std::vector<std::string>& rArgs);
+int cmd_diagnose(const std::vector<std::string>& rArgs);
 int cmd_check_tetrahedra(const std::vector<std::string>& rArgs);
 int cmd_find_intersections(const std::vector<std::string>& rArgs);
 int cmd_thickness(const std::vector<std::string>& rArgs);
@@ -466,6 +476,14 @@ int cmd_parameterize(const std::vector<std::string>& rArgs);
 int cmd_graph(const std::vector<std::string>& rArgs);
 int cmd_periodic(const std::vector<std::string>& rArgs);
 int cmd_repair(const std::vector<std::string>& rArgs);
+int cmd_split_non_manifold(const std::vector<std::string>& rArgs);
+int cmd_fill_holes(const std::vector<std::string>& rArgs);
+int cmd_fix_cell_orientation(const std::vector<std::string>& rArgs);
+int cmd_stitch(const std::vector<std::string>& rArgs);
+int cmd_remove_degenerate_faces(const std::vector<std::string>& rArgs);
+int cmd_resolve_self_intersections(const std::vector<std::string>& rArgs);
+int cmd_wrap(const std::vector<std::string>& rArgs);
+int cmd_repair_ladder(const std::vector<std::string>& rArgs);
 int cmd_shrinkwrap(const std::vector<std::string>& rArgs);
 int cmd_sobolev_deform(const std::vector<std::string>& rArgs);
 int cmd_extract_surface(const std::vector<std::string>& rArgs);

@@ -98,6 +98,7 @@ from .. import (
     detect,
     deviation,
     deviation_regions,
+    diagnose,
     diff,
     discretize_levelset,
     disk,
@@ -112,12 +113,12 @@ from .. import (
     extrude,
 )
 from .. import face_support as _face_support_op
-from .. import feature_edges, fichera
+from .. import feature_edges, fichera, fill_holes
 from .. import filter_points as _filter_points_op
 from .. import find_interface, find_intersections, find_symmetry_plane, fit_cad
 from .. import fit_cad_iterate as _fit_cad_iterate_op
 from .. import fit_curves as _fit_curves_op
-from .. import fit_primitives
+from .. import fit_primitives, fix_cell_orientation
 from .. import flip_normals as _flip_normals_op
 from .. import (
     geo_sphere,
@@ -198,13 +199,16 @@ from .. import (
     remesh_quads,
     remesh_quads_backends,
     remesh_volume,
+    remove_degenerate_faces,
 )
 from .. import remove_islands as _remove_islands_op
 from .. import (
     render_text,
     reorder,
     repair,
+    repair_ladder,
     resample_grid,
+    resolve_self_intersections,
     revolve,
     run_pipeline,
     sample_distance,
@@ -229,6 +233,8 @@ from .. import (
     spherical_shell,
     split,
     split_interface,
+    split_non_manifold,
+    stitch,
     streamlines,
     subdivide,
     subdivide_surface,
@@ -251,6 +257,7 @@ from .. import (
     untangle,
     uv_sphere,
     voxelize,
+    wrap,
     write,
     write_graph,
 )
@@ -872,6 +879,183 @@ def tool_check_tetrahedra(input_path, file_format=None, zero_volume_factor=1e-6)
     cubed) and the pairs that overlap across a shared face, with the verdict."""
     mesh = _load(input_path, file_format)
     return _json_safe(check_tetrahedra(mesh, zero_volume_factor=zero_volume_factor))
+
+
+def tool_diagnose(
+    input_path,
+    file_format=None,
+    tolerance=1e-9,
+    relative=True,
+    check_intersections=True,
+    quality=True,
+    needle_ratio=0.01,
+    cap_angle=177.0,
+    max_listed=20,
+):
+    """Every defect of a mesh in one report: its surface, its volume cells, its
+    quality, a verdict (clean, repairable, defective) and the ids of the first
+    offenders of each kind. The mesh is not changed."""
+    return _json_safe(
+        diagnose(
+            _load(input_path, file_format),
+            tolerance=tolerance,
+            relative=relative,
+            check_intersections=check_intersections,
+            quality=quality,
+            needle_ratio=needle_ratio,
+            cap_angle=cap_angle,
+            max_listed=max_listed,
+        )
+    )
+
+
+def tool_split_non_manifold(
+    input_path,
+    output_path,
+    input_format=None,
+    output_format=None,
+    vertices=True,
+    edges=True,
+    record_parent_ids=False,
+):
+    """Cut a surface apart where it is not manifold."""
+    return _run_op(split_non_manifold, locals())
+
+
+def tool_fill_holes(
+    input_path,
+    output_path,
+    input_format=None,
+    output_format=None,
+    max_hole_edges=100,
+    max_hole_size=0.1,
+    relative=True,
+    fill_style="curved",
+    refine=True,
+    density=2**0.5,
+    keep_boundaries=None,
+    fill_value=None,
+    region_for_new_cells=None,
+    record_parent_ids=False,
+):
+    """Close the holes of a surface with patches."""
+    return _run_op(fill_holes, locals())
+
+
+def tool_fix_cell_orientation(
+    input_path,
+    output_path,
+    input_format=None,
+    output_format=None,
+    types=None,
+):
+    """Turn the mirrored volume cells of a mesh right side out."""
+    return _run_op(fix_cell_orientation, locals())
+
+
+def tool_stitch(
+    input_path,
+    output_path,
+    input_format=None,
+    output_format=None,
+    tolerance=1e-06,
+    relative=True,
+    t_junctions=True,
+    only_within_component=False,
+    record_parent_ids=False,
+):
+    """Join the boundary edges of a surface that lie on each other."""
+    return _run_op(stitch, locals())
+
+
+def tool_remove_degenerate_faces(
+    input_path,
+    output_path,
+    input_format=None,
+    output_format=None,
+    needle_ratio=0.01,
+    cap_angle=177.0,
+    max_iterations=10,
+    preserve_boundary=True,
+    preserve_features=True,
+    feature_angle=30.0,
+    record_parent_ids=False,
+):
+    """Remove the needles and caps of a triangle surface."""
+    return _run_op(remove_degenerate_faces, locals())
+
+
+def tool_resolve_self_intersections(
+    input_path,
+    output_path,
+    input_format=None,
+    output_format=None,
+    ring=1,
+    max_iterations=10,
+    max_hole_edges=100,
+    fill_value=None,
+    region_for_new_cells=None,
+    record_parent_ids=False,
+):
+    """Cut the self-intersections out of a surface and close the gaps."""
+    return _run_op(resolve_self_intersections, locals())
+
+
+def tool_wrap(
+    input_path,
+    output_path,
+    input_format=None,
+    output_format=None,
+    cell_size=0.01,
+    offset=0.0,
+    relative=True,
+    isovalue=0.5,
+    project=True,
+    max_cells=20000000,
+    sharp_edges=False,
+    feature_angle=30.0,
+    close_gaps=0.0,
+    transfer_data=False,
+    local=False,
+    rings=1,
+    max_hole_size=0.1,
+    keep_boundaries=None,
+):
+    """A new closed manifold surface round what a surface encloses."""
+    return _run_op(wrap, locals())
+
+
+def tool_repair_ladder(
+    input_path,
+    output_path,
+    input_format=None,
+    output_format=None,
+    steps=None,
+    max_rounds=3,
+    weld_tolerance=1e-09,
+    relative=True,
+    check_intersections=True,
+    resolve_self_intersections=False,
+    remove_islands=False,
+    stitch_tolerance=1e-06,
+    max_hole_edges=100,
+    max_hole_size=0.1,
+    fill_style="curved",
+    keep_boundaries=None,
+    needle_ratio=0.01,
+    cap_angle=177.0,
+    feature_angle=30.0,
+    ring=1,
+    min_island_diagonal=0.01,
+    fill_value=None,
+    region_for_new_cells=None,
+    record_parent_ids=False,
+    fallback="none",
+    fallback_cell_size=0.01,
+    fallback_sharp_edges=False,
+):
+    """Repair a surface in rounds of steps, with a diagnosis before and after."""
+    return _run_op(repair_ladder, locals())
 
 
 def tool_find_intersections(
@@ -1854,6 +2038,9 @@ def tool_clean(
     remove_orphans=True,
     drop_degenerate=True,
     drop_duplicate_cells=True,
+    rtol=None,
+    degenerate_area=None,
+    point_data_merge="first",
 ):
     """Weld/prune/de-duplicate a mesh; reports what was removed."""
     return _run_op(clean, locals())
@@ -4744,6 +4931,9 @@ def tool_repair(
     weld_tolerance=0.0,
     record_provenance=False,
     fill_style="fan",
+    orient=None,
+    max_hole_size=0.0,
+    refine=True,
 ):
     """Repair a surface mesh's orientation, holes and pinched vertices -- the
     three defects `clean` does not touch. Triangles are rewound so neighbours
@@ -4764,6 +4954,9 @@ def tool_repair(
         record_provenance=record_provenance,
         return_report=True,
         fill_style=fill_style,
+        orient=orient,
+        max_hole_size=max_hole_size,
+        refine=refine,
     )
     return _result(
         _store(out, output_path, output_format),
@@ -4908,7 +5101,7 @@ def tool_untangle(
     input_format=None,
     output_format=None,
 ):
-    """Move nodes until no tetrahedron or hexahedron corner is inverted."""
+    """Move nodes until no corner of a volume cell is inverted."""
     mesh = _load(input_path, input_format)
     out, report = untangle(
         mesh,
@@ -9313,6 +9506,52 @@ TOOL_REGISTRY = OrderedDict(
                 "wraps": ("check_tetrahedra",),
                 "gated": None,
             },
+        ),
+        (
+            "diagnose",
+            {"fn": tool_diagnose, "wraps": ("diagnose",), "gated": None},
+        ),
+        (
+            "split_non_manifold",
+            {
+                "fn": tool_split_non_manifold,
+                "wraps": ("split_non_manifold",),
+                "gated": None,
+            },
+        ),
+        (
+            "fill_holes",
+            {"fn": tool_fill_holes, "wraps": ("fill_holes",), "gated": None},
+        ),
+        (
+            "fix_cell_orientation",
+            {
+                "fn": tool_fix_cell_orientation,
+                "wraps": ("fix_cell_orientation",),
+                "gated": None,
+            },
+        ),
+        ("stitch", {"fn": tool_stitch, "wraps": ("stitch",), "gated": None}),
+        (
+            "remove_degenerate_faces",
+            {
+                "fn": tool_remove_degenerate_faces,
+                "wraps": ("remove_degenerate_faces",),
+                "gated": None,
+            },
+        ),
+        (
+            "resolve_self_intersections",
+            {
+                "fn": tool_resolve_self_intersections,
+                "wraps": ("resolve_self_intersections",),
+                "gated": None,
+            },
+        ),
+        ("wrap", {"fn": tool_wrap, "wraps": ("wrap",), "gated": None}),
+        (
+            "repair_ladder",
+            {"fn": tool_repair_ladder, "wraps": ("repair_ladder",), "gated": None},
         ),
         (
             "find_intersections",

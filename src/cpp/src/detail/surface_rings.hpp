@@ -28,7 +28,8 @@
  * Triangles, quads and their quadratic variants contribute their corners (the
  * leading node of each `cell_edges` entry), polygons their whole row. Lines,
  * vertices, VTK Lagrange surfaces and cells naming a missing point are
- * skipped; a volume block (or polyhedron) throws `std::invalid_argument`.
+ * skipped; a volume block (or polyhedron) throws `std::invalid_argument`, or is
+ * skipped too with `VolumeBlocks::Skip`.
  * The numpy twin is `_segment.surface_rings`.
  */
 
@@ -52,14 +53,22 @@ struct SurfaceRings {
     std::size_t NumFaces() const { return mCell.size(); }
 };
 
+/// What `surface_rings` does with a volume (or polyhedron) block.
+enum class VolumeBlocks : std::uint8_t {
+    Refuse,  ///< throw `std::invalid_argument`
+    Skip,    ///< pass over it: the 2-D cells of a mixed mesh
+};
+
 /**
  * @brief Collect the selected 2-D cells as face rings.
  * @param rSelected per global cell, non-zero when the cell is taken.
  * @param rErrorPrefix prepended to the volume-block error message.
- * @throws std::invalid_argument on a volume or polyhedron block.
+ * @param Volumes whether a volume block is an error or passed over.
+ * @throws std::invalid_argument on a volume or polyhedron block, unless skipped.
  */
 SurfaceRings surface_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& rSelected,
-                           const std::string& rErrorPrefix);
+                           const std::string& rErrorPrefix,
+                           VolumeBlocks Volumes = VolumeBlocks::Refuse);
 
 /// The mesh's points as a flat `n * 3` array, padded with zeros below 3-D.
 std::vector<double> surface_xyz(const Mesh& rMesh);

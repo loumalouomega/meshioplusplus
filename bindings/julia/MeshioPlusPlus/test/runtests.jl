@@ -1354,6 +1354,66 @@ end
     close(flipped)
 end
 
+@testset "operations: the repair operations" begin
+    # The skin of a tetrahedron without its last face.
+    points = Float64[0 1 0 0; 0 0 1 0; 0 0 0 1]
+    m = Mesh()
+    set_points!(m, points)
+    add_cell_block!(m, "triangle", Int64[1 1 2; 3 2 3; 2 4 4])
+    has(r, text) = (close(r.mesh); occursin(text, r.report_json))
+    @test has(split_non_manifold(m), "\"num_edges_cut\": 0")
+    @test has(stitch(m), "\"num_boundary_edges_after\": 3")
+    @test has(remove_degenerate_faces(m), "\"num_caps_after\": 0")
+    @test has(resolve_self_intersections(m), "\"num_pairs_after\": 0")
+    @test has(fill_holes(m), "\"num_holes_filled\": 0")
+    @test has(fill_holes(m; max_hole_size=0, refine=false, region_for_new_cells="patch"),
+              "\"num_faces_added\": 1")
+    @test_throws ArgumentError fill_holes(m; fill_style="lumpy")
+    @test has(repair_ladder(m; max_hole_size=0), "\"fully_repaired\": true")
+    @test has(repair_ladder(m; steps=["clean", "orient"]), "\"fully_repaired\": false")
+    @test_throws MeshioError repair_ladder(m; steps=["polish"])
+    @test has(wrap(m; cell_size=0.1, offset=0.1), "\"num_components\": 1")
+    @test has(wrap(m; cell_size=0.1, offset=0.1, transfer_data=true), "\"num_faces_far\": ")
+    @test has(wrap(m; cell_size=0.05, local_only=true, max_hole_size=0), "\"num_defects_after\": 0")
+    @test has(repair_ladder(m; steps=["clean"], max_hole_size=0, fallback="local",
+                            fallback_cell_size=0.05), "\"fully_repaired\": true")
+    @test_throws ArgumentError repair_ladder(m; fallback="magic")
+    r = repair(m; orient="outward", max_hole_size=0.0, refine=false)
+    @test r.num_holes_filled == 1
+    close(r.mesh)
+    r = clean(m; weld=true, rtol=1e-9, point_data_merge="mean")
+    @test r.points_welded == 0 && r.weld_tolerance > 0
+    close(r.mesh)
+    close(m)
+    t = Mesh()
+    set_points!(t, points)
+    add_cell_block!(t, "tetra", reshape(Int64[1, 3, 2, 4], 4, 1))
+    @test has(fix_cell_orientation(t; types=["tetra"]), "\"num_flipped\": 1")
+    close(t)
+end
+
+@testset "operations: diagnose" begin
+    # The skin of a tetrahedron, then the same without its last face.
+    points = Float64[0 1 0 0; 0 0 1 0; 0 0 0 1]
+    faces = Int64[1 1 2 1; 3 2 3 4; 2 4 4 3]
+    m = Mesh()
+    set_points!(m, points)
+    add_cell_block!(m, "triangle", faces)
+    d = diagnose(m)
+    @test d.verdict == "clean"
+    @test occursin("\"is_watertight\": true", d.report_json)
+    @test_throws MeshioError diagnose(m; tolerance=-1.0)
+    close(m)
+    open = Mesh()
+    set_points!(open, points)
+    add_cell_block!(open, "triangle", faces[:, 1:3])
+    d = diagnose(open; check_intersections=false, quality=false, max_listed=1)
+    @test d.verdict == "repairable"
+    @test occursin("\"num_boundary_edges\": 3", d.report_json)
+    @test occursin("\"what\": \"self_intersections\"", d.report_json)
+    close(open)
+end
+
 @testset "operations: extrude, revolve, mirror" begin
     r = rectangle(dims=(3, 2))
     e = extrude(r; direction=(0.0, 0.0, 1.0), num_layers=4)

@@ -98,6 +98,8 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled
 | [`98_desktop_field_units.ipynb`](98_desktop_field_units.ipynb) | Compare a rotated stress tensor in kPa with a reference in MPa. Requires the `gui` extra and PyVista. |
 | [`99_intrinsic_delaunay.ipynb`](99_intrinsic_delaunay.ipynb) | Flip the edges of a needle-meshed cylinder in its own metric, and recover the geodesic distances and Laplacian eigenvalues of well-shaped triangles on the same points. |
 | [`100_hole_patterns.ipynb`](100_hole_patterns.ipynb) | Recognise the holes of a fitted plate and the grid and bolt circle they make, with a displaced hole as an outlier, then re-drill the circle at another diameter. The last step requires the `gui` and `cad` extras. |
+| [`101_diagnose.ipynb`](101_diagnose.ipynb) | Find everything that is wrong with a damaged sphere, draw it, repair it and check again; tell a cavity from an inside-out body, and a mirrored cell from a tangled one. |
+| [`102_repair_operations.ipynb`](102_repair_operations.ipynb) | Mend a surface one defect at a time (holes, seams and T-junctions, crossing bodies, mirrored cells) and all at once with the repair ladder; wrap what is past mending. |
 
 See [`../cpp/`](../cpp/) for the same tour written directly against the **C++ core** (no Python), running on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) Jupyter kernel.
 

@@ -3463,6 +3463,21 @@
       "name": "drop_duplicate_cells"
      },
      {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "rtol"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "degenerate_area"
+     },
+     {
+      "default": "'first'",
+      "kind": "KEYWORD_ONLY",
+      "name": "point_data_merge"
+     },
+     {
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "return_report"
@@ -5107,6 +5122,52 @@
   "dex": {
    "kind": "module"
   },
+  "diagnose": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "1e-09",
+      "kind": "KEYWORD_ONLY",
+      "name": "tolerance"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "relative"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "check_intersections"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "quality"
+     },
+     {
+      "default": "0.01",
+      "kind": "KEYWORD_ONLY",
+      "name": "needle_ratio"
+     },
+     {
+      "default": "177.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "cap_angle"
+     },
+     {
+      "default": "100",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_listed"
+     }
+    ]
+   }
+  },
   "diff": {
    "kind": "function",
    "signature": {
@@ -5896,6 +5957,72 @@
     ]
    }
   },
+  "fill_holes": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "100",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_hole_edges"
+     },
+     {
+      "default": "0.1",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_hole_size"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "relative"
+     },
+     {
+      "default": "'curved'",
+      "kind": "KEYWORD_ONLY",
+      "name": "fill_style"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "refine"
+     },
+     {
+      "default": "1.4142135623730951",
+      "kind": "KEYWORD_ONLY",
+      "name": "density"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "keep_boundaries"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "fill_value"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "region_for_new_cells"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "record_parent_ids"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
+     }
+    ]
+   }
+  },
   "filter_points": {
    "kind": "function",
    "signature": {
@@ -6543,6 +6670,27 @@
       "default": "'least_squares'",
       "kind": "KEYWORD_ONLY",
       "name": "criterion"
+     }
+    ]
+   }
+  },
+  "fix_cell_orientation": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "types"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
      }
     ]
    }
@@ -10585,6 +10733,57 @@
     ]
    }
   },
+  "remove_degenerate_faces": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "0.01",
+      "kind": "KEYWORD_ONLY",
+      "name": "needle_ratio"
+     },
+     {
+      "default": "177.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "cap_angle"
+     },
+     {
+      "default": "10",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_iterations"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "preserve_boundary"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "preserve_features"
+     },
+     {
+      "default": "30.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "feature_angle"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "record_parent_ids"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
+     }
+    ]
+   }
+  },
   "remove_islands": {
    "kind": "function",
    "signature": {
@@ -10774,6 +10973,162 @@
       "default": "'fan'",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "fill_style"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "orient"
+     },
+     {
+      "default": "0.0",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "max_hole_size"
+     },
+     {
+      "default": "True",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "refine"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "steps"
+     },
+     {
+      "default": "3",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "max_rounds"
+     }
+    ]
+   }
+  },
+  "repair_ladder": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "steps"
+     },
+     {
+      "default": "3",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_rounds"
+     },
+     {
+      "default": "1e-09",
+      "kind": "KEYWORD_ONLY",
+      "name": "weld_tolerance"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "relative"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "check_intersections"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "resolve_self_intersections"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "remove_islands"
+     },
+     {
+      "default": "1e-06",
+      "kind": "KEYWORD_ONLY",
+      "name": "stitch_tolerance"
+     },
+     {
+      "default": "100",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_hole_edges"
+     },
+     {
+      "default": "0.1",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_hole_size"
+     },
+     {
+      "default": "'curved'",
+      "kind": "KEYWORD_ONLY",
+      "name": "fill_style"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "keep_boundaries"
+     },
+     {
+      "default": "0.01",
+      "kind": "KEYWORD_ONLY",
+      "name": "needle_ratio"
+     },
+     {
+      "default": "177.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "cap_angle"
+     },
+     {
+      "default": "30.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "feature_angle"
+     },
+     {
+      "default": "1",
+      "kind": "KEYWORD_ONLY",
+      "name": "ring"
+     },
+     {
+      "default": "0.01",
+      "kind": "KEYWORD_ONLY",
+      "name": "min_island_diagonal"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "fill_value"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "region_for_new_cells"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "record_parent_ids"
+     },
+     {
+      "default": "'none'",
+      "kind": "KEYWORD_ONLY",
+      "name": "fallback"
+     },
+     {
+      "default": "0.01",
+      "kind": "KEYWORD_ONLY",
+      "name": "fallback_cell_size"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "fallback_sharp_edges"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
      }
     ]
    }
@@ -10848,6 +11203,52 @@
       "default": "None",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "operations"
+     }
+    ]
+   }
+  },
+  "resolve_self_intersections": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "1",
+      "kind": "KEYWORD_ONLY",
+      "name": "ring"
+     },
+     {
+      "default": "10",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_iterations"
+     },
+     {
+      "default": "100",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_hole_edges"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "fill_value"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "region_for_new_cells"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "record_parent_ids"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
      }
     ]
    }
@@ -12180,6 +12581,37 @@
     ]
    }
   },
+  "split_non_manifold": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "vertices"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "edges"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "record_parent_ids"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
+     }
+    ]
+   }
+  },
   "squeeze_grid": {
    "kind": "function",
    "signature": {
@@ -12208,6 +12640,47 @@
   },
   "step": {
    "kind": "module"
+  },
+  "stitch": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "1e-06",
+      "kind": "KEYWORD_ONLY",
+      "name": "tolerance"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "relative"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "t_junctions"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "only_within_component"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "record_parent_ids"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
+     }
+    ]
+   }
   },
   "stl": {
    "kind": "module"
@@ -13645,6 +14118,92 @@
   },
   "wkt": {
    "kind": "module"
+  },
+  "wrap": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "0.01",
+      "kind": "KEYWORD_ONLY",
+      "name": "cell_size"
+     },
+     {
+      "default": "0.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "offset"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "relative"
+     },
+     {
+      "default": "0.5",
+      "kind": "KEYWORD_ONLY",
+      "name": "isovalue"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "project"
+     },
+     {
+      "default": "20000000",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_cells"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "sharp_edges"
+     },
+     {
+      "default": "30.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "feature_angle"
+     },
+     {
+      "default": "0.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "close_gaps"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "transfer_data"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "local"
+     },
+     {
+      "default": "1",
+      "kind": "KEYWORD_ONLY",
+      "name": "rings"
+     },
+     {
+      "default": "0.1",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_hole_size"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "keep_boundaries"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
+     }
+    ]
+   }
   },
   "write": {
    "kind": "function",

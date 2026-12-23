@@ -53,10 +53,37 @@ def _corner_count(cell_type, npc):
     return npc
 
 
-def _clean_py(mesh, weld, atol, remove_orphans, drop_degenerate, drop_duplicate_cells):
+def _mean_point_data(value, target, num_out):
+    """Average the rows of ``value`` that go to the same output point, summing
+    in ascending point order as the core does."""
+    kept = target >= 0
+    count = np.bincount(target[kept], minlength=num_out)
+    total = np.zeros((num_out,) + value.shape[1:], dtype=np.float64)
+    np.add.at(total, target[kept], value[kept].astype(np.float64))
+    shape = (num_out,) + (1,) * (value.ndim - 1)
+    return (total / count.reshape(shape)).astype(value.dtype)
+
+
+def _clean_py(
+    mesh,
+    weld,
+    atol,
+    remove_orphans,
+    drop_degenerate,
+    drop_duplicate_cells,
+    rtol=None,
+    degenerate_area=None,
+    point_data_merge="first",
+):
+    if degenerate_area is not None and drop_degenerate:
+        raise NotImplementedError(
+            "clean numpy fallback: degenerate_area is C++-core only"
+        )
     pts = _points_2d(mesh)
     n = pts.shape[0]
     dim = pts.shape[1] if pts.ndim == 2 else 0
+    if rtol and n:
+        atol = rtol * float(np.linalg.norm(np.ptp(pts, axis=0)))
 
     if weld and n and dim and atol > 0:
         remap, rep_global = _weld_map(pts, dim, atol)
@@ -77,6 +104,8 @@ def _clean_py(mesh, weld, atol, remove_orphans, drop_degenerate, drop_duplicate_
             raise NotImplementedError(
                 "clean numpy fallback: ragged/polyhedron blocks are C++-core only"
             )
+        if data.size and not (0 <= data.min() and data.max() < n):
+            raise ValueError("clean: a cell names a point the mesh does not have")
         npc = data.shape[1]
         cc = min(_corner_count(cb.type, npc), npc)
         seen = set()
@@ -136,7 +165,18 @@ def _clean_py(mesh, weld, atol, remove_orphans, drop_degenerate, drop_duplicate_
     for key, value in mesh.point_data.items():
         value = np.asarray(value)
         if value.shape[:1] == (n,):
-            point_data[key] = value[point_src]
+            if (
+                point_data_merge == "mean"
+                and points_welded
+                and value.dtype.kind == "f"
+                and P
+            ):
+                merged = _mean_point_data(value, new_point[remap], P)
+                alone = np.bincount(new_point[remap][new_point[remap] >= 0]) == 1
+                merged[alone] = value[point_src][alone]
+                point_data[key] = merged
+            else:
+                point_data[key] = value[point_src]
         else:
             point_data[key] = value.copy()
 
@@ -188,6 +228,9 @@ def clean(
     remove_orphans: bool = True,
     drop_degenerate: bool = True,
     drop_duplicate_cells: bool = True,
+    rtol: float | None = None,
+    degenerate_area: float | None = None,
+    point_data_merge: str = "first",
     return_report: bool = False,
 ):
     """Clean a mesh in one pass (weld / prune / de-dup).
@@ -200,11 +243,21 @@ def clean(
         fuse coincident points within ``atol`` (keep-first). Off by default.
     atol :
         absolute coincidence tolerance for welding.
+    rtol :
+        the weld tolerance as a fraction of the bounding-box diagonal; it
+        replaces ``atol``. Has no effect without ``weld=True``.
     remove_orphans :
         drop points referenced by no surviving cell (default true).
     drop_degenerate :
         drop degenerate cells — a repeated corner node or a near-zero measure
         (default true).
+    degenerate_area :
+        drop cells whose area (or volume) is at most this value. By default the
+        limit is 1e-14, relative to its size for a polyhedron.
+    point_data_merge :
+        what the floating-point data of a welded point becomes: ``"first"``
+        keeps the first point's values, ``"mean"`` averages those of all the
+        points fused into it. Coordinates and integer data keep the first.
     drop_duplicate_cells :
         drop exact-duplicate cells, keep-first per block (default true).
     return_report :
@@ -218,6 +271,15 @@ def clean(
         ``points_welded``/``points_removed_orphan``/``cells_dropped_degenerate``/
         ``cells_dropped_duplicate``.
     """
+    if rtol is not None and not (np.isfinite(rtol) and rtol >= 0):
+        raise ValueError("clean: rtol must be a finite number >= 0")
+    if degenerate_area is not None and not degenerate_area >= 0:
+        raise ValueError("clean: degenerate_area must be >= 0")
+    if point_data_merge not in ("first", "mean"):
+        raise ValueError(
+            'clean: point_data_merge must be "first" or "mean", '
+            f"not {point_data_merge!r}"
+        )
     out = None
     point_map = None
     cell_maps = None
@@ -232,6 +294,9 @@ def clean(
             bool(remove_orphans),
             bool(drop_degenerate),
             bool(drop_duplicate_cells),
+            0.0 if rtol is None else float(rtol),
+            -1.0 if degenerate_area is None else float(degenerate_area),
+            point_data_merge,
         )
         out = res["mesh"]
         point_map = np.asarray(res["point_map"])
@@ -249,7 +314,15 @@ def clean(
     used_cpp = out is not None
     if out is None:
         out, point_map, cell_maps, report = _clean_py(
-            mesh, weld, atol, remove_orphans, drop_degenerate, drop_duplicate_cells
+            mesh,
+            weld,
+            atol,
+            remove_orphans,
+            drop_degenerate,
+            drop_duplicate_cells,
+            rtol,
+            degenerate_area,
+            point_data_merge,
         )
 
     # The C++ core carries named regions across itself (and therefore

@@ -518,6 +518,14 @@ __all__: list[str] = [
     "xyz_write",
     "z88_read",
     "z88_write",
+    "split_non_manifold",
+    "fill_holes",
+    "fix_cell_orientation",
+    "stitch",
+    "remove_degenerate_faces",
+    "resolve_self_intersections",
+    "wrap",
+    "repair_ladder",
 ]
 
 class CancelToken:
@@ -1061,6 +1069,106 @@ def check_conformity(
     mesh: typing.Any,
     tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-09,
     attach_flags: bool = True,
+) -> dict: ...
+def split_non_manifold(
+    mesh: typing.Any, vertices: bool, edges: bool, record_parent_ids: bool
+) -> dict: ...
+def fill_holes(
+    mesh: typing.Any,
+    max_hole_edges: typing.SupportsInt | typing.SupportsIndex,
+    max_hole_size: typing.SupportsFloat | typing.SupportsIndex,
+    relative: bool,
+    fill_style: str,
+    refine: bool,
+    density: typing.SupportsFloat | typing.SupportsIndex,
+    keep_boundaries: collections.abc.Sequence[str],
+    fill_value: typing.SupportsFloat | typing.SupportsIndex,
+    region_for_new_cells: str,
+    record_parent_ids: bool,
+) -> dict: ...
+def fix_cell_orientation(
+    mesh: typing.Any, types: collections.abc.Sequence[str]
+) -> dict: ...
+def stitch(
+    mesh: typing.Any,
+    tolerance: typing.SupportsFloat | typing.SupportsIndex,
+    relative: bool,
+    t_junctions: bool,
+    only_within_component: bool,
+    record_parent_ids: bool,
+) -> dict: ...
+def remove_degenerate_faces(
+    mesh: typing.Any,
+    needle_ratio: typing.SupportsFloat | typing.SupportsIndex,
+    cap_angle: typing.SupportsFloat | typing.SupportsIndex,
+    max_iterations: typing.SupportsInt | typing.SupportsIndex,
+    preserve_boundary: bool,
+    preserve_features: bool,
+    feature_angle: typing.SupportsFloat | typing.SupportsIndex,
+    record_parent_ids: bool,
+) -> dict: ...
+def resolve_self_intersections(
+    mesh: typing.Any,
+    ring: typing.SupportsInt | typing.SupportsIndex,
+    max_iterations: typing.SupportsInt | typing.SupportsIndex,
+    max_hole_edges: typing.SupportsInt | typing.SupportsIndex,
+    fill_value: typing.SupportsFloat | typing.SupportsIndex,
+    region_for_new_cells: str,
+    record_parent_ids: bool,
+) -> dict: ...
+def wrap(
+    mesh: typing.Any,
+    cell_size: typing.SupportsFloat | typing.SupportsIndex,
+    offset: typing.SupportsFloat | typing.SupportsIndex,
+    relative: bool,
+    isovalue: typing.SupportsFloat | typing.SupportsIndex,
+    project: bool,
+    max_cells: typing.SupportsInt | typing.SupportsIndex,
+    sharp_edges: bool,
+    feature_angle: typing.SupportsFloat | typing.SupportsIndex,
+    close_gaps: typing.SupportsFloat | typing.SupportsIndex,
+    transfer_data: bool,
+    local: bool,
+    rings: typing.SupportsInt | typing.SupportsIndex,
+    max_hole_size: typing.SupportsFloat | typing.SupportsIndex,
+    keep_boundaries: collections.abc.Sequence[str],
+) -> dict: ...
+def repair_ladder(
+    mesh: typing.Any,
+    steps: collections.abc.Sequence[str],
+    max_rounds: typing.SupportsInt | typing.SupportsIndex,
+    weld_tolerance: typing.SupportsFloat | typing.SupportsIndex,
+    relative: bool,
+    check_intersections: bool,
+    resolve_self_intersections: bool,
+    remove_islands: bool,
+    stitch_tolerance: typing.SupportsFloat | typing.SupportsIndex,
+    max_hole_edges: typing.SupportsInt | typing.SupportsIndex,
+    max_hole_size: typing.SupportsFloat | typing.SupportsIndex,
+    fill_style: str,
+    keep_boundaries: collections.abc.Sequence[str],
+    needle_ratio: typing.SupportsFloat | typing.SupportsIndex,
+    cap_angle: typing.SupportsFloat | typing.SupportsIndex,
+    feature_angle: typing.SupportsFloat | typing.SupportsIndex,
+    ring: typing.SupportsInt | typing.SupportsIndex,
+    min_island_diagonal: typing.SupportsFloat | typing.SupportsIndex,
+    fill_value: typing.SupportsFloat | typing.SupportsIndex,
+    region_for_new_cells: str,
+    record_parent_ids: bool,
+    fallback: str,
+    fallback_cell_size: typing.SupportsFloat | typing.SupportsIndex,
+    fallback_sharp_edges: bool,
+) -> dict: ...
+def diagnose(
+    mesh: typing.Any,
+    tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-09,
+    relative: bool = True,
+    check_intersections: bool = True,
+    quality: bool = True,
+    needle_ratio: typing.SupportsFloat | typing.SupportsIndex = 0.01,
+    cap_angle: typing.SupportsFloat | typing.SupportsIndex = 177.0,
+    max_listed: typing.SupportsInt | typing.SupportsIndex = 100,
+    fail_on: collections.abc.Sequence[str] = [],
 ) -> dict: ...
 def check_quality(
     mesh: typing.Any,
@@ -3041,6 +3149,9 @@ def repair(
     weld_tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0,
     record_provenance: bool = False,
     fill_style: str = "fan",
+    orient: str = "",
+    max_hole_size: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    refine: bool = True,
 ) -> dict: ...
 def resample_plan(
     source: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex],

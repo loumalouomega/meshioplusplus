@@ -70,6 +70,15 @@ _VERBS = (
         ),
     ),
     _Verb(
+        "diagnose",
+        "_diagnose",
+        "diagnose_cmd",
+        (
+            "Every defect of a mesh in one report: exit 1 when it is not clean "
+            "(2: could not examine)"
+        ),
+    ),
+    _Verb(
         "find-intersections",
         "_find_intersections",
         "find_intersections_cmd",
@@ -404,6 +413,86 @@ _VERBS = (
         "_periodic",
         "periodic_cmd",
         "Match the nodes of two regions a transform maps onto each other",
+    ),
+    _Verb(
+        "split-non-manifold",
+        "_repair_ops",
+        "split_non_manifold_cmd",
+        (
+            "Cut a surface apart where it is not manifold (exit 1: some "
+            "defects remain, 2: could not run)"
+        ),
+        "split_non_manifold_args",
+    ),
+    _Verb(
+        "fill-holes",
+        "_repair_ops",
+        "fill_holes_cmd",
+        (
+            "Close the holes of a surface with patches (exit 1: some defects "
+            "remain, 2: could not run)"
+        ),
+        "fill_holes_args",
+    ),
+    _Verb(
+        "fix-cell-orientation",
+        "_repair_ops",
+        "fix_cell_orientation_cmd",
+        (
+            "Turn the mirrored volume cells of a mesh right side out (exit 1: "
+            "some defects remain, 2: could not run)"
+        ),
+        "fix_cell_orientation_args",
+    ),
+    _Verb(
+        "stitch",
+        "_repair_ops",
+        "stitch_cmd",
+        (
+            "Join the boundary edges of a surface that lie on each other "
+            "(exit 1: some defects remain, 2: could not run)"
+        ),
+        "stitch_args",
+    ),
+    _Verb(
+        "remove-degenerate-faces",
+        "_repair_ops",
+        "remove_degenerate_faces_cmd",
+        (
+            "Remove the needles and caps of a triangle surface (exit 1: some "
+            "defects remain, 2: could not run)"
+        ),
+        "remove_degenerate_faces_args",
+    ),
+    _Verb(
+        "resolve-self-intersections",
+        "_repair_ops",
+        "resolve_self_intersections_cmd",
+        (
+            "Cut the self-intersections out of a surface and close the gaps "
+            "(exit 1: some defects remain, 2: could not run)"
+        ),
+        "resolve_self_intersections_args",
+    ),
+    _Verb(
+        "wrap",
+        "_repair_ops",
+        "wrap_cmd",
+        (
+            "A new closed manifold surface round what a surface encloses "
+            "(exit 1: some defects remain, 2: could not run)"
+        ),
+        "wrap_args",
+    ),
+    _Verb(
+        "repair-ladder",
+        "_repair_ops",
+        "repair_ladder_cmd",
+        (
+            "Repair a surface in rounds of steps, with a diagnosis before and "
+            "after (exit 1: some defects remain, 2: could not run)"
+        ),
+        "repair_ladder_args",
     ),
     _Verb(
         "repair",

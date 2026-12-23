@@ -13,7 +13,10 @@ mio_repair(
   max_hole_edges = 10,
   weld_tolerance = 0,
   record_provenance = FALSE,
-  fill_style = "fan"
+  fill_style = "fan",
+  orient = "",
+  max_hole_size = 0,
+  refine = TRUE
 )
 }
 \arguments{
@@ -38,6 +41,14 @@ mio_repair(
 \item{fill_style}{How a hole is filled (roadmap 7.8.6): \code{"fan"} (one
 centroid point), \code{"flat"} (minimum-area, refined, membrane-faired) or
 \code{"curved"} (thin-plate-faired, continuing the surface's curvature).}
+
+\item{orient}{\code{"none"}, \code{"consistent"} or \code{"outward"}, in place of the two
+orientation flags; \code{"outward"} also turns a cavity's wall inward.}
+
+\item{max_hole_size}{Leave holes above this fraction of the bounding-box
+diagonal open; \code{0} means no limit.}
+
+\item{refine}{Let \code{"flat"} and \code{"curved"} patches add points.}
 }
 \value{
 A list of \code{mesh}, \code{quality_before}, \code{quality_after} (each a list of

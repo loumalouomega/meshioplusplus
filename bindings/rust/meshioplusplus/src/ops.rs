@@ -582,3 +582,189 @@ pub fn recognize_holes(
         report,
     })
 }
+
+/// The verdict of [`diagnose`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// No defect found.
+    Clean,
+    /// A meshio++ operation fixes each kind of defect found.
+    Repairable,
+    Defective,
+}
+
+/// Every defect of a mesh (`mio_diagnose`), with the default options of
+/// `mio_diagnose_opts_init` changed by `set`. Returns the verdict and the full
+/// report as JSON text, whose ids are 0-based. The mesh is not changed.
+pub fn diagnose(
+    mesh: &Mesh,
+    set: impl FnOnce(&mut sys::mio_diagnose_opts),
+) -> Result<(Verdict, String)> {
+    let mut opts = sys::mio_diagnose_opts::default();
+    unsafe { sys::mio_diagnose_opts_init(&mut opts) };
+    set(&mut opts);
+    let mut verdict = 0;
+    check_status(unsafe { sys::mio_diagnose(mesh.as_ptr(), &opts, &mut verdict) })?;
+    let report = read_c_string(|buf, len| unsafe { sys::mio_diagnose_report_json(buf, len) })?;
+    let verdict = match verdict {
+        0 => Verdict::Clean,
+        1 => Verdict::Repairable,
+        _ => Verdict::Defective,
+    };
+    Ok((verdict, report))
+}
+
+/// Cut a surface apart where it is not manifold (`mio_split_non_manifold`). Edges
+/// used by more than two faces are cut so that at most two faces share each, and
+/// points whose faces form several fans get one copy per fan. No face is added or
+/// removed and nothing moves. The default options are changed by `set`. Returns the
+/// new mesh and the report as JSON text, whose ids are 0-based.
+pub fn split_non_manifold(
+    mesh: &Mesh,
+    set: impl FnOnce(&mut sys::mio_split_non_manifold_opts),
+) -> Result<(Mesh, String)> {
+    let mut opts = sys::mio_split_non_manifold_opts::default();
+    unsafe { sys::mio_split_non_manifold_opts_init(&mut opts) };
+    set(&mut opts);
+    let out = unsafe { Mesh::from_raw(sys::mio_split_non_manifold(mesh.as_ptr(), &opts))? };
+    Ok((out, repair_report()?))
+}
+
+/// Close the holes of a surface with patches (`mio_fill_holes`). Each hole is
+/// closed by the triangulation of its rim that bends least, refined to the density
+/// of the rim and faired, after Liepa (2003). The default options are changed by
+/// `set`; the names it points to must live until the call returns. Returns the new
+/// mesh and the report as JSON text, whose ids are 0-based.
+pub fn fill_holes(
+    mesh: &Mesh,
+    set: impl FnOnce(&mut sys::mio_fill_holes_opts),
+) -> Result<(Mesh, String)> {
+    let mut opts = sys::mio_fill_holes_opts::default();
+    unsafe { sys::mio_fill_holes_opts_init(&mut opts) };
+    set(&mut opts);
+    let out = unsafe { Mesh::from_raw(sys::mio_fill_holes(mesh.as_ptr(), &opts))? };
+    Ok((out, repair_report()?))
+}
+
+/// Turn the mirrored volume cells of a mesh right side out
+/// (`mio_fix_cell_orientation`). A volume cell whose corners are all inside out is
+/// renumbered. A cell with corners of both signs is tangled: it is left alone and
+/// counted, for untangle. The default options are changed by `set`; the names it
+/// points to must live until the call returns. Returns the new mesh and the report
+/// as JSON text, whose ids are 0-based.
+pub fn fix_cell_orientation(
+    mesh: &Mesh,
+    set: impl FnOnce(&mut sys::mio_fix_cell_orientation_opts),
+) -> Result<(Mesh, String)> {
+    let mut opts = sys::mio_fix_cell_orientation_opts::default();
+    unsafe { sys::mio_fix_cell_orientation_opts_init(&mut opts) };
+    set(&mut opts);
+    let out = unsafe { Mesh::from_raw(sys::mio_fix_cell_orientation(mesh.as_ptr(), &opts))? };
+    Ok((out, repair_report()?))
+}
+
+/// Join the boundary edges of a surface that lie on each other (`mio_stitch`).
+/// Boundary edges that run opposite ways between the same places within the
+/// tolerance are joined, the lower point staying, and edges are cut where a
+/// boundary point lies on them (T-junctions). The default options are changed by
+/// `set`. Returns the new mesh and the report as JSON text, whose ids are 0-based.
+pub fn stitch(
+    mesh: &Mesh,
+    set: impl FnOnce(&mut sys::mio_stitch_opts),
+) -> Result<(Mesh, String)> {
+    let mut opts = sys::mio_stitch_opts::default();
+    unsafe { sys::mio_stitch_opts_init(&mut opts) };
+    set(&mut opts);
+    let out = unsafe { Mesh::from_raw(sys::mio_stitch(mesh.as_ptr(), &opts))? };
+    Ok((out, repair_report()?))
+}
+
+/// Remove the needles and caps of a triangle surface
+/// (`mio_remove_degenerate_faces`). Needles are collapsed and caps are flipped or
+/// cut away, where that keeps the surface manifold and turns no face over. The
+/// default options are changed by `set`. Returns the new mesh and the report as
+/// JSON text, whose ids are 0-based.
+pub fn remove_degenerate_faces(
+    mesh: &Mesh,
+    set: impl FnOnce(&mut sys::mio_remove_degenerate_faces_opts),
+) -> Result<(Mesh, String)> {
+    let mut opts = sys::mio_remove_degenerate_faces_opts::default();
+    unsafe { sys::mio_remove_degenerate_faces_opts_init(&mut opts) };
+    set(&mut opts);
+    let out = unsafe { Mesh::from_raw(sys::mio_remove_degenerate_faces(mesh.as_ptr(), &opts))? };
+    Ok((out, repair_report()?))
+}
+
+/// Cut the self-intersections out of a surface and close the gaps
+/// (`mio_resolve_self_intersections`). The faces that pass through each other and
+/// the faces round them are removed and patched, in rounds, while that lowers the
+/// number of intersecting pairs. This is no union of bodies: a component that would
+/// lose more than half of its faces is left alone. The default options are changed
+/// by `set`; the names it points to must live until the call returns. Returns the
+/// new mesh and the report as JSON text, whose ids are 0-based.
+pub fn resolve_self_intersections(
+    mesh: &Mesh,
+    set: impl FnOnce(&mut sys::mio_resolve_self_intersections_opts),
+) -> Result<(Mesh, String)> {
+    let mut opts = sys::mio_resolve_self_intersections_opts::default();
+    unsafe { sys::mio_resolve_self_intersections_opts_init(&mut opts) };
+    set(&mut opts);
+    let out = unsafe { Mesh::from_raw(sys::mio_resolve_self_intersections(mesh.as_ptr(), &opts))? };
+    Ok((out, repair_report()?))
+}
+
+/// A new closed manifold surface round what a surface encloses (`mio_wrap`). For
+/// surfaces past mending: soups, overlapping bodies, large holes. The new surface
+/// follows the winding number of the input, or a distance to it with an offset. It
+/// has no data and no regions of the input unless transfer_data is set. With local,
+/// only the places with defects are rebuilt and every other cell stays as it is.
+/// The default options are changed by `set`; the names it points to must live until
+/// the call returns. Returns the new mesh and the report as JSON text, whose ids
+/// are 0-based.
+pub fn wrap(
+    mesh: &Mesh,
+    set: impl FnOnce(&mut sys::mio_wrap_opts),
+) -> Result<(Mesh, String)> {
+    let mut opts = sys::mio_wrap_opts::default();
+    unsafe { sys::mio_wrap_opts_init(&mut opts) };
+    set(&mut opts);
+    let out = unsafe { Mesh::from_raw(sys::mio_wrap(mesh.as_ptr(), &opts))? };
+    Ok((out, repair_report()?))
+}
+
+/// Repair a surface in rounds of steps, with a diagnosis before and after
+/// (`mio_repair_ladder`). The steps repeat while diagnose counts fewer defects and
+/// at most max_rounds times; a round that makes things worse is taken back. With a
+/// fallback, what the rounds leave is wrapped, and that is kept when it has fewer
+/// defects. The default options are changed by `set`; the names it points to must
+/// live until the call returns. Returns the new mesh and the report as JSON text,
+/// whose ids are 0-based.
+pub fn repair_ladder(
+    mesh: &Mesh,
+    set: impl FnOnce(&mut sys::mio_repair_ladder_opts),
+) -> Result<(Mesh, String)> {
+    let mut opts = sys::mio_repair_ladder_opts::default();
+    unsafe { sys::mio_repair_ladder_opts_init(&mut opts) };
+    set(&mut opts);
+    let out = unsafe { Mesh::from_raw(sys::mio_repair_ladder(mesh.as_ptr(), &opts))? };
+    Ok((out, repair_report()?))
+}
+
+/// The JSON report of this thread's last repair operation.
+fn repair_report() -> Result<String> {
+    read_c_string(|buf, len| unsafe { sys::mio_repair_report_json(buf, len) })
+}
+
+/// Clean a mesh with every option of `mio_clean_opts` (`mio_clean_ex`), the default ones
+/// changed by `set`.
+pub fn clean_ex(
+    mesh: &Mesh,
+    set: impl FnOnce(&mut sys::mio_clean_opts),
+) -> Result<(Mesh, sys::mio_clean_report)> {
+    let mut opts = sys::mio_clean_opts::default();
+    unsafe { sys::mio_clean_opts_init(&mut opts) };
+    set(&mut opts);
+    let mut report = sys::mio_clean_report::default();
+    let out = unsafe { Mesh::from_raw(sys::mio_clean_ex(mesh.as_ptr(), &opts, &mut report))? };
+    Ok((out, report))
+}

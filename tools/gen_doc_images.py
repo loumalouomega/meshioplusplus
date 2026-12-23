@@ -16,6 +16,9 @@ One command, two kinds of output:
 * **Raster** (``doc/public/viewer/*.png``) -- ``screenshot()``, i.e. the
   Polyscope ``[viewer]`` extra, for the shaded 3D views a flat vector
   projection cannot convey.
+* **Notebook figures** (``doc/public/images/repair_*.png``) -- the figures of
+  the executed repair notebooks, cropped and made small. Execute the notebooks
+  first; this only copies what they hold. Needs Pillow.
 
 This *complements* the PyVista notebook convention rather than replacing it:
 ``example/*.ipynb`` still owns the executable, re-run-with-outputs
@@ -35,6 +38,9 @@ meshio++ itself.
 from __future__ import annotations
 
 import argparse
+import base64
+import io
+import json
 import pathlib
 import sys
 
@@ -373,6 +379,53 @@ def raster_figures(dry_run: bool) -> list[pathlib.Path]:
     return [path]
 
 
+# The figures of each notebook in order; None for one the docs do not show.
+NOTEBOOK_FIGURES = {
+    "101_diagnose.ipynb": ("repair_diagnose.png", "repair_diagnose_inside.png"),
+    "102_repair_operations.ipynb": (
+        "repair_fill_holes.png",
+        "repair_stitch.png",
+        "repair_ladder.png",
+        "repair_intersections.png",
+        "repair_wrap_local_sharp.png",
+        "repair_wrap_close_gaps.png",
+    ),
+}
+
+
+def notebook_figures(dry_run: bool) -> list[pathlib.Path]:
+    """The figures of the executed notebooks, without their white margins."""
+    names = [name for group in NOTEBOOK_FIGURES.values() for name in group]
+    if dry_run:
+        return [IMAGES / name for name in names]
+    try:
+        from PIL import Image, ImageChops
+    except ImportError:
+        print("  skipping the notebook figures: no Pillow", file=sys.stderr)
+        return []
+    paths = []
+    for notebook, group in NOTEBOOK_FIGURES.items():
+        cells = json.loads((REPO / "example" / "python" / notebook).read_text("utf-8"))
+        images = [
+            output["data"]["image/png"]
+            for cell in cells["cells"]
+            for output in cell.get("outputs", [])
+            if "image/png" in output.get("data", {})
+        ]
+        if len(images) != len(group):
+            raise SystemExit(f"{notebook}: {len(images)} figures, not {len(group)}")
+        for name, data in zip(group, images):
+            image = Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB")
+            blank = Image.new("RGB", image.size, "white")
+            left, top, right, bottom = ImageChops.difference(image, blank).getbbox()
+            image = image.crop((left - 20, top - 20, right + 20, bottom + 20))
+            image.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+            image.quantize(128).save(IMAGES / name, optimize=True)
+            print(f"  wrote {_display(IMAGES / name)}")
+            paths.append(IMAGES / name)
+    return paths
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -385,6 +438,11 @@ def main() -> int:
         action="store_true",
         help="skip the polyscope raster figures",
     )
+    parser.add_argument(
+        "--notebooks-only",
+        action="store_true",
+        help="write only the figures taken from the executed notebooks",
+    )
     args = parser.parse_args()
 
     if not SAMPLE.exists():
@@ -396,10 +454,18 @@ def main() -> int:
         VIEWER.mkdir(parents=True, exist_ok=True)
         print("regenerating doc figures from", SAMPLE.relative_to(REPO))
 
+    if args.notebooks_only:
+        written = notebook_figures(args.list)
+        if args.list:
+            for path in written:
+                print(_display(path))
+        return 0
+
     written = vector_figures(args.list)
     written += terminal_figures(args.list)
     if not args.vector_only:
         written += raster_figures(args.list)
+        written += notebook_figures(args.list)
 
     if args.list:
         for path in written:

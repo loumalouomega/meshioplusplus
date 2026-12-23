@@ -40,7 +40,7 @@ namespace meshioplusplus {
 namespace detail {
 
 SurfaceRings surface_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& rSelected,
-                           const std::string& rErrorPrefix) {
+                           const std::string& rErrorPrefix, VolumeBlocks Volumes) {
     SurfaceRings out;
     const std::size_t n = rMesh.NumPoints();
     const std::vector<std::int64_t> bases = block_bases(rMesh);
@@ -50,7 +50,10 @@ SurfaceRings surface_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& r
         const std::size_t base = static_cast<std::size_t>(bases[bi++]);
         const std::string type(cb.Type());
         const CellType ct = cell_type_from_name(type);
-        if (cb.IsPolyhedron() || cell_type_dimension(ct) == 3)
+        const bool volume = cb.IsPolyhedron() || cell_type_dimension(ct) == 3;
+        if (volume && Volumes == VolumeBlocks::Skip)
+            continue;
+        if (volume)
             throw std::invalid_argument(rErrorPrefix + "block '" + type +
                                         "' is a volume block; segment a surface (take the "
                                         "skin first with extract_skin)");

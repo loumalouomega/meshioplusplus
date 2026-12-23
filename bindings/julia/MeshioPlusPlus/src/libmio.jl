@@ -1032,6 +1032,159 @@ struct _CCheckTetrahedraReport
     reserved::NTuple{4,Int64}
 end
 
+"""Mirror of C `mio_split_non_manifold_opts`."""
+struct _CSplitNonManifoldOpts
+    vertices::Int32
+    edges::Int32
+    record_parent_ids::Int32
+    reserved32::Int32
+    reserved::NTuple{4,Int64}
+end
+
+"""Mirror of C `mio_fill_holes_opts`."""
+struct _CFillHolesOpts
+    keep_boundaries::Ptr{Cstring}
+    num_keep_boundaries::Int64
+    region_for_new_cells::Cstring
+    max_hole_size::Cdouble
+    density::Cdouble
+    fill_value::Cdouble
+    max_hole_edges::Int64
+    relative::Int32
+    fill_style::Int32
+    refine::Int32
+    record_parent_ids::Int32
+    reserved::NTuple{4,Int64}
+end
+
+"""Mirror of C `mio_fix_cell_orientation_opts`."""
+struct _CFixCellOrientationOpts
+    types::Ptr{Cstring}
+    num_types::Int64
+    reserved::NTuple{4,Int64}
+end
+
+"""Mirror of C `mio_stitch_opts`."""
+struct _CStitchOpts
+    tolerance::Cdouble
+    relative::Int32
+    t_junctions::Int32
+    only_within_component::Int32
+    record_parent_ids::Int32
+    reserved::NTuple{4,Int64}
+end
+
+"""Mirror of C `mio_remove_degenerate_faces_opts`."""
+struct _CRemoveDegenerateFacesOpts
+    needle_ratio::Cdouble
+    cap_angle::Cdouble
+    feature_angle::Cdouble
+    max_iterations::Int32
+    preserve_boundary::Int32
+    preserve_features::Int32
+    record_parent_ids::Int32
+    reserved::NTuple{4,Int64}
+end
+
+"""Mirror of C `mio_resolve_self_intersections_opts`."""
+struct _CResolveSelfIntersectionsOpts
+    region_for_new_cells::Cstring
+    fill_value::Cdouble
+    max_hole_edges::Int64
+    ring::Int32
+    max_iterations::Int32
+    record_parent_ids::Int32
+    reserved32::Int32
+    reserved::NTuple{4,Int64}
+end
+
+"""Mirror of C `mio_wrap_opts`."""
+struct _CWrapOpts
+    keep_boundaries::Ptr{Cstring}
+    num_keep_boundaries::Int64
+    cell_size::Cdouble
+    offset::Cdouble
+    isovalue::Cdouble
+    feature_angle::Cdouble
+    close_gaps::Cdouble
+    max_hole_size::Cdouble
+    max_cells::Int64
+    relative::Int32
+    project::Int32
+    sharp_edges::Int32
+    transfer_data::Int32
+    local_only::Int32  # `local` is a reserved word
+    rings::Int32
+    reserved::NTuple{4,Int64}
+end
+
+"""Mirror of C `mio_repair_ladder_opts`."""
+struct _CRepairLadderOpts
+    steps::Ptr{Cstring}
+    num_steps::Int64
+    keep_boundaries::Ptr{Cstring}
+    num_keep_boundaries::Int64
+    region_for_new_cells::Cstring
+    weld_tolerance::Cdouble
+    stitch_tolerance::Cdouble
+    max_hole_size::Cdouble
+    needle_ratio::Cdouble
+    cap_angle::Cdouble
+    feature_angle::Cdouble
+    min_island_diagonal::Cdouble
+    fill_value::Cdouble
+    fallback_cell_size::Cdouble
+    max_hole_edges::Int64
+    max_rounds::Int32
+    relative::Int32
+    check_intersections::Int32
+    resolve_self_intersections::Int32
+    remove_islands::Int32
+    fill_style::Int32
+    ring::Int32
+    record_parent_ids::Int32
+    fallback::Int32
+    fallback_sharp_edges::Int32
+    reserved::NTuple{4,Int64}
+end
+
+"""Mirror of C `mio_clean_opts`."""
+struct _CCleanOpts
+    atol::Cdouble
+    rtol::Cdouble
+    degenerate_area::Cdouble
+    weld::Int32
+    remove_orphans::Int32
+    drop_degenerate::Int32
+    drop_duplicate_cells::Int32
+    mean_point_data::Int32
+    reserved32::Int32
+    reserved::NTuple{4,Int64}
+end
+
+"""Mirror of C `mio_clean_report`."""
+struct _CCleanReport
+    points_welded::Int64
+    points_removed_orphan::Int64
+    cells_dropped_degenerate::Int64
+    cells_dropped_duplicate::Int64
+    weld_tolerance::Cdouble
+    reserved::NTuple{3,Int64}
+end
+
+"""Mirror of C `mio_diagnose_opts`."""
+struct _CDiagnoseOpts
+    tolerance::Cdouble
+    needle_ratio::Cdouble
+    cap_angle::Cdouble
+    max_listed::Int64
+    relative::Int32
+    check_intersections::Int32
+    quality::Int32
+    reserved32::Int32
+    reserved::NTuple{2,Int64}
+end
+
 """Mirror of C `mio_conformity_report`."""
 struct _CConformityReport
     dimension::Int64
@@ -2091,7 +2244,10 @@ struct _CRepairOpts
     fill_style::Int32  # roadmap 7.8.6: 0 fan, 1 flat, 2 curved
     max_hole_edges::Int64
     weld_tolerance::Cdouble
-    reserved::NTuple{5,Int64}
+    max_hole_size::Cdouble
+    orient::Int32  # 0 by the flags, 1 none, 2 consistent, 3 outward
+    skip_refine::Int32
+    reserved::NTuple{3,Int64}
 end
 
 """Mirror of C `mio_repair_report`."""
@@ -2204,7 +2360,9 @@ struct _CUntangleReport
     min_quality_after::Cdouble
     sweeps::Int64
     moves::Int64
-    reserved::NTuple{4,Int64}
+    num_quadratic_checked::Int64
+    num_quadratic_invalid::Int64
+    reserved::NTuple{2,Int64}
 end
 
 """Mirror of C `mio_morph_opts`."""
@@ -3065,6 +3223,27 @@ function _check_abi_layout()
      fieldoffset(_CCheckTetrahedraReport, 9) == 56) ||
         error("meshio++: mio_check_tetrahedra_report layout mismatch " *
               "($(sizeof(_CCheckTetrahedraReport)) bytes)")
+    (sizeof(_CSplitNonManifoldOpts) == 48 && fieldoffset(_CSplitNonManifoldOpts, 5) == 16) ||
+        error("meshio++: mio_split_non_manifold_opts layout mismatch ($(sizeof(_CSplitNonManifoldOpts)) bytes)")
+    (sizeof(_CFillHolesOpts) == 104 && fieldoffset(_CFillHolesOpts, 12) == 72) ||
+        error("meshio++: mio_fill_holes_opts layout mismatch ($(sizeof(_CFillHolesOpts)) bytes)")
+    (sizeof(_CFixCellOrientationOpts) == 48 && fieldoffset(_CFixCellOrientationOpts, 3) == 16) ||
+        error("meshio++: mio_fix_cell_orientation_opts layout mismatch ($(sizeof(_CFixCellOrientationOpts)) bytes)")
+    (sizeof(_CStitchOpts) == 56 && fieldoffset(_CStitchOpts, 6) == 24) ||
+        error("meshio++: mio_stitch_opts layout mismatch ($(sizeof(_CStitchOpts)) bytes)")
+    (sizeof(_CRemoveDegenerateFacesOpts) == 72 && fieldoffset(_CRemoveDegenerateFacesOpts, 8) == 40) ||
+        error("meshio++: mio_remove_degenerate_faces_opts layout mismatch ($(sizeof(_CRemoveDegenerateFacesOpts)) bytes)")
+    (sizeof(_CResolveSelfIntersectionsOpts) == 72 && fieldoffset(_CResolveSelfIntersectionsOpts, 8) == 40) ||
+        error("meshio++: mio_resolve_self_intersections_opts layout mismatch ($(sizeof(_CResolveSelfIntersectionsOpts)) bytes)")
+    (sizeof(_CWrapOpts) == 128 && fieldoffset(_CWrapOpts, 16) == 96) ||
+        error("meshio++: mio_wrap_opts layout mismatch ($(sizeof(_CWrapOpts)) bytes)")
+    (sizeof(_CRepairLadderOpts) == 192 && fieldoffset(_CRepairLadderOpts, 26) == 160) ||
+        error("meshio++: mio_repair_ladder_opts layout mismatch ($(sizeof(_CRepairLadderOpts)) bytes)")
+    (sizeof(_CCleanOpts) == 80 && sizeof(_CCleanReport) == 64) ||
+        error("meshio++: mio_clean_ex layout mismatch")
+    (sizeof(_CDiagnoseOpts) == 64 && fieldoffset(_CDiagnoseOpts, 4) == 24 &&
+     fieldoffset(_CDiagnoseOpts, 5) == 32 && fieldoffset(_CDiagnoseOpts, 9) == 48) ||
+        error("meshio++: mio_diagnose_opts layout mismatch ($(sizeof(_CDiagnoseOpts)) bytes)")
     (sizeof(_CBoundaryLayerOpts) == 64 && fieldoffset(_CBoundaryLayerOpts, 4) == 24 &&
      fieldoffset(_CBoundaryLayerOpts, 8) == 40 && fieldoffset(_CBoundaryLayerOpts, 12) == 56) ||
         error("meshio++: mio_boundary_layer_opts layout mismatch " *
