@@ -38,6 +38,8 @@
 #include "meshioplusplus/detail/geometry.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/operations/adapt_surface.hpp"
+#include "meshioplusplus/operations/primitives.hpp"
+#include "meshioplusplus/operations/surface.hpp"
 
 using namespace meshioplusplus;
 using meshioplusplus::detail::Vec3;
@@ -225,6 +227,19 @@ TEST(AdaptSurface, NeedlesOfACadCylinderAreGone) {
     EXPECT_LT(r.mMinAngleBefore, 5.0);
     EXPECT_GE(r.mMinAngleAfter, 25.0);
     EXPECT_EQ(r.mNumPatches, 3);
+}
+
+// The cap of this cylinder is a square grid pressed into a circle: at the four
+// corners of the square its cells are thinner than hausd, between the cap and the
+// wall. They belong to the cap, so each rim is one smooth loop.
+TEST(AdaptSurface, ThinCellsOfACapStayWithTheCap) {
+    const Mesh in = extract_surface(cylinder(0.5, 1.6, 64, 3));
+    const AdaptSurfaceResult r = adapt_surface(in, AdaptSurfaceOptions{});
+    EXPECT_EQ(r.mNumCorners, 4);  // two chains a loop
+    EXPECT_EQ(r.mNumChains, 4);
+    EXPECT_EQ(r.mNumPatches, 3);
+    EXPECT_LT(r.mNumTrianglesAfter, 6000);  // 12,250 with four finer strips
+    EXPECT_GE(r.mMinAngleAfter, 29.9);
 }
 
 TEST(AdaptSurface, TheOpenBoundaryIsARidge) {

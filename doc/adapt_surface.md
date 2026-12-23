@@ -60,7 +60,7 @@ Every edit is checked before it is made; the report counts the refusals by the f
 
 ## What is a ridge
 
-An edge is a ridge when it lies on an open border, has more than two triangles, separates two input blocks, materials or cell regions, carries a `line` cell or a side region's edge, is wound against its neighbour, or (with `preserve_features`) turns by more than `feature_angle`. The height of the triangles matters for the last: a fold between triangles thinner than `hausd` does not count, nor does a connected run of folds shorter than 25 `hausd`, since in a scan those are noise and the distance bound holds without them. A vertex where ridges end or meet, where a chain turns by more than `corner_angle`, or whose triangles form more than one fan is a corner and never moves.
+An edge is a ridge when it lies on an open border, has more than two triangles, separates two input blocks, materials or cell regions, carries a `line` cell or a side region's edge, is wound against its neighbour, or (with `preserve_features`) turns by more than `feature_angle`. The height of the triangles matters for the last: a triangle thinner than `hausd` counts as turned like the thicker one beside it, across an edge without a fold where there is one, nor does a connected run of folds shorter than 25 `hausd`, since in a scan those are noise and the distance bound holds without them. A vertex where ridges end or meet, where a chain turns by more than `corner_angle`, or whose triangles form more than one fan is a corner and never moves.
 
 ## What survives
 
@@ -82,39 +82,39 @@ Floating-point `point_data` is interpolated from the input, integer `point_data`
 | Surface | Method | Triangles | Least angle | Mean least angle | Under 20° | Under 30° | Deviation | Seconds |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | sphere | input | 20,480 | 54.0 | 55.8 | 0.00% | 0.00% |  |  |
-| sphere | `adapt_surface` | 3,400 | 32.8 | 50.5 | 0.00% | 0.00% | 0.71e-3 | 2.23 |
-| sphere | `mmgs` | 4,030 | 36.1 | 51.5 | 0.00% | 0.00% | 0.66e-3 | 0.22 |
+| sphere | `adapt_surface` | 3,400 | 32.8 | 50.5 | 0.00% | 0.00% | 0.71e-3 | 2.64 |
+| sphere | `mmgs` | 4,030 | 36.1 | 51.5 | 0.00% | 0.00% | 0.66e-3 | 0.29 |
 | sphere | `remesh` | 3,400 | 33.9 | 49.7 | 0.00% | 0.00% | 0.48e-3 | 0.07 |
 | uv sphere | input | 9,024 | 3.7 | 31.5 | 21.28% | 38.30% |  |  |
-| uv sphere | `adapt_surface` | 3,406 | 32.2 | 48.2 | 0.00% | 0.00% | 0.79e-3 | 1.11 |
-| uv sphere | `mmgs` | 4,326 | 34.5 | 53.2 | 0.00% | 0.00% | 0.79e-3 | 0.18 |
+| uv sphere | `adapt_surface` | 3,406 | 32.2 | 48.2 | 0.00% | 0.00% | 0.79e-3 | 1.16 |
+| uv sphere | `mmgs` | 4,326 | 34.5 | 53.2 | 0.00% | 0.00% | 0.79e-3 | 0.26 |
 | uv sphere | `remesh` | 3,406 | 23.8 | 45.8 | 0.00% | 2.50% | 0.70e-3 | 0.05 |
 | torus | input | 1,024 | 21.9 | 27.0 | 0.00% | 75.00% |  |  |
-| torus | `adapt_surface` | 8,052 | 30.6 | 46.2 | 0.00% | 0.00% | 0.89e-3 | 0.94 |
-| torus | `mmgs` | 6,964 | 24.6 | 46.0 | 0.00% | 0.55% | 2.86e-3 | 0.23 |
-| torus | `remesh` | 8,052 | 20.2 | 47.5 | 0.00% | 0.81% | 1.12e-3 | 0.38 |
+| torus | `adapt_surface` | 8,052 | 30.6 | 46.2 | 0.00% | 0.00% | 0.89e-3 | 0.97 |
+| torus | `mmgs` | 6,964 | 24.6 | 46.0 | 0.00% | 0.55% | 2.86e-3 | 0.21 |
+| torus | `remesh` | 8,052 | 20.2 | 47.5 | 0.00% | 0.81% | 1.12e-3 | 0.29 |
 | cylinder | input | 1,152 | 1.3 | 35.2 | 16.32% | 26.39% |  |  |
-| cylinder | `adapt_surface` | 4,956 | 31.4 | 47.3 | 0.00% | 0.00% | 0.54e-3 | 1.10 |
-| cylinder | `mmgs` | 9,092 | 24.8 | 51.7 | 0.00% | 0.08% | 0.43e-3 | 0.32 |
+| cylinder | `adapt_surface` | 4,956 | 31.4 | 47.3 | 0.00% | 0.00% | 0.54e-3 | 0.94 |
+| cylinder | `mmgs` | 9,092 | 24.8 | 51.7 | 0.00% | 0.08% | 0.43e-3 | 0.30 |
 | cylinder | `remesh` | 4,956 | 6.2 | 28.2 | 52.20% | 62.11% | 0.58e-3 | 0.21 |
 | box | input | 1,728 | 45.0 | 45.0 | 0.00% | 0.00% |  |  |
-| box | `adapt_surface` | 354 | 32.4 | 48.7 | 0.00% | 0.00% | 0.00e-3 | 0.15 |
-| box | `mmgs` | 580 | 18.0 | 47.8 | 0.17% | 3.28% | 0.00e-3 | 0.12 |
-| box | `remesh` | 354 | 0.0 | 44.1 | 1.13% | 5.65% | 33.07e-3 | 0.00 |
+| box | `adapt_surface` | 354 | 32.4 | 48.7 | 0.00% | 0.00% | 0.00e-3 | 0.14 |
+| box | `mmgs` | 580 | 18.0 | 47.8 | 0.17% | 3.28% | 0.00e-3 | 0.15 |
+| box | `remesh` | 354 | 0.0 | 44.1 | 1.13% | 5.65% | 33.07e-3 | 0.01 |
 | bunny | input | 112,402 | 0.0 | 32.2 | 24.31% | 40.32% |  |  |
-| bunny | `adapt_surface` | 37,212 | 19.5 | 49.6 | 0.01% | 0.08% | 0.90e-3 | 20.38 |
-| bunny | `mmgs` | 47,384 | 0.0 | 49.8 | 0.42% | 0.70% | 1.45e-3 | 1.99 |
-| bunny | `remesh` | 37,212 | 3.2 | 47.9 | 0.06% | 0.47% | 1.63e-3 | 12.02 |
+| bunny | `adapt_surface` | 37,136 | 20.7 | 49.6 | 0.00% | 0.04% | 0.90e-3 | 22.62 |
+| bunny | `mmgs` | 47,384 | 0.0 | 49.8 | 0.42% | 0.70% | 1.45e-3 | 1.95 |
+| bunny | `remesh` | 37,136 | 0.7 | 47.8 | 0.04% | 0.44% | 3.59e-3 | 14.15 |
 | fandisk | input | 734 | 1.8 | 10.5 | 99.73% | 100.00% |  |  |
-| fandisk | `adapt_surface` | 1,864 | 25.2 | 47.2 | 0.00% | 0.11% | 0.89e-3 | 0.48 |
-| fandisk | `mmgs` | 8,024 | 7.0 | 48.2 | 0.07% | 0.98% | 21.68e-3 | 0.23 |
-| fandisk | `remesh` | 1,864 | 13.7 | 44.9 | 0.38% | 3.97% | 9.80e-3 | 0.18 |
+| fandisk | `adapt_surface` | 1,864 | 25.2 | 47.2 | 0.00% | 0.11% | 0.89e-3 | 0.72 |
+| fandisk | `mmgs` | 8,024 | 7.0 | 48.2 | 0.07% | 0.98% | 21.68e-3 | 0.33 |
+| fandisk | `remesh` | 1,864 | 13.7 | 44.9 | 0.38% | 3.97% | 9.80e-3 | 0.20 |
 
 - `adapt_surface` stays within the bound on every surface. Mmg passes it on the torus, the bunny and the fandisk (the last by 22 times); its bound is a target, not a check.
-- The least angle is at or above `min_angle` on the closed forms and on the box; on the two spheres Mmg's is 2 to 3 degrees higher, everywhere else `adapt_surface`'s is. The triangle count of `adapt_surface` is 0.2 to 0.85 times Mmg's, except on the torus (1.16 times), where Mmg is over the bound.
-- The bunny, a scan with 112 402 triangles of which some have no area, ends at 19.5 degrees: 28 of 37 212 triangles are below 30, and 3 below 20. They lie between folds closer to each other than the target size, where neither end may move; `warnings` counts them. With `feature_angle=60` the noise is no feature any more and none is left (least angle 30.1 degrees); a smaller `hausd` makes it worse, since more of the noise counts (3.4 degrees at 5e-4).
+- The least angle is at or above `min_angle` on the closed forms and on the box; on the two spheres Mmg's is 2 to 3 degrees higher, everywhere else `adapt_surface`'s is. The triangle count of `adapt_surface` is 0.23 to 0.84 times Mmg's, except on the torus (1.16 times), where Mmg is over the bound.
+- The bunny, a scan with 112 402 triangles of which some have no area, ends at 20.7 degrees: 14 of 37 136 triangles are below 30, and none below 20. They lie between folds closer to each other than the target size, where neither end may move; `warnings` counts them. With `feature_angle=60` the noise is no feature any more and none is left (least angle 30.1 degrees); a smaller `hausd` makes it worse, since more of the noise counts (3.4 degrees at 5e-4).
 - The fandisk's two triangles below 30 degrees are at corners of the part that are sharper than that.
-- It costs 1.3 to 10 times Mmg's time (20 s against 2 s on the bunny): the two-sided envelope is asked about every edit. `remesh` at the same number of points is faster and not bounded.
+- It costs 1 to 12 times Mmg's time (23 s against 2 s on the bunny): the two-sided envelope is asked about every edit. `remesh` at the same number of points is faster and not bounded.
 
 ## Everywhere else
 

@@ -145516,9 +145516,12 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
         return rA.mKey != rB.mKey ? rA.mKey < rB.mKey : rA.mFace < rB.mFace;
     });
 
-    // A thin face takes the normal of a thicker one, the edges between them
-    // joined from the longest: a cap's or a needle's fold then lies on its
-    // shorter sides, where the thicker faces differ.
+    const double cos_feature = std::cos(rInput.mFeatureAngleDeg * 3.14159265358979323846 / 180.0);
+
+    // A thin face takes the normal of a thicker one. Edges without a fold are
+    // joined first, so a thin triangle of a flat cap stays with the cap, then
+    // the rest, each from the longest: a cap's or a needle's fold then lies on
+    // its shorter sides, where the thicker faces differ.
     if (rInput.mThinHeight > 0.0) {
         std::vector<std::uint8_t> thin(nf, 0);
         for (std::size_t f = 0; f < nf; ++f) {
@@ -145532,6 +145535,7 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
             thin[f] = !(twice > rInput.mThinHeight * longest);
         }
         struct Join {
+            bool mFold;
             double mLength;
             std::uint64_t mKey;
             std::int64_t mA, mB;
@@ -145546,9 +145550,14 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
                 continue;
             const auto lo = static_cast<std::size_t>(erecs[i].mKey >> 32);
             const auto hi = static_cast<std::size_t>(erecs[i].mKey & 0xFFFFFFFFull);
-            joins.push_back({vec3_norm(vec3_sub(rPoints[hi], rPoints[lo])), erecs[i].mKey, a, b});
+            const bool folded = !(vec3_dot(normal[static_cast<std::size_t>(a)],
+                                           normal[static_cast<std::size_t>(b)]) >= cos_feature);
+            joins.push_back(
+                {folded, vec3_norm(vec3_sub(rPoints[hi], rPoints[lo])), erecs[i].mKey, a, b});
         }
         std::sort(joins.begin(), joins.end(), [](const Join& rA, const Join& rB) {
+            if (rA.mFold != rB.mFold)
+                return rB.mFold;
             return rA.mLength != rB.mLength ? rA.mLength > rB.mLength : rA.mKey < rB.mKey;
         });
         // Per set, the thicker face in it, or -1.
@@ -145574,7 +145583,6 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
                 normal[f] = own[static_cast<std::size_t>(of)];
     }
 
-    const double cos_feature = std::cos(rInput.mFeatureAngleDeg * 3.14159265358979323846 / 180.0);
     // The unforced ridge edges in connected runs shorter than mLeastFeature.
     std::vector<std::uint64_t> dropped;
     const auto fold = [&](std::size_t I) {
