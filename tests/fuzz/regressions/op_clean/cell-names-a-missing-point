@@ -1,0 +1,12 @@
+OFF
+# Written by meshio++ v21.3.0
+# Note [cells-dropped]: cell 0 0
+0 1 pe tetra have no OFF equivalent
+
+4 1 0
+
+0 0 0
+1 0 0
+0 1 0
+0 0 1
+3 0 1 2

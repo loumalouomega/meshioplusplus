@@ -159,18 +159,21 @@ if TYPE_CHECKING:
     from ._deform import deform_ffd, deform_rbf
     from ._denoise_surface import denoise_surface
     from ._deviation import deviation, deviation_regions, exaggerate
+    from ._diagnose import diagnose
     from ._diff import diff, meshes_equal
     from ._eigenmodes import laplacian_eigenmodes
     from ._error import estimate_error
     from ._error_size import error_size
     from ._extrude import extrude, revolve
     from ._feature_edges import feature_edges
+    from ._fill_holes import fill_holes
     from ._filter_points import filter_points
     from ._find_intersections import find_intersections
     from ._fit_cad import fit_cad
     from ._fit_cad_loop import constrain_primitives, face_support, fit_cad_iterate
     from ._fit_curves import fit_curves
     from ._fit_primitives import fit_primitives
+    from ._fix_cell_orientation import fix_cell_orientation
     from ._flip_normals import flip_normals
     from ._fvm_quality import attach_fvm_quality, compute_fvm_quality
     from ._geodesic import geodesic_distance
@@ -345,10 +348,13 @@ if TYPE_CHECKING:
     from ._remesh import remesh
     from ._remesh_quads import remesh_quads, remesh_quads_backends
     from ._remesh_volume import remesh_volume
+    from ._remove_degenerate_faces import remove_degenerate_faces
     from ._remove_islands import remove_islands
     from ._render import render_image, render_text, snapshot
     from ._reorder import compute_bandwidth, reorder
     from ._repair import repair
+    from ._repair_ladder import repair_ladder
+    from ._resolve_self_intersections import resolve_self_intersections
     from ._sdf import (
         compute_sdf,
         distance_to_surface,
@@ -380,8 +386,10 @@ if TYPE_CHECKING:
     from ._sobolev_deform import sobolev_deform
     from ._spectral_descriptors import spectral_descriptors
     from ._split import split
+    from ._split_non_manifold import split_non_manifold
     from ._stats import compute_stats
     from ._step_elements import write_step_elements
+    from ._stitch import stitch
     from ._streamlines import streamlines
     from ._subdivide import subdivide
     from ._subdivide_surface import subdivide_surface
@@ -405,6 +413,7 @@ if TYPE_CHECKING:
     from ._untangle import untangle
     from ._viewer import has_viewer, screenshot, view
     from ._voxelize import voxelize
+    from ._wrap import wrap
 
 
 # Operations, classes and helpers are loaded on first attribute access (PEP 562)
@@ -525,6 +534,15 @@ _LAZY_ATTRS = {
     "colorize": "_colorize",
     "decimate": "_decimate",
     "decimate_volume": "_decimate_volume",
+    "diagnose": "_diagnose",
+    "split_non_manifold": "_split_non_manifold",
+    "fill_holes": "_fill_holes",
+    "fix_cell_orientation": "_fix_cell_orientation",
+    "stitch": "_stitch",
+    "remove_degenerate_faces": "_remove_degenerate_faces",
+    "resolve_self_intersections": "_resolve_self_intersections",
+    "wrap": "_wrap",
+    "repair_ladder": "_repair_ladder",
     "diff": "_diff",
     "meshes_equal": "_diff",
     "estimate_error": "_error",
@@ -902,6 +920,15 @@ __all__ = [
     "check_quality",
     "check_conformity",
     "check_tetrahedra",
+    "diagnose",
+    "split_non_manifold",
+    "fill_holes",
+    "fix_cell_orientation",
+    "stitch",
+    "remove_degenerate_faces",
+    "resolve_self_intersections",
+    "wrap",
+    "repair_ladder",
     "find_intersections",
     "thickness",
     "deviation",

@@ -1,0 +1,10 @@
+OFF
+# Written by meshio++ v21.3.0
+# Note [cells-dropped]: cell block(s) of type tetra have no OFF equivalent
+
+4 0 0
+
+0 0 0
+1 0 0
+0 1 0
+0 0 1

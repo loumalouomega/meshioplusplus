@@ -280,3 +280,80 @@ fn recognize_holes_finds_three_tubes_in_a_row() {
     assert!(row.missing.is_empty() && row.outliers.is_empty());
     assert!(ops::recognize_holes(&tubes, None, 0.0, 1.0).is_err());
 }
+
+#[test]
+fn diagnose_tells_a_closed_skin_from_an_open_one() {
+    // The skin of a tetrahedron facing out, then without its last face.
+    let points = [
+        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+    let faces = [0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2];
+    for (count, verdict) in [(4, ops::Verdict::Clean), (3, ops::Verdict::Repairable)] {
+        let mut mesh = Mesh::new().unwrap();
+        mesh.set_points_f64(&points, 3).unwrap();
+        mesh.add_cell_block_i64("triangle", &faces[..3 * count], 3)
+            .unwrap();
+        let (found, report) = ops::diagnose(&mesh, |_| ()).unwrap();
+        assert_eq!(found, verdict);
+        assert!(report.contains(&format!("\"num_cells\": {count}")));
+        let (_, quick) = ops::diagnose(&mesh, |o| o.quality = 0).unwrap();
+        assert!(quick.contains("\"quality\": null"));
+        assert!(ops::diagnose(&mesh, |o| o.tolerance = -1.0).is_err());
+    }
+}
+
+#[test]
+fn the_repair_operations_close_an_open_skin() {
+    // The skin of a tetrahedron without its last face.
+    let points = [
+        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+    let mut mesh = Mesh::new().unwrap();
+    mesh.set_points_f64(&points, 3).unwrap();
+    mesh.add_cell_block_i64("triangle", &[0, 2, 1, 0, 1, 3, 1, 2, 3], 3)
+        .unwrap();
+    let (_, r) = ops::split_non_manifold(&mesh, |_| ()).unwrap();
+    assert!(r.contains("\"num_edges_cut\": 0"));
+    let (_, r) = ops::stitch(&mesh, |_| ()).unwrap();
+    assert!(r.contains("\"num_boundary_edges_after\": 3"));
+    let (_, r) = ops::remove_degenerate_faces(&mesh, |_| ()).unwrap();
+    assert!(r.contains("\"num_caps_after\": 0"));
+    let (_, r) = ops::resolve_self_intersections(&mesh, |_| ()).unwrap();
+    assert!(r.contains("\"num_pairs_after\": 0"));
+    let (_, r) = ops::fill_holes(&mesh, |o| {
+        o.max_hole_size = 0.0;
+        o.refine = 0;
+    })
+    .unwrap();
+    assert!(r.contains("\"num_faces_added\": 1"));
+    assert!(ops::fill_holes(&mesh, |o| o.fill_style = 7).is_err());
+    let (_, r) = ops::repair_ladder(&mesh, |o| o.max_hole_size = 0.0).unwrap();
+    assert!(r.contains("\"fully_repaired\": true"));
+    let (_, r) = ops::wrap(&mesh, |o| {
+        o.cell_size = 0.1;
+        o.offset = 0.1;
+    })
+    .unwrap();
+    assert!(r.contains("\"num_components\": 1"));
+    let (_, r) = ops::wrap(&mesh, |o| {
+        o.cell_size = 0.05;
+        o.local = 1;
+        o.max_hole_size = 0.0;
+    })
+    .unwrap();
+    assert!(r.contains("\"num_defects_after\": 0"));
+    let (_, r) = ops::clean_ex(&mesh, |o| {
+        o.weld = 1;
+        o.rtol = 1e-9;
+    })
+    .unwrap();
+    assert!(r.points_welded == 0 && r.weld_tolerance > 0.0);
+
+    let mut volume = Mesh::new().unwrap();
+    volume.set_points_f64(&points, 3).unwrap();
+    volume
+        .add_cell_block_i64("tetra", &[0, 2, 1, 3], 4)
+        .unwrap();
+    let (_, r) = ops::fix_cell_orientation(&volume, |_| ()).unwrap();
+    assert!(r.contains("\"num_flipped\": 1"));
+}

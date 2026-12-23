@@ -57,8 +57,9 @@
  *
  * **What it does not do.** Non-manifold EDGES (used by three or more
  * triangles) are neither split nor crossed by the orientation BFS; they are
- * counted in `mQualityAfter`. Nested cavities are not detected: every closed
- * component is oriented outward on its own. A boundary loop through a vertex
+ * counted in `mQualityAfter`; `split_non_manifold` splits them. By default nested
+ * cavities are not detected: every closed component is oriented outward on its
+ * own, unless `mOrient` is `"outward"`. A boundary loop through a vertex
  * of boundary degree other than two is left open and counted as skipped.
  *
  * **Output shape.** All-triangle at the surface, blocks 1:1 with the input
@@ -132,6 +133,17 @@ struct RepairOptions {
     /// thin plate whose rim rings run into the surface), adding points; see
     /// `doc/repair.md`.
     RepairFillStyle mFillStyle = RepairFillStyle::Fan;
+    /// `"none"`, `"consistent"` or `"outward"`, in place of the two orientation
+    /// flags; empty to go by the flags. `"outward"` also tells a cavity (a closed
+    /// component inside an odd number of others), whose wall it faces inward, and
+    /// an open component by the side it wraps round.
+    std::string mOrient;
+    /// Leave holes open whose bounding box has a diagonal longer than this
+    /// fraction of the mesh's. Non-positive means no limit.
+    double mMaxHoleSize = 0.0;
+    /// Refine and fair the patches of `Flat` and `Curved`. Without it they add no
+    /// point.
+    bool mRefineHoles = true;
 };
 
 /// What `repair` did.

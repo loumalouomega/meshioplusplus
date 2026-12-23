@@ -209,7 +209,9 @@ SubsetResult build_cell_subset(const Mesh& rMesh,
             if (drop_empty_blocks && kept.empty())
                 continue;
             NDArray ids = NDArray::Uninit(DType::Int64, {kept.size()});
-            std::memcpy(ids.As<std::int64_t>(), kept.data(), kept.size() * sizeof(std::int64_t));
+            if (!kept.empty())
+                std::memcpy(ids.As<std::int64_t>(), kept.data(),
+                            kept.size() * sizeof(std::int64_t));
             idblocks.push_back(std::move(ids));
         }
         out.AddCellData(rCellIdName, std::move(idblocks));
@@ -222,7 +224,8 @@ SubsetResult build_cell_subset(const Mesh& rMesh,
 
     // 7) index maps.
     res.mPointMap = NDArray::Uninit(DType::Int64, {n});
-    std::memcpy(res.mPointMap.As<std::int64_t>(), new_point.data(), n * sizeof(std::int64_t));
+    if (n > 0)
+        std::memcpy(res.mPointMap.As<std::int64_t>(), new_point.data(), n * sizeof(std::int64_t));
 
     b = 0;
     for (const auto cb : rMesh.CellRange()) {

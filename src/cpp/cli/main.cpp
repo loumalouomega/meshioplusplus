@@ -86,6 +86,13 @@ const CliVerb kCliVerbs[] = {
      "  check-tetrahedra        Inverted, degenerate and overlapping tetrahedra: exit 1 when\n"
      "                            any (INFILE --zero-volume-factor --json)\n",
      &cmd_check_tetrahedra},
+    {"diagnose", nullptr,
+     "  diagnose                Every defect of a mesh in one report: exit 1 when it is\n"
+     "                            not clean (INFILE [--tolerance T [--absolute]]\n"
+     "                            [--no-intersections] [--no-quality] [--needle-ratio R]\n"
+     "                            [--cap-angle DEG] [--max-listed N]\n"
+     "                            [--fail-on KEY[,KEY...]] --json)\n",
+     &cmd_diagnose},
     {"find-intersections", nullptr,
      "  find-intersections      Self-intersections of a surface, or where two meet\n"
      "                            (--other FILE): exit 1 when any (INFILE [OUTFILE]\n"
@@ -254,6 +261,65 @@ const CliVerb kCliVerbs[] = {
      &cmd_periodic},
     {"repair", nullptr,
      "  repair                  Fix a surface's orientation, holes and bowties\n", &cmd_repair},
+    {"split-non-manifold", nullptr,
+     "  split-non-manifold      Cut a surface apart where it is not manifold\n"
+     "                            (IN OUT [--no-vertices] [--no-edges] [--record-parent-ids]\n"
+     "                            [--json])\n",
+     &cmd_split_non_manifold},
+    {"fill-holes", nullptr,
+     "  fill-holes              Close the holes of a surface with patches\n"
+     "                            (IN OUT [--max-hole-edges N] [--max-hole-size X]\n"
+     "                            [--absolute] [--fill-style STYLE] [--no-refine] [--density\n"
+     "                            X] [--keep-boundaries A,B] [--fill-value X] [--region-for-\n"
+     "                            new-cells NAME] [--record-parent-ids] [--json])\n",
+     &cmd_fill_holes},
+    {"fix-cell-orientation", nullptr,
+     "  fix-cell-orientation    Turn the mirrored volume cells of a mesh right side\n"
+     "                            out\n"
+     "                            (IN OUT [--types A,B] [--json])\n",
+     &cmd_fix_cell_orientation},
+    {"stitch", nullptr,
+     "  stitch                  Join the boundary edges of a surface that lie on\n"
+     "                            each other\n"
+     "                            (IN OUT [--tolerance X] [--absolute] [--no-t-junctions]\n"
+     "                            [--only-within-component] [--record-parent-ids] [--json])\n",
+     &cmd_stitch},
+    {"remove-degenerate-faces", nullptr,
+     "  remove-degenerate-faces Remove the needles and caps of a triangle surface\n"
+     "                            (IN OUT [--needle-ratio X] [--cap-angle X] [--max-iterations\n"
+     "                            N] [--no-preserve-boundary] [--no-preserve-features]\n"
+     "                            [--feature-angle X] [--record-parent-ids] [--json])\n",
+     &cmd_remove_degenerate_faces},
+    {"resolve-self-intersections", nullptr,
+     "  resolve-self-intersections  Cut the self-intersections out of a surface and\n"
+     "                            close the gaps\n"
+     "                            (IN OUT [--ring N] [--max-iterations N] [--max-hole-edges N]\n"
+     "                            [--fill-value X] [--region-for-new-cells NAME] [--record-\n"
+     "                            parent-ids] [--json])\n",
+     &cmd_resolve_self_intersections},
+    {"wrap", nullptr,
+     "  wrap                    A new closed manifold surface round what a surface\n"
+     "                            encloses\n"
+     "                            (IN OUT [--cell-size X] [--offset X] [--absolute]\n"
+     "                            [--isovalue X] [--no-project] [--max-cells N]\n"
+     "                            [--sharp-edges] [--feature-angle X] [--close-gaps X]\n"
+     "                            [--transfer-data] [--local] [--rings N] [--max-hole-size X]\n"
+     "                            [--keep-boundaries A,B] [--json])\n",
+     &cmd_wrap},
+    {"repair-ladder", nullptr,
+     "  repair-ladder           Repair a surface in rounds of steps, with a\n"
+     "                            diagnosis before and after\n"
+     "                            (IN OUT [--steps A,B] [--max-rounds N] [--weld-tolerance X]\n"
+     "                            [--absolute] [--no-check-intersections]\n"
+     "                            [--resolve-self-intersections] [--remove-islands]\n"
+     "                            [--stitch-tolerance X] [--max-hole-edges N] [--max-hole-size\n"
+     "                            X] [--fill-style STYLE] [--keep-boundaries A,B]\n"
+     "                            [--needle-ratio X] [--cap-angle X] [--feature-angle X]\n"
+     "                            [--ring N] [--min-island-diagonal X] [--fill-value X]\n"
+     "                            [--region-for-new-cells NAME] [--record-parent-ids]\n"
+     "                            [--fallback NAME] [--fallback-cell-size X]\n"
+     "                            [--fallback-sharp-edges] [--json])\n",
+     &cmd_repair_ladder},
     {"shrinkwrap", nullptr,
      "  shrinkwrap              Project a mesh's points onto a target surface\n", &cmd_shrinkwrap},
     {"sobolev-deform", nullptr,

@@ -157,6 +157,15 @@
 #include "meshioplusplus/operations/conservative_interpolate.hpp"
 #include "meshioplusplus/operations/convert_cells.hpp"
 #include "meshioplusplus/operations/curvature.hpp"
+#include "meshioplusplus/operations/diagnose.hpp"
+#include "meshioplusplus/operations/split_non_manifold.hpp"
+#include "meshioplusplus/operations/fill_holes.hpp"
+#include "meshioplusplus/operations/fix_cell_orientation.hpp"
+#include "meshioplusplus/operations/stitch.hpp"
+#include "meshioplusplus/operations/remove_degenerate_faces.hpp"
+#include "meshioplusplus/operations/resolve_self_intersections.hpp"
+#include "meshioplusplus/operations/wrap.hpp"
+#include "meshioplusplus/operations/repair_ladder.hpp"
 #include "meshioplusplus/operations/neighbors.hpp"
 #include "meshioplusplus/operations/blend.hpp"
 #include "meshioplusplus/operations/feature_edges.hpp"
@@ -2063,6 +2072,18 @@ py::dict core_mesh_maps_dict(TResult& rR) {
     return out;
 }
 
+/// One repair operation's outcome: the mesh, its report as the core's own JSON
+/// text and as text for a terminal, and whether defects remain.
+template <class TResult>
+py::dict core_repair_step_dict(TResult& rR) {
+    py::dict out;
+    out["json"] = meshioplusplus::repair_step_report_json(rR);
+    out["summary"] = meshioplusplus::repair_step_summary(rR);
+    out["defects_remain"] = rR.mDefectsRemain;
+    out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(rR.mMesh));
+    return out;
+}
+
 /// A surface-quality summary (boundary / non-manifold edges, inconsistent
 /// pairs, degenerate triangles, watertight) as a dict.
 template <class TQuality>
@@ -3007,7 +3028,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     m.def(
         "clean",
         [](py::object pymesh, bool weld, double atol, bool remove_orphans, bool drop_degenerate,
-           bool drop_duplicate_cells) {
+           bool drop_duplicate_cells, double rtol, double degenerate_area,
+           const std::string& point_data_merge) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -3017,6 +3039,9 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             opts.remove_orphans = remove_orphans;
             opts.drop_degenerate = drop_degenerate;
             opts.drop_duplicate_cells = drop_duplicate_cells;
+            opts.rtol = rtol;
+            opts.degenerate_area = degenerate_area;
+            opts.point_data_merge = point_data_merge;
             meshioplusplus::CleanResult r =
                 core_nogil([&] { return meshioplusplus::clean(cpp, opts); });
             py::dict out = core_mesh_maps_dict(r);
@@ -3028,7 +3053,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         },
         py::arg("mesh"), py::arg("weld") = false, py::arg("atol") = 1e-8,
         py::arg("remove_orphans") = true, py::arg("drop_degenerate") = true,
-        py::arg("drop_duplicate_cells") = true);
+        py::arg("drop_duplicate_cells") = true, py::arg("rtol") = 0.0,
+        py::arg("degenerate_area") = -1.0, py::arg("point_data_merge") = "first");
 
     // Crop by bounding box / half-space. Return a dict with the pruned mesh and
     // the point/cell index maps. See operations/crop.hpp.
@@ -6371,6 +6397,261 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         },
         py::arg("mesh"), py::arg("tolerance") = 1e-9, py::arg("attach_flags") = true);
 
+    // Every defect in one report, as the core's own JSON text, with the terminal
+    // summary and the gate the CLI and the pipeline share. See operations/diagnose.hpp.
+    m.def(
+        "diagnose",
+        [](py::object pymesh, double tolerance, bool relative, bool check_intersections,
+           bool quality, double needle_ratio, double cap_angle, std::int64_t max_listed,
+           const std::vector<std::string>& fail_on) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::DiagnoseOptions options;
+            options.mTolerance = tolerance;
+            options.mRelative = relative;
+            options.mCheckIntersections = check_intersections;
+            options.mQuality = quality;
+            options.mNeedleRatio = needle_ratio;
+            options.mCapAngle = cap_angle;
+            options.mMaxListed = max_listed;
+            const meshioplusplus::DiagnoseReport r =
+                core_nogil([&] { return meshioplusplus::diagnose(cpp, options); });
+            py::dict out;
+            out["json"] = meshioplusplus::diagnose_report_json(r);
+            out["summary"] = meshioplusplus::diagnose_summary(r);
+            out["verdict"] = static_cast<int>(r.mVerdict);
+            out["failed"] = meshioplusplus::diagnose_failures(r, fail_on);
+            return out;
+        },
+        py::arg("mesh"), py::arg("tolerance") = 1e-9, py::arg("relative") = true,
+        py::arg("check_intersections") = true, py::arg("quality") = true,
+        py::arg("needle_ratio") = 0.01, py::arg("cap_angle") = 177.0, py::arg("max_listed") = 100,
+        py::arg("fail_on") = std::vector<std::string>{});
+
+    // Cut a surface apart where it is not manifold. See operations/split_non_manifold.hpp.
+    m.def(
+        "split_non_manifold",
+        [](py::object pymesh, bool vertices, bool edges, bool record_parent_ids) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::SplitNonManifoldOptions options;
+            options.mVertices = vertices;
+            options.mEdges = edges;
+            options.mRecordParentIds = record_parent_ids;
+            meshioplusplus::RepairStepResult r =
+                core_nogil([&] { return meshioplusplus::split_non_manifold(cpp, options); });
+            return core_repair_step_dict(r);
+        },
+        py::arg("mesh"), py::arg("vertices"), py::arg("edges"), py::arg("record_parent_ids"));
+
+    // Close the holes of a surface with patches. See operations/fill_holes.hpp.
+    m.def(
+        "fill_holes",
+        [](py::object pymesh, std::int64_t max_hole_edges, double max_hole_size, bool relative,
+           const std::string& fill_style, bool refine, double density,
+           const std::vector<std::string>& keep_boundaries, double fill_value,
+           const std::string& region_for_new_cells, bool record_parent_ids) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::FillHolesOptions options;
+            options.mMaxHoleEdges = max_hole_edges;
+            options.mMaxHoleSize = max_hole_size;
+            options.mRelative = relative;
+            options.mFillStyle = meshioplusplus::repair_fill_style_from_name(fill_style);
+            options.mRefine = refine;
+            options.mDensity = density;
+            options.mKeepBoundaries = keep_boundaries;
+            options.mFillValue = fill_value;
+            options.mRegionForNewCells = region_for_new_cells;
+            options.mRecordParentIds = record_parent_ids;
+            meshioplusplus::RepairStepResult r =
+                core_nogil([&] { return meshioplusplus::fill_holes(cpp, options); });
+            return core_repair_step_dict(r);
+        },
+        py::arg("mesh"), py::arg("max_hole_edges"), py::arg("max_hole_size"), py::arg("relative"),
+        py::arg("fill_style"), py::arg("refine"), py::arg("density"), py::arg("keep_boundaries"),
+        py::arg("fill_value"), py::arg("region_for_new_cells"), py::arg("record_parent_ids"));
+
+    // Turn the mirrored volume cells of a mesh right side out. See
+    // operations/fix_cell_orientation.hpp.
+    m.def(
+        "fix_cell_orientation",
+        [](py::object pymesh, const std::vector<std::string>& types) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::FixCellOrientationOptions options;
+            options.mTypes = types;
+            meshioplusplus::RepairStepResult r =
+                core_nogil([&] { return meshioplusplus::fix_cell_orientation(cpp, options); });
+            return core_repair_step_dict(r);
+        },
+        py::arg("mesh"), py::arg("types"));
+
+    // Join the boundary edges of a surface that lie on each other. See operations/stitch.hpp.
+    m.def(
+        "stitch",
+        [](py::object pymesh, double tolerance, bool relative, bool t_junctions,
+           bool only_within_component, bool record_parent_ids) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::StitchOptions options;
+            options.mTolerance = tolerance;
+            options.mRelative = relative;
+            options.mTJunctions = t_junctions;
+            options.mOnlyWithinComponent = only_within_component;
+            options.mRecordParentIds = record_parent_ids;
+            meshioplusplus::RepairStepResult r =
+                core_nogil([&] { return meshioplusplus::stitch(cpp, options); });
+            return core_repair_step_dict(r);
+        },
+        py::arg("mesh"), py::arg("tolerance"), py::arg("relative"), py::arg("t_junctions"),
+        py::arg("only_within_component"), py::arg("record_parent_ids"));
+
+    // Remove the needles and caps of a triangle surface. See
+    // operations/remove_degenerate_faces.hpp.
+    m.def(
+        "remove_degenerate_faces",
+        [](py::object pymesh, double needle_ratio, double cap_angle, int max_iterations,
+           bool preserve_boundary, bool preserve_features, double feature_angle,
+           bool record_parent_ids) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::RemoveDegenerateFacesOptions options;
+            options.mNeedleRatio = needle_ratio;
+            options.mCapAngle = cap_angle;
+            options.mMaxIterations = max_iterations;
+            options.mPreserveBoundary = preserve_boundary;
+            options.mPreserveFeatures = preserve_features;
+            options.mFeatureAngle = feature_angle;
+            options.mRecordParentIds = record_parent_ids;
+            meshioplusplus::RepairStepResult r =
+                core_nogil([&] { return meshioplusplus::remove_degenerate_faces(cpp, options); });
+            return core_repair_step_dict(r);
+        },
+        py::arg("mesh"), py::arg("needle_ratio"), py::arg("cap_angle"), py::arg("max_iterations"),
+        py::arg("preserve_boundary"), py::arg("preserve_features"), py::arg("feature_angle"),
+        py::arg("record_parent_ids"));
+
+    // Cut the self-intersections out of a surface and close the gaps. See
+    // operations/resolve_self_intersections.hpp.
+    m.def(
+        "resolve_self_intersections",
+        [](py::object pymesh, int ring, int max_iterations, std::int64_t max_hole_edges,
+           double fill_value, const std::string& region_for_new_cells, bool record_parent_ids) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::ResolveSelfIntersectionsOptions options;
+            options.mRing = ring;
+            options.mMaxIterations = max_iterations;
+            options.mMaxHoleEdges = max_hole_edges;
+            options.mFillValue = fill_value;
+            options.mRegionForNewCells = region_for_new_cells;
+            options.mRecordParentIds = record_parent_ids;
+            meshioplusplus::RepairStepResult r = core_nogil(
+                [&] { return meshioplusplus::resolve_self_intersections(cpp, options); });
+            return core_repair_step_dict(r);
+        },
+        py::arg("mesh"), py::arg("ring"), py::arg("max_iterations"), py::arg("max_hole_edges"),
+        py::arg("fill_value"), py::arg("region_for_new_cells"), py::arg("record_parent_ids"));
+
+    // A new closed manifold surface round what a surface encloses. See operations/wrap.hpp.
+    m.def(
+        "wrap",
+        [](py::object pymesh, double cell_size, double offset, bool relative, double isovalue,
+           bool project, std::int64_t max_cells, bool sharp_edges, double feature_angle,
+           double close_gaps, bool transfer_data, bool local, int rings, double max_hole_size,
+           const std::vector<std::string>& keep_boundaries) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::WrapOptions options;
+            options.mCellSize = cell_size;
+            options.mOffset = offset;
+            options.mRelative = relative;
+            options.mIsovalue = isovalue;
+            options.mProject = project;
+            options.mMaxCells = max_cells;
+            options.mSharpEdges = sharp_edges;
+            options.mFeatureAngle = feature_angle;
+            options.mCloseGaps = close_gaps;
+            options.mTransferData = transfer_data;
+            options.mLocal = local;
+            options.mRings = rings;
+            options.mMaxHoleSize = max_hole_size;
+            options.mKeepBoundaries = keep_boundaries;
+            meshioplusplus::WrapResult r =
+                core_nogil([&] { return meshioplusplus::wrap(cpp, options); });
+            return core_repair_step_dict(r);
+        },
+        py::arg("mesh"), py::arg("cell_size"), py::arg("offset"), py::arg("relative"),
+        py::arg("isovalue"), py::arg("project"), py::arg("max_cells"), py::arg("sharp_edges"),
+        py::arg("feature_angle"), py::arg("close_gaps"), py::arg("transfer_data"), py::arg("local"),
+        py::arg("rings"), py::arg("max_hole_size"), py::arg("keep_boundaries"));
+
+    // Repair a surface in rounds of steps, with a diagnosis before and after. See
+    // operations/repair_ladder.hpp.
+    m.def(
+        "repair_ladder",
+        [](py::object pymesh, const std::vector<std::string>& steps, int max_rounds,
+           double weld_tolerance, bool relative, bool check_intersections,
+           bool resolve_self_intersections, bool remove_islands, double stitch_tolerance,
+           std::int64_t max_hole_edges, double max_hole_size, const std::string& fill_style,
+           const std::vector<std::string>& keep_boundaries, double needle_ratio, double cap_angle,
+           double feature_angle, int ring, double min_island_diagonal, double fill_value,
+           const std::string& region_for_new_cells, bool record_parent_ids,
+           const std::string& fallback, double fallback_cell_size, bool fallback_sharp_edges) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::RepairLadderOptions options;
+            options.mSteps = steps;
+            options.mMaxRounds = max_rounds;
+            options.mWeldTolerance = weld_tolerance;
+            options.mRelative = relative;
+            options.mCheckIntersections = check_intersections;
+            options.mResolveSelfIntersections = resolve_self_intersections;
+            options.mRemoveIslands = remove_islands;
+            options.mStitch.mTolerance = stitch_tolerance;
+            options.mFillHoles.mMaxHoleEdges = max_hole_edges;
+            options.mFillHoles.mMaxHoleSize = max_hole_size;
+            options.mFillHoles.mFillStyle = meshioplusplus::repair_fill_style_from_name(fill_style);
+            options.mFillHoles.mKeepBoundaries = keep_boundaries;
+            options.mDegenerate.mNeedleRatio = needle_ratio;
+            options.mDegenerate.mCapAngle = cap_angle;
+            options.mDegenerate.mFeatureAngle = feature_angle;
+            options.mIntersections.mRing = ring;
+            options.mIslands.mMinDiagonal = min_island_diagonal;
+            options.mFillHoles.mFillValue = fill_value;
+            options.mFillHoles.mRegionForNewCells = region_for_new_cells;
+            options.mRecordParentIds = record_parent_ids;
+            options.mFallback = meshioplusplus::repair_fallback_from_name(fallback);
+            options.mWrap.mCellSize = fallback_cell_size;
+            options.mWrap.mSharpEdges = fallback_sharp_edges;
+            meshioplusplus::RepairLadderResult r =
+                core_nogil([&] { return meshioplusplus::repair_ladder(cpp, options); });
+            py::dict out;
+            out["json"] = meshioplusplus::repair_ladder_report_json(r);
+            out["summary"] = meshioplusplus::repair_ladder_summary(r);
+            out["defects_remain"] = !r.mFullyRepaired;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
+            return out;
+        },
+        py::arg("mesh"), py::arg("steps"), py::arg("max_rounds"), py::arg("weld_tolerance"),
+        py::arg("relative"), py::arg("check_intersections"), py::arg("resolve_self_intersections"),
+        py::arg("remove_islands"), py::arg("stitch_tolerance"), py::arg("max_hole_edges"),
+        py::arg("max_hole_size"), py::arg("fill_style"), py::arg("keep_boundaries"),
+        py::arg("needle_ratio"), py::arg("cap_angle"), py::arg("feature_angle"), py::arg("ring"),
+        py::arg("min_island_diagonal"), py::arg("fill_value"), py::arg("region_for_new_cells"),
+        py::arg("record_parent_ids"), py::arg("fallback"), py::arg("fallback_cell_size"),
+        py::arg("fallback_sharp_edges"));
+
     // Isoparametric tessellation of curved cells. See operations/tessellate.hpp.
     m.def(
         "tessellate",
@@ -7333,11 +7614,15 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         "repair",
         [](py::object pymesh, bool fix_orientation, bool orient_outward, bool fill_holes,
            bool split_non_manifold, std::int64_t max_hole_edges, double weld_tolerance,
-           bool record_provenance, const std::string& fill_style) {
+           bool record_provenance, const std::string& fill_style, const std::string& orient,
+           double max_hole_size, bool refine) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
             meshioplusplus::RepairOptions options;
+            options.mOrient = orient;
+            options.mMaxHoleSize = max_hole_size;
+            options.mRefineHoles = refine;
             options.mFillStyle = meshioplusplus::repair_fill_style_from_name(fill_style);
             options.mFixOrientation = fix_orientation;
             options.mOrientOutward = orient_outward;
@@ -7377,7 +7662,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("mesh"), py::arg("fix_orientation") = true, py::arg("orient_outward") = true,
         py::arg("fill_holes") = true, py::arg("split_non_manifold") = true,
         py::arg("max_hole_edges") = 10, py::arg("weld_tolerance") = 0.0,
-        py::arg("record_provenance") = false, py::arg("fill_style") = "fan");
+        py::arg("record_provenance") = false, py::arg("fill_style") = "fan", py::arg("orient") = "",
+        py::arg("max_hole_size") = 0.0, py::arg("refine") = true);
 
     // Shrinkwrap: one projection of the source's points onto the target
     // surface. {mesh, quality (of the target), counters}. See
@@ -7650,6 +7936,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             out["min_quality_after"] = r.mMinQualityAfter;
             out["sweeps"] = r.mSweeps;
             out["moves"] = r.mMoves;
+            out["num_quadratic_checked"] = r.mNumQuadraticChecked;
+            out["num_quadratic_invalid"] = r.mNumQuadraticInvalid;
             return out;
         },
         py::arg("mesh"), py::arg("fix_boundary") = true,

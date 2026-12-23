@@ -137,3 +137,67 @@ TEST(Untangle, SmoothImprovesQualityAndMultiNodeUntangles) {
     EXPECT_GT(r.mMinQualityAfter, 0.0);
     EXPECT_EQ(compute_quality(r.mMesh).mNumInverted, 0);
 }
+
+TEST(Untangle, WedgesAndPyramids) {
+    // A hexagonal prism of six wedges in two layers: its inner node pushed out.
+    std::vector<std::vector<double>> pts;
+    for (int k = 0; k < 3; ++k) {
+        pts.push_back({0.0, 0.0, double(k)});
+        for (int i = 0; i < 6; ++i)
+            pts.push_back({std::cos(i * M_PI / 3.0), std::sin(i * M_PI / 3.0), double(k)});
+    }
+    std::vector<std::vector<std::int64_t>> wedges;
+    for (std::int64_t k = 0; k < 2; ++k)
+        for (std::int64_t i = 0; i < 6; ++i) {
+            const std::int64_t a = 7 * k, b = a + 1 + i, c = a + 1 + (i + 1) % 6;
+            wedges.push_back({a, b, c, a + 7, b + 7, c + 7});
+        }
+    const Mesh prism = mt::make_mesh(pts, "wedge", wedges);
+    EXPECT_EQ(untangle(prism).mNumInvertedBefore, 0);
+    const UntangleResult w = untangle(ut_move(prism, 7, 0.0, 0.0, 2.3));
+    EXPECT_GT(w.mNumInvertedBefore, 0);
+    EXPECT_EQ(w.mNumInvertedAfter, 0);
+
+    // A cube of six pyramids: its centre pushed through a face.
+    const Mesh cube = mt::make_mesh({{0, 0, 0},
+                                     {1, 0, 0},
+                                     {1, 1, 0},
+                                     {0, 1, 0},
+                                     {0, 0, 1},
+                                     {1, 0, 1},
+                                     {1, 1, 1},
+                                     {0, 1, 1},
+                                     {0.5, 0.5, 0.5}},
+                                    "pyramid",
+                                    {{0, 1, 2, 3, 8},
+                                     {4, 7, 6, 5, 8},
+                                     {0, 4, 5, 1, 8},
+                                     {1, 5, 6, 2, 8},
+                                     {2, 6, 7, 3, 8},
+                                     {3, 7, 4, 0, 8}});
+    EXPECT_EQ(untangle(cube).mNumInvertedBefore, 0);
+    const UntangleResult p = untangle(ut_move(cube, 8, 0.5, 0.5, 1.4));
+    EXPECT_GT(p.mNumInvertedBefore, 0);
+    EXPECT_EQ(p.mNumInvertedAfter, 0);
+}
+
+TEST(Untangle, QuadraticCellsAreOnlyChecked) {
+    const Mesh tet = mt::make_mesh({{0, 0, 0},
+                                    {1, 0, 0},
+                                    {0, 1, 0},
+                                    {0, 0, 1},
+                                    {0.5, 0, 0},
+                                    {0.5, 0.5, 0},
+                                    {0, 0.5, 0},
+                                    {0, 0, 0.5},
+                                    {0.5, 0, 0.5},
+                                    {0, 0.5, 0.5}},
+                                   "tetra10", {{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}});
+    const UntangleResult good = untangle(tet);
+    EXPECT_EQ(good.mNumQuadraticChecked, 1);
+    EXPECT_EQ(good.mNumQuadraticInvalid, 0);
+    // The middle of an edge beyond a quarter of it folds the map.
+    const UntangleResult bad = untangle(ut_move(tet, 4, 0.1, 0.0, 0.0));
+    EXPECT_EQ(bad.mNumQuadraticInvalid, 1);
+    EXPECT_EQ(bad.mMesh.Points().As<double>()[12], 0.1);
+}

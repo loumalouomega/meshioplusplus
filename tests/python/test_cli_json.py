@@ -464,6 +464,8 @@ CASES = [
             "--json",
         ],
     ),
+    ("diagnose_surface", lambda f: ["diagnose", f["sphere_a"], "--json"]),
+    ("diagnose_volume", lambda f: ["diagnose", f["tets"], "--json"]),
     (
         "find_intersections_clean",
         lambda f: ["find-intersections", f["sphere_a"], "--json"],

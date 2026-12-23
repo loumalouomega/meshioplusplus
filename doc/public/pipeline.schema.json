@@ -119,6 +119,9 @@
             "$ref": "#/$defs/CheckConformity"
           },
           {
+            "$ref": "#/$defs/Diagnose"
+          },
+          {
             "$ref": "#/$defs/CheckTetrahedra"
           },
           {
@@ -186,6 +189,30 @@
           },
           {
             "$ref": "#/$defs/Repair"
+          },
+          {
+            "$ref": "#/$defs/SplitNonManifold"
+          },
+          {
+            "$ref": "#/$defs/FillHoles"
+          },
+          {
+            "$ref": "#/$defs/FixCellOrientation"
+          },
+          {
+            "$ref": "#/$defs/Stitch"
+          },
+          {
+            "$ref": "#/$defs/RemoveDegenerateFaces"
+          },
+          {
+            "$ref": "#/$defs/ResolveSelfIntersections"
+          },
+          {
+            "$ref": "#/$defs/Wrap"
+          },
+          {
+            "$ref": "#/$defs/RepairLadder"
           },
           {
             "$ref": "#/$defs/SobolevDeform"
@@ -477,6 +504,21 @@
           "type": "boolean",
           "default": true,
           "description": "Drop cells sharing identical vertex sets."
+        },
+        "Rtol": {
+          "type": "number",
+          "default": 0.0,
+          "description": "Weld tolerance as a fraction of the bounding-box diagonal; above 0 it replaces Atol."
+        },
+        "DegenerateArea": {
+          "type": "number",
+          "default": -1.0,
+          "description": "Drop cells of at most this area or volume; negative keeps the built-in 1e-14 rule."
+        },
+        "PointDataMerge": {
+          "type": "string",
+          "default": "first",
+          "description": "Floating-point data of a welded point: first or mean."
         }
       },
       "description": "counters PointsWelded, PointsRemovedOrphan, CellsDroppedDegenerate, CellsDroppedDuplicate",
@@ -2078,6 +2120,61 @@
         }
       ]
     },
+    "Diagnose": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "Diagnose"
+        },
+        "Tolerance": {
+          "type": "number",
+          "default": 1e-09,
+          "description": "The length below which two things coincide, as a fraction of the bounding-box diagonal (see Relative)."
+        },
+        "Relative": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether Tolerance is a fraction of the bounding-box diagonal or a length."
+        },
+        "CheckIntersections": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to count self-intersections, the most expensive check."
+        },
+        "NeedleRatio": {
+          "type": "number",
+          "default": 0.01,
+          "description": "A triangle whose shortest edge is below this fraction of its longest is a needle."
+        },
+        "CapAngle": {
+          "type": "number",
+          "default": 177,
+          "description": "A triangle with an angle above this, in degrees, is a cap."
+        },
+        "FailOn": {
+          "description": "The defect counts that must be zero, e.g. num_boundary_edges; empty asks for the verdict clean."
+        },
+        "Require": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether a failed gate stops the pipeline."
+        }
+      },
+      "description": "a gate by default: a mesh that is not clean (or, with FailOn, whose named counts are not all zero) stops the pipeline with the defects it has; with Require false it only reports; the mesh flows on unchanged; counters Verdict (0 clean, 1 repairable, 2 defective), NumFailed; see diagnose",
+      "examples": [
+        {
+          "Op": "Diagnose",
+          "FailOn": [
+            "num_boundary_edges",
+            "num_non_manifold_edges"
+          ]
+        }
+      ]
+    },
     "CheckTetrahedra": {
       "type": "object",
       "additionalProperties": false,
@@ -3244,6 +3341,21 @@
           "type": "string",
           "default": "fan",
           "description": "Fill Style parameter."
+        },
+        "Orient": {
+          "type": "string",
+          "default": "",
+          "description": "none, consistent or outward, in place of FixOrientation and OrientOutward; outward also turns a cavity's wall inward. Empty goes by the two flags."
+        },
+        "MaxHoleSize": {
+          "type": "number",
+          "default": 0.0,
+          "description": "Leave holes open whose bounding-box diagonal is above this fraction of the mesh's; 0 for no limit."
+        },
+        "Refine": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to refine and fair the patches of flat and curved."
         }
       },
       "description": "Diagnose and repair surface mesh defects (holes, self-intersections, winding, non-manifold edges).",
@@ -3253,6 +3365,491 @@
           "FixOrientation": true,
           "OrientOutward": true,
           "FillHoles": true
+        }
+      ]
+    },
+    "SplitNonManifold": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "SplitNonManifold"
+        },
+        "Vertices": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to split the points whose faces form several fans."
+        },
+        "Edges": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to split the edges used by more than two faces."
+        },
+        "RecordParentIds": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to attach repair:parent_cell and repair:source_point."
+        }
+      },
+      "description": "cut a surface apart where it is not manifold; counters are the counts of the report; see split_non_manifold",
+      "examples": [
+        {
+          "Op": "SplitNonManifold"
+        }
+      ]
+    },
+    "FillHoles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "FillHoles"
+        },
+        "MaxHoleEdges": {
+          "type": "number",
+          "default": 100,
+          "description": "The most edges a hole may have to be closed; 0 for no limit."
+        },
+        "MaxHoleSize": {
+          "type": "number",
+          "default": 0.1,
+          "description": "The longest bounding-box diagonal of a hole to close; 0 for no limit."
+        },
+        "Relative": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether MaxHoleSize is a fraction of the mesh's bounding-box diagonal."
+        },
+        "FillStyle": {
+          "type": "string",
+          "default": "curved",
+          "description": "How a hole is filled: fan, flat or curved."
+        },
+        "Refine": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to refine the patch to the density of the rim."
+        },
+        "Density": {
+          "type": "number",
+          "default": 1.4142135623730951,
+          "description": "The higher, the finer the patch."
+        },
+        "KeepBoundaries": {
+          "description": "Regions whose holes stay open: side regions, cell regions of lines or point regions."
+        },
+        "FillValue": {
+          "description": "The floating-point data of the new cells; NaN when not given."
+        },
+        "RegionForNewCells": {
+          "type": "string",
+          "default": "",
+          "description": "The cell region the new cells join."
+        },
+        "RecordParentIds": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to attach repair:parent_cell and repair:source_point."
+        }
+      },
+      "description": "close the holes of a surface with patches; counters are the counts of the report; see fill_holes",
+      "examples": [
+        {
+          "Op": "FillHoles",
+          "MaxHoleEdges": 50,
+          "FillStyle": "flat"
+        }
+      ]
+    },
+    "FixCellOrientation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "FixCellOrientation"
+        },
+        "Types": {
+          "description": "The cell types to look at; all when not given."
+        }
+      },
+      "description": "turn the mirrored volume cells of a mesh right side out; counters are the counts of the report; see fix_cell_orientation",
+      "examples": [
+        {
+          "Op": "FixCellOrientation"
+        }
+      ]
+    },
+    "Stitch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "Stitch"
+        },
+        "Tolerance": {
+          "type": "number",
+          "default": 1e-06,
+          "description": "How far apart two points may be to be joined."
+        },
+        "Relative": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether tolerance is a fraction of the bounding-box diagonal."
+        },
+        "TJunctions": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to cut edges where a boundary point lies on them."
+        },
+        "OnlyWithinComponent": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to join only edges of one connected component."
+        },
+        "RecordParentIds": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to attach repair:parent_cell and repair:source_point."
+        }
+      },
+      "description": "join the boundary edges of a surface that lie on each other; counters are the counts of the report; see stitch",
+      "examples": [
+        {
+          "Op": "Stitch",
+          "Tolerance": 1e-05
+        }
+      ]
+    },
+    "RemoveDegenerateFaces": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "RemoveDegenerateFaces"
+        },
+        "NeedleRatio": {
+          "type": "number",
+          "default": 0.01,
+          "description": "A triangle whose shortest edge is below this fraction of its longest is a needle."
+        },
+        "CapAngle": {
+          "type": "number",
+          "default": 177,
+          "description": "A triangle with an angle of at least this, in degrees, is a cap."
+        },
+        "MaxIterations": {
+          "type": "number",
+          "default": 10,
+          "description": "Rounds at most."
+        },
+        "PreserveBoundary": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to keep the boundary where it is."
+        },
+        "PreserveFeatures": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to keep the edges where the faces meet at more than FeatureAngle."
+        },
+        "FeatureAngle": {
+          "type": "number",
+          "default": 30,
+          "description": "The angle of a feature edge, in degrees."
+        },
+        "RecordParentIds": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to attach repair:parent_cell and repair:source_point."
+        }
+      },
+      "description": "remove the needles and caps of a triangle surface; counters are the counts of the report; see remove_degenerate_faces",
+      "examples": [
+        {
+          "Op": "RemoveDegenerateFaces",
+          "NeedleRatio": 0.02
+        }
+      ]
+    },
+    "ResolveSelfIntersections": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "ResolveSelfIntersections"
+        },
+        "Ring": {
+          "type": "number",
+          "default": 1,
+          "description": "Rings of faces to remove round the intersecting ones."
+        },
+        "MaxIterations": {
+          "type": "number",
+          "default": 10,
+          "description": "Rounds at most."
+        },
+        "MaxHoleEdges": {
+          "type": "number",
+          "default": 100,
+          "description": "The most edges a hole may have to be closed; 0 for no limit."
+        },
+        "FillValue": {
+          "description": "The floating-point data of the new cells; NaN when not given."
+        },
+        "RegionForNewCells": {
+          "type": "string",
+          "default": "",
+          "description": "The cell region the new cells join."
+        },
+        "RecordParentIds": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to attach repair:parent_cell and repair:source_point."
+        }
+      },
+      "description": "cut the self-intersections out of a surface and close the gaps; counters are the counts of the report; see resolve_self_intersections",
+      "examples": [
+        {
+          "Op": "ResolveSelfIntersections",
+          "Ring": 2
+        }
+      ]
+    },
+    "Wrap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "Wrap"
+        },
+        "CellSize": {
+          "type": "number",
+          "default": 0.01,
+          "description": "The size of the lattice cells at the input."
+        },
+        "Offset": {
+          "type": "number",
+          "default": 0,
+          "description": "Everything within this distance of the input counts as inside."
+        },
+        "Relative": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether CellSize and Offset are fractions of the bounding-box diagonal."
+        },
+        "Isovalue": {
+          "type": "number",
+          "default": 0.5,
+          "description": "The winding number that counts as inside, between 0 and 1."
+        },
+        "Project": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to move the points onto the input where it is near (not with an offset)."
+        },
+        "MaxCells": {
+          "type": "number",
+          "default": 20000000,
+          "description": "The most lattice cells to make."
+        },
+        "SharpEdges": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to put points on the edges and corners of the input."
+        },
+        "FeatureAngle": {
+          "type": "number",
+          "default": 30,
+          "description": "The least angle between two faces that makes the edge between them sharp, in degrees."
+        },
+        "CloseGaps": {
+          "type": "number",
+          "default": 0,
+          "description": "Fill the gaps up to this width without making the rest thicker; 0 for none; in the units of cell_size."
+        },
+        "TransferData": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to give the new cells and points the data and the cell regions of the nearest input."
+        },
+        "Local": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to rebuild only the places with defects and keep every other cell."
+        },
+        "Rings": {
+          "type": "number",
+          "default": 1,
+          "description": "With local: rings of cells round a defect to rebuild as well."
+        },
+        "MaxHoleSize": {
+          "type": "number",
+          "default": 0.1,
+          "description": "With local: the longest bounding-box diagonal of a hole to close, in the units of cell_size; 0 for no limit."
+        },
+        "KeepBoundaries": {
+          "description": "With local: regions whose holes stay open: side regions, cell regions of lines or point regions."
+        }
+      },
+      "description": "a new closed manifold surface round what a surface encloses; counters are the counts of the report; see wrap",
+      "examples": [
+        {
+          "Op": "Wrap",
+          "CellSize": 0.02
+        }
+      ]
+    },
+    "RepairLadder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "RepairLadder"
+        },
+        "Steps": {
+          "description": "The steps of a round, in order: clean, split_non_manifold, orient, stitch, fill_holes, orient_outward, remove_degenerate_faces, resolve_self_intersections, remove_islands, remove_orphans; the default ones when not given."
+        },
+        "MaxRounds": {
+          "type": "number",
+          "default": 3,
+          "description": "Rounds at most."
+        },
+        "WeldTolerance": {
+          "type": "number",
+          "default": 1e-09,
+          "description": "The distance within which points are joined."
+        },
+        "Relative": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether WeldTolerance is a fraction of the bounding-box diagonal."
+        },
+        "CheckIntersections": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether to count self-intersections in the diagnoses."
+        },
+        "ResolveSelfIntersections": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to add that step to the default ones."
+        },
+        "RemoveIslands": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to add that step to the default ones."
+        },
+        "StitchTolerance": {
+          "type": "number",
+          "default": 1e-06,
+          "description": "Stitch's tolerance, as a fraction of the bounding-box diagonal."
+        },
+        "MaxHoleEdges": {
+          "type": "number",
+          "default": 100,
+          "description": "The most edges a hole may have to be closed; 0 for no limit."
+        },
+        "MaxHoleSize": {
+          "type": "number",
+          "default": 0.1,
+          "description": "The largest hole to close, as a fraction of the mesh's bounding-box diagonal; 0 for no limit."
+        },
+        "FillStyle": {
+          "type": "string",
+          "default": "curved",
+          "description": "How a hole is filled: fan, flat or curved."
+        },
+        "KeepBoundaries": {
+          "description": "Regions whose holes stay open: side regions, cell regions of lines or point regions."
+        },
+        "NeedleRatio": {
+          "type": "number",
+          "default": 0.01,
+          "description": "A triangle whose shortest edge is below this fraction of its longest is a needle."
+        },
+        "CapAngle": {
+          "type": "number",
+          "default": 177,
+          "description": "A triangle with an angle of at least this, in degrees, is a cap."
+        },
+        "FeatureAngle": {
+          "type": "number",
+          "default": 30,
+          "description": "The angle of an edge that remove_degenerate_faces keeps, in degrees."
+        },
+        "Ring": {
+          "type": "number",
+          "default": 1,
+          "description": "Rings of faces that resolve_self_intersections removes."
+        },
+        "MinIslandDiagonal": {
+          "type": "number",
+          "default": 0.01,
+          "description": "Remove_islands drops the components below this fraction of the mesh's bounding-box diagonal."
+        },
+        "FillValue": {
+          "description": "The floating-point data of the new cells; NaN when not given."
+        },
+        "RegionForNewCells": {
+          "type": "string",
+          "default": "",
+          "description": "The cell region the new cells join."
+        },
+        "RecordParentIds": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to attach repair:parent_cell and repair:source_point."
+        },
+        "Fallback": {
+          "type": "string",
+          "default": "none",
+          "description": "What to do when the rounds leave defects: none, local (wrap the places that have some) or full (wrap the whole surface)."
+        },
+        "FallbackCellSize": {
+          "type": "number",
+          "default": 0.01,
+          "description": "The lattice cells of the fallback, as a fraction of the bounding-box diagonal."
+        },
+        "FallbackSharpEdges": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to put points on the edges and corners of the input in the fallback."
+        }
+      },
+      "description": "repair a surface in rounds of steps, with a diagnosis before and after; counters Rounds, NumStepsRun, VerdictBefore, VerdictAfter (0 clean, 1 repairable, 2 defective), FullyRepaired; see repair",
+      "examples": [
+        {
+          "Op": "RepairLadder",
+          "Steps": [
+            "clean",
+            "orient",
+            "fill_holes"
+          ],
+          "MaxRounds": 2
         }
       ]
     },
@@ -3565,7 +4162,7 @@
           "description": "Max Sweeps parameter."
         }
       },
-      "description": "moves nodes until no tetrahedron or hexahedron corner is inverted (untangling); counters NumInvertedBefore, NumInvertedAfter, MinQualityAfter, Sweeps",
+      "description": "moves nodes until no corner of a volume cell is inverted (untangling); counters NumInvertedBefore, NumInvertedAfter, MinQualityAfter, Sweeps, NumQuadraticChecked, NumQuadraticInvalid",
       "examples": [
         {
           "Op": "Untangle",

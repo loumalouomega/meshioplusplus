@@ -83,21 +83,35 @@ static mxArray *O_mio_transform(const mxArray **a) {
     return mio_o_wrap_mesh(out);
 }
 
-/* clean(mesh, weld, atol, remove_orphans, drop_degenerate, drop_duplicate_cells) */
+/* clean(mesh, weld, atol, remove_orphans, drop_degenerate, drop_duplicate_cells, rtol,
+ *       degenerate_area, mean_point_data) */
 static mxArray *O_mio_clean(const mxArray **a) {
-    int64_t welded = 0, orphan = 0, degen = 0, dup = 0;
-    mio_mesh *out = mio_clean(mio_o_mesh(a[0]), mio_o_bool(a[1], "weld"),
-                              mio_o_double(a[2], "atol"), mio_o_bool(a[3], "remove_orphans"),
-                              mio_o_bool(a[4], "drop_degenerate"),
-                              mio_o_bool(a[5], "drop_duplicate_cells"), &welded, &orphan,
-                              &degen, &dup);
+    mio_clean_opts opts;
+    mio_clean_opts_init(&opts);
+    opts.weld = mio_o_bool(a[1], "weld");
+    opts.atol = mio_o_double(a[2], "atol");
+    opts.remove_orphans = mio_o_bool(a[3], "remove_orphans");
+    opts.drop_degenerate = mio_o_bool(a[4], "drop_degenerate");
+    opts.drop_duplicate_cells = mio_o_bool(a[5], "drop_duplicate_cells");
+    opts.rtol = mio_o_double(a[6], "rtol");
+    opts.degenerate_area = mio_o_double(a[7], "degenerate_area");
+    opts.mean_point_data = mio_o_bool(a[8], "mean_point_data");
+    mio_clean_report rep;
+    mio_mesh* out = mio_clean_ex(mio_o_mesh(a[0]), &opts, &rep);
     if (out == NULL) mio_o_fail("clean");
-    const char *names[] = {"mesh", "points_welded", "points_removed_orphan",
-                           "cells_dropped_degenerate", "cells_dropped_duplicate"};
-    mxArray *values[] = {mio_o_wrap_mesh(out), mio_o_scalar((double)welded),
-                         mio_o_scalar((double)orphan), mio_o_scalar((double)degen),
-                         mio_o_scalar((double)dup)};
-    return mio_o_struct(5, names, values);
+    const char* names[] = {"mesh",
+                           "points_welded",
+                           "points_removed_orphan",
+                           "cells_dropped_degenerate",
+                           "cells_dropped_duplicate",
+                           "weld_tolerance"};
+    mxArray* values[] = {mio_o_wrap_mesh(out),
+                         mio_o_scalar((double)rep.points_welded),
+                         mio_o_scalar((double)rep.points_removed_orphan),
+                         mio_o_scalar((double)rep.cells_dropped_degenerate),
+                         mio_o_scalar((double)rep.cells_dropped_duplicate),
+                         mio_o_scalar(rep.weld_tolerance)};
+    return mio_o_struct(6, names, values);
 }
 
 /* smooth(mesh, method, iterations, lambda, mu, fix_boundary, preserve_features,
@@ -2246,6 +2260,9 @@ static mxArray *O_mio_repair(const mxArray **a) {
     opts.weld_tolerance = mio_o_double(a[6], "weld_tolerance");
     opts.record_provenance = mio_o_bool(a[7], "record_provenance") ? 1 : 0;
     opts.fill_style = mio_o_int(a[8], "fill_style"); /* roadmap 7.8.6 */
+    opts.orient = mio_o_int(a[9], "orient");
+    opts.max_hole_size = mio_o_double(a[10], "max_hole_size");
+    opts.skip_refine = mio_o_bool(a[11], "refine") ? 0 : 1;
 
     mio_mesh *out = mio_repair(mio_o_mesh(a[0]), &opts, &report);
     if (out == NULL) mio_o_fail("repair");
@@ -2380,15 +2397,23 @@ static mxArray *O_mio_untangle(const mxArray **a) {
     mio_untangle_report rep;
     mio_mesh *out = mio_untangle(mio_o_mesh(a[0]), &opts, &rep);
     if (out == NULL) mio_o_fail("untangle");
-    const char *keys[] = {"mesh",          "num_inverted_before", "num_inverted_after",
-                          "min_quality_before", "min_quality_after", "sweeps"};
-    mxArray *values[] = {mio_o_wrap_mesh(out),
+    const char* keys[] = {"mesh",
+                          "num_inverted_before",
+                          "num_inverted_after",
+                          "min_quality_before",
+                          "min_quality_after",
+                          "sweeps",
+                          "num_quadratic_checked",
+                          "num_quadratic_invalid"};
+    mxArray* values[] = {mio_o_wrap_mesh(out),
                          mio_o_scalar((double)rep.num_inverted_before),
                          mio_o_scalar((double)rep.num_inverted_after),
                          mio_o_scalar(rep.min_quality_before),
                          mio_o_scalar(rep.min_quality_after),
-                         mio_o_scalar((double)rep.sweeps)};
-    return mio_o_struct(6, keys, values);
+                         mio_o_scalar((double)rep.sweeps),
+                         mio_o_scalar((double)rep.num_quadratic_checked),
+                         mio_o_scalar((double)rep.num_quadratic_invalid)};
+    return mio_o_struct(8, keys, values);
 }
 
 /* morph(mesh, array, fix_boundary, constrained_array, stiffening, steps,
@@ -2905,7 +2930,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_attach_quality, 1),
     MIO_O_ENTRY(mio_quality_counts, 1),
     MIO_O_ENTRY(mio_transform, 3),
-    MIO_O_ENTRY(mio_clean, 6),
+    MIO_O_ENTRY(mio_clean, 9),
     MIO_O_ENTRY(mio_smooth, 10),
     MIO_O_ENTRY(mio_optimize_volume, 8),
     MIO_O_ENTRY(mio_adapt_volume, 17),
@@ -2971,7 +2996,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_has_boolean_provider, 0),
     MIO_O_ENTRY(mio_graph_partitioner_names, 0),
     MIO_O_ENTRY(mio_locate_points, 3),
-    MIO_O_ENTRY(mio_repair, 9),
+    MIO_O_ENTRY(mio_repair, 12),
     MIO_O_ENTRY(mio_shrinkwrap, 9),
     MIO_O_ENTRY(mio_sobolev_deform, 8),
     MIO_O_ENTRY(mio_prepare_metric, 8),

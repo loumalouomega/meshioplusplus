@@ -863,6 +863,64 @@ test_that("check_tetrahedra counts the tetrahedra and keeps the mesh", {
   expect_error(mio_check_tetrahedra(m, zero_volume_factor = -1))
 })
 
+test_that("the repair operations return a mesh and the JSON report", {
+  # The skin of a tetrahedron without its last face.
+  points <- matrix(c(0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1), nrow = 3)
+  m <- mio_mesh()
+  on.exit(mio_release(m))
+  mio_set_points(m, points)
+  mio_add_cell_block(m, "triangle", matrix(c(1, 3, 2, 1, 2, 4, 2, 3, 4), nrow = 3))
+  has <- function(r, text) {
+    expect_match(r$report_json, text, fixed = TRUE)
+    mio_release(r$mesh)
+  }
+  has(mio_split_non_manifold(m), "\"num_edges_cut\": 0")
+  has(mio_stitch(m), "\"num_boundary_edges_after\": 3")
+  has(mio_remove_degenerate_faces(m), "\"num_caps_after\": 0")
+  has(mio_resolve_self_intersections(m), "\"num_pairs_after\": 0")
+  has(mio_fill_holes(m), "\"num_holes_filled\": 0")
+  has(
+    mio_fill_holes(m, max_hole_size = 0, refine = FALSE, region_for_new_cells = "patch"),
+    "\"num_faces_added\": 1"
+  )
+  expect_error(mio_fill_holes(m, fill_style = "lumpy"))
+  has(mio_repair_ladder(m, max_hole_size = 0), "\"fully_repaired\": true")
+  has(mio_repair_ladder(m, steps = c("clean", "orient")), "\"fully_repaired\": false")
+  expect_error(mio_repair_ladder(m, steps = "polish"), "polish")
+  has(mio_wrap(m, cell_size = 0.1, offset = 0.1), "\"num_components\": 1")
+  has(mio_wrap(m, cell_size = 0.1, offset = 0.1, transfer_data = TRUE), "\"num_faces_far\": ")
+  has(mio_wrap(m, cell_size = 0.05, local = TRUE, max_hole_size = 0), "\"num_defects_after\": 0")
+  has(
+    mio_repair_ladder(m,
+      steps = "clean", max_hole_size = 0, fallback = "local", fallback_cell_size = 0.05
+    ),
+    "\"fully_repaired\": true"
+  )
+  expect_error(mio_repair_ladder(m, fallback = "magic"), "fallback")
+  r <- mio_repair(m, orient = "outward", refine = FALSE)
+  expect_equal(r$num_holes_filled, 1)
+  mio_release(r$mesh)
+  r <- mio_clean(m, weld = TRUE, rtol = 1e-9, point_data_merge = "mean")
+  expect_gt(r$weld_tolerance, 0)
+  mio_release(r$mesh)
+  volume <- mio_mesh()
+  mio_set_points(volume, points)
+  mio_add_cell_block(volume, "tetra", matrix(c(1, 3, 2, 4), nrow = 4))
+  has(mio_fix_cell_orientation(volume, types = "tetra"), "\"num_flipped\": 1")
+  mio_release(volume)
+})
+
+test_that("diagnose reports a verdict and the full JSON", {
+  m <- fixture()
+  on.exit(mio_release(m))
+  d <- mio_diagnose(m)
+  expect_true(d$verdict %in% c("clean", "repairable", "defective"))
+  expect_match(d$report_json, "\"volume\": \\{")
+  quick <- mio_diagnose(m, check_intersections = FALSE, quality = FALSE, max_listed = 1)
+  expect_match(quick$report_json, "\"quality\": null")
+  expect_error(mio_diagnose(m, tolerance = -1))
+})
+
 test_that("check_conformity reports a conforming mesh", {
   m <- fixture()
   on.exit(mio_release(m))

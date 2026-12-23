@@ -88,3 +88,15 @@ def test_terminal_figures_are_deterministic_screens(gen, tmp_path, monkeypatch):
     assert "cutaway: 1 plane" in first["tui_cutaway.svg"].decode()
     again = {p.name: p.read_bytes() for p in gen.terminal_figures(dry_run=False)}
     assert again == first  # the same bytes twice: a replay has no clock in it
+
+
+def test_notebook_figures_come_from_the_notebooks(gen, tmp_path, monkeypatch):
+    pytest.importorskip("PIL")
+    names = [p.name for p in gen.notebook_figures(dry_run=True)]
+    monkeypatch.setattr(gen, "IMAGES", tmp_path)
+    written = gen.notebook_figures(dry_run=False)
+    assert [p.name for p in written] == names
+    for path in written:
+        assert path.read_bytes().startswith(b"\x89PNG"), path
+        committed = REPO / "doc" / "public" / "images" / path.name
+        assert committed.exists(), path.name

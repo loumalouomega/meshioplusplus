@@ -110,6 +110,8 @@ mio_mesh* mio_untangle(const mio_mesh* mesh, const mio_untangle_opts* opts,
             report->min_quality_after = r.mMinQualityAfter;
             report->sweeps = r.mSweeps;
             report->moves = r.mMoves;
+            report->num_quadratic_checked = r.mNumQuadraticChecked;
+            report->num_quadratic_invalid = r.mNumQuadraticInvalid;
         }
         return new mio_mesh{std::move(r.mMesh)};
     });

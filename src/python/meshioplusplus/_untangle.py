@@ -1,4 +1,4 @@
-"""Untangling inverted tetrahedra and hexahedra (roadmap 7.4.2): move nodes
+"""Untangling inverted volume cells (roadmap 7.4.2): move nodes
 until every corner has a positive signed volume, by Escobar et al.'s
 untangling and smoothing functional. See ``doc/untangle.md``.
 
@@ -24,8 +24,8 @@ def untangle(
     max_sweeps: int = 100,
     return_report: bool = False,
 ):
-    """Move nodes until every tetrahedron and hexahedron corner has a positive
-    signed volume.
+    """Move nodes until every corner of the tetrahedra, hexahedra, wedges and
+    pyramids has a positive signed volume.
 
     Minimises Escobar et al.'s untangling and smoothing functional node by
     node: a regularised signed volume keeps it finite across inversions and
@@ -33,9 +33,14 @@ def untangle(
     edge rings of an inverted cell move, and it stops once none is left;
     ``smooth=True`` moves every free node until the functional settles.
 
-    :param mesh: a volume mesh; its tetrahedra and hexahedra are measured.
-        The nodes of other volume cells, and the boundary nodes with
-        ``fix_boundary``, stay where they are.
+    Quadratic cells (``tetra10``, ``hexahedron20``, ``hexahedron27``,
+    ``wedge15`` and ``wedge18``) are only checked: the report counts those whose
+    Jacobian determinant is not positive at every node, and no node of theirs
+    moves.
+
+    :param mesh: a volume mesh; its linear tetrahedra, hexahedra, wedges and
+        pyramids are measured. The nodes of other volume cells, and the boundary
+        nodes with ``fix_boundary``, stay where they are.
     :param fix_boundary: keep the nodes of faces used by one cell fixed.
     :param frozen: more nodes to keep fixed: a ``point_set`` name, a point-data
         array (nonzero pins) or a boolean mask, one entry per point.
@@ -44,10 +49,10 @@ def untangle(
     :param max_sweeps: sweeps at most.
     :param return_report: also return ``{"num_inverted_before",
         "num_inverted_after", "min_quality_before", "min_quality_after",
-        "sweeps", "moves"}`` (quality: the least corner scaled Jacobian).
+        "sweeps", "moves", "num_quadratic_checked", "num_quadratic_invalid"}``
+        (quality: the least corner scaled Jacobian).
     :returns: the mesh with its nodes moved, or ``(mesh, report)``.
-    :raises ValueError: on a mesh with no tetrahedron or hexahedron, or bad
-        options.
+    :raises ValueError: on a mesh with none of these cells, or bad options.
     :raises NotImplementedError: when the compiled C++ core is unavailable.
     """
     from ._hull import _core_op
