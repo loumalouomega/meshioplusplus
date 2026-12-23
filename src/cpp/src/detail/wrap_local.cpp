@@ -164,8 +164,8 @@ WlcDefects wlc_defects(const Mesh& rMesh, const SurfaceEdit& rEdit, const Surfac
         for (std::size_t k = 0; k < uses; ++k)
             out.mFace[wlc_at(rTop.mFaceOf[wlc_at(rTop.Use(e, k))])] = 1;
     }
-    for (std::size_t p = 0; p < rTop.mNumFans.size(); ++p)
-        out.mCount += rTop.mNumFans[p] > 1 ? 1 : 0;
+    out.mCount += std::count_if(rTop.mNumFans.begin(), rTop.mNumFans.end(),
+                                [](auto Fans) { return Fans > 1; });
     out.mPairs = intersecting_surface_cells(rMesh);
     out.mCount += static_cast<std::int64_t>(out.mPairs.size());
     std::vector<std::int64_t> cells;
@@ -715,6 +715,7 @@ private:
                     mUnmatched = true;
                 }
             std::vector<std::int64_t> parts;
+            parts.reserve(pairs.size());
             for (const auto& r_pair : pairs)
                 parts.push_back(r_place.mNew[r_pair[1]].mPart);
             const auto loose = [&](std::int64_t Part) {

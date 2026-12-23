@@ -35,6 +35,7 @@
  * there).
  */
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -43,6 +44,7 @@
 #include "brep_solids.hpp"
 #include "golden_fixtures.hpp"
 #include "repair_fixtures.hpp"
+#include "meshioplusplus/detail/vtk_xml.hpp"
 #include "meshioplusplus/operations/agglomerate.hpp"
 #include "meshioplusplus/operations/clean.hpp"
 #include "meshioplusplus/operations/convert_cells.hpp"
@@ -466,13 +468,25 @@ std::uint64_t og_repair() {
     return d.Value();
 }
 
-// A repair operation: the mesh, its maps, its counts and the report's text.
-std::uint64_t og_step(const mio::RepairStepResult& rResult) {
+// A repair operation: the mesh, its maps, its counts and the report's text. The flags of
+// the new cells are widened first, as NATIVE and KRATOS store every integer.
+std::uint64_t og_step(mio::RepairStepResult Result) {
+    for (const std::string& r_name : Result.mMesh.CellDataNames()) {
+        std::vector<NDArray> blocks;
+        for (std::size_t b = 0; b < Result.mMesh.NumCellBlocks(); ++b) {
+            const NDArray& r_from = Result.mMesh.CellData(r_name, b);
+            NDArray wide = NDArray::Uninit(DType::Int64, r_from.Shape());
+            const std::vector<std::int64_t> values = mio::detail::vtu_to_int64(r_from);
+            std::copy(values.begin(), values.end(), wide.As<std::int64_t>());
+            blocks.push_back(std::move(wide));
+        }
+        Result.mMesh.AddCellData(r_name, std::move(blocks));
+    }
     MeshDigest d;
-    d.Of(rResult.mMesh);
-    d.Array(rResult.mPointMap);
-    d.Arrays(rResult.mCellMaps);
-    for (const char c : mio::repair_step_report_json(rResult, 0))
+    d.Of(Result.mMesh);
+    d.Array(Result.mPointMap);
+    d.Arrays(Result.mCellMaps);
+    for (const char c : mio::repair_step_report_json(Result, 0))
         d.U64(static_cast<std::uint64_t>(static_cast<unsigned char>(c)));
     return d.Value();
 }
@@ -694,7 +708,7 @@ const OgCase kOgCases[] = {
     {"interpolate", og_interpolate, 0x7a243a2a64708882ull},
     {"repair", og_repair, 0x9d08b9e5c5d7c69ull},
     {"split_non_manifold", og_split_non_manifold, 0xb6a5b817d91f1c09ull},
-    {"fill_holes", og_fill_holes, 0xfca6970ca16946c9ull},
+    {"fill_holes", og_fill_holes, 0xb6e847ec48d5d857ull},
     {"fix_cell_orientation", og_fix_cell_orientation, 0x06ca5cb87c4fcb73ull},
     {"stitch", og_stitch, 0x1d3c4baf3853258eull},
     {"remove_degenerate_faces", og_remove_degenerate_faces, 0xb7daa2342d9a0d75ull},

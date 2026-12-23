@@ -179,6 +179,77 @@ TEST(Wrap, SharpEdgesOnTheSeamOfTwoBodies) {
     EXPECT_NEAR(s.mSignedVolume.value_or(0.0), 1.875, 1e-3);
 }
 
+// The skin of the cells of a 3 x 3 x 3 grid with these ticks that rIn takes.
+template <class F>
+rf::TriTable wrt_blocks(const std::array<std::array<double, 4>, 3>& rTicks, F&& rIn) {
+    rf::TriTable out;
+    std::map<std::array<std::size_t, 3>, std::int64_t> ids;
+    const auto point = [&](const std::array<std::size_t, 3>& rAt) {
+        const auto [it, fresh] =
+            ids.try_emplace(rAt, static_cast<std::int64_t>(out.mPoints.size()));
+        if (fresh)
+            out.mPoints.push_back({rTicks[0][rAt[0]], rTicks[1][rAt[1]], rTicks[2][rAt[2]]});
+        return it->second;
+    };
+    for (std::size_t c = 0; c < 27; ++c) {
+        const std::array<std::size_t, 3> cell{c / 9, c / 3 % 3, c % 3};
+        if (!rIn(cell))
+            continue;
+        for (std::size_t axis = 0; axis < 3; ++axis)
+            for (const std::size_t side : {0U, 1U}) {
+                std::array<std::size_t, 3> next = cell;
+                next[axis] += side == 1 ? 1 : 2;  // one back, wrapped round
+                const bool rim = cell[axis] == (side == 1 ? 2U : 0U);
+                next[axis] %= 3;
+                if (!rim && rIn(next))
+                    continue;
+                const auto at = [&](std::size_t U, std::size_t V) {
+                    std::array<std::size_t, 3> p = cell;
+                    p[axis] += side;
+                    p[(axis + 1) % 3] += U;
+                    p[(axis + 2) % 3] += V;
+                    return point(p);
+                };
+                std::array<std::int64_t, 4> q{at(0, 0), at(1, 0), at(1, 1), at(0, 1)};
+                if (side == 0)
+                    std::swap(q[1], q[3]);
+                out.mTriangles.push_back({q[0], q[1], q[2]});
+                out.mTriangles.push_back({q[0], q[2], q[3]});
+            }
+    }
+    return out;
+}
+
+// Where inner and outer edges meet, two feature points must not share a corner, and
+// creases that no point can join must not cross.
+TEST(Wrap, SharpEdgesMeetInSaddleCorners) {
+    using Cell = std::array<std::size_t, 3>;
+    const std::array<bool (*)(const Cell&), 3> bodies{
+        [](const Cell& rC) { return rC[2] == 0 || rC[0] == 0; },                  // an L
+        [](const Cell& rC) { return rC[2] == 0 || (rC[0] == 1 && rC[1] == 1); },  // a peg
+        [](const Cell& rC) { return rC[2] + rC[0] <= 2; }};                       // stairs
+    for (std::size_t b = 0; b < bodies.size(); ++b)
+        for (int k = 0; k < 12; ++k) {
+            // Ticks that lie differently on the lattice each time.
+            const auto shift = [&](int N) { return 0.06 * std::fmod(0.618034 * (7 * k + N), 1.0); };
+            const std::array<std::array<double, 4>, 3> ticks{
+                {{0.0, 0.32 + shift(1), 0.62 + shift(2), 0.97 + shift(3)},
+                 {0.0, 0.27 + shift(4), 0.57 + shift(5), 0.92 + shift(6)},
+                 {0.0, 0.27 + shift(7), 0.57 + shift(8), 0.92 + shift(9)}}};
+            const Mesh body = rf::to_mesh(wrt_blocks(ticks, bodies[b]));
+            WrapOptions o = wrt_cells(0.08 + 0.005 * k);
+            o.mRelative = false;
+            o.mSharpEdges = true;
+            const DiagnoseSurface s = wrt_surface(wrap(body, o).mMesh);
+            SCOPED_TRACE(testing::Message() << "body " << b << ", case " << k);
+            EXPECT_TRUE(s.mIsWatertight);
+            EXPECT_TRUE(s.mIsManifold);
+            EXPECT_EQ(s.mNumSelfIntersectingPairs.value_or(-1), 0);
+            const double volume = wrt_surface(body).mSignedVolume.value_or(0.0);
+            EXPECT_NEAR(s.mSignedVolume.value_or(0.0) / volume, 1.0, 1e-3);
+        }
+}
+
 TEST(Wrap, SmoothSurfaceHasNoSharpEdges) {
     WrapOptions o = wrt_cells(0.03);
     const WrapResult plain = wrap(mt::icosphere(3, 1.0), o);

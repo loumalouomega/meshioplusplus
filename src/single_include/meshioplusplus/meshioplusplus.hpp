@@ -116314,9 +116314,14 @@ public:
         TakeCorners();
         if (pQuery != nullptr)
             CheckAgainst(*pQuery);
-        MakeFans();
-        Flip();
-        for (int pass = 0; pass < kMergePasses && MergeCaps(); ++pass) {
+        for (int round = 0; round <= kUncrossRounds; ++round) {
+            MakeFans();
+            Flip();
+            for (int pass = 0; pass < kMergePasses && MergeCaps(); ++pass) {
+            }
+            // The grown body is measured only, so crossings do not matter there.
+            if (pQuery == nullptr || !DropCrossing())
+                break;
         }
         Compact();
         return mNumFeatures;
@@ -116512,6 +116517,17 @@ private:
             };
             return part(0, I) << 42U | part(1, J) << 21U | part(2, K);
         };
+        const auto is_taken = [&](const Vec3& rAt) {
+            for (int i = -1; i <= 1; ++i)
+                for (int j = -1; j <= 1; ++j)
+                    for (int k = -1; k <= 1; ++k)
+                        if (const auto it = taken.find(key(rAt, i, j, k)); it != taken.end())
+                            for (const Vec3& r_other : it->second)
+                                if (vec3_norm(vec3_sub(r_other, rAt)) < same)
+                                    return true;
+            return false;
+        };
+        std::vector<std::uint8_t> is_corner(mOwn.size(), 0);
         // Points that lie on a corner already.
         for (std::size_t p = 0; p < static_cast<std::size_t>(mFirst); ++p)
             if (const auto own = mrPlanes.Of(static_cast<std::int64_t>(p)); own.size() > 2)
@@ -116519,18 +116535,17 @@ private:
                     taken[key(mrPoints[p], 0, 0, 0)].push_back(mrPoints[p]);
         for (const std::size_t m : order) {
             const Vec3& r_at = mCorner[m].mPoint;
-            bool found = false;
-            for (int i = -1; i <= 1 && !found; ++i)
-                for (int j = -1; j <= 1 && !found; ++j)
-                    for (int k = -1; k <= 1 && !found; ++k)
-                        if (const auto it = taken.find(key(r_at, i, j, k)); it != taken.end())
-                            for (const Vec3& r_other : it->second)
-                                found = found || vec3_norm(vec3_sub(r_other, r_at)) < same;
-            if (found || !Fits(m, r_at))
+            if (is_taken(r_at) || !Fits(m, r_at))
                 continue;
             taken[key(r_at, 0, 0, 0)].push_back(r_at);
             mOwn[m] = mCorner[m];
+            is_corner[m] = 1;
         }
+        // The crease of a patch beside a corner can end there: two points in one place
+        // would fold the fans round them, and the edge flips lead to the corner anyway.
+        for (std::size_t m = 0; m < mOwn.size(); ++m)
+            if (mOwn[m].mValid && is_corner[m] == 0 && is_taken(mOwn[m].mPoint))
+                mOwn[m].mValid = false;
     }
 
     // A point where the planes meet but the input is not is no feature of it.
@@ -116613,10 +116628,16 @@ private:
     }
 
     void MakeFans() {
+        mrPoints.resize(ims_at(mFirst));
+        mNormals.clear();
+        mMaker.clear();
         std::vector<std::int64_t> feature(mrContour.mPatches.size(), -1);
         for (std::size_t m = 0; m < mMixed.size(); ++m)
-            if (mOwn[m].mValid)
+            if (mOwn[m].mValid) {
                 feature[mMixed[m]] = Make(m, mOwn[m].mPoint);
+                if (feature[mMixed[m]] >= 0)
+                    mMaker.push_back(m);
+            }
         mrTris.clear();
         for (std::size_t p = 0; p < mrContour.mPatches.size(); ++p) {
             const auto& r_patch = mrContour.mPatches[p];
@@ -116648,12 +116669,7 @@ private:
 
     // Flip the edges that cut a crease off, as long as there are fewer afterwards.
     void Flip() {
-        std::vector<std::uint8_t> near(mrPoints.size(), 0);
-        for (const std::size_t p : mMixed)
-            for (const std::int64_t v : mrContour.mPatches[p])
-                if (v >= 0)
-                    near[ims_at(v)] = 1;
-        std::fill(near.begin() + static_cast<std::ptrdiff_t>(mFirst), near.end(), 1);
+        const std::vector<std::uint8_t> near = NearCreases();
         std::unordered_map<std::uint64_t, std::array<std::int64_t, 2>> faces;
         std::vector<std::int64_t> degree(mrPoints.size(), 0);
         std::vector<std::array<std::int64_t, 2>> edges;
@@ -116861,6 +116877,59 @@ private:
         return true;
     }
 
+    // The points of the patches a crease passes through, and the feature points.
+    std::vector<std::uint8_t> NearCreases() const {
+        std::vector<std::uint8_t> near(mrPoints.size(), 0);
+        for (const std::size_t p : mMixed)
+            for (const std::int64_t v : mrContour.mPatches[p])
+                if (v >= 0)
+                    near[ims_at(v)] = 1;
+        std::fill(near.begin() + static_cast<std::ptrdiff_t>(mFirst), near.end(), 1);
+        return near;
+    }
+
+    // Where three faces meet in a corner that no patch can hold, the fans on its creases
+    // can cross. Give up the feature points of the triangles that do, or else those next
+    // to them: the contour without them does not cross. Returns whether any were.
+    bool DropCrossing() {
+        const std::vector<std::uint8_t> near = NearCreases();
+        std::vector<std::int64_t> corners;
+        for (const ImsTri& r_t : mrTris)
+            if (r_t[0] >= 0 && std::any_of(r_t.begin(), r_t.end(),
+                                           [&](std::int64_t V) { return near[ims_at(V)] != 0; }))
+                corners.insert(corners.end(), r_t.begin(), r_t.end());
+        NDArray points = NDArray::Uninit(DType::Float64, {mrPoints.size(), 3});
+        std::copy_n(mrPoints.data()->data(), 3 * mrPoints.size(), points.As<double>());
+        NDArray cells = NDArray::Uninit(DType::Int64, {corners.size() / 3, 3});
+        std::copy(corners.begin(), corners.end(), cells.As<std::int64_t>());
+        Mesh mesh;
+        mesh.AssignPoints(std::move(points));
+        mesh.AddCellBlock("triangle", std::move(cells));
+
+        bool any = false;
+        const auto drop = [&](std::size_t M) {
+            any = any || mOwn[M].mValid;
+            mOwn[M].mValid = false;
+        };
+        for (const auto& r_pair : intersecting_surface_cells(mesh)) {
+            std::vector<std::int64_t> at;
+            for (const std::int64_t t : r_pair)
+                at.insert(at.end(), corners.begin() + 3 * t, corners.begin() + 3 * t + 3);
+            if (std::any_of(at.begin(), at.end(), [&](std::int64_t V) { return V >= mFirst; })) {
+                for (const std::int64_t v : at)
+                    if (v >= mFirst)
+                        drop(mMaker[ims_at(v - mFirst)]);
+                continue;
+            }
+            for (const std::int64_t v : at)
+                for (std::size_t i = mStart[ims_at(v)]; i < mStart[ims_at(v) + 1]; ++i)
+                    if (const auto it = std::lower_bound(mMixed.begin(), mMixed.end(), mAround[i]);
+                        it != mMixed.end() && *it == mAround[i])
+                        drop(static_cast<std::size_t>(it - mMixed.begin()));
+        }
+        return any;
+    }
+
     // Leave out the triangles and points that were taken out.
     void Compact() {
         std::vector<std::uint8_t> used(mrPoints.size(), 0);
@@ -116891,6 +116960,8 @@ private:
     static constexpr double kFlat = -0.99;
     // A merge can leave a new cap beside it.
     static constexpr int kMergePasses = 8;
+    // How often feature points whose fans cross are given up.
+    static constexpr int kUncrossRounds = 8;
 
     const ImsContour& mrContour;
     const ImsPlanes& mrPlanes;
@@ -116904,6 +116975,7 @@ private:
     std::vector<std::size_t> mStart, mAround;  // point -> patches
     std::vector<Candidate> mOwn, mCorner;      // per mixed patch
     std::vector<std::vector<Vec3>> mNormals;   // per feature point
+    std::vector<std::size_t> mMaker;           // per feature point, its mixed patch
 };
 
 // On the input the winding number is no number: one half on a face, anything on an
@@ -152198,8 +152270,8 @@ WlcDefects wlc_defects(const Mesh& rMesh, const SurfaceEdit& rEdit, const Surfac
         for (std::size_t k = 0; k < uses; ++k)
             out.mFace[wlc_at(rTop.mFaceOf[wlc_at(rTop.Use(e, k))])] = 1;
     }
-    for (std::size_t p = 0; p < rTop.mNumFans.size(); ++p)
-        out.mCount += rTop.mNumFans[p] > 1 ? 1 : 0;
+    out.mCount += std::count_if(rTop.mNumFans.begin(), rTop.mNumFans.end(),
+                                [](auto Fans) { return Fans > 1; });
     out.mPairs = intersecting_surface_cells(rMesh);
     out.mCount += static_cast<std::int64_t>(out.mPairs.size());
     std::vector<std::int64_t> cells;
@@ -152749,6 +152821,7 @@ private:
                     mUnmatched = true;
                 }
             std::vector<std::int64_t> parts;
+            parts.reserve(pairs.size());
             for (const auto& r_pair : pairs)
                 parts.push_back(r_place.mNew[r_pair[1]].mPart);
             const auto loose = [&](std::int64_t Part) {
