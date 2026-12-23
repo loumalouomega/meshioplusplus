@@ -74,6 +74,9 @@ enum class SurfaceFaces : std::uint8_t {
 struct SurfaceEmitOptions {
     double mFillValue = std::numeric_limits<double>::quiet_NaN();
     bool mRecordParentIds = false;
+    /// New faces take their floating-point data from their donor as well, and join the
+    /// Cell regions it is in.
+    bool mDonorData = false;
     /// The Cell region the new faces join; empty for none.
     std::string mRegionForNewCells;
     /// Drop the points that only dropped faces used.

@@ -45,6 +45,7 @@
 
 // Project includes
 #include "meshioplusplus/detail/geometry.hpp"
+#include "meshioplusplus/operations/fill_holes.hpp"
 
 namespace meshioplusplus::detail {
 
@@ -96,5 +97,10 @@ struct HoleFillPatch {
 /// The faired patch over @p rIn's loop (see the file comment); the new points
 /// are numbered from @p Base.
 HoleFillPatch hole_fill(const HoleFillInput& rIn, std::int64_t Base);
+
+/// `fill_holes`; with @p DonorData the new cells take their floating-point data and
+/// their Cell regions from the face across the rim too.
+RepairStepResult fill_holes_from_rim(const Mesh& rMesh, const FillHolesOptions& rOptions,
+                                     bool DonorData);
 
 }  // namespace meshioplusplus::detail

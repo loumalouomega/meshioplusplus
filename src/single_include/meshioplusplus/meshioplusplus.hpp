@@ -43758,6 +43758,111 @@ MESHIOPLUSPLUS_API RepairStepResult stitch(const Mesh& rMesh, const StitchOption
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/stitch.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/wrap.hpp =====
+/**
+ * @file operations/wrap.hpp
+ * @brief A new closed manifold surface round whatever a surface mesh encloses.
+ *
+ * For input that is past mending: triangle soups, overlapping and intersecting
+ * parts, holes of any size. The generalised winding number (Jacobson, Kavan and
+ * Sorkine-Hornung, SIGGRAPH 2013; Barill et al., SIGGRAPH 2018) says of any point
+ * how far the input goes round it; the output is where its absolute value passes
+ * `mIsovalue`, taken off a graded tetrahedral lattice that is fine at the input and
+ * coarse elsewhere, one vertex per crossed lattice edge. Such a surface is closed
+ * and manifold by construction. Its points then move onto the input where it is
+ * near, as far as no face turns over. The idea of remeshing a soup over an octree is
+ * that of Huang, Zhou and Guibas, "ManifoldPlus" (arXiv:2005.11621), and with an
+ * offset that of alpha wrapping; both are followed as published descriptions only.
+ *
+ * An open sheet encloses nothing: give `mOffset` to wrap at a distance, which turns
+ * a sheet into a plate.
+ *
+ * Edges and corners come out rounded to the cell size; `mSharpEdges` puts points on
+ * them (extended marching cubes, Kobbelt et al., SIGGRAPH 2001, with the error
+ * function of dual contouring, Ju et al., SIGGRAPH 2002). `mCloseGaps` fills the
+ * places where the surface faces itself across no more than that width, by a
+ * morphological closing, and leaves the rest where it was. The output is a new mesh without data or
+ * regions unless `mTransferData` asks for those of the nearest input.
+ *
+ * ### Local
+ *
+ * With `mLocal` the mesh keeps its cells except round its defects: the cells at
+ * borders, non-manifold edges and vertices, and intersections, `mRings` rings of them
+ * as well, make room for the parts of the wrap that lie there. A strip of least area
+ * (Fuchs, Kedem and Uselton, Commun. ACM 20(10), 1977) joins each border of those
+ * parts to the border of what was kept. A place where the borders do not match, or
+ * where the new faces would intersect others, is tried again with more rings and
+ * else left as it was, which the report says. Every other cell, point, value and
+ * region entry stays as it was.
+ *
+ * @see doc/wrap.md
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// Options for `wrap`.
+struct WrapOptions {
+    /// The size of the lattice cells at the input.
+    double mCellSize = 0.01;
+    /// Everything within this distance of the input is inside as well; 0 for none.
+    double mOffset = 0.0;
+    /// `mCellSize` and `mOffset` are fractions of the bounding-box diagonal.
+    bool mRelative = true;
+    /// The winding number that counts as inside, between 0 and 1.
+    double mIsovalue = 0.5;
+    /// Move the points onto the input where it is near (not with an offset).
+    bool mProject = true;
+    /// The most lattice cells to make.
+    std::int64_t mMaxCells = 20000000;
+    /// Put points on the edges and corners of the input.
+    bool mSharpEdges = false;
+    /// The least angle between the normals of two faces that makes the edge between
+    /// them sharp, in degrees.
+    double mFeatureAngle = 30.0;
+    /// Close gaps up to this width without making the rest thicker; 0 for none. In
+    /// the units of `mCellSize`.
+    double mCloseGaps = 0.0;
+    /// Give the cells and points the data and the Cell regions of the nearest input,
+    /// and flag cells more than one lattice cell from it in `repair:created`. For a
+    /// surface mesh only. With `mLocal`: for the new cells.
+    bool mTransferData = false;
+    /// Rebuild only the places with defects. For a surface mesh, without an offset.
+    bool mLocal = false;
+    /// With `mLocal`: rings of cells round a defect to rebuild as well.
+    int mRings = 1;
+    /// With `mLocal`: leave holes open whose bounding box has a longer diagonal; not
+    /// positive for no limit. In the units of `mCellSize`.
+    double mMaxHoleSize = 0.1;
+    /// With `mLocal`: regions whose holes stay open, as in `fill_holes`.
+    std::vector<std::string> mKeepBoundaries;
+};
+
+/// The outcome of `wrap`: one `triangle` block, without maps from the input, or with
+/// `mLocal` the input's blocks, `triangle` blocks of new faces and the maps.
+struct WrapResult : RepairStepResult {};
+
+/**
+ * @brief Wrap the 2-D cells of @p rMesh.
+ * @return counts: `num_points`, `num_faces`, `num_components`, `num_projected`,
+ *         `num_projection_refused`, `num_lattice_cells`, with `mSharpEdges`
+ *         `num_feature_points` and with `mTransferData` `num_faces_far`; a warning and
+ *         an empty mesh when the input encloses nothing. With `mLocal`: `num_places`,
+ *         `num_places_left`, `num_faces_removed`, `num_faces_added`,
+ *         `num_points_added`, `num_defects_before`, `num_defects_after`, `iterations`.
+ * @throws std::invalid_argument when there is no surface cell, an option is out of
+ *         range, or the lattice would exceed `mMaxCells`.
+ */
+MESHIOPLUSPLUS_API WrapResult wrap(const Mesh& rMesh, const WrapOptions& rOptions = {});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/wrap.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/repair_ladder.hpp =====
 /**
  * @file operations/repair_ladder.hpp
@@ -43772,7 +43877,8 @@ MESHIOPLUSPLUS_API RepairStepResult stitch(const Mesh& rMesh, const StitchOption
  * The step names are `clean`, `split_non_manifold`, `orient`, `stitch`,
  * `fill_holes`, `orient_outward`, `remove_degenerate_faces`,
  * `resolve_self_intersections`, `remove_islands` and `remove_orphans`;
- * `repair_ladder_default_steps` gives the default order.
+ * `repair_ladder_default_steps` gives the default order. After the rounds, `mFallback`
+ * can wrap what is left: a step named `wrap`, reported like the others.
  *
  * @see doc/repair.md
  */
@@ -43786,6 +43892,13 @@ MESHIOPLUSPLUS_API RepairStepResult stitch(const Mesh& rMesh, const StitchOption
 // Project includes
 
 namespace meshioplusplus {
+
+/// What `repair_ladder` does when the rounds leave defects.
+enum class RepairFallback : std::uint8_t {
+    None,   ///< nothing
+    Local,  ///< `wrap` with `mLocal`: rebuild the places with defects
+    Full    ///< `wrap`: a new surface with the data and Cell regions of the nearest input
+};
 
 /// Options for `repair_ladder`.
 struct RepairLadderOptions {
@@ -43808,6 +43921,13 @@ struct RepairLadderOptions {
     RemoveDegenerateFacesOptions mDegenerate;
     ResolveSelfIntersectionsOptions mIntersections;
     RemoveIslandsOptions mIslands;
+    /// Wrap what the rounds leave with defects; the outcome is kept when it is not empty
+    /// and has fewer. `Full` cannot honour `mFillHoles.mKeepBoundaries` and needs a mesh
+    /// of surface cells alone, and refuses otherwise.
+    RepairFallback mFallback = RepairFallback::None;
+    /// For the fallback, which sets `mLocal` and `mTransferData` itself and takes
+    /// `mMaxHoleSize` and `mKeepBoundaries` from `mFillHoles`.
+    WrapOptions mWrap;
     /// Attach `repair:parent_cell` and `repair:source_point`, which name the cells
     /// and points of the input. The options above cannot ask for them.
     bool mRecordParentIds = false;
@@ -47745,111 +47865,6 @@ MESHIOPLUSPLUS_API UntangleResult untangle(const Mesh& rMesh, const UntangleOpti
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/untangle.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/operations/wrap.hpp =====
-/**
- * @file operations/wrap.hpp
- * @brief A new closed manifold surface round whatever a surface mesh encloses.
- *
- * For input that is past mending: triangle soups, overlapping and intersecting
- * parts, holes of any size. The generalised winding number (Jacobson, Kavan and
- * Sorkine-Hornung, SIGGRAPH 2013; Barill et al., SIGGRAPH 2018) says of any point
- * how far the input goes round it; the output is where its absolute value passes
- * `mIsovalue`, taken off a graded tetrahedral lattice that is fine at the input and
- * coarse elsewhere, one vertex per crossed lattice edge. Such a surface is closed
- * and manifold by construction. Its points then move onto the input where it is
- * near, as far as no face turns over. The idea of remeshing a soup over an octree is
- * that of Huang, Zhou and Guibas, "ManifoldPlus" (arXiv:2005.11621), and with an
- * offset that of alpha wrapping; both are followed as published descriptions only.
- *
- * An open sheet encloses nothing: give `mOffset` to wrap at a distance, which turns
- * a sheet into a plate.
- *
- * Edges and corners come out rounded to the cell size; `mSharpEdges` puts points on
- * them (extended marching cubes, Kobbelt et al., SIGGRAPH 2001, with the error
- * function of dual contouring, Ju et al., SIGGRAPH 2002). `mCloseGaps` fills gaps by
- * a morphological closing, which leaves everything a ball of that width reaches
- * where it was. The output is a new mesh without data or regions unless
- * `mTransferData` asks for those of the nearest input.
- *
- * ### Local
- *
- * With `mLocal` the mesh keeps its cells except round its defects: the cells at
- * borders, non-manifold edges and vertices, and intersections, `mRings` rings of them
- * as well, make room for the parts of the wrap that lie there. A strip of least area
- * (Fuchs, Kedem and Uselton, Commun. ACM 20(10), 1977) joins each border of those
- * parts to the border of what was kept. A place where the borders do not match, or
- * where the new faces would intersect others, is tried again with more rings and
- * else left as it was, which the report says. Every other cell, point, value and
- * region entry stays as it was.
- *
- * @see doc/wrap.md
- */
-
-// System includes
-#include <cstdint>
-#include <string>
-#include <vector>
-
-// Project includes
-
-namespace meshioplusplus {
-
-/// Options for `wrap`.
-struct WrapOptions {
-    /// The size of the lattice cells at the input.
-    double mCellSize = 0.01;
-    /// Everything within this distance of the input is inside as well; 0 for none.
-    double mOffset = 0.0;
-    /// `mCellSize` and `mOffset` are fractions of the bounding-box diagonal.
-    bool mRelative = true;
-    /// The winding number that counts as inside, between 0 and 1.
-    double mIsovalue = 0.5;
-    /// Move the points onto the input where it is near (not with an offset).
-    bool mProject = true;
-    /// The most lattice cells to make.
-    std::int64_t mMaxCells = 20000000;
-    /// Put points on the edges and corners of the input.
-    bool mSharpEdges = false;
-    /// The least angle between the normals of two faces that makes the edge between
-    /// them sharp, in degrees.
-    double mFeatureAngle = 30.0;
-    /// Close gaps up to this width without making the rest thicker; 0 for none. In
-    /// the units of `mCellSize`.
-    double mCloseGaps = 0.0;
-    /// Give the cells and points the data and the Cell regions of the nearest input,
-    /// and flag cells more than one lattice cell from it in `repair:created`. For a
-    /// surface mesh only. With `mLocal`: for the new cells.
-    bool mTransferData = false;
-    /// Rebuild only the places with defects. For a surface mesh, without an offset.
-    bool mLocal = false;
-    /// With `mLocal`: rings of cells round a defect to rebuild as well.
-    int mRings = 1;
-    /// With `mLocal`: leave holes open whose bounding box has a longer diagonal; not
-    /// positive for no limit. In the units of `mCellSize`.
-    double mMaxHoleSize = 0.1;
-    /// With `mLocal`: regions whose holes stay open, as in `fill_holes`.
-    std::vector<std::string> mKeepBoundaries;
-};
-
-/// The outcome of `wrap`: one `triangle` block, without maps from the input, or with
-/// `mLocal` the input's blocks and one more for the new faces, with the maps.
-struct WrapResult : RepairStepResult {};
-
-/**
- * @brief Wrap the 2-D cells of @p rMesh.
- * @return counts: `num_points`, `num_faces`, `num_components`, `num_projected`,
- *         `num_projection_refused`, `num_lattice_cells`, with `mSharpEdges`
- *         `num_feature_points` and with `mTransferData` `num_faces_far`; a warning and
- *         an empty mesh when the input encloses nothing. With `mLocal`: `num_places`,
- *         `num_places_rebuilt`, `num_faces_removed`, `num_faces_added`,
- *         `num_points_added`, `num_defects_before`, `num_defects_after`, `iterations`.
- * @throws std::invalid_argument when there is no surface cell, an option is out of
- *         range, or the lattice would exceed `mMaxCells`.
- */
-MESHIOPLUSPLUS_API WrapResult wrap(const Mesh& rMesh, const WrapOptions& rOptions = {});
-
-}  // namespace meshioplusplus
-// ===== end src/cpp/include/meshioplusplus/operations/wrap.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/parallel.hpp =====
 /**
  * @file parallel.hpp
@@ -51081,6 +51096,779 @@ std::array<double, 6> tet_dihedral_angles(const Vec3& rA, const Vec3& rB, const 
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/bcc_octree_tets.hpp =====
+// ===== begin src/cpp/src/detail/parallel_workers.hpp =====
+/**
+ * @file detail/parallel_workers.hpp
+ * @brief How many threads the build's parallel backend runs `parallel_for` on
+ * right now. A **core-private** header: for the chunk counts of algorithms
+ * whose result does not depend on them (`slot_runs.hpp`'s counting sort, the
+ * chunked number parse), and for deciding that a parallel path cannot pay.
+ */
+
+// System includes
+#include <algorithm>
+#include <cstddef>
+#include <thread>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace detail {
+
+/// The workers `parallel_for` runs on: 1 on SEQ.
+inline std::size_t parallel_workers() {
+#if defined(MESHIOPLUSPLUS_PARALLEL_OPENMP)
+    return static_cast<std::size_t>(std::max(1, omp_get_max_threads()));
+#elif defined(MESHIOPLUSPLUS_PARALLEL_TBB)
+    return std::max<std::size_t>(
+        1, tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism));
+#elif defined(MESHIOPLUSPLUS_PARALLEL_KOKKOS)
+    kokkos_ensure_initialized();
+    return static_cast<std::size_t>(std::max(1, Kokkos::DefaultHostExecutionSpace().concurrency()));
+#elif defined(MESHIOPLUSPLUS_PARALLEL_STL)
+    return std::max<std::size_t>(1, std::thread::hardware_concurrency());
+#elif defined(MESHIOPLUSPLUS_PARALLEL_THREADS)
+    return std::max<std::size_t>(1, threads_concurrency());
+#else
+    return 1;
+#endif
+}
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/parallel_workers.hpp =====
+// ===== begin src/cpp/src/detail/slot_runs.hpp =====
+/**
+ * @file detail/slot_runs.hpp
+ * @brief The sort-based facet and edge table: equal keys of a slot buffer,
+ * grouped, counted and numbered in parallel with serial-sweep results.
+ *
+ * A **core-private** header (the `formats/gid_common.hpp` precedent): it lives
+ * beside the `.cpp` files, no installed header names it, and it adds nothing
+ * to the API or the ABI.
+ *
+ * Six operations fill one key per *slot* -- (block, cell, local facet or
+ * edge), in an order that is a pure function of the mesh -- in parallel, and
+ * then used to deduplicate them through a single-threaded hash map: a sweep
+ * over the slots that counts each key (the boundary is the keys seen once) or
+ * numbers each key the first time it is seen. Both answers are a function of
+ * the runs of equal keys once (key, slot) pairs are sorted, and sorting a
+ * total order gives the same sequence on every backend and thread count:
+ *
+ *  - `group_slots` groups the slots by a bucket each key names -- one of its
+ *    node ids -- with a stable counting sort, then sorts each small bucket by
+ *    (key, slot) in parallel: linear, so a SEQ build is not slower than the
+ *    hash map; each run's slots ascend, so a run's first slot is where the
+ *    serial sweep first met the key (`group_slots_sorted` is the comparison
+ *    sort, for a table searched by key later);
+ *  - `number_first_seen` flags each run's first slot, and an exclusive
+ *    `parallel_exclusive_scan` of the flags in slot order hands out ids in
+ *    exactly the order the serial sweep did;
+ *  - a run's size is its key's count.
+ *
+ * Roadmap §3, "One shared, deterministic facet and edge table".
+ */
+
+// System includes
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus {
+namespace detail {
+
+/// Runs of equal keys, each holding its slots in ascending order.
+struct SlotRuns {
+    std::vector<std::uint64_t> mSlots;     ///< every slot, grouped by run
+    std::vector<std::uint64_t> mStart{0};  ///< `NumRuns() + 1` offsets into `mSlots`
+
+    std::size_t NumRuns() const { return mStart.size() - 1; }
+    /// The run's first slot: where a serial sweep first met its key.
+    std::uint64_t Head(std::size_t Run) const { return mSlots[mStart[Run]]; }
+    /// How many slots hold the run's key.
+    std::size_t Size(std::size_t Run) const {
+        return static_cast<std::size_t>(mStart[Run + 1] - mStart[Run]);
+    }
+    const std::uint64_t* Begin(std::size_t Run) const { return mSlots.data() + mStart[Run]; }
+    const std::uint64_t* End(std::size_t Run) const { return mSlots.data() + mStart[Run + 1]; }
+};
+
+namespace slot_runs_impl {
+
+/// How many workers the build's backend runs `parallel_for` on right now:
+/// the chunk count of `group_slots`' counting sort, whose output does not
+/// depend on it (a stable counting sort gives one order for any chunking).
+inline std::size_t workers() {
+    return parallel_workers();
+}
+
+/**
+ * @brief The stable counting sort of slots `0 .. n-1` by `bucket(slot)`:
+ * `rOrder` receives the slots in (bucket, slot) order and `rStart` the
+ * `NumBuckets + 1` bucket offsets. Chunked over the workers when the input
+ * is large -- per-chunk histograms, each bucket's chunk offsets in chunk
+ * order, per-chunk scatters -- and serial otherwise; one result either way.
+ * The chunk count keeps `chunks x buckets` counters within twice the slots.
+ */
+template <class Bucket>
+void counting_sort(std::size_t n, std::size_t NumBuckets, Bucket bucket,
+                   std::vector<std::uint64_t>& rOrder, std::vector<std::uint64_t>& rStart) {
+    rStart.assign(NumBuckets + 1, 0);
+    rOrder.resize(n);
+    constexpr std::size_t kSerialBelow = std::size_t{1} << 15;
+    std::size_t chunks = n < kSerialBelow ? 1 : workers();
+    chunks =
+        std::min(chunks, std::max<std::size_t>(1, 2 * n / std::max<std::size_t>(1, NumBuckets)));
+    if (chunks <= 1) {
+        for (std::size_t i = 0; i < n; ++i)
+            ++rStart[bucket(i) + 1];
+        for (std::size_t b = 0; b < NumBuckets; ++b)
+            rStart[b + 1] += rStart[b];
+        std::vector<std::uint64_t> cursor(rStart.begin(), rStart.end() - 1);
+        for (std::size_t i = 0; i < n; ++i)
+            rOrder[cursor[bucket(i)]++] = i;
+        return;
+    }
+    const std::size_t per = (n + chunks - 1) / chunks;
+    // counts[c * NumBuckets + b]: chunk c's slots in bucket b, then that
+    // chunk's first position within the bucket.
+    std::vector<std::uint64_t> counts(chunks * NumBuckets, 0);
+    parallel_for(
+        chunks,
+        [&](std::size_t c) {
+            std::uint64_t* mine = counts.data() + c * NumBuckets;
+            const std::size_t end = std::min(n, (c + 1) * per);
+            for (std::size_t i = c * per; i < end; ++i)
+                ++mine[bucket(i)];
+        },
+        1);
+    std::vector<std::uint64_t> total(NumBuckets);
+    parallel_for(NumBuckets, [&](std::size_t b) {
+        std::uint64_t run = 0;
+        for (std::size_t c = 0; c < chunks; ++c) {
+            const std::uint64_t k = counts[c * NumBuckets + b];
+            counts[c * NumBuckets + b] = run;
+            run += k;
+        }
+        total[b] = run;
+    });
+    rStart[NumBuckets] =
+        parallel_exclusive_scan(total.data(), NumBuckets, rStart.data(), std::uint64_t{0});
+    parallel_for(
+        chunks,
+        [&](std::size_t c) {
+            std::uint64_t* cursor = counts.data() + c * NumBuckets;
+            const std::size_t end = std::min(n, (c + 1) * per);
+            for (std::size_t i = c * per; i < end; ++i) {
+                const std::size_t b = bucket(i);
+                rOrder[rStart[b] + cursor[b]++] = i;
+            }
+        },
+        1);
+}
+
+/// Cut an ordering of the slots in which equal keys are adjacent into runs.
+template <class Key, class Less, class SameGroup>
+SlotRuns cut_runs(const std::vector<Key>& rKeys, std::vector<std::uint64_t> order, Less less,
+                  SameGroup same_group) {
+    const std::size_t n = order.size();
+    std::vector<std::uint8_t> starts(n);
+    parallel_for(n, [&](std::size_t i) {
+        starts[i] = i == 0 || !same_group(order[i - 1], order[i]) ||
+                    less(rKeys[order[i - 1]], rKeys[order[i]]);
+    });
+    std::vector<std::uint64_t> run_of(n);
+    const std::uint64_t runs =
+        parallel_exclusive_scan(starts.data(), n, run_of.data(), std::uint64_t{0});
+    SlotRuns out;
+    out.mStart.assign(runs + 1, n);
+    parallel_for(n, [&](std::size_t i) {
+        if (starts[i])
+            out.mStart[run_of[i]] = i;
+    });
+    out.mSlots = std::move(order);
+    return out;
+}
+
+}  // namespace slot_runs_impl
+
+/**
+ * @brief Group the slots of `rKeys` (one key per slot) into runs of equal keys,
+ * **in ascending key order** -- for a table that is binary-searched later.
+ * A comparison sort of (key, slot) pairs; prefer the bucketed overload below
+ * wherever only the grouping matters.
+ * @tparam Key With `Less` a strict weak order whose equivalence is equality.
+ */
+template <class Key, class Less = std::less<Key>>
+SlotRuns group_slots_sorted(const std::vector<Key>& rKeys, Less less = {}) {
+    const std::size_t n = rKeys.size();
+    std::vector<std::uint64_t> order(n);
+    parallel_for_bw(n, [&](std::size_t i) { order[i] = i; });
+    // (key, slot) is a total order: every backend returns this one sequence.
+    parallel_sort(order.begin(), order.end(), [&](std::uint64_t a, std::uint64_t b) {
+        if (less(rKeys[a], rKeys[b]))
+            return true;
+        if (less(rKeys[b], rKeys[a]))
+            return false;
+        return a < b;
+    });
+    return slot_runs_impl::cut_runs(rKeys, std::move(order), less,
+                                    [](std::uint64_t, std::uint64_t) { return true; });
+}
+
+/**
+ * @brief Group the slots of `rKeys` into runs of equal keys, by bucket.
+ *
+ * `bucket_of(key)` maps a key to `[0, NumBuckets)` -- in practice one of its
+ * node ids, so equal keys share a bucket and buckets hold a handful of slots.
+ * A stable counting sort puts the slots in (bucket, slot) order in O(n); each
+ * bucket is then sorted by (key, slot), in parallel. Runs come in ascending
+ * (bucket, key) order -- the global key order too when the bucket is the
+ * key's leading component. Linear where a comparison sort is O(n log n), so
+ * a SEQ build is not slower than the hash map this replaces.
+ */
+template <class Key, class BucketOf, class Less = std::less<Key>>
+SlotRuns group_slots(const std::vector<Key>& rKeys, std::size_t NumBuckets, BucketOf bucket_of,
+                     Less less = {}) {
+    const std::size_t n = rKeys.size();
+    std::vector<std::uint32_t> bucket32;
+    std::vector<std::uint64_t> bucket64;
+    const bool narrow = NumBuckets <= 0xFFFFFFFFull;
+    if (narrow)
+        bucket32.resize(n);
+    else
+        bucket64.resize(n);
+    parallel_for(n, [&](std::size_t i) {
+        const std::size_t b = bucket_of(rKeys[i]);
+        if (narrow)
+            bucket32[i] = static_cast<std::uint32_t>(b);
+        else
+            bucket64[i] = b;
+    });
+    const auto bucket = [&](std::uint64_t slot) -> std::uint64_t {
+        return narrow ? bucket32[slot] : bucket64[slot];
+    };
+    // Stable counting sort by bucket: exact integer counts, so the order is
+    // (bucket, slot) on every backend, chunked or not.
+    std::vector<std::uint64_t> start;
+    std::vector<std::uint64_t> order;
+    slot_runs_impl::counting_sort(n, NumBuckets, bucket, order, start);
+    // Within a bucket the slots ascend already; sort them by (key, slot).
+    parallel_for(
+        NumBuckets,
+        [&](std::size_t b) {
+            std::uint64_t* first = order.data() + start[b];
+            std::uint64_t* last = order.data() + start[b + 1];
+            if (last - first < 2)
+                return;
+            std::sort(first, last, [&](std::uint64_t x, std::uint64_t y) {
+                if (less(rKeys[x], rKeys[y]))
+                    return true;
+                if (less(rKeys[y], rKeys[x]))
+                    return false;
+                return x < y;
+            });
+        },
+        256);
+    return slot_runs_impl::cut_runs(
+        rKeys, std::move(order), less,
+        [&](std::uint64_t x, std::uint64_t y) { return bucket(x) == bucket(y); });
+}
+
+/// First-seen numbering of a slot buffer's keys (`number_first_seen`).
+struct FirstSeen {
+    std::vector<std::int64_t> mIdOfSlot;  ///< per slot: its key's id
+    std::vector<std::uint64_t> mRunOfId;  ///< per id: its run in the `SlotRuns`
+
+    std::size_t NumIds() const { return mRunOfId.size(); }
+};
+
+/**
+ * @brief Number the keys in order of their first slot -- the ids a serial
+ * sweep over slots `0 .. NumSlots-1` gives when it hands the next id to each
+ * key it has not seen. `NumSlots` is the length of the key buffer `rRuns` was
+ * built from.
+ */
+inline FirstSeen number_first_seen(const SlotRuns& rRuns, std::size_t NumSlots) {
+    std::vector<std::uint8_t> is_head(NumSlots, 0);
+    const std::size_t runs = rRuns.NumRuns();
+    parallel_for(runs, [&](std::size_t r) { is_head[rRuns.Head(r)] = 1; });
+    std::vector<std::int64_t> id_at(NumSlots);
+    parallel_exclusive_scan(is_head.data(), NumSlots, id_at.data(), std::int64_t{0});
+    FirstSeen out;
+    out.mIdOfSlot.resize(NumSlots);
+    out.mRunOfId.resize(runs);
+    parallel_for(runs, [&](std::size_t r) {
+        const std::int64_t id = id_at[rRuns.Head(r)];
+        out.mRunOfId[static_cast<std::size_t>(id)] = r;
+        for (const std::uint64_t* p = rRuns.Begin(r); p != rRuns.End(r); ++p)
+            out.mIdOfSlot[*p] = id;
+    });
+    return out;
+}
+
+/// A `FacetKey` of at most `FacetKey::kInline` ids, flattened for sorting:
+/// its size, then its sorted ids, zero-padded. Two flattened keys are equal
+/// exactly when the `FacetKey`s are.
+using FlatFacetKey = std::array<std::int64_t, FacetKey::kInline + 1>;
+
+/// The flattened key of the at most `FacetKey::kInline` ids at @p pIds (any
+/// order): what `group_facet_slots` flattens a `FacetKey` to.
+inline FlatFacetKey flat_facet_key(const std::int64_t* pIds, std::size_t N) {
+    FlatFacetKey f{};
+    f[0] = static_cast<std::int64_t>(N);
+    for (std::size_t j = 0; j < N; ++j)
+        f[j + 1] = pIds[j];
+    std::sort(f.begin() + 1, f.begin() + 1 + static_cast<std::ptrdiff_t>(N));
+    return f;
+}
+
+/// Total order on `FacetKey`s: by size, then lexicographically by sorted id.
+struct FacetKeyLess {
+    bool operator()(const FacetKey& rA, const FacetKey& rB) const {
+        if (rA.Size() != rB.Size())
+            return rA.Size() < rB.Size();
+        return std::lexicographical_compare(rA.Data(), rA.Data() + rA.Size(), rB.Data(),
+                                            rB.Data() + rB.Size());
+    }
+};
+
+/// The bucket of a facet key for `group_slots`: its smallest id, when that is a
+/// node of the mesh; keys naming no valid node share bucket `NumPoints`.
+inline std::size_t facet_bucket(const std::int64_t* pSortedIds, std::size_t N,
+                                std::size_t NumPoints) {
+    if (N == 0 || pSortedIds[0] < 0 || static_cast<std::size_t>(pSortedIds[0]) >= NumPoints)
+        return NumPoints;
+    return static_cast<std::size_t>(pSortedIds[0]);
+}
+
+inline SlotRuns group_int_rows(const std::vector<std::int64_t>& rValues,
+                               const std::vector<std::uint64_t>& rOffsets, std::size_t NumIds);
+
+namespace slot_runs_impl {
+
+/// The padding of a narrow facet key: above every node id it can hold.
+inline constexpr std::uint32_t kFacetPad = 0xFFFFFFFFu;
+
+/// `group_facets`' narrow path for keys of at most `W` ids: each key its
+/// sorted ids as `std::uint32_t`, padded with `kFacetPad`, so two keys are
+/// equal exactly when their facets are. False, grouping nothing, when an id
+/// lies outside `[0, NumPoints)`.
+template <std::size_t W, class SizeOf, class Fill>
+bool group_facets_narrow(std::size_t NumSlots, std::size_t NumPoints, SizeOf& rSizeOf, Fill& rFill,
+                         SlotRuns& rOut) {
+    using Key = std::array<std::uint32_t, W>;
+    std::vector<Key> keys(NumSlots);
+    std::atomic<bool> out_of_range{false};
+    parallel_for(NumSlots, [&](std::size_t i) {
+        std::int64_t ids[W];
+        const std::size_t k = rSizeOf(i);
+        rFill(i, ids);
+        std::sort(ids, ids + k);
+        Key& rKey = keys[i];
+        for (std::size_t j = 0; j < k; ++j) {
+            if (ids[j] < 0 || static_cast<std::uint64_t>(ids[j]) >= NumPoints)
+                out_of_range.store(true);
+            rKey[j] = static_cast<std::uint32_t>(ids[j]);
+        }
+        for (std::size_t j = k; j < W; ++j)
+            rKey[j] = kFacetPad;
+    });
+    if (out_of_range.load())
+        return false;
+    rOut = group_slots(keys, NumPoints + 1, [&](const Key& rK) -> std::size_t {
+        return rK[0] == kFacetPad ? NumPoints : rK[0];
+    });
+    return true;
+}
+
+}  // namespace slot_runs_impl
+
+/// Which key layout `group_facets` uses: the narrowest that fits (`Auto`), or
+/// one forced, for tests.
+enum class FacetKeyPath { Auto, Wide, Rows };
+
+/**
+ * @brief Group facet slots `0 .. NumSlots-1` into runs of equal keys, a key
+ * being the set of node ids a facet names (any order): `rSizeOf(slot)` gives
+ * its id count and `rFill(slot, pOut)` writes its ids. Bucketed by the
+ * smallest id, as `group_slots` with `facet_bucket` (`NumPoints` for a key
+ * that is empty or names no node of the mesh).
+ *
+ * The keys are flattened to the width they need (roadmap 5.4.3), with no
+ * record per facet: at most four ids below `NumPoints < 2^32 - 1` are four
+ * (or three, or two) `std::uint32_t`; at most `FacetKey::kInline` ids
+ * otherwise a `FlatFacetKey`; longer keys (polyhedron faces) sorted rows in
+ * CSR (`group_int_rows`). Equal keys share a run on every path. The order of
+ * the runs within a bucket depends on the path; slots ascend within a run.
+ */
+template <class SizeOf, class Fill>
+SlotRuns group_facets(std::size_t NumSlots, std::size_t NumPoints, SizeOf&& rSizeOf, Fill&& rFill,
+                      FacetKeyPath Path = FacetKeyPath::Auto) {
+    const std::size_t widest = parallel_reduce(
+        NumSlots, 4096, std::size_t{0},
+        [&](std::size_t b, std::size_t e) {
+            std::size_t w = 0;
+            for (std::size_t i = b; i < e; ++i)
+                w = std::max<std::size_t>(w, rSizeOf(i));
+            return w;
+        },
+        [](std::size_t a, std::size_t p) { return std::max(a, p); });
+    SlotRuns out;
+    if (widest <= FacetKey::kInline && Path != FacetKeyPath::Rows) {
+        static_assert(FacetKey::kInline == 4, "the narrow paths cover four ids");
+        if (Path == FacetKeyPath::Auto && NumPoints < slot_runs_impl::kFacetPad) {
+            bool done;
+            if (widest <= 2)
+                done = slot_runs_impl::group_facets_narrow<2>(NumSlots, NumPoints, rSizeOf, rFill,
+                                                              out);
+            else if (widest == 3)
+                done = slot_runs_impl::group_facets_narrow<3>(NumSlots, NumPoints, rSizeOf, rFill,
+                                                              out);
+            else
+                done = slot_runs_impl::group_facets_narrow<4>(NumSlots, NumPoints, rSizeOf, rFill,
+                                                              out);
+            if (done)
+                return out;
+        }
+        std::vector<FlatFacetKey> flat(NumSlots);
+        parallel_for(NumSlots, [&](std::size_t i) {
+            FlatFacetKey& f = flat[i];
+            f.fill(0);
+            const std::size_t k = rSizeOf(i);
+            f[0] = static_cast<std::int64_t>(k);
+            rFill(i, f.data() + 1);
+            std::sort(f.begin() + 1, f.begin() + 1 + static_cast<std::ptrdiff_t>(k));
+        });
+        return group_slots(flat, NumPoints + 1, [&](const FlatFacetKey& rK) {
+            return facet_bucket(rK.data() + 1, static_cast<std::size_t>(rK[0]), NumPoints);
+        });
+    }
+    std::vector<std::uint64_t> offsets(NumSlots + 1);
+    parallel_for_bw(NumSlots,
+                    [&](std::size_t i) { offsets[i] = static_cast<std::uint64_t>(rSizeOf(i)); });
+    offsets[NumSlots] =
+        parallel_exclusive_scan(offsets.data(), NumSlots, offsets.data(), std::uint64_t{0});
+    std::vector<std::int64_t> values(static_cast<std::size_t>(offsets[NumSlots]));
+    parallel_for(NumSlots, [&](std::size_t i) {
+        std::int64_t* row = values.data() + offsets[i];
+        rFill(i, row);
+        std::sort(row, values.data() + offsets[i + 1]);
+    });
+    return group_int_rows(values, offsets, NumPoints);
+}
+
+/**
+ * @brief `group_facets` over records: `rKeyOf(rec)` returns its `const
+ * FacetKey&`.
+ */
+template <class Rec, class KeyOf>
+SlotRuns group_facet_slots(const std::vector<Rec>& rRecs, KeyOf&& rKeyOf, std::size_t NumPoints) {
+    return group_facets(
+        rRecs.size(), NumPoints, [&](std::size_t i) { return rKeyOf(rRecs[i]).Size(); },
+        [&](std::size_t i, std::int64_t* pOut) {
+            const FacetKey& k = rKeyOf(rRecs[i]);
+            std::copy(k.Data(), k.Data() + k.Size(), pOut);
+        });
+}
+
+/**
+ * @brief `group_slots` for variable-length integer keys stored as CSR: key
+ * `i` is `rValues[rOffsets[i] .. rOffsets[i + 1])`, and two keys are equal
+ * exactly when they have the same length and values. Bucketed by each key's
+ * first value (`NumIds` when the key is empty or that value is not in
+ * `[0, NumIds)`), so a caller whose keys are sorted rows gets the smallest
+ * id as the bucket. The keep-first rule of a duplicate filter is the run
+ * head: slots ascend within a run.
+ */
+inline SlotRuns group_int_rows(const std::vector<std::int64_t>& rValues,
+                               const std::vector<std::uint64_t>& rOffsets, std::size_t NumIds) {
+    const std::size_t n = rOffsets.empty() ? 0 : rOffsets.size() - 1;
+    std::vector<std::uint64_t> slots(n);
+    parallel_for_bw(n, [&](std::size_t i) { slots[i] = i; });
+    const std::int64_t* v = rValues.data();
+    const std::uint64_t* off = rOffsets.data();
+    return group_slots(
+        slots, NumIds + 1,
+        [&](std::uint64_t i) -> std::size_t {
+            if (off[i] == off[i + 1] || v[off[i]] < 0 ||
+                static_cast<std::size_t>(v[off[i]]) >= NumIds)
+                return NumIds;
+            return static_cast<std::size_t>(v[off[i]]);
+        },
+        [&](std::uint64_t a, std::uint64_t b) {
+            return std::lexicographical_compare(v + off[a], v + off[a + 1], v + off[b],
+                                                v + off[b + 1]);
+        });
+}
+
+/// Per slot, whether an earlier slot holds its key: every member of a run
+/// but its head (the keep-first rule).
+inline std::vector<std::uint8_t> later_duplicates(const SlotRuns& rRuns, std::size_t NumSlots) {
+    std::vector<std::uint8_t> dup(NumSlots, 0);
+    parallel_for(rRuns.NumRuns(), [&](std::size_t r) {
+        for (const std::uint64_t* p = rRuns.Begin(r) + 1; p < rRuns.End(r); ++p)
+            dup[*p] = 1;
+    });
+    return dup;
+}
+
+/// Per slot, how many slots hold its key (the count-only rule).
+inline std::vector<std::uint32_t> slot_multiplicity(const SlotRuns& rRuns, std::size_t NumSlots) {
+    std::vector<std::uint32_t> count(NumSlots, 0);
+    parallel_for(rRuns.NumRuns(), [&](std::size_t r) {
+        const auto c = static_cast<std::uint32_t>(rRuns.Size(r));
+        for (const std::uint64_t* p = rRuns.Begin(r); p != rRuns.End(r); ++p)
+            count[*p] = c;
+    });
+    return count;
+}
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/slot_runs.hpp =====
+// ===== begin src/cpp/src/detail/surface_rings.hpp =====
+/**
+ * @file detail/surface_rings.hpp
+ * @brief The 2-D cells of a mesh as face rings tagged with their global cell
+ * ids -- the surface `segment` grows patches over and `fit_primitives` fits.
+ *
+ * A **core-private** header (the `crease_edges.hpp` precedent): no installed
+ * header names it, and it adds nothing to the API or the ABI.
+ *
+ * Triangles, quads and their quadratic variants contribute their corners (the
+ * leading node of each `cell_edges` entry), polygons their whole row. Lines,
+ * vertices, VTK Lagrange surfaces and cells naming a missing point are
+ * skipped; a volume block (or polyhedron) throws `std::invalid_argument`, or is
+ * skipped too with `VolumeBlocks::Skip`.
+ * The numpy twin is `_segment.surface_rings`.
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace detail {
+
+/// Face rings in CSR form, one per kept surface cell.
+struct SurfaceRings {
+    std::vector<std::int64_t> mStart{0};  ///< offsets into `mNodes`, one more than faces
+    std::vector<std::int64_t> mNodes;     ///< the rings' point ids, concatenated
+    std::vector<std::int64_t> mCell;      ///< the global (block-major) cell id of each ring
+
+    std::size_t NumFaces() const { return mCell.size(); }
+};
+
+/// What `surface_rings` does with a volume (or polyhedron) block.
+enum class VolumeBlocks : std::uint8_t {
+    Refuse,  ///< throw `std::invalid_argument`
+    Skip,    ///< pass over it: the 2-D cells of a mixed mesh
+};
+
+/**
+ * @brief Collect the selected 2-D cells as face rings.
+ * @param rSelected per global cell, non-zero when the cell is taken.
+ * @param rErrorPrefix prepended to the volume-block error message.
+ * @param Volumes whether a volume block is an error or passed over.
+ * @throws std::invalid_argument on a volume or polyhedron block, unless skipped.
+ */
+SurfaceRings surface_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& rSelected,
+                           const std::string& rErrorPrefix,
+                           VolumeBlocks Volumes = VolumeBlocks::Refuse);
+
+/// The mesh's points as a flat `n * 3` array, padded with zeros below 3-D.
+std::vector<double> surface_xyz(const Mesh& rMesh);
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/surface_rings.hpp =====
+// ===== begin src/cpp/src/detail/surface_topology.hpp =====
+/**
+ * @file detail/surface_topology.hpp
+ * @brief What the repair family needs to know about a surface's connectivity:
+ * its undirected edges and their uses, the fans of faces round each vertex, the
+ * components, the boundary loops, and which components are closed.
+ *
+ * A **core-private** header (the `crease_edges.hpp` precedent): no installed
+ * header names it, and it adds nothing to the API or the ABI.
+ *
+ * ### Definitions
+ *
+ *  - A **face** is a ring of `SurfaceRings` with its consecutive repeated
+ *    corners removed (a quad collapsed onto a triangle is that triangle). A
+ *    ring left with fewer than three corners, or that still visits a point
+ *    twice, is no face and takes no part (`mNumDropped`).
+ *  - An **edge** is used once (boundary), twice (manifold) or more often
+ *    (non-manifold). A manifold edge is *inconsistent* when both faces walk it
+ *    the same way.
+ *  - A **fan** at a vertex is a set of face corners joined across manifold
+ *    edges. A vertex with more than one fan is non-manifold. Non-manifold edges
+ *    join nothing, so their ends have one fan per sheet.
+ *  - A **component** is a set of faces joined across manifold edges, numbered by
+ *    its lowest face.
+ *  - A **boundary loop** is a set of boundary edges joined through fans: the
+ *    loops the surface would have were every vertex split into its fans, so two
+ *    holes that touch at a point make one loop. A chain ending on a non-manifold
+ *    edge counts as a loop too.
+ *
+ * The edge table is the sort-based one of `slot_runs.hpp`; the union sweeps are
+ * serial and the smaller root wins, so every number here is a function of the
+ * connectivity alone, whatever the backend or thread count.
+ */
+
+// System includes
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+/// Per component: the counts its Euler characteristic and closedness need.
+struct SurfaceComponent {
+    std::int64_t mFaces = 0;
+    std::int64_t mEdges = 0;     ///< boundary and manifold edges
+    std::int64_t mVertices = 0;  ///< fans, i.e. vertices once non-manifold ones are split
+    std::int64_t mBoundaryEdges = 0;
+    std::int64_t mNonManifoldUses = 0;  ///< uses of non-manifold edges
+    std::int64_t mInconsistentEdges = 0;
+    std::int64_t mFirstFace = -1;
+
+    /// Every edge is manifold.
+    bool IsClosed() const { return mBoundaryEdges == 0 && mNonManifoldUses == 0; }
+    /// Closed, and every pair of neighbours agrees about the outside.
+    bool IsClosedOriented() const { return IsClosed() && mInconsistentEdges == 0; }
+    std::int64_t EulerCharacteristic() const { return mVertices - mEdges + mFaces; }
+};
+
+/// The connectivity of a surface; see the file comment.
+struct SurfaceTopology {
+    /// The faces that take part, `mCell` the global cell of each. A *slot* is an
+    /// index into `mFaces.mNodes`: a face corner, and the edge from it to the
+    /// face's next corner.
+    SurfaceRings mFaces;
+    std::int64_t mNumDropped = 0;               ///< rings that are no face
+    std::vector<std::int64_t> mFaceOf;          ///< per slot: its face
+    std::vector<std::int64_t> mEdgeOf;          ///< per slot: the edge it uses
+    SlotRuns mEdges;                            ///< per edge: the slots using it, ascending
+    std::vector<std::int64_t> mFanOf;           ///< per slot: the fan of its corner
+    std::vector<std::int64_t> mFanNode;         ///< per fan: its vertex
+    std::vector<std::int64_t> mNumFans;         ///< per point: how many fans (0: unused)
+    std::vector<std::int64_t> mComponentOf;     ///< per face
+    std::vector<SurfaceComponent> mComponents;  ///< by ascending lowest face
+    std::vector<std::int64_t> mLoopOf;    ///< per edge: its boundary loop, -1 when not boundary
+    std::vector<std::int64_t> mLoopSize;  ///< per loop: its edge count
+
+    std::size_t NumFaces() const { return mFaces.NumFaces(); }
+    std::size_t NumEdges() const { return mEdges.NumRuns(); }
+
+    /// The slot after @p Slot round its face.
+    std::int64_t Next(std::int64_t Slot) const {
+        const std::int64_t f = mFaceOf[static_cast<std::size_t>(Slot)];
+        const std::int64_t end = mFaces.mStart[static_cast<std::size_t>(f) + 1];
+        return Slot + 1 < end ? Slot + 1 : mFaces.mStart[static_cast<std::size_t>(f)];
+    }
+    /// The point at @p Slot.
+    std::int64_t Node(std::int64_t Slot) const {
+        return mFaces.mNodes[static_cast<std::size_t>(Slot)];
+    }
+    /// Whether the use at @p Slot walks its edge from the lower to the higher id.
+    bool Forward(std::int64_t Slot) const { return Node(Slot) < Node(Next(Slot)); }
+    /// The @p K-th slot using edge @p Edge.
+    std::int64_t Use(std::size_t Edge, std::size_t K) const {
+        return static_cast<std::int64_t>(mEdges.Begin(Edge)[K]);
+    }
+    /// The edge is manifold and both its faces walk it the same way.
+    bool IsInconsistent(std::size_t Edge) const {
+        return mEdges.Size(Edge) == 2 && Forward(Use(Edge, 0)) == Forward(Use(Edge, 1));
+    }
+};
+
+/**
+ * @brief Build the topology of @p rRings over @p NumPoints points.
+ * Every node id must lie in `[0, NumPoints)` (what `surface_rings` returns).
+ */
+SurfaceTopology build_surface_topology(const SurfaceRings& rRings, std::size_t NumPoints);
+
+/// Which faces to turn so that neighbours across manifold edges agree.
+struct SurfaceOrientation {
+    std::vector<std::uint8_t> mFlip;          ///< per face, relative to its component's lowest
+    std::vector<std::uint8_t> mUnorientable;  ///< per component: no choice of flips works
+};
+
+/// Solve the orientation of every component (a parity union over its manifold edges).
+SurfaceOrientation orient_surface(const SurfaceTopology& rTopology);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/surface_topology.hpp =====
+// ===== begin src/cpp/src/detail/boundary_loops.hpp =====
+/**
+ * @file detail/boundary_loops.hpp
+ * @brief The holes of a surface as simple loops, and which of them the caller wants
+ * open (`fill_holes`, `wrap` with `mLocal`).
+ *
+ * A **core-private** header (the `crease_edges.hpp` precedent): no installed
+ * header names it, and it adds nothing to the API or the ABI.
+ */
+
+// System includes
+#include <cstdint>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+/// A simple loop: edge k runs from mPoints[k] to the next one, against the face that
+/// owns the topology slot mSlots[k].
+struct BoundaryLoop {
+    std::vector<std::int64_t> mPoints;
+    std::vector<std::int64_t> mSlots;
+};
+
+struct BoundaryLoops {
+    std::vector<BoundaryLoop> mSimple;
+    std::int64_t mBroken = 0;  ///< walks that do not close
+};
+
+/// Walk the boundary edges against the faces, staying in one fan of faces at every
+/// vertex; a walk that meets a vertex twice is cut into simple loops there.
+BoundaryLoops trace_boundary_loops(const SurfaceTopology& rTop);
+
+/// The edges and points of the regions whose holes stay open.
+struct KeptBoundaries {
+    std::set<std::pair<std::int64_t, std::int64_t>> mEdges;  ///< sorted pairs
+    std::vector<std::vector<std::int64_t>> mPointSets;       ///< each sorted
+};
+
+/// @throws std::invalid_argument, naming @p pOp, for a name that is no region.
+KeptBoundaries kept_boundaries(const Mesh& rMesh, const std::vector<std::string>& rNames,
+                               const char* pOp);
+
+/// Whether a loop has an edge among those kept, or every point in one of the sets.
+bool is_kept_boundary(const KeptBoundaries& rKept, const BoundaryLoop& rLoop);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/boundary_loops.hpp =====
 // ===== begin src/cpp/src/detail/bounding_box_utils.hpp =====
 /**
  * @file detail/bounding_box_utils.hpp
@@ -53437,47 +54225,6 @@ inline std::array<double, 3> cgns_sids_additional(const FieldUnit& rUnit) {
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/cgns_units.hpp =====
-// ===== begin src/cpp/src/detail/parallel_workers.hpp =====
-/**
- * @file detail/parallel_workers.hpp
- * @brief How many threads the build's parallel backend runs `parallel_for` on
- * right now. A **core-private** header: for the chunk counts of algorithms
- * whose result does not depend on them (`slot_runs.hpp`'s counting sort, the
- * chunked number parse), and for deciding that a parallel path cannot pay.
- */
-
-// System includes
-#include <algorithm>
-#include <cstddef>
-#include <thread>
-
-// Project includes
-
-namespace meshioplusplus {
-namespace detail {
-
-/// The workers `parallel_for` runs on: 1 on SEQ.
-inline std::size_t parallel_workers() {
-#if defined(MESHIOPLUSPLUS_PARALLEL_OPENMP)
-    return static_cast<std::size_t>(std::max(1, omp_get_max_threads()));
-#elif defined(MESHIOPLUSPLUS_PARALLEL_TBB)
-    return std::max<std::size_t>(
-        1, tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism));
-#elif defined(MESHIOPLUSPLUS_PARALLEL_KOKKOS)
-    kokkos_ensure_initialized();
-    return static_cast<std::size_t>(std::max(1, Kokkos::DefaultHostExecutionSpace().concurrency()));
-#elif defined(MESHIOPLUSPLUS_PARALLEL_STL)
-    return std::max<std::size_t>(1, std::thread::hardware_concurrency());
-#elif defined(MESHIOPLUSPLUS_PARALLEL_THREADS)
-    return std::max<std::size_t>(1, threads_concurrency());
-#else
-    return 1;
-#endif
-}
-
-}  // namespace detail
-}  // namespace meshioplusplus
-// ===== end src/cpp/src/detail/parallel_workers.hpp =====
 // ===== begin src/cpp/src/detail/text_cursor.hpp =====
 /**
  * @file detail/text_cursor.hpp
@@ -57827,505 +58574,6 @@ private:
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/edge_use_table.hpp =====
-// ===== begin src/cpp/src/detail/slot_runs.hpp =====
-/**
- * @file detail/slot_runs.hpp
- * @brief The sort-based facet and edge table: equal keys of a slot buffer,
- * grouped, counted and numbered in parallel with serial-sweep results.
- *
- * A **core-private** header (the `formats/gid_common.hpp` precedent): it lives
- * beside the `.cpp` files, no installed header names it, and it adds nothing
- * to the API or the ABI.
- *
- * Six operations fill one key per *slot* -- (block, cell, local facet or
- * edge), in an order that is a pure function of the mesh -- in parallel, and
- * then used to deduplicate them through a single-threaded hash map: a sweep
- * over the slots that counts each key (the boundary is the keys seen once) or
- * numbers each key the first time it is seen. Both answers are a function of
- * the runs of equal keys once (key, slot) pairs are sorted, and sorting a
- * total order gives the same sequence on every backend and thread count:
- *
- *  - `group_slots` groups the slots by a bucket each key names -- one of its
- *    node ids -- with a stable counting sort, then sorts each small bucket by
- *    (key, slot) in parallel: linear, so a SEQ build is not slower than the
- *    hash map; each run's slots ascend, so a run's first slot is where the
- *    serial sweep first met the key (`group_slots_sorted` is the comparison
- *    sort, for a table searched by key later);
- *  - `number_first_seen` flags each run's first slot, and an exclusive
- *    `parallel_exclusive_scan` of the flags in slot order hands out ids in
- *    exactly the order the serial sweep did;
- *  - a run's size is its key's count.
- *
- * Roadmap §3, "One shared, deterministic facet and edge table".
- */
-
-// System includes
-#include <algorithm>
-#include <array>
-#include <atomic>
-#include <cstddef>
-#include <cstdint>
-#include <functional>
-#include <utility>
-#include <vector>
-
-// Project includes
-
-// Project includes (private, not installed)
-
-namespace meshioplusplus {
-namespace detail {
-
-/// Runs of equal keys, each holding its slots in ascending order.
-struct SlotRuns {
-    std::vector<std::uint64_t> mSlots;     ///< every slot, grouped by run
-    std::vector<std::uint64_t> mStart{0};  ///< `NumRuns() + 1` offsets into `mSlots`
-
-    std::size_t NumRuns() const { return mStart.size() - 1; }
-    /// The run's first slot: where a serial sweep first met its key.
-    std::uint64_t Head(std::size_t Run) const { return mSlots[mStart[Run]]; }
-    /// How many slots hold the run's key.
-    std::size_t Size(std::size_t Run) const {
-        return static_cast<std::size_t>(mStart[Run + 1] - mStart[Run]);
-    }
-    const std::uint64_t* Begin(std::size_t Run) const { return mSlots.data() + mStart[Run]; }
-    const std::uint64_t* End(std::size_t Run) const { return mSlots.data() + mStart[Run + 1]; }
-};
-
-namespace slot_runs_impl {
-
-/// How many workers the build's backend runs `parallel_for` on right now:
-/// the chunk count of `group_slots`' counting sort, whose output does not
-/// depend on it (a stable counting sort gives one order for any chunking).
-inline std::size_t workers() {
-    return parallel_workers();
-}
-
-/**
- * @brief The stable counting sort of slots `0 .. n-1` by `bucket(slot)`:
- * `rOrder` receives the slots in (bucket, slot) order and `rStart` the
- * `NumBuckets + 1` bucket offsets. Chunked over the workers when the input
- * is large -- per-chunk histograms, each bucket's chunk offsets in chunk
- * order, per-chunk scatters -- and serial otherwise; one result either way.
- * The chunk count keeps `chunks x buckets` counters within twice the slots.
- */
-template <class Bucket>
-void counting_sort(std::size_t n, std::size_t NumBuckets, Bucket bucket,
-                   std::vector<std::uint64_t>& rOrder, std::vector<std::uint64_t>& rStart) {
-    rStart.assign(NumBuckets + 1, 0);
-    rOrder.resize(n);
-    constexpr std::size_t kSerialBelow = std::size_t{1} << 15;
-    std::size_t chunks = n < kSerialBelow ? 1 : workers();
-    chunks =
-        std::min(chunks, std::max<std::size_t>(1, 2 * n / std::max<std::size_t>(1, NumBuckets)));
-    if (chunks <= 1) {
-        for (std::size_t i = 0; i < n; ++i)
-            ++rStart[bucket(i) + 1];
-        for (std::size_t b = 0; b < NumBuckets; ++b)
-            rStart[b + 1] += rStart[b];
-        std::vector<std::uint64_t> cursor(rStart.begin(), rStart.end() - 1);
-        for (std::size_t i = 0; i < n; ++i)
-            rOrder[cursor[bucket(i)]++] = i;
-        return;
-    }
-    const std::size_t per = (n + chunks - 1) / chunks;
-    // counts[c * NumBuckets + b]: chunk c's slots in bucket b, then that
-    // chunk's first position within the bucket.
-    std::vector<std::uint64_t> counts(chunks * NumBuckets, 0);
-    parallel_for(
-        chunks,
-        [&](std::size_t c) {
-            std::uint64_t* mine = counts.data() + c * NumBuckets;
-            const std::size_t end = std::min(n, (c + 1) * per);
-            for (std::size_t i = c * per; i < end; ++i)
-                ++mine[bucket(i)];
-        },
-        1);
-    std::vector<std::uint64_t> total(NumBuckets);
-    parallel_for(NumBuckets, [&](std::size_t b) {
-        std::uint64_t run = 0;
-        for (std::size_t c = 0; c < chunks; ++c) {
-            const std::uint64_t k = counts[c * NumBuckets + b];
-            counts[c * NumBuckets + b] = run;
-            run += k;
-        }
-        total[b] = run;
-    });
-    rStart[NumBuckets] =
-        parallel_exclusive_scan(total.data(), NumBuckets, rStart.data(), std::uint64_t{0});
-    parallel_for(
-        chunks,
-        [&](std::size_t c) {
-            std::uint64_t* cursor = counts.data() + c * NumBuckets;
-            const std::size_t end = std::min(n, (c + 1) * per);
-            for (std::size_t i = c * per; i < end; ++i) {
-                const std::size_t b = bucket(i);
-                rOrder[rStart[b] + cursor[b]++] = i;
-            }
-        },
-        1);
-}
-
-/// Cut an ordering of the slots in which equal keys are adjacent into runs.
-template <class Key, class Less, class SameGroup>
-SlotRuns cut_runs(const std::vector<Key>& rKeys, std::vector<std::uint64_t> order, Less less,
-                  SameGroup same_group) {
-    const std::size_t n = order.size();
-    std::vector<std::uint8_t> starts(n);
-    parallel_for(n, [&](std::size_t i) {
-        starts[i] = i == 0 || !same_group(order[i - 1], order[i]) ||
-                    less(rKeys[order[i - 1]], rKeys[order[i]]);
-    });
-    std::vector<std::uint64_t> run_of(n);
-    const std::uint64_t runs =
-        parallel_exclusive_scan(starts.data(), n, run_of.data(), std::uint64_t{0});
-    SlotRuns out;
-    out.mStart.assign(runs + 1, n);
-    parallel_for(n, [&](std::size_t i) {
-        if (starts[i])
-            out.mStart[run_of[i]] = i;
-    });
-    out.mSlots = std::move(order);
-    return out;
-}
-
-}  // namespace slot_runs_impl
-
-/**
- * @brief Group the slots of `rKeys` (one key per slot) into runs of equal keys,
- * **in ascending key order** -- for a table that is binary-searched later.
- * A comparison sort of (key, slot) pairs; prefer the bucketed overload below
- * wherever only the grouping matters.
- * @tparam Key With `Less` a strict weak order whose equivalence is equality.
- */
-template <class Key, class Less = std::less<Key>>
-SlotRuns group_slots_sorted(const std::vector<Key>& rKeys, Less less = {}) {
-    const std::size_t n = rKeys.size();
-    std::vector<std::uint64_t> order(n);
-    parallel_for_bw(n, [&](std::size_t i) { order[i] = i; });
-    // (key, slot) is a total order: every backend returns this one sequence.
-    parallel_sort(order.begin(), order.end(), [&](std::uint64_t a, std::uint64_t b) {
-        if (less(rKeys[a], rKeys[b]))
-            return true;
-        if (less(rKeys[b], rKeys[a]))
-            return false;
-        return a < b;
-    });
-    return slot_runs_impl::cut_runs(rKeys, std::move(order), less,
-                                    [](std::uint64_t, std::uint64_t) { return true; });
-}
-
-/**
- * @brief Group the slots of `rKeys` into runs of equal keys, by bucket.
- *
- * `bucket_of(key)` maps a key to `[0, NumBuckets)` -- in practice one of its
- * node ids, so equal keys share a bucket and buckets hold a handful of slots.
- * A stable counting sort puts the slots in (bucket, slot) order in O(n); each
- * bucket is then sorted by (key, slot), in parallel. Runs come in ascending
- * (bucket, key) order -- the global key order too when the bucket is the
- * key's leading component. Linear where a comparison sort is O(n log n), so
- * a SEQ build is not slower than the hash map this replaces.
- */
-template <class Key, class BucketOf, class Less = std::less<Key>>
-SlotRuns group_slots(const std::vector<Key>& rKeys, std::size_t NumBuckets, BucketOf bucket_of,
-                     Less less = {}) {
-    const std::size_t n = rKeys.size();
-    std::vector<std::uint32_t> bucket32;
-    std::vector<std::uint64_t> bucket64;
-    const bool narrow = NumBuckets <= 0xFFFFFFFFull;
-    if (narrow)
-        bucket32.resize(n);
-    else
-        bucket64.resize(n);
-    parallel_for(n, [&](std::size_t i) {
-        const std::size_t b = bucket_of(rKeys[i]);
-        if (narrow)
-            bucket32[i] = static_cast<std::uint32_t>(b);
-        else
-            bucket64[i] = b;
-    });
-    const auto bucket = [&](std::uint64_t slot) -> std::uint64_t {
-        return narrow ? bucket32[slot] : bucket64[slot];
-    };
-    // Stable counting sort by bucket: exact integer counts, so the order is
-    // (bucket, slot) on every backend, chunked or not.
-    std::vector<std::uint64_t> start;
-    std::vector<std::uint64_t> order;
-    slot_runs_impl::counting_sort(n, NumBuckets, bucket, order, start);
-    // Within a bucket the slots ascend already; sort them by (key, slot).
-    parallel_for(
-        NumBuckets,
-        [&](std::size_t b) {
-            std::uint64_t* first = order.data() + start[b];
-            std::uint64_t* last = order.data() + start[b + 1];
-            if (last - first < 2)
-                return;
-            std::sort(first, last, [&](std::uint64_t x, std::uint64_t y) {
-                if (less(rKeys[x], rKeys[y]))
-                    return true;
-                if (less(rKeys[y], rKeys[x]))
-                    return false;
-                return x < y;
-            });
-        },
-        256);
-    return slot_runs_impl::cut_runs(
-        rKeys, std::move(order), less,
-        [&](std::uint64_t x, std::uint64_t y) { return bucket(x) == bucket(y); });
-}
-
-/// First-seen numbering of a slot buffer's keys (`number_first_seen`).
-struct FirstSeen {
-    std::vector<std::int64_t> mIdOfSlot;  ///< per slot: its key's id
-    std::vector<std::uint64_t> mRunOfId;  ///< per id: its run in the `SlotRuns`
-
-    std::size_t NumIds() const { return mRunOfId.size(); }
-};
-
-/**
- * @brief Number the keys in order of their first slot -- the ids a serial
- * sweep over slots `0 .. NumSlots-1` gives when it hands the next id to each
- * key it has not seen. `NumSlots` is the length of the key buffer `rRuns` was
- * built from.
- */
-inline FirstSeen number_first_seen(const SlotRuns& rRuns, std::size_t NumSlots) {
-    std::vector<std::uint8_t> is_head(NumSlots, 0);
-    const std::size_t runs = rRuns.NumRuns();
-    parallel_for(runs, [&](std::size_t r) { is_head[rRuns.Head(r)] = 1; });
-    std::vector<std::int64_t> id_at(NumSlots);
-    parallel_exclusive_scan(is_head.data(), NumSlots, id_at.data(), std::int64_t{0});
-    FirstSeen out;
-    out.mIdOfSlot.resize(NumSlots);
-    out.mRunOfId.resize(runs);
-    parallel_for(runs, [&](std::size_t r) {
-        const std::int64_t id = id_at[rRuns.Head(r)];
-        out.mRunOfId[static_cast<std::size_t>(id)] = r;
-        for (const std::uint64_t* p = rRuns.Begin(r); p != rRuns.End(r); ++p)
-            out.mIdOfSlot[*p] = id;
-    });
-    return out;
-}
-
-/// A `FacetKey` of at most `FacetKey::kInline` ids, flattened for sorting:
-/// its size, then its sorted ids, zero-padded. Two flattened keys are equal
-/// exactly when the `FacetKey`s are.
-using FlatFacetKey = std::array<std::int64_t, FacetKey::kInline + 1>;
-
-/// The flattened key of the at most `FacetKey::kInline` ids at @p pIds (any
-/// order): what `group_facet_slots` flattens a `FacetKey` to.
-inline FlatFacetKey flat_facet_key(const std::int64_t* pIds, std::size_t N) {
-    FlatFacetKey f{};
-    f[0] = static_cast<std::int64_t>(N);
-    for (std::size_t j = 0; j < N; ++j)
-        f[j + 1] = pIds[j];
-    std::sort(f.begin() + 1, f.begin() + 1 + static_cast<std::ptrdiff_t>(N));
-    return f;
-}
-
-/// Total order on `FacetKey`s: by size, then lexicographically by sorted id.
-struct FacetKeyLess {
-    bool operator()(const FacetKey& rA, const FacetKey& rB) const {
-        if (rA.Size() != rB.Size())
-            return rA.Size() < rB.Size();
-        return std::lexicographical_compare(rA.Data(), rA.Data() + rA.Size(), rB.Data(),
-                                            rB.Data() + rB.Size());
-    }
-};
-
-/// The bucket of a facet key for `group_slots`: its smallest id, when that is a
-/// node of the mesh; keys naming no valid node share bucket `NumPoints`.
-inline std::size_t facet_bucket(const std::int64_t* pSortedIds, std::size_t N,
-                                std::size_t NumPoints) {
-    if (N == 0 || pSortedIds[0] < 0 || static_cast<std::size_t>(pSortedIds[0]) >= NumPoints)
-        return NumPoints;
-    return static_cast<std::size_t>(pSortedIds[0]);
-}
-
-inline SlotRuns group_int_rows(const std::vector<std::int64_t>& rValues,
-                               const std::vector<std::uint64_t>& rOffsets, std::size_t NumIds);
-
-namespace slot_runs_impl {
-
-/// The padding of a narrow facet key: above every node id it can hold.
-inline constexpr std::uint32_t kFacetPad = 0xFFFFFFFFu;
-
-/// `group_facets`' narrow path for keys of at most `W` ids: each key its
-/// sorted ids as `std::uint32_t`, padded with `kFacetPad`, so two keys are
-/// equal exactly when their facets are. False, grouping nothing, when an id
-/// lies outside `[0, NumPoints)`.
-template <std::size_t W, class SizeOf, class Fill>
-bool group_facets_narrow(std::size_t NumSlots, std::size_t NumPoints, SizeOf& rSizeOf, Fill& rFill,
-                         SlotRuns& rOut) {
-    using Key = std::array<std::uint32_t, W>;
-    std::vector<Key> keys(NumSlots);
-    std::atomic<bool> out_of_range{false};
-    parallel_for(NumSlots, [&](std::size_t i) {
-        std::int64_t ids[W];
-        const std::size_t k = rSizeOf(i);
-        rFill(i, ids);
-        std::sort(ids, ids + k);
-        Key& rKey = keys[i];
-        for (std::size_t j = 0; j < k; ++j) {
-            if (ids[j] < 0 || static_cast<std::uint64_t>(ids[j]) >= NumPoints)
-                out_of_range.store(true);
-            rKey[j] = static_cast<std::uint32_t>(ids[j]);
-        }
-        for (std::size_t j = k; j < W; ++j)
-            rKey[j] = kFacetPad;
-    });
-    if (out_of_range.load())
-        return false;
-    rOut = group_slots(keys, NumPoints + 1, [&](const Key& rK) -> std::size_t {
-        return rK[0] == kFacetPad ? NumPoints : rK[0];
-    });
-    return true;
-}
-
-}  // namespace slot_runs_impl
-
-/// Which key layout `group_facets` uses: the narrowest that fits (`Auto`), or
-/// one forced, for tests.
-enum class FacetKeyPath { Auto, Wide, Rows };
-
-/**
- * @brief Group facet slots `0 .. NumSlots-1` into runs of equal keys, a key
- * being the set of node ids a facet names (any order): `rSizeOf(slot)` gives
- * its id count and `rFill(slot, pOut)` writes its ids. Bucketed by the
- * smallest id, as `group_slots` with `facet_bucket` (`NumPoints` for a key
- * that is empty or names no node of the mesh).
- *
- * The keys are flattened to the width they need (roadmap 5.4.3), with no
- * record per facet: at most four ids below `NumPoints < 2^32 - 1` are four
- * (or three, or two) `std::uint32_t`; at most `FacetKey::kInline` ids
- * otherwise a `FlatFacetKey`; longer keys (polyhedron faces) sorted rows in
- * CSR (`group_int_rows`). Equal keys share a run on every path. The order of
- * the runs within a bucket depends on the path; slots ascend within a run.
- */
-template <class SizeOf, class Fill>
-SlotRuns group_facets(std::size_t NumSlots, std::size_t NumPoints, SizeOf&& rSizeOf, Fill&& rFill,
-                      FacetKeyPath Path = FacetKeyPath::Auto) {
-    const std::size_t widest = parallel_reduce(
-        NumSlots, 4096, std::size_t{0},
-        [&](std::size_t b, std::size_t e) {
-            std::size_t w = 0;
-            for (std::size_t i = b; i < e; ++i)
-                w = std::max<std::size_t>(w, rSizeOf(i));
-            return w;
-        },
-        [](std::size_t a, std::size_t p) { return std::max(a, p); });
-    SlotRuns out;
-    if (widest <= FacetKey::kInline && Path != FacetKeyPath::Rows) {
-        static_assert(FacetKey::kInline == 4, "the narrow paths cover four ids");
-        if (Path == FacetKeyPath::Auto && NumPoints < slot_runs_impl::kFacetPad) {
-            bool done;
-            if (widest <= 2)
-                done = slot_runs_impl::group_facets_narrow<2>(NumSlots, NumPoints, rSizeOf, rFill,
-                                                              out);
-            else if (widest == 3)
-                done = slot_runs_impl::group_facets_narrow<3>(NumSlots, NumPoints, rSizeOf, rFill,
-                                                              out);
-            else
-                done = slot_runs_impl::group_facets_narrow<4>(NumSlots, NumPoints, rSizeOf, rFill,
-                                                              out);
-            if (done)
-                return out;
-        }
-        std::vector<FlatFacetKey> flat(NumSlots);
-        parallel_for(NumSlots, [&](std::size_t i) {
-            FlatFacetKey& f = flat[i];
-            f.fill(0);
-            const std::size_t k = rSizeOf(i);
-            f[0] = static_cast<std::int64_t>(k);
-            rFill(i, f.data() + 1);
-            std::sort(f.begin() + 1, f.begin() + 1 + static_cast<std::ptrdiff_t>(k));
-        });
-        return group_slots(flat, NumPoints + 1, [&](const FlatFacetKey& rK) {
-            return facet_bucket(rK.data() + 1, static_cast<std::size_t>(rK[0]), NumPoints);
-        });
-    }
-    std::vector<std::uint64_t> offsets(NumSlots + 1);
-    parallel_for_bw(NumSlots,
-                    [&](std::size_t i) { offsets[i] = static_cast<std::uint64_t>(rSizeOf(i)); });
-    offsets[NumSlots] =
-        parallel_exclusive_scan(offsets.data(), NumSlots, offsets.data(), std::uint64_t{0});
-    std::vector<std::int64_t> values(static_cast<std::size_t>(offsets[NumSlots]));
-    parallel_for(NumSlots, [&](std::size_t i) {
-        std::int64_t* row = values.data() + offsets[i];
-        rFill(i, row);
-        std::sort(row, values.data() + offsets[i + 1]);
-    });
-    return group_int_rows(values, offsets, NumPoints);
-}
-
-/**
- * @brief `group_facets` over records: `rKeyOf(rec)` returns its `const
- * FacetKey&`.
- */
-template <class Rec, class KeyOf>
-SlotRuns group_facet_slots(const std::vector<Rec>& rRecs, KeyOf&& rKeyOf, std::size_t NumPoints) {
-    return group_facets(
-        rRecs.size(), NumPoints, [&](std::size_t i) { return rKeyOf(rRecs[i]).Size(); },
-        [&](std::size_t i, std::int64_t* pOut) {
-            const FacetKey& k = rKeyOf(rRecs[i]);
-            std::copy(k.Data(), k.Data() + k.Size(), pOut);
-        });
-}
-
-/**
- * @brief `group_slots` for variable-length integer keys stored as CSR: key
- * `i` is `rValues[rOffsets[i] .. rOffsets[i + 1])`, and two keys are equal
- * exactly when they have the same length and values. Bucketed by each key's
- * first value (`NumIds` when the key is empty or that value is not in
- * `[0, NumIds)`), so a caller whose keys are sorted rows gets the smallest
- * id as the bucket. The keep-first rule of a duplicate filter is the run
- * head: slots ascend within a run.
- */
-inline SlotRuns group_int_rows(const std::vector<std::int64_t>& rValues,
-                               const std::vector<std::uint64_t>& rOffsets, std::size_t NumIds) {
-    const std::size_t n = rOffsets.empty() ? 0 : rOffsets.size() - 1;
-    std::vector<std::uint64_t> slots(n);
-    parallel_for_bw(n, [&](std::size_t i) { slots[i] = i; });
-    const std::int64_t* v = rValues.data();
-    const std::uint64_t* off = rOffsets.data();
-    return group_slots(
-        slots, NumIds + 1,
-        [&](std::uint64_t i) -> std::size_t {
-            if (off[i] == off[i + 1] || v[off[i]] < 0 ||
-                static_cast<std::size_t>(v[off[i]]) >= NumIds)
-                return NumIds;
-            return static_cast<std::size_t>(v[off[i]]);
-        },
-        [&](std::uint64_t a, std::uint64_t b) {
-            return std::lexicographical_compare(v + off[a], v + off[a + 1], v + off[b],
-                                                v + off[b + 1]);
-        });
-}
-
-/// Per slot, whether an earlier slot holds its key: every member of a run
-/// but its head (the keep-first rule).
-inline std::vector<std::uint8_t> later_duplicates(const SlotRuns& rRuns, std::size_t NumSlots) {
-    std::vector<std::uint8_t> dup(NumSlots, 0);
-    parallel_for(rRuns.NumRuns(), [&](std::size_t r) {
-        for (const std::uint64_t* p = rRuns.Begin(r) + 1; p < rRuns.End(r); ++p)
-            dup[*p] = 1;
-    });
-    return dup;
-}
-
-/// Per slot, how many slots hold its key (the count-only rule).
-inline std::vector<std::uint32_t> slot_multiplicity(const SlotRuns& rRuns, std::size_t NumSlots) {
-    std::vector<std::uint32_t> count(NumSlots, 0);
-    parallel_for(rRuns.NumRuns(), [&](std::size_t r) {
-        const auto c = static_cast<std::uint32_t>(rRuns.Size(r));
-        for (const std::uint64_t* p = rRuns.Begin(r); p != rRuns.End(r); ++p)
-            count[*p] = c;
-    });
-    return count;
-}
-
-}  // namespace detail
-}  // namespace meshioplusplus
-// ===== end src/cpp/src/detail/slot_runs.hpp =====
 // ===== begin src/cpp/src/detail/exact_weld.hpp =====
 /**
  * @file detail/exact_weld.hpp
@@ -61657,6 +61905,11 @@ struct HoleFillPatch {
 /// The faired patch over @p rIn's loop (see the file comment); the new points
 /// are numbered from @p Base.
 HoleFillPatch hole_fill(const HoleFillInput& rIn, std::int64_t Base);
+
+/// `fill_holes`; with @p DonorData the new cells take their floating-point data and
+/// their Cell regions from the face across the rim too.
+RepairStepResult fill_holes_from_rim(const Mesh& rMesh, const FillHolesOptions& rOptions,
+                                     bool DonorData);
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/hole_fill.hpp =====
@@ -65107,6 +65360,40 @@ private:
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/library_lock.hpp =====
+// ===== begin src/cpp/src/detail/loop_strip.hpp =====
+/**
+ * @file detail/loop_strip.hpp
+ * @brief The strip of triangles of least area between two closed loops (Fuchs, Kedem
+ * and Uselton, "Optimal Surface Reconstruction from Planar Contours", Commun. ACM
+ * 20(10), 1977).
+ *
+ * A **core-private** header (the `crease_edges.hpp` precedent): no installed
+ * header names it, and it adds nothing to the API or the ABI.
+ *
+ * The loops are given as a patch filling each one would walk them, so that the strip
+ * runs along the first and against the second. It starts at the closest pair of
+ * points; from there it is the cheapest path through the grid of pairs (dynamic
+ * programming, O(n m)). The cost of a triangle is its area and, to choose between the
+ * many strips of equal area a flat gap has, a hundredth of the squared length of the edge
+ * it adds across.
+ */
+
+// System includes
+#include <array>
+#include <cstdint>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// The triangles as positions: `0..n-1` in @p rA, `n..n+m-1` in @p rB. Empty when a
+/// loop has fewer than three points or the grid more than 2^26 entries.
+std::vector<std::array<std::int64_t, 3>> loop_strip(const std::vector<Vec3>& rA,
+                                                    const std::vector<Vec3>& rB);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/loop_strip.hpp =====
 // ===== begin src/cpp/src/detail/lsq_fit.hpp =====
 /**
  * @file detail/lsq_fit.hpp
@@ -67758,65 +68045,6 @@ PrimitiveFit fit_primitive_samples(const std::vector<double>& rPts,
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/primitive_geom.hpp =====
-// ===== begin src/cpp/src/detail/surface_rings.hpp =====
-/**
- * @file detail/surface_rings.hpp
- * @brief The 2-D cells of a mesh as face rings tagged with their global cell
- * ids -- the surface `segment` grows patches over and `fit_primitives` fits.
- *
- * A **core-private** header (the `crease_edges.hpp` precedent): no installed
- * header names it, and it adds nothing to the API or the ABI.
- *
- * Triangles, quads and their quadratic variants contribute their corners (the
- * leading node of each `cell_edges` entry), polygons their whole row. Lines,
- * vertices, VTK Lagrange surfaces and cells naming a missing point are
- * skipped; a volume block (or polyhedron) throws `std::invalid_argument`, or is
- * skipped too with `VolumeBlocks::Skip`.
- * The numpy twin is `_segment.surface_rings`.
- */
-
-// System includes
-#include <cstdint>
-#include <string>
-#include <vector>
-
-// Project includes
-
-namespace meshioplusplus {
-namespace detail {
-
-/// Face rings in CSR form, one per kept surface cell.
-struct SurfaceRings {
-    std::vector<std::int64_t> mStart{0};  ///< offsets into `mNodes`, one more than faces
-    std::vector<std::int64_t> mNodes;     ///< the rings' point ids, concatenated
-    std::vector<std::int64_t> mCell;      ///< the global (block-major) cell id of each ring
-
-    std::size_t NumFaces() const { return mCell.size(); }
-};
-
-/// What `surface_rings` does with a volume (or polyhedron) block.
-enum class VolumeBlocks : std::uint8_t {
-    Refuse,  ///< throw `std::invalid_argument`
-    Skip,    ///< pass over it: the 2-D cells of a mixed mesh
-};
-
-/**
- * @brief Collect the selected 2-D cells as face rings.
- * @param rSelected per global cell, non-zero when the cell is taken.
- * @param rErrorPrefix prepended to the volume-block error message.
- * @param Volumes whether a volume block is an error or passed over.
- * @throws std::invalid_argument on a volume or polyhedron block, unless skipped.
- */
-SurfaceRings surface_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& rSelected,
-                           const std::string& rErrorPrefix,
-                           VolumeBlocks Volumes = VolumeBlocks::Refuse);
-
-/// The mesh's points as a flat `n * 3` array, padded with zeros below 3-D.
-std::vector<double> surface_xyz(const Mesh& rMesh);
-
-}  // namespace detail
-}  // namespace meshioplusplus
-// ===== end src/cpp/src/detail/surface_rings.hpp =====
 // ===== begin src/cpp/src/detail/primitive_grow.hpp =====
 /**
  * @file detail/primitive_grow.hpp
@@ -70756,6 +70984,9 @@ enum class SurfaceFaces : std::uint8_t {
 struct SurfaceEmitOptions {
     double mFillValue = std::numeric_limits<double>::quiet_NaN();
     bool mRecordParentIds = false;
+    /// New faces take their floating-point data from their donor as well, and join the
+    /// Cell regions it is in.
+    bool mDonorData = false;
     /// The Cell region the new faces join; empty for none.
     std::string mRegionForNewCells;
     /// Drop the points that only dropped faces used.
@@ -70861,126 +71092,33 @@ private:
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/surface_edit.hpp =====
-// ===== begin src/cpp/src/detail/surface_topology.hpp =====
+// ===== begin src/cpp/src/detail/surface_intersections.hpp =====
 /**
- * @file detail/surface_topology.hpp
- * @brief What the repair family needs to know about a surface's connectivity:
- * its undirected edges and their uses, the fans of faces round each vertex, the
- * components, the boundary loops, and which components are closed.
+ * @file detail/surface_intersections.hpp
+ * @brief The pairs of surface cells that intersect, by their cell ids in a mesh that
+ * may have cells of other dimensions (`resolve_self_intersections`, `wrap` with
+ * `mLocal`).
  *
  * A **core-private** header (the `crease_edges.hpp` precedent): no installed
  * header names it, and it adds nothing to the API or the ABI.
- *
- * ### Definitions
- *
- *  - A **face** is a ring of `SurfaceRings` with its consecutive repeated
- *    corners removed (a quad collapsed onto a triangle is that triangle). A
- *    ring left with fewer than three corners, or that still visits a point
- *    twice, is no face and takes no part (`mNumDropped`).
- *  - An **edge** is used once (boundary), twice (manifold) or more often
- *    (non-manifold). A manifold edge is *inconsistent* when both faces walk it
- *    the same way.
- *  - A **fan** at a vertex is a set of face corners joined across manifold
- *    edges. A vertex with more than one fan is non-manifold. Non-manifold edges
- *    join nothing, so their ends have one fan per sheet.
- *  - A **component** is a set of faces joined across manifold edges, numbered by
- *    its lowest face.
- *  - A **boundary loop** is a set of boundary edges joined through fans: the
- *    loops the surface would have were every vertex split into its fans, so two
- *    holes that touch at a point make one loop. A chain ending on a non-manifold
- *    edge counts as a loop too.
- *
- * The edge table is the sort-based one of `slot_runs.hpp`; the union sweeps are
- * serial and the smaller root wins, so every number here is a function of the
- * connectivity alone, whatever the backend or thread count.
  */
 
 // System includes
-#include <cstddef>
+#include <array>
 #include <cstdint>
 #include <vector>
 
-// Project includes (private, not installed)
+// Project includes
 
 namespace meshioplusplus::detail {
 
-/// Per component: the counts its Euler characteristic and closedness need.
-struct SurfaceComponent {
-    std::int64_t mFaces = 0;
-    std::int64_t mEdges = 0;     ///< boundary and manifold edges
-    std::int64_t mVertices = 0;  ///< fans, i.e. vertices once non-manifold ones are split
-    std::int64_t mBoundaryEdges = 0;
-    std::int64_t mNonManifoldUses = 0;  ///< uses of non-manifold edges
-    std::int64_t mInconsistentEdges = 0;
-    std::int64_t mFirstFace = -1;
+using CellPairs = std::vector<std::array<std::int64_t, 2>>;
 
-    /// Every edge is manifold.
-    bool IsClosed() const { return mBoundaryEdges == 0 && mNonManifoldUses == 0; }
-    /// Closed, and every pair of neighbours agrees about the outside.
-    bool IsClosedOriented() const { return IsClosed() && mInconsistentEdges == 0; }
-    std::int64_t EulerCharacteristic() const { return mVertices - mEdges + mFaces; }
-};
-
-/// The connectivity of a surface; see the file comment.
-struct SurfaceTopology {
-    /// The faces that take part, `mCell` the global cell of each. A *slot* is an
-    /// index into `mFaces.mNodes`: a face corner, and the edge from it to the
-    /// face's next corner.
-    SurfaceRings mFaces;
-    std::int64_t mNumDropped = 0;               ///< rings that are no face
-    std::vector<std::int64_t> mFaceOf;          ///< per slot: its face
-    std::vector<std::int64_t> mEdgeOf;          ///< per slot: the edge it uses
-    SlotRuns mEdges;                            ///< per edge: the slots using it, ascending
-    std::vector<std::int64_t> mFanOf;           ///< per slot: the fan of its corner
-    std::vector<std::int64_t> mFanNode;         ///< per fan: its vertex
-    std::vector<std::int64_t> mNumFans;         ///< per point: how many fans (0: unused)
-    std::vector<std::int64_t> mComponentOf;     ///< per face
-    std::vector<SurfaceComponent> mComponents;  ///< by ascending lowest face
-    std::vector<std::int64_t> mLoopOf;    ///< per edge: its boundary loop, -1 when not boundary
-    std::vector<std::int64_t> mLoopSize;  ///< per loop: its edge count
-
-    std::size_t NumFaces() const { return mFaces.NumFaces(); }
-    std::size_t NumEdges() const { return mEdges.NumRuns(); }
-
-    /// The slot after @p Slot round its face.
-    std::int64_t Next(std::int64_t Slot) const {
-        const std::int64_t f = mFaceOf[static_cast<std::size_t>(Slot)];
-        const std::int64_t end = mFaces.mStart[static_cast<std::size_t>(f) + 1];
-        return Slot + 1 < end ? Slot + 1 : mFaces.mStart[static_cast<std::size_t>(f)];
-    }
-    /// The point at @p Slot.
-    std::int64_t Node(std::int64_t Slot) const {
-        return mFaces.mNodes[static_cast<std::size_t>(Slot)];
-    }
-    /// Whether the use at @p Slot walks its edge from the lower to the higher id.
-    bool Forward(std::int64_t Slot) const { return Node(Slot) < Node(Next(Slot)); }
-    /// The @p K-th slot using edge @p Edge.
-    std::int64_t Use(std::size_t Edge, std::size_t K) const {
-        return static_cast<std::int64_t>(mEdges.Begin(Edge)[K]);
-    }
-    /// The edge is manifold and both its faces walk it the same way.
-    bool IsInconsistent(std::size_t Edge) const {
-        return mEdges.Size(Edge) == 2 && Forward(Use(Edge, 0)) == Forward(Use(Edge, 1));
-    }
-};
-
-/**
- * @brief Build the topology of @p rRings over @p NumPoints points.
- * Every node id must lie in `[0, NumPoints)` (what `surface_rings` returns).
- */
-SurfaceTopology build_surface_topology(const SurfaceRings& rRings, std::size_t NumPoints);
-
-/// Which faces to turn so that neighbours across manifold edges agree.
-struct SurfaceOrientation {
-    std::vector<std::uint8_t> mFlip;          ///< per face, relative to its component's lowest
-    std::vector<std::uint8_t> mUnorientable;  ///< per component: no choice of flips works
-};
-
-/// Solve the orientation of every component (a parity union over its manifold edges).
-SurfaceOrientation orient_surface(const SurfaceTopology& rTopology);
+/// The intersecting pairs among the 2-D cells of @p rMesh, by global cell id.
+CellPairs intersecting_surface_cells(const Mesh& rMesh);
 
 }  // namespace meshioplusplus::detail
-// ===== end src/cpp/src/detail/surface_topology.hpp =====
+// ===== end src/cpp/src/detail/surface_intersections.hpp =====
 // ===== begin src/cpp/src/detail/surface_outward.hpp =====
 /**
  * @file detail/surface_outward.hpp
@@ -93611,6 +93749,169 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/bcc_octree_tets.cpp =====
+// ===== begin src/cpp/src/detail/boundary_loops.cpp =====
+#include <algorithm>
+#include <cstddef>
+#include <map>
+#include <stdexcept>
+#include <utility>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+BoundaryLoops trace_boundary_loops(const SurfaceTopology& rTop) {
+    constexpr std::int64_t none = -1, several = -2;
+    // Per fan, the boundary edge a loop leaves its vertex by: the one the fan's
+    // face runs toward the vertex.
+    std::vector<std::int64_t> leaves(rTop.mFanNode.size(), none);
+    std::vector<std::int64_t> enters(rTop.mFanNode.size(), none);
+    std::vector<std::int64_t> boundary;
+    for (std::size_t e = 0; e < rTop.NumEdges(); ++e)
+        if (rTop.mEdges.Size(e) == 1)
+            boundary.push_back(rTop.Use(e, 0));
+    std::sort(boundary.begin(), boundary.end());
+    const auto note = [&](std::int64_t& rSlot, std::int64_t Value) {
+        rSlot = rSlot == none ? Value : several;
+    };
+    const auto fan = [&](std::int64_t Slot) {
+        return static_cast<std::size_t>(rTop.mFanOf[static_cast<std::size_t>(Slot)]);
+    };
+    for (const std::int64_t s : boundary) {
+        note(leaves[fan(rTop.Next(s))], s);
+        note(enters[fan(s)], s);
+    }
+    BoundaryLoops out;
+    std::vector<std::uint8_t> visited(rTop.mFaceOf.size(), 0);
+    for (const std::int64_t start : boundary) {
+        if (visited[static_cast<std::size_t>(start)])
+            continue;
+        // The walk: from the end of `start`'s face edge to its beginning, on
+        // through the fan there.
+        std::vector<std::int64_t> walk;
+        std::int64_t s = start;
+        bool closed = true;
+        while (true) {
+            if (visited[static_cast<std::size_t>(s)]) {
+                closed = s == start;
+                break;
+            }
+            visited[static_cast<std::size_t>(s)] = 1;
+            walk.push_back(s);
+            const std::size_t f = fan(s);
+            if (enters[f] != s || leaves[f] < 0) {
+                closed = false;
+                break;
+            }
+            s = leaves[f];
+        }
+        if (!closed) {
+            ++out.mBroken;
+            continue;
+        }
+        // Cut the walk where it meets a point again.
+        std::map<std::int64_t, std::size_t> at;
+        BoundaryLoop open;
+        for (const std::int64_t slot : walk) {
+            const std::int64_t from = rTop.Node(rTop.Next(slot)), to = rTop.Node(slot);
+            at[from] = open.mPoints.size();
+            open.mPoints.push_back(from);
+            open.mSlots.push_back(slot);
+            const auto it = at.find(to);
+            if (it == at.end())
+                continue;
+            const auto first = static_cast<std::ptrdiff_t>(it->second);
+            BoundaryLoop loop;
+            loop.mPoints.assign(open.mPoints.begin() + first, open.mPoints.end());
+            loop.mSlots.assign(open.mSlots.begin() + first, open.mSlots.end());
+            for (const std::int64_t v : loop.mPoints)
+                at.erase(v);
+            open.mPoints.resize(static_cast<std::size_t>(first));
+            open.mSlots.resize(static_cast<std::size_t>(first));
+            out.mSimple.push_back(std::move(loop));
+        }
+    }
+    return out;
+}
+
+KeptBoundaries kept_boundaries(const Mesh& rMesh, const std::vector<std::string>& rNames,
+                               const char* pOp) {
+    KeptBoundaries out;
+    if (rNames.empty())
+        return out;
+    std::vector<std::int64_t> base{0};
+    for (const auto cb : rMesh.CellRange())
+        base.push_back(base.back() + static_cast<std::int64_t>(cb.NumCells()));
+    const auto row_of = [&](std::int64_t Cell) {
+        const auto b = static_cast<std::size_t>(std::upper_bound(base.begin(), base.end(), Cell) -
+                                                base.begin() - 1);
+        const auto cb = rMesh.Cells(b);
+        const auto c = static_cast<std::size_t>(Cell - base[b]);
+        std::vector<std::int64_t> row;
+        if (cb.IsPolyhedron())
+            return row;
+        const std::size_t n = cb.IsRagged() ? cb.RowSize(c) : cb.NodesPerCell();
+        for (std::size_t k = 0; k < n; ++k)
+            row.push_back(cb.IsRagged() ? cb.Row(c)[k] : read_int(cb.Conn(), c * n + k));
+        return row;
+    };
+    for (const std::string& r_name : rNames) {
+        bool found = false;
+        for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
+            const Region& r = rMesh.Region(i);
+            if (r.mName != r_name)
+                continue;
+            found = true;
+            const std::int64_t* p = r.Entries();
+            if (r.mKind == RegionKind::Point) {
+                out.mPointSets.emplace_back(p, p + r.NumEntries());
+                continue;
+            }
+            for (std::size_t k = 0; k < r.NumEntries(); ++k) {
+                const std::int64_t cell = p[k * r.Stride()];
+                if (cell < 0 || cell >= base.back())
+                    continue;
+                const std::vector<std::int64_t> row = row_of(cell);
+                if (r.mKind == RegionKind::Side) {
+                    const std::int64_t f = p[2 * k + 1];
+                    if (row.size() > 2 && f >= 0 && static_cast<std::size_t>(f) < row.size()) {
+                        const auto a = row[static_cast<std::size_t>(f)];
+                        const auto b = row[(static_cast<std::size_t>(f) + 1) % row.size()];
+                        out.mEdges.insert(std::minmax(a, b));
+                    }
+                } else if (row.size() == 2) {
+                    out.mEdges.insert(std::minmax(row[0], row[1]));
+                }
+            }
+        }
+        if (!found)
+            throw std::invalid_argument(std::string("meshio++: ")
+                                            .append(pOp)
+                                            .append(": keep_boundaries names '")
+                                            .append(r_name)
+                                            .append("', which is no region of the mesh"));
+    }
+    return out;
+}
+
+bool is_kept_boundary(const KeptBoundaries& rKept, const BoundaryLoop& rLoop) {
+    const std::size_t n = rLoop.mPoints.size();
+    if (!rKept.mEdges.empty())
+        for (std::size_t k = 0; k < n; ++k)
+            if (rKept.mEdges.count(std::minmax(rLoop.mPoints[k], rLoop.mPoints[(k + 1) % n])))
+                return true;
+    for (const auto& r_set : rKept.mPointSets)
+        if (std::all_of(rLoop.mPoints.begin(), rLoop.mPoints.end(), [&](std::int64_t V) {
+                return std::binary_search(r_set.begin(), r_set.end(), V);
+            }))
+            return true;
+    return false;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/boundary_loops.cpp =====
 // ===== begin src/cpp/src/detail/brep_deviation.cpp =====
 #include <algorithm>
 #include <array>
@@ -119977,6 +120278,67 @@ bool linear_octree_check(const LinearOctree& rTree, const OctreeAdjacency* pKind
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/linear_octree.cpp =====
+// ===== begin src/cpp/src/detail/loop_strip.cpp =====
+#include <cstddef>
+#include <limits>
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+std::vector<std::array<std::int64_t, 3>> loop_strip(const std::vector<Vec3>& rA,
+                                                    const std::vector<Vec3>& rB) {
+    const std::size_t n = rA.size(), m = rB.size();
+    if (n < 3 || m < 3 || (n + 1) > (std::size_t{1} << 26U) / (m + 1))
+        return {};
+    std::size_t from_a = 0, from_b = 0;
+    double least = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < m; ++j)
+            if (const double d = vec3_norm_sq(vec3_sub(rA[i], rB[j])); d < least) {
+                least = d;
+                from_a = i;
+                from_b = j;
+            }
+    // The second loop is walked backwards.
+    const auto a = [&](std::size_t I) { return (from_a + I) % n; };
+    const auto b = [&](std::size_t J) { return (from_b + 2 * m - J) % m; };
+    const auto cost = [&](const Vec3& rP, const Vec3& rQ, const Vec3& rR, const Vec3& rFrom,
+                          const Vec3& rTo) {
+        return GeometryUtils::TriangleArea(rP, rQ, rR) + 0.01 * vec3_norm_sq(vec3_sub(rFrom, rTo));
+    };
+    std::vector<double> best(m + 1, 0.0);
+    std::vector<std::uint8_t> along_a((n + 1) * (m + 1), 0);
+    for (std::size_t i = 0; i <= n; ++i)
+        for (std::size_t j = 0; j <= m; ++j) {
+            if (i == 0 && j == 0)
+                continue;
+            const Vec3 &r_a = rA[a(i)], &r_b = rB[b(j)];
+            double up = std::numeric_limits<double>::infinity(), left = up;
+            if (i > 0)
+                up = best[j] + cost(rA[a(i - 1)], r_a, r_b, r_a, r_b);
+            if (j > 0)
+                left = best[j - 1] + cost(rB[b(j - 1)], r_b, r_a, r_a, r_b);
+            along_a[i * (m + 1) + j] = up <= left ? 1 : 0;
+            best[j] = up <= left ? up : left;
+        }
+    std::vector<std::array<std::int64_t, 3>> out;
+    out.reserve(n + m);
+    const auto id = [](std::size_t I) { return static_cast<std::int64_t>(I); };
+    for (std::size_t i = n, j = m; i + j > 0;) {
+        if (along_a[i * (m + 1) + j]) {
+            out.push_back({id(a(i - 1)), id(a(i)), id(n + b(j))});
+            --i;
+        } else {
+            out.push_back({id(n + b(j)), id(n + b(j - 1)), id(a(i))});
+            --j;
+        }
+    }
+    return out;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/loop_strip.cpp =====
 // ===== begin src/cpp/src/detail/lsq_fit.cpp =====
 #include <algorithm>
 #include <cmath>
@@ -136897,6 +137259,8 @@ void RepairChain::Finish(RepairStepResult& rResult, bool RecordParentIds) {
         std::vector<std::int64_t> source(mMesh.NumPoints());
         for (std::size_t i = 0; i < source.size(); ++i) {
             source[i] = read_int(mMesh.PointData(kRepairSourcePointName), i);
+            if (source[i] < 0)
+                continue;
             const auto s = 3 * static_cast<std::size_t>(source[i]);
             if (!kept[i] &&
                 (in[s] != now[3 * i] || in[s + 1] != now[3 * i + 1] || in[s + 2] != now[3 * i + 2]))
@@ -142967,12 +143331,12 @@ void SurfaceEdit::Emit(const SurfaceEmitOptions& rOptions, RepairStepResult& rRe
                         write_double(rows, i * comps + c, 1.0);
                     continue;
                 }
-                if (is_float_dtype(a.Dtype())) {
+                const std::int64_t donor = mDonor[static_cast<std::size_t>(made[i])];
+                if (is_float_dtype(a.Dtype()) && (!rOptions.mDonorData || donor < 0)) {
                     for (std::size_t c = 0; c < comps; ++c)
                         write_double(rows, i * comps + c, rOptions.mFillValue);
                     continue;
                 }
-                const std::int64_t donor = mDonor[static_cast<std::size_t>(made[i])];
                 if (donor < 0)
                     continue;
                 const auto at = static_cast<std::size_t>(
@@ -143056,10 +143420,32 @@ void SurfaceEdit::Emit(const SurfaceEmitOptions& rOptions, RepairStepResult& rRe
             continue;
         changed.emplace_back(r.mName, r.mKind, r.mDim, r.mTag, sed_int64(entries));
     }
+    std::int64_t made_base = 0;
+    for (std::size_t k = 0; k < num_blocks; ++k)
+        made_base += static_cast<std::int64_t>(out.Cells(k).NumCells());
+    if (rOptions.mDonorData && !made.empty())
+        for (std::size_t i = 0; i < r_in.NumRegions(); ++i) {
+            const Region& r_from = r_in.Region(i);
+            if (r_from.mKind != RegionKind::Cell)
+                continue;
+            const std::int64_t* p = r_from.Entries();
+            std::vector<std::int64_t> members(p, p + r_from.NumEntries()), entries;
+            std::sort(members.begin(), members.end());
+            for (std::size_t k = 0; k < out.NumRegions(); ++k)
+                if (const Region& r = out.Region(k);
+                    r.mKind == RegionKind::Cell && r.mName == r_from.mName)
+                    entries.assign(r.Entries(), r.Entries() + r.NumEntries());
+            const std::size_t before = entries.size();
+            for (std::size_t k = 0; k < made.size(); ++k)
+                if (std::binary_search(members.begin(), members.end(),
+                                       mDonor[static_cast<std::size_t>(made[k])]))
+                    entries.push_back(made_base + static_cast<std::int64_t>(k));
+            if (entries.size() > before)
+                changed.emplace_back(r_from.mName, r_from.mKind, r_from.mDim, r_from.mTag,
+                                     sed_int64(entries));
+        }
     if (!rOptions.mRegionForNewCells.empty() && !made.empty()) {
-        std::int64_t base = 0;
-        for (std::size_t k = 0; k < num_blocks; ++k)
-            base += static_cast<std::int64_t>(out.Cells(k).NumCells());
+        const std::int64_t base = made_base;
         Region region(rOptions.mRegionForNewCells, RegionKind::Cell, 2, -1, NDArray());
         std::vector<std::int64_t> entries;
         for (std::size_t i = 0; i < out.NumRegions(); ++i) {
@@ -143202,6 +143588,51 @@ void surface_fem_assemble(const SurfaceFem& rFem, std::vector<double>& rMass,
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/surface_fem.cpp =====
+// ===== begin src/cpp/src/detail/surface_intersections.cpp =====
+#include <cstddef>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+CellPairs intersecting_surface_cells(const Mesh& rMesh) {
+    FindIntersectionsOptions o;
+    o.mAttachFlags = false;
+    o.mSegments = false;
+    std::vector<std::vector<std::int64_t>> keep;
+    std::vector<std::int64_t> cell_of;
+    std::int64_t id = 0;
+    bool all = true;
+    for (const auto cb : rMesh.CellRange()) {
+        const bool surface =
+            !cb.IsPolyhedron() && (cb.Type().starts_with("polygon") ||
+                                   cell_type_dimension(cell_type_from_name(cb.Type())) == 2);
+        const auto n = static_cast<std::int64_t>(cb.NumCells());
+        std::vector<std::int64_t>& r_keep = keep.emplace_back();
+        for (std::int64_t c = 0; c < n; ++c, ++id)
+            if (surface) {
+                r_keep.push_back(c);
+                cell_of.push_back(id);
+            }
+        all = all && surface;
+    }
+    if (all)
+        return find_intersections(rMesh, o).mPairs;
+    if (cell_of.empty())
+        return {};
+    CellPairs pairs =
+        find_intersections(build_cell_subset(rMesh, keep, "", "", true).mMesh, o).mPairs;
+    for (auto& r_pair : pairs)
+        for (std::int64_t& r_cell : r_pair)
+            r_cell = cell_of[static_cast<std::size_t>(r_cell)];
+    return pairs;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/surface_intersections.cpp =====
 // ===== begin src/cpp/src/detail/surface_normals.cpp =====
 #include <algorithm>
 #include <array>
@@ -151502,11 +151933,786 @@ std::vector<std::int64_t> max_weight_matching(std::int64_t NumVertices,
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/weighted_matching.cpp =====
 // ===== begin src/cpp/src/detail/wrap_local.cpp =====
-#include <stdexcept>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
 namespace meshioplusplus::detail {
-WrapResult wrap_local(const Mesh&, const WrapOptions&, const ImplicitOptions&) {
-    throw std::invalid_argument("meshio++: wrap: local is not available yet");
+
+namespace {
+
+using WlcTri = std::array<std::int64_t, 3>;
+
+constexpr const char* kWlcPrefix = "meshio++: wrap: ";
+/// Rounds at most, and how many of them may fail; after one that did, the next takes one
+/// more ring.
+constexpr int kWlcRounds = 8;
+constexpr int kWlcFailures = 3;
+/// The longest hole left between the new faces and the old ones that is filled.
+constexpr std::int64_t kWlcMaxHoleEdges = 200;
+/// New faces keep this far from the cells that stay, in lattice cells, so that the
+/// strip between has room.
+constexpr double kWlcRoom = 0.35;
+/// The same in lengths of the edges of the cells that stay.
+constexpr double kWlcRoomBesideEdge = 0.35;
+/// Points this close to where the new faces are cut off lie on the cut, in lattice cells.
+constexpr double kWlcSnap = 0.1;
+/// The two sides of a face are looked at this far from it, in lattice cells.
+constexpr double kWlcBeside = 0.01;
+
+std::size_t wlc_at(std::int64_t I) {
+    return static_cast<std::size_t>(I);
 }
+
+// What is wrong with a surface that this can mend, as places in its topology.
+struct WlcDefects {
+    std::vector<std::uint8_t> mFace;  // per topology face: it has or touches a defect
+    std::vector<std::uint8_t> mOpen;  // per point: on a hole that stays open
+    CellPairs mPairs;
+    std::int64_t mCount = 0;
+};
+
+// Holes that stay open are no defects.
+WlcDefects wlc_defects(const Mesh& rMesh, const SurfaceEdit& rEdit, const SurfaceTopology& rTop,
+                       const WrapOptions& rOptions, double Unit) {
+    WlcDefects out;
+    out.mFace.assign(rTop.NumFaces(), 0);
+    out.mOpen.assign(rEdit.NumPoints(), 0);
+    const KeptBoundaries kept = kept_boundaries(rMesh, rOptions.mKeepBoundaries, "wrap");
+    std::vector<std::uint8_t> open_edge(rTop.NumEdges(), 0);
+    for (const BoundaryLoop& r_loop : trace_boundary_loops(rTop).mSimple) {
+        std::vector<Vec3> xyz;
+        xyz.reserve(r_loop.mPoints.size());
+        for (const std::int64_t v : r_loop.mPoints)
+            xyz.push_back(rEdit.Point(v));
+        const bool wide = rOptions.mMaxHoleSize > 0.0 &&
+                          BoundingBoxUtils::Diagonal(BoundingBoxUtils::FromPoints(xyz)) >
+                              rOptions.mMaxHoleSize * Unit;
+        if (!wide && !is_kept_boundary(kept, r_loop))
+            continue;
+        for (const std::int64_t s : r_loop.mSlots)
+            open_edge[wlc_at(rTop.mEdgeOf[wlc_at(s)])] = 1;
+        for (const std::int64_t v : r_loop.mPoints)
+            out.mOpen[wlc_at(v)] = 1;
+    }
+    for (std::size_t e = 0; e < rTop.NumEdges(); ++e) {
+        const std::size_t uses = rTop.mEdges.Size(e);
+        if (uses == 2 || open_edge[e])
+            continue;
+        ++out.mCount;
+        for (std::size_t k = 0; k < uses; ++k)
+            out.mFace[wlc_at(rTop.mFaceOf[wlc_at(rTop.Use(e, k))])] = 1;
+    }
+    for (std::size_t p = 0; p < rTop.mNumFans.size(); ++p)
+        out.mCount += rTop.mNumFans[p] > 1 ? 1 : 0;
+    out.mPairs = intersecting_surface_cells(rMesh);
+    out.mCount += static_cast<std::int64_t>(out.mPairs.size());
+    std::vector<std::int64_t> cells;
+    for (const auto& [a, b] : out.mPairs) {
+        cells.push_back(a);
+        cells.push_back(b);
+    }
+    std::sort(cells.begin(), cells.end());
+    for (std::size_t f = 0; f < rTop.NumFaces(); ++f) {
+        if (std::binary_search(cells.begin(), cells.end(), rEdit.CellOf(rTop.mFaces.mCell[f])))
+            out.mFace[f] = 1;
+        for (std::int64_t s = rTop.mFaces.mStart[f]; s < rTop.mFaces.mStart[f + 1]; ++s)
+            if (rTop.mNumFans[wlc_at(rTop.Node(s))] > 1)
+                out.mFace[f] = 1;
+    }
+    return out;
+}
+
+// A border loop of the kept surface or of the new part, and the place it belongs to.
+struct WlcLoop {
+    std::vector<std::int64_t> mPoints;  // of the edit, or of the wrap
+    std::vector<Vec3> mXyz;
+    std::int64_t mPart = -1;  // of a new part: its component
+};
+
+struct WlcPlace {
+    std::vector<std::int64_t> mFaces;  // the faces taken out: topology faces
+    std::vector<WlcLoop> mKept, mNew;
+    std::vector<std::int64_t> mTris;  // of the wrap
+    bool mFails = false;
+};
+
+double wlc_distance(const WlcLoop& rFrom, const WlcLoop& rTo) {
+    double sum = 0.0;
+    for (const Vec3& r_p : rFrom.mXyz) {
+        double least = std::numeric_limits<double>::infinity();
+        for (std::size_t k = 0; k < rTo.mXyz.size(); ++k) {
+            const Vec3& r_a = rTo.mXyz[k];
+            const Vec3 edge = vec3_sub(rTo.mXyz[(k + 1) % rTo.mXyz.size()], r_a);
+            const double len = vec3_norm_sq(edge);
+            const double t =
+                len > 0.0 ? std::clamp(vec3_dot(vec3_sub(r_p, r_a), edge) / len, 0.0, 1.0) : 0.0;
+            least =
+                std::min(least, vec3_norm_sq(vec3_sub(r_p, vec3_add(r_a, vec3_scale(edge, t)))));
+        }
+        sum += std::sqrt(least);
+    }
+    return sum / static_cast<double>(rFrom.mXyz.size());
+}
+
+class WlcRound {
+public:
+    WlcRound(const Mesh& rMesh, const WrapOptions& rOptions, const ImplicitOptions& rEngine,
+             double Unit, int Rings)
+        : mrMesh(rMesh),
+          mrOptions(rOptions),
+          mrEngine(rEngine),
+          mRings(Rings),
+          mInput(rMesh, kWlcPrefix),
+          mEdit(rMesh, "wrap", SurfaceFaces::AsStored),
+          mTop(build_surface_topology(mEdit.Rings(), mEdit.NumPoints())),
+          mDefects(wlc_defects(rMesh, mEdit, mTop, rOptions, Unit)) {}
+
+    std::int64_t NumDefects() const { return mDefects.mCount; }
+    /// The cells with defects, by their ids in the mesh.
+    std::vector<std::int64_t> Cells() const {
+        std::vector<std::int64_t> out;
+        for (std::size_t f = 0; f < mTop.NumFaces(); ++f)
+            if (mDefects.mFace[f])
+                out.push_back(mEdit.CellOf(mTop.mFaces.mCell[f]));
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+
+    /// How many places the defects make.
+    std::size_t NumPlaces() {
+        if (mPlaces.empty())
+            FindPlaces();
+        return mPlaces.size();
+    }
+
+    /// Rebuild what can be; false when nothing was.
+    bool Run(RepairStepResult& rResult) {
+        if (NumPlaces() == 0)
+            return false;
+        Wrap();
+        // New faces that cross what is there take their place out of the round. When that
+        // leaves none, all are tried as they came: the caller sees whether they are worth
+        // it, and the crossings are places of their own in the next round.
+        RepairStepResult first;
+        for (int attempt = 0; attempt < 3 && AnyLeft(); ++attempt) {
+            RepairStepResult next;
+            const std::vector<std::int64_t> place_of = Build(next);
+            if (Verify(next.mMesh, place_of)) {
+                rResult = std::move(next);
+                return true;
+            }
+            if (attempt == 0)
+                first = std::move(next);
+        }
+        rResult = std::move(first);
+        return rResult.mPointMap.Size() > 0;
+    }
+
+private:
+    bool AnyLeft() const {
+        return std::any_of(mPlaces.begin(), mPlaces.end(),
+                           [](const WlcPlace& rP) { return !rP.mFails; });
+    }
+
+    template <class F>
+    void OverPoints(std::size_t Face, F&& rVisit) const {
+        for (std::int64_t s = mTop.mFaces.mStart[Face]; s < mTop.mFaces.mStart[Face + 1]; ++s)
+            rVisit(wlc_at(mTop.Node(s)));
+    }
+
+    // Take out the faces with defects and their rings, and the pieces of surface that
+    // then hang inside or outside the body; group them into places.
+    void FindPlaces() {
+        const std::size_t nf = mTop.NumFaces();
+        std::vector<std::uint8_t> out = mDefects.mFace;
+        for (int r = 0; r < mRings; ++r) {
+            std::vector<std::uint8_t> near(mEdit.NumPoints(), 0);
+            for (std::size_t f = 0; f < nf; ++f)
+                if (out[f])
+                    OverPoints(f, [&](std::size_t P) { near[P] = 1; });
+            for (std::size_t f = 0; f < nf; ++f) {
+                bool touches = false, open = false;
+                OverPoints(f, [&](std::size_t P) {
+                    touches = touches || near[P];
+                    open = open || mDefects.mOpen[P];
+                });
+                out[f] = out[f] || (touches && !open) ? 1 : 0;
+            }
+        }
+        DropLoosePieces(out);
+        UnionFind<std::size_t> parts(nf);
+        std::vector<std::int64_t> first(mEdit.NumPoints(), -1);
+        for (std::size_t f = 0; f < nf; ++f) {
+            if (!out[f])
+                continue;
+            OverPoints(f, [&](std::size_t P) {
+                if (first[P] < 0)
+                    first[P] = static_cast<std::int64_t>(f);
+                parts.Unite(wlc_at(first[P]), f);
+            });
+        }
+        // Cells that cross belong together.
+        std::vector<std::array<std::int64_t, 2>> by_cell;
+        for (std::size_t f = 0; f < nf; ++f)
+            by_cell.push_back({mEdit.CellOf(mTop.mFaces.mCell[f]), static_cast<std::int64_t>(f)});
+        std::sort(by_cell.begin(), by_cell.end());
+        const auto find = [&](std::int64_t Cell) {
+            const auto it = std::lower_bound(by_cell.begin(), by_cell.end(),
+                                             std::array<std::int64_t, 2>{Cell, -1});
+            return it != by_cell.end() && (*it)[0] == Cell ? (*it)[1] : std::int64_t{-1};
+        };
+        for (const auto& [a, b] : mDefects.mPairs)
+            if (const std::int64_t f = find(a), g = find(b); f >= 0 && g >= 0)
+                parts.Unite(wlc_at(f), wlc_at(g));
+        std::vector<std::int64_t> number(nf, -1);
+        mPlaceOfCell.clear();
+        for (std::size_t f = 0; f < nf; ++f) {
+            if (!out[f])
+                continue;
+            std::int64_t& r_number = number[parts.Find(f)];
+            if (r_number < 0) {
+                r_number = static_cast<std::int64_t>(mPlaces.size());
+                mPlaces.emplace_back();
+            }
+            mPlaces[wlc_at(r_number)].mFaces.push_back(static_cast<std::int64_t>(f));
+            mPlaceOfCell.push_back({mEdit.CellOf(mTop.mFaces.mCell[f]), r_number});
+        }
+        std::sort(mPlaceOfCell.begin(), mPlaceOfCell.end());
+    }
+
+    // The pieces left over that do not have the body on one side and the outside on the
+    // other over most of their area go too, unless they end at a hole that stays open.
+    void DropLoosePieces(std::vector<std::uint8_t>& rOut) {
+        const std::size_t nf = mTop.NumFaces();
+        UnionFind<std::size_t> parts(nf);
+        for (std::size_t e = 0; e < mTop.NumEdges(); ++e) {
+            if (mTop.mEdges.Size(e) != 2)
+                continue;
+            const std::size_t f = wlc_at(mTop.mFaceOf[wlc_at(mTop.Use(e, 0))]);
+            const std::size_t g = wlc_at(mTop.mFaceOf[wlc_at(mTop.Use(e, 1))]);
+            if (!rOut[f] && !rOut[g])
+                parts.Unite(f, g);
+        }
+        std::vector<std::uint8_t> cut(mEdit.NumPoints(), 0);
+        for (std::size_t f = 0; f < nf; ++f)
+            if (rOut[f])
+                OverPoints(f, [&](std::size_t P) { cut[P] = 1; });
+        std::vector<std::uint8_t> touched(nf, 0), open(nf, 0);
+        for (std::size_t f = 0; f < nf; ++f)
+            if (!rOut[f])
+                OverPoints(f, [&](std::size_t P) {
+                    touched[parts.Find(f)] = touched[parts.Find(f)] || cut[P] ? 1 : 0;
+                    open[parts.Find(f)] = open[parts.Find(f)] || mDefects.mOpen[P] ? 1 : 0;
+                });
+        std::vector<std::size_t> faces;
+        std::vector<double> area;
+        std::vector<Vec3> sides;
+        for (std::size_t f = 0; f < nf; ++f) {
+            const std::size_t root = parts.Find(f);
+            if (rOut[f] || !touched[root] || open[root])
+                continue;
+            Vec3 normal{0.0, 0.0, 0.0}, middle{0.0, 0.0, 0.0};
+            const std::int64_t s0 = mTop.mFaces.mStart[f], s1 = mTop.mFaces.mStart[f + 1];
+            const Vec3& r_first = mEdit.Point(mTop.Node(s0));
+            for (std::int64_t s = s0; s < s1; ++s) {
+                middle = vec3_add(middle, mEdit.Point(mTop.Node(s)));
+                normal = vec3_add(
+                    normal, GeometryUtils::TriangleNormal(r_first, mEdit.Point(mTop.Node(s)),
+                                                          mEdit.Point(mTop.Node(mTop.Next(s)))));
+            }
+            middle = vec3_scale(middle, 1.0 / static_cast<double>(s1 - s0));
+            const Vec3 step = vec3_scale(vec3_normalize(normal), kWlcBeside * mrEngine.mCellSize);
+            faces.push_back(f);
+            area.push_back(vec3_norm(normal));
+            sides.push_back(vec3_add(middle, step));
+            sides.push_back(vec3_sub(middle, step));
+        }
+        if (faces.empty())
+            return;
+        const std::vector<double> w = mInput.Windings(sides);
+        std::vector<double> all(nf, 0.0), good(nf, 0.0);
+        for (std::size_t i = 0; i < faces.size(); ++i) {
+            const std::size_t root = parts.Find(faces[i]);
+            all[root] += area[i];
+            if ((w[2 * i] >= mrEngine.mIsovalue) != (w[2 * i + 1] >= mrEngine.mIsovalue))
+                good[root] += area[i];
+        }
+        for (const std::size_t f : faces)
+            if (const std::size_t root = parts.Find(f); 2.0 * good[root] < all[root])
+                rOut[f] = 1;
+    }
+
+    // The place whose faces cell Cell is among; -1 for a cell that stays.
+    std::int64_t PlaceOfCell(std::int64_t Cell) const {
+        const auto it = std::lower_bound(mPlaceOfCell.begin(), mPlaceOfCell.end(),
+                                         std::array<std::int64_t, 2>{Cell, -1});
+        return it != mPlaceOfCell.end() && (*it)[0] == Cell ? (*it)[1] : std::int64_t{-1};
+    }
+
+    // Wrap the input, fine where faces were taken out, and keep what lies there.
+    void Wrap() {
+        const TriangleSoup& r_soup = mInput.Skin().mSoup;
+        std::vector<std::uint8_t> fine(r_soup.NumTriangles(), 0);
+        for (std::size_t t = 0; t < fine.size(); ++t)
+            fine[t] = PlaceOfCell(r_soup.mSourceCell[t]) >= 0 ? 1 : 0;
+        ImplicitOptions engine = mrEngine;
+        engine.pFine = &fine;
+        mWrap = implicit_surface(mInput, engine, kWlcPrefix);
+        if (mWrap.mTris.empty())
+            return;
+        // How far each point is from what stays.
+        TriangleSoup stays;
+        for (std::size_t t = 0; t < fine.size(); ++t)
+            if (!fine[t]) {
+                stays.mCorners.insert(
+                    stays.mCorners.end(),
+                    r_soup.mCorners.begin() + static_cast<std::ptrdiff_t>(3 * t),
+                    r_soup.mCorners.begin() + static_cast<std::ptrdiff_t>(3 * t + 3));
+                stays.mSourceCell.push_back(r_soup.mSourceCell[t]);
+                stays.mVertices.push_back(r_soup.mVertices[t]);
+            }
+        stays.mPoints = r_soup.mPoints;
+        if (stays.NumTriangles() > 0) {
+            const auto near =
+                query_surface_projections(build_distance_query(stays, {}), mWrap.mPoints);
+            std::vector<double> room(mWrap.mPoints.size());
+            for (std::size_t p = 0; p < room.size(); ++p)
+                room[p] = near[p].mDistance - RoomBeside(stays, near[p].mTriangle);
+            Cut(room);
+        }
+        mAtPoint = query_surface_projections(mInput.Query(), mWrap.mPoints);
+        std::vector<Vec3> middle(mWrap.mTris.size(), Vec3{0.0, 0.0, 0.0});
+        for (std::size_t t = 0; t < middle.size(); ++t)
+            for (const std::int64_t v : mWrap.mTris[t])
+                middle[t] = vec3_add(middle[t], vec3_scale(mWrap.mPoints[wlc_at(v)], 1.0 / 3.0));
+        mAtTri = query_closest_points(mInput.Query(), middle);
+        Turn();
+        std::vector<std::uint8_t> use(mWrap.mTris.size(), 0);
+        for (std::size_t t = 0; t < use.size(); ++t)
+            use[t] =
+                PlaceOfCell(mAtTri[t].mSourceCell) >= 0 &&
+                        std::all_of(mWrap.mTris[t].begin(), mWrap.mTris[t].end(),
+                                    [&](std::int64_t V) {
+                                        return PlaceOfCell(mAtPoint[wlc_at(V)].mSourceCell) >= 0;
+                                    })
+                    ? 1
+                    : 0;
+        TakeParts(use);
+    }
+
+    // The wrap faces outwards. Turn it when the input faces inwards.
+    void Turn() {
+        double same = 0.0;
+        for (const WlcTri& r_t : mWrap.mTris) {
+            const Vec3 normal = GeometryUtils::TriangleNormal(mWrap.mPoints[wlc_at(r_t[0])],
+                                                              mWrap.mPoints[wlc_at(r_t[1])],
+                                                              mWrap.mPoints[wlc_at(r_t[2])]);
+            same += vec3_dot(normal, mAtPoint[wlc_at(r_t[0])].mNormal);
+        }
+        if (same < 0.0)
+            for (WlcTri& r_t : mWrap.mTris)
+                std::swap(r_t[1], r_t[2]);
+    }
+
+    // How far new faces keep from a face that stays. Next to long edges it takes more than
+    // a part of a cell: from their ends the strip has to see the jagged border.
+    double RoomBeside(const TriangleSoup& rStays, std::int64_t Triangle) const {
+        const Vec3* p = &rStays.mCorners[3 * wlc_at(Triangle)];
+        const double longest =
+            std::max({vec3_norm(vec3_sub(p[1], p[0])), vec3_norm(vec3_sub(p[2], p[1])),
+                      vec3_norm(vec3_sub(p[0], p[2]))});
+        return std::max(kWlcRoom * mrEngine.mCellSize, kWlcRoomBesideEdge * longest);
+    }
+
+    // Cut the wrap where rRoom, given per point, is 0 and keep what is above: the border
+    // then runs beside the surface that stays instead of in steps along the lattice.
+    // Points close to the cut are taken to lie on it, so that no slivers come out.
+    void Cut(std::vector<double>& rRoom) {
+        for (double& r_room : rRoom)
+            if (std::abs(r_room) < kWlcSnap * mrEngine.mCellSize)
+                r_room = 0.0;
+        std::vector<std::array<std::int64_t, 2>> edges;  // from above to below
+        for (const WlcTri& r_t : mWrap.mTris)
+            for (std::size_t e = 0; e < 3; ++e)
+                if (rRoom[wlc_at(r_t[e])] > 0.0 && rRoom[wlc_at(r_t[(e + 1) % 3])] < 0.0)
+                    edges.push_back({r_t[e], r_t[(e + 1) % 3]});
+        // Each edge has a triangle on both sides, so each crossed one was met this way.
+        std::sort(edges.begin(), edges.end());
+        edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+        const auto base = static_cast<std::int64_t>(mWrap.mPoints.size());
+        for (const auto& [above, below] : edges) {
+            const double t = rRoom[wlc_at(above)] / (rRoom[wlc_at(above)] - rRoom[wlc_at(below)]);
+            mWrap.mPoints.push_back(vec3_add(vec3_scale(mWrap.mPoints[wlc_at(above)], 1.0 - t),
+                                             vec3_scale(mWrap.mPoints[wlc_at(below)], t)));
+        }
+        const auto on = [&](std::int64_t Above, std::int64_t Below) {
+            return base + (std::lower_bound(edges.begin(), edges.end(),
+                                            std::array<std::int64_t, 2>{Above, Below}) -
+                           edges.begin());
+        };
+        std::vector<WlcTri> tris;
+        for (const WlcTri& r_t : mWrap.mTris) {
+            std::vector<std::int64_t> ring;
+            bool above = false;
+            for (std::size_t e = 0; e < 3; ++e) {
+                const std::int64_t a = r_t[e], b = r_t[(e + 1) % 3];
+                const double ra = rRoom[wlc_at(a)], rb = rRoom[wlc_at(b)];
+                above = above || ra > 0.0;
+                if (ra >= 0.0)
+                    ring.push_back(a);
+                if (ra > 0.0 && rb < 0.0)
+                    ring.push_back(on(a, b));
+                else if (ra < 0.0 && rb > 0.0)
+                    ring.push_back(on(b, a));
+            }
+            if (!above)
+                continue;
+            for (std::size_t k = 2; k < ring.size(); ++k)
+                tris.push_back({ring[0], ring[k - 1], ring[k]});
+        }
+        mWrap.mTris = std::move(tris);
+    }
+
+    // Sort the usable triangles of the wrap into places, places that share a part of it
+    // becoming one, and find its borders and those of the kept surface.
+    void TakeParts(std::vector<std::uint8_t>& rUse) {
+        const auto topology = [&] {
+            SurfaceRings rings;
+            for (std::size_t t = 0; t < rUse.size(); ++t) {
+                if (!rUse[t])
+                    continue;
+                rings.mNodes.insert(rings.mNodes.end(), mWrap.mTris[t].begin(),
+                                    mWrap.mTris[t].end());
+                rings.mStart.push_back(static_cast<std::int64_t>(rings.mNodes.size()));
+                rings.mCell.push_back(static_cast<std::int64_t>(t));
+            }
+            return build_surface_topology(rings, mWrap.mPoints.size());
+        };
+        SurfaceTopology top = topology();
+        // Where parts touch at a point only, wear them away.
+        while (std::any_of(top.mNumFans.begin(), top.mNumFans.end(),
+                           [](std::int64_t N) { return N > 1; })) {
+            for (std::size_t t = 0; t < rUse.size(); ++t)
+                if (rUse[t] &&
+                    std::any_of(mWrap.mTris[t].begin(), mWrap.mTris[t].end(),
+                                [&](std::int64_t V) { return top.mNumFans[wlc_at(V)] > 1; }))
+                    rUse[t] = 0;
+            top = topology();
+        }
+        UnionFind<std::size_t> joined(mPlaces.size());
+        std::vector<std::int64_t> part_place(top.mComponents.size(), -1);
+        for (std::size_t f = 0; f < top.NumFaces(); ++f) {
+            const std::int64_t place = PlaceOfCell(mAtTri[wlc_at(top.mFaces.mCell[f])].mSourceCell);
+            std::int64_t& r_place = part_place[wlc_at(top.mComponentOf[f])];
+            if (r_place < 0)
+                r_place = place;
+            joined.Unite(wlc_at(r_place), wlc_at(place));
+        }
+        std::vector<WlcPlace> places;
+        std::vector<std::int64_t> number(mPlaces.size(), -1);
+        for (std::size_t p = 0; p < mPlaces.size(); ++p) {
+            std::int64_t& r_number = number[joined.Find(p)];
+            if (r_number < 0) {
+                r_number = static_cast<std::int64_t>(places.size());
+                places.emplace_back();
+            }
+            auto& r_faces = places[wlc_at(r_number)].mFaces;
+            r_faces.insert(r_faces.end(), mPlaces[p].mFaces.begin(), mPlaces[p].mFaces.end());
+        }
+        mPlaces = std::move(places);
+        for (std::int64_t& r_place : part_place)
+            r_place = number[joined.Find(wlc_at(r_place))];
+        for (std::size_t f = 0; f < top.NumFaces(); ++f)
+            mPlaces[wlc_at(part_place[wlc_at(top.mComponentOf[f])])].mTris.push_back(
+                top.mFaces.mCell[f]);
+        mTriPart.assign(mWrap.mTris.size(), -1);
+        for (std::size_t f = 0; f < top.NumFaces(); ++f)
+            mTriPart[wlc_at(top.mFaces.mCell[f])] = top.mComponentOf[f];
+        for (const BoundaryLoop& r_loop : trace_boundary_loops(top).mSimple) {
+            WlcLoop loop;
+            loop.mPoints = r_loop.mPoints;
+            for (const std::int64_t v : loop.mPoints)
+                loop.mXyz.push_back(mWrap.mPoints[wlc_at(v)]);
+            loop.mPart = top.mComponentOf[wlc_at(top.mFaceOf[wlc_at(r_loop.mSlots[0])])];
+            mPlaces[wlc_at(part_place[wlc_at(loop.mPart)])].mNew.push_back(std::move(loop));
+        }
+    }
+
+    void Fail(WlcPlace& rPlace) {
+        rPlace.mFails = true;
+        mStuck = true;
+    }
+
+    // The borders the kept surface has once the places not failed are taken out.
+    void FindKeptLoops(const SurfaceEdit& rEdit) {
+        for (WlcPlace& r_place : mPlaces)
+            r_place.mKept.clear();
+        std::vector<std::int64_t> place_at(rEdit.NumPoints(), -1);
+        for (std::size_t p = 0; p < mPlaces.size(); ++p)
+            if (!mPlaces[p].mFails)
+                for (const std::int64_t f : mPlaces[p].mFaces)
+                    OverPoints(wlc_at(f),
+                               [&](std::size_t P) { place_at[P] = static_cast<std::int64_t>(p); });
+        const SurfaceTopology top = build_surface_topology(rEdit.Rings(), rEdit.NumPoints());
+        for (const BoundaryLoop& r_loop : trace_boundary_loops(top).mSimple) {
+            WlcLoop loop;
+            loop.mPoints = r_loop.mPoints;
+            std::int64_t place = -1;
+            for (const std::int64_t v : loop.mPoints) {
+                loop.mXyz.push_back(rEdit.Point(v));
+                place = std::max(place, place_at[wlc_at(v)]);
+            }
+            if (place < 0)
+                continue;
+            if (std::any_of(loop.mPoints.begin(), loop.mPoints.end(),
+                            [&](std::int64_t V) { return mDefects.mOpen[wlc_at(V)]; })) {
+                // It opened into a hole that stays.
+                Fail(mPlaces[wlc_at(place)]);
+                continue;
+            }
+            mPlaces[wlc_at(place)].mKept.push_back(std::move(loop));
+        }
+    }
+
+    // The new part's border for each border of the kept surface; what has none stays a
+    // hole for fill_holes. Parts that reach no border are left out.
+    std::vector<std::array<std::size_t, 2>> Match(WlcPlace& rPlace) const {
+        std::vector<std::pair<double, std::array<std::size_t, 2>>> costs;
+        for (std::size_t k = 0; k < rPlace.mKept.size(); ++k)
+            for (std::size_t n = 0; n < rPlace.mNew.size(); ++n)
+                costs.push_back({wlc_distance(rPlace.mNew[n], rPlace.mKept[k]) +
+                                     wlc_distance(rPlace.mKept[k], rPlace.mNew[n]),
+                                 {k, n}});
+        std::sort(costs.begin(), costs.end());
+        std::vector<std::uint8_t> kept(rPlace.mKept.size(), 0), made(rPlace.mNew.size(), 0);
+        std::vector<std::array<std::size_t, 2>> out;
+        for (const auto& [cost, pair] : costs) {
+            if (kept[pair[0]] || made[pair[1]])
+                continue;
+            kept[pair[0]] = made[pair[1]] = 1;
+            out.push_back(pair);
+        }
+        return out;
+    }
+
+    /// Returns the place of every new cell, in order.
+    std::vector<std::int64_t> Build(RepairStepResult& rResult) {
+        mStuck = false;
+        SurfaceEdit edit = mEdit;
+        for (const WlcPlace& r_place : mPlaces)
+            if (!r_place.mFails)
+                for (const std::int64_t f : r_place.mFaces)
+                    edit.Drop(mTop.mFaces.mCell[wlc_at(f)]);
+        FindKeptLoops(edit);
+        std::vector<std::int64_t> place_of;
+        std::vector<std::int64_t> id(mWrap.mPoints.size(), -1);
+        const auto point = [&](std::int64_t V) {
+            std::int64_t& r_id = id[wlc_at(V)];
+            if (r_id < 0)
+                r_id = edit.AddPoint(mWrap.mPoints[wlc_at(V)], SourcesOf(V));
+            return r_id;
+        };
+        for (std::size_t p = 0; p < mPlaces.size(); ++p) {
+            WlcPlace& r_place = mPlaces[p];
+            if (r_place.mFails)
+                continue;
+            const std::vector<std::array<std::size_t, 2>> pairs = Match(r_place);
+            std::vector<std::int64_t> parts;
+            for (const auto& r_pair : pairs)
+                parts.push_back(r_place.mNew[r_pair[1]].mPart);
+            const auto loose = [&](std::int64_t Part) {
+                return std::find(parts.begin(), parts.end(), Part) == parts.end() &&
+                       std::any_of(r_place.mNew.begin(), r_place.mNew.end(),
+                                   [&](const WlcLoop& rL) { return rL.mPart == Part; });
+            };
+            for (const std::int64_t t : r_place.mTris) {
+                if (loose(mTriPart[wlc_at(t)]))
+                    continue;
+                const WlcTri& r_t = mWrap.mTris[wlc_at(t)];
+                edit.AddTriangle(point(r_t[0]), point(r_t[1]), point(r_t[2]), -1,
+                                 mAtTri[wlc_at(t)].mSourceCell);
+                place_of.push_back(static_cast<std::int64_t>(p));
+            }
+            for (const auto& [k, n] : pairs) {
+                const WlcLoop &r_kept = r_place.mKept[k], &r_new = r_place.mNew[n];
+                const auto strip = loop_strip(r_kept.mXyz, r_new.mXyz);
+                if (strip.empty())
+                    Fail(r_place);
+                const auto num_kept = static_cast<std::int64_t>(r_kept.mPoints.size());
+                for (const WlcTri& r_t : strip) {
+                    WlcTri tri{};
+                    std::int64_t donor = -1;
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        const std::int64_t v = r_t[c];
+                        const bool kept = v < num_kept;
+                        const std::int64_t q =
+                            kept ? r_kept.mPoints[wlc_at(v)] : r_new.mPoints[wlc_at(v - num_kept)];
+                        tri[c] = kept ? q : point(q);
+                        if (!kept)
+                            donor = mAtPoint[wlc_at(q)].mSourceCell;
+                    }
+                    edit.AddTriangle(tri[0], tri[1], tri[2], -1, donor);
+                    place_of.push_back(static_cast<std::int64_t>(p));
+                }
+            }
+        }
+        SurfaceEmitOptions emit;
+        emit.mDropOrphans = true;
+        emit.mDonorData = mrOptions.mTransferData;
+        edit.Emit(emit, rResult);
+        return place_of;
+    }
+
+    // The corners of the input triangle a point of the wrap is nearest to.
+    SurfaceEdit::Sources SourcesOf(std::int64_t V) const {
+        const std::size_t t = wlc_at(mAtPoint[wlc_at(V)].mTriangle);
+        const TriangleSoup& r_soup = mInput.Skin().mSoup;
+        const Vec3* p_corner = &r_soup.mCorners[3 * t];
+        const std::array<double, 3> w = GeometryUtils::TriangleWeights(
+            mAtPoint[wlc_at(V)].mPoint, p_corner[0], p_corner[1], p_corner[2]);
+        SurfaceEdit::Sources out;
+        for (std::size_t k = 0; k < 3; ++k)
+            if (w[k] > 0.0)
+                out.emplace_back(r_soup.mVertices[t][k], w[k]);
+        return out;
+    }
+
+    /// Marks the places whose new faces cross or overlap others; whether there are none.
+    bool Verify(const Mesh& rNext, const std::vector<std::int64_t>& rPlaceOf) {
+        std::int64_t base = 0;
+        for (const auto cb : rNext.CellRange())
+            base += static_cast<std::int64_t>(cb.NumCells());
+        base -= static_cast<std::int64_t>(rPlaceOf.size());
+        bool good = !mStuck;
+        const auto fail = [&](std::int64_t Cell) {
+            if (Cell < base)
+                return;
+            WlcPlace& r_place = mPlaces[wlc_at(rPlaceOf[wlc_at(Cell - base)])];
+            r_place.mFails = true;
+            good = false;
+        };
+        for (const auto& [a, b] : intersecting_surface_cells(rNext)) {
+            fail(a);
+            fail(b);
+        }
+        const SurfaceEdit edit(rNext, "wrap", SurfaceFaces::AsStored);
+        const SurfaceTopology top = build_surface_topology(edit.Rings(), edit.NumPoints());
+        for (std::size_t e = 0; e < top.NumEdges(); ++e)
+            if (top.mEdges.Size(e) > 2 || top.IsInconsistent(e))
+                for (std::size_t k = 0; k < top.mEdges.Size(e); ++k)
+                    fail(edit.CellOf(top.mFaces.mCell[wlc_at(top.mFaceOf[wlc_at(top.Use(e, k))])]));
+        return good;
+    }
+
+    const Mesh& mrMesh;
+    const WrapOptions& mrOptions;
+    const ImplicitOptions& mrEngine;
+    int mRings;
+    ImplicitInput mInput;
+    SurfaceEdit mEdit;
+    SurfaceTopology mTop;
+    WlcDefects mDefects;
+    std::vector<WlcPlace> mPlaces;
+    std::vector<std::array<std::int64_t, 2>> mPlaceOfCell;  // cell, place; ascending
+    bool mStuck = false;  // a place failed while the round was built
+    ImplicitSurface mWrap;
+    std::vector<SurfaceProjection> mAtPoint;  // per point of the wrap
+    std::vector<ClosestPointHit> mAtTri;      // per triangle of the wrap
+    std::vector<std::int64_t> mTriPart;       // per triangle: its part of the wrap
+};
+
+}  // namespace
+
+WrapResult wrap_local(const Mesh& rMesh, const WrapOptions& rOptions,
+                      const ImplicitOptions& rEngine) {
+    constexpr std::size_t most_listed = 100;
+    const double unit = rOptions.mRelative ? rEngine.mCellSize / rOptions.mCellSize : 1.0;
+    FillHolesOptions fill;
+    fill.mMaxHoleEdges = kWlcMaxHoleEdges;
+    fill.mMaxHoleSize = rOptions.mMaxHoleSize * unit;
+    fill.mRelative = false;
+    fill.mFillStyle = RepairFillStyle::Flat;
+    fill.mKeepBoundaries = rOptions.mKeepBoundaries;
+
+    WrapResult out;
+    RepairChain chain(rMesh);
+    std::int64_t before = -1, places = 0, iterations = 0, left = 0;
+    std::size_t places_left = 0;
+    std::vector<std::int64_t> cells_left;
+    for (int round = 0, failures = 0;; ++round) {
+        WlcRound attempt(chain.Current(), rOptions, rEngine, unit, rOptions.mRings + failures);
+        left = attempt.NumDefects();
+        cells_left = attempt.Cells();
+        places_left = attempt.NumPlaces();
+        if (before < 0) {
+            before = left;
+            places = static_cast<std::int64_t>(places_left);
+        }
+        if (left == 0 || round == kWlcRounds || failures == kWlcFailures)
+            break;
+        ++iterations;
+        ++failures;  // unless it turns out well
+        RepairStepResult next;
+        if (!attempt.Run(next))
+            continue;
+        // On a chain of its own, so that a round that does not help leaves nothing.
+        RepairChain trial(chain.Current());
+        trial.Take(std::move(next));
+        trial.Take(fill_holes_from_rim(trial.Current(), fill, rOptions.mTransferData));
+        if (WlcRound(trial.Current(), rOptions, rEngine, unit, 0).NumDefects() >= left)
+            continue;
+        --failures;
+        RepairStepResult step;
+        trial.Finish(step, false);
+        chain.Take(std::move(step.mMesh), step.mPointMap, step.mCellMaps);
+    }
+    out.mSkipped = SurfaceEdit(rMesh, "wrap", SurfaceFaces::AsStored).PassedThrough();
+    out.mUnchanged = !chain.HasChanged();
+    chain.Finish(out, false);
+
+    std::int64_t removed = 0, cells = 0, points_kept = 0;
+    for (const NDArray& r_map : out.mCellMaps)
+        for (std::size_t c = 0; c < r_map.Size(); ++c) {
+            ++cells;
+            removed += r_map.As<std::int64_t>()[c] < 0 ? 1 : 0;
+        }
+    for (std::size_t p = 0; p < out.mPointMap.Size(); ++p)
+        points_kept += out.mPointMap.As<std::int64_t>()[p] >= 0 ? 1 : 0;
+    std::int64_t cells_out = 0;
+    for (const auto cb : out.mMesh.CellRange())
+        cells_out += static_cast<std::int64_t>(cb.NumCells());
+    out.mCounts = {
+        {"num_places", places},
+        {"num_places_left", static_cast<std::int64_t>(places_left)},
+        {"num_faces_removed", removed},
+        {"num_faces_added", cells_out - (cells - removed)},
+        {"num_points_added", static_cast<std::int64_t>(out.mMesh.NumPoints()) - points_kept},
+        {"num_defects_before", before},
+        {"num_defects_after", left},
+        {"iterations", iterations}};
+    out.mDefectsRemain = left > 0;
+    if (left > 0) {
+        out.mSkipped.push_back(
+            {std::to_string(places_left) + (places_left == 1 ? " place" : " places"),
+             "the new part did not fit the surface round it; more rings, another cell_size, or "
+             "a wrap of the whole surface can help"});
+        cells_left.resize(std::min(cells_left.size(), most_listed));
+        out.mExamples.push_back({"remaining_cells", 1, std::move(cells_left)});
+    }
+    return out;
+}
+
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/wrap_local.cpp =====
 // ===== begin src/cpp/src/detail/xdmf_common.cpp =====
@@ -291234,168 +292440,6 @@ using detail::SurfaceTopology;
 using detail::Vec3;
 using FhEdge = std::pair<std::int64_t, std::int64_t>;  // sorted
 
-// A simple loop: edge k runs from mPoints[k] to the next one, against the face
-// that owns the topology slot mSlots[k].
-struct FhLoop {
-    std::vector<std::int64_t> mPoints;
-    std::vector<std::int64_t> mSlots;
-};
-
-struct FhLoops {
-    std::vector<FhLoop> mSimple;
-    std::int64_t mBroken = 0;  // walks that do not close
-};
-
-FhLoops fh_trace(const SurfaceTopology& rTop) {
-    constexpr std::int64_t none = -1, several = -2;
-    // Per fan, the boundary edge a loop leaves its vertex by: the one the fan's
-    // face runs toward the vertex.
-    std::vector<std::int64_t> leaves(rTop.mFanNode.size(), none);
-    std::vector<std::int64_t> enters(rTop.mFanNode.size(), none);
-    std::vector<std::int64_t> boundary;
-    for (std::size_t e = 0; e < rTop.NumEdges(); ++e)
-        if (rTop.mEdges.Size(e) == 1)
-            boundary.push_back(rTop.Use(e, 0));
-    std::sort(boundary.begin(), boundary.end());
-    const auto note = [&](std::int64_t& rSlot, std::int64_t Value) {
-        rSlot = rSlot == none ? Value : several;
-    };
-    const auto fan = [&](std::int64_t Slot) {
-        return static_cast<std::size_t>(rTop.mFanOf[static_cast<std::size_t>(Slot)]);
-    };
-    for (const std::int64_t s : boundary) {
-        note(leaves[fan(rTop.Next(s))], s);
-        note(enters[fan(s)], s);
-    }
-    FhLoops out;
-    std::vector<std::uint8_t> visited(rTop.mFaceOf.size(), 0);
-    for (const std::int64_t start : boundary) {
-        if (visited[static_cast<std::size_t>(start)])
-            continue;
-        // The walk: from the end of `start`'s face edge to its beginning, on
-        // through the fan there.
-        std::vector<std::int64_t> walk;
-        std::int64_t s = start;
-        bool closed = true;
-        while (true) {
-            if (visited[static_cast<std::size_t>(s)]) {
-                closed = s == start;
-                break;
-            }
-            visited[static_cast<std::size_t>(s)] = 1;
-            walk.push_back(s);
-            const std::size_t f = fan(s);
-            if (enters[f] != s || leaves[f] < 0) {
-                closed = false;
-                break;
-            }
-            s = leaves[f];
-        }
-        if (!closed) {
-            ++out.mBroken;
-            continue;
-        }
-        // Cut the walk where it meets a point again.
-        std::map<std::int64_t, std::size_t> at;
-        FhLoop open;
-        for (const std::int64_t slot : walk) {
-            const std::int64_t from = rTop.Node(rTop.Next(slot)), to = rTop.Node(slot);
-            at[from] = open.mPoints.size();
-            open.mPoints.push_back(from);
-            open.mSlots.push_back(slot);
-            const auto it = at.find(to);
-            if (it == at.end())
-                continue;
-            const auto first = static_cast<std::ptrdiff_t>(it->second);
-            FhLoop loop;
-            loop.mPoints.assign(open.mPoints.begin() + first, open.mPoints.end());
-            loop.mSlots.assign(open.mSlots.begin() + first, open.mSlots.end());
-            for (const std::int64_t v : loop.mPoints)
-                at.erase(v);
-            open.mPoints.resize(static_cast<std::size_t>(first));
-            open.mSlots.resize(static_cast<std::size_t>(first));
-            out.mSimple.push_back(std::move(loop));
-        }
-    }
-    return out;
-}
-
-// The edges and points of the regions whose holes stay open.
-struct FhKept {
-    std::set<FhEdge> mEdges;
-    std::vector<std::vector<std::int64_t>> mPointSets;  // sorted
-};
-
-FhKept fh_kept(const Mesh& rMesh, const std::vector<std::string>& rNames) {
-    FhKept out;
-    if (rNames.empty())
-        return out;
-    std::vector<std::int64_t> base{0};
-    for (const auto cb : rMesh.CellRange())
-        base.push_back(base.back() + static_cast<std::int64_t>(cb.NumCells()));
-    const auto row_of = [&](std::int64_t Cell) {
-        const auto b = static_cast<std::size_t>(std::upper_bound(base.begin(), base.end(), Cell) -
-                                                base.begin() - 1);
-        const auto cb = rMesh.Cells(b);
-        const auto c = static_cast<std::size_t>(Cell - base[b]);
-        std::vector<std::int64_t> row;
-        if (cb.IsPolyhedron())
-            return row;
-        const std::size_t n = cb.IsRagged() ? cb.RowSize(c) : cb.NodesPerCell();
-        for (std::size_t k = 0; k < n; ++k)
-            row.push_back(cb.IsRagged() ? cb.Row(c)[k] : detail::read_int(cb.Conn(), c * n + k));
-        return row;
-    };
-    for (const std::string& r_name : rNames) {
-        bool found = false;
-        for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
-            const Region& r = rMesh.Region(i);
-            if (r.mName != r_name)
-                continue;
-            found = true;
-            const std::int64_t* p = r.Entries();
-            if (r.mKind == RegionKind::Point) {
-                out.mPointSets.emplace_back(p, p + r.NumEntries());
-                continue;
-            }
-            for (std::size_t k = 0; k < r.NumEntries(); ++k) {
-                const std::int64_t cell = p[k * r.Stride()];
-                if (cell < 0 || cell >= base.back())
-                    continue;
-                const std::vector<std::int64_t> row = row_of(cell);
-                if (r.mKind == RegionKind::Side) {
-                    const std::int64_t f = p[2 * k + 1];
-                    if (row.size() > 2 && f >= 0 && static_cast<std::size_t>(f) < row.size()) {
-                        const auto a = row[static_cast<std::size_t>(f)];
-                        const auto b = row[(static_cast<std::size_t>(f) + 1) % row.size()];
-                        out.mEdges.insert(std::minmax(a, b));
-                    }
-                } else if (row.size() == 2) {
-                    out.mEdges.insert(std::minmax(row[0], row[1]));
-                }
-            }
-        }
-        if (!found)
-            throw std::invalid_argument("meshio++: fill_holes: keep_boundaries names '" + r_name +
-                                        "', which is no region of the mesh");
-    }
-    return out;
-}
-
-bool fh_is_kept(const FhKept& rKept, const FhLoop& rLoop) {
-    const std::size_t n = rLoop.mPoints.size();
-    if (!rKept.mEdges.empty())
-        for (std::size_t k = 0; k < n; ++k)
-            if (rKept.mEdges.count(std::minmax(rLoop.mPoints[k], rLoop.mPoints[(k + 1) % n])))
-                return true;
-    for (const auto& r_set : rKept.mPointSets)
-        if (std::all_of(rLoop.mPoints.begin(), rLoop.mPoints.end(), [&](std::int64_t V) {
-                return std::binary_search(r_set.begin(), r_set.end(), V);
-            }))
-            return true;
-    return false;
-}
-
 // Whether every point lies on one line, to 1e-12 of its length.
 bool fh_has_no_width(const std::vector<Vec3>& rLoop, double Diagonal) {
     std::size_t far = 0;
@@ -291440,7 +292484,7 @@ std::int64_t fh_apex(const SurfaceTopology& rTop, const detail::SurfaceEdit& rEd
 // Per patch triangle the input cell its integer data comes from: that of the face
 // across its longest rim edge, else that of the nearest triangle with one.
 std::vector<std::int64_t> fh_donors(const detail::SurfaceEdit& rEdit, const SurfaceTopology& rTop,
-                                    const FhLoop& rLoop,
+                                    const detail::BoundaryLoop& rLoop,
                                     const std::vector<std::array<std::int64_t, 3>>& rTriangles) {
     const std::size_t n = rLoop.mPoints.size();
     std::map<FhEdge, std::int64_t> rim;  // directed, as the patch walks it
@@ -291490,16 +292534,22 @@ void fh_skip(RepairStepResult& rResult, std::int64_t Count, const char* pReason)
 }  // namespace
 
 RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions) {
+    return detail::fill_holes_from_rim(rMesh, rOptions, false);
+}
+
+RepairStepResult detail::fill_holes_from_rim(const Mesh& rMesh, const FillHolesOptions& rOptions,
+                                             bool DonorData) {
     if (std::isnan(rOptions.mMaxHoleSize))
         throw std::invalid_argument("meshio++: fill_holes: max_hole_size must not be NaN");
     if (!std::isfinite(rOptions.mDensity) || rOptions.mDensity <= 0.0 || rOptions.mDensity > 100.0)
         throw std::invalid_argument("meshio++: fill_holes: density must be in (0, 100]");
     detail::SurfaceEdit edit(rMesh, "fill_holes", detail::SurfaceFaces::AsStored);
-    const FhKept kept = fh_kept(rMesh, rOptions.mKeepBoundaries);
+    const detail::KeptBoundaries kept =
+        detail::kept_boundaries(rMesh, rOptions.mKeepBoundaries, "fill_holes");
     RepairStepResult out;
     out.mSkipped = edit.PassedThrough();
     const SurfaceTopology top = detail::build_surface_topology(edit.Rings(), edit.NumPoints());
-    const FhLoops loops = fh_trace(top);
+    const detail::BoundaryLoops loops = detail::trace_boundary_loops(top);
     std::int64_t boundary_before = 0;
     for (std::size_t e = 0; e < top.NumEdges(); ++e)
         boundary_before += top.mEdges.Size(e) == 1 ? 1 : 0;
@@ -291508,13 +292558,13 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
     const double size_limit =
         rOptions.mRelative ? rOptions.mMaxHoleSize * edit.Diagonal() : rOptions.mMaxHoleSize;
     std::int64_t too_long = 0, too_wide = 0, on_kept = 0, no_width = 0, flap = 0;
-    std::vector<const FhLoop*> fill;
-    for (const FhLoop& r_loop : loops.mSimple) {
+    std::vector<const detail::BoundaryLoop*> fill;
+    for (const detail::BoundaryLoop& r_loop : loops.mSimple) {
         std::vector<Vec3> xyz;
         xyz.reserve(r_loop.mPoints.size());
         for (const std::int64_t v : r_loop.mPoints)
             xyz.push_back(edit.Point(v));
-        if (fh_is_kept(kept, r_loop)) {
+        if (detail::is_kept_boundary(kept, r_loop)) {
             ++on_kept;
         } else if (rOptions.mMaxHoleEdges > 0 &&
                    static_cast<std::int64_t>(r_loop.mPoints.size()) > rOptions.mMaxHoleEdges) {
@@ -291537,7 +292587,7 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
     // --- the surroundings of every rim point ---------------------------------------
     std::vector<std::int64_t> rim_slot(edit.NumPoints(), -1);
     std::vector<std::vector<std::int64_t>> ring;
-    for (const FhLoop* p_loop : fill)
+    for (const detail::BoundaryLoop* p_loop : fill)
         for (const std::int64_t v : p_loop->mPoints)
             if (rim_slot[static_cast<std::size_t>(v)] < 0) {
                 rim_slot[static_cast<std::size_t>(v)] = static_cast<std::int64_t>(ring.size());
@@ -291562,7 +292612,7 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
 
     // --- the patches ------------------------------------------------------------------
     std::int64_t faces_added = 0, fans_instead = 0;
-    for (const FhLoop* p_loop : fill) {
+    for (const detail::BoundaryLoop* p_loop : fill) {
         const std::vector<std::int64_t>& r_loop = p_loop->mPoints;
         const std::size_t n = r_loop.size();
         std::vector<std::array<std::int64_t, 3>> triangles;
@@ -291635,7 +292685,7 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
     }
 
     std::int64_t boundary_after = boundary_before;
-    for (const FhLoop* p_loop : fill)
+    for (const detail::BoundaryLoop* p_loop : fill)
         boundary_after -= static_cast<std::int64_t>(p_loop->mPoints.size());
     const auto filled = static_cast<std::int64_t>(fill.size());
     const std::int64_t all = static_cast<std::int64_t>(loops.mSimple.size()) + loops.mBroken;
@@ -291666,6 +292716,7 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
     }
     detail::SurfaceEmitOptions emit;
     emit.mFillValue = rOptions.mFillValue;
+    emit.mDonorData = DonorData;
     emit.mRecordParentIds = rOptions.mRecordParentIds;
     emit.mRegionForNewCells = rOptions.mRegionForNewCells;
     edit.Emit(emit, out);
@@ -346668,6 +347719,89 @@ RepairLadderStep rld_step(detail::RepairChain& rChain, const std::string& rName,
     return step;
 }
 
+void rld_check_fallback(const Mesh& rMesh, const RepairLadderOptions& rOptions) {
+    if (rOptions.mFallback != RepairFallback::Full)
+        return;
+    if (!rOptions.mFillHoles.mKeepBoundaries.empty())
+        throw std::invalid_argument(
+            "meshio++: repair: fallback full makes a closed surface, so it cannot go with "
+            "keep_boundaries: use fallback local");
+    for (const auto cb : rMesh.CellRange())
+        if (cb.NumCells() > 0 && cell_type_dimension(cell_type_from_name(cb.Type())) != 2)
+            throw std::invalid_argument(
+                std::string("meshio++: repair: fallback full would drop the cells of type ")
+                    .append(cb.Type())
+                    .append(": use fallback local"));
+}
+
+// No cell or point of a full wrap is one of the input's.
+void rld_forget_origin(const Mesh& rFrom, WrapResult& rResult) {
+    const auto none = [](std::size_t N) {
+        NDArray a(DType::Int64, {N});
+        std::fill_n(a.As<std::int64_t>(), N, std::int64_t{-1});
+        return a;
+    };
+    rResult.mPointMap = none(rFrom.NumPoints());
+    for (const auto cb : rFrom.CellRange())
+        rResult.mCellMaps.push_back(none(cb.NumCells()));
+    if (!rFrom.HasPointData(kRepairSourcePointName))
+        return;
+    rResult.mMesh.AddPointData(kRepairSourcePointName, none(rResult.mMesh.NumPoints()));
+    std::vector<NDArray> blocks;
+    for (const auto cb : rResult.mMesh.CellRange())
+        blocks.push_back(none(cb.NumCells()));
+    rResult.mMesh.AddCellData(kRepairParentCellName, std::move(blocks));
+}
+
+// Wrap what is left, and mend the needles and caps of that when the steps do so.
+void rld_fallback(detail::RepairChain& rChain, const std::vector<std::string>& rSteps,
+                  const RepairLadderOptions& rOptions, std::int64_t Defects,
+                  RepairLadderResult& rResult) {
+    const Mesh& r_in = rChain.Current();
+    WrapOptions o = rOptions.mWrap;
+    o.mLocal = rOptions.mFallback == RepairFallback::Local;
+    o.mTransferData = true;
+    o.mKeepBoundaries = rOptions.mFillHoles.mKeepBoundaries;
+    o.mMaxHoleSize = rOptions.mFillHoles.mMaxHoleSize;
+    if (rOptions.mFillHoles.mRelative != o.mRelative) {
+        const double diagonal =
+            detail::SurfaceEdit(r_in, "repair", detail::SurfaceFaces::AsStored).Diagonal();
+        if (diagonal > 0.0)
+            o.mMaxHoleSize = o.mRelative ? o.mMaxHoleSize / diagonal : o.mMaxHoleSize * diagonal;
+    }
+    detail::RepairChain trial(r_in);
+    const auto log = [&](const char* pName, const RepairStepReport& rReport) {
+        RepairLadderStep step;
+        static_cast<RepairStepReport&>(step) = rReport;
+        step.mRound = rResult.mRounds;
+        step.mName = pName;
+        rResult.mSteps.push_back(std::move(step));
+    };
+    WrapResult wrapped = wrap(r_in, o);
+    log("wrap", wrapped);
+    const std::size_t at = rResult.mSteps.size() - 1;
+    const auto back = [&](const std::string& rWhy) {
+        rResult.mSteps[at].mWarnings.push_back("the wrap was taken back: " + rWhy);
+    };
+    if (wrapped.mMesh.NumPoints() == 0)
+        return back("the surface encloses nothing");
+    if (!o.mLocal)
+        rld_forget_origin(r_in, wrapped);
+    trial.Take(std::move(wrapped));
+    if (!trial.HasChanged())
+        return;
+    if (std::find(rSteps.begin(), rSteps.end(), "remove_degenerate_faces") != rSteps.end())
+        log("remove_degenerate_faces", rld_step(trial, "remove_degenerate_faces", rOptions));
+    DiagnoseReport report = rld_diagnose(trial.Current(), rOptions);
+    if (const std::int64_t left = rld_defects(report); left >= Defects)
+        return back("it left " + std::to_string(left) + " defects where there were " +
+                    std::to_string(Defects));
+    RepairStepResult done;
+    trial.Finish(done, false);
+    rChain.Take(std::move(done.mMesh), done.mPointMap, done.mCellMaps);
+    rResult.mAfter = std::move(report);
+}
+
 }  // namespace
 
 std::vector<std::string> repair_ladder_default_steps(const RepairLadderOptions& rOptions) {
@@ -346700,6 +347834,7 @@ RepairLadderResult repair_ladder(const Mesh& rMesh, const RepairLadderOptions& r
                                             .append("'; the steps are ")
                                             .append(names));
         }
+    rld_check_fallback(rMesh, rOptions);
     RepairLadderResult out;
     out.mBefore = rld_diagnose(rMesh, rOptions);
     std::int64_t defects = rld_defects(out.mBefore);
@@ -346741,6 +347876,8 @@ RepairLadderResult repair_ladder(const Mesh& rMesh, const RepairLadderOptions& r
         if (!fewer || defects == 0)
             break;
     }
+    if (rOptions.mFallback != RepairFallback::None && defects > 0)
+        rld_fallback(chain, steps, rOptions, defects, out);
     out.mFullyRepaired = out.mAfter.mVerdict == DiagnoseVerdict::Clean;
     RepairStepResult last;
     chain.Finish(last, rOptions.mRecordParentIds);
@@ -346873,41 +348010,7 @@ constexpr std::size_t kRsiMaxListed = 100;
 /// into what is next to them, and each further one a wider ring too.
 constexpr int kRsiMaxFailures = 3;
 
-using RsiPairs = std::vector<std::array<std::int64_t, 2>>;
-
-// The intersecting pairs of the surface cells, by their global ids.
-RsiPairs rsi_pairs(const Mesh& rMesh) {
-    FindIntersectionsOptions o;
-    o.mAttachFlags = false;
-    o.mSegments = false;
-    std::vector<std::vector<std::int64_t>> keep;
-    std::vector<std::int64_t> cell_of;
-    std::int64_t id = 0;
-    bool all = true;
-    for (const auto cb : rMesh.CellRange()) {
-        const bool surface =
-            !cb.IsPolyhedron() && (cb.Type().starts_with("polygon") ||
-                                   cell_type_dimension(cell_type_from_name(cb.Type())) == 2);
-        const auto n = static_cast<std::int64_t>(cb.NumCells());
-        std::vector<std::int64_t>& r_keep = keep.emplace_back();
-        for (std::int64_t c = 0; c < n; ++c, ++id)
-            if (surface) {
-                r_keep.push_back(c);
-                cell_of.push_back(id);
-            }
-        all = all && surface;
-    }
-    if (all)
-        return find_intersections(rMesh, o).mPairs;
-    if (cell_of.empty())
-        return {};
-    RsiPairs pairs =
-        find_intersections(detail::build_cell_subset(rMesh, keep, "", "", true).mMesh, o).mPairs;
-    for (auto& r_pair : pairs)
-        for (std::int64_t& r_cell : r_pair)
-            r_cell = cell_of[static_cast<std::size_t>(r_cell)];
-    return pairs;
-}
+using RsiPairs = detail::CellPairs;
 
 std::int64_t rsi_boundary_edges(const detail::SurfaceTopology& rTop) {
     std::int64_t n = 0;
@@ -347065,7 +348168,7 @@ RepairStepResult resolve_self_intersections(const Mesh& rMesh,
     if (rOptions.mRecordParentIds)
         detail::seed_parent_ids(start);
 
-    RsiPairs pairs = rsi_pairs(rMesh);
+    RsiPairs pairs = detail::intersecting_surface_cells(rMesh);
     const auto before = static_cast<std::int64_t>(pairs.size());
     std::int64_t removed = 0, added = 0, points_added = 0, iterations = 0, spared = 0;
     detail::RepairChain chain(start);
@@ -347080,7 +348183,7 @@ RepairStepResult resolve_self_intersections(const Mesh& rMesh,
         spared = std::max(spared, round.mSpared);
         if (!round.mCut)
             break;  // only components to spare: a wider ring takes even more
-        RsiPairs left = rsi_pairs(attempt.Current());
+        RsiPairs left = detail::intersecting_surface_cells(attempt.Current());
         if (!round.mClosed || left.size() >= pairs.size()) {
             unclosed = unclosed || !round.mClosed;
             ++failures;
@@ -365460,6 +366563,7 @@ WrapResult wrap(const Mesh& rMesh, const WrapOptions& rOptions) {
                    {"num_lattice_cells", surface.mNumLatticeCells}};
     if (rOptions.mSharpEdges)
         out.mCounts.emplace_back("num_feature_points", surface.mNumFeaturePoints);
+    out.mUnchanged = false;
     out.mDefectsRemain = surface.mPoints.empty();
     if (surface.mPoints.empty())
         out.mWarnings.emplace_back(

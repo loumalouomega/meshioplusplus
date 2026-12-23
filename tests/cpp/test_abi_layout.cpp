@@ -929,7 +929,7 @@ MIO_ABI_LAYOUT(meshioplusplus::StitchOptions, 16, 8);
 MIO_ABI_LAYOUT(meshioplusplus::RemoveDegenerateFacesOptions, 40, 8);
 MIO_ABI_LAYOUT(meshioplusplus::ResolveSelfIntersectionsOptions, 64, 8);
 MIO_ABI_LAYOUT(meshioplusplus::WrapOptions, 112, 8);
-MIO_ABI_LAYOUT(meshioplusplus::RepairLadderOptions, 328, 8);
+MIO_ABI_LAYOUT(meshioplusplus::RepairLadderOptions, 448, 8);
 MIO_ABI_LAYOUT(meshioplusplus::RepairSkipped, 64, 8);
 MIO_ABI_LAYOUT(meshioplusplus::RepairExamples, 64, 8);
 MIO_ABI_LAYOUT(meshioplusplus::RepairStepReport, 104, 8);

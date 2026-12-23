@@ -28,9 +28,7 @@
 
 // Project includes
 #include "meshioplusplus/detail/data_ops.hpp"
-#include "meshioplusplus/detail/subset.hpp"
 #include "meshioplusplus/operations/fill_holes.hpp"
-#include "meshioplusplus/operations/find_intersections.hpp"
 #include "meshioplusplus/operations/resolve_self_intersections.hpp"
 #include "meshioplusplus/operations/split_non_manifold.hpp"
 #include "meshioplusplus/region.hpp"
@@ -38,6 +36,7 @@
 // Project includes (private, not installed)
 #include "../detail/repair_chain.hpp"
 #include "../detail/surface_edit.hpp"
+#include "../detail/surface_intersections.hpp"
 #include "../detail/surface_topology.hpp"
 
 namespace meshioplusplus {
@@ -50,41 +49,7 @@ constexpr std::size_t kRsiMaxListed = 100;
 /// into what is next to them, and each further one a wider ring too.
 constexpr int kRsiMaxFailures = 3;
 
-using RsiPairs = std::vector<std::array<std::int64_t, 2>>;
-
-// The intersecting pairs of the surface cells, by their global ids.
-RsiPairs rsi_pairs(const Mesh& rMesh) {
-    FindIntersectionsOptions o;
-    o.mAttachFlags = false;
-    o.mSegments = false;
-    std::vector<std::vector<std::int64_t>> keep;
-    std::vector<std::int64_t> cell_of;
-    std::int64_t id = 0;
-    bool all = true;
-    for (const auto cb : rMesh.CellRange()) {
-        const bool surface =
-            !cb.IsPolyhedron() && (cb.Type().starts_with("polygon") ||
-                                   cell_type_dimension(cell_type_from_name(cb.Type())) == 2);
-        const auto n = static_cast<std::int64_t>(cb.NumCells());
-        std::vector<std::int64_t>& r_keep = keep.emplace_back();
-        for (std::int64_t c = 0; c < n; ++c, ++id)
-            if (surface) {
-                r_keep.push_back(c);
-                cell_of.push_back(id);
-            }
-        all = all && surface;
-    }
-    if (all)
-        return find_intersections(rMesh, o).mPairs;
-    if (cell_of.empty())
-        return {};
-    RsiPairs pairs =
-        find_intersections(detail::build_cell_subset(rMesh, keep, "", "", true).mMesh, o).mPairs;
-    for (auto& r_pair : pairs)
-        for (std::int64_t& r_cell : r_pair)
-            r_cell = cell_of[static_cast<std::size_t>(r_cell)];
-    return pairs;
-}
+using RsiPairs = detail::CellPairs;
 
 std::int64_t rsi_boundary_edges(const detail::SurfaceTopology& rTop) {
     std::int64_t n = 0;
@@ -242,7 +207,7 @@ RepairStepResult resolve_self_intersections(const Mesh& rMesh,
     if (rOptions.mRecordParentIds)
         detail::seed_parent_ids(start);
 
-    RsiPairs pairs = rsi_pairs(rMesh);
+    RsiPairs pairs = detail::intersecting_surface_cells(rMesh);
     const auto before = static_cast<std::int64_t>(pairs.size());
     std::int64_t removed = 0, added = 0, points_added = 0, iterations = 0, spared = 0;
     detail::RepairChain chain(start);
@@ -257,7 +222,7 @@ RepairStepResult resolve_self_intersections(const Mesh& rMesh,
         spared = std::max(spared, round.mSpared);
         if (!round.mCut)
             break;  // only components to spare: a wider ring takes even more
-        RsiPairs left = rsi_pairs(attempt.Current());
+        RsiPairs left = detail::intersecting_surface_cells(attempt.Current());
         if (!round.mClosed || left.size() >= pairs.size()) {
             unclosed = unclosed || !round.mClosed;
             ++failures;

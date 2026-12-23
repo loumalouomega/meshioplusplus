@@ -36,10 +36,10 @@
  *
  * Edges and corners come out rounded to the cell size; `mSharpEdges` puts points on
  * them (extended marching cubes, Kobbelt et al., SIGGRAPH 2001, with the error
- * function of dual contouring, Ju et al., SIGGRAPH 2002). `mCloseGaps` fills gaps by
- * a morphological closing, which leaves everything a ball of that width reaches
- * where it was. The output is a new mesh without data or regions unless
- * `mTransferData` asks for those of the nearest input.
+ * function of dual contouring, Ju et al., SIGGRAPH 2002). `mCloseGaps` fills the
+ * places where the surface faces itself across no more than that width, by a
+ * morphological closing, and leaves the rest where it was. The output is a new mesh without data or
+ * regions unless `mTransferData` asks for those of the nearest input.
  *
  * ### Local
  *
@@ -105,7 +105,7 @@ struct WrapOptions {
 };
 
 /// The outcome of `wrap`: one `triangle` block, without maps from the input, or with
-/// `mLocal` the input's blocks and one more for the new faces, with the maps.
+/// `mLocal` the input's blocks, `triangle` blocks of new faces and the maps.
 struct WrapResult : RepairStepResult {};
 
 /**
@@ -114,7 +114,7 @@ struct WrapResult : RepairStepResult {};
  *         `num_projection_refused`, `num_lattice_cells`, with `mSharpEdges`
  *         `num_feature_points` and with `mTransferData` `num_faces_far`; a warning and
  *         an empty mesh when the input encloses nothing. With `mLocal`: `num_places`,
- *         `num_places_rebuilt`, `num_faces_removed`, `num_faces_added`,
+ *         `num_places_left`, `num_faces_removed`, `num_faces_added`,
  *         `num_points_added`, `num_defects_before`, `num_defects_after`, `iterations`.
  * @throws std::invalid_argument when there is no surface cell, an option is out of
  *         range, or the lattice would exceed `mMaxCells`.

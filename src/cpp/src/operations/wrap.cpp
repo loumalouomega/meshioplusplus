@@ -295,6 +295,7 @@ WrapResult wrap(const Mesh& rMesh, const WrapOptions& rOptions) {
                    {"num_lattice_cells", surface.mNumLatticeCells}};
     if (rOptions.mSharpEdges)
         out.mCounts.emplace_back("num_feature_points", surface.mNumFeaturePoints);
+    out.mUnchanged = false;
     out.mDefectsRemain = surface.mPoints.empty();
     if (surface.mPoints.empty())
         out.mWarnings.emplace_back(

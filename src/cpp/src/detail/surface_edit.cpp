@@ -492,12 +492,12 @@ void SurfaceEdit::Emit(const SurfaceEmitOptions& rOptions, RepairStepResult& rRe
                         write_double(rows, i * comps + c, 1.0);
                     continue;
                 }
-                if (is_float_dtype(a.Dtype())) {
+                const std::int64_t donor = mDonor[static_cast<std::size_t>(made[i])];
+                if (is_float_dtype(a.Dtype()) && (!rOptions.mDonorData || donor < 0)) {
                     for (std::size_t c = 0; c < comps; ++c)
                         write_double(rows, i * comps + c, rOptions.mFillValue);
                     continue;
                 }
-                const std::int64_t donor = mDonor[static_cast<std::size_t>(made[i])];
                 if (donor < 0)
                     continue;
                 const auto at = static_cast<std::size_t>(
@@ -581,10 +581,32 @@ void SurfaceEdit::Emit(const SurfaceEmitOptions& rOptions, RepairStepResult& rRe
             continue;
         changed.emplace_back(r.mName, r.mKind, r.mDim, r.mTag, sed_int64(entries));
     }
+    std::int64_t made_base = 0;
+    for (std::size_t k = 0; k < num_blocks; ++k)
+        made_base += static_cast<std::int64_t>(out.Cells(k).NumCells());
+    if (rOptions.mDonorData && !made.empty())
+        for (std::size_t i = 0; i < r_in.NumRegions(); ++i) {
+            const Region& r_from = r_in.Region(i);
+            if (r_from.mKind != RegionKind::Cell)
+                continue;
+            const std::int64_t* p = r_from.Entries();
+            std::vector<std::int64_t> members(p, p + r_from.NumEntries()), entries;
+            std::sort(members.begin(), members.end());
+            for (std::size_t k = 0; k < out.NumRegions(); ++k)
+                if (const Region& r = out.Region(k);
+                    r.mKind == RegionKind::Cell && r.mName == r_from.mName)
+                    entries.assign(r.Entries(), r.Entries() + r.NumEntries());
+            const std::size_t before = entries.size();
+            for (std::size_t k = 0; k < made.size(); ++k)
+                if (std::binary_search(members.begin(), members.end(),
+                                       mDonor[static_cast<std::size_t>(made[k])]))
+                    entries.push_back(made_base + static_cast<std::int64_t>(k));
+            if (entries.size() > before)
+                changed.emplace_back(r_from.mName, r_from.mKind, r_from.mDim, r_from.mTag,
+                                     sed_int64(entries));
+        }
     if (!rOptions.mRegionForNewCells.empty() && !made.empty()) {
-        std::int64_t base = 0;
-        for (std::size_t k = 0; k < num_blocks; ++k)
-            base += static_cast<std::int64_t>(out.Cells(k).NumCells());
+        const std::int64_t base = made_base;
         Region region(rOptions.mRegionForNewCells, RegionKind::Cell, 2, -1, NDArray());
         std::vector<std::int64_t> entries;
         for (std::size_t i = 0; i < out.NumRegions(); ++i) {

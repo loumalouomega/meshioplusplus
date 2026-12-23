@@ -29,7 +29,8 @@
  * The step names are `clean`, `split_non_manifold`, `orient`, `stitch`,
  * `fill_holes`, `orient_outward`, `remove_degenerate_faces`,
  * `resolve_self_intersections`, `remove_islands` and `remove_orphans`;
- * `repair_ladder_default_steps` gives the default order.
+ * `repair_ladder_default_steps` gives the default order. After the rounds, `mFallback`
+ * can wrap what is left: a step named `wrap`, reported like the others.
  *
  * @see doc/repair.md
  */
@@ -50,8 +51,16 @@
 #include "meshioplusplus/operations/repair_step.hpp"
 #include "meshioplusplus/operations/resolve_self_intersections.hpp"
 #include "meshioplusplus/operations/stitch.hpp"
+#include "meshioplusplus/operations/wrap.hpp"
 
 namespace meshioplusplus {
+
+/// What `repair_ladder` does when the rounds leave defects.
+enum class RepairFallback : std::uint8_t {
+    None,   ///< nothing
+    Local,  ///< `wrap` with `mLocal`: rebuild the places with defects
+    Full    ///< `wrap`: a new surface with the data and Cell regions of the nearest input
+};
 
 /// Options for `repair_ladder`.
 struct RepairLadderOptions {
@@ -74,6 +83,13 @@ struct RepairLadderOptions {
     RemoveDegenerateFacesOptions mDegenerate;
     ResolveSelfIntersectionsOptions mIntersections;
     RemoveIslandsOptions mIslands;
+    /// Wrap what the rounds leave with defects; the outcome is kept when it is not empty
+    /// and has fewer. `Full` cannot honour `mFillHoles.mKeepBoundaries` and needs a mesh
+    /// of surface cells alone, and refuses otherwise.
+    RepairFallback mFallback = RepairFallback::None;
+    /// For the fallback, which sets `mLocal` and `mTransferData` itself and takes
+    /// `mMaxHoleSize` and `mKeepBoundaries` from `mFillHoles`.
+    WrapOptions mWrap;
     /// Attach `repair:parent_cell` and `repair:source_point`, which name the cells
     /// and points of the input. The options above cannot ask for them.
     bool mRecordParentIds = false;

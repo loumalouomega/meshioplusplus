@@ -206,4 +206,47 @@ TEST(RepairLadder, MixedMeshKeepsItsOtherCells) {
     EXPECT_EQ(r.mMesh.NumRegions(), in.NumRegions());
 }
 
+TEST(RepairLadder, FallbackWrapsWhatIsLeft) {
+    const rf::TriTable sphere = rf::table_of(mt::icosphere(3, 1.0));
+    rf::TriTable t = sphere;
+    const auto base = static_cast<std::int64_t>(t.mPoints.size());
+    for (const auto& r_p : sphere.mPoints)
+        t.mPoints.push_back({r_p[0] + 1.2, r_p[1], r_p[2]});
+    for (const auto& r_t : sphere.mTriangles)
+        t.mTriangles.push_back({r_t[0] + base, r_t[1] + base, r_t[2] + base});
+    const Mesh in = rf::to_mesh(t);
+    RepairLadderOptions o;
+    o.mRecordParentIds = true;
+    EXPECT_FALSE(repair_ladder(in, o).mFullyRepaired);
+    o.mWrap.mCellSize = 0.03;
+    for (const auto mode :
+         {meshioplusplus::RepairFallback::Local, meshioplusplus::RepairFallback::Full}) {
+        o.mFallback = mode;
+        const RepairLadderResult r = repair_ladder(in, o);
+        const DiagnoseSurface s = ldt_surface(r.mMesh);
+        EXPECT_TRUE(s.mIsWatertight);
+        EXPECT_TRUE(s.mIsManifold);
+        EXPECT_EQ(s.mNumComponents, 1);
+        EXPECT_EQ(s.mNumSelfIntersectingPairs.value_or(-1), 0);
+        const auto wrapped = std::find_if(r.mSteps.begin(), r.mSteps.end(),
+                                          [](const auto& rS) { return rS.mName == "wrap"; });
+        ASSERT_NE(wrapped, r.mSteps.end());
+        EXPECT_TRUE(wrapped->mWarnings.empty());
+        // Only cells of the input name a parent.
+        std::int64_t with = 0;
+        for (std::size_t b = 0; b < r.mMesh.NumCellBlocks(); ++b) {
+            const meshioplusplus::NDArray& ids = r.mMesh.CellData("repair:parent_cell", b);
+            for (std::size_t c = 0; c < ids.Size(); ++c)
+                with += ids.As<std::int64_t>()[c] >= 0 ? 1 : 0;
+        }
+        std::int64_t mapped = 0;
+        for (std::size_t c = 0; c < r.mCellMaps.at(0).Size(); ++c)
+            mapped += r.mCellMaps[0].As<std::int64_t>()[c] >= 0 ? 1 : 0;
+        EXPECT_EQ(with, mapped);
+        EXPECT_EQ(mapped > 0, mode == meshioplusplus::RepairFallback::Local);
+    }
+    o.mFillHoles.mKeepBoundaries = {"rim"};
+    EXPECT_THROW(repair_ladder(in, o), std::invalid_argument);
+}
+
 }  // namespace

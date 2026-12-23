@@ -34,6 +34,7 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/operations/diagnose.hpp"
 #include "meshioplusplus/operations/wrap.hpp"
+#include "../../src/cpp/src/detail/loop_strip.hpp"
 #include "repair_fixtures.hpp"
 
 namespace {
@@ -274,6 +275,133 @@ TEST(Wrap, Refusals) {
     o = {};
     o.mTransferData = true;
     EXPECT_THROW(wrap(rf::t16_solid("tetra", false), o), std::invalid_argument);
+}
+
+// Copies of rB moved by Shift behind rA.
+rf::TriTable wrt_joined(rf::TriTable A, const rf::TriTable& rB,
+                        const std::array<double, 3>& rShift) {
+    const auto base = static_cast<std::int64_t>(A.mPoints.size());
+    for (const auto& r_p : rB.mPoints)
+        A.mPoints.push_back({r_p[0] + rShift[0], r_p[1] + rShift[1], r_p[2] + rShift[2]});
+    for (const auto& r_t : rB.mTriangles)
+        A.mTriangles.push_back({r_t[0] + base, r_t[1] + base, r_t[2] + base});
+    return A;
+}
+
+// Every cell with an image kept its points, bit for bit; returns how many have one.
+std::size_t wrt_kept(const Mesh& rIn, const WrapResult& rResult) {
+    const auto conn = [](const Mesh& rMesh, std::int64_t Cell, std::size_t K) {
+        return meshioplusplus::detail::read_int(rMesh.Cells(0).Conn(),
+                                                3 * static_cast<std::size_t>(Cell) + K);
+    };
+    std::size_t kept = 0;
+    for (std::size_t c = 0; c < rIn.Cells(0).NumCells(); ++c) {
+        const std::int64_t to = rResult.mCellMaps.at(0).As<std::int64_t>()[c];
+        if (to < 0)
+            continue;
+        ++kept;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::int64_t p = conn(rIn, static_cast<std::int64_t>(c), k);
+            const std::int64_t q = conn(rResult.mMesh, to, k);
+            EXPECT_EQ(rResult.mPointMap.As<std::int64_t>()[p], q);
+            for (std::int64_t d = 0; d < 3; ++d)
+                EXPECT_EQ(rIn.Points().As<double>()[3 * p + d],
+                          rResult.mMesh.Points().As<double>()[3 * q + d]);
+        }
+    }
+    return kept;
+}
+
+WrapOptions wrt_local(double Size) {
+    WrapOptions o = wrt_cells(Size);
+    o.mLocal = true;
+    o.mMaxHoleSize = 0.0;
+    return o;
+}
+
+TEST(LoopStrip, JoinsTwoRings) {
+    // Two flat rings round the origin; as a patch walks them, both run the same way.
+    const auto ring = [](std::size_t N, double Radius) {
+        std::vector<std::array<double, 3>> out;
+        for (std::size_t i = 0; i < N; ++i) {
+            const double a =
+                2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(N);
+            out.push_back({Radius * std::cos(a), Radius * std::sin(a), 0.0});
+        }
+        return out;
+    };
+    const auto outer = ring(12, 1.0);
+    auto inner = ring(48, 0.5);
+    std::reverse(inner.begin(), inner.end());
+    const auto strip = meshioplusplus::detail::loop_strip(outer, inner);
+    ASSERT_EQ(strip.size(), outer.size() + inner.size());
+    const auto at = [&](std::int64_t I) {
+        const auto i = static_cast<std::size_t>(I);
+        return i < outer.size() ? outer[i] : inner[i - outer.size()];
+    };
+    double area = 0.0;
+    for (const auto& r_t : strip) {
+        const auto a = at(r_t[0]), b = at(r_t[1]), c = at(r_t[2]);
+        const double twice = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        EXPECT_GT(twice, 0.0);  // none folded
+        area += 0.5 * twice;
+    }
+    EXPECT_NEAR(area,
+                6.0 * std::sin(std::numbers::pi / 6.0) - 6.0 * std::sin(std::numbers::pi / 24.0),
+                1e-12);
+    EXPECT_TRUE(meshioplusplus::detail::loop_strip(ring(2, 1.0), inner).empty());
+}
+
+TEST(WrapLocal, ClosesAHoleAndKeepsTheRest) {
+    for (const bool inwards : {false, true}) {
+        const rf::TriTable sphere = rf::table_of(mt::icosphere(4, 1.0));
+        rf::TriTable t;
+        t.mPoints = sphere.mPoints;
+        for (const auto& r_t : sphere.mTriangles)
+            if (sphere.mPoints[static_cast<std::size_t>(r_t[0])][2] < 0.985)
+                t.mTriangles.push_back(inwards ? std::array<std::int64_t, 3>{r_t[0], r_t[2], r_t[1]}
+                                               : r_t);
+        const Mesh in = rf::to_mesh(t);
+        const WrapResult r = wrap(in, wrt_local(0.02));
+        const DiagnoseSurface s = wrt_surface(r.mMesh);
+        EXPECT_TRUE(s.mIsWatertight);
+        EXPECT_TRUE(s.mIsManifold);
+        EXPECT_EQ(s.mNumSelfIntersectingPairs.value_or(-1), 0);
+        EXPECT_EQ(r.Count("num_places"), 1);
+        EXPECT_EQ(r.Count("num_places_left"), 0);
+        EXPECT_EQ(r.Count("num_defects_after"), 0);
+        EXPECT_GT(wrt_kept(in, r), t.mTriangles.size() - 150);
+        EXPECT_EQ(wrt_kept(in, r) + static_cast<std::size_t>(r.Count("num_faces_removed")),
+                  t.mTriangles.size());
+        // Wider than allowed: nothing to do.
+        WrapOptions narrow = wrt_local(0.02);
+        narrow.mMaxHoleSize = 0.05;
+        EXPECT_TRUE(wrap(in, narrow).mUnchanged);
+    }
+}
+
+TEST(WrapLocal, JoinsBodiesThatCross) {
+    const rf::TriTable sphere = rf::table_of(mt::icosphere(4, 1.0));
+    const Mesh in = rf::to_mesh(wrt_joined(sphere, sphere, {1.2, 0.0, 0.0}));
+    const WrapResult r = wrap(in, wrt_local(0.015));
+    const DiagnoseSurface s = wrt_surface(r.mMesh);
+    EXPECT_TRUE(s.mIsWatertight);
+    EXPECT_TRUE(s.mIsManifold);
+    EXPECT_EQ(s.mNumComponents, 1);
+    EXPECT_EQ(s.mNumSelfIntersectingPairs.value_or(-1), 0);
+    // The lens of two unit balls 1.2 apart is pi (4 + 1.2) (2 - 1.2)^2 / 12.
+    const double one = wrt_surface(rf::to_mesh(sphere)).mSignedVolume.value_or(0.0);
+    EXPECT_NEAR(s.mSignedVolume.value_or(0.0),
+                2.0 * one - std::numbers::pi * (4.0 + 1.2) * 0.64 / 12.0, 0.02);
+    EXPECT_GT(wrt_kept(in, r), sphere.mTriangles.size());
+}
+
+TEST(WrapLocal, LeavesAGoodMeshAlone) {
+    const Mesh in = mt::icosphere(3, 1.0);
+    const WrapResult r = wrap(in, wrt_local(0.02));
+    EXPECT_TRUE(r.mUnchanged);
+    EXPECT_FALSE(r.mDefectsRemain);
+    EXPECT_EQ(r.mMesh.NumPoints(), in.NumPoints());
 }
 
 }  // namespace

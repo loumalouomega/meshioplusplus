@@ -38,6 +38,7 @@
 #include "meshioplusplus/region.hpp"
 
 // Project includes (private, not installed)
+#include "../detail/boundary_loops.hpp"
 #include "../detail/bounding_box_utils.hpp"
 #include "../detail/hole_fill.hpp"
 #include "../detail/surface_edit.hpp"
@@ -50,168 +51,6 @@ namespace {
 using detail::SurfaceTopology;
 using detail::Vec3;
 using FhEdge = std::pair<std::int64_t, std::int64_t>;  // sorted
-
-// A simple loop: edge k runs from mPoints[k] to the next one, against the face
-// that owns the topology slot mSlots[k].
-struct FhLoop {
-    std::vector<std::int64_t> mPoints;
-    std::vector<std::int64_t> mSlots;
-};
-
-struct FhLoops {
-    std::vector<FhLoop> mSimple;
-    std::int64_t mBroken = 0;  // walks that do not close
-};
-
-FhLoops fh_trace(const SurfaceTopology& rTop) {
-    constexpr std::int64_t none = -1, several = -2;
-    // Per fan, the boundary edge a loop leaves its vertex by: the one the fan's
-    // face runs toward the vertex.
-    std::vector<std::int64_t> leaves(rTop.mFanNode.size(), none);
-    std::vector<std::int64_t> enters(rTop.mFanNode.size(), none);
-    std::vector<std::int64_t> boundary;
-    for (std::size_t e = 0; e < rTop.NumEdges(); ++e)
-        if (rTop.mEdges.Size(e) == 1)
-            boundary.push_back(rTop.Use(e, 0));
-    std::sort(boundary.begin(), boundary.end());
-    const auto note = [&](std::int64_t& rSlot, std::int64_t Value) {
-        rSlot = rSlot == none ? Value : several;
-    };
-    const auto fan = [&](std::int64_t Slot) {
-        return static_cast<std::size_t>(rTop.mFanOf[static_cast<std::size_t>(Slot)]);
-    };
-    for (const std::int64_t s : boundary) {
-        note(leaves[fan(rTop.Next(s))], s);
-        note(enters[fan(s)], s);
-    }
-    FhLoops out;
-    std::vector<std::uint8_t> visited(rTop.mFaceOf.size(), 0);
-    for (const std::int64_t start : boundary) {
-        if (visited[static_cast<std::size_t>(start)])
-            continue;
-        // The walk: from the end of `start`'s face edge to its beginning, on
-        // through the fan there.
-        std::vector<std::int64_t> walk;
-        std::int64_t s = start;
-        bool closed = true;
-        while (true) {
-            if (visited[static_cast<std::size_t>(s)]) {
-                closed = s == start;
-                break;
-            }
-            visited[static_cast<std::size_t>(s)] = 1;
-            walk.push_back(s);
-            const std::size_t f = fan(s);
-            if (enters[f] != s || leaves[f] < 0) {
-                closed = false;
-                break;
-            }
-            s = leaves[f];
-        }
-        if (!closed) {
-            ++out.mBroken;
-            continue;
-        }
-        // Cut the walk where it meets a point again.
-        std::map<std::int64_t, std::size_t> at;
-        FhLoop open;
-        for (const std::int64_t slot : walk) {
-            const std::int64_t from = rTop.Node(rTop.Next(slot)), to = rTop.Node(slot);
-            at[from] = open.mPoints.size();
-            open.mPoints.push_back(from);
-            open.mSlots.push_back(slot);
-            const auto it = at.find(to);
-            if (it == at.end())
-                continue;
-            const auto first = static_cast<std::ptrdiff_t>(it->second);
-            FhLoop loop;
-            loop.mPoints.assign(open.mPoints.begin() + first, open.mPoints.end());
-            loop.mSlots.assign(open.mSlots.begin() + first, open.mSlots.end());
-            for (const std::int64_t v : loop.mPoints)
-                at.erase(v);
-            open.mPoints.resize(static_cast<std::size_t>(first));
-            open.mSlots.resize(static_cast<std::size_t>(first));
-            out.mSimple.push_back(std::move(loop));
-        }
-    }
-    return out;
-}
-
-// The edges and points of the regions whose holes stay open.
-struct FhKept {
-    std::set<FhEdge> mEdges;
-    std::vector<std::vector<std::int64_t>> mPointSets;  // sorted
-};
-
-FhKept fh_kept(const Mesh& rMesh, const std::vector<std::string>& rNames) {
-    FhKept out;
-    if (rNames.empty())
-        return out;
-    std::vector<std::int64_t> base{0};
-    for (const auto cb : rMesh.CellRange())
-        base.push_back(base.back() + static_cast<std::int64_t>(cb.NumCells()));
-    const auto row_of = [&](std::int64_t Cell) {
-        const auto b = static_cast<std::size_t>(std::upper_bound(base.begin(), base.end(), Cell) -
-                                                base.begin() - 1);
-        const auto cb = rMesh.Cells(b);
-        const auto c = static_cast<std::size_t>(Cell - base[b]);
-        std::vector<std::int64_t> row;
-        if (cb.IsPolyhedron())
-            return row;
-        const std::size_t n = cb.IsRagged() ? cb.RowSize(c) : cb.NodesPerCell();
-        for (std::size_t k = 0; k < n; ++k)
-            row.push_back(cb.IsRagged() ? cb.Row(c)[k] : detail::read_int(cb.Conn(), c * n + k));
-        return row;
-    };
-    for (const std::string& r_name : rNames) {
-        bool found = false;
-        for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
-            const Region& r = rMesh.Region(i);
-            if (r.mName != r_name)
-                continue;
-            found = true;
-            const std::int64_t* p = r.Entries();
-            if (r.mKind == RegionKind::Point) {
-                out.mPointSets.emplace_back(p, p + r.NumEntries());
-                continue;
-            }
-            for (std::size_t k = 0; k < r.NumEntries(); ++k) {
-                const std::int64_t cell = p[k * r.Stride()];
-                if (cell < 0 || cell >= base.back())
-                    continue;
-                const std::vector<std::int64_t> row = row_of(cell);
-                if (r.mKind == RegionKind::Side) {
-                    const std::int64_t f = p[2 * k + 1];
-                    if (row.size() > 2 && f >= 0 && static_cast<std::size_t>(f) < row.size()) {
-                        const auto a = row[static_cast<std::size_t>(f)];
-                        const auto b = row[(static_cast<std::size_t>(f) + 1) % row.size()];
-                        out.mEdges.insert(std::minmax(a, b));
-                    }
-                } else if (row.size() == 2) {
-                    out.mEdges.insert(std::minmax(row[0], row[1]));
-                }
-            }
-        }
-        if (!found)
-            throw std::invalid_argument("meshio++: fill_holes: keep_boundaries names '" + r_name +
-                                        "', which is no region of the mesh");
-    }
-    return out;
-}
-
-bool fh_is_kept(const FhKept& rKept, const FhLoop& rLoop) {
-    const std::size_t n = rLoop.mPoints.size();
-    if (!rKept.mEdges.empty())
-        for (std::size_t k = 0; k < n; ++k)
-            if (rKept.mEdges.count(std::minmax(rLoop.mPoints[k], rLoop.mPoints[(k + 1) % n])))
-                return true;
-    for (const auto& r_set : rKept.mPointSets)
-        if (std::all_of(rLoop.mPoints.begin(), rLoop.mPoints.end(), [&](std::int64_t V) {
-                return std::binary_search(r_set.begin(), r_set.end(), V);
-            }))
-            return true;
-    return false;
-}
 
 // Whether every point lies on one line, to 1e-12 of its length.
 bool fh_has_no_width(const std::vector<Vec3>& rLoop, double Diagonal) {
@@ -257,7 +96,7 @@ std::int64_t fh_apex(const SurfaceTopology& rTop, const detail::SurfaceEdit& rEd
 // Per patch triangle the input cell its integer data comes from: that of the face
 // across its longest rim edge, else that of the nearest triangle with one.
 std::vector<std::int64_t> fh_donors(const detail::SurfaceEdit& rEdit, const SurfaceTopology& rTop,
-                                    const FhLoop& rLoop,
+                                    const detail::BoundaryLoop& rLoop,
                                     const std::vector<std::array<std::int64_t, 3>>& rTriangles) {
     const std::size_t n = rLoop.mPoints.size();
     std::map<FhEdge, std::int64_t> rim;  // directed, as the patch walks it
@@ -307,16 +146,22 @@ void fh_skip(RepairStepResult& rResult, std::int64_t Count, const char* pReason)
 }  // namespace
 
 RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions) {
+    return detail::fill_holes_from_rim(rMesh, rOptions, false);
+}
+
+RepairStepResult detail::fill_holes_from_rim(const Mesh& rMesh, const FillHolesOptions& rOptions,
+                                             bool DonorData) {
     if (std::isnan(rOptions.mMaxHoleSize))
         throw std::invalid_argument("meshio++: fill_holes: max_hole_size must not be NaN");
     if (!std::isfinite(rOptions.mDensity) || rOptions.mDensity <= 0.0 || rOptions.mDensity > 100.0)
         throw std::invalid_argument("meshio++: fill_holes: density must be in (0, 100]");
     detail::SurfaceEdit edit(rMesh, "fill_holes", detail::SurfaceFaces::AsStored);
-    const FhKept kept = fh_kept(rMesh, rOptions.mKeepBoundaries);
+    const detail::KeptBoundaries kept =
+        detail::kept_boundaries(rMesh, rOptions.mKeepBoundaries, "fill_holes");
     RepairStepResult out;
     out.mSkipped = edit.PassedThrough();
     const SurfaceTopology top = detail::build_surface_topology(edit.Rings(), edit.NumPoints());
-    const FhLoops loops = fh_trace(top);
+    const detail::BoundaryLoops loops = detail::trace_boundary_loops(top);
     std::int64_t boundary_before = 0;
     for (std::size_t e = 0; e < top.NumEdges(); ++e)
         boundary_before += top.mEdges.Size(e) == 1 ? 1 : 0;
@@ -325,13 +170,13 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
     const double size_limit =
         rOptions.mRelative ? rOptions.mMaxHoleSize * edit.Diagonal() : rOptions.mMaxHoleSize;
     std::int64_t too_long = 0, too_wide = 0, on_kept = 0, no_width = 0, flap = 0;
-    std::vector<const FhLoop*> fill;
-    for (const FhLoop& r_loop : loops.mSimple) {
+    std::vector<const detail::BoundaryLoop*> fill;
+    for (const detail::BoundaryLoop& r_loop : loops.mSimple) {
         std::vector<Vec3> xyz;
         xyz.reserve(r_loop.mPoints.size());
         for (const std::int64_t v : r_loop.mPoints)
             xyz.push_back(edit.Point(v));
-        if (fh_is_kept(kept, r_loop)) {
+        if (detail::is_kept_boundary(kept, r_loop)) {
             ++on_kept;
         } else if (rOptions.mMaxHoleEdges > 0 &&
                    static_cast<std::int64_t>(r_loop.mPoints.size()) > rOptions.mMaxHoleEdges) {
@@ -354,7 +199,7 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
     // --- the surroundings of every rim point ---------------------------------------
     std::vector<std::int64_t> rim_slot(edit.NumPoints(), -1);
     std::vector<std::vector<std::int64_t>> ring;
-    for (const FhLoop* p_loop : fill)
+    for (const detail::BoundaryLoop* p_loop : fill)
         for (const std::int64_t v : p_loop->mPoints)
             if (rim_slot[static_cast<std::size_t>(v)] < 0) {
                 rim_slot[static_cast<std::size_t>(v)] = static_cast<std::int64_t>(ring.size());
@@ -379,7 +224,7 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
 
     // --- the patches ------------------------------------------------------------------
     std::int64_t faces_added = 0, fans_instead = 0;
-    for (const FhLoop* p_loop : fill) {
+    for (const detail::BoundaryLoop* p_loop : fill) {
         const std::vector<std::int64_t>& r_loop = p_loop->mPoints;
         const std::size_t n = r_loop.size();
         std::vector<std::array<std::int64_t, 3>> triangles;
@@ -452,7 +297,7 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
     }
 
     std::int64_t boundary_after = boundary_before;
-    for (const FhLoop* p_loop : fill)
+    for (const detail::BoundaryLoop* p_loop : fill)
         boundary_after -= static_cast<std::int64_t>(p_loop->mPoints.size());
     const auto filled = static_cast<std::int64_t>(fill.size());
     const std::int64_t all = static_cast<std::int64_t>(loops.mSimple.size()) + loops.mBroken;
@@ -483,6 +328,7 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
     }
     detail::SurfaceEmitOptions emit;
     emit.mFillValue = rOptions.mFillValue;
+    emit.mDonorData = DonorData;
     emit.mRecordParentIds = rOptions.mRecordParentIds;
     emit.mRegionForNewCells = rOptions.mRegionForNewCells;
     edit.Emit(emit, out);

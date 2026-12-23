@@ -109,6 +109,8 @@ void RepairChain::Finish(RepairStepResult& rResult, bool RecordParentIds) {
         std::vector<std::int64_t> source(mMesh.NumPoints());
         for (std::size_t i = 0; i < source.size(); ++i) {
             source[i] = read_int(mMesh.PointData(kRepairSourcePointName), i);
+            if (source[i] < 0)
+                continue;
             const auto s = 3 * static_cast<std::size_t>(source[i]);
             if (!kept[i] &&
                 (in[s] != now[3 * i] || in[s + 1] != now[3 * i + 1] || in[s + 2] != now[3 * i + 2]))
