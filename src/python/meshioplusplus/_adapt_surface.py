@@ -107,9 +107,9 @@ def adapt_surface(
     :param hausd_relative: read ``hausd`` as a fraction of the diagonal.
     :param size_array: a one-component float ``point_data`` name of target
         sizes, or ``None``; the smaller of it and the sizing rule is used.
-    :param sizing: ``"geometry"`` (``sqrt(8 hausd R)`` where the curvature
-        radius is ``R``, ``hmax`` where the surface is flat) or ``"input"``
-        (the input's own edge lengths).
+    :param sizing: ``"geometry"`` (the edge whose triangle stays ``hausd / 2``
+        from a sphere of the local curvature radius, ``hmax`` where the surface
+        is flat) or ``"input"`` (the input's own edge lengths).
     :param min_angle: the last pass works on triangles below this angle, in
         degrees; the ones left are counted in ``num_below_min_angle`` and named
         in ``warnings``.

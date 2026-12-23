@@ -93,9 +93,9 @@ constexpr double kAdsPi = 3.14159265358979323846;
 constexpr double kAdsChord = 0.5;
 /// An edit of the cycle may lower its faces' least angle down to this, in degrees.
 constexpr double kAdsAngleFloor = 20.0;
-/// The last phase counts an edit as an improvement from this many degrees.
 /// Folds in a connected run shorter than this many hausd are no features.
 constexpr double kAdsLeastFeature = 25.0;
+/// The last phase counts an edit as an improvement from this many degrees.
 constexpr double kAdsGain = 0.05;
 
 using AdsClock = std::chrono::steady_clock;
