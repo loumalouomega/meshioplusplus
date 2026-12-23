@@ -17,18 +17,23 @@ if(NOT meshioplusplus_DIR)
 endif()
 find_package(meshioplusplus ${PROJECT_VERSION} EXACT CONFIG REQUIRED COMPONENTS CXX)
 
-# manylinux's libstdc++ is older than the compiler's: linked statically, the
-# runtime left exported, as in the core (CMakeLists.txt, MESHIOPLUSPLUS_PYTHON_SHARED_CORE).
-option(MESHIOPLUSPLUS_STATIC_RUNTIME "Link libgcc and libstdc++ statically (GNU)" OFF)
+# Split wheels on GNU/Linux must share the dynamic libstdc++.so.6 (via
+# gcc-toolset-13's libstdc++.so.6 + libstdc++_nonshared.a on manylinux_2_34) so
+# STB_GNU_UNIQUE locale facet IDs never mix a static libstdc++ copy with the
+# system libstdc++.so.6 loaded by NumPy (issue #306).
+option(MESHIOPLUSPLUS_STATIC_RUNTIME "Link libgcc and libstdc++ statically (unsupported for GNU/Linux add-ons)" OFF)
 
 # Finishes an add-on's extension target: C++20, an RPATH to the base wheel's
-# core beside the add-on's own libraries, the static runtime, the install rule.
+# core beside the add-on's own libraries, and the install rule.
 function(meshioplusplus_finish_addon target package)
+  if(MESHIOPLUSPLUS_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT APPLE)
+    message(FATAL_ERROR
+      "meshio++: MESHIOPLUSPLUS_STATIC_RUNTIME is not supported for GNU/Linux "
+      "add-on wheels (link libstdc++.so.6 dynamically so the base core, _core, "
+      "add-ons and NumPy share one C++ runtime; see issue #306).")
+  endif()
   set_target_properties(${target} PROPERTIES
     CXX_STANDARD 20
     INSTALL_RPATH "$<IF:$<BOOL:${APPLE}>,@loader_path/../meshioplusplus/lib;@loader_path,$ORIGIN/../meshioplusplus/lib:$ORIGIN>")
-  if(MESHIOPLUSPLUS_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    target_link_options(${target} PRIVATE -static-libgcc -static-libstdc++)
-  endif()
   install(TARGETS ${target} DESTINATION ${package})
 endfunction()

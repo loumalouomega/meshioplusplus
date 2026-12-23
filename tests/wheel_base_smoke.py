@@ -90,6 +90,31 @@ if sys.platform != "win32":
         )
         assert not leaked, f"the core exports its dependencies' symbols: {leaked[:10]}"
 
+        # The Linux split wheel must link libstdc++.so.6 dynamically rather than
+        # exporting a static libstdc++ copy, whose STB_GNU_UNIQUE locale facet
+        # IDs collide with the system libstdc++.so.6 loaded by NumPy (#306).
+        leaked_facets = sorted(
+            {
+                line.split()[-1]
+                for line in exported.splitlines()
+                if re.match(r"_Z(?:GV)?NSt.*2idE$", line.split()[-1])
+            }
+        )
+        assert not leaked_facets, (
+            "the core exports libstdc++ locale facet IDs (static libstdc++ leak, "
+            f"#306): {leaked_facets[:10]}"
+        )
+        if shutil.which("readelf"):
+            dynamic = subprocess.run(
+                ["readelf", "-d", core_lib],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            assert (
+                "libstdc++.so.6" in dynamic
+            ), "the Linux shared core must dynamically link libstdc++.so.6 (#306)"
+
     # h5py (its own HDF5) and the native core (the static one) in one process, on
     # the same file: each reads what the other wrote. STRICT_CORE makes a fallback
     # to the h5py implementation an error, so this proves the native path.
@@ -97,6 +122,24 @@ if sys.platform != "win32":
         np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]),
         [("triangle", np.array([[0, 1, 2]]))],
     )
+    xdmf_dir = tempfile.mkdtemp()
+    xdmf_path = os.path.join(xdmf_dir, "tri.xdmf")
+    os.environ["MESHIOPLUSPLUS_STRICT_CORE"] = "1"
+    mp.write(xdmf_path, tri)
+    xdmf_back = mp.read(xdmf_path)
+    assert xdmf_back.points.shape == (3, 3)
+    # Also read in a fresh process where NumPy loads system libstdc++.so.6 first (#306).
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import numpy, meshioplusplus as mp; "
+            f"m = mp.read({xdmf_path!r}); "
+            "assert m.points.shape == (3, 3) and len(m.cells) == 1",
+        ],
+        check=True,
+    )
+    del os.environ["MESHIOPLUSPLUS_STRICT_CORE"]
     try:
         import h5py
     except ImportError:  # pragma: no cover - the wheel tests install it
