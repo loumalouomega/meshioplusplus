@@ -243,3 +243,13 @@ TEST(GeometryUtils, TetDihedralAngleDegAndCosinesMatchTheSixAngleKernelsBitForBi
                   std::bit_cast<std::uint64_t>(expected));
     }
 }
+
+TEST(GeometryUtils, TriangleWeights) {
+    const Vec3 a{0, 0, 0}, b{2, 0, 0}, c{0, 2, 0};
+    using W = std::array<double, 3>;
+    EXPECT_EQ(GeometryUtils::TriangleWeights({0.5, 1.0, 3.0}, a, b, c), (W{0.25, 0.25, 0.5}));
+    EXPECT_EQ(GeometryUtils::TriangleWeights(b, a, b, c), (W{0, 1, 0}));
+    EXPECT_EQ(GeometryUtils::TriangleWeights({3, 0, 0}, a, b, c)[2], 0.0);
+    // No area: the nearest corner.
+    EXPECT_EQ(GeometryUtils::TriangleWeights({1.5, 0, 0}, a, b, a), (W{0, 1, 0}));
+}

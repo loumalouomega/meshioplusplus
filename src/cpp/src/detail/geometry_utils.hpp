@@ -243,6 +243,33 @@ struct GeometryUtils {
     }
 
     /**
+     * @brief The barycentric weights of @p rP, projected onto the plane of triangle
+     * `(rA, rB, rC)`: non-negative, summing to 1, those of a point outside clamped. A
+     * triangle without area gives everything to its nearest corner.
+     */
+    static std::array<double, 3> TriangleWeights(const Vec3& rP, const Vec3& rA, const Vec3& rB,
+                                                 const Vec3& rC) {
+        const Vec3 n = TriangleNormal(rA, rB, rC);
+        std::array<double, 3> out{vec3_dot(n, TriangleNormal(rP, rB, rC)),
+                                  vec3_dot(n, TriangleNormal(rA, rP, rC)),
+                                  vec3_dot(n, TriangleNormal(rA, rB, rP))};
+        for (double& r_w : out)
+            r_w = std::max(r_w, 0.0);
+        const double sum = out[0] + out[1] + out[2];
+        if (sum > 0.0) {
+            for (double& r_w : out)
+                r_w /= sum;
+            return out;
+        }
+        const std::array<double, 3> far{vec3_norm_sq(vec3_sub(rP, rA)),
+                                        vec3_norm_sq(vec3_sub(rP, rB)),
+                                        vec3_norm_sq(vec3_sub(rP, rC))};
+        out = {0.0, 0.0, 0.0};
+        out[static_cast<std::size_t>(std::min_element(far.begin(), far.end()) - far.begin())] = 1.0;
+        return out;
+    }
+
+    /**
      * @brief Sorted, deduplicated 1-ring vertex neighbours for a triangle
      * patch `rTris` over `NumPts` vertices.
      */
