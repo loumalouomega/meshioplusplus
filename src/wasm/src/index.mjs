@@ -291,7 +291,7 @@ export class MeshioPlusPlusLoadError extends Error {
  *   exaggerate: (mesh: Mesh, options?: {field?: string, scale?: number, clamp?: number, smoothFraction?: number}) => {mesh: Mesh, clamp: number, radius: number, numMoved: number, warnings: string[]},
  *   colorize: (mesh: Mesh, options: {field: string, cmap?: string, vmin?: number, vmax?: number, symmetric?: boolean, steps?: number, nanColor?: string, component?: number}) => {mesh: Mesh, vmin: number, vmax: number, location: string},
  *   bakeTexture: (mesh: Mesh, options: {array: string, width?: number, height?: number, cmap?: string, vmin?: number, vmax?: number, component?: number}) => {mesh: Mesh, image: Uint8ClampedArray, width: number, height: number, vmin: number, vmax: number, coveredPixels: number, warnings: string[]},
- *   tetrahedralize: (mesh: Mesh, options?: {backend?: 'auto' | 'netgen' | 'octree', maxSize?: number, maxVolume?: number, grading?: number, optimizeSteps?: number, maxCells?: number, faceArray?: string}) => {mesh: Mesh, numTetrahedra: number, numPoints: number, numNewPoints: number, numRegions: number, numBoundaryTriangles: number, boundaryPreserved: boolean, hausdorffToSurface: number, minDihedralDeg: number, maxDihedralDeg: number, volume: number, backend: string, warnings: string[]},
+ *   tetrahedralize: (mesh: Mesh, options?: {backend?: 'auto' | 'netgen' | 'octree', maxSize?: number, maxVolume?: number, grading?: number, optimizeSteps?: number, maxCells?: number, faceArray?: string, postOptimize?: boolean, strictBoundary?: boolean}) => {mesh: Mesh, numTetrahedra: number, numPoints: number, numNewPoints: number, numRegions: number, numBoundaryTriangles: number, boundaryPreserved: boolean, hausdorffToSurface: number, minDihedralDeg: number, maxDihedralDeg: number, volume: number, backend: string, numBoundaryPointsAdded: number, boundarySubdivided: boolean, warnings: string[]},
  *   projectToCad: (mesh: Mesh, info: object, options?: {faceArray?: string, edgeArray?: string, maxDistance?: number, trimSamples?: number}) => {mesh: Mesh, numProjected: number, numOnEdges: number, numOnCurves: number, numCorners: number, numAmbiguous: number, numTooFar: number, numFailed: number, numOutsideTrim: number, maxMove: number, outsideTrim: number[], warnings: string[]},
  *   cropBbox: (mesh: Mesh, lo: number[], hi: number[], mode?: string, recordIds?: boolean, returnMaps?: boolean) => Mesh | {mesh: Mesh, pointMap: Int32Array, cellMaps: Int32Array[]},
  *   cropPlane: (mesh: Mesh, point: number[], normal: number[], mode?: string, recordIds?: boolean, returnMaps?: boolean) => Mesh | {mesh: Mesh, pointMap: Int32Array, cellMaps: Int32Array[]},
@@ -315,7 +315,7 @@ export class MeshioPlusPlusLoadError extends Error {
  *   silhouette: (mesh: Mesh, options?: {normal?: number[], clearance?: number, roundAngle?: number, arcSegments?: number, extrude?: boolean, region?: string, mergeTolerance?: number}) => {mesh: Mesh, numLoops: number, numOuter: number, numHoles: number, numTriangles: number, area: number, perimeter: number, minHeight: number, maxHeight: number, warnings: string[]},
  *   fitCurves: (sections: Mesh, options?: {tolerance?: number, snapAngle?: number, normal?: number[], minArcPoints?: number, minArcSweep?: number}) => {mesh: Mesh, pieces: Array<{type: string, start: number[], end: number[], centre: number[], radius: number, sweep: number, residual: number, numPoints: number, chain: number, frame: number}>, frames: Float64Array[], numLines: number, numArcs: number, numCircles: number, maxResidual: number, tolerance: number, warnings: string[]},
  *   sections: (mesh: Mesh, direction: number[], offsets: ArrayLike<number>, options?: {minLength?: number, recordParentIds?: boolean}) => Mesh,
- *   isosurface: (mesh: Mesh, array: string, isovalues: number|number[], component?: number, recordParentIds?: boolean) => Mesh,
+ *   isosurface: (mesh: Mesh, array: string, isovalues: number|number[], component?: number, recordParentIds?: boolean, method?: 'tetra' | 'dual', gradient?: string) => Mesh,
  *   grid: (dims: number[], origin?: number[], spacing?: number[], maxCells?: number) => Mesh,
  *   rectangle: (dims?: number[], size?: number[], origin?: number[], cellType?: string, split?: string, order?: number, maxCells?: number, complete?: boolean) => Mesh,
  *   box: (dims?: number[], size?: number[], origin?: number[], cellType?: string, order?: number, maxCells?: number, complete?: boolean) => Mesh,
@@ -353,7 +353,7 @@ export class MeshioPlusPlusLoadError extends Error {
  *   solidTorus: (majorRadius?: number, minorRadius?: number, n?: number, nu?: number, center?: number[], order?: number, maxCells?: number, complete?: boolean) => Mesh,
  *   voxelize: (mesh: Mesh, resolution?: number[], cellSize?: number, bounds?: number[], padding?: number, paddingRelative?: number, fill?: string, sign?: string, attachOccupancy?: boolean, maxCells?: number, watertightCheck?: string, plane?: string) => {mesh: Mesh, dims: number[], origin: number[], spacing: number[], numOccupied: number},
  *   octree: (mesh: Mesh, rootCells?: number[], minLevel?: number, maxLevel?: number, bounds?: number[], padding?: number, paddingRelative?: number, dimension?: number, sampleDistance?: number, balance?: string, fill?: string, sign?: string, attachDistance?: boolean, evenOdd?: boolean, maxCells?: number, watertightCheck?: string, transition?: string, snap?: boolean, surfaceLevel?: number, curvatureThreshold?: number, featureAngle?: number, sizeArray?: string, plane?: string) => {mesh: Mesh, dimension: number, numLeaves: number, numHanging: number, finestLevel: number, origin: number[], rootSize: number, numSnapped: number, numRefused: number},
- *   octreeMesh: (mesh: Mesh, options?: {output?: 'tet' | 'castellated' | 'hex', minSize?: number, maxSize?: number, maxLevel?: number, bounds?: number[], padding?: number, paddingRelative?: number, curvatureAngle?: number, featureAngle?: number, cornerAngle?: number, featureSize?: number, gapCells?: number, gapOutside?: boolean, sizeArray?: string, surfaceRegion?: string, gradingLayers?: number, skinGrading?: 'graded' | 'uniform', surfaceSize?: number, windingThreshold?: number, windingBeta?: number, conformity?: 'stuffing' | 'cleaving', alphaLong?: number, alphaShort?: number, preserveFeatures?: boolean, fitIterations?: number, dihedralFloorGuard?: boolean, fill?: 'inside' | 'all' | 'cover', keepOutside?: boolean, attachDistance?: boolean, attachQuality?: boolean, pillow?: boolean, hexGrading?: 'uniform' | 'graded', untangleIterations?: number, maxCells?: number, maxTets?: number, volumeFix?: boolean, zeroVolumeFactor?: number, capFlatness?: number, crossingMargin?: number, crossingGap?: number}) => object,
+ *   octreeMesh: (mesh: Mesh, options?: {output?: 'tet' | 'castellated' | 'hex', minSize?: number, maxSize?: number, maxLevel?: number, bounds?: number[], padding?: number, paddingRelative?: number, curvatureAngle?: number, featureAngle?: number, cornerAngle?: number, featureSize?: number, gapCells?: number, gapOutside?: boolean, sizeArray?: string, surfaceRegion?: string, gradingLayers?: number, skinGrading?: 'graded' | 'uniform', surfaceSize?: number, windingThreshold?: number, windingBeta?: number, conformity?: 'stuffing' | 'cleaving', alphaLong?: number, alphaShort?: number, preserveFeatures?: boolean, fitIterations?: number, dihedralFloorGuard?: boolean, fill?: 'inside' | 'all' | 'cover', keepOutside?: boolean, attachDistance?: boolean, attachQuality?: boolean, pillow?: boolean, hexGrading?: 'uniform' | 'graded', untangleIterations?: number, maxCells?: number, maxTets?: number, volumeFix?: boolean, zeroVolumeFactor?: number, capFlatness?: number, crossingMargin?: number, crossingGap?: number, hexRetries?: number, hexBalance?: 'strong' | 'weak'}) => object,
  *   surfaceWatertightCheck: (mesh: Mesh) => {boundaryEdges: number, nonManifoldEdges: number, inconsistentPairs: number, degenerateTriangles: number, watertight: boolean},
  *   sampleDistance: (surface: Mesh, points: number[], sign?: string, band?: number, watertightCheck?: string) => Float64Array,
  *   distanceToSurface: (query: Mesh, surface: Mesh, sign?: string, location?: string, band?: number, recordInside?: boolean, watertightCheck?: string) => {mesh: Mesh, numBanded: number, quality: object},
@@ -374,8 +374,8 @@ export class MeshioPlusPlusLoadError extends Error {
  *   diagnose: (mesh: Mesh, options?: {tolerance?: number, relative?: boolean, checkIntersections?: boolean, quality?: boolean, needleRatio?: number, capAngle?: number, maxListed?: number}) => {surface: object | null, volume: object | null, quality: object | null, verdict: 'clean' | 'repairable' | 'defective', examples: object, skipped: {what: string, reason: string}[], warnings: string[]},
  *   errorSize: (mesh: Mesh, options: {targetError: number, errorArray?: string, order?: number, minSize?: number, maxSize?: number, output?: string, overwrite?: boolean}) => {mesh: Mesh, numCells: number, numSkipped: number, numClamped: number, minSize: number, maxSize: number},
  *   remesh: (mesh: Mesh, numClusters: number, subdivide?: number, subsampleRatio?: number, maxSubdivide?: number, maxIterations?: number, maxRepairPasses?: number, metric?: string, gradation?: number, preserveBoundary?: boolean, maxAnisotropy?: number) => {mesh: Mesh, numClusters: number, numIterations: number, subdivideApplied: number, numIsolatedClusters: number, numNonManifoldVertices: number},
- *   remeshVolume: (mesh: Mesh, resolution?: number[], cellSize?: number, bounds?: number[], padding?: number, paddingRelative?: number, maxCells?: number, maxTets?: number, warpFraction?: number, sign?: string, watertightCheck?: string) => {mesh: Mesh, numTets: number, numVerticesWarped: number, numTetsRejected: number, numNonManifoldEdges: number},
- *   optimizeVolume: (mesh: Mesh, maxIterations?: number, relocate?: boolean, flip?: boolean, preserveBoundary?: boolean, minImprovement?: number, objective?: 'worst' | 'energy', maxRingSize?: number) => {mesh: Mesh, numFlips: number, num23Flips: number, num32Flips: number, numEdgeRemovals: number, numMultiFaceRemovals: number, numVerticesMoved: number, numWorstSmoothed: number, numTets: number, minQualityBefore: number, minQualityAfter: number, minDihedralBefore: number, minDihedralAfter: number},
+ *   remeshVolume: (mesh: Mesh, resolution?: number[], cellSize?: number, bounds?: number[], padding?: number, paddingRelative?: number, maxCells?: number, maxTets?: number, warpFraction?: number, sign?: string, watertightCheck?: string, method?: 'stuffing' | 'cut') => {mesh: Mesh, numTets: number, numVerticesWarped: number, numTetsRejected: number, numNonManifoldEdges: number, numWarpRefused: number, minDihedral: number, maxDihedral: number},
+ *   optimizeVolume: (mesh: Mesh, maxIterations?: number, relocate?: boolean, flip?: boolean, preserveBoundary?: boolean, minImprovement?: number, objective?: 'worst' | 'energy', maxRingSize?: number, insertVertices?: boolean, reconnect?: boolean, improveBelow?: number) => {mesh: Mesh, numFlips: number, num23Flips: number, num32Flips: number, numEdgeRemovals: number, numMultiFaceRemovals: number, numVerticesMoved: number, numWorstSmoothed: number, numTets: number, minQualityBefore: number, minQualityAfter: number, minDihedralBefore: number, minDihedralAfter: number, numInserted: number, numReconnected: number},
  *   computeCurvature: (mesh: Mesh, mean?: boolean, gaussian?: boolean, dualArea?: string, includeBoundary?: boolean, recordArea?: boolean, recordPrincipal?: boolean, region?: string) => {mesh: Mesh, numBoundary: number, numIsolated: number, numDegenerate: number, totalAngleDefect: number, quality: {boundaryEdges: number, nonManifoldEdges: number, inconsistentPairs: number, degenerateTriangles: number, watertight: boolean}},
  *   computeNormals: (mesh: Mesh, pointNormals?: boolean, cellNormals?: boolean, weight?: string, splitAngle?: number, recordParentIds?: boolean, region?: string) => {mesh: Mesh, numIsolated: number, numUndefined: number, numDegenerate: number, numSplitPoints: number, numAddedPoints: number, quality: {boundaryEdges: number, nonManifoldEdges: number, inconsistentPairs: number, degenerateTriangles: number, watertight: boolean}},
  *   checkQuality: (mesh: Mesh, require?: string, maxInverted?: number, maxDegenerate?: number) => {passed: boolean, numCells: number, numInverted: number, numDegenerate: number, checks: Array<object>, summary: string},
@@ -422,7 +422,8 @@ export class MeshioPlusPlusLoadError extends Error {
  *   matchPeriodicNodes: (mesh: Mesh, slave: string | {name: string, kind?: string, dim?: number, tag?: number}, master: string | {name: string, kind?: string, dim?: number, tag?: number}, matrix: ArrayLike<number>, atol?: number, requireComplete?: boolean) => {slave: Int32Array, master: Int32Array, unmatched: Int32Array, numFixed: number, maxResidual: number},
  *   repair: (mesh: Mesh, fixOrientation?: boolean, orientOutward?: boolean, fillHoles?: boolean, splitNonManifold?: boolean, maxHoleEdges?: number, weldTolerance?: number, recordProvenance?: boolean, fillStyle?: string, orient?: string, maxHoleSize?: number, refine?: boolean) => {mesh: Mesh, qualityBefore: object, qualityAfter: object, numFlipped: number, numComponents: number, largestComponent: number, numOrientedOutward: number, numUnorientable: number, numVerticesSplit: number, numHolesDetected: number, numHolesFilled: number, numHolesSkipped: number, numFacesAdded: number, numPointsAdded: number, pointsWelded: number},
  *   shrinkwrap: (mesh: Mesh, target: Mesh, offset?: number, maxDistance?: number, weights?: string, targetRegion?: string, normalWeight?: string, recordDistance?: boolean, recordClosestCell?: boolean) => {mesh: Mesh, quality: object, numProjected: number, numMissed: number, numSkipped: number, maxDisplacement: number},
- *   adaptVolume: (mesh: Mesh, options?: {hmin?: number, hmax?: number, hgrad?: number, hausd?: number, hausdRelative?: boolean, sizeArray?: string, curvatureSizing?: boolean, featureAngle?: number, cornerAngle?: number, maxNormalDeviation?: number, preserveBoundary?: boolean, preserveFeatures?: boolean, qualityMetric?: 'min_dihedral' | 'mean_ratio' | 'amips', qualityMin?: number, maxIterations?: number, targetMinDihedral?: number, collapse?: boolean, split?: boolean, swap?: boolean, smooth?: boolean, boundarySizing?: 'input' | 'geometry'}) => {mesh: Mesh, numTetsBefore: number, numTetsAfter: number, numPointsBefore: number, numPointsAfter: number, numCollapsed: number, numSplit: number, numSwapped: number, numSmoothed: number, minDihedralBefore: number, minDihedralAfter: number, maxBoundaryDeviation: number, hausd: number, warnings: string[]},
+ *   adaptVolume: (mesh: Mesh, options?: {hmin?: number, hmax?: number, hgrad?: number, hausd?: number, hausdRelative?: boolean, sizeArray?: string, curvatureSizing?: boolean, featureAngle?: number, cornerAngle?: number, maxNormalDeviation?: number, preserveBoundary?: boolean, preserveFeatures?: boolean, qualityMetric?: 'min_dihedral' | 'mean_ratio' | 'amips', qualityMin?: number, maxIterations?: number, targetMinDihedral?: number, collapse?: boolean, split?: boolean, swap?: boolean, smooth?: boolean, boundarySizing?: 'input' | 'geometry', insertVertices?: boolean, reconnect?: boolean, improveBelow?: number}) => {mesh: Mesh, numTetsBefore: number, numTetsAfter: number, numPointsBefore: number, numPointsAfter: number, numCollapsed: number, numSplit: number, numSwapped: number, numSmoothed: number, numInserted: number, numReconnected: number, minDihedralBefore: number, minDihedralAfter: number, maxBoundaryDeviation: number, hausd: number, warnings: string[]},
+ *   adaptSurface: (mesh: Mesh, options?: {hmin?: number, hmax?: number, hgrad?: number, hausd?: number, hausdRelative?: boolean, sizeArray?: string, sizing?: 'geometry' | 'input', minAngle?: number, featureAngle?: number, cornerAngle?: number, maxNormalDeviation?: number, preserveBoundary?: boolean, preserveFeatures?: boolean, maxIterations?: number, collapse?: boolean, split?: boolean, swap?: boolean, smooth?: boolean}) => {mesh: Mesh, numTrianglesBefore: number, numTrianglesAfter: number, numPointsBefore: number, numPointsAfter: number, numCollapsed: number, numSplit: number, numSwapped: number, numSmoothed: number, numRejectedByLink: number, numRejectedByInversion: number, numRejectedByQuality: number, numRejectedByLength: number, numRejectedByClass: number, numRejectedByHausdorff: number, numRejectedByNormal: number, minAngleBefore: number, minAngleAfter: number, maxAngleBefore: number, maxAngleAfter: number, meanMinAngleBefore: number, meanMinAngleAfter: number, numBelowMinAngle: number, numBelowAtSharpCorners: number, maxDeviation: number, hmin: number, hmax: number, hausd: number, areaBefore: number, areaAfter: number, numCorners: number, numRidgeVertices: number, numChains: number, numPatches: number, iterations: number, warnings: string[]},
  *   prepareMetric: (mesh: Mesh, options: {arrays: string[], output?: string, targetVertices?: number, norm?: number, hmin?: number, hmax?: number, gradation?: number, maxSweeps?: number}) => {mesh: Mesh, complexityBefore: number, complexityAfter: number, numGraded: number, sweeps: number},
  *   untangle: (mesh: Mesh, options?: {fixBoundary?: boolean, frozen?: ArrayLike<number>, rings?: number, smooth?: boolean, maxSweeps?: number}) => {mesh: Mesh, numInvertedBefore: number, numInvertedAfter: number, minQualityBefore: number, minQualityAfter: number, sweeps: number, moves: number, numQuadraticChecked: number, numQuadraticInvalid: number},
  *   morph: (mesh: Mesh, options: {array: string, fixBoundary?: boolean, constrainedArray?: string, constrained?: ArrayLike<number>, stiffening?: number, steps?: number, allowInverted?: boolean, tolerance?: number, maxIterations?: number}) => {mesh: Mesh, numConstrained: number, numFree: number, numInverted: number, iterations: number, maxDisplacement: number, converged: boolean},
@@ -453,7 +454,8 @@ export class MeshioPlusPlusLoadError extends Error {
  *   cutQuadrature: (mesh: Mesh, options?: {levelSets?: string[], planes?: ArrayLike<ArrayLike<number>>, selection?: string, order?: number, includeUncut?: boolean, backend?: 'auto'|'lut'|'quadrays', triangulate?: boolean, recordParentIds?: boolean}) => {mesh: Mesh, numRules: number, numPoints: number, sumWeights: number, dimension: number, selection: string, backend: string},
  *   hasCutcells: () => boolean,
  *   convexHull: (mesh: Mesh, options?: {dimension?: 0|2|3}) => {mesh: Mesh, dimension: number, numVertices: number, numFacets: number, area: number, volume: number, perimeter: number},
- *   delaunay2d: (mesh: Mesh) => {mesh: Mesh, numTriangles: number, numDuplicates: number, numBoundary: number},
+ *   delaunay2d: (mesh: Mesh, options?: {maxSize?: number, minAngle?: number, alpha?: number, constraints?: boolean, maxPoints?: number}) => {mesh: Mesh, numTriangles: number, numDuplicates: number, numBoundary: number, numTrimmed: number, numUnused: number, numConstraintEdges: number, numAdded: number, numForced: number, numUnresolved: number, leastAngle: number, longestEdge: number, warnings: string[]},
+ *   delaunay3d: (mesh: Mesh, options?: {alpha?: number}) => {mesh: Mesh, numTetrahedra: number, numDuplicates: number, numTrimmed: number, numUnused: number, numHullFacets: number, numBoundaryFacets: number, numOpenEdges: number, numNonManifoldEdges: number, volume: number, warnings: string[]},
  *   convertCoordinates: (mesh: Mesh, options?: {system?: 'cylindrical'|'spherical', axis?: ArrayLike<number>, origin?: ArrayLike<number>, reference?: ArrayLike<number>, arrays?: string[], inverse?: boolean, recordCoordinates?: boolean}) => {mesh: Mesh, numArrays: number, numSingular: number},
  *   geodesicDistance: (mesh: Mesh, sources: ArrayLike<number> | number, options?: {sourceRegion?: string, timeFactor?: number, tolerance?: number, maxIterations?: number, intrinsicDelaunay?: boolean}) => {mesh: Mesh, numSources: number, numUnreached: number, numDegenerate: number, maxDistance: number, timeStep: number, heatIterations: number, poissonIterations: number, converged: boolean},
  *   parameterize: (mesh: Mesh, options?: {padding?: number, maxDepth?: number, maxStretch?: number}) => {mesh: Mesh, numCharts: number, numFlipped: number, stretch: number, packingEfficiency: number, numSeamPoints: number},
@@ -1185,13 +1187,23 @@ export async function loadMeshioPlusPlus(
             Module.computeSdf(surface, structure, resolution, cellSize, bounds, padding,
                 paddingRelative, rootResolution, maxDepth, bandCells, recordLevels, maxCells,
                 sign, location, band, watertightCheck),
-        isosurface: (mesh, array, isovalues, component = -1, recordParentIds = false) =>
+        isosurface: (
+            mesh,
+            array,
+            isovalues,
+            component = -1,
+            recordParentIds = false,
+            method = 'tetra',
+            gradient = '',
+        ) =>
             Module.isosurface(
                 mesh,
                 array,
                 Array.isArray(isovalues) ? isovalues : [isovalues],
                 component,
                 recordParentIds,
+                method,
+                gradient,
             ),
         gradient: (
             mesh,
@@ -1282,9 +1294,10 @@ export async function loadMeshioPlusPlus(
             warpFraction = 0.35,
             sign = 'pseudonormal',
             watertightCheck = 'warn',
+            method = 'stuffing',
         ) =>
             Module.remeshVolume(mesh, resolution, cellSize, bounds, padding, paddingRelative,
-                maxCells, maxTets, warpFraction, sign, watertightCheck),
+                maxCells, maxTets, warpFraction, sign, watertightCheck, method),
         optimizeVolume: (
             mesh,
             maxIterations = 10,
@@ -1294,9 +1307,12 @@ export async function loadMeshioPlusPlus(
             minImprovement = 1e-6,
             objective = 'worst',
             maxRingSize = 7,
+            insertVertices = false,
+            reconnect = false,
+            improveBelow = 0,
         ) =>
             Module.optimizeVolume(mesh, maxIterations, relocate, flip, preserveBoundary,
-                minImprovement, objective, maxRingSize),
+                minImprovement, objective, maxRingSize, insertVertices, reconnect, improveBelow),
         computeCurvature: (
             mesh,
             mean = true,
@@ -1455,6 +1471,7 @@ export async function loadMeshioPlusPlus(
                 normalWeight, recordDistance, recordClosestCell),
         prepareMetric: (mesh, options = {}) => Module.prepareMetric(mesh, options),
         adaptVolume: (mesh, options = {}) => Module.adaptVolume(mesh, options),
+        adaptSurface: (mesh, options = {}) => Module.adaptSurface(mesh, options),
         untangle: (mesh, options = {}) => {
             const o = { ...options };
             if (o.frozen !== undefined) o.frozen = Array.from(o.frozen, Number);
@@ -1512,7 +1529,8 @@ export async function loadMeshioPlusPlus(
         cutQuadrature: (mesh, options = {}) => Module.cutQuadrature(mesh, cutOptions(options)),
         hasCutcells: () => Module.hasCutcells(),
         convexHull: (mesh, options = {}) => Module.convexHull(mesh, options),
-        delaunay2d: (mesh) => Module.delaunay2d(mesh),
+        delaunay2d: (mesh, options = {}) => Module.delaunay2d(mesh, options),
+        delaunay3d: (mesh, options = {}) => Module.delaunay3d(mesh, options),
         convertCoordinates: (mesh, options = {}) => {
             const o = { ...options };
             for (const key of ['axis', 'origin', 'reference'])

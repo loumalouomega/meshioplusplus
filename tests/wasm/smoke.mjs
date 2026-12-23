@@ -1547,6 +1547,10 @@ step('remeshVolume: retetrahedralizes a volume mesh directly', () => {
     const outFromSurface = m.remeshVolume(skin, null, 0.4, null, 0, 0.1, 20000000, 20000000, 0.35,
         'pseudonormal', 'off');
     assert.ok(outFromSurface.numTets > 0);
+    assert.ok(outFromSurface.minDihedral > 10);
+    const cut = m.remeshVolume(skin, null, 0.4, null, 0, 0.1, 20000000, 20000000, 0,
+        'pseudonormal', 'off', 'cut');
+    assert.equal(cut.numVerticesWarped, 0);
 });
 
 step('remeshVolume is reachable as a convertSurfaceOps pipeline step', () => {
@@ -1807,6 +1811,8 @@ step('optimizeVolume: ODT-remeshes a tetrahedral mesh', () => {
     assert.ok(energy.minQualityAfter >= energy.minQualityBefore - 1e-9); // monotone flips
     assert.equal(energy.numEdgeRemovals + energy.numWorstSmoothed, 0);
     assert.throws(() => m.optimizeVolume(tetCube, 5, true, true, true, 1e-6, 'best'), /objective/);
+    const more = m.optimizeVolume(tetCube, 5, true, true, true, 1e-6, 'worst', 7, true, true, 30);
+    assert.ok(more.minDihedralAfter >= more.minDihedralBefore && more.numInserted >= 0);
 });
 
 step('adaptVolume: coarsens a tetrahedral mesh to a size field', () => {
@@ -1818,6 +1824,17 @@ step('adaptVolume: coarsens a tetrahedral mesh to a size field', () => {
     assert.ok(out.maxBoundaryDeviation <= out.hausd);
     assert.ok(Array.isArray(out.warnings));
     assert.throws(() => m.adaptVolume(box, {qualityMetric: 'best'}), /quality_metric/);
+    assert.equal(m.adaptVolume(box, {hmax: 0.4, reconnect: true}).numInserted, 0);
+});
+
+step('adaptSurface: remeshes a sphere within its bound', () => {
+    const ball = m.uvSphere(1, 32, 16);
+    const out = m.adaptSurface(ball, {hausd: 0.01});
+    assert.equal(out.mesh.cells[0].data.length / 3, out.numTrianglesAfter);
+    assert.ok(out.maxDeviation <= out.hausd);
+    assert.ok(out.minAngleAfter > out.minAngleBefore);
+    assert.throws(() => m.adaptSurface(ball, {sizing: 'best'}), /sizing/);
+    assert.throws(() => m.adaptSurface(ball, {bogus: 1}), /bogus/);
 });
 
 step('optimizeVolume is reachable as a convertSurfaceOps pipeline step', () => {
@@ -2069,6 +2086,8 @@ step('isosurface: the f = z level set of the unit cube has area 1', () => {
     // Out of range is an empty contour, not an error; a cell field has no level set.
     assert.equal(m.isosurface(field, 'f', 5).cells.length, 0);
     assert.throws(() => m.isosurface(cube, 'nope', 0.5));
+    assert.equal(m.isosurface(field, 'f', 0.5, -1, false, 'dual').cells.length > 0, true);
+    assert.throws(() => m.isosurface(field, 'f', 0.5, -1, false, 'best'), /method/);
 });
 
 step('gradient: a linear field is differentiated exactly, and the (n,3) shape survives', () => {
@@ -2535,6 +2554,9 @@ step('octreeMesh meshes the inside of a skin', () => {
 
     assert.throws(() => m.octreeMesh(cubeSurface, { bogus: 1 }), /bogus/);
     assert.throws(() => m.octreeMesh(cubeSurface, { output: 'prism' }));
+    const hex = m.octreeMesh(cubeSurface,
+        { output: 'hex', maxSize: 0.25, hexRetries: 1, hexBalance: 'weak' });
+    assert.ok(hex.numHexRetries >= 0 && hex.minScaledJacobian > 0);
     assert.throws(() => m.octreeMesh(cubeSurface, { minSize: 1, maxSize: 0.5 }));
     assert.throws(() => m.octreeMesh(cubeSurface, { bounds: [0, 0, 0] }), /bounds/);
 });
@@ -6089,6 +6111,12 @@ step('convexHull and delaunay2d of the cube corners', () => {
     assert.ok(Math.abs(h.volume - 1) < 1e-12);
     assert.equal(m.convexHull(cubeSurface, { dimension: 2 }).numVertices, 4);
     assert.equal(m.delaunay2d(cubeSurface).numTriangles, 2);
+    const fine = m.delaunay2d(cubeSurface, { maxSize: 0.3 });
+    assert.ok(fine.numAdded > 0 && fine.longestEdge <= 0.3 + 1e-12);
+    const tets = m.delaunay3d(cubeSurface);
+    assert.ok(Math.abs(tets.volume - 1) < 1e-12);
+    assert.equal(tets.numOpenEdges, 0);
+    assert.throws(() => m.delaunay3d(cubeSurface, { bogus: 1 }), /bogus/);
     assert.throws(() => m.convexHull(cubeSurface, { dimension: 5 }));
 });
 

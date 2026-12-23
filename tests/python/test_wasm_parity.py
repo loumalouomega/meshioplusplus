@@ -114,6 +114,7 @@ _JS_TO_C = {
     # camelCase of delaunay_2d would read "delaunay2D"; the JS name keeps the
     # "2d" of the operation it wraps.
     "delaunay2d": "delaunay_2d",
+    "delaunay3d": "delaunay_3d",
 }
 
 # `mio_*` operation entry points (first parameter `const mio_mesh*`) with no
