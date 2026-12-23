@@ -182,6 +182,9 @@ private:
     std::vector<Cell> mVertexCell;
     std::vector<std::uint32_t> mStamp;
     std::uint32_t mRound = 0;
+    std::int64_t mNumReplaced = 0;
+    mutable std::vector<std::uint32_t> mStarStamp;
+    mutable std::uint32_t mStarRound = 0;
     Cell mLast = 0;
 
     static std::size_t Slot(Cell C, int K) {
@@ -236,10 +239,14 @@ private:
     static constexpr std::int64_t kMaxAttempts = 8;
     void ReadTriangles(const std::vector<std::array<std::int64_t, 3>>& rTriangles);
     void RecoverEdges();
-    bool FlipTo(Vertex A, Vertex B);
+    static constexpr int kMaxDepth = 2;
+    bool FlipTo(Vertex A, Vertex B, int Depth);
+    bool RemoveEdge(Cell C, Vertex P, Vertex Q, Vertex A, Vertex B, int Depth);
+    bool FlipIn(Vertex A, Vertex B, int Depth);
+    bool FlipIn(const Tri& rT);
     bool RingOf(Vertex P, Vertex Q, Vertex From, std::vector<Cell>& rRing,
-                std::vector<Vertex>& rLoop) const;
-    bool FillRing(const std::vector<Vertex>& rArc, Vertex P, Vertex Q,
+                std::vector<Vertex>& rLoop, int& rTurn) const;
+    bool FillRing(const std::vector<Vertex>& rArc, Vertex P, Vertex Q, int Turn,
                   std::vector<Tet>& rMade) const;
     void SplitSubsegment(Vertex A, Vertex B);
     std::vector<Vertex> Outline(std::int32_t T) const;

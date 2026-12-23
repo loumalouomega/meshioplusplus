@@ -275,6 +275,7 @@ void TetPlc::Kill(Cell C) {
 
 void TetPlc::Replace(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew,
                      std::int32_t Component, const Walls* pWalls) {
+    ++mNumReplaced;
     std::vector<std::pair<Tri, std::int32_t>> facets;
     ++mRound;
     for (const Cell c : rOld)
@@ -342,22 +343,19 @@ void TetPlc::Replace(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew
 }
 
 std::vector<TetPlc::Cell> TetPlc::Star(Vertex A) const {
+    ++mStarRound;
+    mStarStamp.resize(mCells.size(), 0);
     std::vector<Cell> out{mVertexCell[static_cast<std::size_t>(A)]};
-    std::vector<Cell> stack = out;
-    while (!stack.empty()) {
-        const Cell c = stack.back();
-        stack.pop_back();
+    mStarStamp[static_cast<std::size_t>(out[0])] = mStarRound;
+    for (std::size_t i = 0; i < out.size(); ++i)
         for (int k = 0; k < 4; ++k) {
-            const std::int32_t across = mLinks[Slot(c, k)];
-            if (V(c)[static_cast<std::size_t>(k)] == A || across == kNone)
+            const std::int32_t across = mLinks[Slot(out[i], k)];
+            if (V(out[i])[static_cast<std::size_t>(k)] == A || across == kNone ||
+                mStarStamp[static_cast<std::size_t>(across / 4)] == mStarRound)
                 continue;
-            const auto it = std::lower_bound(out.begin(), out.end(), across / 4);
-            if (it != out.end() && *it == across / 4)
-                continue;
-            out.insert(it, across / 4);
-            stack.push_back(across / 4);
+            mStarStamp[static_cast<std::size_t>(across / 4)] = mStarRound;
+            out.push_back(across / 4);
         }
-    }
     return out;
 }
 
@@ -662,15 +660,15 @@ void TetPlc::SplitSubsegment(Vertex A, Vertex B) {
 
 // Fill the polygon `rArc` around the edge `P Q` with triangles, each making a
 // positive cell with P and one with Q. `rArc`'s last and first corners join too.
-bool TetPlc::FillRing(const std::vector<Vertex>& rArc, Vertex P, Vertex Q,
+// `Turn` is the side of its triangles, wound as it is, that P lies on.
+bool TetPlc::FillRing(const std::vector<Vertex>& rArc, Vertex P, Vertex Q, int Turn,
                       std::vector<Tet>& rMade) const {
     const std::size_t n = rArc.size();
     const auto cells = [&](Vertex X, Vertex Y, Vertex Z, std::array<Tet, 2>& rT) {
         rT = {Tet{X, Y, Z, P}, Tet{X, Z, Y, Q}};
-        const int s = Orient(X, Y, Z, P);
-        if (s < 0)
+        if (Turn < 0)
             rT = {Tet{X, Z, Y, P}, Tet{X, Y, Z, Q}};
-        return s != 0 && Orient(X, Y, Z, Q) == -s;
+        return Orient(X, Y, Z, P) == Turn && Orient(X, Y, Z, Q) == -Turn;
     };
     // split[i][j]: the corner that completes the triangle on i and j.
     std::vector<std::size_t> split(n * n, 0);
@@ -703,7 +701,7 @@ bool TetPlc::FillRing(const std::vector<Vertex>& rArc, Vertex P, Vertex Q,
 // `rRing`, turned to match, joins one to the next. False for an open ring or a
 // long one.
 bool TetPlc::RingOf(Vertex P, Vertex Q, Vertex From, std::vector<Cell>& rRing,
-                    std::vector<Vertex>& rLoop) const {
+                    std::vector<Vertex>& rLoop, int& rTurn) const {
     if (rRing.size() > 30)
         return false;
     const auto others = [&](Cell C) {
@@ -726,12 +724,106 @@ bool TetPlc::RingOf(Vertex P, Vertex Q, Vertex From, std::vector<Cell>& rRing,
     }
     rLoop.pop_back();
     const auto end = others(rRing.back());
-    return end[0] == From || end[1] == From;
+    if (end[0] != From && end[1] != From)
+        return false;
+    rTurn = 0;
+    for (std::size_t i = 0; i < rLoop.size() && rTurn == 0; ++i) {
+        const Vertex x = rLoop[i], y = rLoop[(i + 1) % rLoop.size()];
+        if (x != kInfinite && y != kInfinite)
+            rTurn = -Orient(P, Q, x, y);
+    }
+    return true;
+}
+
+// Take the edge `P Q` out by filling the ring around it, with the edge `A B`
+// when both are on the ring. When that cannot be done, first take out edges
+// from P or Q to the ring, `Depth` levels of them, which shortens it.
+bool TetPlc::RemoveEdge(Cell C, Vertex P, Vertex Q, Vertex A, Vertex B, int Depth) {
+    if (mSegmentOf.count(EdgeKey(P, Q)))
+        return false;
+    std::vector<Cell> ring;
+    std::vector<Vertex> loop, cut;
+    std::vector<Tet> made;
+    for (int round = 0; round < 8; ++round) {
+        Cell first = C;
+        if (round > 0) {
+            first = kNone;
+            for (const Cell c : Star(P))
+                if (SlotOf(c, Q) >= 0 && (first == kNone || SlotOf(c, A) >= 0))
+                    first = c;
+            if (first == kNone)
+                return true;  // gone with another
+        }
+        AroundEdge(first, P, Q, ring);
+        Vertex from = A;
+        if (SlotOf(first, A) < 0)
+            for (const Vertex v : V(first))
+                if (v != P && v != Q && v != kInfinite)
+                    from = v;
+        int turn = 0;
+        if (!RingOf(P, Q, from, ring, loop, turn))
+            return false;
+        // A wall on the edge holds it.
+        for (const Cell r : ring)
+            for (int k = 0; k < 4; ++k)
+                if (mWall[Slot(r, k)] != kNone && V(r)[static_cast<std::size_t>(k)] != P &&
+                    V(r)[static_cast<std::size_t>(k)] != Q)
+                    return false;
+        made.clear();
+        cut = loop;
+        bool fine = true;
+        const auto infinite = std::find(cut.begin(), cut.end(), kInfinite);
+        const bool hull = infinite != cut.end();
+        if (hull) {
+            // An edge of the hull goes only within a plane; the ghosts over
+            // the other diagonal keep the winding of those there now.
+            std::rotate(cut.begin(), infinite, cut.end());
+            cut.erase(cut.begin());
+            const Vertex x = cut.front(), y = cut.back();
+            if (Orient(P, Q, x, y) != 0)
+                return false;
+            for (const Cell r : ring) {
+                if (SlotOf(r, kInfinite) < 0 || SlotOf(r, x) < 0)
+                    continue;
+                for (const Vertex drop : {P, Q}) {
+                    made.push_back(V(r));
+                    made.back()[static_cast<std::size_t>(SlotOf(r, drop))] = y;
+                }
+            }
+        }
+        const auto at = std::find(cut.begin(), cut.end(), A);
+        const auto to = std::find(cut.begin(), cut.end(), B);
+        if (at == cut.end() || to == cut.end()) {
+            fine = FillRing(cut, P, Q, turn, made);
+        } else {
+            // The new edge, and a polygon on each side of it (none on one
+            // side when it is the hull's own diagonal).
+            const auto lo = std::min(at, to), hi = std::max(at, to);
+            const std::vector<Vertex> inner(lo, hi + 1);
+            std::vector<Vertex> outer(hi, cut.end());
+            outer.insert(outer.end(), cut.begin(), lo + 1);
+            for (const auto& r_arc : {inner, outer})
+                fine = fine && (r_arc.size() > 2 ? FillRing(r_arc, P, Q, turn, made) : hull);
+        }
+        if (fine) {
+            Replace(ring, made, 0);
+            return true;
+        }
+        // Any change under way makes this ring stale, one that led nowhere too.
+        const std::int64_t before = mNumReplaced;
+        for (std::size_t i = 0; i < loop.size() && Depth > 0 && mNumReplaced == before; ++i)
+            for (const Vertex end : {P, Q})
+                if (loop[i] != A && loop[i] != B && loop[i] != kInfinite && mNumReplaced == before)
+                    RemoveEdge(ring[i], end, loop[i], kFree, kFree, Depth - 1);
+        if (mNumReplaced == before)
+            return false;
+    }
+    return false;
 }
 
 // One flip at the first thing the segment from `A` to `B` crosses, a facet or
 // an edge, after which it crosses less. False when that flip cannot be made.
-bool TetPlc::FlipTo(Vertex A, Vertex B) {
+bool TetPlc::FlipTo(Vertex A, Vertex B, int Depth) {
     for (const Cell c : Star(A)) {
         if (GhostSlot(c) >= 0)
             continue;
@@ -747,6 +839,8 @@ bool TetPlc::FlipTo(Vertex A, Vertex B) {
             continue;
         const auto zeros = std::count(o.begin(), o.end(), 0);
         if (zeros == 0) {
+            if (mWall[Slot(c, own)] != kNone)
+                return false;
             const Vertex x = V(across / 4)[static_cast<std::size_t>(across % 4)];
             std::vector<Tet> made;
             for (std::size_t k = 0; k < 3; ++k) {
@@ -763,48 +857,47 @@ bool TetPlc::FlipTo(Vertex A, Vertex B) {
         const Vertex p = f[e], q = f[(e + 1) % 3];
         if (mSegmentOf.count(EdgeKey(p, q)))
             return false;
-        std::vector<Cell> ring;
-        AroundEdge(c, p, q, ring);
-        std::vector<Vertex> loop;
-        if (!RingOf(p, q, A, ring, loop))
+        return RemoveEdge(c, p, q, A, B, Depth);
+    }
+    return false;
+}
+
+// The same until the edge is there.
+bool TetPlc::FlipIn(Vertex A, Vertex B, int Depth) {
+    for (int k = 0; k < 100 && (FlipTo(A, B, Depth) || FlipTo(B, A, Depth)); ++k)
+        if (HasEdge(A, B))
+            return true;
+    return false;
+}
+
+// Flip a piece of a triangle in: its missing sides, then away whatever edges
+// pierce it.
+bool TetPlc::FlipIn(const Tri& rT) {
+    for (std::size_t k = 0; k < 3; ++k)
+        if (!HasEdge(rT[k], rT[(k + 1) % 3]) && !FlipIn(rT[k], rT[(k + 1) % 3], kMaxDepth))
             return false;
-        std::vector<Tet> made;
-        const auto infinite = std::find(loop.begin(), loop.end(), kInfinite);
-        if (infinite != loop.end()) {
-            // An edge of the hull goes only within a plane; the ghosts over
-            // the other diagonal keep the winding of those there now.
-            std::rotate(loop.begin(), infinite, loop.end());
-            loop.erase(loop.begin());
-            const Vertex x = loop.front(), y = loop.back();
-            if (Orient(p, q, x, y) != 0)
-                return false;
-            for (const Cell r : ring) {
-                if (SlotOf(r, kInfinite) < 0 || SlotOf(r, x) < 0)
+    for (int round = 0; round < 30; ++round) {
+        if (FindFacet(rT) != kNone)
+            return true;
+        bool done = false;
+        for (std::size_t k = 0; k < 3 && !done; ++k) {
+            const Vertex a = rT[k], b = rT[(k + 1) % 3];
+            for (const Cell c : Star(a)) {
+                if (SlotOf(c, b) < 0 || GhostSlot(c) >= 0)
                     continue;
-                for (const Vertex drop : {p, q}) {
-                    made.push_back(V(r));
-                    made.back()[static_cast<std::size_t>(SlotOf(r, drop))] = y;
-                }
+                std::array<Vertex, 2> o{};
+                std::size_t n = 0;
+                for (const Vertex x : V(c))
+                    if (x != a && x != b)
+                        o[n++] = x;
+                if (!Pierces(o[0], o[1], rT))
+                    continue;
+                done = RemoveEdge(c, o[0], o[1], kFree, kFree, kMaxDepth);
+                break;
             }
         }
-        const auto from = std::find(loop.begin(), loop.end(), A);
-        const auto to = std::find(loop.begin(), loop.end(), B);
-        if (to == loop.end()) {
-            if (!FillRing(loop, p, q, made))
-                return false;
-        } else {
-            // Both ends on the ring: the new edge, and a polygon on each side
-            // (none on one side when it is the hull's own diagonal).
-            const auto lo = std::min(from, to), hi = std::max(from, to);
-            const std::vector<Vertex> inner(lo, hi + 1);
-            std::vector<Vertex> outer(hi, loop.end());
-            outer.insert(outer.end(), loop.begin(), lo + 1);
-            for (const auto& r_arc : {inner, outer})
-                if (r_arc.size() > 2 ? !FillRing(r_arc, p, q, made) : infinite == loop.end())
-                    return false;
-        }
-        Replace(ring, made, 0);
-        return true;
+        if (!done)
+            return false;
     }
     return false;
 }
@@ -826,23 +919,22 @@ void TetPlc::RecoverEdges() {
             !std::binary_search(have.begin(), have.end(), EdgeKey(s.mA, s.mB)))
             mLost.emplace_back(s.mA, s.mB);
     mCounts.mMissingEdges = static_cast<std::int64_t>(mLost.size());
-    const auto flip = [&](Vertex A, Vertex B) {
-        for (int k = 0; k < 100 && (FlipTo(A, B) || FlipTo(B, A)); ++k)
-            if (HasEdge(A, B))
-                return true;
-        return false;
-    };
     // Flips first, while they lead anywhere; then points, flipping again after
     // each, since the pieces of an edge cross less.
-    for (std::size_t before = mLost.size() + 1; mFlips && mLost.size() < before;) {
-        before = mLost.size();
-        mLost.erase(std::remove_if(mLost.begin(), mLost.end(),
-                                   [&](const auto& rE) {
-                                       return HasEdge(rE.first, rE.second) ||
-                                              flip(rE.first, rE.second);
-                                   }),
-                    mLost.end());
-    }
+    for (int depth = 0; mFlips && depth <= kMaxDepth; ++depth)
+        for (std::size_t before = mLost.size() + 1; mLost.size() < before;) {
+            before = mLost.size();
+            mLost.erase(std::remove_if(mLost.begin(), mLost.end(),
+                                       [&](const auto& rE) {
+                                           return HasEdge(rE.first, rE.second) ||
+                                                  FlipIn(rE.first, rE.second, depth);
+                                       }),
+                        mLost.end());
+            if (getenv("DBG"))
+                fprintf(stderr, "depth %d lost %zu\n", depth, mLost.size());
+        }
+    if (getenv("DBG"))
+        fprintf(stderr, "lost after flips %zu\n", mLost.size());
     const std::size_t limit = 100000 + 100 * mSegments.size();
     for (std::size_t i = 0; i < mLost.size(); ++i) {
         const auto [a, b] = mLost[i];
@@ -860,7 +952,7 @@ void TetPlc::RecoverEdges() {
                                std::to_string(s.mTriangles[1]));
                 }
             }
-        if (there || (mFlips && flip(a, b)))
+        if (there || (mFlips && FlipIn(a, b, kMaxDepth)))
             continue;
         if (static_cast<std::size_t>(mCounts.mEdgePoints) > limit)
             plc_fail("the surface's edges take too many points to recover");
@@ -957,7 +1049,18 @@ bool TetPlc::Pierces(Vertex P, Vertex Q, const Tri& rT) const {
 }
 
 void TetPlc::RecoverTriangle(std::int32_t T) {
-    const std::vector<Tri> pieces = SplitTriangle(Outline(T));
+    std::vector<Tri> pieces = SplitTriangle(Outline(T));
+    if (mFlips) {
+        bool any = false;
+        for (const Tri& p : pieces)
+            any = FindFacet(p) == kNone || any;
+        for (int round = 0; any && round < 3; ++round) {
+            any = false;
+            for (const Tri& p : pieces)
+                any = (FindFacet(p) == kNone && !FlipIn(p)) || any;
+            pieces = SplitTriangle(Outline(T));
+        }
+    }
     std::vector<Tri> missing;
     const auto wall = [&](std::int32_t At) {
         for (const std::int32_t slot : {At, mLinks[static_cast<std::size_t>(At)]}) {
@@ -1074,6 +1177,7 @@ void TetPlc::RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces) {
     mCounts.mLargestHole = std::max(mCounts.mLargestHole, static_cast<std::int64_t>(hole.size()));
     // The hole's two halves, their faces wound inwards.
     std::array<std::vector<Tri>, 2> shell;
+    Walls walls;
     std::array<std::vector<Vertex>, 2> vertices;
     for (const Cell c : hole) {
         for (const Vertex v : V(c)) {
@@ -1086,13 +1190,12 @@ void TetPlc::RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces) {
         }
         for (int k = 0; k < 4; ++k) {
             const std::size_t slot = Slot(c, k);
+            // Another triangle's piece that nothing crosses stays, a wall
+            // within one half: both its sides are the shell's.
             if (mStamp[static_cast<std::size_t>(mLinks[slot] / 4)] == in) {
-                if (mWall[slot] != kNone)
-                    plc_refuse(
-                        named + " and triangle " +
-                        std::to_string(mTriangleInput[static_cast<std::size_t>(mWall[slot])]) +
-                        " cross");
-                continue;
+                if (mWall[slot] == kNone)
+                    continue;
+                walls.emplace(Key(Facet(c, k)), mWall[slot]);
             }
             const Tri f = Facet(c, k);
             bool up = false, down = false;
@@ -1100,12 +1203,15 @@ void TetPlc::RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces) {
                 up = up || side(v) > 0;
                 down = down || side(v) < 0;
             }
+            if (up && down && mWall[slot] != kNone)
+                plc_refuse(named + " and triangle " +
+                           std::to_string(mTriangleInput[static_cast<std::size_t>(mWall[slot])]) +
+                           " cross");
             if (up == down)
                 plc_fail(named + " cannot be recovered: the hole does not split");
             shell[up ? 0 : 1].push_back(f);
         }
     }
-    Walls walls;
     for (const Tri& p : rPieces) {
         walls.emplace(Key(p), T);
         shell[0].push_back(p);
@@ -1118,10 +1224,53 @@ void TetPlc::RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces) {
         if (GiftWrap(shell[h], vertices[h], made))
             continue;
         if (mFlips) {
+            if (getenv("DBG")) {
+                fprintf(stderr, "T %d hole %zu half %zu shell %zu verts %zu pieces %zu\n", T,
+                        hole.size(), h, shell[h].size(), vertices[h].size(), rPieces.size());
+                for (auto& p : rPieces) {
+                    fprintf(stderr, " piece");
+                    for (int v : p)
+                        fprintf(stderr, " %d(%.9g %.9g %.9g)", v, At(v)[0], At(v)[1], At(v)[2]);
+                    fprintf(stderr, "\n");
+                }
+                if (shell[h].size() < 30)
+                    for (auto& p : shell[h]) {
+                        fprintf(stderr, " shell");
+                        for (int v : p)
+                            fprintf(stderr, " %d", v);
+                        fprintf(stderr, "\n");
+                    }
+                for (int v : vertices[h])
+                    fprintf(stderr, "  %d %.12g %.12g %.12g\n", v, At(v)[0], At(v)[1], At(v)[2]);
+            }
             mOutOfReach.push_back(T);
             return;
         }
         plc_fail(named + " cannot be recovered: the hole it leaves could not be filled");
+    }
+    std::vector<std::pair<Vertex, Vertex>> held;
+    if (mFlips) {
+        for (const Cell c : hole)
+            for (const auto& r_e : kPlcEdge) {
+                const Vertex p = V(c)[static_cast<std::size_t>(r_e[0])];
+                const Vertex q = V(c)[static_cast<std::size_t>(r_e[1])];
+                if (mSegmentOf.count(EdgeKey(p, q)))
+                    held.emplace_back(std::min(p, q), std::max(p, q));
+            }
+        std::vector<std::uint64_t> have;
+        for (const Tet& t : made)
+            for (const auto& r_e : kPlcEdge)
+                have.push_back(EdgeKey(t[static_cast<std::size_t>(r_e[0])],
+                                       t[static_cast<std::size_t>(r_e[1])]));
+        std::sort(have.begin(), have.end());
+        // An edge of the surface inside the hole, on no wall yet, can be lost.
+        for (const auto& [p, q] : held)
+            if (!std::binary_search(have.begin(), have.end(), EdgeKey(p, q))) {
+                if (getenv("DBG"))
+                    fprintf(stderr, "T %d loses a segment %d %d\n", T, p, q);
+                mOutOfReach.push_back(T);
+                return;
+            }
     }
     Replace(hole, made, 0, &walls);
 }
@@ -1324,23 +1473,38 @@ void TetPlc::Build(const std::vector<Vec3>& rPoints,
     // them, but then a triangle can be out of reach. Its longest edge gets a
     // point beforehand, and it all starts again; in the end without flips,
     // where every triangle is known to be within reach.
-    std::vector<std::int32_t> extra;
+    std::vector<std::int32_t> extra, before;
     for (std::int64_t attempt = 0; attempt < kMaxAttempts; ++attempt) {
         try {
             Build(rPoints, rTriangles, true, extra);
         } catch (const PlcInput&) {
             throw;
         } catch (const std::exception& e) {
-            if(getenv("DBG"))fprintf(stderr,"attempt %d: %s\n",(int)attempt,e.what());
+            if (getenv("DBG"))
+                fprintf(stderr, "attempt %d: %s\n", (int)attempt, e.what());
             break;
         }
         mCounts.mRestarts = attempt;
-        if(getenv("DBG")){fprintf(stderr,"attempt %d: %zu out of reach, %d edge points\n",(int)attempt,mOutOfReach.size(),(int)mCounts.mEdgePoints); for(int t:mOutOfReach)fprintf(stderr," %d",t); fprintf(stderr,"\n");}
+        if (getenv("DBG")) {
+            fprintf(stderr, "attempt %d: %zu out of reach, %d edge points\n", (int)attempt,
+                    mOutOfReach.size(), (int)mCounts.mEdgePoints);
+            for (int t : mOutOfReach)
+                fprintf(stderr, " %d", t);
+            fprintf(stderr, "\n");
+        }
         if (mOutOfReach.empty())
             return;
         extra.resize(mSegments.size(), 0);
         std::vector<std::int32_t> split;
         for (const std::int32_t t : mOutOfReach) {
+            // Out of reach again: all three edges, twice as many points.
+            if (std::binary_search(before.begin(), before.end(), t)) {
+                for (const std::int32_t s : mTriangleSegments[static_cast<std::size_t>(t)])
+                    split.insert(split.end(),
+                                 static_cast<std::size_t>(1 + extra[static_cast<std::size_t>(s)]),
+                                 s);
+                continue;
+            }
             std::int32_t longest = 0;
             double most = -1.0;
             for (const std::int32_t s : mTriangleSegments[static_cast<std::size_t>(t)]) {
@@ -1356,10 +1520,10 @@ void TetPlc::Build(const std::vector<Vec3>& rPoints,
             }
             split.push_back(longest);
         }
-        std::sort(split.begin(), split.end());
-        split.erase(std::unique(split.begin(), split.end()), split.end());
         for (const std::int32_t s : split)
             ++extra[static_cast<std::size_t>(s)];
+        before = mOutOfReach;
+        std::sort(before.begin(), before.end());
     }
     Build(rPoints, rTriangles, false, {});
     mCounts.mRestarts = kMaxAttempts;
@@ -1737,6 +1901,7 @@ bool TetPlc::Loosen(Vertex S) {
     bool any = false;
     std::vector<Cell> ring;
     std::vector<Vertex> loop;
+    int turn = 0;
     for (const Cell c : cells) {
         if (!Alive(c) || SlotOf(c, S) < 0)
             continue;
@@ -1763,8 +1928,8 @@ bool TetPlc::Loosen(Vertex S) {
         for (std::size_t k = 0; k < 3; ++k) {
             made.clear();
             AroundEdge(c, f[k], f[(k + 1) % 3], ring);
-            if (RingOf(f[k], f[(k + 1) % 3], S, ring, loop) &&
-                FillRing(loop, f[k], f[(k + 1) % 3], made)) {
+            if (RingOf(f[k], f[(k + 1) % 3], S, ring, loop, turn) &&
+                FillRing(loop, f[k], f[(k + 1) % 3], turn, made)) {
                 any = swap(ring, made);
                 break;
             }
@@ -1837,7 +2002,7 @@ TetPlc::Result TetPlc::Take() const {
     std::map<Tri, std::int32_t> walls;
     for (std::size_t c = 0; c < mCells.size(); ++c) {
         const Tet& v = mCells[c];
-        if (v[0] == kFree)
+        if (v[0] == kFree || mComponentOf[c] == 0)
             continue;
         std::array<std::int64_t, 4> t{};
         for (std::size_t k = 0; k < 4; ++k) {
