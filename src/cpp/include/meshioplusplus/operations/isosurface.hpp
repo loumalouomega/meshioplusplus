@@ -90,6 +90,23 @@
 
 namespace meshioplusplus {
 
+/// How `isosurface` extracts a level set.
+enum class IsosurfaceMethod {
+    /// Marching tetrahedra: vertices on the mesh's edges, faces inside its
+    /// cells. Any cell type, and 2-D meshes.
+    Tetra = 0,
+
+    /// Dual contouring (Ju, Losasso, Schaefer and Warren, SIGGRAPH 2002), with
+    /// one vertex per cell and surface component: vertices inside the cells,
+    /// where the planes of the field's gradient meet, and one face per interior
+    /// edge the surface crosses. Well-shaped faces, and creases and corners
+    /// instead of bevels. Conforming volume meshes only.
+    Dual = 1,
+};
+
+/// A method from its name, `"tetra"` or `"dual"`; throws on any other.
+MESHIOPLUSPLUS_API IsosurfaceMethod isosurface_method_from_name(const std::string& rName);
+
 /// Options for `isosurface`.
 struct IsosurfaceOptions {
     /// Name of the `point_data` array to contour (required).
@@ -126,5 +143,33 @@ struct IsosurfaceOptions {
  *         or when a cell block cannot be simplexified (a polyhedron block).
  */
 MESHIOPLUSPLUS_API Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions);
+
+/**
+ * @brief `isosurface` by the method of choice; `Tetra` is the function above.
+ *
+ * With `IsosurfaceMethod::Dual` the result differs from the contract above in
+ * these points:
+ *
+ * - The faces are `quad`s where four cells meet around an edge, `triangle`s
+ *   where three do, and `triangle`s fanned over larger rings. They form a
+ *   manifold for any field and any conforming mesh, open only along the mesh's
+ *   boundary, where the surface ends in the middle of the boundary cells: an
+ *   edge on the boundary has no ring of cells. The faces are not checked for
+ *   intersections; where a cell holds a corner sharper than its size they can
+ *   pass through each other.
+ * - A vertex lies at the least-squares meeting point of the planes at its
+ *   cell's crossings, held inside the cell. The planes take their normals from
+ *   @p rGradient, a 3-component `point_data` array holding the field's
+ *   gradient, interpolated along the edges; when it is empty the gradient is
+ *   fitted to the field at the nodes, which rounds a crease of the field by
+ *   about a cell.
+ * - `point_data` is interpolated inside the cell, exactly for a linear field.
+ *   A face takes the `cell_data` row (and the `iso:parent_cell`) of the
+ *   lowest-numbered cell around its edge.
+ * - Throws on a mesh without volume cells, with high-order cells, or with a
+ *   face shared by three cells.
+ */
+MESHIOPLUSPLUS_API Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions,
+                                   IsosurfaceMethod Method, const std::string& rGradient = {});
 
 }  // namespace meshioplusplus
