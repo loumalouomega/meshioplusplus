@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 // External includes
@@ -55,6 +56,7 @@ using meshioplusplus::NDArray;
 using meshioplusplus::QualityMetricSummary;
 using meshioplusplus::QualityReport;
 using meshioplusplus::remesh_volume;
+using meshioplusplus::RemeshVolumeMethod;
 using meshioplusplus::RemeshVolumeOptions;
 using meshioplusplus::RemeshVolumeResult;
 using meshioplusplus::SdfWatertightCheck;
@@ -167,7 +169,7 @@ TEST(RemeshVolume, UncutLatticeHasFixedDihedralAnglesAndConservesVolume) {
     o.mPaddingRelative = 0.0;
     o.mWarpFraction = 0.0;  // nothing to warp onto; keep it off for a clean signal
 
-    const RemeshVolumeResult r = remesh_volume(sphere, o);
+    const RemeshVolumeResult r = remesh_volume(sphere, o, RemeshVolumeMethod::Cut);
     ASSERT_GT(r.mNumTets, 0);
     EXPECT_EQ(r.mNumTetsRejected, 0);
     EXPECT_EQ(r.mNumVerticesWarped, 0);
@@ -218,7 +220,7 @@ TEST(RemeshVolume, AWarplessCutIsExactlyWatertightAndPositivelyOriented) {
     o.mCellSize = 0.25;
     o.mWarpFraction = 0.0;
 
-    const RemeshVolumeResult r = remesh_volume(sphere, o);
+    const RemeshVolumeResult r = remesh_volume(sphere, o, RemeshVolumeMethod::Cut);
     ASSERT_GT(r.mNumTets, 0);
 
     const StatsReport st = compute_stats(r.mMesh);
@@ -248,7 +250,7 @@ TEST(RemeshVolume, AWarpedOutputIsPositivelyOrientedWithNoHolesAndBoundedNonMani
     RemeshVolumeOptions o = no_check({});
     o.mCellSize = 0.25;  // default mWarpFraction
 
-    const RemeshVolumeResult r = remesh_volume(sphere, o);
+    const RemeshVolumeResult r = remesh_volume(sphere, o, RemeshVolumeMethod::Cut);
     ASSERT_GT(r.mNumTets, 0);
     EXPECT_GT(r.mNumVerticesWarped, 0);  // the fixture must actually exercise warping
 
@@ -296,8 +298,8 @@ TEST(RemeshVolume, WarpingImprovesTheWorstDihedralAngleOverAnUnwarpedCut) {
     RemeshVolumeOptions unwarped = warped;
     unwarped.mWarpFraction = 0.0;
 
-    const QualityReport qw = compute_quality(remesh_volume(sphere, warped).mMesh);
-    const QualityReport qu = compute_quality(remesh_volume(sphere, unwarped).mMesh);
+    const QualityReport qw = compute_quality(remesh_volume(sphere, warped, RemeshVolumeMethod::Cut).mMesh);
+    const QualityReport qu = compute_quality(remesh_volume(sphere, unwarped, RemeshVolumeMethod::Cut).mMesh);
 
     // A worst-case dihedral comparison: warping should not make the very
     // worst angle in the mesh worse, and in practice measurably improves it
@@ -355,7 +357,83 @@ TEST(RemeshVolume, RejectsANegativeWarpFraction) {
     RemeshVolumeOptions o = no_check({});
     o.mCellSize = 0.4;
     o.mWarpFraction = -0.1;
-    EXPECT_THROW(remesh_volume(box_surface(1.0), o), std::invalid_argument);
+    EXPECT_THROW(remesh_volume(box_surface(1.0), o, RemeshVolumeMethod::Cut),
+                 std::invalid_argument);
+}
+
+// The fraction belongs to the cut: given without it, the message says so.
+TEST(RemeshVolume, AWarpFractionNeedsTheCut) {
+    RemeshVolumeOptions o = no_check({});
+    o.mCellSize = 0.4;
+    o.mWarpFraction = 0.3;
+    try {
+        (void)remesh_volume(box_surface(1.0), o);
+        FAIL() << "warp_fraction was ignored";
+    } catch (const std::invalid_argument& rE) {
+        EXPECT_NE(std::string(rE.what()).find("method=\"cut\""), std::string::npos) << rE.what();
+    }
+    EXPECT_GT(remesh_volume(box_surface(1.0), o, RemeshVolumeMethod::Cut).mNumTets, 0);
+}
+
+TEST(RemeshVolume, MethodNames) {
+    using meshioplusplus::remesh_volume_method_from_name;
+    EXPECT_EQ(remesh_volume_method_from_name("stuffing"), RemeshVolumeMethod::Stuffing);
+    EXPECT_EQ(remesh_volume_method_from_name("cut"), RemeshVolumeMethod::Cut);
+    EXPECT_THROW((void)remesh_volume_method_from_name("warp"), std::invalid_argument);
+}
+
+// Labelle and Shewchuk's bound: every dihedral angle in [10.7, 164.8] degrees, and
+// a closed manifold boundary, whatever the shape and the size.
+TEST(RemeshVolume, StuffingKeepsItsBoundsAndAManifoldBoundary) {
+    // A sphere stretched along the axes, or a torus of the same grid.
+    const auto stretched = [](double X, double Y, double Z) {
+        Mesh m = uv_sphere(1.0, 24, 48);
+        NDArray p = m.Points();
+        const double by[3] = {X, Y, Z};
+        for (std::size_t i = 0; i < 3 * m.NumPoints(); ++i)
+            p.As<double>()[i] *= by[i % 3];
+        m.AssignPoints(std::move(p));
+        return m;
+    };
+    std::vector<std::vector<double>> pts;
+    std::vector<std::vector<std::int64_t>> tris;
+    const int nu = 48, nv = 24;
+    for (int i = 0; i < nu; ++i)
+        for (int j = 0; j < nv; ++j) {
+            const double u = 2.0 * kPi * i / nu, v = 2.0 * kPi * j / nv;
+            const double r = 1.0 + 0.4 * std::cos(v);
+            pts.push_back({r * std::cos(u), r * std::sin(u), 0.4 * std::sin(v)});
+            const auto at = [&](int I, int J) {
+                return static_cast<std::int64_t>((I % nu) * nv + J % nv);
+            };
+            tris.push_back({at(i, j), at(i + 1, j), at(i + 1, j + 1)});
+            tris.push_back({at(i, j), at(i + 1, j + 1), at(i, j + 1)});
+        }
+    const Mesh shapes[] = {stretched(1.0, 1.0, 1.0), stretched(1.0, 0.7, 0.5),
+                           stretched(1.2, 0.6, 0.9), mt::make_mesh(pts, "triangle", tris)};
+    const double volume[] = {4.0 / 3.0 * kPi, 4.0 / 3.0 * kPi * 0.35, 4.0 / 3.0 * kPi * 0.648,
+                             2.0 * kPi * kPi * 0.16};
+    for (std::size_t s = 0; s < 4; ++s)
+        for (const double h : {0.2, 0.13, 0.09}) {
+            SCOPED_TRACE("shape " + std::to_string(s) + ", cells of " + std::to_string(h));
+            RemeshVolumeOptions o = no_check({});
+            o.mCellSize = h;
+            const RemeshVolumeResult r = remesh_volume(shapes[s], o);
+            EXPECT_TRUE(r.mWarnings.empty());
+            EXPECT_EQ(r.mNumWarpRefused, 0);
+            EXPECT_EQ(r.mNumNonManifoldEdges, 0);
+            EXPECT_GT(r.mMinDihedral, 10.7);
+            EXPECT_LT(r.mMaxDihedral, 164.8);
+            const QualityReport q = compute_quality(r.mMesh);
+            EXPECT_NEAR(summary_min(q, "quality:min_dihedral"), r.mMinDihedral, 1e-6);
+            EXPECT_NEAR(summary_max(q, "quality:max_dihedral"), r.mMaxDihedral, 1e-6);
+            const StatsReport st = compute_stats(r.mMesh);
+            EXPECT_EQ(st.mNumInverted, 0);
+            EXPECT_NEAR(st.mSignedVolume, volume[s], 0.06 * volume[s]);
+            const SurfaceQuality skin =
+                meshioplusplus::surface_watertight_check(extract_surface(r.mMesh));
+            EXPECT_TRUE(skin.mWatertight);
+        }
 }
 
 TEST(RemeshVolume, RejectsAPerAxisResolutionThatWouldGiveNonCubicCells) {

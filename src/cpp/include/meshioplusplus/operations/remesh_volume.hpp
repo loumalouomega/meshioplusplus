@@ -60,77 +60,43 @@
  *
  * ### The algorithm
  *
- * 1. **Lattice.** A body-centered cubic lattice -- two interleaved simple
- *    cubic lattices, the second offset by half a cell on every axis -- is
- *    generated over the (padded) bounding box, sized exactly like
- *    `SdfOptions`' own `mResolution`/`mCellSize`/`mBounds`/`mPadding`/
- *    `mPaddingRelative` vocabulary (reused verbatim, not reinvented, since
- *    `remesh_volume` is a lattice generator exactly as `compute_sdf` is);
- *    `mResolution` is validated to resolve to genuinely CUBIC cells (a
- *    non-cube bounding box combined with a per-axis resolution can otherwise
- *    resolve to a rectangular lattice, which the construction below assumes
- *    away) -- named by error, never silently distorted.
+ * 1. **Lattice.** A body-centered cubic (BCC) lattice -- two interleaved
+ *    simple cubic lattices, the second offset by half a cell on every axis --
+ *    over the (padded) bounding box, sized by `SdfOptions`' own
+ *    `mResolution`/`mCellSize`/`mBounds`/`mPadding`/`mPaddingRelative`
+ *    vocabulary. A per-axis resolution that would give non-cubic cells is
+ *    refused by name.
+ * 2. **Sign.** Every lattice vertex is inside (-1), outside (+1) or on the
+ *    surface (0), by its signed distance.
+ * 3. **Warp, then cut**, by the method:
  *
- *    Its natural tetrahedralization -- 12 congruent tets per cell, each
- *    cell's body-center connected across one fixed diagonal of each of the
- *    cell's 6 faces -- gives every UNCUT tet dihedral angles from the fixed
- *    set {45, 60, 90, 120} degrees, independent of cell size (every cell is a
- *    translate of the same unit construction). This is this project's OWN
- *    derivation, not a transcription of Labelle & Shewchuk's own
- *    tetrahedralization (which is not read): the paper reports a tighter
- *    {60, 90, 120} set for its own construction, and this one is a
- *    deliberately simpler, independently-verified alternative that still
- *    delivers a small, mesh-size-independent bound rather than an unbounded
- *    one -- honestly reported as what it is, not as a reproduction of the
- *    paper's exact angles. The 12-tet table is DERIVED and algebraically
- *    pinned in `remesh_volume.cpp` (tiling with no gap or overlap,
- *    orientation, volume-sum, and the dihedral set itself), never
- *    transcribed from anywhere.
- * 2. **Classify.** Every lattice vertex gets a signed distance to the surface
- *    (`sample_distance`'s own machinery) and an inside/outside LABEL from
- *    that sign, fixed for the rest of the algorithm.
- * 3. **Warp.** A lattice vertex within `mWarpFraction * h` of the surface
- *    (`h` the lattice's own cell size -- every incident edge's length is a
- *    fixed multiple of `h` regardless of vertex type, so one uniform
- *    threshold covers both the A and B sublattices) is moved (its LABEL is
- *    unchanged) onto the nearest point on the surface -- this is what
- *    removes the slivers a naive cut would otherwise produce near the
- *    boundary. Warping is load-bearing,
- *    not an optimization: disabling it (`mWarpFraction = 0`) still produces a
- *    watertight, correctly-oriented mesh, but with arbitrarily bad dihedral
- *    angles on boundary-adjacent tets -- plain marching tetrahedra's usual
- *    failure mode.
- * 4. **Cut.** A tet whose 4 vertices share one label is kept whole (using
- *    each vertex's current, possibly-warped position) or discarded. A
- *    straddling tet is cut by the same sign-mask case table marching
- *    tetrahedra uses (`detail/marching.hpp`'s sibling for VOLUME rather than
- *    surface output): each crossing edge gets one cut point, reusing an
- *    incident vertex's warped position when one of the edge's two endpoints
- *    was warped (which is the common case near a well-resolved surface,
- *    and is what carries the quality benefit of warping into the cut
- *    region), falling back to a fresh linear-interpolation point along the
- *    edge otherwise (`detail/marching.hpp`'s own convention) -- so a cut
- *    tet's boundary is always an honest approximation of the true crossing,
- *    never expanded by a warp that moved a vertex further than its own edge.
- *    This is a considered simplification of the paper's own two-threshold,
- *    priority-ordered warp/cut interaction (see doc/remesh_volume.md), kept
- *    honestly distinct from a claim of literal fidelity to it; the achieved
- *    dihedral-angle improvement over an unwarped cut is MEASURED, not merely
- *    asserted from the paper, exactly as `RemeshOptions::mMaxAnisotropy`'s own
- *    default was. Reusing a warped vertex's position for every cut edge it
- *    touches is also what can leave a SMALL number of the output's own
- *    boundary edges non-manifold on some inputs, at `mWarpFraction > 0` only
- *    -- reported as `RemeshVolumeResult::mNumNonManifoldEdges` rather than
- *    hidden, and always exactly 0 at `mWarpFraction = 0` (a plain cut has no
- *    such reuse to create the defect). See that field's own doc comment and
- *    doc/remesh_volume.md for the measured magnitude.
+ *  - `RemeshVolumeMethod::Stuffing` (the default) is Labelle and Shewchuk's:
+ *    the lattice's tetrahedra are the BCC ones (60 and 90 degrees); a cut
+ *    point nearer a vertex than a fixed fraction of its edge (0.24799 on a
+ *    long edge, 0.40173 on a short one) draws the vertex onto the surface,
+ *    where its sign becomes 0 and its edges are no longer cut; and each
+ *    tetrahedron is filled by the stencil of its counts of negative, zero and
+ *    positive vertices. A tetrahedron with all four vertices on the surface
+ *    lies along it and keeps no lattice shape: one whose angles miss the bound
+ *    is left outside. Every dihedral angle then lies in [10.7, 164.8]
+ *    degrees, and the boundary is a closed surface. The stencils are
+ *    `octree_mesh`'s (`detail/isosurface_stuffing.hpp`).
+ *  - `RemeshVolumeMethod::Cut` is this operation's construction up to
+ *    v21.3.0, kept for callers that need its output: a 12-tetrahedra-per-cell
+ *    lattice (45, 60, 90 and 120 degrees), vertices within `mWarpFraction` of
+ *    a cell of the surface moved onto it while keeping their inside or outside
+ *    label, and a marching-tetrahedra cut in which a cut edge reuses a moved
+ *    end's position. That reuse leaves some boundary edges non-manifold when
+ *    `mWarpFraction > 0` (`RemeshVolumeResult::mNumNonManifoldEdges`).
  *
- * Determinism follows the repo's standard phase split: signed distances and
- * warps are computed in parallel into disjoint per-vertex slots; cut points
- * are deduplicated by a SERIAL, ascending-edge-key pass (the
- * `refine.cpp`/`surface.cpp` idiom), so two lattice tets sharing a face agree
- * bit-for-bit on that face's cut points and the output is watertight by
- * construction, not by luck.
+ * The bound holds while no warp is refused (`mNumWarpRefused`: a part thinner
+ * than the cells) and the surface stays off the lattice's own box; what misses
+ * it is named in `RemeshVolumeResult::mWarnings`.
+ *
+ * Determinism follows the repo's standard phase split: distances and cut
+ * points are computed in parallel into disjoint slots, and cut points are
+ * keyed by their edge, so two tetrahedra sharing a face agree bit for bit on
+ * it and the output does not depend on the thread count.
  *
  * ### What does NOT survive
  *
@@ -158,9 +124,11 @@
  */
 
 // System includes
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 // Project includes
 #include "meshioplusplus/export.hpp"
@@ -168,6 +136,18 @@
 #include "meshioplusplus/operations/sdf.hpp"
 
 namespace meshioplusplus {
+
+/// How `remesh_volume` fits the lattice to the surface.
+enum class RemeshVolumeMethod {
+    /// Isosurface stuffing (Labelle and Shewchuk 2007): dihedral angles in
+    /// [10.7, 164.8] degrees and a manifold boundary.
+    Stuffing = 0,
+    /// The warp and cut used up to v21.3.0, unchanged.
+    Cut = 1,
+};
+
+/// Parse a `RemeshVolumeMethod` name (`stuffing`, `cut`).
+MESHIOPLUSPLUS_API RemeshVolumeMethod remesh_volume_method_from_name(const std::string& rName);
 
 /// Options for `remesh_volume`. Mirrors `SdfOptions`' lattice-sizing
 /// vocabulary field-for-field (this operation, like `compute_sdf`, is a
@@ -201,8 +181,10 @@ struct RemeshVolumeOptions {
     /// cannot be bounded in advance without doing the work.
     std::int64_t mMaxTets = 20000000;
 
-    /// Fraction of a lattice vertex's own shortest incident edge length within
-    /// which it may be warped onto the surface. `0` disables warping entirely
+    /// `RemeshVolumeMethod::Cut` only (another value than the default is refused
+    /// under `Stuffing`, whose thresholds are fixed): the fraction of a cell
+    /// within which a lattice vertex is warped onto the surface. `0` disables
+    /// warping entirely
     /// (a plain, unwarped marching-tetrahedra cut of the BCC lattice --
     /// watertight and correctly oriented, but with arbitrarily bad boundary
     /// dihedral angles); see `doc/remesh_volume.md` for the measured
@@ -223,22 +205,22 @@ struct RemeshVolumeResult {
     SurfaceQuality mQuality;   ///< The surface verdict (see `surface_watertight_check`).
     std::int64_t mNumTets = 0;         ///< Tets emitted.
     std::int64_t mNumVerticesWarped = 0;  ///< Lattice vertices moved onto the surface.
-    std::int64_t mNumTetsRejected = 0;    ///< Cut sub-tets discarded as degenerate.
-    /// Non-manifold edges of the OUTPUT tet mesh's own boundary (via
-    /// `extract_surface` + `surface_watertight_check` on `mMesh` itself, not
-    /// the input surface `mQuality` reports on). `mWarpFraction = 0` gives a
-    /// mathematically watertight cut and this is always 0 there -- pinned by
-    /// `AWarplessCutIsExactlyWatertight`. A nonzero `mWarpFraction` reuses a
-    /// warped lattice vertex's position for every cut edge it touches
-    /// (`rvol_cut_tet`'s doc comment), and on some inputs this can leave a
-    /// small number of coincident-but-topologically-distinct boundary edges
-    /// near the warped region -- MEASURED here rather than silently accepted:
-    /// `doc/remesh_volume.md` records the swept magnitude (small and bounded
-    /// relative to the output's own boundary edge count on every fixture
-    /// tried) and a caller needing an exactly watertight result should check
-    /// this counter, or fall back to `mWarpFraction = 0` / post-process with
-    /// `clean(weld=true)`.
+    /// Tetrahedra left out: cut pieces with no volume (`Cut`), or tetrahedra
+    /// whose four vertices all moved onto the surface and whose angles miss the
+    /// bound (`Stuffing`).
+    std::int64_t mNumTetsRejected = 0;
+    /// Non-manifold edges of the OUTPUT tet mesh's own boundary, measured on
+    /// `mMesh` itself (`mQuality` reports on the input). 0 under `Stuffing`
+    /// unless parts of the surface come closer than the cells (then a warning
+    /// says so); some under `Cut` with a nonzero `mWarpFraction`
+    /// (doc/remesh_volume.md).
     std::int64_t mNumNonManifoldEdges = 0;
+    /// Warps refused because they would invert a tetrahedron (`Stuffing`).
+    std::int64_t mNumWarpRefused = 0;
+    double mMinDihedral = 0.0;  ///< Least dihedral angle, degrees (0 when empty).
+    double mMaxDihedral = 0.0;  ///< Greatest dihedral angle, degrees (0 when empty).
+    /// Everything that did not meet the method's promise, in order.
+    std::vector<std::string> mWarnings;
 };
 
 /**
@@ -252,12 +234,18 @@ struct RemeshVolumeResult {
  * @return the output tet mesh plus the surface verdict and counters.
  * @throws std::invalid_argument when neither or both of `mResolution` and
  *         `mCellSize` are set, on a non-positive resolution/cell size, on a
- *         negative `mWarpFraction`, when the root lattice would exceed
+ *         negative `mWarpFraction` or, under `Stuffing`, one that is not the
+ *         default, when the root lattice would exceed
  *         `mMaxCells`, when the cut output would exceed `mMaxTets`, and on
  *         any input `build_triangle_soup`/`extract_surface` itself refuses
  *         (a higher-order or ragged surface block, an empty surface).
  */
 MESHIOPLUSPLUS_API RemeshVolumeResult remesh_volume(const Mesh& rMesh,
                                                     const RemeshVolumeOptions& rOptions = {});
+
+/// The same, by @p Method; the overload above is `RemeshVolumeMethod::Stuffing`.
+MESHIOPLUSPLUS_API RemeshVolumeResult remesh_volume(const Mesh& rMesh,
+                                                    const RemeshVolumeOptions& rOptions,
+                                                    RemeshVolumeMethod Method);
 
 }  // namespace meshioplusplus
