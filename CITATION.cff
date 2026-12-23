@@ -164,11 +164,10 @@ license: MIT
 #   (SIGGRAPH 2007), 26(3), Article 57.
 # Neither the paper's own reference implementation (Stellar, non-commercial
 # licence) nor TetGen (AGPL-3.0, also by Shewchuk) is read or vendored here.
-# The 12-tet body-centered-cubic lattice tetrahedralization used is this
-# project's own derivation (a deliberately simpler alternative to the
-# paper's own construction), independently verified and algebraically
-# pinned rather than transcribed. See doc/remesh_volume.md for the full
-# attribution and licence reasoning.
+# The default method, `stuffing`, fills the paper's lattice with the paper's
+# stencils; `cut` keeps this project's own 12-tet lattice and cut, as it was
+# before. See doc/remesh_volume.md for the full attribution and licence
+# reasoning.
 #
 # The robust geometric predicates (src/cpp/src/detail/predicates.cpp:
 # orient2d, incircle, orient3d, insphere) behind `mesh_cad_surface`'s
@@ -186,7 +185,8 @@ license: MIT
 # hex_dual_schemes.cpp and hex_dual_scheme_tables.cpp) PORT CODE from
 # CinoLib (MIT, Copyright (C) 2016 Marco Livesu; Luca Pitzalis, Marco
 # Livesu, Gianmarco Cherchi): the transition schemes, their detection,
-# marking and orientation, and the dual, after
+# marking and orientation, the weakly balanced schemes
+# (hex_grading="graded", hex_balance="weak"), and the dual, after
 #   M. Livesu, L. Pitzalis and G. Cherchi, "Optimal Dual Schemes for
 #   Adaptive Grid Based Hexmeshing", ACM Transactions on Graphics 41(2),
 #   2022;
@@ -209,9 +209,57 @@ license: MIT
 #   swapping and smoothing", International Journal for Numerical Methods in
 #   Engineering, 40(21), 1997, pp. 3979-4002.
 # A topological flip (2-3 / 3-2) is applied only when it strictly raises the
-# worst incident element quality, using signed-volume tests alone -- no
-# in-sphere / orientation predicate kernel, and no external mesh library, is
-# read or vendored. See doc/optimize_volume.md.
+# worst incident element quality; no external mesh library is read or
+# vendored. The worst-element objective and its vertex insertion
+# (src/cpp/src/detail/tet_flips.cpp, tet_cavity.cpp) follow
+#   B. M. Klingner and J. R. Shewchuk, "Aggressive Tetrahedral Mesh
+#   Improvement", 16th International Meshing Roundtable, 2007;
+# and the small polyhedron reconnection
+#   C. Marot and J.-F. Remacle, "Quality tetrahedral mesh generation with
+#   HXT", arXiv:2008.08508, 2020.
+# Neither Stellar nor HXT (GPL) is read. See doc/optimize_volume.md.
+#
+# The 3-D Delaunay kernel (src/cpp/src/detail/dt3d.cpp) behind `delaunay_3d`
+# is written from
+#   A. Bowyer, "Computing Dirichlet tessellations", The Computer Journal
+#   24(2), 1981, pp. 162-166, doi:10.1093/comjnl/24.2.162;
+#   D. F. Watson, "Computing the n-dimensional Delaunay tessellation with
+#   application to Voronoi polytopes", The Computer Journal 24(2), 1981,
+#   pp. 167-172;
+#   N. Amenta, S. Choi and G. Rote, "Incremental constructions con BRIO",
+#   Symposium on Computational Geometry, 2003, pp. 211-219,
+#   doi:10.1145/777792.777824;
+#   O. Devillers and M. Teillaud, "Perturbations for Delaunay and weighted
+#   Delaunay 3D triangulations", Computational Geometry 44(3), 2011.
+# The native tetrahedral mesher (src/cpp/src/detail/tet_plc.cpp) is written
+# from
+#   L. Diazzi, D. Panozzo, A. Vaxman and M. Attene, "Constrained Delaunay
+#   Tetrahedrization: A Robust and Practical Approach", ACM Transactions on
+#   Graphics 42(6), 2023.
+# No code of TetGen, CGAL, Gmsh, Geogram, CDT, DelOptim or
+# Indirect_Predicates is read. See doc/tetrahedralize.md.
+#
+# Dual contouring (src/cpp/src/detail/dual_contour.cpp) is written from
+#   T. Ju, F. Losasso, S. Schaefer and J. Warren, "Dual contouring of Hermite
+#   data", SIGGRAPH 2002;
+#   G. M. Nielson, "Dual marching cubes", IEEE Visualization 2004, pp.
+#   489-496, doi:10.1109/VISUAL.2004.28;
+#   S. Schaefer, T. Ju and J. Warren, "Manifold dual contouring", IEEE TVCG
+#   13(3), 2007;
+# and the quadric minimiser it shares with `remesh` and `wrap`
+# (src/cpp/src/detail/quadric_minimiser.cpp) from
+#   P. Lindstrom, "Out-of-core simplification of large polygonal models",
+#   SIGGRAPH 2000, pp. 259-262.
+#
+# The `adapt_surface` operation (src/cpp/src/operations/adapt_surface.cpp)
+# is written from
+#   M. Botsch and L. Kobbelt, "A remeshing approach to multiresolution
+#   modeling", Symposium on Geometry Processing, 2004, pp. 189-196,
+#   doi:10.2312/SGP/SGP04/189-196;
+#   M. Dunyach, D. Vanderhaeghe, L. Barthe and M. Botsch, "Adaptive remeshing
+#   for real-time mesh deformation", Eurographics short papers, 2013.
+# No code of mmg (LGPL) is read; it is run as a separate program to compare.
+# See doc/adapt_surface.md.
 #
 # The `gid` writer (src/cpp/src/formats/gid.cpp) is built on a vendored
 # hardcopy of gidpost 2.14 (https://www.gidsimulation.com/), CIMNE's C
