@@ -222,8 +222,7 @@ class WlcRound {
 public:
     WlcRound(const Mesh& rMesh, const WrapOptions& rOptions, const ImplicitOptions& rEngine,
              double Unit, int Rings)
-        : mrMesh(rMesh),
-          mrOptions(rOptions),
+        : mrOptions(rOptions),
           mrEngine(rEngine),
           mRings(Rings),
           mInput(rMesh, kWlcPrefix),
@@ -802,7 +801,6 @@ private:
         return good;
     }
 
-    const Mesh& mrMesh;
     const WrapOptions& mrOptions;
     const ImplicitOptions& mrEngine;
     int mRings;
