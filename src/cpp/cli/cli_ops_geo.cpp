@@ -1460,9 +1460,9 @@ CliRepairOutcome cli_repair_outcome(TResult&& rR) {
             meshioplusplus::repair_step_summary(rR), rR.mDefectsRemain};
 }
 
-template <class TRun>
+template <class TOperation>
 int cli_repair_verb(const std::vector<std::string>& rArgs, const char* pVerb,
-                    const std::vector<cli_opt_spec>& rSpecs, TRun Run) {
+                    const std::vector<cli_opt_spec>& rSpecs, TOperation Run) {
     try {
         auto p = cli_parse(
             rArgs,

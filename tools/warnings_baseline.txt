@@ -328,6 +328,8 @@ src/cpp/src/operations/tetrahedralize.cpp	push_warning	no Netgen backend is buil
 src/cpp/src/operations/tetrahedralize.cpp	push_warning	the octree backend meshes each of the
 src/cpp/src/operations/transform.cpp	log::warn	transform: orientation-reversing (negative determinant): every cell comes out
 src/cpp/src/operations/units.cpp	push_warning	cell_data '
+src/cpp/src/operations/wrap.cpp	push_warning	the offset is smaller than cell_size: thin parts of the wrap can be missed
+src/cpp/src/operations/wrap.cpp	push_warning	the surface encloses nothing at this isovalue; give an offset to wrap an open sheet
 src/cpp/src/providers.cpp	log::warn	plugin '
 src/python/meshioplusplus/_data_condition.py	warnings.warn	meshio++: data_condition: '
 src/python/meshioplusplus/_plugins.py	warnings.warn	meshioplusplus: add-on

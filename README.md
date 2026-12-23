@@ -200,7 +200,7 @@ meshioplusplus geodesic   skin.stl dist.vtu --source 0     # surface distance fr
 meshioplusplus parameterize bunny.stl bunny.obj             # a UV atlas, written as texture coordinates
 meshioplusplus eigenmodes skin.stl modes.vtu -k 16         # lowest Laplace-Beltrami eigenpairs
 meshioplusplus morph      duct.vtu moved.vtu --array d     # move the boundary, carry it into the mesh
-meshioplusplus untangle   deformed.vtu fixed.vtu          # repair inverted tetrahedra and hexahedra
+meshioplusplus untangle   deformed.vtu fixed.vtu          # repair inverted volume cells
 meshioplusplus metric     flow.vtu sized.vtu --arrays m_p,m_T --target-vertices 20000  # combine metrics
 meshioplusplus coordinates rotor.vtu cyl.vtu --arrays U     # vectors/tensors in cylindrical components
 meshioplusplus hull       scan.xyz hull.stl                 # convex hull of a point cloud (--dimension 2: outline)
@@ -213,6 +213,14 @@ meshioplusplus convert    case.msh.gz case.vtu            # compressed input (.g
 meshioplusplus convert    s3://bucket/run/out.vtu out.msh # remote input through fsspec (Python CLI, [remote] extra)
 meshioplusplus diagnose   scan.stl                           # what is wrong with a mesh; exit 1 unless clean
 meshioplusplus repair     in.vtu out.vtu                     # orientation, holes, bowties
+meshioplusplus split-non-manifold in.vtu out.vtu            # cut non-manifold edges and bowtie points apart
+meshioplusplus fill-holes in.vtu out.vtu                    # close holes with patches that match their rim
+meshioplusplus fix-cell-orientation in.vtu out.vtu          # turn mirrored volume cells the right way round
+meshioplusplus stitch in.vtu out.vtu                        # join borders that lie on each other, cut T-junctions
+meshioplusplus remove-degenerate-faces in.vtu out.vtu       # collapse needles, flip caps
+meshioplusplus resolve-self-intersections in.vtu out.vtu    # cut out crossing cells and refill
+meshioplusplus wrap in.vtu out.vtu                          # a closed surface round a triangle soup
+meshioplusplus repair-ladder in.vtu out.vtu                 # all of these in order, with a diagnosis before and after
 meshioplusplus shrinkwrap in.vtu scan.stl out.vtu           # project onto a target surface
 meshioplusplus sobolev-deform in.vtu out.vtu --array d --length-scale 0.5  # filter a displacement
 meshioplusplus isosurface in.vtu out.vtu --array T --values 350  # level set of a field
@@ -721,7 +729,7 @@ m = meshioplusplus.prepare_metric(mesh, ["m_p", "m_T"], target_vertices=20000, g
 
 #### Untangling
 
-**`meshioplusplus.untangle(mesh)`** repairs inverted tetrahedra and hexahedra by moving nodes until every corner has a positive signed volume (Escobar et al.'s untangling functional), keeping the connectivity and, by default, the boundary, and moving only the nodes near the tangles. See [untangling](doc/untangle.md).
+**`meshioplusplus.untangle(mesh)`** repairs inverted tetrahedra, hexahedra, wedges and pyramids by moving nodes until every corner has a positive signed volume (Escobar et al.'s untangling functional), keeping the connectivity and, by default, the boundary, and moving only the nodes near the tangles. See [untangling](doc/untangle.md).
 
 <!--pytest-codeblocks:skip-->
 
@@ -795,6 +803,17 @@ aligned, matrix = meshioplusplus.align_datums(measured, "A", "B", origin="C")
 ```python
 report = meshioplusplus.diagnose(meshioplusplus.read("scan.stl"))
 report["verdict"], report["surface"]["num_boundary_edges"]   # ("repairable", 42)
+```
+
+#### Repairing a mesh
+
+**`meshioplusplus.repair_ladder(mesh)`** runs every repair operation in order, repeats them while that helps, and says what is left. Each is also an operation of its own: [`split_non_manifold`](doc/split_non_manifold.md), [`fill_holes`](doc/fill_holes.md), [`fix_cell_orientation`](doc/fix_cell_orientation.md), [`stitch`](doc/stitch.md), [`remove_degenerate_faces`](doc/remove_degenerate_faces.md) and [`resolve_self_intersections`](doc/resolve_self_intersections.md). [`wrap`](doc/wrap.md) makes a new closed surface round a soup that is past mending. See [the repair ladder](doc/repair.md#the-repair-ladder).
+
+<!--pytest-codeblocks:skip-->
+
+```python
+mesh, report = meshioplusplus.repair_ladder(meshioplusplus.read("scan.stl"), return_report=True)
+report["fully_repaired"], report["after"]["surface"]["num_boundary_edges"]
 ```
 
 #### Scan editing: islands, normals and clipping

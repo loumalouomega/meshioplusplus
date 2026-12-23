@@ -572,13 +572,7 @@ void diag_intersections(const DiagContext& rCtx, const SurfaceTopology& rTopolog
         rCtx.List(kSelfIntersectingPairs, r_pair[0], r_pair[1]);
 }
 
-/// What the verdict needs beyond the report: non-manifold edges that dropping the
-/// duplicate cells does not mend.
-struct DiagSurfaceNotes {
-    std::int64_t mLastingNonManifoldEdges = 0;
-};
-
-DiagSurfaceNotes diag_surface(const DiagContext& rCtx) {
+void diag_surface(const DiagContext& rCtx) {
     const Mesh& r_mesh = rCtx.mrMesh;
     DiagnoseSurface out;
     out.mNumPoints = static_cast<std::int64_t>(r_mesh.NumPoints());
@@ -638,24 +632,11 @@ DiagSurfaceNotes diag_surface(const DiagContext& rCtx) {
             ++ring;
         keep[f] = duplicate[ring] != 0 ? 0 : 1;
     }
-    DiagSurfaceNotes notes;
-    for (std::size_t e = 0; e < topology.NumEdges(); ++e) {
-        std::size_t uses = topology.mEdges.Size(e);
-        if (uses < 3)
-            continue;
-        for (std::size_t k = 0, n = uses; k < n; ++k)
-            uses -= keep[static_cast<std::size_t>(
-                        topology.mFaceOf[static_cast<std::size_t>(topology.Use(e, k))])] == 0
-                        ? 1
-                        : 0;
-        notes.mLastingNonManifoldEdges += uses > 2 ? 1 : 0;
-    }
     if (rCtx.mrOptions.mCheckIntersections)
         diag_intersections(rCtx, topology, keep, out);
     else
         rCtx.mrReport.mSkipped.push_back({"self_intersections", "turned off by the caller"});
     rCtx.mrReport.mSurface = std::move(out);
-    return notes;
 }
 
 // --- the volume cells ----------------------------------------------------------
@@ -786,18 +767,18 @@ std::int64_t diag_sum(const DiagnoseByType<std::int64_t>& rCounts) {
     return sum;
 }
 
-DiagnoseVerdict diag_verdict(const DiagnoseReport& rReport, const DiagSurfaceNotes& rNotes) {
+DiagnoseVerdict diag_verdict(const DiagnoseReport& rReport) {
     // Duplicate points are no defect by themselves: `repair` leaves some where it
     // parts two bodies that touch. Where they keep cells apart, the edges are open.
-    std::int64_t mendable = 0;  // clean, repair or flip_normals fixes it
+    std::int64_t mendable = 0;  // a step of repair_ladder or fix_cell_orientation is for it
     std::int64_t lasting = 0;   // nothing does yet
     if (rReport.mSurface) {
         const DiagnoseSurface& s = *rReport.mSurface;
         mendable += s.mNumDegenerateCells + s.mNumZeroAreaCells + s.mNumDuplicateCells +
-                    s.mNumBoundaryEdges + s.mNumNonManifoldVertices + s.mNumInconsistentEdges +
-                    s.mNumInsideOutComponents;
-        lasting += rNotes.mLastingNonManifoldEdges + s.mNumUnorientableComponents +
-                   s.mNumSelfIntersectingPairs.value_or(0) + s.mNumTJunctions;
+                    s.mNumBoundaryEdges + s.mNumNonManifoldEdges + s.mNumNonManifoldVertices +
+                    s.mNumInconsistentEdges + s.mNumInsideOutComponents +
+                    s.mNumSelfIntersectingPairs.value_or(0) + s.mNumTJunctions;
+        lasting += s.mNumUnorientableComponents;
     }
     if (rReport.mVolume) {
         const DiagnoseVolume& v = *rReport.mVolume;
@@ -966,9 +947,8 @@ DiagnoseReport diagnose(const Mesh& rMesh, const DiagnoseOptions& rOptions) {
     }
     if (!has_surface && !has_volume)
         report.mWarnings.emplace_back("the mesh has no 2-D or 3-D cells; nothing was examined");
-    DiagSurfaceNotes notes;
     if (has_surface)
-        notes = diag_surface(ctx);
+        diag_surface(ctx);
     if (has_volume)
         diag_volume(ctx);
     if (rOptions.mQuality) {
@@ -976,7 +956,7 @@ DiagnoseReport diagnose(const Mesh& rMesh, const DiagnoseOptions& rOptions) {
         quality.mCellArrays.clear();
         report.mQuality = std::move(quality);
     }
-    report.mVerdict = diag_verdict(report, notes);
+    report.mVerdict = diag_verdict(report);
     return report;
 }
 

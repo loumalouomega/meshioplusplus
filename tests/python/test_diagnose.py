@@ -47,7 +47,7 @@ EXPECTED = {
     "t07": ("repairable", 8, 18, 12, 1, 2, {"num_inside_out_components": 1}),
     "t09": ("repairable", 15, 36, 24, 2, 3, {"num_non_manifold_vertices": 1}),
     "t10a": (
-        "defective",
+        "repairable",
         5,
         7,
         3,
@@ -61,7 +61,7 @@ EXPECTED = {
         },
     ),
     "t10b": (
-        "defective",
+        "repairable",
         6,
         11,
         8,
@@ -170,7 +170,7 @@ def test_intersections_t_junctions_needles_and_caps():
     _, found = mio.find_intersections(rm.overlapping_cubes(), return_report=True)
     assert pairs == found["num_pairs"] > 0
     assert crossing["examples"]["self_intersecting_pairs"] == found["pairs"].tolist()
-    assert crossing["verdict"] == "defective"
+    assert crossing["verdict"] == "repairable"
     skipped = mio.diagnose(rm.overlapping_cubes(), check_intersections=False)
     assert skipped["surface"]["num_self_intersecting_pairs"] is None
     assert [entry["what"] for entry in skipped["skipped"]] == ["self_intersections"]

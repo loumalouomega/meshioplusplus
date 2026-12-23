@@ -76,6 +76,25 @@ TEST(ResolveSelfIntersections, CutsOutASpike) {
     EXPECT_TRUE(resolve_self_intersections(r.mMesh).mUnchanged);
 }
 
+TEST(ResolveSelfIntersections, PassesVolumeCellsThrough) {
+    // The same sphere behind a tetrahedron: the pairs are of the triangles' global ids.
+    const Mesh sphere = ldt_spiked_sphere();
+    const auto pairs = resolve_self_intersections(sphere).Count("num_pairs_before");
+    Mesh in;
+    in.AssignPoints(sphere.Points());
+    meshioplusplus::NDArray tet(meshioplusplus::DType::Int64, {std::size_t{1}, std::size_t{4}});
+    for (std::int64_t k = 0; k < 4; ++k)
+        tet.As<std::int64_t>()[k] = k;
+    in.AddCellBlock("tetra", std::move(tet));
+    in.AddCellBlock("triangle", sphere.Cells(0).Conn());
+    const RepairStepResult r = resolve_self_intersections(in);
+    EXPECT_EQ(r.Count("num_pairs_before"), pairs);
+    EXPECT_EQ(r.Count("num_pairs_after"), 0);
+    EXPECT_EQ(r.mMesh.Cells(0).Type(), "tetra");
+    EXPECT_EQ(r.mMesh.Cells(0).NumCells(), 1u);
+    EXPECT_EQ(r.mSkipped.size(), 1u);
+}
+
 TEST(ResolveSelfIntersections, LeavesOverlappingBodiesAndSaysWhy) {
     const RepairStepResult r = resolve_self_intersections(rf::t13_overlapping_cubes());
     EXPECT_TRUE(r.mUnchanged);

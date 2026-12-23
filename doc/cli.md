@@ -115,7 +115,7 @@ The first word completes to a verb (or an alias such as `c`), the next to the su
 
 ## JSON output
 
-Every verb that prints a report takes `--json`: `info` (with or without `--fast`), `quality`, `check`, `check-conformity`, `check-tetrahedra`, `diagnose`, `find-intersections`, `thickness`, `deviation`, `deviation-regions`, `exaggerate`, `colorize`, `diff`, `convert`, `stats`, `regions`, `data info`, `data integrate`, `pipeline`, `feature-edges`, `segment`, `refine-patches`, `fit-primitives`, `tessellate`, `region-adjacency`, `find-interface`, `contact-pairs`, `split-interface`, `hausdorff`, `periodic`, `graph`, `geodesic`, `parameterize`, `eigenmodes`, `morph`, `untangle`, `metric`, `coordinates`, `hull`, `delaunay`, `point-normals`, `filter-points`, `mass`, `cast-rays`, `locate`, `reconstruct`, `fit-curves`, `silhouette`, `step-elements`, `measure`, `align-datums`, `remove-islands`, `flip-normals`, `clip`, `offset-surface`, `thicken`, `hollow`, `face-support`, `fit-cad-iterate`, `constrain-primitives`, `recognize-holes`, `profile-solid`, `register`, `register-landmarks`, `auto-align`, `symmetry-plane`, `agglomerate` and `resample`, and the Python-only `guard-check`, `grid-spectrum` and `dataset list`. The output is always strict JSON — a non-finite number is `null`, never a bare `NaN` — and both CLIs print **the same shape** for every verb they share: the same keys, strings, integers, booleans and nulls, and floats that round-trip (`tests/python/test_cli_json.py` holds the shared reports to it). The shapes are the Python API's own reports:
+Every verb that prints a report takes `--json`: `info` (with or without `--fast`), `quality`, `check`, `check-conformity`, `check-tetrahedra`, `diagnose`, `split-non-manifold`, `fill-holes`, `fix-cell-orientation`, `stitch`, `remove-degenerate-faces`, `resolve-self-intersections`, `wrap`, `repair-ladder`, `find-intersections`, `thickness`, `deviation`, `deviation-regions`, `exaggerate`, `colorize`, `diff`, `convert`, `stats`, `regions`, `data info`, `data integrate`, `pipeline`, `feature-edges`, `segment`, `refine-patches`, `fit-primitives`, `tessellate`, `region-adjacency`, `find-interface`, `contact-pairs`, `split-interface`, `hausdorff`, `periodic`, `graph`, `geodesic`, `parameterize`, `eigenmodes`, `morph`, `untangle`, `metric`, `coordinates`, `hull`, `delaunay`, `point-normals`, `filter-points`, `mass`, `cast-rays`, `locate`, `reconstruct`, `fit-curves`, `silhouette`, `step-elements`, `measure`, `align-datums`, `remove-islands`, `flip-normals`, `clip`, `offset-surface`, `thicken`, `hollow`, `face-support`, `fit-cad-iterate`, `constrain-primitives`, `recognize-holes`, `profile-solid`, `register`, `register-landmarks`, `auto-align`, `symmetry-plane`, `agglomerate` and `resample`, and the Python-only `guard-check`, `grid-spectrum` and `dataset list`. The output is always strict JSON — a non-finite number is `null`, never a bare `NaN` — and both CLIs print **the same shape** for every verb they share: the same keys, strings, integers, booleans and nulls, and floats that round-trip (`tests/python/test_cli_json.py` holds the shared reports to it). The shapes are the Python API's own reports:
 
 | Verb | JSON |
 |---|---|
@@ -126,6 +126,14 @@ Every verb that prints a report takes `--json`: `info` (with or without `--fast`
 | `check-conformity` | `check_conformity`'s report: `dimension`, the six counts, `conforming`, `interface_mode` and `warnings` |
 | `check-tetrahedra` | `check_tetrahedra`'s report: `num_tetrahedra`, `num_inverted`, `num_degenerate`, `num_overlaps`, `min_volume`, `max_volume`, `valid` and `warnings` |
 | `diagnose` | [`diagnose`](./diagnose.md)'s report: `verdict`, `surface`, `volume`, `quality`, `examples`, `skipped`, `warnings`; byte-identical between the two CLIs |
+| `split-non-manifold` | `num_non_manifold_edges_before`, `num_non_manifold_vertices_before`, `num_non_manifold_edges_after`, `num_non_manifold_vertices_after`, `num_vertices_split`, `num_points_added`, `num_edges_cut`, `defects_remain`, `examples`, `skipped`, `warnings`; byte-identical between the two CLIs |
+| `fill-holes` | `num_holes`, `num_holes_filled`, `num_holes_skipped`, `num_faces_added`, `num_points_added`, `num_boundary_edges_before`, `num_boundary_edges_after`, `defects_remain`, `examples`, `skipped`, `warnings`; byte-identical between the two CLIs |
+| `fix-cell-orientation` | `num_cells_checked`, `num_mirrored_before`, `num_mirrored_after`, `num_flipped`, `num_tangled`, `num_flat`, `defects_remain`, `examples`, `skipped`, `warnings`; byte-identical between the two CLIs |
+| `stitch` | `num_boundary_edges_before`, `num_boundary_edges_after`, `num_edges_stitched`, `num_points_merged`, `num_t_junctions_split`, `num_pairs_refused`, `num_same_direction`, `rounds`, `defects_remain`, `examples`, `skipped`, `warnings`; byte-identical between the two CLIs |
+| `remove-degenerate-faces` | `num_needles_before`, `num_caps_before`, `num_needles_after`, `num_caps_after`, `num_edges_collapsed`, `num_edges_flipped`, `num_faces_removed`, `num_points_removed`, `iterations`, `defects_remain`, `examples`, `skipped`, `warnings`; byte-identical between the two CLIs |
+| `resolve-self-intersections` | `num_pairs_before`, `num_pairs_after`, `num_faces_removed`, `num_faces_added`, `num_points_added`, `iterations`, `defects_remain`, `examples`, `skipped`, `warnings`; byte-identical between the two CLIs |
+| `wrap` | `num_points`, `num_faces`, `num_components`, `num_projected`, `num_projection_refused`, `num_lattice_cells`, `defects_remain`, `examples`, `skipped`, `warnings`; byte-identical between the two CLIs |
+| `repair-ladder` | `before`, `after` (as `diagnose`), `steps` (`round`, `step`, `report`), `rounds`, `fully_repaired`; byte-identical between the two CLIs |
 | `find-intersections` | `find_intersections`'s counts, `truncated`, `clean`, `pairs` (a list of `[cell_a, cell_b]`) and `warnings` |
 | `thickness` | `thickness`'s report (`direction`, `method`, the counts, `min`, `max`, `mean`, `p2`, `p95`, `min_cell`, `min_point`, `max_distance`, `warnings`), plus `threshold` and `passed` with `--min` |
 | `deviation` | `deviation`'s report (the counts, `min`, `max`, `mean`, `rms`, `sigma`, `percentiles`, `histogram_edges`, `histogram_counts`, `share_within`, `suggested_range`, `warnings`), plus `min_share` and `passed` with `--min-share`, and `registered`, `matrix` and `registration_rms` with `--register` |
@@ -153,7 +161,7 @@ Every verb that prints a report takes `--json`: `info` (with or without `--fast`
 | `parameterize` | `output`, `num_charts`, `num_flipped`, `stretch`, `packing_efficiency`, `num_seam_points` |
 | `eigenmodes` | `output`, `eigenvalues`, `iterations`, `max_residual`, `converged`, `num_degenerate` |
 | `morph` | `output`, `num_constrained`, `num_free`, `num_inverted`, `iterations`, `max_displacement`, `converged` |
-| `untangle` | `output`, `num_inverted_before`, `num_inverted_after`, `min_quality_before`, `min_quality_after`, `sweeps`, `moves` |
+| `untangle` | `output`, `num_inverted_before`, `num_inverted_after`, `min_quality_before`, `min_quality_after`, `sweeps`, `moves`, `num_quadratic_checked`, `num_quadratic_invalid` |
 | `metric` | `output`, `complexity_before`, `complexity_after`, `num_graded`, `sweeps` |
 | `coordinates` | `output`, `system`, `num_arrays`, `num_singular` |
 | `hull` | `output`, `dimension`, `num_vertices`, `num_facets`, `area`, `volume`, `perimeter` |
@@ -335,6 +343,184 @@ meshioplusplus diagnose [options] INFILE
 | `--fail-on KEY[,KEY...]` | | Exit 1 only when one of these counts is not zero |
 | `--json` | | Print the report as JSON |
 | `--input-format FORMAT` | `-i` | Force input format |
+
+## meshioplusplus split-non-manifold
+
+[Cut a surface apart where it is not manifold](./split_non_manifold.md). Edges used by more than two faces are cut so that at most two faces share each, and points whose faces form several fans get one copy per fan. No face is added or removed and nothing moves. Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
+
+```
+meshioplusplus split-non-manifold [options] INFILE OUTFILE
+```
+
+| Option | Short | Description |
+|--------|-------|-------------|
+| `--no-vertices` |  | Do not split the points whose faces form several fans |
+| `--no-edges` |  | Do not split the edges used by more than two faces |
+| `--record-parent-ids` |  | Attach repair:parent_cell and repair:source_point |
+| `--json` | | Print the report as JSON |
+| `--quiet` | `-q` | Print no summary |
+| `--input-format FORMAT` | `-i` | Force input format |
+| `--output-format FORMAT` | `-o` | Force output format |
+
+## meshioplusplus fill-holes
+
+[Close the holes of a surface with patches](./fill_holes.md). Each hole is closed by the triangulation of its rim that bends least, refined to the density of the rim and faired, after Liepa (2003). Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
+
+```
+meshioplusplus fill-holes [options] INFILE OUTFILE
+```
+
+| Option | Short | Description |
+|--------|-------|-------------|
+| `--max-hole-edges N` |  | The most edges a hole may have to be closed; 0 for no limit (default `100`) |
+| `--max-hole-size X` |  | The longest bounding-box diagonal of a hole to close; 0 for no limit (default `0.1`) |
+| `--absolute` |  | Max_hole_size is a length |
+| `--fill-style fan\|flat\|curved` |  | How a hole is filled: fan, flat or curved (default `curved`) |
+| `--no-refine` |  | Do not refine the patch to the density of the rim |
+| `--density X` |  | The higher, the finer the patch (default `sqrt(2)`) |
+| `--keep-boundaries A,B` |  | Regions whose holes stay open: side regions, cell regions of lines or point regions |
+| `--fill-value X` |  | The floating-point data of the new cells; NaN when not given |
+| `--region-for-new-cells NAME` |  | The cell region the new cells join |
+| `--record-parent-ids` |  | Attach repair:parent_cell and repair:source_point |
+| `--json` | | Print the report as JSON |
+| `--quiet` | `-q` | Print no summary |
+| `--input-format FORMAT` | `-i` | Force input format |
+| `--output-format FORMAT` | `-o` | Force output format |
+
+## meshioplusplus fix-cell-orientation
+
+[Turn the mirrored volume cells of a mesh right side out](./fix_cell_orientation.md). A volume cell whose corners are all inside out is renumbered. A cell with corners of both signs is tangled: it is left alone and counted, for untangle. Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
+
+```
+meshioplusplus fix-cell-orientation [options] INFILE OUTFILE
+```
+
+| Option | Short | Description |
+|--------|-------|-------------|
+| `--types A,B` |  | The cell types to look at; all when not given |
+| `--json` | | Print the report as JSON |
+| `--quiet` | `-q` | Print no summary |
+| `--input-format FORMAT` | `-i` | Force input format |
+| `--output-format FORMAT` | `-o` | Force output format |
+
+## meshioplusplus stitch
+
+[Join the boundary edges of a surface that lie on each other](./stitch.md). Boundary edges that run opposite ways between the same places within the tolerance are joined, the lower point staying, and edges are cut where a boundary point lies on them (T-junctions). Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
+
+```
+meshioplusplus stitch [options] INFILE OUTFILE
+```
+
+| Option | Short | Description |
+|--------|-------|-------------|
+| `--tolerance X` |  | How far apart two points may be to be joined (default `1e-06`) |
+| `--absolute` |  | Tolerance is a length |
+| `--no-t-junctions` |  | Do not cut edges where a boundary point lies on them |
+| `--only-within-component` |  | Join only edges of one connected component |
+| `--record-parent-ids` |  | Attach repair:parent_cell and repair:source_point |
+| `--json` | | Print the report as JSON |
+| `--quiet` | `-q` | Print no summary |
+| `--input-format FORMAT` | `-i` | Force input format |
+| `--output-format FORMAT` | `-o` | Force output format |
+
+## meshioplusplus remove-degenerate-faces
+
+[Remove the needles and caps of a triangle surface](./remove_degenerate_faces.md). Needles are collapsed and caps are flipped or cut away, where that keeps the surface manifold and turns no face over. Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
+
+```
+meshioplusplus remove-degenerate-faces [options] INFILE OUTFILE
+```
+
+| Option | Short | Description |
+|--------|-------|-------------|
+| `--needle-ratio X` |  | A triangle whose shortest edge is below this fraction of its longest is a needle (default `0.01`) |
+| `--cap-angle X` |  | A triangle with an angle of at least this, in degrees, is a cap (default `177`) |
+| `--max-iterations N` |  | Rounds at most (default `10`) |
+| `--no-preserve-boundary` |  | Do not keep the boundary where it is |
+| `--no-preserve-features` |  | Do not keep the edges where the faces meet at more than feature_angle |
+| `--feature-angle X` |  | The angle of a feature edge, in degrees (default `30`) |
+| `--record-parent-ids` |  | Attach repair:parent_cell and repair:source_point |
+| `--json` | | Print the report as JSON |
+| `--quiet` | `-q` | Print no summary |
+| `--input-format FORMAT` | `-i` | Force input format |
+| `--output-format FORMAT` | `-o` | Force output format |
+
+## meshioplusplus resolve-self-intersections
+
+[Cut the self-intersections out of a surface and close the gaps](./resolve_self_intersections.md). The faces that pass through each other and the faces round them are removed and patched, in rounds, while that lowers the number of intersecting pairs. This is no union of bodies: a component that would lose more than half of its faces is left alone. Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
+
+```
+meshioplusplus resolve-self-intersections [options] INFILE OUTFILE
+```
+
+| Option | Short | Description |
+|--------|-------|-------------|
+| `--ring N` |  | Rings of faces to remove round the intersecting ones (default `1`) |
+| `--max-iterations N` |  | Rounds at most (default `10`) |
+| `--max-hole-edges N` |  | The most edges a hole may have to be closed; 0 for no limit (default `100`) |
+| `--fill-value X` |  | The floating-point data of the new cells; NaN when not given |
+| `--region-for-new-cells NAME` |  | The cell region the new cells join |
+| `--record-parent-ids` |  | Attach repair:parent_cell and repair:source_point |
+| `--json` | | Print the report as JSON |
+| `--quiet` | `-q` | Print no summary |
+| `--input-format FORMAT` | `-i` | Force input format |
+| `--output-format FORMAT` | `-o` | Force output format |
+
+## meshioplusplus wrap
+
+[A new closed manifold surface round what a surface encloses](./wrap.md). For surfaces past mending: soups, overlapping bodies, large holes. The new surface follows the winding number of the input, or a distance to it with an offset. It has no data and no regions of the input; interpolate brings data over. Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
+
+```
+meshioplusplus wrap [options] INFILE OUTFILE
+```
+
+| Option | Short | Description |
+|--------|-------|-------------|
+| `--cell-size X` |  | The size of the lattice cells at the input (default `0.01`) |
+| `--offset X` |  | Everything within this distance of the input counts as inside (default `0`) |
+| `--absolute` |  | Cell_size and offset are fractions of the bounding-box diagonal is a length |
+| `--isovalue X` |  | The winding number that counts as inside, between 0 and 1 (default `0.5`) |
+| `--no-project` |  | Do not move the points onto the input where it is near (not with an offset) |
+| `--max-cells N` |  | The most lattice cells to make (default `20000000`) |
+| `--json` | | Print the report as JSON |
+| `--quiet` | `-q` | Print no summary |
+| `--input-format FORMAT` | `-i` | Force input format |
+| `--output-format FORMAT` | `-o` | Force output format |
+
+## meshioplusplus repair-ladder
+
+[Run the repair ladder](./repair.md#the-repair-ladder): every repair operation in order, in rounds, with a diagnosis before and after. The steps repeat while diagnose counts fewer defects and at most max_rounds times; a round that makes things worse is taken back. Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
+
+```
+meshioplusplus repair-ladder [options] INFILE OUTFILE
+```
+
+| Option | Short | Description |
+|--------|-------|-------------|
+| `--steps A,B` |  | The steps of a round, in order: clean, split_non_manifold, orient, stitch, fill_holes, orient_outward, remove_degenerate_faces, resolve_self_intersections, remove_islands, remove_orphans; the default ones when not given |
+| `--max-rounds N` |  | Rounds at most (default `3`) |
+| `--weld-tolerance X` |  | The distance within which points are joined (default `1e-09`) |
+| `--absolute` |  | Weld_tolerance is a length |
+| `--no-check-intersections` |  | Do not count self-intersections in the diagnoses |
+| `--resolve-self-intersections` |  | Add that step to the default ones |
+| `--remove-islands` |  | Add that step to the default ones |
+| `--stitch-tolerance X` |  | Stitch's tolerance, as a fraction of the bounding-box diagonal (default `1e-06`) |
+| `--max-hole-edges N` |  | The most edges a hole may have to be closed; 0 for no limit (default `100`) |
+| `--max-hole-size X` |  | The largest hole to close, as a fraction of the mesh's bounding-box diagonal; 0 for no limit (default `0.1`) |
+| `--fill-style fan\|flat\|curved` |  | How a hole is filled: fan, flat or curved (default `curved`) |
+| `--keep-boundaries A,B` |  | Regions whose holes stay open: side regions, cell regions of lines or point regions |
+| `--needle-ratio X` |  | A triangle whose shortest edge is below this fraction of its longest is a needle (default `0.01`) |
+| `--cap-angle X` |  | A triangle with an angle of at least this, in degrees, is a cap (default `177`) |
+| `--feature-angle X` |  | The angle of an edge that remove_degenerate_faces keeps, in degrees (default `30`) |
+| `--ring N` |  | Rings of faces that resolve_self_intersections removes (default `1`) |
+| `--min-island-diagonal X` |  | Remove_islands drops the components below this fraction of the mesh's bounding-box diagonal (default `0.01`) |
+| `--fill-value X` |  | The floating-point data of the new cells; NaN when not given |
+| `--region-for-new-cells NAME` |  | The cell region the new cells join |
+| `--record-parent-ids` |  | Attach repair:parent_cell and repair:source_point |
+| `--json` | | Print the report as JSON |
+| `--quiet` | `-q` | Print no summary |
+| `--input-format FORMAT` | `-i` | Force input format |
+| `--output-format FORMAT` | `-o` | Force output format |
 
 ## meshioplusplus find-intersections
 
@@ -2504,7 +2690,7 @@ meshioplusplus untangle [options] INFILE OUTFILE
 | `--rings N` | Edge rings around the inverted cells whose nodes may move (default `2`) |
 | `--smooth` | Untangle and smooth the whole mesh |
 | `--max-sweeps N` | Sweeps at most (default `100`) |
-| `--json` | Emit the report: `output`, `num_inverted_before`, `num_inverted_after`, `min_quality_before`, `min_quality_after`, `sweeps`, `moves` |
+| `--json` | Emit the report: `output`, `num_inverted_before`, `num_inverted_after`, `min_quality_before`, `min_quality_after`, `sweeps`, `moves`, `num_quadratic_checked`, `num_quadratic_invalid` |
 | `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
 
 Both CLIs print the same JSON.

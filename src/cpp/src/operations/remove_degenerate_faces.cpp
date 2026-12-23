@@ -164,7 +164,7 @@ public:
         while (o[k] == a || o[k] == b)
             ++k;
         const std::int64_t q = o[k];
-        if (o[(k + 1) % 3] != a || q == p || !FacesOn(p, q).empty())
+        if (o[(k + 1) % 3] != b || q == p || !FacesOn(p, q).empty())
             return false;  // wound against each other, or the new edge exists
         // Across a feature the apex goes onto the edge, which keeps the edge
         // straight; elsewhere only when the flip alone would turn a face.

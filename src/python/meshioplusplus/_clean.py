@@ -275,7 +275,7 @@ def clean(
         raise ValueError("clean: degenerate_area must be >= 0")
     if point_data_merge not in ("first", "mean"):
         raise ValueError(
-            "clean: point_data_merge must be \"first\" or \"mean\", "
+            'clean: point_data_merge must be "first" or "mean", '
             f"not {point_data_merge!r}"
         )
     out = None

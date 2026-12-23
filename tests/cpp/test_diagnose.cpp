@@ -231,7 +231,7 @@ TEST(Diagnose, T10NonManifoldEdges) {
     EXPECT_EQ(fin.mSurface->mNumBoundaryEdges, 6);
     EXPECT_EQ(fin.mSurface->mBoundaryLoopLengths, (Ids{2, 2, 2}));
     EXPECT_EQ(listed(fin, "non_manifold_edges"), (Ids{0, 1}));
-    EXPECT_EQ(fin.mVerdict, DiagnoseVerdict::Defective);
+    EXPECT_EQ(fin.mVerdict, DiagnoseVerdict::Repairable);
 
     const DiagnoseReport tets = diagnose(t10_tetrahedra_on_an_edge());
     expect_shape(*tets.mSurface, 6, 8, 11, 2, 3);
@@ -240,14 +240,14 @@ TEST(Diagnose, T10NonManifoldEdges) {
     EXPECT_EQ(tets.mSurface->mNumBoundaryEdges, 0);
     EXPECT_FALSE(tets.mSurface->mIsWatertight);
     EXPECT_FALSE(tets.mSurface->mSignedVolume.has_value());
-    EXPECT_EQ(tets.mVerdict, DiagnoseVerdict::Defective);
+    EXPECT_EQ(tets.mVerdict, DiagnoseVerdict::Repairable);
 }
 
 TEST(Diagnose, T11TJunction) {
     const DiagnoseReport r = diagnose(t11_t_junction());
     EXPECT_EQ(r.mSurface->mNumTJunctions, 1);
     EXPECT_EQ(listed(r, "t_junctions"), Ids{3});
-    EXPECT_EQ(r.mVerdict, DiagnoseVerdict::Defective);
+    EXPECT_EQ(r.mVerdict, DiagnoseVerdict::Repairable);
     // The same junction seen through an absolute tolerance.
     DiagnoseOptions options;
     options.mTolerance = 1e-6;
@@ -284,7 +284,7 @@ TEST(Diagnose, T13OverlappingCubes) {
     EXPECT_EQ(s.mNumComponents, 2);
     EXPECT_TRUE(s.mIsWatertight);
     EXPECT_EQ(s.mNumInsideOutComponents, 0);  // overlapping, not nested
-    EXPECT_EQ(r.mVerdict, DiagnoseVerdict::Defective);
+    EXPECT_EQ(r.mVerdict, DiagnoseVerdict::Repairable);
 
     DiagnoseOptions options;
     options.mCheckIntersections = false;
@@ -672,7 +672,7 @@ TEST(Diagnose, TheReportTextIsPinned) {
     for (const DgCase& r_case : dg_cases())
         for (const char c : diagnose_report_json(diagnose(r_case.mMake(), options)))
             digest = (digest ^ static_cast<unsigned char>(c)) * 1099511628211ull;
-    EXPECT_EQ(digest, 0x14135309dae5340bull) << "0x" << std::hex << digest;
+    EXPECT_EQ(digest, 0x4bfc79d6151f2773ull) << "0x" << std::hex << digest;
 }
 #endif
 

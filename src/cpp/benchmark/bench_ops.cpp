@@ -199,6 +199,14 @@
 #include "meshioplusplus/operations/undo_green.hpp"
 #include "meshioplusplus/operations/voxelize.hpp"
 #include "meshioplusplus/operations/primitives.hpp"
+#include "meshioplusplus/operations/wrap.hpp"
+#include "meshioplusplus/operations/stitch.hpp"
+#include "meshioplusplus/operations/split_non_manifold.hpp"
+#include "meshioplusplus/operations/resolve_self_intersections.hpp"
+#include "meshioplusplus/operations/repair_ladder.hpp"
+#include "meshioplusplus/operations/remove_degenerate_faces.hpp"
+#include "meshioplusplus/operations/fix_cell_orientation.hpp"
+#include "meshioplusplus/operations/fill_holes.hpp"
 #include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/skin.hpp"
 #include "mesh_digest.hpp"
@@ -516,6 +524,56 @@ Mesh bench_ops_moved(const Mesh& rMesh, const std::function<void(std::size_t, do
         m.AddCellBlock(cb.Type(), std::move(conn));
     }
     return m;
+}
+
+/// A mesh of one `Type` block over flat `(n, 3)` points and flat connectivity.
+Mesh bench_ops_flat_mesh(const std::vector<double>& rPoints, const char* pType,
+                         const std::vector<std::int64_t>& rConn, std::size_t Corners) {
+    NDArray pts = NDArray::Uninit(DType::Float64, {rPoints.size() / 3, 3});
+    NDArray conn = NDArray::Uninit(DType::Int64, {rConn.size() / Corners, Corners});
+    std::memcpy(pts.Data(), rPoints.data(), pts.Nbytes());
+    std::memcpy(conn.Data(), rConn.data(), conn.Nbytes());
+    Mesh m;
+    m.AssignPoints(std::move(pts));
+    m.AddCellBlock(pType, std::move(conn));
+    return m;
+}
+
+/**
+ * @brief @p rSurface without the triangles round every 60th point, and with
+ * @p Apart each triangle with three points of its own: a surface with holes, and
+ * a soup.
+ */
+Mesh bench_ops_torn(const Mesh& rSurface, bool Apart) {
+    const NDArray& r_conn = rSurface.Cells(0).Conn();
+    const double* p = rSurface.Points().As<double>();
+    std::vector<double> pts(p, p + 3 * rSurface.NumPoints());
+    std::vector<double> own;
+    std::vector<std::int64_t> conn;
+    for (std::size_t c = 0; c < r_conn.Shape()[0]; ++c) {
+        std::array<std::int64_t, 3> v{};
+        for (std::size_t k = 0; k < 3; ++k)
+            v[k] = meshioplusplus::detail::read_int(r_conn, 3 * c + k);
+        if (std::any_of(v.begin(), v.end(), [](std::int64_t V) { return V % 60 == 31; }))
+            continue;
+        for (const std::int64_t n : v) {
+            conn.push_back(Apart ? static_cast<std::int64_t>(conn.size()) : n);
+            own.insert(own.end(), p + 3 * n, p + 3 * n + 3);
+        }
+    }
+    return bench_ops_flat_mesh(Apart ? own : pts, "triangle", conn, 3);
+}
+
+/// @p rMesh, its first two nodes swapped in every other tetrahedron.
+Mesh bench_ops_half_mirrored(const Mesh& rMesh) {
+    const NDArray& r_conn = rMesh.Cells(0).Conn();
+    const double* p = rMesh.Points().As<double>();
+    std::vector<std::int64_t> conn(r_conn.Size());
+    for (std::size_t i = 0; i < conn.size(); ++i)
+        conn[i] = meshioplusplus::detail::read_int(r_conn, i);
+    for (std::size_t c = 0; 4 * c < conn.size(); c += 2)
+        std::swap(conn[4 * c], conn[4 * c + 1]);
+    return bench_ops_flat_mesh({p, p + 3 * rMesh.NumPoints()}, "tetra", conn, 4);
 }
 
 /**
@@ -2687,6 +2745,69 @@ int main(int argc, char** argv) {
         };
         row("diagnose", [&](MeshDigest* pD) { report(pD, mio::diagnose(surface)); });
         row("diagnose_volume", [&](MeshDigest* pD) { report(pD, mio::diagnose(volume)); });
+        // The repair operations, each on the cube with the defect it mends.
+        const auto mended = [&](MeshDigest* pD, const auto& rResult) {
+            of(pD, rResult.mMesh);
+            if (pD)
+                pD->Str(mio::repair_step_report_json(rResult));
+        };
+        // Two copies of the surface, the second moved by `By` along the first `Axes` axes.
+        const auto beside = [&](double By, int Axes, bool Weld) {
+            const Mesh other = bench_ops_moved(surface, [&](std::size_t, double* pP) {
+                for (int d = 0; d < Axes; ++d)
+                    pP[d] += By;
+            });
+            mio::MergeOptions o;
+            o.source_tag = false;
+            o.weld = Weld;
+            return mio::merge({&surface, &other}, o).mMesh;
+        };
+        const BenchLazyMesh torn([&] { return bench_ops_torn(surface, false); });
+        const BenchLazyMesh soup([&] { return bench_ops_torn(surface, true); });
+        const BenchLazyMesh touching([&] { return beside(1.0, 1, true); });
+        const BenchLazyMesh overlapping([&] { return beside(0.75, 3, false); });
+        const BenchLazyMesh mirrored_half([&] { return bench_ops_half_mirrored(volume); });
+        // Every 50th point almost on the next one of its first triangle.
+        const BenchLazyMesh needles([&] {
+            const NDArray& r_conn = surface.Cells(0).Conn();
+            std::vector<std::int64_t> onto(surface.NumPoints(), -1);
+            for (std::size_t c = 0; c < r_conn.Shape()[0]; ++c) {
+                const auto at = [&](std::size_t K) {
+                    return mio::detail::read_int(r_conn, 3 * c + K);
+                };
+                const auto v = static_cast<std::size_t>(at(0));
+                if (v % 50 == 23 && onto[v] < 0)
+                    onto[v] = at(1);
+            }
+            const double* p = surface.Points().As<double>();
+            return bench_ops_moved(surface, [&](std::size_t I, double* pP) {
+                if (onto[I] >= 0)
+                    for (int d = 0; d < 3; ++d)
+                        pP[d] += 0.999 * (p[3 * onto[I] + d] - pP[d]);
+            });
+        });
+        row("split_non_manifold",
+            [&](MeshDigest* pD) { mended(pD, mio::split_non_manifold(touching)); });
+        row("fill_holes", [&](MeshDigest* pD) { mended(pD, mio::fill_holes(torn)); });
+        row("fix_cell_orientation",
+            [&](MeshDigest* pD) { mended(pD, mio::fix_cell_orientation(mirrored_half)); });
+        row("stitch", [&](MeshDigest* pD) { mended(pD, mio::stitch(soup)); });
+        row("remove_degenerate_faces",
+            [&](MeshDigest* pD) { mended(pD, mio::remove_degenerate_faces(needles)); });
+        row("resolve_self_intersections",
+            [&](MeshDigest* pD) { mended(pD, mio::resolve_self_intersections(overlapping)); });
+        row("repair_ladder", [&](MeshDigest* pD) {
+            const auto r = mio::repair_ladder(soup);
+            of(pD, r.mMesh);
+            if (pD)
+                pD->Str(mio::repair_ladder_report_json(r));
+        });
+        row("wrap", [&](MeshDigest* pD) {
+            mio::WrapOptions o;
+            o.mCellSize = 2.0 * h;
+            o.mRelative = false;
+            mended(pD, mio::wrap(overlapping, o));
+        });
         row("refine_patches", [&](MeshDigest* pD) {
             auto r = mio::refine_patches(segmented);
             of(pD, r.mMesh);

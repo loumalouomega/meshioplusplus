@@ -33,21 +33,21 @@ Unreferenced points, duplicate points, needles and caps are reported but are not
 
 | Key | What it counts | Mended by |
 |---|---|---|
-| `num_unreferenced_points` | points no cell uses | not a defect; `clean` |
+| `num_unreferenced_points` | points no cell uses | not a defect; [`clean`](./clean.md) |
 | `num_duplicate_points` | points within the tolerance of an earlier one | not a defect by itself; `clean(weld=True)` |
 | `num_degenerate_cells` | cells that name a point twice | `clean` |
-| `num_zero_area_cells` | the other cells no thicker than the tolerance | `clean` for a measure below 1e-14; see the limits |
-| `num_needles` | triangles whose shortest edge is below `needle_ratio` times their longest | not a defect |
-| `num_caps` | triangles that are no needle and have an angle above `cap_angle` | not a defect |
+| `num_zero_area_cells` | the other cells no thicker than the tolerance | `clean(degenerate_area=...)`, `remove_degenerate_faces` |
+| `num_needles` | triangles whose shortest edge is below `needle_ratio` times their longest | not a defect; [`remove_degenerate_faces`](./remove_degenerate_faces.md) |
+| `num_caps` | triangles that are no needle and have an angle above `cap_angle` | not a defect; `remove_degenerate_faces` |
 | `num_duplicate_cells` | cells on the points of an earlier cell of their block | `clean` |
-| `num_boundary_edges`, `num_boundary_loops` | edges of one cell, and the closed walks they form | `repair` |
-| `num_non_manifold_edges` | edges of three or more cells | nothing yet, unless duplicate cells cause them |
-| `num_non_manifold_vertices` | points whose cells form more than one fan | `repair` |
+| `num_boundary_edges`, `num_boundary_loops` | edges of one cell, and the closed walks they form | [`fill_holes`](./fill_holes.md), `repair`; [`stitch`](./stitch.md) where two borders meet |
+| `num_non_manifold_edges` | edges of three or more cells | [`split_non_manifold`](./split_non_manifold.md); `clean` where duplicate cells cause them |
+| `num_non_manifold_vertices` | points whose cells form more than one fan | `split_non_manifold`, `repair` |
 | `num_inconsistent_edges` | edges both cells walk the same way, so that one of them is turned | `repair` |
 | `num_unorientable_components` | components no turning makes consistent, such as a Möbius strip | nothing |
-| `num_inside_out_components` | closed components that face the wrong way | `repair`, `flip_normals`; see the limits |
-| `num_self_intersecting_pairs` | pairs of cells that meet beyond the corners they share, `None` when not checked | nothing yet |
-| `num_t_junctions` | points inside an edge of a cell that does not use them | nothing yet |
+| `num_inside_out_components` | closed components that face the wrong way | [`repair(orient="outward")`](./repair.md) |
+| `num_self_intersecting_pairs` | pairs of cells that meet beyond the corners they share, `None` when not checked | [`resolve_self_intersections`](./resolve_self_intersections.md) |
+| `num_t_junctions` | points inside an edge of a cell that does not use them | `stitch` |
 
 The rest describes the surface: `num_points`, `num_cells`, `num_edges`, `num_components` (cells joined over edges of two cells), `component_sizes` and `boundary_loop_lengths` (largest first), `euler_characteristic` (points used, minus edges, plus cells), `genus` (summed over the components, `None` unless all are closed, manifold and orientable), `is_manifold`, `is_oriented`, `is_watertight` (every edge has two cells that walk it in opposite directions) and `signed_volume` (of the closed, consistently wound components together, `None` without one).
 
@@ -59,9 +59,9 @@ A closed component should face outward, unless it lies inside an odd number of o
 
 | Key | What it counts | Mended by |
 |---|---|---|
-| `num_inverted_cells` | per cell type, cells of negative volume; for a polyhedron, whose winding is free, those whose faces do not close | `flip_normals` turns a mirrored cell; [`untangle`](./untangle.md) moves the points of others |
+| `num_inverted_cells` | per cell type, cells of negative volume; for a polyhedron, whose winding is free, those whose faces do not close | [`fix_cell_orientation`](./fix_cell_orientation.md) turns a mirrored cell; [`untangle`](./untangle.md) moves the points of others |
 | `num_tangled_cells` | cells whose corners disagree about the sign | nothing certain; `untangle` may |
-| `num_zero_volume_cells` | cells no thicker than the tolerance | `clean` for a measure below 1e-14 |
+| `num_zero_volume_cells` | cells no thicker than the tolerance | `clean(degenerate_area=...)` |
 | `num_non_conforming_faces` | faces of three or more cells, and pairs of faces that overlap without matching | nothing yet |
 | `num_unwelded_faces` | pairs of faces on coincident points with different ids | `clean(weld=True)` |
 | `num_hanging_nodes` | points on a face of a cell that does not use them | nothing yet |
@@ -102,8 +102,8 @@ The `Diagnose` [pipeline](./pipeline.md) step is the same gate: it stops the pip
 
 ## Limits
 
-- The verdict names what an operation can do by default, not what it will do on this mesh: `repair` fills holes of up to `max_hole_edges` edges, and `clean` drops a cell only below its own fixed measure, 1e-14, so a cell that is thin for `diagnose` can stay.
-- `repair` turns every closed component outward, a cavity's wall included. On a nested body turn the wrong component alone, with [`flip_normals(mesh, region)`](./flip_normals.md).
+- The verdict names what an operation is for, not what it will do on this mesh: `fill_holes` leaves a hole above its size limits open, `resolve_self_intersections` leaves pairs it cannot place, and `clean` drops a cell only below its own measure, 1e-14 unless `degenerate_area` says otherwise. [`repair_ladder`](./repair.md#the-repair-ladder) runs the operations in order and gives this report before and after.
+- `repair` by default turns every closed component outward, a cavity's wall included; with `orient="outward"` it turns the cavity's wall inward, as this report wants it.
 - Contact counts as intersection: a point of one cell on the inside of another is a self-intersecting pair, so a T-junction in a flat surface is usually reported as both.
 - T-junctions are only looked for on a surface that has an open edge; the edge a point sits on without being used is open by definition.
 - Pairs of overlapping *components* that do not nest are not told apart from separate bodies, except by the self-intersections between them.

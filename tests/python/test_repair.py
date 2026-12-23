@@ -13,6 +13,7 @@ import meshioplusplus as mio
 from meshioplusplus import repair
 from meshioplusplus._repair import HOLE_NAME, PARENT_POINT_NAME
 
+from . import repair_meshes
 from .test_curvature import icosphere, open_cylinder, plane_grid
 
 try:
@@ -338,3 +339,52 @@ def test_without_core_the_refusal_is_named(monkeypatch):
     monkeypatch.delattr(mio, "_core", raising=False)
     with pytest.raises(NotImplementedError, match="C\\+\\+-core only"):
         repair(icosphere(0))
+
+
+# ---------------------------------------------------------------------------
+# The options added beside the repair operations
+# ---------------------------------------------------------------------------
+
+
+@needs_core
+def test_orient_outward_turns_a_cavity_wall_inward():
+    spheres = repair_meshes.nested_spheres()
+    shell = mio.diagnose(mio.repair(spheres, orient="outward"))
+    assert shell["verdict"] == "clean"
+    # The two flags know nothing of nesting: they turn every body outward.
+    flags = mio.diagnose(mio.repair(spheres))["surface"]
+    assert flags["num_inside_out_components"] == 1
+    turned = repair_meshes.flipped_triangle()
+    kept, report = mio.repair(turned, orient="none", return_report=True)
+    assert report["num_flipped"] == 0
+    assert np.array_equal(kept.cells[0].data, turned.cells[0].data)
+    inside_out = repair_meshes.inside_out_cube()
+    kept = mio.repair(inside_out, orient="consistent")
+    assert np.array_equal(kept.cells[0].data, inside_out.cells[0].data)
+    with pytest.raises(ValueError, match="orient"):
+        mio.repair(turned, orient="upward")
+
+
+@needs_core
+def test_max_hole_size_and_refine():
+    box = repair_meshes.open_box()
+    _, report = mio.repair(box, max_hole_size=0.1, return_report=True)
+    assert (report["num_holes_filled"], report["num_holes_skipped"]) == (0, 1)
+    _, report = mio.repair(box, max_hole_size=0.9, return_report=True)
+    assert report["num_holes_filled"] == 1
+    flat = mio.repair(box, fill_style="flat", refine=False)
+    assert len(flat.points) == len(box.points)
+    assert mio.diagnose(flat)["verdict"] == "clean"
+
+
+@needs_core
+def test_steps_run_the_ladder():
+    soup = repair_meshes.cube_soup()
+    out, report = mio.repair(soup, steps="auto", return_report=True)
+    assert report["fully_repaired"] and len(out.points) == 8
+    ladder, same = mio.repair_ladder(soup, return_report=True)
+    assert report == same and ladder.points.tobytes() == out.points.tobytes()
+    _, report = mio.repair(soup, steps=["clean"], max_rounds=1, return_report=True)
+    assert [s["step"] for s in report["steps"]] == ["clean"]
+    with pytest.raises(ValueError):
+        mio.repair(soup, steps="auto", fix_orientation=False)

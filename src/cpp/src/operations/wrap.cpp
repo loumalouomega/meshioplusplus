@@ -51,8 +51,11 @@ constexpr const char* kWrpPrefix = "meshio++: wrap: ";
 constexpr double kWrpBeta = 2.3;
 /// How close to a lattice point a crossing may lie, as a fraction of its edge.
 constexpr double kWrpMargin = 0.1;
-/// Halvings of an edge in the search for its crossing.
-constexpr int kWrpBisections = 14;
+/// A lattice point within this many cells of the input lies on it.
+constexpr double kWrpOn = 1e-9;
+/// Halvings of an edge in the search for its crossing: to 1/256 of the edge, far below
+/// the cell size, and each costs a winding number per crossing.
+constexpr int kWrpBisections = 8;
 /// Points move onto the input from within this many cells.
 constexpr double kWrpReach = 0.3;
 constexpr int kWrpPasses = 4;
@@ -279,6 +282,21 @@ WrapResult wrap(const Mesh& rMesh, const WrapOptions& rOptions) {
         for (std::size_t k = 0; k < 3; ++k)
             if (lattice.mIjk2[i][k] == 0 || lattice.mIjk2[i][k] == 2 * octree.mTree.Extent(k))
                 inside[i] = 0;
+    if (offset == 0.0) {
+        // On the input the winding number is no number: one half on a face, anything on
+        // an edge. Such points are outside, so that an open sheet encloses nothing.
+        std::vector<std::size_t> candidates;
+        std::vector<Vec3> at;
+        for (std::size_t i = 0; i < nodes.size(); ++i)
+            if (inside[i]) {
+                candidates.push_back(i);
+                at.push_back(nodes[i]);
+            }
+        const auto near = detail::query_closest_points(query, at);
+        for (std::size_t i = 0; i < at.size(); ++i)
+            if (near[i].mFound && near[i].mDistance <= kWrpOn * cell)
+                inside[candidates[i]] = 0;
+    }
     const WrpSurface surface = wrp_contour(lattice.mTets, inside);
     std::vector<double> least(surface.mEdges.size(), 0.0), most(surface.mEdges.size(), 1.0);
     std::vector<Vec3> points(surface.mEdges.size());

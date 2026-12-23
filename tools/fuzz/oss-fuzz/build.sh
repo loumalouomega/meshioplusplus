@@ -34,6 +34,10 @@ cmake --build "$BUILD" --parallel "${JOBS:-4}" \
              meshioplusplus_fuzz_op_clean meshioplusplus_fuzz_op_repair \
              meshioplusplus_fuzz_op_convert_cells meshioplusplus_fuzz_op_decimate \
              meshioplusplus_fuzz_op_diagnose meshioplusplus_fuzz_op_extract_surface \
+             meshioplusplus_fuzz_op_split_non_manifold meshioplusplus_fuzz_op_fill_holes \
+             meshioplusplus_fuzz_op_fix_cell_orientation meshioplusplus_fuzz_op_stitch \
+             meshioplusplus_fuzz_op_remove_degenerate_faces \
+             meshioplusplus_fuzz_op_repair_ladder meshioplusplus_fuzz_op_wrap \
              meshioplusplus_fuzz_op_tetrahedralize
 # A failed registry enumeration must fail the build, not silently publish an
 # empty target set: bash does not propagate process-substitution exit status.

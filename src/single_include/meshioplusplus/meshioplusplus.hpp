@@ -33488,6 +33488,9 @@ struct RepairExamples {
 struct RepairStepReport {
     /// Nothing needed doing: the mesh is a copy of the input.
     bool mUnchanged = true;
+    /// The operation left some of what it is there to mend: the command lines exit
+    /// with 1.
+    bool mDefectsRemain = false;
     /// The counts, in the order and under the names of the JSON report.
     std::vector<std::pair<std::string, std::int64_t>> mCounts;
     std::vector<RepairExamples> mExamples;
@@ -33515,7 +33518,7 @@ struct RepairStepResult : RepairStepReport {
 
 /**
  * @brief The report as JSON, the one text every binding and both command lines
- * return: the counts, `examples`, `skipped` and `warnings`.
+ * return: the counts, `defects_remain`, `examples`, `skipped` and `warnings`.
  * @param Indent spaces per level; 0 writes one line.
  */
 MESHIOPLUSPLUS_API std::string repair_step_report_json(const RepairStepReport& rReport,
@@ -43644,10 +43647,10 @@ MESHIOPLUSPLUS_API ReorderResult reorder(const Mesh& rMesh, ReorderMethod method
  * (`mRing` rings) are removed, small pieces that fall off with them, the points
  * that are left with several fans are split, and the holes are filled with curved
  * patches (`fill_holes`). A round that does not lower the number of pairs is taken
- * back and tried once more with a wider ring; after three of those the operation
- * stops and reports the pairs that remain. After the approach of Attene, "A
- * lightweight approach to repairing digitized polygon meshes", The Visual Computer
- * 26 (2010).
+ * back and tried once more with flat patches, then with a wider ring; after three
+ * of those the operation stops and reports the pairs that remain. After the
+ * approach of Attene, "A lightweight approach to repairing digitized polygon
+ * meshes", The Visual Computer 26 (2010).
  *
  * This removes geometry where the surface is wrong; it is no union of solids.
  * A component that would lose more than half its faces is left alone: use
@@ -43847,6 +43850,10 @@ MESHIOPLUSPLUS_API RepairLadderResult repair_ladder(const Mesh& rMesh,
  */
 MESHIOPLUSPLUS_API std::string repair_ladder_report_json(const RepairLadderResult& rResult,
                                                          int Indent = 4);
+
+/// The report as text for a terminal: what each step changed, then both verdicts
+/// and what is left.
+MESHIOPLUSPLUS_API std::string repair_ladder_summary(const RepairLadderResult& rResult);
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/repair_ladder.hpp =====
@@ -78780,7 +78787,26 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
           "GridFloor"}},
         {"Repair",
          {"FixOrientation", "OrientOutward", "FillHoles", "SplitNonManifold", "MaxHoleEdges",
-          "WeldTolerance", "RecordProvenance", "FillStyle"}},
+          "WeldTolerance", "RecordProvenance", "FillStyle", "Orient", "MaxHoleSize", "Refine"}},
+        {"SplitNonManifold", {"Vertices", "Edges", "RecordParentIds"}},
+        {"FillHoles",
+         {"MaxHoleEdges", "MaxHoleSize", "Relative", "FillStyle", "Refine", "Density",
+          "KeepBoundaries", "FillValue", "RegionForNewCells", "RecordParentIds"}},
+        {"FixCellOrientation", {"Types"}},
+        {"Stitch",
+         {"Tolerance", "Relative", "TJunctions", "OnlyWithinComponent", "RecordParentIds"}},
+        {"RemoveDegenerateFaces",
+         {"NeedleRatio", "CapAngle", "MaxIterations", "PreserveBoundary", "PreserveFeatures",
+          "FeatureAngle", "RecordParentIds"}},
+        {"ResolveSelfIntersections",
+         {"Ring", "MaxIterations", "MaxHoleEdges", "FillValue", "RegionForNewCells",
+          "RecordParentIds"}},
+        {"Wrap", {"CellSize", "Offset", "Relative", "Isovalue", "Project", "MaxCells"}},
+        {"RepairLadder",
+         {"Steps", "MaxRounds", "WeldTolerance", "Relative", "CheckIntersections",
+          "ResolveSelfIntersections", "RemoveIslands", "StitchTolerance", "MaxHoleEdges",
+          "MaxHoleSize", "FillStyle", "KeepBoundaries", "NeedleRatio", "CapAngle", "FeatureAngle",
+          "Ring", "MinIslandDiagonal", "FillValue", "RegionForNewCells", "RecordParentIds"}},
         {"SobolevDeform",
          {"Array", "LengthScale", "FixedPointsArray", "FixBoundary", "RecordFiltered",
           "MaxIterations", "Tolerance"}},
@@ -142262,6 +142288,7 @@ RepairStepResult orient_surface_cells(const Mesh& rMesh, bool Outward) {
                    {"num_components_turned", turns.mNumTurned},
                    {"num_cavities", turns.mNumCavities},
                    {"num_undecided", turns.mNumUndecided}};
+    out.mDefectsRemain = unorientable > 0;
     if (unorientable > 0)
         out.mWarnings.push_back(std::to_string(unorientable) +
                                 " components have one side only and were left as they are");
@@ -286573,13 +286600,7 @@ void diag_intersections(const DiagContext& rCtx, const SurfaceTopology& rTopolog
         rCtx.List(kSelfIntersectingPairs, r_pair[0], r_pair[1]);
 }
 
-/// What the verdict needs beyond the report: non-manifold edges that dropping the
-/// duplicate cells does not mend.
-struct DiagSurfaceNotes {
-    std::int64_t mLastingNonManifoldEdges = 0;
-};
-
-DiagSurfaceNotes diag_surface(const DiagContext& rCtx) {
+void diag_surface(const DiagContext& rCtx) {
     const Mesh& r_mesh = rCtx.mrMesh;
     DiagnoseSurface out;
     out.mNumPoints = static_cast<std::int64_t>(r_mesh.NumPoints());
@@ -286639,24 +286660,11 @@ DiagSurfaceNotes diag_surface(const DiagContext& rCtx) {
             ++ring;
         keep[f] = duplicate[ring] != 0 ? 0 : 1;
     }
-    DiagSurfaceNotes notes;
-    for (std::size_t e = 0; e < topology.NumEdges(); ++e) {
-        std::size_t uses = topology.mEdges.Size(e);
-        if (uses < 3)
-            continue;
-        for (std::size_t k = 0, n = uses; k < n; ++k)
-            uses -= keep[static_cast<std::size_t>(
-                        topology.mFaceOf[static_cast<std::size_t>(topology.Use(e, k))])] == 0
-                        ? 1
-                        : 0;
-        notes.mLastingNonManifoldEdges += uses > 2 ? 1 : 0;
-    }
     if (rCtx.mrOptions.mCheckIntersections)
         diag_intersections(rCtx, topology, keep, out);
     else
         rCtx.mrReport.mSkipped.push_back({"self_intersections", "turned off by the caller"});
     rCtx.mrReport.mSurface = std::move(out);
-    return notes;
 }
 
 // --- the volume cells ----------------------------------------------------------
@@ -286787,18 +286795,18 @@ std::int64_t diag_sum(const DiagnoseByType<std::int64_t>& rCounts) {
     return sum;
 }
 
-DiagnoseVerdict diag_verdict(const DiagnoseReport& rReport, const DiagSurfaceNotes& rNotes) {
+DiagnoseVerdict diag_verdict(const DiagnoseReport& rReport) {
     // Duplicate points are no defect by themselves: `repair` leaves some where it
     // parts two bodies that touch. Where they keep cells apart, the edges are open.
-    std::int64_t mendable = 0;  // clean, repair or flip_normals fixes it
+    std::int64_t mendable = 0;  // a step of repair_ladder or fix_cell_orientation is for it
     std::int64_t lasting = 0;   // nothing does yet
     if (rReport.mSurface) {
         const DiagnoseSurface& s = *rReport.mSurface;
         mendable += s.mNumDegenerateCells + s.mNumZeroAreaCells + s.mNumDuplicateCells +
-                    s.mNumBoundaryEdges + s.mNumNonManifoldVertices + s.mNumInconsistentEdges +
-                    s.mNumInsideOutComponents;
-        lasting += rNotes.mLastingNonManifoldEdges + s.mNumUnorientableComponents +
-                   s.mNumSelfIntersectingPairs.value_or(0) + s.mNumTJunctions;
+                    s.mNumBoundaryEdges + s.mNumNonManifoldEdges + s.mNumNonManifoldVertices +
+                    s.mNumInconsistentEdges + s.mNumInsideOutComponents +
+                    s.mNumSelfIntersectingPairs.value_or(0) + s.mNumTJunctions;
+        lasting += s.mNumUnorientableComponents;
     }
     if (rReport.mVolume) {
         const DiagnoseVolume& v = *rReport.mVolume;
@@ -286967,9 +286975,8 @@ DiagnoseReport diagnose(const Mesh& rMesh, const DiagnoseOptions& rOptions) {
     }
     if (!has_surface && !has_volume)
         report.mWarnings.emplace_back("the mesh has no 2-D or 3-D cells; nothing was examined");
-    DiagSurfaceNotes notes;
     if (has_surface)
-        notes = diag_surface(ctx);
+        diag_surface(ctx);
     if (has_volume)
         diag_volume(ctx);
     if (rOptions.mQuality) {
@@ -286977,7 +286984,7 @@ DiagnoseReport diagnose(const Mesh& rMesh, const DiagnoseOptions& rOptions) {
         quality.mCellArrays.clear();
         report.mQuality = std::move(quality);
     }
-    report.mVerdict = diag_verdict(report, notes);
+    report.mVerdict = diag_verdict(report);
     return report;
 }
 
@@ -290193,6 +290200,7 @@ RepairStepResult fill_holes(const Mesh& rMesh, const FillHolesOptions& rOptions)
         {"num_points_added", static_cast<std::int64_t>(edit.NumPoints() - edit.NumInputPoints())},
         {"num_boundary_edges_before", boundary_before},
         {"num_boundary_edges_after", boundary_after}};
+    out.mDefectsRemain = all - filled > on_kept;
     fh_skip(out, on_kept, "on a boundary named in keep_boundaries");
     fh_skip(out, too_long, "more edges than max_hole_edges");
     fh_skip(out, too_wide, "wider than max_hole_size");
@@ -295086,6 +295094,7 @@ RepairStepResult fix_cell_orientation(const Mesh& rMesh,
     out.mCounts = {{"num_cells_checked", checked}, {"num_mirrored_before", mirrored},
                    {"num_mirrored_after", 0},      {"num_flipped", mirrored},
                    {"num_tangled", tangled},       {"num_flat", flat}};
+    out.mDefectsRemain = tangled > 0;
     if (tangled > 0) {
         out.mExamples.push_back(std::move(listed));
         out.mWarnings.push_back(std::to_string(tangled) +
@@ -323988,6 +323997,25 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
 
 namespace meshioplusplus::detail {
 
+namespace {
+
+/// `num_faces_added` -> `NumFacesAdded`: a report's count as a pipeline counter.
+std::string pipe_b_counter_name(const std::string& rName) {
+    std::string out;
+    bool start = true;
+    for (const char c : rName) {
+        if (c == '_') {
+            start = true;
+            continue;
+        }
+        out += start && c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+        start = false;
+    }
+    return out;
+}
+
+}  // namespace
+
 std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
                                         PipelineReport& rReport) {
     const std::string& op = rStep.mOp;
@@ -324118,6 +324146,9 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mWeldTolerance = pipe_number(rStep, "WeldTolerance", 0.0);
         opts.mRecordProvenance = pipe_flag(rStep, "RecordProvenance", false);
         opts.mFillStyle = repair_fill_style_from_name(pipe_text(rStep, "FillStyle", "fan"));
+        opts.mOrient = pipe_text(rStep, "Orient", "");
+        opts.mMaxHoleSize = pipe_number(rStep, "MaxHoleSize", 0.0);
+        opts.mRefineHoles = pipe_flag(rStep, "Refine", true);
         RepairResult rr = repair(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"NumFlipped", static_cast<double>(rr.mNumFlipped)},
@@ -324140,6 +324171,132 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
                 "repair: " + std::to_string(rr.mQualityAfter.mNonManifoldEdges) +
                 " non-manifold edge(s) remain; repair counts them, it does not split them");
         return std::move(rr.mMesh);
+    }
+    // The repair operations: every count of the report is a counter, and what was
+    // skipped or warned about joins the pipeline's warnings.
+    const auto repair_done = [&](const RepairStepReport& rR) {
+        std::vector<std::pair<std::string, double>> counters;
+        for (const auto& [name, value] : rR.mCounts)
+            counters.emplace_back(pipe_b_counter_name(name), static_cast<double>(value));
+        pipe_push_step(rReport, rStep, std::move(counters));
+        for (const RepairSkipped& r_s : rR.mSkipped)
+            rReport.mWarnings.push_back(op + ": skipped " + r_s.mWhat + ": " + r_s.mReason);
+        for (const std::string& r_w : rR.mWarnings)
+            rReport.mWarnings.push_back(op + ": " + r_w);
+    };
+    if (op == "SplitNonManifold") {
+        SplitNonManifoldOptions opts;
+        opts.mVertices = pipe_flag(rStep, "Vertices", true);
+        opts.mEdges = pipe_flag(rStep, "Edges", true);
+        opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        RepairStepResult r = split_non_manifold(mesh, opts);
+        repair_done(r);
+        return std::move(r.mMesh);
+    }
+    if (op == "FillHoles") {
+        FillHolesOptions opts;
+        opts.mMaxHoleEdges = static_cast<std::int64_t>(pipe_number(rStep, "MaxHoleEdges", 100));
+        opts.mMaxHoleSize = pipe_number(rStep, "MaxHoleSize", 0.1);
+        opts.mRelative = pipe_flag(rStep, "Relative", true);
+        opts.mFillStyle = repair_fill_style_from_name(pipe_text(rStep, "FillStyle", "curved"));
+        opts.mRefine = pipe_flag(rStep, "Refine", true);
+        opts.mDensity = pipe_number(rStep, "Density", 1.4142135623730951);
+        opts.mKeepBoundaries = pipe_svec(rStep, "KeepBoundaries");
+        opts.mFillValue = pipe_number(rStep, "FillValue", std::numeric_limits<double>::quiet_NaN());
+        opts.mRegionForNewCells = pipe_text(rStep, "RegionForNewCells", "");
+        opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        RepairStepResult r = fill_holes(mesh, opts);
+        repair_done(r);
+        return std::move(r.mMesh);
+    }
+    if (op == "FixCellOrientation") {
+        FixCellOrientationOptions opts;
+        opts.mTypes = pipe_svec(rStep, "Types");
+        RepairStepResult r = fix_cell_orientation(mesh, opts);
+        repair_done(r);
+        return std::move(r.mMesh);
+    }
+    if (op == "Stitch") {
+        StitchOptions opts;
+        opts.mTolerance = pipe_number(rStep, "Tolerance", 1e-06);
+        opts.mRelative = pipe_flag(rStep, "Relative", true);
+        opts.mTJunctions = pipe_flag(rStep, "TJunctions", true);
+        opts.mOnlyWithinComponent = pipe_flag(rStep, "OnlyWithinComponent", false);
+        opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        RepairStepResult r = stitch(mesh, opts);
+        repair_done(r);
+        return std::move(r.mMesh);
+    }
+    if (op == "RemoveDegenerateFaces") {
+        RemoveDegenerateFacesOptions opts;
+        opts.mNeedleRatio = pipe_number(rStep, "NeedleRatio", 0.01);
+        opts.mCapAngle = pipe_number(rStep, "CapAngle", 177.0);
+        opts.mMaxIterations = static_cast<int>(pipe_number(rStep, "MaxIterations", 10));
+        opts.mPreserveBoundary = pipe_flag(rStep, "PreserveBoundary", true);
+        opts.mPreserveFeatures = pipe_flag(rStep, "PreserveFeatures", true);
+        opts.mFeatureAngle = pipe_number(rStep, "FeatureAngle", 30.0);
+        opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        RepairStepResult r = remove_degenerate_faces(mesh, opts);
+        repair_done(r);
+        return std::move(r.mMesh);
+    }
+    if (op == "ResolveSelfIntersections") {
+        ResolveSelfIntersectionsOptions opts;
+        opts.mRing = static_cast<int>(pipe_number(rStep, "Ring", 1));
+        opts.mMaxIterations = static_cast<int>(pipe_number(rStep, "MaxIterations", 10));
+        opts.mMaxHoleEdges = static_cast<std::int64_t>(pipe_number(rStep, "MaxHoleEdges", 100));
+        opts.mFillValue = pipe_number(rStep, "FillValue", std::numeric_limits<double>::quiet_NaN());
+        opts.mRegionForNewCells = pipe_text(rStep, "RegionForNewCells", "");
+        opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        RepairStepResult r = resolve_self_intersections(mesh, opts);
+        repair_done(r);
+        return std::move(r.mMesh);
+    }
+    if (op == "Wrap") {
+        WrapOptions opts;
+        opts.mCellSize = pipe_number(rStep, "CellSize", 0.01);
+        opts.mOffset = pipe_number(rStep, "Offset", 0.0);
+        opts.mRelative = pipe_flag(rStep, "Relative", true);
+        opts.mIsovalue = pipe_number(rStep, "Isovalue", 0.5);
+        opts.mProject = pipe_flag(rStep, "Project", true);
+        opts.mMaxCells = static_cast<std::int64_t>(pipe_number(rStep, "MaxCells", 20000000));
+        WrapResult r = wrap(mesh, opts);
+        repair_done(r);
+        return std::move(r.mMesh);
+    }
+    if (op == "RepairLadder") {
+        RepairLadderOptions opts;
+        opts.mSteps = pipe_svec(rStep, "Steps");
+        opts.mMaxRounds = static_cast<int>(pipe_number(rStep, "MaxRounds", 3));
+        opts.mWeldTolerance = pipe_number(rStep, "WeldTolerance", 1e-09);
+        opts.mRelative = pipe_flag(rStep, "Relative", true);
+        opts.mCheckIntersections = pipe_flag(rStep, "CheckIntersections", true);
+        opts.mResolveSelfIntersections = pipe_flag(rStep, "ResolveSelfIntersections", false);
+        opts.mRemoveIslands = pipe_flag(rStep, "RemoveIslands", false);
+        opts.mStitch.mTolerance = pipe_number(rStep, "StitchTolerance", 1e-06);
+        opts.mFillHoles.mMaxHoleEdges =
+            static_cast<std::int64_t>(pipe_number(rStep, "MaxHoleEdges", 100));
+        opts.mFillHoles.mMaxHoleSize = pipe_number(rStep, "MaxHoleSize", 0.1);
+        opts.mFillHoles.mFillStyle =
+            repair_fill_style_from_name(pipe_text(rStep, "FillStyle", "curved"));
+        opts.mFillHoles.mKeepBoundaries = pipe_svec(rStep, "KeepBoundaries");
+        opts.mDegenerate.mNeedleRatio = pipe_number(rStep, "NeedleRatio", 0.01);
+        opts.mDegenerate.mCapAngle = pipe_number(rStep, "CapAngle", 177.0);
+        opts.mDegenerate.mFeatureAngle = pipe_number(rStep, "FeatureAngle", 30.0);
+        opts.mIntersections.mRing = static_cast<int>(pipe_number(rStep, "Ring", 1));
+        opts.mIslands.mMinDiagonal = pipe_number(rStep, "MinIslandDiagonal", 0.01);
+        opts.mFillHoles.mFillValue =
+            pipe_number(rStep, "FillValue", std::numeric_limits<double>::quiet_NaN());
+        opts.mFillHoles.mRegionForNewCells = pipe_text(rStep, "RegionForNewCells", "");
+        opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        RepairLadderResult r = repair_ladder(mesh, opts);
+        pipe_push_step(rReport, rStep,
+                       {{"Rounds", static_cast<double>(r.mRounds)},
+                        {"NumStepsRun", static_cast<double>(r.mSteps.size())},
+                        {"VerdictBefore", static_cast<double>(r.mBefore.mVerdict)},
+                        {"VerdictAfter", static_cast<double>(r.mAfter.mVerdict)},
+                        {"FullyRepaired", r.mFullyRepaired ? 1.0 : 0.0}});
+        return std::move(r.mMesh);
     }
     if (op == "SobolevDeform") {
         SobolevOptions opts;
@@ -324216,7 +324373,9 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
                        {{"NumInvertedBefore", static_cast<double>(ur.mNumInvertedBefore)},
                         {"NumInvertedAfter", static_cast<double>(ur.mNumInvertedAfter)},
                         {"MinQualityAfter", ur.mMinQualityAfter},
-                        {"Sweeps", static_cast<double>(ur.mSweeps)}});
+                        {"Sweeps", static_cast<double>(ur.mSweeps)},
+                        {"NumQuadraticChecked", static_cast<double>(ur.mNumQuadraticChecked)},
+                        {"NumQuadraticInvalid", static_cast<double>(ur.mNumQuadraticInvalid)}});
         if (ur.mNumInvertedAfter > 0)
             rReport.mWarnings.emplace_back("untangle: cells are still inverted after MaxSweeps");
         return std::move(ur.mMesh);
@@ -339447,7 +339606,7 @@ public:
         while (o[k] == a || o[k] == b)
             ++k;
         const std::int64_t q = o[k];
-        if (o[(k + 1) % 3] != a || q == p || !FacesOn(p, q).empty())
+        if (o[(k + 1) % 3] != b || q == p || !FacesOn(p, q).empty())
             return false;  // wound against each other, or the new edge exists
         // Across a feature the apex goes onto the edge, which keeps the edge
         // straight; elsewhere only when the flip alone would turn a face.
@@ -339779,6 +339938,7 @@ RepairStepResult remove_degenerate_faces(const Mesh& rMesh,
                    {"num_faces_removed", faces_before - faces_after},
                    {"num_points_removed", surface.mNumMerged},
                    {"iterations", iterations}};
+    out.mDefectsRemain = needles + caps > 0;
     if (!bad.empty()) {
         RepairExamples left{"remaining_cells", 1, {}};
         for (const RdfBad& r_bad : bad)
@@ -345154,6 +345314,17 @@ std::string repair_ladder_report_json(const RepairLadderResult& rResult, int Ind
     return detail::write_json(out, Indent);
 }
 
+std::string repair_ladder_summary(const RepairLadderResult& rResult) {
+    std::string out;
+    for (const RepairLadderStep& r_step : rResult.mSteps)
+        if (!r_step.mUnchanged)
+            out += "round " + std::to_string(r_step.mRound) + ", " + r_step.mName + "\n" +
+                   repair_step_summary(r_step);
+    out += "before: " + diagnose_summary(rResult.mBefore);
+    out += "after: " + diagnose_summary(rResult.mAfter);
+    return out;
+}
+
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/repair_ladder.cpp =====
 // ===== begin src/cpp/src/operations/repair_step.cpp =====
@@ -345172,6 +345343,7 @@ std::string repair_step_report_json(const RepairStepReport& rReport, int Indent)
     JsonValue out = JsonValue::Object();
     for (const auto& [name, value] : rReport.mCounts)
         out.Add(name, JsonValue::Integer(value));
+    out.Add("defects_remain", JsonValue::Boolean(rReport.mDefectsRemain));
     JsonValue examples = JsonValue::Object();
     for (const RepairExamples& r_e : rReport.mExamples) {
         JsonValue list = JsonValue::Array();
@@ -345240,16 +345412,44 @@ namespace {
 
 constexpr const char* kRsiKept = "repair:kept_boundary";
 constexpr std::size_t kRsiMaxListed = 100;
-/// Rounds in a row that may fail, each with a wider ring.
+/// Rounds in a row that may fail. The first retry has flat patches, which do not bulge
+/// into what is next to them, and each further one a wider ring too.
 constexpr int kRsiMaxFailures = 3;
 
 using RsiPairs = std::vector<std::array<std::int64_t, 2>>;
 
+// The intersecting pairs of the surface cells, by their global ids.
 RsiPairs rsi_pairs(const Mesh& rMesh) {
     FindIntersectionsOptions o;
     o.mAttachFlags = false;
     o.mSegments = false;
-    return find_intersections(rMesh, o).mPairs;
+    std::vector<std::vector<std::int64_t>> keep;
+    std::vector<std::int64_t> cell_of;
+    std::int64_t id = 0;
+    bool all = true;
+    for (const auto cb : rMesh.CellRange()) {
+        const bool surface =
+            !cb.IsPolyhedron() && (cb.Type().starts_with("polygon") ||
+                                   cell_type_dimension(cell_type_from_name(cb.Type())) == 2);
+        const auto n = static_cast<std::int64_t>(cb.NumCells());
+        std::vector<std::int64_t>& r_keep = keep.emplace_back();
+        for (std::int64_t c = 0; c < n; ++c, ++id)
+            if (surface) {
+                r_keep.push_back(c);
+                cell_of.push_back(id);
+            }
+        all = all && surface;
+    }
+    if (all)
+        return find_intersections(rMesh, o).mPairs;
+    if (cell_of.empty())
+        return {};
+    RsiPairs pairs =
+        find_intersections(detail::build_cell_subset(rMesh, keep, "", "", true).mMesh, o).mPairs;
+    for (auto& r_pair : pairs)
+        for (std::int64_t& r_cell : r_pair)
+            r_cell = cell_of[static_cast<std::size_t>(r_cell)];
+    return pairs;
 }
 
 std::int64_t rsi_boundary_edges(const detail::SurfaceTopology& rTop) {
@@ -345335,15 +345535,16 @@ RsiRound rsi_cut(detail::RepairChain& rChain, const RsiPairs& rPairs, int Ring) 
     return round;
 }
 
-RsiRound rsi_round(detail::RepairChain& rChain, const RsiPairs& rPairs, int Ring, bool HasRim,
+RsiRound rsi_round(detail::RepairChain& rChain, const RsiPairs& rPairs, int Failures, bool HasRim,
                    std::int64_t Boundary, const ResolveSelfIntersectionsOptions& rOptions) {
-    RsiRound round = rsi_cut(rChain, rPairs, Ring);
+    RsiRound round = rsi_cut(rChain, rPairs, rOptions.mRing + std::max(Failures - 1, 0));
     if (!round.mCut)
         return round;
     rChain.Take(split_non_manifold(rChain.Current()));
     FillHolesOptions fill;
     fill.mMaxHoleEdges = rOptions.mMaxHoleEdges;
     fill.mMaxHoleSize = 0.0;
+    fill.mFillStyle = Failures > 0 ? RepairFillStyle::Flat : RepairFillStyle::Curved;
     fill.mFillValue = rOptions.mFillValue;
     fill.mRegionForNewCells = rOptions.mRegionForNewCells;
     if (HasRim)
@@ -345418,7 +345619,7 @@ RepairStepResult resolve_self_intersections(const Mesh& rMesh,
         // On a chain of its own, so that a round that fails leaves nothing behind.
         detail::RepairChain attempt(chain.Current());
         const RsiRound round =
-            rsi_round(attempt, pairs, rOptions.mRing + failures, boundary > 0, boundary, rOptions);
+            rsi_round(attempt, pairs, failures, boundary > 0, boundary, rOptions);
         spared = std::max(spared, round.mSpared);
         if (!round.mCut)
             break;  // only components to spare: a wider ring takes even more
@@ -345443,6 +345644,7 @@ RepairStepResult resolve_self_intersections(const Mesh& rMesh,
                    {"num_faces_added", added},
                    {"num_points_added", points_added},
                    {"iterations", iterations}};
+    out.mDefectsRemain = !pairs.empty();
     if (!pairs.empty()) {
         RepairExamples left{"remaining_pairs", 2, {}};
         for (std::size_t i = 0; i < std::min(pairs.size(), kRsiMaxListed); ++i)
@@ -354068,6 +354270,7 @@ RepairStepResult split_non_manifold(const Mesh& rMesh, const SplitNonManifoldOpt
                    {"num_vertices_split", vertices_split},
                    {"num_points_added", added},
                    {"num_edges_cut", edges_cut}};
+    out.mDefectsRemain = after.mEdges + after.mVertices > 0;
     if (edges_cut > 0)
         out.mWarnings.push_back(std::to_string(edges_cut) +
                                 " sheets were cut out of their surroundings, which opened edges "
@@ -354766,6 +354969,7 @@ RepairStepResult stitch(const Mesh& rMesh, const StitchOptions& rOptions) {
                    {"num_pairs_refused", counts.mRefused},
                    {"num_same_direction", counts.mSameDirection},
                    {"rounds", rounds}};
+    out.mDefectsRemain = counts.mRefused > 0;
     if (counts.mRefused > 0)
         out.mWarnings.push_back(std::to_string(counts.mRefused) +
                                 " pairs of edges were left apart: joining them would give an edge "
@@ -363533,8 +363737,11 @@ constexpr const char* kWrpPrefix = "meshio++: wrap: ";
 constexpr double kWrpBeta = 2.3;
 /// How close to a lattice point a crossing may lie, as a fraction of its edge.
 constexpr double kWrpMargin = 0.1;
-/// Halvings of an edge in the search for its crossing.
-constexpr int kWrpBisections = 14;
+/// A lattice point within this many cells of the input lies on it.
+constexpr double kWrpOn = 1e-9;
+/// Halvings of an edge in the search for its crossing: to 1/256 of the edge, far below
+/// the cell size, and each costs a winding number per crossing.
+constexpr int kWrpBisections = 8;
 /// Points move onto the input from within this many cells.
 constexpr double kWrpReach = 0.3;
 constexpr int kWrpPasses = 4;
@@ -363761,6 +363968,21 @@ WrapResult wrap(const Mesh& rMesh, const WrapOptions& rOptions) {
         for (std::size_t k = 0; k < 3; ++k)
             if (lattice.mIjk2[i][k] == 0 || lattice.mIjk2[i][k] == 2 * octree.mTree.Extent(k))
                 inside[i] = 0;
+    if (offset == 0.0) {
+        // On the input the winding number is no number: one half on a face, anything on
+        // an edge. Such points are outside, so that an open sheet encloses nothing.
+        std::vector<std::size_t> candidates;
+        std::vector<Vec3> at;
+        for (std::size_t i = 0; i < nodes.size(); ++i)
+            if (inside[i]) {
+                candidates.push_back(i);
+                at.push_back(nodes[i]);
+            }
+        const auto near = detail::query_closest_points(query, at);
+        for (std::size_t i = 0; i < at.size(); ++i)
+            if (near[i].mFound && near[i].mDistance <= kWrpOn * cell)
+                inside[candidates[i]] = 0;
+    }
     const WrpSurface surface = wrp_contour(lattice.mTets, inside);
     std::vector<double> least(surface.mEdges.size(), 0.0), most(surface.mEdges.size(), 1.0);
     std::vector<Vec3> points(surface.mEdges.size());
@@ -363799,6 +364021,7 @@ WrapResult wrap(const Mesh& rMesh, const WrapOptions& rOptions) {
         out.mCounts.emplace_back("num_projection_refused", 0);
     }
     out.mCounts.emplace_back("num_lattice_cells", static_cast<std::int64_t>(lattice.mTets.size()));
+    out.mDefectsRemain = points.empty();
     if (points.empty())
         out.mWarnings.push_back(
             "the surface encloses nothing at this isovalue; give an offset to wrap an open sheet");

@@ -25,10 +25,10 @@
  * (`mRing` rings) are removed, small pieces that fall off with them, the points
  * that are left with several fans are split, and the holes are filled with curved
  * patches (`fill_holes`). A round that does not lower the number of pairs is taken
- * back and tried once more with a wider ring; after three of those the operation
- * stops and reports the pairs that remain. After the approach of Attene, "A
- * lightweight approach to repairing digitized polygon meshes", The Visual Computer
- * 26 (2010).
+ * back and tried once more with flat patches, then with a wider ring; after three
+ * of those the operation stops and reports the pairs that remain. After the
+ * approach of Attene, "A lightweight approach to repairing digitized polygon
+ * meshes", The Visual Computer 26 (2010).
  *
  * This removes geometry where the surface is wrong; it is no union of solids.
  * A component that would lose more than half its faces is left alone: use

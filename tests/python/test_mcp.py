@@ -30,7 +30,7 @@ from meshioplusplus import _core
 from meshioplusplus._regions import Region
 from meshioplusplus.mcp import TOOL_REGISTRY, _tools
 
-from . import helpers
+from . import helpers, repair_meshes
 
 # --------------------------------------------------------------------------- #
 # Fixtures                                                                    #
@@ -3405,6 +3405,36 @@ def test_diagnose_tool(tmp_path):
     assert report["quality"] is None
     with pytest.raises(ValueError, match="tolerance"):
         _tools.tool_diagnose(str(src), tolerance=-1.0)
+
+
+def test_repair_operation_tools(tmp_path):
+    src, out = str(tmp_path / "in.vtu"), str(tmp_path / "out.vtu")
+
+    def run(name, mesh, **options):
+        meshioplusplus.write(src, mesh)
+        return getattr(_tools, f"tool_{name}")(src, out, **options)
+
+    report = run("split_non_manifold", repair_meshes.touching_cubes())
+    assert report["num_points_added"] == 1
+    assert len(meshioplusplus.read(out).points) == 16
+    report = run("fill_holes", repair_meshes.open_box(), max_hole_size=0.0)
+    assert report["num_holes_filled"] == 1 and not report["defects_remain"]
+    report = run("fix_cell_orientation", repair_meshes.solid("wedge"))
+    assert report["num_flipped"] == 1
+    assert run("stitch", repair_meshes.cube_soup())["num_points_merged"] == 28
+    report = run("remove_degenerate_faces", repair_meshes.needle_and_cap())
+    assert report["num_caps_after"] == report["num_needles_after"] == 0
+    cubes = repair_meshes.overlapping_cubes()
+    assert run("resolve_self_intersections", cubes)["defects_remain"]
+    assert run("wrap", cubes, cell_size=0.1)["num_components"] == 1
+    report = run("repair_ladder", repair_meshes.nested_spheres())
+    assert report["fully_repaired"] and report["after"]["verdict"] == "clean"
+    report = run("repair", repair_meshes.open_box(), orient="outward", refine=False)
+    assert report["num_holes_filled"] == 1
+    report = run("clean", repair_meshes.jittered_soup(), weld=True, rtol=1e-9)
+    assert report["points_welded"] == 28
+    with pytest.raises(ValueError, match="steps|step"):
+        run("repair_ladder", cubes, steps=["polish"])
 
 
 def test_voxelize_tool_plane(tmp_path):

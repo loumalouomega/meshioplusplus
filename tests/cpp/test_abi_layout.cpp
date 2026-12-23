@@ -158,6 +158,7 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/geodesic.hpp"
 #include "meshioplusplus/operations/intrinsic_delaunay.hpp"
 #include "meshioplusplus/operations/recognize_holes.hpp"
+#include "meshioplusplus/operations/clean.hpp"
 #include "meshioplusplus/operations/diagnose.hpp"
 #include "meshioplusplus/operations/mesh_operator.hpp"
 #include "meshioplusplus/operations/streamlines.hpp"
@@ -193,6 +194,15 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/transfer_operator.hpp"
 #include "meshioplusplus/operations/spectral_descriptors.hpp"
 #include "meshioplusplus/operations/merge_partitions.hpp"
+#include "meshioplusplus/operations/fill_holes.hpp"
+#include "meshioplusplus/operations/fix_cell_orientation.hpp"
+#include "meshioplusplus/operations/remove_degenerate_faces.hpp"
+#include "meshioplusplus/operations/repair_ladder.hpp"
+#include "meshioplusplus/operations/resolve_self_intersections.hpp"
+#include "meshioplusplus/operations/split_non_manifold.hpp"
+#include "meshioplusplus/operations/stitch.hpp"
+#include "meshioplusplus/operations/wrap.hpp"
+#include "meshioplusplus/operations/repair_step.hpp"
 
 namespace {
 
@@ -754,12 +764,12 @@ MIO_ABI_LAYOUT(meshioplusplus::GltfWriteOptions, 168, 8);
 MIO_ABI_LAYOUT(meshioplusplus::GltfReadOptions, 1, 1);
 
 // The v10.38.0 trio, pinned from the release that introduces them for the
-// same reason. RepairOptions: five bools, an int64, a double and a RepairFillStyle (32/8;
-// roadmap 7.8.6, ABI 43). ShrinkwrapOptions: two doubles, two strings, an enum with NO fixed
-// underlying type (4 bytes -- giving SdfPseudonormalWeight one would shrink
-// this and the pin would say so), two bools and a double (96/8).
-// SobolevOptions: a string, a double, a vector, a string, two bools, an int
-// and a double (112/8). Every *Result is unpinned, embedding a `Mesh`.
+// same reason. RepairOptions: five bools, an int64, a double, a RepairFillStyle
+// (roadmap 7.8.6, ABI 43), then a string, a double and a bool (80/8, ABI 50). ShrinkwrapOptions:
+// two doubles, two strings, an enum with NO fixed underlying type (4 bytes -- giving
+// SdfPseudonormalWeight one would shrink this and the pin would say so), two bools and a double
+// (96/8). SobolevOptions: a string, a double, a vector, a string, two bools, an int and a double
+// (112/8). Every *Result is unpinned, embedding a `Mesh`.
 MIO_ABI_LAYOUT(meshioplusplus::RepairOptions, 80, 8);
 static_assert(offsetof(meshioplusplus::RepairOptions, mFillStyle) == 24, "roadmap 7.8.6");
 MIO_ABI_LAYOUT(meshioplusplus::ShrinkwrapOptions, 96, 8);
@@ -911,6 +921,19 @@ MIO_ABI_LAYOUT(meshioplusplus::DiagnoseSurface, 264, 8);
 MIO_ABI_LAYOUT(meshioplusplus::DiagnoseVolume, 96, 8);
 MIO_ABI_LAYOUT(meshioplusplus::DiagnoseReport, 536, 8);
 MIO_ABI_LAYOUT(meshioplusplus::DiagnoseVerdict, 4, 4);
+// ABI 50: the repair operations, new headers. The results embed a `Mesh`.
+MIO_ABI_LAYOUT(meshioplusplus::SplitNonManifoldOptions, 3, 1);
+MIO_ABI_LAYOUT(meshioplusplus::FillHolesOptions, 112, 8);
+MIO_ABI_LAYOUT(meshioplusplus::FixCellOrientationOptions, 24, 8);
+MIO_ABI_LAYOUT(meshioplusplus::StitchOptions, 16, 8);
+MIO_ABI_LAYOUT(meshioplusplus::RemoveDegenerateFacesOptions, 40, 8);
+MIO_ABI_LAYOUT(meshioplusplus::ResolveSelfIntersectionsOptions, 64, 8);
+MIO_ABI_LAYOUT(meshioplusplus::WrapOptions, 48, 8);
+MIO_ABI_LAYOUT(meshioplusplus::RepairLadderOptions, 328, 8);
+MIO_ABI_LAYOUT(meshioplusplus::RepairSkipped, 64, 8);
+MIO_ABI_LAYOUT(meshioplusplus::RepairExamples, 64, 8);
+MIO_ABI_LAYOUT(meshioplusplus::RepairStepReport, 104, 8);
+MIO_ABI_LAYOUT(meshioplusplus::RepairLadderStep, 144, 8);
 MIO_ABI_LAYOUT(meshioplusplus::MeshOperatorOptions, 8, 4);
 // ABI 47 (roadmap 9.10.2): CoordinateOptions::mTargetCrs.
 MIO_ABI_LAYOUT(meshioplusplus::CoordinateOptions, 144, 8);
@@ -981,6 +1004,8 @@ MIO_ABI_LAYOUT(meshioplusplus::EigenmodeOptions, 32, 8);
 MIO_ABI_LAYOUT(meshioplusplus::ParameterizeOptions, 24, 8);
 MIO_ABI_LAYOUT(meshioplusplus::MorphOptions, 136, 8);
 MIO_ABI_LAYOUT(meshioplusplus::UntangleOptions, 56, 8);
+// ABI 50: rtol, degenerate_area and point_data_merge at the end (24 -> 72).
+MIO_ABI_LAYOUT(meshioplusplus::CleanOptions, 72, 8);
 MIO_ABI_LAYOUT(meshioplusplus::PrepareMetricOptions, 104, 8);
 static_assert(sizeof(meshioplusplus::AdjacencyKind) == 4 &&
                   sizeof(meshioplusplus::GraphFormat) == 4,

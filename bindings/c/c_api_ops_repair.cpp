@@ -73,8 +73,8 @@ meshioplusplus::RepairFillStyle capi_repair_style(int32_t Style) {
 }
 
 /// Run one repair operation and keep its report.
-template <class TRun>
-mio_mesh* capi_repair_run(const mio_mesh* pMesh, const char* pWhat, TRun Run) {
+template <class TOperation>
+mio_mesh* capi_repair_run(const mio_mesh* pMesh, const char* pWhat, TOperation Run) {
     return capi_guarded_mesh([&]() -> mio_mesh* {
         capi_repair_report().clear();
         if (!pMesh)
