@@ -122,24 +122,6 @@ if sys.platform != "win32":
         np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]),
         [("triangle", np.array([[0, 1, 2]]))],
     )
-    xdmf_dir = tempfile.mkdtemp()
-    xdmf_path = os.path.join(xdmf_dir, "tri.xdmf")
-    os.environ["MESHIOPLUSPLUS_STRICT_CORE"] = "1"
-    mp.write(xdmf_path, tri)
-    xdmf_back = mp.read(xdmf_path)
-    assert xdmf_back.points.shape == (3, 3)
-    # Also read in a fresh process where NumPy loads system libstdc++.so.6 first (#306).
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import numpy, meshioplusplus as mp; "
-            f"m = mp.read({xdmf_path!r}); "
-            "assert m.points.shape == (3, 3) and len(m.cells) == 1",
-        ],
-        check=True,
-    )
-    del os.environ["MESHIOPLUSPLUS_STRICT_CORE"]
     try:
         import h5py
     except ImportError:  # pragma: no cover - the wheel tests install it
@@ -166,5 +148,34 @@ if sys.platform != "win32":
         with netCDF4.Dataset(exo) as ds:  # netCDF4's own copies of both
             assert "num_nodes" in ds.dimensions
         assert mp.read(exo).points.shape == (3, 3)
+
+# Inline-XML XDMF read in a fresh process where NumPy loads system libstdc++.so.6
+# first: exercises std::istringstream numeric extraction (xdmf_parse_dims) without
+# needing HDF5 (issue #306).
+xdmf_path = os.path.join(tempfile.mkdtemp(), "tri.xdmf")
+with open(xdmf_path, "w", encoding="utf-8") as fh:
+    fh.write(
+        '<Xdmf Version="3.0"><Domain><Grid Name="Grid">'
+        '<Geometry GeometryType="XYZ">'
+        '<DataItem DataType="Float" Dimensions="3 3" Format="XML">'
+        "0 0 0 1 0 0 0 1 0</DataItem></Geometry>"
+        '<Topology TopologyType="Triangle" NumberOfElements="1">'
+        '<DataItem DataType="Int" Dimensions="1 3" Format="XML">'
+        "0 1 2</DataItem></Topology>"
+        "</Grid></Domain></Xdmf>\n"
+    )
+env = os.environ.copy()
+env["MESHIOPLUSPLUS_STRICT_CORE"] = "1"
+subprocess.run(
+    [
+        sys.executable,
+        "-c",
+        "import numpy, meshioplusplus as mp; "
+        f"m = mp.read({xdmf_path!r}); "
+        "assert m.points.shape == (3, 3) and len(m.cells) == 1",
+    ],
+    env=env,
+    check=True,
+)
 
 print("base wheel smoke OK:", mp.__version__)
