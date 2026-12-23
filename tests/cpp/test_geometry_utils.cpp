@@ -253,3 +253,10 @@ TEST(GeometryUtils, TriangleWeights) {
     // No area: the nearest corner.
     EXPECT_EQ(GeometryUtils::TriangleWeights({1.5, 0, 0}, a, b, a), (W{0, 1, 0}));
 }
+
+TEST(GeometryUtils, TetCircumcentre) {
+    double r2 = 0.0;
+    const Vec3 o = GeometryUtils::TetCircumcentre({1, 1, 1}, {3, 1, 1}, {1, 3, 1}, {1, 1, 3}, &r2);
+    EXPECT_EQ(o, (Vec3{2, 2, 2}));
+    EXPECT_EQ(r2, 3.0);
+}

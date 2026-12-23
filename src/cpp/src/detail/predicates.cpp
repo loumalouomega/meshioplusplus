@@ -21,6 +21,7 @@
 // concatenates every translation unit into one).
 
 // System includes
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -446,37 +447,89 @@ double pred_orient3d_exact(const double* pA, const double* pB, const double* pC,
     return pred_festimate(det, n);
 }
 
-double pred_insphere_exact(const double* pA, const double* pB, const double* pC, const double* pD,
-                           const double* pE) {
-    PredExpansion d[4][3];
+/// The insphere determinant on fixed buffers, for a point on or near the
+/// sphere (a grid's points are on it constantly). Differences of at most 2
+/// components give minors of 16, cofactors of 192, lifts of 24 and products of
+/// 9216, so the last ones live in a buffer each thread keeps. Every product
+/// scales its longer factor by the components of its shorter one.
+MIO_NOINLINE double pred_insphere_exact(const double* pA, const double* pB, const double* pC,
+                                        const double* pD, const double* pE) {
+    constexpr int kProduct = 2 * 24 * 192;
+    static thread_local std::vector<double> buffer;
+    if (buffer.empty())
+        buffer.resize(static_cast<std::size_t>(13 * kProduct + 2 * 192));
+    double* p_term = buffer.data();
+    double* p_half[2] = {p_term + kProduct, p_term + 3 * kProduct};  // sums of two products
+    double* p_det = p_half[1] + 2 * kProduct;                        // and of all four
+    double* p_merge = p_det + 4 * kProduct;                          // and the scratch
+    double d[4][3][2];
+    int nd[4][3];
     const double* pts[4] = {pA, pB, pC, pD};
     for (int i = 0; i < 4; ++i)
         for (int k = 0; k < 3; ++k)
-            d[i][k] = pred_diff(pts[i][k], pE[k]);
+            nd[i][k] = pred_fdiff(pts[i][k], pE[k], d[i][k]);
     // The 2x2 minors of the (x, y) columns, then the 3x3 cofactors and the
-    // lifted determinant in the paper's arrangement.
-    const auto xy = [&](int I, int J) { return pred_minor(d[I][0], d[J][1], d[J][0], d[I][1]); };
-    const PredExpansion ab = xy(0, 1);
-    const PredExpansion bc = xy(1, 2);
-    const PredExpansion cd = xy(2, 3);
-    const PredExpansion da = xy(3, 0);
-    const PredExpansion ac = xy(0, 2);
-    const PredExpansion bd = xy(1, 3);
-    const PredExpansion abc =
-        pred_sum(pred_sub(pred_mul(d[0][2], bc), pred_mul(d[1][2], ac)), pred_mul(d[2][2], ab));
-    const PredExpansion bcd =
-        pred_sum(pred_sub(pred_mul(d[1][2], cd), pred_mul(d[2][2], bd)), pred_mul(d[3][2], bc));
-    const PredExpansion cda =
-        pred_sum(pred_sum(pred_mul(d[2][2], da), pred_mul(d[3][2], ac)), pred_mul(d[0][2], cd));
-    const PredExpansion dab =
-        pred_sum(pred_sum(pred_mul(d[3][2], ab), pred_mul(d[0][2], bd)), pred_mul(d[1][2], da));
-    PredExpansion lift[4];
-    for (int i = 0; i < 4; ++i)
-        lift[i] = pred_sum(pred_sum(pred_mul(d[i][0], d[i][0]), pred_mul(d[i][1], d[i][1])),
-                           pred_mul(d[i][2], d[i][2]));
-    const PredExpansion det = pred_sum(pred_sub(pred_mul(lift[3], abc), pred_mul(lift[2], dab)),
-                                       pred_sub(pred_mul(lift[1], cda), pred_mul(lift[0], bcd)));
-    return pred_estimate(det);
+    // lifted determinant in the paper's arrangement:
+    // (dlift abc - clift dab) + (blift cda - alift bcd).
+    enum { kAb, kBc, kCd, kDa, kAc, kBd };
+    constexpr int kMinor[6][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 2}, {1, 3}};
+    double m[6][16];
+    int nm[6];
+    for (int k = 0; k < 6; ++k) {
+        const int i = kMinor[k][0], j = kMinor[k][1];
+        nm[k] = pred_fminor2(d[i][0], nd[i][0], d[j][1], nd[j][1], d[j][0], nd[j][0], d[i][1],
+                             nd[i][1], m[k]);
+    }
+    // Each cofactor: three terms (a point's z, a minor, a sign), in the order
+    // abc, dab, cda, bcd, with the point whose lift multiplies it.
+    struct Term {
+        int mPoint, mMinor;
+        double mSign;
+    };
+    constexpr Term kCofactor[4][3] = {{{0, kBc, 1.0}, {1, kAc, -1.0}, {2, kAb, 1.0}},
+                                      {{3, kAb, 1.0}, {0, kBd, 1.0}, {1, kDa, 1.0}},
+                                      {{2, kDa, 1.0}, {3, kAc, 1.0}, {0, kCd, 1.0}},
+                                      {{1, kCd, 1.0}, {2, kBd, -1.0}, {3, kBc, 1.0}}};
+    constexpr int kLift[4] = {3, 2, 1, 0};
+    int nhalf[2] = {0, 0};
+    for (int c = 0; c < 4; ++c) {
+        double part[64], sum2[128], cof[192], merge[192], scratch[2 * 64 + 32];
+        int n2 = 0, ncof = 0;
+        for (int t = 0; t < 3; ++t) {
+            const Term& r_t = kCofactor[c][t];
+            const int np = pred_fmul(m[r_t.mMinor], nm[r_t.mMinor], d[r_t.mPoint][2],
+                                     nd[r_t.mPoint][2], part, scratch);
+            if (t == 0) {
+                std::copy(part, part + np, cof);
+                ncof = np;
+            } else if (t == 1) {
+                n2 = pred_fsum(cof, ncof, part, np, r_t.mSign, sum2, merge);
+            } else {
+                ncof = pred_fsum(sum2, n2, part, np, r_t.mSign, cof, merge);
+            }
+        }
+        const int l = kLift[c];
+        double sq[3][8], xy[16], lift[24];
+        int nsq[3];
+        for (int k = 0; k < 3; ++k)
+            nsq[k] = pred_fmul(d[l][k], nd[l][k], d[l][k], nd[l][k], sq[k], scratch);
+        const int nxy = pred_fsum(sq[0], nsq[0], sq[1], nsq[1], 1.0, xy, merge);
+        const int nlift = pred_fsum(xy, nxy, sq[2], nsq[2], 1.0, lift, merge);
+        const bool lift_short = nlift <= ncof;
+        const int nterm =
+            pred_fmul(lift_short ? cof : lift, lift_short ? ncof : nlift, lift_short ? lift : cof,
+                      lift_short ? nlift : ncof, p_term, p_merge);
+        double* p_out = p_half[c / 2];
+        if (c % 2 == 0) {
+            std::copy(p_term, p_term + nterm, p_out);
+            nhalf[c / 2] = nterm;
+        } else {
+            nhalf[c / 2] = pred_fsum(p_out, nhalf[c / 2], p_term, nterm, -1.0, p_det, p_merge);
+            std::copy(p_det, p_det + nhalf[c / 2], p_out);
+        }
+    }
+    const int n = pred_fsum(p_half[0], nhalf[0], p_half[1], nhalf[1], 1.0, p_det, p_merge);
+    return pred_festimate(p_det, n);
 }
 
 /// `(a - p) . (b - p)` and `(a - p) x (b - p)` exactly.
