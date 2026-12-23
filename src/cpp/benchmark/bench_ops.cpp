@@ -1839,8 +1839,7 @@ int main(int argc, char** argv) {
         row("remesh_volume_cut", [&](MeshDigest* pD) {
             mio::RemeshVolumeOptions o;
             o.mCellSize = 1.5 / static_cast<double>(n);
-            o.mMethod = mio::RemeshVolumeMethod::Cut;
-            of(pD, mio::remesh_volume(surface, o).mMesh);
+            of(pD, mio::remesh_volume(surface, o, mio::RemeshVolumeMethod::Cut).mMesh);
         });
         row("adapt_surface", [&](MeshDigest* pD) {
             auto r = mio::adapt_surface(inflated);
