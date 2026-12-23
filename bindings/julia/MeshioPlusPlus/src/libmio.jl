@@ -457,7 +457,9 @@ struct _COctreeMeshOpts
     volume_fix::Int32
     post_adapt::Int32
     adapt::Ptr{Cvoid}
-    reserved::NTuple{3,Int64}
+    hex_retries::Int32
+    hex_balance::Int32
+    reserved::NTuple{2,Int64}
 end
 
 """
@@ -512,7 +514,8 @@ struct _COctreeMeshReport
     num_split::Int64
     num_slivers::Int64
     num_untangled::Int64
-    reserved::NTuple{4,Int64}
+    num_hex_retries::Int64
+    reserved::NTuple{3,Int64}
 end
 
 """
@@ -729,7 +732,10 @@ struct _CAdaptVolumeOpts
     smooth::Int32
     boundary_sizing::Int32
     reserved32::Int32
-    reserved::NTuple{7,Int64}
+    insert_vertices::Int32
+    reconnect::Int32
+    improve_below::Cdouble
+    reserved::NTuple{5,Int64}
 end
 
 """Mirror of C `mio_adapt_volume_report` (320 bytes)."""
@@ -766,7 +772,120 @@ struct _CAdaptVolumeReport
     hausd::Cdouble
     volume_before::Cdouble
     volume_after::Cdouble
+    num_inserted::Int64
+    num_reconnected::Int64
+    reserved::NTuple{6,Int64}
+end
+
+"""Mirror of C `mio_adapt_surface_opts` (ABI 50, 208 bytes). Build through
+[`adapt_surface`](@ref)."""
+struct _CAdaptSurfaceOpts
+    hmin::Cdouble
+    hmax::Cdouble
+    hgrad::Cdouble
+    hausd::Cdouble
+    min_angle::Cdouble
+    feature_angle::Cdouble
+    corner_angle::Cdouble
+    max_normal_deviation::Cdouble
+    size_array::Cstring
+    frozen::Ptr{Int64}
+    num_frozen::Int64
+    material_arrays::Ptr{Cstring}
+    num_material_arrays::Int64
+    sizing::Int32
+    hausd_relative::Int32
+    preserve_boundary::Int32
+    preserve_features::Int32
+    max_iterations::Int32
+    collapse::Int32
+    split::Int32
+    swap::Int32
+    smooth::Int32
+    reserved32::Int32
     reserved::NTuple{8,Int64}
+end
+
+"""Mirror of C `mio_adapt_surface_report` (352 bytes)."""
+struct _CAdaptSurfaceReport
+    num_triangles_before::Int64
+    num_triangles_after::Int64
+    num_points_before::Int64
+    num_points_after::Int64
+    num_collapsed::Int64
+    num_split::Int64
+    num_swapped::Int64
+    num_smoothed::Int64
+    num_rejected_by_link::Int64
+    num_rejected_by_inversion::Int64
+    num_rejected_by_quality::Int64
+    num_rejected_by_length::Int64
+    num_rejected_by_class::Int64
+    num_rejected_by_hausdorff::Int64
+    num_rejected_by_normal::Int64
+    num_below_min_angle::Int64
+    num_below_at_sharp_corners::Int64
+    num_corners::Int64
+    num_ridge_vertices::Int64
+    num_chains::Int64
+    num_patches::Int64
+    iterations::Int64
+    num_warnings::Int64
+    min_angle_before::Cdouble
+    min_angle_after::Cdouble
+    max_angle_before::Cdouble
+    max_angle_after::Cdouble
+    mean_min_angle_before::Cdouble
+    mean_min_angle_after::Cdouble
+    max_deviation::Cdouble
+    hmin::Cdouble
+    hmax::Cdouble
+    hausd::Cdouble
+    area_before::Cdouble
+    area_after::Cdouble
+    reserved::NTuple{9,Int64}
+end
+
+"""Mirror of C `mio_delaunay_2d_opts` (ABI 50, 72 bytes). Build through
+[`delaunay_2d`](@ref)."""
+struct _CDelaunay2dOpts
+    max_size::Cdouble
+    min_angle::Cdouble
+    alpha::Cdouble
+    max_points::Int64
+    constraints::Int32
+    reserved32::Int32
+    reserved::NTuple{4,Int64}
+end
+
+"""Mirror of C `mio_delaunay_2d_report` (128 bytes)."""
+struct _CDelaunay2dReport
+    num_triangles::Int64
+    num_duplicates::Int64
+    num_boundary::Int64
+    num_trimmed::Int64
+    num_unused::Int64
+    num_constraint_edges::Int64
+    num_added::Int64
+    num_forced::Int64
+    num_unresolved::Int64
+    least_angle::Cdouble
+    longest_edge::Cdouble
+    reserved::NTuple{5,Int64}
+end
+
+"""Mirror of C `mio_delaunay_3d_report` (128 bytes)."""
+struct _CDelaunay3dReport
+    num_tetrahedra::Int64
+    num_duplicates::Int64
+    num_trimmed::Int64
+    num_unused::Int64
+    num_hull_facets::Int64
+    num_boundary_facets::Int64
+    num_open_edges::Int64
+    num_non_manifold_edges::Int64
+    volume::Cdouble
+    reserved::NTuple{7,Int64}
 end
 
 """Mirror of C `mio_optimize_volume_opts` (ABI 37). Build through
@@ -779,7 +898,10 @@ struct _COptimizeVolumeOpts
     min_improvement::Cdouble
     objective::Int32
     max_ring_size::Int32
-    reserved::NTuple{8,Int64}
+    insert_vertices::Int32
+    reconnect::Int32
+    improve_below::Cdouble
+    reserved::NTuple{6,Int64}
 end
 
 """Mirror of C `mio_optimize_volume_report`."""
@@ -796,7 +918,9 @@ struct _COptimizeVolumeReport
     min_quality_after::Cdouble
     min_dihedral_before::Cdouble
     min_dihedral_after::Cdouble
-    reserved::NTuple{4,Int64}
+    num_inserted::Int64
+    num_reconnected::Int64
+    reserved::NTuple{2,Int64}
 end
 
 """Mirror of C `mio_select_opts`. ABI; build through [`select_region`](@ref):
@@ -1501,7 +1625,7 @@ struct _CTetrahedralizeOpts
     optimize_steps::Int32
     provider::Ptr{UInt8}  # backend 3 (a named mesher): its name (was reserved)
     post_optimize::Int32  # non-zero: optimize_volume on each region afterwards (was reserved)
-    reserved32::Int32
+    strict_boundary::Int32  # non-zero: refuse divided boundary triangles (was reserved)
     reserved::NTuple{2,Int64}
 end
 
@@ -1678,7 +1802,10 @@ struct _CTetrahedralizeReport
     boundary_preserved::Int32
     backend::Int32
     backend_name::Ptr{UInt8}  # the backend that ran, a static C string (was reserved)
-    reserved::NTuple{5,Int64}
+    num_boundary_points_added::Int64
+    boundary_subdivided::Int32
+    reserved32::Int32
+    reserved::NTuple{3,Int64}
 end
 
 """Mirror of C `mio_mesh_cad_surface_report`."""
@@ -2914,7 +3041,9 @@ struct _CRemeshVolumeOpts
     max_cells::Int64
     max_tets::Int64
     warp_fraction::Cdouble
-    reserved::NTuple{6,Int64}
+    method::Int32
+    reserved32::Int32
+    reserved::NTuple{5,Int64}
     distance::_CSdfOpts
 end
 
@@ -2925,7 +3054,10 @@ struct _CRemeshVolumeReport
     num_vertices_warped::Int64
     num_tets_rejected::Int64
     num_non_manifold_edges::Int64
-    reserved::NTuple{4,Int64}
+    num_warp_refused::Int64
+    min_dihedral::Cdouble
+    max_dihedral::Cdouble
+    reserved::NTuple{1,Int64}
 end
 
 # Layout guards: a mismatch here would corrupt every call taking these structs,
@@ -3130,6 +3262,16 @@ function _check_abi_layout()
     sizeof(_CAdaptVolumeReport) == 320 ||
         error("meshio++: mio_adapt_volume_report layout mismatch " *
               "($(sizeof(_CAdaptVolumeReport)) bytes)")
+    sizeof(_CAdaptSurfaceOpts) == 208 ||
+        error("meshio++: mio_adapt_surface_opts layout mismatch ($(sizeof(_CAdaptSurfaceOpts)) bytes)")
+    sizeof(_CAdaptSurfaceReport) == 352 ||
+        error("meshio++: mio_adapt_surface_report layout mismatch ($(sizeof(_CAdaptSurfaceReport)) bytes)")
+    sizeof(_CDelaunay2dOpts) == 72 ||
+        error("meshio++: mio_delaunay_2d_opts layout mismatch ($(sizeof(_CDelaunay2dOpts)) bytes)")
+    sizeof(_CDelaunay2dReport) == 128 ||
+        error("meshio++: mio_delaunay_2d_report layout mismatch ($(sizeof(_CDelaunay2dReport)) bytes)")
+    sizeof(_CDelaunay3dReport) == 128 ||
+        error("meshio++: mio_delaunay_3d_report layout mismatch ($(sizeof(_CDelaunay3dReport)) bytes)")
     sizeof(_COctreeMeshReport) == 440 ||
         error("meshio++: mio_octree_mesh_report layout mismatch " *
               "($(sizeof(_COctreeMeshReport)) bytes)")
@@ -3318,7 +3460,8 @@ function _check_abi_layout()
         error("meshio++: mio_cut_opts layout mismatch ($(sizeof(_CCutOpts)) bytes)")
     (sizeof(_CTetrahedralizeReport) == 128 && fieldoffset(_CTetrahedralizeReport, 10) == 72 &&
      fieldoffset(_CTetrahedralizeReport, 12) == 80 &&
-     fieldoffset(_CTetrahedralizeReport, 13) == 88) ||
+     fieldoffset(_CTetrahedralizeReport, 13) == 88 &&
+     fieldoffset(_CTetrahedralizeReport, 16) == 104) ||
         error("meshio++: mio_tetrahedralize_report layout mismatch " *
               "($(sizeof(_CTetrahedralizeReport)) bytes)")
     (sizeof(Ptr{Cvoid}) != 8 || (sizeof(_CMmgLocal) == 32 && sizeof(_CMmgParams) == 168 &&

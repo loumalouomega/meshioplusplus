@@ -21,11 +21,14 @@ mio_adapt_volume(
   split = TRUE,
   swap = TRUE,
   smooth = TRUE,
-  boundary_sizing = "input"
+  boundary_sizing = "input",
+  insert_vertices = FALSE,
+  reconnect = FALSE,
+  improve_below = 0
 )
 }
 \arguments{
-\item{mesh}{a \code{mio_mesh} external pointer (tetra-only volume mesh).}
+\item{mesh}{a `mio_mesh` external pointer (tetra-only volume mesh).}
 
 \item{hmin, hmax}{the target edge length bounds; 0 picks them from the input.}
 
@@ -33,15 +36,15 @@ mio_adapt_volume(
 
 \item{hausd}{how far the boundary may move; 0 takes 1e-3 of the diagonal.}
 
-\item{hausd_relative}{read \code{hausd} as a fraction of the diagonal.}
+\item{hausd_relative}{read `hausd` as a fraction of the diagonal.}
 
-\item{size_array}{a point-data name of target sizes, or \code{NULL}.}
+\item{size_array}{a point-data name of target sizes, or `NULL`.}
 
 \item{preserve_boundary}{leave the boundary bit for bit.}
 
 \item{preserve_features}{keep ridges and corners.}
 
-\item{quality_metric}{\code{"min_dihedral"}, \code{"mean_ratio"} or \code{"amips"}.}
+\item{quality_metric}{`"min_dihedral"`, `"mean_ratio"` or `"amips"`.}
 
 \item{quality_min}{the quality floor of an edit; negative takes the default.}
 
@@ -49,20 +52,28 @@ mio_adapt_volume(
 
 \item{collapse, split, swap, smooth}{run each pass.}
 
-\item{boundary_sizing}{\code{"input"} keeps the boundary's resolution, \code{"geometry"}
-sizes it by curvature (\code{hmax} where flat).}
+\item{boundary_sizing}{`"input"` keeps the boundary's resolution, `"geometry"`
+sizes it by curvature (`hmax` where flat).}
+
+\item{insert_vertices}{add a point inside the cavity of a cell whose least
+dihedral angle is under `improve_below`, where that raises it.}
+
+\item{reconnect}{re-tetrahedralize such a cavity without a new point.}
+
+\item{improve_below}{the bound of both, in degrees; 0 takes the operation's own.}
 }
 \value{
-a named list with \code{mesh} and every counter of the report
-(\code{num_tets_before}, \code{num_tets_after}, ..., \code{max_boundary_deviation},
-\code{hmin}, \code{hmax}, \code{hausd}, \code{volume_before}, \code{volume_after}).
+a named list with `mesh` and every counter of the report
+  (`num_tets_before`, `num_tets_after`, ..., `max_boundary_deviation`,
+  `hmin`, `hmax`, `hausd`, `volume_before`, `volume_after`, `num_inserted`,
+  `num_reconnected`).
 }
 \description{
-Remesh a valid tetrahedral mesh (typically \code{\link[=mio_octree_mesh]{mio_octree_mesh()}}'s output) to a
+Remesh a valid tetrahedral mesh (typically [mio_octree_mesh()]'s output) to a
 graded isotropic size field: collapse, split, swap and smooth under a bound
 on how far the boundary moves, keeping corners, ridges, materials, regions
 and boundary tags. Every edit is guarded by exact orientation tests and a
-quality floor. Tet-only. To remesh \code{mio_octree_mesh()}'s output, call this on
-it (the Python, C, C++ and CLI \code{octree_mesh} also take \code{post_adapt}). See
-\code{doc/adapt_volume.md}.
+quality floor. Tet-only. To remesh `mio_octree_mesh()`'s output, call this on
+it (the Python, C, C++ and CLI `octree_mesh` also take `post_adapt`). See
+`doc/adapt_volume.md`.
 }

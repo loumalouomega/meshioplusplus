@@ -1306,6 +1306,10 @@ program test_fortran_api
                    'adapt_volume keeps the quality floor')
         bad = m%adapt_volume(quality_metric='best', stat=st)
         call check(st /= 0, 'adapt_volume refuses an unknown quality metric')
+        ad = m%adapt_volume(hmin=1.0d0, hmax=2.0d0, max_iterations=2, insert_vertices=.true., &
+                            reconnect=.true., improve_below=20.0d0, report=rep, stat=st)
+        call check(st == 0, 'adapt_volume inserts vertices')
+        call check(rep%num_inserted >= 0, 'adapt_volume counts the inserted vertices')
     end block
 
     ! -- optimize_volume: ODT remeshing (relocate + flip connectivity) --
@@ -1686,7 +1690,7 @@ program test_fortran_api
             tet_out = mio_tetrahedralize(octa, grading=2.0_real64, stat=tst, errmsg=tmsg)
             call check(tst /= 0 .and. index(tmsg, 'grading') > 0, &
                        'tetrahedralize refuses grading by name')
-            tet_out = mio_tetrahedralize(octa, backend='tetgen', stat=tst, errmsg=tmsg)
+            tet_out = mio_tetrahedralize(octa, backend='no-such-mesher', stat=tst, errmsg=tmsg)
             call check(tst /= 0, 'tetrahedralize refuses an unknown backend')
             tet_out = mio_tetrahedralize(octa, max_size=0.5_real64, report=trep, stat=tst, &
                                          errmsg=tmsg)
@@ -3827,6 +3831,27 @@ contains
         call check(ierr == 0, 'delaunay_2d succeeded')
         call check(g_nv == 2_int64, 'the square triangulates into two triangles')
         call dist%free()
+        block
+            type(mio_delaunay_2d_report_t) :: d2
+            type(mio_delaunay_3d_report_t) :: d3
+            type(mio_adapt_surface_report_t) :: asr
+            dist = square%delaunay_2d(max_size=0.3d0, report=d2, stat=ierr)
+            call check(ierr == 0, 'delaunay_2d refines')
+            call check(d2%num_added > 0 .and. d2%longest_edge <= 0.3d0 + 1.0d-12, &
+                       'delaunay_2d respects max_size')
+            call dist%free()
+            dist = square%delaunay_3d(report=d3, stat=ierr)
+            call check(ierr /= 0 .or. d3%num_tetrahedra == 0, 'a flat square has no tetrahedron')
+            if (ierr == 0) call dist%free()
+            dist = square%adapt_surface(hmax=0.4d0, report=asr, stat=ierr)
+            call check(ierr == 0, 'adapt_surface succeeded')
+            call check(asr%num_triangles_after == dist%cell_block_num_cells(1), &
+                       'adapt_surface reports the triangle count')
+            call check(asr%max_deviation <= asr%hausd, 'adapt_surface stays within hausd')
+            call dist%free()
+            dist = square%adapt_surface(sizing='best', stat=ierr)
+            call check(ierr /= 0, 'adapt_surface refuses an unknown sizing')
+        end block
         ! Coordinates: the square's corners in cylindrical components about z.
         dist = square%convert_coordinates(num_singular=g_nv, stat=ierr)
         call check(ierr == 0, 'convert_coordinates succeeded')

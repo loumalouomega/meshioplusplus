@@ -11,9 +11,9 @@
 \alias{mio_crop_bbox}
 \alias{mio_crop_plane}
 \alias{mio_slice}
+\alias{mio_isosurface}
 \alias{mio_gradient}
 \alias{mio_estimate_error}
-\alias{mio_isosurface}
 \alias{mio_merge}
 \alias{mio_merge_partitions}
 \alias{mio_interpolate}
@@ -33,6 +33,14 @@
 \alias{mio_decimate_volume}
 \alias{mio_partition}
 \alias{mio_partition_labels}
+\alias{mio_grid}
+\alias{mio_octree}
+\alias{mio_voxelize}
+\alias{mio_crop_predicate}
+\alias{mio_compute_sdf}
+\alias{mio_surface_watertight_check}
+\alias{mio_sample_distance}
+\alias{mio_distance_to_surface}
 \title{Mesh operations}
 \usage{
 mio_extract_surface(mesh, record_parent_ids = FALSE)
@@ -51,7 +59,10 @@ mio_clean(
   atol = 1e-12,
   remove_orphans = TRUE,
   drop_degenerate = TRUE,
-  drop_duplicate_cells = TRUE
+  drop_duplicate_cells = TRUE,
+  rtol = 0,
+  degenerate_area = -1,
+  point_data_merge = "first"
 )
 
 mio_smooth(
@@ -71,14 +82,23 @@ mio_crop_bbox(mesh, lo, hi, mode = "all", record_ids = FALSE)
 
 mio_crop_plane(mesh, point, normal, mode = "all", record_ids = FALSE)
 
-mio_slice(mesh, origin, normal, record_parent_ids = FALSE)
+mio_slice(
+  mesh,
+  origin,
+  normal,
+  record_parent_ids = FALSE,
+  chain = FALSE,
+  min_length = 0
+)
 
 mio_isosurface(
   mesh,
   array,
   isovalues,
   component = -1L,
-  record_parent_ids = FALSE
+  record_parent_ids = FALSE,
+  method = "tetra",
+  gradient = ""
 )
 
 mio_gradient(
@@ -146,7 +166,13 @@ mio_reorder(mesh, method = "rcm")
 
 mio_split(mesh, by = "type", tag_name = NULL)
 
-mio_convert_cells(mesh, convert_mode, record_parent_ids = FALSE)
+mio_convert_cells(
+  mesh,
+  convert_mode,
+  record_parent_ids = FALSE,
+  order = 0L,
+  full = FALSE
+)
 
 mio_subdivide(mesh, record_parent_ids = FALSE)
 
@@ -158,7 +184,20 @@ mio_agglomerate(
   min_sphericity = 0
 )
 
-mio_refine(mesh, levels = 1L, record_parent_ids = FALSE)
+mio_refine(
+  mesh,
+  levels = 1L,
+  record_parent_ids = FALSE,
+  cells = NULL,
+  region = NULL,
+  where_array = NULL,
+  where_op = "<",
+  where_value = 0,
+  closure = "redgreen",
+  record_levels = FALSE,
+  record_hierarchy = FALSE,
+  undo_green_first = FALSE
+)
 
 mio_decimate(
   mesh,
@@ -196,7 +235,8 @@ mio_partition(
   seed = 0L,
   record_ids = FALSE,
   ghost_layers = 0L,
-  weights = NULL
+  weights = NULL,
+  connected_parts = FALSE
 )
 
 mio_partition_labels(
@@ -208,21 +248,105 @@ mio_partition_labels(
   seed = 0L,
   weights = NULL
 )
+
+mio_grid(dims, origin = c(0, 0, 0), spacing = c(1, 1, 1), max_cells = 2e+07)
+
+mio_octree(
+  mesh,
+  root_cells = NULL,
+  min_level = 0,
+  max_level = 4,
+  bounds = NULL,
+  padding = 0,
+  padding_relative = 0,
+  dimension = 0,
+  sample_distance = 0,
+  balance = "face",
+  fill = "all",
+  sign = "pseudonormal",
+  attach_distance = FALSE,
+  even_odd = FALSE,
+  max_cells = 2e+07,
+  watertight_check = "warn",
+  transition = "hanging",
+  snap = FALSE,
+  surface_level = -1,
+  curvature_threshold = 0,
+  feature_angle = 0,
+  size_array = "",
+  plane = "auto"
+)
+
+mio_voxelize(
+  mesh,
+  resolution = NULL,
+  cell_size = 0,
+  bounds = NULL,
+  padding = 0,
+  padding_relative = 0,
+  fill = "all",
+  sign = "pseudonormal",
+  attach_occupancy = FALSE,
+  max_cells = 2e+07,
+  watertight_check = "warn",
+  plane = "auto"
+)
+
+mio_crop_predicate(mesh, array, compare = "<", value = 0, record_ids = FALSE)
+
+mio_compute_sdf(
+  mesh,
+  structure = "voxel",
+  resolution = NULL,
+  cell_size = 0,
+  bounds = NULL,
+  padding = 0,
+  padding_relative = 0.1,
+  root_resolution = 8,
+  max_depth = 4,
+  band_cells = 1,
+  record_levels = TRUE,
+  max_cells = 2e+07,
+  sign = "pseudonormal",
+  location = "corner",
+  band = 0,
+  watertight_check = "warn"
+)
+
+mio_surface_watertight_check(mesh)
+
+mio_sample_distance(
+  mesh,
+  points,
+  sign = "pseudonormal",
+  band = 0,
+  watertight_check = "warn"
+)
+
+mio_distance_to_surface(
+  mesh,
+  surface,
+  sign = "pseudonormal",
+  location = "corner",
+  band = 0,
+  record_inside = FALSE,
+  watertight_check = "warn"
+)
 }
 \arguments{
-\item{mesh, source, target, a, b}{\code{mio_mesh} objects.}
+\item{mesh, source, target, a, b}{`mio_mesh` objects.}
 
 \item{record_parent_ids}{Attach a cell-data array naming each output cell's
 source cell.}
 
 \item{linearize}{Emit corner nodes only (triangle/quad output).}
 
-\item{matrix}{A 4x4 affine matrix; point \code{p} maps to \code{M \%*\% c(p, 1)}.}
+\item{matrix}{A 4x4 affine matrix; point `p` maps to `M %*% c(p, 1)`.}
 
 \item{rotate_vector_data}{Also rotate vector (trailing dim 3) and tensor
 (trailing dim 9) point data by the transform's 3x3 linear block.}
 
-\item{weld}{Fuse coincident points within \code{atol}.}
+\item{weld}{Fuse coincident points within `atol`.}
 
 \item{atol}{Absolute coincidence tolerance.}
 
@@ -232,176 +356,255 @@ source cell.}
 
 \item{drop_duplicate_cells}{Drop exact-duplicate cells.}
 
-\item{method}{For \code{mio_smooth()}, \code{"taubin"} or \code{"laplacian"}; for
-\code{mio_reorder()}, \code{"rcm"}, \code{"morton"} or \code{"hilbert"}; for
-\code{mio_partition()}, \code{"sfc"}, \code{"kahip"} or \code{"auto"}; for
-\code{mio_interpolate()}, \code{"nearest"} or \code{"barycentric"}.}
+\item{rtol}{Relative tolerance.}
+
+\item{method}{For `mio_gradient`: `"green-gauss"` or `"least-squares"`. For
+`mio_estimate_error`: only `"zz"` exists today; `""` selects it.}
 
 \item{iterations}{Smoothing iterations.}
 
-\item{lambda}{Relaxation factor in (0, 1). \strong{Negative means "this method's
-own default"}: 0.5 for laplacian, 0.33 for taubin.}
+\item{lambda}{Relaxation factor in (0, 1). **Negative means "this method's
+own default"**: 0.5 for laplacian, 0.33 for taubin, 0.9 for odt.}
 
-\item{mu}{Taubin's un-shrinking factor, which must satisfy \code{mu < -lambda < 0}.}
+\item{mu}{Taubin's un-shrinking factor, which must satisfy `mu < -lambda < 0`.
+Silently ignored by laplacian and odt.}
 
 \item{fix_boundary}{Pin every node on a boundary facet.}
 
 \item{preserve_features}{Pin boundary nodes whose incident facets meet above
-\code{feature_angle}.}
+`feature_angle`.}
 
-\item{feature_angle}{Feature angle in degrees (30 is the \code{vtkFeatureEdges}
+\item{feature_angle}{Feature angle in degrees (30 is the `vtkFeatureEdges`
 convention).}
 
 \item{guard_inversion}{Reject any move that would flip a cell's signed
 measure.}
 
-\item{max_deviation}{For \code{mio_decimate()}, the largest two-sided distance the result may lie from the input on a \code{coverage} share of samples (roadmap 7.8.5): the lightest mesh within it. Negative is unset; it replaces the other criteria.}
-
-\item{coverage}{For \code{mio_decimate()}, the share of samples \code{max_deviation} holds for.}
-
-\item{max_faces}{For \code{mio_decimate()}, at most this many faces, a cap on any criterion (alone, the target). Negative is unset.}
-
-\item{frozen}{For \code{mio_smooth()}, \code{mio_decimate()} and \code{mio_decimate_volume()}, an optional vector of
+\item{frozen}{For `mio_smooth()`, `mio_decimate()` and `mio_decimate_volume()`, an optional vector of
 1-based point ids to pin outright (unioned with the boundary/feature pins
-for \code{mio_smooth()}). Shifted to 0-based across the C ABI, as every index
+for `mio_smooth()`). Shifted to 0-based across the C ABI, as every index
 array in this binding; an out-of-range id raises by name.}
 
 \item{lo, hi}{Bounding-box corners (3 numbers each).}
 
+\item{mode}{`"all"` (every node inside) or `"any"` (at least one).}
+
+\item{record_ids}{Attach `crop:`/`partition:` original-id arrays.}
+
 \item{point, normal, origin}{Plane definition (3 numbers each).}
 
-\item{mode}{\code{"all"} (every node inside) or \code{"any"} (at least one).}
-
-\item{record_ids}{Attach \code{crop:}/\code{partition:} original-id arrays.}
+\item{origin}{Lattice lo corner.}
 
 \item{array}{The point-data array to contour.}
 
 \item{isovalues}{One or more level values.}
 
-\item{component}{Component of a multi-component array. For \code{mio_isosurface}
-a negative value means the row magnitude; for \code{mio_gradient} it means
-\strong{every} component -- deliberately the opposite sentinel.}
+\item{component}{Component of a multi-component array. For `mio_isosurface`
+a negative value means the row magnitude; for `mio_gradient` it means
+**every** component -- deliberately the opposite sentinel.}
 
-\item{op}{For \code{mio_gradient}: \code{"gradient"}, \code{"divergence"} or \code{"curl"}.}
+\item{op}{For `mio_gradient`: `"gradient"`, `"divergence"` or `"curl"`.}
 
-\item{method}{For \code{mio_gradient}: \code{"green-gauss"} or \code{"least-squares"}. For
-\code{mio_estimate_error}: only \code{"zz"} exists today; \code{""} selects it.}
+\item{location}{For `mio_gradient`: `"cell"` or `"point"`.}
 
-\item{location}{For \code{mio_gradient}: \code{"cell"} or \code{"point"}.}
-
-\item{output}{Output array name; \code{""} uses \code{<array>:<op>} for
-\code{mio_gradient}, \code{"error:zz"} for \code{mio_estimate_error}.}
-
-\item{marking}{For \code{mio_estimate_error}: \code{"none"} (default), \code{"absolute"},
-\code{"fraction"}, or \code{"dorfler"}.}
-
-\item{marking_value}{For \code{mio_estimate_error}: meaning depends on
-\code{marking} -- an absolute indicator threshold, a fraction in \code{(0, 1]} of
-cells, or the Doerfler bulk fraction theta in \code{(0, 1]}. Ignored for
-\code{"none"}.}
-
-\item{marked}{For \code{mio_estimate_error}: the marking array name; \code{""} uses
-\code{"error:marked"}. Ignored when \code{marking} is \code{"none"}.}
+\item{output}{Output array name; `""` uses `<array>:<op>` for
+`mio_gradient`, `"error:zz"` for `mio_estimate_error`.}
 
 \item{overwrite}{Replace an existing array of the output name instead of
 failing.}
 
-\item{meshes}{A list of \code{mio_mesh} objects.}
+\item{marking}{For `mio_estimate_error`: `"none"` (default), `"absolute"`,
+`"fraction"`, or `"dorfler"`.}
 
-\item{pieces}{A list of \code{mio_mesh} pieces of one decomposition, in piece order (\code{mio_merge_partitions}).}
+\item{marking_value}{For `mio_estimate_error`: meaning depends on
+`marking` -- an absolute indicator threshold, a fraction in `(0, 1]` of
+cells, or the Doerfler bulk fraction theta in `(0, 1]`. Ignored for
+`"none"`.}
 
-\item{drop_ghosts}{Drop each piece's halo (\code{partition:ghost} > 0, or the vtkGhostType DUPLICATECELL bit) before merging.}
+\item{marked}{For `mio_estimate_error`: the marking array name; `""` uses
+`"error:marked"`. Ignored when `marking` is `"none"`.}
 
-\item{source_tag}{Add an integer \code{source_mesh_id} cell-data array.}
+\item{meshes}{A list of `mio_mesh` objects.}
 
-\item{data_policy}{\code{"intersection"} (keep keys present in every input) or
-\code{"fill"} (union, NaN for missing rows).}
+\item{source_tag}{Add an integer `source_mesh_id` cell-data array.}
 
-\item{arrays}{Source array names to transfer; \code{NULL} means every source
+\item{data_policy}{`"intersection"` (keep keys present in every input) or
+`"fill"` (union, NaN for missing rows).}
+
+\item{arrays}{Source array names to transfer; `NULL` means every source
 point-data array.}
 
 \item{extrapolate}{Give a target point outside the source domain the nearest
-source value instead of \code{default_value}.}
+source value instead of `default_value`.}
 
 \item{default_value}{Fill value outside the source domain.}
 
-\item{on_conflict}{\code{"error"}, \code{"overwrite"} or \code{"suffix"}.}
-
-\item{coarse}{For \code{mio_undo_green()}, the mesh a prior \code{mio_refine()} call
-was run on.}
-
-\item{fine}{For \code{mio_undo_green()}, that call's output; must carry
-\code{refine:cell_id}/\code{refine:parent_id}/\code{refine:level} (i.e. that call must
-have used \code{record_hierarchy = TRUE, record_levels = TRUE}).}
-
-\item{rtol}{Relative tolerance.}
+\item{on_conflict}{`"error"`, `"overwrite"` or `"suffix"`.}
 
 \item{unordered}{Match points by spatial proximity instead of by index.}
 
-\item{by}{\code{"type"}, \code{"component"}, or \code{"region"}/\code{"tag"}.}
+\item{by}{`"type"`, `"component"`, or `"region"`/`"tag"`.}
 
-\item{tag_name}{For \code{by = "region"}, the integer cell-data array name.}
+\item{tag_name}{For `by = "region"`, the integer cell-data array name.}
 
-\item{convert_mode}{\code{"linearize"}, \code{"simplexify"} or \code{"elevate"}.}
+\item{convert_mode}{`"linearize"`, `"simplexify"` or `"elevate"`.}
 
-\item{target_group_size}{Approximate member cells per \code{mio_agglomerate()}
-output group; must be at least 1 (\code{1} groups every cell by itself).}
+\item{target_group_size}{Approximate member cells per `mio_agglomerate()`
+output group; must be at least 1 (`1` groups every cell by itself).}
 
-\item{merge_coplanar_faces}{\code{mio_agglomerate()}: fuse the faces two groups
+\item{merge_coplanar_faces}{`mio_agglomerate()`: fuse the faces two groups
 share, and a group's boundary faces, into one polygon where they are
-coplanar; the result also reports \code{num_faces_merged}.}
+coplanar; the result also reports `num_faces_merged`.}
 
 \item{coplanar_angle}{Largest normal deviation (degrees) still coplanar.}
 
-\item{min_sphericity}{\code{mio_agglomerate()}: refuse an absorption that would
+\item{min_sphericity}{`mio_agglomerate()`: refuse an absorption that would
 drop the group's sphericity below this (0 disables the gate); the result
-reports \code{num_rejected}.}
+reports `num_rejected`.}
 
 \item{levels}{How many times to apply the refinement templates.}
+
+\item{cells}{global (block-major) **1-based** cell indices to refine. At most
+one of `cells`, `region` and `where_array` may be given; with none, every
+cell is refined.}
+
+\item{region}{name of a region to refine. A cell region selects its own cells;
+a point region selects every cell with any node in it; a side region is an
+error.}
+
+\item{where_array}{name of a scalar `cell_data` array to threshold, with
+`where_op` one of `"<"`, `"<="`, `">"`, `">="`, `"=="`, `"!="` and
+`where_value` the right-hand side. A non-finite value never matches.}
+
+\item{where_op, where_value}{the predicate's comparison and threshold.}
+
+\item{closure}{how to resolve the hanging nodes a partial refinement leaves:
+`"redgreen"` (default) keeps the extra refinement local, `"propagate"` is
+defined for every cell type but converges to uniform refinement of the whole
+edge-connected component, and `"balanced"` keeps the hanging nodes and only
+enforces 2:1 balance (the output is then **not** conforming; the constrained
+nodes come back in `refine:hanging`); `"mixed_green"` closes quadrilaterals
+locally into triangles and hexahedra into a pyramid/tetrahedron transition.}
+
+\item{record_levels}{attach the `refine:level` `cell_data` array.}
+
+\item{record_hierarchy}{attach the `refine:cell_id`/`refine:parent_id`
+`cell_data` arrays -- the persistent parent/child hierarchy a multigrid
+caller resolves across the sequence of meshes it keeps ("a link between
+two meshes, not a tree inside one"): an unsplit cell keeps its id and is
+its own parent; a split cell's children each get a fresh id and carry the
+parent's id. An input already carrying `refine:cell_id` is updated
+whatever this says. Also forces `refine:entity` to be attached even when
+the closure leaves no hanging node, since it already records the coarse
+corners each new fine node is the mean of -- the multigrid prolongation
+weights, which `"redgreen"`/`"propagate"` would otherwise never expose.}
+
+\item{undo_green_first}{undo the input's green closures first (the
+single-mesh `mio_undo_green_fine`), so an adaptive loop re-refines from
+their parents.}
 
 \item{ratio}{Fraction of faces to KEEP, in (0, 1]; negative = unset.}
 
 \item{target_faces}{Absolute face count to stop at; negative = unset.}
 
-\item{target_cells}{\code{mio_decimate_volume()}: absolute tet count to stop at;
-negative = unset. Its \code{ratio} is the fraction of tets to keep, and the
-result reports \code{tets_removed} instead of \code{faces_removed}.}
-
 \item{max_error}{Quadric-error ceiling; negative = unset.}
 
-\item{placement}{\code{"optimal"}, \code{"midpoint"} or \code{"endpoint"}.}
+\item{placement}{`"optimal"`, `"midpoint"` or `"endpoint"`.}
 
 \item{preserve_boundary}{Pin boundary vertices during decimation.}
+
+\item{target_cells}{`mio_decimate_volume()`: absolute tet count to stop at;
+negative = unset. Its `ratio` is the fraction of tets to keep, and the
+result reports `tets_removed` instead of `faces_removed`.}
 
 \item{nparts}{Number of partitions.}
 
 \item{imbalance}{KaHIP only: allowed imbalance fraction in (0, 1).}
 
-\item{partition_mode}{KaHIP only: \code{"fast"}, \code{"eco"} or \code{"strong"}.}
+\item{partition_mode}{KaHIP only: `"fast"`, `"eco"` or `"strong"`.}
 
 \item{seed}{KaHIP only: random seed.}
 
-\item{ghost_layers}{Reserved; must be 0.}
+\item{ghost_layers}{Grow each piece by this many shared-node BFS layers of
+other parts' cells (a halo), tagged `partition:ghost` (0 = owned).}
 
 \item{weights}{Name of a scalar numeric cell-data array of per-cell weights.}
+
+\item{dims}{Cell counts `c(nx, ny, nz)` for `mio_grid()`.}
+
+\item{spacing}{Cell size per axis.}
+
+\item{max_cells}{Refuse a grid larger than this, by name.}
+
+\item{root_cells}{Root cells per axis `c(nx, ny, nz)` for `mio_octree()`;
+`NULL` is a single root cell.}
+
+\item{min_level, max_level}{Every octree leaf is split down to at least
+`min_level`; none beyond `max_level` (at most 20).}
+
+\item{bounds}{Explicit `c(xlo, ylo, zlo, xhi, yhi, zhi)`.}
+
+\item{padding}{Grow the box by this on every side.}
+
+\item{padding_relative}{Grow the box by this fraction of its diagonal.}
+
+\item{dimension}{`2` for a planar `line` skin (a quadtree), `3` for a
+surface, `0` to decide from the cell types.}
+
+\item{sample_distance}{Refine further within this distance of the skin.}
+
+\item{balance}{`"none"`, `"face"` or `"full"` 2:1 neighbour balance.}
+
+\item{fill}{`"all"`, `"surface"` or `"inside"`.}
+
+\item{sign}{`"pseudonormal"`, `"winding-number"` or `"unsigned"`.}
+
+\item{attach_distance}{Attach the signed distance at leaf centres.}
+
+\item{even_odd}{Use the even-odd rule instead of the winding number (2-D).}
+
+\item{watertight_check}{`"off"`, `"warn"` or `"error"`.}
+
+\item{transition}{`"hanging"`, `"polyhedra"` or `"templates"`: the octree
+output where a fine leaf meets a coarse one.}
+
+\item{snap}{Move the outer octree nodes onto the skin without inverting a leaf.}
+
+\item{surface_level}{Split cut leaves down to this level; negative is
+`max_level`. `curvature_threshold`, `feature_angle` and `size_array` then
+refine further.}
+
+\item{curvature_threshold, feature_angle, size_array}{Refinement criteria.}
+
+\item{plane}{`"auto"`, `"xy"`, `"xz"` or `"yz"`: the plane of a 2-D skin for
+`mio_octree()` and `mio_voxelize()` (a zero third `resolution` entry).}
+
+\item{resolution}{Cell counts for `mio_voxelize()`; give exactly one of
+this and `cell_size`.}
+
+\item{cell_size}{Cubic cell size; `0` means unset.}
+
+\item{attach_occupancy}{Attach the `voxel:occupancy` array.}
+
+\item{band}{Clamp distances beyond this; `0` is the full field.}
+
+\item{points}{A `3 x n` matrix of query coordinates.}
+
+\item{surface}{The surface to measure distance to.}
+
+\item{record_inside}{Attach the `sdf:inside` array.}
 }
 \value{
-A \code{mio_mesh}, or a named list containing one plus the operation's
-maps and counters. \code{mio_quality_counts()}, \code{mio_stats()} and \code{mio_diff()}
-return named lists; \code{mio_meshes_equal()} a single logical;
-\code{mio_compute_bandwidth()} a single number; \code{mio_split()} and
-\code{mio_partition()} lists of pieces; \code{mio_partition_labels()} a numeric
-vector of part ids.
+A `mio_mesh`, or a named list containing one plus the operation's
+  maps and counters. `mio_quality_counts()`, `mio_stats()` and `mio_diff()`
+  return named lists; `mio_meshes_equal()` a single logical;
+  `mio_compute_bandwidth()` a single number; `mio_split()` and
+  `mio_partition()` lists of pieces; `mio_partition_labels()` a numeric
+  vector of part ids.
 }
 \description{
 Computations on a mesh rather than file formats. Each returns a new mesh (or
 a list containing one); the input is never modified.
-}
-\details{
-Index maps and permutations are \strong{1-based}, and the C API's \code{-1}
-"pruned / absent" sentinel becomes \code{0} -- never a valid 1-based index, so it
-stays unambiguous. \code{mio_partition_labels()} is the exception: those are part
-\emph{ids}, not indices, so they stay in \code{0:(nparts - 1)}.
 }
 \examples{
 \dontrun{

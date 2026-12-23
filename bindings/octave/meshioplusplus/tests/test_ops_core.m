@@ -135,6 +135,10 @@ function t_clean_smooth_crop()
     assert(av.min_dihedral_after >= min(av.min_dihedral_before, 10) - 1e-9);
     assert(av.max_boundary_deviation <= av.hausd);
     expect_error(@() mio.adapt_volume(m, 'quality_metric', 'best'), 'quality_metric');
+    ov = mio.optimize_volume(m, 'insert_vertices', true, 'reconnect', true, 'improve_below', 30);
+    assert(ov.min_dihedral_after >= ov.min_dihedral_before && ov.num_inserted >= 0);
+    av = mio.adapt_volume(m, 'hmin', 1.0, 'hmax', 2.0, 'insert_vertices', true);
+    assert(av.num_inserted >= 0 && av.num_reconnected == 0);
 
     b = mio.crop_bbox(m, [-1 -1 -1], [10 10 10]);
     expect_equal(mio.num_cells(b), 2); % the box holds everything
@@ -778,6 +782,15 @@ function t_hull_coords()
     expect_equal(hh.dimension, 3);
     dd = mio.delaunay_2d(m);
     expect_equal(dd.num_triangles, 2);
+    dd = mio.delaunay_2d(m, 'max_size', 0.3);
+    assert(dd.num_added > 0 && dd.longest_edge <= 0.3 + 1e-12);
+    d3 = mio.delaunay_3d(m);
+    expect_equal(d3.volume, 1, 1e-12);
+    expect_equal(d3.num_open_edges, 0);
+    as = mio.adapt_surface(mio.uv_sphere('nu', 32, 'nv', 16), 'hausd', 0.01);
+    expect_equal(mio.num_cells(as.mesh), as.num_triangles_after);
+    assert(as.max_deviation <= as.hausd && as.min_angle_after > as.min_angle_before);
+    expect_error(@() mio.adapt_surface(as.mesh, 'sizing', 'best'), 'sizing');
     expect_error(@() mio.convex_hull(m, 5), 'dimension');
     cc = mio.convert_coordinates(m, 'spherical', 'origin', [0.5 0.5 0.5]);
     expect_equal(cc.num_singular, 0);

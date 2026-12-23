@@ -1039,6 +1039,13 @@ end
     @test av.max_boundary_deviation <= av.hausd
     close(av.mesh)
     @test_throws ArgumentError adapt_volume(m; quality_metric="best")
+    ov = optimize_volume(m; insert_vertices=true, reconnect=true, improve_below=30.0)
+    @test ov.min_dihedral_after >= ov.min_dihedral_before
+    @test ov.num_inserted >= 0 && ov.num_reconnected >= 0
+    close(ov.mesh)
+    av = adapt_volume(m; hmin=1.0, hmax=2.0, max_iterations=2, insert_vertices=true)
+    @test av.num_inserted >= 0
+    close(av.mesh)
 
     b = crop_bbox(m, [-1.0, -1.0, -1.0], [10.0, 10.0, 10.0])
     @test num_cells(b) == 2                   # the box holds everything
@@ -2477,6 +2484,18 @@ end
     dd = delaunay_2d(cube)
     @test dd.num_triangles == 2 && dd.num_duplicates == 4
     close(dd.mesh)
+    dd = delaunay_2d(cube; max_size=0.3)
+    @test dd.num_added > 0 && dd.longest_edge <= 0.3 + 1e-12
+    close(dd.mesh)
+    d3 = delaunay_3d(cube)
+    @test isapprox(d3.volume, 1.0) && d3.num_open_edges == 0
+    @test num_cells(d3.mesh) == d3.num_tetrahedra
+    close(d3.mesh)
+    as = adapt_surface(cube; hmax=0.4)
+    @test as.num_triangles_after == num_cells(as.mesh)
+    @test as.max_deviation <= as.hausd && as.min_angle_after > 25.0
+    close(as.mesh)
+    @test_throws ArgumentError adapt_surface(cube; sizing="best")
     cc = convert_coordinates(cube; system="spherical", origin=(0.5, 0.5, 0.5))
     @test cc.num_arrays == 0 && cc.num_singular == 0
     close(cc.mesh)

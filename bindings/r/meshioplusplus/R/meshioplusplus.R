@@ -1093,11 +1093,37 @@ mio_convex_hull <- function(mesh, dimension = 0L) {
 #' triangle. See `doc/hull.md`.
 #'
 #' @param mesh A `mio_mesh`.
-#' @return A list of `mesh`, `num_triangles`, `num_duplicates` and
-#'   `num_boundary`.
+#' @param max_size Add points until no edge is longer than this; 0 does not.
+#' @param min_angle Add points until no angle is under this many degrees (up to
+#'   60); 0 does not.
+#' @param alpha Keep only the triangles of at most this circumradius; 0 keeps all.
+#' @param constraints Keep the mesh's `line` cells as edges.
+#' @param max_points The most points the refinement may add.
+#' @return A list of `mesh`, `num_triangles`, `num_duplicates`, `num_boundary`,
+#'   `num_trimmed`, `num_unused`, `num_constraint_edges`, `num_added`,
+#'   `num_forced`, `num_unresolved`, `least_angle` and `longest_edge`.
 #' @export
-mio_delaunay_2d <- function(mesh) {
-  .Call(R_mio_delaunay_2d, mesh)
+mio_delaunay_2d <- function(mesh, max_size = 0, min_angle = 0, alpha = 0,
+                            constraints = FALSE, max_points = 1e6) {
+  .Call(
+    R_mio_delaunay_2d, mesh, as.numeric(max_size), as.numeric(min_angle),
+    as.numeric(alpha), isTRUE(constraints), as.numeric(max_points)
+  )
+}
+
+#' Delaunay tetrahedra of a point set
+#'
+#' Every point is kept (with its point data) under one `tetra` block covering the
+#' convex hull. See `doc/hull.md`.
+#'
+#' @param mesh a `mio_mesh` external pointer; its cells are ignored.
+#' @param alpha keep only the tetrahedra of at most this circumradius; 0 keeps all.
+#' @return a named list with `mesh`, `num_tetrahedra`, `num_duplicates`,
+#'   `num_trimmed`, `num_unused`, `num_hull_facets`, `num_boundary_facets`,
+#'   `num_open_edges`, `num_non_manifold_edges` and `volume`.
+#' @export
+mio_delaunay_3d <- function(mesh, alpha = 0) {
+  .Call(R_mio_delaunay_3d, mesh, as.numeric(alpha))
 }
 
 #' Cylindrical or spherical components about an axis
@@ -1449,19 +1475,26 @@ mio_smooth <- function(mesh, method = "taubin", iterations = 10L, lambda = -1,
 #' @param objective `"worst"` or `"energy"`.
 #' @param max_ring_size `"worst"` only: the largest ring an edge or multi-face
 #'   removal takes.
+#' @param insert_vertices add a point inside the cavity of a cell whose least
+#'   dihedral angle is under `improve_below`, where that raises it.
+#' @param reconnect re-tetrahedralize such a cavity without a new point.
+#' @param improve_below the bound of both, in degrees; 0 takes the operation's own.
 #' @return a named list with `mesh` and the counters `num_flips`,
 #'   `num_23_flips`, `num_32_flips`, `num_vertices_moved`, `num_tets`,
 #'   `min_quality_before`, `min_quality_after`, `num_edge_removals`,
-#'   `num_multi_face_removals`, `num_worst_smoothed`, `min_dihedral_before`
-#'   and `min_dihedral_after`.
+#'   `num_multi_face_removals`, `num_worst_smoothed`, `min_dihedral_before`,
+#'   `min_dihedral_after`, `num_inserted` and `num_reconnected`.
 #' @export
 mio_optimize_volume <- function(mesh, max_iterations = 10L, relocate = TRUE, flip = TRUE,
                                 preserve_boundary = TRUE, min_improvement = 1e-6,
-                                objective = "worst", max_ring_size = 7L) {
+                                objective = "worst", max_ring_size = 7L,
+                                insert_vertices = FALSE, reconnect = FALSE,
+                                improve_below = 0) {
   .Call(
     R_mio_optimize_volume, mesh, as.integer(max_iterations), isTRUE(relocate),
     isTRUE(flip), isTRUE(preserve_boundary), as.numeric(min_improvement),
-    as.character(objective), as.integer(max_ring_size)
+    as.character(objective), as.integer(max_ring_size), isTRUE(insert_vertices),
+    isTRUE(reconnect), as.numeric(improve_below)
   )
 }
 
@@ -1489,23 +1522,74 @@ mio_optimize_volume <- function(mesh, max_iterations = 10L, relocate = TRUE, fli
 #' @param collapse,split,swap,smooth run each pass.
 #' @param boundary_sizing `"input"` keeps the boundary's resolution, `"geometry"`
 #'   sizes it by curvature (`hmax` where flat).
+#' @param insert_vertices add a point inside the cavity of a cell whose least
+#'   dihedral angle is under `improve_below`, where that raises it.
+#' @param reconnect re-tetrahedralize such a cavity without a new point.
+#' @param improve_below the bound of both, in degrees; 0 takes the operation's own.
 #' @return a named list with `mesh` and every counter of the report
 #'   (`num_tets_before`, `num_tets_after`, ..., `max_boundary_deviation`,
-#'   `hmin`, `hmax`, `hausd`, `volume_before`, `volume_after`).
+#'   `hmin`, `hmax`, `hausd`, `volume_before`, `volume_after`, `num_inserted`,
+#'   `num_reconnected`).
 #' @export
 mio_adapt_volume <- function(mesh, hmin = 0, hmax = 0, hgrad = 1.3, hausd = 0,
                              hausd_relative = FALSE, size_array = NULL,
                              preserve_boundary = FALSE, preserve_features = TRUE,
                              quality_metric = "min_dihedral", quality_min = -1,
                              max_iterations = 10L, collapse = TRUE, split = TRUE,
-                             swap = TRUE, smooth = TRUE, boundary_sizing = "input") {
+                             swap = TRUE, smooth = TRUE, boundary_sizing = "input",
+                             insert_vertices = FALSE, reconnect = FALSE,
+                             improve_below = 0) {
   .Call(
     R_mio_adapt_volume, mesh, as.numeric(hmin), as.numeric(hmax), as.numeric(hgrad),
     as.numeric(hausd), isTRUE(hausd_relative),
     if (is.null(size_array)) "" else as.character(size_array),
     isTRUE(preserve_boundary), isTRUE(preserve_features), as.character(quality_metric),
     as.numeric(quality_min), as.integer(max_iterations), isTRUE(collapse), isTRUE(split),
-    isTRUE(swap), isTRUE(smooth), as.character(boundary_sizing)
+    isTRUE(swap), isTRUE(smooth), as.character(boundary_sizing), isTRUE(insert_vertices),
+    isTRUE(reconnect), as.numeric(improve_below)
+  )
+}
+
+#' Size-field surface remeshing
+#'
+#' Remesh a surface (triangles, quadrilaterals or polygons in, triangles out) to
+#' a graded size field while staying within `hausd` of it: collapse, split, swap
+#' and smooth, keeping corners, ridges, materials, regions and the rim. See
+#' `doc/adapt_surface.md`.
+#'
+#' @param mesh a `mio_mesh` external pointer (a surface mesh).
+#' @param hmin,hmax the target edge length bounds; 0 picks them.
+#' @param hgrad the gradation.
+#' @param hausd how far the surface may move; 0 takes 1e-3 of the diagonal.
+#' @param hausd_relative read `hausd` as a fraction of the diagonal.
+#' @param size_array a point-data name of target sizes, or `NULL`.
+#' @param sizing `"geometry"` sizes by curvature (`hmax` where flat), `"input"`
+#'   keeps the input's resolution.
+#' @param min_angle the least angle, in degrees, a last pass works towards.
+#' @param feature_angle,corner_angle what counts as a ridge and as a corner.
+#' @param max_normal_deviation how far an edit may turn a face, in degrees.
+#' @param preserve_boundary leave the open rim bit for bit.
+#' @param preserve_features keep ridges and corners.
+#' @param max_iterations split / collapse / swap / smooth cycles.
+#' @param collapse,split,swap,smooth run each pass.
+#' @return a named list with `mesh` and every counter of the report
+#'   (`num_triangles_before`, `num_triangles_after`, ..., `min_angle_after`,
+#'   `num_below_min_angle`, `max_deviation`, `hausd`, `area_after`).
+#' @export
+mio_adapt_surface <- function(mesh, hmin = 0, hmax = 0, hgrad = 1.3, hausd = 0,
+                              hausd_relative = FALSE, size_array = NULL,
+                              sizing = "geometry", min_angle = 30, feature_angle = 30,
+                              corner_angle = 30, max_normal_deviation = 30,
+                              preserve_boundary = FALSE, preserve_features = TRUE,
+                              max_iterations = 10L, collapse = TRUE, split = TRUE,
+                              swap = TRUE, smooth = TRUE) {
+  .Call(
+    R_mio_adapt_surface, mesh, as.numeric(hmin), as.numeric(hmax), as.numeric(hgrad),
+    as.numeric(hausd), as.numeric(min_angle), as.numeric(feature_angle),
+    as.numeric(corner_angle), as.numeric(max_normal_deviation),
+    if (is.null(size_array)) "" else as.character(size_array), as.character(sizing),
+    as.integer(max_iterations), isTRUE(hausd_relative), isTRUE(preserve_boundary),
+    isTRUE(preserve_features), isTRUE(collapse), isTRUE(split), isTRUE(swap), isTRUE(smooth)
   )
 }
 
@@ -1962,10 +2046,11 @@ mio_sections <- function(mesh, direction, offsets, min_length = 0, record_parent
 #' @rdname mio_extract_surface
 #' @export
 mio_isosurface <- function(mesh, array, isovalues, component = -1L,
-                           record_parent_ids = FALSE) {
+                           record_parent_ids = FALSE, method = "tetra", gradient = "") {
   .Call(
     R_mio_isosurface, mesh, as.character(array), as.numeric(isovalues),
-    as.integer(component), isTRUE(record_parent_ids)
+    as.integer(component), isTRUE(record_parent_ids), as.character(method),
+    as.character(gradient)
   )
 }
 
@@ -3642,13 +3727,12 @@ mio_sobolev_deform <- function(mesh, array, length_scale, fixed_points_array = "
 #' extracted internally) as well as a closed surface.
 #'
 #' Exactly one of `resolution`/`cell_size` must be given, sizing a
-#' body-centered cubic (BCC) lattice whose uncut tets have dihedral angles
-#' from a fixed, mesh-size-independent set. `warp_fraction` (default `0.35`)
-#' moves lattice vertices near the surface onto it, trading a small,
-#' measured chance of non-manifold boundary edges (reported as
-#' `num_non_manifold_edges`) for substantially better boundary tet quality;
-#' `0` disables warping and gives an exactly watertight but lower-quality
-#' boundary. See `doc/remesh_volume.md` for the measured tradeoff.
+#' body-centered cubic (BCC) lattice. `method = "stuffing"` (the default) warps
+#' the lattice onto the surface and fills the cut cells from the paper's
+#' stencils, so the boundary is closed and manifold. `method = "cut"` gives the
+#' output of v21.3.0 and before, where `warp_fraction` trades a chance of
+#' non-manifold boundary edges (`num_non_manifold_edges`) for better boundary
+#' tetrahedra. See `doc/remesh_volume.md`.
 #'
 #' Attribution: implemented from the PUBLISHED DESCRIPTION of Labelle &
 #' Shewchuk, "Isosurface Stuffing" (SIGGRAPH 2007) only -- neither the
@@ -3669,7 +3753,7 @@ mio_sobolev_deform <- function(mesh, array, length_scale, fixed_points_array = "
 #'   cutting; unlike `max_cells`, no "lifts the limit" value).
 #' @param warp_fraction Fraction of a lattice vertex's own shortest incident
 #'   edge length within which it may be warped onto the surface; `0`
-#'   disables warping (default `0.35`).
+#'   disables warping (default `0.35`; `method = "cut"` only).
 #' @param sign How lattice vertices are classified inside/outside:
 #'   `"pseudonormal"` (default) or `"winding-number"`.
 #' @param watertight_check What to do about an input surface that is not
@@ -3679,16 +3763,18 @@ mio_sobolev_deform <- function(mesh, array, length_scale, fixed_points_array = "
 #' @param grid_cell_size Ignored: it sized the search grid that a
 #'   bounding-volume hierarchy replaced. Kept so existing calls still work.
 #' @param max_winding_work Refuse a `"winding-number"` query above this cost.
+#' @param method `"stuffing"` or `"cut"`.
 #' @return A list of `mesh`, `num_tets`, `num_vertices_warped`,
-#'   `num_tets_rejected`, `num_non_manifold_edges` and `input_quality` (the
-#'   verdict for the INPUT surface, not the output).
+#'   `num_tets_rejected`, `num_non_manifold_edges`, `input_quality` (the
+#'   verdict for the INPUT surface, not the output), `num_warp_refused`,
+#'   `min_dihedral` and `max_dihedral`.
 #' @export
 mio_remesh_volume <- function(mesh, resolution = NULL, cell_size = 0, bounds = NULL,
                               padding = 0, padding_relative = 0.1, max_cells = 20000000,
                               max_tets = 20000000, warp_fraction = 0.35,
                               sign = "pseudonormal", watertight_check = "warn",
                               surface_region = "", grid_cell_size = 0,
-                              max_winding_work = 2e9) {
+                              max_winding_work = 2e9, method = "stuffing") {
   signs <- c(unsigned = 0L, pseudonormal = 1L, `winding-number` = 2L)
   checks <- c(off = 0L, warn = 1L, error = 2L)
   if (!sign %in% names(signs)) stop("unknown sign '", sign, "'")
@@ -3703,7 +3789,7 @@ mio_remesh_volume <- function(mesh, resolution = NULL, cell_size = 0, bounds = N
     as.numeric(padding), as.numeric(padding_relative), as.numeric(max_cells),
     as.numeric(max_tets), as.numeric(warp_fraction), signs[[sign]],
     checks[[watertight_check]], as.character(surface_region),
-    as.numeric(grid_cell_size), as.numeric(max_winding_work)
+    as.numeric(grid_cell_size), as.numeric(max_winding_work), as.character(method)
   )
 }
 
@@ -5139,17 +5225,21 @@ mio_metric_from_hessian <- function(mesh, hessian, error = 1e-2, hmin = 1e-3, hm
 #' @param face_array The cell data naming each triangle's CAD face.
 #' @param post_optimize `TRUE` runs `optimize_volume` on each region after the
 #'   backend, the boundary and the points kept.
+#' @param strict_boundary `TRUE` refuses a result whose boundary triangles had
+#'   to be divided.
 #' @return A list: `mesh`, `num_tetrahedra`, `num_points`, `num_new_points`,
 #'   `num_regions`, `num_boundary_triangles`, `boundary_preserved`,
-#'   `hausdorff_to_surface`, `min_dihedral_deg`, `max_dihedral_deg`, `volume`
-#'   and `backend`.
+#'   `hausdorff_to_surface`, `min_dihedral_deg`, `max_dihedral_deg`, `volume`,
+#'   `backend`, `num_boundary_points_added` and `boundary_subdivided`.
 #' @export
 mio_tetrahedralize <- function(mesh, backend = "auto", max_size = 0, max_volume = 0,
                                grading = 0.3, optimize_steps = 3, max_cells = 5e7,
-                               face_array = "cad:face", post_optimize = FALSE) {
+                               face_array = "cad:face", post_optimize = FALSE,
+                               strict_boundary = FALSE) {
   .Call(R_mio_tetrahedralize, mesh, as.character(backend), as.numeric(max_size),
         as.numeric(max_volume), as.numeric(grading), as.integer(optimize_steps),
-        as.numeric(max_cells), as.character(face_array), as.logical(post_optimize))
+        as.numeric(max_cells), as.character(face_array), as.logical(post_optimize),
+        as.logical(strict_boundary))
 }
 
 #' Move a mesh's points back onto its CAD model
@@ -6052,6 +6142,9 @@ mio_octree <- function(mesh, root_cells = NULL, min_level = 0, max_level = 4,
 #'   crossing lies this far inside both (a fraction in `[0, 0.5)`, default
 #'   `0.01`) and the edges come this close, relative to the shorter one
 #'   (default `0.05`).
+#' @param hex_retries Hexahedral output: how many other grids are tried when a
+#'   hexahedron's scaled Jacobian is under 0.2 (default 4).
+#' @param hex_balance Graded hexahedral output: `"strong"` (default) or `"weak"`.
 #' @return A named list: `mesh`, the report fields of `mio_octree_mesh_report`
 #'   (`output` as its name, `guarantee_applies` as a logical, `origin` and
 #'   `root_cells` as length-3 vectors, every count as a double), `leaves_per_level`
@@ -6074,7 +6167,8 @@ mio_octree_mesh <- function(mesh, output = NULL, min_size = NULL, max_size = NUL
                             hex_grading = NULL, untangle_iterations = NULL,
                             max_cells = NULL, max_tets = NULL, volume_fix = NULL,
                             zero_volume_factor = NULL, cap_flatness = NULL,
-                            crossing_margin = NULL, crossing_gap = NULL) {
+                            crossing_margin = NULL, crossing_gap = NULL,
+                            hex_retries = NULL, hex_balance = NULL) {
   code <- function(value, table, what) {
     if (is.null(value)) {
       return(NULL)
@@ -6104,7 +6198,8 @@ mio_octree_mesh <- function(mesh, output = NULL, min_size = NULL, max_size = NUL
     flag(keep_outside), flag(attach_distance), flag(attach_quality), flag(pillow),
     code(hex_grading, c(uniform = 0L, graded = 1L), "hex grading"),
     flag(volume_fix), num(zero_volume_factor), num(cap_flatness), num(crossing_margin),
-    num(crossing_gap)
+    num(crossing_gap), num(hex_retries),
+    code(hex_balance, c(strong = 0L, weak = 1L), "hex balance")
   )
   res$warnings <- if (nzchar(res$warnings)) {
     strsplit(res$warnings, "\n", fixed = TRUE)[[1]]

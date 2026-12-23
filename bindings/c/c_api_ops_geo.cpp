@@ -835,6 +835,71 @@ mio_mesh* mio_delaunay_2d(const mio_mesh* mesh, int64_t* num_triangles, int64_t*
     });
 }
 
+static_assert(sizeof(mio_delaunay_2d_opts) == 72, "mio_delaunay_2d_opts layout changed");
+static_assert(sizeof(mio_delaunay_2d_report) == 128, "mio_delaunay_2d_report layout changed");
+static_assert(sizeof(mio_delaunay_3d_report) == 128, "mio_delaunay_3d_report layout changed");
+
+void mio_delaunay_2d_opts_init(mio_delaunay_2d_opts* opts) {
+    if (!opts)
+        return;
+    *opts = mio_delaunay_2d_opts{};
+    opts->max_points = meshioplusplus::Delaunay2dOptions{}.mMaxPoints;
+}
+
+mio_mesh* mio_delaunay_2d_ex(const mio_mesh* mesh, const mio_delaunay_2d_opts* opts,
+                             mio_delaunay_2d_report* report) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        capi_require(mesh, "meshio++: mesh is NULL");
+        meshioplusplus::Delaunay2dOptions options;
+        if (opts) {
+            options.mMaxSize = opts->max_size;
+            options.mMinAngle = opts->min_angle;
+            options.mAlpha = opts->alpha;
+            options.mMaxPoints = opts->max_points;
+            options.mConstraints = opts->constraints != 0;
+        }
+        meshioplusplus::Delaunay2dOptionsResult r =
+            meshioplusplus::delaunay_2d(mesh->mMesh, options);
+        if (report) {
+            *report = mio_delaunay_2d_report{};
+            report->num_triangles = r.mNumTriangles;
+            report->num_duplicates = r.mNumDuplicates;
+            report->num_boundary = r.mNumBoundary;
+            report->num_trimmed = r.mNumTrimmed;
+            report->num_unused = r.mNumUnused;
+            report->num_constraint_edges = r.mNumConstraintEdges;
+            report->num_added = r.mNumAdded;
+            report->num_forced = r.mNumForced;
+            report->num_unresolved = r.mNumUnresolved;
+            report->least_angle = r.mLeastAngle;
+            report->longest_edge = r.mLongestEdge;
+        }
+        return new mio_mesh{std::move(r.mMesh)};
+    });
+}
+
+mio_mesh* mio_delaunay_3d(const mio_mesh* mesh, double alpha, mio_delaunay_3d_report* report) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        capi_require(mesh, "meshio++: mesh is NULL");
+        meshioplusplus::Delaunay3dOptions options;
+        options.mAlpha = alpha;
+        meshioplusplus::Delaunay3dResult r = meshioplusplus::delaunay_3d(mesh->mMesh, options);
+        if (report) {
+            *report = mio_delaunay_3d_report{};
+            report->num_tetrahedra = r.mNumTetrahedra;
+            report->num_duplicates = r.mNumDuplicates;
+            report->num_trimmed = r.mNumTrimmed;
+            report->num_unused = r.mNumUnused;
+            report->num_hull_facets = r.mNumHullFacets;
+            report->num_boundary_facets = r.mNumBoundaryFacets;
+            report->num_open_edges = r.mNumOpenEdges;
+            report->num_non_manifold_edges = r.mNumNonManifoldEdges;
+            report->volume = r.mVolume;
+        }
+        return new mio_mesh{std::move(r.mMesh)};
+    });
+}
+
 // --- cylindrical / spherical components (roadmap 7.6.1) ----------------------
 
 static_assert(sizeof(mio_coordinate_opts) == 136,

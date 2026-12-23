@@ -524,7 +524,7 @@ function t_remesh_volume()
     assert(r.num_non_manifold_edges >= 0);
     assert(r.input_quality.watertight);
 
-    res = mio.remesh_volume(cube, 'resolution', [3 3 3], 'warp_fraction', 0, ...
+    res = mio.remesh_volume(cube, 'resolution', [3 3 3], 'method', 'cut', 'warp_fraction', 0, ...
         'watertight_check', 'off');
     assert(res.num_tets > 0);
     expect_equal(res.num_vertices_warped, 0);

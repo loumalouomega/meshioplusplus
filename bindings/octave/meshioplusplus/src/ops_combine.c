@@ -1158,6 +1158,7 @@ static mxArray *O_mio_tetrahedralize(const mxArray **a) {
     opts.max_cells = (int64_t)mio_o_double(a[6], "max_cells");
     opts.face_array = mio_o_string(a[7], "face_array");
     opts.post_optimize = mio_o_bool(a[8], "post_optimize") ? 1 : 0;
+    opts.strict_boundary = mio_o_bool(a[9], "strict_boundary") ? 1 : 0;
     mio_tetrahedralize_report report;
     mio_mesh *out = mio_tetrahedralize(mio_o_mesh(a[0]), &opts, &report);
     if (out == NULL) mio_o_fail("tetrahedralize");
@@ -1172,7 +1173,9 @@ static mxArray *O_mio_tetrahedralize(const mxArray **a) {
                            "min_dihedral_deg",
                            "max_dihedral_deg",
                            "volume",
-                           "backend"};
+                           "backend",
+                           "num_boundary_points_added",
+                           "boundary_subdivided"};
     mxArray *v[] = {mio_o_wrap_mesh(out),
                     mio_o_scalar((double)report.num_tetrahedra),
                     mio_o_scalar((double)report.num_points),
@@ -1187,8 +1190,10 @@ static mxArray *O_mio_tetrahedralize(const mxArray **a) {
                     mio_o_str(report.backend_name != NULL ? report.backend_name
                               : report.backend == MIO_TETRAHEDRALIZE_BACKEND_NETGEN
                                   ? "netgen"
-                                  : "octree")};
-    return mio_o_struct(12, names, v);
+                                  : "octree"),
+                    mio_o_scalar((double)report.num_boundary_points_added),
+                    mio_o_logical(report.boundary_subdivided != 0)};
+    return mio_o_struct(14, names, v);
 }
 
 static mxArray *O_mio_undo_green(const mxArray **a) {
@@ -1906,7 +1911,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_mesh_domain, 11),
     MIO_O_ENTRY(mio_move, 11),
     MIO_O_ENTRY(mio_metric_from_hessian, 6),
-    MIO_O_ENTRY(mio_tetrahedralize, 9),
+    MIO_O_ENTRY(mio_tetrahedralize, 10),
     MIO_O_ENTRY(mio_undo_green, 2),
     MIO_O_ENTRY(mio_undo_green_fine, 1),
     MIO_O_ENTRY(mio_meshes_equal, 5),

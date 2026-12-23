@@ -126,6 +126,7 @@ module meshioplusplus
     public :: mio_stats_report
     public :: mio_octree_mesh_report
     public :: mio_adapt_volume_opts_t, mio_adapt_volume_report_t
+    public :: mio_adapt_surface_report_t, mio_delaunay_2d_report_t, mio_delaunay_3d_report_t
     public :: mio_surface_quality
     public :: mio_find_interface_result, mio_contact_pairs_result
     public :: mio_grid
@@ -338,7 +339,12 @@ module meshioplusplus
         real(c_double) :: min_improvement = 1.0e-6_c_double
         integer(c_int32_t) :: objective = 0
         integer(c_int32_t) :: max_ring_size = 7
-        integer(c_int64_t) :: reserved(8) = 0
+        !> ABI 50: nonzero inserts vertices / re-tetrahedralizes the cavities of
+        !> cells under `improve_below` degrees (0: the operation's own bound).
+        integer(c_int32_t) :: insert_vertices = 0
+        integer(c_int32_t) :: reconnect = 0
+        real(c_double) :: improve_below = 0.0_c_double
+        integer(c_int64_t) :: reserved(6) = 0
     end type
 
     !> Interop mirror of C `mio_adapt_volume_opts` (ABI 45, 216 bytes). Field
@@ -371,7 +377,12 @@ module meshioplusplus
         integer(c_int32_t) :: smooth = 1
         integer(c_int32_t) :: boundary_sizing = 0
         integer(c_int32_t) :: reserved32 = 0
-        integer(c_int64_t) :: reserved(7) = 0
+        !> ABI 50: nonzero inserts vertices / re-tetrahedralizes the cavities of
+        !> cells under `improve_below` degrees (0: the operation's own bound).
+        integer(c_int32_t) :: insert_vertices = 0
+        integer(c_int32_t) :: reconnect = 0
+        real(c_double) :: improve_below = 0.0_c_double
+        integer(c_int64_t) :: reserved(5) = 0
     end type
 
     !> What `m%adapt_volume` reports: an interop mirror of C
@@ -409,7 +420,9 @@ module meshioplusplus
         real(c_double) :: hausd = 0.0_c_double
         real(c_double) :: volume_before = 0.0_c_double
         real(c_double) :: volume_after = 0.0_c_double
-        integer(c_int64_t) :: reserved(8) = 0
+        integer(c_int64_t) :: num_inserted = 0
+        integer(c_int64_t) :: num_reconnected = 0
+        integer(c_int64_t) :: reserved(6) = 0
     end type
 
     !> Interop mirror of C `mio_optimize_volume_report`.
@@ -426,7 +439,123 @@ module meshioplusplus
         real(c_double) :: min_quality_after = 0.0_c_double
         real(c_double) :: min_dihedral_before = 0.0_c_double
         real(c_double) :: min_dihedral_after = 0.0_c_double
+        integer(c_int64_t) :: num_inserted = 0
+        integer(c_int64_t) :: num_reconnected = 0
+        integer(c_int64_t) :: reserved(2) = 0
+    end type
+
+    !> Interop mirror of C `mio_adapt_surface_opts` (ABI 50, 208 bytes). Field
+    !> order/types are ABI; always filled by `mio_adapt_surface_opts_init`. See
+    !> doc/adapt_surface.md.
+    type, bind(c) :: mio_adapt_surface_opts_t
+        real(c_double) :: hmin = 0.0_c_double
+        real(c_double) :: hmax = 0.0_c_double
+        real(c_double) :: hgrad = 1.3_c_double
+        real(c_double) :: hausd = 0.0_c_double
+        real(c_double) :: min_angle = 30.0_c_double
+        real(c_double) :: feature_angle = 30.0_c_double
+        real(c_double) :: corner_angle = 30.0_c_double
+        real(c_double) :: max_normal_deviation = 30.0_c_double
+        type(c_ptr) :: size_array = c_null_ptr
+        type(c_ptr) :: frozen = c_null_ptr
+        integer(c_int64_t) :: num_frozen = 0
+        type(c_ptr) :: material_arrays = c_null_ptr
+        integer(c_int64_t) :: num_material_arrays = 0
+        integer(c_int32_t) :: sizing = 0
+        integer(c_int32_t) :: hausd_relative = 0
+        integer(c_int32_t) :: preserve_boundary = 0
+        integer(c_int32_t) :: preserve_features = 1
+        integer(c_int32_t) :: max_iterations = 10
+        integer(c_int32_t) :: collapse = 1
+        integer(c_int32_t) :: split = 1
+        integer(c_int32_t) :: swap = 1
+        integer(c_int32_t) :: smooth = 1
+        integer(c_int32_t) :: reserved32 = 0
+        integer(c_int64_t) :: reserved(8) = 0
+    end type
+
+    !> What `m%adapt_surface` reports: an interop mirror of C
+    !> `mio_adapt_surface_report` (352 bytes; see doc/adapt_surface.md).
+    type, bind(c) :: mio_adapt_surface_report_t
+        integer(c_int64_t) :: num_triangles_before = 0
+        integer(c_int64_t) :: num_triangles_after = 0
+        integer(c_int64_t) :: num_points_before = 0
+        integer(c_int64_t) :: num_points_after = 0
+        integer(c_int64_t) :: num_collapsed = 0
+        integer(c_int64_t) :: num_split = 0
+        integer(c_int64_t) :: num_swapped = 0
+        integer(c_int64_t) :: num_smoothed = 0
+        integer(c_int64_t) :: num_rejected_by_link = 0
+        integer(c_int64_t) :: num_rejected_by_inversion = 0
+        integer(c_int64_t) :: num_rejected_by_quality = 0
+        integer(c_int64_t) :: num_rejected_by_length = 0
+        integer(c_int64_t) :: num_rejected_by_class = 0
+        integer(c_int64_t) :: num_rejected_by_hausdorff = 0
+        integer(c_int64_t) :: num_rejected_by_normal = 0
+        integer(c_int64_t) :: num_below_min_angle = 0
+        integer(c_int64_t) :: num_below_at_sharp_corners = 0
+        integer(c_int64_t) :: num_corners = 0
+        integer(c_int64_t) :: num_ridge_vertices = 0
+        integer(c_int64_t) :: num_chains = 0
+        integer(c_int64_t) :: num_patches = 0
+        integer(c_int64_t) :: iterations = 0
+        integer(c_int64_t) :: num_warnings = 0
+        real(c_double) :: min_angle_before = 0.0_c_double
+        real(c_double) :: min_angle_after = 0.0_c_double
+        real(c_double) :: max_angle_before = 0.0_c_double
+        real(c_double) :: max_angle_after = 0.0_c_double
+        real(c_double) :: mean_min_angle_before = 0.0_c_double
+        real(c_double) :: mean_min_angle_after = 0.0_c_double
+        real(c_double) :: max_deviation = 0.0_c_double
+        real(c_double) :: hmin = 0.0_c_double
+        real(c_double) :: hmax = 0.0_c_double
+        real(c_double) :: hausd = 0.0_c_double
+        real(c_double) :: area_before = 0.0_c_double
+        real(c_double) :: area_after = 0.0_c_double
+        integer(c_int64_t) :: reserved(9) = 0
+    end type
+
+    !> Interop mirror of C `mio_delaunay_2d_opts` (ABI 50, 72 bytes).
+    type, bind(c) :: mio_delaunay_2d_opts_t
+        real(c_double) :: max_size = 0.0_c_double
+        real(c_double) :: min_angle = 0.0_c_double
+        real(c_double) :: alpha = 0.0_c_double
+        integer(c_int64_t) :: max_points = 0
+        integer(c_int32_t) :: constraints = 0
+        integer(c_int32_t) :: reserved32 = 0
         integer(c_int64_t) :: reserved(4) = 0
+    end type
+
+    !> What `m%delaunay_2d` reports (C `mio_delaunay_2d_report`, 128 bytes; see
+    !> doc/hull.md).
+    type, bind(c) :: mio_delaunay_2d_report_t
+        integer(c_int64_t) :: num_triangles = 0
+        integer(c_int64_t) :: num_duplicates = 0
+        integer(c_int64_t) :: num_boundary = 0
+        integer(c_int64_t) :: num_trimmed = 0
+        integer(c_int64_t) :: num_unused = 0
+        integer(c_int64_t) :: num_constraint_edges = 0
+        integer(c_int64_t) :: num_added = 0
+        integer(c_int64_t) :: num_forced = 0
+        integer(c_int64_t) :: num_unresolved = 0
+        real(c_double) :: least_angle = 0.0_c_double
+        real(c_double) :: longest_edge = 0.0_c_double
+        integer(c_int64_t) :: reserved(5) = 0
+    end type
+
+    !> What `m%delaunay_3d` reports (C `mio_delaunay_3d_report`, 128 bytes; see
+    !> doc/hull.md).
+    type, bind(c) :: mio_delaunay_3d_report_t
+        integer(c_int64_t) :: num_tetrahedra = 0
+        integer(c_int64_t) :: num_duplicates = 0
+        integer(c_int64_t) :: num_trimmed = 0
+        integer(c_int64_t) :: num_unused = 0
+        integer(c_int64_t) :: num_hull_facets = 0
+        integer(c_int64_t) :: num_boundary_facets = 0
+        integer(c_int64_t) :: num_open_edges = 0
+        integer(c_int64_t) :: num_non_manifold_edges = 0
+        real(c_double) :: volume = 0.0_c_double
+        integer(c_int64_t) :: reserved(7) = 0
     end type
 
     !> Interop mirror of C `mio_select_opts`. Field order/types are ABI; the
@@ -1343,7 +1472,8 @@ module meshioplusplus
         type(c_ptr) :: provider = c_null_ptr
         !> Non-zero: optimize_volume on each region afterwards (was reserved).
         integer(c_int32_t) :: post_optimize = 0
-        integer(c_int32_t) :: reserved32 = 0
+        !> Non-zero: refuse a result whose boundary triangles were divided (was reserved).
+        integer(c_int32_t) :: strict_boundary = 0
         integer(c_int64_t) :: reserved(2) = 0
     end type
 
@@ -1364,7 +1494,11 @@ module meshioplusplus
         integer(c_int32_t) :: backend = 0
         !> The name of the backend that ran (static C string; was reserved).
         type(c_ptr) :: backend_name = c_null_ptr
-        integer(c_int64_t) :: reserved(5) = 0
+        !> ABI 50: points added on the surface, and whether triangles were divided there.
+        integer(c_int64_t) :: num_boundary_points_added = 0
+        integer(c_int32_t) :: boundary_subdivided = 0
+        integer(c_int32_t) :: reserved32 = 0
+        integer(c_int64_t) :: reserved(3) = 0
     end type
 
     !> Interop mirror of C `mio_remesh_quads_opts` (80 bytes; roadmap 7.7.3).
@@ -2685,7 +2819,10 @@ module meshioplusplus
         integer(c_int32_t) :: post_adapt = 0
         !> c_loc of a mio_adapt_volume_opts_t, or c_null_ptr for its defaults.
         type(c_ptr) :: adapt = c_null_ptr
-        integer(c_int64_t) :: reserved(3) = 0
+        !> ABI 50: grids tried again for a bad hexahedron, and the octree's balance.
+        integer(c_int32_t) :: hex_retries = 4
+        integer(c_int32_t) :: hex_balance = 0
+        integer(c_int64_t) :: reserved(2) = 0
     end type
 
     !> What `m%octree_mesh` reports: an interop mirror of C
@@ -2743,7 +2880,8 @@ module meshioplusplus
         integer(c_int64_t) :: num_split = 0
         integer(c_int64_t) :: num_slivers = 0
         integer(c_int64_t) :: num_untangled = 0
-        integer(c_int64_t) :: reserved(4) = 0
+        integer(c_int64_t) :: num_hex_retries = 0
+        integer(c_int64_t) :: reserved(3) = 0
     end type
 
     !> Interop mirror of C `mio_compute_sdf_opts`. Same ABI rules as above. For
@@ -3112,7 +3250,10 @@ module meshioplusplus
         integer(c_int64_t) :: max_cells = 20000000
         integer(c_int64_t) :: max_tets = 20000000
         real(c_double) :: warp_fraction = 0.35_c_double
-        integer(c_int64_t) :: reserved(6) = 0
+        !> ABI 50: 0 stuffing, 1 cut (the output of v21.3.0 and before).
+        integer(c_int32_t) :: method = 0
+        integer(c_int32_t) :: reserved32 = 0
+        integer(c_int64_t) :: reserved(5) = 0
         type(mio_sdf_opts_t) :: distance
     end type
 
@@ -3123,7 +3264,10 @@ module meshioplusplus
         integer(c_int64_t) :: num_vertices_warped = 0
         integer(c_int64_t) :: num_tets_rejected = 0
         integer(c_int64_t) :: num_non_manifold_edges = 0
-        integer(c_int64_t) :: reserved(4) = 0
+        integer(c_int64_t) :: num_warp_refused = 0
+        real(c_double) :: min_dihedral = 0.0_c_double
+        real(c_double) :: max_dihedral = 0.0_c_double
+        integer(c_int64_t) :: reserved(1) = 0
     end type
 
     !> Interop mirror of C `mio_xdmf_series_opts`. Field order and types are ABI
@@ -3302,6 +3446,7 @@ module meshioplusplus
         procedure :: smooth => mesh_smooth
         procedure :: optimize_volume => mesh_optimize_volume
         procedure :: adapt_volume => mesh_adapt_volume
+        procedure :: adapt_surface => mesh_adapt_surface
         procedure :: crop_bbox => mesh_crop_bbox
         procedure :: crop_plane => mesh_crop_plane
         procedure :: crop_predicate => mesh_crop_predicate
@@ -3367,6 +3512,7 @@ module meshioplusplus
         procedure :: prepare_metric => mesh_prepare_metric
         procedure :: convex_hull => mesh_convex_hull
         procedure :: delaunay_2d => mesh_delaunay_2d
+        procedure :: delaunay_3d => mesh_delaunay_3d
         procedure :: remesh_volume => mesh_remesh_volume
         procedure :: split => mesh_split
         procedure :: convert_cells => mesh_convert_cells
@@ -4511,6 +4657,21 @@ module meshioplusplus
             type(mio_adapt_volume_opts_t), intent(out) :: opts
         end subroutine
 
+        subroutine c_mio_adapt_surface_opts_init(opts) &
+                bind(c, name="mio_adapt_surface_opts_init")
+            import :: mio_adapt_surface_opts_t
+            type(mio_adapt_surface_opts_t), intent(out) :: opts
+        end subroutine
+
+        function c_mio_adapt_surface(h, opts, report) &
+                bind(c, name="mio_adapt_surface") result(r)
+            import :: c_ptr, mio_adapt_surface_opts_t, mio_adapt_surface_report_t
+            type(c_ptr), value :: h
+            type(mio_adapt_surface_opts_t), intent(in) :: opts
+            type(mio_adapt_surface_report_t), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
         function c_mio_adapt_volume(h, opts, report) &
                 bind(c, name="mio_adapt_volume") result(r)
             import :: c_ptr, mio_adapt_volume_opts_t, mio_adapt_volume_report_t
@@ -4568,14 +4729,16 @@ module meshioplusplus
             type(c_ptr) :: r
         end function
 
-        function c_mio_isosurface(h, array_name, isovalues, n_isovalues, component, &
-                                  record_parent_ids) &
-                bind(c, name="mio_isosurface") result(r)
-            import :: c_ptr, c_int, c_double, c_char
+        function c_mio_isosurface_ex(h, array_name, isovalues, n_isovalues, component, &
+                                     record_parent_ids, method, gradient) &
+                bind(c, name="mio_isosurface_ex") result(r)
+            import :: c_ptr, c_int, c_int32_t, c_double, c_char
             type(c_ptr), value :: h
             character(kind=c_char), dimension(*), intent(in) :: array_name
             real(c_double), intent(in) :: isovalues(*)
             integer(c_int), value :: n_isovalues, component, record_parent_ids
+            integer(c_int32_t), value :: method
+            character(kind=c_char), dimension(*), intent(in) :: gradient
             type(c_ptr) :: r
         end function
 
@@ -5685,11 +5848,25 @@ module meshioplusplus
             type(c_ptr) :: r
         end function
 
-        function c_mio_delaunay_2d(h, num_triangles, num_duplicates, num_boundary) &
-                bind(c, name="mio_delaunay_2d") result(r)
-            import :: c_ptr, c_int64_t
+        subroutine c_mio_delaunay_2d_opts_init(opts) bind(c, name="mio_delaunay_2d_opts_init")
+            import :: mio_delaunay_2d_opts_t
+            type(mio_delaunay_2d_opts_t), intent(out) :: opts
+        end subroutine
+
+        function c_mio_delaunay_2d_ex(h, opts, report) &
+                bind(c, name="mio_delaunay_2d_ex") result(r)
+            import :: c_ptr, mio_delaunay_2d_opts_t, mio_delaunay_2d_report_t
             type(c_ptr), value :: h
-            integer(c_int64_t), intent(out) :: num_triangles, num_duplicates, num_boundary
+            type(mio_delaunay_2d_opts_t), intent(in) :: opts
+            type(mio_delaunay_2d_report_t), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_delaunay_3d(h, alpha, report) bind(c, name="mio_delaunay_3d") result(r)
+            import :: c_ptr, c_double, mio_delaunay_3d_report_t
+            type(c_ptr), value :: h
+            real(c_double), value :: alpha
+            type(mio_delaunay_3d_report_t), intent(out) :: report
             type(c_ptr) :: r
         end function
 
@@ -10275,7 +10452,8 @@ contains
                                   min_quality_after, stat, errmsg, objective, max_ring_size, &
                                   num_edge_removals, num_multi_face_removals, &
                                   num_worst_smoothed, min_dihedral_before, &
-                                  min_dihedral_after) result(out)
+                                  min_dihedral_after, insert_vertices, reconnect, &
+                                  improve_below, num_inserted, num_reconnected) result(out)
         class(mio_mesh), intent(in) :: self
         integer, intent(in), optional :: max_iterations
         logical, intent(in), optional :: relocate, flip, preserve_boundary
@@ -10290,6 +10468,9 @@ contains
         integer(int64), intent(out), optional :: num_edge_removals, num_multi_face_removals, &
                                                  num_worst_smoothed
         real(real64), intent(out), optional :: min_dihedral_before, min_dihedral_after
+        logical, intent(in), optional :: insert_vertices, reconnect
+        real(real64), intent(in), optional :: improve_below
+        integer(int64), intent(out), optional :: num_inserted, num_reconnected
         type(mio_mesh) :: out
         type(mio_optimize_volume_opts_t) :: opts
         type(mio_optimize_volume_report_t) :: rep
@@ -10322,6 +10503,10 @@ contains
             end select
         end if
         if (present(max_ring_size)) opts%max_ring_size = int(max_ring_size, c_int32_t)
+        if (present(insert_vertices)) &
+            opts%insert_vertices = merge(1_c_int32_t, 0_c_int32_t, insert_vertices)
+        if (present(reconnect)) opts%reconnect = merge(1_c_int32_t, 0_c_int32_t, reconnect)
+        if (present(improve_below)) opts%improve_below = real(improve_below, c_double)
         out%handle = c_mio_optimize_volume_ex(self%handle, opts, rep)
         if (.not. c_associated(out%handle)) then
             call handle_failure('optimize_volume', mio_error_message(), stat, errmsg)
@@ -10341,6 +10526,8 @@ contains
         if (present(min_dihedral_before)) &
             min_dihedral_before = real(rep%min_dihedral_before, real64)
         if (present(min_dihedral_after)) min_dihedral_after = real(rep%min_dihedral_after, real64)
+        if (present(num_inserted)) num_inserted = int(rep%num_inserted, int64)
+        if (present(num_reconnected)) num_reconnected = int(rep%num_reconnected, int64)
         call clear_status(stat, errmsg)
     end function
 
@@ -10354,7 +10541,8 @@ contains
     function mesh_adapt_volume(self, hmin, hmax, hgrad, hausd, hausd_relative, &
                                preserve_boundary, preserve_features, quality_metric, &
                                quality_min, max_iterations, collapse, split, swap, smooth, &
-                               report, stat, errmsg, boundary_sizing) result(out)
+                               report, stat, errmsg, boundary_sizing, insert_vertices, &
+                               reconnect, improve_below) result(out)
         class(mio_mesh), intent(in) :: self
         real(real64), intent(in), optional :: hmin, hmax, hgrad, hausd, quality_min
         logical, intent(in), optional :: hausd_relative, preserve_boundary, preserve_features
@@ -10365,6 +10553,8 @@ contains
         character(*), intent(in), optional :: boundary_sizing
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
+        logical, intent(in), optional :: insert_vertices, reconnect
+        real(real64), intent(in), optional :: improve_below
         type(mio_mesh) :: out
         type(mio_adapt_volume_opts_t) :: opts
         type(mio_adapt_volume_report_t) :: rep
@@ -10415,9 +10605,91 @@ contains
                 return
             end select
         end if
+        if (present(insert_vertices)) &
+            opts%insert_vertices = merge(1_c_int32_t, 0_c_int32_t, insert_vertices)
+        if (present(reconnect)) opts%reconnect = merge(1_c_int32_t, 0_c_int32_t, reconnect)
+        if (present(improve_below)) opts%improve_below = real(improve_below, c_double)
         out%handle = c_mio_adapt_volume(self%handle, opts, rep)
         if (.not. c_associated(out%handle)) then
             call handle_failure('adapt_volume', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Remesh a surface (triangles, quadrilaterals or polygons in, triangles
+    !> out) to a graded size field while staying within `hausd` of it: collapse,
+    !> split, swap and smooth, keeping corners, ridges, materials, regions and
+    !> the rim. `sizing` is 'geometry' (default) or 'input'. Every option is
+    !> optional (the defaults of `mio_adapt_surface_opts_init`); `report`
+    !> receives every count. `frozen` and the material arrays are on the C, C++
+    !> and Python APIs. See doc/adapt_surface.md.
+    function mesh_adapt_surface(self, hmin, hmax, hgrad, hausd, hausd_relative, size_array, &
+                                sizing, min_angle, feature_angle, corner_angle, &
+                                max_normal_deviation, preserve_boundary, preserve_features, &
+                                max_iterations, collapse, split, swap, smooth, report, stat, &
+                                errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        real(real64), intent(in), optional :: hmin, hmax, hgrad, hausd, min_angle
+        real(real64), intent(in), optional :: feature_angle, corner_angle, max_normal_deviation
+        character(*), intent(in), optional :: size_array, sizing
+        logical, intent(in), optional :: hausd_relative, preserve_boundary, preserve_features
+        integer, intent(in), optional :: max_iterations
+        logical, intent(in), optional :: collapse, split, swap, smooth
+        type(mio_adapt_surface_report_t), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_adapt_surface_opts_t) :: opts
+        type(mio_adapt_surface_report_t) :: rep
+        character(kind=c_char, len=:), allocatable, target :: sname
+        if (c_sizeof(opts) /= 208_c_size_t .or. c_sizeof(rep) /= 352_c_size_t) then
+            write (error_unit, '(a)') 'meshio++: adapt_surface layout mismatch'
+            error stop 1
+        end if
+        call c_mio_adapt_surface_opts_init(opts)
+        if (present(hmin)) opts%hmin = real(hmin, c_double)
+        if (present(hmax)) opts%hmax = real(hmax, c_double)
+        if (present(hgrad)) opts%hgrad = real(hgrad, c_double)
+        if (present(hausd)) opts%hausd = real(hausd, c_double)
+        if (present(min_angle)) opts%min_angle = real(min_angle, c_double)
+        if (present(feature_angle)) opts%feature_angle = real(feature_angle, c_double)
+        if (present(corner_angle)) opts%corner_angle = real(corner_angle, c_double)
+        if (present(max_normal_deviation)) &
+            opts%max_normal_deviation = real(max_normal_deviation, c_double)
+        if (present(hausd_relative)) &
+            opts%hausd_relative = merge(1_c_int32_t, 0_c_int32_t, hausd_relative)
+        if (present(preserve_boundary)) &
+            opts%preserve_boundary = merge(1_c_int32_t, 0_c_int32_t, preserve_boundary)
+        if (present(preserve_features)) &
+            opts%preserve_features = merge(1_c_int32_t, 0_c_int32_t, preserve_features)
+        if (present(collapse)) &
+            opts%collapse = merge(1_c_int32_t, 0_c_int32_t, collapse)
+        if (present(split)) &
+            opts%split = merge(1_c_int32_t, 0_c_int32_t, split)
+        if (present(swap)) &
+            opts%swap = merge(1_c_int32_t, 0_c_int32_t, swap)
+        if (present(smooth)) &
+            opts%smooth = merge(1_c_int32_t, 0_c_int32_t, smooth)
+        if (present(max_iterations)) opts%max_iterations = int(max_iterations, c_int32_t)
+        if (present(size_array)) then
+            sname = c_str(size_array)
+            opts%size_array = c_loc(sname(1:1))
+        end if
+        if (present(sizing)) then
+            select case (trim(sizing))
+            case ('', 'geometry'); opts%sizing = 0
+            case ('input'); opts%sizing = 1
+            case default
+                call handle_failure('adapt_surface', "sizing must be 'geometry' or 'input'", &
+                                    stat, errmsg)
+                return
+            end select
+        end if
+        out%handle = c_mio_adapt_surface(self%handle, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('adapt_surface', mio_error_message(), stat, errmsg)
             return
         end if
         if (present(report)) report = rep
@@ -11308,7 +11580,7 @@ contains
     !> negative meaning the row magnitude. `record_parent_ids` (default .false.)
     !> attaches an iso:parent_cell cell_data array.
     function mesh_isosurface(self, array, isovalues, component, record_parent_ids, &
-                             stat, errmsg) result(out)
+                             stat, errmsg, method, gradient) result(out)
         class(mio_mesh), intent(in) :: self
         character(*), intent(in) :: array
         real(real64), intent(in) :: isovalues(:)
@@ -11316,17 +11588,31 @@ contains
         logical, intent(in), optional :: record_parent_ids
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
+        character(*), intent(in), optional :: method, gradient
         type(mio_mesh) :: out
         integer(c_int) :: ccomp, crec
+        integer(c_int32_t) :: cmethod
+        character(kind=c_char, len=:), allocatable :: cgrad
         ccomp = -1_c_int
         if (present(component)) ccomp = int(component, c_int)
         crec = 0
         if (present(record_parent_ids)) then
             if (record_parent_ids) crec = 1
         end if
-        out%handle = c_mio_isosurface(self%handle, c_str(array), &
-                                      real(isovalues, c_double), &
-                                      int(size(isovalues), c_int), ccomp, crec)
+        cmethod = 0
+        if (present(method)) then
+            select case (trim(method))
+            case ('', 'tetra'); cmethod = 0
+            case ('dual'); cmethod = 1
+            case default
+                call handle_failure('isosurface', "method must be 'tetra' or 'dual'", stat, errmsg)
+                return
+            end select
+        end if
+        cgrad = c_str('')
+        if (present(gradient)) cgrad = c_str(gradient)
+        out%handle = c_mio_isosurface_ex(self%handle, c_str(array), real(isovalues, c_double), &
+                                         int(size(isovalues), c_int), ccomp, crec, cmethod, cgrad)
         if (.not. c_associated(out%handle)) then
             call handle_failure('isosurface', mio_error_message(), stat, errmsg)
             return
@@ -15141,24 +15427,73 @@ contains
     !> The Delaunay triangulation of the mesh's points in the x, y plane: every
     !> point kept (with its z and point data), one counter-clockwise `triangle`
     !> block; a point coinciding in x, y with an earlier one is in no triangle.
-    !> See doc/hull.md.
+    !> `constraints` keeps the mesh's `line` cells as edges; `alpha` drops the
+    !> triangles whose circumradius exceeds it; `max_size` and `min_angle` (up
+    !> to 60 degrees) add points, at most `max_points` of them. `report`
+    !> receives every count. See doc/hull.md.
     function mesh_delaunay_2d(self, num_triangles, num_duplicates, num_boundary, stat, &
-                              errmsg) result(out)
+                              errmsg, max_size, min_angle, alpha, constraints, max_points, &
+                              report) result(out)
         class(mio_mesh), intent(in) :: self
         integer(int64), intent(out), optional :: num_triangles, num_duplicates, num_boundary
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
+        real(real64), intent(in), optional :: max_size, min_angle, alpha
+        logical, intent(in), optional :: constraints
+        integer(int64), intent(in), optional :: max_points
+        type(mio_delaunay_2d_report_t), intent(out), optional :: report
         type(mio_mesh) :: out
-        integer(c_int64_t) :: nt, nd, nb
+        type(mio_delaunay_2d_opts_t) :: opts
+        type(mio_delaunay_2d_report_t) :: rep
 
-        out%handle = c_mio_delaunay_2d(self%handle, nt, nd, nb)
+        if (c_sizeof(opts) /= 72_c_size_t .or. c_sizeof(rep) /= 128_c_size_t) then
+            write (error_unit, '(a)') 'meshio++: delaunay_2d layout mismatch'
+            error stop 1
+        end if
+        call c_mio_delaunay_2d_opts_init(opts)
+        if (present(max_size)) opts%max_size = real(max_size, c_double)
+        if (present(min_angle)) opts%min_angle = real(min_angle, c_double)
+        if (present(alpha)) opts%alpha = real(alpha, c_double)
+        if (present(constraints)) opts%constraints = merge(1_c_int32_t, 0_c_int32_t, constraints)
+        if (present(max_points)) opts%max_points = int(max_points, c_int64_t)
+        out%handle = c_mio_delaunay_2d_ex(self%handle, opts, rep)
         if (.not. c_associated(out%handle)) then
             call handle_failure('delaunay_2d', mio_error_message(), stat, errmsg)
             return
         end if
-        if (present(num_triangles)) num_triangles = int(nt, int64)
-        if (present(num_duplicates)) num_duplicates = int(nd, int64)
-        if (present(num_boundary)) num_boundary = int(nb, int64)
+        if (present(num_triangles)) num_triangles = int(rep%num_triangles, int64)
+        if (present(num_duplicates)) num_duplicates = int(rep%num_duplicates, int64)
+        if (present(num_boundary)) num_boundary = int(rep%num_boundary, int64)
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> The Delaunay tetrahedra of the mesh's points: every point kept (with its
+    !> point data), one `tetra` block; `alpha` drops the tetrahedra whose
+    !> circumradius exceeds it (absent or 0: keep all, the convex hull). `report`
+    !> receives every count. See doc/hull.md.
+    function mesh_delaunay_3d(self, alpha, report, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        real(real64), intent(in), optional :: alpha
+        type(mio_delaunay_3d_report_t), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_delaunay_3d_report_t) :: rep
+        real(c_double) :: calpha
+
+        if (c_sizeof(rep) /= 128_c_size_t) then
+            write (error_unit, '(a)') 'meshio++: delaunay_3d layout mismatch'
+            error stop 1
+        end if
+        calpha = 0.0_c_double
+        if (present(alpha)) calpha = real(alpha, c_double)
+        out%handle = c_mio_delaunay_3d(self%handle, calpha, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('delaunay_3d', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
         call clear_status(stat, errmsg)
     end function
 
@@ -15509,7 +15844,8 @@ contains
     function mesh_remesh_volume(self, resolution, cell_size, bounds, padding, &
                                 padding_relative, max_cells, max_tets, warp_fraction, sign, &
                                 watertight_check, num_vertices_warped, num_tets_rejected, &
-                                num_non_manifold_edges, quality, stat, errmsg) result(out)
+                                num_non_manifold_edges, quality, stat, errmsg, method, &
+                                num_warp_refused, min_dihedral, max_dihedral) result(out)
         class(mio_mesh), intent(in) :: self
         integer, intent(in), optional :: resolution(3)
         real(real64), intent(in), optional :: cell_size, bounds(6)
@@ -15521,6 +15857,9 @@ contains
         type(mio_surface_quality), intent(out), optional :: quality
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
+        character(*), intent(in), optional :: method
+        integer(int64), intent(out), optional :: num_warp_refused
+        real(real64), intent(out), optional :: min_dihedral, max_dihedral
         type(mio_mesh) :: out
         type(c_ptr) :: res
         type(mio_remesh_volume_opts_t) :: opts
@@ -15546,6 +15885,16 @@ contains
         if (present(max_cells)) opts%max_cells = int(max_cells, c_int64_t)
         if (present(max_tets)) opts%max_tets = int(max_tets, c_int64_t)
         if (present(warp_fraction)) opts%warp_fraction = real(warp_fraction, c_double)
+        if (present(method)) then
+            select case (trim(method))
+            case ('', 'stuffing'); opts%method = 0
+            case ('cut'); opts%method = 1
+            case default
+                call handle_failure('remesh_volume', "method must be 'stuffing' or 'cut'", &
+                                    stat, errmsg)
+                return
+            end select
+        end if
         if (present(sign)) then
             code = sdf_sign_code(sign)
             if (code < 0) then
@@ -15579,6 +15928,9 @@ contains
         if (present(num_non_manifold_edges)) &
             num_non_manifold_edges = int(report%num_non_manifold_edges, int64)
         if (present(quality)) quality = report%input_quality
+        if (present(num_warp_refused)) num_warp_refused = int(report%num_warp_refused, int64)
+        if (present(min_dihedral)) min_dihedral = real(report%min_dihedral, real64)
+        if (present(max_dihedral)) max_dihedral = real(report%max_dihedral, real64)
         call clear_status(stat, errmsg)
     end function
 
@@ -17048,8 +17400,8 @@ contains
                               attach_quality, pillow, hex_grading, untangle_iterations, &
                               max_cells, max_tets, volume_fix, zero_volume_factor, cap_flatness, &
                               crossing_margin, crossing_gap, report, warnings, &
-                              leaves_per_level, stage_names, stage_seconds, stat, errmsg) &
-                              result(out)
+                              leaves_per_level, stage_names, stage_seconds, stat, errmsg, &
+                              hex_retries, hex_balance) result(out)
         class(mio_mesh), intent(in) :: self
         character(*), intent(in), optional :: output, skin_grading, conformity, fill
         character(*), intent(in), optional :: hex_grading
@@ -17074,6 +17426,8 @@ contains
         real(real64), allocatable, intent(out), optional :: stage_seconds(:)
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
+        integer, intent(in), optional :: hex_retries
+        character(*), intent(in), optional :: hex_balance
         type(mio_mesh) :: out
         type(mio_octree_mesh_opts_t) :: opts
         type(mio_octree_mesh_report) :: crep
@@ -17129,6 +17483,17 @@ contains
                 return
             end select
         end if
+        if (present(hex_balance)) then
+            select case (trim(hex_balance))
+            case ('', 'strong'); opts%hex_balance = 0
+            case ('weak'); opts%hex_balance = 1
+            case default
+                call handle_failure('octree_mesh', 'unknown hex balance '//trim(hex_balance), &
+                                    stat, errmsg)
+                return
+            end select
+        end if
+        if (present(hex_retries)) opts%hex_retries = int(hex_retries, c_int32_t)
         if (present(fill)) then
             select case (trim(fill))
             case ('all'); opts%fill = 0
@@ -21690,7 +22055,8 @@ contains
     !> 'netgen' without Netgen
     !> (`mio_has_netgen()` is false) fails naming MESHIOPLUSPLUS_WITH_NETGEN.
     function mio_tetrahedralize(mesh, max_size, max_volume, grading, optimize_steps, max_cells, &
-                                face_array, backend, report, stat, errmsg, post_optimize) result(out)
+                                face_array, backend, report, stat, errmsg, post_optimize, &
+                                strict_boundary) result(out)
         type(mio_mesh), intent(in) :: mesh
         real(real64), intent(in), optional :: max_size, max_volume, grading
         integer, intent(in), optional :: optimize_steps
@@ -21699,7 +22065,7 @@ contains
         type(mio_tetrahedralize_report), intent(out), optional :: report
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
-        logical, intent(in), optional :: post_optimize
+        logical, intent(in), optional :: post_optimize, strict_boundary
         type(mio_mesh) :: out
         type(mio_tetrahedralize_opts_t) :: opts
         type(mio_tetrahedralize_report) :: rep
@@ -21716,6 +22082,9 @@ contains
         if (present(max_cells)) opts%max_cells = int(max_cells, c_int64_t)
         if (present(post_optimize)) then
             if (post_optimize) opts%post_optimize = 1
+        end if
+        if (present(strict_boundary)) then
+            if (strict_boundary) opts%strict_boundary = 1
         end if
         if (present(face_array)) then
             fname = c_str(face_array)

@@ -263,6 +263,9 @@ static meshioplusplus::OctreeMeshOptions capi_octree_mesh_options(
     options.mCrossingMargin = rOpts.crossing_margin;
     options.mCrossingGap = rOpts.crossing_gap;
     options.mPostAdapt = rOpts.post_adapt != 0;
+    options.mHexRetries = rOpts.hex_retries;
+    options.mHexBalance = capi_checked_enum<meshioplusplus::OctreeMeshHexBalance>(
+        rOpts.hex_balance, MIO_OCTREE_MESH_BALANCE_WEAK, "octree_mesh", "hex balance");
     if (rOpts.adapt)
         options.mAdapt = capi_adapt_volume_options(nullptr, rOpts.adapt);
     return options;
@@ -418,6 +421,8 @@ void mio_octree_mesh_opts_init(mio_octree_mesh_opts* opts) {
     opts->cap_flatness = d.mCapFlatness;
     opts->crossing_margin = d.mCrossingMargin;
     opts->crossing_gap = d.mCrossingGap;
+    opts->hex_retries = static_cast<std::int32_t>(d.mHexRetries);
+    opts->hex_balance = static_cast<std::int32_t>(d.mHexBalance);
 }
 
 void mio_compute_sdf_opts_init(mio_compute_sdf_opts* opts) {
@@ -486,8 +491,10 @@ mio_mesh* mio_remesh_volume_ex(const mio_mesh* mesh, const mio_remesh_volume_opt
             throw meshioplusplus::ReadError(
                 "meshio++: remesh_volume: options are NULL, but exactly one of resolution and "
                 "cell_size must be given");
+        const auto method = capi_checked_enum<meshioplusplus::RemeshVolumeMethod>(
+            opts->method, MIO_REMESH_VOLUME_CUT, "remesh_volume", "method");
         meshioplusplus::RemeshVolumeResult r =
-            meshioplusplus::remesh_volume(mesh->mMesh, capi_remesh_volume_options(*opts));
+            meshioplusplus::remesh_volume(mesh->mMesh, capi_remesh_volume_options(*opts), method);
         if (report) {
             *report = mio_remesh_volume_report{};
             capi_fill_quality(r.mQuality, &report->input_quality);
@@ -495,6 +502,9 @@ mio_mesh* mio_remesh_volume_ex(const mio_mesh* mesh, const mio_remesh_volume_opt
             report->num_vertices_warped = r.mNumVerticesWarped;
             report->num_tets_rejected = r.mNumTetsRejected;
             report->num_non_manifold_edges = r.mNumNonManifoldEdges;
+            report->num_warp_refused = r.mNumWarpRefused;
+            report->min_dihedral = r.mMinDihedral;
+            report->max_dihedral = r.mMaxDihedral;
         }
         return new mio_mesh{std::move(r.mMesh)};
     });
@@ -1095,6 +1105,7 @@ mio_mesh* mio_octree_mesh(const mio_mesh* mesh, const mio_octree_mesh_opts* opts
             report->num_split = r.mNumSplit;
             report->num_slivers = r.mNumSlivers;
             report->num_untangled = r.mNumUntangled;
+            report->num_hex_retries = r.mNumHexRetries;
             report->num_warnings = static_cast<std::int64_t>(r.mWarnings.size());
         }
         return new mio_mesh{std::move(r.mMesh)};
