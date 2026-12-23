@@ -514,7 +514,7 @@ static_assert(offsetof(meshioplusplus::DeviationOptions, mRegister) == 73,
 MIO_ABI_LAYOUT(meshioplusplus::OctreeOptions, 304, 8);
 // ABI 36: `mHexGrading` (roadmap 3.1.4.3) in the padding after `mPillow`.
 // ABI 45: `mPostAdapt` and `mAdapt` (an AdaptVolumeOptions) appended, 376 -> 576.
-MIO_ABI_LAYOUT(meshioplusplus::OctreeMeshOptions, 576, 8);
+MIO_ABI_LAYOUT(meshioplusplus::OctreeMeshOptions, 592, 8);
 static_assert(offsetof(meshioplusplus::OctreeMeshOptions, mHexGrading) == 308,
               "OctreeMeshOptions::mHexGrading moved");
 static_assert(offsetof(meshioplusplus::OctreeMeshOptions, mPostAdapt) == 376,

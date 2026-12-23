@@ -889,6 +889,42 @@ TEST(OctreeMeshHex, ACappedCylindersHexahedraKeepAFifth) {
     }
 }
 
+// Sizes at which the first mesh of the cylinder has corners near or below zero:
+// held by the grid's connectivity, so no fit repairs them. Shifted by half a
+// cell (uniform) or refined around them (graded), every corner keeps a fifth.
+TEST(OctreeMeshHex, AnotherGridRepairsWhatNoFitDoes) {
+    const mio::Mesh skin = analytic::capped_cylinder(0.5, 2.0, 6, 48);
+    struct Case {
+        mio::OctreeMeshHexGrading mGrading;
+        double mSize;
+    };
+    std::int64_t retried = 0;
+    for (const Case& c : {Case{mio::OctreeMeshHexGrading::Uniform, 0.035},
+                          Case{mio::OctreeMeshHexGrading::Uniform, 0.036},
+                          Case{mio::OctreeMeshHexGrading::Graded, 0.036},
+                          Case{mio::OctreeMeshHexGrading::Graded, 0.034},
+                          Case{mio::OctreeMeshHexGrading::Graded, 0.060}}) {
+        auto o = om_hex(0.0);
+        o.mMinSize = c.mSize;
+        o.mHexGrading = c.mGrading;
+        const auto r = mio::octree_mesh(skin, o);
+        const OmHexCheck check = om_check_hexes(r.mMesh);
+        EXPECT_GE(check.mMinScaledJacobian, 0.2) << c.mSize;
+        EXPECT_EQ(r.mNumInverted, 0);
+        EXPECT_LT(r.mHausdorffToSkin, 0.01);
+        EXPECT_TRUE(r.mWarnings.empty());
+        retried += r.mNumHexRetries;
+        if (r.mNumHexRetries > 0) {
+            o.mHexRetries = 0;
+            const auto once = mio::octree_mesh(skin, o);
+            EXPECT_EQ(once.mNumHexRetries, 0);
+            EXPECT_LT(once.mMinScaledJacobian, 0.2);
+            EXPECT_FALSE(once.mWarnings.empty());
+        }
+    }
+    EXPECT_GT(retried, 1);
+}
+
 // Features off (feature_angle 0, or preserve_features false): near a box's
 // edges and corners a graded boundary node is about as near two or three
 // faces, and its closest point put a face's pillow copies on the side face,

@@ -93,6 +93,8 @@ void octm_check_options(const OctreeMeshOptions& rO) {
         octm_fail("fit_iterations must not be negative");
     if (rO.mUntangleIterations < 0)
         octm_fail("untangle_iterations must not be negative");
+    if (rO.mHexRetries < 0)
+        octm_fail("hex_retries must not be negative");
     if (rO.mMaxCells < 1 || rO.mMaxTets < 1)
         octm_fail("max_cells and max_tets must be positive");
     if (!finite_nonneg(rO.mZeroVolumeFactor) || !finite_nonneg(rO.mCapFlatness) ||
@@ -219,7 +221,8 @@ void octm_prepare(const Mesh& rMesh, const OctreeMeshOptions& rO, detail::Octree
                                 std::move(rS.mOctree.mCand));
     }
     std::vector<std::int64_t> origin;
-    linear_octree_balance(rS.mOctree.mTree, OctreeAdjacency::Full, rO.mMaxCells, &origin);
+    linear_octree_balance(rS.mOctree.mTree, detail::octree_mesh_adjacency(rO), rO.mMaxCells,
+                          &origin);
     octree_adaptive_refresh(rS.mOctree, rS.mFrame, rS.mField.mPrims, origin,
                             std::move(rS.mOctree.mCand));
     rResult.mOrigin = rS.mFrame.mOrigin;
@@ -444,6 +447,14 @@ void OctreeMeshClock::Lap(OctreeMeshResult& rResult, const char* pStage) {
 void octree_mesh_warn(OctreeMeshResult& rResult, const std::string& rMessage) {
     log::warn("{}", rMessage);
     rResult.mWarnings.push_back(rMessage);
+}
+
+OctreeAdjacency octree_mesh_adjacency(const OctreeMeshOptions& rOptions) {
+    return rOptions.mOutput == OctreeMeshOutput::Hexa &&
+                   rOptions.mHexGrading == OctreeMeshHexGrading::Graded &&
+                   rOptions.mHexBalance == OctreeMeshHexBalance::Weak
+               ? OctreeAdjacency::Face
+               : OctreeAdjacency::Full;
 }
 
 void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions) {
@@ -699,6 +710,14 @@ OctreeMeshHexGrading octree_mesh_hex_grading_from_name(const std::string& rName)
     if (rName == "graded")
         return OctreeMeshHexGrading::Graded;
     octm_fail("unknown hex_grading '" + rName + "' (expected 'uniform' or 'graded')");
+}
+
+OctreeMeshHexBalance octree_mesh_hex_balance_from_name(const std::string& rName) {
+    if (rName == "strong")
+        return OctreeMeshHexBalance::Strong;
+    if (rName == "weak")
+        return OctreeMeshHexBalance::Weak;
+    octm_fail("unknown hex_balance '" + rName + "' (expected 'strong' or 'weak')");
 }
 
 OctreeMeshFill octree_mesh_fill_from_name(const std::string& rName) {

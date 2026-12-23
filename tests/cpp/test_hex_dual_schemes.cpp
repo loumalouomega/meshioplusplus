@@ -151,6 +151,43 @@ TEST(HexDualSchemes, RandomTrees) {
     EXPECT_EQ(failed, 0) << first;
 }
 
+// Balanced across faces alone, the same trees refine less and need the five weak
+// schemes; every one of them conforms too.
+TEST(HexDualSchemes, WeaklyBalancedRandomTrees) {
+    std::array<std::int64_t, d::kNumHexTransitions> used{};
+    for (std::uint32_t seed = 1; seed <= 24; ++seed) {
+        std::mt19937 rng(seed);
+        const std::uint32_t one_in = seed % 2 == 0 ? 8 : 40;
+        d::LinearOctree t = hds_tree(
+            {{2, 2, 2}}, 5, 3, [&](double, double, double) { return rng() % one_in == 0; },
+            d::OctreeAdjacency::Face);
+        const d::HexDualMesh weak = hds_check(t, d::OctreeAdjacency::Face);
+        for (std::size_t k = 0; k < used.size(); ++k)
+            used[k] += weak.mNumSchemes[k];
+        d::linear_octree_pair(t, d::OctreeAdjacency::Full, 0);
+        EXPECT_LE(weak.mHexes.size(), d::hex_dual_mesh(t).mHexes.size()) << seed;
+    }
+    for (std::size_t k = 0; k < used.size(); ++k)
+        EXPECT_TRUE(used[k] > 0 || k == static_cast<std::size_t>(d::HexTransition::VertCenterWeak3))
+            << k;
+}
+
+// The rarest: a concave corner whose three edges are all cut again beyond it.
+TEST(HexDualSchemes, AWeakCornerCutThreeTimes) {
+    bool used = false;
+    for (std::uint32_t seed = 0; seed < 200 && !used; ++seed) {
+        std::mt19937 rng(seed);
+        const d::LinearOctree t = hds_tree(
+            {{2, 2, 2}}, 5, 3, [&](double, double, double) { return rng() % 10 == 0; },
+            d::OctreeAdjacency::Face);
+        const d::HexDualMesh dual = d::hex_dual_mesh(t, d::OctreeAdjacency::Face);
+        used = dual.mNumSchemes[static_cast<std::size_t>(d::HexTransition::VertCenterWeak3)] > 0;
+        if (used)
+            hds_check(t, d::OctreeAdjacency::Face);
+    }
+    EXPECT_TRUE(used);
+}
+
 TEST(HexDualSchemes, TheDualOfAShellIsFairWithoutFitting) {
     // Centroid duals of the schemes: the transition hexahedra's worst corner
     // stays above a quarter (0.283 here, 1 away from the transitions).

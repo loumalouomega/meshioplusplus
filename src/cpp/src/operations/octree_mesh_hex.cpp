@@ -241,6 +241,12 @@ OctmhFeatures octmh_snap(std::vector<Vec3>& rPoints,
     return rep;
 }
 
+// Keep a warning of one attempt; `octree_mesh_hexahedra` logs those of the
+// mesh it returns.
+void octmh_warn(OctreeMeshResult& rR, const std::string& rMessage) {
+    rR.mWarnings.push_back(rMessage);
+}
+
 // Per hexahedron of a grid, its winding number and its centre (for materials).
 struct OctmhCells {
     std::vector<double> mWinding;
@@ -249,9 +255,11 @@ struct OctmhCells {
 
 // The uniform grid: every cell at the skin's level, the kept ones made
 // manifold. @p rLevel gets each hexahedron's level, @p rSize each node's size.
+// The grid's planes lie @p rShift half cells below the octree's, with a cell
+// more on a shifted axis.
 void octmh_uniform(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMeshResult& rR,
-                   HexMesh& hm, std::vector<std::int64_t>& rLevel, std::vector<double>& rSize,
-                   OctmhCells& rCells) {
+                   const std::array<int, 3>& rShift, HexMesh& hm, std::vector<std::int64_t>& rLevel,
+                   std::vector<double>& rSize, OctmhCells& rCells) {
     const OctreeFrame& frame = rS.mFrame;
     // The grid: every cell at the skin's level.
     const double hs = rO.mSurfaceSize > 0.0 ? rO.mSurfaceSize : rS.mField.mSkinMinSize;
@@ -260,7 +268,7 @@ void octmh_uniform(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMeshR
     std::array<std::int64_t, 3> n{};
     double cells = 1.0;
     for (std::size_t k = 0; k < 3; ++k) {
-        n[k] = frame.mRoots[k] << level;
+        n[k] = (frame.mRoots[k] << level) + (rShift[k] != 0 ? 1 : 0);
         cells *= static_cast<double>(n[k]);
     }
     if (n[0] <= 0 || n[1] <= 0 || n[2] <= 0)
@@ -272,15 +280,18 @@ void octmh_uniform(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMeshR
             std::to_string(static_cast<std::int64_t>(cells)) + " cells, more than max_cells (" +
             std::to_string(rO.mMaxCells) + "); raise surface_size or max_cells");
     rR.mSurfaceLevel = level;
+    Vec3 origin = frame.mOrigin;
+    for (std::size_t k = 0; k < 3; ++k)
+        origin[k] -= 0.5 * h * rShift[k];
     const auto num = static_cast<std::size_t>(cells);
     std::vector<Vec3> centres(num);
     for (std::int64_t k = 0; k < n[2]; ++k)
         for (std::int64_t j = 0; j < n[1]; ++j)
             for (std::int64_t i = 0; i < n[0]; ++i)
                 centres[static_cast<std::size_t>((k * n[1] + j) * n[0] + i)] = {
-                    frame.mOrigin[0] + (static_cast<double>(i) + 0.5) * h,
-                    frame.mOrigin[1] + (static_cast<double>(j) + 0.5) * h,
-                    frame.mOrigin[2] + (static_cast<double>(k) + 0.5) * h};
+                    origin[0] + (static_cast<double>(i) + 0.5) * h,
+                    origin[1] + (static_cast<double>(j) + 0.5) * h,
+                    origin[2] + (static_cast<double>(k) + 0.5) * h};
     const std::vector<double> w = octree_mesh_winding(rS, centres, rO, rR);
     std::vector<std::uint8_t> kept(num, 0);
     for (std::size_t c = 0; c < num; ++c)
@@ -317,9 +328,9 @@ void octmh_uniform(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMeshR
                 if (r < 0)
                     continue;
                 r = static_cast<std::int64_t>(hm.mPoints.size());
-                hm.mPoints.push_back({frame.mOrigin[0] + static_cast<double>(i) * h,
-                                      frame.mOrigin[1] + static_cast<double>(j) * h,
-                                      frame.mOrigin[2] + static_cast<double>(k) * h});
+                hm.mPoints.push_back({origin[0] + static_cast<double>(i) * h,
+                                      origin[1] + static_cast<double>(j) * h,
+                                      origin[2] + static_cast<double>(k) * h});
             }
     for (std::int64_t c : hex_cell) {
         const std::int64_t i = c % n[0], j = (c / n[0]) % n[1], k = c / (n[0] * n[1]);
@@ -344,8 +355,9 @@ void octmh_graded(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMeshRe
                   OctmhCells& rCells) {
     const OctreeFrame& frame = rS.mFrame;
     LinearOctree tree = rS.mOctree.mTree;
-    linear_octree_pair(tree, OctreeAdjacency::Full, rO.mMaxCells);
-    const HexDualMesh dual = hex_dual_mesh(tree);
+    const OctreeAdjacency kind = octree_mesh_adjacency(rO);
+    linear_octree_pair(tree, kind, rO.mMaxCells);
+    const HexDualMesh dual = hex_dual_mesh(tree, kind);
     const double unit = frame.mRootSize / static_cast<double>(std::int64_t{1} << tree.mMaxLevel) /
                         static_cast<double>(kHexDualUnit);
     auto world = [&](double X, double Y, double Z) {
@@ -1149,7 +1161,26 @@ std::int32_t octmh_nest(const HexMesh& rMesh, std::vector<std::int32_t>& rMateri
 
 }  // namespace
 
-void octree_mesh_hexahedra(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMeshResult& rR) {
+namespace {
+
+// The corners of every hexahedron below a fifth.
+void octmh_bad_corners(const std::vector<Vec3>& rPoints,
+                       const std::vector<std::array<std::int64_t, 8>>& rHexes,
+                       std::vector<Vec3>& rBad) {
+    rBad.clear();
+    for (const auto& hex : rHexes)
+        if (hex_min_scaled_jacobian(rPoints, hex) < kOctmhFallbackBelow)
+            for (const std::int64_t v : hex)
+                rBad.push_back(rPoints[static_cast<std::size_t>(v)]);
+}
+
+// One mesh of the hexahedral output, on the octree of @p rS or a uniform grid
+// shifted by @p rShift half cells. @return its smallest corner scaled
+// Jacobian; the @p First compares the robust fit with the body-fitted one.
+// @p rBad gets the corners of every hexahedron below a fifth.
+double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMeshResult& rR,
+                     const std::array<int, 3>& rShift, bool First, std::vector<Vec3>& rBad) {
+    rBad.clear();
     octree_mesh_report_tree(rS.mOctree.mTree, rR);
     HexMesh hm;
     std::vector<std::int64_t> cell_level;
@@ -1158,7 +1189,7 @@ void octree_mesh_hexahedra(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Oct
     if (rO.mHexGrading == OctreeMeshHexGrading::Graded)
         octmh_graded(rS, rO, rR, hm, cell_level, size, cells);
     else
-        octmh_uniform(rS, rO, rR, hm, cell_level, size, cells);
+        octmh_uniform(rS, rO, rR, rShift, hm, cell_level, size, cells);
     const std::size_t num_grid = hm.mHexes.size();
 
     // Materials (cleaving): one per winding level the cells reach, nested and
@@ -1193,12 +1224,11 @@ void octree_mesh_hexahedra(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Oct
         }
         const std::int32_t empty = octmh_nest(hm, material, cells.mWinding, levels);
         if (empty > 0)
-            octree_mesh_warn(
-                rR,
-                std::string(kOctreeMeshPrefix) + std::to_string(empty) +
-                    " nested shells have no hexahedron between their "
-                    "interfaces; lower " +
-                    (rO.mHexGrading == OctreeMeshHexGrading::Graded ? "min_size" : "surface_size"));
+            octmh_warn(rR, std::string(kOctreeMeshPrefix) + std::to_string(empty) +
+                               " nested shells have no hexahedron between their "
+                               "interfaces; lower " +
+                               (rO.mHexGrading == OctreeMeshHexGrading::Graded ? "min_size"
+                                                                               : "surface_size"));
     }
     // Per hexahedron, whether it is a pillow cell (grows with the pillows).
     std::vector<std::uint8_t> is_pillow(num_grid, 0);
@@ -1332,8 +1362,13 @@ void octree_mesh_hexahedra(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Oct
         fit = octmh_fit(in, OctmhPlacement::BodyFitted);
     } else {
         fit = octmh_fit(in, OctmhPlacement::Robust);
-        if (fit.mWorst < kOctmhFallbackBelow && forced != "robust") {
+        if (First && fit.mWorst < kOctmhFallbackBelow && forced != "robust") {
             OctmhFit body = octmh_fit(in, OctmhPlacement::BodyFitted);
+            octmh_bad_corners(body.mPoints, hm.mHexes, rBad);
+            std::vector<Vec3> robust_bad;
+            octmh_bad_corners(fit.mPoints, hm.mHexes, robust_bad);
+            if (robust_bad.size() <= rBad.size())
+                rBad = std::move(robust_bad);
             log::debug("{}robust fit: smallest corner {}, body-fitted: {}", kOctreeMeshPrefix,
                        fit.mWorst, body.mWorst);
             if (body.mWorst > fit.mWorst) {
@@ -1357,38 +1392,38 @@ void octree_mesh_hexahedra(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Oct
         rR.mNumFeatureChainsMissed = f.mChainsMissed;
         rR.mNumFeatureMoves = f.mMoved;
         if (f.mCornersSnapped + fit.mShortCorners < f.mCorners)
-            octree_mesh_warn(
-                rR, std::string(kOctreeMeshPrefix) +
-                        std::to_string(f.mCorners - f.mCornersSnapped - fit.mShortCorners) +
-                        " of " + std::to_string(f.mCorners) + " feature corners not recovered");
+            octmh_warn(rR, std::string(kOctreeMeshPrefix) +
+                               std::to_string(f.mCorners - f.mCornersSnapped - fit.mShortCorners) +
+                               " of " + std::to_string(f.mCorners) +
+                               " feature corners not recovered");
         if (f.mChainsMissed > fit.mShortChains)
-            octree_mesh_warn(rR, std::string(kOctreeMeshPrefix) +
-                                     std::to_string(f.mChainsMissed - fit.mShortChains) + " of " +
-                                     std::to_string(f.mChains) + " feature chains not recovered");
+            octmh_warn(rR, std::string(kOctreeMeshPrefix) +
+                               std::to_string(f.mChainsMissed - fit.mShortChains) + " of " +
+                               std::to_string(f.mChains) + " feature chains not recovered");
         if (fit.mShortChains > 0)
-            octree_mesh_warn(rR, std::string(kOctreeMeshPrefix) + std::to_string(fit.mShortChains) +
-                                     " of " + std::to_string(f.mChains) +
-                                     " feature chains are shorter than a cell and were not "
-                                     "snapped, nor the corners only they end at");
+            octmh_warn(rR, std::string(kOctreeMeshPrefix) + std::to_string(fit.mShortChains) +
+                               " of " + std::to_string(f.mChains) +
+                               " feature chains are shorter than a cell and were not "
+                               "snapped, nor the corners only they end at");
     }
     rR.mNumOptimizedMoves = fit.mMoves;
     const double worst = fit.mWorst;
     if (fit.mReleased > 0)
-        octree_mesh_warn(rR, std::string(kOctreeMeshPrefix) + std::to_string(fit.mReleased) +
-                                 " feature nodes were released from their feature to untangle "
-                                 "the hexahedra around them");
+        octmh_warn(rR, std::string(kOctreeMeshPrefix) + std::to_string(fit.mReleased) +
+                           " feature nodes were released from their feature to untangle "
+                           "the hexahedra around them");
     if (fit.mFellBack)
-        octree_mesh_warn(rR, std::string(kOctreeMeshPrefix) +
-                                 "the robust fit reached a smallest corner scaled Jacobian of " +
-                                 std::to_string(fit.mRobustWorst) +
-                                 "; the body-fitted fit did better and was kept");
+        octmh_warn(rR, std::string(kOctreeMeshPrefix) +
+                           "the robust fit reached a smallest corner scaled Jacobian of " +
+                           std::to_string(fit.mRobustWorst) +
+                           "; the body-fitted fit did better and was kept");
     if (worst <= 0.0) {
         const char* p_size =
             rO.mHexGrading == OctreeMeshHexGrading::Graded ? "min_size" : "surface_size";
-        octree_mesh_warn(rR, std::string(kOctreeMeshPrefix) +
-                                 "untangling left a hexahedron with a non-positive corner "
-                                 "Jacobian; raise untangle_iterations or lower " +
-                                 p_size);
+        octmh_warn(rR, std::string(kOctreeMeshPrefix) +
+                           "untangling left a hexahedron with a non-positive corner "
+                           "Jacobian; raise untangle_iterations or lower " +
+                           p_size);
         // Where the skin is thinner than two cells, no fit within the size
         // floor can help: say how many of those hexahedra lie there.
         std::vector<Vec3> at;
@@ -1410,14 +1445,14 @@ void octree_mesh_hexahedra(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Oct
             thin += octmh_thickness(rS, near[k].mPoint, out_dir, 2.0 * cell[k]) < 2.0 * cell[k];
         }
         if (thin > 0)
-            octree_mesh_warn(rR, std::string(kOctreeMeshPrefix) + std::to_string(thin) +
-                                     " of the " + std::to_string(at.size()) +
-                                     " hexahedra with a non-positive corner lie where the skin "
-                                     "is thinner than two cells; lower " +
-                                     p_size + " to resolve it");
+            octmh_warn(rR, std::string(kOctreeMeshPrefix) + std::to_string(thin) + " of the " +
+                               std::to_string(at.size()) +
+                               " hexahedra with a non-positive corner lie where the skin "
+                               "is thinner than two cells; lower " +
+                               p_size + " to resolve it");
     } else if (worst < 0.2)
-        octree_mesh_warn(rR, std::string(kOctreeMeshPrefix) +
-                                 "the smallest corner scaled Jacobian is " + std::to_string(worst));
+        octmh_warn(rR, std::string(kOctreeMeshPrefix) + "the smallest corner scaled Jacobian is " +
+                           std::to_string(worst));
 
     // The mesh, its data and regions.
     const std::size_t np = hm.mPoints.size();
@@ -1508,6 +1543,136 @@ void octree_mesh_hexahedra(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Oct
         std::copy(dist.begin(), dist.end(), d.As<double>());
         m.AddPointData(kOctreeMeshDistanceName, std::move(d));
     }
+    if (worst < kOctmhFallbackBelow && rBad.empty())
+        octmh_bad_corners(hm.mPoints, hm.mHexes, rBad);
+    return worst;
+}
+
+// Split the leaves that hold a point of @p rBad, and their neighbours; the
+// tree gets one more level when the finest of them asks for it.
+// @return false when the tree cannot take it (`max_cells`, the key range).
+bool octmh_refine(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, const std::vector<Vec3>& rBad) {
+    LinearOctree tree = rS.mOctree.mTree;
+    std::vector<std::uint8_t> mark(tree.Size(), 0);
+    const double fine = rS.mFrame.Fine();
+    // The leaves around each bad hexahedron, and their finest level: the coarser
+    // ones are split, which moves the transition away from it; where all are at
+    // one level, all of them.
+    bool deeper = false;
+    std::vector<std::size_t> near;
+    for (std::size_t h = 0; h + 8 <= rBad.size(); h += 8) {
+        near.clear();
+        for (std::size_t v = h; v < h + 8; ++v) {
+            std::array<std::int64_t, 3> c{};
+            for (std::size_t k = 0; k < 3; ++k)
+                c[k] = static_cast<std::int64_t>(
+                    std::floor((rBad[v][k] - rS.mFrame.mOrigin[k]) / fine));
+            const std::int64_t at = tree.Locate(c[0], c[1], c[2]);
+            if (at < 0)
+                continue;
+            const std::int64_t span = tree.Span(static_cast<std::size_t>(at));
+            for (int dz = -1; dz <= 1; ++dz)
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const std::int64_t n =
+                            tree.Locate(c[0] + dx * span, c[1] + dy * span, c[2] + dz * span);
+                        if (n >= 0)
+                            near.push_back(static_cast<std::size_t>(n));
+                    }
+        }
+        std::uint8_t lo = 255, hi = 0;
+        for (const std::size_t i : near) {
+            lo = std::min(lo, tree.mLevel[i]);
+            hi = std::max(hi, tree.mLevel[i]);
+        }
+        for (const std::size_t i : near) {
+            if (lo < hi && tree.mLevel[i] == hi)
+                continue;
+            mark[i] = 1;
+            deeper = deeper || tree.mLevel[i] == tree.mMaxLevel;
+        }
+    }
+    if (deeper) {
+        // A finest cell becomes eight: the keys of the lo corners scale by 8.
+        for (std::size_t k = 0; k < 3; ++k)
+            if (2 * tree.Extent(k) >= std::int64_t{1} << 20)
+                return false;
+        for (std::uint64_t& key : tree.mKey)
+            key *= 8;
+        ++tree.mMaxLevel;
+    }
+    try {
+        linear_octree_split(tree, mark, rO.mMaxCells);
+        linear_octree_balance(tree, octree_mesh_adjacency(rO), rO.mMaxCells);
+        linear_octree_pair(tree, octree_mesh_adjacency(rO), rO.mMaxCells);
+    } catch (const std::invalid_argument& rE) {
+        log::debug("{}no more refinement: {}", kOctreeMeshPrefix, rE.what());
+        return false;
+    }
+    rS.mOctree.mTree = std::move(tree);
+    if (deeper) {
+        ++rS.mFrame.mMaxLevel;
+        rS.mFrame.mMinSize *= 0.5;
+    }
+    return true;
+}
+
+// Mesh, and mesh again while a hexahedron stays below a fifth: a bad corner
+// that no fit repairs is held by the connectivity, which only another grid
+// changes. A uniform grid is shifted by half a cell, along z, y, x, then two
+// axes and all three; a graded one is refined around the bad hexahedra. The
+// first mesh that reaches a fifth is kept, or else the best, the earlier on a
+// tie. @return the attempts after the first.
+std::int64_t octmh_retry(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
+                         const OctreeMeshResult& rBefore, OctreeMeshResult& rR,
+                         std::vector<Vec3>& rBad) {
+    constexpr std::array<std::array<int, 3>, 7> kShifts{
+        {{0, 0, 1}, {0, 1, 0}, {1, 0, 0}, {0, 1, 1}, {1, 0, 1}, {1, 1, 0}, {1, 1, 1}}};
+    const bool graded = rO.mHexGrading == OctreeMeshHexGrading::Graded;
+    double best = octmh_attempt(rS, rO, rR, {0, 0, 0}, true, rBad);
+    // The test hook that forces a fit asks for that fit of the first grid.
+    if (std::getenv("MESHIOPLUSPLUS_OCTREE_MESH_HEX_FIT") != nullptr)
+        return 0;
+    std::size_t fewest = rBad.size();
+    std::int64_t tried = 0;
+    while (best < kOctmhFallbackBelow && tried < rO.mHexRetries &&
+           (graded || tried < static_cast<std::int64_t>(kShifts.size()))) {
+        if (graded && !octmh_refine(rS, rO, rBad))
+            break;
+        OctreeMeshResult again = rBefore;
+        again.mMaxLevel = rS.mFrame.mMaxLevel;
+        again.mMinSize = rS.mFrame.mMinSize;
+        const double worst = octmh_attempt(
+            rS, rO, again,
+            graded ? std::array<int, 3>{0, 0, 0} : kShifts[static_cast<std::size_t>(tried)], false,
+            rBad);
+        ++tried;
+        log::debug(
+            "{}attempt {}: smallest corner scaled Jacobian {} (best so far {}), {} hexahedra, {} "
+            "below a fifth",
+            kOctreeMeshPrefix, tried + 1, worst, best, again.mNumInside, rBad.size() / 8);
+        // Among meshes with a corner at or below 0, the fewest bad hexahedra.
+        if (best > 0.0 ? worst > best : worst > 0.0 || rBad.size() < fewest) {
+            best = worst;
+            fewest = rBad.size();
+            rR = std::move(again);
+        }
+    }
+    return tried;
+}
+
+}  // namespace
+
+void octree_mesh_hexahedra(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMeshResult& rR) {
+    const OctreeMeshResult before = rR;
+    std::vector<Vec3> bad;
+    const std::int64_t tried = octmh_retry(rS, rO, before, rR, bad);
+    if (tried > 0)
+        log::info("{}{} more hexahedral meshes tried for a scaled Jacobian of {}",
+                  kOctreeMeshPrefix, tried, kOctmhFallbackBelow);
+    rR.mNumHexRetries = tried;
+    for (std::size_t i = before.mWarnings.size(); i < rR.mWarnings.size(); ++i)
+        log::warn("{}", rR.mWarnings[i]);
 }
 
 }  // namespace detail

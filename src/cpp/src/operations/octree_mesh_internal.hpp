@@ -104,6 +104,10 @@ struct OctreeMeshClock {
 /// Log a warning and keep it in the result.
 void octree_mesh_warn(OctreeMeshResult& rResult, const std::string& rMessage);
 
+/// The neighbours the 2:1 rule covers for the output: all of them, but only
+/// those across faces for weakly balanced graded hexahedra.
+OctreeAdjacency octree_mesh_adjacency(const OctreeMeshOptions& rOptions);
+
 /// Flood the winding numbers of a closed skin through the leaves of the
 /// setup's octree it does not cut; a skin that is not closed, a winding
 /// threshold within 0.1 of an integer, or `MESHIOPLUSPLUS_OCTREE_MESH_FLOOD=0`
