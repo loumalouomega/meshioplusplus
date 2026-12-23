@@ -23,6 +23,7 @@ Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a m
 | [16. Curved, hex & swept](#curved-hex-swept) | Curved untangling, sweeping, quad/hex cleanup | [16_curved_hex_swept.md](./roadmap_details/16_curved_hex_swept.md) |
 | [17. Intrinsic & deformation](#intrinsic-reconstruction-deformation) | Reconstruction, ARAP, SLIM | [17_intrinsic_reconstruction_deformation.md](./roadmap_details/17_intrinsic_reconstruction_deformation.md) |
 | [20. Native GUI](#desktop-review) | Desktop engineering review & workflows | [20_desktop_gui.md](./roadmap_details/20_desktop_gui.md) |
+| [23. Mesh generation](#mesh-generation) | Native tetrahedra that keep the skin, Voronoi polyhedra, the octree's angle bound | [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md) |
 
 ## How this file works
 
@@ -1505,3 +1506,25 @@ By theme, not by version number: the project bumps its major version on an ABI c
 ### Specification index
 
 Full format and standard bibliography lives in [Specification index](./roadmap_details/spec_index.md).
+
+## 23. Mesh generation {#mesh-generation}
+
+Full context, code anchors, and probes: [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md).
+
+### 23.8 Voronoi polyhedra (`tet_to_poly(dual="voronoi")`) **L** {#voronoi-polyhedra}
+
+- **State today.** `tet_to_poly` builds the median dual, whose interior faces are not planar in general. The [design](./voronoi_plan.md) compares clipping Voronoi cells at the skin with VoroCrust and recommends clipping; `detail/dt3d.hpp` gives the Delaunay tetrahedra it starts from.
+- **Steps.**
+  - **23.8.1** Interior cells from the Delaunay tetrahedra of the mesh's vertices, with exact ties merged. **S**
+  - **23.8.2** Clip the cells that reach the skin, by exact predicates on circumcentres. **L**
+  - **23.8.3** Split cells in several parts, and report the cells that are not convex and the angle between each face and the line of its centres. **M**
+  - **23.8.4** Collapse short edges, off by default. **S**
+- **Done when.** `check_conformity` is clean, the volume equals the tetrahedra's to rounding, and every face without a collapse is orthogonal to its centres' line to rounding, on the shapes of `104_meshing_strategies.ipynb`. ([Details →](./roadmap_details/23_mesh_generation.md#voronoi-polyhedra))
+
+### 23.9 The angle bound of `octree_mesh` where a tetrahedron has all its vertices on the skin **S** {#octree-stuffing-bound}
+
+- **State today.** `octree_mesh` reports `guarantee_applies` for uniform skin grading. A tetrahedron whose four vertices were all warped onto the skin is outside the paper's bound; `remesh_volume` drops the ones whose angles miss it, `octree_mesh` keeps them (`isosurface_stuffing.cpp`).
+- **Steps.**
+  - **23.9.1** Count such tetrahedra on the shapes of the [quality tables](./octree_mesh.md) and decide between dropping them, as `remesh_volume` does, and clearing `guarantee_applies`.
+  - **23.9.2** Either way the output or the report changes: record it in the changelog and re-record the affected baselines.
+- **Done when.** `guarantee_applies` is true only for a mesh whose angles all lie between 10.7 and 164.8 degrees, on random closed shapes as many as the 240 of [`remesh_volume`](./remesh_volume.md). ([Details →](./roadmap_details/23_mesh_generation.md#octree-stuffing-bound))
