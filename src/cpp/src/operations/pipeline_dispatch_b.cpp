@@ -434,6 +434,14 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mIsovalue = pipe_number(rStep, "Isovalue", 0.5);
         opts.mProject = pipe_flag(rStep, "Project", true);
         opts.mMaxCells = static_cast<std::int64_t>(pipe_number(rStep, "MaxCells", 20000000));
+        opts.mSharpEdges = pipe_flag(rStep, "SharpEdges", false);
+        opts.mFeatureAngle = pipe_number(rStep, "FeatureAngle", 30.0);
+        opts.mCloseGaps = pipe_number(rStep, "CloseGaps", 0.0);
+        opts.mTransferData = pipe_flag(rStep, "TransferData", false);
+        opts.mLocal = pipe_flag(rStep, "Local", false);
+        opts.mRings = static_cast<int>(pipe_number(rStep, "Rings", 1));
+        opts.mMaxHoleSize = pipe_number(rStep, "MaxHoleSize", 0.1);
+        opts.mKeepBoundaries = pipe_svec(rStep, "KeepBoundaries");
         WrapResult r = wrap(mesh, opts);
         repair_done(r);
         return std::move(r.mMesh);
@@ -463,6 +471,9 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
             pipe_number(rStep, "FillValue", std::numeric_limits<double>::quiet_NaN());
         opts.mFillHoles.mRegionForNewCells = pipe_text(rStep, "RegionForNewCells", "");
         opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        opts.mFallback = repair_fallback_from_name(pipe_text(rStep, "Fallback", "none"));
+        opts.mWrap.mCellSize = pipe_number(rStep, "FallbackCellSize", 0.01);
+        opts.mWrap.mSharpEdges = pipe_flag(rStep, "FallbackSharpEdges", false);
         RepairLadderResult r = repair_ladder(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"Rounds", static_cast<double>(r.mRounds)},

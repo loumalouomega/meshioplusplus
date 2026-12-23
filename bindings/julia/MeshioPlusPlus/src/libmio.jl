@@ -1100,12 +1100,21 @@ end
 
 """Mirror of C `mio_wrap_opts`."""
 struct _CWrapOpts
+    keep_boundaries::Ptr{Cstring}
+    num_keep_boundaries::Int64
     cell_size::Cdouble
     offset::Cdouble
     isovalue::Cdouble
+    feature_angle::Cdouble
+    close_gaps::Cdouble
+    max_hole_size::Cdouble
     max_cells::Int64
     relative::Int32
     project::Int32
+    sharp_edges::Int32
+    transfer_data::Int32
+    local_only::Int32  # `local` is a reserved word
+    rings::Int32
     reserved::NTuple{4,Int64}
 end
 
@@ -1124,6 +1133,7 @@ struct _CRepairLadderOpts
     feature_angle::Cdouble
     min_island_diagonal::Cdouble
     fill_value::Cdouble
+    fallback_cell_size::Cdouble
     max_hole_edges::Int64
     max_rounds::Int32
     relative::Int32
@@ -1133,6 +1143,8 @@ struct _CRepairLadderOpts
     fill_style::Int32
     ring::Int32
     record_parent_ids::Int32
+    fallback::Int32
+    fallback_sharp_edges::Int32
     reserved::NTuple{4,Int64}
 end
 
@@ -3223,9 +3235,9 @@ function _check_abi_layout()
         error("meshio++: mio_remove_degenerate_faces_opts layout mismatch ($(sizeof(_CRemoveDegenerateFacesOpts)) bytes)")
     (sizeof(_CResolveSelfIntersectionsOpts) == 72 && fieldoffset(_CResolveSelfIntersectionsOpts, 8) == 40) ||
         error("meshio++: mio_resolve_self_intersections_opts layout mismatch ($(sizeof(_CResolveSelfIntersectionsOpts)) bytes)")
-    (sizeof(_CWrapOpts) == 72 && fieldoffset(_CWrapOpts, 7) == 40) ||
+    (sizeof(_CWrapOpts) == 128 && fieldoffset(_CWrapOpts, 16) == 96) ||
         error("meshio++: mio_wrap_opts layout mismatch ($(sizeof(_CWrapOpts)) bytes)")
-    (sizeof(_CRepairLadderOpts) == 176 && fieldoffset(_CRepairLadderOpts, 23) == 144) ||
+    (sizeof(_CRepairLadderOpts) == 192 && fieldoffset(_CRepairLadderOpts, 26) == 160) ||
         error("meshio++: mio_repair_ladder_opts layout mismatch ($(sizeof(_CRepairLadderOpts)) bytes)")
     (sizeof(_CCleanOpts) == 80 && sizeof(_CCleanReport) == 64) ||
         error("meshio++: mio_clean_ex layout mismatch")

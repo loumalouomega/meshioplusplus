@@ -1012,6 +1012,14 @@ def tool_wrap(
     isovalue=0.5,
     project=True,
     max_cells=20000000,
+    sharp_edges=False,
+    feature_angle=30.0,
+    close_gaps=0.0,
+    transfer_data=False,
+    local=False,
+    rings=1,
+    max_hole_size=0.1,
+    keep_boundaries=None,
 ):
     """A new closed manifold surface round what a surface encloses."""
     return _run_op(wrap, locals())
@@ -1042,6 +1050,9 @@ def tool_repair_ladder(
     fill_value=None,
     region_for_new_cells=None,
     record_parent_ids=False,
+    fallback="none",
+    fallback_cell_size=0.01,
+    fallback_sharp_edges=False,
 ):
     """Repair a surface in rounds of steps, with a diagnosis before and after."""
     return _run_op(repair_ladder, locals())

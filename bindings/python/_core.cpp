@@ -6565,7 +6565,9 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     m.def(
         "wrap",
         [](py::object pymesh, double cell_size, double offset, bool relative, double isovalue,
-           bool project, std::int64_t max_cells) {
+           bool project, std::int64_t max_cells, bool sharp_edges, double feature_angle,
+           double close_gaps, bool transfer_data, bool local, int rings, double max_hole_size,
+           const std::vector<std::string>& keep_boundaries) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -6576,12 +6578,22 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             options.mIsovalue = isovalue;
             options.mProject = project;
             options.mMaxCells = max_cells;
+            options.mSharpEdges = sharp_edges;
+            options.mFeatureAngle = feature_angle;
+            options.mCloseGaps = close_gaps;
+            options.mTransferData = transfer_data;
+            options.mLocal = local;
+            options.mRings = rings;
+            options.mMaxHoleSize = max_hole_size;
+            options.mKeepBoundaries = keep_boundaries;
             meshioplusplus::WrapResult r =
                 core_nogil([&] { return meshioplusplus::wrap(cpp, options); });
             return core_repair_step_dict(r);
         },
         py::arg("mesh"), py::arg("cell_size"), py::arg("offset"), py::arg("relative"),
-        py::arg("isovalue"), py::arg("project"), py::arg("max_cells"));
+        py::arg("isovalue"), py::arg("project"), py::arg("max_cells"), py::arg("sharp_edges"),
+        py::arg("feature_angle"), py::arg("close_gaps"), py::arg("transfer_data"), py::arg("local"),
+        py::arg("rings"), py::arg("max_hole_size"), py::arg("keep_boundaries"));
 
     // Repair a surface in rounds of steps, with a diagnosis before and after. See
     // operations/repair_ladder.hpp.
@@ -6593,7 +6605,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
            std::int64_t max_hole_edges, double max_hole_size, const std::string& fill_style,
            const std::vector<std::string>& keep_boundaries, double needle_ratio, double cap_angle,
            double feature_angle, int ring, double min_island_diagonal, double fill_value,
-           const std::string& region_for_new_cells, bool record_parent_ids) {
+           const std::string& region_for_new_cells, bool record_parent_ids,
+           const std::string& fallback, double fallback_cell_size, bool fallback_sharp_edges) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -6618,6 +6631,9 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             options.mFillHoles.mFillValue = fill_value;
             options.mFillHoles.mRegionForNewCells = region_for_new_cells;
             options.mRecordParentIds = record_parent_ids;
+            options.mFallback = meshioplusplus::repair_fallback_from_name(fallback);
+            options.mWrap.mCellSize = fallback_cell_size;
+            options.mWrap.mSharpEdges = fallback_sharp_edges;
             meshioplusplus::RepairLadderResult r =
                 core_nogil([&] { return meshioplusplus::repair_ladder(cpp, options); });
             py::dict out;
@@ -6633,7 +6649,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("max_hole_size"), py::arg("fill_style"), py::arg("keep_boundaries"),
         py::arg("needle_ratio"), py::arg("cap_angle"), py::arg("feature_angle"), py::arg("ring"),
         py::arg("min_island_diagonal"), py::arg("fill_value"), py::arg("region_for_new_cells"),
-        py::arg("record_parent_ids"));
+        py::arg("record_parent_ids"), py::arg("fallback"), py::arg("fallback_cell_size"),
+        py::arg("fallback_sharp_edges"));
 
     // Isoparametric tessellation of curved cells. See operations/tessellate.hpp.
     m.def(

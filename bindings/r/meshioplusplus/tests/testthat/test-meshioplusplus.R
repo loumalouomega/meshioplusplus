@@ -888,6 +888,15 @@ test_that("the repair operations return a mesh and the JSON report", {
   has(mio_repair_ladder(m, steps = c("clean", "orient")), "\"fully_repaired\": false")
   expect_error(mio_repair_ladder(m, steps = "polish"), "polish")
   has(mio_wrap(m, cell_size = 0.1, offset = 0.1), "\"num_components\": 1")
+  has(mio_wrap(m, cell_size = 0.1, offset = 0.1, transfer_data = TRUE), "\"num_faces_far\": ")
+  has(mio_wrap(m, cell_size = 0.05, local = TRUE, max_hole_size = 0), "\"num_defects_after\": 0")
+  has(
+    mio_repair_ladder(m,
+      steps = "clean", max_hole_size = 0, fallback = "local", fallback_cell_size = 0.05
+    ),
+    "\"fully_repaired\": true"
+  )
+  expect_error(mio_repair_ladder(m, fallback = "magic"), "fallback")
   r <- mio_repair(m, orient = "outward", refine = FALSE)
   expect_equal(r$num_holes_filled, 1)
   mio_release(r$mesh)

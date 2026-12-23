@@ -329,6 +329,7 @@ src/cpp/src/operations/render.cpp	log::warn	render: skipping '
 src/cpp/src/operations/render.cpp	log::warn	render: skipping ragged '
 src/cpp/src/operations/render.cpp	log::warn	render: smooth shading fell back to flat (
 src/cpp/src/operations/render.cpp	log::warn	render: the cut-away is not capped (
+src/cpp/src/operations/repair_ladder.cpp	push_warning	the wrap was taken back
 src/cpp/src/operations/sequence.cpp	push_warning	sequence: Parallel is a Python-driver feature; this engine runs the steps
 src/cpp/src/operations/sequence.cpp	push_warning	sequence: no time value found for
 src/cpp/src/operations/side_data.cpp	push_warning	sides_to_cells: skipped unsupported or out-of-range side
@@ -347,6 +348,7 @@ src/cpp/src/operations/thickness.cpp	push_warning	the mesh has no 2-D cells to m
 src/cpp/src/operations/thickness.cpp	push_warning	the target surface has no 2-D cells to reach
 src/cpp/src/operations/transform.cpp	log::warn	transform: orientation-reversing (negative determinant): every cell comes out
 src/cpp/src/operations/units.cpp	push_warning	cell_data '
+src/cpp/src/operations/wrap.cpp	push_warning	close_gaps is smaller than two cells: gaps can stay open in places
 src/cpp/src/operations/wrap.cpp	push_warning	the offset is smaller than cell_size: thin parts of the wrap can be missed
 src/cpp/src/operations/wrap.cpp	push_warning	the surface encloses nothing at this isovalue; give an offset to wrap an open sheet
 src/cpp/src/providers.cpp	log::warn	plugin '

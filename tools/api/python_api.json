@@ -11111,6 +11111,21 @@
       "name": "record_parent_ids"
      },
      {
+      "default": "'none'",
+      "kind": "KEYWORD_ONLY",
+      "name": "fallback"
+     },
+     {
+      "default": "0.01",
+      "kind": "KEYWORD_ONLY",
+      "name": "fallback_cell_size"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "fallback_sharp_edges"
+     },
+     {
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "return_report"
@@ -14141,6 +14156,46 @@
       "default": "20000000",
       "kind": "KEYWORD_ONLY",
       "name": "max_cells"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "sharp_edges"
+     },
+     {
+      "default": "30.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "feature_angle"
+     },
+     {
+      "default": "0.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "close_gaps"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "transfer_data"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "local"
+     },
+     {
+      "default": "1",
+      "kind": "KEYWORD_ONLY",
+      "name": "rings"
+     },
+     {
+      "default": "0.1",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_hole_size"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "keep_boundaries"
      },
      {
       "default": "False",

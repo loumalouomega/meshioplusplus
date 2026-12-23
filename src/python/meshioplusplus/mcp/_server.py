@@ -2790,20 +2790,44 @@ def _register_operations(server: FastMCP) -> None:
         isovalue: float = 0.5,
         project: bool = True,
         max_cells: int = 20000000,
+        sharp_edges: bool = False,
+        feature_angle: float = 30.0,
+        close_gaps: float = 0.0,
+        transfer_data: bool = False,
+        local: bool = False,
+        rings: int = 1,
+        max_hole_size: float = 0.1,
+        keep_boundaries: Optional[list[str]] = None,
     ) -> dict:
         """A new closed manifold surface round what a surface encloses. For
         surfaces past mending: soups, overlapping bodies, large holes. The new
         surface follows the winding number of the input, or a distance to it
-        with an offset. It has no data and no regions of the input; interpolate
-        brings data over. Reports num_points, num_faces, num_components,
-        num_projected, num_projection_refused, num_lattice_cells,
-        defects_remain, examples, skipped and warnings. Options: cell_size: the
-        size of the lattice cells at the input; offset: everything within this
-        distance of the input counts as inside; relative: cell_size and offset
-        are fractions of the bounding-box diagonal; isovalue: the winding
-        number that counts as inside, between 0 and 1; project: move the points
-        onto the input where it is near (not with an offset); max_cells: the
-        most lattice cells to make."""
+        with an offset. It has no data and no regions of the input unless
+        transfer_data is set. With local, only the places with defects are
+        rebuilt and every other cell stays as it is. Reports num_points,
+        num_faces, num_components, num_projected, num_projection_refused,
+        num_lattice_cells, with sharp_edges num_feature_points, with
+        transfer_data num_faces_far; with local num_places, num_places_left,
+        num_faces_removed, num_faces_added, num_points_added,
+        num_defects_before, num_defects_after, iterations, defects_remain,
+        examples, skipped and warnings. Options: cell_size: the size of the
+        lattice cells at the input; offset: everything within this distance of
+        the input counts as inside; relative: cell_size and offset are
+        fractions of the bounding-box diagonal; isovalue: the winding number
+        that counts as inside, between 0 and 1; project: move the points onto
+        the input where it is near (not with an offset); max_cells: the most
+        lattice cells to make; sharp_edges: put points on the edges and corners
+        of the input; feature_angle: the least angle between two faces that
+        makes the edge between them sharp, in degrees; close_gaps: fill the
+        gaps up to this width without making the rest thicker; 0 for none; in
+        the units of cell_size; transfer_data: give the new cells and points
+        the data and the cell regions of the nearest input; local: rebuild only
+        the places with defects and keep every other cell; rings: with local:
+        rings of cells round a defect to rebuild as well; max_hole_size: with
+        local: the longest bounding-box diagonal of a hole to close, in the
+        units of cell_size; 0 for no limit; keep_boundaries: with local:
+        regions whose holes stay open: side regions, cell regions of lines or
+        point regions."""
 
     @server.tool()
     @_forward(_tools.tool_repair_ladder)
@@ -2832,26 +2856,30 @@ def _register_operations(server: FastMCP) -> None:
         fill_value: Optional[float] = None,
         region_for_new_cells: Optional[str] = None,
         record_parent_ids: bool = False,
+        fallback: str = "none",
+        fallback_cell_size: float = 0.01,
+        fallback_sharp_edges: bool = False,
     ) -> dict:
         """Repair a surface in rounds of steps, with a diagnosis before and
         after. The steps repeat while diagnose counts fewer defects and at most
-        max_rounds times; a round that makes things worse is taken back.
-        Reports before and after (as diagnose), steps, rounds and
-        fully_repaired. Options: steps: the steps of a round, in order: clean,
-        split_non_manifold, orient, stitch, fill_holes, orient_outward,
-        remove_degenerate_faces, resolve_self_intersections, remove_islands,
-        remove_orphans; the default ones when not given; max_rounds: rounds at
-        most; weld_tolerance: the distance within which points are joined;
-        relative: weld_tolerance is a fraction of the bounding-box diagonal;
-        check_intersections: count self-intersections in the diagnoses;
-        resolve_self_intersections: add that step to the default ones;
-        remove_islands: add that step to the default ones; stitch_tolerance:
-        stitch's tolerance, as a fraction of the bounding-box diagonal;
-        max_hole_edges: the most edges a hole may have to be closed; 0 for no
-        limit; max_hole_size: the largest hole to close, as a fraction of the
-        mesh's bounding-box diagonal; 0 for no limit; fill_style: how a hole is
-        filled: fan, flat or curved; keep_boundaries: regions whose holes stay
-        open: side regions, cell regions of lines or point regions;
+        max_rounds times; a round that makes things worse is taken back. With a
+        fallback, what the rounds leave is wrapped, and that is kept when it
+        has fewer defects. Reports before and after (as diagnose), steps,
+        rounds and fully_repaired. Options: steps: the steps of a round, in
+        order: clean, split_non_manifold, orient, stitch, fill_holes,
+        orient_outward, remove_degenerate_faces, resolve_self_intersections,
+        remove_islands, remove_orphans; the default ones when not given;
+        max_rounds: rounds at most; weld_tolerance: the distance within which
+        points are joined; relative: weld_tolerance is a fraction of the
+        bounding-box diagonal; check_intersections: count self-intersections in
+        the diagnoses; resolve_self_intersections: add that step to the default
+        ones; remove_islands: add that step to the default ones;
+        stitch_tolerance: stitch's tolerance, as a fraction of the bounding-box
+        diagonal; max_hole_edges: the most edges a hole may have to be closed;
+        0 for no limit; max_hole_size: the largest hole to close, as a fraction
+        of the mesh's bounding-box diagonal; 0 for no limit; fill_style: how a
+        hole is filled: fan, flat or curved; keep_boundaries: regions whose
+        holes stay open: side regions, cell regions of lines or point regions;
         needle_ratio: a triangle whose shortest edge is below this fraction of
         its longest is a needle; cap_angle: a triangle with an angle of at
         least this, in degrees, is a cap; feature_angle: the angle of an edge
@@ -2861,7 +2889,11 @@ def _register_operations(server: FastMCP) -> None:
         bounding-box diagonal; fill_value: the floating-point data of the new
         cells; NaN when not given; region_for_new_cells: the cell region the
         new cells join; record_parent_ids: attach repair:parent_cell and
-        repair:source_point."""
+        repair:source_point; fallback: what to do when the rounds leave
+        defects: none, local (wrap the places that have some) or full (wrap the
+        whole surface); fallback_cell_size: the lattice cells of the fallback,
+        as a fraction of the bounding-box diagonal; fallback_sharp_edges: put
+        points on the edges and corners of the input in the fallback."""
 
     @server.tool()
     @_forward(_tools.tool_find_intersections)

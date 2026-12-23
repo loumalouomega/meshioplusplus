@@ -72,6 +72,12 @@ meshioplusplus::RepairFillStyle capi_repair_style(int32_t Style) {
     return static_cast<meshioplusplus::RepairFillStyle>(Style);
 }
 
+meshioplusplus::RepairFallback capi_repair_fallback(int32_t Fallback) {
+    if (Fallback < MIO_REPAIR_FALLBACK_NONE || Fallback > MIO_REPAIR_FALLBACK_FULL)
+        throw std::invalid_argument("meshio++: fallback must be a mio_repair_fallback");
+    return static_cast<meshioplusplus::RepairFallback>(Fallback);
+}
+
 /// Run one repair operation and keep its report.
 template <class TOperation>
 mio_mesh* capi_repair_run(const mio_mesh* pMesh, const char* pWhat, TOperation Run) {
@@ -107,15 +113,18 @@ static_assert(sizeof(mio_remove_degenerate_faces_opts) == 72 &&
 static_assert(sizeof(mio_resolve_self_intersections_opts) == 72 &&
                   offsetof(mio_resolve_self_intersections_opts, reserved) == 40,
               "mio_resolve_self_intersections_opts layout");
-static_assert(sizeof(mio_wrap_opts) == 72 && offsetof(mio_wrap_opts, reserved) == 40,
+static_assert(sizeof(mio_wrap_opts) == 128 && offsetof(mio_wrap_opts, reserved) == 96,
               "mio_wrap_opts layout");
-static_assert(sizeof(mio_repair_ladder_opts) == 176 &&
-                  offsetof(mio_repair_ladder_opts, reserved) == 144,
+static_assert(sizeof(mio_repair_ladder_opts) == 192 &&
+                  offsetof(mio_repair_ladder_opts, reserved) == 160,
               "mio_repair_ladder_opts layout");
 static_assert(sizeof(mio_clean_opts) == 80 && sizeof(mio_clean_report) == 64,
               "mio_clean_ex layout");
 static_assert(MIO_REPAIR_FILL_CURVED == static_cast<int>(meshioplusplus::RepairFillStyle::Curved),
               "mio_repair_fill_style values");
+
+static_assert(MIO_REPAIR_FALLBACK_FULL == static_cast<int>(meshioplusplus::RepairFallback::Full),
+              "mio_repair_fallback values");
 
 extern "C" {
 
@@ -299,21 +308,37 @@ void mio_wrap_opts_init(mio_wrap_opts* opts) {
     opts->cell_size = defaults.mCellSize;
     opts->offset = defaults.mOffset;
     opts->isovalue = defaults.mIsovalue;
+    opts->feature_angle = defaults.mFeatureAngle;
+    opts->close_gaps = defaults.mCloseGaps;
+    opts->max_hole_size = defaults.mMaxHoleSize;
     opts->max_cells = defaults.mMaxCells;
     opts->relative = defaults.mRelative ? 1 : 0;
     opts->project = defaults.mProject ? 1 : 0;
+    opts->sharp_edges = defaults.mSharpEdges ? 1 : 0;
+    opts->transfer_data = defaults.mTransferData ? 1 : 0;
+    opts->local = defaults.mLocal ? 1 : 0;
+    opts->rings = defaults.mRings;
 }
 
 mio_mesh* mio_wrap(const mio_mesh* mesh, const mio_wrap_opts* opts) {
     return capi_repair_run(mesh, "wrap: mesh", [&](const meshioplusplus::Mesh& rMesh) {
         const mio_wrap_opts o = capi_repair_opts(opts, &mio_wrap_opts_init);
         meshioplusplus::WrapOptions options;
+        options.mKeepBoundaries =
+            capi_repair_names(o.keep_boundaries, o.num_keep_boundaries, "wrap: keep_boundaries");
         options.mCellSize = o.cell_size;
         options.mOffset = o.offset;
         options.mIsovalue = o.isovalue;
+        options.mFeatureAngle = o.feature_angle;
+        options.mCloseGaps = o.close_gaps;
+        options.mMaxHoleSize = o.max_hole_size;
         options.mMaxCells = o.max_cells;
         options.mRelative = o.relative != 0;
         options.mProject = o.project != 0;
+        options.mSharpEdges = o.sharp_edges != 0;
+        options.mTransferData = o.transfer_data != 0;
+        options.mLocal = o.local != 0;
+        options.mRings = o.rings;
         return capi_repair_done(meshioplusplus::wrap(rMesh, options));
     });
 }
@@ -331,6 +356,7 @@ void mio_repair_ladder_opts_init(mio_repair_ladder_opts* opts) {
     opts->feature_angle = defaults.mDegenerate.mFeatureAngle;
     opts->min_island_diagonal = defaults.mIslands.mMinDiagonal;
     opts->fill_value = defaults.mFillHoles.mFillValue;
+    opts->fallback_cell_size = defaults.mWrap.mCellSize;
     opts->max_hole_edges = defaults.mFillHoles.mMaxHoleEdges;
     opts->max_rounds = defaults.mMaxRounds;
     opts->relative = defaults.mRelative ? 1 : 0;
@@ -340,6 +366,8 @@ void mio_repair_ladder_opts_init(mio_repair_ladder_opts* opts) {
     opts->fill_style = static_cast<int32_t>(defaults.mFillHoles.mFillStyle);
     opts->ring = defaults.mIntersections.mRing;
     opts->record_parent_ids = defaults.mRecordParentIds ? 1 : 0;
+    opts->fallback = static_cast<int32_t>(defaults.mFallback);
+    opts->fallback_sharp_edges = defaults.mWrap.mSharpEdges ? 1 : 0;
 }
 
 mio_mesh* mio_repair_ladder(const mio_mesh* mesh, const mio_repair_ladder_opts* opts) {
@@ -359,6 +387,7 @@ mio_mesh* mio_repair_ladder(const mio_mesh* mesh, const mio_repair_ladder_opts* 
         options.mDegenerate.mFeatureAngle = o.feature_angle;
         options.mIslands.mMinDiagonal = o.min_island_diagonal;
         options.mFillHoles.mFillValue = o.fill_value;
+        options.mWrap.mCellSize = o.fallback_cell_size;
         options.mFillHoles.mMaxHoleEdges = o.max_hole_edges;
         options.mMaxRounds = o.max_rounds;
         options.mRelative = o.relative != 0;
@@ -368,6 +397,8 @@ mio_mesh* mio_repair_ladder(const mio_mesh* mesh, const mio_repair_ladder_opts* 
         options.mFillHoles.mFillStyle = capi_repair_style(o.fill_style);
         options.mIntersections.mRing = o.ring;
         options.mRecordParentIds = o.record_parent_ids != 0;
+        options.mFallback = capi_repair_fallback(o.fallback);
+        options.mWrap.mSharpEdges = o.fallback_sharp_edges != 0;
         meshioplusplus::RepairLadderResult r = meshioplusplus::repair_ladder(rMesh, options);
         capi_repair_report() = meshioplusplus::repair_ladder_report_json(r);
         return new mio_mesh{std::move(r.mMesh)};

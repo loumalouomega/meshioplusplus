@@ -2444,6 +2444,14 @@ def _apply_step(mesh, step, steps, warnings):
             isovalue=_number(step, "Isovalue", 0.5),
             project=_flag(step, "Project", True),
             max_cells=int(_number(step, "MaxCells", 20000000)),
+            sharp_edges=_flag(step, "SharpEdges", False),
+            feature_angle=_number(step, "FeatureAngle", 30.0),
+            close_gaps=_number(step, "CloseGaps", 0.0),
+            transfer_data=_flag(step, "TransferData", False),
+            local=_flag(step, "Local", False),
+            rings=int(_number(step, "Rings", 1)),
+            max_hole_size=_number(step, "MaxHoleSize", 0.1),
+            keep_boundaries=_svec(step, "KeepBoundaries"),
             return_report=True,
         )
         _repair_step_entry(op, report, entry, warnings)
@@ -2470,6 +2478,9 @@ def _apply_step(mesh, step, steps, warnings):
             fill_value=_number(step, "FillValue", None),
             region_for_new_cells=_text(step, "RegionForNewCells", ""),
             record_parent_ids=_flag(step, "RecordParentIds", False),
+            fallback=_text(step, "Fallback", "none"),
+            fallback_cell_size=_number(step, "FallbackCellSize", 0.01),
+            fallback_sharp_edges=_flag(step, "FallbackSharpEdges", False),
             return_report=True,
         )
         verdicts = ("clean", "repairable", "defective")

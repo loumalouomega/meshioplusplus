@@ -1238,6 +1238,12 @@ function _repair_style(op, name)
     throw(ArgumentError("meshio++: $op: fill_style must be fan, flat or curved"))
 end
 
+"""The code of a repair ladder fallback's name."""
+function _repair_fallback(op, name)
+    name == "none" ? Int32(0) : name == "local" ? Int32(1) : name == "full" ? Int32(2) :
+    throw(ArgumentError("meshio++: $op: fallback must be none, local or full"))
+end
+
 """The JSON report of this thread's last repair operation."""
 _repair_report_json() = _getstring((buf, n) -> ccall(_sym(:mio_repair_report_json), Int64,
                                                      (Ptr{UInt8}, Int64), buf, n))
@@ -1426,13 +1432,16 @@ end
 
 """
     wrap(mesh; cell_size=0.01, offset=0.0, relative=true, isovalue=0.5, project=true,
-        max_cells=20000000) -> (; mesh, report_json)
+        max_cells=20000000, sharp_edges=false, feature_angle=30.0, close_gaps=0.0,
+        transfer_data=false, local_only=false, rings=1, max_hole_size=0.1,
+        keep_boundaries=String[]) -> (; mesh, report_json)
 
 A new closed manifold surface round what a surface encloses. For surfaces past mending:
 soups, overlapping bodies, large holes. The new surface follows the winding number of the
-input, or a distance to it with an offset. It has no data and no regions of the input;
-interpolate brings data over. Returns the new mesh and `report_json`, the report as JSON
-text, whose ids are 0-based. See `doc/wrap.md`.
+input, or a distance to it with an offset. It has no data and no regions of the input unless
+transfer_data is set. With local_only, only the places with defects are rebuilt and every other
+cell stays as it is. Returns the new mesh and `report_json`, the report as JSON text, whose
+ids are 0-based. See `doc/wrap.md`.
 
 - `cell_size`: the size of the lattice cells at the input.
 - `offset`: everything within this distance of the input counts as inside.
@@ -1440,13 +1449,35 @@ text, whose ids are 0-based. See `doc/wrap.md`.
 - `isovalue`: the winding number that counts as inside, between 0 and 1.
 - `project`: move the points onto the input where it is near (not with an offset).
 - `max_cells`: the most lattice cells to make.
+- `sharp_edges`: put points on the edges and corners of the input.
+- `feature_angle`: the least angle between two faces that makes the edge between them sharp,
+  in degrees.
+- `close_gaps`: fill the gaps up to this width without making the rest thicker; 0 for none;
+  in the units of cell_size.
+- `transfer_data`: give the new cells and points the data and the cell regions of the
+  nearest input.
+- `local_only`: rebuild only the places with defects and keep every other cell; the option
+  `local` of the other interfaces, a reserved word here.
+- `rings`: with local_only: rings of cells round a defect to rebuild as well.
+- `max_hole_size`: with local_only: the longest bounding-box diagonal of a hole to close, in the
+  units of cell_size; 0 for no limit.
+- `keep_boundaries`: with local_only: regions whose holes stay open: side regions, cell regions
+  of lines or point regions.
 """
 function wrap(m::Mesh; cell_size::Real=0.01, offset::Real=0.0, relative::Bool=true,
-              isovalue::Real=0.5, project::Bool=true, max_cells::Integer=20000000)
-    opts = _CWrapOpts(Cdouble(cell_size), Cdouble(offset), Cdouble(isovalue),
-            Int64(max_cells), Int32(relative), Int32(project), (0, 0, 0, 0))
-    ptr = ccall(_sym(:mio_wrap), Ptr{Cvoid}, (Ptr{Cvoid}, Ref{_CWrapOpts}),
-                _handle(m), Ref(opts))
+              isovalue::Real=0.5, project::Bool=true, max_cells::Integer=20000000,
+              sharp_edges::Bool=false, feature_angle::Real=30.0, close_gaps::Real=0.0,
+              transfer_data::Bool=false, local_only::Bool=false, rings::Integer=1,
+              max_hole_size::Real=0.1, keep_boundaries::Vector{<:AbstractString}=String[])
+    ptr = _with_names(keep_boundaries) do keep_boundaries_p, num_keep_boundaries
+        opts = _CWrapOpts(keep_boundaries_p, num_keep_boundaries, Cdouble(cell_size),
+                Cdouble(offset), Cdouble(isovalue), Cdouble(feature_angle),
+                Cdouble(close_gaps), Cdouble(max_hole_size), Int64(max_cells),
+                Int32(relative), Int32(project), Int32(sharp_edges), Int32(transfer_data),
+                Int32(local_only), Int32(rings), (0, 0, 0, 0))
+        ccall(_sym(:mio_wrap), Ptr{Cvoid}, (Ptr{Cvoid}, Ref{_CWrapOpts}),
+              _handle(m), Ref(opts))
+    end
     out = Mesh(_check_ptr(ptr))
     (mesh=out, report_json=_repair_report_json())
 end
@@ -1457,12 +1488,14 @@ end
         stitch_tolerance=1e-06, max_hole_edges=100, max_hole_size=0.1, fill_style="curved",
         keep_boundaries=String[], needle_ratio=0.01, cap_angle=177.0, feature_angle=30.0,
         ring=1, min_island_diagonal=0.01, fill_value=NaN, region_for_new_cells="",
-        record_parent_ids=false) -> (; mesh, report_json)
+        record_parent_ids=false, fallback="none", fallback_cell_size=0.01,
+        fallback_sharp_edges=false) -> (; mesh, report_json)
 
 Repair a surface in rounds of steps, with a diagnosis before and after. The steps repeat
 while diagnose counts fewer defects and at most max_rounds times; a round that makes things
-worse is taken back. Returns the new mesh and `report_json`, the report as JSON text, whose
-ids are 0-based. See `doc/repair.md`.
+worse is taken back. With a fallback, what the rounds leave is wrapped, and that is kept
+when it has fewer defects. Returns the new mesh and `report_json`, the report as JSON text,
+whose ids are 0-based. See `doc/repair.md`.
 
 - `steps`: the steps of a round, in order: clean, split_non_manifold, orient, stitch,
   fill_holes, orient_outward, remove_degenerate_faces, resolve_self_intersections,
@@ -1490,6 +1523,11 @@ ids are 0-based. See `doc/repair.md`.
 - `fill_value`: the floating-point data of the new cells; NaN when not given.
 - `region_for_new_cells`: the cell region the new cells join.
 - `record_parent_ids`: attach repair:parent_cell and repair:source_point.
+- `fallback`: what to do when the rounds leave defects: none, local (wrap the places that
+  have some) or full (wrap the whole surface).
+- `fallback_cell_size`: the lattice cells of the fallback, as a fraction of the bounding-box
+  diagonal.
+- `fallback_sharp_edges`: put points on the edges and corners of the input in the fallback.
 """
 function repair_ladder(m::Mesh; steps::Vector{<:AbstractString}=String[],
                        max_rounds::Integer=3, weld_tolerance::Real=1e-09,
@@ -1502,8 +1540,10 @@ function repair_ladder(m::Mesh; steps::Vector{<:AbstractString}=String[],
                        feature_angle::Real=30.0, ring::Integer=1,
                        min_island_diagonal::Real=0.01, fill_value::Real=NaN,
                        region_for_new_cells::AbstractString="",
-                       record_parent_ids::Bool=false)
+                       record_parent_ids::Bool=false, fallback::AbstractString="none",
+                       fallback_cell_size::Real=0.01, fallback_sharp_edges::Bool=false)
     style = _repair_style("repair_ladder", fill_style)
+    fallback_code = _repair_fallback("repair_ladder", fallback)
     region_for_new_cells_c = Base.cconvert(Cstring, String(region_for_new_cells))
     ptr = _with_names(steps) do steps_p, num_steps
         _with_names(keep_boundaries) do keep_boundaries_p, num_keep_boundaries
@@ -1512,10 +1552,12 @@ function repair_ladder(m::Mesh; steps::Vector{<:AbstractString}=String[],
                         num_keep_boundaries, Base.unsafe_convert(Cstring, region_for_new_cells_c),
                         Cdouble(weld_tolerance), Cdouble(stitch_tolerance), Cdouble(max_hole_size),
                         Cdouble(needle_ratio), Cdouble(cap_angle), Cdouble(feature_angle),
-                        Cdouble(min_island_diagonal), Cdouble(fill_value), Int64(max_hole_edges),
-                        Int32(max_rounds), Int32(relative), Int32(check_intersections),
+                        Cdouble(min_island_diagonal), Cdouble(fill_value),
+                        Cdouble(fallback_cell_size), Int64(max_hole_edges), Int32(max_rounds),
+                        Int32(relative), Int32(check_intersections),
                         Int32(resolve_self_intersections), Int32(remove_islands), style,
-                        Int32(ring), Int32(record_parent_ids), (0, 0, 0, 0))
+                        Int32(ring), Int32(record_parent_ids), fallback_code,
+                        Int32(fallback_sharp_edges), (0, 0, 0, 0))
                 ccall(_sym(:mio_repair_ladder), Ptr{Cvoid}, (Ptr{Cvoid}, Ref{_CRepairLadderOpts}),
                       _handle(m), Ref(opts))
             end

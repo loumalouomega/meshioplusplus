@@ -9312,7 +9312,24 @@ TEST(CApi, RepairOperations) {
     EXPECT_DOUBLE_EQ(wrap.isovalue, 0.5);
     wrap.cell_size = 0.1;
     expect_repaired(mio_wrap(closed, &wrap), "\"num_components\": 1");
+    wrap.sharp_edges = 1;
+    wrap.transfer_data = 1;
+    expect_repaired(mio_wrap(closed, &wrap), "\"num_feature_points\": ");
+    wrap.sharp_edges = 0;
+    wrap.local = 1;
+    expect_repaired(mio_wrap(closed, &wrap), "\"num_places\": 0");
+    wrap.rings = -1;
+    EXPECT_EQ(mio_wrap(closed, &wrap), nullptr);
     mio_mesh_free(closed);
+
+    // Three rounds of `clean` leave the hole; the fallback closes it.
+    const char* const clean_only[] = {"clean"};
+    ladder.steps = clean_only;
+    ladder.fallback = MIO_REPAIR_FALLBACK_LOCAL;
+    ladder.fallback_cell_size = 0.05;
+    expect_repaired(mio_repair_ladder(open, &ladder), "\"fully_repaired\": true");
+    ladder.fallback = 3;
+    EXPECT_EQ(mio_repair_ladder(open, &ladder), nullptr);
     mio_mesh_free(open);
 
     // A tetrahedron with two nodes swapped.

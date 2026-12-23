@@ -335,6 +335,13 @@ fn the_repair_operations_close_an_open_skin() {
     })
     .unwrap();
     assert!(r.contains("\"num_components\": 1"));
+    let (_, r) = ops::wrap(&mesh, |o| {
+        o.cell_size = 0.05;
+        o.local = 1;
+        o.max_hole_size = 0.0;
+    })
+    .unwrap();
+    assert!(r.contains("\"num_defects_after\": 0"));
     let (_, r) = ops::clean_ex(&mesh, |o| {
         o.weld = 1;
         o.rtol = 1e-9;

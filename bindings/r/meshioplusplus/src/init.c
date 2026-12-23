@@ -236,9 +236,11 @@ extern SEXP R_mio_fix_cell_orientation(SEXP, SEXP);
 extern SEXP R_mio_stitch(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_remove_degenerate_faces(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_resolve_self_intersections(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-extern SEXP R_mio_wrap(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_wrap(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
+                       SEXP, SEXP);
 extern SEXP R_mio_repair_ladder(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
-                                SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+                                SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
+                                SEXP, SEXP);
 extern SEXP R_mio_diagnose(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 // NOLINTEND(readability-identifier-naming)
 extern SEXP R_mio_extrude(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -551,8 +553,8 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_stitch, 6),
                                               CALLDEF(R_mio_remove_degenerate_faces, 8),
                                               CALLDEF(R_mio_resolve_self_intersections, 7),
-                                              CALLDEF(R_mio_wrap, 7),
-                                              CALLDEF(R_mio_repair_ladder, 21),
+                                              CALLDEF(R_mio_wrap, 15),
+                                              CALLDEF(R_mio_repair_ladder, 24),
                                               CALLDEF(R_mio_diagnose, 8),
                                               CALLDEF(R_mio_extrude, 7),
                                               CALLDEF(R_mio_revolve, 8),

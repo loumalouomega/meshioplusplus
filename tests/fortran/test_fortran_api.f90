@@ -2173,6 +2173,13 @@ program test_fortran_api
         call check(st == 0 .and. index(json, '"fully_repaired": false') > 0, 'repair_ladder steps')
         ro = rm%wrap(json, cell_size=0.1_real64, offset=0.1_real64, stat=st)
         call check(st == 0 .and. index(json, '"num_components": 1') > 0, 'wrap')
+        ro = rm%wrap(json, cell_size=0.05_real64, local=.true., max_hole_size=0.0_real64, stat=st)
+        call check(st == 0 .and. index(json, '"num_defects_after": 0') > 0, 'wrap local')
+        ro = rm%repair_ladder(json, steps=steps(1:1), max_hole_size=0.0_real64, fallback='local', &
+                              fallback_cell_size=0.05_real64, stat=st)
+        call check(st == 0 .and. index(json, '"fully_repaired": true') > 0, 'repair_ladder fallback')
+        ro = rm%repair_ladder(json, fallback='magic', stat=st)
+        call check(st /= 0, 'repair_ladder rejects an unknown fallback')
         ro = rm%repair(orient='outward', max_hole_size=0.0_real64, stat=st)
         call check(st == 0, 'repair orients outward')
         ro = rm%clean(weld=.true., rtol=1.0e-9_real64, point_data_merge='mean', &

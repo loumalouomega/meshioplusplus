@@ -1191,6 +1191,22 @@ export interface WrapOptions {
   project?: boolean;
   /** The most lattice cells to make (default 20000000). */
   maxCells?: number;
+  /** Put points on the edges and corners of the input (default false). */
+  sharpEdges?: boolean;
+  /** The least angle between two faces that makes the edge between them sharp, in degrees (default 30). */
+  featureAngle?: number;
+  /** Fill the gaps up to this width without making the rest thicker; 0 for none; in the units of cell_size (default 0). */
+  closeGaps?: number;
+  /** Give the new cells and points the data and the cell regions of the nearest input (default false). */
+  transferData?: boolean;
+  /** Rebuild only the places with defects and keep every other cell (default false). */
+  local?: boolean;
+  /** With local: rings of cells round a defect to rebuild as well (default 1). */
+  rings?: number;
+  /** With local: the longest bounding-box diagonal of a hole to close, in the units of cell_size; 0 for no limit (default 0.1). */
+  maxHoleSize?: number;
+  /** With local: regions whose holes stay open: side regions, cell regions of lines or point regions (default none). */
+  keepBoundaries?: string[];
 }
 
 /** Options of `repairLadder` (doc/repair.md). */
@@ -1235,6 +1251,12 @@ export interface RepairLadderOptions {
   regionForNewCells?: string;
   /** Attach repair:parent_cell and repair:source_point (default false). */
   recordParentIds?: boolean;
+  /** What to do when the rounds leave defects: none, local (wrap the places that have some) or full (wrap the whole surface) (default 'none'). */
+  fallback?: 'none' | 'local' | 'full';
+  /** The lattice cells of the fallback, as a fraction of the bounding-box diagonal (default 0.01). */
+  fallbackCellSize?: number;
+  /** Put points on the edges and corners of the input in the fallback (default false). */
+  fallbackSharpEdges?: boolean;
 }
 
 /** The report of a repair operation: its counts, under their snake_case names, and these. */
@@ -4289,8 +4311,9 @@ export interface MeshioPlusPlusModule {
   /**
    * A new closed manifold surface round what a surface encloses. For surfaces past mending:
    * soups, overlapping bodies, large holes. The new surface follows the winding number of the
-   * input, or a distance to it with an offset. It has no data and no regions of the input;
-   * interpolate brings data over. See doc/wrap.md.
+   * input, or a distance to it with an offset. It has no data and no regions of the input
+   * unless transfer_data is set. With local, only the places with defects are rebuilt and every
+   * other cell stays as it is. See doc/wrap.md.
    * @throws {Error} on an option out of range or unknown.
    */
   wrap(mesh: Mesh, options?: WrapOptions): { mesh: Mesh; report: RepairStepReport };
@@ -4298,7 +4321,8 @@ export interface MeshioPlusPlusModule {
   /**
    * Repair a surface in rounds of steps, with a diagnosis before and after. The steps repeat
    * while diagnose counts fewer defects and at most max_rounds times; a round that makes things
-   * worse is taken back. See doc/repair.md.
+   * worse is taken back. With a fallback, what the rounds leave is wrapped, and that is kept
+   * when it has fewer defects. See doc/repair.md.
    * @throws {Error} on an option out of range or unknown.
    */
   repairLadder(mesh: Mesh, options?: RepairLadderOptions): { mesh: Mesh; report: RepairLadderReport };

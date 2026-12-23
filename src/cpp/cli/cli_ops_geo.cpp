@@ -1606,7 +1606,15 @@ int cmd_wrap(const std::vector<std::string>& rArgs) {
                             {"absolute", {}, false},
                             {"isovalue", {}, true},
                             {"no-project", {}, false},
-                            {"max-cells", {}, true}},
+                            {"max-cells", {}, true},
+                            {"sharp-edges", {}, false},
+                            {"feature-angle", {}, true},
+                            {"close-gaps", {}, true},
+                            {"transfer-data", {}, false},
+                            {"local", {}, false},
+                            {"rings", {}, true},
+                            {"max-hole-size", {}, true},
+                            {"keep-boundaries", {}, true}},
                            [](const Mesh& rMesh, const cli_parsed& rP) {
                                meshioplusplus::WrapOptions options;
                                cli_opt_double(rP, "cell-size", options.mCellSize);
@@ -1615,6 +1623,15 @@ int cmd_wrap(const std::vector<std::string>& rArgs) {
                                cli_opt_double(rP, "isovalue", options.mIsovalue);
                                options.mProject = !has_flag(rP, "no-project");
                                cli_opt_int64(rP, "max-cells", options.mMaxCells);
+                               options.mSharpEdges = has_flag(rP, "sharp-edges");
+                               cli_opt_double(rP, "feature-angle", options.mFeatureAngle);
+                               cli_opt_double(rP, "close-gaps", options.mCloseGaps);
+                               options.mTransferData = has_flag(rP, "transfer-data");
+                               options.mLocal = has_flag(rP, "local");
+                               cli_opt_int(rP, "rings", options.mRings);
+                               cli_opt_double(rP, "max-hole-size", options.mMaxHoleSize);
+                               options.mKeepBoundaries =
+                                   data_split_names(opt_value(rP, "keep-boundaries"));
                                return cli_repair_outcome(meshioplusplus::wrap(rMesh, options));
                            });
 }
@@ -1641,7 +1658,10 @@ int cmd_repair_ladder(const std::vector<std::string>& rArgs) {
          {"min-island-diagonal", {}, true},
          {"fill-value", {}, true},
          {"region-for-new-cells", {}, true},
-         {"record-parent-ids", {}, false}},
+         {"record-parent-ids", {}, false},
+         {"fallback", {}, true},
+         {"fallback-cell-size", {}, true},
+         {"fallback-sharp-edges", {}, false}},
         [](const Mesh& rMesh, const cli_parsed& rP) {
             meshioplusplus::RepairLadderOptions options;
             options.mSteps = data_split_names(opt_value(rP, "steps"));
@@ -1666,6 +1686,11 @@ int cmd_repair_ladder(const std::vector<std::string>& rArgs) {
             cli_opt_double(rP, "fill-value", options.mFillHoles.mFillValue);
             cli_opt_string(rP, "region-for-new-cells", options.mFillHoles.mRegionForNewCells);
             options.mRecordParentIds = has_flag(rP, "record-parent-ids");
+            if (has_opt(rP, "fallback"))
+                options.mFallback =
+                    meshioplusplus::repair_fallback_from_name(opt_value(rP, "fallback"));
+            cli_opt_double(rP, "fallback-cell-size", options.mWrap.mCellSize);
+            options.mWrap.mSharpEdges = has_flag(rP, "fallback-sharp-edges");
             meshioplusplus::RepairLadderResult r = meshioplusplus::repair_ladder(rMesh, options);
             return CliRepairOutcome{std::move(r.mMesh),
                                     meshioplusplus::repair_ladder_report_json(r),

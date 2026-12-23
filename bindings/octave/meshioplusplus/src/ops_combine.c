@@ -290,6 +290,14 @@ static mxArray* O_mio_wrap(const mxArray** a) {
     opts.isovalue = mio_o_double(a[4], "isovalue");
     opts.project = mio_o_bool(a[5], "project");
     opts.max_cells = mio_o_int64(a[6], "max_cells");
+    opts.sharp_edges = mio_o_bool(a[7], "sharp_edges");
+    opts.feature_angle = mio_o_double(a[8], "feature_angle");
+    opts.close_gaps = mio_o_double(a[9], "close_gaps");
+    opts.transfer_data = mio_o_bool(a[10], "transfer_data");
+    opts.local = mio_o_bool(a[11], "local");
+    opts.rings = mio_o_int(a[12], "rings");
+    opts.max_hole_size = mio_o_double(a[13], "max_hole_size");
+    opts.keep_boundaries = mio_o_names(a[14], &opts.num_keep_boundaries, "keep_boundaries");
     return oc_repair_result(mio_wrap(mio_o_mesh(a[0]), &opts), "wrap");
 }
 
@@ -317,6 +325,9 @@ static mxArray* O_mio_repair_ladder(const mxArray** a) {
     opts.fill_value = mio_o_double(a[18], "fill_value");
     opts.region_for_new_cells = mio_o_string(a[19], "region_for_new_cells");
     opts.record_parent_ids = mio_o_bool(a[20], "record_parent_ids");
+    opts.fallback = mio_o_int(a[21], "fallback");
+    opts.fallback_cell_size = mio_o_double(a[22], "fallback_cell_size");
+    opts.fallback_sharp_edges = mio_o_bool(a[23], "fallback_sharp_edges");
     return oc_repair_result(mio_repair_ladder(mio_o_mesh(a[0]), &opts), "repair_ladder");
 }
 // NOLINTEND(misc-use-anonymous-namespace,readability-identifier-naming)
@@ -1867,8 +1878,8 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_stitch, 6),
     MIO_O_ENTRY(mio_remove_degenerate_faces, 8),
     MIO_O_ENTRY(mio_resolve_self_intersections, 7),
-    MIO_O_ENTRY(mio_wrap, 7),
-    MIO_O_ENTRY(mio_repair_ladder, 21),
+    MIO_O_ENTRY(mio_wrap, 15),
+    MIO_O_ENTRY(mio_repair_ladder, 24),
     MIO_O_ENTRY(mio_diagnose, 8),
     MIO_O_ENTRY(mio_boundary_layer, 11),
     MIO_O_ENTRY(mio_extrude, 7),

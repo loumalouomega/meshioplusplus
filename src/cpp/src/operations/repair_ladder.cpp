@@ -65,16 +65,20 @@ DiagnoseReport rld_diagnose(const Mesh& rMesh, const RepairLadderOptions& rOptio
     return diagnose(rMesh, o);
 }
 
+// Needles and caps, which are ugly but no defect to `diagnose`.
+std::int64_t rld_shapes(const DiagnoseReport& rReport) {
+    return rReport.mSurface ? rReport.mSurface->mNumNeedles + rReport.mSurface->mNumCaps : 0;
+}
+
 // Everything a step can mend, counted.
 std::int64_t rld_defects(const DiagnoseReport& rReport) {
     if (!rReport.mSurface)
         return 0;
     const DiagnoseSurface& s = *rReport.mSurface;
     return s.mNumUnreferencedPoints + s.mNumDuplicatePoints + s.mNumDegenerateCells +
-           s.mNumZeroAreaCells + s.mNumNeedles + s.mNumCaps + s.mNumDuplicateCells +
-           s.mNumBoundaryEdges + s.mNumNonManifoldEdges + s.mNumNonManifoldVertices +
-           s.mNumInconsistentEdges + s.mNumInsideOutComponents +
-           s.mNumSelfIntersectingPairs.value_or(0) + s.mNumTJunctions;
+           s.mNumZeroAreaCells + rld_shapes(rReport) + s.mNumDuplicateCells + s.mNumBoundaryEdges +
+           s.mNumNonManifoldEdges + s.mNumNonManifoldVertices + s.mNumInconsistentEdges +
+           s.mNumInsideOutComponents + s.mNumSelfIntersectingPairs.value_or(0) + s.mNumTJunctions;
 }
 
 RepairLadderStep rld_clean(detail::RepairChain& rChain, const CleanOptions& rOptions) {
@@ -237,7 +241,9 @@ void rld_fallback(detail::RepairChain& rChain, const std::vector<std::string>& r
     if (std::find(rSteps.begin(), rSteps.end(), "remove_degenerate_faces") != rSteps.end())
         log("remove_degenerate_faces", rld_step(trial, "remove_degenerate_faces", rOptions));
     DiagnoseReport report = rld_diagnose(trial.Current(), rOptions);
-    if (const std::int64_t left = rld_defects(report); left >= Defects)
+    // A new surface may have more needles and caps: these do not weigh against holes.
+    const std::int64_t left = rld_defects(report) - rld_shapes(report);
+    if (left >= Defects)
         return back("it left " + std::to_string(left) + " defects where there were " +
                     std::to_string(Defects));
     RepairStepResult done;
@@ -247,6 +253,18 @@ void rld_fallback(detail::RepairChain& rChain, const std::vector<std::string>& r
 }
 
 }  // namespace
+
+RepairFallback repair_fallback_from_name(const std::string& rName) {
+    if (rName == "none")
+        return RepairFallback::None;
+    if (rName == "local")
+        return RepairFallback::Local;
+    if (rName == "full")
+        return RepairFallback::Full;
+    throw std::invalid_argument(std::string("meshio++: repair: unknown fallback '")
+                                    .append(rName)
+                                    .append("'; it is none, local or full"));
+}
 
 std::vector<std::string> repair_ladder_default_steps(const RepairLadderOptions& rOptions) {
     std::vector<std::string> out{
@@ -320,6 +338,7 @@ RepairLadderResult repair_ladder(const Mesh& rMesh, const RepairLadderOptions& r
         if (!fewer || defects == 0)
             break;
     }
+    defects -= rld_shapes(out.mAfter);
     if (rOptions.mFallback != RepairFallback::None && defects > 0)
         rld_fallback(chain, steps, rOptions, defects, out);
     out.mFullyRepaired = out.mAfter.mVerdict == DiagnoseVerdict::Clean;

@@ -3251,7 +3251,9 @@ SEXP R_mio_resolve_self_intersections(SEXP mesh, SEXP ring, SEXP max_iterations,
 
 /* wrap: see doc/wrap.md. Returns list(mesh, report_json). */
 SEXP R_mio_wrap(SEXP mesh, SEXP cell_size, SEXP offset, SEXP relative, SEXP isovalue, SEXP project,
-                SEXP max_cells) {
+                SEXP max_cells, SEXP sharp_edges, SEXP feature_angle, SEXP close_gaps,
+                SEXP transfer_data, SEXP local, SEXP rings, SEXP max_hole_size,
+                SEXP keep_boundaries) {
     mio_wrap_opts opts;
     mio_wrap_opts_init(&opts);
     opts.cell_size = mio_r_double(cell_size, "cell_size");
@@ -3260,7 +3262,18 @@ SEXP R_mio_wrap(SEXP mesh, SEXP cell_size, SEXP offset, SEXP relative, SEXP isov
     opts.isovalue = mio_r_double(isovalue, "isovalue");
     opts.project = mio_r_bool(project, "project");
     opts.max_cells = mio_r_int64(max_cells, "max_cells");
+    opts.sharp_edges = mio_r_bool(sharp_edges, "sharp_edges");
+    opts.feature_angle = mio_r_double(feature_angle, "feature_angle");
+    opts.close_gaps = mio_r_double(close_gaps, "close_gaps");
+    opts.transfer_data = mio_r_bool(transfer_data, "transfer_data");
+    opts.local = mio_r_bool(local, "local");
+    opts.rings = mio_r_int(rings, "rings");
+    opts.max_hole_size = mio_r_double(max_hole_size, "max_hole_size");
+    SEXP keep_boundaries_s;
+    opts.keep_boundaries =
+        mio_r_names(keep_boundaries, &opts.num_keep_boundaries, &keep_boundaries_s);
     mio_mesh* out = mio_wrap(mio_r_mesh(mesh), &opts);
+    UNPROTECT(1);
     if (out == NULL)
         mio_r_fail("wrap");
     return r_repair_result(out, "wrap");
@@ -3273,7 +3286,8 @@ SEXP R_mio_repair_ladder(SEXP mesh, SEXP steps, SEXP max_rounds, SEXP weld_toler
                          SEXP max_hole_size, SEXP fill_style, SEXP keep_boundaries,
                          SEXP needle_ratio, SEXP cap_angle, SEXP feature_angle, SEXP ring,
                          SEXP min_island_diagonal, SEXP fill_value, SEXP region_for_new_cells,
-                         SEXP record_parent_ids) {
+                         SEXP record_parent_ids, SEXP fallback, SEXP fallback_cell_size,
+                         SEXP fallback_sharp_edges) {
     mio_repair_ladder_opts opts;
     mio_repair_ladder_opts_init(&opts);
     SEXP steps_s;
@@ -3300,6 +3314,9 @@ SEXP R_mio_repair_ladder(SEXP mesh, SEXP steps, SEXP max_rounds, SEXP weld_toler
     opts.fill_value = mio_r_double(fill_value, "fill_value");
     opts.region_for_new_cells = mio_r_string(region_for_new_cells, "region_for_new_cells");
     opts.record_parent_ids = mio_r_bool(record_parent_ids, "record_parent_ids");
+    opts.fallback = mio_r_int(fallback, "fallback");
+    opts.fallback_cell_size = mio_r_double(fallback_cell_size, "fallback_cell_size");
+    opts.fallback_sharp_edges = mio_r_bool(fallback_sharp_edges, "fallback_sharp_edges");
     mio_mesh* out = mio_repair_ladder(mio_r_mesh(mesh), &opts);
     UNPROTECT(2);
     if (out == NULL)

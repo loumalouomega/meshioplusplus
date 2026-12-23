@@ -6174,7 +6174,9 @@ val wrap_js(const val& rMeshObj, const val& rOptions) {
         if (!rOptions.isUndefined() && !rOptions.isNull()) {
             check_settings_keys(
                 rOptions, "the wrap options",
-                {"cellSize", "offset", "relative", "isovalue", "project", "maxCells"});
+                {"cellSize", "offset", "relative", "isovalue", "project", "maxCells", "sharpEdges",
+                 "featureAngle", "closeGaps", "transferData", "local", "rings", "maxHoleSize",
+                 "keepBoundaries"});
             if (rOptions.hasOwnProperty("cellSize"))
                 o.mCellSize = rOptions["cellSize"].as<double>();
             if (rOptions.hasOwnProperty("offset"))
@@ -6187,6 +6189,23 @@ val wrap_js(const val& rMeshObj, const val& rOptions) {
                 o.mProject = rOptions["project"].as<bool>();
             if (rOptions.hasOwnProperty("maxCells"))
                 o.mMaxCells = static_cast<std::int64_t>(rOptions["maxCells"].as<double>());
+            if (rOptions.hasOwnProperty("sharpEdges"))
+                o.mSharpEdges = rOptions["sharpEdges"].as<bool>();
+            if (rOptions.hasOwnProperty("featureAngle"))
+                o.mFeatureAngle = rOptions["featureAngle"].as<double>();
+            if (rOptions.hasOwnProperty("closeGaps"))
+                o.mCloseGaps = rOptions["closeGaps"].as<double>();
+            if (rOptions.hasOwnProperty("transferData"))
+                o.mTransferData = rOptions["transferData"].as<bool>();
+            if (rOptions.hasOwnProperty("local"))
+                o.mLocal = rOptions["local"].as<bool>();
+            if (rOptions.hasOwnProperty("rings"))
+                o.mRings = static_cast<int>(rOptions["rings"].as<double>());
+            if (rOptions.hasOwnProperty("maxHoleSize"))
+                o.mMaxHoleSize = rOptions["maxHoleSize"].as<double>();
+            if (rOptions.hasOwnProperty("keepBoundaries"))
+                o.mKeepBoundaries =
+                    emscripten::vecFromJSArray<std::string>(rOptions["keepBoundaries"]);
         }
         const meshioplusplus::WrapResult r = meshioplusplus::wrap(val_to_mesh(rMeshObj), o);
         return repair_result_to_val(r.mMesh, meshioplusplus::repair_step_report_json(r, 0));
@@ -6218,7 +6237,10 @@ val repair_ladder_js(const val& rMeshObj, const val& rOptions) {
                                  "minIslandDiagonal",
                                  "fillValue",
                                  "regionForNewCells",
-                                 "recordParentIds"});
+                                 "recordParentIds",
+                                 "fallback",
+                                 "fallbackCellSize",
+                                 "fallbackSharpEdges"});
             if (rOptions.hasOwnProperty("steps"))
                 o.mSteps = emscripten::vecFromJSArray<std::string>(rOptions["steps"]);
             if (rOptions.hasOwnProperty("maxRounds"))
@@ -6262,6 +6284,13 @@ val repair_ladder_js(const val& rMeshObj, const val& rOptions) {
                 o.mFillHoles.mRegionForNewCells = rOptions["regionForNewCells"].as<std::string>();
             if (rOptions.hasOwnProperty("recordParentIds"))
                 o.mRecordParentIds = rOptions["recordParentIds"].as<bool>();
+            if (rOptions.hasOwnProperty("fallback"))
+                o.mFallback = meshioplusplus::repair_fallback_from_name(
+                    rOptions["fallback"].as<std::string>());
+            if (rOptions.hasOwnProperty("fallbackCellSize"))
+                o.mWrap.mCellSize = rOptions["fallbackCellSize"].as<double>();
+            if (rOptions.hasOwnProperty("fallbackSharpEdges"))
+                o.mWrap.mSharpEdges = rOptions["fallbackSharpEdges"].as<bool>();
         }
         meshioplusplus::RepairLadderResult r =
             meshioplusplus::repair_ladder(val_to_mesh(rMeshObj), o);

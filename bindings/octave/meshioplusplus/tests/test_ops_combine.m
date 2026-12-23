@@ -358,6 +358,13 @@ function t_repair_operations()
     assert(has(mio.repair_ladder(m, 'steps', {'clean', 'orient'}), '"fully_repaired": false'));
     expect_error(@() mio.repair_ladder(m, 'steps', {'polish'}));
     assert(has(mio.wrap(m, 'cell_size', 0.1, 'offset', 0.1), '"num_components": 1'));
+    assert(has(mio.wrap(m, 'cell_size', 0.1, 'offset', 0.1, 'transfer_data', true), ...
+        '"num_faces_far": '));
+    assert(has(mio.wrap(m, 'cell_size', 0.05, 'local', true, 'max_hole_size', 0), ...
+        '"num_defects_after": 0'));
+    assert(has(mio.repair_ladder(m, 'steps', {'clean'}, 'max_hole_size', 0, ...
+        'fallback', 'local', 'fallback_cell_size', 0.05), '"fully_repaired": true'));
+    expect_error(@() mio.repair_ladder(m, 'fallback', 'magic'));
     r = mio.repair(m, 'orient', 'outward', 'refine', false);
     expect_equal(r.num_holes_filled, 1);
     r = mio.clean(m, 'weld', true, 'rtol', 1e-9, 'point_data_merge', 'mean');

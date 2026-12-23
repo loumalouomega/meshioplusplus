@@ -8582,17 +8582,32 @@ MIO_API void mio_resolve_self_intersections_opts_init(mio_resolve_self_intersect
 MIO_API mio_mesh* mio_resolve_self_intersections(const mio_mesh* mesh,
                                                  const mio_resolve_self_intersections_opts* opts);
 
-/** Options of mio_wrap. Initialise with mio_wrap_opts_init. 72 bytes. */
+/** Options of mio_wrap. Initialise with mio_wrap_opts_init. 128 bytes. */
 // NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_wrap_opts {
-    double cell_size; /**< the size of the lattice cells at the input (init: 0.01) */
+    const char* const*
+        keep_boundaries; /**< with local: regions whose holes stay open: side regions, cell regions
+                            of lines or point regions (init: NULL) */
+    int64_t num_keep_boundaries; /**< how many keep_boundaries there are (init: 0) */
+    double cell_size;            /**< the size of the lattice cells at the input (init: 0.01) */
     double offset;   /**< everything within this distance of the input counts as inside (init: 0) */
     double isovalue; /**< the winding number that counts as inside, between 0 and 1 (init: 0.5) */
-    int64_t max_cells; /**< the most lattice cells to make (init: 20000000) */
+    double feature_angle; /**< the least angle between two faces that makes the edge between them
+                             sharp, in degrees (init: 30) */
+    double close_gaps;    /**< fill the gaps up to this width without making the rest thicker; 0 for
+                             none; in the units of cell_size (init: 0) */
+    double max_hole_size; /**< with local: the longest bounding-box diagonal of a hole to close, in
+                             the units of cell_size; 0 for no limit (init: 0.1) */
+    int64_t max_cells;    /**< the most lattice cells to make (init: 20000000) */
     int32_t
         relative; /**< cell_size and offset are fractions of the bounding-box diagonal (init: 1) */
-    int32_t project;     /**< move the points onto the input where it is near (not with an offset)
-                            (init: 1) */
+    int32_t project;       /**< move the points onto the input where it is near (not with an offset)
+                              (init: 1) */
+    int32_t sharp_edges;   /**< put points on the edges and corners of the input (init: 0) */
+    int32_t transfer_data; /**< give the new cells and points the data and the cell regions of the
+                              nearest input (init: 0) */
+    int32_t local; /**< rebuild only the places with defects and keep every other cell (init: 0) */
+    int32_t rings; /**< with local: rings of cells round a defect to rebuild as well (init: 1) */
     int64_t reserved[4]; /**< must be zero */
 } mio_wrap_opts;
 
@@ -8601,15 +8616,24 @@ MIO_API void mio_wrap_opts_init(mio_wrap_opts* opts);
 /**
  * A new closed manifold surface round what a surface encloses. For surfaces past mending:
  * soups, overlapping bodies, large holes. The new surface follows the winding number of the
- * input, or a distance to it with an offset. It has no data and no regions of the input;
- * interpolate brings data over. See doc/wrap.md.
+ * input, or a distance to it with an offset. It has no data and no regions of the input
+ * unless transfer_data is set. With local, only the places with defects are rebuilt and
+ * every other cell stays as it is. See doc/wrap.md.
  *
  * @param opts options, or NULL for the mio_wrap_opts_init() defaults.
  * @return a new mesh, or NULL on failure. mio_repair_report_json gives the report.
  */
 MIO_API mio_mesh* mio_wrap(const mio_mesh* mesh, const mio_wrap_opts* opts);
 
-/** Options of mio_repair_ladder. Initialise with mio_repair_ladder_opts_init. 176 bytes. */
+/** What mio_repair_ladder does when the rounds leave defects. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef enum mio_repair_fallback {
+    MIO_REPAIR_FALLBACK_NONE = 0,  /**< nothing */
+    MIO_REPAIR_FALLBACK_LOCAL = 1, /**< wrap the places that have some */
+    MIO_REPAIR_FALLBACK_FULL = 2   /**< wrap the whole surface */
+} mio_repair_fallback;
+
+/** Options of mio_repair_ladder. Initialise with mio_repair_ladder_opts_init. 192 bytes. */
 // NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_repair_ladder_opts {
     const char* const*
@@ -8637,6 +8661,8 @@ typedef struct mio_repair_ladder_opts {
                                    mesh's bounding-box diagonal (init: 0.01) */
     double
         fill_value; /**< the floating-point data of the new cells; NaN when not given (init: NaN) */
+    double fallback_cell_size; /**< the lattice cells of the fallback, as a fraction of the
+                                  bounding-box diagonal (init: 0.01) */
     int64_t max_hole_edges; /**< the most edges a hole may have to be closed; 0 for no limit (init:
                                100) */
     int32_t max_rounds;     /**< rounds at most (init: 3) */
@@ -8648,7 +8674,11 @@ typedef struct mio_repair_ladder_opts {
                                            MIO_REPAIR_FILL_CURVED) */
     int32_t ring; /**< rings of faces that resolve_self_intersections removes (init: 1) */
     int32_t record_parent_ids; /**< attach repair:parent_cell and repair:source_point (init: 0) */
-    int64_t reserved[4];       /**< must be zero */
+    int32_t fallback; /**< what to do when the rounds leave defects, a mio_repair_fallback (init:
+                         MIO_REPAIR_FALLBACK_NONE) */
+    int32_t fallback_sharp_edges; /**< put points on the edges and corners of the input in the
+                                     fallback (init: 0) */
+    int64_t reserved[4];          /**< must be zero */
 } mio_repair_ladder_opts;
 
 MIO_API void mio_repair_ladder_opts_init(mio_repair_ladder_opts* opts);
@@ -8656,7 +8686,8 @@ MIO_API void mio_repair_ladder_opts_init(mio_repair_ladder_opts* opts);
 /**
  * Repair a surface in rounds of steps, with a diagnosis before and after. The steps repeat
  * while diagnose counts fewer defects and at most max_rounds times; a round that makes
- * things worse is taken back. See doc/repair.md.
+ * things worse is taken back. With a fallback, what the rounds leave is wrapped, and that
+ * is kept when it has fewer defects. See doc/repair.md.
  *
  * @param opts options, or NULL for the mio_repair_ladder_opts_init() defaults.
  * @return a new mesh, or NULL on failure. mio_repair_report_json gives the report.

@@ -2303,8 +2303,9 @@ mio_resolve_self_intersections <- function(mesh, ring = 1L, max_iterations =
 #'
 #' For surfaces past mending: soups, overlapping bodies, large holes. The new
 #' surface follows the winding number of the input, or a distance to it with an
-#' offset. It has no data and no regions of the input; interpolate brings data
-#' over. See `doc/wrap.md`.
+#' offset. It has no data and no regions of the input unless transfer_data is
+#' set. With local, only the places with defects are rebuilt and every other
+#' cell stays as it is. See `doc/wrap.md`.
 #'
 #' @param mesh A mesh.
 #' @param cell_size The size of the lattice cells at the input.
@@ -2315,22 +2316,42 @@ mio_resolve_self_intersections <- function(mesh, ring = 1L, max_iterations =
 #' @param project Move the points onto the input where it is near (not with an
 #'   offset).
 #' @param max_cells The most lattice cells to make.
+#' @param sharp_edges Put points on the edges and corners of the input.
+#' @param feature_angle The least angle between two faces that makes the edge
+#'   between them sharp, in degrees.
+#' @param close_gaps Fill the gaps up to this width without making the rest
+#'   thicker; 0 for none; in the units of cell_size.
+#' @param transfer_data Give the new cells and points the data and the cell
+#'   regions of the nearest input.
+#' @param local Rebuild only the places with defects and keep every other cell.
+#' @param rings With local: rings of cells round a defect to rebuild as well.
+#' @param max_hole_size With local: the longest bounding-box diagonal of a hole
+#'   to close, in the units of cell_size; 0 for no limit.
+#' @param keep_boundaries With local: regions whose holes stay open: side
+#'   regions, cell regions of lines or point regions.
 #' @return A list: `mesh`, the new mesh, and `report_json`, the report as JSON
 #'   text, whose ids are 0-based.
 #' @export
 mio_wrap <- function(mesh, cell_size = 0.01, offset = 0, relative = TRUE,
-                      isovalue = 0.5, project = TRUE, max_cells = 2e+07) {
+                      isovalue = 0.5, project = TRUE, max_cells = 2e+07,
+                      sharp_edges = FALSE, feature_angle = 30, close_gaps = 0,
+                      transfer_data = FALSE, local = FALSE, rings = 1L,
+                      max_hole_size = 0.1, keep_boundaries = character()) {
   .Call(
     R_mio_wrap, mesh, as.numeric(cell_size), as.numeric(offset),
     isTRUE(relative), as.numeric(isovalue), isTRUE(project),
-    as.numeric(max_cells)
+    as.numeric(max_cells), isTRUE(sharp_edges), as.numeric(feature_angle),
+    as.numeric(close_gaps), isTRUE(transfer_data), isTRUE(local),
+    as.integer(rings), as.numeric(max_hole_size), as.character(keep_boundaries)
   )
 }
 
 #' Repair a surface in rounds of steps, with a diagnosis before and after
 #'
 #' The steps repeat while diagnose counts fewer defects and at most max_rounds
-#' times; a round that makes things worse is taken back. See `doc/repair.md`.
+#' times; a round that makes things worse is taken back. With a fallback, what
+#' the rounds leave is wrapped, and that is kept when it has fewer defects. See
+#' `doc/repair.md`.
 #'
 #' @param mesh A mesh.
 #' @param steps The steps of a round, in order: clean, split_non_manifold,
@@ -2365,6 +2386,12 @@ mio_wrap <- function(mesh, cell_size = 0.01, offset = 0, relative = TRUE,
 #'   given.
 #' @param region_for_new_cells The cell region the new cells join.
 #' @param record_parent_ids Attach repair:parent_cell and repair:source_point.
+#' @param fallback What to do when the rounds leave defects: none, local (wrap
+#'   the places that have some) or full (wrap the whole surface).
+#' @param fallback_cell_size The lattice cells of the fallback, as a fraction of
+#'   the bounding-box diagonal.
+#' @param fallback_sharp_edges Put points on the edges and corners of the input
+#'   in the fallback.
 #' @return A list: `mesh`, the new mesh, and `report_json`, the report as JSON
 #'   text, whose ids are 0-based.
 #' @export
@@ -2379,9 +2406,12 @@ mio_repair_ladder <- function(mesh, steps = character(), max_rounds = 3L,
                                177, feature_angle = 30, ring = 1L,
                                min_island_diagonal = 0.01, fill_value = NaN,
                                region_for_new_cells = "", record_parent_ids =
-                               FALSE) {
+                               FALSE, fallback = "none", fallback_cell_size =
+                               0.01, fallback_sharp_edges = FALSE) {
   style <- match(fill_style, c("fan", "flat", "curved"))
   if (is.na(style)) stop("meshio++: repair_ladder: fill_style must be fan, flat or curved")
+  fallback <- match(fallback, c("none", "local", "full"))
+  if (is.na(fallback)) stop("meshio++: repair_ladder: fallback must be none, local or full")
   .Call(
     R_mio_repair_ladder, mesh, as.character(steps), as.integer(max_rounds),
     as.numeric(weld_tolerance), isTRUE(relative), isTRUE(check_intersections),
@@ -2391,7 +2421,9 @@ mio_repair_ladder <- function(mesh, steps = character(), max_rounds = 3L,
     as.character(keep_boundaries), as.numeric(needle_ratio),
     as.numeric(cap_angle), as.numeric(feature_angle), as.integer(ring),
     as.numeric(min_island_diagonal), as.numeric(fill_value),
-    as.character(region_for_new_cells), isTRUE(record_parent_ids)
+    as.character(region_for_new_cells), isTRUE(record_parent_ids),
+    as.integer(fallback - 1L), as.numeric(fallback_cell_size),
+    isTRUE(fallback_sharp_edges)
   )
 }
 

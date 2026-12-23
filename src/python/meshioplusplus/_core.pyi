@@ -1124,6 +1124,14 @@ def wrap(
     isovalue: typing.SupportsFloat | typing.SupportsIndex,
     project: bool,
     max_cells: typing.SupportsInt | typing.SupportsIndex,
+    sharp_edges: bool,
+    feature_angle: typing.SupportsFloat | typing.SupportsIndex,
+    close_gaps: typing.SupportsFloat | typing.SupportsIndex,
+    transfer_data: bool,
+    local: bool,
+    rings: typing.SupportsInt | typing.SupportsIndex,
+    max_hole_size: typing.SupportsFloat | typing.SupportsIndex,
+    keep_boundaries: collections.abc.Sequence[str],
 ) -> dict: ...
 def repair_ladder(
     mesh: typing.Any,
@@ -1147,6 +1155,9 @@ def repair_ladder(
     fill_value: typing.SupportsFloat | typing.SupportsIndex,
     region_for_new_cells: str,
     record_parent_ids: bool,
+    fallback: str,
+    fallback_cell_size: typing.SupportsFloat | typing.SupportsIndex,
+    fallback_sharp_edges: bool,
 ) -> dict: ...
 def diagnose(
     mesh: typing.Any,

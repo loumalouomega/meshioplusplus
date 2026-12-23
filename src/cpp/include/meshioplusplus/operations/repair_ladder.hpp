@@ -62,6 +62,10 @@ enum class RepairFallback : std::uint8_t {
     Full    ///< `wrap`: a new surface with the data and Cell regions of the nearest input
 };
 
+/// The fallback called `none`, `local` or `full`.
+/// @throws std::invalid_argument for another name.
+MESHIOPLUSPLUS_API RepairFallback repair_fallback_from_name(const std::string& rName);
+
 /// Options for `repair_ladder`.
 struct RepairLadderOptions {
     /// The steps of a round, in order; empty for the default ones.

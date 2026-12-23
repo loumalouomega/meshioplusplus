@@ -30,12 +30,16 @@ def repair_ladder(
     fill_value: float | None = None,
     region_for_new_cells: str | None = None,
     record_parent_ids: bool = False,
+    fallback: str = "none",
+    fallback_cell_size: float = 0.01,
+    fallback_sharp_edges: bool = False,
     return_report: bool = False,
 ):
     """Repair a surface in rounds of steps, with a diagnosis before and after.
 
     The steps repeat while diagnose counts fewer defects and at most max_rounds
-    times; a round that makes things worse is taken back.
+    times; a round that makes things worse is taken back. With a fallback, what
+    the rounds leave is wrapped, and that is kept when it has fewer defects.
 
     The default steps are ``clean``, ``split_non_manifold``, ``orient``,
     ``stitch``, ``fill_holes``, ``orient_outward``, ``remove_degenerate_faces``
@@ -75,6 +79,12 @@ def repair_ladder(
     :param region_for_new_cells: the cell region the new cells join.
     :param record_parent_ids: attach repair:parent_cell and
         repair:source_point.
+    :param fallback: what to do when the rounds leave defects: none, local
+        (wrap the places that have some) or full (wrap the whole surface).
+    :param fallback_cell_size: the lattice cells of the fallback, as a fraction
+        of the bounding-box diagonal.
+    :param fallback_sharp_edges: put points on the edges and corners of the
+        input in the fallback.
     :param return_report: also return the report.
     :returns: the mesh, or ``(mesh, report)``: ``before`` and ``after`` as
         :func:`diagnose` reports them, ``steps`` (each ``round``, ``step`` and
@@ -106,4 +116,7 @@ def repair_ladder(
         fill_value=fill_value,
         region_for_new_cells=region_for_new_cells,
         record_parent_ids=record_parent_ids,
+        fallback=fallback,
+        fallback_cell_size=fallback_cell_size,
+        fallback_sharp_edges=fallback_sharp_edges,
     )

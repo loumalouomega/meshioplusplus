@@ -1373,6 +1373,11 @@ end
     @test has(repair_ladder(m; steps=["clean", "orient"]), "\"fully_repaired\": false")
     @test_throws MeshioError repair_ladder(m; steps=["polish"])
     @test has(wrap(m; cell_size=0.1, offset=0.1), "\"num_components\": 1")
+    @test has(wrap(m; cell_size=0.1, offset=0.1, transfer_data=true), "\"num_faces_far\": ")
+    @test has(wrap(m; cell_size=0.05, local_only=true, max_hole_size=0), "\"num_defects_after\": 0")
+    @test has(repair_ladder(m; steps=["clean"], max_hole_size=0, fallback="local",
+                            fallback_cell_size=0.05), "\"fully_repaired\": true")
+    @test_throws ArgumentError repair_ladder(m; fallback="magic")
     r = repair(m; orient="outward", max_hole_size=0.0, refine=false)
     @test r.num_holes_filled == 1
     close(r.mesh)

@@ -301,19 +301,24 @@ const CliVerb kCliVerbs[] = {
      "  wrap                    A new closed manifold surface round what a surface\n"
      "                            encloses\n"
      "                            (IN OUT [--cell-size X] [--offset X] [--absolute]\n"
-     "                            [--isovalue X] [--no-project] [--max-cells N] [--json])\n",
+     "                            [--isovalue X] [--no-project] [--max-cells N]\n"
+     "                            [--sharp-edges] [--feature-angle X] [--close-gaps X]\n"
+     "                            [--transfer-data] [--local] [--rings N] [--max-hole-size X]\n"
+     "                            [--keep-boundaries A,B] [--json])\n",
      &cmd_wrap},
     {"repair-ladder", nullptr,
      "  repair-ladder           Repair a surface in rounds of steps, with a\n"
      "                            diagnosis before and after\n"
      "                            (IN OUT [--steps A,B] [--max-rounds N] [--weld-tolerance X]\n"
-     "                            [--absolute] [--no-check-intersections] [--resolve-self-\n"
-     "                            intersections] [--remove-islands] [--stitch-tolerance X]\n"
-     "                            [--max-hole-edges N] [--max-hole-size X] [--fill-style\n"
-     "                            STYLE] [--keep-boundaries A,B] [--needle-ratio X] [--cap-\n"
-     "                            angle X] [--feature-angle X] [--ring N] [--min-island-\n"
-     "                            diagonal X] [--fill-value X] [--region-for-new-cells NAME]\n"
-     "                            [--record-parent-ids] [--json])\n",
+     "                            [--absolute] [--no-check-intersections]\n"
+     "                            [--resolve-self-intersections] [--remove-islands]\n"
+     "                            [--stitch-tolerance X] [--max-hole-edges N] [--max-hole-size\n"
+     "                            X] [--fill-style STYLE] [--keep-boundaries A,B]\n"
+     "                            [--needle-ratio X] [--cap-angle X] [--feature-angle X]\n"
+     "                            [--ring N] [--min-island-diagonal X] [--fill-value X]\n"
+     "                            [--region-for-new-cells NAME] [--record-parent-ids]\n"
+     "                            [--fallback NAME] [--fallback-cell-size X]\n"
+     "                            [--fallback-sharp-edges] [--json])\n",
      &cmd_repair_ladder},
     {"shrinkwrap", nullptr,
      "  shrinkwrap              Project a mesh's points onto a target surface\n", &cmd_shrinkwrap},

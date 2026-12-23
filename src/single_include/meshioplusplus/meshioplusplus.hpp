@@ -43900,6 +43900,10 @@ enum class RepairFallback : std::uint8_t {
     Full    ///< `wrap`: a new surface with the data and Cell regions of the nearest input
 };
 
+/// The fallback called `none`, `local` or `full`.
+/// @throws std::invalid_argument for another name.
+MESHIOPLUSPLUS_API RepairFallback repair_fallback_from_name(const std::string& rName);
+
 /// Options for `repair_ladder`.
 struct RepairLadderOptions {
     /// The steps of a round, in order; empty for the default ones.
@@ -79142,12 +79146,16 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
         {"ResolveSelfIntersections",
          {"Ring", "MaxIterations", "MaxHoleEdges", "FillValue", "RegionForNewCells",
           "RecordParentIds"}},
-        {"Wrap", {"CellSize", "Offset", "Relative", "Isovalue", "Project", "MaxCells"}},
+        {"Wrap",
+         {"CellSize", "Offset", "Relative", "Isovalue", "Project", "MaxCells", "SharpEdges",
+          "FeatureAngle", "CloseGaps", "TransferData", "Local", "Rings", "MaxHoleSize",
+          "KeepBoundaries"}},
         {"RepairLadder",
          {"Steps", "MaxRounds", "WeldTolerance", "Relative", "CheckIntersections",
           "ResolveSelfIntersections", "RemoveIslands", "StitchTolerance", "MaxHoleEdges",
           "MaxHoleSize", "FillStyle", "KeepBoundaries", "NeedleRatio", "CapAngle", "FeatureAngle",
-          "Ring", "MinIslandDiagonal", "FillValue", "RegionForNewCells", "RecordParentIds"}},
+          "Ring", "MinIslandDiagonal", "FillValue", "RegionForNewCells", "RecordParentIds",
+          "Fallback", "FallbackCellSize", "FallbackSharpEdges"}},
         {"SobolevDeform",
          {"Array", "LengthScale", "FixedPointsArray", "FixBoundary", "RecordFiltered",
           "MaxIterations", "Tolerance"}},
@@ -116308,6 +116316,9 @@ public:
             CheckAgainst(*pQuery);
         MakeFans();
         Flip();
+        for (int pass = 0; pass < kMergePasses && MergeCaps(); ++pass) {
+        }
+        Compact();
         return mNumFeatures;
     }
 
@@ -116735,15 +116746,132 @@ private:
             }
             edges = std::move(left);
         }
-        Compact(degree);
+    }
+
+    const Vec3& At(std::int64_t P) const { return mrPoints[ims_at(P)]; }
+
+    // The corner of a triangle whose angle is next to 180 degrees, or 3.
+    std::size_t CapCorner(const ImsTri& rTri) const {
+        for (std::size_t k = 0; k < 3; ++k) {
+            const Vec3 one = vec3_sub(At(rTri[(k + 1) % 3]), At(rTri[k]));
+            const Vec3 two = vec3_sub(At(rTri[(k + 2) % 3]), At(rTri[k]));
+            if (vec3_dot(one, two) < kFlat * vec3_norm(one) * vec3_norm(two))
+                return k;
+        }
+        return 3;
+    }
+
+    // Whether the faces that point From stands for pass through point To.
+    bool FacesReach(std::int64_t From, std::int64_t To) const {
+        const auto reaches = [&](const Vec3& rNormal, const Vec3& rAt) {
+            return std::abs(vec3_dot(rNormal, vec3_sub(At(To), rAt))) <= kImsResidual * mCell;
+        };
+        if (From >= mFirst) {
+            const auto& r_normals = mNormals[ims_at(From - mFirst)];
+            return std::all_of(r_normals.begin(), r_normals.end(),
+                               [&](const Vec3& rN) { return reaches(rN, At(From)); });
+        }
+        const auto own = mrPlanes.Of(From);
+        return !own.empty() && std::all_of(own.begin(), own.end(), [&](const ImsPlane& rP) {
+            return reaches(rP.mNormal, rP.mAt);
+        });
+    }
+
+    // A point of the contour a hair off a crease leaves triangles without height between
+    // it and the feature points. Move such a point into one of them, where the faces it
+    // lies on go through that one and no triangle turns over. Returns whether any moved.
+    bool MergeCaps() {
+        std::vector<std::size_t> caps;
+        std::unordered_map<std::int64_t, std::vector<std::size_t>> star;
+        for (std::size_t t = 0; t < mrTris.size(); ++t)
+            if (mrTris[t][0] >= 0 && CapCorner(mrTris[t]) < 3) {
+                caps.push_back(t);
+                for (const std::int64_t v : mrTris[t])
+                    star.try_emplace(v);
+            }
+        if (caps.empty())
+            return false;
+        for (std::size_t t = 0; t < mrTris.size(); ++t)
+            if (mrTris[t][0] >= 0)
+                for (const std::int64_t v : mrTris[t])
+                    if (const auto it = star.find(v); it != star.end())
+                        it->second.push_back(t);
+        bool any = false;
+        for (const std::size_t cap : caps) {
+            if (mrTris[cap][0] < 0)
+                continue;
+            const std::size_t k = CapCorner(mrTris[cap]);
+            if (k == 3)
+                continue;
+            const std::int64_t gone = mrTris[cap][k];
+            std::int64_t near = mrTris[cap][(k + 1) % 3], far = mrTris[cap][(k + 2) % 3];
+            if (vec3_norm_sq(vec3_sub(At(far), At(gone))) <
+                vec3_norm_sq(vec3_sub(At(near), At(gone))))
+                std::swap(near, far);
+            any = MergeInto(gone, near, star) || MergeInto(gone, far, star) || any;
+        }
+        return any;
+    }
+
+    bool MergeInto(std::int64_t Gone, std::int64_t To,
+                   std::unordered_map<std::int64_t, std::vector<std::size_t>>& rStar) {
+        if (!FacesReach(Gone, To))
+            return false;
+        std::vector<std::size_t>& r_gone = rStar.at(Gone);
+        std::vector<std::size_t>& r_to = rStar.at(To);
+        const auto ring = [&](const std::vector<std::size_t>& rTris) {
+            std::vector<std::int64_t> out;
+            for (const std::size_t t : rTris)
+                out.insert(out.end(), mrTris[t].begin(), mrTris[t].end());
+            std::sort(out.begin(), out.end());
+            out.erase(std::unique(out.begin(), out.end()), out.end());
+            return out;
+        };
+        // The two points and the two across the edge between them, else it would pinch.
+        std::vector<std::int64_t> both;
+        const auto one = ring(r_gone), two = ring(r_to);
+        std::set_intersection(one.begin(), one.end(), two.begin(), two.end(),
+                              std::back_inserter(both));
+        if (both.size() != 4)
+            return false;
+        const auto moved = [&](std::size_t T) {
+            ImsTri tri = mrTris[T];
+            std::replace(tri.begin(), tri.end(), Gone, To);
+            return tri;
+        };
+        const auto has = [&](std::size_t T, std::int64_t V) {
+            return std::find(mrTris[T].begin(), mrTris[T].end(), V) != mrTris[T].end();
+        };
+        for (const std::size_t t : r_gone)
+            if (!has(t, To) && (Agreement(moved(t)) <= kLeast ||
+                                (CapCorner(moved(t)) < 3 && CapCorner(mrTris[t]) == 3)))
+                return false;
+        for (const std::size_t t : r_gone) {
+            if (!has(t, To)) {
+                mrTris[t] = moved(t);
+                r_to.push_back(t);
+                continue;
+            }
+            for (const std::int64_t v : mrTris[t])
+                if (const auto it = rStar.find(v); v != Gone && it != rStar.end())
+                    std::erase(it->second, t);
+            mrTris[t][0] = -1;
+        }
+        r_gone.clear();
+        return true;
     }
 
     // Leave out the triangles and points that were taken out.
-    void Compact(const std::vector<std::int64_t>& rDegree) {
+    void Compact() {
+        std::vector<std::uint8_t> used(mrPoints.size(), 0);
+        for (const ImsTri& r_t : mrTris)
+            if (r_t[0] >= 0)
+                for (const std::int64_t v : r_t)
+                    used[ims_at(v)] = 1;
         std::vector<std::int64_t> number(mrPoints.size(), -1);
         std::size_t kept = 0;
         for (std::size_t p = 0; p < mrPoints.size(); ++p) {
-            if (rDegree[p] == 0)
+            if (used[p] == 0)
                 continue;
             if (static_cast<std::int64_t>(p) >= mFirst)
                 ++mNumFeatures;
@@ -116759,6 +116887,10 @@ private:
 
     // The least agreement a new triangle may have.
     static constexpr double kLeast = 0.1;
+    // The cosine of an angle that makes a triangle a cap: 172 degrees.
+    static constexpr double kFlat = -0.99;
+    // A merge can leave a new cap beside it.
+    static constexpr int kMergePasses = 8;
 
     const ImsContour& mrContour;
     const ImsPlanes& mrPlanes;
@@ -151967,6 +152099,8 @@ constexpr double kWlcRoom = 0.35;
 constexpr double kWlcRoomBesideEdge = 0.35;
 /// Points this close to where the new faces are cut off lie on the cut, in lattice cells.
 constexpr double kWlcSnap = 0.1;
+/// How much longer the borders of the holes that stay open may become in a round.
+constexpr double kWlcLonger = 1.1;
 /// The two sides of a face are looked at this far from it, in lattice cells.
 constexpr double kWlcBeside = 0.01;
 
@@ -151980,6 +152114,8 @@ struct WlcDefects {
     std::vector<std::uint8_t> mOpen;  // per point: on a hole that stays open
     CellPairs mPairs;
     std::int64_t mCount = 0;
+    std::int64_t mWide = 0;    // holes too wide to close
+    double mWideLength = 0.0;  // of their borders
 };
 
 // Holes that stay open are no defects.
@@ -151998,8 +152134,14 @@ WlcDefects wlc_defects(const Mesh& rMesh, const SurfaceEdit& rEdit, const Surfac
         const bool wide = rOptions.mMaxHoleSize > 0.0 &&
                           BoundingBoxUtils::Diagonal(BoundingBoxUtils::FromPoints(xyz)) >
                               rOptions.mMaxHoleSize * Unit;
-        if (!wide && !is_kept_boundary(kept, r_loop))
+        const bool stays = is_kept_boundary(kept, r_loop);
+        if (!wide && !stays)
             continue;
+        if (!stays) {
+            ++out.mWide;
+            for (std::size_t k = 0; k < xyz.size(); ++k)
+                out.mWideLength += vec3_norm(vec3_sub(xyz[k], xyz[(k + 1) % xyz.size()]));
+        }
         for (const std::int64_t s : r_loop.mSlots)
             open_edge[wlc_at(rTop.mEdgeOf[wlc_at(s)])] = 1;
         for (const std::int64_t v : r_loop.mPoints)
@@ -152079,6 +152221,14 @@ public:
           mDefects(wlc_defects(rMesh, mEdit, mTop, rOptions, Unit)) {}
 
     std::int64_t NumDefects() const { return mDefects.mCount; }
+    std::int64_t NumWideHoles() const { return mDefects.mWide; }
+
+    /// Whether this is @p rFrom with fewer defects. A hole that was cut and not closed
+    /// may be too wide to be one, so there must be no more of these, nor longer ones.
+    bool Improves(const WlcRound& rFrom) const {
+        return mDefects.mCount < rFrom.mDefects.mCount && mDefects.mWide <= rFrom.mDefects.mWide &&
+               mDefects.mWideLength <= kWlcLonger * rFrom.mDefects.mWideLength;
+    }
     /// The cells with defects, by their ids in the mesh.
     std::vector<std::int64_t> Cells() const {
         std::vector<std::int64_t> out;
@@ -152647,12 +152797,13 @@ WrapResult wrap_local(const Mesh& rMesh, const WrapOptions& rOptions,
 
     WrapResult out;
     RepairChain chain(rMesh);
-    std::int64_t before = -1, places = 0, iterations = 0, left = 0;
+    std::int64_t before = -1, places = 0, iterations = 0, left = 0, wide = 0;
     std::size_t places_left = 0;
     std::vector<std::int64_t> cells_left;
     for (int round = 0, failures = 0;; ++round) {
         WlcRound attempt(chain.Current(), rOptions, rEngine, unit, rOptions.mRings + failures);
         left = attempt.NumDefects();
+        wide = attempt.NumWideHoles();
         cells_left = attempt.Cells();
         places_left = attempt.NumPlaces();
         if (before < 0) {
@@ -152670,7 +152821,7 @@ WrapResult wrap_local(const Mesh& rMesh, const WrapOptions& rOptions,
         RepairChain trial(chain.Current());
         trial.Take(std::move(next));
         trial.Take(fill_holes_from_rim(trial.Current(), fill, rOptions.mTransferData));
-        if (WlcRound(trial.Current(), rOptions, rEngine, unit, 0).NumDefects() >= left)
+        if (!WlcRound(trial.Current(), rOptions, rEngine, unit, 0).Improves(attempt))
             continue;
         --failures;
         RepairStepResult step;
@@ -152701,7 +152852,10 @@ WrapResult wrap_local(const Mesh& rMesh, const WrapOptions& rOptions,
         {"num_defects_before", before},
         {"num_defects_after", left},
         {"iterations", iterations}};
-    out.mDefectsRemain = left > 0;
+    out.mDefectsRemain = left > 0 || wide > 0;
+    if (wide > 0)
+        out.mSkipped.push_back(
+            {std::to_string(wide) + (wide == 1 ? " hole" : " holes"), "wider than max_hole_size"});
     if (left > 0) {
         out.mSkipped.push_back(
             {std::to_string(places_left) + (places_left == 1 ? " place" : " places"),
@@ -326764,6 +326918,14 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mIsovalue = pipe_number(rStep, "Isovalue", 0.5);
         opts.mProject = pipe_flag(rStep, "Project", true);
         opts.mMaxCells = static_cast<std::int64_t>(pipe_number(rStep, "MaxCells", 20000000));
+        opts.mSharpEdges = pipe_flag(rStep, "SharpEdges", false);
+        opts.mFeatureAngle = pipe_number(rStep, "FeatureAngle", 30.0);
+        opts.mCloseGaps = pipe_number(rStep, "CloseGaps", 0.0);
+        opts.mTransferData = pipe_flag(rStep, "TransferData", false);
+        opts.mLocal = pipe_flag(rStep, "Local", false);
+        opts.mRings = static_cast<int>(pipe_number(rStep, "Rings", 1));
+        opts.mMaxHoleSize = pipe_number(rStep, "MaxHoleSize", 0.1);
+        opts.mKeepBoundaries = pipe_svec(rStep, "KeepBoundaries");
         WrapResult r = wrap(mesh, opts);
         repair_done(r);
         return std::move(r.mMesh);
@@ -326793,6 +326955,9 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
             pipe_number(rStep, "FillValue", std::numeric_limits<double>::quiet_NaN());
         opts.mFillHoles.mRegionForNewCells = pipe_text(rStep, "RegionForNewCells", "");
         opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        opts.mFallback = repair_fallback_from_name(pipe_text(rStep, "Fallback", "none"));
+        opts.mWrap.mCellSize = pipe_number(rStep, "FallbackCellSize", 0.01);
+        opts.mWrap.mSharpEdges = pipe_flag(rStep, "FallbackSharpEdges", false);
         RepairLadderResult r = repair_ladder(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"Rounds", static_cast<double>(r.mRounds)},
@@ -347621,16 +347786,20 @@ DiagnoseReport rld_diagnose(const Mesh& rMesh, const RepairLadderOptions& rOptio
     return diagnose(rMesh, o);
 }
 
+// Needles and caps, which are ugly but no defect to `diagnose`.
+std::int64_t rld_shapes(const DiagnoseReport& rReport) {
+    return rReport.mSurface ? rReport.mSurface->mNumNeedles + rReport.mSurface->mNumCaps : 0;
+}
+
 // Everything a step can mend, counted.
 std::int64_t rld_defects(const DiagnoseReport& rReport) {
     if (!rReport.mSurface)
         return 0;
     const DiagnoseSurface& s = *rReport.mSurface;
     return s.mNumUnreferencedPoints + s.mNumDuplicatePoints + s.mNumDegenerateCells +
-           s.mNumZeroAreaCells + s.mNumNeedles + s.mNumCaps + s.mNumDuplicateCells +
-           s.mNumBoundaryEdges + s.mNumNonManifoldEdges + s.mNumNonManifoldVertices +
-           s.mNumInconsistentEdges + s.mNumInsideOutComponents +
-           s.mNumSelfIntersectingPairs.value_or(0) + s.mNumTJunctions;
+           s.mNumZeroAreaCells + rld_shapes(rReport) + s.mNumDuplicateCells + s.mNumBoundaryEdges +
+           s.mNumNonManifoldEdges + s.mNumNonManifoldVertices + s.mNumInconsistentEdges +
+           s.mNumInsideOutComponents + s.mNumSelfIntersectingPairs.value_or(0) + s.mNumTJunctions;
 }
 
 RepairLadderStep rld_clean(detail::RepairChain& rChain, const CleanOptions& rOptions) {
@@ -347793,7 +347962,9 @@ void rld_fallback(detail::RepairChain& rChain, const std::vector<std::string>& r
     if (std::find(rSteps.begin(), rSteps.end(), "remove_degenerate_faces") != rSteps.end())
         log("remove_degenerate_faces", rld_step(trial, "remove_degenerate_faces", rOptions));
     DiagnoseReport report = rld_diagnose(trial.Current(), rOptions);
-    if (const std::int64_t left = rld_defects(report); left >= Defects)
+    // A new surface may have more needles and caps: these do not weigh against holes.
+    const std::int64_t left = rld_defects(report) - rld_shapes(report);
+    if (left >= Defects)
         return back("it left " + std::to_string(left) + " defects where there were " +
                     std::to_string(Defects));
     RepairStepResult done;
@@ -347803,6 +347974,18 @@ void rld_fallback(detail::RepairChain& rChain, const std::vector<std::string>& r
 }
 
 }  // namespace
+
+RepairFallback repair_fallback_from_name(const std::string& rName) {
+    if (rName == "none")
+        return RepairFallback::None;
+    if (rName == "local")
+        return RepairFallback::Local;
+    if (rName == "full")
+        return RepairFallback::Full;
+    throw std::invalid_argument(std::string("meshio++: repair: unknown fallback '")
+                                    .append(rName)
+                                    .append("'; it is none, local or full"));
+}
 
 std::vector<std::string> repair_ladder_default_steps(const RepairLadderOptions& rOptions) {
     std::vector<std::string> out{
@@ -347876,6 +348059,7 @@ RepairLadderResult repair_ladder(const Mesh& rMesh, const RepairLadderOptions& r
         if (!fewer || defects == 0)
             break;
     }
+    defects -= rld_shapes(out.mAfter);
     if (rOptions.mFallback != RepairFallback::None && defects > 0)
         rld_fallback(chain, steps, rOptions, defects, out);
     out.mFullyRepaired = out.mAfter.mVerdict == DiagnoseVerdict::Clean;

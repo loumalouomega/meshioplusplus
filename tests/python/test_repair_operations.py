@@ -316,6 +316,175 @@ def test_wrap():
     assert _surface(slab)["is_watertight"]
 
 
+@pytest.mark.parametrize("cell_size", [0.03, 0.05, 0.055])
+def test_wrap_puts_points_on_sharp_edges(cell_size):
+    # At 0.03 the lattice misses the edges of the cube by a hair, at 0.05 it meets them.
+    cube = rm.cube()
+    out = mio.wrap(cube, cell_size=cell_size, sharp_edges=True)
+    s = _surface(out)
+    assert s["is_watertight"] and s["is_manifold"]
+    assert s["num_self_intersecting_pairs"] == 0
+    assert s["num_needles"] == 0 and s["num_caps"] <= 2
+    assert s["signed_volume"] == pytest.approx(1.0, abs=1e-6)
+    corners = np.linalg.norm(out.points[None] - cube.points[:, None], axis=2).min(1)
+    assert corners.max() < 1e-3 * cell_size * np.sqrt(3)
+
+
+def test_wrap_sharp_edges_against_none():
+    # Turned, so that no edge of it lies on a lattice plane.
+    turn = np.linalg.qr(np.array([[3.0, 1, 0], [1, 4, 1], [0, 1, 5]]))[0]
+    turn *= np.sign(np.linalg.det(turn))
+    cube = rm.triangles(rm.CUBE_POINTS @ turn.T, rm.CUBE_TRIANGLES)
+    options = {"cell_size": 0.05, "return_report": True}
+    out, report = mio.wrap(cube, sharp_edges=True, **options)
+    assert report["num_feature_points"] >= 8
+    cell = 0.05 * np.sqrt(3)
+    blunt, report = mio.wrap(cube, **options)
+    assert "num_feature_points" not in report
+    assert mio.hausdorff_distance(out, cube)["distance"] < 0.05 * cell
+    assert mio.hausdorff_distance(blunt, cube)["distance"] > 0.2 * cell
+    # A sphere has no sharp edge.
+    _, report = mio.wrap(mio.icosa_sphere(1.0, 4), sharp_edges=True, **options)
+    assert report["num_feature_points"] == 0
+
+
+def _slotted_box(width):
+    """The unit cube with a slot of this width cut 0.6 deep into its top."""
+    a, b = 0.5 - width / 2, 0.5 + width / 2
+    outline = [[0, 0], [1, 0], [1, 1], [b, 1], [b, 0.4], [a, 0.4], [a, 1], [0, 1]]
+    points = np.array([[x, y, z] for y in (0.0, 1.0) for x, z in outline])
+    faces = [[0, 5, 6], [0, 6, 7], [0, 1, 5], [1, 4, 5], [1, 2, 3], [1, 3, 4]]
+    cells = faces + [[f[0] + 8, f[2] + 8, f[1] + 8] for f in faces]
+    for i in range(8):
+        j = (i + 1) % 8
+        cells += [[i, i + 8, j], [j, i + 8, j + 8]]
+    mesh = rm.triangles(points, cells)
+    volume = _surface(mesh)["signed_volume"]
+    if volume < 0:
+        mesh = rm.triangles(points, np.asarray(cells)[:, [0, 2, 1]])
+    s = _surface(mesh)
+    assert s["is_watertight"] and s["is_oriented"]
+    assert s["signed_volume"] == pytest.approx(1 - 0.6 * width)
+    return mesh
+
+
+def test_wrap_closes_gaps_and_leaves_the_rest():
+    options = {"cell_size": 0.04, "relative": False, "sharp_edges": True}
+    slotted = _slotted_box(0.1)
+    closed = mio.wrap(slotted, close_gaps=0.12, **options)
+    assert _surface(closed)["signed_volume"] == pytest.approx(1.0, rel=0.01)
+    assert _surface(closed)["is_watertight"]
+    # A wider slot stays open, and the outside is where it was.
+    wide = _slotted_box(0.3)
+    kept = mio.wrap(wide, close_gaps=0.12, **options)
+    assert _surface(kept)["signed_volume"] == pytest.approx(1 - 0.18, rel=0.01)
+    assert mio.hausdorff_distance(kept, mio.wrap(wide, **options))["distance"] < 0.004
+
+
+def test_wrap_transfers_data():
+    cube = rm.cube()
+    points = cube.points
+    cube.point_data = {"height": points @ [1.0, 2.0, 3.0]}
+    cube.cell_data = {"side": [np.repeat(np.arange(6), 2)]}
+    cube.regions = [
+        mio.Region("bottom", "cell", np.array([0, 1]), dim=2),
+        mio.Region("rest", "cell", np.arange(2, 12), dim=2),
+    ]
+    out, report = mio.wrap(
+        cube, cell_size=0.05, sharp_edges=True, transfer_data=True, return_report=True
+    )
+    assert report["num_faces_far"] == 0
+    assert np.allclose(out.point_data["height"], out.points @ [1.0, 2.0, 3.0])
+    regions = {r.name: set(r.entries.tolist()) for r in out.regions}
+    assert set(regions) == {"bottom", "rest"}
+    assert not regions["bottom"] & regions["rest"]
+    assert len(regions["bottom"] | regions["rest"]) == len(out.cells[0].data)
+    middles = out.points[out.cells[0].data].mean(axis=1)
+    side = np.concatenate(out.cell_data["side"])
+    assert np.array_equal(side == 0, middles[:, 2] < 1e-6)
+    assert np.array_equal(np.flatnonzero(side == 0), sorted(regions["bottom"]))
+
+
+@pytest.mark.parametrize("fixture", ["t05", "t13"])
+def test_wrap_rebuilds_only_the_defects(fixture):
+    mesh = rm.ALL[fixture]()
+    count = len(mesh.cells[0].data)
+    mesh.cell_data = {"id": [np.arange(count)], "w": [np.linspace(0, 1, count)]}
+    out, report = mio.wrap(
+        mesh,
+        cell_size=0.02,
+        local=True,
+        rings=0,
+        max_hole_size=0,
+        return_report=True,
+    )
+    assert report["num_defects_before"] > 0 == report["num_defects_after"]
+    assert not report["defects_remain"]
+    assert mio.diagnose(out)["verdict"] == "clean"
+    created = np.concatenate(out.cell_data["repair:created"]) == 1
+    kept = np.concatenate(out.cell_data["id"])[~created]
+    assert len(kept) == count - report["num_faces_removed"]
+    assert created.sum() == report["num_faces_added"]
+    old = mesh.points[mesh.cells[0].data[kept]]
+    new = out.points[np.concatenate([c.data for c in out.cells])[~created]]
+    assert old.tobytes() == new.tobytes()
+    weights = np.concatenate(out.cell_data["w"])[~created]
+    assert weights.tobytes() == mesh.cell_data["w"][0][kept].tobytes()
+
+
+def test_wrap_local_leaves_a_good_mesh_and_a_named_border_alone():
+    cube = rm.cube()
+    _same(mio.wrap(cube, cell_size=0.05, local=True), cube)
+    box = rm.open_box()
+    rim = np.array(mio.diagnose(box)["examples"]["boundary_edges"])
+    box = mio.Mesh(
+        box.points,
+        [*box.cells, ("line", rim)],
+        regions=[mio.Region("inlet", "cell", np.arange(10, 14), dim=1)],
+    )
+    options = {"cell_size": 0.05, "local": True, "max_hole_size": 0}
+    assert _surface(mio.wrap(box, **options))["is_watertight"]
+    kept = mio.wrap(box, keep_boundaries="inlet", **options)
+    assert _surface(kept)["num_boundary_edges"] == 4
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"close_gaps": -1.0},
+        {"feature_angle": 200.0},
+        {"local": True, "offset": 0.1},
+        {"local": True, "rings": -1},
+    ],
+)
+def test_wrap_refuses(options):
+    with pytest.raises(ValueError):
+        mio.wrap(rm.cube(), cell_size=0.1, **options)
+
+
+def test_repair_ladder_fallback():
+    cubes = rm.overlapping_cubes()
+    plain, before = mio.repair_ladder(cubes, max_rounds=1, return_report=True)
+    assert not before["fully_repaired"]
+    same = mio.repair_ladder(cubes, max_rounds=1, fallback="none")
+    _same(same, plain)
+    for fallback in ("local", "full"):
+        out, report = mio.repair_ladder(
+            cubes,
+            max_rounds=1,
+            fallback=fallback,
+            fallback_cell_size=0.03,
+            return_report=True,
+        )
+        assert report["fully_repaired"], fallback
+        assert report["steps"][-1]["step"] in ("wrap", "remove_degenerate_faces")
+        assert _surface(out)["num_components"] == 1
+    with pytest.raises(ValueError, match="fallback"):
+        mio.repair_ladder(cubes, fallback="magic")
+    with pytest.raises(ValueError, match="keep_boundaries"):
+        mio.repair_ladder(cubes, fallback="full", keep_boundaries=["inlet"])
+
+
 def test_repair_ladder():
     for name in ("t02", "t03", "t06", "t07", "t08", "t09", "t10b"):
         out, report = mio.repair_ladder(rm.ALL[name](), return_report=True)
@@ -373,8 +542,15 @@ CASES = [
     (["wrap", "t13", "--cell-size", "0.1"], 0),
     (["wrap", "t15", "--cell-size", "0.1"], 1),
     (["wrap", "t13", "--cell-size", "-1"], 2),
+    (["wrap", "t13", "--cell-size", "0.05", "--sharp-edges", "--transfer-data"], 0),
+    (["wrap", "t13", "--cell-size", "0.05", "--close-gaps", "0.1"], 0),
+    (["wrap", "t13", "--cell-size", "0.04", "--local", "--rings", "0"], 0),
+    (["wrap", "t04", "--cell-size", "0.05", "--local", "--max-hole-size", "0.1"], 1),
+    (["wrap", "t04", "--local", "--offset", "0.1"], 2),
     (["repair-ladder", "t08"], 0),
     (["repair-ladder", "t13", "--max-rounds", "1"], 1),
+    (["repair-ladder", "t13", "--fallback", "local", "--fallback-cell-size", ".04"], 0),
+    (["repair-ladder", "t13", "--fallback", "full", "--fallback-sharp-edges"], 0),
     (["repair-ladder", "t02", "--steps", "clean,stitch"], 0),
     (["repair-ladder", "t02", "--steps", "polish"], 2),
 ]
@@ -424,7 +600,19 @@ def test_command_lines_agree(tmp_path, capsys, args, status):
         ("t12", {"Op": "RemoveDegenerateFaces"}, "NumEdgesFlipped", 1),
         ("t13", {"Op": "ResolveSelfIntersections", "Ring": 0}, "NumFacesRemoved", 12),
         ("t13", {"Op": "Wrap", "CellSize": 0.1}, "NumComponents", 1),
+        (
+            "t13",
+            {"Op": "Wrap", "CellSize": 0.04, "Local": True, "TransferData": True},
+            "NumDefectsAfter",
+            0,
+        ),
         ("t08", {"Op": "RepairLadder", "MaxRounds": 2}, "FullyRepaired", 1),
+        (
+            "t13",
+            {"Op": "RepairLadder", "MaxRounds": 1, "Fallback": "local"},
+            "FullyRepaired",
+            1,
+        ),
     ],
 )
 def test_pipeline_engines_agree(tmp_path, fixture, step, counter, value):

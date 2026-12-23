@@ -376,6 +376,69 @@ def wrap_args(parser):
         default=20000000,
         help=("the most lattice cells to make (default: 20000000)"),
     )
+    parser.add_argument(
+        "--sharp-edges",
+        action="store_true",
+        help=("put points on the edges and corners of the input"),
+    )
+    parser.add_argument(
+        "--feature-angle",
+        type=float,
+        default=30.0,
+        help=(
+            "the least angle between two faces that makes the edge between them "
+            "sharp, in degrees (default: 30)"
+        ),
+    )
+    parser.add_argument(
+        "--close-gaps",
+        type=float,
+        default=0.0,
+        help=(
+            "fill the gaps up to this width without making the rest thicker; 0 "
+            "for none; in the units of cell_size (default: 0)"
+        ),
+    )
+    parser.add_argument(
+        "--transfer-data",
+        action="store_true",
+        help=(
+            "give the new cells and points the data and the cell regions of the "
+            "nearest input"
+        ),
+    )
+    parser.add_argument(
+        "--local",
+        action="store_true",
+        help=("rebuild only the places with defects and keep every other cell"),
+    )
+    parser.add_argument(
+        "--rings",
+        type=int,
+        default=1,
+        help=(
+            "with local: rings of cells round a defect to rebuild as well "
+            "(default: 1)"
+        ),
+    )
+    parser.add_argument(
+        "--max-hole-size",
+        type=float,
+        default=0.1,
+        help=(
+            "with local: the longest bounding-box diagonal of a hole to close, in "
+            "the units of cell_size; 0 for no limit (default: 0.1)"
+        ),
+    )
+    parser.add_argument(
+        "--keep-boundaries",
+        type=str,
+        default="",
+        help=(
+            "with local: regions whose holes stay open: side regions, cell "
+            "regions of lines or point regions; separated by commas"
+        ),
+    )
     _add_report_args(parser)
 
 
@@ -390,6 +453,14 @@ def wrap_cmd(args):
             "isovalue": args.isovalue,
             "project": not args.no_project,
             "max_cells": args.max_cells,
+            "sharp_edges": args.sharp_edges,
+            "feature_angle": args.feature_angle,
+            "close_gaps": args.close_gaps,
+            "transfer_data": args.transfer_data,
+            "local": args.local,
+            "rings": args.rings,
+            "max_hole_size": args.max_hole_size,
+            "keep_boundaries": split_csv(args.keep_boundaries),
         },
     )
 
@@ -535,6 +606,30 @@ def repair_ladder_args(parser):
         action="store_true",
         help=("attach repair:parent_cell and repair:source_point"),
     )
+    parser.add_argument(
+        "--fallback",
+        choices=["none", "local", "full"],
+        default="none",
+        help=(
+            "what to do when the rounds leave defects: none, local (wrap the "
+            "places that have some) or full (wrap the whole surface) (default: "
+            "none)"
+        ),
+    )
+    parser.add_argument(
+        "--fallback-cell-size",
+        type=float,
+        default=0.01,
+        help=(
+            "the lattice cells of the fallback, as a fraction of the bounding-box "
+            "diagonal (default: 0.01)"
+        ),
+    )
+    parser.add_argument(
+        "--fallback-sharp-edges",
+        action="store_true",
+        help=("put points on the edges and corners of the input in the fallback"),
+    )
     _add_report_args(parser)
 
 
@@ -563,5 +658,8 @@ def repair_ladder_cmd(args):
             "fill_value": args.fill_value,
             "region_for_new_cells": args.region_for_new_cells,
             "record_parent_ids": args.record_parent_ids,
+            "fallback": args.fallback,
+            "fallback_cell_size": args.fallback_cell_size,
+            "fallback_sharp_edges": args.fallback_sharp_edges,
         },
     )

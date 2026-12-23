@@ -3278,6 +3278,52 @@
           "kind": "number",
           "default": 20000000,
           "description": "The most lattice cells to make."
+        },
+        {
+          "name": "SharpEdges",
+          "kind": "flag",
+          "default": false,
+          "description": "Whether to put points on the edges and corners of the input."
+        },
+        {
+          "name": "FeatureAngle",
+          "kind": "number",
+          "default": 30,
+          "description": "The least angle between two faces that makes the edge between them sharp, in degrees."
+        },
+        {
+          "name": "CloseGaps",
+          "kind": "number",
+          "default": 0,
+          "description": "Fill the gaps up to this width without making the rest thicker; 0 for none; in the units of cell_size."
+        },
+        {
+          "name": "TransferData",
+          "kind": "flag",
+          "default": false,
+          "description": "Whether to give the new cells and points the data and the cell regions of the nearest input."
+        },
+        {
+          "name": "Local",
+          "kind": "flag",
+          "default": false,
+          "description": "Whether to rebuild only the places with defects and keep every other cell."
+        },
+        {
+          "name": "Rings",
+          "kind": "number",
+          "default": 1,
+          "description": "With local: rings of cells round a defect to rebuild as well."
+        },
+        {
+          "name": "MaxHoleSize",
+          "kind": "number",
+          "default": 0.1,
+          "description": "With local: the longest bounding-box diagonal of a hole to close, in the units of cell_size; 0 for no limit."
+        },
+        {
+          "name": "KeepBoundaries",
+          "description": "With local: regions whose holes stay open: side regions, cell regions of lines or point regions."
         }
       ],
       "description": "a new closed manifold surface round what a surface encloses; counters are the counts of the report; see wrap",
@@ -3404,6 +3450,24 @@
           "kind": "flag",
           "default": false,
           "description": "Whether to attach repair:parent_cell and repair:source_point."
+        },
+        {
+          "name": "Fallback",
+          "kind": "text",
+          "default": "none",
+          "description": "What to do when the rounds leave defects: none, local (wrap the places that have some) or full (wrap the whole surface)."
+        },
+        {
+          "name": "FallbackCellSize",
+          "kind": "number",
+          "default": 0.01,
+          "description": "The lattice cells of the fallback, as a fraction of the bounding-box diagonal."
+        },
+        {
+          "name": "FallbackSharpEdges",
+          "kind": "flag",
+          "default": false,
+          "description": "Whether to put points on the edges and corners of the input in the fallback."
         }
       ],
       "description": "repair a surface in rounds of steps, with a diagnosis before and after; counters Rounds, NumStepsRun, VerdictBefore, VerdictAfter (0 clean, 1 repairable, 2 defective), FullyRepaired; see repair",

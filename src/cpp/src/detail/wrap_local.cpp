@@ -63,6 +63,8 @@ constexpr double kWlcRoom = 0.35;
 constexpr double kWlcRoomBesideEdge = 0.35;
 /// Points this close to where the new faces are cut off lie on the cut, in lattice cells.
 constexpr double kWlcSnap = 0.1;
+/// How much longer the borders of the holes that stay open may become in a round.
+constexpr double kWlcLonger = 1.1;
 /// The two sides of a face are looked at this far from it, in lattice cells.
 constexpr double kWlcBeside = 0.01;
 
@@ -76,6 +78,8 @@ struct WlcDefects {
     std::vector<std::uint8_t> mOpen;  // per point: on a hole that stays open
     CellPairs mPairs;
     std::int64_t mCount = 0;
+    std::int64_t mWide = 0;    // holes too wide to close
+    double mWideLength = 0.0;  // of their borders
 };
 
 // Holes that stay open are no defects.
@@ -94,8 +98,14 @@ WlcDefects wlc_defects(const Mesh& rMesh, const SurfaceEdit& rEdit, const Surfac
         const bool wide = rOptions.mMaxHoleSize > 0.0 &&
                           BoundingBoxUtils::Diagonal(BoundingBoxUtils::FromPoints(xyz)) >
                               rOptions.mMaxHoleSize * Unit;
-        if (!wide && !is_kept_boundary(kept, r_loop))
+        const bool stays = is_kept_boundary(kept, r_loop);
+        if (!wide && !stays)
             continue;
+        if (!stays) {
+            ++out.mWide;
+            for (std::size_t k = 0; k < xyz.size(); ++k)
+                out.mWideLength += vec3_norm(vec3_sub(xyz[k], xyz[(k + 1) % xyz.size()]));
+        }
         for (const std::int64_t s : r_loop.mSlots)
             open_edge[wlc_at(rTop.mEdgeOf[wlc_at(s)])] = 1;
         for (const std::int64_t v : r_loop.mPoints)
@@ -175,6 +185,14 @@ public:
           mDefects(wlc_defects(rMesh, mEdit, mTop, rOptions, Unit)) {}
 
     std::int64_t NumDefects() const { return mDefects.mCount; }
+    std::int64_t NumWideHoles() const { return mDefects.mWide; }
+
+    /// Whether this is @p rFrom with fewer defects. A hole that was cut and not closed
+    /// may be too wide to be one, so there must be no more of these, nor longer ones.
+    bool Improves(const WlcRound& rFrom) const {
+        return mDefects.mCount < rFrom.mDefects.mCount && mDefects.mWide <= rFrom.mDefects.mWide &&
+               mDefects.mWideLength <= kWlcLonger * rFrom.mDefects.mWideLength;
+    }
     /// The cells with defects, by their ids in the mesh.
     std::vector<std::int64_t> Cells() const {
         std::vector<std::int64_t> out;
@@ -743,12 +761,13 @@ WrapResult wrap_local(const Mesh& rMesh, const WrapOptions& rOptions,
 
     WrapResult out;
     RepairChain chain(rMesh);
-    std::int64_t before = -1, places = 0, iterations = 0, left = 0;
+    std::int64_t before = -1, places = 0, iterations = 0, left = 0, wide = 0;
     std::size_t places_left = 0;
     std::vector<std::int64_t> cells_left;
     for (int round = 0, failures = 0;; ++round) {
         WlcRound attempt(chain.Current(), rOptions, rEngine, unit, rOptions.mRings + failures);
         left = attempt.NumDefects();
+        wide = attempt.NumWideHoles();
         cells_left = attempt.Cells();
         places_left = attempt.NumPlaces();
         if (before < 0) {
@@ -766,7 +785,7 @@ WrapResult wrap_local(const Mesh& rMesh, const WrapOptions& rOptions,
         RepairChain trial(chain.Current());
         trial.Take(std::move(next));
         trial.Take(fill_holes_from_rim(trial.Current(), fill, rOptions.mTransferData));
-        if (WlcRound(trial.Current(), rOptions, rEngine, unit, 0).NumDefects() >= left)
+        if (!WlcRound(trial.Current(), rOptions, rEngine, unit, 0).Improves(attempt))
             continue;
         --failures;
         RepairStepResult step;
@@ -797,7 +816,10 @@ WrapResult wrap_local(const Mesh& rMesh, const WrapOptions& rOptions,
         {"num_defects_before", before},
         {"num_defects_after", left},
         {"iterations", iterations}};
-    out.mDefectsRemain = left > 0;
+    out.mDefectsRemain = left > 0 || wide > 0;
+    if (wide > 0)
+        out.mSkipped.push_back(
+            {std::to_string(wide) + (wide == 1 ? " hole" : " holes"), "wider than max_hole_size"});
     if (left > 0) {
         out.mSkipped.push_back(
             {std::to_string(places_left) + (places_left == 1 ? " place" : " places"),

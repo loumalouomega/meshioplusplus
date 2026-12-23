@@ -716,9 +716,11 @@ pub fn resolve_self_intersections(
 /// A new closed manifold surface round what a surface encloses (`mio_wrap`). For
 /// surfaces past mending: soups, overlapping bodies, large holes. The new surface
 /// follows the winding number of the input, or a distance to it with an offset. It
-/// has no data and no regions of the input; interpolate brings data over. The
-/// default options are changed by `set`. Returns the new mesh and the report as
-/// JSON text, whose ids are 0-based.
+/// has no data and no regions of the input unless transfer_data is set. With local,
+/// only the places with defects are rebuilt and every other cell stays as it is.
+/// The default options are changed by `set`; the names it points to must live until
+/// the call returns. Returns the new mesh and the report as JSON text, whose ids
+/// are 0-based.
 pub fn wrap(
     mesh: &Mesh,
     set: impl FnOnce(&mut sys::mio_wrap_opts),
@@ -732,10 +734,11 @@ pub fn wrap(
 
 /// Repair a surface in rounds of steps, with a diagnosis before and after
 /// (`mio_repair_ladder`). The steps repeat while diagnose counts fewer defects and
-/// at most max_rounds times; a round that makes things worse is taken back. The
-/// default options are changed by `set`; the names it points to must live until the
-/// call returns. Returns the new mesh and the report as JSON text, whose ids are
-/// 0-based.
+/// at most max_rounds times; a round that makes things worse is taken back. With a
+/// fallback, what the rounds leave is wrapped, and that is kept when it has fewer
+/// defects. The default options are changed by `set`; the names it points to must
+/// live until the call returns. Returns the new mesh and the report as JSON text,
+/// whose ids are 0-based.
 pub fn repair_ladder(
     mesh: &Mesh,
     set: impl FnOnce(&mut sys::mio_repair_ladder_opts),

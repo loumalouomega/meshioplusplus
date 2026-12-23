@@ -3427,6 +3427,12 @@ def test_repair_operation_tools(tmp_path):
     cubes = repair_meshes.overlapping_cubes()
     assert run("resolve_self_intersections", cubes)["defects_remain"]
     assert run("wrap", cubes, cell_size=0.1)["num_components"] == 1
+    report = run("wrap", cubes, cell_size=0.04, local=True)
+    assert report["num_defects_before"] > 0 == report["num_defects_after"]
+    report = run(
+        "repair_ladder", cubes, max_rounds=1, fallback="local", fallback_cell_size=0.04
+    )
+    assert report["fully_repaired"]
     report = run("repair_ladder", repair_meshes.nested_spheres())
     assert report["fully_repaired"] and report["after"]["verdict"] == "clean"
     report = run("repair", repair_meshes.open_box(), orient="outward", refine=False)

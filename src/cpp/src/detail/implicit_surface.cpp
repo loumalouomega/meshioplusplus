@@ -575,6 +575,9 @@ public:
             CheckAgainst(*pQuery);
         MakeFans();
         Flip();
+        for (int pass = 0; pass < kMergePasses && MergeCaps(); ++pass) {
+        }
+        Compact();
         return mNumFeatures;
     }
 
@@ -1002,15 +1005,132 @@ private:
             }
             edges = std::move(left);
         }
-        Compact(degree);
+    }
+
+    const Vec3& At(std::int64_t P) const { return mrPoints[ims_at(P)]; }
+
+    // The corner of a triangle whose angle is next to 180 degrees, or 3.
+    std::size_t CapCorner(const ImsTri& rTri) const {
+        for (std::size_t k = 0; k < 3; ++k) {
+            const Vec3 one = vec3_sub(At(rTri[(k + 1) % 3]), At(rTri[k]));
+            const Vec3 two = vec3_sub(At(rTri[(k + 2) % 3]), At(rTri[k]));
+            if (vec3_dot(one, two) < kFlat * vec3_norm(one) * vec3_norm(two))
+                return k;
+        }
+        return 3;
+    }
+
+    // Whether the faces that point From stands for pass through point To.
+    bool FacesReach(std::int64_t From, std::int64_t To) const {
+        const auto reaches = [&](const Vec3& rNormal, const Vec3& rAt) {
+            return std::abs(vec3_dot(rNormal, vec3_sub(At(To), rAt))) <= kImsResidual * mCell;
+        };
+        if (From >= mFirst) {
+            const auto& r_normals = mNormals[ims_at(From - mFirst)];
+            return std::all_of(r_normals.begin(), r_normals.end(),
+                               [&](const Vec3& rN) { return reaches(rN, At(From)); });
+        }
+        const auto own = mrPlanes.Of(From);
+        return !own.empty() && std::all_of(own.begin(), own.end(), [&](const ImsPlane& rP) {
+            return reaches(rP.mNormal, rP.mAt);
+        });
+    }
+
+    // A point of the contour a hair off a crease leaves triangles without height between
+    // it and the feature points. Move such a point into one of them, where the faces it
+    // lies on go through that one and no triangle turns over. Returns whether any moved.
+    bool MergeCaps() {
+        std::vector<std::size_t> caps;
+        std::unordered_map<std::int64_t, std::vector<std::size_t>> star;
+        for (std::size_t t = 0; t < mrTris.size(); ++t)
+            if (mrTris[t][0] >= 0 && CapCorner(mrTris[t]) < 3) {
+                caps.push_back(t);
+                for (const std::int64_t v : mrTris[t])
+                    star.try_emplace(v);
+            }
+        if (caps.empty())
+            return false;
+        for (std::size_t t = 0; t < mrTris.size(); ++t)
+            if (mrTris[t][0] >= 0)
+                for (const std::int64_t v : mrTris[t])
+                    if (const auto it = star.find(v); it != star.end())
+                        it->second.push_back(t);
+        bool any = false;
+        for (const std::size_t cap : caps) {
+            if (mrTris[cap][0] < 0)
+                continue;
+            const std::size_t k = CapCorner(mrTris[cap]);
+            if (k == 3)
+                continue;
+            const std::int64_t gone = mrTris[cap][k];
+            std::int64_t near = mrTris[cap][(k + 1) % 3], far = mrTris[cap][(k + 2) % 3];
+            if (vec3_norm_sq(vec3_sub(At(far), At(gone))) <
+                vec3_norm_sq(vec3_sub(At(near), At(gone))))
+                std::swap(near, far);
+            any = MergeInto(gone, near, star) || MergeInto(gone, far, star) || any;
+        }
+        return any;
+    }
+
+    bool MergeInto(std::int64_t Gone, std::int64_t To,
+                   std::unordered_map<std::int64_t, std::vector<std::size_t>>& rStar) {
+        if (!FacesReach(Gone, To))
+            return false;
+        std::vector<std::size_t>& r_gone = rStar.at(Gone);
+        std::vector<std::size_t>& r_to = rStar.at(To);
+        const auto ring = [&](const std::vector<std::size_t>& rTris) {
+            std::vector<std::int64_t> out;
+            for (const std::size_t t : rTris)
+                out.insert(out.end(), mrTris[t].begin(), mrTris[t].end());
+            std::sort(out.begin(), out.end());
+            out.erase(std::unique(out.begin(), out.end()), out.end());
+            return out;
+        };
+        // The two points and the two across the edge between them, else it would pinch.
+        std::vector<std::int64_t> both;
+        const auto one = ring(r_gone), two = ring(r_to);
+        std::set_intersection(one.begin(), one.end(), two.begin(), two.end(),
+                              std::back_inserter(both));
+        if (both.size() != 4)
+            return false;
+        const auto moved = [&](std::size_t T) {
+            ImsTri tri = mrTris[T];
+            std::replace(tri.begin(), tri.end(), Gone, To);
+            return tri;
+        };
+        const auto has = [&](std::size_t T, std::int64_t V) {
+            return std::find(mrTris[T].begin(), mrTris[T].end(), V) != mrTris[T].end();
+        };
+        for (const std::size_t t : r_gone)
+            if (!has(t, To) && (Agreement(moved(t)) <= kLeast ||
+                                (CapCorner(moved(t)) < 3 && CapCorner(mrTris[t]) == 3)))
+                return false;
+        for (const std::size_t t : r_gone) {
+            if (!has(t, To)) {
+                mrTris[t] = moved(t);
+                r_to.push_back(t);
+                continue;
+            }
+            for (const std::int64_t v : mrTris[t])
+                if (const auto it = rStar.find(v); v != Gone && it != rStar.end())
+                    std::erase(it->second, t);
+            mrTris[t][0] = -1;
+        }
+        r_gone.clear();
+        return true;
     }
 
     // Leave out the triangles and points that were taken out.
-    void Compact(const std::vector<std::int64_t>& rDegree) {
+    void Compact() {
+        std::vector<std::uint8_t> used(mrPoints.size(), 0);
+        for (const ImsTri& r_t : mrTris)
+            if (r_t[0] >= 0)
+                for (const std::int64_t v : r_t)
+                    used[ims_at(v)] = 1;
         std::vector<std::int64_t> number(mrPoints.size(), -1);
         std::size_t kept = 0;
         for (std::size_t p = 0; p < mrPoints.size(); ++p) {
-            if (rDegree[p] == 0)
+            if (used[p] == 0)
                 continue;
             if (static_cast<std::int64_t>(p) >= mFirst)
                 ++mNumFeatures;
@@ -1026,6 +1146,10 @@ private:
 
     // The least agreement a new triangle may have.
     static constexpr double kLeast = 0.1;
+    // The cosine of an angle that makes a triangle a cap: 172 degrees.
+    static constexpr double kFlat = -0.99;
+    // A merge can leave a new cap beside it.
+    static constexpr int kMergePasses = 8;
 
     const ImsContour& mrContour;
     const ImsPlanes& mrPlanes;
