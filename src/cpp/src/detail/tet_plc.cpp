@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -340,6 +341,16 @@ void TetPlc::Replace(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew
         for (const auto& [key, slot] : facets)
             if (const auto it = pWalls->find(key); it != pWalls->end())
                 mWall[static_cast<std::size_t>(slot)] = it->second;
+}
+
+// The same for cells of one component, whose outer walls stay.
+void TetPlc::Swap(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew) {
+    Walls walls;
+    for (const Cell c : rOld)
+        for (int k = 0; k < 4; ++k)
+            if (const std::int32_t t = mWall[Slot(c, k)]; t != kNone)
+                walls.emplace(Key(Facet(c, k)), t);
+    Replace(rOld, rNew, mComponentOf[static_cast<std::size_t>(rOld[0])], &walls);
 }
 
 std::vector<TetPlc::Cell> TetPlc::Star(Vertex A) const {
@@ -670,16 +681,30 @@ bool TetPlc::FillRing(const std::vector<Vertex>& rArc, Vertex P, Vertex Q, int T
             rT = {Tet{X, Z, Y, P}, Tet{X, Y, Z, Q}};
         return Orient(X, Y, Z, P) == Turn && Orient(X, Y, Z, Q) == -Turn;
     };
-    // split[i][j]: the corner that completes the triangle on i and j.
+    // split[i][j]: the corner that completes the triangle on i and j; the
+    // first that will do, or, once the surface is in, the one that leaves the
+    // greatest least angle.
+    const bool choose = mNumComponents > 0;
     std::vector<std::size_t> split(n * n, 0);
+    std::vector<double> least(n * n, 180.0);
     std::array<Tet, 2> pair{};
     for (std::size_t span = 2; span < n; ++span)
-        for (std::size_t i = 0; i + span < n; ++i)
-            for (std::size_t k = i + 1; k < i + span && split[i * n + i + span] == 0; ++k)
-                if ((k == i + 1 || split[i * n + k] != 0) &&
-                    (k + 1 == i + span || split[k * n + i + span] != 0) &&
-                    cells(rArc[i], rArc[k], rArc[i + span], pair))
-                    split[i * n + i + span] = k;
+        for (std::size_t i = 0; i + span < n; ++i) {
+            const std::size_t at = i * n + i + span;
+            for (std::size_t k = i + 1; k < i + span && (choose || split[at] == 0); ++k) {
+                const std::size_t near = i * n + k, far = k * n + i + span;
+                if ((k > i + 1 && split[near] == 0) || (k + 1 < i + span && split[far] == 0) ||
+                    !cells(rArc[i], rArc[k], rArc[i + span], pair))
+                    continue;
+                double angle = std::min(least[near], least[far]);
+                if (choose)
+                    angle = std::min({angle, Angle(pair[0]), Angle(pair[1])});
+                if (split[at] == 0 || angle > least[at]) {
+                    split[at] = k;
+                    least[at] = angle;
+                }
+            }
+        }
     if (n < 3 || split[n - 1] == 0)
         return false;
     std::vector<std::pair<std::size_t, std::size_t>> stack{{0, n - 1}};
@@ -805,8 +830,10 @@ bool TetPlc::RemoveEdge(Cell C, Vertex P, Vertex Q, Vertex A, Vertex B, int Dept
             for (const auto& r_arc : {inner, outer})
                 fine = fine && (r_arc.size() > 2 ? FillRing(r_arc, P, Q, turn, made) : hull);
         }
+        if (fine && mNumComponents > 0 && Worst(ring) >= Worst(made))
+            return false;
         if (fine) {
-            Replace(ring, made, 0);
+            Swap(ring, made);
             return true;
         }
         // Any change under way makes this ring stale, one that led nowhere too.
@@ -848,7 +875,7 @@ bool TetPlc::FlipTo(Vertex A, Vertex B, int Depth) {
                 if (x == kInfinite || Orient(f[k], f[(k + 1) % 3], x, A) <= 0)
                     return false;
             }
-            Replace({c, across / 4}, made, 0);
+            Swap({c, across / 4}, made);
             return true;
         }
         if (zeros != 1)
@@ -1674,7 +1701,7 @@ double TetPlc::PlaceInside(Vertex P, Vertex S, const std::vector<Tri>& rFaces,
     return best;
 }
 
-bool TetPlc::MoveIn(Vertex S) {
+bool TetPlc::MoveIn(Vertex S, double Least) {
     // The cells of S, in groups the walls separate.
     std::vector<Cell>& r_cells =
         mEdgePointCells[static_cast<std::size_t>(mEdgePointOf[static_cast<std::size_t>(S)])];
@@ -1858,7 +1885,7 @@ bool TetPlc::MoveIn(Vertex S) {
         if (best >= 5.0)
             break;
     }
-    if (best < 0.0)
+    if (best < Least)
         return false;
     for (std::size_t i = 0; i < groups.size(); ++i) {
         Group& r_g = groups[i];
@@ -1884,58 +1911,57 @@ bool TetPlc::MoveIn(Vertex S) {
     return true;
 }
 
-// Flip away cells that lie flat between `S` and a facet it hardly sees, so
-// that there is room to move it. False when no flip can be made.
-bool TetPlc::Loosen(Vertex S) {
-    const std::vector<Cell> cells =
-        mEdgePointCells[static_cast<std::size_t>(mEdgePointOf[static_cast<std::size_t>(S)])];
-    const auto swap = [&](const std::vector<Cell>& rOld, const std::vector<Tet>& rMade) {
-        Walls walls;
-        for (const Cell old : rOld)
-            for (int k = 0; k < 4; ++k)
-                if (const std::int32_t t = mWall[Slot(old, k)]; t != kNone)
-                    walls.emplace(Key(Facet(old, k)), t);
-        Replace(rOld, rMade, mComponentOf[static_cast<std::size_t>(rOld[0])], &walls);
-        return true;
-    };
-    bool any = false;
-    std::vector<Cell> ring;
-    std::vector<Vertex> loop;
-    int turn = 0;
-    for (const Cell c : cells) {
-        if (!Alive(c) || SlotOf(c, S) < 0)
+double TetPlc::Angle(const Tet& rT) const {
+    return tet_min_dihedral(
+        mPoints[static_cast<std::size_t>(rT[0])], mPoints[static_cast<std::size_t>(rT[1])],
+        mPoints[static_cast<std::size_t>(rT[2])], mPoints[static_cast<std::size_t>(rT[3])]);
+}
+
+double TetPlc::Worst(const std::vector<Tet>& rCells) const {
+    double worst = 180.0;
+    for (const Tet& t : rCells)
+        worst = std::min(worst, Angle(t));
+    return worst;
+}
+
+double TetPlc::Worst(const std::vector<Cell>& rCells) const {
+    double worst = 180.0;
+    for (const Cell c : rCells)
+        worst = std::min(worst, Angle(V(c)));
+    return worst;
+}
+
+// Flip a cell with an angle under `Below` degrees away, for cells that all
+// have greater ones.
+bool TetPlc::FlipAway(Cell C, double Below) {
+    const double here = Angle(V(C));
+    if (here > Below)
+        return false;
+    for (int k = 0; k < 4; ++k) {
+        const std::int32_t across = mLinks[Slot(C, k)];
+        if (across == kNone || mWall[Slot(C, k)] != kNone)
             continue;
-        const int own = SlotOf(c, S);
-        const Tri f = Facet(c, own);
-        const Vec3 x[4] = {
-            mPoints[static_cast<std::size_t>(f[0])], mPoints[static_cast<std::size_t>(f[1])],
-            mPoints[static_cast<std::size_t>(f[2])], mPoints[static_cast<std::size_t>(S)]};
-        if (tet_min_dihedral(x[0], x[1], x[2], x[3]) > 1e-3)
-            continue;
-        // The facet for the edge from S through it, or one of its edges for
-        // the facets around.
+        const Vertex apex = V(C)[static_cast<std::size_t>(k)];
+        const Vertex beyond = V(across / 4)[static_cast<std::size_t>(across % 4)];
+        const Tri f = Facet(C, k);
         std::vector<Tet> made;
-        if (const std::int32_t across = mLinks[Slot(c, own)]; across != kNone) {
-            const Vertex beyond = V(across / 4)[static_cast<std::size_t>(across % 4)];
-            for (std::size_t k = 0; k < 3; ++k)
-                if (Orient(f[k], f[(k + 1) % 3], beyond, S) > 0)
-                    made.push_back({f[k], f[(k + 1) % 3], beyond, S});
-            if (made.size() == 3) {
-                any = swap({c, across / 4}, made);
-                continue;
-            }
-        }
-        for (std::size_t k = 0; k < 3; ++k) {
-            made.clear();
-            AroundEdge(c, f[k], f[(k + 1) % 3], ring);
-            if (RingOf(f[k], f[(k + 1) % 3], S, ring, loop, turn) &&
-                FillRing(loop, f[k], f[(k + 1) % 3], turn, made)) {
-                any = swap(ring, made);
-                break;
-            }
+        for (std::size_t j = 0; j < 3; ++j)
+            if (Orient(f[j], f[(j + 1) % 3], beyond, apex) > 0)
+                made.push_back({f[j], f[(j + 1) % 3], beyond, apex});
+        if (made.size() == 3 && Worst(made) > here) {
+            Swap({C, across / 4}, made);
+            return true;
         }
     }
-    return any;
+    const std::int64_t before = mNumReplaced;
+    const Tet v = V(C);
+    for (const auto& r_e : kPlcEdge) {
+        RemoveEdge(C, v[static_cast<std::size_t>(r_e[0])], v[static_cast<std::size_t>(r_e[1])],
+                   kFree, kFree, 0);
+        if (mNumReplaced != before)
+            return true;
+    }
+    return false;
 }
 
 void TetPlc::Finish() {
@@ -1963,22 +1989,27 @@ void TetPlc::Finish() {
     for (std::size_t v = 0; v < mPoints.size(); ++v)
         if (mEdgePointOf[v] >= 0)
             left.push_back(static_cast<Vertex>(v));
-    for (int round = 0; round < 20 && !left.empty(); ++round) {
+    // The moves that leave good cells first: a point squeezed in just under the
+    // surface leaves no room for its neighbours.
+    const double steps[] = {5.0, 1.0, 0.1, 1e-2, 1e-4, 0.0};
+    for (std::size_t step = 0; step < std::size(steps) && !left.empty();) {
+        // What lies flat on the surface leaves no room either.
+        for (Cell c = 0; static_cast<std::size_t>(c) < mCells.size(); ++c)
+            if (Alive(c))
+                FlipAway(c, 1.0);
         std::vector<Vertex> again;
         for (const Vertex v : left)
-            if (!MoveIn(v) && !(Loosen(v) && MoveIn(v)))
+            if (!MoveIn(v, steps[step]))
                 again.push_back(v);
-        const bool stuck = again.size() == left.size();
+        step = again.size() == left.size() ? step + 1 : (again.empty() ? step : 0);
         left = std::move(again);
-        if (stuck)
-            break;
     }
     mCounts.mPointsLeft = static_cast<std::int64_t>(left.size());
     if (getenv("DBG"))
         for (Vertex v : left) {
             mDbg = 1;
             fprintf(stderr, "left %d (%g %g %g)\n", v, At(v)[0], At(v)[1], At(v)[2]);
-            MoveIn(v);
+            MoveIn(v, 0.0);
             mDbg = 0;
         }
     if (left.empty())

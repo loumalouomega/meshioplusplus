@@ -205,6 +205,8 @@ private:
     void Replace(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew,
                  std::int32_t Component, const Walls* pWalls = nullptr);
 
+    void Swap(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew);
+
     std::vector<Cell> Star(Vertex A) const;
     bool HasEdge(Vertex A, Vertex B) const;
     /// The cell and slot of the facet with these corners, or kNone.
@@ -265,8 +267,11 @@ private:
     std::vector<std::array<std::int32_t, 2>> mSides;
 
     std::vector<std::vector<Cell>> mEdgePointCells;  // of each edge point, from Finish on
-    bool MoveIn(Vertex S);
-    bool Loosen(Vertex S);
+    bool MoveIn(Vertex S, double Least);
+    double Angle(const Tet& rT) const;
+    double Worst(const std::vector<Tet>& rCells) const;
+    double Worst(const std::vector<Cell>& rCells) const;
+    bool FlipAway(Cell C, double Below);
     double PlaceInside(Vertex P, Vertex S, const std::vector<Tri>& rFaces, const Vec3& rInward);
     static bool ClipEars(std::vector<Vertex> Polygon, std::vector<Tri>& rOut,
                          const std::function<int(Vertex, Vertex, Vertex)>& rTurn);
