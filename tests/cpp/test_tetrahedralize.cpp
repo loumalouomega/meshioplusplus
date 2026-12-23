@@ -33,6 +33,7 @@
 
 #include "brep_solids.hpp"
 #include "../../src/cpp/benchmark/mesh_digest.hpp"
+#include "../../src/cpp/src/detail/tet_native.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/mesh.hpp"
@@ -637,6 +638,249 @@ TEST(Tetrahedralize, TheVolumeBehindABoundaryLayerConforms) {
         std::sort(k.begin(), k.end());
         EXPECT_EQ(f.count(k), 1u) << c;
     }
+}
+
+namespace {
+
+mio::TetrahedralizeResult native(const mio::Mesh& rS, mio::TetrahedralizeOptions O = {}) {
+    O.mBackend = mio::TetrahedralizeBackend::Native;
+    return mio::tetrahedralize(rS, O);
+}
+
+/// Each region's volume, every tetrahedron checked positive.
+std::vector<double> region_volumes(const mio::TetrahedralizeResult& rR) {
+    std::vector<double> out(static_cast<std::size_t>(rR.mNumRegions), 0.0);
+    const double* p = rR.mMesh.Points().As<double>();
+    const auto cells = rR.mMesh.Cells(0);
+    const mio::NDArray& region = rR.mMesh.CellData(mio::kTetrahedralizeRegion, 0);
+    for (std::size_t c = 0; c < cells.NumCells(); ++c) {
+        std::array<mio::detail::Vec3, 4> q{};
+        for (std::size_t k = 0; k < 4; ++k)
+            for (std::size_t d = 0; d < 3; ++d)
+                q[k][d] = p[3 * mio::detail::read_int(cells.Conn(), 4 * c + k) +
+                            static_cast<std::int64_t>(d)];
+        const double v = mio::detail::triple_product(mio::detail::vec3_sub(q[1], q[0]),
+                                                     mio::detail::vec3_sub(q[2], q[0]),
+                                                     mio::detail::vec3_sub(q[3], q[0])) /
+                         6.0;
+        EXPECT_GT(v, 0.0) << c;
+        out[static_cast<std::size_t>(mio::detail::read_int(region, c))] += v;
+    }
+    return out;
+}
+
+/// The leaves hook of the split-triangle path, undone at the end of the test.
+struct KeepEdgePoints {
+    KeepEdgePoints() { mio::detail::tet_native_keep_edge_points(true); }
+    ~KeepEdgePoints() { mio::detail::tet_native_keep_edge_points(false); }
+    KeepEdgePoints(const KeepEdgePoints&) = delete;
+    KeepEdgePoints& operator=(const KeepEdgePoints&) = delete;
+};
+
+/// Two polygons of N corners apart along x, one turned: a drum whose sides'
+/// diagonals all bend in.
+mio::Mesh twisted_drum(int N, double Twist, double Length) {
+    std::vector<double> x;
+    std::vector<std::int64_t> t;
+    for (int side = 0; side < 2; ++side)
+        for (int k = 0; k < N; ++k) {
+            const double a = 2.0 * kPi * k / N + side * Twist;
+            x.insert(x.end(), {Length * side, std::cos(a), std::sin(a)});
+        }
+    for (std::int64_t k = 0; k + 2 < N; ++k) {
+        for (const std::int64_t v : {std::int64_t{0}, k + 2, k + 1})
+            t.push_back(v);
+        for (const std::int64_t v : {std::int64_t{0}, k + 1, k + 2})
+            t.push_back(v + N);
+    }
+    for (std::int64_t k = 0; k < N; ++k) {
+        const std::int64_t n = (k + 1) % N;
+        for (const std::int64_t v : {k, n, n + N, k, n + N, k + N})
+            t.push_back(v);
+    }
+    return triangles(x, t);
+}
+
+}  // namespace
+
+TEST(TetrahedralizeNative, TheSphereIsFilledKeepingItsSkin) {
+    const mio::Mesh s = skin(brep_solids::sphere(1.0), 0.2);
+    const auto r = native(s);
+    EXPECT_EQ(r.mBackend, "native");
+    EXPECT_TRUE(r.mBoundaryPreserved);
+    EXPECT_FALSE(r.mBoundarySubdivided);
+    EXPECT_EQ(r.mNumBoundaryPointsAdded, 0);
+    EXPECT_EQ(r.mHausdorffToSurface, 0.0);
+    EXPECT_TRUE(r.mWarnings.empty());
+    EXPECT_GT(r.mMinDihedralDeg, 18.0);
+    EXPECT_GT(r.mNumNewPoints, 0);
+    // The surface's points first, unchanged; its triangles the free facets.
+    ASSERT_GE(r.mMesh.NumPoints(), s.NumPoints());
+    const double* a = s.Points().As<double>();
+    const double* b = r.mMesh.Points().As<double>();
+    EXPECT_TRUE(std::equal(a, a + 3 * s.NumPoints(), b));
+    const auto f = facets(r.mMesh);
+    std::size_t free = 0;
+    for (const auto& [key, n] : f)
+        free += n == 1;
+    EXPECT_EQ(free, s.Cells(0).NumCells());
+    for (std::size_t c = 0; c < s.Cells(0).NumCells(); ++c) {
+        std::array<std::int64_t, 3> k{};
+        for (std::size_t j = 0; j < 3; ++j)
+            k[j] = mio::detail::read_int(s.Cells(0).Conn(), 3 * c + j);
+        std::sort(k.begin(), k.end());
+        EXPECT_EQ(f.at(k), 1) << c;
+    }
+    EXPECT_EQ(digest(native(s).mMesh), digest(r.mMesh));
+}
+
+TEST(TetrahedralizeNative, NestedRegionsShareTheirInterface) {
+    std::vector<double> x;
+    std::vector<std::int64_t> t;
+    add_box(x, t, 0.0, 1.0);
+    add_box(x, t, 0.2, 0.8, true);  // facing in: turned
+    add_box(x, t, 0.3, 0.6);
+    mio::TetrahedralizeOptions o;
+    o.mMaxSize = 0.25;
+    const auto r = native(triangles(x, t), o);
+    ASSERT_EQ(r.mNumRegions, 3);
+    EXPECT_TRUE(r.mBoundaryPreserved);
+    const auto v = region_volumes(r);
+    EXPECT_NEAR(v[0], 1.0 - 0.216, 1e-12);
+    EXPECT_NEAR(v[1], 0.216 - 0.027, 1e-12);
+    EXPECT_NEAR(v[2], 0.027, 1e-12);
+    const auto f = facets(r.mMesh);
+    for (std::size_t c = 0; c < t.size() / 3; ++c) {
+        std::array<std::int64_t, 3> k{t[3 * c], t[3 * c + 1], t[3 * c + 2]};
+        std::sort(k.begin(), k.end());
+        EXPECT_EQ(f.at(k), c < 12 ? 1 : 2) << c;
+    }
+}
+
+// Two boxes with a side in common, each with its own copy of the points there:
+// two regions that share the side.
+TEST(TetrahedralizeNative, RegionsThatTouchConform) {
+    std::vector<double> x;
+    std::vector<std::int64_t> t;
+    add_box(x, t, 0.0, 1.0);
+    add_box(x, t, 0.0, 1.0);
+    // Mirrored, so that both cut the side along the same diagonal.
+    for (std::size_t i = 8; i < 16; ++i)
+        x[3 * i] = 2.0 - x[3 * i];
+    const auto r = native(triangles(x, t));
+    ASSERT_EQ(r.mNumRegions, 2);
+    EXPECT_TRUE(r.mBoundaryPreserved);
+    ASSERT_EQ(r.mWarnings.size(), 1u);
+    EXPECT_NE(r.mWarnings[0].find("4 of the surface's points coincide"), std::string::npos);
+    const auto v = region_volumes(r);
+    EXPECT_NEAR(v[0], 1.0, 1e-12);
+    EXPECT_NEAR(v[1], 1.0, 1e-12);
+    const auto f = facets(r.mMesh);
+    std::size_t shared = 0;
+    for (std::size_t c = 0; c < 24; ++c) {
+        std::array<std::int64_t, 3> k{};
+        for (std::size_t j = 0; j < 3; ++j)
+            k[j] = mio::detail::read_int(r.mMesh.Cells(1).Conn(), 3 * c + j);
+        std::sort(k.begin(), k.end());
+        ASSERT_EQ(f.count(k), 1u) << c;
+        shared += f.at(k) == 2;
+    }
+    EXPECT_EQ(shared, 4u);  // two triangles, listed by each box
+}
+
+TEST(TetrahedralizeNative, CadFacesBecomeSideRegions) {
+    const mio::Mesh s = skin(brep_solids::capped_cylinder(1.0, 2.0), 0.4);
+    const auto r = native(s);
+    std::size_t sides = 0, entries = 0;
+    for (std::size_t i = 0; i < r.mMesh.NumRegions(); ++i) {
+        const mio::Region& r_r = r.mMesh.Region(i);
+        if (r_r.mKind == mio::RegionKind::Side) {
+            ++sides;
+            entries += r_r.NumEntries();
+        }
+    }
+    EXPECT_EQ(sides, 3u);
+    EXPECT_EQ(entries, s.Cells(0).NumCells());
+}
+
+// Points left on the surface's edges (by a hook: no surface tried needs them):
+// the triangles are split, the pieces keep their face, the result says so, and
+// strict_boundary refuses.
+TEST(TetrahedralizeNative, SplitTrianglesAreReportedAndKeepTheirFace) {
+    mio::Mesh s = twisted_drum(8, 0.35, 12.0);
+    {
+        mio::NDArray face = mio::NDArray::Uninit(mio::DType::Int64, {s.Cells(0).NumCells()});
+        for (std::size_t c = 0; c < s.Cells(0).NumCells(); ++c)
+            face.As<std::int64_t>()[c] = static_cast<std::int64_t>(c);
+        std::vector<mio::NDArray> blocks;
+        blocks.push_back(std::move(face));
+        s.AddCellData("cad:face", std::move(blocks));
+    }
+    const auto whole = native(s);
+    EXPECT_TRUE(whole.mBoundaryPreserved);
+    const KeepEdgePoints hook;
+    const auto r = native(s);
+    if (r.mNumBoundaryPointsAdded == 0)
+        GTEST_SKIP() << "the drum needed no point on its edges";
+    EXPECT_TRUE(r.mBoundarySubdivided);
+    EXPECT_FALSE(r.mBoundaryPreserved);
+    EXPECT_EQ(r.mWarnings.size(), 1u);
+    EXPECT_LT(r.mHausdorffToSurface, 1e-12);
+    EXPECT_NEAR(r.mVolume, whole.mVolume, 1e-9 * whole.mVolume);
+    EXPECT_GT(r.mNumBoundaryTriangles, static_cast<std::int64_t>(s.Cells(0).NumCells()));
+    // The pieces of each triangle have its area.
+    const auto area = [](const mio::Mesh& rM, std::size_t Block, std::size_t C) {
+        std::array<mio::detail::Vec3, 3> q{};
+        for (std::size_t k = 0; k < 3; ++k)
+            for (std::size_t d = 0; d < 3; ++d)
+                q[k][d] =
+                    rM.Points()
+                        .As<double>()[3 * mio::detail::read_int(rM.Cells(Block).Conn(), 3 * C + k) +
+                                      static_cast<std::int64_t>(d)];
+        const auto n = mio::detail::vec3_cross(mio::detail::vec3_sub(q[1], q[0]),
+                                               mio::detail::vec3_sub(q[2], q[0]));
+        return 0.5 * std::sqrt(mio::detail::vec3_dot(n, n));
+    };
+    std::vector<double> sum(s.Cells(0).NumCells(), 0.0);
+    for (std::size_t c = 0; c < r.mMesh.Cells(1).NumCells(); ++c)
+        sum[static_cast<std::size_t>(mio::detail::read_int(r.mMesh.CellData("cad:face", 1), c))] +=
+            area(r.mMesh, 1, c);
+    for (std::size_t c = 0; c < sum.size(); ++c)
+        EXPECT_NEAR(sum[c], area(s, 0, c), 1e-9) << c;
+    mio::TetrahedralizeOptions o;
+    o.mStrictBoundary = true;
+    EXPECT_THROW((void)native(s, o), std::runtime_error);
+}
+
+TEST(TetrahedralizeNative, RefusalsAreByName) {
+    std::vector<double> x;
+    std::vector<std::int64_t> t;
+    add_box(x, t, 0.0, 1.0);
+    add_box(x, t, 0.5, 1.5);
+    try {
+        (void)native(triangles(x, t));
+        ADD_FAILURE() << "two boxes that cross were meshed";
+    } catch (const std::runtime_error& rErr) {
+        EXPECT_NE(std::string(rErr.what()).find("triangles"), std::string::npos) << rErr.what();
+    }
+    mio::TetrahedralizeOptions o;
+    o.mBackend = mio::TetrahedralizeBackend::Octree;
+    o.mStrictBoundary = true;
+    std::vector<double> bx;
+    std::vector<std::int64_t> bt;
+    add_box(bx, bt, 0.0, 1.0);
+    EXPECT_THROW((void)mio::tetrahedralize(triangles(bx, bt), o), std::invalid_argument);
+    o = {};
+    o.mMaxCells = 2;
+    o.mMaxSize = 0.1;
+    EXPECT_THROW((void)native(triangles(bx, bt), o), std::length_error);
+    // By name, as any other mesher.
+    o = {};
+    o.mBackend = mio::TetrahedralizeBackend::Named;
+    o.mProvider = "native";
+    EXPECT_EQ(mio::tetrahedralize(triangles(bx, bt), o).mBackend, "native");
+    const auto names = mio::tetrahedralize_backends();
+    EXPECT_TRUE(std::binary_search(names.begin(), names.end(), std::string("native")));
 }
 
 TEST(Tetrahedralize, RefusalsAreByName) {

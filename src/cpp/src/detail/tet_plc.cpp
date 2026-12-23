@@ -23,8 +23,6 @@
 
 // System includes
 #include <algorithm>
-#include <cstdio>
-#include <cstdlib>
 #include <cmath>
 #include <iterator>
 #include <limits>
@@ -1222,11 +1220,7 @@ void TetPlc::RecoverEdges() {
                                                          depth > 1);
                                        }),
                         mLost.end());
-            if (getenv("DBG"))
-                fprintf(stderr, "depth %d lost %zu\n", depth, mLost.size());
         }
-    if (getenv("DBG"))
-        fprintf(stderr, "lost after flips %zu\n", mLost.size());
     const std::size_t limit = 100000 + 100 * mSegments.size();
     for (std::size_t i = 0; i < mLost.size(); ++i) {
         const auto [a, b] = mLost[i];
@@ -1516,25 +1510,6 @@ void TetPlc::RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces) {
         if (GiftWrap(shell[h], vertices[h], made))
             continue;
         if (mFlips) {
-            if (getenv("DBG")) {
-                fprintf(stderr, "T %d hole %zu half %zu shell %zu verts %zu pieces %zu\n", T,
-                        hole.size(), h, shell[h].size(), vertices[h].size(), rPieces.size());
-                for (auto& p : rPieces) {
-                    fprintf(stderr, " piece");
-                    for (int v : p)
-                        fprintf(stderr, " %d(%.9g %.9g %.9g)", v, At(v)[0], At(v)[1], At(v)[2]);
-                    fprintf(stderr, "\n");
-                }
-                if (shell[h].size() < 30)
-                    for (auto& p : shell[h]) {
-                        fprintf(stderr, " shell");
-                        for (int v : p)
-                            fprintf(stderr, " %d", v);
-                        fprintf(stderr, "\n");
-                    }
-                for (int v : vertices[h])
-                    fprintf(stderr, "  %d %.12g %.12g %.12g\n", v, At(v)[0], At(v)[1], At(v)[2]);
-            }
             mOutOfReach.push_back(T);
             return;
         }
@@ -1558,8 +1533,6 @@ void TetPlc::RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces) {
         // An edge of the surface inside the hole, on no wall yet, can be lost.
         for (const auto& [p, q] : held)
             if (!std::binary_search(have.begin(), have.end(), EdgeKey(p, q))) {
-                if (getenv("DBG"))
-                    fprintf(stderr, "T %d loses a segment %d %d\n", T, p, q);
                 mOutOfReach.push_back(T);
                 return;
             }
@@ -1771,19 +1744,10 @@ void TetPlc::Build(const std::vector<Vec3>& rPoints,
             Build(rPoints, rTriangles, true, extra);
         } catch (const PlcInput&) {
             throw;
-        } catch (const std::exception& e) {
-            if (getenv("DBG"))
-                fprintf(stderr, "attempt %d: %s\n", (int)attempt, e.what());
+        } catch (const std::exception&) {
             break;
         }
         mCounts.mRestarts = attempt;
-        if (getenv("DBG")) {
-            fprintf(stderr, "attempt %d: %zu out of reach, %d edge points\n", (int)attempt,
-                    mOutOfReach.size(), (int)mCounts.mEdgePoints);
-            for (int t : mOutOfReach)
-                fprintf(stderr, " %d", t);
-            fprintf(stderr, "\n");
-        }
         if (mOutOfReach.empty())
             return;
         extra.resize(mSegments.size(), 0);
@@ -2127,15 +2091,6 @@ bool TetPlc::MoveIn(Vertex S, double Least) {
                 }
                 Forget(keep);
             }
-            if (mDbg) {
-                fprintf(stderr, "  here %g\n", here);
-                if (onto == kNone)
-                    for (auto& f : g.mFaces) {
-                        double v = orient3d(At(f[0]), At(f[1]), At(f[2]), At(S));
-                        fprintf(stderr, "   face %d %d %d vol %g ang %g ex %d\n", f[0], f[1], f[2],
-                                v, angle(f, mPoints[S]), Orient(f[0], f[1], f[2], S));
-                    }
-            }
             least = std::min(least, here);
         }
         if (least > best) {
@@ -2226,7 +2181,7 @@ bool TetPlc::FlipAway(Cell C, double Below) {
     return false;
 }
 
-void TetPlc::Finish() {
+void TetPlc::Finish(bool MovePoints) {
     const auto n = static_cast<Cell>(mCells.size());
     for (Cell c = 0; c < n; ++c) {
         if (!Alive(c))
@@ -2255,7 +2210,7 @@ void TetPlc::Finish() {
     // The moves that leave good cells first: a point squeezed in just under the
     // surface leaves no room for its neighbours.
     const double steps[] = {5.0, 1.0, 0.1, 1e-2, 1e-4, 0.0};
-    for (std::size_t step = 0; step < std::size(steps) && !left.empty();) {
+    for (std::size_t step = 0; MovePoints && step < std::size(steps) && !left.empty();) {
         // What lies flat on the surface leaves no room either.
         for (Cell c = 0; static_cast<std::size_t>(c) < mCells.size(); ++c)
             if (Alive(c))
@@ -2268,13 +2223,6 @@ void TetPlc::Finish() {
         left = std::move(again);
     }
     mCounts.mPointsLeft = static_cast<std::int64_t>(left.size());
-    if (getenv("DBG"))
-        for (Vertex v : left) {
-            mDbg = 1;
-            fprintf(stderr, "left %d (%g %g %g)\n", v, At(v)[0], At(v)[1], At(v)[2]);
-            MoveIn(v, 0.0);
-            mDbg = 0;
-        }
     if (left.empty())
         return;
     for (std::size_t c = 0; c < mCells.size(); ++c) {

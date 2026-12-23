@@ -47,6 +47,7 @@
 #include "meshioplusplus/region.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 #include "../detail/edge_use_table.hpp"
+#include "../detail/tet_native.hpp"
 #include "../detail/union_find.hpp"
 #include "../detail/bounding_box_utils.hpp"
 #include "../detail/geometry_utils.hpp"
@@ -422,6 +423,112 @@ std::vector<std::int64_t> tet_nest_regions(const std::vector<Vec3>& rPoints,
     return out;
 }
 
+/**
+ * The native backend: every shell in one mesh, so that neighbouring regions
+ * share their interface. A component of it belongs to the deepest shell it is
+ * inside of; one that shells touching each other cut off outside them, to the
+ * region around them, or to none.
+ */
+void tet_native_regions(
+    const std::vector<Vec3>& rX, const std::vector<std::array<std::int64_t, 3>>& rTris,
+    const std::vector<std::int64_t>& rTriFace, const std::vector<std::int64_t>& rShellOf,
+    const std::vector<char>& rTurned, const std::vector<std::int64_t>& rContainer,
+    const std::vector<std::int64_t>& rDepth, double MaxSize, const TetrahedralizeOptions& rOptions,
+    TetrahedralizeResult& rResult, std::vector<Vec3>& rPoints,
+    std::vector<std::array<std::int64_t, 4>>& rTets, std::vector<std::int64_t>& rTetRegion,
+    std::vector<std::array<std::int64_t, 3>>& rBnd, std::vector<std::int64_t>& rBndFace) {
+    rResult.mBackend = "native";
+    detail::TetNativeOptions options;
+    options.mMaxSize = MaxSize;
+    options.mGrading = rOptions.mGrading;
+    options.mOptimizeSteps = rOptions.mOptimizeSteps;
+    options.mMaxCells = rOptions.mMaxCells;
+    detail::TetNativeResult made;
+    try {
+        made = detail::tet_native_mesh(rX, rTris, options);
+    } catch (const CancelledError&) {
+        throw;
+    } catch (const std::length_error& rErr) {
+        throw std::length_error(std::string(kTetPrefix) + rErr.what());
+    } catch (const std::runtime_error& rErr) {
+        throw std::runtime_error(std::string(kTetPrefix) + rErr.what());
+    }
+    const std::int64_t on_skin = made.mCounts.mPointsLeft;
+    if (on_skin > 0 && rOptions.mStrictBoundary)
+        throw std::runtime_error(
+            std::string(kTetPrefix) + "the surface's triangles cannot be kept: " +
+            std::to_string(on_skin) + " points would stay on its edges (strict_boundary)");
+    std::map<std::int32_t, std::int64_t> inside, around;
+    for (std::size_t t = 0; t < rTris.size(); ++t) {
+        const auto s = static_cast<std::size_t>(rShellOf[t]);
+        const std::size_t in = rTurned[s] ? 0 : 1;
+        const auto [it, fresh] = inside.emplace(made.mSides[t][in], static_cast<std::int64_t>(s));
+        if (!fresh && rDepth[s] > rDepth[static_cast<std::size_t>(it->second)])
+            it->second = static_cast<std::int64_t>(s);
+        around.emplace(made.mSides[t][1 - in], rContainer[s]);
+    }
+    for (const auto& [component, region] : inside)
+        around[component] = region;
+    // The tetrahedra region by region, and the points they use.
+    std::vector<std::size_t> order;
+    std::vector<std::int64_t> region_of(made.mCells.mTets.size());
+    for (std::size_t t = 0; t < region_of.size(); ++t) {
+        region_of[t] = around.at(made.mCells.mComponent[t]);
+        if (region_of[t] >= 0)
+            order.push_back(t);
+    }
+    std::stable_sort(order.begin(), order.end(),
+                     [&](std::size_t A, std::size_t B) { return region_of[A] < region_of[B]; });
+    std::vector<std::int64_t> index(made.mCells.mPoints.size(), -1);
+    for (const std::size_t t : order)
+        for (const std::int64_t v : made.mCells.mTets[t])
+            index[static_cast<std::size_t>(v)] = 0;
+    for (std::size_t i = 0; i < index.size(); ++i) {
+        if (i >= rX.size() && index[i] < 0)
+            continue;
+        index[i] = static_cast<std::int64_t>(rPoints.size());
+        rPoints.push_back(made.mCells.mPoints[i]);
+    }
+    for (const std::size_t t : order) {
+        std::array<std::int64_t, 4> v = made.mCells.mTets[t];
+        for (std::int64_t& r_v : v)
+            r_v = index[static_cast<std::size_t>(r_v)];
+        rTets.push_back(v);
+        rTetRegion.push_back(region_of[t]);
+    }
+    rResult.mBoundaryPreserved = on_skin == 0;
+    rResult.mBoundarySubdivided = on_skin > 0;
+    rResult.mNumBoundaryPointsAdded = on_skin;
+    if (on_skin == 0) {
+        rBnd = rTris;
+        rBndFace = rTriFace;
+        std::int64_t shared = 0;
+        for (std::size_t i = 0; i < made.mCanonical.size(); ++i)
+            shared += made.mCanonical[i] != static_cast<std::int64_t>(i);
+        if (shared > 0) {
+            for (auto& r_t : rBnd)
+                for (std::int64_t& r_v : r_t)
+                    r_v = made.mCanonical[static_cast<std::size_t>(r_v)];
+            rResult.mWarnings.push_back(std::to_string(shared) +
+                                        " of the surface's points coincide with earlier ones, "
+                                        "which the result uses in their place");
+        }
+    } else {
+        for (std::size_t t = 0; t < made.mCells.mTriangles.size(); ++t) {
+            std::array<std::int64_t, 3> v = made.mCells.mTriangles[t];
+            for (std::int64_t& r_v : v)
+                r_v = index[static_cast<std::size_t>(r_v)];
+            rBnd.push_back(v);
+            rBndFace.push_back(rTriFace[static_cast<std::size_t>(made.mCells.mParent[t])]);
+        }
+        rResult.mHausdorffToSurface = tet_boundary_hausdorff(rPoints, rBnd, rX, rTris);
+        rResult.mWarnings.push_back(std::to_string(on_skin) +
+                                    " points stay on the surface's edges and split its triangles");
+    }
+    for (const std::string& r_w : rResult.mWarnings)
+        log::warn("{}{}", kTetPrefix, r_w);
+}
+
 }  // namespace
 
 bool tetrahedralize_has_netgen() {
@@ -430,6 +537,7 @@ bool tetrahedralize_has_netgen() {
 
 std::vector<std::string> tetrahedralize_backends() {
     std::vector<std::string> names = tet_mesher_names();
+    names.push_back("native");
     names.push_back("octree");
     std::sort(names.begin(), names.end());
     names.erase(std::unique(names.begin(), names.end()), names.end());
@@ -439,8 +547,9 @@ std::vector<std::string> tetrahedralize_backends() {
 TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOptions& rOptions) {
     const TetrahedralizeOptions& o = rOptions;
     if (o.mBackend != TetrahedralizeBackend::Auto && o.mBackend != TetrahedralizeBackend::Netgen &&
-        o.mBackend != TetrahedralizeBackend::Octree && o.mBackend != TetrahedralizeBackend::Named)
-        tet_fail("backend must be auto, netgen, octree or a named mesher");
+        o.mBackend != TetrahedralizeBackend::Octree && o.mBackend != TetrahedralizeBackend::Named &&
+        o.mBackend != TetrahedralizeBackend::Native)
+        tet_fail("backend must be auto, netgen, native, octree or a named mesher");
     if (o.mBackend == TetrahedralizeBackend::Named && o.mProvider.empty())
         tet_fail("a named backend needs the mesher's name");
     if (!(std::isfinite(o.mMaxSize) && o.mMaxSize >= 0.0))
@@ -526,13 +635,16 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
                           "meshioplusplus[netgen]), or rebuild with "
                           "-DMESHIOPLUSPLUS_WITH_NETGEN=ON and Netgen's nglib installed, or use "
                           "backend=octree (roadmap 6.7)");
-    // A named mesher (roadmap 7.7.2): `octree` and `netgen` by name are the
+    // A named mesher (roadmap 7.7.2): `native`, `octree` and `netgen` by name are the
     // backends themselves; anything else must be registered.
     std::shared_ptr<const TetMesherProvider> p_named;
     bool named_octree = false;
+    bool use_native = o.mBackend == TetrahedralizeBackend::Native;
     if (o.mBackend == TetrahedralizeBackend::Named) {
         if (o.mProvider == "octree") {
             named_octree = true;
+        } else if (o.mProvider == "native") {
+            use_native = true;
         } else {
             p_named = tet_mesher(o.mProvider);
             if (!p_named && o.mProvider == "netgen")
@@ -544,14 +656,16 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
                 throw Unsupported(
                     std::string(kTetPrefix) + "no tetrahedral mesher named '" + o.mProvider +
                     "' (available: auto, " + known +
-                    "; tetgen, gmsh and ftetwild are found on PATH, or through "
-                    "MESHIOPLUSPLUS_TETGEN, MESHIOPLUSPLUS_GMSH and MESHIOPLUSPLUS_FTETWILD)");
+                    "; tetgen, gmsh, ftetwild, cdt and delmesher are found on PATH, or through "
+                    "MESHIOPLUSPLUS_TETGEN, _GMSH, _FTETWILD, _CDT and _DELMESHER)");
             }
         }
     }
-    const bool use_netgen =
-        !named_octree && (p_named || o.mBackend == TetrahedralizeBackend::Netgen ||
-                          (o.mBackend == TetrahedralizeBackend::Auto && has_netgen));
+    if (o.mStrictBoundary && !use_native)
+        tet_fail("strict_boundary is an option of the native backend");
+    const bool use_netgen = !named_octree && !use_native &&
+                            (p_named || o.mBackend == TetrahedralizeBackend::Netgen ||
+                             (o.mBackend == TetrahedralizeBackend::Auto && has_netgen));
     const std::size_t nt = tris.size();
     // Shells: the triangles connected across edges, in the order of their
     // first triangle.
@@ -665,7 +779,10 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
     // A mesher that fits its own boundary within a tolerance: its points are
     // all its own, its boundary is measured against the surface, not checked.
     bool fitted_mesher = false;
-    if (use_netgen) {
+    if (use_native) {
+        tet_native_regions(x, tris, tri_face, shell_of, turned, container, depth, maxh, o, result,
+                           points, tets, tet_region, bnd, bnd_face);
+    } else if (use_netgen) {
         const std::shared_ptr<const TetMesherProvider> p_mesher = p_named ? p_named : tet_mesher();
         result.mBackend = p_mesher->mName;
         fitted_mesher = !p_mesher->mKeepsBoundary;
@@ -946,8 +1063,9 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
     // The measures.
     result.mNumTetrahedra = static_cast<std::int64_t>(tets.size());
     result.mNumPoints = static_cast<std::int64_t>(points.size());
-    result.mNumNewPoints = static_cast<std::int64_t>(points.size()) -
-                           (use_netgen && !fitted_mesher ? static_cast<std::int64_t>(np) : 0);
+    result.mNumNewPoints =
+        static_cast<std::int64_t>(points.size()) -
+        (use_native || (use_netgen && !fitted_mesher) ? static_cast<std::int64_t>(np) : 0);
     double lo = 180.0, hi = 0.0;
     for (const auto& r_t : tets) {
         const std::array<Vec3, 4> c{

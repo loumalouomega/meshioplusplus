@@ -28,17 +28,26 @@
  * (ACM TOG 42(6), 2023), written from the paper, with the choices named here:
  *
  *  1. **Points.** The Delaunay tetrahedra of the surface's points (`Dt3d`).
+ *     Among cospherical points those are preferred that give the surface's own
+ *     diagonals: a flat part of the surface cut into triangles any way at all
+ *     mostly comes out as it is.
  *  2. **Edges.** An edge of the surface that is not an edge of the mesh is
- *     split, at the power of two nearest its middle as seen from the input
- *     point it starts at (so that edges meeting at a small angle are cut at
- *     equal distances, J. Ruppert's concentric shells), until every piece is
- *     one. A split point is held as `a + t (b - a)`, whose coordinates are
+ *     flipped into place (P.-L. George, F. Hecht and E. Saltel, "Automatic mesh
+ *     generator with specified boundary", Comput. Methods Appl. Mech. Engrg.
+ *     92, 1991): the edges in its way are taken out, those in their way first,
+ *     with at most a point inside the volume. One that cannot be is split, at
+ *     the power of two nearest its middle as seen from the input point it
+ *     starts at (so that edges meeting at a small angle are cut at equal
+ *     distances, J. Ruppert's concentric shells), until every piece is an
+ *     edge. A split point is held as `a + t (b - a)`, whose coordinates are
  *     short floating-point expansions, so every predicate on it is exact.
- *  3. **Triangles.** The cells a missing piece of a triangle passes through
- *     are taken out, and the two halves of the hole filled by gift wrapping:
- *     on each face goes the visible vertex with the empty sphere. With every
- *     edge strongly Delaunay such a filling exists (J. R. Shewchuk), so the
- *     quicker cavity re-triangulation, which can fail, is not used.
+ *  3. **Triangles.** The edges through a missing piece of a triangle are
+ *     flipped away; failing that, the cells it passes through are taken out
+ *     and the two halves of the hole filled by gift wrapping: on each face goes
+ *     the visible vertex with the empty sphere. With every edge strongly
+ *     Delaunay such a filling exists (J. R. Shewchuk), but flips do not keep
+ *     the edges so. A triangle found out of reach gets a point on its longest
+ *     edge and all starts again; after `kMaxAttempts` starts, without flips.
  *  4. **Regions.** The triangles are walls; the components between them are
  *     numbered, and the one outside dropped.
  *  5. **Split points off the surface** (P.-L. George, H. Borouchaki and
@@ -46,9 +55,10 @@
  *     Int. J. Numer. Meth. Engng 58, 2003). A split point on an edge between
  *     two triangles sees all of its star in each region, and so does every
  *     point close enough to it on the inner side of both triangles: there it
- *     goes, one copy per region, and the triangles are whole again.
+ *     goes, one copy per region, or onto a neighbour where that fits, and the
+ *     triangles are whole again. The points that leave the best cells go first.
  *
- * Ties between cospherical points are broken as in `Dt3d`, by the points'
+ * Other ties between cospherical points are broken as in `Dt3d`, by the points'
  * coordinates, so no decision depends on an address or a counter.
  *
  * A **core-private** header: nothing installed names it.
@@ -128,7 +138,7 @@ public:
      * @throws std::runtime_error when the rounded points leave a tetrahedron
      * that is not positive.
      */
-    void Finish();
+    void Finish(bool MovePoints = true);
 
     const Counts& GetCounts() const { return mCounts; }
 
@@ -243,7 +253,6 @@ private:
     void Build(const std::vector<Vec3>& rPoints,
                const std::vector<std::array<std::int64_t, 3>>& rTriangles, bool Flips,
                const std::vector<std::int32_t>& rExtra);
-    int mDbg = 0;
     std::vector<std::int32_t> mOutOfReach;  // triangles whose hole could not be filled
     static constexpr std::int64_t kMaxAttempts = 8;
     void ReadTriangles(const std::vector<std::array<std::int64_t, 3>>& rTriangles);

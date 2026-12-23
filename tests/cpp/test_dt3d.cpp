@@ -256,6 +256,31 @@ TEST(Dt3d, SmallDegenerateSets) {
     EXPECT_GT(built, 200);
 }
 
+// Ranks choose among the Delaunay tetrahedralizations of cospherical points:
+// the coordinates' own order is the default, and any other gives one too.
+TEST(Dt3d, RanksBreakTheTies) {
+    const Points p = dt_grid(5, 1.0);
+    std::vector<std::size_t> order(p.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::sort(order.begin(), order.end(),
+              [&](std::size_t A, std::size_t B) { return p[A] < p[B]; });
+    std::vector<std::int64_t> ranks(p.size());
+    for (std::size_t i = 0; i < order.size(); ++i)
+        ranks[order[i]] = static_cast<std::int64_t>(i);
+    Dt3d plain, same, other;
+    ASSERT_TRUE(plain.Build(p));
+    ASSERT_TRUE(same.Build(p, ranks));
+    EXPECT_EQ(plain.CanonicalTets(), same.CanonicalTets());
+    std::mt19937_64 g(3);
+    std::shuffle(ranks.begin(), ranks.end(), g);
+    ASSERT_TRUE(other.Build(p, ranks));
+    dt_check_structure(other);
+    const Tets t = other.CanonicalTets();
+    dt_check_empty(p, t);
+    EXPECT_NEAR(dt_volume(p, t), 64.0, 1e-9);
+    EXPECT_NE(t, plain.CanonicalTets());
+}
+
 TEST(Dt3d, TheFirstOfCoincidentPointsStays) {
     Points p = dt_grid(3, 1.0);
     const std::size_t n = p.size();

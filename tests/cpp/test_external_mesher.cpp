@@ -16,7 +16,7 @@
 //
 //
 // Unit tests for detail/external_mesher.cpp (roadmap 3.11.5): exercises TetGen,
-// Gmsh, fTetWild, QuadriFlow and Instant Meshes command construction, mesh I/O,
+// Gmsh, fTetWild, CDT, delmesher, QuadriFlow and Instant Meshes command construction, mesh I/O,
 // shell/hole handling, point matching and error paths via mock shell drivers.
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
@@ -271,6 +271,49 @@ TEST(ExternalMesher, MockGmshAndFtetwildSuccessAndEmptyTetErrors) {
         if (r_p.mName == "gmsh" || r_p.mName == "ftetwild") {
             EXPECT_THROW(r_p.mMeshRegion(em_test_single_tet_request()), std::runtime_error);
         }
+}
+
+TEST(ExternalMesher, MockCdtAndDelmesherReadTheirTetFiles) {
+    EmTempDir tmp("em_cdt");
+    // `cdt` writes beside its input, `delmesher` in the working directory. The
+    // outer tetrahedron must be left out.
+    const std::string body =
+        "4 vertices\n1 inner tets\n1 outer tets\n0 0 0\n1 0 0\n0 1 0\n0 0 1\n4 0 1 2 3\n"
+        "4 0 2 1 3\n";
+    const std::string cdt = tmp.WriteScript(
+        "mock_cdt", "head -1 \"$1\" | grep -q OFF\ncat > \"$1.tet\" <<'EOF'\n" + body + "EOF\n");
+    const std::string del = tmp.WriteScript(
+        "mock_del", "[ \"$1\" = '-z' ]\n[ \"$2\" = '-d' ]\ncat > enrichedCDT_mesh.tet <<'EOF'\n" +
+                        body + "EOF\n");
+    EmEnvGuard g_off("MESHIOPLUSPLUS_NO_EXTERNAL_MESHERS", "0");
+    EmEnvGuard g_cdt("MESHIOPLUSPLUS_CDT", cdt);
+    EmEnvGuard g_del("MESHIOPLUSPLUS_DELMESHER", del);
+    int ran = 0;
+    for (const auto& r_p : meshioplusplus::providers::make_external_tet_meshers()) {
+        if (r_p.mName != "cdt" && r_p.mName != "delmesher")
+            continue;
+        ++ran;
+        EXPECT_FALSE(r_p.mKeepsBoundary) << r_p.mName;
+        const TetMeshRegionResult r = r_p.mMeshRegion(em_test_single_tet_request());
+        EXPECT_EQ(r.mPoints.size(), 4u) << r_p.mName;
+        ASSERT_EQ(r.mTets.size(), 1u) << r_p.mName;
+        EXPECT_EQ(r.mTets[0], (std::array<std::int64_t, 4>{0, 1, 2, 3}));
+    }
+    EXPECT_EQ(ran, 2);
+
+    for (const char* p_bad :
+         {"", "nothing here\n", "4 vertices\n1 inner tets\n", "4 vertices\n2 tets\n0 0 0\n",
+          "9999999 vertices\n1 tets\n", "1 vertices\n1 tets\n0 0 0\n4 0 1 2 3\n",
+          "1 vertices\n1 tets\n0 nan 0\n4 0 0 0 0\n"}) {
+        const std::string script =
+            tmp.WriteScript("bad_cdt", std::string("cat > \"$1.tet\" <<'EOF'\n") + p_bad + "EOF\n");
+        EmEnvGuard g_bad("MESHIOPLUSPLUS_CDT", script);
+        for (const auto& r_p : meshioplusplus::providers::make_external_tet_meshers())
+            if (r_p.mName == "cdt") {
+                EXPECT_THROW(r_p.mMeshRegion(em_test_single_tet_request()), std::runtime_error)
+                    << p_bad;
+            }
+    }
 }
 
 TEST(ExternalMesher, MockQuadRemeshersAndObjErrorBranches) {

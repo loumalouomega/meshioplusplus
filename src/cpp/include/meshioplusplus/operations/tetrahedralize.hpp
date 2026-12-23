@@ -50,6 +50,17 @@
  * flag. Each region is meshed in one thread, so the result is
  * deterministic.
  *
+ * A third backend, `Native` (unreleased), is built in and keeps the surface:
+ * a constrained Delaunay tetrahedralization (L. Diazzi, D. Panozzo,
+ * A. Vaxman and M. Attene, "Constrained Delaunay Tetrahedrization: A Robust
+ * and Practical Approach", ACM TOG 42(6), 2023) of all shells at once, with
+ * graded points inside, then `optimize_volume`, three sweeps for each of
+ * `mOptimizeSteps`.
+ * Where the surface cannot be kept without points on its edges, which is
+ * rare, these are moved inside; any that has to stay splits the triangles
+ * around it, which the result says (`mBoundarySubdivided`) and
+ * `mStrictBoundary` refuses. `Auto` does not choose it.
+ *
  * The result holds the points, then a `tetra` block (positively oriented,
  * region by region) and a `triangle` block: with Netgen the input's points
  * first (unchanged, at their indices) and the surface's triangles as given;
@@ -84,6 +95,8 @@ enum class TetrahedralizeBackend : std::int32_t {
     /// (`tet_mesher_names()`: the installed `tetgen` and `gmsh`, a plugin's), the
     /// surface kept (roadmap 7.7.2).
     Named = 3,
+    /// Built-in constrained Delaunay tetrahedra (unreleased): the surface kept.
+    Native = 4,
 };
 
 struct TetrahedralizeOptions {
@@ -111,6 +124,9 @@ struct TetrahedralizeOptions {
     std::string mFaceArray = "cad:face";
     /// `TetrahedralizeBackend::Named` only: the mesher's name.
     std::string mProvider;
+    /// `Native` only: refuse (by `std::runtime_error`) a surface whose
+    /// triangles would have to be split, instead of reporting it (ABI 50).
+    bool mStrictBoundary = false;
 };
 
 struct TetrahedralizeResult {
@@ -131,6 +147,12 @@ struct TetrahedralizeResult {
     double mVolume = 0.0;  ///< the tetrahedra's total
     std::string mBackend;  ///< the backend that ran
     std::vector<std::string> mWarnings;
+    /// `Native` only: some of the surface's triangles are split by points on
+    /// their edges. The boundary is still the surface, and the regions
+    /// conform, but `mBoundaryPreserved` is false (ABI 50).
+    bool mBoundarySubdivided = false;
+    /// The number of points added on the surface's edges (ABI 50).
+    std::int64_t mNumBoundaryPointsAdded = 0;
 };
 
 /// Whether the Netgen backend is built in (the octree backend always is).

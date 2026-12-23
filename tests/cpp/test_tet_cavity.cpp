@@ -135,6 +135,31 @@ mio::Mesh tcv_mesh(const TcvFixture& rF) {
     return mt::make_mesh(p, "tetra", c);
 }
 
+// A tetrahedron whose rounded volume has the wrong sign is oriented by the
+// exact one all the same.
+TEST(TetFlips, NearlyFlatTetrahedraAreOrientedExactly) {
+    std::mt19937_64 rng(31);
+    const auto unit = [&]() { return static_cast<double>(rng() >> 11) * 0x1p-53; };
+    int rounded_wrong = 0;
+    for (int i = 0; i < 4000; ++i) {
+        std::vector<double> x(12);
+        for (std::size_t k = 0; k < 9; ++k)
+            x[k] = 1.0 + unit();
+        const double s = unit(), t = unit();
+        for (std::size_t k = 0; k < 3; ++k)
+            x[9 + k] = x[k] + s * (x[3 + k] - x[k]) + t * (x[6 + k] - x[k]);
+        const double exact = d::orient3d(&x[0], &x[3], &x[6], &x[9]);
+        const double rounded = d::tet_volume6(d::tet_flip_point(x, 0), d::tet_flip_point(x, 1),
+                                              d::tet_flip_point(x, 2), d::tet_flip_point(x, 3));
+        // orient3d has the other sign of the volume.
+        rounded_wrong += exact * rounded > 0.0;
+        const d::TetFlipTet v = d::tet_flip_orient_positive(x, {0, 1, 2, 3});
+        const auto at = [&](std::size_t K) { return &x[3 * static_cast<std::size_t>(v[K])]; };
+        EXPECT_LE(d::orient3d(at(0), at(1), at(2), at(3)), 0.0) << i;
+    }
+    EXPECT_GT(rounded_wrong, 0);
+}
+
 TEST(TetCavity, ReconnectionTilesTheSameVolumeOverTheSamePoints) {
     std::int64_t applied = 0;
     for (std::uint32_t seed = 1; seed <= 6; ++seed) {

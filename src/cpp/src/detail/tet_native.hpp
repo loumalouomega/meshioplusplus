@@ -62,9 +62,14 @@ struct TetNativeResult {
     /// Of each input triangle: the components its normal points into, and
     /// away from.
     std::vector<std::array<std::int32_t, 2>> mSides;
-    /// Of each input point: the first that coincides with it.
+    /// Of each input point: the first that coincides with it (itself, for one
+    /// that no triangle uses).
     std::vector<std::int64_t> mCanonical;
 };
+
+/// Tests only: leave the points put on the surface's edges where they are, so
+/// that a result with split triangles can be had. Not thread-safe.
+void tet_native_keep_edge_points(bool Keep);
 
 /**
  * @throws std::runtime_error naming what is wrong with the surface, or the step

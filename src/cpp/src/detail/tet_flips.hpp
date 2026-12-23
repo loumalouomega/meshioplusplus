@@ -51,6 +51,7 @@
 
 // Project includes (private, not installed)
 #include "fem_kernels.hpp"
+#include "predicates.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -115,9 +116,12 @@ inline double tet_flip_quality_tet(const std::vector<double>& rXyz, const TetFli
 }
 
 // Store a tet in positive orientation (swap the last two corners if needed).
+// Exact: the rounded volume of a nearly flat tet can have the wrong sign, and
+// a tet stored inside out overlaps its neighbours as soon as a vertex moves.
 inline TetFlipTet tet_flip_orient_positive(const std::vector<double>& rXyz, TetFlipTet t) {
-    if (detail::tet_volume6(tet_flip_point(rXyz, t[0]), tet_flip_point(rXyz, t[1]),
-                            tet_flip_point(rXyz, t[2]), tet_flip_point(rXyz, t[3])) < 0.0)
+    const auto at = [&](std::size_t K) { return rXyz.data() + 3 * static_cast<std::size_t>(t[K]); };
+    // `orient3d` is positive when the last point lies below the first three.
+    if (orient3d(at(0), at(1), at(2), at(3)) > 0.0)
         std::swap(t[2], t[3]);
     return t;
 }

@@ -366,6 +366,33 @@ TEST(Predicates, ExactStagesMatchTheVectorArithmetic) {
     EXPECT_GT(exact2, 1000) << "the inputs no longer reach orient2d's exact stage";
 }
 
+TEST(Predicates, CompressKeepsTheValueInFewerComponents) {
+    using mio::detail::exp_compress;
+    using mio::detail::exp_scale;
+    using mio::detail::exp_sign;
+    using mio::detail::exp_sub;
+    EXPECT_TRUE(exp_compress({}).empty());
+    EXPECT_EQ(exp_compress(mio::detail::exp_of(3.0)), (Ex{3.0}));
+    // 1 in pieces that overlap nowhere is one component again.
+    Ex e = mio::detail::exp_of(1.0);
+    for (int k = 1; k <= 60; ++k)
+        e = mio::detail::exp_sum(e, mio::detail::exp_of(std::ldexp(1.0, -k)));
+    e = mio::detail::exp_sum(e, mio::detail::exp_of(std::ldexp(1.0, -60)));
+    EXPECT_EQ(exp_compress(e), (Ex{2.0}));
+    std::mt19937_64 g(5);
+    for (int i = 0; i < 300; ++i) {
+        Ex v = mio::detail::exp_of(1.0);
+        for (int k = 0; k < 4; ++k)
+            v = mio::detail::exp_mul(
+                v, mio::detail::exp_diff(static_cast<double>(g() >> 11) * 0x1p-53,
+                                         static_cast<double>(g() >> 11) * 0x1p-60));
+        const Ex c = exp_compress(v);
+        EXPECT_LE(c.size(), v.size());
+        EXPECT_EQ(exp_sign(exp_sub(v, c)), 0);
+        EXPECT_EQ(c.back(), mio::detail::exp_estimate(v));
+    }
+}
+
 TEST(Predicates, InsphereRandomAndCospherical) {
     // Integer points on the sphere of radius 9 (1^2 + 4^2 + 8^2 = 81 and
     // permutations, 0^2 + 0^2 + 9^2), offset so the products are inexact.

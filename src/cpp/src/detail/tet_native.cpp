@@ -41,6 +41,16 @@ namespace detail {
 
 namespace {
 
+// How far a point put in stays from the surface and the other points, in units
+// of the size asked for there.
+constexpr double kTetNativeClearance = 0.6;
+
+// The sweeps of `optimize_volume` in a step: the slivers between the lattice
+// and the surface take about nine to go.
+constexpr int kTetNativeSweeps = 3;
+
+bool tet_native_keep = false;
+
 // Where the size comes from: a vertex of the surface and the size there.
 struct TetNativeSource {
     Vec3 mAt;
@@ -185,9 +195,7 @@ void tet_native_optimize(TetPlc::Result& rCells, int Steps) {
         std::copy(conn.begin(), conn.end(), cells.As<std::int64_t>());
         mesh.AddCellBlock("tetra", std::move(cells));
         OptimizeVolumeOptions options;
-        options.mMaxIterations = Steps;
-        options.mInsertVertices = true;
-        options.mReconnect = true;
+        options.mMaxIterations = kTetNativeSweeps * Steps;
         const OptimizeVolumeResult better = optimize_volume(mesh, options);
         const NDArray& r_x = better.mMesh.Points();
         for (std::size_t i = 0; i < better.mMesh.NumPoints(); ++i) {
@@ -215,34 +223,75 @@ void tet_native_optimize(TetPlc::Result& rCells, int Steps) {
 
 }  // namespace
 
+void tet_native_keep_edge_points(bool Keep) {
+    tet_native_keep = Keep;
+}
+
 TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
                                 const std::vector<std::array<std::int64_t, 3>>& rTriangles,
                                 const TetNativeOptions& rOptions) {
+    // The points that the triangles use, in their order.
+    std::vector<std::int64_t> index(rPoints.size(), -1), used;
+    for (const auto& r_t : rTriangles)
+        for (const std::int64_t v : r_t)
+            index[static_cast<std::size_t>(v)] = 0;
+    std::vector<Vec3> x;
+    for (std::size_t i = 0; i < rPoints.size(); ++i)
+        if (index[i] == 0) {
+            index[i] = static_cast<std::int64_t>(used.size());
+            used.push_back(static_cast<std::int64_t>(i));
+            x.push_back(rPoints[i]);
+        }
+    std::vector<std::array<std::int64_t, 3>> triangles = rTriangles;
+    for (auto& r_t : triangles)
+        for (std::int64_t& r_v : r_t)
+            r_v = index[static_cast<std::size_t>(r_v)];
+
     TetNativeResult out;
     TetPlc plc;
     progress_checkpoint(0.0, "tetrahedralize:surface");
-    plc.Build(rPoints, rTriangles);
+    plc.Build(x, triangles);
     progress_checkpoint(0.4, "tetrahedralize:interior");
     std::vector<Vec3> points;
     std::vector<double> sizes;
-    TetNativeLattice(tet_native_sources(rPoints, rTriangles), rOptions).Points(points, sizes);
+    TetNativeLattice(tet_native_sources(x, triangles), rOptions).Points(points, sizes);
     for (double& r_s : sizes)
-        r_s *= 0.6;
+        r_s *= kTetNativeClearance;
     plc.InsertInterior(points, sizes);
-    plc.Finish();
+    plc.Finish(!tet_native_keep);
     out.mCounts = plc.GetCounts();
-    out.mCells = plc.Take();
+    TetPlc::Result& r_cells = out.mCells;
+    r_cells = plc.Take();
     if (rOptions.mMaxCells > 0 &&
-        static_cast<std::int64_t>(out.mCells.mTets.size()) > rOptions.mMaxCells)
+        static_cast<std::int64_t>(r_cells.mTets.size()) > rOptions.mMaxCells)
         throw std::length_error("the mesh would have more than " +
                                 std::to_string(rOptions.mMaxCells) + " tetrahedra (max_cells)");
     progress_checkpoint(0.7, "tetrahedralize:optimize");
     if (rOptions.mOptimizeSteps > 0)
-        tet_native_optimize(out.mCells, rOptions.mOptimizeSteps);
-    for (std::size_t t = 0; t < rTriangles.size(); ++t)
+        tet_native_optimize(r_cells, rOptions.mOptimizeSteps);
+
+    for (std::size_t t = 0; t < triangles.size(); ++t)
         out.mSides.push_back(plc.Sides(t));
+    // Back to all the points: the input's first, then the new ones.
+    const std::size_t n = used.size();
+    const auto whole = [&](std::int64_t V) {
+        const auto v = static_cast<std::size_t>(V);
+        return v < n ? used[v] : static_cast<std::int64_t>(rPoints.size() + v - n);
+    };
     for (std::size_t i = 0; i < rPoints.size(); ++i)
-        out.mCanonical.push_back(plc.Canonical(i));
+        out.mCanonical.push_back(index[i] < 0
+                                     ? static_cast<std::int64_t>(i)
+                                     : whole(plc.Canonical(static_cast<std::size_t>(index[i]))));
+    std::vector<Vec3> all = rPoints;
+    all.insert(all.end(), r_cells.mPoints.begin() + static_cast<std::ptrdiff_t>(n),
+               r_cells.mPoints.end());
+    r_cells.mPoints = std::move(all);
+    for (auto& r_t : r_cells.mTets)
+        for (std::int64_t& r_v : r_t)
+            r_v = whole(r_v);
+    for (auto& r_t : r_cells.mTriangles)
+        for (std::int64_t& r_v : r_t)
+            r_v = whole(r_v);
     return out;
 }
 

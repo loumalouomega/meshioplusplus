@@ -477,6 +477,99 @@ TetMeshRegionResult em_ftetwild(const std::string& rExe, const TetMeshRegionRequ
     return result;
 }
 
+// A surface as an OFF file at full precision.
+void em_write_off(const std::string& rPath, const std::vector<Vec3>& rPoints,
+                  const std::vector<std::array<std::int64_t, 3>>& rTriangles) {
+    auto off = detail::make_classic_ofstream(rPath);
+    off << "OFF\n" << rPoints.size() << " " << rTriangles.size() << " 0\n";
+    for (const Vec3& r_p : rPoints)
+        off << em_num(r_p[0]) << " " << em_num(r_p[1]) << " " << em_num(r_p[2]) << "\n";
+    for (const auto& r_t : rTriangles)
+        off << "3 " << r_t[0] << " " << r_t[1] << " " << r_t[2] << "\n";
+    if (!off)
+        throw std::runtime_error("cannot write '" + rPath + "'");
+}
+
+// The `.tet` text of `cdt` and `delmesher`: `N vertices`, then `N tets`, or
+// `N inner tets` and `N outer tets`; the coordinates; `4 a b c d` per
+// tetrahedron, the inner ones first. The outer ones are left out.
+void em_read_dot_tet(const std::string& rPath, const char* pProgram, std::vector<Vec3>& rPts,
+                     std::vector<std::array<std::int64_t, 4>>& rTets) {
+    const auto bad = [&](const std::string& rWhat) {
+        throw std::runtime_error(std::string(pProgram) + " wrote " + rWhat);
+    };
+    auto in = detail::make_classic_ifstream(rPath);
+    std::error_code ec;
+    const auto bytes = static_cast<std::int64_t>(std::filesystem::file_size(rPath, ec));
+    std::int64_t num_points = -1, num_tets = -1;
+    std::string word;
+    if (ec || !(in >> num_points >> word) || word != "vertices" || !(in >> num_tets >> word) ||
+        (word != "tets" && word != "inner"))
+        bad("no tetrahedra");
+    if (word == "inner") {
+        std::int64_t outer = 0;
+        if (!(in >> word) || word != "tets" || !(in >> outer >> word) || word != "outer" ||
+            !(in >> word))
+            bad("a header without the outer tetrahedra");
+    }
+    // Every record takes some characters: a count beyond that is wrong.
+    if (num_points < 0 || num_tets < 0 || num_points > bytes || num_tets > bytes)
+        bad("impossible counts");
+    rPts.assign(static_cast<std::size_t>(num_points), Vec3{});
+    for (Vec3& r_p : rPts)
+        for (double& r_x : r_p) {
+            if (!(in >> word))
+                bad("fewer coordinates than it says");
+            r_x = detail::parse_double(word);
+            if (!std::isfinite(r_x))
+                bad("a non-finite vertex");
+        }
+    rTets.assign(static_cast<std::size_t>(num_tets), {});
+    for (auto& r_t : rTets) {
+        int corners = 0;
+        if (!(in >> corners >> r_t[0] >> r_t[1] >> r_t[2] >> r_t[3]) || corners != 4)
+            bad("fewer tetrahedra than it says");
+        for (const std::int64_t v : r_t)
+            if (v < 0 || v >= num_points)
+                bad("a tetrahedron naming no point");
+    }
+}
+
+// CDT (Diazzi, Panozzo, Vaxman and Attene, "Constrained Delaunay
+// Tetrahedrization: A Robust and Practical Approach", ACM TOG 42(6), 2023)
+// writes `<in>.tet` beside its input. It adds points on the surface where it has
+// to and does not keep the diagonals of flat faces, so it is registered as
+// fitting its boundary, which lies on the surface all the same.
+TetMeshRegionResult em_cdt(const std::string& rExe, const TetMeshRegionRequest& rRequest) {
+    const EmWorkDir dir("cdt");
+    em_write_off(dir.File("in.off"), rRequest.mPoints, rRequest.mTriangles);
+    em_run("cdt", {rExe, dir.File("in.off")}, dir);
+    TetMeshRegionResult result;
+    em_read_dot_tet(dir.File("in.off.tet"), "cdt", result.mPoints, result.mTets);
+    result.mBoundaryPreserved = false;
+    return result;
+}
+
+// delmesher (Diazzi and Attene, "DelOptim") refines a constrained Delaunay
+// tetrahedrization to a quality bound: `-z` writes the result in the working
+// directory, `-d` removes slivers.
+TetMeshRegionResult em_delmesher(const std::string& rExe, const TetMeshRegionRequest& rRequest) {
+    const EmWorkDir dir("delmesher");
+    em_write_off(dir.File("in.off"), rRequest.mPoints, rRequest.mTriangles);
+    std::vector<std::string> argv = {rExe, "-z"};
+    if (rRequest.mOptimizeSteps > 0)
+        argv.push_back("-d");
+    argv.push_back(dir.File("in.off"));
+    em_run("delmesher", argv, dir);
+    std::string out = dir.File("enrichedCDT_mesh.tet");
+    if (!std::filesystem::exists(out))
+        out = dir.File("out_mesh.tet");  // the name its help gives
+    TetMeshRegionResult result;
+    em_read_dot_tet(out, "delmesher", result.mPoints, result.mTets);
+    result.mBoundaryPreserved = false;
+    return result;
+}
+
 // --- quad remeshers (roadmap 7.7.3) ---------------------------------------------
 
 // The `v` and `f` records of the program's OBJ (`f` corners as `i`, `i/t` or
@@ -623,6 +716,28 @@ std::vector<TetMesherProvider> make_external_tet_meshers() {
         p.mKeepsBoundary = false;
         p.mMeshRegion = [ftetwild](const TetMeshRegionRequest& rRequest) {
             return em_ftetwild(ftetwild, rRequest);
+        };
+        out.push_back(std::move(p));
+    }
+    const std::string cdt = detail::find_executable("cdt", "MESHIOPLUSPLUS_CDT");
+    if (!cdt.empty()) {
+        TetMesherProvider p;
+        p.mName = "cdt";
+        p.mVersion = "external: " + cdt;
+        p.mKeepsBoundary = false;
+        p.mMeshRegion = [cdt](const TetMeshRegionRequest& rRequest) {
+            return em_cdt(cdt, rRequest);
+        };
+        out.push_back(std::move(p));
+    }
+    const std::string delmesher = detail::find_executable("delmesher", "MESHIOPLUSPLUS_DELMESHER");
+    if (!delmesher.empty()) {
+        TetMesherProvider p;
+        p.mName = "delmesher";
+        p.mVersion = "external: " + delmesher;
+        p.mKeepsBoundary = false;
+        p.mMeshRegion = [delmesher](const TetMeshRegionRequest& rRequest) {
+            return em_delmesher(delmesher, rRequest);
         };
         out.push_back(std::move(p));
     }
