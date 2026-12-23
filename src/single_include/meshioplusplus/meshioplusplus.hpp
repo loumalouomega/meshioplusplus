@@ -152103,6 +152103,13 @@ constexpr double kWlcSnap = 0.1;
 constexpr double kWlcLonger = 1.1;
 /// The two sides of a face are looked at this far from it, in lattice cells.
 constexpr double kWlcBeside = 0.01;
+/// The farthest apart, on average, that two borders joined by a strip may be: in lattice
+/// cells, or in edges of the kept one if longer. On 160 pairs of boxes, borders that belong
+/// together were at most 0.8 apart and others at least 1.2.
+constexpr double kWlcReach = 1.0;
+/// The widest border without a counterpart that is closed with a flat patch, in the same
+/// measure. A wider one is a sign that the wrap runs elsewhere there.
+constexpr double kWlcPatch = 4.0;
 
 std::size_t wlc_at(std::int64_t I) {
     return static_cast<std::size_t>(I);
@@ -152117,6 +152124,42 @@ struct WlcDefects {
     std::int64_t mWide = 0;    // holes too wide to close
     double mWideLength = 0.0;  // of their borders
 };
+
+// Two bodies that cross along edges of both have no pair of cells that cross there, so a
+// seam can come in pieces. Follow such edges, shared by position, from the cells marked.
+void wlc_follow_seams(const SurfaceEdit& rEdit, const SurfaceTopology& rTop,
+                      std::vector<std::uint8_t>& rFace) {
+    std::vector<double> xyz;
+    xyz.reserve(3 * rEdit.NumPoints());
+    for (std::size_t p = 0; p < rEdit.NumPoints(); ++p)
+        for (const double x : rEdit.Point(static_cast<std::int64_t>(p)))
+            xyz.push_back(x);
+    const ExactWeld weld = exact_weld(xyz.data(), rEdit.NumPoints(), 3, ExactWeldMode::Values);
+    if (weld.NumIds() == rEdit.NumPoints())
+        return;
+    const auto at = [&](std::int64_t Slot) { return weld.mIdOfRow[wlc_at(rTop.Node(Slot))]; };
+    EdgeUseTable<std::int64_t> table;
+    std::vector<std::uint8_t> marked(weld.NumIds(), 0);
+    for (std::size_t f = 0; f < rTop.NumFaces(); ++f)
+        for (std::int64_t s = rTop.mFaces.mStart[f]; s < rTop.mFaces.mStart[f + 1]; ++s) {
+            table.Add(at(s), at(rTop.Next(s)), static_cast<std::int64_t>(f));
+            if (rFace[f])
+                marked[wlc_at(at(s))] = 1;
+        }
+    table.Build();
+    // The points of each seam as one set, and whether a marked cell is at it.
+    UnionFind<std::size_t> seams(weld.NumIds());
+    for (std::size_t e = 0; e < table.NumEdges(); ++e)
+        if (table.Count(e) > 2)
+            seams.Unite(wlc_at(table.Lo(e)), wlc_at(table.Hi(e)));
+    for (std::size_t p = 0; p < marked.size(); ++p)
+        if (marked[p])
+            marked[seams.Find(p)] = 1;
+    for (std::size_t e = 0; e < table.NumEdges(); ++e)
+        if (table.Count(e) > 2 && marked[seams.Find(wlc_at(table.Lo(e)))])
+            for (std::size_t k = 0; k < table.Count(e); ++k)
+                rFace[wlc_at(table.At(e, k).mFace)] = 1;
+}
 
 // Holes that stay open are no defects.
 WlcDefects wlc_defects(const Mesh& rMesh, const SurfaceEdit& rEdit, const SurfaceTopology& rTop,
@@ -152172,6 +152215,8 @@ WlcDefects wlc_defects(const Mesh& rMesh, const SurfaceEdit& rEdit, const Surfac
             if (rTop.mNumFans[wlc_at(rTop.Node(s))] > 1)
                 out.mFace[f] = 1;
     }
+    if (!out.mPairs.empty())
+        wlc_follow_seams(rEdit, rTop, out.mFace);
     return out;
 }
 
@@ -152252,8 +152297,9 @@ public:
             return false;
         Wrap();
         // New faces that cross what is there take their place out of the round. When that
-        // leaves none, all are tried as they came: the caller sees whether they are worth
-        // it, and the crossings are places of their own in the next round.
+        // leaves none, all are tried as they came, unless one has a wide border left over:
+        // the caller sees whether they are worth it, and the crossings are places of their
+        // own in the next round.
         RepairStepResult first;
         for (int attempt = 0; attempt < 3 && AnyLeft(); ++attempt) {
             RepairStepResult next;
@@ -152265,6 +152311,8 @@ public:
             if (attempt == 0)
                 first = std::move(next);
         }
+        if (mUnmatched)
+            return false;
         rResult = std::move(first);
         return rResult.mPointMap.Size() > 0;
     }
@@ -152599,8 +152647,8 @@ private:
         }
     }
 
-    void Fail(WlcPlace& rPlace) {
-        rPlace.mFails = true;
+    void Fail(WlcPlace& rSpot) {
+        rSpot.mFails = true;
         mStuck = true;
     }
 
@@ -152635,17 +152683,30 @@ private:
         }
     }
 
+    // The cell size, or the longest edge of rLoop when that is longer.
+    double UnitOf(const WlcLoop& rLoop) const {
+        double unit = mrEngine.mCellSize;
+        for (std::size_t i = 0; i < rLoop.mXyz.size(); ++i)
+            unit = std::max(
+                unit, vec3_norm(vec3_sub(rLoop.mXyz[i], rLoop.mXyz[(i + 1) % rLoop.mXyz.size()])));
+        return unit;
+    }
+
     // The new part's border for each border of the kept surface; what has none stays a
     // hole for fill_holes. Parts that reach no border are left out.
-    std::vector<std::array<std::size_t, 2>> Match(WlcPlace& rPlace) const {
+    std::vector<std::array<std::size_t, 2>> Match(WlcPlace& rSpot) const {
         std::vector<std::pair<double, std::array<std::size_t, 2>>> costs;
-        for (std::size_t k = 0; k < rPlace.mKept.size(); ++k)
-            for (std::size_t n = 0; n < rPlace.mNew.size(); ++n)
-                costs.push_back({wlc_distance(rPlace.mNew[n], rPlace.mKept[k]) +
-                                     wlc_distance(rPlace.mKept[k], rPlace.mNew[n]),
-                                 {k, n}});
+        for (std::size_t k = 0; k < rSpot.mKept.size(); ++k) {
+            const double unit = UnitOf(rSpot.mKept[k]);
+            for (std::size_t n = 0; n < rSpot.mNew.size(); ++n) {
+                const double there = wlc_distance(rSpot.mNew[n], rSpot.mKept[k]);
+                const double back = wlc_distance(rSpot.mKept[k], rSpot.mNew[n]);
+                if (std::max(there, back) <= kWlcReach * unit)
+                    costs.push_back({there + back, {k, n}});
+            }
+        }
         std::sort(costs.begin(), costs.end());
-        std::vector<std::uint8_t> kept(rPlace.mKept.size(), 0), made(rPlace.mNew.size(), 0);
+        std::vector<std::uint8_t> kept(rSpot.mKept.size(), 0), made(rSpot.mNew.size(), 0);
         std::vector<std::array<std::size_t, 2>> out;
         for (const auto& [cost, pair] : costs) {
             if (kept[pair[0]] || made[pair[1]])
@@ -152678,6 +152739,15 @@ private:
             if (r_place.mFails)
                 continue;
             const std::vector<std::array<std::size_t, 2>> pairs = Match(r_place);
+            for (std::size_t k = 0; k < r_place.mKept.size(); ++k)
+                if (const WlcLoop& r_loop = r_place.mKept[k];
+                    std::none_of(pairs.begin(), pairs.end(),
+                                 [&](const auto& rPair) { return rPair[0] == k; }) &&
+                    BoundingBoxUtils::Diagonal(BoundingBoxUtils::FromPoints(r_loop.mXyz)) >
+                        kWlcPatch * UnitOf(r_loop)) {
+                    Fail(r_place);
+                    mUnmatched = true;
+                }
             std::vector<std::int64_t> parts;
             for (const auto& r_pair : pairs)
                 parts.push_back(r_place.mNew[r_pair[1]].mPart);
@@ -152775,7 +152845,8 @@ private:
     WlcDefects mDefects;
     std::vector<WlcPlace> mPlaces;
     std::vector<std::array<std::int64_t, 2>> mPlaceOfCell;  // cell, place; ascending
-    bool mStuck = false;  // a place failed while the round was built
+    bool mStuck = false;      // a place failed while the round was built
+    bool mUnmatched = false;  // a wide border of the kept surface has no counterpart
     ImplicitSurface mWrap;
     std::vector<SurfaceProjection> mAtPoint;  // per point of the wrap
     std::vector<ClosestPointHit> mAtTri;      // per triangle of the wrap

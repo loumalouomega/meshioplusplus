@@ -132,7 +132,7 @@ Every verb that prints a report takes `--json`: `info` (with or without `--fast`
 | `stitch` | `num_boundary_edges_before`, `num_boundary_edges_after`, `num_edges_stitched`, `num_points_merged`, `num_t_junctions_split`, `num_pairs_refused`, `num_same_direction`, `rounds`, `defects_remain`, `examples`, `skipped`, `warnings`; byte-identical between the two CLIs |
 | `remove-degenerate-faces` | `num_needles_before`, `num_caps_before`, `num_needles_after`, `num_caps_after`, `num_edges_collapsed`, `num_edges_flipped`, `num_faces_removed`, `num_points_removed`, `iterations`, `defects_remain`, `examples`, `skipped`, `warnings`; byte-identical between the two CLIs |
 | `resolve-self-intersections` | `num_pairs_before`, `num_pairs_after`, `num_faces_removed`, `num_faces_added`, `num_points_added`, `iterations`, `defects_remain`, `examples`, `skipped`, `warnings`; byte-identical between the two CLIs |
-| `wrap` | `num_points`, `num_faces`, `num_components`, `num_projected`, `num_projection_refused`, `num_lattice_cells`, `defects_remain`, `examples`, `skipped`, `warnings`; byte-identical between the two CLIs |
+| `wrap` | `num_points`, `num_faces`, `num_components`, `num_projected`, `num_projection_refused`, `num_lattice_cells`, with their options `num_feature_points` and `num_faces_far`, or with `--local` `num_places`, `num_places_left`, `num_faces_removed`, `num_faces_added`, `num_points_added`, `num_defects_before`, `num_defects_after`, `iterations`; `defects_remain`, `examples`, `skipped`, `warnings`; byte-identical between the two CLIs |
 | `repair-ladder` | `before`, `after` (as `diagnose`), `steps` (`round`, `step`, `report`), `rounds`, `fully_repaired`; byte-identical between the two CLIs |
 | `find-intersections` | `find_intersections`'s counts, `truncated`, `clean`, `pairs` (a list of `[cell_a, cell_b]`) and `warnings` |
 | `thickness` | `thickness`'s report (`direction`, `method`, the counts, `min`, `max`, `mean`, `p2`, `p95`, `min_cell`, `min_point`, `max_distance`, `warnings`), plus `threshold` and `passed` with `--min` |
@@ -468,7 +468,7 @@ meshioplusplus resolve-self-intersections [options] INFILE OUTFILE
 
 ## meshioplusplus wrap
 
-[A new closed manifold surface round what a surface encloses](./wrap.md). For surfaces past mending: soups, overlapping bodies, large holes. The new surface follows the winding number of the input, or a distance to it with an offset. It has no data and no regions of the input; interpolate brings data over. Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
+[A new closed manifold surface round what a surface encloses](./wrap.md). For surfaces past mending: soups, overlapping bodies, large holes. The new surface follows the winding number of the input, or a distance to it with an offset. It has no data and no regions of the input unless `--transfer-data` is given. With `--local`, only the places with defects are rebuilt and every other cell stays as it is. Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
 
 ```
 meshioplusplus wrap [options] INFILE OUTFILE
@@ -478,10 +478,18 @@ meshioplusplus wrap [options] INFILE OUTFILE
 |--------|-------|-------------|
 | `--cell-size X` |  | The size of the lattice cells at the input (default `0.01`) |
 | `--offset X` |  | Everything within this distance of the input counts as inside (default `0`) |
-| `--absolute` |  | Cell_size and offset are fractions of the bounding-box diagonal is a length |
+| `--absolute` |  | `--cell-size`, `--offset`, `--close-gaps` and `--max-hole-size` are lengths, not fractions of the bounding-box diagonal |
 | `--isovalue X` |  | The winding number that counts as inside, between 0 and 1 (default `0.5`) |
 | `--no-project` |  | Do not move the points onto the input where it is near (not with an offset) |
 | `--max-cells N` |  | The most lattice cells to make (default `20000000`) |
+| `--sharp-edges` |  | Put points on the edges and corners of the input |
+| `--feature-angle X` |  | The least angle between two faces that makes the edge between them sharp, in degrees (default `30`) |
+| `--close-gaps X` |  | Fill the gaps up to this width without making the rest thicker; 0 for none; in the units of cell_size (default `0`) |
+| `--transfer-data` |  | Give the new cells and points the data and the cell regions of the nearest input |
+| `--local` |  | Rebuild only the places with defects and keep every other cell |
+| `--rings N` |  | With local: rings of cells round a defect to rebuild as well (default `1`) |
+| `--max-hole-size X` |  | With local: the longest bounding-box diagonal of a hole to close, in the units of cell_size; 0 for no limit (default `0.1`) |
+| `--keep-boundaries A,B` |  | With local: regions whose holes stay open: side regions, cell regions of lines or point regions; separated by commas |
 | `--json` | | Print the report as JSON |
 | `--quiet` | `-q` | Print no summary |
 | `--input-format FORMAT` | `-i` | Force input format |
@@ -489,7 +497,7 @@ meshioplusplus wrap [options] INFILE OUTFILE
 
 ## meshioplusplus repair-ladder
 
-[Run the repair ladder](./repair.md#the-repair-ladder): every repair operation in order, in rounds, with a diagnosis before and after. The steps repeat while diagnose counts fewer defects and at most max_rounds times; a round that makes things worse is taken back. Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
+[Run the repair ladder](./repair.md#the-repair-ladder): every repair operation in order, in rounds, with a diagnosis before and after. The steps repeat while diagnose counts fewer defects and at most max_rounds times; a round that makes things worse is taken back. With a `--fallback`, what the rounds leave is wrapped, and that is kept when it has fewer defects. Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
 
 ```
 meshioplusplus repair-ladder [options] INFILE OUTFILE
@@ -517,6 +525,9 @@ meshioplusplus repair-ladder [options] INFILE OUTFILE
 | `--fill-value X` |  | The floating-point data of the new cells; NaN when not given |
 | `--region-for-new-cells NAME` |  | The cell region the new cells join |
 | `--record-parent-ids` |  | Attach repair:parent_cell and repair:source_point |
+| `--fallback NAME` |  | What to do when the rounds leave defects: none, local (wrap the places that have some) or full (wrap the whole surface) |
+| `--fallback-cell-size X` |  | The lattice cells of the fallback, as a fraction of the bounding-box diagonal (default `0.01`) |
+| `--fallback-sharp-edges` |  | Put points on the edges and corners of the input in the fallback |
 | `--json` | | Print the report as JSON |
 | `--quiet` | `-q` | Print no summary |
 | `--input-format FORMAT` | `-i` | Force input format |

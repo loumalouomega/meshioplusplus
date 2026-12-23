@@ -165,12 +165,20 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* pData, size_t Size) {
             opts.mResolveSelfIntersections = true;
             opts.mRemoveIslands = true;
             opts.mRecordParentIds = true;
+            // The mesh decides about the rest, so that a finding repeats.
+            opts.mFallback = static_cast<meshioplusplus::RepairFallback>(num_cells % 3);
+            opts.mWrap.mCellSize = 0.1;
+            opts.mWrap.mMaxCells = 200000;
             (void)meshioplusplus::repair_ladder_report_json(
                 meshioplusplus::repair_ladder(mesh, opts));
         } else if (gOpName == "wrap") {
             meshioplusplus::WrapOptions opts;
             opts.mCellSize = 0.1;
             opts.mMaxCells = 200000;
+            opts.mSharpEdges = (num_cells & 1U) != 0;
+            opts.mTransferData = (num_cells & 2U) != 0;
+            opts.mLocal = (num_cells & 4U) != 0;
+            opts.mCloseGaps = mesh.NumPoints() % 3 == 0 ? 0.3 : 0.0;
             (void)meshioplusplus::wrap(mesh, opts);
         }
     } catch (const std::invalid_argument&) {

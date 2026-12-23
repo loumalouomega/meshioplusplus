@@ -125,16 +125,26 @@ One step can make work for another: a weld makes cells degenerate, a patch needs
 | `fill_value` | `None` | the floating-point data of the new cells; NaN when not given |
 | `region_for_new_cells` | `None` | the cell region the new cells join |
 | `record_parent_ids` | `False` | attach repair:parent_cell and repair:source_point |
+| `fallback` | `"none"` | what to do when the rounds leave defects: none, local (wrap the places that have some) or full (wrap the whole surface) |
+| `fallback_cell_size` | `0.01` | the lattice cells of the fallback, as a fraction of the bounding-box diagonal |
+| `fallback_sharp_edges` | `False` | put points on the edges and corners of the input in the fallback |
 
 `steps` replaces the list, and then `resolve_self_intersections` and `remove_islands` are not needed. The report holds `before` and `after`, one entry per step with its `round`, `step` and `report`, the `rounds` and `fully_repaired`. On the command line `meshioplusplus repair-ladder IN OUT` exits with 0 when the surface is clean afterwards, 1 when something is left (the output is written all the same) and 2 when it could not run.
 
-**What it leaves.** A border wider than `max_hole_size` stays open, so an open sheet is never `fully_repaired`. Volume cells pass through: mirrored ones need [`fix_cell_orientation`](./fix_cell_orientation.md), tangled ones [`untangle`](./untangle.md). Needles and caps are removed but are no defect to `diagnose`. For a surface past mending there is [`wrap`](./wrap.md).
+**What it leaves.** A border wider than `max_hole_size` stays open, so an open sheet is never `fully_repaired`. Volume cells pass through: mirrored ones need [`fix_cell_orientation`](./fix_cell_orientation.md), tangled ones [`untangle`](./untangle.md). Needles and caps are removed but are no defect to `diagnose`. A surface past mending is what `fallback` is for.
+
+**The fallback.** `fallback="local"` hands what the rounds leave to [`wrap(local=True)`](./wrap.md#local-repair), which rebuilds the places with defects and keeps every other cell. `fallback="full"` replaces the whole surface by a [wrap](./wrap.md) that takes the data and cell regions of the nearest input; it cannot be combined with `keep_boundaries` and needs a mesh of surface cells alone. Holes up to `max_hole_size` are closed. The outcome is kept only when it has fewer defects than the rounds left, needles and caps not counted, and the report shows it as a step `wrap`. Otherwise that step carries the warning that the wrap was taken back. `fallback_cell_size` is the size of its cells and decides its cost.
+
+```python
+out = mp.repair_ladder(bodies, fallback="local")                         # two bodies that cross become one
+out = mp.repair_ladder(scan, fallback="full", fallback_cell_size=0.005)  # a new surface, if need be
+```
 
 | Surface | Call |
 | --- | --- |
-| Python | `repair_ladder(mesh, *, steps=None, max_rounds=3, weld_tolerance=1e-09, relative=True, check_intersections=True, resolve_self_intersections=False, remove_islands=False, stitch_tolerance=1e-06, max_hole_edges=100, max_hole_size=0.1, fill_style="curved", keep_boundaries=None, needle_ratio=0.01, cap_angle=177, feature_angle=30, ring=1, min_island_diagonal=0.01, fill_value=None, region_for_new_cells=None, record_parent_ids=False, return_report=False)` |
-| Both CLIs | `meshioplusplus repair-ladder IN OUT [--steps A,B] [--max-rounds N] [--weld-tolerance X] [--absolute] [--no-check-intersections] [--resolve-self-intersections] [--remove-islands] [--stitch-tolerance X] [--max-hole-edges N] [--max-hole-size X] [--fill-style fan\|flat\|curved] [--keep-boundaries A,B] [--needle-ratio X] [--cap-angle X] [--feature-angle X] [--ring N] [--min-island-diagonal X] [--fill-value X] [--region-for-new-cells NAME] [--record-parent-ids] [--json] [--quiet]` |
-| Pipeline | `{"Op": "RepairLadder"}` with the keys `Steps`, `MaxRounds`, `WeldTolerance`, `Relative`, `CheckIntersections`, `ResolveSelfIntersections`, `RemoveIslands`, `StitchTolerance`, `MaxHoleEdges`, `MaxHoleSize`, `FillStyle`, `KeepBoundaries`, `NeedleRatio`, `CapAngle`, `FeatureAngle`, `Ring`, `MinIslandDiagonal`, `FillValue`, `RegionForNewCells`, `RecordParentIds`; the counters are the counts above in CamelCase |
+| Python | `repair_ladder(mesh, *, steps=None, max_rounds=3, weld_tolerance=1e-09, relative=True, check_intersections=True, resolve_self_intersections=False, remove_islands=False, stitch_tolerance=1e-06, max_hole_edges=100, max_hole_size=0.1, fill_style="curved", keep_boundaries=None, needle_ratio=0.01, cap_angle=177, feature_angle=30, ring=1, min_island_diagonal=0.01, fill_value=None, region_for_new_cells=None, record_parent_ids=False, fallback="none", fallback_cell_size=0.01, fallback_sharp_edges=False, return_report=False)` |
+| Both CLIs | `meshioplusplus repair-ladder IN OUT [--steps A,B] [--max-rounds N] [--weld-tolerance X] [--absolute] [--no-check-intersections] [--resolve-self-intersections] [--remove-islands] [--stitch-tolerance X] [--max-hole-edges N] [--max-hole-size X] [--fill-style fan\|flat\|curved] [--keep-boundaries A,B] [--needle-ratio X] [--cap-angle X] [--feature-angle X] [--ring N] [--min-island-diagonal X] [--fill-value X] [--region-for-new-cells NAME] [--record-parent-ids] [--fallback NAME] [--fallback-cell-size X] [--fallback-sharp-edges] [--json] [--quiet]` |
+| Pipeline | `{"Op": "RepairLadder"}` with the keys `Steps`, `MaxRounds`, `WeldTolerance`, `Relative`, `CheckIntersections`, `ResolveSelfIntersections`, `RemoveIslands`, `StitchTolerance`, `MaxHoleEdges`, `MaxHoleSize`, `FillStyle`, `KeepBoundaries`, `NeedleRatio`, `CapAngle`, `FeatureAngle`, `Ring`, `MinIslandDiagonal`, `FillValue`, `RegionForNewCells`, `RecordParentIds`, `Fallback`, `FallbackCellSize`, `FallbackSharpEdges`; the counters are the counts above in CamelCase |
 | C | `mio_repair_ladder_opts_init(&o); mio_mesh* out = mio_repair_ladder(mesh, &o);`, then `mio_repair_report_json` |
 | Fortran | `out = m%repair_ladder(report_json, ..., stat=ierr)` |
 | Julia | `r = repair_ladder(mesh; ...)`; `r.mesh`, `r.report_json` |

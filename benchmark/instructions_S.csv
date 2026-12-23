@@ -214,8 +214,11 @@ fit_cad_iterate,10368,85885188
 fill_holes,10368,3014528
 fix_cell_orientation,10368,9241173
 remove_degenerate_faces,10368,2916017
-repair_ladder,10368,604554777
-resolve_self_intersections,10368,380849648
+repair_ladder,10368,604597744
+resolve_self_intersections,10368,745974499
 split_non_manifold,10368,18395392
 stitch,10368,49479107
-wrap,10368,4384645814
+wrap,10368,5023021227
+wrap_sharp,10368,9225377196
+wrap_close,10368,12848807887
+wrap_local,10368,5631657276

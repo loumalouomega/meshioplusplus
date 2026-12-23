@@ -220,6 +220,7 @@ meshioplusplus stitch in.vtu out.vtu                        # join borders that 
 meshioplusplus remove-degenerate-faces in.vtu out.vtu       # collapse needles, flip caps
 meshioplusplus resolve-self-intersections in.vtu out.vtu    # cut out crossing cells and refill
 meshioplusplus wrap in.vtu out.vtu                          # a closed surface round a triangle soup
+meshioplusplus wrap in.vtu out.vtu --local                  # the same, only round the defects
 meshioplusplus repair-ladder in.vtu out.vtu                 # all of these in order, with a diagnosis before and after
 meshioplusplus shrinkwrap in.vtu scan.stl out.vtu           # project onto a target surface
 meshioplusplus sobolev-deform in.vtu out.vtu --array d --length-scale 0.5  # filter a displacement

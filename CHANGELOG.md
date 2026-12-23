@@ -22,8 +22,8 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
   - [`stitch`](doc/stitch.md) joins borders that lie on each other and cuts T-junctions;
   - [`remove_degenerate_faces`](doc/remove_degenerate_faces.md) collapses needles and flips caps;
   - [`resolve_self_intersections`](doc/resolve_self_intersections.md) cuts out cells that pass through each other and closes what that leaves;
-  - [`wrap`](doc/wrap.md) makes a new closed manifold surface round a triangle soup.
-- **Added:** [`repair_ladder`](doc/repair.md#the-repair-ladder), also `repair(steps="auto")` in Python, runs the repair operations in order, in rounds while that helps, with the `diagnose` report before and after. `repair` itself still makes its one pass.
+  - [`wrap`](doc/wrap.md) makes a new closed manifold surface round a triangle soup. Options keep sharp edges (`sharp_edges`), fill slots without making the part thicker (`close_gaps`), carry data and cell regions over (`transfer_data`), or rebuild only the places with defects and leave every other cell as it is (`local`).
+- **Added:** [`repair_ladder`](doc/repair.md#the-repair-ladder), also `repair(steps="auto")` in Python, runs the repair operations in order, in rounds while that helps, with the `diagnose` report before and after. With `fallback="local"` or `"full"` it wraps what the rounds leave, and keeps that when it has fewer defects. `repair` itself still makes its one pass.
 - **Added:** `repair` takes `orient="consistent" | "outward" | "none"`, where `outward` turns the walls of cavities inward, and `max_hole_size` and `refine`. `clean` takes `rtol`, a tolerance relative to the mesh's size, `degenerate_area` and `point_data_merge="mean"`. The defaults of both give the same output as before.
 - **Breaking:** `untangle` also moves the nodes of wedges and pyramids, which it used to hold in place, so a mesh with inverted ones comes out different. It also counts the quadratic cells whose Jacobian is not positive (`num_quadratic_invalid`).
 - **Fixed:** `clean` crashed on a cell that names a point the mesh does not have; it now refuses such a mesh with an error.

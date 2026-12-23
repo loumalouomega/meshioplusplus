@@ -21,6 +21,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <numbers>
 #include <stdexcept>
 #include <utility>
@@ -394,6 +395,75 @@ TEST(WrapLocal, JoinsBodiesThatCross) {
     EXPECT_NEAR(s.mSignedVolume.value_or(0.0),
                 2.0 * one - std::numbers::pi * (4.0 + 1.2) * 0.64 / 12.0, 0.02);
     EXPECT_GT(wrt_kept(in, r), sphere.mTriangles.size());
+}
+
+// A unit cube of N x N squares a side, halved, its points shared.
+rf::TriTable wrt_gridded_cube(std::int64_t N) {
+    rf::TriTable out;
+    std::map<std::array<std::int64_t, 3>, std::int64_t> ids;
+    const auto point = [&](const std::array<std::int64_t, 3>& rAt) {
+        const auto [it, fresh] =
+            ids.try_emplace(rAt, static_cast<std::int64_t>(out.mPoints.size()));
+        if (fresh)
+            out.mPoints.push_back({static_cast<double>(rAt[0]) / static_cast<double>(N),
+                                   static_cast<double>(rAt[1]) / static_cast<double>(N),
+                                   static_cast<double>(rAt[2]) / static_cast<double>(N)});
+        return it->second;
+    };
+    for (std::size_t axis = 0; axis < 3; ++axis)
+        for (const std::int64_t side : {std::int64_t{0}, N})
+            for (std::int64_t i = 0; i < N; ++i)
+                for (std::int64_t j = 0; j < N; ++j) {
+                    const auto at = [&](std::int64_t U, std::int64_t V) {
+                        std::array<std::int64_t, 3> p{};
+                        p[axis] = side;
+                        p[(axis + 1) % 3] = U;
+                        p[(axis + 2) % 3] = V;
+                        return point(p);
+                    };
+                    std::array<std::int64_t, 4> q{at(i, j), at(i + 1, j), at(i + 1, j + 1),
+                                                  at(i, j + 1)};
+                    if (side == 0)
+                        std::swap(q[1], q[3]);
+                    out.mTriangles.push_back({q[0], q[1], q[2]});
+                    out.mTriangles.push_back({q[0], q[2], q[3]});
+                }
+    return out;
+}
+
+TEST(WrapLocal, FollowsASeamAlongSharedEdges) {
+    // Twelfths are not exact: moved by a half, some of the edges on the seam coincide to
+    // the last bit, so that no cells cross there, and others do not. Eighths all coincide,
+    // which leaves nothing to mend.
+    for (const std::int64_t n : {8, 12}) {
+        const rf::TriTable cube = wrt_gridded_cube(n);
+        const Mesh in = rf::to_mesh(wrt_joined(cube, cube, {0.5, 0.5, 0.5}));
+        const std::int64_t crossing = wrt_surface(in).mNumSelfIntersectingPairs.value_or(-1);
+        const WrapResult r = wrap(in, wrt_local(1.0 / 24.0));
+        const DiagnoseSurface s = wrt_surface(r.mMesh);
+        EXPECT_EQ(s.mNumSelfIntersectingPairs.value_or(-1), 0) << n;
+        EXPECT_TRUE(s.mIsWatertight) << n;
+        EXPECT_GT(wrt_kept(in, r), 0U);
+        EXPECT_EQ(crossing > 0, n == 12);
+        if (crossing > 0) {
+            EXPECT_EQ(s.mNumComponents, 1) << n;
+            EXPECT_NEAR(s.mSignedVolume.value_or(0.0), 1.875, 0.01) << n;
+        }
+    }
+}
+
+TEST(WrapLocal, JoinsNoBordersThatAreFarApart) {
+    // Cells three times the edges: scraps of the wrap at the far end of the seam were
+    // joined to it, which closed one body and threw away the other.
+    const rf::TriTable cube = wrt_gridded_cube(17);
+    const Mesh in = rf::to_mesh(wrt_joined(cube, cube, {0.5, 0.25, 0.1}));
+    WrapOptions o = wrt_local(1.0 / 6.0);
+    o.mRelative = false;
+    const WrapResult r = wrap(in, o);
+    const DiagnoseSurface s = wrt_surface(r.mMesh);
+    EXPECT_TRUE(s.mIsWatertight);
+    // Exact: 2 - 0.5 * 0.75 * 0.9 = 1.6625.
+    EXPECT_NEAR(s.mSignedVolume.value_or(0.0), 1.6625, 0.01);
 }
 
 TEST(WrapLocal, LeavesAGoodMeshAlone) {

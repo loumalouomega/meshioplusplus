@@ -2765,7 +2765,8 @@ int main(int argc, char** argv) {
         const BenchLazyMesh torn([&] { return bench_ops_torn(surface, false); });
         const BenchLazyMesh soup([&] { return bench_ops_torn(surface, true); });
         const BenchLazyMesh touching([&] { return beside(1.0, 1, true); });
-        const BenchLazyMesh overlapping([&] { return beside(0.75, 3, false); });
+        // Not a multiple of the step: cubes whose edges coincide have no cells that cross.
+        const BenchLazyMesh overlapping([&] { return beside(0.73, 3, false); });
         const BenchLazyMesh mirrored_half([&] { return bench_ops_half_mirrored(volume); });
         // Every 50th point almost on the next one of its first triangle.
         const BenchLazyMesh needles([&] {
@@ -2808,6 +2809,24 @@ int main(int argc, char** argv) {
             o.mRelative = false;
             mended(pD, mio::wrap(overlapping, o));
         });
+        const auto wrap_with = [&](MeshDigest* pD, auto Set) {
+            mio::WrapOptions o;
+            o.mCellSize = 2.0 * h;
+            o.mRelative = false;
+            Set(o);
+            mended(pD, mio::wrap(overlapping, o));
+        };
+        row("wrap_sharp", [&](MeshDigest* pD) {
+            wrap_with(pD, [](mio::WrapOptions& rO) {
+                rO.mSharpEdges = true;
+                rO.mTransferData = true;
+            });
+        });
+        row("wrap_close", [&](MeshDigest* pD) {
+            wrap_with(pD, [&](mio::WrapOptions& rO) { rO.mCloseGaps = 6.0 * h; });
+        });
+        row("wrap_local",
+            [&](MeshDigest* pD) { wrap_with(pD, [](mio::WrapOptions& rO) { rO.mLocal = true; }); });
         row("refine_patches", [&](MeshDigest* pD) {
             auto r = mio::refine_patches(segmented);
             of(pD, r.mMesh);
