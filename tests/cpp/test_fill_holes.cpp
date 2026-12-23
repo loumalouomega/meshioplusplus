@@ -28,6 +28,7 @@
 #include <gtest/gtest.h>
 
 // Project includes
+#include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/operations/diagnose.hpp"
 #include "meshioplusplus/operations/fill_holes.hpp"
 #include "repair_fixtures.hpp"
@@ -211,12 +212,12 @@ TEST(FillHoles, FillsInDataAndRegions) {
     EXPECT_EQ(static_cast<std::int64_t>(added), r.Count("num_faces_added"));
     for (std::size_t c = 0; c < added; ++c) {
         EXPECT_TRUE(std::isnan(r.mMesh.CellData("area", 1).As<double>()[c]));
-        EXPECT_GT(r.mMesh.CellData("tag", 1).As<std::int32_t>()[c], 0);
-        EXPECT_EQ(r.mMesh.CellData("repair:created", 1).As<std::int8_t>()[c], 1);
+        EXPECT_GT(meshioplusplus::detail::read_int(r.mMesh.CellData("tag", 1), c), 0);
+        EXPECT_EQ(meshioplusplus::detail::read_int(r.mMesh.CellData("repair:created", 1), c), 1);
         EXPECT_EQ(r.mMesh.CellData("repair:parent_cell", 1).As<std::int64_t>()[c], -1);
     }
     for (std::size_t c = 0; c < cells; ++c)
-        EXPECT_EQ(r.mMesh.CellData("repair:created", 0).As<std::int8_t>()[c], 0);
+        EXPECT_EQ(meshioplusplus::detail::read_int(r.mMesh.CellData("repair:created", 0), c), 0);
     // Blended between points of the rim, so within its range.
     const double* p = r.mMesh.PointData("z").As<double>();
     EXPECT_EQ(std::vector<double>(p, p + n), z);

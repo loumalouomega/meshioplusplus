@@ -27,6 +27,7 @@
 
 // Project includes
 #include "mesh_fixtures.hpp"
+#include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/operations/clean.hpp"
 
 namespace {
@@ -123,7 +124,7 @@ TEST(Clean, MeanMergesFloatingPointDataOnly) {
     EXPECT_EQ(t[0], 2.0);   // 0 and 4
     EXPECT_EQ(t[1], 20.0);  // 10 and 30
     EXPECT_EQ(t[2], 20.0);  // not welded
-    EXPECT_EQ(mean.mMesh.PointData("id").As<std::int32_t>()[0], 1);
+    EXPECT_EQ(meshioplusplus::detail::read_int(mean.mMesh.PointData("id"), 0), 1);
     // The points themselves stay the first ones.
     EXPECT_EQ(mean.mMesh.Points().As<double>()[0], 0.0);
 }
