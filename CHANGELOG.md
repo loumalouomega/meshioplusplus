@@ -9,10 +9,12 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 "Version bumps" section of `AGENTS.md`.
 
 
-## Unreleased
+## v23.0.0 (2026-12-24)
+
+A major release: the C++ ABI moves from 50 to 51. The mesh generators are improved and extended: Delaunay tetrahedra, a native tetrahedral mesher that keeps the skin, curvature-adapted surface remeshing, dual contouring, better hexahedra, and bounded angles in `remesh_volume` on request. Two notebooks compare them. The Linux Manifold wheel, whose failure had stopped the PyPI release of 22.0.0, is fixed.
 
 - **Breaking:** The C++ ABI moves from 50 to 51: the options and results of `optimize_volume`, `adapt_volume`, `octree_mesh`, `tetrahedralize` and `remesh_volume` grow with the mesh generators below. Rebuild C++ consumers. C struct sizes are unchanged.
-- [`remesh_volume`](doc/remesh_volume.md) has `method="stuffing"`: the lattice is filled by the stencils of isosurface stuffing (Labelle and Shewchuk 2007), so every dihedral angle lies between 10.7 and 164.8 degrees and the boundary is manifold wherever no two parts of the surface are closer than the cells. The default, `method="cut"`, gives the mesh of v22.0.0 bit for bit. The report adds `num_warp_refused`, `min_dihedral`, `max_dihedral` and `warnings`.
+- **Added:** [`remesh_volume`](doc/remesh_volume.md) has `method="stuffing"`: the lattice is filled by the stencils of isosurface stuffing (Labelle and Shewchuk 2007), so every dihedral angle lies between 10.7 and 164.8 degrees and the boundary is manifold wherever no two parts of the surface are closer than the cells. The default, `method="cut"`, gives the mesh of v22.0.0 bit for bit. The report adds `num_warp_refused`, `min_dihedral`, `max_dihedral` and `warnings`.
 - **Breaking:** the octree backend of [`tetrahedralize`](doc/tetrahedralize.md) meshes nested regions together: they share the points and the facets of their interfaces, where each region used to be fitted on its own and none was shared. A surface with one region gives the same mesh as before.
 - **Fixed:** the tetrahedra of [`octree_mesh`](doc/octree_mesh.md) with `conformity="cleaving"` recover the edges and corners of each nested shell on its own surface. They were all looked for on the outer boundary, which the corner of an inner box could pull in to it, and the interfaces stayed rounded.
 - **Fixed:** `octree_mesh` without cleaving leaves out a shell that lies inside the solid and bounds nothing, with a warning. Its corners used to pull the outer boundary in to them (0.13 on a ball of radius 1 around a cube, against 0.007). Only skins with such a shell change.
@@ -28,7 +30,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - **Fixed:** `remesh` left needle triangles on a surface with `float32` points, as every binary STL has: the pass that splits long triangles first was skipped for them, and for connectivity other than `int32` and `int64`.
 - **Fixed:** `remesh(metric="quadric")` could place vertices far off the surface, up to 0.64 of the bounding box diagonal on a cylinder, where a cluster was nearly flat. On the Stanford bunny at 12,000 clusters the share of triangles with an angle under 20 degrees falls from 10.2% to 0.04% ([measured](doc/remesh.md#where-the-quadric-metric-puts-its-vertices)).
 - **Fixed:** `optimize_volume` and `adapt_volume` could store a nearly flat tetrahedron inside out, because they took its orientation from a rounded volume, and gave up on an edge when the first tetrahedron around it was flat.
-- **Fixed:** the Linux wheels of `meshioplusplus-manifold` failed at import (`undefined symbol: __cxa_call_terminate`), which stopped the release of its 22.0.0 wheels. The libraries that the wheels link were compiled by the build image's GCC 14, because the workflow set `CC` and `CXX` without exporting them, and linked by GCC 13. The five Docker builds of `wheels.yml` now use GCC 13 throughout.
+- **Fixed:** the Linux wheels of `meshioplusplus-manifold` failed at import (`undefined symbol: __cxa_call_terminate`), which stopped the PyPI release of 22.0.0 as a whole. The libraries that the wheels link were compiled by the build image's GCC 14, because the workflow set `CC` and `CXX` without exporting them, and linked by GCC 13. The five Docker builds of `wheels.yml` now use GCC 13 throughout.
 - **CI:** the full clang-tidy report on `master` passes again: three findings in the EnSight and `.vtpd` code are fixed.
 
 ## v22.0.0 (2026-12-23)

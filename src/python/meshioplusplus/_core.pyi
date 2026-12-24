@@ -3364,7 +3364,7 @@ def remesh_volume(
     surface_region: str = "",
     grid_cell_size: typing.SupportsFloat | typing.SupportsIndex = 0.0,
     max_winding_work: typing.SupportsFloat | typing.SupportsIndex = 2000000000.0,
-    method: str = "stuffing",
+    method: str = "cut",
 ) -> dict: ...
 def remove_degenerate_faces(
     mesh: typing.Any,
@@ -4148,4 +4148,4 @@ __has_zlib__: bool = True
 __has_zstd__: bool = False
 __mesh_backend__: str = "meshio"
 __parallel_backend__: str = "openmp"
-__version__: str = "22.0.0"
+__version__: str = "23.0.0"

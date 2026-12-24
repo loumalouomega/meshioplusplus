@@ -916,11 +916,11 @@ out = meshioplusplus.remesh(mesh, num_clusters=5000, metric="anisotropic", max_a
 ```python
 out = meshioplusplus.remesh_volume(mesh, cell_size=0.5)
 out = meshioplusplus.remesh_volume(mesh, resolution=(64, 64, 64))
-out, report = meshioplusplus.remesh_volume(mesh, cell_size=0.5, return_report=True)
+out, report = meshioplusplus.remesh_volume(mesh, cell_size=0.5, method="stuffing", return_report=True)
 print(report["num_tets"], report["min_dihedral"], report["max_dihedral"])
 ```
 
-Every dihedral angle lies between 10.7 and 164.8 degrees, whatever the shape, and the boundary is manifold wherever no two parts of the surface are closer than the cells (`num_non_manifold_edges`). `method="cut"` gives the warped and cut lattice of v22.0.0 and before. Implemented from the published description of Labelle and Shewchuk's isosurface stuffing (SIGGRAPH 2007) only.
+The default, `method="cut"`, warps the lattice and cuts it; its worst angles are not bounded and some boundary edges can be non-manifold (`num_non_manifold_edges`). With `method="stuffing"` every dihedral angle lies between 10.7 and 164.8 degrees, whatever the shape, and the boundary is manifold wherever no two parts of the surface are closer than the cells. Implemented from the published description of Labelle and Shewchuk's isosurface stuffing (SIGGRAPH 2007) only.
 
 #### Volume meshes on an octree (graded tetrahedra fitted to a skin)
 
@@ -1645,7 +1645,7 @@ cmake --build build && cmake --install build --prefix /opt/meshioplusplus
 ```
 
 ```cmake
-find_package(meshioplusplus 22.0.0 EXACT CONFIG REQUIRED COMPONENTS CXX)
+find_package(meshioplusplus 23.0.0 EXACT CONFIG REQUIRED COMPONENTS CXX)
 target_link_libraries(my_solver PRIVATE meshioplusplus::core)
 ```
 

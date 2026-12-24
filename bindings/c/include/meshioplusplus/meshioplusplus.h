@@ -259,7 +259,7 @@ typedef struct mio_region_info {
  * c_api.cpp, and CMake hard-fails at configure time if either disagrees with
  * project(... VERSION ...), so the copies cannot drift.
  */
-#define MIO_VERSION_MAJOR 22
+#define MIO_VERSION_MAJOR 23
 #define MIO_VERSION_MINOR 0
 #define MIO_VERSION_PATCH 0
 #define MIO_VERSION (MIO_VERSION_MAJOR * 10000 + MIO_VERSION_MINOR * 100 + MIO_VERSION_PATCH)
@@ -3982,7 +3982,7 @@ typedef struct mio_octree_mesh_opts {
     /** Its options (borrowed); NULL takes mio_adapt_volume_opts_init()'s defaults. */
     const struct mio_adapt_volume_opts* adapt;
     /** Hexahedral output: other grids to try while a corner's scaled Jacobian is
-     *  below 0.2 (init: 4; 0 tries none; was reserved, unreleased after v22.0.0). */
+     *  below 0.2 (init: 4; 0 tries none; was reserved, new in v23.0.0). */
     int32_t hex_retries;
     int32_t hex_balance; /**< graded hexahedra: a mio_octree_mesh_hex_balance (STRONG) */
     int64_t reserved[2]; /**< must be zero; room for additive growth */
@@ -9197,8 +9197,8 @@ typedef enum mio_tetrahedralize_backend {
      *  v18.0.0): the installed "tetgen" or "gmsh", run as a separate process,
      *  or a plugin's; see mio_tet_mesher_name(). */
     MIO_TETRAHEDRALIZE_BACKEND_NAMED = 3,
-    /** Built-in constrained Delaunay tetrahedra: the surface kept (unreleased,
-     *  after v22.0.0). */
+    /** Built-in constrained Delaunay tetrahedra: the surface kept (new in
+     *  v23.0.0). */
     MIO_TETRAHEDRALIZE_BACKEND_NATIVE = 4
 } mio_tetrahedralize_backend;
 
@@ -9223,7 +9223,7 @@ typedef struct mio_tetrahedralize_opts {
      *  v20.2.0). */
     int32_t post_optimize;
     /** Non-zero: fail when points had to be added on the surface, rather than
-     *  report it (init: 0; was reserved, unreleased after v22.0.0). */
+     *  report it (init: 0; was reserved, new in v23.0.0). */
     int32_t strict_boundary;
     int64_t reserved[2];
 } mio_tetrahedralize_opts;
