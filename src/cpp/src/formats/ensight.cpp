@@ -2204,7 +2204,7 @@ void ensight_write_variable_ascii(std::ostream& rOs, const Mesh& rMesh,
 
     for (const EnsightPart& part : rParts) {
         out += "part\n";
-        std::snprintf(buf, sizeof(buf), "%10d\n", static_cast<int>(part.mId));
+        static_cast<void>(std::snprintf(buf, sizeof(buf), "%10d\n", static_cast<int>(part.mId)));
         out += buf;
         if (rVar.mPerNode) {
             out += "coordinates\n";
@@ -2442,7 +2442,7 @@ namespace {
 /// `name.ext` with its step number put in as `name.NNNN.ext`.
 std::string ensight_numbered_file(const std::string& rFile, std::size_t Step) {
     char digits[16];
-    std::snprintf(digits, sizeof(digits), "%04zu", Step);
+    static_cast<void>(std::snprintf(digits, sizeof(digits), "%04zu", Step));
     const std::size_t dot = rFile.rfind('.');
     if (dot == std::string::npos)
         return rFile + "." + digits;
