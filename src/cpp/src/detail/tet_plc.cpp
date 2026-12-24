@@ -178,11 +178,45 @@ TetPlc::Vertex TetPlc::AddVertex(const Vec3& rP, std::int64_t Input) {
     mEdgePointOf.push_back(-1);
     mInputOf.push_back(Input);
     mRank.push_back(-1);
+    mSerialOf.push_back(++mNumSerials);
     mVertexCell.push_back(kNone);
     mTouched.push_back(0);
     for (const double x : rP)
         mMagnitude = std::max(mMagnitude, std::fabs(x));
     return static_cast<Vertex>(mPoints.size() - 1);
+}
+
+void TetPlc::Place(Vertex V, const Vec3& rAt) {
+    mPoints[static_cast<std::size_t>(V)] = rAt;
+    mSerialOf[static_cast<std::size_t>(V)] = ++mNumSerials;
+}
+
+bool TetPlc::StepAside(Vertex P, const Vec3& rWay) {
+    const Vec3 from = mPoints[static_cast<std::size_t>(P)];
+    const std::vector<Cell> star = Star(P);
+    double reach = std::numeric_limits<double>::max();
+    for (const Cell c : star)
+        for (const Vertex v : V(c)) {
+            if (v == kInfinite)
+                return false;
+            const Vec3 d = vec3_sub(mPoints[static_cast<std::size_t>(v)], from);
+            if (v != P)
+                reach = std::min(reach, std::sqrt(vec3_dot(d, d)));
+        }
+    const auto at = [&](double Step) {
+        Place(P, vec3_add(from, vec3_scale(rWay, Step)));
+        return std::all_of(star.begin(), star.end(),
+                           [&](Cell C) { return Orient(V(C)[0], V(C)[1], V(C)[2], V(C)[3]) > 0; });
+    };
+    double step = 0.5 * reach / std::sqrt(vec3_dot(rWay, rWay));
+    for (int i = 0; i < 40; ++i, step *= 0.5)
+        for (const double way : {step, -step})
+            if (at(way)) {
+                ++mCounts.mPointsAside;
+                return at(0.5 * way);  // not as far as there is room
+            }
+    Place(P, from);
+    return false;
 }
 
 TetPlc::Vertex TetPlc::AddEdgePoint(Vertex A, Vertex B, double T) {
@@ -200,7 +234,6 @@ TetPlc::Vertex TetPlc::AddEdgePoint(Vertex A, Vertex B, double T) {
     }
     const Vertex v = AddVertex(p, -1);
     mEdgePointOf.back() = static_cast<std::int32_t>(mEdgePoints.size());
-    e.mSerial = ++mNumSerials;
     mEdgePoints.push_back(std::move(e));
     mFlatsOf.resize(mPoints.size());
     const auto &r_a = mFlatsOf[static_cast<std::size_t>(A)],
@@ -226,7 +259,6 @@ TetPlc::Vertex TetPlc::AddFacetPoint(std::int32_t T, double U, double V) {
     }
     const Vertex v = AddVertex(p, -1);
     mEdgePointOf.back() = static_cast<std::int32_t>(mEdgePoints.size());
-    e.mSerial = ++mNumSerials;
     mEdgePoints.push_back(std::move(e));
     mFlatsOf.resize(mPoints.size());
     mFlatsOf.back() = {mFlat[static_cast<std::size_t>(T)]};
@@ -340,10 +372,8 @@ int TetPlc::Orient(Vertex A, Vertex B, Vertex C, Vertex D) const {
 
 int TetPlc::ExactOrient(Tet V) const {
     std::array<std::pair<std::int32_t, Vertex>, 4> key;
-    for (std::size_t i = 0; i < 4; ++i) {
-        const std::int32_t e = mEdgePointOf[static_cast<std::size_t>(V[i])];
-        key[i] = {e < 0 ? V[i] + 1 : -mEdgePoints[static_cast<std::size_t>(e)].mSerial, V[i]};
-    }
+    for (std::size_t i = 0; i < 4; ++i)
+        key[i] = {mSerialOf[static_cast<std::size_t>(V[i])], V[i]};
     int turned = 1;
     for (std::size_t i = 1; i < 4; ++i)
         for (std::size_t j = i; j > 0 && key[j] < key[j - 1]; --j) {
@@ -1496,6 +1526,7 @@ void TetPlc::Forget(std::size_t Keep) {
     mEdgePointOf.resize(Keep);
     mInputOf.resize(Keep);
     mRank.resize(Keep);
+    mSerialOf.resize(Keep);
     mFlatsOf.resize(std::min(mFlatsOf.size(), Keep));
     mVertexCell.resize(Keep);
     mTouched.resize(Keep);
@@ -1640,16 +1671,31 @@ void TetPlc::RecoverEdges() {
         if (it == mSegmentOf.end())
             continue;  // split meanwhile
         bool there = false;
+        Vertex in_the_way = kNone;
         for (const Cell c : Star(a))
             for (const Vertex x : V(c)) {
                 there = there || x == b;
                 if (x != a && x != b && x != kInfinite && Between(a, x, b)) {
+                    in_the_way = x;
+                    if (Free(x))
+                        continue;
                     const Segment& s = mSegments[static_cast<std::size_t>(it->second)];
                     plc_refuse("a point of the surface lies on the edge between triangles " +
                                std::to_string(s.mTriangles[0]) + " and " +
                                std::to_string(s.mTriangles[1]));
                 }
             }
+        if (in_the_way != kNone) {
+            // One put inside earlier, just here: across the edge's least axis.
+            const Vec3 ab = vec3_sub(mPoints[static_cast<std::size_t>(b)],
+                                     mPoints[static_cast<std::size_t>(a)]);
+            Vec3 axis{};
+            axis[static_cast<std::size_t>(
+                std::min_element(ab.begin(), ab.end(),
+                                 [](double X, double Y) { return std::fabs(X) < std::fabs(Y); }) -
+                ab.begin())] = 1.0;
+            StepAside(in_the_way, vec3_cross(ab, axis));
+        }
         if (there || (mFlips && FlipIn(a, b, 1, true)))
             continue;
         if (static_cast<std::size_t>(mCounts.mEdgePoints) > limit)
@@ -1984,7 +2030,10 @@ std::vector<TetPlc::Tri> TetPlc::RecoverOnce(std::int32_t T) {
         for (std::size_t j = 0; j < missing.size(); ++j)
             if (group[j] == group[i])
                 mine.push_back(missing[j]);
-        if (!RecoverPieces(T, mine))
+        Recovered done_with = RecoverPieces(T, mine);
+        while (done_with == Recovered::Again)
+            done_with = RecoverPieces(T, mine);
+        if (done_with == Recovered::No)
             left.insert(left.end(), mine.begin(), mine.end());
     }
     return left;
@@ -2105,7 +2154,7 @@ bool TetPlc::FillFromPoint(const std::vector<Tri>& rPieces, const std::vector<Tr
     return false;
 }
 
-bool TetPlc::RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces) {
+TetPlc::Recovered TetPlc::RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces) {
     const std::string named =
         "triangle " + std::to_string(mTriangleInput[static_cast<std::size_t>(T)]);
     std::unordered_map<Vertex, int> side_of;
@@ -2150,8 +2199,10 @@ bool TetPlc::RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces) {
                     take(c);
             }
         }
-    // A point in the triangle's plane is one on its edges, or an input fault.
+    // A point in the triangle's plane is one on its edges, one put inside earlier
+    // that happens to lie there, or an input fault.
     const Tri& r_whole = mTriangles[static_cast<std::size_t>(T)];
+    Vertex in_the_way = kNone;
     const auto check = [&](Cell C) {
         const auto off = std::find_if(V(C).begin(), V(C).end(),
                                       [&](Vertex X) { return X != kInfinite && side(X) != 0; });
@@ -2163,15 +2214,28 @@ bool TetPlc::RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces) {
             const int up = side(*off);
             if (up * Orient(r_whole[0], r_whole[1], x, *off) > 0 &&
                 up * Orient(r_whole[1], r_whole[2], x, *off) > 0 &&
-                up * Orient(r_whole[2], r_whole[0], x, *off) > 0)
-                plc_refuse("a point of the surface lies on " + named);
+                up * Orient(r_whole[2], r_whole[0], x, *off) > 0) {
+                if (!Free(x))
+                    plc_refuse("a point of the surface lies on " + named);
+                in_the_way = x;
+            }
         }
+    };
+    const auto aside = [&] {
+        const Vec3& r_a = mPoints[static_cast<std::size_t>(r_whole[0])];
+        return StepAside(in_the_way,
+                         vec3_cross(vec3_sub(mPoints[static_cast<std::size_t>(r_whole[1])], r_a),
+                                    vec3_sub(mPoints[static_cast<std::size_t>(r_whole[2])], r_a)))
+                   ? Recovered::Again
+                   : Recovered::No;
     };
     if (hole.empty())
         for (const Tri& p : rPieces)
             for (const Vertex v : p)
                 for (const Cell c : Star(v))
                     check(c);
+    if (in_the_way != kNone)
+        return aside();
     if (hole.empty())
         plc_fail(named + " cannot be recovered: nothing crosses it");
     // NOLINTNEXTLINE(modernize-loop-convert): the hole grows here
@@ -2192,6 +2256,8 @@ bool TetPlc::RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces) {
         }
     for (const Cell c : hole)
         check(c);
+    if (in_the_way != kNone)
+        return aside();
     mCounts.mLargestHole = std::max(mCounts.mLargestHole, static_cast<std::int64_t>(hole.size()));
     // The hole's two halves, their faces wound inwards.
     std::array<std::vector<Tri>, 2> shell;
@@ -2251,9 +2317,8 @@ bool TetPlc::RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces) {
         if (mFlips && !large &&
             FillFromPoint(rPieces, shell[h], vertices[h], h == 0, hole, made, walls))
             continue;
-        if (mFlips) {
-            return false;
-        }
+        if (mFlips)
+            return Recovered::No;
         plc_fail(named + " cannot be recovered: the hole it leaves could not be filled");
     }
     std::vector<std::pair<Vertex, Vertex>> held;
@@ -2273,12 +2338,11 @@ bool TetPlc::RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces) {
         std::sort(have.begin(), have.end());
         // An edge of the surface inside the hole, on no wall yet, can be lost.
         for (const auto& [p, q] : held)
-            if (!std::binary_search(have.begin(), have.end(), EdgeKey(p, q))) {
-                return false;
-            }
+            if (!std::binary_search(have.begin(), have.end(), EdgeKey(p, q)))
+                return Recovered::No;
     }
     Replace(hole, made, 0, &walls);
-    return true;
+    return Recovered::Yes;
 }
 
 bool TetPlc::Cross(Vertex P, Vertex Q, Vertex X, Vertex Y, const Tet& rTet) const {
@@ -2690,9 +2754,9 @@ double TetPlc::PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& 
         }
     double best = -1.0;
     Vec3 where{};
-    Vec3& r_p = mPoints[static_cast<std::size_t>(P)];
+    const Vec3& r_p = mPoints[static_cast<std::size_t>(P)];
     const auto attempt = [&](const Vec3& rWay, double Step) {
-        r_p = vec3_add(s, vec3_scale(rWay, Step));
+        Place(P, vec3_add(s, vec3_scale(rWay, Step)));
         if (std::any_of(rFaces.begin(), rFaces.end(),
                         [&](const Tri& rF) { return Orient(rF[0], rF[1], rF[2], P) <= 0; }))
             return false;
@@ -2758,7 +2822,7 @@ double TetPlc::PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& 
             step *= 0.5;
         }
     }
-    r_p = where;
+    Place(P, where);
     return best;
 }
 

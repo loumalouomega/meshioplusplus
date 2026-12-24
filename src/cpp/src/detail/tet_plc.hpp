@@ -111,6 +111,7 @@ public:
         std::int64_t mLargestHole = 0;       ///< the most cells taken out for one
         std::int64_t mPointsMovedIn = 0;     ///< points inside in the place of those
         std::int64_t mPointsLeft = 0;        ///< of them, those that stay on it
+        std::int64_t mPointsAside = 0;       ///< points inside moved off a triangle or edge
         std::int64_t mInteriorPoints = 0;
         std::int64_t mRestarts = 0;  ///< builds started again with more of them
     };
@@ -184,9 +185,8 @@ private:
         Vertex mA = 0, mB = 0;
         double mT = 0.0;
         std::array<Expansion, 3> mX;
-        PairPoint mPair;
+        PairPoint mPair{};
         std::int32_t mTriangle = kNone;  // of a point within one instead: which
-        std::int32_t mSerial = 0;        // from 1, never given again
     };
     struct Segment {
         Vertex mA, mB;
@@ -198,10 +198,10 @@ private:
     std::vector<Vec3> mPoints;
     std::vector<std::int32_t> mEdgePointOf;  // into mEdgePoints, or -1
     std::vector<EdgePoint> mEdgePoints;
+    std::vector<std::int32_t> mSerialOf;  // of a point at one place: never given again
     std::int32_t mNumSerials = 0;
     // Exact signs, which the same four points are asked for again and again: in
-    // the slot of their hash, the last four of it in ascending order. An edge
-    // point goes by its serial, negated; any other by its number, from 1.
+    // the slot of their hash, the last four of it by ascending serials.
     struct Known {
         std::array<std::int32_t, 4> mKey{};
         std::int32_t mSign = 0;
@@ -219,6 +219,13 @@ private:
 
     Vertex AddVertex(const Vec3& rP, std::int64_t Input);
     Vertex AddEdgePoint(Vertex A, Vertex B, double T);
+    void Place(Vertex V, const Vec3& rAt);
+    /// A point put inside on the way, neither the input's nor held exactly.
+    bool Free(Vertex V) const {
+        return V != kInfinite && Exact(V) && mInputOf[static_cast<std::size_t>(V)] < 0;
+    }
+    /// Move a free point a little along `rWay`, its tetrahedra left positive.
+    bool StepAside(Vertex P, const Vec3& rWay);
     bool Exact(Vertex V) const { return mEdgePointOf[static_cast<std::size_t>(V)] < 0; }
     const double* At(Vertex V) const { return mPoints[static_cast<std::size_t>(V)].data(); }
     std::array<Expansion, 3> Coordinates(Vertex V) const;
@@ -340,7 +347,8 @@ private:
                        const std::vector<Vertex>& rVertices, bool Up, std::vector<Cell>& rHole,
                        std::vector<Tet>& rMade, Walls& rWalls);
     void CheckWalls() const;
-    bool RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces);
+    enum class Recovered { Yes, No, Again };  // Again: a point has stepped aside
+    Recovered RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces);
     bool GiftWrap(const std::vector<Tri>& rShell, const std::vector<Vertex>& rVertices,
                   std::vector<Tet>& rOut) const;
     bool Fits(const Tet& rTet, const std::vector<Tri>& rShell,

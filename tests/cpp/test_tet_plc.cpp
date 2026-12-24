@@ -285,6 +285,35 @@ TEST(TetPlc, TrianglesOutOfReachGetPointsOfTheirOwn) {
     EXPECT_EQ(counts.mPointsLeft, 0);
 }
 
+TEST(TetPlc, PointsPutInsideStepAsideOfTheTrianglesTheyLandOn) {
+    // Boxes united and cut on a grid: with so many planes alike, a point put
+    // inside for one triangle lies exactly on another that is still to come.
+    const int points[][3] = {{0, 0, 0}, {0, 0, 2}, {0, 3, 3}, {0, 3, 7}, {0, 8, 0}, {0, 8, 2},
+                             {0, 7, 3}, {2, 4, 2}, {2, 4, 3}, {2, 7, 2}, {2, 7, 3}, {0, 7, 7},
+                             {8, 0, 0}, {8, 0, 2}, {6, 3, 3}, {6, 3, 7}, {7, 4, 1}, {8, 4, 1},
+                             {6, 4, 2}, {6, 4, 3}, {7, 4, 2}, {8, 4, 2}, {8, 8, 0}, {7, 8, 1},
+                             {8, 8, 1}, {6, 6, 2}, {6, 7, 2}, {7, 8, 2}, {6, 7, 7}};
+    const std::int64_t triangles[][3] = {
+        {2, 8, 14},   {2, 14, 3},   {2, 6, 10},   {2, 10, 8},   {8, 10, 7},   {7, 18, 8},
+        {9, 7, 10},   {26, 9, 10},  {2, 11, 6},   {2, 3, 11},   {3, 15, 11},  {6, 28, 10},
+        {6, 11, 28},  {14, 8, 19},  {3, 14, 15},  {14, 19, 15}, {18, 19, 8},  {18, 25, 19},
+        {11, 15, 28}, {28, 26, 10}, {15, 19, 25}, {15, 25, 28}, {28, 25, 26}, {0, 1, 5},
+        {0, 12, 1},   {0, 4, 12},   {1, 18, 7},   {0, 5, 4},    {1, 7, 5},    {5, 7, 9},
+        {4, 5, 23},   {5, 9, 26},   {1, 12, 13},  {1, 13, 18},  {12, 17, 13}, {13, 17, 21},
+        {13, 20, 18}, {13, 21, 20}, {4, 22, 12},  {5, 27, 23},  {4, 23, 22},  {5, 26, 27},
+        {12, 22, 17}, {20, 25, 18}, {17, 22, 24}, {22, 23, 24}, {20, 27, 25}, {27, 26, 25},
+        {16, 20, 21}, {16, 21, 17}, {16, 17, 23}, {16, 23, 20}, {20, 23, 27}, {17, 24, 23}};
+    PlcSurface s;
+    for (const auto& p : points)
+        s.Point(p[0], p[1], p[2]);
+    for (const auto& t : triangles)
+        s.mTriangles.push_back({t[0], t[1], t[2]});
+    TetPlc::Counts counts;
+    plc_expect_fills(s, plc_mesh(s, &counts));
+    EXPECT_GT(counts.mPointsAside, 0) << "the shape no longer reaches that code";
+    EXPECT_EQ(counts.mPointsLeft, 0);
+}
+
 TEST(TetPlc, TheSameSurfaceGivesTheSameCells) {
     PlcSurface s;
     plc_add_box(s, {0.0, 0.0, 0.0}, {1.0, 2.0, 3.0}, 4, 11U);
