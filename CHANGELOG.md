@@ -9,7 +9,9 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 "Version bumps" section of `AGENTS.md`.
 
 
-## Unreleased
+## v22.0.0 (2026-12-23)
+
+A major release: the C++ ABI moves from 49 to 50, `untangle` moves wedge and pyramid nodes, and meshio++ gains `intrinsic_delaunay`, `recognize_holes`, `diagnose`, seven repair operations and `repair_ladder`, new format and interop support, and desktop workflow updates.
 
 - **Breaking:** The C++ ABI moves from 49 to 50: `MeshOperatorOptions`, `GeodesicOptions`, `EigenmodeOptions` and `SpectralDescriptorsOptions` append `mIntrinsicDelaunay`, and `CleanOptions`, `CleanResult`, `RepairOptions` and `UntangleResult` grow with the repair operations below. The options and results of `optimize_volume`, `adapt_volume`, `octree_mesh`, `tetrahedralize` and `remesh_volume` grow with the mesh generators below. Rebuild C++ consumers. C struct sizes are unchanged, and so are defaults and default outputs but for the changes marked **Breaking** or **Fixed** here.
 - **Added:** [`intrinsic_delaunay`](doc/intrinsic_delaunay.md) returns the cotangent Laplacian and lumped mass of a triangle surface over its intrinsic Delaunay triangulation, so needle and cap triangles leave no negative weight on an interior edge. No point moves. `mesh_operator`, `geodesic_distance`, `laplacian_eigenmodes` and `spectral_descriptors` take it as `intrinsic_delaunay=True` (off by default). On a needle-meshed cylinder, the mean geodesic error falls from 25% to 1.7%, that of well-shaped triangles on the same points. Available in Python, C++, C, Fortran, Julia, R, Octave, Rust, WebAssembly and MCP (roadmap 17.1).
@@ -26,6 +28,9 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - **Added:** [`repair_ladder`](doc/repair.md#the-repair-ladder), also `repair(steps="auto")` in Python, runs the repair operations in order, in rounds while that helps, with the `diagnose` report before and after. With `fallback="local"` or `"full"` it wraps what the rounds leave, and keeps that when it has fewer defects. `repair` itself still makes its one pass.
 - **Added:** `repair` takes `orient="consistent" | "outward" | "none"`, where `outward` turns the walls of cavities inward, and `max_hole_size` and `refine`. `clean` takes `rtol`, a tolerance relative to the mesh's size, `degenerate_area` and `point_data_merge="mean"`. The defaults of both give the same output as before.
 - **Breaking:** `untangle` also moves the nodes of wedges and pyramids, which it used to hold in place, so a mesh with inverted ones comes out different. It also counts the quadratic cells whose Jacobian is not positive (`num_quadratic_invalid`).
+- **Added:** [`vtpd`](doc/formats/vtpd.md) (VTK PartitionedDataSetCollection) reader and writer, FreeSurfer `curv`/`annot` writers, expanded EnSight structured time-series and Gmsh binary section support, and updated pipeline JSON schema (roadmap 2.3.3.4, 2.3.6.3, 2.3.7.4, 2.4.4, 2.4.10.1, 4.10, 4.25.2).
+- **Changed:** performance improvements across tier-5 kernels and octree meshing (roadmap 5.32.2, 5.39.1, 5.43.3, 5.44, 5.45.2, 5.46–5.54); instruction and allocation baselines refreshed.
+- **Fixed:** Linux split wheels now link dynamically against `libstdc++.so.6` instead of `-static-libstdc++`, preventing locale facet ID collisions with system `libstdc++.so.6` loaded by NumPy (#306).
 - **Fixed:** `clean` crashed on a cell that names a point the mesh does not have; it now refuses such a mesh with an error.
 - **Fixed:** `flip_normals` dropped the property sets of a mesh.
 - **Fixed:** the Medit reader overflowed on a point id of -2^63.
