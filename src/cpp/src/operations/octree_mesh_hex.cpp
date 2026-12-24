@@ -1586,6 +1586,28 @@ bool octmh_refine(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, const std::v
     return true;
 }
 
+// What a report holds before its mesh is made. Not a copy of the whole: a mesh
+// is not copyable with every backend.
+OctreeMeshResult octmh_unmeshed(const OctreeMeshResult& rR) {
+    OctreeMeshResult out;
+    out.mOutput = rR.mOutput;
+    out.mOrigin = rR.mOrigin;
+    out.mRootSize = rR.mRootSize;
+    out.mRootCells = rR.mRootCells;
+    out.mMaxLevel = rR.mMaxLevel;
+    out.mFinestLevel = rR.mFinestLevel;
+    out.mSurfaceLevel = rR.mSurfaceLevel;
+    out.mMinSize = rR.mMinSize;
+    out.mMaxSize = rR.mMaxSize;
+    out.mNumLeaves = rR.mNumLeaves;
+    out.mLeavesPerLevel = rR.mLeavesPerLevel;
+    out.mNumWindingRechecks = rR.mNumWindingRechecks;
+    out.mNumWindingSkipped = rR.mNumWindingSkipped;
+    out.mTimings = rR.mTimings;
+    out.mWarnings = rR.mWarnings;
+    return out;
+}
+
 // Mesh, and mesh again while a hexahedron stays below a fifth: a bad corner
 // that no fit repairs is held by the connectivity, which only another grid
 // changes. A uniform grid is shifted by half a cell, along z, y, x, then two
@@ -1608,7 +1630,7 @@ std::int64_t octmh_retry(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
            (graded || tried < static_cast<std::int64_t>(shifts.size()))) {
         if (graded && !octmh_refine(rS, rO, rBad))
             break;
-        OctreeMeshResult again = rBefore;
+        OctreeMeshResult again = octmh_unmeshed(rBefore);
         again.mMaxLevel = rS.mFrame.mMaxLevel;
         again.mMinSize = rS.mFrame.mMinSize;
         const double worst = octmh_attempt(
@@ -1633,7 +1655,7 @@ std::int64_t octmh_retry(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
 }  // namespace
 
 void octree_mesh_hexahedra(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMeshResult& rR) {
-    const OctreeMeshResult before = rR;
+    const OctreeMeshResult before = octmh_unmeshed(rR);
     std::vector<Vec3> bad;
     const std::int64_t tried = octmh_retry(rS, rO, before, rR, bad);
     if (tried > 0)
