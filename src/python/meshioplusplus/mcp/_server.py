@@ -5323,18 +5323,18 @@ def _register_operations(server: FastMCP) -> None:
         max_tets: int = 20000000,
         warp_fraction: float = 0.35,
         watertight_check: str = "warn",
-        method: str = "stuffing",
+        method: str = "cut",
     ) -> dict:
         """Retetrahedralize a volume mesh (or closed surface) at a chosen
         resolution by isosurface stuffing -- the volumetric sibling of remesh.
         Give exactly one of resolution (nx, ny, nz) or cell_size. Like remesh,
         the output has NO correspondence to the input -- point_data/cell_data/
-        named regions are dropped, field_data is carried. method="stuffing"
-        (default) warps the lattice onto the surface and fills the cut cells
-        from the stencils of Labelle and Shewchuk, so the boundary is closed
-        and manifold; "cut" gives the output of v22.0.0 and before, where
-        warp_fraction (0-1, 0.35) trades a chance of non-manifold boundary
-        edges for better boundary tetrahedra. Reports num_tets,
+        named regions are dropped, field_data is carried. method="cut" (default)
+        warps the lattice and cuts it, where warp_fraction (0-1, 0.35) trades a
+        chance of non-manifold boundary edges for better boundary tetrahedra;
+        "stuffing" fills the cut cells from the stencils of Labelle and
+        Shewchuk, so every dihedral angle lies between 10.7 and 164.8 degrees
+        and the boundary is closed and manifold. Reports num_tets,
         num_vertices_warped, num_warp_refused, num_non_manifold_edges,
         min_dihedral, max_dihedral and warnings."""
 

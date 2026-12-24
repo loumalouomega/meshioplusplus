@@ -328,7 +328,8 @@ struct OctreeMeshResult {
     std::int64_t mNumReordered = 0;                 ///< Inverted tetrahedra made positive by swapping two nodes.
     std::int64_t mNumOverlaps = 0;                  ///< Pairs of tetrahedra sharing a face whose opposite nodes lie on the same side of it.
     /// The Labelle-Shewchuk dihedral bound applies to every tetrahedron:
-    /// `Uniform` grading, nothing snapped to features, nothing refused.
+    /// `Uniform` grading, nothing snapped to features, nothing refused, and
+    /// no measured angle outside it.
     bool mGuaranteeApplies = false;
     std::int64_t mNumWindingRechecks = 0;  ///< Winding numbers re-evaluated near 0.5.
     /// Winding numbers not evaluated: the point lies deep in a region the

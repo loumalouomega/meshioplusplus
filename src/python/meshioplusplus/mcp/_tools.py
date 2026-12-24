@@ -6864,7 +6864,7 @@ def tool_remesh_volume(
     max_tets=20000000,
     warp_fraction=0.35,
     watertight_check="warn",
-    method="stuffing",
+    method="cut",
 ):
     """Retetrahedralize a volume mesh (or closed surface) at a chosen
     resolution by isosurface stuffing -- the volumetric sibling of `remesh`.

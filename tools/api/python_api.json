@@ -10943,7 +10943,7 @@
       "name": "return_report"
      },
      {
-      "default": "'stuffing'",
+      "default": "'cut'",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "method"
      }

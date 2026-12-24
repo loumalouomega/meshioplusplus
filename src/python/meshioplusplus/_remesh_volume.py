@@ -18,9 +18,9 @@ Angles" (SIGGRAPH 2007) only. Neither the paper's own reference
 implementation (Stellar, non-commercial) nor TetGen (AGPL-3.0, also by
 Shewchuk) is read or vendored here -- the same clean-room posture
 ``doc/remesh.md`` documents for its ACVD attribution. See
-``doc/remesh_volume.md`` for the algorithm and the measurements. ``method="cut"``
-is the construction this operation had up to v22.0.0, without that paper's
-angle bound.
+``doc/remesh_volume.md`` for the algorithm and the measurements. The default,
+``method="cut"``, is this project's own cut of a denser lattice, without that
+paper's angle bound; ``method="stuffing"`` has it.
 
 **This operation is C++-core only, with no numpy fallback at all** -- like
 :func:`remesh`/:func:`subdivide`/:func:`agglomerate`/:func:`decimate_volume`.
@@ -64,7 +64,7 @@ def remesh_volume(
     grid_cell_size=0.0,
     max_winding_work=2.0e9,
     return_report=False,
-    method="stuffing",
+    method="cut",
 ):
     """Retetrahedralize ``mesh`` at a caller-chosen resolution.
 
@@ -106,10 +106,10 @@ def remesh_volume(
         ``num_non_manifold_edges`` and ``min_dihedral``/``max_dihedral`` of the
         output, ``num_warp_refused``, ``warnings``: what misses the method's
         promise, such as a part thinner than the cells).
-    :param method: ``"stuffing"`` (the default: every dihedral angle in
-        [10.7, 164.8] degrees and a manifold boundary, where the surface's parts
-        lie further apart than the cells) or ``"cut"`` (the output of v22.0.0
-        and before).
+    :param method: ``"cut"`` (the default: the output of v22.0.0 and before) or
+        ``"stuffing"`` (every dihedral angle in [10.7, 164.8] degrees and a
+        manifold boundary, where the surface's parts lie further apart than the
+        cells).
     :returns: the output tet mesh, or ``(mesh, report)`` if ``return_report``.
     :raises ValueError: when neither or both of ``resolution``/``cell_size``
         are set, on a non-positive resolution/cell size, on a negative

@@ -6067,7 +6067,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("warp_fraction") = 0.35, py::arg("sign") = "pseudonormal",
         py::arg("weight") = "angle", py::arg("watertight_check") = "warn",
         py::arg("surface_region") = "", py::arg("grid_cell_size") = 0.0,
-        py::arg("max_winding_work") = 2.0e9, py::arg("method") = "stuffing");
+        py::arg("max_winding_work") = 2.0e9, py::arg("method") = "cut");
 
     // ODT remeshing: raise a tet mesh's worst element quality by relocating
     // vertices AND flipping connectivity (2-3/3-2, predicate-free). The point

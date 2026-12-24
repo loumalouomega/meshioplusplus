@@ -19,7 +19,7 @@ mio_remesh_volume(
   surface_region = "",
   grid_cell_size = 0,
   max_winding_work = 2e+09,
-  method = "stuffing"
+  method = "cut"
 )
 }
 \arguments{
@@ -61,7 +61,7 @@ bounding-volume hierarchy replaced. Kept so existing calls still work.}
 
 \item{max_winding_work}{Refuse a `"winding-number"` query above this cost.}
 
-\item{method}{`"stuffing"` or `"cut"`.}
+\item{method}{`"cut"` or `"stuffing"`.}
 }
 \value{
 A list of `mesh`, `num_tets`, `num_vertices_warped`,
@@ -78,12 +78,12 @@ extracted internally) as well as a closed surface.
 }
 \details{
 Exactly one of `resolution`/`cell_size` must be given, sizing a
-body-centered cubic (BCC) lattice. `method = "stuffing"` (the default) warps
-the lattice onto the surface and fills the cut cells from the paper's
-stencils, so the boundary is closed and manifold. `method = "cut"` gives the
-output of v22.0.0 and before, where `warp_fraction` trades a chance of
-non-manifold boundary edges (`num_non_manifold_edges`) for better boundary
-tetrahedra. See `doc/remesh_volume.md`.
+body-centered cubic (BCC) lattice. `method = "cut"` (the default) warps the
+lattice and cuts it, where `warp_fraction` trades a chance of non-manifold
+boundary edges (`num_non_manifold_edges`) for better boundary tetrahedra.
+`method = "stuffing"` fills the cut cells from the paper's stencils, so every
+dihedral angle lies between 10.7 and 164.8 degrees and the boundary is closed
+and manifold. See `doc/remesh_volume.md`.
 
 Attribution: implemented from the PUBLISHED DESCRIPTION of Labelle &
 Shewchuk, "Isosurface Stuffing" (SIGGRAPH 2007) only -- neither the

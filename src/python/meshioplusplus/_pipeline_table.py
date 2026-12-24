@@ -2035,7 +2035,7 @@ KEY_DEFAULTS = {
         ("WarpFraction", "number", 0.35),
         ("Sign", "text", "pseudonormal"),
         ("WatertightCheck", "text", "warn"),
-        ("Method", "text", "stuffing"),
+        ("Method", "text", "cut"),
     ),
     "OptimizeVolume": (
         ("MaxIterations", "number", 10.0),

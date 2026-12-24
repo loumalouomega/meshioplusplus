@@ -1681,20 +1681,21 @@ meshioplusplus remesh-volume [options] INFILE OUTFILE
 | `--padding-relative R` | Grow the box by this fraction of its diagonal (default `0.1`) |
 | `--max-cells N` | Refuse to generate a root lattice above this many cells |
 | `--max-tets N` | Refuse an output with more tets than this (checked after cutting; unlike `--max-cells`, has no "lifts the limit" value) |
-| `--method stuffing\|cut` | `stuffing` (default) moves the lattice onto the surface where that is safe; `cut` is the method up to v22.0.0 |
+| `--method cut\|stuffing` | `cut` (default) is the method up to v22.0.0; `stuffing` bounds the dihedral angles and keeps the boundary manifold |
 | `--warp-fraction F` | `cut` only (another value than the default is an error under `stuffing`): fraction of a lattice vertex's shortest incident edge within which it may be warped onto the surface; `0` disables warping (default `0.35`; negatives need the `--warp-fraction=` form) |
 | `--sign pseudonormal\|winding-number` | How lattice vertices are classified inside/outside |
 | `--watertight-check off\|warn\|error` | What to do about a non-watertight input surface (default `warn`) |
 | `--quiet` (`-q`) | Do not print the run summary |
 | `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
 
-The output is a brand-new single-`tetra`-block mesh with new points and new connectivity — there is no point/cell map, and `point_data`/`cell_data`/named regions are dropped (`field_data` passes through); transfer a field with `interpolate`/`conservative-interpolate` afterwards. Under `--method cut`, warping trades a small, measured chance of non-manifold boundary edges (reported as `non-manifold edges` in the summary) for better boundary tets; `--warp-fraction 0` gives an exactly watertight but lower-quality boundary. See [remesh_volume](/remesh_volume) for the two methods measured.
+The output is a brand-new single-`tetra`-block mesh with new points and new connectivity — there is no point/cell map, and `point_data`/`cell_data`/named regions are dropped (`field_data` passes through); transfer a field with `interpolate`/`conservative-interpolate` afterwards. Under `--method cut`, the default, warping trades a small, measured chance of non-manifold boundary edges (reported as `non-manifold edges` in the summary) for better boundary tets; `--warp-fraction 0` gives an exactly watertight but lower-quality boundary. See [remesh_volume](/remesh_volume) for the two methods measured.
 
 **Examples:**
 
 ```sh
 meshioplusplus remesh-volume part.vtu out.vtu --cell-size 0.5
-meshioplusplus remesh-volume part.vtu out.vtu --resolution 64,64,64 --method cut --warp-fraction 0.2
+meshioplusplus remesh-volume part.vtu out.vtu --resolution 64,64,64 --warp-fraction 0.2
+meshioplusplus remesh-volume part.vtu out.vtu --cell-size 0.5 --method stuffing
 meshioplusplus remesh-volume surface.stl out.vtu --cell-size 0.3 --watertight-check error
 ```
 

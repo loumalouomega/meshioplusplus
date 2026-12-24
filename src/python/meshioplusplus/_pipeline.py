@@ -3035,7 +3035,7 @@ def _apply_step(mesh, step, steps, warnings):
             max_cells=int(_number(step, "MaxCells", 20000000.0)),
             max_tets=int(_number(step, "MaxTets", 20000000.0)),
             warp_fraction=_number(step, "WarpFraction", 0.35),
-            method=_text(step, "Method", "stuffing"),
+            method=_text(step, "Method", "cut"),
             sign=_text(step, "Sign", "pseudonormal"),
             watertight_check=_text(step, "WatertightCheck", "warn"),
             return_report=True,

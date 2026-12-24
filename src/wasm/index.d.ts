@@ -4415,12 +4415,12 @@ export interface MeshioPlusPlusModule {
    * dropped, `field_data` carried.
    *
    * Exactly one of `resolution`/`cellSize` must be given, sizing a body-
-   * centered cubic (BCC) lattice. `method` `'stuffing'` (the default) warps the
-   * lattice onto the surface and fills the cut cells from the paper's stencils,
-   * so the boundary is closed and manifold; `'cut'` gives the output of v22.0.0
-   * and before, where `warpFraction` trades a chance of non-manifold boundary
-   * edges (`numNonManifoldEdges`) for better boundary tetrahedra. See
-   * doc/remesh_volume.md.
+   * centered cubic (BCC) lattice. `method` `'cut'` (the default) warps the
+   * lattice and cuts it, where `warpFraction` trades a chance of non-manifold
+   * boundary edges (`numNonManifoldEdges`) for better boundary tetrahedra;
+   * `'stuffing'` fills the cut cells from the paper's stencils, so every
+   * dihedral angle lies between 10.7 and 164.8 degrees and the boundary is
+   * closed and manifold. See doc/remesh_volume.md.
    * @throws {Error} when neither or both of `resolution`/`cellSize` are
    *   set, on a non-positive resolution/cell size, on a negative
    *   `warpFraction`, when the root lattice would exceed `maxCells`, when
@@ -4439,7 +4439,7 @@ export interface MeshioPlusPlusModule {
     warpFraction?: number,
     sign?: SdfSign,
     watertightCheck?: SdfWatertightCheck,
-    method?: 'stuffing' | 'cut',
+    method?: 'cut' | 'stuffing',
   ): {
     mesh: Mesh;
     numTets: number;

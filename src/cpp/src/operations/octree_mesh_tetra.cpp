@@ -45,6 +45,7 @@
 #include "../detail/tet_checks.hpp"
 #include "octree_mesh_internal.hpp"
 #include "meshioplusplus/detail/cell_faces.hpp"
+#include "meshioplusplus/log.hpp"
 #include "meshioplusplus/ndarray.hpp"
 #include "meshioplusplus/operations/hausdorff.hpp"
 #include "meshioplusplus/operations/octree.hpp"
@@ -194,6 +195,24 @@ void octree_mesh_stuffed_lattice(OctreeMeshSetup& rS, const OctreeMeshOptions& r
             octree_mesh_warn(
                 rR, std::string(kOctreeMeshPrefix) + std::to_string(rep.mNumDegenerate) +
                         " stuffed tetrahedra are flat at interface " + std::to_string(level));
+        // Uniform grading promises the paper's bound, which does not speak of a
+        // tetrahedron lying along the skin: one that misses it goes outside. With
+        // both sides kept there is no side to move it to.
+        if (rO.mSkinGrading == OctreeMeshSkinGrading::Uniform && levels == 1 && !rO.mKeepOutside) {
+            std::vector<std::size_t> of;
+            std::vector<std::array<std::int64_t, 4>> inside;
+            for (std::size_t t = 0; t < mesh.mTets.size(); ++t)
+                if (mesh.mMaterial[t] == 1) {
+                    of.push_back(t);
+                    inside.push_back(mesh.mTets[t]);
+                }
+            const std::vector<std::size_t> flat = stuff_flat_on_surface(mesh.mPoints, sign, inside);
+            for (const std::size_t t : flat)
+                mesh.mMaterial[of[t]] = 0;
+            if (!flat.empty())
+                log::debug("{}{} tetrahedra along the skin miss the angle bound and are left out",
+                           kOctreeMeshPrefix, flat.size());
+        }
         // Warped vertices and cut points now lie on this interface.
         on_interface.resize(mesh.mPoints.size(), 1);
         for (std::size_t p = 0; p < nv; ++p)
@@ -277,27 +296,28 @@ std::int32_t octree_mesh_material(double W, double Threshold, std::int32_t Level
                                     Levels);
 }
 
+Vec3 octree_mesh_beside(const OctreeMeshSetup& rS, std::size_t Triangle, double Inward) {
+    const Vec3* corner = &rS.mSkin.mSoup.mCorners[3 * Triangle];
+    const Vec3 &a = corner[0], &b = corner[1], &c = corner[2];
+    const Vec3 centroid = vec3_scale(vec3_add(vec3_add(a, b), c), 1.0 / 3.0);
+    const Vec3 n = vec3_cross(vec3_sub(b, a), vec3_sub(c, a));
+    const double edge =
+        std::min({vec3_norm(vec3_sub(b, a)), vec3_norm(vec3_sub(c, b)), vec3_norm(vec3_sub(a, c))});
+    if (!(vec3_norm(n) > 0.0))
+        return centroid;
+    return vec3_sub(centroid,
+                    vec3_scale(vec3_normalize(n), Inward * rS.mWindingSign *
+                                                      std::max(1e-3 * edge, 1e-9 * rS.mDiagonal)));
+}
+
 std::vector<std::int32_t> octree_mesh_triangle_shells(const OctreeMeshSetup& rS,
                                                       const OctreeMeshOptions& rO,
                                                       std::int32_t Levels) {
     const TriangleSoup& soup = rS.mSkin.mSoup;
     const std::size_t nt = soup.NumTriangles();
     std::vector<Vec3> probe(nt);
-    for (std::size_t t = 0; t < nt; ++t) {
-        const Vec3& a = soup.mCorners[3 * t];
-        const Vec3& b = soup.mCorners[3 * t + 1];
-        const Vec3& c = soup.mCorners[3 * t + 2];
-        const Vec3 centroid = vec3_scale(vec3_add(vec3_add(a, b), c), 1.0 / 3.0);
-        const Vec3 n = vec3_cross(vec3_sub(b, a), vec3_sub(c, a));
-        const double edge = std::min(
-            {vec3_norm(vec3_sub(b, a)), vec3_norm(vec3_sub(c, b)), vec3_norm(vec3_sub(a, c))});
-        probe[t] =
-            vec3_norm(n) > 0.0
-                ? vec3_sub(centroid,
-                           vec3_scale(vec3_normalize(n),
-                                      rS.mWindingSign * std::max(1e-3 * edge, 1e-9 * rS.mDiagonal)))
-                : centroid;
-    }
+    for (std::size_t t = 0; t < nt; ++t)
+        probe[t] = octree_mesh_beside(rS, t, 1.0);
     const std::vector<double> w = fast_windings(rS.mBvh, probe, rO.mWindingBeta);
     std::vector<std::int32_t> shell(nt);
     for (std::size_t t = 0; t < nt; ++t)
@@ -338,8 +358,11 @@ void octree_mesh_snap_features(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
     std::vector<std::int32_t> shell_of;
     // Per point, the least and the greatest material around it.
     std::vector<std::array<std::int32_t, 2>> around;
+    // A shell the lattice did not reach bounds nothing: its features stay out too.
+    if (rO.mConformity == OctreeMeshConformity::Cleaving)
+        shell_of =
+            octree_mesh_point_shells(rS, octree_mesh_triangle_shells(rS, rO, std::max(levels, 2)));
     if (levels > 1) {
-        shell_of = octree_mesh_point_shells(rS, octree_mesh_triangle_shells(rS, rO, levels));
         around.assign(rTets.mPoints.size(), {std::numeric_limits<std::int32_t>::max(), 0});
         for (std::size_t t = 0; t < rTets.mTets.size(); ++t)
             for (const std::int64_t v : rTets.mTets[t]) {
@@ -358,8 +381,8 @@ void octree_mesh_snap_features(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
     for (std::int32_t level = 1; level <= levels; ++level) {
         std::vector<std::array<std::int64_t, 2>> edges;
         for (const OctreeFeatureEdge& e : rS.mFeatures)
-            if (levels == 1 || (shell_of[static_cast<std::size_t>(e.mA)] == level &&
-                                shell_of[static_cast<std::size_t>(e.mB)] == level))
+            if (shell_of.empty() || (shell_of[static_cast<std::size_t>(e.mA)] == level &&
+                                     shell_of[static_cast<std::size_t>(e.mB)] == level))
                 edges.push_back({e.mA, e.mB});
         std::int64_t dropped = 0;
         const FeatureGraph graph = octree_mesh_drop_short_chains(

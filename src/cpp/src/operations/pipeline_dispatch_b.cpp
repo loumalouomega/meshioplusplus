@@ -1024,7 +1024,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mDistance.mWatertightCheck =
             sdf_watertight_check_from_name(pipe_text(rStep, "WatertightCheck", "warn"));
         const RemeshVolumeMethod how =
-            remesh_volume_method_from_name(pipe_text(rStep, "Method", "stuffing"));
+            remesh_volume_method_from_name(pipe_text(rStep, "Method", "cut"));
         RemeshVolumeResult rv = remesh_volume(mesh, opts, how);
         pipe_push_step(rReport, rStep,
                        {{"NumTets", static_cast<double>(rv.mNumTets)},

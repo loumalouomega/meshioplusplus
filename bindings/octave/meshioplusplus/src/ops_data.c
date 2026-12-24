@@ -884,22 +884,29 @@ static mxArray *O_mio_remesh_volume(const mxArray **a) {
 
     {
         // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
-        const char *m = mio_o_string(a[14], "method");
-        if (strcmp(m, "stuffing") == 0)
+        const char* m = mio_o_string(a[14], "method");
+        if (strcmp(m, "cut") == 0)
             // NOLINTNEXTLINE(bugprone-branch-clone): one name per line
-            opts.method = MIO_REMESH_VOLUME_STUFFING;
-        else if (strcmp(m, "cut") == 0)
             opts.method = MIO_REMESH_VOLUME_CUT;
+        else if (strcmp(m, "stuffing") == 0)
+            opts.method = MIO_REMESH_VOLUME_STUFFING;
         else
             // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
-            mio_o_error("remesh_volume", "meshio++: remesh_volume: method must be \"stuffing\" or \"cut\"");
+            mio_o_error("remesh_volume",
+                        "meshio++: remesh_volume: method must be \"cut\" or \"stuffing\"");
     }
     mio_mesh *out = mio_remesh_volume_ex(mio_o_mesh(a[0]), &opts, &report);
     if (out == NULL) mio_o_fail("remesh_volume");
-    const char *names[] = {"mesh", "num_tets", "num_vertices_warped", "num_tets_rejected",
-                           "num_non_manifold_edges", "input_quality", "num_warp_refused",
-                           "min_dihedral", "max_dihedral"};
-    mxArray *values[] = {mio_o_wrap_mesh(out),
+    const char* names[] = {"mesh",
+                           "num_tets",
+                           "num_vertices_warped",
+                           "num_tets_rejected",
+                           "num_non_manifold_edges",
+                           "input_quality",
+                           "num_warp_refused",
+                           "min_dihedral",
+                           "max_dihedral"};
+    mxArray* values[] = {mio_o_wrap_mesh(out),
                          mio_o_scalar((double)report.num_tets),
                          mio_o_scalar((double)report.num_vertices_warped),
                          mio_o_scalar((double)report.num_tets_rejected),

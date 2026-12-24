@@ -604,8 +604,8 @@ const CliVerb kCliVerbs[] = {
     {"remesh-volume", nullptr,
      "  remesh-volume           Retetrahedralize a volume (or closed surface) by\n"
      "                            isosurface stuffing; --cell-size or --resolution\n"
-     "                            is required, --method cut gives the output of\n"
-     "                            v22.0.0 and before\n",
+     "                            is required, --method stuffing bounds the dihedral\n"
+     "                            angles and keeps the boundary manifold\n",
      &cmd_remesh_volume},
     {"optimize-volume", nullptr,
      "  optimize-volume         ODT-remesh a tetrahedral mesh: relocate vertices and\n"

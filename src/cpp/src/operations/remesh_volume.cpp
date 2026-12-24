@@ -47,7 +47,6 @@
 #include "../detail/geometry_utils.hpp"
 #include "../detail/hash_utils.hpp"
 #include "../detail/isosurface_stuffing.hpp"
-#include "../detail/vertex_cell_csr.hpp"
 #include "../detail/linear_octree.hpp"
 #include "../detail/slot_runs.hpp"
 #include "../detail/surface_edge_runs.hpp"
@@ -790,97 +789,6 @@ Vec3 rvol_crossing(const detail::TriBvh& rBvh, const detail::DistanceQuery& rQue
     return detail::vec3_add(rA, detail::vec3_scale(ab, 0.5 * (lo + hi)));
 }
 
-// The bounds of Labelle and Shewchuk's Table 1 for the default thresholds.
-constexpr double kRvolLeastDihedral = 10.7, kRvolGreatestDihedral = 164.8;
-
-// A tetrahedron whose four vertices were all moved onto the surface keeps no
-// lattice shape, and the paper's bound does not speak of it. It lies along the
-// surface, so either side may take it: those of @p rTets (the inside) whose
-// angles miss the bounds are left out, in order. One that shares two faces
-// with the rest is a flip of the boundary edge between them, refused where the
-// other edge is on the boundary already; one inside the rest (three faces or
-// more) stays. Returns how many were left out.
-std::int64_t rvol_leave_out_flat(const std::vector<Vec3>& rPoints,
-                                 const std::vector<std::int8_t>& rSign,
-                                 std::vector<std::array<std::int64_t, 4>>& rTets) {
-    std::vector<std::size_t> flat;
-    for (std::size_t t = 0; t < rTets.size(); ++t) {
-        const auto& v = rTets[t];
-        if (!std::all_of(v.begin(), v.end(),
-                         [&](std::int64_t V) { return rSign[static_cast<std::size_t>(V)] == 0; }))
-            continue;
-        std::array<Vec3, 4> p{};
-        for (std::size_t k = 0; k < 4; ++k)
-            p[k] = rPoints[static_cast<std::size_t>(v[k])];
-        const auto angles = detail::GeometryUtils::TetDihedralAnglesDeg(p[0], p[1], p[2], p[3]);
-        const auto [lo, hi] = std::minmax_element(angles.begin(), angles.end());
-        if (!(*lo >= kRvolLeastDihedral && *hi <= kRvolGreatestDihedral))
-            flat.push_back(t);
-    }
-    if (flat.empty())
-        return 0;
-    std::vector<std::int64_t> start, at;
-    detail::vertex_cell_csr(rTets, rPoints.size(), start, at);
-    std::vector<std::uint8_t> gone(rTets.size(), 0);
-    // The tetrahedra left that hold both ends of an edge, other than T.
-    const auto around = [&](std::size_t T, std::int64_t A, std::int64_t B, const auto& rVisit) {
-        for (std::int64_t q = start[static_cast<std::size_t>(A)];
-             q < start[static_cast<std::size_t>(A) + 1]; ++q) {
-            const auto t = static_cast<std::size_t>(at[static_cast<std::size_t>(q)]);
-            const auto& v = rTets[t];
-            if (t != T && gone[t] == 0 && std::find(v.begin(), v.end(), B) != v.end())
-                rVisit(v);
-        }
-    };
-    std::int64_t left_out = 0;
-    for (const std::size_t t : flat) {
-        const auto v = rTets[t];
-        // The corners opposite the faces it shares.
-        std::array<std::size_t, 4> shared{};
-        std::size_t n = 0;
-        for (std::size_t k = 0; k < 4; ++k) {
-            const std::int64_t a = v[(k + 1) % 4], b = v[(k + 2) % 4], c = v[(k + 3) % 4];
-            bool found = false;
-            around(t, a, b, [&](const auto& rV) {
-                found = found || std::find(rV.begin(), rV.end(), c) != rV.end();
-            });
-            if (found)
-                shared[n++] = k;
-        }
-        if (n > 2)
-            continue;
-        if (n == 2) {
-            // The edge of both shared faces comes to the boundary: every other
-            // face around it must have a tetrahedron on each side.
-            std::array<std::int64_t, 2> e{};
-            for (std::size_t k = 0, j = 0; k < 4; ++k)
-                if (k != shared[0] && k != shared[1])
-                    e[j++] = v[k];
-            std::vector<std::int64_t> third;
-            around(t, e[0], e[1], [&](const auto& rV) {
-                for (const std::int64_t w : rV)
-                    if (w != e[0] && w != e[1])
-                        third.push_back(w);
-            });
-            std::sort(third.begin(), third.end());
-            std::size_t once = 0;
-            for (std::size_t i = 0; i < third.size(); ++i)
-                once += (i == 0 || third[i - 1] != third[i]) &&
-                        (i + 1 == third.size() || third[i + 1] != third[i]);
-            if (once != 2)
-                continue;
-        }
-        gone[t] = 1;
-        ++left_out;
-    }
-    std::size_t to = 0;
-    for (std::size_t t = 0; t < rTets.size(); ++t)
-        if (gone[t] == 0)
-            rTets[to++] = rTets[t];
-    rTets.resize(to);
-    return left_out;
-}
-
 RvolCells rvol_stuff(const detail::LatticeSpec& rSpec, const detail::TriangleSoup& rSoup,
                      const detail::DistanceQuery& rQuery, const RemeshVolumeOptions& rOptions) {
     // The doubled coordinates of the lattice's 63-bit keys.
@@ -946,7 +854,17 @@ RvolCells rvol_stuff(const detail::LatticeSpec& rSpec, const detail::TriangleSou
     for (std::size_t t = 0; t < mesh.mTets.size(); ++t)
         if (mesh.mMaterial[t] == 1)
             out.mTets.push_back(mesh.mTets[t]);
-    out.mNumRejected = rvol_leave_out_flat(mesh.mPoints, sign, out.mTets);
+    // One lying along the surface is left outside where its angles miss the bound.
+    const std::vector<std::size_t> flat =
+        detail::stuff_flat_on_surface(mesh.mPoints, sign, out.mTets);
+    out.mNumRejected = static_cast<std::int64_t>(flat.size());
+    for (std::size_t t = 0, to = 0, next = 0; t < out.mTets.size(); ++t) {
+        if (next < flat.size() && flat[next] == t)
+            ++next;
+        else
+            out.mTets[to++] = out.mTets[t];
+    }
+    out.mTets.resize(out.mTets.size() - flat.size());
     for (const auto& r_t : out.mTets)
         for (const std::int64_t v : r_t)
             id[static_cast<std::size_t>(v)] = 0;
@@ -994,17 +912,17 @@ RemeshVolumeMethod remesh_volume_method_from_name(const std::string& rName) {
     if (rName == "cut")
         return RemeshVolumeMethod::Cut;
     throw std::invalid_argument(std::string(kRvolPrefix) + "unknown method '" + rName +
-                                "' (expected 'stuffing' or 'cut')");
+                                "' (expected 'cut' or 'stuffing')");
 }
 
 RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& rOptions) {
-    return remesh_volume(rMesh, rOptions, RemeshVolumeMethod::Stuffing);
+    return remesh_volume(rMesh, rOptions, RemeshVolumeMethod::Cut);
 }
 
 RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& rOptions,
                                  RemeshVolumeMethod Method) {
     if (Method != RemeshVolumeMethod::Stuffing && Method != RemeshVolumeMethod::Cut)
-        throw std::invalid_argument(std::string(kRvolPrefix) + "method must be stuffing or cut");
+        throw std::invalid_argument(std::string(kRvolPrefix) + "method must be cut or stuffing");
     if (!(rOptions.mWarpFraction >= 0.0))
         throw std::invalid_argument(std::string(kRvolPrefix) +
                                     "warp_fraction must not be "
@@ -1014,8 +932,8 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
         rOptions.mWarpFraction != RemeshVolumeOptions{}.mWarpFraction)
         throw std::invalid_argument(
             std::string(kRvolPrefix) +
-            "warp_fraction only applies to method=\"cut\": isosurface stuffing, the default, warps "
-            "by its own fixed thresholds; pass method=\"cut\" with it, or leave it out");
+            "warp_fraction only applies to method=\"cut\": method=\"stuffing\" warps by its own "
+            "fixed thresholds; leave one of the two out");
 
     const bool is_volume = rvol_has_volume_cells(rMesh);
     const Mesh surface_owner = is_volume ? extract_surface(rMesh) : Mesh{};
@@ -1129,7 +1047,7 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
             warn(std::to_string(result.mNumNonManifoldEdges) +
                  " edges of the boundary are not manifold: parts of the surface touch at the "
                  "scale of the cells; lower cell_size");
-        if (result.mMinDihedral < kRvolLeastDihedral)
+        if (result.mMinDihedral < detail::kStuffLeastDihedral)
             warn("the least dihedral angle is " + std::to_string(result.mMinDihedral) +
                  " degrees, under stuffing's bound of 10.7");
     }

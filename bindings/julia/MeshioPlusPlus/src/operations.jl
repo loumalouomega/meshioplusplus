@@ -1741,13 +1741,13 @@ function remesh(m::Mesh, num_clusters::Integer; subdivide::Integer=-1,
      num_non_manifold_vertices=Int(rep.num_non_manifold_vertices))
 end
 
-const _REMESH_VOLUME_METHODS = Dict("stuffing" => Int32(0), "cut" => Int32(1))
+const _REMESH_VOLUME_METHODS = Dict("cut" => Int32(0), "stuffing" => Int32(1))
 
 """
     remesh_volume(mesh; resolution=nothing, cell_size=nothing, bounds=nothing,
                   padding=0.0, padding_relative=0.1, max_cells=20_000_000,
                   max_tets=20_000_000, warp_fraction=0.35, sign=:pseudonormal,
-                  watertight_check=:warn, method="stuffing")
+                  watertight_check=:warn, method="cut")
         -> (; mesh, num_tets, num_vertices_warped, num_tets_rejected,
              num_non_manifold_edges, input_quality, num_warp_refused,
              min_dihedral, max_dihedral)
@@ -1761,11 +1761,12 @@ connectivity, `point_data`/`cell_data`/named regions dropped, `field_data`
 carried.
 
 Exactly one of `resolution`/`cell_size` must be given, sizing a
-body-centered cubic (BCC) lattice. `method="stuffing"` (the default) warps the
-lattice onto the surface and fills the cut cells from the paper's stencils, so
-the boundary is closed and manifold. `method="cut"` gives the output of
-v22.0.0 and before, where `warp_fraction` (`0.35`, used by this method only)
+body-centered cubic (BCC) lattice. `method="cut"` (the default) warps the
+lattice and cuts it, where `warp_fraction` (`0.35`, used by this method only)
 trades a chance of non-manifold boundary edges for better boundary tetrahedra.
+`method="stuffing"` fills the cut cells from the paper's stencils, so every
+dihedral angle lies between 10.7 and 164.8 degrees and the boundary is closed
+and manifold.
 See `doc/remesh_volume.md`.
 
 Attribution: implemented from the PUBLISHED DESCRIPTION of Labelle &
@@ -1779,7 +1780,7 @@ function remesh_volume(m::Mesh; resolution=nothing, cell_size=nothing, bounds=no
                        warp_fraction::Real=0.35, sign=:pseudonormal, weight=:angle,
                        watertight_check=:warn, surface_region::AbstractString="",
                        grid_cell_size::Real=0.0, max_winding_work::Real=2.0e9,
-                       method="stuffing")
+                       method="cut")
     method_c = _code(_REMESH_VOLUME_METHODS, method, "method")
     res = resolution === nothing ? Int64[] : Int64[Int64(v) for v in resolution]
     (resolution === nothing || length(res) == 3) ||

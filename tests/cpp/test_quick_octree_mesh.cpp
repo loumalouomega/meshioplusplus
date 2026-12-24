@@ -174,6 +174,40 @@ TEST(QuickOctreeMeshTet, UniformSkinsKeepTheStuffingAngleBounds) {
     }
 }
 
+// Blobs with a lattice tetrahedron lying along the skin, outside the bound: it is
+// left out, and the guarantee is a statement about the mesh's own angles.
+TEST(QuickOctreeMeshTet, TheGuaranteeHoldsWhereATetrahedronLiesOnTheSkin) {
+    for (unsigned seed : {68u, 107u}) {
+        auto o = om_tet(0.5, 0.2, true);
+        o.mSurfaceSize = 0.2;
+        o.mPreserveFeatures = false;
+        o.mFitIterations = 0;
+        const mio::Mesh blob = om_blob(seed, 2);
+        const auto r = mio::octree_mesh(blob, o);
+        EXPECT_TRUE(r.mGuaranteeApplies) << "blob " << seed;
+        EXPECT_GE(r.mMinDihedral, 10.7);
+        EXPECT_LE(r.mMaxDihedral, 164.8);
+        EXPECT_EQ(r.mNumNonManifoldBoundaryEdges, 0);
+        // Both sides kept: nowhere to move it to, so there is no guarantee.
+        o.mKeepOutside = true;
+        const auto kept = mio::octree_mesh(blob, o);
+        EXPECT_FALSE(kept.mGuaranteeApplies) << "blob " << seed;
+    }
+}
+
+// Without cleaving, a shell inside the solid leaves the mesh of the outer skin alone.
+TEST(QuickOctreeMeshTet, AShellInsideTheSolidIsLeftOut) {
+    const mio::Mesh ball = quick_sphere(), nest = om_box_in_ball(1.0, 2);
+    const auto o = om_tet(0.5, 0.2, false);
+    const auto both = mio::octree_mesh(nest, o);
+    EXPECT_EQ(quick_digest(mio::octree_mesh(ball, o).mMesh), quick_digest(both.mMesh));
+    EXPECT_FALSE(both.mWarnings.empty());
+    auto hex = om_hex(0.25);
+    hex.mMinSize = hex.mMaxSize = 0.25;
+    EXPECT_EQ(quick_digest(mio::octree_mesh(ball, hex).mMesh),
+              quick_digest(mio::octree_mesh(nest, hex).mMesh));
+}
+
 // The fitted and optimised output stays valid and reports the boundary's distance.
 TEST(QuickOctreeMeshTet, FittingAndOptimisationKeepTheMeshValid) {
     const mio::Mesh skin = quick_sphere();

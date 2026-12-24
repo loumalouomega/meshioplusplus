@@ -1265,7 +1265,11 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
             return std::nullopt;
         return feature_graph(rS.mSkin.mPoints, edges, rO.mCornerAngle);
     };
-    const std::optional<FeatureGraph> graph = features_of(levels > 1 ? 1 : 0);
+    // A shell the cells did not reach bounds nothing: its features stay out too.
+    const bool by_shell = rO.mConformity == OctreeMeshConformity::Cleaving;
+    if (by_shell && levels == 1)
+        shells.mPointShell = octree_mesh_point_shells(rS, octree_mesh_triangle_shells(rS, rO, 2));
+    const std::optional<FeatureGraph> graph = features_of(by_shell ? 1 : 0);
     // The interfaces, each pillowed on both sides (cleaving).
     std::vector<OctmhInterface> interfaces;
     for (std::int32_t level = 2; level <= levels; ++level) {

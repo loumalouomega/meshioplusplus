@@ -70,7 +70,7 @@
  *    surface (0), by its signed distance.
  * 3. **Warp, then cut**, by the method:
  *
- *  - `RemeshVolumeMethod::Stuffing` (the default) is Labelle and Shewchuk's:
+ *  - `RemeshVolumeMethod::Stuffing` is Labelle and Shewchuk's:
  *    the lattice's tetrahedra are the BCC ones (60 and 90 degrees); a cut
  *    point nearer a vertex than a fixed fraction of its edge (0.24799 on a
  *    long edge, 0.40173 on a short one) draws the vertex onto the surface,
@@ -81,15 +81,15 @@
  *    is left outside. Every dihedral angle then lies in [10.7, 164.8]
  *    degrees, and the boundary is a closed surface. The stencils are
  *    `octree_mesh`'s (`detail/isosurface_stuffing.hpp`).
- *  - `RemeshVolumeMethod::Cut` is this operation's construction up to
- *    v22.0.0, kept for callers that need its output: a 12-tetrahedra-per-cell
+ *  - `RemeshVolumeMethod::Cut` (the default) is this operation's construction
+ *    up to v22.0.0, with its output: a 12-tetrahedra-per-cell
  *    lattice (45, 60, 90 and 120 degrees), vertices within `mWarpFraction` of
  *    a cell of the surface moved onto it while keeping their inside or outside
  *    label, and a marching-tetrahedra cut in which a cut edge reuses a moved
  *    end's position. That reuse leaves some boundary edges non-manifold when
  *    `mWarpFraction > 0` (`RemeshVolumeResult::mNumNonManifoldEdges`).
  *
- * The bound holds while no warp is refused (`mNumWarpRefused`: a part thinner
+ * The bound of `Stuffing` holds while no warp is refused (`mNumWarpRefused`: a part thinner
  * than the cells) and the surface stays off the lattice's own box; what misses
  * it is named in `RemeshVolumeResult::mWarnings`.
  *
@@ -139,14 +139,14 @@ namespace meshioplusplus {
 
 /// How `remesh_volume` fits the lattice to the surface.
 enum class RemeshVolumeMethod {
+    /// The warp and cut of v22.0.0 and before, unchanged (the default).
+    Cut = 0,
     /// Isosurface stuffing (Labelle and Shewchuk 2007): dihedral angles in
     /// [10.7, 164.8] degrees and a manifold boundary.
-    Stuffing = 0,
-    /// The warp and cut used up to v22.0.0, unchanged.
-    Cut = 1,
+    Stuffing = 1,
 };
 
-/// Parse a `RemeshVolumeMethod` name (`stuffing`, `cut`).
+/// Parse a `RemeshVolumeMethod` name (`cut`, `stuffing`).
 MESHIOPLUSPLUS_API RemeshVolumeMethod remesh_volume_method_from_name(const std::string& rName);
 
 /// Options for `remesh_volume`. Mirrors `SdfOptions`' lattice-sizing
@@ -243,7 +243,7 @@ struct RemeshVolumeResult {
 MESHIOPLUSPLUS_API RemeshVolumeResult remesh_volume(const Mesh& rMesh,
                                                     const RemeshVolumeOptions& rOptions = {});
 
-/// The same, by @p Method; the overload above is `RemeshVolumeMethod::Stuffing`.
+/// The same, by @p Method; the overload above is `RemeshVolumeMethod::Cut`.
 MESHIOPLUSPLUS_API RemeshVolumeResult remesh_volume(const Mesh& rMesh,
                                                     const RemeshVolumeOptions& rOptions,
                                                     RemeshVolumeMethod Method);

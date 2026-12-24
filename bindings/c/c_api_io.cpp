@@ -492,7 +492,7 @@ mio_mesh* mio_remesh_volume_ex(const mio_mesh* mesh, const mio_remesh_volume_opt
                 "meshio++: remesh_volume: options are NULL, but exactly one of resolution and "
                 "cell_size must be given");
         const auto method = capi_checked_enum<meshioplusplus::RemeshVolumeMethod>(
-            opts->method, MIO_REMESH_VOLUME_CUT, "remesh_volume", "method");
+            opts->method, MIO_REMESH_VOLUME_STUFFING, "remesh_volume", "method");
         meshioplusplus::RemeshVolumeResult r =
             meshioplusplus::remesh_volume(mesh->mMesh, capi_remesh_volume_options(*opts), method);
         if (report) {

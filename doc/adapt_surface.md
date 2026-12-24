@@ -71,7 +71,7 @@ Floating-point `point_data` is interpolated from the input, integer `point_data`
 - The output is within `hausd` of the input and the input within `hausd` of the output. The guard samples the triangles, so `max_deviation` measures the result, and a miss is named in `warnings`.
 - No edit makes a closed or manifold input open or non-manifold.
 - Below `min_angle`, the report separates the triangles at a corner of the input that is itself sharper (`num_below_at_sharp_corners`), which no remesher can mend without moving the corner, from the rest, which `warnings` counts.
-- `hausd` bounds the distance to the input, not self-intersection: two sheets closer together than twice `hausd` may touch. [`check_surface`](check_surface.md) finds that.
+- `hausd` bounds the distance to the input, not self-intersection: two sheets closer together than twice `hausd` may touch. [`find_intersections`](find_intersections.md) finds that.
 - Every pass is serial in a fixed order: the output is byte-identical across mesh backends, parallel backends and thread counts.
 - C++-core only, with no numpy fallback, as for `adapt_volume`.
 

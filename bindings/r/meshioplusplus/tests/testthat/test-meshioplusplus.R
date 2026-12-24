@@ -1520,6 +1520,11 @@ test_that("remesh_volume retetrahedralizes by isosurface stuffing", {
   expect_gte(r$num_non_manifold_edges, 0)
   expect_true(r$input_quality$watertight)
 
+  s <- mio_remesh_volume(cube, cell_size = 0.4, watertight_check = "off", method = "stuffing")
+  on.exit(mio_release(s$mesh), add = TRUE)
+  expect_equal(s$num_non_manifold_edges, 0)
+  expect_gt(s$min_dihedral, 10.7)
+
   # Neither resolution nor cell_size given is rejected by name.
   expect_error(mio_remesh_volume(cube))
 })

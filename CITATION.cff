@@ -164,9 +164,9 @@ license: MIT
 #   (SIGGRAPH 2007), 26(3), Article 57.
 # Neither the paper's own reference implementation (Stellar, non-commercial
 # licence) nor TetGen (AGPL-3.0, also by Shewchuk) is read or vendored here.
-# The default method, `stuffing`, fills the paper's lattice with the paper's
-# stencils; `cut` keeps this project's own 12-tet lattice and cut, as it was
-# before. See doc/remesh_volume.md for the full attribution and licence
+# The method `stuffing` fills the paper's lattice with the paper's stencils;
+# the default, `cut`, keeps this project's own 12-tet lattice and cut, as it
+# was before. See doc/remesh_volume.md for the full attribution and licence
 # reasoning.
 #
 # The robust geometric predicates (src/cpp/src/detail/predicates.cpp:

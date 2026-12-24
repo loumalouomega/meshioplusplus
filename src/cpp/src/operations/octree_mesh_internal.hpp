@@ -166,6 +166,11 @@ void octree_mesh_stuffed_lattice(OctreeMeshSetup& rSetup, const OctreeMeshOption
 /// (L-1)-th nested shell, at most @p Levels.
 std::int32_t octree_mesh_material(double W, double Threshold, std::int32_t Levels);
 
+/// The point just beside the centroid of a triangle of the skin, a thousandth of
+/// its shortest edge inside the solid (@p Inward 1) or outside it (-1); the
+/// centroid of a triangle without a normal.
+Vec3 octree_mesh_beside(const OctreeMeshSetup& rSetup, std::size_t Triangle, double Inward);
+
 /// Per triangle of the skin its shell under cleaving: the material just inside
 /// it (the winding number a thousandth of its shortest edge inside its
 /// centroid), so 1 is the outer skin and L the interface between the

@@ -4214,10 +4214,10 @@ MIO_API mio_mesh* mio_compute_sdf(const mio_mesh* surface, const mio_compute_sdf
 /** mio_remesh_volume_opts.method. */
 // NOLINTNEXTLINE(modernize-use-using): a C header
 typedef enum mio_remesh_volume_method {
+    /** The warp and cut of v22.0.0 and before, unchanged (the default). */
+    MIO_REMESH_VOLUME_CUT = 0,
     /** Isosurface stuffing: dihedral angles in [10.7, 164.8] degrees, a manifold boundary. */
-    MIO_REMESH_VOLUME_STUFFING = 0,
-    /** The warp and cut of v22.0.0 and before, unchanged. */
-    MIO_REMESH_VOLUME_CUT = 1
+    MIO_REMESH_VOLUME_STUFFING = 1
 } mio_remesh_volume_method;
 
 /**
@@ -4262,7 +4262,7 @@ typedef struct mio_remesh_volume_opts {
      *  under STUFFING): fraction of a cell within which a lattice vertex may be
      *  warped onto the surface; 0 disables warping. */
     double warp_fraction;
-    int32_t method; /**< a mio_remesh_volume_method (STUFFING) */
+    int32_t method; /**< a mio_remesh_volume_method (CUT) */
     int32_t reserved32;
     int64_t reserved[5]; /**< must be zero; room for additive growth */
     /** Sign, region restriction and watertight-check policy for every

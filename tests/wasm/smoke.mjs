@@ -1545,11 +1545,11 @@ step('remeshVolume: retetrahedralizes a volume mesh directly', () => {
     // Also accepts a closed SURFACE directly, extractSkin's own output.
     const skin = m.extractSkin(cube, true);
     const outFromSurface = m.remeshVolume(skin, null, 0.4, null, 0, 0.1, 20000000, 20000000, 0.35,
-        'pseudonormal', 'off');
+        'pseudonormal', 'off', 'stuffing');
     assert.ok(outFromSurface.numTets > 0);
     assert.ok(outFromSurface.minDihedral > 10);
     const cut = m.remeshVolume(skin, null, 0.4, null, 0, 0.1, 20000000, 20000000, 0,
-        'pseudonormal', 'off', 'cut');
+        'pseudonormal', 'off');
     assert.equal(cut.numVerticesWarped, 0);
 });
 

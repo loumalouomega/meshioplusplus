@@ -1837,11 +1837,10 @@ int main(int argc, char** argv) {
             o.mCellSize = 1.5 / static_cast<double>(n);
             of(pD, mio::remesh_volume(surface, o).mMesh);
         });
-        // The output of v22.0.0 and before (its `remesh_volume` row).
-        row("remesh_volume_cut", [&](MeshDigest* pD) {
+        row("remesh_volume_stuffing", [&](MeshDigest* pD) {
             mio::RemeshVolumeOptions o;
             o.mCellSize = 1.5 / static_cast<double>(n);
-            of(pD, mio::remesh_volume(surface, o, mio::RemeshVolumeMethod::Cut).mMesh);
+            of(pD, mio::remesh_volume(surface, o, mio::RemeshVolumeMethod::Stuffing).mMesh);
         });
         row("adapt_surface", [&](MeshDigest* pD) {
             auto r = mio::adapt_surface(inflated);

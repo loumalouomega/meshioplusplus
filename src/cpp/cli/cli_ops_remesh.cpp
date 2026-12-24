@@ -895,7 +895,7 @@ int cmd_remesh_volume(const std::vector<std::string>& rArgs) {
 
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
     const meshioplusplus::RemeshVolumeMethod method =
-        meshioplusplus::remesh_volume_method_from_name(opt_value(p, "method", "stuffing"));
+        meshioplusplus::remesh_volume_method_from_name(opt_value(p, "method", "cut"));
     meshioplusplus::RemeshVolumeResult r = meshioplusplus::remesh_volume(mesh, options, method);
 
     if (!has_flag(p, "quiet")) {

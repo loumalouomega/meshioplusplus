@@ -3727,12 +3727,12 @@ mio_sobolev_deform <- function(mesh, array, length_scale, fixed_points_array = "
 #' extracted internally) as well as a closed surface.
 #'
 #' Exactly one of `resolution`/`cell_size` must be given, sizing a
-#' body-centered cubic (BCC) lattice. `method = "stuffing"` (the default) warps
-#' the lattice onto the surface and fills the cut cells from the paper's
-#' stencils, so the boundary is closed and manifold. `method = "cut"` gives the
-#' output of v22.0.0 and before, where `warp_fraction` trades a chance of
-#' non-manifold boundary edges (`num_non_manifold_edges`) for better boundary
-#' tetrahedra. See `doc/remesh_volume.md`.
+#' body-centered cubic (BCC) lattice. `method = "cut"` (the default) warps the
+#' lattice and cuts it, where `warp_fraction` trades a chance of non-manifold
+#' boundary edges (`num_non_manifold_edges`) for better boundary tetrahedra.
+#' `method = "stuffing"` fills the cut cells from the paper's stencils, so every
+#' dihedral angle lies between 10.7 and 164.8 degrees and the boundary is closed
+#' and manifold. See `doc/remesh_volume.md`.
 #'
 #' Attribution: implemented from the PUBLISHED DESCRIPTION of Labelle &
 #' Shewchuk, "Isosurface Stuffing" (SIGGRAPH 2007) only -- neither the
@@ -3763,7 +3763,7 @@ mio_sobolev_deform <- function(mesh, array, length_scale, fixed_points_array = "
 #' @param grid_cell_size Ignored: it sized the search grid that a
 #'   bounding-volume hierarchy replaced. Kept so existing calls still work.
 #' @param max_winding_work Refuse a `"winding-number"` query above this cost.
-#' @param method `"stuffing"` or `"cut"`.
+#' @param method `"cut"` or `"stuffing"`.
 #' @return A list of `mesh`, `num_tets`, `num_vertices_warped`,
 #'   `num_tets_rejected`, `num_non_manifold_edges`, `input_quality` (the
 #'   verdict for the INPUT surface, not the output), `num_warp_refused`,
@@ -3774,7 +3774,7 @@ mio_remesh_volume <- function(mesh, resolution = NULL, cell_size = 0, bounds = N
                               max_tets = 20000000, warp_fraction = 0.35,
                               sign = "pseudonormal", watertight_check = "warn",
                               surface_region = "", grid_cell_size = 0,
-                              max_winding_work = 2e9, method = "stuffing") {
+                              max_winding_work = 2e9, method = "cut") {
   signs <- c(unsigned = 0L, pseudonormal = 1L, `winding-number` = 2L)
   checks <- c(off = 0L, warn = 1L, error = 2L)
   if (!sign %in% names(signs)) stop("unknown sign '", sign, "'")

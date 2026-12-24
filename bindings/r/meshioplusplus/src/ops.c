@@ -176,7 +176,7 @@ SEXP R_mio_optimize_volume(SEXP mesh, SEXP max_iterations, SEXP relocate, SEXP f
     mio_mesh *out = mio_optimize_volume_ex(mio_r_mesh(mesh), &opts, &rep);
     if (out == NULL) mio_r_fail("optimize_volume");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
-    const char *names[] = {"mesh",
+    const char* names[] = {"mesh",
                            "num_flips",
                            "num_23_flips",
                            "num_32_flips",
@@ -191,14 +191,21 @@ SEXP R_mio_optimize_volume(SEXP mesh, SEXP max_iterations, SEXP relocate, SEXP f
                            "min_dihedral_after",
                            "num_inserted",
                            "num_reconnected"};
-    const SEXP values[] = {mo, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-                           NULL, NULL, NULL};
-    const double numbers[] = {(double)rep.num_flips, (double)rep.num_23_flips,
-                              (double)rep.num_32_flips, (double)rep.num_vertices_moved,
-                              (double)rep.num_tets, rep.min_quality_before, rep.min_quality_after,
-                              (double)rep.num_edge_removals, (double)rep.num_multi_face_removals,
-                              (double)rep.num_worst_smoothed, rep.min_dihedral_before,
-                              rep.min_dihedral_after, (double)rep.num_inserted,
+    const SEXP values[] = {mo,   NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+                           NULL, NULL, NULL, NULL, NULL, NULL, NULL};
+    const double numbers[] = {(double)rep.num_flips,
+                              (double)rep.num_23_flips,
+                              (double)rep.num_32_flips,
+                              (double)rep.num_vertices_moved,
+                              (double)rep.num_tets,
+                              rep.min_quality_before,
+                              rep.min_quality_after,
+                              (double)rep.num_edge_removals,
+                              (double)rep.num_multi_face_removals,
+                              (double)rep.num_worst_smoothed,
+                              rep.min_dihedral_before,
+                              rep.min_dihedral_after,
+                              (double)rep.num_inserted,
                               (double)rep.num_reconnected};
     SEXP res = mio_r_report_list(15, names, values, numbers);
     UNPROTECT(1);
@@ -259,7 +266,7 @@ SEXP R_mio_adapt_volume(SEXP mesh, SEXP hmin, SEXP hmax, SEXP hgrad, SEXP hausd,
     mio_mesh *out = mio_adapt_volume(mio_r_mesh(mesh), &opts, &rep);
     if (out == NULL) mio_r_fail("adapt_volume");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
-    const char *names[] = {"mesh",
+    const char* names[] = {"mesh",
                            "num_tets_before",
                            "num_tets_after",
                            "num_points_before",
@@ -295,7 +302,40 @@ SEXP R_mio_adapt_volume(SEXP mesh, SEXP hmin, SEXP hmax, SEXP hgrad, SEXP hausd,
                            "num_inserted",
                            "num_reconnected"};
     SEXP values[35] = {mo};
-    const double numbers[] = {(double)rep.num_tets_before, (double)rep.num_tets_after, (double)rep.num_points_before, (double)rep.num_points_after, (double)rep.num_collapsed, (double)rep.num_split, (double)rep.num_swapped, (double)rep.num_smoothed, (double)rep.num_rejected_by_link, (double)rep.num_rejected_by_inversion, (double)rep.num_rejected_by_quality, (double)rep.num_rejected_by_length, (double)rep.num_rejected_by_class, (double)rep.num_rejected_by_hausdorff, (double)rep.num_rejected_by_normal, (double)rep.num_corners, (double)rep.num_ridge_vertices, (double)rep.num_chains, (double)rep.num_patches, (double)rep.iterations, rep.min_dihedral_before, rep.min_dihedral_after, rep.max_dihedral_before, rep.max_dihedral_after, rep.mean_quality_before, rep.mean_quality_after, rep.max_boundary_deviation, rep.hmin, rep.hmax, rep.hausd, rep.volume_before, rep.volume_after, (double)rep.num_inserted, (double)rep.num_reconnected};
+    const double numbers[] = {(double)rep.num_tets_before,
+                              (double)rep.num_tets_after,
+                              (double)rep.num_points_before,
+                              (double)rep.num_points_after,
+                              (double)rep.num_collapsed,
+                              (double)rep.num_split,
+                              (double)rep.num_swapped,
+                              (double)rep.num_smoothed,
+                              (double)rep.num_rejected_by_link,
+                              (double)rep.num_rejected_by_inversion,
+                              (double)rep.num_rejected_by_quality,
+                              (double)rep.num_rejected_by_length,
+                              (double)rep.num_rejected_by_class,
+                              (double)rep.num_rejected_by_hausdorff,
+                              (double)rep.num_rejected_by_normal,
+                              (double)rep.num_corners,
+                              (double)rep.num_ridge_vertices,
+                              (double)rep.num_chains,
+                              (double)rep.num_patches,
+                              (double)rep.iterations,
+                              rep.min_dihedral_before,
+                              rep.min_dihedral_after,
+                              rep.max_dihedral_before,
+                              rep.max_dihedral_after,
+                              rep.mean_quality_before,
+                              rep.mean_quality_after,
+                              rep.max_boundary_deviation,
+                              rep.hmin,
+                              rep.hmax,
+                              rep.hausd,
+                              rep.volume_before,
+                              rep.volume_after,
+                              (double)rep.num_inserted,
+                              (double)rep.num_reconnected};
     SEXP res = mio_r_report_list(35, names, values, numbers);
     UNPROTECT(1);
     return res;
@@ -305,16 +345,15 @@ SEXP R_mio_adapt_volume(SEXP mesh, SEXP hmin, SEXP hmax, SEXP hgrad, SEXP hausd,
  * max_normal_deviation, size_array, sizing, max_iterations, hausd_relative,
  * preserve_boundary, preserve_features, collapse, split, swap, smooth). */
 // NOLINTNEXTLINE(readability-identifier-naming): a C source
-SEXP R_mio_adapt_surface(SEXP mesh, SEXP hmin, SEXP hmax, SEXP hgrad, SEXP hausd,
-                         SEXP min_angle, SEXP feature_angle, SEXP corner_angle,
-                         SEXP max_normal_deviation, SEXP size_array, SEXP sizing,
-                         SEXP max_iterations, SEXP hausd_relative, SEXP preserve_boundary,
-                         SEXP preserve_features, SEXP collapse, SEXP split, SEXP swap,
-                         SEXP smooth) {
+SEXP R_mio_adapt_surface(SEXP mesh, SEXP hmin, SEXP hmax, SEXP hgrad, SEXP hausd, SEXP min_angle,
+                         SEXP feature_angle, SEXP corner_angle, SEXP max_normal_deviation,
+                         SEXP size_array, SEXP sizing, SEXP max_iterations, SEXP hausd_relative,
+                         SEXP preserve_boundary, SEXP preserve_features, SEXP collapse, SEXP split,
+                         SEXP swap, SEXP smooth) {
     mio_adapt_surface_opts opts;
     mio_adapt_surface_report rep;
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
-    const char *size_name;
+    const char* size_name;
     mio_adapt_surface_opts_init(&opts);
     opts.hmin = mio_r_double(hmin, "hmin");
     opts.hmax = mio_r_double(hmax, "hmax");
@@ -325,10 +364,11 @@ SEXP R_mio_adapt_surface(SEXP mesh, SEXP hmin, SEXP hmax, SEXP hgrad, SEXP hausd
     opts.corner_angle = mio_r_double(corner_angle, "corner_angle");
     opts.max_normal_deviation = mio_r_double(max_normal_deviation, "max_normal_deviation");
     size_name = mio_r_string(size_array, "size_array");
-    if (size_name[0] != '\0') opts.size_array = size_name;
+    if (size_name[0] != '\0')
+        opts.size_array = size_name;
     {
         // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
-        const char *rule = mio_r_string(sizing, "sizing");
+        const char* rule = mio_r_string(sizing, "sizing");
         if (strcmp(rule, "geometry") == 0)
             // NOLINTNEXTLINE(bugprone-branch-clone): one name per line
             opts.sizing = MIO_ADAPT_SURFACE_SIZING_GEOMETRY;
@@ -346,10 +386,11 @@ SEXP R_mio_adapt_surface(SEXP mesh, SEXP hmin, SEXP hmax, SEXP hgrad, SEXP hausd
     opts.split = mio_r_bool(split, "split");
     opts.swap = mio_r_bool(swap, "swap");
     opts.smooth = mio_r_bool(smooth, "smooth");
-    mio_mesh *out = mio_adapt_surface(mio_r_mesh(mesh), &opts, &rep);
-    if (out == NULL) mio_r_fail("adapt_surface");
+    mio_mesh* out = mio_adapt_surface(mio_r_mesh(mesh), &opts, &rep);
+    if (out == NULL)
+        mio_r_fail("adapt_surface");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
-    const char *names[] = {"mesh",
+    const char* names[] = {"mesh",
                            "num_triangles_before",
                            "num_triangles_after",
                            "num_points_before",
@@ -1021,13 +1062,13 @@ SEXP R_mio_sections(SEXP mesh, SEXP direction, SEXP offsets, SEXP min_length,
     return mio_r_wrap_mesh(out);
 }
 
-SEXP R_mio_isosurface(SEXP mesh, SEXP array, SEXP isovalues, SEXP component,
-                      SEXP record_parent_ids, SEXP method, SEXP gradient) {
+SEXP R_mio_isosurface(SEXP mesh, SEXP array, SEXP isovalues, SEXP component, SEXP record_parent_ids,
+                      SEXP method, SEXP gradient) {
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
     int32_t how = MIO_ISOSURFACE_TETRA;
     {
         // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
-        const char *m = mio_r_string(method, "method");
+        const char* m = mio_r_string(method, "method");
         if (strcmp(m, "tetra") == 0)
             // NOLINTNEXTLINE(bugprone-branch-clone): one name per line
             how = MIO_ISOSURFACE_TETRA;
@@ -1043,7 +1084,7 @@ SEXP R_mio_isosurface(SEXP mesh, SEXP array, SEXP isovalues, SEXP component,
         UNPROTECT(1);
         Rf_error("at least one isovalue is required");
     }
-    mio_mesh *out = mio_isosurface_ex(mio_r_mesh(mesh), mio_r_string(array, "array"), REAL(v),
+    mio_mesh* out = mio_isosurface_ex(mio_r_mesh(mesh), mio_r_string(array, "array"), REAL(v),
                                       (int)n, mio_r_int(component, "component"),
                                       mio_r_bool(record_parent_ids, "record_parent_ids"), how,
                                       mio_r_string(gradient, "gradient"));
@@ -3021,21 +3062,12 @@ SEXP R_mio_delaunay_2d(SEXP mesh, SEXP max_size, SEXP min_angle, SEXP alpha, SEX
     opts.alpha = mio_r_double(alpha, "alpha");
     opts.constraints = mio_r_bool(constraints, "constraints");
     opts.max_points = mio_r_int64(max_points, "max_points");
-    mio_mesh *out = mio_delaunay_2d_ex(mio_r_mesh(mesh), &opts, &rep);
+    mio_mesh* out = mio_delaunay_2d_ex(mio_r_mesh(mesh), &opts, &rep);
     if (out == NULL) mio_r_fail("delaunay_2d");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
-    const char *names[] = {"mesh",
-                           "num_triangles",
-                           "num_duplicates",
-                           "num_boundary",
-                           "num_trimmed",
-                           "num_unused",
-                           "num_constraint_edges",
-                           "num_added",
-                           "num_forced",
-                           "num_unresolved",
-                           "least_angle",
-                           "longest_edge"};
+    const char* names[] = {"mesh",        "num_triangles",  "num_duplicates",       "num_boundary",
+                           "num_trimmed", "num_unused",     "num_constraint_edges", "num_added",
+                           "num_forced",  "num_unresolved", "least_angle",          "longest_edge"};
     SEXP values[12] = {mo};
     const double numbers[] = {(double)rep.num_triangles,
                               (double)rep.num_duplicates,
@@ -3056,10 +3088,11 @@ SEXP R_mio_delaunay_2d(SEXP mesh, SEXP max_size, SEXP min_angle, SEXP alpha, SEX
 // NOLINTNEXTLINE(readability-identifier-naming): a C source
 SEXP R_mio_delaunay_3d(SEXP mesh, SEXP alpha) {
     mio_delaunay_3d_report rep;
-    mio_mesh *out = mio_delaunay_3d(mio_r_mesh(mesh), mio_r_double(alpha, "alpha"), &rep);
-    if (out == NULL) mio_r_fail("delaunay_3d");
+    mio_mesh* out = mio_delaunay_3d(mio_r_mesh(mesh), mio_r_double(alpha, "alpha"), &rep);
+    if (out == NULL)
+        mio_r_fail("delaunay_3d");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
-    const char *names[] = {"mesh",
+    const char* names[] = {"mesh",
                            "num_tetrahedra",
                            "num_duplicates",
                            "num_trimmed",
@@ -4138,8 +4171,8 @@ SEXP R_mio_metric_from_hessian(SEXP mesh, SEXP hessian, SEXP error, SEXP hmin, S
 /* tetrahedralize (roadmap 6.7): tetrahedra filling a closed triangle surface.
  * Returns list(mesh, num_tetrahedra, ..., backend). */
 SEXP R_mio_tetrahedralize(SEXP mesh, SEXP backend, SEXP max_size, SEXP max_volume, SEXP grading,
-                          SEXP optimize_steps, SEXP max_cells, SEXP face_array,
-                          SEXP post_optimize, SEXP strict_boundary) {
+                          SEXP optimize_steps, SEXP max_cells, SEXP face_array, SEXP post_optimize,
+                          SEXP strict_boundary) {
     mio_tetrahedralize_opts opts;
     mio_tetrahedralize_opts_init(&opts);
     {
@@ -4177,7 +4210,7 @@ SEXP R_mio_tetrahedralize(SEXP mesh, SEXP backend, SEXP max_size, SEXP max_volum
                                     ? "netgen"
                                     : "octree"));
     SEXP v13 = PROTECT(Rf_ScalarLogical(report.boundary_subdivided != 0));
-    const char *names[] = {"mesh",
+    const char* names[] = {"mesh",
                            "num_tetrahedra",
                            "num_points",
                            "num_new_points",
@@ -4191,9 +4224,18 @@ SEXP R_mio_tetrahedralize(SEXP mesh, SEXP backend, SEXP max_size, SEXP max_volum
                            "backend",
                            "num_boundary_points_added",
                            "boundary_subdivided"};
-    const SEXP values[] = {v0, NULL, NULL, NULL, NULL, NULL, v6, NULL, NULL, NULL, NULL, v11,
-                           NULL, v13};
-    const double numbers[] = {(double)report.num_tetrahedra, (double)report.num_points, (double)report.num_new_points, (double)report.num_regions, (double)report.num_boundary_triangles, report.hausdorff_to_surface, report.min_dihedral_deg, report.max_dihedral_deg, report.volume, (double)report.num_boundary_points_added};
+    const SEXP values[] = {v0,   NULL, NULL, NULL, NULL, NULL, v6,
+                           NULL, NULL, NULL, NULL, v11,  NULL, v13};
+    const double numbers[] = {(double)report.num_tetrahedra,
+                              (double)report.num_points,
+                              (double)report.num_new_points,
+                              (double)report.num_regions,
+                              (double)report.num_boundary_triangles,
+                              report.hausdorff_to_surface,
+                              report.min_dihedral_deg,
+                              report.max_dihedral_deg,
+                              report.volume,
+                              (double)report.num_boundary_points_added};
     SEXP res = mio_r_report_list(14, names, values, numbers);
     UNPROTECT(4);
     return res;
@@ -5779,17 +5821,16 @@ SEXP R_mio_octree(SEXP mesh, SEXP root_cells, SEXP min_level, SEXP max_level, SE
  * defaults come from the C side; the R wrapper maps the enum strings. */
 SEXP R_mio_octree_mesh(SEXP mesh, SEXP output, SEXP conformity, SEXP skin_grading, SEXP fill,
                        SEXP bounds, SEXP size_array, SEXP surface_region, SEXP min_size,
-                       SEXP max_size, SEXP padding, SEXP padding_relative,
-                       SEXP curvature_angle, SEXP feature_angle, SEXP corner_angle,
-                       SEXP feature_size, SEXP gap_cells, SEXP surface_size,
-                       SEXP winding_threshold, SEXP winding_beta, SEXP alpha_long,
-                       SEXP alpha_short, SEXP max_level, SEXP grading_layers,
-                       SEXP fit_iterations, SEXP untangle_iterations, SEXP max_cells,
-                       SEXP max_tets, SEXP gap_outside, SEXP preserve_features,
-                       SEXP dihedral_floor_guard, SEXP keep_outside, SEXP attach_distance,
-                       SEXP attach_quality, SEXP pillow, SEXP hex_grading, SEXP volume_fix,
-                       SEXP zero_volume_factor, SEXP cap_flatness, SEXP crossing_margin,
-                       SEXP crossing_gap, SEXP hex_retries, SEXP hex_balance) {
+                       SEXP max_size, SEXP padding, SEXP padding_relative, SEXP curvature_angle,
+                       SEXP feature_angle, SEXP corner_angle, SEXP feature_size, SEXP gap_cells,
+                       SEXP surface_size, SEXP winding_threshold, SEXP winding_beta,
+                       SEXP alpha_long, SEXP alpha_short, SEXP max_level, SEXP grading_layers,
+                       SEXP fit_iterations, SEXP untangle_iterations, SEXP max_cells, SEXP max_tets,
+                       SEXP gap_outside, SEXP preserve_features, SEXP dihedral_floor_guard,
+                       SEXP keep_outside, SEXP attach_distance, SEXP attach_quality, SEXP pillow,
+                       SEXP hex_grading, SEXP volume_fix, SEXP zero_volume_factor,
+                       SEXP cap_flatness, SEXP crossing_margin, SEXP crossing_gap, SEXP hex_retries,
+                       SEXP hex_balance) {
     mio_octree_mesh_opts opts;
     mio_octree_mesh_opts_init(&opts);
 
@@ -6058,11 +6099,10 @@ SEXP R_mio_compute_sdf(SEXP mesh, SEXP structure, SEXP resolution, SEXP cell_siz
    hand-mirrored struct" note as R_mio_remesh above; `distance` is set
    directly rather than through fill_sdf_opts, whose location/band/
    record_inside fields remesh_volume never reads. */
-SEXP R_mio_remesh_volume(SEXP mesh, SEXP resolution, SEXP cell_size, SEXP bounds,
-                         SEXP padding, SEXP padding_relative, SEXP max_cells, SEXP max_tets,
-                         SEXP warp_fraction, SEXP sign, SEXP watertight_check,
-                         SEXP surface_region, SEXP grid_cell_size, SEXP max_winding_work,
-                         SEXP method) {
+SEXP R_mio_remesh_volume(SEXP mesh, SEXP resolution, SEXP cell_size, SEXP bounds, SEXP padding,
+                         SEXP padding_relative, SEXP max_cells, SEXP max_tets, SEXP warp_fraction,
+                         SEXP sign, SEXP watertight_check, SEXP surface_region, SEXP grid_cell_size,
+                         SEXP max_winding_work, SEXP method) {
     mio_remesh_volume_opts opts;
     mio_remesh_volume_report report;
     mio_mesh *out;
@@ -6107,34 +6147,41 @@ SEXP R_mio_remesh_volume(SEXP mesh, SEXP resolution, SEXP cell_size, SEXP bounds
 
     {
         // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
-        const char *m = mio_r_string(method, "method");
-        if (strcmp(m, "stuffing") == 0)
+        const char* m = mio_r_string(method, "method");
+        if (strcmp(m, "cut") == 0)
             // NOLINTNEXTLINE(bugprone-branch-clone): one name per line
-            opts.method = MIO_REMESH_VOLUME_STUFFING;
-        else if (strcmp(m, "cut") == 0)
             opts.method = MIO_REMESH_VOLUME_CUT;
+        else if (strcmp(m, "stuffing") == 0)
+            opts.method = MIO_REMESH_VOLUME_STUFFING;
         else
             // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
-            Rf_error("meshio++: remesh_volume: method must be \"stuffing\" or \"cut\"");
+            Rf_error("meshio++: remesh_volume: method must be \"cut\" or \"stuffing\"");
     }
     out = mio_remesh_volume_ex(mio_r_mesh(mesh), &opts, &report);
     if (out == NULL) mio_r_fail("remesh_volume");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
     SEXP ql = PROTECT(quality_list(&report.input_quality));
-    const char *names[] = {"mesh", "num_tets", "num_vertices_warped", "num_tets_rejected",
-                           "num_non_manifold_edges", "input_quality", "num_warp_refused",
-                           "min_dihedral", "max_dihedral"};
+    const char* names[] = {"mesh",
+                           "num_tets",
+                           "num_vertices_warped",
+                           "num_tets_rejected",
+                           "num_non_manifold_edges",
+                           "input_quality",
+                           "num_warp_refused",
+                           "min_dihedral",
+                           "max_dihedral"};
     const SEXP values[] = {mo, NULL, NULL, NULL, NULL, ql, NULL, NULL, NULL};
-    const double numbers[] = {(double)report.num_tets, (double)report.num_vertices_warped,
+    const double numbers[] = {(double)report.num_tets,
+                              (double)report.num_vertices_warped,
                               (double)report.num_tets_rejected,
                               (double)report.num_non_manifold_edges,
-                              (double)report.num_warp_refused, report.min_dihedral,
+                              (double)report.num_warp_refused,
+                              report.min_dihedral,
                               report.max_dihedral};
     SEXP res_list = mio_r_report_list(9, names, values, numbers);
     UNPROTECT(2);
     return res_list;
 }
-
 
 SEXP R_mio_surface_watertight_check(SEXP mesh) {
     mio_surface_quality q;

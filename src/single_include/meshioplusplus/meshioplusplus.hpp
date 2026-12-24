@@ -39945,7 +39945,8 @@ struct OctreeMeshResult {
     std::int64_t mNumReordered = 0;                 ///< Inverted tetrahedra made positive by swapping two nodes.
     std::int64_t mNumOverlaps = 0;                  ///< Pairs of tetrahedra sharing a face whose opposite nodes lie on the same side of it.
     /// The Labelle-Shewchuk dihedral bound applies to every tetrahedron:
-    /// `Uniform` grading, nothing snapped to features, nothing refused.
+    /// `Uniform` grading, nothing snapped to features, nothing refused, and
+    /// no measured angle outside it.
     bool mGuaranteeApplies = false;
     std::int64_t mNumWindingRechecks = 0;  ///< Winding numbers re-evaluated near 0.5.
     /// Winding numbers not evaluated: the point lies deep in a region the
@@ -43113,7 +43114,7 @@ MESHIOPLUSPLUS_API RemeshQuadsResult remesh_quads(const Mesh& rSurface,
  *    surface (0), by its signed distance.
  * 3. **Warp, then cut**, by the method:
  *
- *  - `RemeshVolumeMethod::Stuffing` (the default) is Labelle and Shewchuk's:
+ *  - `RemeshVolumeMethod::Stuffing` is Labelle and Shewchuk's:
  *    the lattice's tetrahedra are the BCC ones (60 and 90 degrees); a cut
  *    point nearer a vertex than a fixed fraction of its edge (0.24799 on a
  *    long edge, 0.40173 on a short one) draws the vertex onto the surface,
@@ -43124,15 +43125,15 @@ MESHIOPLUSPLUS_API RemeshQuadsResult remesh_quads(const Mesh& rSurface,
  *    is left outside. Every dihedral angle then lies in [10.7, 164.8]
  *    degrees, and the boundary is a closed surface. The stencils are
  *    `octree_mesh`'s (`detail/isosurface_stuffing.hpp`).
- *  - `RemeshVolumeMethod::Cut` is this operation's construction up to
- *    v22.0.0, kept for callers that need its output: a 12-tetrahedra-per-cell
+ *  - `RemeshVolumeMethod::Cut` (the default) is this operation's construction
+ *    up to v22.0.0, with its output: a 12-tetrahedra-per-cell
  *    lattice (45, 60, 90 and 120 degrees), vertices within `mWarpFraction` of
  *    a cell of the surface moved onto it while keeping their inside or outside
  *    label, and a marching-tetrahedra cut in which a cut edge reuses a moved
  *    end's position. That reuse leaves some boundary edges non-manifold when
  *    `mWarpFraction > 0` (`RemeshVolumeResult::mNumNonManifoldEdges`).
  *
- * The bound holds while no warp is refused (`mNumWarpRefused`: a part thinner
+ * The bound of `Stuffing` holds while no warp is refused (`mNumWarpRefused`: a part thinner
  * than the cells) and the surface stays off the lattice's own box; what misses
  * it is named in `RemeshVolumeResult::mWarnings`.
  *
@@ -43179,14 +43180,14 @@ namespace meshioplusplus {
 
 /// How `remesh_volume` fits the lattice to the surface.
 enum class RemeshVolumeMethod {
+    /// The warp and cut of v22.0.0 and before, unchanged (the default).
+    Cut = 0,
     /// Isosurface stuffing (Labelle and Shewchuk 2007): dihedral angles in
     /// [10.7, 164.8] degrees and a manifold boundary.
-    Stuffing = 0,
-    /// The warp and cut used up to v22.0.0, unchanged.
-    Cut = 1,
+    Stuffing = 1,
 };
 
-/// Parse a `RemeshVolumeMethod` name (`stuffing`, `cut`).
+/// Parse a `RemeshVolumeMethod` name (`cut`, `stuffing`).
 MESHIOPLUSPLUS_API RemeshVolumeMethod remesh_volume_method_from_name(const std::string& rName);
 
 /// Options for `remesh_volume`. Mirrors `SdfOptions`' lattice-sizing
@@ -43283,7 +43284,7 @@ struct RemeshVolumeResult {
 MESHIOPLUSPLUS_API RemeshVolumeResult remesh_volume(const Mesh& rMesh,
                                                     const RemeshVolumeOptions& rOptions = {});
 
-/// The same, by @p Method; the overload above is `RemeshVolumeMethod::Stuffing`.
+/// The same, by @p Method; the overload above is `RemeshVolumeMethod::Cut`.
 MESHIOPLUSPLUS_API RemeshVolumeResult remesh_volume(const Mesh& rMesh,
                                                     const RemeshVolumeOptions& rOptions,
                                                     RemeshVolumeMethod Method);
@@ -65489,7 +65490,7 @@ std::array<std::array<double, 3>, 3> intrinsic_layout(const SurfaceFemTriangle& 
 /**
  * @file detail/isosurface_stuffing.hpp
  * @brief Isosurface stuffing of one interface through a tetrahedral mesh, for
- * `octree_mesh`.
+ * `octree_mesh` and `remesh_volume`.
  *
  * Every vertex carries a sign: -1 on the near side of the interface (inside),
  * +1 on the far side, 0 on it. Stuffing (Labelle and Shewchuk 2007) then:
@@ -65582,6 +65583,26 @@ struct StuffReport {
  */
 StuffReport isosurface_stuff(StuffMesh& rMesh, std::vector<std::int8_t>& rSign,
                              const StuffCut& rCut, const StuffOptions& rOptions);
+
+/// The bounds of Labelle and Shewchuk's Table 1 for the default thresholds,
+/// degrees.
+constexpr double kStuffLeastDihedral = 10.7, kStuffGreatestDihedral = 164.8;
+
+/**
+ * @brief The tetrahedra of one side that lie along the interface and miss the
+ * paper's bound, ascending.
+ *
+ * A tetrahedron whose four vertices were all moved onto the interface (@p rSign
+ * 0) keeps no lattice shape, and the paper's bound does not speak of it. Either
+ * side may take it, so those of @p rTets (one side's tetrahedra) whose angles
+ * miss the bound can go to the other. One that shares two faces with the rest
+ * is a flip of the boundary edge between them, refused where the other edge is
+ * on the boundary already; one inside the rest (three faces or more) stays, so
+ * the boundary of what is left is as manifold as it was.
+ */
+std::vector<std::size_t> stuff_flat_on_surface(
+    const std::vector<Vec3>& rPoints, const std::vector<std::int8_t>& rSign,
+    const std::vector<std::array<std::int64_t, 4>>& rTets);
 
 }  // namespace detail
 }  // namespace meshioplusplus
@@ -80507,6 +80528,11 @@ void octree_mesh_stuffed_lattice(OctreeMeshSetup& rSetup, const OctreeMeshOption
 /// The material of a winding number @p W: 1 inside the skin, L inside the
 /// (L-1)-th nested shell, at most @p Levels.
 std::int32_t octree_mesh_material(double W, double Threshold, std::int32_t Levels);
+
+/// The point just beside the centroid of a triangle of the skin, a thousandth of
+/// its shortest edge inside the solid (@p Inward 1) or outside it (-1); the
+/// centroid of a triangle without a normal.
+Vec3 octree_mesh_beside(const OctreeMeshSetup& rSetup, std::size_t Triangle, double Inward);
 
 /// Per triangle of the skin its shell under cleaving: the material just inside
 /// it (the winding number a thousandth of its shortest edge inside its
@@ -121106,6 +121132,82 @@ StuffReport isosurface_stuff(StuffMesh& rMesh, std::vector<std::int8_t>& rSign,
     rSign.resize(out.mPoints.size(), 0);
     rMesh = std::move(out);
     return report;
+}
+
+std::vector<std::size_t> stuff_flat_on_surface(
+    const std::vector<Vec3>& rPoints, const std::vector<std::int8_t>& rSign,
+    const std::vector<std::array<std::int64_t, 4>>& rTets) {
+    std::vector<std::size_t> flat;
+    for (std::size_t t = 0; t < rTets.size(); ++t) {
+        const auto& v = rTets[t];
+        if (!std::all_of(v.begin(), v.end(),
+                         [&](std::int64_t V) { return rSign[static_cast<std::size_t>(V)] == 0; }))
+            continue;
+        std::array<Vec3, 4> p{};
+        for (std::size_t k = 0; k < 4; ++k)
+            p[k] = rPoints[static_cast<std::size_t>(v[k])];
+        const auto angles = GeometryUtils::TetDihedralAnglesDeg(p[0], p[1], p[2], p[3]);
+        const auto [lo, hi] = std::minmax_element(angles.begin(), angles.end());
+        if (!(*lo >= kStuffLeastDihedral && *hi <= kStuffGreatestDihedral))
+            flat.push_back(t);
+    }
+    if (flat.empty())
+        return flat;
+    std::vector<std::int64_t> start, at;
+    vertex_cell_csr(rTets, rPoints.size(), start, at);
+    std::vector<std::uint8_t> gone(rTets.size(), 0);
+    // The tetrahedra left that hold both ends of an edge, other than T.
+    const auto around = [&](std::size_t T, std::int64_t A, std::int64_t B, const auto& rVisit) {
+        for (std::int64_t q = start[static_cast<std::size_t>(A)];
+             q < start[static_cast<std::size_t>(A) + 1]; ++q) {
+            const auto t = static_cast<std::size_t>(at[static_cast<std::size_t>(q)]);
+            const auto& v = rTets[t];
+            if (t != T && gone[t] == 0 && std::find(v.begin(), v.end(), B) != v.end())
+                rVisit(v);
+        }
+    };
+    std::vector<std::size_t> left_out;
+    for (const std::size_t t : flat) {
+        const auto v = rTets[t];
+        // The corners opposite the faces it shares.
+        std::array<std::size_t, 4> shared{};
+        std::size_t n = 0;
+        for (std::size_t k = 0; k < 4; ++k) {
+            const std::int64_t a = v[(k + 1) % 4], b = v[(k + 2) % 4], c = v[(k + 3) % 4];
+            bool found = false;
+            around(t, a, b, [&](const auto& rV) {
+                found = found || std::find(rV.begin(), rV.end(), c) != rV.end();
+            });
+            if (found)
+                shared[n++] = k;
+        }
+        if (n > 2)
+            continue;
+        if (n == 2) {
+            // The edge of both shared faces comes to the boundary: every other
+            // face around it must have a tetrahedron on each side.
+            std::array<std::int64_t, 2> e{};
+            for (std::size_t k = 0, j = 0; k < 4; ++k)
+                if (k != shared[0] && k != shared[1])
+                    e[j++] = v[k];
+            std::vector<std::int64_t> third;
+            around(t, e[0], e[1], [&](const auto& rV) {
+                for (const std::int64_t w : rV)
+                    if (w != e[0] && w != e[1])
+                        third.push_back(w);
+            });
+            std::sort(third.begin(), third.end());
+            std::size_t once = 0;
+            for (std::size_t i = 0; i < third.size(); ++i)
+                once += (i == 0 || third[i - 1] != third[i]) &&
+                        (i + 1 == third.size() || third[i + 1] != third[i]);
+            if (once != 2)
+                continue;
+        }
+        gone[t] = 1;
+        left_out.push_back(t);
+    }
+    return left_out;
 }
 
 }  // namespace detail
@@ -182639,7 +182741,7 @@ void ensight_write_variable_ascii(std::ostream& rOs, const Mesh& rMesh,
 
     for (const EnsightPart& part : rParts) {
         out += "part\n";
-        std::snprintf(buf, sizeof(buf), "%10d\n", static_cast<int>(part.mId));
+        static_cast<void>(std::snprintf(buf, sizeof(buf), "%10d\n", static_cast<int>(part.mId)));
         out += buf;
         if (rVar.mPerNode) {
             out += "coordinates\n";
@@ -182877,7 +182979,7 @@ namespace {
 /// `name.ext` with its step number put in as `name.NNNN.ext`.
 std::string ensight_numbered_file(const std::string& rFile, std::size_t Step) {
     char digits[16];
-    std::snprintf(digits, sizeof(digits), "%04zu", Step);
+    static_cast<void>(std::snprintf(digits, sizeof(digits), "%04zu", Step));
     const std::size_t dot = rFile.rfind('.');
     if (dot == std::string::npos)
         return rFile + "." + digits;
@@ -270566,13 +270668,13 @@ namespace {
 
 namespace fs = std::filesystem;
 
-struct vtpd_piece_ref {
+struct VtpdPieceRef {
     fs::path mPath;
     std::string mName;
     std::int64_t mIndex = 0;
 };
 
-std::vector<vtpd_piece_ref> vtpd_parse_index(const std::string& rPath, pugi::xml_document& rDoc) {
+std::vector<VtpdPieceRef> vtpd_parse_index(const std::string& rPath, pugi::xml_document& rDoc) {
     const pugi::xml_parse_result parsed = rDoc.load_file(rPath.c_str());
     if (!parsed)
         throw ReadError("Could not parse .vtpd XML: " + rPath + ": " + parsed.description());
@@ -270586,11 +270688,11 @@ std::vector<vtpd_piece_ref> vtpd_parse_index(const std::string& rPath, pugi::xml
     if (!pds)
         throw ReadError("Expected tag 'vtkPartitionedDataSet': " + rPath);
 
-    std::vector<vtpd_piece_ref> pieces;
+    std::vector<VtpdPieceRef> pieces;
     std::size_t seq = 0;
     for (pugi::xml_node ds : pds.children("DataSet")) {
         const std::string file = ds.attribute("file").as_string("");
-        vtpd_piece_ref ref;
+        VtpdPieceRef ref;
         ref.mPath = pidx::resolve_path(rPath, file, "vtpd", "file");
         ref.mIndex = ds.attribute("index").as_llong(static_cast<long long>(seq));
         std::string name = ds.attribute("name").as_string("");
@@ -328617,6 +328719,105 @@ void octm_check_options(const OctreeMeshOptions& rO) {
     }
 }
 
+// Without cleaving, take out of the skin the shells the solid holds on both
+// sides (a shell inside another one that faces the same way, and what such a
+// shell holds): they bound nothing, but their features and their triangles would
+// pull the boundary to them. A shell with one triangle that has the outside on a
+// side stays whole, so a cavity does, and so does one of two equal shells.
+void octm_drop_buried_shells(const OctreeMeshOptions& rO, detail::OctreeMeshSetup& rS,
+                             OctreeMeshResult& rResult) {
+    using namespace detail;
+    if (rO.mOutput == OctreeMeshOutput::Castellated ||
+        rO.mConformity == OctreeMeshConformity::Cleaving)
+        return;
+    OctreeSkin& skin = rS.mSkin;
+    const std::size_t nt = skin.mTris.size(), np = skin.mPoints.size();
+    UnionFind<std::int64_t> shells(np);
+    for (const auto& t : skin.mTris) {
+        shells.Unite(t[0], t[1]);
+        shells.Unite(t[0], t[2]);
+    }
+    std::vector<std::size_t> shell(nt);
+    parallel_for_bw(nt, [&](std::size_t t) {
+        std::int64_t at = skin.mTris[t][0];
+        while (shells.Parent(static_cast<std::size_t>(at)) != at)
+            at = shells.Parent(static_cast<std::size_t>(at));
+        shell[t] = static_cast<std::size_t>(at);
+    });
+    if (std::all_of(shell.begin(), shell.end(), [&](std::size_t s) { return s == shell[0]; }))
+        return;
+    // One triangle of each shell first: most have the outside beside it.
+    std::vector<std::uint8_t> buried(np, 1), seen(np, 0);
+    const auto probe = [&](const std::vector<std::size_t>& rOf) {
+        std::vector<Vec3> beside(2 * rOf.size());
+        for (std::size_t k = 0; k < rOf.size(); ++k) {
+            beside[2 * k] = octree_mesh_beside(rS, rOf[k], 1.0);
+            beside[2 * k + 1] = octree_mesh_beside(rS, rOf[k], -1.0);
+        }
+        const std::vector<double> w = fast_windings(rS.mBvh, beside, rO.mWindingBeta);
+        for (std::size_t k = 0; k < w.size(); ++k)
+            if (!(rS.mWindingSign * w[k] > rO.mWindingThreshold))
+                buried[shell[rOf[k / 2]]] = 0;
+    };
+    std::vector<std::size_t> of;
+    for (std::size_t t = 0; t < nt; ++t)
+        if (seen[shell[t]] == 0) {
+            seen[shell[t]] = 1;
+            of.push_back(t);
+        }
+    probe(of);
+    of.clear();
+    for (std::size_t t = 0; t < nt; ++t)
+        if (buried[shell[t]])
+            of.push_back(t);
+    if (of.empty())
+        return;
+    probe(of);
+    // The skin without them, points included.
+    std::vector<std::int64_t> id(np, -1);
+    std::size_t to = 0;
+    for (std::size_t t = 0; t < nt; ++t) {
+        if (buried[shell[t]])
+            continue;
+        for (std::size_t k = 0; k < 3; ++k) {
+            skin.mSoup.mCorners[3 * to + k] = skin.mSoup.mCorners[3 * t + k];
+            id[static_cast<std::size_t>(skin.mTris[t][k])] = 0;
+        }
+        skin.mSoup.mSourceCell[to] = skin.mSoup.mSourceCell[t];
+        skin.mSoup.mVertices[to] = skin.mSoup.mVertices[t];
+        skin.mTris[to++] = skin.mTris[t];
+    }
+    if (to == nt)
+        return;
+    std::size_t left = 0;
+    for (std::size_t p = 0; p < np; ++p) {
+        if (id[p] < 0)
+            continue;
+        id[p] = static_cast<std::int64_t>(left);
+        skin.mPoints[left] = skin.mPoints[p];
+        skin.mSourcePoint[left] = skin.mSourcePoint[p];
+        skin.mNormal[left++] = skin.mNormal[p];
+    }
+    skin.mPoints.resize(left);
+    skin.mSourcePoint.resize(left);
+    skin.mNormal.resize(left);
+    skin.mSoup.mCorners.resize(3 * to);
+    skin.mSoup.mSourceCell.resize(to);
+    skin.mSoup.mVertices.resize(to);
+    skin.mTris.resize(to);
+    for (auto& t : skin.mTris)
+        for (std::int64_t& v : t)
+            v = id[static_cast<std::size_t>(v)];
+    rS.mBvh = build_tri_bvh(skin.mSoup);
+    SurfaceDistanceOptions dopt;
+    dopt.mWatertightCheck = SdfWatertightCheck::Off;
+    rS.mQuery = build_distance_query(skin.mSoup, dopt);
+    octree_mesh_warn(rResult, std::string(kOctreeMeshPrefix) + std::to_string(nt - to) +
+                                  " triangles of the skin lie inside the solid and bound "
+                                  "nothing: they are left out (conformity=\"cleaving\" makes "
+                                  "them an interface)");
+}
+
 // Prepare everything the outputs share, in place (the trees point into the skin).
 void octm_prepare(const Mesh& rMesh, const OctreeMeshOptions& rO, detail::OctreeMeshSetup& rS,
                   OctreeMeshResult& rResult, detail::OctreeMeshClock& rClock) {
@@ -328646,6 +328847,7 @@ void octm_prepare(const Mesh& rMesh, const OctreeMeshOptions& rO, detail::Octree
                                       "the skin is wound inside out (negative volume); its "
                                       "winding numbers are negated");
     }
+    octm_drop_buried_shells(rO, rS, rResult);
     rClock.Lap(rResult, "skin");
 
     // Sizes.
@@ -328921,6 +329123,10 @@ void octm_report_mesh(const OctreeMeshOptions& rO, OctreeMeshResult& rResult) {
         else if (name == "quality:max_dihedral")
             rResult.mMaxDihedral = summary.mMax;
     }
+    // The bound is a statement about this mesh: never one its own angles belie.
+    if (rResult.mMinDihedral < detail::kStuffLeastDihedral ||
+        rResult.mMaxDihedral > detail::kStuffGreatestDihedral)
+        rResult.mGuaranteeApplies = false;
     if (rResult.mNumTetrahedra > 0 && rResult.mMinDihedral < 5.0)
         detail::octree_mesh_warn(rResult, std::string(detail::kOctreeMeshPrefix) +
                                               "the smallest dihedral angle is " +
@@ -330839,7 +331045,11 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
             return std::nullopt;
         return feature_graph(rS.mSkin.mPoints, edges, rO.mCornerAngle);
     };
-    const std::optional<FeatureGraph> graph = features_of(levels > 1 ? 1 : 0);
+    // A shell the cells did not reach bounds nothing: its features stay out too.
+    const bool by_shell = rO.mConformity == OctreeMeshConformity::Cleaving;
+    if (by_shell && levels == 1)
+        shells.mPointShell = octree_mesh_point_shells(rS, octree_mesh_triangle_shells(rS, rO, 2));
+    const std::optional<FeatureGraph> graph = features_of(by_shell ? 1 : 0);
     // The interfaces, each pillowed on both sides (cleaving).
     std::vector<OctmhInterface> interfaces;
     for (std::int32_t level = 2; level <= levels; ++level) {
@@ -331809,6 +332019,24 @@ void octree_mesh_stuffed_lattice(OctreeMeshSetup& rS, const OctreeMeshOptions& r
             octree_mesh_warn(
                 rR, std::string(kOctreeMeshPrefix) + std::to_string(rep.mNumDegenerate) +
                         " stuffed tetrahedra are flat at interface " + std::to_string(level));
+        // Uniform grading promises the paper's bound, which does not speak of a
+        // tetrahedron lying along the skin: one that misses it goes outside. With
+        // both sides kept there is no side to move it to.
+        if (rO.mSkinGrading == OctreeMeshSkinGrading::Uniform && levels == 1 && !rO.mKeepOutside) {
+            std::vector<std::size_t> of;
+            std::vector<std::array<std::int64_t, 4>> inside;
+            for (std::size_t t = 0; t < mesh.mTets.size(); ++t)
+                if (mesh.mMaterial[t] == 1) {
+                    of.push_back(t);
+                    inside.push_back(mesh.mTets[t]);
+                }
+            const std::vector<std::size_t> flat = stuff_flat_on_surface(mesh.mPoints, sign, inside);
+            for (const std::size_t t : flat)
+                mesh.mMaterial[of[t]] = 0;
+            if (!flat.empty())
+                log::debug("{}{} tetrahedra along the skin miss the angle bound and are left out",
+                           kOctreeMeshPrefix, flat.size());
+        }
         // Warped vertices and cut points now lie on this interface.
         on_interface.resize(mesh.mPoints.size(), 1);
         for (std::size_t p = 0; p < nv; ++p)
@@ -331892,27 +332120,28 @@ std::int32_t octree_mesh_material(double W, double Threshold, std::int32_t Level
                                     Levels);
 }
 
+Vec3 octree_mesh_beside(const OctreeMeshSetup& rS, std::size_t Triangle, double Inward) {
+    const Vec3* corner = &rS.mSkin.mSoup.mCorners[3 * Triangle];
+    const Vec3 &a = corner[0], &b = corner[1], &c = corner[2];
+    const Vec3 centroid = vec3_scale(vec3_add(vec3_add(a, b), c), 1.0 / 3.0);
+    const Vec3 n = vec3_cross(vec3_sub(b, a), vec3_sub(c, a));
+    const double edge =
+        std::min({vec3_norm(vec3_sub(b, a)), vec3_norm(vec3_sub(c, b)), vec3_norm(vec3_sub(a, c))});
+    if (!(vec3_norm(n) > 0.0))
+        return centroid;
+    return vec3_sub(centroid,
+                    vec3_scale(vec3_normalize(n), Inward * rS.mWindingSign *
+                                                      std::max(1e-3 * edge, 1e-9 * rS.mDiagonal)));
+}
+
 std::vector<std::int32_t> octree_mesh_triangle_shells(const OctreeMeshSetup& rS,
                                                       const OctreeMeshOptions& rO,
                                                       std::int32_t Levels) {
     const TriangleSoup& soup = rS.mSkin.mSoup;
     const std::size_t nt = soup.NumTriangles();
     std::vector<Vec3> probe(nt);
-    for (std::size_t t = 0; t < nt; ++t) {
-        const Vec3& a = soup.mCorners[3 * t];
-        const Vec3& b = soup.mCorners[3 * t + 1];
-        const Vec3& c = soup.mCorners[3 * t + 2];
-        const Vec3 centroid = vec3_scale(vec3_add(vec3_add(a, b), c), 1.0 / 3.0);
-        const Vec3 n = vec3_cross(vec3_sub(b, a), vec3_sub(c, a));
-        const double edge = std::min(
-            {vec3_norm(vec3_sub(b, a)), vec3_norm(vec3_sub(c, b)), vec3_norm(vec3_sub(a, c))});
-        probe[t] =
-            vec3_norm(n) > 0.0
-                ? vec3_sub(centroid,
-                           vec3_scale(vec3_normalize(n),
-                                      rS.mWindingSign * std::max(1e-3 * edge, 1e-9 * rS.mDiagonal)))
-                : centroid;
-    }
+    for (std::size_t t = 0; t < nt; ++t)
+        probe[t] = octree_mesh_beside(rS, t, 1.0);
     const std::vector<double> w = fast_windings(rS.mBvh, probe, rO.mWindingBeta);
     std::vector<std::int32_t> shell(nt);
     for (std::size_t t = 0; t < nt; ++t)
@@ -331953,8 +332182,11 @@ void octree_mesh_snap_features(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
     std::vector<std::int32_t> shell_of;
     // Per point, the least and the greatest material around it.
     std::vector<std::array<std::int32_t, 2>> around;
+    // A shell the lattice did not reach bounds nothing: its features stay out too.
+    if (rO.mConformity == OctreeMeshConformity::Cleaving)
+        shell_of =
+            octree_mesh_point_shells(rS, octree_mesh_triangle_shells(rS, rO, std::max(levels, 2)));
     if (levels > 1) {
-        shell_of = octree_mesh_point_shells(rS, octree_mesh_triangle_shells(rS, rO, levels));
         around.assign(rTets.mPoints.size(), {std::numeric_limits<std::int32_t>::max(), 0});
         for (std::size_t t = 0; t < rTets.mTets.size(); ++t)
             for (const std::int64_t v : rTets.mTets[t]) {
@@ -331973,8 +332205,8 @@ void octree_mesh_snap_features(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
     for (std::int32_t level = 1; level <= levels; ++level) {
         std::vector<std::array<std::int64_t, 2>> edges;
         for (const OctreeFeatureEdge& e : rS.mFeatures)
-            if (levels == 1 || (shell_of[static_cast<std::size_t>(e.mA)] == level &&
-                                shell_of[static_cast<std::size_t>(e.mB)] == level))
+            if (shell_of.empty() || (shell_of[static_cast<std::size_t>(e.mA)] == level &&
+                                     shell_of[static_cast<std::size_t>(e.mB)] == level))
                 edges.push_back({e.mA, e.mB});
         std::int64_t dropped = 0;
         const FeatureGraph graph = octree_mesh_drop_short_chains(
@@ -338829,7 +339061,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mDistance.mWatertightCheck =
             sdf_watertight_check_from_name(pipe_text(rStep, "WatertightCheck", "warn"));
         const RemeshVolumeMethod how =
-            remesh_volume_method_from_name(pipe_text(rStep, "Method", "stuffing"));
+            remesh_volume_method_from_name(pipe_text(rStep, "Method", "cut"));
         RemeshVolumeResult rv = remesh_volume(mesh, opts, how);
         pipe_push_step(rReport, rStep,
                        {{"NumTets", static_cast<double>(rv.mNumTets)},
@@ -353555,97 +353787,6 @@ Vec3 rvol_crossing(const detail::TriBvh& rBvh, const detail::DistanceQuery& rQue
     return detail::vec3_add(rA, detail::vec3_scale(ab, 0.5 * (lo + hi)));
 }
 
-// The bounds of Labelle and Shewchuk's Table 1 for the default thresholds.
-constexpr double kRvolLeastDihedral = 10.7, kRvolGreatestDihedral = 164.8;
-
-// A tetrahedron whose four vertices were all moved onto the surface keeps no
-// lattice shape, and the paper's bound does not speak of it. It lies along the
-// surface, so either side may take it: those of @p rTets (the inside) whose
-// angles miss the bounds are left out, in order. One that shares two faces
-// with the rest is a flip of the boundary edge between them, refused where the
-// other edge is on the boundary already; one inside the rest (three faces or
-// more) stays. Returns how many were left out.
-std::int64_t rvol_leave_out_flat(const std::vector<Vec3>& rPoints,
-                                 const std::vector<std::int8_t>& rSign,
-                                 std::vector<std::array<std::int64_t, 4>>& rTets) {
-    std::vector<std::size_t> flat;
-    for (std::size_t t = 0; t < rTets.size(); ++t) {
-        const auto& v = rTets[t];
-        if (!std::all_of(v.begin(), v.end(),
-                         [&](std::int64_t V) { return rSign[static_cast<std::size_t>(V)] == 0; }))
-            continue;
-        std::array<Vec3, 4> p{};
-        for (std::size_t k = 0; k < 4; ++k)
-            p[k] = rPoints[static_cast<std::size_t>(v[k])];
-        const auto angles = detail::GeometryUtils::TetDihedralAnglesDeg(p[0], p[1], p[2], p[3]);
-        const auto [lo, hi] = std::minmax_element(angles.begin(), angles.end());
-        if (!(*lo >= kRvolLeastDihedral && *hi <= kRvolGreatestDihedral))
-            flat.push_back(t);
-    }
-    if (flat.empty())
-        return 0;
-    std::vector<std::int64_t> start, at;
-    detail::vertex_cell_csr(rTets, rPoints.size(), start, at);
-    std::vector<std::uint8_t> gone(rTets.size(), 0);
-    // The tetrahedra left that hold both ends of an edge, other than T.
-    const auto around = [&](std::size_t T, std::int64_t A, std::int64_t B, const auto& rVisit) {
-        for (std::int64_t q = start[static_cast<std::size_t>(A)];
-             q < start[static_cast<std::size_t>(A) + 1]; ++q) {
-            const auto t = static_cast<std::size_t>(at[static_cast<std::size_t>(q)]);
-            const auto& v = rTets[t];
-            if (t != T && gone[t] == 0 && std::find(v.begin(), v.end(), B) != v.end())
-                rVisit(v);
-        }
-    };
-    std::int64_t left_out = 0;
-    for (const std::size_t t : flat) {
-        const auto v = rTets[t];
-        // The corners opposite the faces it shares.
-        std::array<std::size_t, 4> shared{};
-        std::size_t n = 0;
-        for (std::size_t k = 0; k < 4; ++k) {
-            const std::int64_t a = v[(k + 1) % 4], b = v[(k + 2) % 4], c = v[(k + 3) % 4];
-            bool found = false;
-            around(t, a, b, [&](const auto& rV) {
-                found = found || std::find(rV.begin(), rV.end(), c) != rV.end();
-            });
-            if (found)
-                shared[n++] = k;
-        }
-        if (n > 2)
-            continue;
-        if (n == 2) {
-            // The edge of both shared faces comes to the boundary: every other
-            // face around it must have a tetrahedron on each side.
-            std::array<std::int64_t, 2> e{};
-            for (std::size_t k = 0, j = 0; k < 4; ++k)
-                if (k != shared[0] && k != shared[1])
-                    e[j++] = v[k];
-            std::vector<std::int64_t> third;
-            around(t, e[0], e[1], [&](const auto& rV) {
-                for (const std::int64_t w : rV)
-                    if (w != e[0] && w != e[1])
-                        third.push_back(w);
-            });
-            std::sort(third.begin(), third.end());
-            std::size_t once = 0;
-            for (std::size_t i = 0; i < third.size(); ++i)
-                once += (i == 0 || third[i - 1] != third[i]) &&
-                        (i + 1 == third.size() || third[i + 1] != third[i]);
-            if (once != 2)
-                continue;
-        }
-        gone[t] = 1;
-        ++left_out;
-    }
-    std::size_t to = 0;
-    for (std::size_t t = 0; t < rTets.size(); ++t)
-        if (gone[t] == 0)
-            rTets[to++] = rTets[t];
-    rTets.resize(to);
-    return left_out;
-}
-
 RvolCells rvol_stuff(const detail::LatticeSpec& rSpec, const detail::TriangleSoup& rSoup,
                      const detail::DistanceQuery& rQuery, const RemeshVolumeOptions& rOptions) {
     // The doubled coordinates of the lattice's 63-bit keys.
@@ -353711,7 +353852,17 @@ RvolCells rvol_stuff(const detail::LatticeSpec& rSpec, const detail::TriangleSou
     for (std::size_t t = 0; t < mesh.mTets.size(); ++t)
         if (mesh.mMaterial[t] == 1)
             out.mTets.push_back(mesh.mTets[t]);
-    out.mNumRejected = rvol_leave_out_flat(mesh.mPoints, sign, out.mTets);
+    // One lying along the surface is left outside where its angles miss the bound.
+    const std::vector<std::size_t> flat =
+        detail::stuff_flat_on_surface(mesh.mPoints, sign, out.mTets);
+    out.mNumRejected = static_cast<std::int64_t>(flat.size());
+    for (std::size_t t = 0, to = 0, next = 0; t < out.mTets.size(); ++t) {
+        if (next < flat.size() && flat[next] == t)
+            ++next;
+        else
+            out.mTets[to++] = out.mTets[t];
+    }
+    out.mTets.resize(out.mTets.size() - flat.size());
     for (const auto& r_t : out.mTets)
         for (const std::int64_t v : r_t)
             id[static_cast<std::size_t>(v)] = 0;
@@ -353759,17 +353910,17 @@ RemeshVolumeMethod remesh_volume_method_from_name(const std::string& rName) {
     if (rName == "cut")
         return RemeshVolumeMethod::Cut;
     throw std::invalid_argument(std::string(kRvolPrefix) + "unknown method '" + rName +
-                                "' (expected 'stuffing' or 'cut')");
+                                "' (expected 'cut' or 'stuffing')");
 }
 
 RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& rOptions) {
-    return remesh_volume(rMesh, rOptions, RemeshVolumeMethod::Stuffing);
+    return remesh_volume(rMesh, rOptions, RemeshVolumeMethod::Cut);
 }
 
 RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& rOptions,
                                  RemeshVolumeMethod Method) {
     if (Method != RemeshVolumeMethod::Stuffing && Method != RemeshVolumeMethod::Cut)
-        throw std::invalid_argument(std::string(kRvolPrefix) + "method must be stuffing or cut");
+        throw std::invalid_argument(std::string(kRvolPrefix) + "method must be cut or stuffing");
     if (!(rOptions.mWarpFraction >= 0.0))
         throw std::invalid_argument(std::string(kRvolPrefix) +
                                     "warp_fraction must not be "
@@ -353779,8 +353930,8 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
         rOptions.mWarpFraction != RemeshVolumeOptions{}.mWarpFraction)
         throw std::invalid_argument(
             std::string(kRvolPrefix) +
-            "warp_fraction only applies to method=\"cut\": isosurface stuffing, the default, warps "
-            "by its own fixed thresholds; pass method=\"cut\" with it, or leave it out");
+            "warp_fraction only applies to method=\"cut\": method=\"stuffing\" warps by its own "
+            "fixed thresholds; leave one of the two out");
 
     const bool is_volume = rvol_has_volume_cells(rMesh);
     const Mesh surface_owner = is_volume ? extract_surface(rMesh) : Mesh{};
@@ -353894,7 +354045,7 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
             warn(std::to_string(result.mNumNonManifoldEdges) +
                  " edges of the boundary are not manifold: parts of the surface touch at the "
                  "scale of the cells; lower cell_size");
-        if (result.mMinDihedral < kRvolLeastDihedral)
+        if (result.mMinDihedral < detail::kStuffLeastDihedral)
             warn("the least dihedral angle is " + std::to_string(result.mMinDihedral) +
                  " degrees, under stuffing's bound of 10.7");
     }

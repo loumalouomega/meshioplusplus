@@ -1162,7 +1162,7 @@ static mxArray *O_mio_tetrahedralize(const mxArray **a) {
     mio_tetrahedralize_report report;
     mio_mesh *out = mio_tetrahedralize(mio_o_mesh(a[0]), &opts, &report);
     if (out == NULL) mio_o_fail("tetrahedralize");
-    const char *names[] = {"mesh",
+    const char* names[] = {"mesh",
                            "num_tetrahedra",
                            "num_points",
                            "num_new_points",
@@ -1176,7 +1176,7 @@ static mxArray *O_mio_tetrahedralize(const mxArray **a) {
                            "backend",
                            "num_boundary_points_added",
                            "boundary_subdivided"};
-    mxArray *v[] = {mio_o_wrap_mesh(out),
+    mxArray* v[] = {mio_o_wrap_mesh(out),
                     mio_o_scalar((double)report.num_tetrahedra),
                     mio_o_scalar((double)report.num_points),
                     mio_o_scalar((double)report.num_new_points),
@@ -1188,9 +1188,8 @@ static mxArray *O_mio_tetrahedralize(const mxArray **a) {
                     mio_o_scalar(report.max_dihedral_deg),
                     mio_o_scalar(report.volume),
                     mio_o_str(report.backend_name != NULL ? report.backend_name
-                              : report.backend == MIO_TETRAHEDRALIZE_BACKEND_NETGEN
-                                  ? "netgen"
-                                  : "octree"),
+                              : report.backend == MIO_TETRAHEDRALIZE_BACKEND_NETGEN ? "netgen"
+                                                                                    : "octree"),
                     mio_o_scalar((double)report.num_boundary_points_added),
                     mio_o_logical(report.boundary_subdivided != 0)};
     return mio_o_struct(14, names, v);

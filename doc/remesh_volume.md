@@ -18,7 +18,7 @@ Both CLIs expose it as a verb:
 
 ```bash
 meshioplusplus remesh-volume part.vtu out.vtu --cell-size 0.5
-meshioplusplus remesh-volume part.vtu out.vtu --resolution 64,64,64 --method cut --warp-fraction 0.2
+meshioplusplus remesh-volume part.vtu out.vtu --resolution 64,64,64 --method stuffing
 ```
 
 ## Why a lattice, not Delaunay / CVD / ODT remeshing
@@ -33,9 +33,9 @@ Implemented from the **published description only** of Labelle & Shewchuk, "Isos
 
 ## The two methods
 
-`method="stuffing"` (the default) is Labelle and Shewchuk's construction, stencils included. `method="cut"` is what this operation did up to v22.0.0, kept bit for bit for callers that need its output. **Breaking:** the default changed after v22.0.0, because the old one could leave non-manifold edges on the boundary and moved it off the surface.
+`method="cut"` (the default) is what this operation has always done, bit for bit. `method="stuffing"` is Labelle and Shewchuk's construction, stencils included. Prefer it for a new model: `cut` can leave non-manifold edges on the boundary and moves it off the surface. It is opt-in so that existing calls keep their mesh.
 
-| | `stuffing` (default) | `cut` |
+| | `stuffing` | `cut` (default) |
 | --- | --- | --- |
 | lattice tetrahedra | the BCC ones, 60° and 90° | 12 per cell, 45°, 60°, 90° and 120° |
 | boundary | closed and manifold; every vertex on the input surface | hole-free, but some edges non-manifold when `warp_fraction > 0` |
@@ -43,6 +43,8 @@ Implemented from the **published description only** of Labelle & Shewchuk, "Isos
 | `warp_fraction` | refused by name: the paper's own two fractions are used | how far a vertex may move, as a fraction of the cell (0.35) |
 
 ## The algorithm
+
+The steps of `stuffing`; `cut` differs in the lattice and in steps 3 and 4, as the table above says.
 
 1. **Lattice.** A body-centered cubic lattice — two interleaved simple cubic lattices, the second offset by half a cell on every axis — over the (padded) bounding box, sized with the vocabulary [`compute_sdf`](/sdf) uses (`resolution` / `cell_size` / `bounds` / `padding` / `padding_relative`). A per-axis `resolution` that would resolve to non-cubic cells is refused by name.
 2. **Sign.** Every lattice vertex is inside, outside or on the surface, by its signed distance. The default sign comes from the nearest triangle, so a shell inside another one must face inwards, which makes it a cavity. One that faces outwards leaves an empty gap between the two, half way to the outer shell; [`tetrahedralize`](/tetrahedralize) meshes such regions together.

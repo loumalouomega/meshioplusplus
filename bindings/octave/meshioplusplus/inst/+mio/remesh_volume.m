@@ -2,12 +2,12 @@ function r = remesh_volume(mesh, varargin)
 %REMESH_VOLUME  Retetrahedralize a volume (or closed surface) by isosurface stuffing.
 %   R = mio.remesh_volume(MESH, ...) -- mio.remesh's volumetric sibling.
 %   Exactly one of 'resolution' / 'cell_size' must be given, sizing a
-%   body-centered cubic (BCC) lattice. 'method' 'stuffing' (the default) warps
-%   the lattice onto the surface and fills the cut cells from the paper's
-%   stencils, so the boundary is closed and manifold; 'cut' gives the output
-%   of v22.0.0 and before, where 'warp_fraction' trades a chance of
-%   non-manifold boundary edges (num_non_manifold_edges) for better boundary
-%   tetrahedra. See doc/remesh_volume.md.
+%   body-centered cubic (BCC) lattice. 'method' 'cut' (the default) warps the
+%   lattice and cuts it, where 'warp_fraction' trades a chance of non-manifold
+%   boundary edges (num_non_manifold_edges) for better boundary tetrahedra;
+%   'stuffing' fills the cut cells from the paper's stencils, so every
+%   dihedral angle lies between 10.7 and 164.8 degrees and the boundary is
+%   closed and manifold. See doc/remesh_volume.md.
 %
 %   Attribution: implemented from the PUBLISHED DESCRIPTION of Labelle &
 %   Shewchuk, "Isosurface Stuffing" (SIGGRAPH 2007) only -- neither the
@@ -27,7 +27,7 @@ function r = remesh_volume(mesh, varargin)
 %     'warp_fraction'     fraction of a vertex's shortest incident edge within
 %                         which it may be warped onto the surface ('cut' only)
 %                         (0.35)
-%     'method'            'stuffing' or 'cut' ('stuffing')
+%     'method'            'cut' or 'stuffing' ('cut')
 %     'sign'              'pseudonormal' or 'winding-number' ('pseudonormal')
 %     'watertight_check'  'off', 'warn' or 'error' ('warn')
 %     'surface_region'    restrict the surface to a named Cell region ('' all)
@@ -41,7 +41,7 @@ function r = remesh_volume(mesh, varargin)
         'padding', 0, 'padding_relative', 0.1, 'max_cells', 20000000, ...
         'max_tets', 20000000, 'warp_fraction', 0.35, 'sign', 'pseudonormal', ...
         'watertight_check', 'warn', 'surface_region', '', 'grid_cell_size', 0, ...
-        'max_winding_work', 2e9, 'method', 'stuffing'}, 'mio.remesh_volume');
+        'max_winding_work', 2e9, 'method', 'cut'}, 'mio.remesh_volume');
     sign = mio.internal.od_code(o.sign, {'unsigned', 'pseudonormal', 'winding-number'}, 'sign');
     check = mio.internal.od_code(o.watertight_check, {'off', 'warn', 'error'}, 'watertight check');
     r = meshioplusplus_mex('mio_remesh_volume', mesh, double(o.resolution), ...

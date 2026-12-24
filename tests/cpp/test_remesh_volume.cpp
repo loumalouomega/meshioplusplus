@@ -363,18 +363,30 @@ TEST(RemeshVolume, RejectsANegativeWarpFraction) {
                  std::invalid_argument);
 }
 
-// The fraction belongs to the cut: given without it, the message says so.
+// The fraction belongs to the cut: given with stuffing, the message says so.
 TEST(RemeshVolume, AWarpFractionNeedsTheCut) {
     RemeshVolumeOptions o = no_check({});
     o.mCellSize = 0.4;
     o.mWarpFraction = 0.3;
     try {
-        (void)remesh_volume(box_surface(1.0), o);
+        (void)remesh_volume(box_surface(1.0), o, RemeshVolumeMethod::Stuffing);
         FAIL() << "warp_fraction was ignored";
     } catch (const std::invalid_argument& rE) {
         EXPECT_NE(std::string(rE.what()).find("method=\"cut\""), std::string::npos) << rE.what();
     }
-    EXPECT_GT(remesh_volume(box_surface(1.0), o, RemeshVolumeMethod::Cut).mNumTets, 0);
+    EXPECT_GT(remesh_volume(box_surface(1.0), o).mNumTets, 0);
+}
+
+// Released behaviour: a call that names no method gets the cut.
+TEST(RemeshVolume, TheDefaultMethodIsTheCut) {
+    RemeshVolumeOptions o = no_check({});
+    o.mCellSize = 0.4;
+    const RemeshVolumeResult def = remesh_volume(box_surface(1.0), o);
+    const RemeshVolumeResult cut = remesh_volume(box_surface(1.0), o, RemeshVolumeMethod::Cut);
+    const RemeshVolumeResult stuffed =
+        remesh_volume(box_surface(1.0), o, RemeshVolumeMethod::Stuffing);
+    EXPECT_EQ(def.mNumTets, cut.mNumTets);
+    EXPECT_NE(def.mNumTets, stuffed.mNumTets);
 }
 
 TEST(RemeshVolume, MethodNames) {
@@ -420,7 +432,7 @@ TEST(RemeshVolume, StuffingKeepsItsBoundsAndAManifoldBoundary) {
             SCOPED_TRACE("shape " + std::to_string(s) + ", cells of " + std::to_string(h));
             RemeshVolumeOptions o = no_check({});
             o.mCellSize = h;
-            const RemeshVolumeResult r = remesh_volume(shapes[s], o);
+            const RemeshVolumeResult r = remesh_volume(shapes[s], o, RemeshVolumeMethod::Stuffing);
             EXPECT_TRUE(r.mWarnings.empty());
             EXPECT_EQ(r.mNumWarpRefused, 0);
             EXPECT_EQ(r.mNumNonManifoldEdges, 0);

@@ -4624,9 +4624,13 @@ TEST(CApi, RemeshVolumeOptsInitDefaultsAndRemeshVolume) {
     // mio_sdf_opts_init's own defaults are honoured for the embedded distance
     // options -- the mio_compute_sdf_opts nesting precedent.
     EXPECT_EQ(opts.distance.sign, MIO_SDF_PSEUDONORMAL);
+    // A caller compiled against v22.0.0 left the field zero: it is the old output.
+    EXPECT_EQ(opts.method, MIO_REMESH_VOLUME_CUT);
+    EXPECT_EQ(MIO_REMESH_VOLUME_CUT, 0);
     opts.cell_size = 0.4;
     opts.distance.watertight_check = MIO_SDF_WATERTIGHT_OFF;
 
+    opts.method = MIO_REMESH_VOLUME_STUFFING;
     mio_remesh_volume_report report;
     mio_mesh* out = mio_remesh_volume_ex(octa, &opts, &report);
     ASSERT_NE(out, nullptr) << mio_last_error();
@@ -4640,7 +4644,7 @@ TEST(CApi, RemeshVolumeOptsInitDefaultsAndRemeshVolume) {
     EXPECT_LT(report.max_dihedral, 165.0);
     mio_mesh_free(out);
 
-    // The old output, warped not at all.
+    // The default method, warped not at all.
     opts.method = MIO_REMESH_VOLUME_CUT;
     opts.warp_fraction = 0.0;
     out = mio_remesh_volume_ex(octa, &opts, &report);

@@ -4819,8 +4819,8 @@
         {
           "name": "Method",
           "kind": "text",
-          "default": "stuffing",
-          "description": "\"stuffing\" (dihedral angles in [10.7, 164.8] degrees, a manifold boundary) or \"cut\" (the output of v22.0.0 and before; WarpFraction is for it alone)."
+          "default": "cut",
+          "description": "\"cut\" (the output of v22.0.0 and before; WarpFraction is for it alone) or \"stuffing\" (dihedral angles in [10.7, 164.8] degrees, a manifold boundary)."
         }
       ],
       "description": "Tetrahedra of a chosen size inside a volume mesh or closed surface, by isosurface stuffing (remesh_volume); counters NumTets, NumVerticesWarped, NumTetsRejected, NumNonManifoldEdges, NumWarpRefused, MinDihedral, MaxDihedral",

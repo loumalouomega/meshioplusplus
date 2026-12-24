@@ -1850,6 +1850,7 @@ program test_fortran_api
         block
             type(mio_mesh) :: rv_out, rv_bad
             integer(int64) :: warped, rejected, nonmanifold
+            real(real64) :: least
             type(mio_surface_quality) :: q
             integer :: rv_st
 
@@ -1866,6 +1867,14 @@ program test_fortran_api
             call check(rejected >= 0_int64, 'remesh_volume reported a rejected-tet count')
             call check(nonmanifold >= 0_int64, 'remesh_volume reported a non-manifold-edge count')
             call check(q%watertight /= 0, 'remesh_volume reported the input as watertight')
+            call rv_out%free()
+
+            rv_out = octa%remesh_volume(cell_size=0.4_real64, watertight_check='off', &
+                                        num_non_manifold_edges=nonmanifold, stat=rv_st, &
+                                        method='stuffing', min_dihedral=least)
+            call check(rv_st == 0, 'remesh_volume by stuffing succeeded')
+            call check(nonmanifold == 0_int64, 'stuffing leaves a manifold boundary')
+            call check(least > 10.7_real64, 'stuffing keeps its angle bound')
 
             ! Neither resolution nor cell_size given is rejected by name.
             rv_bad = octa%remesh_volume(stat=rv_st)

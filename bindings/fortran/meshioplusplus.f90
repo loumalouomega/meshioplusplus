@@ -3250,7 +3250,7 @@ module meshioplusplus
         integer(c_int64_t) :: max_cells = 20000000
         integer(c_int64_t) :: max_tets = 20000000
         real(c_double) :: warp_fraction = 0.35_c_double
-        !> ABI 51: 0 stuffing, 1 cut (the output of v22.0.0 and before).
+        !> ABI 51: 0 cut (the output of v22.0.0 and before), 1 stuffing.
         integer(c_int32_t) :: method = 0
         integer(c_int32_t) :: reserved32 = 0
         integer(c_int64_t) :: reserved(5) = 0
@@ -15839,8 +15839,11 @@ contains
     !> Exactly one of `resolution`/`cell_size` must be given. `warp_fraction`
     !> (default 0.35) trades a small, measured chance of non-manifold
     !> boundary edges (reported in `num_non_manifold_edges`) for
-    !> substantially better boundary tet quality; 0 disables warping. See
-    !> doc/remesh_volume.md for the measured tradeoff.
+    !> substantially better boundary tet quality; 0 disables warping.
+    !> `method='stuffing'` (the default is 'cut') fills the lattice from the
+    !> stencils of Labelle and Shewchuk instead: dihedral angles between 10.7
+    !> and 164.8 degrees and a manifold boundary, without a `warp_fraction`.
+    !> See doc/remesh_volume.md for both.
     function mesh_remesh_volume(self, resolution, cell_size, bounds, padding, &
                                 padding_relative, max_cells, max_tets, warp_fraction, sign, &
                                 watertight_check, num_vertices_warped, num_tets_rejected, &
@@ -15887,10 +15890,10 @@ contains
         if (present(warp_fraction)) opts%warp_fraction = real(warp_fraction, c_double)
         if (present(method)) then
             select case (trim(method))
-            case ('', 'stuffing'); opts%method = 0
-            case ('cut'); opts%method = 1
+            case ('', 'cut'); opts%method = 0
+            case ('stuffing'); opts%method = 1
             case default
-                call handle_failure('remesh_volume', "method must be 'stuffing' or 'cut'", &
+                call handle_failure('remesh_volume', "method must be 'cut' or 'stuffing'", &
                                     stat, errmsg)
                 return
             end select

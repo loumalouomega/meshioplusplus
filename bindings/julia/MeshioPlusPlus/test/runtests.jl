@@ -1526,6 +1526,11 @@ end
     @test r.input_quality.watertight
     close(r.mesh)
 
+    s = remesh_volume(octa; cell_size=0.4, watertight_check=:off, method="stuffing")
+    @test s.num_non_manifold_edges == 0
+    @test s.min_dihedral > 10.7
+    close(s.mesh)
+
     # Neither resolution nor cell_size given is rejected by name.
     @test_throws MeshioError remesh_volume(octa)
 

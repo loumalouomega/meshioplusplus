@@ -170,7 +170,7 @@ static mxArray *O_mio_optimize_volume(const mxArray **a) {
     opts.improve_below = mio_o_double(a[10], "improve_below");
     mio_mesh *out = mio_optimize_volume_ex(mio_o_mesh(a[0]), &opts, &rep);
     if (out == NULL) mio_o_fail("optimize_volume");
-    const char *names[] = {"mesh",
+    const char* names[] = {"mesh",
                            "num_flips",
                            "num_23_flips",
                            "num_32_flips",
@@ -185,7 +185,7 @@ static mxArray *O_mio_optimize_volume(const mxArray **a) {
                            "min_dihedral_after",
                            "num_inserted",
                            "num_reconnected"};
-    mxArray *values[] = {mio_o_wrap_mesh(out),
+    mxArray* values[] = {mio_o_wrap_mesh(out),
                          mio_o_scalar((double)rep.num_flips),
                          mio_o_scalar((double)rep.num_23_flips),
                          mio_o_scalar((double)rep.num_32_flips),
@@ -248,7 +248,7 @@ static mxArray *O_mio_adapt_volume(const mxArray **a) {
     opts.improve_below = mio_o_double(a[19], "improve_below");
     mio_mesh *out = mio_adapt_volume(mio_o_mesh(a[0]), &opts, &rep);
     if (out == NULL) mio_o_fail("adapt_volume");
-    const char *names[] = {"mesh",
+    const char* names[] = {"mesh",
                            "num_tets_before",
                            "num_tets_after",
                            "num_points_before",
@@ -283,7 +283,7 @@ static mxArray *O_mio_adapt_volume(const mxArray **a) {
                            "volume_after",
                            "num_inserted",
                            "num_reconnected"};
-    mxArray *values[] = {mio_o_wrap_mesh(out),
+    mxArray* values[] = {mio_o_wrap_mesh(out),
                          mio_o_scalar((double)rep.num_tets_before),
                          mio_o_scalar((double)rep.num_tets_after),
                          mio_o_scalar((double)rep.num_points_before),
@@ -325,7 +325,7 @@ static mxArray *O_mio_adapt_volume(const mxArray **a) {
  * max_normal_deviation, size_array, sizing, max_iterations, hausd_relative,
  * preserve_boundary, preserve_features, collapse, split, swap, smooth). */
 // NOLINTNEXTLINE(misc-use-anonymous-namespace,readability-identifier-naming): a C source
-static mxArray *O_mio_adapt_surface(const mxArray **a) {
+static mxArray* O_mio_adapt_surface(const mxArray** a) {
     mio_adapt_surface_opts opts;
     mio_adapt_surface_report rep;
     mio_adapt_surface_opts_init(&opts);
@@ -338,11 +338,12 @@ static mxArray *O_mio_adapt_surface(const mxArray **a) {
     opts.corner_angle = mio_o_double(a[7], "corner_angle");
     opts.max_normal_deviation = mio_o_double(a[8], "max_normal_deviation");
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
-    const char *size_name = mio_o_string(a[9], "size_array");
-    if (size_name[0] != '\0') opts.size_array = size_name;
+    const char* size_name = mio_o_string(a[9], "size_array");
+    if (size_name[0] != '\0')
+        opts.size_array = size_name;
     {
         // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
-        const char *m = mio_o_string(a[10], "sizing");
+        const char* m = mio_o_string(a[10], "sizing");
         if (strcmp(m, "geometry") == 0)
             // NOLINTNEXTLINE(bugprone-branch-clone): one name per line
             opts.sizing = MIO_ADAPT_SURFACE_SIZING_GEOMETRY;
@@ -350,7 +351,8 @@ static mxArray *O_mio_adapt_surface(const mxArray **a) {
             opts.sizing = MIO_ADAPT_SURFACE_SIZING_INPUT;
         else
             // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
-            mio_o_error("adapt_surface", "meshio++: adapt_surface: sizing must be \"geometry\" or \"input\"");
+            mio_o_error("adapt_surface",
+                        "meshio++: adapt_surface: sizing must be \"geometry\" or \"input\"");
     }
     opts.max_iterations = mio_o_int(a[11], "max_iterations");
     opts.hausd_relative = mio_o_bool(a[12], "hausd_relative");
@@ -360,9 +362,10 @@ static mxArray *O_mio_adapt_surface(const mxArray **a) {
     opts.split = mio_o_bool(a[16], "split");
     opts.swap = mio_o_bool(a[17], "swap");
     opts.smooth = mio_o_bool(a[18], "smooth");
-    mio_mesh *out = mio_adapt_surface(mio_o_mesh(a[0]), &opts, &rep);
-    if (out == NULL) mio_o_fail("adapt_surface");
-    const char *names[] = {"mesh",
+    mio_mesh* out = mio_adapt_surface(mio_o_mesh(a[0]), &opts, &rep);
+    if (out == NULL)
+        mio_o_fail("adapt_surface");
+    const char* names[] = {"mesh",
                            "num_triangles_before",
                            "num_triangles_after",
                            "num_points_before",
@@ -398,7 +401,7 @@ static mxArray *O_mio_adapt_surface(const mxArray **a) {
                            "hausd",
                            "area_before",
                            "area_after"};
-    mxArray *values[] = {mio_o_wrap_mesh(out),
+    mxArray* values[] = {mio_o_wrap_mesh(out),
                          mio_o_scalar((double)rep.num_triangles_before),
                          mio_o_scalar((double)rep.num_triangles_after),
                          mio_o_scalar((double)rep.num_points_before),
@@ -1011,7 +1014,7 @@ static mxArray *O_mio_isosurface(const mxArray **a) {
     if (n < 1) mio_o_error("isosurface", "at least one isovalue is required");
     {
         // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
-        const char *m = mio_o_string(a[5], "method");
+        const char* m = mio_o_string(a[5], "method");
         if (strcmp(m, "tetra") == 0)
             // NOLINTNEXTLINE(bugprone-branch-clone): one name per line
             how = MIO_ISOSURFACE_TETRA;
@@ -1021,10 +1024,9 @@ static mxArray *O_mio_isosurface(const mxArray **a) {
             // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
             mio_o_error("isosurface", "meshio++: isosurface: method must be \"tetra\" or \"dual\"");
     }
-    mio_mesh *out = mio_isosurface_ex(mio_o_mesh(a[0]), mio_o_string(a[1], "array"), v, (int)n,
-                                      mio_o_int(a[3], "component"),
-                                      mio_o_bool(a[4], "record_parent_ids"), how,
-                                      mio_o_string(a[6], "gradient"));
+    mio_mesh* out = mio_isosurface_ex(
+        mio_o_mesh(a[0]), mio_o_string(a[1], "array"), v, (int)n, mio_o_int(a[3], "component"),
+        mio_o_bool(a[4], "record_parent_ids"), how, mio_o_string(a[6], "gradient"));
     if (out == NULL) mio_o_fail("isosurface");
     return mio_o_wrap_mesh(out);
 }
@@ -2988,21 +2990,12 @@ static mxArray *O_mio_delaunay_2d(const mxArray **a) {
     opts.alpha = mio_o_double(a[3], "alpha");
     opts.constraints = mio_o_bool(a[4], "constraints");
     opts.max_points = mio_o_int64(a[5], "max_points");
-    mio_mesh *out = mio_delaunay_2d_ex(mio_o_mesh(a[0]), &opts, &rep);
+    mio_mesh* out = mio_delaunay_2d_ex(mio_o_mesh(a[0]), &opts, &rep);
     if (out == NULL) mio_o_fail("delaunay_2d");
-    const char *names[] = {"mesh",
-                           "num_triangles",
-                           "num_duplicates",
-                           "num_boundary",
-                           "num_trimmed",
-                           "num_unused",
-                           "num_constraint_edges",
-                           "num_added",
-                           "num_forced",
-                           "num_unresolved",
-                           "least_angle",
-                           "longest_edge"};
-    mxArray *values[] = {mio_o_wrap_mesh(out),
+    const char* names[] = {"mesh",        "num_triangles",  "num_duplicates",       "num_boundary",
+                           "num_trimmed", "num_unused",     "num_constraint_edges", "num_added",
+                           "num_forced",  "num_unresolved", "least_angle",          "longest_edge"};
+    mxArray* values[] = {mio_o_wrap_mesh(out),
                          mio_o_scalar((double)rep.num_triangles),
                          mio_o_scalar((double)rep.num_duplicates),
                          mio_o_scalar((double)rep.num_boundary),
@@ -3018,11 +3011,12 @@ static mxArray *O_mio_delaunay_2d(const mxArray **a) {
 }
 
 // NOLINTNEXTLINE(misc-use-anonymous-namespace,readability-identifier-naming): a C source
-static mxArray *O_mio_delaunay_3d(const mxArray **a) {
+static mxArray* O_mio_delaunay_3d(const mxArray** a) {
     mio_delaunay_3d_report rep;
-    mio_mesh *out = mio_delaunay_3d(mio_o_mesh(a[0]), mio_o_double(a[1], "alpha"), &rep);
-    if (out == NULL) mio_o_fail("delaunay_3d");
-    const char *names[] = {"mesh",
+    mio_mesh* out = mio_delaunay_3d(mio_o_mesh(a[0]), mio_o_double(a[1], "alpha"), &rep);
+    if (out == NULL)
+        mio_o_fail("delaunay_3d");
+    const char* names[] = {"mesh",
                            "num_tetrahedra",
                            "num_duplicates",
                            "num_trimmed",
@@ -3032,7 +3026,7 @@ static mxArray *O_mio_delaunay_3d(const mxArray **a) {
                            "num_open_edges",
                            "num_non_manifold_edges",
                            "volume"};
-    mxArray *values[] = {mio_o_wrap_mesh(out),
+    mxArray* values[] = {mio_o_wrap_mesh(out),
                          mio_o_scalar((double)rep.num_tetrahedra),
                          mio_o_scalar((double)rep.num_duplicates),
                          mio_o_scalar((double)rep.num_trimmed),
