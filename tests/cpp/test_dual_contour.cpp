@@ -36,6 +36,7 @@
 
 // Project includes
 #include "meshioplusplus/detail/face_mesh.hpp"
+#include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/operations/convert_cells.hpp"
 #include "meshioplusplus/operations/find_intersections.hpp"
 #include "meshioplusplus/operations/isosurface.hpp"
@@ -493,8 +494,9 @@ TEST(IsosurfaceDual, CarriesDataAndProvenance) {
             for (std::size_t c = 0; c < s.Cells(b).NumCells(); ++c) {
                 levels.insert(s.CellData("iso:index", b).As<std::int64_t>()[c]);
                 const std::int64_t parent = s.CellData("iso:parent_cell", b).As<std::int64_t>()[c];
-                EXPECT_EQ(s.CellData("id", b).As<std::int32_t>()[c],
-                          mesh->CellData("id", 0).As<std::int32_t>()[parent]);
+                EXPECT_EQ(
+                    detail::read_int(s.CellData("id", b), c),
+                    detail::read_int(mesh->CellData("id", 0), static_cast<std::size_t>(parent)));
             }
         EXPECT_EQ(levels, (std::set<std::int64_t>{0, 1}));
     }

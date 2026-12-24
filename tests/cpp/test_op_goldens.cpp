@@ -332,15 +332,23 @@ std::uint64_t og_remesh_metrics() {
     return d.Value();
 }
 
-std::uint64_t og_remesh_volume() {
+std::uint64_t og_remesh_volume_by(mio::RemeshVolumeMethod Method) {
     mio::RemeshVolumeOptions o;
     o.mCellSize = 0.15;
-    auto r = mio::remesh_volume(og_surface(), o);
+    auto r = mio::remesh_volume(og_surface(), o, Method);
     MeshDigest d;
     d.Of(r.mMesh);
     d.U64(static_cast<std::uint64_t>(r.mNumVerticesWarped));
     d.U64(static_cast<std::uint64_t>(r.mNumTetsRejected));
     return d.Value();
+}
+
+std::uint64_t og_remesh_volume() {
+    return og_remesh_volume_by(mio::RemeshVolumeMethod::Stuffing);
+}
+
+std::uint64_t og_remesh_volume_cut() {
+    return og_remesh_volume_by(mio::RemeshVolumeMethod::Cut);
 }
 
 std::uint64_t og_sample_distance() {
@@ -697,8 +705,12 @@ const OgCase kOgCases[] = {
     {"undo_green", og_undo_green, 0x994d7afcbc6f56d9ull},
     {"hessian", og_hessian, 0x68a9b378a927d1b3ull},
     {"remesh", og_remesh, 0x79378985b87aac45ull},
-    {"remesh_metrics", og_remesh_metrics, 0x8e4ec97dbb94abbfull},
-    {"remesh_volume", og_remesh_volume, 0x7494ff7f3f992c87ull},
+    // Re-recorded for the quadric metric's vertices, which a nearly flat cluster
+    // no longer sends off the surface; the anisotropic ones are as they were.
+    {"remesh_metrics", og_remesh_metrics, 0xb5ba09360c2aa5a7ull},
+    // The stuffing of ABI 51; `cut` is the operation as it was before, bit for bit.
+    {"remesh_volume", og_remesh_volume, 0xe9d9e84b5ea94835ull},
+    {"remesh_volume cut", og_remesh_volume_cut, 0x7494ff7f3f992c87ull},
     {"sample_distance", og_sample_distance, 0x95506a1b94a08374ull},
     {"distance_to_surface", og_distance_to_surface, 0xd6ade37c6fb97ec8ull},
     {"isosurface", og_isosurface, 0x43e8aaa22e1a29f8ull},

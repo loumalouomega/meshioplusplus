@@ -31,6 +31,7 @@
 
 #include <gtest/gtest.h>
 
+#include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/operations/hull.hpp"
 #include "../../src/cpp/src/detail/predicates.hpp"
 #include "mesh_fixtures.hpp"
@@ -450,8 +451,8 @@ TEST(Delaunay2dOptions, RefinesToTheAngleAndTheSize) {
     ASSERT_EQ(r.mMesh.NumPoints(), pts.size() + static_cast<std::size_t>(r.mNumAdded));
     for (std::size_t i = 0; i < r.mMesh.NumPoints(); ++i) {
         EXPECT_NEAR(p[3 * i + 2], 2.0 * p[3 * i] - p[3 * i + 1] + 3.0, 1e-12);
-        EXPECT_NEAR(r.mMesh.PointData("f").As<float>()[i], p[3 * i], 1e-6);
-        EXPECT_EQ(r.mMesh.PointData("id").As<std::int32_t>()[i], 7);
+        EXPECT_NEAR(detail::read_double(r.mMesh.PointData("f"), i), p[3 * i], 1e-6);
+        EXPECT_EQ(detail::read_int(r.mMesh.PointData("id"), i), 7);
     }
     // The input's points come first, as they were.
     for (std::size_t i = 0; i < pts.size(); ++i)
