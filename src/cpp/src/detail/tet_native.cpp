@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numbers>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -36,8 +37,7 @@
 #include "meshioplusplus/operations/optimize_volume.hpp"
 #include "meshioplusplus/progress.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -124,7 +124,7 @@ private:
         const Vec3 centre = At({rLo[0] + half, rLo[1] + half, rLo[2] + half});
         // Only sources that can have the least size somewhere in the leaf go
         // on to its children.
-        const double reach = edge * 0.5 * std::sqrt(3.0);
+        const double reach = edge * 0.5 * std::numbers::sqrt3;
         double size = mOptions.mMaxSize > 0.0 ? mOptions.mMaxSize : 1e300;
         std::vector<double> here(rNear.size());
         for (std::size_t i = 0; i < rNear.size(); ++i) {
@@ -278,8 +278,8 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
         std::string trouble;
         try {
             made.Finish(!tet_native_keep);
-        } catch (const std::runtime_error& rErr) {
-            trouble = rErr.what();  // points left whose rounding turns a cell over
+        } catch (const std::runtime_error& error) {
+            trouble = error.what();  // points left whose rounding turns a cell over
         }
         stuck.insert(stuck.end(), made.Stuck().begin(), made.Stuck().end());
         const std::int64_t left = made.GetCounts().mPointsLeft;
@@ -328,5 +328,4 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

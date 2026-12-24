@@ -884,12 +884,12 @@ std::int64_t rvol_leave_out_flat(const std::vector<Vec3>& rPoints,
 RvolCells rvol_stuff(const detail::LatticeSpec& rSpec, const detail::TriangleSoup& rSoup,
                      const detail::DistanceQuery& rQuery, const RemeshVolumeOptions& rOptions) {
     // The doubled coordinates of the lattice's 63-bit keys.
-    constexpr std::int64_t kMaxCellsPerAxis = std::int64_t{1} << 20;
+    constexpr std::int64_t max_cells_per_axis = std::int64_t{1} << 20;
     for (const std::int64_t n : rSpec.mDims)
-        if (n > kMaxCellsPerAxis)
+        if (n > max_cells_per_axis)
             throw std::invalid_argument(std::string(kRvolPrefix) + "the lattice has " +
                                         std::to_string(n) + " cells along one axis, more than " +
-                                        std::to_string(kMaxCellsPerAxis) +
+                                        std::to_string(max_cells_per_axis) +
                                         "; raise cell_size or use method=\"cut\"");
     detail::BccLattice lattice =
         detail::bcc_octree_lattice(detail::linear_octree_roots(rSpec.mDims, 0), 0);

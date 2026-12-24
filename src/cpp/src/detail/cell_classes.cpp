@@ -29,8 +29,7 @@
 // Project includes (private, not installed)
 #include "cell_classes.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -46,12 +45,16 @@ CellClasses read_cell_classes(const Mesh& rMesh, const std::vector<std::string>&
     const std::vector<std::int64_t> bases = block_bases(rMesh);
     const std::size_t total = static_cast<std::size_t>(total_cells(bases));
 
+    const auto quoted = [&](const std::string& rName) {
+        std::string text = rPrefix;
+        text.append("material array '").append(rName).append("'");
+        return text;
+    };
     // Material arrays: the caller's, or the known names present.
     if (!rMaterialArrays.empty()) {
         for (const std::string& name : rMaterialArrays)
             if (!rMesh.HasCellData(name))
-                throw std::invalid_argument(rPrefix + "material array '" + name +
-                                            "' is not a cell_data array");
+                throw std::invalid_argument(quoted(name) + " is not a cell_data array");
         out.mMaterialNames = rMaterialArrays;
     } else {
         for (const char* name : kCellcMaterials)
@@ -60,14 +63,12 @@ CellClasses read_cell_classes(const Mesh& rMesh, const std::vector<std::string>&
     }
     for (const std::string& name : out.mMaterialNames) {
         if (rMesh.CellDataNumBlocks(name) != rMesh.NumCellBlocks())
-            throw std::invalid_argument(rPrefix + "material array '" + name +
-                                        "' does not have one entry per block");
+            throw std::invalid_argument(quoted(name) + " does not have one entry per block");
         for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
             const NDArray& a = rMesh.CellData(name, b);
             if (is_float_dtype(a.Dtype()) || rows(a) != rMesh.Cells(b).NumCells() ||
                 (a.Size() != rows(a)))
-                throw std::invalid_argument(rPrefix + "material array '" + name +
-                                            "' must be one integer per cell");
+                throw std::invalid_argument(quoted(name) + " must be one integer per cell");
         }
     }
 
@@ -88,6 +89,7 @@ CellClasses read_cell_classes(const Mesh& rMesh, const std::vector<std::string>&
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const std::size_t nc = rMesh.Cells(b).NumCells();
         std::vector<const NDArray*> mats;
+        mats.reserve(out.mMaterialNames.size());
         for (const std::string& name : out.mMaterialNames)
             mats.push_back(&rMesh.CellData(name, b));
         for (std::size_t c = 0; c < nc; ++c) {
@@ -97,6 +99,7 @@ CellClasses read_cell_classes(const Mesh& rMesh, const std::vector<std::string>&
                 key.push_back(r);
             key.push_back(-1);
             std::vector<std::int64_t> values;
+            values.reserve(mats.size());
             for (const NDArray* a : mats)
                 values.push_back(read_int(*a, c));
             key.insert(key.end(), values.begin(), values.end());
@@ -124,5 +127,4 @@ CellClasses read_cell_classes(const Mesh& rMesh, const std::vector<std::string>&
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

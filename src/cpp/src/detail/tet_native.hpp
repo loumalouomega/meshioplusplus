@@ -44,8 +44,7 @@
 // Project includes (private, not installed)
 #include "tet_plc.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 struct TetNativeOptions {
     double mMaxSize = 0.0;  ///< the largest edge asked for; 0: none
@@ -79,5 +78,4 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
                                 const std::vector<std::array<std::int64_t, 3>>& rTriangles,
                                 const TetNativeOptions& rOptions);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

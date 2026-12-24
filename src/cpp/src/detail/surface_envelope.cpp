@@ -35,8 +35,7 @@
 #include "surface_envelope.hpp"
 #include "tet_remesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -253,5 +252,4 @@ double SurfaceEnvelope::Deviation(
         .mDistance;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

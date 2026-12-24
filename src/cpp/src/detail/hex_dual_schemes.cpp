@@ -467,10 +467,10 @@ void hds_mark_concave_vert(const HdsGrid& rG, const std::vector<std::int32_t>& r
             ori = ori > 12 ? ori - 3 : ori;
             info.mCuts[ori] = cut;
         }
-        constexpr std::array<HexTransition, 4> kCentre{
+        constexpr std::array<HexTransition, 4> centre{
             HexTransition::VertCenter, HexTransition::VertCenterWeak1,
             HexTransition::VertCenterWeak2, HexTransition::VertCenterWeak3};
-        info.mType = kCentre[num_cuts];
+        info.mType = centre[num_cuts];
         info.mKind = HdsKind::CornS;
         for (std::int32_t t : rT)
             info.mOrientations.push_back(rDir[static_cast<std::size_t>(t)]);

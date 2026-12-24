@@ -81,8 +81,7 @@
 // Project includes (private, not installed)
 #include "expansion.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 class TetPlc {
 public:
@@ -173,8 +172,8 @@ private:
 
     // A point on the segment between two input points, at `mT` of the way.
     struct EdgePoint {
-        Vertex mA, mB;
-        double mT;
+        Vertex mA = 0, mB = 0;
+        double mT = 0.0;
         std::array<Expansion, 3> mX;
     };
     struct Segment {
@@ -314,5 +313,4 @@ private:
     Counts mCounts;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

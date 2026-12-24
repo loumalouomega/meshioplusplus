@@ -67,8 +67,7 @@
 // Project includes
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// An order to insert points in: the rounds of BRIO, the last holding about
 /// half of the points, each along a Hilbert curve; ties by index.
@@ -215,5 +214,4 @@ private:
     void FillHole(Vertex V);
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

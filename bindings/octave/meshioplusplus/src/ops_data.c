@@ -883,12 +883,15 @@ static mxArray *O_mio_remesh_volume(const mxArray **a) {
     opts.distance.max_winding_work = mio_o_double(a[13], "max_winding_work");
 
     {
+        // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
         const char *m = mio_o_string(a[14], "method");
         if (strcmp(m, "stuffing") == 0)
+            // NOLINTNEXTLINE(bugprone-branch-clone): one name per line
             opts.method = MIO_REMESH_VOLUME_STUFFING;
         else if (strcmp(m, "cut") == 0)
             opts.method = MIO_REMESH_VOLUME_CUT;
         else
+            // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
             mio_o_error("remesh_volume", "meshio++: remesh_volume: method must be \"stuffing\" or \"cut\"");
     }
     mio_mesh *out = mio_remesh_volume_ex(mio_o_mesh(a[0]), &opts, &report);

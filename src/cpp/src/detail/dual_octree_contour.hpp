@@ -47,8 +47,7 @@
 #include "dual_contour.hpp"
 #include "linear_octree.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The leaves of an octree as polyhedra that meet face to face.
 struct OctreeComplex {
@@ -84,5 +83,4 @@ OctreeContour dual_octree_contour(const LinearOctree& rTree, const OctreeComplex
                                   const std::vector<Vec3>* pGradients = nullptr,
                                   double Rank = 0.02);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

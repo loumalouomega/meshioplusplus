@@ -33,8 +33,7 @@
 #include "geometry_utils.hpp"
 #include "predicates.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -103,8 +102,8 @@ std::vector<std::int64_t> dt3d_order(const std::vector<Vec3>& rPoints) {
             lo[k] = std::min(lo[k], p[k]);
             hi[k] = std::max(hi[k], p[k]);
         }
-    constexpr int kBits = 20;
-    constexpr double kCells = static_cast<double>((1u << kBits) - 1);
+    constexpr int curve_bits = 20;
+    constexpr double curve_cells = static_cast<double>((1u << curve_bits) - 1);
     const double extent = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
     // The first round keeps a few dozen points.
     int rounds = 0;
@@ -127,14 +126,14 @@ std::vector<std::int64_t> dt3d_order(const std::vector<Vec3>& rPoints) {
         std::uint32_t q[3] = {0, 0, 0};
         if (extent > 0.0)
             for (std::size_t k = 0; k < 3; ++k)
-                q[k] = static_cast<std::uint32_t>((rPoints[i][k] - lo[k]) / extent * kCells);
+                q[k] = static_cast<std::uint32_t>((rPoints[i][k] - lo[k]) / extent * curve_cells);
         std::uint64_t h = dt3d_mix(i);
         std::int32_t round = 0;
         while (round < rounds && (h & 1) != 0) {
             ++round;
             h >>= 1;
         }
-        keys[i] = {round, sfc_hilbert_key(q, kBits), static_cast<std::int64_t>(i)};
+        keys[i] = {round, sfc_hilbert_key(q, curve_bits), static_cast<std::int64_t>(i)};
     }
     std::sort(keys.begin(), keys.end());
     std::vector<std::int64_t> order(n);
@@ -182,7 +181,7 @@ bool Dt3d::Conflicts(Cell C, const Vec3& rP) const {
 }
 
 Dt3d::Cell Dt3d::NewCell(const Tet& rVertices) {
-    Cell c;
+    Cell c = 0;
     if (!mFreeSlots.empty()) {
         c = mFreeSlots.back();
         mFreeSlots.pop_back();
@@ -531,5 +530,4 @@ std::vector<std::array<std::int64_t, 4>> Dt3d::CanonicalTets() const {
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

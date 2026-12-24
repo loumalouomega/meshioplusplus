@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
 #include <utility>
 
 // Project includes (private, not installed)
@@ -27,19 +28,18 @@
 #include "surface_classify.hpp"
 #include "union_find.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
     SurfaceClassification out;
-    const std::vector<Vec3>& rPoints = rInput.mPoints;
-    const std::vector<std::array<std::int64_t, 3>>& rFaces = rInput.mFaces;
-    const std::size_t n = rPoints.size(), nf = rFaces.size();
+    const std::vector<Vec3>& points = rInput.mPoints;
+    const std::vector<std::array<std::int64_t, 3>>& faces = rInput.mFaces;
+    const std::size_t n = points.size(), nf = faces.size();
     std::vector<Vec3> normal(nf);
     for (std::size_t f = 0; f < nf; ++f) {
-        const Vec3& a = rPoints[static_cast<std::size_t>(rFaces[f][0])];
-        const Vec3& b = rPoints[static_cast<std::size_t>(rFaces[f][1])];
-        const Vec3& c = rPoints[static_cast<std::size_t>(rFaces[f][2])];
+        const Vec3& a = points[static_cast<std::size_t>(faces[f][0])];
+        const Vec3& b = points[static_cast<std::size_t>(faces[f][1])];
+        const Vec3& c = points[static_cast<std::size_t>(faces[f][2])];
         normal[f] = vec3_normalize(vec3_cross(vec3_sub(b, a), vec3_sub(c, a)));
     }
 
@@ -52,14 +52,14 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
     erecs.reserve(nf * 3);
     for (std::size_t f = 0; f < nf; ++f)
         for (int e = 0; e < 3; ++e)
-            erecs.push_back({edge_key64(rFaces[f][static_cast<std::size_t>(e)],
-                                        rFaces[f][static_cast<std::size_t>((e + 1) % 3)]),
+            erecs.push_back({edge_key64(faces[f][static_cast<std::size_t>(e)],
+                                        faces[f][static_cast<std::size_t>((e + 1) % 3)]),
                              static_cast<std::int64_t>(f)});
     std::sort(erecs.begin(), erecs.end(), [](const EdgeRec& rA, const EdgeRec& rB) {
         return rA.mKey != rB.mKey ? rA.mKey < rB.mKey : rA.mFace < rB.mFace;
     });
 
-    const double cos_feature = std::cos(rInput.mFeatureAngleDeg * 3.14159265358979323846 / 180.0);
+    const double cos_feature = std::cos(rInput.mFeatureAngleDeg * std::numbers::pi / 180.0);
 
     // A thin face takes the normal of a thicker one. Edges without a fold are
     // joined first, so a thin triangle of a flat cap stays with the cap, then
@@ -71,7 +71,7 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
             std::array<Vec3, 3> p{};
             double longest = 0.0;
             for (std::size_t k = 0; k < 3; ++k)
-                p[k] = rPoints[static_cast<std::size_t>(rFaces[f][k])];
+                p[k] = points[static_cast<std::size_t>(faces[f][k])];
             for (std::size_t k = 0; k < 3; ++k)
                 longest = std::max(longest, vec3_norm(vec3_sub(p[(k + 1) % 3], p[k])));
             const double twice = vec3_norm(vec3_cross(vec3_sub(p[1], p[0]), vec3_sub(p[2], p[0])));
@@ -96,7 +96,7 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
             const bool folded = !(vec3_dot(normal[static_cast<std::size_t>(a)],
                                            normal[static_cast<std::size_t>(b)]) >= cos_feature);
             joins.push_back(
-                {folded, vec3_norm(vec3_sub(rPoints[hi], rPoints[lo])), erecs[i].mKey, a, b});
+                {folded, vec3_norm(vec3_sub(points[hi], points[lo])), erecs[i].mKey, a, b});
         }
         std::sort(joins.begin(), joins.end(), [](const Join& rA, const Join& rB) {
             if (rA.mFold != rB.mFold)
@@ -166,8 +166,8 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
         for (const auto& [key, held] : ridges)
             length[root(key)] +=
                 held ? rInput.mLeastFeature
-                     : vec3_norm(vec3_sub(rPoints[static_cast<std::size_t>(key & 0xFFFFFFFFull)],
-                                          rPoints[static_cast<std::size_t>(key >> 32)]));
+                     : vec3_norm(vec3_sub(points[static_cast<std::size_t>(key & 0xFFFFFFFFull)],
+                                          points[static_cast<std::size_t>(key >> 32)]));
         for (const auto& [key, held] : ridges)
             if (length[root(key)] < rInput.mLeastFeature)
                 dropped.push_back(key);
@@ -211,7 +211,7 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
     std::vector<std::int32_t> first_patch(n, -1);
     std::vector<std::uint8_t> multi_patch(n, 0);
     for (std::size_t f = 0; f < nf; ++f)
-        for (const std::int64_t v : rFaces[f]) {
+        for (const std::int64_t v : faces[f]) {
             std::int32_t& fp = first_patch[static_cast<std::size_t>(v)];
             if (fp < 0)
                 fp = patch[f];
@@ -221,7 +221,7 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
 
     // The ridge graph: corners and chains, then extra corners where two
     // ridges separating different patches meet at a degree-2 vertex.
-    const FeatureGraph graph = feature_graph(rPoints, ridge_edges, rInput.mCornerAngleDeg);
+    const FeatureGraph graph = feature_graph(points, ridge_edges, rInput.mCornerAngleDeg);
     std::vector<std::uint8_t> corner(n, 0);
     for (const std::int64_t c : graph.mCorners)
         corner[static_cast<std::size_t>(c)] = 1;
@@ -273,7 +273,7 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
             const std::int32_t id = static_cast<std::int32_t>(out.mChains.size());
             double arc = 0.0;
             for (std::size_t k = start; k <= i; ++k) {
-                const Vec3 p = rPoints[static_cast<std::size_t>(chain[k])];
+                const Vec3 p = points[static_cast<std::size_t>(chain[k])];
                 if (k > start)
                     arc += vec3_norm(vec3_sub(p, rc.mPoints.back()));
                 rc.mPoints.push_back(p);
@@ -300,5 +300,4 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

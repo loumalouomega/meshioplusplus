@@ -558,7 +558,7 @@ TetMeshRegionResult em_delmesher(const std::string& rExe, const TetMeshRegionReq
     em_write_off(dir.File("in.off"), rRequest.mPoints, rRequest.mTriangles);
     std::vector<std::string> argv = {rExe, "-z"};
     if (rRequest.mOptimizeSteps > 0)
-        argv.push_back("-d");
+        argv.emplace_back("-d");
     argv.push_back(dir.File("in.off"));
     em_run("delmesher", argv, dir);
     std::string out = dir.File("enrichedCDT_mesh.tet");

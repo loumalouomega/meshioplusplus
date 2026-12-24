@@ -47,8 +47,7 @@
 #include "meshioplusplus/detail/spatial_hash.hpp"
 #include "meshioplusplus/detail/surface_distance.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Three corners of a face.
 using FaceCorners = std::array<Vec3, 3>;
@@ -120,5 +119,4 @@ private:
     mutable std::vector<Sample> mScratch;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -25,8 +25,7 @@
 #include "jacobi_eigen.hpp"
 #include "quadric_minimiser.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 QuadricMinimum quadric_minimise(std::array<double, 9> A, const Vec3& rB, const Vec3& rFrom,
                                 double Rank, double MaxStep) {
@@ -58,5 +57,4 @@ QuadricMinimum quadric_minimise(std::array<double, 9> A, const Vec3& rB, const V
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

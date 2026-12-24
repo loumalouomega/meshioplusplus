@@ -68,7 +68,9 @@ extern SEXP R_mio_geodesic_distance(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_parameterize(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_convert_coordinates(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_convex_hull(SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): a C source
 extern SEXP R_mio_delaunay_2d(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): a C source
 extern SEXP R_mio_delaunay_3d(SEXP, SEXP);
 extern SEXP R_mio_estimate_normals(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_reconstruct_surface(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -100,10 +102,13 @@ extern SEXP R_mio_transform(SEXP, SEXP, SEXP);
 // NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_clean(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_smooth(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): a C source
 extern SEXP R_mio_optimize_volume(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                                   SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): a C source
 extern SEXP R_mio_adapt_volume(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                                SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): a C source
 extern SEXP R_mio_adapt_surface(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                                 SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_crop_bbox(SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -129,6 +134,7 @@ extern SEXP R_mio_thicken(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_hollow(SEXP, SEXP, SEXP);
 extern SEXP R_mio_align_datums(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_measure_element_primitive(SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): a C source
 extern SEXP R_mio_isosurface(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_gradient(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_hessian(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -180,6 +186,7 @@ extern SEXP R_mio_voxelize(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                            SEXP);
 extern SEXP R_mio_octree(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                          SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): a C source
 extern SEXP R_mio_octree_mesh(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                               SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                               SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
@@ -215,6 +222,7 @@ extern SEXP R_mio_has_boolean_provider(void);
 extern SEXP R_mio_graph_partitioner_names(void);
 extern SEXP R_mio_boundary_layer(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                                  SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): a C source
 extern SEXP R_mio_tetrahedralize(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_has_netgen(void);
 extern SEXP R_mio_tetrahedralize_backends(void);

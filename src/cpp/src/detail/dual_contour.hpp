@@ -69,8 +69,7 @@
 #include "meshioplusplus/detail/face_mesh.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The topology of a dual contour. Offsets are CSR, with one entry more than
 /// there are rows.
@@ -157,5 +156,4 @@ struct DualContourFaces {
 };
 DualContourFaces dual_contour_faces(const DualContour& rContour, std::vector<Vec3>& rPoints);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

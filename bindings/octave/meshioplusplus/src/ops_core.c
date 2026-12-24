@@ -324,6 +324,7 @@ static mxArray *O_mio_adapt_volume(const mxArray **a) {
 /* adapt_surface(mesh, hmin, hmax, hgrad, hausd, min_angle, feature_angle, corner_angle,
  * max_normal_deviation, size_array, sizing, max_iterations, hausd_relative,
  * preserve_boundary, preserve_features, collapse, split, swap, smooth). */
+// NOLINTNEXTLINE(misc-use-anonymous-namespace,readability-identifier-naming): a C source
 static mxArray *O_mio_adapt_surface(const mxArray **a) {
     mio_adapt_surface_opts opts;
     mio_adapt_surface_report rep;
@@ -336,15 +337,19 @@ static mxArray *O_mio_adapt_surface(const mxArray **a) {
     opts.feature_angle = mio_o_double(a[6], "feature_angle");
     opts.corner_angle = mio_o_double(a[7], "corner_angle");
     opts.max_normal_deviation = mio_o_double(a[8], "max_normal_deviation");
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
     const char *size_name = mio_o_string(a[9], "size_array");
     if (size_name[0] != '\0') opts.size_array = size_name;
     {
+        // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
         const char *m = mio_o_string(a[10], "sizing");
         if (strcmp(m, "geometry") == 0)
+            // NOLINTNEXTLINE(bugprone-branch-clone): one name per line
             opts.sizing = MIO_ADAPT_SURFACE_SIZING_GEOMETRY;
         else if (strcmp(m, "input") == 0)
             opts.sizing = MIO_ADAPT_SURFACE_SIZING_INPUT;
         else
+            // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
             mio_o_error("adapt_surface", "meshio++: adapt_surface: sizing must be \"geometry\" or \"input\"");
     }
     opts.max_iterations = mio_o_int(a[11], "max_iterations");
@@ -1001,15 +1006,19 @@ static mxArray *O_mio_sections(const mxArray **a) {
 static mxArray *O_mio_isosurface(const mxArray **a) {
     size_t n = 0;
     double *v = mio_o_doubles(a[2], &n, "isovalues");
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
     int32_t how = MIO_ISOSURFACE_TETRA;
     if (n < 1) mio_o_error("isosurface", "at least one isovalue is required");
     {
+        // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
         const char *m = mio_o_string(a[5], "method");
         if (strcmp(m, "tetra") == 0)
+            // NOLINTNEXTLINE(bugprone-branch-clone): one name per line
             how = MIO_ISOSURFACE_TETRA;
         else if (strcmp(m, "dual") == 0)
             how = MIO_ISOSURFACE_DUAL;
         else
+            // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
             mio_o_error("isosurface", "meshio++: isosurface: method must be \"tetra\" or \"dual\"");
     }
     mio_mesh *out = mio_isosurface_ex(mio_o_mesh(a[0]), mio_o_string(a[1], "array"), v, (int)n,
@@ -3008,6 +3017,7 @@ static mxArray *O_mio_delaunay_2d(const mxArray **a) {
     return mio_o_struct(12, names, values);
 }
 
+// NOLINTNEXTLINE(misc-use-anonymous-namespace,readability-identifier-naming): a C source
 static mxArray *O_mio_delaunay_3d(const mxArray **a) {
     mio_delaunay_3d_report rep;
     mio_mesh *out = mio_delaunay_3d(mio_o_mesh(a[0]), mio_o_double(a[1], "alpha"), &rep);

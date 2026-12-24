@@ -1574,8 +1574,8 @@ bool octmh_refine(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, const std::v
         linear_octree_split(tree, mark, rO.mMaxCells);
         linear_octree_balance(tree, octree_mesh_adjacency(rO), rO.mMaxCells);
         linear_octree_pair(tree, octree_mesh_adjacency(rO), rO.mMaxCells);
-    } catch (const std::invalid_argument& rE) {
-        log::debug("{}no more refinement: {}", kOctreeMeshPrefix, rE.what());
+    } catch (const std::invalid_argument& error) {
+        log::debug("{}no more refinement: {}", kOctreeMeshPrefix, error.what());
         return false;
     }
     rS.mOctree.mTree = std::move(tree);
@@ -1595,7 +1595,7 @@ bool octmh_refine(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, const std::v
 std::int64_t octmh_retry(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
                          const OctreeMeshResult& rBefore, OctreeMeshResult& rR,
                          std::vector<Vec3>& rBad) {
-    constexpr std::array<std::array<int, 3>, 7> kShifts{
+    constexpr std::array<std::array<int, 3>, 7> shifts{
         {{0, 0, 1}, {0, 1, 0}, {1, 0, 0}, {0, 1, 1}, {1, 0, 1}, {1, 1, 0}, {1, 1, 1}}};
     const bool graded = rO.mHexGrading == OctreeMeshHexGrading::Graded;
     double best = octmh_attempt(rS, rO, rR, {0, 0, 0}, true, rBad);
@@ -1605,7 +1605,7 @@ std::int64_t octmh_retry(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
     std::size_t fewest = rBad.size();
     std::int64_t tried = 0;
     while (best < kOctmhFallbackBelow && tried < rO.mHexRetries &&
-           (graded || tried < static_cast<std::int64_t>(kShifts.size()))) {
+           (graded || tried < static_cast<std::int64_t>(shifts.size()))) {
         if (graded && !octmh_refine(rS, rO, rBad))
             break;
         OctreeMeshResult again = rBefore;
@@ -1613,7 +1613,7 @@ std::int64_t octmh_retry(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
         again.mMinSize = rS.mFrame.mMinSize;
         const double worst = octmh_attempt(
             rS, rO, again,
-            graded ? std::array<int, 3>{0, 0, 0} : kShifts[static_cast<std::size_t>(tried)], false,
+            graded ? std::array<int, 3>{0, 0, 0} : shifts[static_cast<std::size_t>(tried)], false,
             rBad);
         ++tried;
         log::debug(

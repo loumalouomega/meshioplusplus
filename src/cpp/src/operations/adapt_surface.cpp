@@ -40,6 +40,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -85,7 +86,7 @@ using detail::TetVertexKind;
 using detail::Vec3;
 
 constexpr const char* kAdsPrefix = "meshio++: adapt_surface: ";
-constexpr double kAdsPi = 3.14159265358979323846;
+constexpr double kAdsPi = std::numbers::pi;
 
 /// Sizes allow this fraction of `hausd` between a triangle and the surface, so
 /// that the longest edge a cycle leaves (4/3 of the size, 16/9 of the error)
@@ -116,7 +117,7 @@ enum class AdsReject : std::uint8_t {
 
 /// A face an edit would make, with the normal of the face it comes from.
 struct AdsNewFace {
-    FaceCorners mCorners;
+    FaceCorners mCorners{};
     std::int32_t mPatch = -1;
     Vec3 mOldNormal{0.0, 0.0, 0.0};
 };
@@ -587,9 +588,9 @@ void AdsRemesher::Setup() {
     {
         const detail::SurfaceEdit stored(mrMesh, "adapt_surface", detail::SurfaceFaces::AsStored);
         for (std::size_t f = 0; f < stored.NumFaces(); ++f) {
-            const std::int64_t F = static_cast<std::int64_t>(f);
-            ring_of[static_cast<std::size_t>(stored.CellOf(F))].assign(
-                stored.Ring(F), stored.Ring(F) + stored.FaceSize(F));
+            const auto face = static_cast<std::int64_t>(f);
+            ring_of[static_cast<std::size_t>(stored.CellOf(face))].assign(
+                stored.Ring(face), stored.Ring(face) + stored.FaceSize(face));
         }
     }
     detail::SurfaceClassifyInput in;
@@ -867,8 +868,8 @@ void AdsRemesher::BuildSizes() {
             double h = mSize[static_cast<std::size_t>(corners[i].second)];
             for (std::size_t j = i + 1; j < corners.size() && corners[j].first[0] - p[0] < h; ++j)
                 h = std::min(h, detail::vec3_norm(detail::vec3_sub(corners[j].first, p)));
-            for (std::size_t j = i; j-- > 0 && p[0] - corners[j].first[0] < h;)
-                h = std::min(h, detail::vec3_norm(detail::vec3_sub(corners[j].first, p)));
+            for (std::size_t j = i; j > 0 && p[0] - corners[j - 1].first[0] < h; --j)
+                h = std::min(h, detail::vec3_norm(detail::vec3_sub(corners[j - 1].first, p)));
             mSize[static_cast<std::size_t>(corners[i].second)] = h;
         }
         // nor than the ridge it is on
@@ -1322,11 +1323,11 @@ std::int64_t AdsRemesher::SmoothPass() {
     std::vector<std::int64_t> ring;
     const double keep = std::max(kAdsAngleFloor, mrOptions.mMinAngle);
     for (std::size_t v = 0; v < NumVertices(); ++v) {
-        const std::int64_t V = static_cast<std::int64_t>(v);
-        const TetVertexKind kind = Kind(V);
+        const std::int64_t vertex = static_cast<std::int64_t>(v);
+        const TetVertexKind kind = Kind(vertex);
         if (mFrozen[v] || (kind != TetVertexKind::Surface && kind != TetVertexKind::Ridge))
             continue;
-        const Vec3 p0 = Point(V);
+        const Vec3 p0 = Point(vertex);
         Vec3 goal = p0, target = p0;
         double param = mChainParam[v];
         if (kind == TetVertexKind::Surface) {
@@ -1345,17 +1346,17 @@ std::int64_t AdsRemesher::SmoothPass() {
             }
             if (!(weight > 0.0))
                 continue;
-            const Vec3 n = VertexNormal(V);
+            const Vec3 n = VertexNormal(vertex);
             Vec3 d = detail::vec3_sub(detail::vec3_scale(sum, 1.0 / weight), p0);
             d = detail::vec3_sub(d, detail::vec3_scale(n, detail::vec3_dot(d, n)));
             goal = detail::vec3_add(p0, d);
         } else {
             const std::int32_t chain = mFeature[v];
-            Ring(V, ring);
+            Ring(vertex, ring);
             double s = 0.0;
             int count = 0;
             for (const std::int64_t x : ring)
-                if (RidgeChain(V, x) == chain) {
+                if (RidgeChain(vertex, x) == chain) {
                     s += ChainParam(x, chain, param);
                     ++count;
                 }
@@ -1363,9 +1364,9 @@ std::int64_t AdsRemesher::SmoothPass() {
                 continue;
             param = 0.5 * (param + 0.5 * s);
         }
-        if (!OnFeature(V, goal, param, target) || target == p0)
+        if (!OnFeature(vertex, goal, param, target) || target == p0)
             continue;
-        moved += TryMove(V, target, param, std::min(StarMinAngle(V), keep));
+        moved += TryMove(vertex, target, param, std::min(StarMinAngle(vertex), keep));
     }
     return moved;
 }
@@ -1394,7 +1395,7 @@ bool AdsRemesher::ImproveVertex(std::int64_t V) {
     const Vec3 u = detail::vec3_normalize(detail::vec3_cross(n, e));
     const Vec3 w = detail::vec3_cross(n, u);
     bool any = false;
-    for (double step = 0.25; step > 0.02; step *= 0.5) {
+    for (const double step : {0.25, 0.125, 0.0625, 0.03125}) {
         for (int moves = 0; moves < 4; ++moves) {
             const Vec3 p0 = Point(V);
             const double s0 = mChainParam[v];

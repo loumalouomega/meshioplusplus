@@ -54337,8 +54337,7 @@ std::vector<double> cell_centroids(const Mesh& rMesh, std::size_t TotalCells);
 
 // Project includes
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A class of cells: the input block, the cell regions and the material values
 /// a cell carries, all inherited by every cell made from it.
@@ -54369,8 +54368,7 @@ struct CellClasses {
 CellClasses read_cell_classes(const Mesh& rMesh, const std::vector<std::string>& rMaterialArrays,
                               const std::string& rPrefix);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/cell_classes.hpp =====
 // ===== begin src/cpp/src/detail/cell_components.hpp =====
 /**
@@ -57748,8 +57746,7 @@ void drawing_write(const Mesh& rMesh, const DrawingView& rView, const ColorSpec&
 
 // Project includes
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// An order to insert points in: the rounds of BRIO, the last holding about
 /// half of the points, each along a Hilbert curve; ties by index.
@@ -57896,8 +57893,7 @@ private:
     void FillHole(Vertex V);
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/dt3d.hpp =====
 // ===== begin src/cpp/src/detail/dtype_table.hpp =====
 /**
@@ -58000,8 +57996,7 @@ static_assert(static_cast<int>(DType::Float32) == 0 && static_cast<int>(DType::F
 
 // Project includes
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The topology of a dual contour. Offsets are CSR, with one entry more than
 /// there are rows.
@@ -58088,8 +58083,7 @@ struct DualContourFaces {
 };
 DualContourFaces dual_contour_faces(const DualContour& rContour, std::vector<Vec3>& rPoints);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/dual_contour.hpp =====
 // ===== begin src/cpp/src/detail/dual_graph.hpp =====
 /**
@@ -58173,8 +58167,7 @@ DualGraphCsr build_facet_dual_graph(const Mesh& rMesh, std::size_t NumCells,
 
 // Project includes (private, not installed)
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The leaves of an octree as polyhedra that meet face to face.
 struct OctreeComplex {
@@ -58210,8 +58203,7 @@ OctreeContour dual_octree_contour(const LinearOctree& rTree, const OctreeComplex
                                   const std::vector<Vec3>* pGradients = nullptr,
                                   double Rank = 0.02);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/dual_octree_contour.hpp =====
 // ===== begin src/cpp/src/detail/dynlib.hpp =====
 /**
@@ -58267,8 +58259,7 @@ const char* dynlib_extension() noexcept;
 #include <queue>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Edges shorter than this (in the metric) are collapsed, longer than kEdgeLong split.
 inline constexpr double kEdgeShort = 0.8;
@@ -58292,11 +58283,9 @@ struct EdgeQueueItem {
 };
 
 /// The least key first.
-using EdgeQueue =
-    std::priority_queue<EdgeQueueItem, std::vector<EdgeQueueItem>, std::greater<EdgeQueueItem>>;
+using EdgeQueue = std::priority_queue<EdgeQueueItem, std::vector<EdgeQueueItem>, std::greater<>>;
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/edge_queue.hpp =====
 // ===== begin src/cpp/src/detail/iga_kernels.hpp =====
 /**
@@ -69458,8 +69447,7 @@ inline QuadraticSolid quadratic_solid(CellType Type) {
 
 // Project includes
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// What `quadric_minimise` found.
 struct QuadricMinimum {
@@ -69484,8 +69472,7 @@ struct QuadricMinimum {
 QuadricMinimum quadric_minimise(std::array<double, 9> A, const Vec3& rB, const Vec3& rFrom,
                                 double Rank, double MaxStep = 0.0);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/quadric_minimiser.hpp =====
 // ===== begin src/cpp/src/detail/raster.hpp =====
 /**
@@ -72079,8 +72066,7 @@ private:
 
 // Project includes (private, not installed)
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The surface `classify_surface` reads.
 struct SurfaceClassifyInput {
@@ -72113,8 +72099,7 @@ struct SurfaceClassification {
 
 SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/surface_classify.hpp =====
 // ===== begin src/cpp/src/detail/surface_distance_chunk.hpp =====
 /**
@@ -72414,8 +72399,7 @@ private:
 
 // Project includes
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Three corners of a face.
 using FaceCorners = std::array<Vec3, 3>;
@@ -72487,8 +72471,7 @@ private:
     mutable std::vector<Sample> mScratch;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/surface_envelope.hpp =====
 // ===== begin src/cpp/src/detail/surface_intersections.hpp =====
 /**
@@ -73200,8 +73183,7 @@ std::vector<std::uint8_t> tet_flip_boundary_mask(std::size_t N,
 
 // Project includes (private, not installed)
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Where an inserted vertex took its data from: weights over four vertices, all
 /// of them older than it.
@@ -73238,8 +73220,7 @@ std::int64_t tet_cavity_insert(std::vector<double>& rXyz, std::vector<TetFlipTet
 std::int64_t tet_cavity_reconnect(const std::vector<double>& rXyz, std::vector<TetFlipTet>& rTets,
                                   const TetCavityOptions& rOptions);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/tet_cavity.hpp =====
 // ===== begin src/cpp/src/detail/tet_checks.hpp =====
 /**
@@ -73461,8 +73442,7 @@ inline void tet_fem_assemble(const TetFem& rFem, std::vector<double>& rMass,
 
 // Project includes (private, not installed)
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 class TetPlc {
 public:
@@ -73553,8 +73533,8 @@ private:
 
     // A point on the segment between two input points, at `mT` of the way.
     struct EdgePoint {
-        Vertex mA, mB;
-        double mT;
+        Vertex mA = 0, mB = 0;
+        double mT = 0.0;
         std::array<Expansion, 3> mX;
     };
     struct Segment {
@@ -73694,8 +73674,7 @@ private:
     Counts mCounts;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/tet_plc.hpp =====
 // ===== begin src/cpp/src/detail/tet_native.hpp =====
 /**
@@ -73723,8 +73702,7 @@ private:
 
 // Project includes (private, not installed)
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 struct TetNativeOptions {
     double mMaxSize = 0.0;  ///< the largest edge asked for; 0: none
@@ -73758,8 +73736,7 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
                                 const std::vector<std::array<std::int64_t, 3>>& rTriangles,
                                 const TetNativeOptions& rOptions);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/tet_native.hpp =====
 // ===== begin src/cpp/src/detail/tet_scope.hpp =====
 /**
@@ -101445,8 +101422,7 @@ std::vector<double> cell_centroids(const Mesh& rMesh, std::size_t TotalCells) {
 
 // Project includes (private, not installed)
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -101462,12 +101438,16 @@ CellClasses read_cell_classes(const Mesh& rMesh, const std::vector<std::string>&
     const std::vector<std::int64_t> bases = block_bases(rMesh);
     const std::size_t total = static_cast<std::size_t>(total_cells(bases));
 
+    const auto quoted = [&](const std::string& rName) {
+        std::string text = rPrefix;
+        text.append("material array '").append(rName).append("'");
+        return text;
+    };
     // Material arrays: the caller's, or the known names present.
     if (!rMaterialArrays.empty()) {
         for (const std::string& name : rMaterialArrays)
             if (!rMesh.HasCellData(name))
-                throw std::invalid_argument(rPrefix + "material array '" + name +
-                                            "' is not a cell_data array");
+                throw std::invalid_argument(quoted(name) + " is not a cell_data array");
         out.mMaterialNames = rMaterialArrays;
     } else {
         for (const char* name : kCellcMaterials)
@@ -101476,14 +101456,12 @@ CellClasses read_cell_classes(const Mesh& rMesh, const std::vector<std::string>&
     }
     for (const std::string& name : out.mMaterialNames) {
         if (rMesh.CellDataNumBlocks(name) != rMesh.NumCellBlocks())
-            throw std::invalid_argument(rPrefix + "material array '" + name +
-                                        "' does not have one entry per block");
+            throw std::invalid_argument(quoted(name) + " does not have one entry per block");
         for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
             const NDArray& a = rMesh.CellData(name, b);
             if (is_float_dtype(a.Dtype()) || rows(a) != rMesh.Cells(b).NumCells() ||
                 (a.Size() != rows(a)))
-                throw std::invalid_argument(rPrefix + "material array '" + name +
-                                            "' must be one integer per cell");
+                throw std::invalid_argument(quoted(name) + " must be one integer per cell");
         }
     }
 
@@ -101504,6 +101482,7 @@ CellClasses read_cell_classes(const Mesh& rMesh, const std::vector<std::string>&
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const std::size_t nc = rMesh.Cells(b).NumCells();
         std::vector<const NDArray*> mats;
+        mats.reserve(out.mMaterialNames.size());
         for (const std::string& name : out.mMaterialNames)
             mats.push_back(&rMesh.CellData(name, b));
         for (std::size_t c = 0; c < nc; ++c) {
@@ -101513,6 +101492,7 @@ CellClasses read_cell_classes(const Mesh& rMesh, const std::vector<std::string>&
                 key.push_back(r);
             key.push_back(-1);
             std::vector<std::int64_t> values;
+            values.reserve(mats.size());
             for (const NDArray* a : mats)
                 values.push_back(read_int(*a, c));
             key.insert(key.end(), values.begin(), values.end());
@@ -101540,8 +101520,7 @@ CellClasses read_cell_classes(const Mesh& rMesh, const std::vector<std::string>&
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/cell_classes.cpp =====
 // ===== begin src/cpp/src/detail/cell_components.cpp =====
 #include <algorithm>
@@ -107419,8 +107398,7 @@ DenseLpResult dense_lp_inequality(const std::vector<double>& rC, const std::vect
 
 // Project includes (private, not installed)
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -107489,8 +107467,8 @@ std::vector<std::int64_t> dt3d_order(const std::vector<Vec3>& rPoints) {
             lo[k] = std::min(lo[k], p[k]);
             hi[k] = std::max(hi[k], p[k]);
         }
-    constexpr int kBits = 20;
-    constexpr double kCells = static_cast<double>((1u << kBits) - 1);
+    constexpr int curve_bits = 20;
+    constexpr double curve_cells = static_cast<double>((1u << curve_bits) - 1);
     const double extent = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
     // The first round keeps a few dozen points.
     int rounds = 0;
@@ -107513,14 +107491,14 @@ std::vector<std::int64_t> dt3d_order(const std::vector<Vec3>& rPoints) {
         std::uint32_t q[3] = {0, 0, 0};
         if (extent > 0.0)
             for (std::size_t k = 0; k < 3; ++k)
-                q[k] = static_cast<std::uint32_t>((rPoints[i][k] - lo[k]) / extent * kCells);
+                q[k] = static_cast<std::uint32_t>((rPoints[i][k] - lo[k]) / extent * curve_cells);
         std::uint64_t h = dt3d_mix(i);
         std::int32_t round = 0;
         while (round < rounds && (h & 1) != 0) {
             ++round;
             h >>= 1;
         }
-        keys[i] = {round, sfc_hilbert_key(q, kBits), static_cast<std::int64_t>(i)};
+        keys[i] = {round, sfc_hilbert_key(q, curve_bits), static_cast<std::int64_t>(i)};
     }
     std::sort(keys.begin(), keys.end());
     std::vector<std::int64_t> order(n);
@@ -107568,7 +107546,7 @@ bool Dt3d::Conflicts(Cell C, const Vec3& rP) const {
 }
 
 Dt3d::Cell Dt3d::NewCell(const Tet& rVertices) {
-    Cell c;
+    Cell c = 0;
     if (!mFreeSlots.empty()) {
         c = mFreeSlots.back();
         mFreeSlots.pop_back();
@@ -107917,8 +107895,7 @@ std::vector<std::array<std::int64_t, 4>> Dt3d::CanonicalTets() const {
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/dt3d.cpp =====
 // ===== begin src/cpp/src/detail/dual_contour.cpp =====
 #include <algorithm>
@@ -107929,8 +107906,7 @@ std::vector<std::array<std::int64_t, 4>> Dt3d::CanonicalTets() const {
 
 // Project includes
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -108330,8 +108306,7 @@ DualContourFaces dual_contour_faces(const DualContour& rContour, std::vector<Vec
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/dual_contour.cpp =====
 // ===== begin src/cpp/src/detail/dual_graph.cpp =====
 #include <algorithm>
@@ -108610,8 +108585,7 @@ DualGraphCsr build_facet_dual_graph(const Mesh& rMesh, std::size_t total, bool P
 
 // Project includes
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -108739,8 +108713,7 @@ OctreeContour dual_octree_contour(const LinearOctree& rTree, const OctreeComplex
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/dual_octree_contour.cpp =====
 // ===== begin src/cpp/src/detail/dynlib.cpp =====
 
@@ -110071,7 +110044,7 @@ TetMeshRegionResult em_delmesher(const std::string& rExe, const TetMeshRegionReq
     em_write_off(dir.File("in.off"), rRequest.mPoints, rRequest.mTriangles);
     std::vector<std::string> argv = {rExe, "-z"};
     if (rRequest.mOptimizeSteps > 0)
-        argv.push_back("-d");
+        argv.emplace_back("-d");
     argv.push_back(dir.File("in.off"));
     em_run("delmesher", argv, dir);
     std::string out = dir.File("enrichedCDT_mesh.tet");
@@ -116664,10 +116637,10 @@ void hds_mark_concave_vert(const HdsGrid& rG, const std::vector<std::int32_t>& r
             ori = ori > 12 ? ori - 3 : ori;
             info.mCuts[ori] = cut;
         }
-        constexpr std::array<HexTransition, 4> kCentre{
+        constexpr std::array<HexTransition, 4> centre{
             HexTransition::VertCenter, HexTransition::VertCenterWeak1,
             HexTransition::VertCenterWeak2, HexTransition::VertCenterWeak3};
-        info.mType = kCentre[num_cuts];
+        info.mType = centre[num_cuts];
         info.mKind = HdsKind::CornS;
         for (std::int32_t t : rT)
             info.mOrientations.push_back(rDir[static_cast<std::size_t>(t)]);
@@ -133919,14 +133892,14 @@ double pred_orient3d_exact(const double* pA, const double* pB, const double* pC,
 /// scales its longer factor by the components of its shorter one.
 MIO_NOINLINE double pred_insphere_exact(const double* pA, const double* pB, const double* pC,
                                         const double* pD, const double* pE) {
-    constexpr int kProduct = 2 * 24 * 192;
+    constexpr std::ptrdiff_t product_size = std::ptrdiff_t{2} * 24 * 192;
     static thread_local std::vector<double> buffer;
     if (buffer.empty())
-        buffer.resize(static_cast<std::size_t>(13 * kProduct + 2 * 192));
+        buffer.resize(static_cast<std::size_t>(13 * product_size + 384));
     double* p_term = buffer.data();
-    double* p_half[2] = {p_term + kProduct, p_term + 3 * kProduct};  // sums of two products
-    double* p_det = p_half[1] + 2 * kProduct;                        // and of all four
-    double* p_merge = p_det + 4 * kProduct;                          // and the scratch
+    double* p_half[2] = {p_term + product_size, p_term + 3 * product_size};  // sums of two products
+    double* p_det = p_half[1] + 2 * product_size;                            // and of all four
+    double* p_merge = p_det + 4 * product_size;                              // and the scratch
     double d[4][3][2];
     int nd[4][3];
     const double* pts[4] = {pA, pB, pC, pD};
@@ -133937,11 +133910,11 @@ MIO_NOINLINE double pred_insphere_exact(const double* pA, const double* pB, cons
     // lifted determinant in the paper's arrangement:
     // (dlift abc - clift dab) + (blift cda - alift bcd).
     enum { kAb, kBc, kCd, kDa, kAc, kBd };
-    constexpr int kMinor[6][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 2}, {1, 3}};
+    constexpr int minor_rows[6][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 2}, {1, 3}};
     double m[6][16];
     int nm[6];
     for (int k = 0; k < 6; ++k) {
-        const int i = kMinor[k][0], j = kMinor[k][1];
+        const int i = minor_rows[k][0], j = minor_rows[k][1];
         nm[k] = pred_fminor2(d[i][0], nd[i][0], d[j][1], nd[j][1], d[j][0], nd[j][0], d[i][1],
                              nd[i][1], m[k]);
     }
@@ -133951,17 +133924,17 @@ MIO_NOINLINE double pred_insphere_exact(const double* pA, const double* pB, cons
         int mPoint, mMinor;
         double mSign;
     };
-    constexpr Term kCofactor[4][3] = {{{0, kBc, 1.0}, {1, kAc, -1.0}, {2, kAb, 1.0}},
-                                      {{3, kAb, 1.0}, {0, kBd, 1.0}, {1, kDa, 1.0}},
-                                      {{2, kDa, 1.0}, {3, kAc, 1.0}, {0, kCd, 1.0}},
-                                      {{1, kCd, 1.0}, {2, kBd, -1.0}, {3, kBc, 1.0}}};
-    constexpr int kLift[4] = {3, 2, 1, 0};
+    constexpr Term cofactor[4][3] = {{{0, kBc, 1.0}, {1, kAc, -1.0}, {2, kAb, 1.0}},
+                                     {{3, kAb, 1.0}, {0, kBd, 1.0}, {1, kDa, 1.0}},
+                                     {{2, kDa, 1.0}, {3, kAc, 1.0}, {0, kCd, 1.0}},
+                                     {{1, kCd, 1.0}, {2, kBd, -1.0}, {3, kBc, 1.0}}};
+    constexpr int lift_of[4] = {3, 2, 1, 0};
     int nhalf[2] = {0, 0};
     for (int c = 0; c < 4; ++c) {
         double part[64], sum2[128], cof[192], merge[192], scratch[2 * 64 + 32];
         int n2 = 0, ncof = 0;
         for (int t = 0; t < 3; ++t) {
-            const Term& r_t = kCofactor[c][t];
+            const Term& r_t = cofactor[c][t];
             const int np = pred_fmul(m[r_t.mMinor], nm[r_t.mMinor], d[r_t.mPoint][2],
                                      nd[r_t.mPoint][2], part, scratch);
             if (t == 0) {
@@ -133973,7 +133946,7 @@ MIO_NOINLINE double pred_insphere_exact(const double* pA, const double* pB, cons
                 ncof = pred_fsum(sum2, n2, part, np, r_t.mSign, cof, merge);
             }
         }
-        const int l = kLift[c];
+        const int l = lift_of[c];
         double sq[3][8], xy[16], lift[24];
         int nsq[3];
         for (int k = 0; k < 3; ++k)
@@ -138552,8 +138525,7 @@ QuadRecombineResult quad_recombine(
 
 // Project includes (private, not installed)
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 QuadricMinimum quadric_minimise(std::array<double, 9> A, const Vec3& rB, const Vec3& rFrom,
                                 double Rank, double MaxStep) {
@@ -138585,8 +138557,7 @@ QuadricMinimum quadric_minimise(std::array<double, 9> A, const Vec3& rB, const V
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/quadric_minimiser.cpp =====
 // ===== begin src/cpp/src/detail/raster.cpp =====
 #include <algorithm>
@@ -145495,23 +145466,23 @@ SubsetResult build_cell_subset(const Mesh& rMesh,
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
 #include <utility>
 
 // Project includes (private, not installed)
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
     SurfaceClassification out;
-    const std::vector<Vec3>& rPoints = rInput.mPoints;
-    const std::vector<std::array<std::int64_t, 3>>& rFaces = rInput.mFaces;
-    const std::size_t n = rPoints.size(), nf = rFaces.size();
+    const std::vector<Vec3>& points = rInput.mPoints;
+    const std::vector<std::array<std::int64_t, 3>>& faces = rInput.mFaces;
+    const std::size_t n = points.size(), nf = faces.size();
     std::vector<Vec3> normal(nf);
     for (std::size_t f = 0; f < nf; ++f) {
-        const Vec3& a = rPoints[static_cast<std::size_t>(rFaces[f][0])];
-        const Vec3& b = rPoints[static_cast<std::size_t>(rFaces[f][1])];
-        const Vec3& c = rPoints[static_cast<std::size_t>(rFaces[f][2])];
+        const Vec3& a = points[static_cast<std::size_t>(faces[f][0])];
+        const Vec3& b = points[static_cast<std::size_t>(faces[f][1])];
+        const Vec3& c = points[static_cast<std::size_t>(faces[f][2])];
         normal[f] = vec3_normalize(vec3_cross(vec3_sub(b, a), vec3_sub(c, a)));
     }
 
@@ -145524,14 +145495,14 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
     erecs.reserve(nf * 3);
     for (std::size_t f = 0; f < nf; ++f)
         for (int e = 0; e < 3; ++e)
-            erecs.push_back({edge_key64(rFaces[f][static_cast<std::size_t>(e)],
-                                        rFaces[f][static_cast<std::size_t>((e + 1) % 3)]),
+            erecs.push_back({edge_key64(faces[f][static_cast<std::size_t>(e)],
+                                        faces[f][static_cast<std::size_t>((e + 1) % 3)]),
                              static_cast<std::int64_t>(f)});
     std::sort(erecs.begin(), erecs.end(), [](const EdgeRec& rA, const EdgeRec& rB) {
         return rA.mKey != rB.mKey ? rA.mKey < rB.mKey : rA.mFace < rB.mFace;
     });
 
-    const double cos_feature = std::cos(rInput.mFeatureAngleDeg * 3.14159265358979323846 / 180.0);
+    const double cos_feature = std::cos(rInput.mFeatureAngleDeg * std::numbers::pi / 180.0);
 
     // A thin face takes the normal of a thicker one. Edges without a fold are
     // joined first, so a thin triangle of a flat cap stays with the cap, then
@@ -145543,7 +145514,7 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
             std::array<Vec3, 3> p{};
             double longest = 0.0;
             for (std::size_t k = 0; k < 3; ++k)
-                p[k] = rPoints[static_cast<std::size_t>(rFaces[f][k])];
+                p[k] = points[static_cast<std::size_t>(faces[f][k])];
             for (std::size_t k = 0; k < 3; ++k)
                 longest = std::max(longest, vec3_norm(vec3_sub(p[(k + 1) % 3], p[k])));
             const double twice = vec3_norm(vec3_cross(vec3_sub(p[1], p[0]), vec3_sub(p[2], p[0])));
@@ -145568,7 +145539,7 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
             const bool folded = !(vec3_dot(normal[static_cast<std::size_t>(a)],
                                            normal[static_cast<std::size_t>(b)]) >= cos_feature);
             joins.push_back(
-                {folded, vec3_norm(vec3_sub(rPoints[hi], rPoints[lo])), erecs[i].mKey, a, b});
+                {folded, vec3_norm(vec3_sub(points[hi], points[lo])), erecs[i].mKey, a, b});
         }
         std::sort(joins.begin(), joins.end(), [](const Join& rA, const Join& rB) {
             if (rA.mFold != rB.mFold)
@@ -145638,8 +145609,8 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
         for (const auto& [key, held] : ridges)
             length[root(key)] +=
                 held ? rInput.mLeastFeature
-                     : vec3_norm(vec3_sub(rPoints[static_cast<std::size_t>(key & 0xFFFFFFFFull)],
-                                          rPoints[static_cast<std::size_t>(key >> 32)]));
+                     : vec3_norm(vec3_sub(points[static_cast<std::size_t>(key & 0xFFFFFFFFull)],
+                                          points[static_cast<std::size_t>(key >> 32)]));
         for (const auto& [key, held] : ridges)
             if (length[root(key)] < rInput.mLeastFeature)
                 dropped.push_back(key);
@@ -145683,7 +145654,7 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
     std::vector<std::int32_t> first_patch(n, -1);
     std::vector<std::uint8_t> multi_patch(n, 0);
     for (std::size_t f = 0; f < nf; ++f)
-        for (const std::int64_t v : rFaces[f]) {
+        for (const std::int64_t v : faces[f]) {
             std::int32_t& fp = first_patch[static_cast<std::size_t>(v)];
             if (fp < 0)
                 fp = patch[f];
@@ -145693,7 +145664,7 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
 
     // The ridge graph: corners and chains, then extra corners where two
     // ridges separating different patches meet at a degree-2 vertex.
-    const FeatureGraph graph = feature_graph(rPoints, ridge_edges, rInput.mCornerAngleDeg);
+    const FeatureGraph graph = feature_graph(points, ridge_edges, rInput.mCornerAngleDeg);
     std::vector<std::uint8_t> corner(n, 0);
     for (const std::int64_t c : graph.mCorners)
         corner[static_cast<std::size_t>(c)] = 1;
@@ -145745,7 +145716,7 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
             const std::int32_t id = static_cast<std::int32_t>(out.mChains.size());
             double arc = 0.0;
             for (std::size_t k = start; k <= i; ++k) {
-                const Vec3 p = rPoints[static_cast<std::size_t>(chain[k])];
+                const Vec3 p = points[static_cast<std::size_t>(chain[k])];
                 if (k > start)
                     arc += vec3_norm(vec3_sub(p, rc.mPoints.back()));
                 rc.mPoints.push_back(p);
@@ -145772,8 +145743,7 @@ SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput) {
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/surface_classify.cpp =====
 // ===== begin src/cpp/src/detail/surface_distance.cpp =====
 #include <algorithm>
@@ -147273,8 +147243,7 @@ void SurfaceEdit::Emit(const SurfaceEmitOptions& rOptions, RepairStepResult& rRe
 
 // Project includes (private, not installed)
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -147491,8 +147460,7 @@ double SurfaceEnvelope::Deviation(
         .mDistance;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/surface_envelope.cpp =====
 // ===== begin src/cpp/src/detail/surface_fem.cpp =====
 #include <algorithm>
@@ -149272,8 +149240,7 @@ std::string synth_wav(const std::vector<std::int16_t>& rSamples, int SampleRate)
 #include <limits>
 #include <utility>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -149321,7 +149288,7 @@ struct TcvMesh {
         std::vector<std::pair<std::array<std::int64_t, 3>, std::size_t>> keys;
         keys.reserve(rSlots.size());
         for (const std::size_t s : rSlots)
-            keys.push_back({Key(s), s});
+            keys.emplace_back(Key(s), s);
         parallel_sort(keys.begin(), keys.end());
         for (std::size_t i = 0; i < keys.size();) {
             std::size_t j = i + 1;
@@ -149370,6 +149337,7 @@ struct TcvMesh {
             }
         std::sort(bad.begin(), bad.end());
         std::vector<std::size_t> out;
+        out.reserve(bad.size());
         for (const auto& b : bad)
             out.push_back(b.second);
         return out;
@@ -149696,7 +149664,7 @@ private:
         std::vector<std::pair<double, std::size_t>> order;
         for (std::size_t v = 0; v < mN; ++v)
             if (choice >> v & 1U)
-                order.push_back({-Angles(face)[v], v});
+                order.emplace_back(-Angles(face)[v], v);
         std::sort(order.begin(), order.end());
         for (const auto& [neg_q, v] : order) {
             if (-neg_q <= mBound || mNodes <= 0)
@@ -149872,8 +149840,7 @@ std::int64_t tet_cavity_reconnect(const std::vector<double>& rXyz, std::vector<T
     return applied;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/tet_cavity.cpp =====
 // ===== begin src/cpp/src/detail/tet_checks.cpp =====
 #include <algorithm>
@@ -151201,6 +151168,7 @@ std::vector<std::uint8_t> tet_flip_boundary_mask(std::size_t N,
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numbers>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -151208,8 +151176,7 @@ std::vector<std::uint8_t> tet_flip_boundary_mask(std::size_t N,
 
 // Project includes
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -151296,7 +151263,7 @@ private:
         const Vec3 centre = At({rLo[0] + half, rLo[1] + half, rLo[2] + half});
         // Only sources that can have the least size somewhere in the leaf go
         // on to its children.
-        const double reach = edge * 0.5 * std::sqrt(3.0);
+        const double reach = edge * 0.5 * std::numbers::sqrt3;
         double size = mOptions.mMaxSize > 0.0 ? mOptions.mMaxSize : 1e300;
         std::vector<double> here(rNear.size());
         for (std::size_t i = 0; i < rNear.size(); ++i) {
@@ -151450,8 +151417,8 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
         std::string trouble;
         try {
             made.Finish(!tet_native_keep);
-        } catch (const std::runtime_error& rErr) {
-            trouble = rErr.what();  // points left whose rounding turns a cell over
+        } catch (const std::runtime_error& error) {
+            trouble = error.what();  // points left whose rounding turns a cell over
         }
         stuck.insert(stuck.end(), made.Stuck().begin(), made.Stuck().end());
         const std::int64_t left = made.GetCounts().mPointsLeft;
@@ -151500,8 +151467,7 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/tet_native.cpp =====
 // ===== begin src/cpp/src/detail/tet_plc.cpp =====
 
@@ -151518,8 +151484,7 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
 
 // Project includes (private, not installed)
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -151701,8 +151666,8 @@ int TetPlc::Orient(Vertex A, Vertex B, Vertex C, Vertex D) const {
     const double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) +
                        m[0][1] * (m[1][2] * m[2][0] - m[1][0] * m[2][2]) +
                        m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-    constexpr double kUlp = std::numeric_limits<double>::epsilon();
-    if (std::fabs(det) > 128.0 * kUlp * size * most * most)
+    constexpr double ulp = std::numeric_limits<double>::epsilon();
+    if (std::fabs(det) > 128.0 * ulp * size * most * most)
         return plc_sign(det);
     const PlcVec d = Coordinates(D);
     return exp_sign(plc_det(plc_sub(Coordinates(A), d), plc_sub(Coordinates(B), d),
@@ -151731,8 +151696,8 @@ int TetPlc::InSphereSign(Vertex A, Vertex B, Vertex C, Vertex D, Vertex E) const
     };
     const double det = lift[1] * det3(0, 2, 3) - lift[0] * det3(1, 2, 3) + lift[3] * det3(0, 1, 2) -
                        lift[2] * det3(0, 1, 3);
-    constexpr double kUlp = std::numeric_limits<double>::epsilon();
-    if (std::fabs(det) > 4096.0 * kUlp * size * most * most * most * most)
+    constexpr double ulp = std::numeric_limits<double>::epsilon();
+    if (std::fabs(det) > 4096.0 * ulp * size * most * most * most * most)
         return plc_sign(det);
     const PlcVec e = Coordinates(E);
     std::array<PlcVec, 4> p;
@@ -151855,7 +151820,7 @@ void TetPlc::Replace(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew
     for (const Cell c : rOld)
         Kill(c);
     for (const Tet& t : rNew) {
-        Cell c;
+        Cell c = 0;
         if (!mFreeSlots.empty()) {
             c = mFreeSlots.back();
             mFreeSlots.pop_back();
@@ -152616,11 +152581,11 @@ bool TetPlc::FlipBetween(Vertex A, Vertex B, int Depth, bool Points) {
                 std::find(f.begin(), f.end(), A) == f.end() && Pierces(A, B, f))
                 visit(mLinks[Slot(c, k)] / 4);
     }
-    for (std::size_t i = 0; i < edges.size(); ++i)
-        for (const Cell c : Star(edges[i][0]))
-            if (GhostSlot(c) < 0 && SlotOf(c, edges[i][1]) >= 0) {
-                if (Points ? SwapDiagonal(c, edges[i][0], edges[i][1], A)
-                           : RemoveEdge(c, edges[i][0], edges[i][1], A, B, Depth))
+    for (const auto& r_edge : edges)
+        for (const Cell c : Star(r_edge[0]))
+            if (GhostSlot(c) < 0 && SlotOf(c, r_edge[1]) >= 0) {
+                if (Points ? SwapDiagonal(c, r_edge[0], r_edge[1], A)
+                           : RemoveEdge(c, r_edge[0], r_edge[1], A, B, Depth))
                     return true;
                 break;
             }
@@ -152673,10 +152638,10 @@ bool TetPlc::FlipIn(const Tri& rT) {
 
 void TetPlc::RecoverEdges() {
     std::vector<std::uint64_t> have;
-    for (std::size_t c = 0; c < mCells.size(); ++c)
+    for (const Tet& r_cell : mCells)
         for (const auto& r_e : kPlcEdge) {
-            const Vertex p = mCells[c][static_cast<std::size_t>(r_e[0])];
-            const Vertex q = mCells[c][static_cast<std::size_t>(r_e[1])];
+            const Vertex p = r_cell[static_cast<std::size_t>(r_e[0])];
+            const Vertex q = r_cell[static_cast<std::size_t>(r_e[1])];
             if (p != kInfinite && q != kInfinite && p < q)
                 have.push_back(EdgeKey(p, q));
             else if (p != kInfinite && q != kInfinite)
@@ -152702,6 +152667,7 @@ void TetPlc::RecoverEdges() {
                         mLost.end());
         }
     const std::size_t limit = 100000 + 100 * mSegments.size();
+    // NOLINTNEXTLINE(modernize-loop-convert): a split adds to the list
     for (std::size_t i = 0; i < mLost.size(); ++i) {
         const auto [a, b] = mLost[i];
         const auto it = mSegmentOf.find(EdgeKey(a, b));
@@ -152925,6 +152891,7 @@ void TetPlc::RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces) {
         }
     if (hole.empty())
         plc_fail(named + " cannot be recovered: nothing crosses it");
+    // NOLINTNEXTLINE(modernize-loop-convert): the hole grows here
     for (std::size_t i = 0; i < hole.size(); ++i)
         for (const auto& r_e : kPlcEdge) {
             const Vertex p = V(hole[i])[static_cast<std::size_t>(r_e[0])];
@@ -153407,8 +153374,10 @@ double TetPlc::PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& 
     for (const Vec3& way : {centre, vec3_scale(rInward, reach)}) {
         double step = 1.0;
         int found = 0;
-        for (int i = 0; i < 40 && found < 4; ++i, step *= 0.5)
+        for (int i = 0; i < 40 && found < 4; ++i) {
             found += attempt(way, step) ? 1 : 0;
+            step *= 0.5;
+        }
     }
     if (best < 0.0) {
         // Between faces that nearly close: away from all those within a step
@@ -153429,7 +153398,7 @@ double TetPlc::PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& 
         }
         int found = 0;
         double step = reach;
-        for (int i = 0; i < 52 && found < 4; ++i, step *= 0.5) {
+        for (int i = 0; i < 52 && found < 4; ++i) {
             Vec3 d = rInward;
             for (int k = 0; k < 200; ++k) {
                 std::size_t worst = normal.size();
@@ -153449,6 +153418,7 @@ double TetPlc::PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& 
             }
             if (const double length = std::sqrt(vec3_dot(d, d)); length > 0.0)
                 found += attempt(d, step / length) ? 1 : 0;
+            step *= 0.5;
         }
     }
     r_p = where;
@@ -153810,11 +153780,9 @@ void TetPlc::Finish(bool MovePoints) {
             if (mSegments[s].mA == r_e.mA && mSegments[s].mB == r_e.mB)
                 mStuck.push_back(static_cast<std::int32_t>(s));
     }
-    for (std::size_t c = 0; c < mCells.size(); ++c) {
-        const Tet& v = mCells[c];
+    for (const Tet& v : mCells)
         if (v[0] != kFree && !(orient3d(At(v[0]), At(v[1]), At(v[2]), At(v[3])) > 0.0))
             plc_fail("points left on the surface's edges turn a tetrahedron over when rounded");
-    }
 }
 
 TetPlc::Result TetPlc::Take() const {
@@ -153871,8 +153839,7 @@ TetPlc::Result TetPlc::Take() const {
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/tet_plc.cpp =====
 // ===== begin src/cpp/src/detail/tet_remesh.cpp =====
 #include <algorithm>
@@ -278729,6 +278696,7 @@ void ndarray_heap_free(void* pPtr) noexcept {
 #include <iterator>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -278755,7 +278723,7 @@ using detail::TetVertexKind;
 using detail::Vec3;
 
 constexpr const char* kAdsPrefix = "meshio++: adapt_surface: ";
-constexpr double kAdsPi = 3.14159265358979323846;
+constexpr double kAdsPi = std::numbers::pi;
 
 /// Sizes allow this fraction of `hausd` between a triangle and the surface, so
 /// that the longest edge a cycle leaves (4/3 of the size, 16/9 of the error)
@@ -278786,7 +278754,7 @@ enum class AdsReject : std::uint8_t {
 
 /// A face an edit would make, with the normal of the face it comes from.
 struct AdsNewFace {
-    FaceCorners mCorners;
+    FaceCorners mCorners{};
     std::int32_t mPatch = -1;
     Vec3 mOldNormal{0.0, 0.0, 0.0};
 };
@@ -279257,9 +279225,9 @@ void AdsRemesher::Setup() {
     {
         const detail::SurfaceEdit stored(mrMesh, "adapt_surface", detail::SurfaceFaces::AsStored);
         for (std::size_t f = 0; f < stored.NumFaces(); ++f) {
-            const std::int64_t F = static_cast<std::int64_t>(f);
-            ring_of[static_cast<std::size_t>(stored.CellOf(F))].assign(
-                stored.Ring(F), stored.Ring(F) + stored.FaceSize(F));
+            const auto face = static_cast<std::int64_t>(f);
+            ring_of[static_cast<std::size_t>(stored.CellOf(face))].assign(
+                stored.Ring(face), stored.Ring(face) + stored.FaceSize(face));
         }
     }
     detail::SurfaceClassifyInput in;
@@ -279537,8 +279505,8 @@ void AdsRemesher::BuildSizes() {
             double h = mSize[static_cast<std::size_t>(corners[i].second)];
             for (std::size_t j = i + 1; j < corners.size() && corners[j].first[0] - p[0] < h; ++j)
                 h = std::min(h, detail::vec3_norm(detail::vec3_sub(corners[j].first, p)));
-            for (std::size_t j = i; j-- > 0 && p[0] - corners[j].first[0] < h;)
-                h = std::min(h, detail::vec3_norm(detail::vec3_sub(corners[j].first, p)));
+            for (std::size_t j = i; j > 0 && p[0] - corners[j - 1].first[0] < h; --j)
+                h = std::min(h, detail::vec3_norm(detail::vec3_sub(corners[j - 1].first, p)));
             mSize[static_cast<std::size_t>(corners[i].second)] = h;
         }
         // nor than the ridge it is on
@@ -279992,11 +279960,11 @@ std::int64_t AdsRemesher::SmoothPass() {
     std::vector<std::int64_t> ring;
     const double keep = std::max(kAdsAngleFloor, mrOptions.mMinAngle);
     for (std::size_t v = 0; v < NumVertices(); ++v) {
-        const std::int64_t V = static_cast<std::int64_t>(v);
-        const TetVertexKind kind = Kind(V);
+        const std::int64_t vertex = static_cast<std::int64_t>(v);
+        const TetVertexKind kind = Kind(vertex);
         if (mFrozen[v] || (kind != TetVertexKind::Surface && kind != TetVertexKind::Ridge))
             continue;
-        const Vec3 p0 = Point(V);
+        const Vec3 p0 = Point(vertex);
         Vec3 goal = p0, target = p0;
         double param = mChainParam[v];
         if (kind == TetVertexKind::Surface) {
@@ -280015,17 +279983,17 @@ std::int64_t AdsRemesher::SmoothPass() {
             }
             if (!(weight > 0.0))
                 continue;
-            const Vec3 n = VertexNormal(V);
+            const Vec3 n = VertexNormal(vertex);
             Vec3 d = detail::vec3_sub(detail::vec3_scale(sum, 1.0 / weight), p0);
             d = detail::vec3_sub(d, detail::vec3_scale(n, detail::vec3_dot(d, n)));
             goal = detail::vec3_add(p0, d);
         } else {
             const std::int32_t chain = mFeature[v];
-            Ring(V, ring);
+            Ring(vertex, ring);
             double s = 0.0;
             int count = 0;
             for (const std::int64_t x : ring)
-                if (RidgeChain(V, x) == chain) {
+                if (RidgeChain(vertex, x) == chain) {
                     s += ChainParam(x, chain, param);
                     ++count;
                 }
@@ -280033,9 +280001,9 @@ std::int64_t AdsRemesher::SmoothPass() {
                 continue;
             param = 0.5 * (param + 0.5 * s);
         }
-        if (!OnFeature(V, goal, param, target) || target == p0)
+        if (!OnFeature(vertex, goal, param, target) || target == p0)
             continue;
-        moved += TryMove(V, target, param, std::min(StarMinAngle(V), keep));
+        moved += TryMove(vertex, target, param, std::min(StarMinAngle(vertex), keep));
     }
     return moved;
 }
@@ -280064,7 +280032,7 @@ bool AdsRemesher::ImproveVertex(std::int64_t V) {
     const Vec3 u = detail::vec3_normalize(detail::vec3_cross(n, e));
     const Vec3 w = detail::vec3_cross(n, u);
     bool any = false;
-    for (double step = 0.25; step > 0.02; step *= 0.5) {
+    for (const double step : {0.25, 0.125, 0.0625, 0.03125}) {
         for (int moves = 0; moves < 4; ++moves) {
             const Vec3 p0 = Point(V);
             const double s0 = mChainParam[v];
@@ -308388,8 +308356,10 @@ HessianResult hessian(const Mesh& rMesh, const HessianOptions& rOptions) {
 #include <cstdint>
 #include <deque>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -309008,14 +308978,14 @@ std::vector<std::array<std::int64_t, 2>> hull_line_cells(const Mesh& rMesh) {
     std::vector<std::array<std::int64_t, 2>> out;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cells = rMesh.Cells(b);
-        const std::string type(cells.Type());
-        if (type.rfind("line", 0) != 0)
+        const std::string_view type = cells.Type();
+        if (!type.starts_with("line"))
             continue;
         if (type != "line")
             throw std::invalid_argument(
                 "meshio++: delaunay_2d: constraints takes 'line' cells, "
                 "not '" +
-                type + "' (linearize them first)");
+                std::string(type) + "' (linearize them first)");
         for (std::size_t c = 0; c < cells.NumCells(); ++c) {
             const std::array<std::int64_t, 2> e{detail::read_int(cells.Conn(), 2 * c),
                                                 detail::read_int(cells.Conn(), 2 * c + 1)};
@@ -309347,8 +309317,7 @@ Delaunay2dOptionsResult delaunay_2d(const Mesh& rMesh, const Delaunay2dOptions& 
         ro.mMinAngleDeg = o.mMinAngle > 0.0 ? o.mMinAngle : 1.0;
         ro.mMaxPoints = o.mMaxPoints;
         ro.mMaxSegment = o.mMaxSize;
-        const double bound =
-            1.0 / (2.0 * std::sin(ro.mMinAngleDeg * 3.14159265358979323846 / 180.0));
+        const double bound = 1.0 / (2.0 * std::sin(ro.mMinAngleDeg * std::numbers::pi / 180.0));
         const auto shape = [&](const Cdt2d::Tri& rT, double& rRatio, double& rLongest) {
             double e2[3];
             for (std::size_t k = 0; k < 3; ++k) {
@@ -314451,8 +314420,8 @@ IsosurfaceMethod isosurface_method_from_name(const std::string& rName) {
         return IsosurfaceMethod::Tetra;
     if (rName == "dual")
         return IsosurfaceMethod::Dual;
-    throw std::invalid_argument("meshio++: isosurface: unknown method \"" + rName +
-                                "\"; use \"tetra\" or \"dual\"");
+    throw std::invalid_argument("meshio++: isosurface: unknown method '" + rName +
+                                "'; use 'tetra' or 'dual'");
 }
 
 Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions) {
@@ -314463,7 +314432,7 @@ Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions, Isosurface
                 const std::string& rGradient) {
     if (Method == IsosurfaceMethod::Tetra && !rGradient.empty())
         throw std::invalid_argument(
-            "meshio++: isosurface: a gradient needs method \"dual\"; \"tetra\" does not use it");
+            "meshio++: isosurface: a gradient needs method 'dual'; 'tetra' does not use it");
     if (rOptions.mArrayName.empty())
         throw std::invalid_argument("meshio++: isosurface: an array name is required");
     if (rOptions.mIsovalues.empty())
@@ -329876,8 +329845,8 @@ bool octmh_refine(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, const std::v
         linear_octree_split(tree, mark, rO.mMaxCells);
         linear_octree_balance(tree, octree_mesh_adjacency(rO), rO.mMaxCells);
         linear_octree_pair(tree, octree_mesh_adjacency(rO), rO.mMaxCells);
-    } catch (const std::invalid_argument& rE) {
-        log::debug("{}no more refinement: {}", kOctreeMeshPrefix, rE.what());
+    } catch (const std::invalid_argument& error) {
+        log::debug("{}no more refinement: {}", kOctreeMeshPrefix, error.what());
         return false;
     }
     rS.mOctree.mTree = std::move(tree);
@@ -329897,7 +329866,7 @@ bool octmh_refine(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, const std::v
 std::int64_t octmh_retry(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
                          const OctreeMeshResult& rBefore, OctreeMeshResult& rR,
                          std::vector<Vec3>& rBad) {
-    constexpr std::array<std::array<int, 3>, 7> kShifts{
+    constexpr std::array<std::array<int, 3>, 7> shifts{
         {{0, 0, 1}, {0, 1, 0}, {1, 0, 0}, {0, 1, 1}, {1, 0, 1}, {1, 1, 0}, {1, 1, 1}}};
     const bool graded = rO.mHexGrading == OctreeMeshHexGrading::Graded;
     double best = octmh_attempt(rS, rO, rR, {0, 0, 0}, true, rBad);
@@ -329907,7 +329876,7 @@ std::int64_t octmh_retry(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
     std::size_t fewest = rBad.size();
     std::int64_t tried = 0;
     while (best < kOctmhFallbackBelow && tried < rO.mHexRetries &&
-           (graded || tried < static_cast<std::int64_t>(kShifts.size()))) {
+           (graded || tried < static_cast<std::int64_t>(shifts.size()))) {
         if (graded && !octmh_refine(rS, rO, rBad))
             break;
         OctreeMeshResult again = rBefore;
@@ -329915,7 +329884,7 @@ std::int64_t octmh_retry(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
         again.mMinSize = rS.mFrame.mMinSize;
         const double worst = octmh_attempt(
             rS, rO, again,
-            graded ? std::array<int, 3>{0, 0, 0} : kShifts[static_cast<std::size_t>(tried)], false,
+            graded ? std::array<int, 3>{0, 0, 0} : shifts[static_cast<std::size_t>(tried)], false,
             rBad);
         ++tried;
         log::debug(
@@ -352354,12 +352323,12 @@ std::int64_t rvol_leave_out_flat(const std::vector<Vec3>& rPoints,
 RvolCells rvol_stuff(const detail::LatticeSpec& rSpec, const detail::TriangleSoup& rSoup,
                      const detail::DistanceQuery& rQuery, const RemeshVolumeOptions& rOptions) {
     // The doubled coordinates of the lattice's 63-bit keys.
-    constexpr std::int64_t kMaxCellsPerAxis = std::int64_t{1} << 20;
+    constexpr std::int64_t max_cells_per_axis = std::int64_t{1} << 20;
     for (const std::int64_t n : rSpec.mDims)
-        if (n > kMaxCellsPerAxis)
+        if (n > max_cells_per_axis)
             throw std::invalid_argument(std::string(kRvolPrefix) + "the lattice has " +
                                         std::to_string(n) + " cells along one axis, more than " +
-                                        std::to_string(kMaxCellsPerAxis) +
+                                        std::to_string(max_cells_per_axis) +
                                         "; raise cell_size or use method=\"cut\"");
     detail::BccLattice lattice =
         detail::bcc_octree_lattice(detail::linear_octree_roots(rSpec.mDims, 0), 0);
@@ -373059,11 +373028,11 @@ void tet_fitted_boundary(const std::vector<Vec3>& rPoints,
     // The boundary: the facets one tetrahedron has, outward, in the order
     // of their tetrahedra; of the two that share an interface, the deeper
     // region's (the lower region's at the same depth).
-    static constexpr int kSide[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
+    static constexpr int side_corners[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
     // Per facet the regions of its one or two tetrahedra (-1: none).
     std::map<std::array<std::int64_t, 3>, std::array<std::int64_t, 2>> uses;
     for (std::size_t t = 0; t < tets.size(); ++t)
-        for (const auto& r_k : kSide) {
+        for (const auto& r_k : side_corners) {
             const auto& r_t = tets[t];
             std::array<std::int64_t, 3> k{r_t[static_cast<std::size_t>(r_k[0])],
                                           r_t[static_cast<std::size_t>(r_k[1])],
@@ -373082,9 +373051,9 @@ void tet_fitted_boundary(const std::vector<Vec3>& rPoints,
     for (std::size_t t = 0; t < tets.size(); ++t)
         for (int f = 0; f < 4; ++f) {
             const auto& r_t = tets[t];
-            std::array<std::int64_t, 3> v{r_t[static_cast<std::size_t>(kSide[f][0])],
-                                          r_t[static_cast<std::size_t>(kSide[f][1])],
-                                          r_t[static_cast<std::size_t>(kSide[f][2])]};
+            std::array<std::int64_t, 3> v{r_t[static_cast<std::size_t>(side_corners[f][0])],
+                                          r_t[static_cast<std::size_t>(side_corners[f][1])],
+                                          r_t[static_cast<std::size_t>(side_corners[f][2])]};
             std::array<std::int64_t, 3> k = v;
             std::sort(k.begin(), k.end());
             const auto& r_sides = uses.at(k);
@@ -373190,12 +373159,12 @@ std::vector<std::int64_t> tet_nest_regions(const std::vector<Vec3>& rPoints,
                                            const std::vector<std::size_t>& rShells,
                                            const std::vector<std::int64_t>& rDepth,
                                            const Winding& rWinding) {
-    static constexpr int kSide[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
+    static constexpr int side_corners[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
     const std::size_t nt = rTets.size();
     std::vector<std::pair<std::array<std::int64_t, 3>, std::size_t>> facets;
     facets.reserve(4 * nt);
     for (std::size_t t = 0; t < nt; ++t)
-        for (const auto& r_f : kSide) {
+        for (const auto& r_f : side_corners) {
             std::array<std::int64_t, 3> k{rTets[t][static_cast<std::size_t>(r_f[0])],
                                           rTets[t][static_cast<std::size_t>(r_f[1])],
                                           rTets[t][static_cast<std::size_t>(r_f[2])]};
@@ -373275,10 +373244,10 @@ void tet_native_regions(
         made = detail::tet_native_mesh(rX, rTris, options);
     } catch (const CancelledError&) {
         throw;
-    } catch (const std::length_error& rErr) {
-        throw std::length_error(std::string(kTetPrefix) + rErr.what());
-    } catch (const std::runtime_error& rErr) {
-        throw std::runtime_error(std::string(kTetPrefix) + rErr.what());
+    } catch (const std::length_error& error) {
+        throw std::length_error(std::string(kTetPrefix) + error.what());
+    } catch (const std::runtime_error& error) {
+        throw std::runtime_error(std::string(kTetPrefix) + error.what());
     }
     const std::int64_t on_skin = made.mCounts.mPointsLeft;
     if (on_skin > 0 && rOptions.mStrictBoundary)
@@ -373364,8 +373333,8 @@ bool tetrahedralize_has_netgen() {
 
 std::vector<std::string> tetrahedralize_backends() {
     std::vector<std::string> names = tet_mesher_names();
-    names.push_back("native");
-    names.push_back("octree");
+    names.emplace_back("native");
+    names.emplace_back("octree");
     std::sort(names.begin(), names.end());
     names.erase(std::unique(names.begin(), names.end()), names.end());
     return names;

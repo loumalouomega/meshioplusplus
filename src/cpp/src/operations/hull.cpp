@@ -23,8 +23,10 @@
 #include <cstdint>
 #include <deque>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -658,14 +660,14 @@ std::vector<std::array<std::int64_t, 2>> hull_line_cells(const Mesh& rMesh) {
     std::vector<std::array<std::int64_t, 2>> out;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cells = rMesh.Cells(b);
-        const std::string type(cells.Type());
-        if (type.rfind("line", 0) != 0)
+        const std::string_view type = cells.Type();
+        if (!type.starts_with("line"))
             continue;
         if (type != "line")
             throw std::invalid_argument(
                 "meshio++: delaunay_2d: constraints takes 'line' cells, "
                 "not '" +
-                type + "' (linearize them first)");
+                std::string(type) + "' (linearize them first)");
         for (std::size_t c = 0; c < cells.NumCells(); ++c) {
             const std::array<std::int64_t, 2> e{detail::read_int(cells.Conn(), 2 * c),
                                                 detail::read_int(cells.Conn(), 2 * c + 1)};
@@ -997,8 +999,7 @@ Delaunay2dOptionsResult delaunay_2d(const Mesh& rMesh, const Delaunay2dOptions& 
         ro.mMinAngleDeg = o.mMinAngle > 0.0 ? o.mMinAngle : 1.0;
         ro.mMaxPoints = o.mMaxPoints;
         ro.mMaxSegment = o.mMaxSize;
-        const double bound =
-            1.0 / (2.0 * std::sin(ro.mMinAngleDeg * 3.14159265358979323846 / 180.0));
+        const double bound = 1.0 / (2.0 * std::sin(ro.mMinAngleDeg * std::numbers::pi / 180.0));
         const auto shape = [&](const Cdt2d::Tri& rT, double& rRatio, double& rLongest) {
             double e2[3];
             for (std::size_t k = 0; k < 3; ++k) {

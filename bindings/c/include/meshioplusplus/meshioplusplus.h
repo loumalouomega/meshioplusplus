@@ -1993,6 +1993,7 @@ MIO_API mio_mesh* mio_isosurface(const mio_mesh* mesh, const char* array_name,
                                  int record_parent_ids);
 
 /** How mio_isosurface_ex extracts a level set. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef enum mio_isosurface_method {
     MIO_ISOSURFACE_TETRA = 0, /**< mio_isosurface's cutter: vertices on the mesh's edges */
     /** Dual contouring: a vertex inside each crossed cell and a face around each
@@ -3908,6 +3909,7 @@ typedef enum mio_octree_mesh_hex_grading {
 } mio_octree_mesh_hex_grading;
 
 /** Which neighbours of a leaf graded hexahedra keep within one level. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef enum mio_octree_mesh_hex_balance {
     MIO_OCTREE_MESH_BALANCE_STRONG = 0, /**< across faces, edges and corners */
     MIO_OCTREE_MESH_BALANCE_WEAK = 1    /**< across faces alone, which refines a little less */
@@ -4210,6 +4212,7 @@ MIO_API mio_mesh* mio_compute_sdf(const mio_mesh* surface, const mio_compute_sdf
                                   mio_surface_quality* quality);
 
 /** mio_remesh_volume_opts.method. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef enum mio_remesh_volume_method {
     /** Isosurface stuffing: dihedral angles in [10.7, 164.8] degrees, a manifold boundary. */
     MIO_REMESH_VOLUME_STUFFING = 0,
@@ -4548,6 +4551,7 @@ MIO_API mio_mesh* mio_adapt_volume(const mio_mesh* mesh, const mio_adapt_volume_
 MIO_API int mio_octree_mesh_adapt_report(mio_adapt_volume_report* report);
 
 /** mio_adapt_surface_opts.sizing: where the sizes come from. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef enum mio_adapt_surface_sizing {
     MIO_ADAPT_SURFACE_SIZING_GEOMETRY = 0, /**< curvature, hmax where flat (default) */
     MIO_ADAPT_SURFACE_SIZING_INPUT = 1     /**< the input's own resolution */
@@ -4557,6 +4561,7 @@ typedef enum mio_adapt_surface_sizing {
  * Options for mio_adapt_surface. Same ABI rules as mio_feature_edges_opts; always
  * initialize through mio_adapt_surface_opts_init(). See doc/adapt_surface.md.
  */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_adapt_surface_opts {
     double hmin;                 /**< smallest target edge; <= 0 hausd */
     double hmax;                 /**< largest target edge; <= 0 a diagonal over 8 */
@@ -4588,6 +4593,7 @@ typedef struct mio_adapt_surface_opts {
 MIO_API void mio_adapt_surface_opts_init(mio_adapt_surface_opts* opts);
 
 /** What mio_adapt_surface did; see doc/adapt_surface.md for every field. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_adapt_surface_report {
     int64_t num_triangles_before;
     int64_t num_triangles_after;
@@ -5599,6 +5605,7 @@ MIO_API mio_mesh* mio_delaunay_2d(const mio_mesh* mesh, int64_t* num_triangles,
                                   int64_t* num_duplicates, int64_t* num_boundary);
 
 /** Options for mio_delaunay_2d_ex; initialize through mio_delaunay_2d_opts_init(). */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_delaunay_2d_opts {
     double max_size;     /**< refine until no edge is longer; 0 does not (default) */
     double min_angle;    /**< refine until no angle is under this, degrees; 0 does not (default) */
@@ -5612,6 +5619,7 @@ typedef struct mio_delaunay_2d_opts {
 MIO_API void mio_delaunay_2d_opts_init(mio_delaunay_2d_opts* opts);
 
 /** What mio_delaunay_2d_ex built. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_delaunay_2d_report {
     int64_t num_triangles;
     int64_t num_duplicates;
@@ -5638,6 +5646,7 @@ MIO_API mio_mesh* mio_delaunay_2d_ex(const mio_mesh* mesh, const mio_delaunay_2d
                                      mio_delaunay_2d_report* report);
 
 /** What mio_delaunay_3d built. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_delaunay_3d_report {
     int64_t num_tetrahedra;
     int64_t num_duplicates;

@@ -610,8 +610,8 @@ IsosurfaceMethod isosurface_method_from_name(const std::string& rName) {
         return IsosurfaceMethod::Tetra;
     if (rName == "dual")
         return IsosurfaceMethod::Dual;
-    throw std::invalid_argument("meshio++: isosurface: unknown method \"" + rName +
-                                "\"; use \"tetra\" or \"dual\"");
+    throw std::invalid_argument("meshio++: isosurface: unknown method '" + rName +
+                                "'; use 'tetra' or 'dual'");
 }
 
 Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions) {
@@ -622,7 +622,7 @@ Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions, Isosurface
                 const std::string& rGradient) {
     if (Method == IsosurfaceMethod::Tetra && !rGradient.empty())
         throw std::invalid_argument(
-            "meshio++: isosurface: a gradient needs method \"dual\"; \"tetra\" does not use it");
+            "meshio++: isosurface: a gradient needs method 'dual'; 'tetra' does not use it");
     if (rOptions.mArrayName.empty())
         throw std::invalid_argument("meshio++: isosurface: an array name is required");
     if (rOptions.mIsovalues.empty())

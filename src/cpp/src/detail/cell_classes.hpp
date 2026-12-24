@@ -34,8 +34,7 @@
 // Project includes
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A class of cells: the input block, the cell regions and the material values
 /// a cell carries, all inherited by every cell made from it.
@@ -66,5 +65,4 @@ struct CellClasses {
 CellClasses read_cell_classes(const Mesh& rMesh, const std::vector<std::string>& rMaterialArrays,
                               const std::string& rPrefix);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -27,8 +27,7 @@
 #include <limits>
 #include <utility>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -76,7 +75,7 @@ struct TcvMesh {
         std::vector<std::pair<std::array<std::int64_t, 3>, std::size_t>> keys;
         keys.reserve(rSlots.size());
         for (const std::size_t s : rSlots)
-            keys.push_back({Key(s), s});
+            keys.emplace_back(Key(s), s);
         parallel_sort(keys.begin(), keys.end());
         for (std::size_t i = 0; i < keys.size();) {
             std::size_t j = i + 1;
@@ -125,6 +124,7 @@ struct TcvMesh {
             }
         std::sort(bad.begin(), bad.end());
         std::vector<std::size_t> out;
+        out.reserve(bad.size());
         for (const auto& b : bad)
             out.push_back(b.second);
         return out;
@@ -451,7 +451,7 @@ private:
         std::vector<std::pair<double, std::size_t>> order;
         for (std::size_t v = 0; v < mN; ++v)
             if (choice >> v & 1U)
-                order.push_back({-Angles(face)[v], v});
+                order.emplace_back(-Angles(face)[v], v);
         std::sort(order.begin(), order.end());
         for (const auto& [neg_q, v] : order) {
             if (-neg_q <= mBound || mNodes <= 0)
@@ -627,5 +627,4 @@ std::int64_t tet_cavity_reconnect(const std::vector<double>& rXyz, std::vector<T
     return applied;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

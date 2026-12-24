@@ -454,14 +454,14 @@ double pred_orient3d_exact(const double* pA, const double* pB, const double* pC,
 /// scales its longer factor by the components of its shorter one.
 MIO_NOINLINE double pred_insphere_exact(const double* pA, const double* pB, const double* pC,
                                         const double* pD, const double* pE) {
-    constexpr int kProduct = 2 * 24 * 192;
+    constexpr std::ptrdiff_t product_size = std::ptrdiff_t{2} * 24 * 192;
     static thread_local std::vector<double> buffer;
     if (buffer.empty())
-        buffer.resize(static_cast<std::size_t>(13 * kProduct + 2 * 192));
+        buffer.resize(static_cast<std::size_t>(13 * product_size + 384));
     double* p_term = buffer.data();
-    double* p_half[2] = {p_term + kProduct, p_term + 3 * kProduct};  // sums of two products
-    double* p_det = p_half[1] + 2 * kProduct;                        // and of all four
-    double* p_merge = p_det + 4 * kProduct;                          // and the scratch
+    double* p_half[2] = {p_term + product_size, p_term + 3 * product_size};  // sums of two products
+    double* p_det = p_half[1] + 2 * product_size;                            // and of all four
+    double* p_merge = p_det + 4 * product_size;                              // and the scratch
     double d[4][3][2];
     int nd[4][3];
     const double* pts[4] = {pA, pB, pC, pD};
@@ -472,11 +472,11 @@ MIO_NOINLINE double pred_insphere_exact(const double* pA, const double* pB, cons
     // lifted determinant in the paper's arrangement:
     // (dlift abc - clift dab) + (blift cda - alift bcd).
     enum { kAb, kBc, kCd, kDa, kAc, kBd };
-    constexpr int kMinor[6][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 2}, {1, 3}};
+    constexpr int minor_rows[6][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 2}, {1, 3}};
     double m[6][16];
     int nm[6];
     for (int k = 0; k < 6; ++k) {
-        const int i = kMinor[k][0], j = kMinor[k][1];
+        const int i = minor_rows[k][0], j = minor_rows[k][1];
         nm[k] = pred_fminor2(d[i][0], nd[i][0], d[j][1], nd[j][1], d[j][0], nd[j][0], d[i][1],
                              nd[i][1], m[k]);
     }
@@ -486,17 +486,17 @@ MIO_NOINLINE double pred_insphere_exact(const double* pA, const double* pB, cons
         int mPoint, mMinor;
         double mSign;
     };
-    constexpr Term kCofactor[4][3] = {{{0, kBc, 1.0}, {1, kAc, -1.0}, {2, kAb, 1.0}},
-                                      {{3, kAb, 1.0}, {0, kBd, 1.0}, {1, kDa, 1.0}},
-                                      {{2, kDa, 1.0}, {3, kAc, 1.0}, {0, kCd, 1.0}},
-                                      {{1, kCd, 1.0}, {2, kBd, -1.0}, {3, kBc, 1.0}}};
-    constexpr int kLift[4] = {3, 2, 1, 0};
+    constexpr Term cofactor[4][3] = {{{0, kBc, 1.0}, {1, kAc, -1.0}, {2, kAb, 1.0}},
+                                     {{3, kAb, 1.0}, {0, kBd, 1.0}, {1, kDa, 1.0}},
+                                     {{2, kDa, 1.0}, {3, kAc, 1.0}, {0, kCd, 1.0}},
+                                     {{1, kCd, 1.0}, {2, kBd, -1.0}, {3, kBc, 1.0}}};
+    constexpr int lift_of[4] = {3, 2, 1, 0};
     int nhalf[2] = {0, 0};
     for (int c = 0; c < 4; ++c) {
         double part[64], sum2[128], cof[192], merge[192], scratch[2 * 64 + 32];
         int n2 = 0, ncof = 0;
         for (int t = 0; t < 3; ++t) {
-            const Term& r_t = kCofactor[c][t];
+            const Term& r_t = cofactor[c][t];
             const int np = pred_fmul(m[r_t.mMinor], nm[r_t.mMinor], d[r_t.mPoint][2],
                                      nd[r_t.mPoint][2], part, scratch);
             if (t == 0) {
@@ -508,7 +508,7 @@ MIO_NOINLINE double pred_insphere_exact(const double* pA, const double* pB, cons
                 ncof = pred_fsum(sum2, n2, part, np, r_t.mSign, cof, merge);
             }
         }
-        const int l = kLift[c];
+        const int l = lift_of[c];
         double sq[3][8], xy[16], lift[24];
         int nsq[3];
         for (int k = 0; k < 3; ++k)

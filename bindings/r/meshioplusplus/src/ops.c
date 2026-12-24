@@ -304,6 +304,7 @@ SEXP R_mio_adapt_volume(SEXP mesh, SEXP hmin, SEXP hmax, SEXP hgrad, SEXP hausd,
 /* adapt_surface(mesh, hmin, hmax, hgrad, hausd, min_angle, feature_angle, corner_angle,
  * max_normal_deviation, size_array, sizing, max_iterations, hausd_relative,
  * preserve_boundary, preserve_features, collapse, split, swap, smooth). */
+// NOLINTNEXTLINE(readability-identifier-naming): a C source
 SEXP R_mio_adapt_surface(SEXP mesh, SEXP hmin, SEXP hmax, SEXP hgrad, SEXP hausd,
                          SEXP min_angle, SEXP feature_angle, SEXP corner_angle,
                          SEXP max_normal_deviation, SEXP size_array, SEXP sizing,
@@ -312,6 +313,7 @@ SEXP R_mio_adapt_surface(SEXP mesh, SEXP hmin, SEXP hmax, SEXP hgrad, SEXP hausd
                          SEXP smooth) {
     mio_adapt_surface_opts opts;
     mio_adapt_surface_report rep;
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
     const char *size_name;
     mio_adapt_surface_opts_init(&opts);
     opts.hmin = mio_r_double(hmin, "hmin");
@@ -325,12 +327,15 @@ SEXP R_mio_adapt_surface(SEXP mesh, SEXP hmin, SEXP hmax, SEXP hgrad, SEXP hausd
     size_name = mio_r_string(size_array, "size_array");
     if (size_name[0] != '\0') opts.size_array = size_name;
     {
+        // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
         const char *rule = mio_r_string(sizing, "sizing");
         if (strcmp(rule, "geometry") == 0)
+            // NOLINTNEXTLINE(bugprone-branch-clone): one name per line
             opts.sizing = MIO_ADAPT_SURFACE_SIZING_GEOMETRY;
         else if (strcmp(rule, "input") == 0)
             opts.sizing = MIO_ADAPT_SURFACE_SIZING_INPUT;
         else
+            // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
             Rf_error("meshio++: adapt_surface: sizing must be \"geometry\" or \"input\"");
     }
     opts.max_iterations = mio_r_int(max_iterations, "max_iterations");
@@ -1018,14 +1023,18 @@ SEXP R_mio_sections(SEXP mesh, SEXP direction, SEXP offsets, SEXP min_length,
 
 SEXP R_mio_isosurface(SEXP mesh, SEXP array, SEXP isovalues, SEXP component,
                       SEXP record_parent_ids, SEXP method, SEXP gradient) {
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
     int32_t how = MIO_ISOSURFACE_TETRA;
     {
+        // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
         const char *m = mio_r_string(method, "method");
         if (strcmp(m, "tetra") == 0)
+            // NOLINTNEXTLINE(bugprone-branch-clone): one name per line
             how = MIO_ISOSURFACE_TETRA;
         else if (strcmp(m, "dual") == 0)
             how = MIO_ISOSURFACE_DUAL;
         else
+            // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
             Rf_error("meshio++: isosurface: method must be \"tetra\" or \"dual\"");
     }
     SEXP v = PROTECT(Rf_coerceVector(isovalues, REALSXP));
@@ -3001,6 +3010,7 @@ SEXP R_mio_convex_hull(SEXP mesh, SEXP dimension) {
     return res;
 }
 
+// NOLINTNEXTLINE(readability-identifier-naming): a C source
 SEXP R_mio_delaunay_2d(SEXP mesh, SEXP max_size, SEXP min_angle, SEXP alpha, SEXP constraints,
                        SEXP max_points) {
     mio_delaunay_2d_opts opts;
@@ -3043,6 +3053,7 @@ SEXP R_mio_delaunay_2d(SEXP mesh, SEXP max_size, SEXP min_angle, SEXP alpha, SEX
     return res;
 }
 
+// NOLINTNEXTLINE(readability-identifier-naming): a C source
 SEXP R_mio_delaunay_3d(SEXP mesh, SEXP alpha) {
     mio_delaunay_3d_report rep;
     mio_mesh *out = mio_delaunay_3d(mio_r_mesh(mesh), mio_r_double(alpha, "alpha"), &rep);
@@ -6095,12 +6106,15 @@ SEXP R_mio_remesh_volume(SEXP mesh, SEXP resolution, SEXP cell_size, SEXP bounds
     opts.distance.max_winding_work = mio_r_double(max_winding_work, "max_winding_work");
 
     {
+        // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
         const char *m = mio_r_string(method, "method");
         if (strcmp(m, "stuffing") == 0)
+            // NOLINTNEXTLINE(bugprone-branch-clone): one name per line
             opts.method = MIO_REMESH_VOLUME_STUFFING;
         else if (strcmp(m, "cut") == 0)
             opts.method = MIO_REMESH_VOLUME_CUT;
         else
+            // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
             Rf_error("meshio++: remesh_volume: method must be \"stuffing\" or \"cut\"");
     }
     out = mio_remesh_volume_ex(mio_r_mesh(mesh), &opts, &report);

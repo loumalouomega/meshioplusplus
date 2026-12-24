@@ -232,11 +232,11 @@ void tet_fitted_boundary(const std::vector<Vec3>& rPoints,
     // The boundary: the facets one tetrahedron has, outward, in the order
     // of their tetrahedra; of the two that share an interface, the deeper
     // region's (the lower region's at the same depth).
-    static constexpr int kSide[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
+    static constexpr int side_corners[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
     // Per facet the regions of its one or two tetrahedra (-1: none).
     std::map<std::array<std::int64_t, 3>, std::array<std::int64_t, 2>> uses;
     for (std::size_t t = 0; t < tets.size(); ++t)
-        for (const auto& r_k : kSide) {
+        for (const auto& r_k : side_corners) {
             const auto& r_t = tets[t];
             std::array<std::int64_t, 3> k{r_t[static_cast<std::size_t>(r_k[0])],
                                           r_t[static_cast<std::size_t>(r_k[1])],
@@ -255,9 +255,9 @@ void tet_fitted_boundary(const std::vector<Vec3>& rPoints,
     for (std::size_t t = 0; t < tets.size(); ++t)
         for (int f = 0; f < 4; ++f) {
             const auto& r_t = tets[t];
-            std::array<std::int64_t, 3> v{r_t[static_cast<std::size_t>(kSide[f][0])],
-                                          r_t[static_cast<std::size_t>(kSide[f][1])],
-                                          r_t[static_cast<std::size_t>(kSide[f][2])]};
+            std::array<std::int64_t, 3> v{r_t[static_cast<std::size_t>(side_corners[f][0])],
+                                          r_t[static_cast<std::size_t>(side_corners[f][1])],
+                                          r_t[static_cast<std::size_t>(side_corners[f][2])]};
             std::array<std::int64_t, 3> k = v;
             std::sort(k.begin(), k.end());
             const auto& r_sides = uses.at(k);
@@ -363,12 +363,12 @@ std::vector<std::int64_t> tet_nest_regions(const std::vector<Vec3>& rPoints,
                                            const std::vector<std::size_t>& rShells,
                                            const std::vector<std::int64_t>& rDepth,
                                            const Winding& rWinding) {
-    static constexpr int kSide[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
+    static constexpr int side_corners[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
     const std::size_t nt = rTets.size();
     std::vector<std::pair<std::array<std::int64_t, 3>, std::size_t>> facets;
     facets.reserve(4 * nt);
     for (std::size_t t = 0; t < nt; ++t)
-        for (const auto& r_f : kSide) {
+        for (const auto& r_f : side_corners) {
             std::array<std::int64_t, 3> k{rTets[t][static_cast<std::size_t>(r_f[0])],
                                           rTets[t][static_cast<std::size_t>(r_f[1])],
                                           rTets[t][static_cast<std::size_t>(r_f[2])]};
@@ -448,10 +448,10 @@ void tet_native_regions(
         made = detail::tet_native_mesh(rX, rTris, options);
     } catch (const CancelledError&) {
         throw;
-    } catch (const std::length_error& rErr) {
-        throw std::length_error(std::string(kTetPrefix) + rErr.what());
-    } catch (const std::runtime_error& rErr) {
-        throw std::runtime_error(std::string(kTetPrefix) + rErr.what());
+    } catch (const std::length_error& error) {
+        throw std::length_error(std::string(kTetPrefix) + error.what());
+    } catch (const std::runtime_error& error) {
+        throw std::runtime_error(std::string(kTetPrefix) + error.what());
     }
     const std::int64_t on_skin = made.mCounts.mPointsLeft;
     if (on_skin > 0 && rOptions.mStrictBoundary)
@@ -537,8 +537,8 @@ bool tetrahedralize_has_netgen() {
 
 std::vector<std::string> tetrahedralize_backends() {
     std::vector<std::string> names = tet_mesher_names();
-    names.push_back("native");
-    names.push_back("octree");
+    names.emplace_back("native");
+    names.emplace_back("octree");
     std::sort(names.begin(), names.end());
     names.erase(std::unique(names.begin(), names.end()), names.end());
     return names;

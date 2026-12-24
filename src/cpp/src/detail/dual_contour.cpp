@@ -30,8 +30,7 @@
 // Project includes
 #include "meshioplusplus/parallel.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -431,5 +430,4 @@ DualContourFaces dual_contour_faces(const DualContour& rContour, std::vector<Vec
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

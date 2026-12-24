@@ -44,8 +44,7 @@
 // Project includes
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// What `quadric_minimise` found.
 struct QuadricMinimum {
@@ -70,5 +69,4 @@ struct QuadricMinimum {
 QuadricMinimum quadric_minimise(std::array<double, 9> A, const Vec3& rB, const Vec3& rFrom,
                                 double Rank, double MaxStep = 0.0);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

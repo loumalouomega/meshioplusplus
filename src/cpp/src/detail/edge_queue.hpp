@@ -33,8 +33,7 @@
 #include <queue>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Edges shorter than this (in the metric) are collapsed, longer than kEdgeLong split.
 inline constexpr double kEdgeShort = 0.8;
@@ -58,8 +57,6 @@ struct EdgeQueueItem {
 };
 
 /// The least key first.
-using EdgeQueue =
-    std::priority_queue<EdgeQueueItem, std::vector<EdgeQueueItem>, std::greater<EdgeQueueItem>>;
+using EdgeQueue = std::priority_queue<EdgeQueueItem, std::vector<EdgeQueueItem>, std::greater<>>;
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

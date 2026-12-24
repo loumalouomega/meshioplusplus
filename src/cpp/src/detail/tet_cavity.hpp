@@ -55,8 +55,7 @@
 // Project includes (private, not installed)
 #include "tet_flips.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Where an inserted vertex took its data from: weights over four vertices, all
 /// of them older than it.
@@ -93,5 +92,4 @@ std::int64_t tet_cavity_insert(std::vector<double>& rXyz, std::vector<TetFlipTet
 std::int64_t tet_cavity_reconnect(const std::vector<double>& rXyz, std::vector<TetFlipTet>& rTets,
                                   const TetCavityOptions& rOptions);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

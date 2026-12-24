@@ -46,8 +46,7 @@
 // Project includes (private, not installed)
 #include "tet_remesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The surface `classify_surface` reads.
 struct SurfaceClassifyInput {
@@ -80,5 +79,4 @@ struct SurfaceClassification {
 
 SurfaceClassification classify_surface(const SurfaceClassifyInput& rInput);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

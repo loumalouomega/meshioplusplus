@@ -38,8 +38,7 @@
 #include "fem_kernels.hpp"
 #include "predicates.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -221,8 +220,8 @@ int TetPlc::Orient(Vertex A, Vertex B, Vertex C, Vertex D) const {
     const double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) +
                        m[0][1] * (m[1][2] * m[2][0] - m[1][0] * m[2][2]) +
                        m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-    constexpr double kUlp = std::numeric_limits<double>::epsilon();
-    if (std::fabs(det) > 128.0 * kUlp * size * most * most)
+    constexpr double ulp = std::numeric_limits<double>::epsilon();
+    if (std::fabs(det) > 128.0 * ulp * size * most * most)
         return plc_sign(det);
     const PlcVec d = Coordinates(D);
     return exp_sign(plc_det(plc_sub(Coordinates(A), d), plc_sub(Coordinates(B), d),
@@ -251,8 +250,8 @@ int TetPlc::InSphereSign(Vertex A, Vertex B, Vertex C, Vertex D, Vertex E) const
     };
     const double det = lift[1] * det3(0, 2, 3) - lift[0] * det3(1, 2, 3) + lift[3] * det3(0, 1, 2) -
                        lift[2] * det3(0, 1, 3);
-    constexpr double kUlp = std::numeric_limits<double>::epsilon();
-    if (std::fabs(det) > 4096.0 * kUlp * size * most * most * most * most)
+    constexpr double ulp = std::numeric_limits<double>::epsilon();
+    if (std::fabs(det) > 4096.0 * ulp * size * most * most * most * most)
         return plc_sign(det);
     const PlcVec e = Coordinates(E);
     std::array<PlcVec, 4> p;
@@ -375,7 +374,7 @@ void TetPlc::Replace(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew
     for (const Cell c : rOld)
         Kill(c);
     for (const Tet& t : rNew) {
-        Cell c;
+        Cell c = 0;
         if (!mFreeSlots.empty()) {
             c = mFreeSlots.back();
             mFreeSlots.pop_back();
@@ -1136,11 +1135,11 @@ bool TetPlc::FlipBetween(Vertex A, Vertex B, int Depth, bool Points) {
                 std::find(f.begin(), f.end(), A) == f.end() && Pierces(A, B, f))
                 visit(mLinks[Slot(c, k)] / 4);
     }
-    for (std::size_t i = 0; i < edges.size(); ++i)
-        for (const Cell c : Star(edges[i][0]))
-            if (GhostSlot(c) < 0 && SlotOf(c, edges[i][1]) >= 0) {
-                if (Points ? SwapDiagonal(c, edges[i][0], edges[i][1], A)
-                           : RemoveEdge(c, edges[i][0], edges[i][1], A, B, Depth))
+    for (const auto& r_edge : edges)
+        for (const Cell c : Star(r_edge[0]))
+            if (GhostSlot(c) < 0 && SlotOf(c, r_edge[1]) >= 0) {
+                if (Points ? SwapDiagonal(c, r_edge[0], r_edge[1], A)
+                           : RemoveEdge(c, r_edge[0], r_edge[1], A, B, Depth))
                     return true;
                 break;
             }
@@ -1193,10 +1192,10 @@ bool TetPlc::FlipIn(const Tri& rT) {
 
 void TetPlc::RecoverEdges() {
     std::vector<std::uint64_t> have;
-    for (std::size_t c = 0; c < mCells.size(); ++c)
+    for (const Tet& r_cell : mCells)
         for (const auto& r_e : kPlcEdge) {
-            const Vertex p = mCells[c][static_cast<std::size_t>(r_e[0])];
-            const Vertex q = mCells[c][static_cast<std::size_t>(r_e[1])];
+            const Vertex p = r_cell[static_cast<std::size_t>(r_e[0])];
+            const Vertex q = r_cell[static_cast<std::size_t>(r_e[1])];
             if (p != kInfinite && q != kInfinite && p < q)
                 have.push_back(EdgeKey(p, q));
             else if (p != kInfinite && q != kInfinite)
@@ -1222,6 +1221,7 @@ void TetPlc::RecoverEdges() {
                         mLost.end());
         }
     const std::size_t limit = 100000 + 100 * mSegments.size();
+    // NOLINTNEXTLINE(modernize-loop-convert): a split adds to the list
     for (std::size_t i = 0; i < mLost.size(); ++i) {
         const auto [a, b] = mLost[i];
         const auto it = mSegmentOf.find(EdgeKey(a, b));
@@ -1445,6 +1445,7 @@ void TetPlc::RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces) {
         }
     if (hole.empty())
         plc_fail(named + " cannot be recovered: nothing crosses it");
+    // NOLINTNEXTLINE(modernize-loop-convert): the hole grows here
     for (std::size_t i = 0; i < hole.size(); ++i)
         for (const auto& r_e : kPlcEdge) {
             const Vertex p = V(hole[i])[static_cast<std::size_t>(r_e[0])];
@@ -1927,8 +1928,10 @@ double TetPlc::PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& 
     for (const Vec3& way : {centre, vec3_scale(rInward, reach)}) {
         double step = 1.0;
         int found = 0;
-        for (int i = 0; i < 40 && found < 4; ++i, step *= 0.5)
+        for (int i = 0; i < 40 && found < 4; ++i) {
             found += attempt(way, step) ? 1 : 0;
+            step *= 0.5;
+        }
     }
     if (best < 0.0) {
         // Between faces that nearly close: away from all those within a step
@@ -1949,7 +1952,7 @@ double TetPlc::PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& 
         }
         int found = 0;
         double step = reach;
-        for (int i = 0; i < 52 && found < 4; ++i, step *= 0.5) {
+        for (int i = 0; i < 52 && found < 4; ++i) {
             Vec3 d = rInward;
             for (int k = 0; k < 200; ++k) {
                 std::size_t worst = normal.size();
@@ -1969,6 +1972,7 @@ double TetPlc::PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& 
             }
             if (const double length = std::sqrt(vec3_dot(d, d)); length > 0.0)
                 found += attempt(d, step / length) ? 1 : 0;
+            step *= 0.5;
         }
     }
     r_p = where;
@@ -2330,11 +2334,9 @@ void TetPlc::Finish(bool MovePoints) {
             if (mSegments[s].mA == r_e.mA && mSegments[s].mB == r_e.mB)
                 mStuck.push_back(static_cast<std::int32_t>(s));
     }
-    for (std::size_t c = 0; c < mCells.size(); ++c) {
-        const Tet& v = mCells[c];
+    for (const Tet& v : mCells)
         if (v[0] != kFree && !(orient3d(At(v[0]), At(v[1]), At(v[2]), At(v[3])) > 0.0))
             plc_fail("points left on the surface's edges turn a tetrahedron over when rounded");
-    }
 }
 
 TetPlc::Result TetPlc::Take() const {
@@ -2391,5 +2393,4 @@ TetPlc::Result TetPlc::Take() const {
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

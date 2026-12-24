@@ -29,8 +29,7 @@
 // Project includes
 #include "meshioplusplus/parallel.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -158,5 +157,4 @@ OctreeContour dual_octree_contour(const LinearOctree& rTree, const OctreeComplex
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
