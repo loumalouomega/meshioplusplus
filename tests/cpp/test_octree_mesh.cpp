@@ -547,15 +547,14 @@ TEST(OctreeMeshTet, AShellInsideTheSolidIsLeftOut) {
 TEST(OctreeMeshTet, ShellsThatBoundTheSolidStay) {
     const auto o = om_tet(0.5, 0.1, false);
     const mio::Mesh hollow = om_nested_spheres({1.0, 0.6, 0.3}, 3);
-    mio::Mesh skin = hollow;
     // The middle sphere faces inwards.
-    mio::NDArray conn = skin.Cells(0).Conn();
+    mio::NDArray conn = hollow.Cells(0).Conn();
     auto* c = conn.As<std::int64_t>();
     const std::size_t per_shell = conn.Size() / 9;
     for (std::size_t t = per_shell; t < 2 * per_shell; ++t)
         std::swap(c[3 * t], c[3 * t + 1]);
     mio::Mesh cavity;
-    cavity.AssignPoints(mio::NDArray(skin.Points()));
+    cavity.AssignPoints(mio::NDArray(hollow.Points()));
     cavity.AddCellBlock("triangle", std::move(conn));
     const auto r = mio::octree_mesh(cavity, o);
     const OmTetCheck check = om_check_tets(r.mMesh);
