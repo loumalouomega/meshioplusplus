@@ -11,7 +11,9 @@ name: tet_corpus
 # naming it (a listed model that stops crashing is reported to be removed from
 # the file), and reports the share meshed, the share with
 # the boundary kept and the dihedral extremes in the job summary. Weekly, not
-# on every push: tetrahedralize's own tests run in ci.yml's netgen job.
+# on every push: tetrahedralize's own tests run in ci.yml's netgen job. The
+# native backend goes over the same sample in a job of its own, where no crash
+# or hang is known (doc/tetrahedralize_native_plan.md).
 on:
   schedule:
     - cron: "41 5 * * 2"  # weekly, Tuesday 05:41 UTC
@@ -26,9 +28,17 @@ permissions:
 
 jobs:
   corpus:
-    name: Tetrahedralize the Thingi10K sample
+    name: Tetrahedralize the Thingi10K sample (${{ matrix.backend }})
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: netgen
+            known: tools/tet_corpus/known_failures.json
+          - backend: native
+            known: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,8 +66,11 @@ jobs:
       - name: Tetrahedralize and measure every model
         env:
           MODELS: ${{ inputs.models }}
+          BACKEND: ${{ matrix.backend }}
+          KNOWN: ${{ matrix.known }}
         run: |
           python tools/tet_corpus.py run --dest tet-corpus --out tet-corpus.json \
+            --backend "$BACKEND" --known "$KNOWN" \
             ${MODELS:+--models "$MODELS"}
       - name: Job summary
         if: always()
@@ -68,7 +81,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: tet-corpus
+          name: tet-corpus-${{ matrix.backend }}
           path: |
             tet-corpus.json
             tet-corpus-hashes.json

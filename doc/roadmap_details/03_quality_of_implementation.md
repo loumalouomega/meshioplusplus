@@ -22,12 +22,12 @@ Calendar-bound, like the registries in [§4](#ecosystem-reach). **S**
 
 The CAD corpus ([benchmarks](../benchmarks.md#cad-corpus), `tools/cad_corpus.py`, `.github/workflows/cad_corpus.yml`) and the Thingi10K sample `tetrahedralize` is measured on (`tools/tet_corpus.py`, `.github/workflows/tet_corpus.yml`) run weekly, with `archive: "7z"` support in `fetch_https` and `--record` hash recording in both scripts. **S**
 
-- **State today.** `tools/cad_corpus.py` and `tools/tet_corpus.py` fetch, measure and (`--record`) hash their archives; `.github/workflows/cad_corpus.yml` and `tet_corpus.yml` run them weekly, and `fetch_https` takes `archive: "7z"`. `tools/tet_corpus/known_failures.json` lists the 54 sample models Netgen crashes or hangs on (run `48114476738`), so `tet_corpus.yml` fails only on a new crash or hang. What is missing is only the recorded hashes and the Thingi10K table, listed below.
+- **State today.** `tools/cad_corpus.py` and `tools/tet_corpus.py` fetch, measure and (`--record`) hash their archives; `.github/workflows/cad_corpus.yml` and `tet_corpus.yml` run them weekly, and `fetch_https` takes `archive: "7z"`. `tools/tet_corpus/known_failures.json` lists the 54 sample models Netgen crashes or hangs on (run `48114476738`), so `tet_corpus.yml` fails only on a new crash or hang. What is missing is listed below.
 - **Remaining issues.**
   - **3.3.1 NIST MBE PMI CTC/FTC archives.** Record the downloaded archive SHA-256 hashes from a scheduled `cad_corpus.yml` run (`tools/cad_corpus.py fetch --record`) and commit them to the CAD corpus manifest so subsequent runs verify integrity instead of recording.
   - **3.3.2 ABC chunk sample.** Record the SHA-256 hashes of the selected ABC STEP chunk from a scheduled `cad_corpus.yml` run and commit them to the manifest.
-  - **3.3.3 Thingi10K hashes and baseline table.** Scheduled `tet_corpus.yml` run `46777557604` failed in the `Tetrahedralize and measure every model` step; inspect the failure log once GitHub Actions logs are fetched (`gh run view 46777557604 --log-failed`), fix any timeout or runner-specific crash in `tools/tet_corpus.py` or `tetrahedralize`, commit the recorded Thingi10K SHA-256 hashes, and add `## Measured on Thingi10K` to [tetrahedralize](../tetrahedralize.md).
-- **Done when.** Both `cad_corpus.yml` and `tet_corpus.yml` finish green with pinned SHA-256 hashes in their manifests and the Thingi10K summary table is published in [tetrahedralize](../tetrahedralize.md).
+  - **3.3.3 The scheduled Thingi10K run.** The hashes of the 300 models are in `tools/tet_corpus/manifest.json` and the numbers in [the native mesher's plan](../tetrahedralize_native_plan.md#the-gate). What is left is a green scheduled run of `tet_corpus.yml`: run `46777557604` failed in the `Tetrahedralize and measure every model` step, so read its log (`gh run view 46777557604 --log-failed`) and fix any timeout or runner-specific crash in `tools/tet_corpus.py` or `tetrahedralize`.
+- **Done when.** Both `cad_corpus.yml` and `tet_corpus.yml` finish green with pinned SHA-256 hashes in their manifests.
 
 ### 3.5 Clang-Tidy beyond includes
 
