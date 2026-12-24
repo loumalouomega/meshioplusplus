@@ -76,6 +76,8 @@ The cost is close: 0.5 s against 0.6 s at 51 000 tetrahedra, 2.1 s against 0.9 s
 
 Sharp edges and corners of the input are not kept by either method: the *missed* column on the cube is that rounding. [`octree_mesh`](/octree_mesh) recovers features, and [`tetrahedralize`](/tetrahedralize) keeps the surface itself.
 
+![The least dihedral angle of the tetrahedra by cut and by stuffing](/images/generators_remesh_volume.png)
+
 ## What does NOT survive
 
 Identical to `remesh`: the output has entirely new points and new connectivity, so there is no point or cell map, and `point_data`/`cell_data`/regions are dropped (a warning is logged, never silent); `field_data` carries through. Compose with [`interpolate`](/interpolate)/[`conservative_interpolate`](/conservative_interpolate) to transfer a field onto the result.

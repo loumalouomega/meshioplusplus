@@ -14,7 +14,7 @@ The median dual of `tet_to_poly` has interior faces that are not planar in gener
 
 ### 23.11 `octree_mesh`: positive cells between cleaved, graded hexahedra {#hex-graded-cleaving}
 
-The interface of each material is pillowed on both sides, and in a graded grid the cells next to it come from the dual schemes, whose shapes are less regular than a uniform grid's. The case is `box` of side 1 centred in `icosa_sphere(1, 4)`, `min_size=0.1`, `conformity="cleaving"`; the same with `hex_grading="uniform"` is sound.
+The interface of each material is pillowed on both sides, and in a graded grid the cells next to it come from the dual schemes, whose shapes are less regular than a uniform grid's. The case is `box` of side 1 centred in `icosa_sphere(1, 4)`, `min_size=0.1`, `max_size=0.4`, `conformity="cleaving"`: 6 of 6,619 cells are inverted after four retries (worst scaled Jacobian -0.149), where `hex_grading="uniform"` gives 7,320 cells and 0.546.
 
 - **Reuse.** `src/cpp/src/operations/octree_mesh_hex.cpp` (interfaces, pillows and the retry loop), `om_box_in_ball` in `tests/cpp/octree_mesh_fixtures.hpp`.
 
@@ -22,7 +22,7 @@ The interface of each material is pillowed on both sides, and in a graded grid t
 
 A pillow cell squeezed against the skin has no position in which all its corners are positive, so neither the fit nor the untangler can help. Refining around it repairs most cases by changing the grid; the ones that remain sit at a thin ear (the bunny) or keep meeting the same pattern (the cylinder).
 
-- **Reuse.** `num_hex_retries` and the ranking of the retries; `hex_layers` and the other sheet operations; [`untangle`](../untangle.md) for the last step.
+- **Reuse.** `num_hex_retries` and the ranking of the retries; the pillowing and the dual schemes of `octree_mesh_hex.cpp`; [`untangle`](../untangle.md) for the last step.
 
 ### 23.13 The angle bound where the outside or an interface is kept {#stuffing-bound-both-sides}
 

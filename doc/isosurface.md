@@ -111,6 +111,8 @@ Two fields on an n × n × n grid, a sphere's distance and a turned cube's max-n
 | cube, 48 | dual | 4 190 | 1.5° | 1.0% | 0.017 | 6.7e-4 |
 | cube, 48 | dual, `gradient` | 4 190 | 14.5° | 0.05% | 0.017 | 2.7e-4 |
 
+![A torus joined to a ball as a level set: 7,680 triangles by marching tetrahedra, 2,528 by dual contouring, and the least angles of both](/images/generators_isosurface_dual.png)
+
 The corners of the cube are not reached exactly, even with the gradient: the *crossings* come from interpolating the field linearly along each edge, and a max-norm field is not linear across a crease. Sharp geometry is better served by [`octree_mesh`](/octree_mesh), which has the surface itself.
 
 ## Degeneracy rule — plateaus

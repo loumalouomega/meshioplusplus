@@ -44,6 +44,8 @@ The report holds `num_triangles`, `num_duplicates` and `num_boundary` (the point
 
 The triangulation covers the convex hull: a concave footprint or a hole in the survey is bridged by long, thin triangles. The options below deal with that.
 
+![The same points triangulated plainly, with a line kept as edges, and with a size and an angle bound, coloured by least angle](/images/generators_delaunay_2d.png)
+
 ### Options
 
 They act in this order. With none of them the output is byte for byte what it was before they existed.
@@ -75,6 +77,8 @@ The Delaunay tetrahedra of the points: no point lies strictly inside any tetrahe
 The report holds `num_tetrahedra`, `num_duplicates`, `num_trimmed`, `num_unused`, `num_hull_facets`, `num_boundary_facets`, `num_open_edges`, `num_non_manifold_edges`, `volume` and `warnings`.
 
 These are the tetrahedra of the *points*. Delaunay tetrahedra say nothing about a surface, and a cloud's own have slivers: to fill a closed surface use [`tetrahedralize`](./tetrahedralize.md), and to raise the worst angles [`optimize_volume`](./optimize_volume.md).
+
+![Delaunay tetrahedra of points in a torus: the hull on the left, the torus with alpha=0.12 on the right](/images/generators_delaunay_3d.png)
 
 ## Speed
 

@@ -116,6 +116,8 @@ Floating-point `point_data` is interpolated from the input, integer `point_data`
 - The fandisk's two triangles below 30 degrees are at corners of the part that are sharper than that.
 - It costs 1 to 12 times Mmg's time (23 s against 2 s on the bunny): the two-sided envelope is asked about every edit. `remesh` at the same number of points is faster and not bounded.
 
+![A cylinder of needle triangles and the Stanford bunny, before and after adapt_surface, coloured by least angle](/images/generators_adapt_surface.png)
+
 ## Everywhere else
 
 | Surface | Call |
