@@ -325,6 +325,59 @@ std::uint64_t bits_of(double V) {
 }
 }  // namespace
 
+// insphere's middle stage: near and exact ties of lattice points, whose
+// spacing is a power of two or not, against the reference arithmetic.
+TEST(Predicates, InsphereCloseCallsHaveTheExactSign) {
+    using mio::detail::exp_diff;
+    using mio::detail::exp_sum;
+    const auto reference = [](const double(&rP)[5][3]) {
+        Ex d[4][3];
+        for (int i = 0; i < 4; ++i)
+            for (int k = 0; k < 3; ++k)
+                d[i][k] = exp_diff(rP[i][k], rP[4][k]);
+        Ex det;
+        for (int i = 0; i < 4; ++i) {  // along the column of the lifts
+            const int a = i == 0 ? 1 : 0, b = i <= 1 ? 2 : 1, c = i <= 2 ? 3 : 2;
+            Ex cof = ref_mul(d[a][2], ref_minor(d[b][0], d[c][1], d[c][0], d[b][1]));
+            cof = exp_sum(cof, ref_mul(d[b][2], ref_minor(d[c][0], d[a][1], d[a][0], d[c][1])));
+            cof = exp_sum(cof, ref_mul(d[c][2], ref_minor(d[a][0], d[b][1], d[b][0], d[a][1])));
+            const Ex lift = exp_sum(exp_sum(ref_mul(d[i][0], d[i][0]), ref_mul(d[i][1], d[i][1])),
+                                    ref_mul(d[i][2], d[i][2]));
+            Ex term = ref_mul(lift, cof);
+            if (i % 2 == 0)  // the cofactor of (i, 3) has the sign of i + 3
+                for (double& r_c : term)
+                    r_c = -r_c;
+            det = exp_sum(det, term);
+        }
+        return sign_of(mio::detail::exp_estimate(det));
+    };
+    std::mt19937_64 rng(31);
+    std::uniform_int_distribution<int> cell(0, 97), corner(0, 1), nudge(-1, 1);
+    // The last two are too small and too large for the middle stage, and not yet
+    // for the reference.
+    const double spacing[] = {
+        1.0, 0.25, 0.1, 1.0 / 3.0, 1e-3, std::ldexp(1.0, -20), 1e6 / 7.0, 1e-25 / 3.0, 1e52 / 3.0};
+    int zeros = 0, others = 0;
+    for (const double h : spacing)
+        for (int it = 0; it < 1500; ++it) {
+            const int at[3] = {cell(rng), cell(rng), cell(rng)};
+            double p[5][3];
+            for (auto& r_p : p)
+                for (int k = 0; k < 3; ++k)
+                    r_p[k] = (at[k] + corner(rng)) * h;
+            if (it % 3 == 0) {
+                double& r_c = p[it % 5][it % 2];
+                r_c = std::nextafter(r_c, nudge(rng) * 1e300);
+            }
+            const int want = reference(p);
+            (want == 0 ? zeros : others) += 1;
+            ASSERT_EQ(sign_of(mio::detail::insphere(p[0], p[1], p[2], p[3], p[4])), want)
+                << h << " " << it;
+        }
+    EXPECT_GT(zeros, 2000);
+    EXPECT_GT(others, 1000);
+}
+
 TEST(Predicates, ExactStagesMatchTheVectorArithmetic) {
     std::mt19937_64 rng(23);
     std::uniform_real_distribution<double> coord(-3.0, 3.0);

@@ -23,8 +23,10 @@
 // System includes
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -533,6 +535,125 @@ MIO_NOINLINE double pred_insphere_exact(const double* pA, const double* pB, cons
     return pred_festimate(p_det, n);
 }
 
+/// An unevaluated sum of two doubles, and the two operations `insphere`'s
+/// middle stage needs. With magnitudes in place of values, each is off by less
+/// than 8 eps^2 of its result.
+struct PredTwo {
+    double mHi, mLo;
+};
+
+MIO_ALWAYS_INLINE PredTwo pred_two_add(const PredTwo& rA, const PredTwo& rB) {
+    MESHIOPLUSPLUS_PRED_NO_CONTRACT
+    double x = 0.0, y = 0.0;
+    pred_two_sum(rA.mHi, rB.mHi, x, y);
+    PredTwo r{};
+    pred_two_sum(x, y + (rA.mLo + rB.mLo), r.mHi, r.mLo);
+    return r;
+}
+
+MIO_ALWAYS_INLINE PredTwo pred_two_mul(const PredTwo& rA, const PredTwo& rB) {
+    MESHIOPLUSPLUS_PRED_NO_CONTRACT
+    double x = 0.0, y = 0.0;
+    pred_two_product(rA.mHi, rB.mHi, x, y);
+    PredTwo r{};
+    pred_two_sum(x, y + (rA.mHi * rB.mLo + rA.mLo * rB.mHi), r.mHi, r.mLo);
+    return r;
+}
+
+MIO_ALWAYS_INLINE PredTwo pred_two_neg(const PredTwo& rA) {
+    return {-rA.mHi, -rA.mLo};
+}
+
+/// The exponent of the lowest set bit of a normal number: it is a whole
+/// multiple of two to that power. Very low for zero's neighbours.
+MIO_ALWAYS_INLINE int pred_lowest_bit(double A) {
+    const std::uint64_t bits = std::bit_cast<std::uint64_t>(A);
+    const int e = static_cast<int>((bits >> 52) & 0x7ffU);
+    if (e == 0)
+        return -1074;
+    return e - 1075 + std::countr_zero(bits | (std::uint64_t{1} << 52));
+}
+
+/// Whether each coordinate takes at most two values over the five points. They
+/// are corners of one box then, and lie on the sphere around it exactly.
+bool pred_on_one_box(const double* pA, const double* pB, const double* pC, const double* pD,
+                     const double* pE) {
+    for (int k = 0; k < 3; ++k) {
+        const double one = pE[k];
+        double other = one;
+        for (const double* p : {pA, pB, pC, pD}) {
+            if (p[k] == one || p[k] == other)
+                continue;
+            if (other != one)
+                return false;
+            other = p[k];
+        }
+    }
+    return true;
+}
+
+/// `insphere` where the filter cannot tell: the determinant in twice the
+/// precision, from differences that are exact. It has ten operations between
+/// a difference and the result, so it is off by less than 100 eps^2 of the
+/// permanent; the bound takes 1024. What that leaves is mostly an exact zero, of
+/// points on a lattice; the corners of one box are told first. All differences are multiples of
+/// some 2^k then, and the determinant, a sum of products of five, is one of 2^5k: when it is
+/// smaller than that, it is zero. The exact stage has the rest, and all inputs so large or small
+/// that a product could overflow or lose bits below the last double.
+MIO_NOINLINE double pred_insphere_close(const double* pA, const double* pB, const double* pC,
+                                        const double* pD, const double* pE, double Permanent) {
+    MESHIOPLUSPLUS_PRED_NO_CONTRACT
+    if (pred_on_one_box(pA, pB, pC, pD, pE))
+        return 0.0;
+    const double* pts[4] = {pA, pB, pC, pD};
+    PredTwo d[4][3];
+    double largest = 0.0;
+    for (int i = 0; i < 4; ++i)
+        for (int k = 0; k < 3; ++k) {
+            pred_two_diff(pts[i][k], pE[k], d[i][k].mHi, d[i][k].mLo);
+            largest = std::max(largest, std::fabs(d[i][k].mHi));
+        }
+    if (!(largest < 1e50 && Permanent > 1e-100))
+        return pred_insphere_exact(pA, pB, pC, pD, pE);
+    const auto minor = [&](int I, int J) {
+        return pred_two_add(pred_two_mul(d[I][0], d[J][1]),
+                            pred_two_neg(pred_two_mul(d[J][0], d[I][1])));
+    };
+    const auto cofactor = [&](int I, const PredTwo& rI, int J, const PredTwo& rJ, int K,
+                              const PredTwo& rK) {
+        return pred_two_add(pred_two_add(pred_two_mul(d[I][2], rI), pred_two_mul(d[J][2], rJ)),
+                            pred_two_mul(d[K][2], rK));
+    };
+    const auto lifted = [&](int I, const PredTwo& rCofactor) {
+        const PredTwo lift = pred_two_add(
+            pred_two_add(pred_two_mul(d[I][0], d[I][0]), pred_two_mul(d[I][1], d[I][1])),
+            pred_two_mul(d[I][2], d[I][2]));
+        return pred_two_mul(lift, rCofactor);
+    };
+    const PredTwo ab = minor(0, 1), bc = minor(1, 2), cd = minor(2, 3), da = minor(3, 0),
+                  ac = minor(0, 2), bd = minor(1, 3);
+    const PredTwo abc = cofactor(0, bc, 1, pred_two_neg(ac), 2, ab);
+    const PredTwo bcd = cofactor(1, cd, 2, pred_two_neg(bd), 3, bc);
+    const PredTwo cda = cofactor(2, da, 3, ac, 0, cd);
+    const PredTwo dab = cofactor(3, ab, 0, bd, 1, da);
+    const PredTwo det = pred_two_add(pred_two_add(lifted(3, abc), pred_two_neg(lifted(2, dab))),
+                                     pred_two_add(lifted(1, cda), pred_two_neg(lifted(0, bcd))));
+    const double bound = 1024.0 * kPredEps * kPredEps * Permanent;
+    if (std::fabs(det.mHi) > bound)
+        return det.mHi;
+    int unit = 1024;
+    for (const auto& r_row : d)
+        for (const PredTwo& r_x : r_row) {
+            if (r_x.mHi != 0.0)
+                unit = std::min(unit, pred_lowest_bit(r_x.mHi));
+            if (r_x.mLo != 0.0)
+                unit = std::min(unit, pred_lowest_bit(r_x.mLo));
+        }
+    if (unit > -200 && unit < 200 && 2.0 * bound < std::ldexp(1.0, 5 * unit))
+        return 0.0;
+    return pred_insphere_exact(pA, pB, pC, pD, pE);
+}
+
 /// `(a - p) . (b - p)` and `(a - p) x (b - p)` exactly.
 void pred_dot_cross_exact(const double* pA, const double* pB, const double* pP, PredExpansion& rDot,
                           PredExpansion& rCross) {
@@ -765,11 +886,11 @@ double insphere(const double* pA, const double* pB, const double* pC, const doub
                              (dezp * ab_p + aezp * bd_p + bezp * da_p) * clift +
                              (cezp * da_p + dezp * ac_p + aezp * cd_p) * blift +
                              (bezp * cd_p + cezp * bd_p + dezp * bc_p) * alift;
-    // Twice the paper's bound: conservative, the exact stage decides the rest.
+    // Twice the paper's bound: conservative, the next stages decide the rest.
     const double errbound = 2.0 * kPredIspBound * permanent;
     if (det > errbound || -det > errbound)
         return det;
-    return pred_insphere_exact(pA, pB, pC, pD, pE);
+    return pred_insphere_close(pA, pB, pC, pD, pE, permanent);
 }
 
 double diametral(const double* pA, const double* pB, const double* pP) {

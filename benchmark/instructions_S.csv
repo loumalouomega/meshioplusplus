@@ -136,7 +136,7 @@ mesh_cad_surface_quad9,10368,228541778
 project_to_cad,10368,130250722
 boundary_layer,10368,1062568046
 tetrahedralize_octree,10368,3541741810
-tetrahedralize_native,10368,307775263
+tetrahedralize_native,10368,300734071
 sample_distance,10368,32040056
 distance_to_surface,10368,32445504
 distance_to_surface_graded,10368,35026860
