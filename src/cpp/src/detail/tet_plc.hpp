@@ -189,7 +189,7 @@ private:
         std::int32_t mTriangle = kNone;  // of a point within one instead: which
     };
     struct Segment {
-        Vertex mA, mB;
+        Vertex mA = 0, mB = 0;
         std::vector<std::pair<double, Vertex>> mChain;   // its points in order, ends included
         std::array<std::int64_t, 2> mTriangles{-1, -1};  // two of its triangles, for messages
     };
