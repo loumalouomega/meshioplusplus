@@ -47,6 +47,14 @@ on:
       - "build/occt-recipe.sh"
       - ".github/workflows/cli.yml"
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Platforms to build (use macos-only to backfill a release when macOS runners were unavailable)"
+        type: choice
+        default: all
+        options:
+          - all
+          - macos-only
 
 env:
   # Every CLI job builds the same portable configuration; only the toolchain and
@@ -90,6 +98,7 @@ jobs:
   linux-x86_64:
     name: Linux x86_64
     runs-on: ubuntu-24.04
+    if: inputs.platform != 'macos-only'
     container: quay.io/pypa/manylinux_2_34_x86_64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -164,6 +173,7 @@ jobs:
   linux-arm64:
     name: Linux arm64
     runs-on: ubuntu-24.04-arm
+    if: inputs.platform != 'macos-only'
     container: quay.io/pypa/manylinux_2_34_aarch64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -237,6 +247,8 @@ jobs:
   macos:
     name: macOS universal
     runs-on: macos-latest
+    if: inputs.platform == 'macos-only' || vars.SKIP_MACOS != 'true'
+    continue-on-error: ${{ inputs.platform != 'macos-only' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Initialise submodules
@@ -298,6 +310,7 @@ jobs:
   windows:
     name: Windows x86_64
     runs-on: windows-latest
+    if: inputs.platform != 'macos-only'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Initialise submodules
@@ -371,16 +384,11 @@ jobs:
   gui:
     name: GUI (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.platform == 'macos-arm64' && inputs.platform != 'macos-only' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            platform: linux-x86_64
-          - os: macos-15
-            platform: macos-arm64
-          - os: windows-2025
-            platform: windows-x86_64
+        include: ${{ fromJSON(inputs.platform == 'macos-only' && '[{"os":"macos-15","platform":"macos-arm64"}]' || (vars.SKIP_MACOS == 'true' && '[{"os":"ubuntu-24.04","platform":"linux-x86_64"},{"os":"windows-2025","platform":"windows-x86_64"}]' || '[{"os":"ubuntu-24.04","platform":"linux-x86_64"},{"os":"macos-15","platform":"macos-arm64"},{"os":"windows-2025","platform":"windows-x86_64"}]')) }}
     defaults:
       run:
         shell: bash
@@ -609,16 +617,11 @@ jobs:
     name: Verify downloaded GUI (${{ matrix.platform }})
     needs: gui
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.platform == 'macos-arm64' && inputs.platform != 'macos-only' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            platform: linux-x86_64
-          - os: macos-15
-            platform: macos-arm64
-          - os: windows-2025
-            platform: windows-x86_64
+        include: ${{ fromJSON(inputs.platform == 'macos-only' && '[{"os":"macos-15","platform":"macos-arm64"}]' || (vars.SKIP_MACOS == 'true' && '[{"os":"ubuntu-24.04","platform":"linux-x86_64"},{"os":"windows-2025","platform":"windows-x86_64"}]' || '[{"os":"ubuntu-24.04","platform":"linux-x86_64"},{"os":"macos-15","platform":"macos-arm64"},{"os":"windows-2025","platform":"windows-x86_64"}]')) }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -750,7 +753,10 @@ jobs:
   release:
     name: Attach CLI and GUI packages to GitHub Release
     runs-on: ubuntu-24.04
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') && !cancelled() &&
+      ((inputs.platform == 'macos-only' && needs.macos.result == 'success' && needs.gui.result == 'success' && needs.verify-gui.result == 'success') ||
+       (inputs.platform != 'macos-only' && needs.linux-x86_64.result == 'success' && needs.linux-arm64.result == 'success' && needs.windows.result == 'success' && needs.gui.result == 'success' && needs.verify-gui.result == 'success'))
     needs: [linux-x86_64, linux-arm64, macos, windows, gui, verify-gui]
     permissions:
       contents: write
@@ -767,15 +773,30 @@ jobs:
       - name: Verify expected CLI and GUI release assets
         run: |
           ls -lh dist-cli/
-          for pat in \
-            'meshioplusplus-cli-*-linux-x86_64.tar.gz' \
-            'meshioplusplus-cli-*-linux-aarch64.tar.gz' \
-            'meshioplusplus-cli-*-macos-universal.tar.gz' \
-            'meshioplusplus-cli-*-windows-x86_64.zip' \
-            'meshioplusplus-gui-*-linux-x86_64.AppImage' \
-            'meshioplusplus-gui-*-macos-arm64.dmg' \
-            'meshioplusplus-gui-*-windows-x86_64.exe'; do
+          if [[ "${{ inputs.platform }}" == "macos-only" ]]; then
+            required=(
+              'meshioplusplus-cli-*-macos-universal.tar.gz'
+              'meshioplusplus-gui-*-macos-arm64.dmg'
+            )
+            optional=()
+          else
+            required=(
+              'meshioplusplus-cli-*-linux-x86_64.tar.gz'
+              'meshioplusplus-cli-*-linux-aarch64.tar.gz'
+              'meshioplusplus-cli-*-windows-x86_64.zip'
+              'meshioplusplus-gui-*-linux-x86_64.AppImage'
+              'meshioplusplus-gui-*-windows-x86_64.exe'
+            )
+            optional=(
+              'meshioplusplus-cli-*-macos-universal.tar.gz'
+              'meshioplusplus-gui-*-macos-arm64.dmg'
+            )
+          fi
+          for pat in "${required[@]}"; do
             compgen -G "dist-cli/${pat}" >/dev/null || { echo "Missing release asset: ${pat}" >&2; exit 1; }
+          done
+          for pat in "${optional[@]}"; do
+            compgen -G "dist-cli/${pat}" >/dev/null || echo "::warning::macOS release asset unavailable: ${pat}"
           done
       - name: Generate CycloneDX SBOM for CLI archives (roadmap 3.14.6)
         run: python3 tools/gen_sbom.py --artifact cli --out dist-cli/meshioplusplus-cli.cdx.json

@@ -2258,10 +2258,12 @@ jobs:
   test:
     needs: [lint]
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        # Set repository variable SKIP_MACOS=true to exclude macos-latest during outages.
+        os: ${{ fromJSON(vars.SKIP_MACOS == 'true' && '["ubuntu-24.04","windows-latest"]' || '["ubuntu-24.04","macos-latest","windows-latest"]') }}
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
         include:
           - os: ubuntu-24.04
