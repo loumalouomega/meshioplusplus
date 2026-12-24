@@ -181,6 +181,29 @@ def fetch(args):
     return 1 if bad else 0
 
 
+def _skin_points(mesh):
+    """The number of points on the boundary of each region of `mesh`."""
+    import numpy as np
+
+    tets = np.concatenate([c.data for c in mesh.cells if c.type == "tetra"])
+    where = [i for i, c in enumerate(mesh.cells) if c.type == "tetra"]
+    region = np.concatenate([mesh.cell_data["tetrahedralize:region"][i] for i in where])
+    faces = np.sort(
+        np.concatenate(
+            [tets[:, k] for k in ([1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2])]
+        ),
+        axis=1,
+    )
+    side = np.tile(region, 4)
+    order = np.lexsort(faces.T)
+    faces, side = faces[order], side[order]
+    same = (faces[1:] == faces[:-1]).all(axis=1) & (side[1:] == side[:-1])
+    inner = np.zeros(len(faces), dtype=bool)
+    inner[1:] |= same
+    inner[:-1] |= same
+    return len(np.unique(faces[~inner]))
+
+
 def measure_one(path, backend, max_cells):
     """Read and tetrahedralize one model; runs in its own process."""
     import numpy as np
@@ -211,10 +234,8 @@ def measure_one(path, backend, max_cells):
     for key in (
         "num_tetrahedra",
         "num_regions",
-        "num_new_points",
         "boundary_preserved",
         "boundary_subdivided",
-        "num_boundary_points_added",
         "hausdorff_to_surface",
         "min_dihedral_deg",
         "max_dihedral_deg",
@@ -230,6 +251,11 @@ def measure_one(path, backend, max_cells):
             if c.type == "tetra"
         ]
     )
+    # Counted on the mesh, for a mesher in its own program does not say: the
+    # points of the surface and of the walls between regions, and the surface's.
+    used = len(np.unique(np.concatenate([c.data for c in surface.cells])))
+    out["num_points_added"] = len(mesh.points) - used
+    out["num_skin_points_added"] = _skin_points(mesh) - used
     out["num_below_5_deg"] = int((least < 5.0).sum())
     out["num_below_20_deg"] = int((least < 20.0).sum())
     return out
@@ -367,10 +393,10 @@ def render(doc):
             )
             lines += [
                 f"| tetrahedra below 5 / 20 deg | {low:.2f}% / {poor:.2f}% |",
-                f"| points added inside | {sum(r['num_new_points'] for r in ok):,} |",
+                f"| points added | {sum(r['num_points_added'] for r in ok):,} |",
                 f"| points added on the skin | "
-                f"{sum(r['num_boundary_points_added'] for r in ok):,} in "
-                f"{sum(1 for r in ok if r['num_boundary_points_added'])} models |",
+                f"{sum(r['num_skin_points_added'] for r in ok):,} net, in "
+                f"{sum(1 for r in ok if r['num_skin_points_added'])} models |",
             ]
     by = {}
     for r in rows:

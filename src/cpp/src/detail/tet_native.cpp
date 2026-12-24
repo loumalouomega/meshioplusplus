@@ -23,6 +23,7 @@
 
 // System includes
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <numbers>
@@ -34,6 +35,7 @@
 // Project includes
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/mesh.hpp"
+#include "meshioplusplus/operations/find_intersections.hpp"
 #include "meshioplusplus/operations/optimize_volume.hpp"
 #include "meshioplusplus/progress.hpp"
 
@@ -223,6 +225,47 @@ void tet_native_optimize(TetPlc::Result& rCells, int Steps) {
     rCells.mComponent = std::move(component);
 }
 
+// Refuses a surface that crosses itself, which takes a moment here, where the
+// mesher would find out by trying. Points at one place count as one, and
+// triangles on the same three points too.
+void tet_native_check(const std::vector<Vec3>& rPoints,
+                      const std::vector<std::array<std::int64_t, 3>>& rTriangles) {
+    std::map<Vec3, std::int64_t> first;
+    std::vector<std::int64_t> conn, kept;
+    std::set<std::array<std::int64_t, 3>> known;
+    for (std::size_t t = 0; t < rTriangles.size(); ++t) {
+        std::array<std::int64_t, 3> now{};
+        for (std::size_t k = 0; k < 3; ++k)
+            now[k] = first
+                         .try_emplace(rPoints[static_cast<std::size_t>(rTriangles[t][k])],
+                                      rTriangles[t][k])
+                         .first->second;
+        std::array<std::int64_t, 3> key = now;
+        std::sort(key.begin(), key.end());
+        if (!known.insert(key).second)
+            continue;
+        conn.insert(conn.end(), now.begin(), now.end());
+        kept.push_back(static_cast<std::int64_t>(t));
+    }
+    Mesh mesh;
+    NDArray x = NDArray::Uninit(DType::Float64, {rPoints.size(), std::size_t{3}});
+    for (std::size_t i = 0; i < rPoints.size(); ++i)
+        std::copy(rPoints[i].begin(), rPoints[i].end(), x.As<double>() + 3 * i);
+    mesh.AssignPoints(std::move(x));
+    NDArray cells = NDArray::Uninit(DType::Int64, {kept.size(), std::size_t{3}});
+    std::copy(conn.begin(), conn.end(), cells.As<std::int64_t>());
+    mesh.AddCellBlock("triangle", std::move(cells));
+    FindIntersectionsOptions options;
+    options.mAttachFlags = options.mSegments = false;
+    options.mMaxPairs = 1;
+    const FindIntersectionsResult found = find_intersections(mesh, options);
+    if (!found.mPairs.empty())
+        throw std::runtime_error(
+            "triangle " + std::to_string(kept[static_cast<std::size_t>(found.mPairs[0][0])]) +
+            " and triangle " + std::to_string(kept[static_cast<std::size_t>(found.mPairs[0][1])]) +
+            " cross");
+}
+
 }  // namespace
 
 void tet_native_keep_edge_points(bool Keep) {
@@ -248,6 +291,8 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
     for (auto& r_t : triangles)
         for (std::int64_t& r_v : r_t)
             r_v = index[static_cast<std::size_t>(r_v)];
+
+    tet_native_check(x, triangles);
 
     TetNativeResult out;
     std::vector<Vec3> points;

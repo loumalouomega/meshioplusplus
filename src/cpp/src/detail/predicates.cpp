@@ -22,6 +22,7 @@
 
 // System includes
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -805,6 +806,112 @@ double lens_angle(const double* pA, const double* pB, const double* pP) {
     if (det > errbound || -det > errbound)
         return det;
     return pred_lens_angle_exact(pA, pB, pP);
+}
+
+namespace {
+
+// Numbers as unevaluated sums of two doubles. Each operation is within 16 u^2
+// of its result, u = 2^-53 (Joldes, Muller and Popescu, ACM TOMS 44(2), 2017).
+struct PredPair {
+    double mHi, mLo;
+};
+
+inline PredPair pred_pair_add(PredPair A, PredPair B) {
+    MESHIOPLUSPLUS_PRED_NO_CONTRACT
+    double s = 0.0, e = 0.0, t = 0.0, f = 0.0;
+    pred_two_sum(A.mHi, B.mHi, s, e);
+    pred_two_sum(A.mLo, B.mLo, t, f);
+    double hi = 0.0, lo = 0.0;
+    pred_two_sum(s, e + t, hi, lo);
+    pred_two_sum(hi, lo + f, s, e);
+    return {s, e};
+}
+
+inline PredPair pred_pair_sub(PredPair A, PredPair B) {
+    return pred_pair_add(A, {-B.mHi, -B.mLo});
+}
+
+inline PredPair pred_pair_mul(PredPair A, PredPair B) {
+    MESHIOPLUSPLUS_PRED_NO_CONTRACT
+    double p = 0.0, e = 0.0, hi = 0.0, lo = 0.0;
+    pred_two_product(A.mHi, B.mHi, p, e);
+    e += A.mHi * B.mLo + A.mLo * B.mHi;
+    pred_two_sum(p, e, hi, lo);
+    return {hi, lo};
+}
+
+struct PredPairRow {
+    PredPair mX[3];
+};
+
+// The differences from rTo, with the largest of them and of the coordinates on
+// each axis.
+template <std::size_t N>
+void pred_pair_rows(const std::array<const PairPoint*, N>& rFrom, const PairPoint& rTo,
+                    std::array<PredPairRow, N>& rRows, std::array<double, 3>& rMost,
+                    std::array<double, 3>& rSize) {
+    for (std::size_t k = 0; k < 3; ++k) {
+        rSize[k] = std::max(rSize[k], std::fabs(rTo.mHi[k]));
+        for (std::size_t i = 0; i < N; ++i) {
+            rRows[i].mX[k] =
+                pred_pair_sub({rFrom[i]->mHi[k], rFrom[i]->mLo[k]}, {rTo.mHi[k], rTo.mLo[k]});
+            rMost[k] = std::max(rMost[k], std::fabs(rRows[i].mX[k].mHi));
+            rSize[k] = std::max(rSize[k], std::fabs(rFrom[i]->mHi[k]));
+        }
+    }
+}
+
+PredPair pred_pair_det3(const PredPairRow& rA, const PredPairRow& rB, const PredPairRow& rC) {
+    PredPair sum{0.0, 0.0};
+    for (std::size_t k = 0; k < 3; ++k) {
+        const std::size_t u = (k + 1) % 3, v = (k + 2) % 3;
+        const PredPair minor =
+            pred_pair_sub(pred_pair_mul(rB.mX[u], rC.mX[v]), pred_pair_mul(rB.mX[v], rC.mX[u]));
+        sum = pred_pair_add(sum, pred_pair_mul(rA.mX[k], minor));
+    }
+    return sum;
+}
+
+}  // namespace
+
+double orient3d_pairs(const PairPoint& rA, const PairPoint& rB, const PairPoint& rC,
+                      const PairPoint& rD) {
+    std::array<PredPairRow, 3> m{};
+    std::array<double, 3> most{}, size{};
+    pred_pair_rows<3>({&rA, &rB, &rC}, rD, m, most, size);
+    // A difference is within 36 u^2 of the size on its axis, and `most` at most
+    // twice that: the six products of three are within 6 (36 + 2 * 5 * 16) u^2 of
+    // the size on one axis times the greatest differences on the others, summed
+    // over the axes, below 2^11 u^2 = 2^-95 of it; and what is above 2^-64 is
+    // within 2^-31 of itself.
+    const double det = pred_pair_det3(m[0], m[1], m[2]).mHi;
+    const double scale =
+        size[0] * most[1] * most[2] + most[0] * size[1] * most[2] + most[0] * most[1] * size[2];
+    return std::fabs(det) > 0x1p-64 * scale ? det : 0.0;
+}
+
+int insphere_pairs(const PairPoint& rA, const PairPoint& rB, const PairPoint& rC,
+                   const PairPoint& rD, const PairPoint& rE) {
+    std::array<PredPairRow, 4> m{};
+    std::array<double, 3> mosts{}, sizes{};
+    pred_pair_rows<4>({&rA, &rB, &rC, &rD}, rE, m, mosts, sizes);
+    const double most = std::max({mosts[0], mosts[1], mosts[2]});
+    const double size = std::max({sizes[0], sizes[1], sizes[2]});
+    std::array<PredPair, 4> lift{};
+    for (std::size_t i = 0; i < 4; ++i)
+        lift[i] = pred_pair_add(pred_pair_add(pred_pair_mul(m[i].mX[0], m[i].mX[0]),
+                                              pred_pair_mul(m[i].mX[1], m[i].mX[1])),
+                                pred_pair_mul(m[i].mX[2], m[i].mX[2]));
+    const double det =
+        pred_pair_sub(pred_pair_add(pred_pair_mul(lift[1], pred_pair_det3(m[0], m[2], m[3])),
+                                    pred_pair_mul(lift[3], pred_pair_det3(m[0], m[1], m[2]))),
+                      pred_pair_add(pred_pair_mul(lift[0], pred_pair_det3(m[1], m[2], m[3])),
+                                    pred_pair_mul(lift[2], pred_pair_det3(m[0], m[1], m[3]))))
+            .mHi;
+    // As above: four products of a lift, at most three squares, and such a
+    // determinant.
+    const double bound = 0x1p-88 * size * most * most * most * most;
+    return det > bound ? 1 : (det < -bound ? -1 : 0);
 }
 
 }  // namespace detail

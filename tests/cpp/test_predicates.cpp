@@ -366,6 +366,55 @@ TEST(Predicates, ExactStagesMatchTheVectorArithmetic) {
     EXPECT_GT(exact2, 1000) << "the inputs no longer reach orient2d's exact stage";
 }
 
+TEST(Predicates, PairsAgreeWithTheExactSignsOrSaySo) {
+    using mio::detail::PairPoint;
+    const auto pair = [](const double* pX) {
+        return PairPoint{{pX[0], pX[1], pX[2]}, {0.0, 0.0, 0.0}};
+    };
+    const auto sign = [](double X) { return (X > 0.0) - (X < 0.0); };
+    std::mt19937_64 rng(29);
+    std::uniform_real_distribution<double> coord(-3.0, 3.0);
+    int settled = 0;
+    for (int it = 0; it < 5000; ++it) {
+        // Nearly on one plane and one sphere, as in the test above.
+        double a[3], u[3], v[3], b[3], c[3], d[3], e[3];
+        for (int k = 0; k < 3; ++k)
+            a[k] = coord(rng), u[k] = coord(rng), v[k] = coord(rng);
+        for (int k = 0; k < 3; ++k) {
+            b[k] = a[k] + u[k];
+            c[k] = a[k] + v[k];
+            d[k] = a[k] + 0.3 * u[k] + 0.4 * v[k];
+            e[k] = a[k] + u[k] + v[k];
+        }
+        const double o = mio::detail::orient3d_pairs(pair(a), pair(b), pair(c), pair(d));
+        const int i = mio::detail::insphere_pairs(pair(a), pair(b), pair(c), pair(d), pair(e));
+        settled += static_cast<int>(o != 0.0) + static_cast<int>(i != 0);
+        ASSERT_TRUE(o == 0.0 || sign(o) == sign(mio::detail::orient3d(a, b, c, d))) << it;
+        ASSERT_TRUE(i == 0 || i == sign(mio::detail::insphere(a, b, c, d, e))) << it;
+    }
+    EXPECT_GT(settled, 9000);
+    // What the low parts say, where the high parts are on the plane or sphere.
+    const PairPoint a{{0.1, 0.0, 1.0}, {}}, b{{1.0, 0.3, 1.0}, {}}, c{{0.0, 1.0, 1.0}, {}};
+    const PairPoint p{{1.0, 0.0, 0.0}, {}}, q{{0.0, 1.0, 0.0}, {}}, r{{-1.0, 0.0, 0.0}, {}},
+        s{{0.0, 0.0, -1.0}, {}};
+    const auto at = [](double High, double Low) {
+        return PairPoint{{0.0, 0.0, High}, {0.0, 0.0, Low}};
+    };
+    for (const double low : {0x1p-54, 0x1p-58, 0x1p-61}) {
+        EXPECT_GT(mio::detail::orient3d_pairs(a, b, c, at(1.0, -low)), 0.0) << low;
+        EXPECT_LT(mio::detail::orient3d_pairs(a, b, c, at(1.0, low)), 0.0) << low;
+        EXPECT_EQ(mio::detail::insphere_pairs(p, q, r, s, at(1.0, low)),
+                  mio::detail::insphere_pairs(p, q, r, s, at(1.5, 0.0)))
+            << low;
+        EXPECT_EQ(mio::detail::insphere_pairs(p, q, r, s, at(1.0, -low)),
+                  mio::detail::insphere_pairs(p, q, r, s, at(0.5, 0.0)))
+            << low;
+    }
+    EXPECT_EQ(mio::detail::orient3d_pairs(a, b, c, at(1.0, 0.0)), 0.0);
+    EXPECT_EQ(mio::detail::orient3d_pairs(a, b, c, at(1.0, 0x1p-104)), 0.0) << "below its bound";
+    EXPECT_EQ(mio::detail::insphere_pairs(p, q, r, s, at(1.0, 0.0)), 0);
+}
+
 TEST(Predicates, CompressKeepsTheValueInFewerComponents) {
     using mio::detail::exp_compress;
     using mio::detail::exp_scale;

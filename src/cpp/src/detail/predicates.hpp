@@ -94,6 +94,21 @@ double insphere(const double* pA, const double* pB, const double* pC, const doub
 double diametral(const double* pA, const double* pB, const double* pP);
 double lens_angle(const double* pA, const double* pB, const double* pP);
 
+/// A point known to twice double precision: each coordinate is `mHi + mLo` with
+/// `|mLo|` at most half an ulp of `mHi`, within 2^-104 of itself.
+struct PairPoint {
+    double mHi[3];
+    double mLo[3];
+};
+/// `orient3d` of such points in twice double precision, to nine digits at least,
+/// and the sign of their `insphere`; 0 when that does not settle it. A second
+/// filter before the exact evaluation of constructed points
+/// (`detail/expansion.hpp`).
+double orient3d_pairs(const PairPoint& rA, const PairPoint& rB, const PairPoint& rC,
+                      const PairPoint& rD);
+int insphere_pairs(const PairPoint& rA, const PairPoint& rB, const PairPoint& rC,
+                   const PairPoint& rD, const PairPoint& rE);
+
 /// The exact-stage arithmetic, exposed for its own tests: `x + y == a * b`
 /// exactly, `x` the rounded product.
 void predicates_two_product(double A, double B, double& rX, double& rY);

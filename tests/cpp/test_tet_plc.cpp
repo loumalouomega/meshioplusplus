@@ -217,6 +217,74 @@ TEST(TetPlc, ThinPlatesKeepTheirNeedles) {
     EXPECT_EQ(counts.mPointsLeft, 0);
 }
 
+TEST(TetPlc, FlatSidesThatAreFlatToRoundingOnly) {
+    // Turned, a side's points are off its plane by an ulp or so: no cell may
+    // come of that, and no edge may be lost in it.
+    for (const std::uint32_t pattern : {1U, 6U, 9U}) {
+        PlcSurface s;
+        plc_add_box(s, {0.0, 0.0, 0.0}, {1.0, 1.3, 0.7}, 5, pattern);
+        const double a = 0.3 + pattern, b = 1.1;
+        for (Vec3& r_x : s.mPoints) {
+            const double x = std::cos(a) * r_x[0] - std::sin(a) * r_x[1];
+            const double y = std::sin(a) * r_x[0] + std::cos(a) * r_x[1];
+            r_x = {x, std::cos(b) * y - std::sin(b) * r_x[2],
+                   std::sin(b) * y + std::cos(b) * r_x[2]};
+        }
+        TetPlc::Counts counts;
+        plc_expect_fills(s, plc_mesh(s, &counts));
+        EXPECT_EQ(counts.mPointsLeft, 0) << pattern;
+    }
+}
+
+TEST(TetPlc, ManyNeedlesThroughOneAnothersCells) {
+    // Fans of needles about the poles of a star-shaped body: most of their edges
+    // are far from Delaunay, and the triangles between them too.
+    const std::int64_t n = 60;
+    PlcSurface s;
+    const std::int64_t top = s.Point(0.0, 0.0, 0.31), bottom = s.Point(0.0, 0.0, -0.29);
+    for (std::int64_t k = 0; k < n; ++k) {
+        const double a = 2.0 * 3.14159265358979323846 * static_cast<double>(k) / n;
+        const double r = k % 2 == 0 ? 1.0 : 0.35;
+        s.Point(r * std::cos(a), r * std::sin(a), 0.02 * static_cast<double>(k % 3));
+    }
+    for (std::int64_t k = 0; k < n; ++k) {
+        const std::int64_t p = 2 + k, q = 2 + (k + 1) % n;
+        s.mTriangles.push_back({top, p, q});
+        s.mTriangles.push_back({bottom, q, p});
+    }
+    TetPlc::Counts counts;
+    plc_expect_fills(s, plc_mesh(s, &counts));
+    EXPECT_GT(counts.mMissingEdges, 0);
+    EXPECT_EQ(counts.mPointsLeft, 0);
+}
+
+TEST(TetPlc, TrianglesOutOfReachGetPointsOfTheirOwn) {
+    // A thin toothed plate, its rims turned against each other and its caps
+    // fanned from their centres: the holes of some triangles cannot be filled.
+    const std::int64_t n = 40;
+    PlcSurface s;
+    (void)s.Point(0.0, 0.0, 0.0);
+    (void)s.Point(0.0, 0.0, 0.05);
+    for (std::int64_t side = 0; side < 2; ++side)
+        for (std::int64_t k = 0; k < n; ++k) {
+            const double a = 2.0 * 3.14159265358979323846 * static_cast<double>(k) / n +
+                             0.9 * static_cast<double>(side);
+            const double r = k % 2 == 0 ? 1.0 : 0.9;
+            s.Point(r * std::cos(a), r * std::sin(a), 0.05 * static_cast<double>(side));
+        }
+    for (std::int64_t k = 0; k < n; ++k) {
+        const std::int64_t p = 2 + k, q = 2 + (k + 1) % n;
+        s.mTriangles.push_back({0, q, p});
+        s.mTriangles.push_back({1, p + n, q + n});
+        s.mTriangles.push_back({p, q, q + n});
+        s.mTriangles.push_back({p, q + n, p + n});
+    }
+    TetPlc::Counts counts;
+    plc_expect_fills(s, plc_mesh(s, &counts));
+    EXPECT_GT(counts.mTrianglePoints, 0) << "the shape no longer reaches that code";
+    EXPECT_EQ(counts.mPointsLeft, 0);
+}
+
 TEST(TetPlc, TheSameSurfaceGivesTheSameCells) {
     PlcSurface s;
     plc_add_box(s, {0.0, 0.0, 0.0}, {1.0, 2.0, 3.0}, 4, 11U);
@@ -255,7 +323,9 @@ TEST(TetPlc, FaultySurfacesAreRefusedByName) {
     for (const Triangle& t :
          {Triangle{a, c, b}, Triangle{a, d, c}, Triangle{a, b, d}, Triangle{b, c, d}})
         touching.mTriangles.push_back(t);
-    EXPECT_FALSE(plc_refusal(touching).empty());
+    EXPECT_NE(plc_refusal(touching).find("a point of the surface lies on triangle"),
+              std::string::npos)
+        << plc_refusal(touching);
     PlcSurface flat;
     flat.mPoints = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}};
     flat.mTriangles = {{0, 1, 2}, {1, 3, 2}};

@@ -71,6 +71,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -80,6 +81,7 @@
 
 // Project includes (private, not installed)
 #include "expansion.hpp"
+#include "predicates.hpp"
 
 namespace meshioplusplus::detail {
 
@@ -97,7 +99,8 @@ public:
     /// What a run did.
     struct Counts {
         std::int64_t mMissingEdges = 0;      ///< surface edges the Delaunay mesh lacked
-        std::int64_t mEdgePoints = 0;        ///< points put on the surface's edges
+        std::int64_t mEdgePoints = 0;        ///< points put on the surface
+        std::int64_t mTrianglePoints = 0;    ///< of them, inside its triangles
         std::int64_t mMissingTriangles = 0;  ///< triangles it lacked
         std::int64_t mLargestHole = 0;       ///< the most cells taken out for one
         std::int64_t mPointsMovedIn = 0;     ///< points inside in the place of edge points
@@ -175,6 +178,9 @@ private:
         Vertex mA = 0, mB = 0;
         double mT = 0.0;
         std::array<Expansion, 3> mX;
+        PairPoint mPair;
+        std::int32_t mTriangle = kNone;  // of a point within one instead: which
+        std::int32_t mSerial = 0;        // from 1, never given again
     };
     struct Segment {
         Vertex mA, mB;
@@ -186,9 +192,23 @@ private:
     std::vector<Vec3> mPoints;
     std::vector<std::int32_t> mEdgePointOf;  // into mEdgePoints, or -1
     std::vector<EdgePoint> mEdgePoints;
+    std::int32_t mNumSerials = 0;
+    // Exact signs, which the same four points are asked for again and again: in
+    // the slot of their hash, the last four of it in ascending order. An edge
+    // point goes by its serial, negated; any other by its number, from 1.
+    struct Known {
+        std::array<std::int32_t, 4> mKey{};
+        std::int32_t mSign = 0;
+    };
+    mutable std::vector<Known> mKnown;
     std::vector<std::int64_t> mInputOf;
     std::vector<std::int64_t> mRank;  // of an input point; -1 for another
     std::vector<Vertex> mVertexOf;
+    // The flat parts of the surface each point is on, ascending: triangles in
+    // one plane, joined edge to edge. The input's points, then those on edges.
+    std::vector<std::vector<std::int32_t>> mFlatsOf;
+    std::vector<std::int32_t> mFlat;  // of a triangle
+    void FindFlats();
     double mMagnitude = 0.0;
 
     Vertex AddVertex(const Vec3& rP, std::int64_t Input);
@@ -197,6 +217,11 @@ private:
     const double* At(Vertex V) const { return mPoints[static_cast<std::size_t>(V)].data(); }
     std::array<Expansion, 3> Coordinates(Vertex V) const;
     int Orient(Vertex A, Vertex B, Vertex C, Vertex D) const;
+    int ExactOrient(Tet V) const;
+    PairPoint Pair(Vertex A) const;
+    bool ThreeInLine(const Tet& rV) const;
+    /// Whether all four lie on one flat part of the surface, as far as known.
+    bool OnePlane(Vertex A, Vertex B, Vertex C, Vertex D) const;
     int InSphereSign(Vertex A, Vertex B, Vertex C, Vertex D, Vertex E) const;
     bool Less(Vertex A, Vertex B) const;
     /// Whether `E` is in the sphere of the positive `A B C D`, ties perturbed.
@@ -208,12 +233,14 @@ private:
     std::vector<std::int32_t> mWall;   // 4 per cell: the triangle on the facet, or kNone
     std::vector<std::int32_t> mComponentOf;
     std::vector<Cell> mFreeSlots;
+    std::vector<std::int64_t> mTouched;  // of a point: mNumReplaced when a cell of it was made
     std::vector<Cell> mVertexCell;
     std::vector<std::uint32_t> mStamp;
     std::uint32_t mRound = 0;
     std::int64_t mNumReplaced = 0;
     mutable std::vector<std::uint32_t> mStarStamp;
     mutable std::uint32_t mStarRound = 0;
+    mutable std::array<std::vector<Cell>, 2> mStarGrown;
     Cell mLast = 0;
 
     static std::size_t Slot(Cell C, int K) {
@@ -262,6 +289,13 @@ private:
     std::vector<std::pair<Vertex, Vertex>> mLost;                // subsegments a change took out
 
     bool mFlips = true;
+    bool mSpare = true;  // a split leaves other edges of the surface in place
+    static constexpr std::int32_t kSpareSplits = 4;
+    static constexpr std::size_t kMaxSplits = 12;
+    static constexpr unsigned kKnownBits = 16;
+    static constexpr std::size_t kMaxChain = 400;
+    std::vector<std::int32_t> mSplits;  // the splits of each segment since one led somewhere
+    std::set<std::int32_t> mLostEdges;  // segments that splitting does not recover
     void Build(const std::vector<Vec3>& rPoints,
                const std::vector<std::array<std::int64_t, 3>>& rTriangles, bool Flips,
                const std::vector<std::int32_t>& rExtra);
@@ -276,17 +310,30 @@ private:
     bool FlipBetween(Vertex A, Vertex B, int Depth, bool Points);
     bool SwapDiagonal(Cell C, Vertex P, Vertex Q, Vertex A);
     void Forget(std::size_t Keep);
+    void ForgetEdgePoint();
     bool FlipIn(Vertex A, Vertex B, int Depth, bool Points);
     bool FlipIn(const Tri& rT);
     bool RingOf(Vertex P, Vertex Q, Vertex From, std::vector<Cell>& rRing,
                 std::vector<Vertex>& rLoop, int& rSwing) const;
     bool FillRing(const std::vector<Vertex>& rArc, Vertex P, Vertex Q, int Turn,
                   std::vector<Tet>& rMade) const;
-    void SplitSubsegment(Vertex A, Vertex B);
+    void SplitSubsegment(Vertex A, Vertex B, bool Through);
+    double CrossingAt(Vertex P, Vertex Q, const Tri& rT) const;
+    std::vector<double> Crossings(Vertex A, Vertex B);
+    bool CutThrough(Vertex P, Vertex A, Vertex B, std::vector<Cell> Hole);
+    Vertex AddFacetPoint(std::int32_t T, double U, double V);
+    bool RecoverByPoints(std::int32_t T);
+    void AddWall(std::int32_t At, std::int32_t T);
     std::vector<Vertex> Outline(std::int32_t T) const;
     std::vector<Tri> SplitTriangle(const std::vector<Vertex>& rOutline) const;
+    std::vector<Tri> Pieces(std::int32_t T) const;
     void RecoverTriangle(std::int32_t T);
-    void RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces);
+    std::vector<Tri> RecoverOnce(std::int32_t T);
+    bool FillFromPoint(const std::vector<Tri>& rPieces, const std::vector<Tri>& rShell,
+                       const std::vector<Vertex>& rVertices, bool Up, std::vector<Cell>& rHole,
+                       std::vector<Tet>& rMade, Walls& rWalls);
+    void CheckWalls() const;
+    bool RecoverPieces(std::int32_t T, const std::vector<Tri>& rPieces);
     bool GiftWrap(const std::vector<Tri>& rShell, const std::vector<Vertex>& rVertices,
                   std::vector<Tet>& rOut) const;
     bool Fits(const Tet& rTet, const std::vector<Tri>& rShell,
@@ -299,7 +346,7 @@ private:
     std::vector<std::array<std::int32_t, 2>> mSides;
 
     std::vector<std::vector<Cell>> mEdgePointCells;  // of each edge point, from Finish on
-    bool MoveIn(Vertex S, double Least);
+    bool MoveIn(Vertex S, double Least, double& rBest);
     double Angle(const Tet& rT) const;
     double Worst(const std::vector<Tet>& rCells) const;
     double Worst(const std::vector<Cell>& rCells) const;
