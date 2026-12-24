@@ -151937,12 +151937,14 @@ bool TetPlc::StepAside(Vertex P, const Vec3& rWay) {
                            [&](Cell C) { return Orient(V(C)[0], V(C)[1], V(C)[2], V(C)[3]) > 0; });
     };
     double step = 0.5 * reach / std::sqrt(vec3_dot(rWay, rWay));
-    for (int i = 0; i < 40; ++i, step *= 0.5)
+    for (int i = 0; i < 40; ++i) {
         for (const double way : {step, -step})
             if (at(way)) {
                 ++mCounts.mPointsAside;
                 return at(0.5 * way);  // not as far as there is room
             }
+        step *= 0.5;
+    }
     Place(P, from);
     return false;
 }
