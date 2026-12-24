@@ -1631,7 +1631,8 @@ void TetPlc::RecoverEdges() {
                                        }),
                         mLost.end());
         }
-    const std::size_t limit = 100000 + 100 * mSegments.size();
+    // Long needles side by side can go on cutting one another.
+    const std::size_t limit = 20000 + (mFlips ? 2 * mLost.size() : 10 * mSegments.size());
     // NOLINTNEXTLINE(modernize-loop-convert): a split adds to the list
     for (std::size_t i = 0; i < mLost.size(); ++i) {
         const auto [a, b] = mLost[i];
@@ -1652,7 +1653,8 @@ void TetPlc::RecoverEdges() {
         if (there || (mFlips && FlipIn(a, b, 1, true)))
             continue;
         if (static_cast<std::size_t>(mCounts.mEdgePoints) > limit)
-            plc_fail("the surface's edges take too many points to recover");
+            plc_refuse("the surface's edges take more than " + std::to_string(limit) +
+                       " points to recover");
         // Pieces that get shorter and shorter run into what stays in place.
         const Segment& r_segment = mSegments[static_cast<std::size_t>(it->second)];
         if (mFlips &&

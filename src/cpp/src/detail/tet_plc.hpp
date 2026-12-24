@@ -35,28 +35,34 @@
  *     flipped into place (P.-L. George, F. Hecht and E. Saltel, "Automatic mesh
  *     generator with specified boundary", Comput. Methods Appl. Mech. Engrg.
  *     92, 1991): the edges in its way are taken out, those in their way first,
- *     with at most a point inside the volume. One that cannot be is split, at
- *     the power of two nearest its middle as seen from the input point it
- *     starts at (so that edges meeting at a small angle are cut at equal
- *     distances, J. Ruppert's concentric shells), until every piece is an
- *     edge. A split point is held as `a + t (b - a)`, whose coordinates are
- *     short floating-point expansions, so every predicate on it is exact.
+ *     with at most a point inside the volume. One that cannot be gets a point:
+ *     where the cells that both its halves cross can be taken out and filled
+ *     from that point, or else just behind something it crosses, so that one
+ *     half is there and the rest crosses less. Without flips (3) the point is
+ *     at the power of two nearest its middle as seen from the input point the
+ *     edge starts at, so that edges meeting at a small angle are cut at equal
+ *     distances (J. Ruppert's concentric shells). A point is held as
+ *     `a + t (b - a)`, whose coordinates are short floating-point expansions,
+ *     so every predicate on it is exact.
  *  3. **Triangles.** The edges through a missing piece of a triangle are
  *     flipped away; failing that, the cells it passes through are taken out
- *     and the two halves of the hole filled by gift wrapping: on each face goes
- *     the visible vertex with the empty sphere. With every edge strongly
- *     Delaunay such a filling exists (J. R. Shewchuk), but flips do not keep
- *     the edges so. A triangle found out of reach gets a point on its longest
- *     edge and all starts again; after `kMaxAttempts` starts, without flips.
+ *     and each half of the hole is filled from one point that sees all of it,
+ *     or by gift wrapping: on each face goes the visible vertex with the empty
+ *     sphere. With every edge strongly Delaunay such a filling exists (J. R.
+ *     Shewchuk), but flips do not keep the edges so. A triangle that this does
+ *     not give gets points where edges of the mesh cross it, `a + u (b - a) +
+ *     v (c - a)`, also exact. One still out of reach gets a point on its
+ *     longest edge and all starts again; after `kMaxAttempts` starts, without
+ *     flips.
  *  4. **Regions.** The triangles are walls; the components between them are
  *     numbered, and the one outside dropped.
- *  5. **Split points off the surface** (P.-L. George, H. Borouchaki and
+ *  5. **Added points off the surface** (P.-L. George, H. Borouchaki and
  *     E. Saltel, "Ultimate robustness in meshing an arbitrary polyhedron",
  *     Int. J. Numer. Meth. Engng 58, 2003). A split point on an edge between
- *     two triangles sees all of its star in each region, and so does every
- *     point close enough to it on the inner side of both triangles: there it
- *     goes, one copy per region, or onto a neighbour where that fits, and the
- *     triangles are whole again. The points that leave the best cells go first.
+ *     two triangles, or inside one, sees all of its star in each region, and so
+ *     does every point close enough to it on the inner side of its triangles:
+ *     there it goes, one copy per region, or onto a neighbour where that fits,
+ *     and the triangles are whole again. The points that leave the best cells go first.
  *     Those that end up too close to another are then collapsed onto it.
  *
  * Other ties between cospherical points are broken as in `Dt3d`, by the points'
@@ -103,10 +109,10 @@ public:
         std::int64_t mTrianglePoints = 0;    ///< of them, inside its triangles
         std::int64_t mMissingTriangles = 0;  ///< triangles it lacked
         std::int64_t mLargestHole = 0;       ///< the most cells taken out for one
-        std::int64_t mPointsMovedIn = 0;     ///< points inside in the place of edge points
-        std::int64_t mPointsLeft = 0;        ///< edge points that stay on it
+        std::int64_t mPointsMovedIn = 0;     ///< points inside in the place of those
+        std::int64_t mPointsLeft = 0;        ///< of them, those that stay on it
         std::int64_t mInteriorPoints = 0;
-        std::int64_t mRestarts = 0;  ///< builds started again with more edge points
+        std::int64_t mRestarts = 0;  ///< builds started again with more of them
     };
 
     /**

@@ -20,6 +20,7 @@
 
 // Project includes (private, not installed)
 #include "tet_native.hpp"
+#include "fem_kernels.hpp"
 
 // System includes
 #include <algorithm>
@@ -47,11 +48,20 @@ namespace {
 // of the size asked for there.
 constexpr double kTetNativeClearance = 0.6;
 
-constexpr int kTetNativeAttempts = 4;
+// How often it is tried to have no point left on the surface, and how often
+// before giving up on flips when no try gave a mesh at all.
+constexpr int kTetNativeAttempts = 8;
+constexpr int kTetNativeUnfound = 3;
 
 // The sweeps of `optimize_volume` in a step: the slivers between the lattice
 // and the surface take about nine to go.
 constexpr int kTetNativeSweeps = 3;
+
+// The later steps go over the cells around those with a dihedral angle below
+// this one alone.
+constexpr double kTetNativePoorDeg = 30.0;
+
+using TetNativeCell = std::array<std::int64_t, 4>;
 
 bool tet_native_keep = false;
 
@@ -170,59 +180,89 @@ private:
     std::map<Key, double> mFound;
 };
 
-// `optimize_volume` on each component, whose boundary it holds still.
+// `optimize_volume` on these cells of one component, whose boundary it holds
+// still; they are replaced by what it makes of them.
+void tet_native_improve(std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& rCells,
+                        int Sweeps) {
+    std::vector<std::int64_t> used, conn;
+    for (const TetNativeCell& t : rCells)
+        conn.insert(conn.end(), t.begin(), t.end());
+    std::vector<std::int64_t> index(rPoints.size(), -1);
+    for (const std::int64_t v : conn)
+        index[static_cast<std::size_t>(v)] = 0;
+    for (std::size_t v = 0; v < index.size(); ++v)
+        if (index[v] == 0) {
+            index[v] = static_cast<std::int64_t>(used.size());
+            used.push_back(static_cast<std::int64_t>(v));
+        }
+    Mesh mesh;
+    NDArray x = NDArray::Uninit(DType::Float64, {used.size(), std::size_t{3}});
+    for (std::size_t i = 0; i < used.size(); ++i)
+        for (std::size_t k = 0; k < 3; ++k)
+            x.As<double>()[3 * i + k] = rPoints[static_cast<std::size_t>(used[i])][k];
+    mesh.AssignPoints(std::move(x));
+    NDArray cells = NDArray::Uninit(DType::Int64, {rCells.size(), std::size_t{4}});
+    std::transform(conn.begin(), conn.end(), cells.As<std::int64_t>(),
+                   [&](std::int64_t V) { return index[static_cast<std::size_t>(V)]; });
+    mesh.AddCellBlock("tetra", std::move(cells));
+    OptimizeVolumeOptions options;
+    options.mMaxIterations = Sweeps;
+    const OptimizeVolumeResult better = optimize_volume(mesh, options);
+    const NDArray& r_x = better.mMesh.Points();
+    for (std::size_t i = 0; i < used.size(); ++i)
+        rPoints[static_cast<std::size_t>(used[i])] = {
+            read_double(r_x, 3 * i), read_double(r_x, 3 * i + 1), read_double(r_x, 3 * i + 2)};
+    const auto block = better.mMesh.Cells(0);
+    rCells.assign(block.NumCells(), {});
+    for (std::size_t t = 0; t < rCells.size(); ++t)
+        for (std::size_t k = 0; k < 4; ++k)
+            rCells[t][k] = used[static_cast<std::size_t>(read_int(block.Conn(), 4 * t + k))];
+}
+
+// Moves the cells that share a point with a poor one to the end; the index of
+// the first of them.
+std::size_t tet_native_poor(const std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& rCells) {
+    std::vector<std::uint8_t> near(rPoints.size(), 0);
+    const auto at = [&](std::int64_t V) { return rPoints[static_cast<std::size_t>(V)]; };
+    for (const TetNativeCell& t : rCells)
+        if (tet_min_dihedral(at(t[0]), at(t[1]), at(t[2]), at(t[3])) < kTetNativePoorDeg)
+            for (const std::int64_t v : t)
+                near[static_cast<std::size_t>(v)] = 1;
+    const auto first =
+        std::stable_partition(rCells.begin(), rCells.end(), [&](const TetNativeCell& rT) {
+            return std::none_of(rT.begin(), rT.end(), [&](std::int64_t V) {
+                return near[static_cast<std::size_t>(V)] != 0;
+            });
+        });
+    return static_cast<std::size_t>(first - rCells.begin());
+}
+
+// Each component on its own: whole in the first step, then around what is
+// still poor.
 void tet_native_optimize(TetPlc::Result& rCells, int Steps) {
     std::int32_t components = 0;
     for (const std::int32_t c : rCells.mComponent)
         components = std::max(components, c + 1);
-    std::vector<std::array<std::int64_t, 4>> tets;
-    std::vector<std::int32_t> component;
+    std::vector<std::vector<TetNativeCell>> parts(static_cast<std::size_t>(components));
+    for (std::size_t t = 0; t < rCells.mTets.size(); ++t)
+        parts[static_cast<std::size_t>(rCells.mComponent[t])].push_back(rCells.mTets[t]);
+    rCells.mTets.clear();
+    rCells.mComponent.clear();
     for (std::int32_t c = 0; c < components; ++c) {
-        std::vector<std::int64_t> used;
-        for (std::size_t t = 0; t < rCells.mTets.size(); ++t)
-            if (rCells.mComponent[t] == c)
-                used.insert(used.end(), rCells.mTets[t].begin(), rCells.mTets[t].end());
-        if (used.empty())
-            continue;
-        std::vector<std::int64_t> conn = used;
-        std::sort(used.begin(), used.end());
-        used.erase(std::unique(used.begin(), used.end()), used.end());
-        for (std::int64_t& r_v : conn)
-            r_v = std::lower_bound(used.begin(), used.end(), r_v) - used.begin();
-        Mesh mesh;
-        NDArray x = NDArray::Uninit(DType::Float64, {used.size(), std::size_t{3}});
-        for (std::size_t i = 0; i < used.size(); ++i)
-            for (std::size_t k = 0; k < 3; ++k)
-                x.As<double>()[3 * i + k] = rCells.mPoints[static_cast<std::size_t>(used[i])][k];
-        mesh.AssignPoints(std::move(x));
-        NDArray cells = NDArray::Uninit(DType::Int64, {conn.size() / 4, std::size_t{4}});
-        std::copy(conn.begin(), conn.end(), cells.As<std::int64_t>());
-        mesh.AddCellBlock("tetra", std::move(cells));
-        OptimizeVolumeOptions options;
-        options.mMaxIterations = kTetNativeSweeps * Steps;
-        const OptimizeVolumeResult better = optimize_volume(mesh, options);
-        const NDArray& r_x = better.mMesh.Points();
-        for (std::size_t i = 0; i < better.mMesh.NumPoints(); ++i) {
-            const Vec3 p{read_double(r_x, 3 * i), read_double(r_x, 3 * i + 1),
-                         read_double(r_x, 3 * i + 2)};
-            if (i < used.size()) {
-                rCells.mPoints[static_cast<std::size_t>(used[i])] = p;
-            } else {
-                used.push_back(static_cast<std::int64_t>(rCells.mPoints.size()));
-                rCells.mPoints.push_back(p);
-            }
+        std::vector<TetNativeCell>& r_part = parts[static_cast<std::size_t>(c)];
+        for (int step = 0; step < Steps && !r_part.empty(); ++step) {
+            const std::size_t first = step == 0 ? 0 : tet_native_poor(rCells.mPoints, r_part);
+            std::vector<TetNativeCell> poor(r_part.begin() + static_cast<std::ptrdiff_t>(first),
+                                            r_part.end());
+            if (poor.empty())
+                break;
+            tet_native_improve(rCells.mPoints, poor, kTetNativeSweeps);
+            r_part.resize(first);
+            r_part.insert(r_part.end(), poor.begin(), poor.end());
         }
-        const auto block = better.mMesh.Cells(0);
-        for (std::size_t t = 0; t < block.NumCells(); ++t) {
-            std::array<std::int64_t, 4> v{};
-            for (std::size_t k = 0; k < 4; ++k)
-                v[k] = used[static_cast<std::size_t>(read_int(block.Conn(), 4 * t + k))];
-            tets.push_back(v);
-            component.push_back(c);
-        }
+        rCells.mTets.insert(rCells.mTets.end(), r_part.begin(), r_part.end());
+        rCells.mComponent.resize(rCells.mTets.size(), c);
     }
-    rCells.mTets = std::move(tets);
-    rCells.mComponent = std::move(component);
 }
 
 // Refuses a surface that crosses itself, which takes a moment here, where the
@@ -298,26 +338,26 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
     std::vector<Vec3> points;
     std::vector<double> sizes;
     TetNativeLattice(tet_native_sources(x, triangles), rOptions).Points(points, sizes);
-    // Now and then a point is stuck on the surface's edges. Then again, with one
-    // more point on each such edge and the lattice further from the surface; in
-    // the end by splitting edges alone, without the lattice, which always leaves
-    // room but takes many points.
+    // Now and then a point is stuck on the surface. Then again, with one more
+    // point on each such edge and the lattice further from the surface. When not
+    // even a mesh with split triangles comes of that, by splitting edges alone,
+    // without the lattice, which always leaves room but takes many points.
     TetPlc plc;
     std::vector<std::int32_t> stuck;
     bool found = false;
     for (int attempt = 0; attempt < kTetNativeAttempts; ++attempt) {
-        const bool last = attempt + 1 == kTetNativeAttempts;
+        const bool split = !found && attempt == kTetNativeUnfound;
         TetPlc made;
         progress_checkpoint(0.0, "tetrahedralize:surface");
-        if (last)
+        if (split)
             made.BuildBySplitting(x, triangles);
         else
             made.Build(x, triangles, stuck);
         progress_checkpoint(0.4, "tetrahedralize:interior");
-        if (!last) {
+        if (!split) {
             std::vector<double> clear = sizes;
             for (double& r_s : clear)
-                r_s *= kTetNativeClearance * (1 << attempt);
+                r_s *= kTetNativeClearance * (1 << std::min(attempt, 2));
             made.InsertInterior(points, clear);
         }
         std::string trouble;
@@ -334,8 +374,10 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
         }
         if (found && (left == 0 || tet_native_keep))
             break;
-        if (last && !found)
+        if (split && !found)
             throw std::runtime_error(trouble);
+        if (split)
+            break;
     }
     out.mCounts = plc.GetCounts();
     TetPlc::Result& r_cells = out.mCells;
