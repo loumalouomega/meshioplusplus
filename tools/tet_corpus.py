@@ -17,8 +17,8 @@ SHA-256 hashes, never the files. Subcommands:
 ``run``
     tetrahedralize each fetched model in its own process under a time limit,
     so a crash or a hang is a result that names the model, and measure it:
-    status, tetrahedra, whether the boundary was kept, the dihedral extremes
-    and the time. The run exits non-zero when a model crashed or hung that is
+    status, tetrahedra, whether the boundary was kept, the points added, the
+    dihedral extremes, the tetrahedra below 5 and 20 degrees and the time. The run exits non-zero when a model crashed or hung that is
     not listed in ``tools/tet_corpus/known_failures.json`` (the models the
     backend already crashes or hangs on); a listed model that no longer does
     is reported as fixed, to be removed from the file (``--known ""`` lists
@@ -198,7 +198,7 @@ def measure_one(path, backend, max_cells):
     out["num_triangles"] = int(sum(len(c.data) for c in surface.cells))
     t0 = time.perf_counter()
     try:
-        _, report = mio.tetrahedralize(
+        mesh, report = mio.tetrahedralize(
             surface, backend=backend, max_cells=max_cells, return_report=True
         )
     except ValueError as exc:  # the surface is refused by name
@@ -211,13 +211,27 @@ def measure_one(path, backend, max_cells):
     for key in (
         "num_tetrahedra",
         "num_regions",
+        "num_new_points",
         "boundary_preserved",
+        "boundary_subdivided",
+        "num_boundary_points_added",
         "hausdorff_to_surface",
         "min_dihedral_deg",
         "max_dihedral_deg",
         "backend",
     ):
         out[key] = report[key]
+    least = np.concatenate(
+        [
+            np.asarray(a)
+            for a, c in zip(
+                mio.attach_quality(mesh).cell_data["quality:min_dihedral"], mesh.cells
+            )
+            if c.type == "tetra"
+        ]
+    )
+    out["num_below_5_deg"] = int((least < 5.0).sum())
+    out["num_below_20_deg"] = int((least < 20.0).sum())
     return out
 
 
@@ -345,6 +359,19 @@ def render(doc):
             f"| tetrahedra | {sum(r['num_tetrahedra'] for r in ok):,} |",
             f"| time, meshed models | {sum(r.get('mesh_s', 0.0) for r in ok):.1f} s |",
         ]
+        # Runs of before the points and the poor cells were counted lack these.
+        if all("num_below_20_deg" in r for r in ok):
+            tets = max(1, sum(r["num_tetrahedra"] for r in ok))
+            low, poor = (
+                100.0 * sum(r[f"num_below_{d}_deg"] for r in ok) / tets for d in (5, 20)
+            )
+            lines += [
+                f"| tetrahedra below 5 / 20 deg | {low:.2f}% / {poor:.2f}% |",
+                f"| points added inside | {sum(r['num_new_points'] for r in ok):,} |",
+                f"| points added on the skin | "
+                f"{sum(r['num_boundary_points_added'] for r in ok):,} in "
+                f"{sum(1 for r in ok if r['num_boundary_points_added'])} models |",
+            ]
     by = {}
     for r in rows:
         by[r["status"]] = by.get(r["status"], 0) + 1

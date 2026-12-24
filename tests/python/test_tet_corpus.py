@@ -148,10 +148,13 @@ def test_one_sample_end_to_end(tmp_path, capsys):
     assert rows[1]["status"] == "ok", rows[1]
     assert rows[1]["boundary_preserved"] is True and rows[1]["num_tetrahedra"] > 0
     assert 0.0 < rows[1]["min_dihedral_deg"] < rows[1]["max_dihedral_deg"] < 180.0
+    assert rows[1]["num_boundary_points_added"] == 0
+    assert 0 <= rows[1]["num_below_5_deg"] <= rows[1]["num_below_20_deg"]
     assert rows[2]["status"] == "refused" and "open" in rows[2]["error"]
     assert corpus.main(["summary", str(out)]) == 0
     text = capsys.readouterr().out
     assert "| meshed | 1 of 1 (100.0%) |" in text
+    assert "| points added on the skin | 0 in 0 models |" in text
     assert "| accepted (closed, manifold, oriented as read) | 1 of 2 (50.0%) |" in text
 
 
