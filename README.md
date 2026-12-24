@@ -920,7 +920,7 @@ out, report = meshioplusplus.remesh_volume(mesh, cell_size=0.5, return_report=Tr
 print(report["num_tets"], report["min_dihedral"], report["max_dihedral"])
 ```
 
-Every dihedral angle lies between 10.7 and 164.8 degrees, whatever the shape, and the boundary is manifold wherever no two parts of the surface are closer than the cells (`num_non_manifold_edges`). `method="cut"` gives the warped and cut lattice of v21.3.0 and before. Implemented from the published description of Labelle and Shewchuk's isosurface stuffing (SIGGRAPH 2007) only.
+Every dihedral angle lies between 10.7 and 164.8 degrees, whatever the shape, and the boundary is manifold wherever no two parts of the surface are closer than the cells (`num_non_manifold_edges`). `method="cut"` gives the warped and cut lattice of v22.0.0 and before. Implemented from the published description of Labelle and Shewchuk's isosurface stuffing (SIGGRAPH 2007) only.
 
 #### Volume meshes on an octree (graded tetrahedra fitted to a skin)
 

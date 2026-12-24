@@ -76,7 +76,7 @@ The caps are measured: on the dragon scan (306 tetrahedra below 20 degrees), a r
 
 ### A flat first tetrahedron in a ring
 
-Up to v21.3.0, edge removal took the direction of a ring from its first tetrahedron. When that one was flat, the direction was noise and the removal was refused, so the flat tetrahedron stayed. The direction now comes from the ring's first tetrahedron that is not flat: the tetrahedra of a UV sphere's skin go from a least angle of 0 to 25.96 degrees, and every mesh without flat tetrahedra comes out as before.
+Up to v22.0.0, edge removal took the direction of a ring from its first tetrahedron. When that one was flat, the direction was noise and the removal was refused, so the flat tetrahedron stayed. The direction now comes from the ring's first tetrahedron that is not flat: the tetrahedra of a UV sphere's skin go from a least angle of 0 to 25.96 degrees, and every mesh without flat tetrahedra comes out as before.
 
 ## Boundary is invariant
 

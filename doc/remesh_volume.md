@@ -33,7 +33,7 @@ Implemented from the **published description only** of Labelle & Shewchuk, "Isos
 
 ## The two methods
 
-`method="stuffing"` (the default) is Labelle and Shewchuk's construction, stencils included. `method="cut"` is what this operation did up to v21.3.0, kept bit for bit for callers that need its output. **Breaking:** the default changed after v21.3.0, because the old one could leave non-manifold edges on the boundary and moved it off the surface.
+`method="stuffing"` (the default) is Labelle and Shewchuk's construction, stencils included. `method="cut"` is what this operation did up to v22.0.0, kept bit for bit for callers that need its output. **Breaking:** the default changed after v22.0.0, because the old one could leave non-manifold edges on the boundary and moved it off the surface.
 
 | | `stuffing` (default) | `cut` |
 | --- | --- | --- |

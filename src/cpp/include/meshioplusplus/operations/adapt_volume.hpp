@@ -157,10 +157,10 @@ struct AdaptVolumeOptions {
     AdaptVolumeBoundarySizing mBoundarySizing = AdaptVolumeBoundarySizing::Input;
     /// After the polish, insert vertices in the tetrahedra left below
     /// `mImproveBelow` where that raises the least angle, whatever the sizes
-    /// ask for (`optimize_volume`'s `mInsertVertices`; since ABI 50).
+    /// ask for (`optimize_volume`'s `mInsertVertices`; since ABI 51).
     bool mInsertVertices = false;
     /// After the polish, search small cavities around those tetrahedra for a
-    /// better connectivity (`optimize_volume`'s `mReconnect`; since ABI 50).
+    /// better connectivity (`optimize_volume`'s `mReconnect`; since ABI 51).
     bool mReconnect = false;
     /// The least dihedral angle below which those two try a tetrahedron, degrees.
     double mImproveBelow = 20.0;
@@ -218,7 +218,7 @@ struct AdaptVolumeResult {
     /// What was dropped or could not be kept.
     std::vector<std::string> mWarnings;
     /// Vertices inserted (`mInsertVertices`) and cavities reconnected
-    /// (`mReconnect`), since ABI 50.
+    /// (`mReconnect`), since ABI 51.
     std::int64_t mNumInserted = 0;
     std::int64_t mNumReconnected = 0;
 };

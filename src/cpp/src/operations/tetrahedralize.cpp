@@ -432,7 +432,7 @@ std::vector<std::int64_t> tet_nest_regions(const std::vector<Vec3>& rPoints,
 void tet_native_regions(
     const std::vector<Vec3>& rX, const std::vector<std::array<std::int64_t, 3>>& rTris,
     const std::vector<std::int64_t>& rTriFace, const std::vector<std::int64_t>& rShellOf,
-    const std::vector<char>& rTurned, const std::vector<std::int64_t>& rContainer,
+    const std::vector<char>& rFlipped, const std::vector<std::int64_t>& rContainer,
     const std::vector<std::int64_t>& rDepth, double MaxSize, const TetrahedralizeOptions& rOptions,
     TetrahedralizeResult& rResult, std::vector<Vec3>& rPoints,
     std::vector<std::array<std::int64_t, 4>>& rTets, std::vector<std::int64_t>& rTetRegion,
@@ -461,7 +461,7 @@ void tet_native_regions(
     std::map<std::int32_t, std::int64_t> inside, around;
     for (std::size_t t = 0; t < rTris.size(); ++t) {
         const auto s = static_cast<std::size_t>(rShellOf[t]);
-        const std::size_t in = rTurned[s] ? 0 : 1;
+        const std::size_t in = rFlipped[s] ? 0 : 1;
         const auto [it, fresh] = inside.emplace(made.mSides[t][in], static_cast<std::int64_t>(s));
         if (!fresh && rDepth[s] > rDepth[static_cast<std::size_t>(it->second)])
             it->second = static_cast<std::int64_t>(s);

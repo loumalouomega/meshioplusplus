@@ -221,16 +221,16 @@ struct OptimizeVolumeOptions {
     std::int32_t mMaxRingSize = 7;
 
     /// `Worst` only: after the sweeps, insert vertices in the tets left below
-    /// `mImproveBelow` where that raises the least angle (since ABI 50). The
+    /// `mImproveBelow` where that raises the least angle (since ABI 51). The
     /// output then has more points than the input, so it is off by default.
     bool mInsertVertices = false;
 
     /// `Worst` only: after the sweeps, search small cavities around the tets
-    /// left below `mImproveBelow` for a better connectivity (since ABI 50).
+    /// left below `mImproveBelow` for a better connectivity (since ABI 51).
     bool mReconnect = false;
 
     /// The least dihedral angle, in degrees, below which `mInsertVertices` and
-    /// `mReconnect` try a tet (since ABI 50).
+    /// `mReconnect` try a tet (since ABI 51).
     double mImproveBelow = 20.0;
 };
 
@@ -279,9 +279,9 @@ struct OptimizeVolumeResult {
     double mMinDihedralAfter = 0.0;
 
     /// Vertices inserted (`mInsertVertices`), after the input's in the output
-    /// (since ABI 50).
+    /// (since ABI 51).
     std::int64_t mNumInserted = 0;
-    /// Cavities reconnected (`mReconnect`, since ABI 50).
+    /// Cavities reconnected (`mReconnect`, since ABI 51).
     std::int64_t mNumReconnected = 0;
 };
 

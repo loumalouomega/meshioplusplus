@@ -1764,7 +1764,7 @@ Exactly one of `resolution`/`cell_size` must be given, sizing a
 body-centered cubic (BCC) lattice. `method="stuffing"` (the default) warps the
 lattice onto the surface and fills the cut cells from the paper's stencils, so
 the boundary is closed and manifold. `method="cut"` gives the output of
-v21.3.0 and before, where `warp_fraction` (`0.35`, used by this method only)
+v22.0.0 and before, where `warp_fraction` (`0.35`, used by this method only)
 trades a chance of non-manifold boundary edges for better boundary tetrahedra.
 See `doc/remesh_volume.md`.
 

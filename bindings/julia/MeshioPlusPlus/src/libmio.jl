@@ -777,7 +777,7 @@ struct _CAdaptVolumeReport
     reserved::NTuple{6,Int64}
 end
 
-"""Mirror of C `mio_adapt_surface_opts` (ABI 50, 208 bytes). Build through
+"""Mirror of C `mio_adapt_surface_opts` (ABI 51, 208 bytes). Build through
 [`adapt_surface`](@ref)."""
 struct _CAdaptSurfaceOpts
     hmin::Cdouble
@@ -846,7 +846,7 @@ struct _CAdaptSurfaceReport
     reserved::NTuple{9,Int64}
 end
 
-"""Mirror of C `mio_delaunay_2d_opts` (ABI 50, 72 bytes). Build through
+"""Mirror of C `mio_delaunay_2d_opts` (ABI 51, 72 bytes). Build through
 [`delaunay_2d`](@ref)."""
 struct _CDelaunay2dOpts
     max_size::Cdouble

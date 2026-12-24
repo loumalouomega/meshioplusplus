@@ -19,7 +19,7 @@ implementation (Stellar, non-commercial) nor TetGen (AGPL-3.0, also by
 Shewchuk) is read or vendored here -- the same clean-room posture
 ``doc/remesh.md`` documents for its ACVD attribution. See
 ``doc/remesh_volume.md`` for the algorithm and the measurements. ``method="cut"``
-is the construction this operation had up to v21.3.0, without that paper's
+is the construction this operation had up to v22.0.0, without that paper's
 angle bound.
 
 **This operation is C++-core only, with no numpy fallback at all** -- like
@@ -108,7 +108,7 @@ def remesh_volume(
         promise, such as a part thinner than the cells).
     :param method: ``"stuffing"`` (the default: every dihedral angle in
         [10.7, 164.8] degrees and a manifold boundary, where the surface's parts
-        lie further apart than the cells) or ``"cut"`` (the output of v21.3.0
+        lie further apart than the cells) or ``"cut"`` (the output of v22.0.0
         and before).
     :returns: the output tet mesh, or ``(mesh, report)`` if ``return_report``.
     :raises ValueError: when neither or both of ``resolution``/``cell_size``

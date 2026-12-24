@@ -5330,7 +5330,7 @@ def _register_operations(server: FastMCP) -> None:
         named regions are dropped, field_data is carried. method="stuffing"
         (default) warps the lattice onto the surface and fills the cut cells
         from the stencils of Labelle and Shewchuk, so the boundary is closed
-        and manifold; "cut" gives the output of v21.3.0 and before, where
+        and manifold; "cut" gives the output of v22.0.0 and before, where
         warp_fraction (0-1, 0.35) trades a chance of non-manifold boundary
         edges for better boundary tetrahedra. Reports num_tets,
         num_vertices_warped, num_warp_refused, num_non_manifold_edges,

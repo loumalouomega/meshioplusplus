@@ -829,7 +829,7 @@ bool TetPlc::FillRing(const std::vector<Vertex>& rArc, Vertex P, Vertex Q, int T
 // `rRing`, turned to match, joins one to the next. False for an open ring or a
 // long one.
 bool TetPlc::RingOf(Vertex P, Vertex Q, Vertex From, std::vector<Cell>& rRing,
-                    std::vector<Vertex>& rLoop, int& rTurn) const {
+                    std::vector<Vertex>& rLoop, int& rSwing) const {
     if (rRing.size() > 30)
         return false;
     const auto others = [&](Cell C) {
@@ -854,11 +854,11 @@ bool TetPlc::RingOf(Vertex P, Vertex Q, Vertex From, std::vector<Cell>& rRing,
     const auto end = others(rRing.back());
     if (end[0] != From && end[1] != From)
         return false;
-    rTurn = 0;
-    for (std::size_t i = 0; i < rLoop.size() && rTurn == 0; ++i) {
+    rSwing = 0;
+    for (std::size_t i = 0; i < rLoop.size() && rSwing == 0; ++i) {
         const Vertex x = rLoop[i], y = rLoop[(i + 1) % rLoop.size()];
         if (x != kInfinite && y != kInfinite)
-            rTurn = -Orient(P, Q, x, y);
+            rSwing = -Orient(P, Q, x, y);
     }
     return true;
 }
@@ -1866,18 +1866,18 @@ void TetPlc::InsertInterior(const std::vector<Vec3>& rPoints,
 // --- split points off the surface -----------------------------------------------------
 
 bool TetPlc::ClipEars(std::vector<Vertex> Polygon, std::vector<Tri>& rOut,
-                      const std::function<int(Vertex, Vertex, Vertex)>& rTurn) {
+                      const std::function<int(Vertex, Vertex, Vertex)>& rSwing) {
     while (Polygon.size() > 3) {
         const std::size_t n = Polygon.size();
         bool clipped = false;
         for (std::size_t i = 0; i < n && !clipped; ++i) {
             const Vertex a = Polygon[(i + n - 1) % n], b = Polygon[i], c = Polygon[(i + 1) % n];
-            if (rTurn(a, b, c) <= 0)
+            if (rSwing(a, b, c) <= 0)
                 continue;
             bool empty = true;
             for (const Vertex p : Polygon)
-                empty = empty && (p == a || p == b || p == c || rTurn(a, b, p) < 0 ||
-                                  rTurn(b, c, p) < 0 || rTurn(c, a, p) < 0);
+                empty = empty && (p == a || p == b || p == c || rSwing(a, b, p) < 0 ||
+                                  rSwing(b, c, p) < 0 || rSwing(c, a, p) < 0);
             if (!empty)
                 continue;
             rOut.push_back({a, b, c});
@@ -1887,7 +1887,7 @@ bool TetPlc::ClipEars(std::vector<Vertex> Polygon, std::vector<Tri>& rOut,
         if (!clipped)
             return false;
     }
-    if (rTurn(Polygon[0], Polygon[1], Polygon[2]) <= 0)
+    if (rSwing(Polygon[0], Polygon[1], Polygon[2]) <= 0)
         return false;
     rOut.push_back({Polygon[0], Polygon[1], Polygon[2]});
     return true;

@@ -128,7 +128,7 @@
  * supported opt-out.
  */
 
-#define MESHIOPLUSPLUS_ABI_VERSION 50  // NOLINT(modernize-macro-to-enum): public preprocessor macro
+#define MESHIOPLUSPLUS_ABI_VERSION 51  // NOLINT(modernize-macro-to-enum): public preprocessor macro
 // ===== end src/cpp/include/meshioplusplus/abi_version.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/cell_type.hpp =====
 /**
@@ -28493,10 +28493,10 @@ struct AdaptVolumeOptions {
     AdaptVolumeBoundarySizing mBoundarySizing = AdaptVolumeBoundarySizing::Input;
     /// After the polish, insert vertices in the tetrahedra left below
     /// `mImproveBelow` where that raises the least angle, whatever the sizes
-    /// ask for (`optimize_volume`'s `mInsertVertices`; since ABI 50).
+    /// ask for (`optimize_volume`'s `mInsertVertices`; since ABI 51).
     bool mInsertVertices = false;
     /// After the polish, search small cavities around those tetrahedra for a
-    /// better connectivity (`optimize_volume`'s `mReconnect`; since ABI 50).
+    /// better connectivity (`optimize_volume`'s `mReconnect`; since ABI 51).
     bool mReconnect = false;
     /// The least dihedral angle below which those two try a tetrahedron, degrees.
     double mImproveBelow = 20.0;
@@ -28554,7 +28554,7 @@ struct AdaptVolumeResult {
     /// What was dropped or could not be kept.
     std::vector<std::string> mWarnings;
     /// Vertices inserted (`mInsertVertices`) and cavities reconnected
-    /// (`mReconnect`), since ABI 50.
+    /// (`mReconnect`), since ABI 51.
     std::int64_t mNumInserted = 0;
     std::int64_t mNumReconnected = 0;
 };
@@ -39888,9 +39888,9 @@ struct OctreeMeshOptions {
     /// Hexahedral output: how often to mesh again, on another grid, while a
     /// corner's scaled Jacobian stays below 0.2: a uniform grid is shifted by
     /// half a cell (at most 7 times), a graded octree is split around the bad
-    /// hexahedra, below `mMinSize` too. The best mesh is kept; 0 never does (ABI 50).
+    /// hexahedra, below `mMinSize` too. The best mesh is kept; 0 never does (ABI 51).
     std::int64_t mHexRetries = 4;
-    /// Graded hexahedral output: how its octree is balanced (ABI 50).
+    /// Graded hexahedral output: how its octree is balanced (ABI 51).
     OctreeMeshHexBalance mHexBalance = OctreeMeshHexBalance::Strong;
 };
 
@@ -39960,7 +39960,7 @@ struct OctreeMeshResult {
     bool mAdapted = false;
     /// Its report; `mAdapt.mMesh` is empty (the mesh is `mMesh`).
     AdaptVolumeResult mAdapt;
-    /// Hexahedral output: the meshes made after the first (`mHexRetries`, ABI 50).
+    /// Hexahedral output: the meshes made after the first (`mHexRetries`, ABI 51).
     std::int64_t mNumHexRetries = 0;
 };
 
@@ -40265,16 +40265,16 @@ struct OptimizeVolumeOptions {
     std::int32_t mMaxRingSize = 7;
 
     /// `Worst` only: after the sweeps, insert vertices in the tets left below
-    /// `mImproveBelow` where that raises the least angle (since ABI 50). The
+    /// `mImproveBelow` where that raises the least angle (since ABI 51). The
     /// output then has more points than the input, so it is off by default.
     bool mInsertVertices = false;
 
     /// `Worst` only: after the sweeps, search small cavities around the tets
-    /// left below `mImproveBelow` for a better connectivity (since ABI 50).
+    /// left below `mImproveBelow` for a better connectivity (since ABI 51).
     bool mReconnect = false;
 
     /// The least dihedral angle, in degrees, below which `mInsertVertices` and
-    /// `mReconnect` try a tet (since ABI 50).
+    /// `mReconnect` try a tet (since ABI 51).
     double mImproveBelow = 20.0;
 };
 
@@ -40323,9 +40323,9 @@ struct OptimizeVolumeResult {
     double mMinDihedralAfter = 0.0;
 
     /// Vertices inserted (`mInsertVertices`), after the input's in the output
-    /// (since ABI 50).
+    /// (since ABI 51).
     std::int64_t mNumInserted = 0;
-    /// Cavities reconnected (`mReconnect`, since ABI 50).
+    /// Cavities reconnected (`mReconnect`, since ABI 51).
     std::int64_t mNumReconnected = 0;
 };
 
@@ -43125,7 +43125,7 @@ MESHIOPLUSPLUS_API RemeshQuadsResult remesh_quads(const Mesh& rSurface,
  *    degrees, and the boundary is a closed surface. The stencils are
  *    `octree_mesh`'s (`detail/isosurface_stuffing.hpp`).
  *  - `RemeshVolumeMethod::Cut` is this operation's construction up to
- *    v21.3.0, kept for callers that need its output: a 12-tetrahedra-per-cell
+ *    v22.0.0, kept for callers that need its output: a 12-tetrahedra-per-cell
  *    lattice (45, 60, 90 and 120 degrees), vertices within `mWarpFraction` of
  *    a cell of the surface moved onto it while keeping their inside or outside
  *    label, and a marching-tetrahedra cut in which a cut edge reuses a moved
@@ -43182,7 +43182,7 @@ enum class RemeshVolumeMethod {
     /// Isosurface stuffing (Labelle and Shewchuk 2007): dihedral angles in
     /// [10.7, 164.8] degrees and a manifold boundary.
     Stuffing = 0,
-    /// The warp and cut used up to v21.3.0, unchanged.
+    /// The warp and cut used up to v22.0.0, unchanged.
     Cut = 1,
 };
 
@@ -47701,7 +47701,7 @@ struct TetrahedralizeOptions {
     /// `TetrahedralizeBackend::Named` only: the mesher's name.
     std::string mProvider;
     /// `Native` only: refuse (by `std::runtime_error`) a surface whose
-    /// triangles would have to be split, instead of reporting it (ABI 50).
+    /// triangles would have to be split, instead of reporting it (ABI 51).
     bool mStrictBoundary = false;
 };
 
@@ -47725,9 +47725,9 @@ struct TetrahedralizeResult {
     std::vector<std::string> mWarnings;
     /// `Native` only: some of the surface's triangles are split by points on
     /// their edges. The boundary is still the surface, and the regions
-    /// conform, but `mBoundaryPreserved` is false (ABI 50).
+    /// conform, but `mBoundaryPreserved` is false (ABI 51).
     bool mBoundarySubdivided = false;
-    /// The number of points added on the surface's edges (ABI 50).
+    /// The number of points added on the surface's edges (ABI 51).
     std::int64_t mNumBoundaryPointsAdded = 0;
 };
 
@@ -73640,7 +73640,7 @@ private:
     bool FlipIn(Vertex A, Vertex B, int Depth, bool Points);
     bool FlipIn(const Tri& rT);
     bool RingOf(Vertex P, Vertex Q, Vertex From, std::vector<Cell>& rRing,
-                std::vector<Vertex>& rLoop, int& rTurn) const;
+                std::vector<Vertex>& rLoop, int& rSwing) const;
     bool FillRing(const std::vector<Vertex>& rArc, Vertex P, Vertex Q, int Turn,
                   std::vector<Tet>& rMade) const;
     void SplitSubsegment(Vertex A, Vertex B);
@@ -73669,7 +73669,7 @@ private:
     double PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& rFaces,
                        const Vec3& rInward);
     static bool ClipEars(std::vector<Vertex> Polygon, std::vector<Tri>& rOut,
-                         const std::function<int(Vertex, Vertex, Vertex)>& rTurn);
+                         const std::function<int(Vertex, Vertex, Vertex)>& rSwing);
 
     Counts mCounts;
 };
@@ -152275,7 +152275,7 @@ bool TetPlc::FillRing(const std::vector<Vertex>& rArc, Vertex P, Vertex Q, int T
 // `rRing`, turned to match, joins one to the next. False for an open ring or a
 // long one.
 bool TetPlc::RingOf(Vertex P, Vertex Q, Vertex From, std::vector<Cell>& rRing,
-                    std::vector<Vertex>& rLoop, int& rTurn) const {
+                    std::vector<Vertex>& rLoop, int& rSwing) const {
     if (rRing.size() > 30)
         return false;
     const auto others = [&](Cell C) {
@@ -152300,11 +152300,11 @@ bool TetPlc::RingOf(Vertex P, Vertex Q, Vertex From, std::vector<Cell>& rRing,
     const auto end = others(rRing.back());
     if (end[0] != From && end[1] != From)
         return false;
-    rTurn = 0;
-    for (std::size_t i = 0; i < rLoop.size() && rTurn == 0; ++i) {
+    rSwing = 0;
+    for (std::size_t i = 0; i < rLoop.size() && rSwing == 0; ++i) {
         const Vertex x = rLoop[i], y = rLoop[(i + 1) % rLoop.size()];
         if (x != kInfinite && y != kInfinite)
-            rTurn = -Orient(P, Q, x, y);
+            rSwing = -Orient(P, Q, x, y);
     }
     return true;
 }
@@ -153312,18 +153312,18 @@ void TetPlc::InsertInterior(const std::vector<Vec3>& rPoints,
 // --- split points off the surface -----------------------------------------------------
 
 bool TetPlc::ClipEars(std::vector<Vertex> Polygon, std::vector<Tri>& rOut,
-                      const std::function<int(Vertex, Vertex, Vertex)>& rTurn) {
+                      const std::function<int(Vertex, Vertex, Vertex)>& rSwing) {
     while (Polygon.size() > 3) {
         const std::size_t n = Polygon.size();
         bool clipped = false;
         for (std::size_t i = 0; i < n && !clipped; ++i) {
             const Vertex a = Polygon[(i + n - 1) % n], b = Polygon[i], c = Polygon[(i + 1) % n];
-            if (rTurn(a, b, c) <= 0)
+            if (rSwing(a, b, c) <= 0)
                 continue;
             bool empty = true;
             for (const Vertex p : Polygon)
-                empty = empty && (p == a || p == b || p == c || rTurn(a, b, p) < 0 ||
-                                  rTurn(b, c, p) < 0 || rTurn(c, a, p) < 0);
+                empty = empty && (p == a || p == b || p == c || rSwing(a, b, p) < 0 ||
+                                  rSwing(b, c, p) < 0 || rSwing(c, a, p) < 0);
             if (!empty)
                 continue;
             rOut.push_back({a, b, c});
@@ -153333,7 +153333,7 @@ bool TetPlc::ClipEars(std::vector<Vertex> Polygon, std::vector<Tri>& rOut,
         if (!clipped)
             return false;
     }
-    if (rTurn(Polygon[0], Polygon[1], Polygon[2]) <= 0)
+    if (rSwing(Polygon[0], Polygon[1], Polygon[2]) <= 0)
         return false;
     rOut.push_back({Polygon[0], Polygon[1], Polygon[2]});
     return true;
@@ -373228,7 +373228,7 @@ std::vector<std::int64_t> tet_nest_regions(const std::vector<Vec3>& rPoints,
 void tet_native_regions(
     const std::vector<Vec3>& rX, const std::vector<std::array<std::int64_t, 3>>& rTris,
     const std::vector<std::int64_t>& rTriFace, const std::vector<std::int64_t>& rShellOf,
-    const std::vector<char>& rTurned, const std::vector<std::int64_t>& rContainer,
+    const std::vector<char>& rFlipped, const std::vector<std::int64_t>& rContainer,
     const std::vector<std::int64_t>& rDepth, double MaxSize, const TetrahedralizeOptions& rOptions,
     TetrahedralizeResult& rResult, std::vector<Vec3>& rPoints,
     std::vector<std::array<std::int64_t, 4>>& rTets, std::vector<std::int64_t>& rTetRegion,
@@ -373257,7 +373257,7 @@ void tet_native_regions(
     std::map<std::int32_t, std::int64_t> inside, around;
     for (std::size_t t = 0; t < rTris.size(); ++t) {
         const auto s = static_cast<std::size_t>(rShellOf[t]);
-        const std::size_t in = rTurned[s] ? 0 : 1;
+        const std::size_t in = rFlipped[s] ? 0 : 1;
         const auto [it, fresh] = inside.emplace(made.mSides[t][in], static_cast<std::int64_t>(s));
         if (!fresh && rDepth[s] > rDepth[static_cast<std::size_t>(it->second)])
             it->second = static_cast<std::int64_t>(s);

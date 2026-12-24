@@ -271,9 +271,9 @@ struct OctreeMeshOptions {
     /// Hexahedral output: how often to mesh again, on another grid, while a
     /// corner's scaled Jacobian stays below 0.2: a uniform grid is shifted by
     /// half a cell (at most 7 times), a graded octree is split around the bad
-    /// hexahedra, below `mMinSize` too. The best mesh is kept; 0 never does (ABI 50).
+    /// hexahedra, below `mMinSize` too. The best mesh is kept; 0 never does (ABI 51).
     std::int64_t mHexRetries = 4;
-    /// Graded hexahedral output: how its octree is balanced (ABI 50).
+    /// Graded hexahedral output: how its octree is balanced (ABI 51).
     OctreeMeshHexBalance mHexBalance = OctreeMeshHexBalance::Strong;
 };
 
@@ -343,7 +343,7 @@ struct OctreeMeshResult {
     bool mAdapted = false;
     /// Its report; `mAdapt.mMesh` is empty (the mesh is `mMesh`).
     AdaptVolumeResult mAdapt;
-    /// Hexahedral output: the meshes made after the first (`mHexRetries`, ABI 50).
+    /// Hexahedral output: the meshes made after the first (`mHexRetries`, ABI 51).
     std::int64_t mNumHexRetries = 0;
 };
 

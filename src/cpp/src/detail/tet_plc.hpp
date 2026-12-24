@@ -279,7 +279,7 @@ private:
     bool FlipIn(Vertex A, Vertex B, int Depth, bool Points);
     bool FlipIn(const Tri& rT);
     bool RingOf(Vertex P, Vertex Q, Vertex From, std::vector<Cell>& rRing,
-                std::vector<Vertex>& rLoop, int& rTurn) const;
+                std::vector<Vertex>& rLoop, int& rSwing) const;
     bool FillRing(const std::vector<Vertex>& rArc, Vertex P, Vertex Q, int Turn,
                   std::vector<Tet>& rMade) const;
     void SplitSubsegment(Vertex A, Vertex B);
@@ -308,7 +308,7 @@ private:
     double PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& rFaces,
                        const Vec3& rInward);
     static bool ClipEars(std::vector<Vertex> Polygon, std::vector<Tri>& rOut,
-                         const std::function<int(Vertex, Vertex, Vertex)>& rTurn);
+                         const std::function<int(Vertex, Vertex, Vertex)>& rSwing);
 
     Counts mCounts;
 };

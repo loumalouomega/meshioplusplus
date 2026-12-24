@@ -3982,7 +3982,7 @@ typedef struct mio_octree_mesh_opts {
     /** Its options (borrowed); NULL takes mio_adapt_volume_opts_init()'s defaults. */
     const struct mio_adapt_volume_opts* adapt;
     /** Hexahedral output: other grids to try while a corner's scaled Jacobian is
-     *  below 0.2 (init: 4; 0 tries none; was reserved, unreleased after v21.3.0). */
+     *  below 0.2 (init: 4; 0 tries none; was reserved, unreleased after v22.0.0). */
     int32_t hex_retries;
     int32_t hex_balance; /**< graded hexahedra: a mio_octree_mesh_hex_balance (STRONG) */
     int64_t reserved[2]; /**< must be zero; room for additive growth */
@@ -4216,7 +4216,7 @@ MIO_API mio_mesh* mio_compute_sdf(const mio_mesh* surface, const mio_compute_sdf
 typedef enum mio_remesh_volume_method {
     /** Isosurface stuffing: dihedral angles in [10.7, 164.8] degrees, a manifold boundary. */
     MIO_REMESH_VOLUME_STUFFING = 0,
-    /** The warp and cut of v21.3.0 and before, unchanged. */
+    /** The warp and cut of v22.0.0 and before, unchanged. */
     MIO_REMESH_VOLUME_CUT = 1
 } mio_remesh_volume_method;
 
@@ -9220,7 +9220,7 @@ typedef struct mio_tetrahedralize_opts {
      *  v20.2.0). */
     int32_t post_optimize;
     /** Non-zero: fail when points had to be added on the surface, rather than
-     *  report it (init: 0; was reserved, unreleased after v21.3.0). */
+     *  report it (init: 0; was reserved, unreleased after v22.0.0). */
     int32_t strict_boundary;
     int64_t reserved[2];
 } mio_tetrahedralize_opts;

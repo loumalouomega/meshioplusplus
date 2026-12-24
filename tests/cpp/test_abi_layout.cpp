@@ -514,7 +514,7 @@ static_assert(offsetof(meshioplusplus::DeviationOptions, mRegister) == 73,
 MIO_ABI_LAYOUT(meshioplusplus::OctreeOptions, 304, 8);
 // ABI 36: `mHexGrading` (roadmap 3.1.4.3) in the padding after `mPillow`.
 // ABI 45: `mPostAdapt` and `mAdapt` (an AdaptVolumeOptions) appended, 376 -> 576.
-// ABI 50: `mHexRetries` and `mHexBalance` appended and AdaptVolumeOptions grown, 576 -> 608.
+// ABI 51: `mHexRetries` and `mHexBalance` appended and AdaptVolumeOptions grown, 576 -> 608.
 MIO_ABI_LAYOUT(meshioplusplus::OctreeMeshOptions, 608, 8);
 static_assert(offsetof(meshioplusplus::OctreeMeshOptions, mHexGrading) == 308,
               "OctreeMeshOptions::mHexGrading moved");
@@ -610,10 +610,10 @@ MIO_ABI_LAYOUT(meshioplusplus::RemeshVolumeOptions, 224, 8);
 // RefineOptions/RemeshOptions "pin in advance" lesson. OptimizeVolumeResult is
 // deliberately NOT pinned, embedding a `Mesh` like every other *Result.
 // ABI 37 appends mObjective and mMaxRingSize (worst-cell moves): 40 -> 48.
-// ABI 50 appends mInsertVertices, mReconnect and mImproveBelow: 48 -> 64.
+// ABI 51 appends mInsertVertices, mReconnect and mImproveBelow: 48 -> 64.
 MIO_ABI_LAYOUT(meshioplusplus::OptimizeVolumeOptions, 64, 8);
 // ABI 45: adapt_volume (operations/adapt_volume.hpp, a new header). The result
-// embeds a Mesh and is not pinned. ABI 50 appends mInsertVertices, mReconnect
+// embeds a Mesh and is not pinned. ABI 51 appends mInsertVertices, mReconnect
 // and mImproveBelow: 192 -> 208.
 MIO_ABI_LAYOUT(meshioplusplus::AdaptVolumeOptions, 208, 8);
 static_assert(offsetof(meshioplusplus::AdaptVolumeOptions, mFrozen) == 136,

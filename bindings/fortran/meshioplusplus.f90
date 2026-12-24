@@ -339,7 +339,7 @@ module meshioplusplus
         real(c_double) :: min_improvement = 1.0e-6_c_double
         integer(c_int32_t) :: objective = 0
         integer(c_int32_t) :: max_ring_size = 7
-        !> ABI 50: nonzero inserts vertices / re-tetrahedralizes the cavities of
+        !> ABI 51: nonzero inserts vertices / re-tetrahedralizes the cavities of
         !> cells under `improve_below` degrees (20).
         integer(c_int32_t) :: insert_vertices = 0
         integer(c_int32_t) :: reconnect = 0
@@ -377,7 +377,7 @@ module meshioplusplus
         integer(c_int32_t) :: smooth = 1
         integer(c_int32_t) :: boundary_sizing = 0
         integer(c_int32_t) :: reserved32 = 0
-        !> ABI 50: nonzero inserts vertices / re-tetrahedralizes the cavities of
+        !> ABI 51: nonzero inserts vertices / re-tetrahedralizes the cavities of
         !> cells under `improve_below` degrees (20).
         integer(c_int32_t) :: insert_vertices = 0
         integer(c_int32_t) :: reconnect = 0
@@ -444,7 +444,7 @@ module meshioplusplus
         integer(c_int64_t) :: reserved(2) = 0
     end type
 
-    !> Interop mirror of C `mio_adapt_surface_opts` (ABI 50, 208 bytes). Field
+    !> Interop mirror of C `mio_adapt_surface_opts` (ABI 51, 208 bytes). Field
     !> order/types are ABI; always filled by `mio_adapt_surface_opts_init`. See
     !> doc/adapt_surface.md.
     type, bind(c) :: mio_adapt_surface_opts_t
@@ -515,7 +515,7 @@ module meshioplusplus
         integer(c_int64_t) :: reserved(9) = 0
     end type
 
-    !> Interop mirror of C `mio_delaunay_2d_opts` (ABI 50, 72 bytes).
+    !> Interop mirror of C `mio_delaunay_2d_opts` (ABI 51, 72 bytes).
     type, bind(c) :: mio_delaunay_2d_opts_t
         real(c_double) :: max_size = 0.0_c_double
         real(c_double) :: min_angle = 0.0_c_double
@@ -1494,7 +1494,7 @@ module meshioplusplus
         integer(c_int32_t) :: backend = 0
         !> The name of the backend that ran (static C string; was reserved).
         type(c_ptr) :: backend_name = c_null_ptr
-        !> ABI 50: points added on the surface, and whether triangles were divided there.
+        !> ABI 51: points added on the surface, and whether triangles were divided there.
         integer(c_int64_t) :: num_boundary_points_added = 0
         integer(c_int32_t) :: boundary_subdivided = 0
         integer(c_int32_t) :: reserved32 = 0
@@ -2819,7 +2819,7 @@ module meshioplusplus
         integer(c_int32_t) :: post_adapt = 0
         !> c_loc of a mio_adapt_volume_opts_t, or c_null_ptr for its defaults.
         type(c_ptr) :: adapt = c_null_ptr
-        !> ABI 50: grids tried again for a bad hexahedron, and the octree's balance.
+        !> ABI 51: grids tried again for a bad hexahedron, and the octree's balance.
         integer(c_int32_t) :: hex_retries = 4
         integer(c_int32_t) :: hex_balance = 0
         integer(c_int64_t) :: reserved(2) = 0
@@ -3250,7 +3250,7 @@ module meshioplusplus
         integer(c_int64_t) :: max_cells = 20000000
         integer(c_int64_t) :: max_tets = 20000000
         real(c_double) :: warp_fraction = 0.35_c_double
-        !> ABI 50: 0 stuffing, 1 cut (the output of v21.3.0 and before).
+        !> ABI 51: 0 stuffing, 1 cut (the output of v22.0.0 and before).
         integer(c_int32_t) :: method = 0
         integer(c_int32_t) :: reserved32 = 0
         integer(c_int64_t) :: reserved(5) = 0

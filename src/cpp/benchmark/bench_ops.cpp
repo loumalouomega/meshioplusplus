@@ -1837,7 +1837,7 @@ int main(int argc, char** argv) {
             o.mCellSize = 1.5 / static_cast<double>(n);
             of(pD, mio::remesh_volume(surface, o).mMesh);
         });
-        // The output of v21.3.0 and before (its `remesh_volume` row).
+        // The output of v22.0.0 and before (its `remesh_volume` row).
         row("remesh_volume_cut", [&](MeshDigest* pD) {
             mio::RemeshVolumeOptions o;
             o.mCellSize = 1.5 / static_cast<double>(n);

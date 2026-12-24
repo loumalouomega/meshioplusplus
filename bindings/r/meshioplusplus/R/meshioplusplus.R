@@ -3730,7 +3730,7 @@ mio_sobolev_deform <- function(mesh, array, length_scale, fixed_points_array = "
 #' body-centered cubic (BCC) lattice. `method = "stuffing"` (the default) warps
 #' the lattice onto the surface and fills the cut cells from the paper's
 #' stencils, so the boundary is closed and manifold. `method = "cut"` gives the
-#' output of v21.3.0 and before, where `warp_fraction` trades a chance of
+#' output of v22.0.0 and before, where `warp_fraction` trades a chance of
 #' non-manifold boundary edges (`num_non_manifold_edges`) for better boundary
 #' tetrahedra. See `doc/remesh_volume.md`.
 #'

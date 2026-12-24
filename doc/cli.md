@@ -1681,7 +1681,7 @@ meshioplusplus remesh-volume [options] INFILE OUTFILE
 | `--padding-relative R` | Grow the box by this fraction of its diagonal (default `0.1`) |
 | `--max-cells N` | Refuse to generate a root lattice above this many cells |
 | `--max-tets N` | Refuse an output with more tets than this (checked after cutting; unlike `--max-cells`, has no "lifts the limit" value) |
-| `--method stuffing\|cut` | `stuffing` (default) moves the lattice onto the surface where that is safe; `cut` is the method up to v21.3.0 |
+| `--method stuffing\|cut` | `stuffing` (default) moves the lattice onto the surface where that is safe; `cut` is the method up to v22.0.0 |
 | `--warp-fraction F` | `cut` only (another value than the default is an error under `stuffing`): fraction of a lattice vertex's shortest incident edge within which it may be warped onto the surface; `0` disables warping (default `0.35`; negatives need the `--warp-fraction=` form) |
 | `--sign pseudonormal\|winding-number` | How lattice vertices are classified inside/outside |
 | `--watertight-check off\|warn\|error` | What to do about a non-watertight input surface (default `warn`) |

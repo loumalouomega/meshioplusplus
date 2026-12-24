@@ -82,7 +82,7 @@
  *    degrees, and the boundary is a closed surface. The stencils are
  *    `octree_mesh`'s (`detail/isosurface_stuffing.hpp`).
  *  - `RemeshVolumeMethod::Cut` is this operation's construction up to
- *    v21.3.0, kept for callers that need its output: a 12-tetrahedra-per-cell
+ *    v22.0.0, kept for callers that need its output: a 12-tetrahedra-per-cell
  *    lattice (45, 60, 90 and 120 degrees), vertices within `mWarpFraction` of
  *    a cell of the surface moved onto it while keeping their inside or outside
  *    label, and a marching-tetrahedra cut in which a cut edge reuses a moved
@@ -142,7 +142,7 @@ enum class RemeshVolumeMethod {
     /// Isosurface stuffing (Labelle and Shewchuk 2007): dihedral angles in
     /// [10.7, 164.8] degrees and a manifold boundary.
     Stuffing = 0,
-    /// The warp and cut used up to v21.3.0, unchanged.
+    /// The warp and cut used up to v22.0.0, unchanged.
     Cut = 1,
 };
 

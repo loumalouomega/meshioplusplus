@@ -125,7 +125,7 @@ struct TetrahedralizeOptions {
     /// `TetrahedralizeBackend::Named` only: the mesher's name.
     std::string mProvider;
     /// `Native` only: refuse (by `std::runtime_error`) a surface whose
-    /// triangles would have to be split, instead of reporting it (ABI 50).
+    /// triangles would have to be split, instead of reporting it (ABI 51).
     bool mStrictBoundary = false;
 };
 
@@ -149,9 +149,9 @@ struct TetrahedralizeResult {
     std::vector<std::string> mWarnings;
     /// `Native` only: some of the surface's triangles are split by points on
     /// their edges. The boundary is still the surface, and the regions
-    /// conform, but `mBoundaryPreserved` is false (ABI 50).
+    /// conform, but `mBoundaryPreserved` is false (ABI 51).
     bool mBoundarySubdivided = false;
-    /// The number of points added on the surface's edges (ABI 50).
+    /// The number of points added on the surface's edges (ABI 51).
     std::int64_t mNumBoundaryPointsAdded = 0;
 };
 

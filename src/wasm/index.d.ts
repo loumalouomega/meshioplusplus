@@ -4417,7 +4417,7 @@ export interface MeshioPlusPlusModule {
    * Exactly one of `resolution`/`cellSize` must be given, sizing a body-
    * centered cubic (BCC) lattice. `method` `'stuffing'` (the default) warps the
    * lattice onto the surface and fills the cut cells from the paper's stencils,
-   * so the boundary is closed and manifold; `'cut'` gives the output of v21.3.0
+   * so the boundary is closed and manifold; `'cut'` gives the output of v22.0.0
    * and before, where `warpFraction` trades a chance of non-manifold boundary
    * edges (`numNonManifoldEdges`) for better boundary tetrahedra. See
    * doc/remesh_volume.md.
