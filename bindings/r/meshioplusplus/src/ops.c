@@ -1062,6 +1062,7 @@ SEXP R_mio_sections(SEXP mesh, SEXP direction, SEXP offsets, SEXP min_length,
     return mio_r_wrap_mesh(out);
 }
 
+// NOLINTNEXTLINE(readability-identifier-naming): a C source
 SEXP R_mio_isosurface(SEXP mesh, SEXP array, SEXP isovalues, SEXP component, SEXP record_parent_ids,
                       SEXP method, SEXP gradient) {
     // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
@@ -6099,6 +6100,7 @@ SEXP R_mio_compute_sdf(SEXP mesh, SEXP structure, SEXP resolution, SEXP cell_siz
    hand-mirrored struct" note as R_mio_remesh above; `distance` is set
    directly rather than through fill_sdf_opts, whose location/band/
    record_inside fields remesh_volume never reads. */
+// NOLINTNEXTLINE(readability-identifier-naming): a C source
 SEXP R_mio_remesh_volume(SEXP mesh, SEXP resolution, SEXP cell_size, SEXP bounds, SEXP padding,
                          SEXP padding_relative, SEXP max_cells, SEXP max_tets, SEXP warp_fraction,
                          SEXP sign, SEXP watertight_check, SEXP surface_region, SEXP grid_cell_size,

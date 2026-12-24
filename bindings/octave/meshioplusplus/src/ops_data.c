@@ -891,8 +891,8 @@ static mxArray *O_mio_remesh_volume(const mxArray **a) {
         else if (strcmp(m, "stuffing") == 0)
             opts.method = MIO_REMESH_VOLUME_STUFFING;
         else
-            // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
             mio_o_error("remesh_volume",
+                        // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
                         "meshio++: remesh_volume: method must be \"cut\" or \"stuffing\"");
     }
     mio_mesh *out = mio_remesh_volume_ex(mio_o_mesh(a[0]), &opts, &report);

@@ -350,8 +350,8 @@ static mxArray* O_mio_adapt_surface(const mxArray** a) {
         else if (strcmp(m, "input") == 0)
             opts.sizing = MIO_ADAPT_SURFACE_SIZING_INPUT;
         else
-            // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
             mio_o_error("adapt_surface",
+                        // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
                         "meshio++: adapt_surface: sizing must be \"geometry\" or \"input\"");
     }
     opts.max_iterations = mio_o_int(a[11], "max_iterations");
