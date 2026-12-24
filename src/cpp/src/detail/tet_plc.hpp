@@ -308,6 +308,7 @@ private:
     std::vector<std::int32_t> mStuck;
     std::vector<std::int32_t> mOutOfReach;  // triangles whose hole could not be filled
     static constexpr std::int64_t kMaxAttempts = 8;
+    static constexpr std::size_t kMaxTrianglePoints = 1000;
     void ReadTriangles(const std::vector<std::array<std::int64_t, 3>>& rTriangles);
     void RecoverEdges();
     static constexpr int kMaxDepth = 2;

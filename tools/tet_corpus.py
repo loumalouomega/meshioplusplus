@@ -38,9 +38,11 @@ import hashlib
 import io
 import json
 import math
+import os
 import pathlib
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -261,6 +263,25 @@ def measure_one(path, backend, max_cells):
     return out
 
 
+def _run(cmd, timeout):
+    """``subprocess.run`` that at the timeout also ends what ``cmd`` started: a
+    mesher's own program would go on and slow the next models down."""
+    with subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    ) as proc:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except BaseException:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
 def run(args):
     import meshioplusplus as mio
 
@@ -288,9 +309,7 @@ def run(args):
         ]
         t0 = time.perf_counter()
         try:
-            proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=args.timeout
-            )
+            proc = _run(cmd, args.timeout)
             lines = proc.stdout.strip().splitlines()
             if proc.returncode == 0 and lines:
                 row.update(json.loads(lines[-1]))

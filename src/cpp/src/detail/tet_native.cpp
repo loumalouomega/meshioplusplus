@@ -52,6 +52,9 @@ constexpr double kTetNativeClearance = 0.6;
 // before giving up on flips when no try gave a mesh at all.
 constexpr int kTetNativeAttempts = 8;
 constexpr int kTetNativeUnfound = 3;
+// Of the 300 models of the plan's gate, those with more points left than this and
+// no mesh never came to one; the others had 44 at most.
+constexpr std::int64_t kTetNativeHopeless = 100;
 
 // The sweeps of `optimize_volume` in a step: the slivers between the lattice
 // and the surface take about nine to go.
@@ -374,7 +377,7 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
         }
         if (found && (left == 0 || tet_native_keep))
             break;
-        if (split && !found)
+        if (!found && (split || left > kTetNativeHopeless))
             throw std::runtime_error(trouble);
         if (split)
             break;

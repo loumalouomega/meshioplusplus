@@ -1828,6 +1828,10 @@ bool TetPlc::RecoverByPoints(std::int32_t T) {
                         return false;
                     ++mCounts.mEdgePoints;
                     ++mCounts.mTrianglePoints;
+                    // Through needles side by side there is no end to it: halving
+                    // the triangle's longest edge does better.
+                    if (on.size() - corners > kMaxTrianglePoints)
+                        return false;
                     break;
                 }
                 if (found)
