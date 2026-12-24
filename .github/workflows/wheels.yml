@@ -4,6 +4,14 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Platforms to build (use macos-only to backfill a release when macOS runners were unavailable)"
+        type: choice
+        default: all
+        options:
+          - all
+          - macos-only
 
 # Least privilege (roadmap 3.14.3): a job that needs more says so itself.
 permissions:
@@ -13,6 +21,7 @@ jobs:
   build_wheels:
     name: Wheels on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-latest' && inputs.platform != 'macos-only' }}
     strategy:
       fail-fast: false
       matrix:
@@ -20,7 +29,8 @@ jobs:
         # runner; cibuildwheel's CIBW_ARCHS defaults to "auto" (the runner's
         # native arch), so this leg builds aarch64 wheels with no QEMU/binfmt
         # setup, using CIBW_MANYLINUX_AARCH64_IMAGE (below) automatically.
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, windows-latest]
+        # Set repository variable SKIP_MACOS=true to exclude macos-latest during outages.
+        os: ${{ fromJSON(inputs.platform == 'macos-only' && '["macos-latest"]' || (vars.SKIP_MACOS == 'true' && '["ubuntu-24.04","ubuntu-24.04-arm","windows-latest"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest"]')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Submodules: vendored Eigen (MED transpose). Fetched with retries, because GitLab (Eigen)
@@ -197,7 +207,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.platform == 'macos-only' && '["macos-latest"]' || (vars.SKIP_MACOS == 'true' && '["ubuntu-24.04","ubuntu-24.04-arm","windows-latest"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest"]')) }}
+    continue-on-error: ${{ matrix.os == 'macos-latest' && inputs.platform != 'macos-only' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -293,7 +304,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.platform == 'macos-only' && '["macos-latest"]' || (vars.SKIP_MACOS == 'true' && '["ubuntu-24.04","ubuntu-24.04-arm","windows-latest"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest"]')) }}
+    continue-on-error: ${{ matrix.os == 'macos-latest' && inputs.platform != 'macos-only' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -393,7 +405,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.platform == 'macos-only' && '["macos-latest"]' || (vars.SKIP_MACOS == 'true' && '["ubuntu-24.04","ubuntu-24.04-arm","windows-latest"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest"]')) }}
+    continue-on-error: ${{ matrix.os == 'macos-latest' && inputs.platform != 'macos-only' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -480,7 +493,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.platform == 'macos-only' && '["macos-latest"]' || (vars.SKIP_MACOS == 'true' && '["ubuntu-24.04","ubuntu-24.04-arm","windows-latest"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest"]')) }}
+    continue-on-error: ${{ matrix.os == 'macos-latest' && inputs.platform != 'macos-only' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -563,6 +577,7 @@ jobs:
   build_sdist:
     name: Source distribution
     runs-on: ubuntu-24.04
+    if: inputs.platform != 'macos-only'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build sdist
@@ -592,15 +607,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: linux-x64
-            wheel: "*cp311*manylinux*x86_64.whl"
-          - platform: windows-x64
-            wheel: "*cp311*win_amd64.whl"
-          - platform: macos-x64
-            wheel: "*cp311*macosx*x86_64.whl"
-          - platform: macos-arm64
-            wheel: "*cp311*macosx*arm64.whl"
+        include: ${{ fromJSON(inputs.platform == 'macos-only' && '[{"platform":"macos-x64","wheel":"*cp311*macosx*x86_64.whl"},{"platform":"macos-arm64","wheel":"*cp311*macosx*arm64.whl"}]' || (vars.SKIP_MACOS == 'true' && '[{"platform":"linux-x64","wheel":"*cp311*manylinux*x86_64.whl"},{"platform":"windows-x64","wheel":"*cp311*win_amd64.whl"}]' || '[{"platform":"linux-x64","wheel":"*cp311*manylinux*x86_64.whl"},{"platform":"windows-x64","wheel":"*cp311*win_amd64.whl"},{"platform":"macos-x64","wheel":"*cp311*macosx*x86_64.whl"},{"platform":"macos-arm64","wheel":"*cp311*macosx*arm64.whl"}]')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -613,7 +620,21 @@ jobs:
           pattern: wheels-*
           merge-multiple: true
 
+      - name: Check wheel availability
+        id: check
+        run: |
+          if compgen -G "wheelhouse/${{ matrix.wheel }}" >/dev/null; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ matrix.platform }}" == macos-* && "${{ inputs.platform }}" != "macos-only" ]]; then
+            echo "::warning::Skipping Blender extension (${{ matrix.platform }}): macOS wheel unavailable."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Missing wheel matching wheelhouse/${{ matrix.wheel }}" >&2
+            exit 1
+          fi
+
       - name: Build the extension zip
+        if: steps.check.outputs.present == 'true'
         run: |
           python -m pip install --upgrade pip
           python src/blender/build_extension.py \
@@ -622,6 +643,7 @@ jobs:
             --outdir dist
 
       - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        if: steps.check.outputs.present == 'true'
         with:
           files: dist/*.zip
           generate_release_notes: true
@@ -644,12 +666,7 @@ jobs:
       fail-fast: false
       matrix:
         python: ["310", "311", "312", "313"]
-        platform: [linux-x64, windows-x64, macos-x64, macos-arm64]
-        include:
-          - { platform: linux-x64, tag: "manylinux*x86_64" }
-          - { platform: windows-x64, tag: "win_amd64" }
-          - { platform: macos-x64, tag: "macosx*x86_64" }
-          - { platform: macos-arm64, tag: "macosx*arm64" }
+        platform: ${{ fromJSON(inputs.platform == 'macos-only' && '["macos-x64","macos-arm64"]' || (vars.SKIP_MACOS == 'true' && '["linux-x64","windows-x64"]' || '["linux-x64","windows-x64","macos-x64","macos-arm64"]')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -660,18 +677,41 @@ jobs:
           path: wheelhouse
           pattern: "{wheels,occt-wheels,netgen-wheels,mmg-wheels,manifold-wheels}-*"
           merge-multiple: true
+      - name: Check wheel availability
+        id: check
+        run: |
+          case "${{ matrix.platform }}" in
+            linux-x64)   tag="manylinux*x86_64" ;;
+            windows-x64) tag="win_amd64" ;;
+            macos-x64)   tag="macosx*x86_64" ;;
+            macos-arm64) tag="macosx*arm64" ;;
+            *) echo "Unknown platform: ${{ matrix.platform }}" >&2; exit 1 ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          base="wheelhouse/meshioplusplus-*-cp${{ matrix.python }}-*${tag}.whl"
+          if compgen -G "$base" >/dev/null; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ matrix.platform }}" == macos-* && "${{ inputs.platform }}" != "macos-only" ]]; then
+            echo "::warning::Skipping ParaView bundle (${{ matrix.platform }}, cp${{ matrix.python }}): macOS wheel unavailable."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Missing wheel matching $base" >&2
+            exit 1
+          fi
       - name: Build the bundle
+        if: steps.check.outputs.present == 'true'
         run: |
           python -m pip install --upgrade pip
           python src/paraview/build_bundle.py \
             --platform ${{ matrix.platform }} \
             --python-tag ${{ matrix.python }} \
-            --local-wheel 'wheelhouse/meshioplusplus-*-cp${{ matrix.python }}-*${{ matrix.tag }}.whl' \
-            --addon-wheel 'wheelhouse/meshioplusplus_occt-*-cp${{ matrix.python }}-*${{ matrix.tag }}.whl' \
-            --addon-wheel 'wheelhouse/meshioplusplus_netgen-*-cp${{ matrix.python }}-*${{ matrix.tag }}.whl' \
-            --addon-wheel 'wheelhouse/meshioplusplus_mmg-*-cp${{ matrix.python }}-*${{ matrix.tag }}.whl' \
+            --local-wheel 'wheelhouse/meshioplusplus-*-cp${{ matrix.python }}-*${{ steps.check.outputs.tag }}.whl' \
+            --addon-wheel 'wheelhouse/meshioplusplus_occt-*-cp${{ matrix.python }}-*${{ steps.check.outputs.tag }}.whl' \
+            --addon-wheel 'wheelhouse/meshioplusplus_netgen-*-cp${{ matrix.python }}-*${{ steps.check.outputs.tag }}.whl' \
+            --addon-wheel 'wheelhouse/meshioplusplus_mmg-*-cp${{ matrix.python }}-*${{ steps.check.outputs.tag }}.whl' \
             --outdir dist
       - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        if: steps.check.outputs.present == 'true'
         with:
           files: dist/*.zip
 
@@ -679,7 +719,14 @@ jobs:
     name: Publish to PyPI
     needs: [build_wheels, build_sdist, build_occt_addon, build_netgen_addon, build_mmg_addon, build_manifold_addon]
     runs-on: ubuntu-24.04
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') && !cancelled() &&
+      needs.build_wheels.result == 'success' &&
+      (inputs.platform == 'macos-only' || needs.build_sdist.result == 'success') &&
+      needs.build_occt_addon.result == 'success' &&
+      needs.build_netgen_addon.result == 'success' &&
+      needs.build_mmg_addon.result == 'success' &&
+      needs.build_manifold_addon.result == 'success'
     environment:
       name: pypi
       url: https://pypi.org/p/meshioplusplus
@@ -706,6 +753,8 @@ jobs:
         with:
           subject-path: "dist/*"
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          skip-existing: true
 
   # The add-on is its own PyPI project with its own trusted publisher, and is
   # published after the base wheel it pins.
@@ -713,7 +762,7 @@ jobs:
     name: Publish meshioplusplus-occt to PyPI
     needs: [build_occt_addon, publish]
     runs-on: ubuntu-24.04
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.build_occt_addon.result == 'success' && needs.publish.result == 'success'
     environment:
       name: pypi-occt
       url: https://pypi.org/p/meshioplusplus-occt
@@ -726,12 +775,14 @@ jobs:
           pattern: occt-wheels-*
           merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          skip-existing: true
 
   publish_netgen:
     name: Publish meshioplusplus-netgen to PyPI
     needs: [build_netgen_addon, publish]
     runs-on: ubuntu-24.04
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.build_netgen_addon.result == 'success' && needs.publish.result == 'success'
     environment:
       name: pypi-netgen
       url: https://pypi.org/p/meshioplusplus-netgen
@@ -744,12 +795,14 @@ jobs:
           pattern: netgen-wheels-*
           merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          skip-existing: true
 
   publish_mmg:
     name: Publish meshioplusplus-mmg to PyPI
     needs: [build_mmg_addon, publish]
     runs-on: ubuntu-24.04
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.build_mmg_addon.result == 'success' && needs.publish.result == 'success'
     environment:
       name: pypi-mmg
       url: https://pypi.org/p/meshioplusplus-mmg
@@ -762,12 +815,14 @@ jobs:
           pattern: mmg-wheels-*
           merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          skip-existing: true
 
   publish_manifold:
     name: Publish meshioplusplus-manifold to PyPI
     needs: [build_manifold_addon, publish]
     runs-on: ubuntu-24.04
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.build_manifold_addon.result == 'success' && needs.publish.result == 'success'
     environment:
       name: pypi-manifold
       url: https://pypi.org/p/meshioplusplus-manifold
@@ -780,3 +835,5 @@ jobs:
           pattern: manifold-wheels-*
           merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          skip-existing: true
