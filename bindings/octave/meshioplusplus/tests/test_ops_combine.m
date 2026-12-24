@@ -614,6 +614,11 @@ function t_tetrahedralize()
         expect_equal(t.backend, 'octree');
         expect_error(@() mio.tetrahedralize(s, 'backend', 'netgen'), 'MESHIOPLUSPLUS_WITH_NETGEN');
     end
+    % The native constrained Delaunay backend, always there: the surface kept.
+    t = mio.tetrahedralize(s, 'backend', 'native', 'strict_boundary', true);
+    expect_equal(t.backend, 'native');
+    assert(t.boundary_preserved && ~t.boundary_subdivided);
+    expect_equal(t.num_points - t.num_new_points, mio.num_points(s));
     % The native octree backend, always there: the boundary fitted.
     t = mio.tetrahedralize(s, 'backend', 'octree');
     expect_equal(t.backend, 'octree');

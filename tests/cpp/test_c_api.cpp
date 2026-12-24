@@ -2595,6 +2595,24 @@ TEST(CApi, Tetrahedralize) {
         EXPECT_GE(block_of(out, "triangle"), 0);
         mio_mesh_free(out);
     }
+    // The native constrained Delaunay backend, always there: the surface kept.
+    {
+        mio_tetrahedralize_opts own;
+        mio_tetrahedralize_opts_init(&own);
+        own.backend = MIO_TETRAHEDRALIZE_BACKEND_NATIVE;
+        own.strict_boundary = 1;
+        mio_mesh* out = mio_tetrahedralize(m, &own, &report);
+        ASSERT_NE(out, nullptr) << mio_last_error();
+        EXPECT_EQ(report.backend, MIO_TETRAHEDRALIZE_BACKEND_NATIVE);
+        EXPECT_STREQ(report.backend_name, "native");
+        EXPECT_EQ(report.boundary_preserved, 1);
+        EXPECT_EQ(report.boundary_subdivided, 0);
+        EXPECT_EQ(report.num_boundary_points_added, 0);
+        EXPECT_EQ(report.hausdorff_to_surface, 0.0);
+        EXPECT_NEAR(report.volume, 1.0, 1e-9);
+        EXPECT_EQ(report.num_points - report.num_new_points, mio_mesh_num_points(m));
+        mio_mesh_free(out);
+    }
     // Named meshers (roadmap 7.7.2): the list, an unknown name, and each
     // installed external program, which keeps the surface.
     {

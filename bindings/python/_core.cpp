@@ -5071,7 +5071,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
                 o.mProvider = backend;
             } else
                 throw py::value_error(
-                    "meshio++: tetrahedralize: backend must be 'auto', 'netgen', 'octree' or a "
+                    "meshio++: tetrahedralize: backend must be 'auto', 'netgen', 'octree', "
+                    "'native' or a "
                     "mesher's name");
             o.mMaxSize = max_size;
             o.mMaxVolume = max_volume;

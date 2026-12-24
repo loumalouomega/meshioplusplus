@@ -2644,7 +2644,8 @@ The result has a `tetra` block, a `triangle` block (the surface's with Netgen,
 its input points first; the tetrahedra's boundary with the octree backend) and
 the cell data `tetrahedralize:region`. `backend` is `"auto"` (Netgen when
 [`has_netgen`](@ref), else `"octree"`), `"netgen"` (throws naming
-`MESHIOPLUSPLUS_WITH_NETGEN` without it), `"octree"`, or another name of
+`MESHIOPLUSPLUS_WITH_NETGEN` without it), `"octree"`, `"native"` (built in, the
+surface kept without Netgen), or another name of
 [`tetrahedralize_backends`](@ref): `"tetgen"` and `"gmsh"` run those installed
 programs as separate processes, the surface kept (checked).
 See `doc/tetrahedralize.md`.
@@ -2654,11 +2655,11 @@ function tetrahedralize(mesh::Mesh; backend::AbstractString="auto", max_size::Re
                         max_cells::Integer=50_000_000, face_array::AbstractString="cad:face",
                         post_optimize::Bool=false, strict_boundary::Bool=false)
     isempty(backend) &&
-        throw(ArgumentError("meshio++: tetrahedralize: backend must be \"auto\", \"netgen\", \"octree\" or a mesher's name"))
+        throw(ArgumentError("meshio++: tetrahedralize: backend must be \"auto\", \"netgen\", \"octree\", \"native\" or a mesher's name"))
     # Any other name is a named mesher (3); the library refuses an unknown one,
     # listing the available names.
     backend_c = backend == "auto" ? Int32(0) : backend == "netgen" ? Int32(1) :
-                backend == "octree" ? Int32(2) : Int32(3)
+                backend == "octree" ? Int32(2) : backend == "native" ? Int32(4) : Int32(3)
     fname = Vector{UInt8}(codeunits(String(face_array)))
     push!(fname, 0x00)
     pname = Vector{UInt8}(codeunits(String(backend)))
@@ -2819,7 +2820,7 @@ end
     tetrahedralize_backends() -> Vector{String}
 
 The `backend` names [`tetrahedralize`](@ref) takes besides `"auto"`, sorted:
-`"octree"`, then every registered mesher (`"netgen"` when built in, the installed
+`"native"`, `"octree"` and every registered mesher (`"netgen"` when built in, the installed
 `"tetgen"` and `"gmsh"`, found on `PATH`).
 """
 function tetrahedralize_backends()

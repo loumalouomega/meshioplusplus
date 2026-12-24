@@ -235,7 +235,13 @@ license: MIT
 # from
 #   L. Diazzi, D. Panozzo, A. Vaxman and M. Attene, "Constrained Delaunay
 #   Tetrahedrization: A Robust and Practical Approach", ACM Transactions on
-#   Graphics 42(6), 2023.
+#   Graphics 42(6), 2023;
+#   P. L. George, F. Hecht and E. Saltel, "Automatic mesh generator with
+#   specified boundary", Computer Methods in Applied Mechanics and
+#   Engineering, 1991, doi:10.1016/0045-7825(91)90017-Z;
+#   P. L. George, H. Borouchaki and E. Saltel, "'Ultimate' robustness in
+#   meshing an arbitrary polyhedron", International Journal for Numerical
+#   Methods in Engineering, 2003, doi:10.1002/nme.808.
 # No code of TetGen, CGAL, Gmsh, Geogram, CDT, DelOptim or
 # Indirect_Predicates is read. See doc/tetrahedralize.md.
 #

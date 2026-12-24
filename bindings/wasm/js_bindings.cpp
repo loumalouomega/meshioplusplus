@@ -11814,12 +11814,12 @@ val thickness_js(const val& rMeshObj, const val& rOptions) {
 }
 
 // tetrahedralize (roadmap 6.7): tetrahedra filling a closed triangle surface;
-// options {backend ("auto" | "netgen" | "octree"), maxSize, maxVolume,
+// options {backend ("auto" | "netgen" | "octree" | "native"), maxSize, maxVolume,
 // grading, optimizeSteps, maxCells, faceArray, postOptimize}, all optional. The full
 // artifact links Netgen (`hasNetgen()` is true), so "auto" keeps the
 // surface's triangles there; the lean one has none, so "auto" is the native
 // octree backend, its boundary fitted, and "netgen" throws pointing at the
-// full artifact.
+// full artifact. "native" keeps the surface's triangles in both.
 val tetrahedralize_js(const val& rMeshObj, const val& rOptions) {
     return with_js_errors([&]() -> val {
         meshioplusplus::TetrahedralizeOptions o;
@@ -11835,6 +11835,8 @@ val tetrahedralize_js(const val& rMeshObj, const val& rOptions) {
                     o.mBackend = meshioplusplus::TetrahedralizeBackend::Netgen;
                 else if (b == "octree")
                     o.mBackend = meshioplusplus::TetrahedralizeBackend::Octree;
+                else if (b == "native")
+                    o.mBackend = meshioplusplus::TetrahedralizeBackend::Native;
                 else if (!b.empty()) {
                     // A named mesher: the external tetgen and gmsh never run in
                     // WebAssembly, so the core refuses it, naming what is here.
@@ -11842,7 +11844,8 @@ val tetrahedralize_js(const val& rMeshObj, const val& rOptions) {
                     o.mProvider = b;
                 } else
                     throw std::invalid_argument(
-                        "meshio++: tetrahedralize: backend must be 'auto', 'netgen' or 'octree'");
+                        "meshio++: tetrahedralize: backend must be 'auto', 'netgen', 'octree' or "
+                        "'native'");
             }
             if (rOptions.hasOwnProperty("maxSize"))
                 o.mMaxSize = rOptions["maxSize"].as<double>();

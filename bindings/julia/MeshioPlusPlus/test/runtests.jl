@@ -1294,6 +1294,12 @@ end
         @test err isa MeshioError
         @test occursin("MESHIOPLUSPLUS_WITH_NETGEN", sprint(showerror, err))
     end
+    # The native constrained Delaunay backend, always there: the surface kept.
+    t = tetrahedralize(s; backend="native", strict_boundary=true)
+    @test t.backend == "native" && t.boundary_preserved && !t.boundary_subdivided
+    @test t.num_boundary_triangles == 320 && t.num_boundary_points_added == 0
+    @test t.num_points - t.num_new_points == num_points(s)
+    close(t.mesh)
     # The native octree backend, always there: the boundary fitted.
     t = tetrahedralize(s; backend="octree")
     @test t.backend == "octree" && !t.boundary_preserved

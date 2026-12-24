@@ -1716,6 +1716,13 @@ program test_fortran_api
                        trep%num_tetrahedra > 0 .and. trep%hausdorff_to_surface > 0.0_real64, &
                        'tetrahedralize fills the octahedron with the octree backend')
             if (tst == 0) call tet_out%free()
+            ! The native constrained Delaunay backend: the surface kept.
+            tet_out = mio_tetrahedralize(octa, backend='native', report=trep, stat=tst, &
+                                         errmsg=tmsg, strict_boundary=.true.)
+            call check(tst == 0 .and. trep%backend == 4 .and. trep%boundary_preserved == 1 .and. &
+                       trep%num_tetrahedra > 0 .and. trep%boundary_subdivided == 0, &
+                       'tetrahedralize keeps the octahedron with the native backend')
+            if (tst == 0) call tet_out%free()
         end block
 
         ! -- cut_level_set (doc/cut.md): the octahedron's skin cut at z = 0.25,

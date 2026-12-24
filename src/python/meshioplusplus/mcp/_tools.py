@@ -7420,14 +7420,15 @@ def tool_tetrahedralize(
     strict_boundary=False,
 ):
     """Fill a closed triangle surface with tetrahedra: its triangles kept
-    (Netgen) or its boundary fitted (the native octree backend; auto takes
+    (Netgen, or the built-in native backend, which splits a triangle where it
+    must and says so) or its boundary fitted (the octree backend; auto takes
     Netgen when built in). Returns num_tetrahedra, num_points, num_new_points,
     num_regions, num_boundary_triangles, boundary_preserved,
     hausdorff_to_surface, min_dihedral_deg, max_dihedral_deg, volume,
     backend, num_boundary_points_added, boundary_subdivided and warnings alongside the mesh summary, netgen_available
     (whether the Netgen backend is installed: the meshioplusplus-netgen
     package) and backends_available (every name backend takes besides auto:
-    octree, netgen, and the installed tetgen and gmsh programs, run as
+    native, octree, netgen, and the installed tetgen and gmsh programs, run as
     separate processes with the surface kept, and ftetwild, the installed
     fTetWild program, which fits the boundary within its envelope).
     post_optimize runs optimize_volume on each region afterwards, the boundary

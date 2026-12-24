@@ -639,7 +639,9 @@ static_assert(static_cast<int>(meshioplusplus::TetrahedralizeBackend::Netgen) ==
                   static_cast<int>(meshioplusplus::TetrahedralizeBackend::Octree) ==
                       MIO_TETRAHEDRALIZE_BACKEND_OCTREE &&
                   static_cast<int>(meshioplusplus::TetrahedralizeBackend::Named) ==
-                      MIO_TETRAHEDRALIZE_BACKEND_NAMED,
+                      MIO_TETRAHEDRALIZE_BACKEND_NAMED &&
+                  static_cast<int>(meshioplusplus::TetrahedralizeBackend::Native) ==
+                      MIO_TETRAHEDRALIZE_BACKEND_NATIVE,
               "mio_tetrahedralize_backend drifted from TetrahedralizeBackend");
 
 }  // extern "C"
@@ -734,6 +736,7 @@ mio_mesh* mio_tetrahedralize(const mio_mesh* mesh, const mio_tetrahedralize_opts
             // its name in backend_name.
             report->backend = r.mBackend == "octree"   ? MIO_TETRAHEDRALIZE_BACKEND_OCTREE
                               : r.mBackend == "netgen" ? MIO_TETRAHEDRALIZE_BACKEND_NETGEN
+                              : r.mBackend == "native" ? MIO_TETRAHEDRALIZE_BACKEND_NATIVE
                                                        : MIO_TETRAHEDRALIZE_BACKEND_NAMED;
             report->backend_name = capi_tet_name(r.mBackend);
         }

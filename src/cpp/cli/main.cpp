@@ -489,7 +489,7 @@ const CliVerb kCliVerbs[] = {
      "                            [--optimize-steps N] [--max-cells N]\n"
      "                            [--face-array NAME] [--post-optimize]\n"
      "                            [--strict-boundary]\n"
-     "                            [--backend auto|netgen|octree|tetgen|gmsh|ftetwild]\n"
+     "                            [--backend auto|netgen|octree|native|tetgen|gmsh|ftetwild]\n"
      "                            [--json]\n",
      &cmd_tetrahedralize},
     {"remesh-quads", nullptr,

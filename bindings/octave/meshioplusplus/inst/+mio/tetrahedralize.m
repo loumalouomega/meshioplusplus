@@ -7,9 +7,10 @@ function r = tetrahedralize(mesh, varargin)
 %   hausdorff_to_surface. Each shell bounds a region, meshed on its own. The
 %   result has a 'tetra' block, a 'triangle' block and the cell data
 %   'tetrahedralize:region'. 'auto' takes Netgen when mio.has_netgen is true
-%   and the octree backend otherwise; 'tetgen' and 'gmsh' run those
+%   and the octree backend otherwise; 'native', always built, keeps the
+%   surface without Netgen; 'tetgen' and 'gmsh' run those
 %   installed programs (see mio.tetrahedralize_backends). Options:
-%     'backend'        'auto', 'netgen', 'octree', or another mesher's name ('auto')
+%     'backend'        'auto', 'netgen', 'octree', 'native', or another mesher's name ('auto')
 %     'max_size'       the largest edge asked of the tetrahedra; 0 is none (0)
 %     'max_volume'     the largest volume; 0 is none (0)
 %     'grading'        how fast the size grows away from the surface, in [0, 1] (0.3)

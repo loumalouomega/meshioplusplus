@@ -1,0 +1,94 @@
+# Native tetrahedra that keep the skin: plan and gate
+
+The design of `tetrahedralize`'s [`native` backend](./tetrahedralize.md#native-the-skin-kept-without-netgen), and the measurement that decided whether to expose it. Constrained tetrahedralisation was a [non-goal](./roadmap.md#non-goals-and-decisions-taken) until a native boundary recovery on the core's own predicates, within a stated size, was measured against Netgen on the Thingi10K sample. The numbers are [below](#the-gate).
+
+## The method
+
+The code is written from the papers. No source of TetGen, CGAL, Gmsh or the authors' own CDT and DelOptim was opened for it, since their licences (AGPL, GPL, LGPL) do not fit this one.
+
+1. **Check.** Triangles that cross are found first, by [`find_intersections`](./find_intersections.md), and refused naming the pair. A point of the surface that lies on another triangle is refused by name later on, when that triangle is reached.
+2. **Points.** The Delaunay tetrahedra of the surface's points, by the exact kernel behind [`delaunay_3d`](./hull.md#delaunay-3d) (`detail/dt3d.*`). Among cospherical points those cells are preferred that give the surface's own diagonals, so most of a flat side cut into triangles in any way comes out as it is.
+3. **Edges.** An edge of the surface that the mesh lacks is flipped into place, the edges in its way taken out first (George, Hecht and Saltel 1991). Where that fails, the edge gets a point: the cells that its two halves cross are taken out and the hole is filled from the point. The point is held as `a + t (b - a)`, evaluated exactly with floating-point expansions (`detail/expansion.hpp`), so no decision depends on rounding.
+4. **Triangles.** The edges through a missing triangle are flipped away. Failing that, the cells it passes through are taken out and the two halves of the hole filled, from one point that sees all of it or by gift wrapping, the fallback of Diazzi, Panozzo, Vaxman and Attene (2023) for the cavity expansion of Si and Gärtner, which can fail on valid input. A triangle that neither gives is met by points where edges of the mesh cross it, also exact. A point put inside earlier can lie exactly in the plane of a triangle still to come, which happens all the time on boxes; it steps aside first. If a triangle stays out of reach, or would need more than 1,000 points, it all starts again with a point on its longest edge, at most eight times, and in the end by splitting edges alone.
+5. **Regions.** All shells are meshed as one complex. The triangles are walls, and the components between them are the regions, so neighbouring regions share their interface's points and triangles by construction.
+6. **The inside.** A body-centred cubic lattice on a graded octree (the size at a point is the least, over the surface's vertices, of the mean edge length there plus `grading` times the distance), without the points too near the surface, inserted one by one with the walls held.
+7. **Added points off the surface** (George, Borouchaki and Saltel 2003). A point put on an edge or a triangle moves inside, one copy to each side, and the triangle is whole again. The result is then rounded to doubles, and every tetrahedron checked with `orient3d`. When a point stays, the surface is tried again with points on the edges it was on, up to eight times, and a mesh with a few split triangles is only returned after that. When more than 100 points stay and rounding turns a tetrahedron over, there is no mesh, and the error says so.
+8. **Quality.** `optimize_volume` with the boundary held still: `optimize_steps` steps of three sweeps, the first over the whole region and the later ones around the tetrahedra with a dihedral angle below 30 degrees.
+
+Ties are broken by the points' coordinates and no random number is used, so the result does not depend on the backend, the number of threads or the order of allocation.
+
+## The contract
+
+- `boundary_preserved` keeps its meaning: every triangle of the surface is a facet of the result. `boundary_layer`'s caps rely on it.
+- `boundary_subdivided` is the weaker case, when some added point could not leave the surface: the boundary covers it exactly, but some triangles are split. `num_boundary_points_added` counts those points, and a warning says so.
+- `strict_boundary` refuses such a result instead.
+- Each piece of a split triangle takes the `face_array` value and the side regions of the triangle it came from.
+
+## Size
+
+Lines of code, without blank lines and comments:
+
+| File | Lines | What |
+| --- | ---: | --- |
+| `detail/tet_plc.cpp`, `.hpp` | 3,232 | recovery of edges and triangles, regions, moving points inside |
+| `detail/tet_native.cpp`, `.hpp` | 361 | the check, the lattice, the attempts, the calls to `optimize_volume` |
+| `detail/dt3d.cpp`, `.hpp` | 526 | the Delaunay kernel, shared with `delaunay_3d` |
+
+The mesher alone is 3,593 lines and 4,119 with the Delaunay kernel, against an aim of 4,000 at most. The exact predicates, `find_intersections` and `optimize_volume` were there before.
+
+## The gate
+
+The condition was to mesh more of the Thingi10K sample than Netgen without a crash or a hang. It is met: the native backend meshes 204 of the 300 models and Netgen 119, with no crash and no run over 300 seconds of its own. Netgen crashed on 48 and was stopped at 300 seconds on 13; had all of those finished, it would have 132.
+
+The sample is the seeded one of `tools/tet_corpus/manifest.json`, 300 surfaces that their metadata calls closed, manifold and oriented (Zhou and Jacobson 2016). Each model ran in a process of its own with the default options, `tools/tet_corpus.py run --backend <name> --timeout 300 --known ""`, on a virtual machine with four cores (December 2026): the 240 smaller ones three at a time on one thread each, then the 60 largest one at a time on four threads with the native backend, and two at a time on the one thread it uses with Netgen. Netgen is the 6.2.2401 that `build/build-netgen.sh` builds, TetGen the 1.6.0 of conda-forge, and `cdt` was built from its sources. The runs over the smaller models overlapped in part, and TetGen and `cdt` ran beside other light work, so read those times as rough.
+
+| | `native` | Netgen | TetGen | `cdt` |
+| --- | ---: | ---: | ---: | ---: |
+| Meshed | 204 (68.0%) | 119 (39.7%) | 164 (54.7%) | 225 (75.0%) |
+| Skin identical | 204 (68.0%) | 119 (39.7%) | 164 (54.7%) | 0 (0.0%) |
+| Refused, with a reason | 96 | 120 | 136 | 68 |
+| Crashed | 0 | 48 | 0 | 0 |
+| Over 300 s | 0 | 13 | 0 | 7 |
+| Meshes with points added on the skin | 0 | 0 | 0 | 201 |
+| Points added, median | 767 | 444 | 168 | 2,358 |
+| Tetrahedra, all meshes | 25,965,697 | 5,570,532 | 9,904,166 | 23,732,471 |
+| Below 5 degrees | 1.57% | 5.14% | 5.22% | 46.35% |
+| Below 20 degrees | 7.31% | 22.56% | 18.53% | 72.97% |
+| Least dihedral angle, median (least) | 0.0071° (0°) | 0.0089° (1e-05°) | 0.015° (0°) | 0° (0°) |
+| Largest dihedral angle, median (largest) | 180.0° (180.0°) | 179.9° (180.0°) | 179.5° (180.0°) | 180.0° (180.0°) |
+| Time, median / 90% / longest | 2.3 / 30.5 / 185 s | 6.6 / 63.1 / 262 s | 0.33 / 5.89 / 189 s | 0.84 / 12.6 / 196 s |
+
+"Skin identical" means that every triangle of the surface is a facet of the mesh and no point was added on it. The sizes of the meshes differ, so the shares of poor angles are of all the tetrahedra a backend made.
+
+On the 101 models that all four meshed:
+
+| | `native` | Netgen | TetGen | `cdt` |
+| --- | ---: | ---: | ---: | ---: |
+| Skin identical | 101 (100.0%) | 101 (100.0%) | 101 (100.0%) | 0 (0.0%) |
+| Points added, median | 138 | 343 | 31 | 570 |
+| Tetrahedra, all meshes | 10,189,042 | 4,482,918 | 2,946,301 | 3,990,439 |
+| Below 5 degrees | 0.47% | 4.61% | 4.98% | 48.47% |
+| Below 20 degrees | 4.18% | 20.55% | 22.14% | 77.78% |
+| Least dihedral angle, median (least) | 0.058° (0°) | 0.016° (2e-05°) | 0.055° (2e-05°) | 7.9e-06° (0°) |
+| Largest dihedral angle, median (largest) | 179.6° (180.0°) | 179.8° (180.0°) | 178.8° (180.0°) | 180.0° (180.0°) |
+| Time, median / 90% / longest | 0.4 / 20 / 92.1 s | 4.8 / 48.8 / 262 s | 0.12 / 3.77 / 17 s | 0.22 / 5.32 / 21.9 s |
+
+What the numbers say:
+
+- **What it refuses.** Of its 96 refusals, 63 name two triangles that cross and 29 a surface that is not closed, manifold and oriented once its coincident points are merged. Each of the 63 pairs was checked with rational arithmetic, and all of them do cross or touch. The other 4 are its own limits: 135077, 186559, 518035 and 1504272.
+- **What the others mesh.** Netgen meshes 1 model that native does not and native 86 that Netgen does not; for TetGen the counts are 5 and 45. `cdt` meshes 21 more than native, some of them surfaces that cross themselves, and never returns the skin as it was.
+- **Angles.** 106 of the 204 native meshes hold a tetrahedron flatter than 0.01 degrees. Many of these models have needle triangles, which no mesher that keeps the skin can take away. The share of poor tetrahedra is the smallest of the four.
+- **Time.** TetGen is several times faster, and native makes about three times as many tetrahedra as TetGen on the same models.
+
+## What it does not do
+
+- Surfaces that cross or touch themselves are refused, not resolved.
+- A fan of several hundred needle triangles can take more points than the limits allow, which is refused by name after a minute or two.
+- `optimize_volume` cannot repair a tetrahedron whose four corners are on the surface when the surface's own triangles make it flat.
+
+## References
+
+- L. Diazzi, D. Panozzo, A. Vaxman and M. Attene, *Constrained Delaunay Tetrahedrization: A Robust and Practical Approach*, ACM Transactions on Graphics 42, 2023, [arXiv:2309.09805](https://arxiv.org/abs/2309.09805).
+- P. L. George, F. Hecht and E. Saltel, *Automatic mesh generator with specified boundary*, Computer Methods in Applied Mechanics and Engineering, 1991, [doi:10.1016/0045-7825(91)90017-Z](https://doi.org/10.1016/0045-7825(91)90017-Z).
+- P. L. George, H. Borouchaki and E. Saltel, *'Ultimate' robustness in meshing an arbitrary polyhedron*, International Journal for Numerical Methods in Engineering, 2003, [doi:10.1002/nme.808](https://doi.org/10.1002/nme.808).
+- Q. Zhou and A. Jacobson, *Thingi10K: A Dataset of 10,000 3D-Printing Models*, arXiv:1605.04797, 2016.

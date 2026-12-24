@@ -3063,10 +3063,15 @@ def test_tetrahedralize_tool(tmp_path):
     fitted = _tools.tool_tetrahedralize(str(skin), str(out), backend="octree")
     assert fitted["backend"] == "octree" and not fitted["boundary_preserved"]
     assert fitted["num_tetrahedra"] > 0 and fitted["hausdorff_to_surface"] > 0.0
+    kept = _tools.tool_tetrahedralize(
+        str(skin), str(out), backend="native", strict_boundary=True
+    )
+    assert kept["backend"] == "native" and kept["boundary_preserved"]
+    assert kept["num_boundary_points_added"] == 0 and not kept["boundary_subdivided"]
     assert fitted["netgen_available"] is meshioplusplus.has_netgen()
     backends = fitted["backends_available"]
     assert backends == meshioplusplus.tetrahedralize_backends()
-    assert "octree" in backends
+    assert {"native", "octree"} <= set(backends)
     for name in ("tetgen", "gmsh"):
         if name in backends:  # roadmap 7.7.2: the installed program, the skin kept
             kept = _tools.tool_tetrahedralize(

@@ -1,6 +1,6 @@
 # Tetrahedra from a skin — `tetrahedralize`
 
-`tetrahedralize` fills a closed triangle surface with tetrahedra: a [`mesh_cad_surface`](./mesh_cad.md) result, a [boundary layer](./boundary_layer.md)'s cap, any watertight skin. It has two backends. **Netgen** keeps the surface's triangles exactly: every input triangle is a facet of the result and every input point a point of it at its index, so the volume conforms to the skin and to whatever else shares it. The **octree** backend is native and always built: [`octree_mesh`](./octree_mesh.md)'s isosurface stuffing, whose boundary is fitted to the skin within a measured distance rather than kept, with dihedral angles bounded where the stuffing's guarantee holds. `backend="auto"`, the default, takes Netgen when the build has it (`-DMESHIOPLUSPLUS_WITH_NETGEN=ON`) and the octree backend otherwise, with a warning saying so; `backend="netgen"` in a build without it throws `Unsupported` naming the flag. So `tetrahedralize` works in every wheel, CLI and WebAssembly build, and Netgen is the upgrade that keeps the skin. The installed **TetGen** and **Gmsh** programs are two more backends that keep it (`backend="tetgen"`, `"gmsh"`): `tetrahedralize` writes each region's surface, runs the program as a separate process and reads the tetrahedra back ([external meshers](#external-meshers)). The installed **fTetWild** is reached the same way (`backend="ftetwild"`), but fits its boundary within an envelope around the skin, as the octree backend does, rather than keeping it.
+`tetrahedralize` fills a closed triangle surface with tetrahedra: a [`mesh_cad_surface`](./mesh_cad.md) result, a [boundary layer](./boundary_layer.md)'s cap, any watertight skin. It has three built-in backends. **Netgen** keeps the surface's triangles exactly: every input triangle is a facet of the result and every input point a point of it at its index, so the volume conforms to the skin and to whatever else shares it. The **octree** backend is native and always built: [`octree_mesh`](./octree_mesh.md)'s isosurface stuffing, whose boundary is fitted to the skin within a measured distance rather than kept, with dihedral angles bounded where the stuffing's guarantee holds. The [**native**](#native-the-skin-kept-without-netgen) backend, always built too, keeps the skin as Netgen does, by constrained Delaunay tetrahedra; it is asked for by name. `backend="auto"`, the default, takes Netgen when the build has it (`-DMESHIOPLUSPLUS_WITH_NETGEN=ON`) and the octree backend otherwise, with a warning saying so; `backend="netgen"` in a build without it throws `Unsupported` naming the flag. So `tetrahedralize` works in every wheel, CLI and WebAssembly build, and Netgen is the upgrade that keeps the skin. The installed **TetGen** and **Gmsh** programs are two more backends that keep it (`backend="tetgen"`, `"gmsh"`): `tetrahedralize` writes each region's surface, runs the program as a separate process and reads the tetrahedra back ([external meshers](#external-meshers)). The installed **fTetWild** is reached the same way (`backend="ftetwild"`), but fits its boundary within an envelope around the skin, as the octree backend does, rather than keeping it.
 
 ```python
 import meshioplusplus as mp
@@ -17,9 +17,9 @@ The input is a closed, manifold, consistently oriented triangle surface. Line an
 
 ## Regions
 
-The surface's connected shells are oriented outward (a shell whose triangles face in is turned), and each shell bounds a region: the inside of the shell minus the shells directly inside it, found by the winding number of one of their points. A box inside a box gives two regions, the shell between them and the inner box. With Netgen each region is meshed on its own, from its shell and its inner shells turned inward: neighbouring regions share the inner shell's triangles exactly and the tetrahedra conform across it. The octree backend meshes a nest of regions together, so they share the points and the facets of their interfaces, which the triangle block lists once, turned outward from the inner region (up to v22.0.0 each region was fitted on its own, and two regions shared no point); a nest deeper than 16 falls back to separate regions with a warning.
+The surface's connected shells are oriented outward (a shell whose triangles face in is turned), and each shell bounds a region: the inside of the shell minus the shells directly inside it, found by the winding number of one of their points. A box inside a box gives two regions, the shell between them and the inner box. With Netgen each region is meshed on its own, from its shell and its inner shells turned inward: neighbouring regions share the inner shell's triangles exactly and the tetrahedra conform across it. The native backend meshes all the shells at once, with the same sharing. The octree backend meshes a nest of regions together, so they share the points and the facets of their interfaces, which the triangle block lists once, turned outward from the inner region (up to v22.0.0 each region was fitted on its own, and two regions shared no point); a nest deeper than 16 falls back to separate regions with a warning.
 
-The result holds the points, a `tetra` block (positively oriented, region by region) and a `triangle` block. With Netgen the input's points come first, unchanged and at their indices, then the new interior points, and the triangles are the surface's as given; with the octree backend every point is new and the triangles are the tetrahedra's boundary facets, outward. The cell data `tetrahedralize:region` names each tetrahedron's region (-1 on the triangles), and Cell regions `region:<k>` hold them. When the surface carries `face_array` (`cad:face`, one value per CAD face), that array is carried to the triangles (-1 on the tetrahedra; an octree boundary facet takes the value of the surface triangle nearest its centroid) and each value becomes a Side region `face:<v>` on the facets the triangles are.
+The result holds the points, a `tetra` block (positively oriented, region by region) and a `triangle` block. With Netgen and the native backend the input's points come first, unchanged and at their indices, then the new points, and the triangles are the surface's as given (the native backend may return some in pieces, below); with the octree backend every point is new and the triangles are the tetrahedra's boundary facets, outward. The cell data `tetrahedralize:region` names each tetrahedron's region (-1 on the triangles), and Cell regions `region:<k>` hold them. When the surface carries `face_array` (`cad:face`, one value per CAD face), that array is carried to the triangles (-1 on the tetrahedra; an octree boundary facet takes the value of the surface triangle nearest its centroid) and each value becomes a Side region `face:<v>` on the facets the triangles are.
 
 ## Netgen: the skin kept
 
@@ -40,6 +40,22 @@ A tetrahedral mesher is a [provider](./cpp_api.md#providers-and-plugins), and be
 The core checks what TetGen or Gmsh returns, as it checks Netgen and any provider since: every input point back, matched to the program's copy of it within 1e-9 of the region's diagonal (a text round trip rounds the last digit) and then given the input's exact coordinates, and the faces of exactly one tetrahedron the input's triangles. A program that moves the boundary is refused naming it, so `boundary_preserved` is true and `hausdorff_to_surface` zero whenever the call returns. fTetWild, `cdt` and `delmesher` are the exceptions by design: they do not keep the skin's triangles, and their providers say so (`TetMesherProvider::mKeepsBoundary` false), so their result is taken like the octree backend's: every point is new, the triangle block is the tetrahedra's boundary facets (each given the `face_array` value of the nearest skin triangle), `boundary_preserved` is false and `hausdorff_to_surface` is the sampled two-sided distance between that boundary and the skin; a surface of several regions gives each region its own mesh, which do not share points across their interfaces (a warning says so). fTetWild survives dirty input that the others refuse, but `tetrahedralize` still asks for a closed, oriented skin first. `grading` is Netgen's alone. The programs run in a fresh temporary directory, removed afterwards (`MESHIOPLUSPLUS_KEEP_TEMP=1` keeps it), with no shell, their output in a log whose last lines a failure quotes. They never run in WebAssembly, where the names are not registered.
 
 Running them as programs, never linking them, is what their licences leave open: TetGen is AGPL-3.0 and Gmsh GPL-2.0-or-later, and meshio++ neither ships nor links either (the [decision](./roadmap.md#non-goals-and-decisions-taken) on them stands for linking). fTetWild is MPL-2.0, which would allow linking, but it runs as a program too, so its Geogram, libigl and TBB stay out of meshio++'s build. CDT and DelOptim are under the LGPL or the GPL, depending on how they are built, and are treated the same. On Ubuntu `apt install tetgen gmsh` provides the first two; CI's `netgen` job runs the tests against them and against fTetWild built from source.
+
+## Native: the skin kept without Netgen
+
+`backend="native"` is built in everywhere and keeps the surface's triangles and points as Netgen does. It makes a constrained Delaunay tetrahedralisation of all the shells at once (Diazzi, Panozzo, Vaxman and Attene 2023), with every decision taken by exact predicates, puts graded points inside, and improves the result with [`optimize_volume`](./optimize_volume.md), the boundary held still. The result does not depend on the number of threads or the parallel backend. The method, its size and the measurement it was let in on are in the [plan](./tetrahedralize_native_plan.md).
+
+```python
+volume, report = mp.tetrahedralize(skin, backend="native", return_report=True)
+report["boundary_preserved"]         # every triangle of the skin is a facet
+report["boundary_subdivided"]        # some came back in pieces
+report["num_boundary_points_added"]  # the points that cut them
+```
+
+- Some surfaces cannot be filled without extra points on their edges (the Schönhardt prism is the classic one). Such points are moved inside afterwards. When one has to stay, the boundary still covers the surface exactly, but the triangles around it are split: `boundary_preserved` is then false, `boundary_subdivided` true, and a warning says so. `strict_boundary=True` fails instead. Pieces keep their triangle's `face_array` value and side regions.
+- A surface whose triangles cross, or with a point lying on another triangle, is refused naming the triangles. [`resolve_self_intersections`](./resolve_self_intersections.md) or [`wrap`](./wrap.md) mends one; `backend="octree"` and `"ftetwild"` do not need it.
+- `max_size`, `max_volume` and `grading` steer the points inside; `optimize_steps=0` leaves the tetrahedra as the lattice gives them.
+- Angles are only as good as the skin lets them be: next to needle triangles there are flat tetrahedra, since no triangle is changed. The report's dihedral range shows it.
 
 ## Octree: the skin fitted
 
@@ -143,37 +159,38 @@ The figures are the notebook's matplotlib fallback, since the machine that execu
 
 | option | meaning |
 |---|---|
-| `backend` | `auto` (Netgen when built in, else the octree backend, with a warning), `netgen`, `octree`, or a registered mesher's name (`tetgen`, `gmsh`, `ftetwild`, `cdt`, `delmesher`; `tetrahedralize_backends()`) |
+| `backend` | `auto` (Netgen when built in, else the octree backend, with a warning), `netgen`, `octree`, `native`, or a registered mesher's name (`tetgen`, `gmsh`, `ftetwild`, `cdt`, `delmesher`; `tetrahedralize_backends()`) |
 | `max_size` | the largest edge asked of the tetrahedra (0: none) |
 | `max_volume` | the largest volume asked of a tetrahedron (0: none) |
-| `grading` | how fast the size grows away from the surface, in `[0, 1]` (0.3; Netgen) |
+| `grading` | how fast the size grows away from the surface, in `[0, 1]` (0.3; Netgen and native) |
 | `optimize_steps` | passes of the backend's volume optimisation, 0 to 100 (3) |
 | `max_cells` | refuse a result of more tetrahedra (50,000,000) |
 | `post_optimize` | after the backend, `optimize_volume` (worst-element objective) on each region, the boundary and its points pinned (`false`) |
 | `face_array` | the cell data naming each triangle's CAD face (`cad:face`) |
+| `strict_boundary` | fail when points had to be added on the surface (native), rather than report it (`false`) |
 
-The report has `num_tetrahedra`, `num_points` (every point), `num_new_points` (of those, not the input's: every point with the octree and fTetWild backends), `num_regions`, `num_boundary_triangles`, `boundary_preserved`, `hausdorff_to_surface`, `min_dihedral_deg` and `max_dihedral_deg`, `volume` (the tetrahedra's total), `backend` (the one that ran) and `warnings`.
+The report has `num_tetrahedra`, `num_points` (every point), `num_new_points` (of those, not the input's: every point with the octree and fTetWild backends), `num_regions`, `num_boundary_triangles`, `boundary_preserved`, `hausdorff_to_surface`, `min_dihedral_deg` and `max_dihedral_deg`, `volume` (the tetrahedra's total), `backend` (the one that ran), `num_boundary_points_added` and `boundary_subdivided` (native) and `warnings`.
 
 ## Other backends
 
 Geogram (BSD-3) was the first candidate and was rejected: its `mesh_tetrahedralize`, the constrained tetrahedralisation of a closed surface, creates its Delaunay kernel as `Delaunay::create(3, "tetgen")`, and TetGen is AGPL-3.0, which this repository excludes from what it links, with CGAL's `Mesh_3` and Gmsh (GPL); TetGen and Gmsh are reachable as [external meshers](#external-meshers) instead, and so is fTetWild (MPL-2.0; Hu et al. 2020), the candidate recorded here before, which meshes within an envelope around the surface and reports `boundary_preserved` false and a Hausdorff distance. The exact constrained Delaunay tetrahedralisation of Diazzi, Panozzo, Vaxman and Attene (2023), on Attene's indirect predicates (Attene 2020), was the last candidate recorded here; its program is the `cdt` backend now.
 
-A native constrained tetrahedralisation stays a non-goal: the Delaunay kernel is short, but boundary recovery with Steiner points is where the robust libraries spend their years ([non-goals](./roadmap.md#non-goals-and-decisions-taken)).
+A native constrained tetrahedralisation was a non-goal until the [`native`](#native-the-skin-kept-without-netgen) backend, which was let in on [measured conditions](./tetrahedralize_native_plan.md#the-gate).
 
 ## Bindings
 
 | surface | entry |
 |---|---|
-| Python | `meshioplusplus.tetrahedralize(mesh, *, backend="auto", max_size=0.0, max_volume=0.0, grading=0.3, optimize_steps=3, max_cells=50_000_000, face_array="cad:face", post_optimize=False, return_report=False)`; `has_netgen()`, `tetrahedralize_backends()`; no numpy twin |
+| Python | `meshioplusplus.tetrahedralize(mesh, *, backend="auto", max_size=0.0, max_volume=0.0, grading=0.3, optimize_steps=3, max_cells=50_000_000, face_array="cad:face", post_optimize=False, strict_boundary=False, return_report=False)`; `has_netgen()`, `tetrahedralize_backends()`; no numpy twin |
 | C++ | `tetrahedralize(const Mesh&, const TetrahedralizeOptions&)` → `TetrahedralizeResult`, `tetrahedralize_has_netgen()`, `tetrahedralize_backends()` (`operations/tetrahedralize.hpp`); `add_tet_mesher`, `tet_mesher(name)`, `tet_mesher_names()` (`providers.hpp`) |
 | C | `mio_tetrahedralize(mesh, &opts, &report)` with `mio_tetrahedralize_opts` (through `mio_tetrahedralize_opts_init`; `MIO_TETRAHEDRALIZE_BACKEND_NAMED` with `provider`) and `mio_tetrahedralize_report` (`backend_name`); `mio_has_netgen()`, `mio_tet_mesher_count()`, `mio_tet_mesher_name(i)` |
 | Fortran | `mio_tetrahedralize(...)`, `mio_tet_mesher_count()`, `mio_tet_mesher_name(i)`, `mio_tetrahedralize_backend_name(report)`, see [Fortran](./fortran.md) |
 | Julia | `tetrahedralize(mesh; backend, max_size, max_volume, grading, optimize_steps, max_cells, face_array)`, `tetrahedralize_backends()` |
 | R | `mio_tetrahedralize(mesh, ...)`, `mio_tetrahedralize_backends()` |
 | WASM | `tetrahedralize(mesh, {backend, maxSize, maxVolume, grading, optimizeSteps, maxCells, faceArray})`: Netgen in the full artifact (`hasNetgen()` is `true`), the octree backend in the lean one, where `backend: "netgen"` throws naming the full artifact; no external mesher |
-| CLI | `tetrahedralize INFILE OUTFILE [--max-size H] [--max-volume V] [--grading G] [--optimize-steps N] [--max-cells N] [--face-array NAME] [--backend NAME] [--json]`, both CLIs; `meshioplusplus --version` lists the backends |
+| CLI | `tetrahedralize INFILE OUTFILE [--max-size H] [--max-volume V] [--grading G] [--optimize-steps N] [--max-cells N] [--face-array NAME] [--backend NAME] [--post-optimize] [--strict-boundary] [--json]`, both CLIs; `meshioplusplus --version` lists the backends |
 | MCP | `tetrahedralize(input_path, output_path, ...)`, reporting `netgen_available` and `backends_available` |
-| Pipeline | `Tetrahedralize` with `Backend`, `MaxSize`, `MaxVolume`, `Grading`, `OptimizeSteps`, `MaxCells`, `FaceArray` |
+| Pipeline | `Tetrahedralize` with `Backend`, `MaxSize`, `MaxVolume`, `Grading`, `OptimizeSteps`, `MaxCells`, `FaceArray`, `PostOptimize`, `StrictBoundary` |
 
 ## References
 
@@ -184,5 +201,7 @@ A native constrained tetrahedralisation stays a non-goal: the Delaunay kernel is
 - L. A. Freitag and C. Ollivier-Gooch, "Tetrahedral mesh improvement using swapping and smoothing", *International Journal for Numerical Methods in Engineering* 40 (1997).
 - Y. Hu, T. Schneider, B. Wang, D. Zorin and D. Panozzo, "Fast tetrahedral meshing in the wild", *ACM Transactions on Graphics* 39 (2020).
 - L. Diazzi, D. Panozzo, A. Vaxman and M. Attene, "Constrained Delaunay tetrahedrization: a robust and practical approach", *ACM Transactions on Graphics* 42 (2023).
+- P. L. George, F. Hecht and E. Saltel, "Automatic mesh generator with specified boundary", *Computer Methods in Applied Mechanics and Engineering* (1991), [doi:10.1016/0045-7825(91)90017-Z](https://doi.org/10.1016/0045-7825(91)90017-Z).
+- P. L. George, H. Borouchaki and E. Saltel, "'Ultimate' robustness in meshing an arbitrary polyhedron", *International Journal for Numerical Methods in Engineering* (2003), [doi:10.1002/nme.808](https://doi.org/10.1002/nme.808).
 - M. Attene, "Indirect predicates for geometric constructions", *Computer-Aided Design* 126 (2020).
 - Q. Zhou and A. Jacobson, "Thingi10K: a dataset of 10,000 3D-printing models", arXiv:1605.04797 (2016).

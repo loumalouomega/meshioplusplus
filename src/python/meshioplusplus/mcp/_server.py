@@ -4863,7 +4863,9 @@ def _register_operations(server: FastMCP) -> None:
         """Fill a closed, manifold, consistently oriented triangle surface
         (a mesh_cad_surface result, a boundary layer's cap) with tetrahedra
         (roadmap 6.7). backend "netgen" keeps its triangles and points
-        exactly; "octree", the native backend always built, fits the boundary
+        exactly; "native", always built, keeps them without Netgen, and where
+        it must add a point on the surface reports boundary_subdivided;
+        "octree", always built too, fits the boundary
         within the reported hausdorff_to_surface; "auto" (default) takes
         Netgen when built in, else octree with a warning; "tetgen" and "gmsh"
         run those installed programs on the surface as separate processes,

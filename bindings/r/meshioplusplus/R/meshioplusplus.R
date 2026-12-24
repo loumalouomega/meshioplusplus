@@ -5209,12 +5209,13 @@ mio_metric_from_hessian <- function(mesh, hessian, error = 1e-2, hmin = 1e-3, hm
 #' `tetrahedralize:region`. `backend = "auto"` takes Netgen when
 #' [mio_has_netgen()] is `TRUE` and the octree backend otherwise;
 #' `"netgen"` without it fails naming `MESHIOPLUSPLUS_WITH_NETGEN`.
+#' `"native"`, always built, keeps the surface without Netgen.
 #' `"tetgen"` and `"gmsh"` run those installed programs on the surface as
 #' separate processes, its triangles kept (checked); see
 #' [mio_tetrahedralize_backends()].
 #'
 #' @param mesh A closed triangle surface.
-#' @param backend `"auto"`, `"netgen"`, `"octree"`, or another name of
+#' @param backend `"auto"`, `"netgen"`, `"octree"`, `"native"`, or another name of
 #'   [mio_tetrahedralize_backends()] (`"tetgen"`, `"gmsh"`).
 #' @param max_size,max_volume The largest edge and volume asked of the
 #'   tetrahedra; 0 is none.

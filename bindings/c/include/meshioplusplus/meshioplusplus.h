@@ -9196,7 +9196,10 @@ typedef enum mio_tetrahedralize_backend {
     /** The mesher named by mio_tetrahedralize_opts.provider (unreleased, after
      *  v18.0.0): the installed "tetgen" or "gmsh", run as a separate process,
      *  or a plugin's; see mio_tet_mesher_name(). */
-    MIO_TETRAHEDRALIZE_BACKEND_NAMED = 3
+    MIO_TETRAHEDRALIZE_BACKEND_NAMED = 3,
+    /** Built-in constrained Delaunay tetrahedra: the surface kept (unreleased,
+     *  after v22.0.0). */
+    MIO_TETRAHEDRALIZE_BACKEND_NATIVE = 4
 } mio_tetrahedralize_backend;
 
 /**
@@ -9253,12 +9256,13 @@ typedef struct mio_tetrahedralize_report {
 MIO_API void mio_tetrahedralize_opts_init(mio_tetrahedralize_opts* opts);
 
 /** Nonzero when this library was built with mio_tetrahedralize's Netgen
- *  backend (-DMESHIOPLUSPLUS_WITH_NETGEN=ON); the octree backend always is. */
+ *  backend (-DMESHIOPLUSPLUS_WITH_NETGEN=ON); the octree and native backends
+ *  always are. */
 MIO_API int mio_has_netgen(void);
 
 /** The number of backend names mio_tetrahedralize takes besides AUTO:
- *  "octree", then every registered mesher ("netgen", the installed "tetgen"
- *  and "gmsh"), sorted (unreleased, after v18.0.0). */
+ *  "native", "octree" and every registered mesher ("netgen", the installed
+ *  "tetgen" and "gmsh"), sorted (unreleased, after v18.0.0). */
 MIO_API int64_t mio_tet_mesher_count(void);
 /** Backend name `index` (0-based, as mio_tet_mesher_count() counts them);
  *  static, valid for the library's lifetime. NULL when out of range. */
@@ -9270,7 +9274,9 @@ MIO_API const char* mio_tet_mesher_name(int64_t index);
  * bounds a region (a box inside a box gives two), meshed on its own. With
  * Netgen the surface's triangles and points are kept exactly (the input's
  * points first, then the new ones, and the surface's `triangle` block), so
- * neighbouring regions conform; the native octree backend fits the
+ * neighbouring regions conform. NATIVE, always built, keeps them too without
+ * Netgen; where it has to add a point on the surface, that triangle comes back
+ * in pieces and boundary_subdivided says so. The octree backend fits the
  * boundary within the reported hausdorff_to_surface (new points, and the
  * tetrahedra's boundary facets as the `triangle` block). AUTO takes Netgen
  * when mio_has_netgen() is nonzero and the octree backend otherwise; NETGEN

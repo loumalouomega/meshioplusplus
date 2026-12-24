@@ -20,7 +20,7 @@ mio_tetrahedralize(
 \arguments{
 \item{mesh}{A closed triangle surface.}
 
-\item{backend}{`"auto"`, `"netgen"`, `"octree"`, or another name of
+\item{backend}{`"auto"`, `"netgen"`, `"octree"`, `"native"`, or another name of
 [mio_tetrahedralize_backends()] (`"tetgen"`, `"gmsh"`).}
 
 \item{max_size, max_volume}{The largest edge and volume asked of the

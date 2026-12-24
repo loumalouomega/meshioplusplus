@@ -1478,8 +1478,8 @@ module meshioplusplus
     end type
 
     !> `mio_tetrahedralize_report` (128 bytes): what `mio_tetrahedralize` did.
-    !> `backend` is 1 for Netgen, 2 for the octree backend, 3 for another named
-    !> mesher (tetgen, gmsh, a plugin's): `mio_tetrahedralize_backend_name(report)`.
+    !> `backend` is 1 for Netgen, 2 for the octree backend, 4 for the native
+    !> constrained Delaunay one, 3 for another named mesher (tetgen, gmsh, a plugin's): `mio_tetrahedralize_backend_name(report)`.
     type, bind(c) :: mio_tetrahedralize_report
         integer(c_int64_t) :: num_tetrahedra = 0
         integer(c_int64_t) :: num_points = 0
@@ -8995,8 +8995,8 @@ contains
     end function
 
     !> How many backend names `mio_tetrahedralize` takes besides 'auto':
-    !> 'octree', then every registered mesher ('netgen', the installed 'tetgen'
-    !> and 'gmsh'), sorted.
+    !> 'native', 'octree' and every registered mesher ('netgen', the installed
+    !> 'tetgen' and 'gmsh'), sorted.
     function mio_tet_mesher_count() result(n)
         integer :: n
         n = int(c_mio_tet_mesher_count())
@@ -22050,7 +22050,8 @@ contains
     !> optimisation passes, `max_cells` (50000000) the refusal bound,
     !> `face_array` ('cad:face') the CAD face data carried to the triangles,
     !> and `backend` 'auto' (default: Netgen when built in, else the octree
-    !> backend), 'netgen', 'octree', or another name of `mio_tet_mesher_name`
+    !> backend), 'netgen', 'octree', 'native' (built in, the surface kept
+    !> without Netgen), or another name of `mio_tet_mesher_name`
     !> ('tetgen' and 'gmsh' run those installed programs, the surface kept).
     !> 'netgen' without Netgen
     !> (`mio_has_netgen()` is false) fails naming MESHIOPLUSPLUS_WITH_NETGEN.
@@ -22098,9 +22099,12 @@ contains
                 opts%backend = 1
             case ('octree')
                 opts%backend = 2
+            case ('native')
+                opts%backend = 4
             case ('')
                 call handle_failure('tetrahedralize', &
-                                    "backend must be 'auto', 'netgen', 'octree' or a mesher's name", &
+                                    "backend must be 'auto', 'netgen', 'octree', 'native' or a "// &
+                                    "mesher's name", &
                                     stat, errmsg)
                 return
             case default

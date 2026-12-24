@@ -4,7 +4,7 @@
 
 *Admission: the generators and remeshers of the core, worked on together in December 2026 from the published methods. Everything here is byte-identical across parallel backends, thread counts and mesh backends, decides with the exact predicates of `detail/predicates.hpp`, and breaks ties by a total order on the input. No source of TetGen, Triangle, Gmsh, CGAL, CDT, DelOptim or Indirect_Predicates is read; those run as separate programs, to compare.*
 
-Closed: 23.1 (`remesh` needles and quadric vertices, `remesh_volume` by real stuffing, conforming nested regions), 23.2 (`delaunay_3d`, the options of `delaunay_2d`), 23.4 (hexahedra on other grids, weak balance), 23.5 (dual contouring), 23.6 (`adapt_surface`), 23.7 (vertex insertion and small polyhedron reconnection). What was measured and not taken is on each operation's page under *Measured and parked*.
+Closed: 23.1 (`remesh` needles and quadric vertices, `remesh_volume` by real stuffing, conforming nested regions), 23.2 (`delaunay_3d`, the options of `delaunay_2d`), 23.3 (native tetrahedra that keep the skin, [plan](../tetrahedralize_native_plan.md)), 23.4 (hexahedra on other grids, weak balance), 23.5 (dual contouring), 23.6 (`adapt_surface`), 23.7 (vertex insertion and small polyhedron reconnection). What was measured and not taken is on each operation's page under *Measured and parked*.
 
 ### 23.8 Voronoi polyhedra (`tet_to_poly(dual="voronoi")`) {#voronoi-polyhedra}
 

@@ -1464,6 +1464,11 @@ def test_tetrahedralize_cli(tmp_path, capsys):
     fitted = json.loads(capsys.readouterr().out)
     assert fitted["backend"] == "octree" and not fitted["boundary_preserved"]
     assert fitted["num_tetrahedra"] > 0
+    native = args + ["--backend", "native", "--strict-boundary", "--json"]
+    assert meshioplusplus._cli.main(native) in (0, None)
+    kept = json.loads(capsys.readouterr().out)
+    assert kept["backend"] == "native" and kept["boundary_preserved"]
+    assert kept["num_boundary_points_added"] == 0 and not kept["boundary_subdivided"]
     if not meshioplusplus.has_netgen():
         with pytest.raises(NotImplementedError, match="MESHIOPLUSPLUS_WITH_NETGEN"):
             meshioplusplus._cli.main(args + ["--backend", "netgen"])

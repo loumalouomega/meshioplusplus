@@ -33,7 +33,7 @@
  * so neighbouring regions share the inner shell's triangles exactly and the
  * tetrahedra conform across it.
  *
- * Two backends. Netgen's nglib (J. Schöberl, "NETGEN: an advancing front
+ * Three built-in backends. Netgen's nglib (J. Schöberl, "NETGEN: an advancing front
  * 2D/3D-mesh generator based on abstract rules", Comput. Visual. Sci. 1,
  * 1997; LGPL-2.1, built with `MESHIOPLUSPLUS_WITH_NETGEN`, linked
  * dynamically, never vendored) keeps the surface's triangles and points
@@ -43,8 +43,7 @@
  * isosurface stuffing at the surface's own size (F. Labelle and J. R.
  * Shewchuk, "Isosurface stuffing", ACM TOG 26, 2007): its boundary is fitted
  * to the surface within the reported Hausdorff distance rather than kept,
- * its dihedral angles bounded where the stuffing's guarantee holds, and
- * two regions do not share points across their interface. `Auto` takes
+ * its dihedral angles bounded where the stuffing's guarantee holds. `Auto` takes
  * Netgen when it is built in and the octree backend otherwise, with a
  * warning; asking for Netgen without it throws `Unsupported` naming the
  * flag. Each region is meshed in one thread, so the result is

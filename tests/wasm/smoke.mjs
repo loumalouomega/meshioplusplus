@@ -3010,6 +3010,12 @@ step('the stays-out set is exactly what this artifact reports (roadmap 6.2.4)', 
     assert.equal(octree.backend, 'octree');
     assert.equal(octree.boundaryPreserved, false);
     assert.ok(octree.numTetrahedra > 0 && octree.hausdorffToSurface > 0, 'octree tetrahedra');
+    const native = m.tetrahedralize(ico, { backend: 'native', strictBoundary: true });
+    assert.equal(native.backend, 'native');
+    assert.equal(native.boundaryPreserved, true);
+    assert.equal(native.boundarySubdivided, false);
+    assert.equal(native.numBoundaryTriangles, 320);
+    assert.equal(native.numPoints - native.numNewPoints, ico.points.length / 3);
     if (full) {
         assert.equal(tet.backend, 'netgen');
         assert.equal(tet.boundaryPreserved, true);

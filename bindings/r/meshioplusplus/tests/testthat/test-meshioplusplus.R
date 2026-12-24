@@ -2417,6 +2417,13 @@ test_that("tetrahedralize fills a closed surface keeping its skin (roadmap 6.7)"
     mio_release(t$mesh)
     expect_error(mio_tetrahedralize(s, backend = "netgen"), "MESHIOPLUSPLUS_WITH_NETGEN")
   }
+  # The native constrained Delaunay backend, always there: the surface kept.
+  t <- mio_tetrahedralize(s, backend = "native", strict_boundary = TRUE)
+  expect_equal(t$backend, "native")
+  expect_true(t$boundary_preserved)
+  expect_equal(t$num_boundary_triangles, 320)
+  expect_equal(t$num_boundary_points_added, 0)
+  mio_release(t$mesh)
   # The native octree backend, always there: the boundary fitted.
   t <- mio_tetrahedralize(s, backend = "octree")
   expect_equal(t$backend, "octree")

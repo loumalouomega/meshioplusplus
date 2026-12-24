@@ -23,7 +23,7 @@ Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a m
 | [16. Curved, hex & swept](#curved-hex-swept) | Curved untangling, sweeping, quad/hex cleanup | [16_curved_hex_swept.md](./roadmap_details/16_curved_hex_swept.md) |
 | [17. Intrinsic & deformation](#intrinsic-reconstruction-deformation) | Reconstruction, ARAP, SLIM | [17_intrinsic_reconstruction_deformation.md](./roadmap_details/17_intrinsic_reconstruction_deformation.md) |
 | [20. Native GUI](#desktop-review) | Desktop engineering review & workflows | [20_desktop_gui.md](./roadmap_details/20_desktop_gui.md) |
-| [23. Mesh generation](#mesh-generation) | Native tetrahedra that keep the skin, Voronoi polyhedra, the octree's angle bound | [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md) |
+| [23. Mesh generation](#mesh-generation) | Voronoi polyhedra, the octree's angle bound and the features of inner shells | [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md) |
 
 ## How this file works
 
@@ -282,8 +282,8 @@ Full context, code anchors, and probes: [03_quality_of_implementation.md](./road
 - **Steps.**
   - **3.3.1 NIST MBE PMI CTC/FTC archives.** Record the downloaded archive SHA-256 hashes from a scheduled `cad_corpus.yml` run (`tools/cad_corpus.py fetch --record`) and commit them to the CAD…
   - **3.3.2 ABC chunk sample.** Record the SHA-256 hashes of the selected ABC STEP chunk from a scheduled `cad_corpus.yml` run and commit them to the manifest.
-  - **3.3.3 Thingi10K hashes and baseline table.** Scheduled `tet_corpus.yml` run `46777557604` failed in the `Tetrahedralize and measure every model` step; inspect the failure log once GitHub Actions logs…
-- **Done when.** Both `cad_corpus.yml` and `tet_corpus.yml` finish green with pinned SHA-256 hashes in their manifests and the Thingi10K summary table is published in [tetrahedralize](./tetrahedralize.md). ([Details →](./roadmap_details/03_quality_of_implementation.md#33-the-meshing-corpora-sources-and-first-numbers))
+  - **3.3.3 The scheduled Thingi10K run.** The hashes and the table are in; get a green scheduled run of `tet_corpus.yml` (run `46777557604` failed in the `Tetrahedralize and measure every model` step).
+- **Done when.** Both `cad_corpus.yml` and `tet_corpus.yml` finish green with pinned SHA-256 hashes in their manifests. ([Details →](./roadmap_details/03_quality_of_implementation.md#33-the-meshing-corpora-sources-and-first-numbers))
 
 ### 3.5 Clang-Tidy beyond includes **S–M**
 

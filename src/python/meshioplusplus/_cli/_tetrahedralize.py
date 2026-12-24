@@ -62,7 +62,7 @@ def add_args(parser):
         default="auto",
         metavar="NAME",
         help="the tetrahedra's backend: netgen keeps the surface's triangles, octree "
-        "(native) fits them, tetgen and gmsh run those installed programs (the "
+        "(built in) fits them, native (built in) keeps them without Netgen, tetgen and gmsh run those installed programs (the "
         "triangles kept), ftetwild runs fTetWild (the boundary fitted within its "
         "envelope); auto is netgen when built in, else octree (default auto). "
         "tetrahedralize_backends() lists the names this install takes",

@@ -3805,7 +3805,7 @@ meshioplusplus cut-quadrature INFILE OUTFILE --plane 0.3,0,0,1,0,0 --selection "
 
 ## `tetrahedralize`
 
-Fill a closed, manifold, consistently oriented triangle surface with tetrahedra, its triangles and points kept exactly through Netgen, or its boundary fitted through the native octree backend (see [tetrahedralize](/tetrahedralize)). Each shell bounds a region, so a box inside a box gives two. Both CLIs; `--backend auto` takes Netgen when the build has it (`-DMESHIOPLUSPLUS_WITH_NETGEN=ON`) and `octree` otherwise, and `--backend netgen` without it fails naming the flag. Lines and vertices in the input are skipped; quads, polygons and an open, non-manifold or misoriented surface are refused by name.
+Fill a closed, manifold, consistently oriented triangle surface with tetrahedra, its triangles and points kept exactly through Netgen, kept without Netgen by the built-in `native` backend, or its boundary fitted through the octree backend (see [tetrahedralize](/tetrahedralize)). Each shell bounds a region, so a box inside a box gives two. Both CLIs; `--backend auto` takes Netgen when the build has it (`-DMESHIOPLUSPLUS_WITH_NETGEN=ON`) and `octree` otherwise, and `--backend netgen` without it fails naming the flag. Lines and vertices in the input are skipped; quads, polygons and an open, non-manifold or misoriented surface are refused by name.
 
 ```
 meshioplusplus tetrahedralize INFILE OUTFILE [options]
@@ -3819,11 +3819,13 @@ meshioplusplus tetrahedralize INFILE OUTFILE [options]
 | `--optimize-steps N` | passes of the backend's volume optimisation, 0 to 100 (3) |
 | `--max-cells N` | refuse a result of more tetrahedra (50000000) |
 | `--face-array NAME` | the cell data naming each triangle's CAD face, carried to the triangles (`cad:face`) |
-| `--backend NAME` | the backend: `auto` (Netgen when built in, else `octree`), `netgen`, `octree`, or `tetgen` / `gmsh`, the installed programs run as separate processes with the surface kept (`meshioplusplus --version` lists the names this install takes) |
+| `--backend NAME` | the backend: `auto` (Netgen when built in, else `octree`), `netgen`, `octree`, `native`, or `tetgen` / `gmsh`, the installed programs run as separate processes with the surface kept (`meshioplusplus --version` lists the names this install takes) |
+| `--post-optimize` | `optimize_volume` on each region afterwards, the boundary and the points kept |
+| `--strict-boundary` | fail when the native backend had to add points on the surface, rather than report it |
 | `--json` / `-q/--quiet` | the report as JSON / no summary |
 | `-i/--input-format` / `-o/--output-format` | force the input / output format |
 
-The summary gives the tetrahedra, regions and new points, the dihedral angle range, the volume, the backend and whether the boundary is preserved; the JSON report has `num_tetrahedra`, `num_points`, `num_new_points`, `num_regions`, `num_boundary_triangles`, `boundary_preserved`, `hausdorff_to_surface`, `min_dihedral_deg`, `max_dihedral_deg`, `volume`, `backend` and `warnings`.
+The summary gives the tetrahedra, regions and new points, the dihedral angle range, the volume, the backend and whether the boundary is preserved; the JSON report has `num_tetrahedra`, `num_points`, `num_new_points`, `num_regions`, `num_boundary_triangles`, `boundary_preserved`, `hausdorff_to_surface`, `min_dihedral_deg`, `max_dihedral_deg`, `volume`, `backend`, `num_boundary_points_added`, `boundary_subdivided` and `warnings`.
 
 ```sh
 meshioplusplus mesh-cad-surface part.cad.json skin.vtu --size 0.1
