@@ -134324,8 +134324,9 @@ Expansion exp_mul(const Expansion& rE, const Expansion& rF) {
 }
 Expansion exp_compress(const Expansion& rE) {
     MESHIOPLUSPLUS_PRED_NO_CONTRACT
+    // Not `return rE`: GCC 13 warns (stringop-overflow) on that copy.
     if (rE.size() < 2)
-        return rE;
+        return rE.empty() ? Expansion{} : Expansion{rE.front()};
     // Down: each component absorbs the ones below it, what is left over goes on.
     Expansion g(rE.size());
     std::size_t bottom = rE.size() - 1;
@@ -134343,8 +134344,6 @@ Expansion exp_compress(const Expansion& rE) {
     g[bottom] = q;
     // And up again, dropping the zeros.
     Expansion out;
-    // Also silences GCC 13's stringop-overflow on the growing push_back.
-    out.reserve(rE.size() - bottom);
     for (std::size_t i = bottom + 1; i < rE.size(); ++i) {
         const double sum = g[i] + q;
         const double rest = q - (sum - g[i]);
