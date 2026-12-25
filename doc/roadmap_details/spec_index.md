@@ -9,9 +9,10 @@ Entries unmarked below were checked against a search result for the title, autho
 | Topic | Where to read |
 | --- | --- |
 | meshio (upstream) | github.com/nschloe/meshio † |
-| VTK legacy and XML, VTKHDF, `.vtpd`/`.vtpc` | docs.vtk.org: *VTK File Formats* (`design_documents/VTKFileFormats.html`) and *VTKHDF File Format* (`vtk_file_formats/vtkhdf_file_format/`, whose changelog adds `PartitionedDataSetCollection` in version 2.1); the class page of `vtkXMLPartitionedDataSetCollectionReader` was not opened † |
+| VTK legacy and XML, VTKHDF, `.vtpd`/`.vtpc` | docs.vtk.org: *VTK File Formats* (`design_documents/VTKFileFormats.html`) and *VTKHDF File Format* (`vtk_file_formats/vtkhdf_file_format/`, whose changelog adds `PartitionedDataSetCollection` in version 2.1, `StructuredGrid` and `RectilinearGrid` in 2.7, `Table` in 2.8 and shared polyhedron faces in 2.9); *VTK XML* (`vtk_file_formats/vtkxml_file_format.html`), for the polyhedron arrays of versions 2.3 and 2.5; the class page of `vtkXMLPartitionedDataSetCollectionReader` was not opened † |
 | Gmsh MSH 2.2 and 4.1 | gmsh.info, *Gmsh file formats* † |
-| CGNS SIDS and MLL | cgns.github.io † |
+| CGNS SIDS and MLL | cgns.github.io †; cgns.org, *SIDS*, *Grid* (`standard/SIDS/grid.html`: `NGON_n`, `NFACE_n`) |
+| Fluent Common Fluids Format (`.cas.h5`, `.dat.h5`) | docs.vtk.org, `IO/FLUENTCFF`, and the `vtkFLUENTCFFReader` class page |
 | Exodus, Nemesis, `exodiff` | SEACAS documentation (sandialabs.github.io/seacas-docs) † |
 | OpenFOAM mesh and collated I/O | openfoam.com and cfd.direct user guides † |
 | MOAB H5M and DAGMC | sigma.mcs.anl.gov/moab-library and svalinn.github.io/DAGMC † |
@@ -21,7 +22,7 @@ Entries unmarked below were checked against a search result for the title, autho
 | Eclipse / OPM corner-point grids (`.grdecl`, `.egrid`) | OPM Flow manual and `opm-common` deck/EGRID format documentation (opm-project.org) † |
 | AMReX plotfiles | amrex-codes.github.io/amrex/docs_html/Visualization.html † |
 | libMeshb (`.meshb`) | github.com/LoicMarechal/libMeshb † |
-| glTF, meshopt, 3D Tiles | registry.khronos.org/glTF and github.com/CesiumGS/3d-tiles (`3DTILES_content_gltf`) † |
+| glTF, Draco, meshopt, 3D Tiles | github.com/KhronosGroup/glTF (`KHR_draco_mesh_compression`, `EXT_meshopt_compression`, `KHR_meshopt_compression`); registry.khronos.org/glTF and github.com/CesiumGS/3d-tiles (`3DTILES_content_gltf`) † |
 | OpenUSD | openusd.org † |
 | Conduit Blueprint, Catalyst, Ascent | llnl-conduit.readthedocs.io, catalyst-in-situ.readthedocs.io, ascent.readthedocs.io † |
 | ADIOS2 and Fides | adios2.readthedocs.io, fides.readthedocs.io † |
@@ -29,7 +30,9 @@ Entries unmarked below were checked against a search result for the title, autho
 | Apache Arrow C Data Interface | arrow.apache.org/docs/format/CDataInterface.html † |
 | W3C PROV, RO-Crate | w3.org/TR/prov-overview, researchobject.org/ro-crate † |
 | `std::expected`, `std::mdspan` | en.cppreference.com † |
-| nanobind | github.com/wjakob/nanobind † |
+| nanobind | github.com/wjakob/nanobind, nanobind.readthedocs.io (*Packaging*, *Split mode*) |
+| Python packaging and versions | PEP 619 and 790 (3.10 and 3.15 schedules), PEP 740 (attestations), PEP 779 (free-threading), PEP 803 (`abi3t`), at peps.python.org |
+| OSS-Fuzz | google.github.io/oss-fuzz (*Accepting new projects*, *New project guide*, *Continuous integration*) |
 | ManimCommunity, ManimGL | github.com/ManimCommunity/manim and docs.manim.community; github.com/3b1b/manim and 3b1b.github.io/manim (the second backend of 13.3.6) † |
 | WebVTT | w3.org/TR/webvtt1 † |
 | arXiv: submission, TeX, categories, licences, endorsement, AI policy | info.arxiv.org/help (*submit*, *submit_tex*, *endorsement*, *license*), arxiv.org/category_taxonomy, info.arxiv.org/help/moderation † |
