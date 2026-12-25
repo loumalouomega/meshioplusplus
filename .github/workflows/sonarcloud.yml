@@ -160,6 +160,6 @@ jobs:
       - name: SonarCloud scan
         if: ${{ env.SONAR_TOKEN != '' && steps.coverage.outputs.scan == 'true' }}
         continue-on-error: true
-        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v8
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9
         with:
           args: ${{ steps.coverage_args.outputs.args }}
