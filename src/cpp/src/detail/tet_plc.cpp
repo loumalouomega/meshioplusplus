@@ -174,14 +174,16 @@ std::vector<std::int64_t> plc_ranks(const std::vector<Vec3>& rX,
 // --- points and predicates -------------------------------------------------------
 
 TetPlc::Vertex TetPlc::AddVertex(const Vec3& rP, std::int64_t Input) {
-    mPoints.push_back(rP);
+    // By value: a caller may pass one of mPoints, which the push can move.
+    const Vec3 at = rP;
+    mPoints.push_back(at);
     mEdgePointOf.push_back(-1);
     mInputOf.push_back(Input);
     mRank.push_back(-1);
     mSerialOf.push_back(++mNumSerials);
     mVertexCell.push_back(kNone);
     mTouched.push_back(0);
-    for (const double x : rP)
+    for (const double x : at)
         mMagnitude = std::max(mMagnitude, std::fabs(x));
     return static_cast<Vertex>(mPoints.size() - 1);
 }

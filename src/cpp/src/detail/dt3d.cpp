@@ -463,9 +463,11 @@ std::vector<Dt3d::Cell> Dt3d::Cavity(const Vec3& rPoint) {
 }
 
 std::vector<Dt3d::Cell> Dt3d::Star(Vertex V) const {
-    std::vector<Cell> out{mVertexCell[static_cast<std::size_t>(V)]};
-    // Stars are small: a sorted list is its own set of visited cells.
-    std::vector<Cell> stack = out;
+    const Cell first = mVertexCell[static_cast<std::size_t>(V)];
+    // Stars are small: a sorted list is its own set of visited cells. Built
+    // apart: GCC 13 warns (stringop-overflow) on copying one into the other.
+    std::vector<Cell> out(1, first);
+    std::vector<Cell> stack(1, first);
     while (!stack.empty()) {
         const Cell c = stack.back();
         stack.pop_back();

@@ -726,6 +726,8 @@ Expansion exp_compress(const Expansion& rE) {
     g[bottom] = q;
     // And up again, dropping the zeros.
     Expansion out;
+    // Also silences GCC 13's stringop-overflow on the growing push_back.
+    out.reserve(rE.size() - bottom);
     for (std::size_t i = bottom + 1; i < rE.size(); ++i) {
         const double sum = g[i] + q;
         const double rest = q - (sum - g[i]);

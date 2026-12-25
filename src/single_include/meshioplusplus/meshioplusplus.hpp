@@ -107929,9 +107929,11 @@ std::vector<Dt3d::Cell> Dt3d::Cavity(const Vec3& rPoint) {
 }
 
 std::vector<Dt3d::Cell> Dt3d::Star(Vertex V) const {
-    std::vector<Cell> out{mVertexCell[static_cast<std::size_t>(V)]};
-    // Stars are small: a sorted list is its own set of visited cells.
-    std::vector<Cell> stack = out;
+    const Cell first = mVertexCell[static_cast<std::size_t>(V)];
+    // Stars are small: a sorted list is its own set of visited cells. Built
+    // apart: GCC 13 warns (stringop-overflow) on copying one into the other.
+    std::vector<Cell> out(1, first);
+    std::vector<Cell> stack(1, first);
     while (!stack.empty()) {
         const Cell c = stack.back();
         stack.pop_back();
@@ -134341,6 +134343,8 @@ Expansion exp_compress(const Expansion& rE) {
     g[bottom] = q;
     // And up again, dropping the zeros.
     Expansion out;
+    // Also silences GCC 13's stringop-overflow on the growing push_back.
+    out.reserve(rE.size() - bottom);
     for (std::size_t i = bottom + 1; i < rE.size(); ++i) {
         const double sum = g[i] + q;
         const double rest = q - (sum - g[i]);
@@ -152125,14 +152129,16 @@ std::vector<std::int64_t> plc_ranks(const std::vector<Vec3>& rX,
 // --- points and predicates -------------------------------------------------------
 
 TetPlc::Vertex TetPlc::AddVertex(const Vec3& rP, std::int64_t Input) {
-    mPoints.push_back(rP);
+    // By value: a caller may pass one of mPoints, which the push can move.
+    const Vec3 at = rP;
+    mPoints.push_back(at);
     mEdgePointOf.push_back(-1);
     mInputOf.push_back(Input);
     mRank.push_back(-1);
     mSerialOf.push_back(++mNumSerials);
     mVertexCell.push_back(kNone);
     mTouched.push_back(0);
-    for (const double x : rP)
+    for (const double x : at)
         mMagnitude = std::max(mMagnitude, std::fabs(x));
     return static_cast<Vertex>(mPoints.size() - 1);
 }
