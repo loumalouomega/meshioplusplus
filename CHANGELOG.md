@@ -31,7 +31,7 @@ A major release: the C++ ABI moves from 50 to 51. The mesh generators are improv
 - **Fixed:** `remesh(metric="quadric")` could place vertices far off the surface, up to 0.64 of the bounding box diagonal on a cylinder, where a cluster was nearly flat. On the Stanford bunny at 12,000 clusters the share of triangles with an angle under 20 degrees falls from 10.2% to 0.04% ([measured](doc/remesh.md#where-the-quadric-metric-puts-its-vertices)).
 - **Fixed:** `optimize_volume` and `adapt_volume` could store a nearly flat tetrahedron inside out, because they took its orientation from a rounded volume, and gave up on an edge when the first tetrahedron around it was flat.
 - **Fixed:** the Linux wheels of `meshioplusplus-manifold` failed at import (`undefined symbol: __cxa_call_terminate`), which stopped the PyPI release of 22.0.0 as a whole. The libraries that the wheels link were compiled by the build image's GCC 14, because the workflow set `CC` and `CXX` without exporting them, and linked by GCC 13. The five Docker builds of `wheels.yml` now use GCC 13 throughout.
-- **CI:** the full clang-tidy report on `master` passes again: three findings in the EnSight and `.vtpd` code are fixed.
+- **CI:** the full clang-tidy report on `master` passes again: three findings in the EnSight and `.vtpd` code are fixed. The weekly `tet_corpus` run knows three more models on which Netgen crashes or runs out of time, depending on the run.
 
 ## v22.0.0 (2026-12-23)
 
