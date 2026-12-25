@@ -122,11 +122,12 @@ def tetrahedralize(
         ``"netgen"`` (the surface's triangles kept), ``"octree"`` (the
         native backend, the boundary fitted), ``"native"`` (built in as well,
         the surface's triangles kept without Netgen), or another name of
-        :func:`tetrahedralize_backends`: ``"tetgen"`` and ``"gmsh"`` run the
-        installed programs on the surface as separate processes, the surface
-        kept (checked); ``"ftetwild"`` runs fTetWild the same way, its
+        :func:`tetrahedralize_backends`. ``"tetgen"``, ``"gmsh"``, ``"cdt"``
+        and ``"delmesher"`` run the installed programs on the surface as
+        separate processes: the first two keep the surface (checked), the
+        other two are measured. ``"ftetwild"`` runs fTetWild the same way, its
         boundary fitted within its envelope (``boundary_preserved`` false,
-        ``hausdorff_to_surface`` measured); never in WebAssembly.
+        ``hausdorff_to_surface`` measured). No program runs in WebAssembly.
     :param max_size: the largest edge asked of the tetrahedra (0, the
         default, is none: the surface's triangles size the inside).
     :param max_volume: the largest volume asked of a tetrahedron (0 is none);

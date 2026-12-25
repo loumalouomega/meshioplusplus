@@ -1152,3 +1152,28 @@ def test_settings_and_macro_dialogs(qtbot, monkeypatch, tmp_path):
     monkeypatch.setattr(QMessageBox, "exec", lambda self: QMessageBox.Yes)
     window.commands["run"].trigger()
     assert calls == [(call_text("session", "run_macro", str(path)), True)]
+
+
+def test_forms_offer_the_mesh_generators():
+    """The generated forms carry the new operations and every backend."""
+    from meshioplusplus_gui.operations import catalogue, op_spec, pipeline_document
+
+    new = {"adapt_surface", "convex_hull", "delaunay_2d", "delaunay_3d"}
+    assert new <= set(catalogue())
+
+    session = Session()
+    points = np.random.default_rng(0).random((40, 3))
+    session.add(mio.Mesh(points, [("vertex", np.arange(40)[:, None])]), "cloud")
+    session.apply("delaunay_3d")
+    assert session.documents["cloud"].mesh.cells[0].type == "tetra"
+    log = [
+        "session.open('cloud.vtu')",
+        "session.apply('delaunay_3d', alpha=0.5)",
+        "session.save('tets.vtu')",
+    ]
+    assert pipeline_document(log)["Operations"] == [{"Op": "Delaunay3D", "Alpha": 0.5}]
+    backends = op_spec("tetrahedralize").param("backend").choices
+    assert {"native", "tetgen", "gmsh", "cdt", "delmesher"} <= set(backends)
+    assert op_spec("remesh_volume").param("method").choices == ("cut", "stuffing")
+    assert op_spec("isosurface").param("method").choices == ("tetra", "dual")
+    assert all(p.help for p in op_spec("adapt_surface").params)

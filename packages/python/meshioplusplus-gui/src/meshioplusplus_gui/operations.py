@@ -41,11 +41,15 @@ _NOT_OPERATIONS = {
     "apply_operations",
 }
 
+#: Operations whose first parameter is named ``points`` and takes a mesh.
+_POINT_OPERATIONS = {"convex_hull", "delaunay_2d", "delaunay_3d"}
+
 #: Parameters never shown in a form.
 _HIDDEN_PARAMS = {"return_report"}
 
 _PARAM_SPHINX = re.compile(r"^\s*:param\s+(\w+):\s*(.*)$")
 _PARAM_NUMPY = re.compile(r"^\s{0,8}(\w+)\s*:\s*(.*)$")
+_FIELD = re.compile(r"^:(param|returns?|raises|rtype|type)\b")
 _CHOICE = re.compile(r'``"([A-Za-z0-9_+\-.]+)"``')
 
 
@@ -130,7 +134,8 @@ def _param_help(doc: str) -> dict:
                 current = m.group(1)
                 helps[current] = [m.group(2)]
                 continue
-        if stripped.startswith(":") or (not stripped and not in_numpy):
+        # A field ends the text; a wrapped line that opens with a role does not.
+        if _FIELD.match(stripped) or (not stripped and not in_numpy):
             current = None
             continue
         if current is not None and stripped:
@@ -200,7 +205,7 @@ def catalogue() -> dict:
             params = list(inspect.signature(func).parameters)
         except (TypeError, ValueError):
             continue
-        if not params or params[0] != "mesh":
+        if not params or (params[0] != "mesh" and name not in _POINT_OPERATIONS):
             continue
         spec = op_spec(name)
         if spec.formable:
@@ -324,7 +329,9 @@ def pipeline_document(
                 raise ValueError(f"apply without an operation: {line}")
             if kwargs.get("as_new") or kwargs.get("document") or len(args) > 1:
                 raise ValueError(f"a pipeline step works on the one mesh: {line}")
+            # Delaunay2D and Delaunay3D keep their capital D.
             op = _pascal(args[0])
+            op = next((s for s in steps if s.lower() == op.lower()), op)
             if op not in steps:
                 raise ValueError(f"{args[0]!r} is not a pipeline step: {line}")
             step = {"Op": op}

@@ -428,6 +428,7 @@ export class OpsPanel {
                 array,
                 isovalue: Number($<HTMLInputElement>('op-iso-value').value) || 0,
                 component: component === '' ? -1 : Number(component),
+                method: $<HTMLSelectElement>('op-iso-method').value as 'tetra' | 'dual',
             });
         });
     }

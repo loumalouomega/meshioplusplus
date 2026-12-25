@@ -131,6 +131,16 @@ class AcceptanceDock(QDockWidget):
             self.cell_size,
             "Target length for volume cells. Smaller cells increase mesh density.",
         )
+        self.volume_method = QComboBox()
+        self.volume_method.addItem("Cut (default)", "cut")
+        self.volume_method.addItem("Stuffing (bounded angles)", "stuffing")
+        self.volume_method.setAccessibleName("Volume method")
+        parameter(
+            volume,
+            "Method",
+            self.volume_method,
+            "Cut warps a lattice and cuts it at the surface. Stuffing fills the cut cells from fixed stencils, so every dihedral angle stays between 10.7 and 164.8 degrees. Neither keeps sharp edges.",
+        )
         self.volume_button = QPushButton("Remesh the volume at this cell size")
         self.volume_button.clicked.connect(self.remesh_volume)
         options0.addWidget(self.volume_button)
@@ -229,7 +239,9 @@ class AcceptanceDock(QDockWidget):
     def remesh_volume(self):
         """Retetrahedralise the volume at the chosen cell size, then check."""
         try:
-            rep = self.window.session.remesh_volume(self.cell_size.value())
+            rep = self.window.session.remesh_volume(
+                self.cell_size.value(), method=self.volume_method.currentData()
+            )
         except Exception as exc:
             self.status.setText(f"Cannot remesh the volume: {exc}")
             return None

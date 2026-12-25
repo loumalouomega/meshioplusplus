@@ -191,6 +191,59 @@ test('partition attaches a part id to colour by', async ({ page }) => {
     expect((await state(page)).arrays).toContain('partition:part');
 });
 
+/** A 2×2×2 block of hexahedra carrying x as a point field, as legacy VTK. */
+function blockWithField() {
+    const points = [];
+    for (let k = 0; k < 3; k++)
+        for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) points.push(`${i} ${j} ${k}`);
+    const id = (i, j, k) => i + 3 * j + 9 * k;
+    const cells = [];
+    for (let k = 0; k < 2; k++)
+        for (let j = 0; j < 2; j++)
+            for (let i = 0; i < 2; i++) {
+                const low = [id(i, j, k), id(i + 1, j, k), id(i + 1, j + 1, k), id(i, j + 1, k)];
+                cells.push(`8 ${[...low, ...low.map((n) => n + 9)].join(' ')}`);
+            }
+    return [
+        '# vtk DataFile Version 3.0',
+        'block',
+        'ASCII',
+        'DATASET UNSTRUCTURED_GRID',
+        'POINTS 27 double',
+        ...points,
+        'CELLS 8 72',
+        ...cells,
+        'CELL_TYPES 8',
+        ...cells.map(() => '12'),
+        'POINT_DATA 27',
+        'SCALARS height double 1',
+        'LOOKUP_TABLE default',
+        ...points.map((p) => p.split(' ')[0]),
+        '',
+    ].join('\n');
+}
+
+test('the isosurface panel offers dual contouring', async ({ page }) => {
+    // Dual contouring needs volume cells, which no sample with a point field has.
+    await page.goto('./');
+    await expect.poll(() => page.evaluate(() => window.__viewerState.status)).toBe('idle');
+    await page.locator('#file').setInputFiles({
+        name: 'block.vtk',
+        mimeType: 'text/plain',
+        buffer: Buffer.from(blockWithField()),
+    });
+    await expect.poll(() => page.evaluate(() => window.__viewerState.status)).toBe('ready');
+
+    await page.getByText('Isosurface', { exact: true }).click();
+    await page.locator('#op-iso-array').selectOption('height');
+    await page.locator('#op-iso-value').fill('0.5');
+    await page.locator('#op-iso-method').selectOption('dual');
+    await page.locator('#op-iso-apply').click();
+    await expect.poll(() => page.evaluate(() => window.__viewerState.status)).toBe('ready');
+    expect((await state(page)).numCells).toBeGreaterThan(0);
+    await expect(page.locator('.op-chip')).toContainText('isosurface · height = 0.5 · dual');
+});
+
 test('an isosurface replaces the mesh with the level set of a point field', async ({
     page,
 }) => {

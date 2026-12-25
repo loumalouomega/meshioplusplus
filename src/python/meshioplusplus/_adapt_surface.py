@@ -126,6 +126,9 @@ def adapt_surface(
         kept; ``None`` takes the known material names.
     :param collapse: run the collapse pass (and ``split``, ``swap``, ``smooth``
         theirs), for debugging and ablation.
+    :param split: split the edges longer than the sizes allow.
+    :param swap: flip edges where that raises the least angle.
+    :param smooth: move vertices along the surface.
     :param return_report: also return the report: counts before and after, the
         edits, the refusals by guard (``num_rejected_by_*``), the least,
         greatest and mean least angles, ``num_below_min_angle`` and how many of
