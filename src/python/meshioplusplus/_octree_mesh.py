@@ -29,6 +29,8 @@ SKIN_GRADINGS = ("graded", "uniform")
 FILLS = ("all", "inside", "cover")
 #: How a hexahedral output grades.
 HEX_GRADINGS = ("uniform", "graded")
+#: Which neighbours a graded hexahedral octree keeps within one level.
+HEX_BALANCES = ("strong", "weak")
 
 _REPORT_INTS = (
     "max_level",
@@ -67,6 +69,7 @@ _REPORT_INTS = (
     "num_split",
     "num_slivers",
     "num_untangled",
+    "num_hex_retries",
 )
 _REPORT_FLOATS = (
     "root_size",
@@ -147,6 +150,8 @@ def octree_mesh(
     adapt_preserve_boundary: bool = False,
     adapt_boundary_sizing: str = "input",
     adapt_options=None,
+    hex_retries: int = 4,
+    hex_balance: str = "strong",
     return_report: bool = False,
 ):
     """Mesh the inside of a skin on a balanced octree.
@@ -238,6 +243,14 @@ def octree_mesh(
         ``adapt_hgrad``, ``adapt_hausd``, ``adapt_max_iterations``,
         ``adapt_preserve_boundary``, ``adapt_boundary_sizing`` its others); ``adapt_options`` is a dict of
         any of ``adapt_volume``'s keywords, which wins over these.
+    :param hex_retries: hexahedral output: how often to mesh again, on another
+        grid, while a corner's scaled Jacobian stays below 0.2. A uniform grid
+        is shifted by half a cell (at most 7 times); a graded octree is split
+        around the bad hexahedra, below ``min_size`` too. The best mesh is kept;
+        0 never does.
+    :param hex_balance: graded hexahedral output: ``"strong"`` keeps leaves
+        that share a face, an edge or a corner within one level, ``"weak"`` those
+        that share a face, which refines a little less.
     :param return_report: also return the report; with ``post_adapt`` its
         ``"adapt"`` entry is ``adapt_volume``'s report, and its timings gain an
         ``"adapt"`` stage.
@@ -262,7 +275,8 @@ def octree_mesh(
         ``num_overlaps`` pairs of tetrahedra left overlapping,
         ``num_caps_removed`` and ``num_split`` flat caps dropped and repaired by
         a split, ``num_slivers`` flat slivers removed, ``num_untangled``
-        inverted tetrahedra untangled), ``guarantee_applies``, ``num_winding_rechecks``,
+        inverted tetrahedra untangled), ``num_hex_retries`` (the hexahedral
+        meshes made after the first), ``guarantee_applies``, ``num_winding_rechecks``,
         ``num_winding_skipped`` (deep inside a closed skin), ``timings`` (seconds
         per stage) and ``warnings``.
     :raises ValueError: on an option out of range.
@@ -309,6 +323,8 @@ def octree_mesh(
         "cap_flatness": _nonneg("cap_flatness", cap_flatness),
         "crossing_margin": float(crossing_margin),
         "crossing_gap": _nonneg("crossing_gap", crossing_gap),
+        "hex_retries": int(hex_retries),
+        "hex_balance": _choice("hex_balance", hex_balance, HEX_BALANCES),
     }
     if opts["bounds"] is not None and len(opts["bounds"]) != 6:
         raise ValueError(f"{_PREFIX}bounds must have six entries")
@@ -332,7 +348,7 @@ def octree_mesh(
     for name in ("alpha_long", "alpha_short"):
         if not 0.0 < opts[name] < 0.5:
             raise ValueError(f"{_PREFIX}{name} must be in (0, 0.5)")
-    for name in ("fit_iterations", "untangle_iterations"):
+    for name in ("fit_iterations", "untangle_iterations", "hex_retries"):
         if opts[name] < 0:
             raise ValueError(f"{_PREFIX}{name} must be >= 0")
     for name in ("max_cells", "max_tets"):

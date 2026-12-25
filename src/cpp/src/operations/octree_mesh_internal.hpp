@@ -104,6 +104,10 @@ struct OctreeMeshClock {
 /// Log a warning and keep it in the result.
 void octree_mesh_warn(OctreeMeshResult& rResult, const std::string& rMessage);
 
+/// The neighbours the 2:1 rule covers for the output: all of them, but only
+/// those across faces for weakly balanced graded hexahedra.
+OctreeAdjacency octree_mesh_adjacency(const OctreeMeshOptions& rOptions);
+
 /// Flood the winding numbers of a closed skin through the leaves of the
 /// setup's octree it does not cut; a skin that is not closed, a winding
 /// threshold within 0.1 of an integer, or `MESHIOPLUSPLUS_OCTREE_MESH_FLOOD=0`
@@ -157,6 +161,27 @@ struct OctreeMeshTets {
 /// The lattice of the balanced octree, stuffed (or cleaved) to the skin.
 void octree_mesh_stuffed_lattice(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions,
                                  OctreeMeshResult& rResult, OctreeMeshTets& rOut);
+
+/// The material of a winding number @p W: 1 inside the skin, L inside the
+/// (L-1)-th nested shell, at most @p Levels.
+std::int32_t octree_mesh_material(double W, double Threshold, std::int32_t Levels);
+
+/// The point just beside the centroid of a triangle of the skin, a thousandth of
+/// its shortest edge inside the solid (@p Inward 1) or outside it (-1); the
+/// centroid of a triangle without a normal.
+Vec3 octree_mesh_beside(const OctreeMeshSetup& rSetup, std::size_t Triangle, double Inward);
+
+/// Per triangle of the skin its shell under cleaving: the material just inside
+/// it (the winding number a thousandth of its shortest edge inside its
+/// centroid), so 1 is the outer skin and L the interface between the
+/// materials L-1 and L.
+std::vector<std::int32_t> octree_mesh_triangle_shells(const OctreeMeshSetup& rSetup,
+                                                      const OctreeMeshOptions& rOptions,
+                                                      std::int32_t Levels);
+
+/// Per skin point the shell of its triangles (0: no triangle uses it).
+std::vector<std::int32_t> octree_mesh_point_shells(const OctreeMeshSetup& rSetup,
+                                                   const std::vector<std::int32_t>& rTriShell);
 
 /// Snap the tetrahedra's boundary onto the skin's feature corners and chains.
 void octree_mesh_snap_features(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions,

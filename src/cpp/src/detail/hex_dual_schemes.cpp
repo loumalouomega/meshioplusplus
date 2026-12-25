@@ -400,7 +400,8 @@ bool hds_is(const HdsSchemes& rMap, std::int32_t P, std::initializer_list<HexTra
 }
 
 // Whether the vertex at the middle of edge `V`-`W` has cells of two levels
-// around it: a weakly balanced corner, which the ported schemes do not cover.
+// around it: the edge is cut again beyond it, as only a weakly balanced tree
+// allows.
 bool hds_middle_is_cut(const HdsGrid& rG, std::int32_t From, std::int32_t V, std::int32_t W) {
     const std::int32_t e = rG.EdgeId(V, W);
     const HdsPoint mid = rG.EdgeMid(e);
@@ -452,22 +453,24 @@ void hds_mark_concave_vert(const HdsGrid& rG, const std::vector<std::int32_t>& r
         hds_fail("no cell holds the three transition vertices of the concave corner at " +
                  hds_str(rG.Vert(rT[0])));
     std::map<std::int32_t, bool> v2cut;
-    if (!rMap.count(concave) ||
-        hds_is(rMap, concave,
-               {HexTransition::Flat, HexTransition::FlatConvex, HexTransition::VertSide})) {
+    if (!rMap.count(concave) || hds_is(rMap, concave,
+                                       {HexTransition::Flat, HexTransition::FlatConvex,
+                                        HexTransition::VertSide, HexTransition::VertSideWeak})) {
         HdsInfo info;
-        info.mType = HexTransition::VertCenter;
+        std::size_t num_cuts = 0;
         info.mScale = rG.PolyScale(concave);
         for (std::int32_t v : adjs) {
             const bool cut = hds_middle_is_cut(rG, v, conc_vert, v);
-            if (cut)
-                hds_fail("the concave corner at " + hds_str(rG.Vert(conc_vert)) +
-                         " is only weakly balanced");
-            v2cut[v] = false;
+            num_cuts += cut;
+            v2cut[v] = cut;
             int ori = rG.Orientation(conc_vert, rG.EdgeId(conc_vert, v));
             ori = ori > 12 ? ori - 3 : ori;
-            info.mCuts[ori] = false;
+            info.mCuts[ori] = cut;
         }
+        constexpr std::array<HexTransition, 4> centre{
+            HexTransition::VertCenter, HexTransition::VertCenterWeak1,
+            HexTransition::VertCenterWeak2, HexTransition::VertCenterWeak3};
+        info.mType = centre[num_cuts];
         info.mKind = HdsKind::CornS;
         for (std::int32_t t : rT)
             info.mOrientations.push_back(rDir[static_cast<std::size_t>(t)]);
@@ -484,17 +487,21 @@ void hds_mark_concave_vert(const HdsGrid& rG, const std::vector<std::int32_t>& r
     for (std::int32_t p : rG.mP2P[static_cast<std::size_t>(concave)]) {
         const auto it = rMap.find(p);
         if (it == rMap.end() ||
-            (it->second.mKind == HdsKind::CornS && it->second.mType != HexTransition::VertCenter)) {
+            (it->second.mKind == HdsKind::CornS &&
+             !hds_is(rMap, p,
+                     {HexTransition::VertCenter, HexTransition::VertCenterWeak1,
+                      HexTransition::VertCenterWeak2, HexTransition::VertCenterWeak3}))) {
             HdsInfo info;
             bool typed = false;
             for (const auto& kv : v2cut) {
                 if (!rG.PolyHasVert(p, kv.first))
                     continue;
-                for (std::int32_t v : rG.mV2V[static_cast<std::size_t>(kv.first)])
-                    if (rG.PolyHasVert(p, v) && hds_middle_is_cut(rG, kv.first, kv.first, v))
-                        hds_fail("the cell beside the concave corner at " +
-                                 hds_str(rG.Vert(conc_vert)) + " is only weakly balanced");
-                info.mType = HexTransition::VertSide;
+                const auto& around = rG.mV2V[static_cast<std::size_t>(kv.first)];
+                const bool cut =
+                    std::any_of(around.begin(), around.end(), [&, from = kv.first](std::int32_t V) {
+                        return rG.PolyHasVert(p, V) && hds_middle_is_cut(rG, from, from, V);
+                    });
+                info.mType = cut ? HexTransition::VertSideWeak : HexTransition::VertSide;
                 typed = true;
             }
             if (!typed)
@@ -566,12 +573,10 @@ void hds_mark_concave_edge(const HdsGrid& rG, const std::vector<std::int32_t>& r
         for (std::int32_t p : rG.mV2P[static_cast<std::size_t>(v)])
             if (ref <= rG.Label(p))
                 refs.insert(rG.Label(p));
-        if (refs.size() == 2) {
+        if (refs.size() == 2 || refs.size() == 3) {  // 3: a nested transition
             conc = v;
             break;
         }
-        if (refs.size() == 3)
-            hds_fail("the concave edge at " + hds_str(rG.Vert(v)) + " is only weakly balanced");
     }
     if (conc < 0)
         hds_fail("no concave edge vertex between " + hds_str(rG.Vert(rT[0])) + " and " +
@@ -599,11 +604,10 @@ void hds_mark_concave_edge(const HdsGrid& rG, const std::vector<std::int32_t>& r
             hds_fail("the concave edge cell at " + hds_str(rG.Vert(conc)) +
                      " has no edge along it");
         const auto& ev = rG.mEdgeVerts[static_cast<std::size_t>(check)];
-        if (hds_middle_is_cut(rG, conc, ev[0], ev[1]))
-            hds_fail("the concave edge at " + hds_str(rG.Vert(conc)) + " is only weakly balanced");
         concaves.push_back(p);
         HdsInfo info;
-        info.mType = HexTransition::Edge;
+        info.mType = hds_middle_is_cut(rG, conc, ev[0], ev[1]) ? HexTransition::EdgeWeak
+                                                               : HexTransition::Edge;
         info.mScale = rG.PolyScale(p);
         info.mTVerts.push_back(rG.Vert(conc));
         info.mOrientations.push_back(orient);
@@ -620,9 +624,9 @@ void hds_mark_concave_edge(const HdsGrid& rG, const std::vector<std::int32_t>& r
             for (std::int32_t q : rG.mP2P[static_cast<std::size_t>(p)]) {
                 if (rG.PolyHasVert(q, rT[i]))
                     continue;
-                if (hds_is(
-                        rMap, q,
-                        {HexTransition::Edge, HexTransition::VertSide, HexTransition::FlatConvex}))
+                if (hds_is(rMap, q,
+                           {HexTransition::Edge, HexTransition::EdgeWeak, HexTransition::VertSide,
+                            HexTransition::VertSideWeak, HexTransition::FlatConvex}))
                     info.mType = HexTransition::FlatConvex;
             }
             info.mScale = rG.PolyScale(p);
@@ -741,7 +745,7 @@ void hds_cut_flats(const HdsGrid& rG, HdsSchemes& rMap) {
         if (p.mType == HexTransition::Flat && p.mKind == HdsKind::CornS) {
             int sides = 0;
             for (std::int32_t q : rG.mP2P[static_cast<std::size_t>(id)])
-                if (hds_is(rMap, q, {HexTransition::VertSide}))
+                if (hds_is(rMap, q, {HexTransition::VertSide, HexTransition::VertSideWeak}))
                     ++sides;
             if (sides > 2) {
                 rMap.at(id).mType = HexTransition::FlatConvex;
@@ -1192,6 +1196,23 @@ HdsPlaced hds_orient_concave_vert(HdsInfo Info, const HdsPoint& rCentroid) {
     auto& v = s.mVerts;
     std::vector<int>& o = Info.mOrientations;
     std::sort(o.begin(), o.end());
+    if (Info.mType == HexTransition::VertCenterWeak1) {
+        if (Info.Cut(kHdsPlusX)) {
+            hds_rotate(v, 'z', 1);
+            hds_rotate(v, 'y', 1);
+        } else if (Info.Cut(kHdsPlusY)) {
+            hds_rotate(v, 'x', -1);
+            hds_rotate(v, 'y', -1);
+        }
+    } else if (Info.mType == HexTransition::VertCenterWeak2) {
+        if (Info.Cut(kHdsPlusX) && Info.Cut(kHdsPlusY)) {
+            hds_rotate(v, 'x', 1);
+            hds_rotate(v, 'z', 1);
+        } else if (Info.Cut(kHdsPlusY) && Info.Cut(kHdsPlusZ)) {
+            hds_rotate(v, 'x', -1);
+            hds_rotate(v, 'y', -1);
+        }
+    }
     auto is = [&](int A, int B, int C) { return o[0] == A && o[1] == B && o[2] == C; };
     if (is(kHdsPlusX, kHdsPlusY, kHdsMinusZ)) {
         hds_reflect(v, "xy");
@@ -1217,7 +1238,12 @@ HdsPlaced hds_orient_concave_vert(HdsInfo Info, const HdsPoint& rCentroid) {
 HdsPlaced hds_orient_concave_vert_side(HdsInfo Info, const HdsPoint& rCentroid) {
     HdsPlaced s = hds_load(Info.mType, rCentroid, Info.mScale);
     auto& v = s.mVerts;
-    const std::size_t tv = 2;
+    const bool weak = Info.mType == HexTransition::VertSideWeak;
+    const std::size_t tv = weak ? 0 : 2;
+    if (weak) {
+        hds_rotate(v, 'z', 1);
+        hds_rotate(v, 'y', 1);
+    }
     std::vector<int>& o = Info.mOrientations;
     if (o.size() != 3 || Info.mTVerts.empty())
         hds_fail("a cell beside a concave corner has " + std::to_string(Info.mTVerts.size()) +
@@ -1299,10 +1325,15 @@ HdsPlaced hds_orient(const HdsInfo& rInfo, const HdsPoint& rCentroid) {
         case HexTransition::Convex3:
             return hds_orient_convex(rInfo, rCentroid);
         case HexTransition::Edge:
+        case HexTransition::EdgeWeak:
             return hds_orient_concave_edge(rInfo, rCentroid);
         case HexTransition::VertCenter:
+        case HexTransition::VertCenterWeak1:
+        case HexTransition::VertCenterWeak2:
+        case HexTransition::VertCenterWeak3:
             return hds_orient_concave_vert(rInfo, rCentroid);
         case HexTransition::VertSide:
+        case HexTransition::VertSideWeak:
             return hds_orient_concave_vert_side(rInfo, rCentroid);
     }
     hds_fail("an unknown scheme");
@@ -1604,11 +1635,11 @@ HexDualMesh hds_dual(const HdsPrimal& rM, const LinearOctree& rTree) {
 
 }  // namespace
 
-HexDualMesh hex_dual_mesh(const LinearOctree& rTree) {
-    const OctreeAdjacency full = OctreeAdjacency::Full;
+HexDualMesh hex_dual_mesh(const LinearOctree& rTree, OctreeAdjacency Kind) {
     std::string why;
-    if (!linear_octree_check(rTree, &full, &why))
-        hds_fail("the tree is not balanced across faces, edges and corners: " + why);
+    if (!linear_octree_check(rTree, &Kind, &why))
+        hds_fail(std::string("the tree is not balanced across ") +
+                 (Kind == OctreeAdjacency::Full ? "faces, edges and corners: " : "faces: ") + why);
     if (!linear_octree_is_paired(rTree, &why))
         hds_fail("the tree is not paired: " + why);
     const HdsGrid grid = hds_grid(rTree);

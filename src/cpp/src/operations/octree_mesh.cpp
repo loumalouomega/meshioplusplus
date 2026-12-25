@@ -47,6 +47,8 @@
 #include "meshioplusplus/progress.hpp"
 #include "meshioplusplus/parallel.hpp"
 #include "../detail/geometry_utils.hpp"
+#include "../detail/isosurface_stuffing.hpp"
+#include "../detail/union_find.hpp"
 
 namespace meshioplusplus {
 
@@ -93,6 +95,8 @@ void octm_check_options(const OctreeMeshOptions& rO) {
         octm_fail("fit_iterations must not be negative");
     if (rO.mUntangleIterations < 0)
         octm_fail("untangle_iterations must not be negative");
+    if (rO.mHexRetries < 0)
+        octm_fail("hex_retries must not be negative");
     if (rO.mMaxCells < 1 || rO.mMaxTets < 1)
         octm_fail("max_cells and max_tets must be positive");
     if (!finite_nonneg(rO.mZeroVolumeFactor) || !finite_nonneg(rO.mCapFlatness) ||
@@ -108,6 +112,105 @@ void octm_check_options(const OctreeMeshOptions& rO) {
             if (!(std::isfinite(b[k]) && std::isfinite(b[k + 3]) && b[k] < b[k + 3]))
                 octm_fail("bounds must be finite with lo < hi on every axis");
     }
+}
+
+// Without cleaving, take out of the skin the shells the solid holds on both
+// sides (a shell inside another one that faces the same way, and what such a
+// shell holds): they bound nothing, but their features and their triangles would
+// pull the boundary to them. A shell with one triangle that has the outside on a
+// side stays whole, so a cavity does, and so does one of two equal shells.
+void octm_drop_buried_shells(const OctreeMeshOptions& rO, detail::OctreeMeshSetup& rS,
+                             OctreeMeshResult& rResult) {
+    using namespace detail;
+    if (rO.mOutput == OctreeMeshOutput::Castellated ||
+        rO.mConformity == OctreeMeshConformity::Cleaving)
+        return;
+    OctreeSkin& skin = rS.mSkin;
+    const std::size_t nt = skin.mTris.size(), np = skin.mPoints.size();
+    UnionFind<std::int64_t> shells(np);
+    for (const auto& t : skin.mTris) {
+        shells.Unite(t[0], t[1]);
+        shells.Unite(t[0], t[2]);
+    }
+    std::vector<std::size_t> shell(nt);
+    parallel_for_bw(nt, [&](std::size_t t) {
+        std::int64_t at = skin.mTris[t][0];
+        while (shells.Parent(static_cast<std::size_t>(at)) != at)
+            at = shells.Parent(static_cast<std::size_t>(at));
+        shell[t] = static_cast<std::size_t>(at);
+    });
+    if (std::all_of(shell.begin(), shell.end(), [&](std::size_t s) { return s == shell[0]; }))
+        return;
+    // One triangle of each shell first: most have the outside beside it.
+    std::vector<std::uint8_t> buried(np, 1), seen(np, 0);
+    const auto probe = [&](const std::vector<std::size_t>& rOf) {
+        std::vector<Vec3> beside(2 * rOf.size());
+        for (std::size_t k = 0; k < rOf.size(); ++k) {
+            beside[2 * k] = octree_mesh_beside(rS, rOf[k], 1.0);
+            beside[2 * k + 1] = octree_mesh_beside(rS, rOf[k], -1.0);
+        }
+        const std::vector<double> w = fast_windings(rS.mBvh, beside, rO.mWindingBeta);
+        for (std::size_t k = 0; k < w.size(); ++k)
+            if (!(rS.mWindingSign * w[k] > rO.mWindingThreshold))
+                buried[shell[rOf[k / 2]]] = 0;
+    };
+    std::vector<std::size_t> of;
+    for (std::size_t t = 0; t < nt; ++t)
+        if (seen[shell[t]] == 0) {
+            seen[shell[t]] = 1;
+            of.push_back(t);
+        }
+    probe(of);
+    of.clear();
+    for (std::size_t t = 0; t < nt; ++t)
+        if (buried[shell[t]])
+            of.push_back(t);
+    if (of.empty())
+        return;
+    probe(of);
+    // The skin without them, points included.
+    std::vector<std::int64_t> id(np, -1);
+    std::size_t to = 0;
+    for (std::size_t t = 0; t < nt; ++t) {
+        if (buried[shell[t]])
+            continue;
+        for (std::size_t k = 0; k < 3; ++k) {
+            skin.mSoup.mCorners[3 * to + k] = skin.mSoup.mCorners[3 * t + k];
+            id[static_cast<std::size_t>(skin.mTris[t][k])] = 0;
+        }
+        skin.mSoup.mSourceCell[to] = skin.mSoup.mSourceCell[t];
+        skin.mSoup.mVertices[to] = skin.mSoup.mVertices[t];
+        skin.mTris[to++] = skin.mTris[t];
+    }
+    if (to == nt)
+        return;
+    std::size_t left = 0;
+    for (std::size_t p = 0; p < np; ++p) {
+        if (id[p] < 0)
+            continue;
+        id[p] = static_cast<std::int64_t>(left);
+        skin.mPoints[left] = skin.mPoints[p];
+        skin.mSourcePoint[left] = skin.mSourcePoint[p];
+        skin.mNormal[left++] = skin.mNormal[p];
+    }
+    skin.mPoints.resize(left);
+    skin.mSourcePoint.resize(left);
+    skin.mNormal.resize(left);
+    skin.mSoup.mCorners.resize(3 * to);
+    skin.mSoup.mSourceCell.resize(to);
+    skin.mSoup.mVertices.resize(to);
+    skin.mTris.resize(to);
+    for (auto& t : skin.mTris)
+        for (std::int64_t& v : t)
+            v = id[static_cast<std::size_t>(v)];
+    rS.mBvh = build_tri_bvh(skin.mSoup);
+    SurfaceDistanceOptions dopt;
+    dopt.mWatertightCheck = SdfWatertightCheck::Off;
+    rS.mQuery = build_distance_query(skin.mSoup, dopt);
+    octree_mesh_warn(rResult, std::string(kOctreeMeshPrefix) + std::to_string(nt - to) +
+                                  " triangles of the skin lie inside the solid and bound "
+                                  "nothing: they are left out (conformity=\"cleaving\" makes "
+                                  "them an interface)");
 }
 
 // Prepare everything the outputs share, in place (the trees point into the skin).
@@ -139,6 +242,7 @@ void octm_prepare(const Mesh& rMesh, const OctreeMeshOptions& rO, detail::Octree
                                       "the skin is wound inside out (negative volume); its "
                                       "winding numbers are negated");
     }
+    octm_drop_buried_shells(rO, rS, rResult);
     rClock.Lap(rResult, "skin");
 
     // Sizes.
@@ -219,7 +323,8 @@ void octm_prepare(const Mesh& rMesh, const OctreeMeshOptions& rO, detail::Octree
                                 std::move(rS.mOctree.mCand));
     }
     std::vector<std::int64_t> origin;
-    linear_octree_balance(rS.mOctree.mTree, OctreeAdjacency::Full, rO.mMaxCells, &origin);
+    linear_octree_balance(rS.mOctree.mTree, detail::octree_mesh_adjacency(rO), rO.mMaxCells,
+                          &origin);
     octree_adaptive_refresh(rS.mOctree, rS.mFrame, rS.mField.mPrims, origin,
                             std::move(rS.mOctree.mCand));
     rResult.mOrigin = rS.mFrame.mOrigin;
@@ -413,6 +518,10 @@ void octm_report_mesh(const OctreeMeshOptions& rO, OctreeMeshResult& rResult) {
         else if (name == "quality:max_dihedral")
             rResult.mMaxDihedral = summary.mMax;
     }
+    // The bound is a statement about this mesh: never one its own angles belie.
+    if (rResult.mMinDihedral < detail::kStuffLeastDihedral ||
+        rResult.mMaxDihedral > detail::kStuffGreatestDihedral)
+        rResult.mGuaranteeApplies = false;
     if (rResult.mNumTetrahedra > 0 && rResult.mMinDihedral < 5.0)
         detail::octree_mesh_warn(rResult, std::string(detail::kOctreeMeshPrefix) +
                                               "the smallest dihedral angle is " +
@@ -444,6 +553,14 @@ void OctreeMeshClock::Lap(OctreeMeshResult& rResult, const char* pStage) {
 void octree_mesh_warn(OctreeMeshResult& rResult, const std::string& rMessage) {
     log::warn("{}", rMessage);
     rResult.mWarnings.push_back(rMessage);
+}
+
+OctreeAdjacency octree_mesh_adjacency(const OctreeMeshOptions& rOptions) {
+    return rOptions.mOutput == OctreeMeshOutput::Hexa &&
+                   rOptions.mHexGrading == OctreeMeshHexGrading::Graded &&
+                   rOptions.mHexBalance == OctreeMeshHexBalance::Weak
+               ? OctreeAdjacency::Face
+               : OctreeAdjacency::Full;
 }
 
 void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions) {
@@ -699,6 +816,14 @@ OctreeMeshHexGrading octree_mesh_hex_grading_from_name(const std::string& rName)
     if (rName == "graded")
         return OctreeMeshHexGrading::Graded;
     octm_fail("unknown hex_grading '" + rName + "' (expected 'uniform' or 'graded')");
+}
+
+OctreeMeshHexBalance octree_mesh_hex_balance_from_name(const std::string& rName) {
+    if (rName == "strong")
+        return OctreeMeshHexBalance::Strong;
+    if (rName == "weak")
+        return OctreeMeshHexBalance::Weak;
+    octm_fail("unknown hex_balance '" + rName + "' (expected 'strong' or 'weak')");
 }
 
 OctreeMeshFill octree_mesh_fill_from_name(const std::string& rName) {

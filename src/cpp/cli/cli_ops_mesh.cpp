@@ -1203,6 +1203,8 @@ int cmd_octree_mesh(const std::vector<std::string>& rArgs) {
                                           {"cap-flatness", {}, true},
                                           {"crossing-margin", {}, true},
                                           {"crossing-gap", {}, true},
+                                          {"hex-retries", {}, true},
+                                          {"hex-balance", {}, true},
                                           {"post-adapt", {}, false},
                                           {"adapt-hmin", {}, true},
                                           {"adapt-hmax", {}, true},
@@ -1262,6 +1264,8 @@ int cmd_octree_mesh(const std::vector<std::string>& rArgs) {
     o.mCapFlatness = num("cap-flatness", o.mCapFlatness);
     o.mCrossingMargin = num("crossing-margin", o.mCrossingMargin);
     o.mCrossingGap = num("crossing-gap", o.mCrossingGap);
+    o.mHexRetries = integer("hex-retries", o.mHexRetries);
+    o.mHexBalance = mio::octree_mesh_hex_balance_from_name(opt_value(p, "hex-balance", "strong"));
     o.mPostAdapt = has_flag(p, "post-adapt");
     o.mAdapt.mHmin = num("adapt-hmin", o.mAdapt.mHmin);
     o.mAdapt.mHmax = num("adapt-hmax", o.mAdapt.mHmax);
@@ -1328,6 +1332,7 @@ int cmd_octree_mesh(const std::vector<std::string>& rArgs) {
         json.Field("num_split", r.mNumSplit);
         json.Field("num_slivers", r.mNumSlivers);
         json.Field("num_untangled", r.mNumUntangled);
+        json.Field("num_hex_retries", r.mNumHexRetries);
         json.Field("root_size", r.mRootSize);
         json.Field("min_size", r.mMinSize);
         json.Field("max_size", r.mMaxSize);
@@ -1473,7 +1478,9 @@ int cmd_isosurface(const std::vector<std::string>& rArgs) {
                                          {{"array", {}, true},
                                           {"values", {}, true},
                                           {"component", {}, true},
-                                          {"record-parent-ids", {}, false}}}));
+                                          {"record-parent-ids", {}, false},
+                                          {"method", {}, true},
+                                          {"gradient", {}, true}}}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("isosurface requires exactly INFILE and OUTFILE");
     const std::string array = opt_value(p, "array");
@@ -1501,7 +1508,9 @@ int cmd_isosurface(const std::vector<std::string>& rArgs) {
             options.mComponent = c;
     }
     options.mRecordParentIds = has_flag(p, "record-parent-ids");
-    Mesh out = meshioplusplus::isosurface(mesh, options);
+    const meshioplusplus::IsosurfaceMethod method =
+        meshioplusplus::isosurface_method_from_name(opt_value(p, "method", "tetra"));
+    Mesh out = meshioplusplus::isosurface(mesh, options, method, opt_value(p, "gradient"));
 
     write_mesh_cli(p.positionals[1], out, opt_value(p, "output-format"));
     return 0;

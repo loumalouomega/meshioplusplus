@@ -1039,6 +1039,7 @@ def _tetrahedralize_step(mesh, step, entry, warnings):
             max_cells=int(_number(step, "MaxCells", 50_000_000)),
             face_array=_text(step, "FaceArray", "cad:face"),
             post_optimize=_flag(step, "PostOptimize", False),
+            strict_boundary=_flag(step, "StrictBoundary", False),
             return_report=True,
         )
     warnings.extend("Tetrahedralize: " + w for w in report["warnings"])
@@ -1049,6 +1050,8 @@ def _tetrahedralize_step(mesh, step, entry, warnings):
         NumRegions=float(report["num_regions"]),
         NumBoundaryTriangles=float(report["num_boundary_triangles"]),
         BoundaryPreserved=1.0 if report["boundary_preserved"] else 0.0,
+        BoundarySubdivided=1.0 if report["boundary_subdivided"] else 0.0,
+        NumBoundaryPointsAdded=float(report["num_boundary_points_added"]),
         HausdorffToSurface=float(report["hausdorff_to_surface"]),
         MinDihedralDeg=float(report["min_dihedral_deg"]),
         MaxDihedralDeg=float(report["max_dihedral_deg"]),
@@ -2781,9 +2784,37 @@ def _apply_step(mesh, step, steps, warnings):
     elif op == "Delaunay2D":
         from ._hull import delaunay_2d
 
-        mesh, report = delaunay_2d(mesh, return_report=True)
+        mesh, report = delaunay_2d(
+            mesh,
+            max_size=_number(step, "MaxSize", 0.0),
+            min_angle=_number(step, "MinAngle", 0.0),
+            alpha=_number(step, "Alpha", 0.0),
+            constraints=_flag(step, "Constraints", False),
+            max_points=int(_number(step, "MaxPoints", 1000000.0)),
+            return_report=True,
+        )
         entry["NumTriangles"] = float(report["num_triangles"])
         entry["NumDuplicates"] = float(report["num_duplicates"])
+        entry["NumTrimmed"] = float(report["num_trimmed"])
+        entry["NumAdded"] = float(report["num_added"])
+        entry["NumForced"] = float(report["num_forced"])
+        entry["NumUnresolved"] = float(report["num_unresolved"])
+        entry["LeastAngle"] = float(report["least_angle"])
+        entry["LongestEdge"] = float(report["longest_edge"])
+        warnings.extend(f"delaunay_2d: {w}" for w in report["warnings"])
+    elif op == "Delaunay3D":
+        from ._hull import delaunay_3d
+
+        mesh, report = delaunay_3d(
+            mesh, alpha=_number(step, "Alpha", 0.0), return_report=True
+        )
+        entry["NumTetrahedra"] = float(report["num_tetrahedra"])
+        entry["NumDuplicates"] = float(report["num_duplicates"])
+        entry["NumTrimmed"] = float(report["num_trimmed"])
+        entry["NumUnused"] = float(report["num_unused"])
+        entry["NumBoundaryFacets"] = float(report["num_boundary_facets"])
+        entry["Volume"] = float(report["volume"])
+        warnings.extend(f"delaunay_3d: {w}" for w in report["warnings"])
     elif op == "ConvertCoordinates":
         from ._coordinates import convert_coordinates
 
@@ -3004,6 +3035,7 @@ def _apply_step(mesh, step, steps, warnings):
             max_cells=int(_number(step, "MaxCells", 20000000.0)),
             max_tets=int(_number(step, "MaxTets", 20000000.0)),
             warp_fraction=_number(step, "WarpFraction", 0.35),
+            method=_text(step, "Method", "cut"),
             sign=_text(step, "Sign", "pseudonormal"),
             watertight_check=_text(step, "WatertightCheck", "warn"),
             return_report=True,
@@ -3012,11 +3044,10 @@ def _apply_step(mesh, step, steps, warnings):
         entry["NumVerticesWarped"] = float(report["num_vertices_warped"])
         entry["NumTetsRejected"] = float(report["num_tets_rejected"])
         entry["NumNonManifoldEdges"] = float(report["num_non_manifold_edges"])
-        if report["num_non_manifold_edges"] > 0:
-            warnings.append(
-                f"remesh_volume: {report['num_non_manifold_edges']} non-manifold boundary "
-                "edge(s), from warping (see doc/remesh_volume.md)"
-            )
+        entry["NumWarpRefused"] = float(report["num_warp_refused"])
+        entry["MinDihedral"] = float(report["min_dihedral"])
+        entry["MaxDihedral"] = float(report["max_dihedral"])
+        warnings.extend(f"remesh_volume: {w}" for w in report["warnings"])
     elif op == "OptimizeVolume":
         # ODT remeshing: relocate vertices AND flip connectivity (2-3/3-2). The
         # point set is invariant, so point_data/field_data and Point regions
@@ -3031,6 +3062,9 @@ def _apply_step(mesh, step, steps, warnings):
             return_report=True,
             objective=_text(step, "Objective", "worst"),
             max_ring_size=int(_number(step, "MaxRingSize", 7.0)),
+            insert_vertices=_flag(step, "InsertVertices", False),
+            reconnect=_flag(step, "Reconnect", False),
+            improve_below=_number(step, "ImproveBelow", 20.0),
         )
         entry["NumFlips"] = float(report["num_flips"])
         entry["Num23Flips"] = float(report["num_23_flips"])
@@ -3042,6 +3076,8 @@ def _apply_step(mesh, step, steps, warnings):
         entry["NumEdgeRemovals"] = float(report["num_edge_removals"])
         entry["NumMultiFaceRemovals"] = float(report["num_multi_face_removals"])
         entry["NumWorstSmoothed"] = float(report["num_worst_smoothed"])
+        entry["NumInserted"] = float(report["num_inserted"])
+        entry["NumReconnected"] = float(report["num_reconnected"])
         entry["MinDihedralBefore"] = float(report["min_dihedral_before"])
         entry["MinDihedralAfter"] = float(report["min_dihedral_after"])
     elif op == "AdaptVolume":
@@ -3070,6 +3106,9 @@ def _apply_step(mesh, step, steps, warnings):
             swap=_flag(step, "Swap", True),
             smooth=_flag(step, "Smooth", True),
             boundary_sizing=_text(step, "BoundarySizing", "input"),
+            insert_vertices=_flag(step, "InsertVertices", False),
+            reconnect=_flag(step, "Reconnect", False),
+            improve_below=_number(step, "ImproveBelow", 20.0),
             return_report=True,
         )
         for key, name in (
@@ -3081,6 +3120,8 @@ def _apply_step(mesh, step, steps, warnings):
             ("NumSplit", "num_split"),
             ("NumSwapped", "num_swapped"),
             ("NumSmoothed", "num_smoothed"),
+            ("NumInserted", "num_inserted"),
+            ("NumReconnected", "num_reconnected"),
             ("MinDihedralBefore", "min_dihedral_before"),
             ("MinDihedralAfter", "min_dihedral_after"),
             ("MaxDihedralAfter", "max_dihedral_after"),
@@ -3088,6 +3129,51 @@ def _apply_step(mesh, step, steps, warnings):
             ("Iterations", "iterations"),
         ):
             entry[key] = float(report[name])
+    elif op == "AdaptSurface":
+        # Size-field surface remeshing: new points and triangles, data and regions
+        # carried.
+        from ._adapt_surface import adapt_surface
+
+        mesh, report = adapt_surface(
+            mesh,
+            hmin=_number(step, "Hmin", 0.0),
+            hmax=_number(step, "Hmax", 0.0),
+            hgrad=_number(step, "Hgrad", 1.3),
+            hausd=_number(step, "Hausd", 0.0),
+            hausd_relative=_flag(step, "HausdRelative", False),
+            size_array=_text(step, "SizeArray", "") or None,
+            sizing=_text(step, "Sizing", "geometry"),
+            min_angle=_number(step, "MinAngle", 30.0),
+            feature_angle=_number(step, "FeatureAngle", 30.0),
+            corner_angle=_number(step, "CornerAngle", 30.0),
+            max_normal_deviation=_number(step, "MaxNormalDeviation", 30.0),
+            preserve_boundary=_flag(step, "PreserveBoundary", False),
+            preserve_features=_flag(step, "PreserveFeatures", True),
+            max_iterations=int(_number(step, "MaxIterations", 10.0)),
+            collapse=_flag(step, "Collapse", True),
+            split=_flag(step, "Split", True),
+            swap=_flag(step, "Swap", True),
+            smooth=_flag(step, "Smooth", True),
+            material_arrays=_svec(step, "MaterialArrays") or None,
+            return_report=True,
+        )
+        for key, name in (
+            ("NumTrianglesBefore", "num_triangles_before"),
+            ("NumTrianglesAfter", "num_triangles_after"),
+            ("NumPointsBefore", "num_points_before"),
+            ("NumPointsAfter", "num_points_after"),
+            ("NumCollapsed", "num_collapsed"),
+            ("NumSplit", "num_split"),
+            ("NumSwapped", "num_swapped"),
+            ("NumSmoothed", "num_smoothed"),
+            ("MinAngleBefore", "min_angle_before"),
+            ("MinAngleAfter", "min_angle_after"),
+            ("NumBelowMinAngle", "num_below_min_angle"),
+            ("MaxDeviation", "max_deviation"),
+            ("Iterations", "iterations"),
+        ):
+            entry[key] = float(report[name])
+        warnings.extend(f"adapt_surface: {w}" for w in report["warnings"])
     elif op == "Generate":
         # A mesh from parameters; like Voxelize it REPLACES the geometry, and it
         # never reads the incoming mesh, so a document may omit Input when this
@@ -3161,6 +3247,8 @@ def _apply_step(mesh, step, steps, warnings):
             cap_flatness=_number(step, "CapFlatness", 0.01),
             crossing_margin=_number(step, "CrossingMargin", 0.01),
             crossing_gap=_number(step, "CrossingGap", 0.05),
+            hex_retries=int(_number(step, "HexRetries", 4.0)),
+            hex_balance=_text(step, "HexBalance", "strong"),
             post_adapt=_flag(step, "PostAdapt", False),
             adapt_hmin=_number(step, "AdaptHmin", 0.0),
             adapt_hmax=_number(step, "AdaptHmax", 0.0),
@@ -3257,6 +3345,8 @@ def _apply_step(mesh, step, steps, warnings):
             isovalues,
             component=component if component >= 0 else None,
             record_parent_ids=_flag(step, "RecordParentIds", False),
+            method=_text(step, "Method", "tetra"),
+            gradient=_text(step, "Gradient", "") or None,
         )
         entry["ContourCells"] = float(_total_cells(mesh))
         if _total_cells(mesh) == 0:

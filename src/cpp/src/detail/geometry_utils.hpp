@@ -243,6 +243,24 @@ struct GeometryUtils {
     }
 
     /**
+     * @brief The circumcentre of a tetrahedron, and in @p pRadius2 its squared
+     * circumradius. Not finite for a flat one.
+     */
+    static Vec3 TetCircumcentre(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD,
+                                double* pRadius2 = nullptr) {
+        const Vec3 b = vec3_sub(rB, rA), c = vec3_sub(rC, rA), d = vec3_sub(rD, rA);
+        const Vec3 cd = vec3_cross(c, d), db = vec3_cross(d, b), bc = vec3_cross(b, c);
+        const double scale = 0.5 / vec3_dot(b, cd);
+        const Vec3 lifted =
+            vec3_add(vec3_add(vec3_scale(cd, vec3_dot(b, b)), vec3_scale(db, vec3_dot(c, c))),
+                     vec3_scale(bc, vec3_dot(d, d)));
+        const Vec3 step = vec3_scale(lifted, scale);
+        if (pRadius2 != nullptr)
+            *pRadius2 = vec3_dot(step, step);
+        return vec3_add(rA, step);
+    }
+
+    /**
      * @brief The barycentric weights of @p rP, projected onto the plane of triangle
      * `(rA, rB, rC)`: non-negative, summing to 1, those of a point outside clamped. A
      * triangle without area gives everything to its nearest corner.

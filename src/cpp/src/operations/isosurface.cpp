@@ -25,6 +25,7 @@
 
 // System includes
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -40,9 +41,13 @@
 #include "meshioplusplus/detail/region_remap.hpp"
 #include "meshioplusplus/operations/data_common.hpp"
 #include "meshioplusplus/cell_type.hpp"
+#include "meshioplusplus/detail/cell_index.hpp"
+#include "meshioplusplus/detail/face_mesh.hpp"
+#include "meshioplusplus/detail/geometry.hpp"
 #include "meshioplusplus/detail/marching.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/operations/tessellate.hpp"
+#include "../detail/dual_contour.hpp"
 #include "../detail/reference_element.hpp"
 #include "meshioplusplus/parallel.hpp"
 
@@ -273,9 +278,351 @@ Mesh iso_concat_contours(std::vector<IsoContour>& rContours, std::size_t Dim,
     return out;
 }
 
+// --- dual contouring ---------------------------------------------------------
+
+using detail::Vec3;
+
+// What counts as a crease: a direction whose eigenvalue is above this fraction
+// of the largest (detail/quadric_minimiser.hpp). A smooth surface bends the
+// normals of one cell by its size over the radius, whose square is far below.
+constexpr double kIsoDualRank = 0.02;
+
+// The mesh as the dual contourer reads it, shared by every isovalue.
+struct IsoDualInput {
+    detail::GlobalFaces mFaces;
+    std::vector<Vec3> mPoints;
+    std::vector<double> mField;
+    std::vector<Vec3> mGradient;  // per point; empty: fitted to the field
+    std::vector<std::int64_t> mBases;
+};
+
+// A point of a cell as a convex combination of its nodes: the cell is cut into
+// tetrahedra from its centre over the centres and edges of its faces, so the
+// combination is exact for a linear field. Points outside are drawn in.
+std::vector<std::pair<std::int64_t, double>> iso_dual_weights(const IsoDualInput& rIn,
+                                                              std::int64_t Cell, const Vec3& rX) {
+    const auto cell = static_cast<std::size_t>(Cell);
+    std::vector<std::pair<std::int64_t, double>> out;
+    std::vector<std::size_t> faces;
+    for (std::size_t k = 0; k < rIn.mFaces.NumCellFaces(cell); ++k) {
+        const std::int64_t f = rIn.mFaces.CellFaces(cell)[k];
+        faces.push_back(static_cast<std::size_t>((f < 0 ? -f : f) - 1));
+        for (std::size_t i = 0; i < rIn.mFaces.FaceSize(faces.back()); ++i)
+            out.emplace_back(rIn.mFaces.Face(faces.back())[i], 0.0);
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    const auto point = [&](std::int64_t V) -> const Vec3& {
+        return rIn.mPoints[static_cast<std::size_t>(V)];
+    };
+    Vec3 centre{0.0, 0.0, 0.0};
+    for (const auto& r : out)
+        centre = detail::vec3_add(centre, point(r.first));
+    centre = detail::vec3_scale(centre, 1.0 / static_cast<double>(out.size()));
+    // Barycentric coordinates in every tetrahedron; the one X is deepest in.
+    std::array<double, 4> best{1.0, 0.0, 0.0, 0.0};
+    double depth = 0.0;
+    std::size_t face = 0, edge = 0;
+    bool found = false;
+    for (const std::size_t f : faces) {
+        const std::int64_t* v = rIn.mFaces.Face(f);
+        const std::size_t n = rIn.mFaces.FaceSize(f);
+        Vec3 mid{0.0, 0.0, 0.0};
+        for (std::size_t i = 0; i < n; ++i)
+            mid = detail::vec3_add(mid, point(v[i]));
+        mid = detail::vec3_sub(detail::vec3_scale(mid, 1.0 / static_cast<double>(n)), centre);
+        const Vec3 x = detail::vec3_sub(rX, centre);
+        for (std::size_t i = 0; i < n; ++i) {
+            const Vec3 a = detail::vec3_sub(point(v[i]), centre);
+            const Vec3 b = detail::vec3_sub(point(v[(i + 1) % n]), centre);
+            const double whole = detail::triple_product(mid, a, b);
+            if (whole == 0.0)
+                continue;
+            std::array<double, 4> w{0.0, detail::triple_product(x, a, b) / whole,
+                                    detail::triple_product(mid, x, b) / whole,
+                                    detail::triple_product(mid, a, x) / whole};
+            w[0] = 1.0 - w[1] - w[2] - w[3];
+            const double least = std::min({w[0], w[1], w[2], w[3]});
+            if (!found || least > depth) {
+                found = true;
+                depth = least;
+                best = w;
+                face = f;
+                edge = i;
+            }
+        }
+    }
+    double sum = 0.0;
+    for (double& w : best) {
+        w = std::max(w, 0.0);
+        sum += w;
+    }
+    for (double& w : best)
+        w /= sum;
+    const auto add = [&](std::int64_t V, double W) {
+        std::lower_bound(out.begin(), out.end(), V, [](const auto& rP, std::int64_t N) {
+            return rP.first < N;
+        })->second += W;
+    };
+    for (auto& r : out)
+        r.second = best[0] / static_cast<double>(out.size());
+    if (found) {
+        const std::int64_t* v = rIn.mFaces.Face(face);
+        const std::size_t n = rIn.mFaces.FaceSize(face);
+        for (std::size_t i = 0; i < n; ++i)
+            add(v[i], best[1] / static_cast<double>(n));
+        add(v[edge], best[2]);
+        add(v[(edge + 1) % n], best[3]);
+    }
+    return out;
+}
+
+// The way from one point of a cell toward another, as far as the cell reaches:
+// up to the first plane of its faces (each cut into a fan round its centre).
+Vec3 iso_dual_clamp(const IsoDualInput& rIn, std::int64_t Cell, const Vec3& rFrom,
+                    const Vec3& rTo) {
+    const auto cell = static_cast<std::size_t>(Cell);
+    const Vec3 step = detail::vec3_sub(rTo, rFrom);
+    double reach = 1.0;
+    for (std::size_t k = 0; k < rIn.mFaces.NumCellFaces(cell); ++k) {
+        const std::int64_t s = rIn.mFaces.CellFaces(cell)[k];
+        const auto f = static_cast<std::size_t>((s < 0 ? -s : s) - 1);
+        const std::int64_t* v = rIn.mFaces.Face(f);
+        const std::size_t n = rIn.mFaces.FaceSize(f);
+        const auto point = [&](std::size_t I) -> const Vec3& {
+            return rIn.mPoints[static_cast<std::size_t>(v[I % n])];
+        };
+        Vec3 mid{0.0, 0.0, 0.0};
+        for (std::size_t i = 0; i < n; ++i)
+            mid = detail::vec3_add(mid, point(i));
+        mid = detail::vec3_scale(mid, 1.0 / static_cast<double>(n));
+        for (std::size_t i = 0; i < n; ++i) {
+            Vec3 normal = detail::vec3_cross(detail::vec3_sub(point(i), mid),
+                                             detail::vec3_sub(point(i + 1), mid));
+            if (s < 0)
+                normal = detail::vec3_scale(normal, -1.0);
+            const double along = detail::vec3_dot(normal, step);
+            if (along > 0.0)
+                reach = std::min(
+                    reach,
+                    std::max(0.0, detail::vec3_dot(normal, detail::vec3_sub(mid, rFrom)) / along));
+        }
+    }
+    return detail::vec3_add(rFrom, detail::vec3_scale(step, reach));
+}
+
+IsoDualInput iso_dual_prepare(const Mesh& rMesh, const std::string& rArray,
+                              const std::optional<int>& rComponent, const std::string& rGradient) {
+    IsoDualInput in;
+    in.mFaces = detail::build_global_faces(rMesh);
+    if (in.mFaces.NumCells() == 0)
+        throw std::invalid_argument(
+            "meshio++: isosurface: method \"dual\" needs volume cells; use \"tetra\" for a "
+            "surface mesh");
+    if (in.mFaces.mNumNonManifold != 0)
+        throw std::invalid_argument(
+            "meshio++: isosurface: method \"dual\": " + std::to_string(in.mFaces.mNumNonManifold) +
+            " faces are shared by three or more cells");
+    const std::size_t n = rMesh.NumPoints(), dim = rMesh.PointDim();
+    const NDArray& a = rMesh.PointData(rArray);
+    const std::size_t rows = detail::rows(a);
+    const std::size_t comp = rows == 0 ? 0 : a.Size() / rows;
+    if (comp == 0)
+        throw std::invalid_argument("meshio++: isosurface: '" + rArray + "' carries no values");
+    iso_scalarize(a, 0, comp, rComponent);
+    in.mField.resize(n);
+    in.mPoints.resize(n);
+    parallel_for(n, [&](std::size_t i) {
+        in.mField[i] = iso_scalarize(a, i, comp, rComponent);
+        in.mPoints[i] = detail::read_point(rMesh.Points(), dim, static_cast<std::int64_t>(i));
+    });
+    if (!rGradient.empty()) {
+        if (!rMesh.HasPointData(rGradient))
+            throw std::invalid_argument(
+                data_unknown_key_message(rMesh, DataLocation::Point, rGradient));
+        const NDArray& g = rMesh.PointData(rGradient);
+        if (g.Size() != 3 * n)
+            throw std::invalid_argument("meshio++: isosurface: the gradient '" + rGradient +
+                                        "' must have three components per point");
+        in.mGradient.resize(n);
+        parallel_for(n, [&](std::size_t i) {
+            for (std::size_t k = 0; k < 3; ++k)
+                in.mGradient[i][k] = detail::read_double(g, 3 * i + k);
+        });
+    }
+    in.mBases = detail::block_bases(rMesh);
+    return in;
+}
+
+// One contour, laid out as marching_cut lays out a section: triangle and quad
+// blocks, the point data interpolated, the cell data of the parents. Without a
+// face there is no block.
+Mesh iso_dual_cut(const Mesh& rMesh, const IsoDualInput& rIn, double Isovalue, bool RecordParents) {
+    std::vector<double> value(rIn.mField.size());
+    parallel_for(value.size(), [&](std::size_t i) { value[i] = rIn.mField[i] - Isovalue; });
+    const detail::DualContour contour = detail::dual_contour(rIn.mFaces, value);
+    const std::vector<Vec3> at = detail::dual_contour_at_crossings(contour, value, rIn.mPoints);
+    const std::vector<Vec3> normals =
+        rIn.mGradient.empty()
+            ? detail::dual_contour_gradients(contour, rIn.mFaces, rIn.mPoints, value)
+            : detail::dual_contour_at_crossings(contour, value, rIn.mGradient);
+    std::vector<Vec3> points =
+        detail::dual_contour_place(contour, at, normals, kIsoDualRank,
+                                   [&](std::int64_t Cell, const Vec3& rFrom, const Vec3& rTo) {
+                                       return iso_dual_clamp(rIn, Cell, rFrom, rTo);
+                                   });
+    const detail::DualContourFaces faces = detail::dual_contour_faces(contour, points);
+    // A vertex no polygon uses lies in a boundary cell: not part of the surface.
+    std::vector<std::int64_t> id(points.size(), -1);
+    for (const auto& f : faces.mFaces)
+        for (const std::int64_t v : f)
+            if (v >= 0)
+                id[static_cast<std::size_t>(v)] = 0;
+    std::vector<std::size_t> kept;
+    for (std::size_t v = 0; v < id.size(); ++v)
+        if (id[v] == 0) {
+            id[v] = static_cast<std::int64_t>(kept.size());
+            kept.push_back(v);
+        }
+
+    Mesh out;
+    const std::size_t np = kept.size();
+    NDArray xyz = NDArray::Uninit(DType::Float64, {np, std::size_t{3}});
+    parallel_for(np, [&](std::size_t i) {
+        for (std::size_t k = 0; k < 3; ++k)
+            xyz.As<double>()[3 * i + k] = points[kept[i]][k];
+    });
+    out.AssignPoints(std::move(xyz));
+
+    // The data of a vertex, from the nodes of its cell; that of a vertex added
+    // inside a polygon, from the polygon's corners.
+    std::vector<std::vector<std::pair<std::int64_t, double>>> weights(np);
+    parallel_for(np, [&](std::size_t i) {
+        const std::size_t v = kept[i];
+        if (v < contour.NumVertices()) {
+            weights[i] = iso_dual_weights(rIn, contour.mVertexCell[v], points[v]);
+            return;
+        }
+        const auto p = static_cast<std::size_t>(faces.mCentreOf[v - contour.NumVertices()]);
+        const auto lo = static_cast<std::size_t>(contour.mPolygonStart[p]);
+        const auto hi = static_cast<std::size_t>(contour.mPolygonStart[p + 1]);
+        for (std::size_t k = lo; k < hi; ++k) {
+            const auto c = static_cast<std::size_t>(contour.mPolygonVertices[k]);
+            for (auto [node, w] : iso_dual_weights(rIn, contour.mVertexCell[c], points[c]))
+                weights[i].emplace_back(node, w / static_cast<double>(hi - lo));
+        }
+    });
+    for (const std::string& name : rMesh.PointDataNames()) {
+        const NDArray& a = rMesh.PointData(name);
+        const std::size_t rows = detail::rows(a);
+        if (rows == 0)
+            continue;
+        const std::size_t comp = a.Size() / rows;
+        std::vector<std::size_t> shape = a.Shape();
+        shape[0] = np;
+        NDArray to = NDArray::Uninit(DType::Float64, std::move(shape));
+        parallel_for(np, [&](std::size_t i) {
+            for (std::size_t k = 0; k < comp; ++k) {
+                double sum = 0.0;
+                for (const auto& [node, w] : weights[i])
+                    sum += w * detail::read_double(a, static_cast<std::size_t>(node) * comp + k);
+                to.As<double>()[i * comp + k] = sum;
+            }
+        });
+        out.AddPointData(name, std::move(to));
+    }
+
+    // The lowest cell around each crossed edge, in the input's numbering.
+    std::vector<std::int64_t> parent(contour.mCrossings.size(), -1);
+    for (std::size_t p = 0; p < contour.NumPolygons(); ++p) {
+        std::int64_t& r_low = parent[static_cast<std::size_t>(contour.mPolygonCrossing[p])];
+        for (std::int64_t k = contour.mPolygonStart[p]; k < contour.mPolygonStart[p + 1]; ++k) {
+            const std::int64_t c = contour.mVertexCell[static_cast<std::size_t>(
+                contour.mPolygonVertices[static_cast<std::size_t>(k)])];
+            if (r_low < 0 || c < r_low)
+                r_low = c;
+        }
+    }
+    std::vector<std::vector<std::int64_t>> parents;
+    for (const std::size_t corners : {std::size_t{3}, std::size_t{4}}) {
+        std::vector<std::int64_t> conn;
+        std::vector<std::int64_t> from;
+        for (std::size_t f = 0; f < faces.mFaces.size(); ++f) {
+            if ((faces.mFaces[f][3] < 0) != (corners == 3))
+                continue;
+            for (std::size_t k = 0; k < corners; ++k)
+                conn.push_back(id[static_cast<std::size_t>(faces.mFaces[f][k])]);
+            from.push_back(rIn.mFaces.mCellToGlobal[static_cast<std::size_t>(
+                parent[static_cast<std::size_t>(faces.mCrossing[f])])]);
+        }
+        if (from.empty())
+            continue;
+        NDArray block = NDArray::Uninit(DType::Int64, {from.size(), corners});
+        std::copy(conn.begin(), conn.end(), block.As<std::int64_t>());
+        out.AddCellBlock(cell_type_name(corners == 3 ? CellType::Triangle : CellType::Quad),
+                         std::move(block));
+        parents.push_back(std::move(from));
+    }
+    if (parents.empty())
+        return out;
+    for (const std::string& name : rMesh.CellDataNames()) {
+        // The type and row shape of the first volume block stand for all.
+        const std::size_t first =
+            detail::global_to_block_row(rIn.mBases, rIn.mFaces.mCellToGlobal[0]).first;
+        const NDArray& a0 = rMesh.CellData(name, first);
+        const std::size_t rows0 = detail::rows(a0);
+        const std::size_t comp = rows0 == 0 ? 0 : a0.Size() / rows0;
+        const std::size_t row_bytes = comp * dtype_size(a0.Dtype());
+        std::vector<NDArray> blocks;
+        for (const std::vector<std::int64_t>& from : parents) {
+            std::vector<std::size_t> shape = a0.Shape();
+            shape[0] = from.size();
+            NDArray to = NDArray::Uninit(a0.Dtype(), std::move(shape));
+            for (std::size_t i = 0; i < from.size(); ++i) {
+                const auto [b, row] = detail::global_to_block_row(rIn.mBases, from[i]);
+                const NDArray& a = rMesh.CellData(name, b);
+                if (a.Dtype() != a0.Dtype())
+                    throw std::invalid_argument("meshio++: isosurface: the blocks of cell_data '" +
+                                                name + "' differ in type");
+                std::memcpy(to.Data() + i * row_bytes,
+                            a.Data() + static_cast<std::size_t>(row) * row_bytes, row_bytes);
+            }
+            blocks.push_back(std::move(to));
+        }
+        out.AddCellData(name, std::move(blocks));
+    }
+    if (RecordParents) {
+        std::vector<NDArray> blocks;
+        for (const std::vector<std::int64_t>& from : parents) {
+            NDArray to = NDArray::Uninit(DType::Int64, {from.size()});
+            std::copy(from.begin(), from.end(), to.As<std::int64_t>());
+            blocks.push_back(std::move(to));
+        }
+        out.AddCellData("iso:parent_cell", std::move(blocks));
+    }
+    return out;
+}
+
 }  // namespace
 
+IsosurfaceMethod isosurface_method_from_name(const std::string& rName) {
+    if (rName == "tetra")
+        return IsosurfaceMethod::Tetra;
+    if (rName == "dual")
+        return IsosurfaceMethod::Dual;
+    throw std::invalid_argument("meshio++: isosurface: unknown method '" + rName +
+                                "'; use 'tetra' or 'dual'");
+}
+
 Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions) {
+    return isosurface(rMesh, rOptions, IsosurfaceMethod::Tetra);
+}
+
+Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions, IsosurfaceMethod Method,
+                const std::string& rGradient) {
+    if (Method == IsosurfaceMethod::Tetra && !rGradient.empty())
+        throw std::invalid_argument(
+            "meshio++: isosurface: a gradient needs method 'dual'; 'tetra' does not use it");
     if (rOptions.mArrayName.empty())
         throw std::invalid_argument("meshio++: isosurface: an array name is required");
     if (rOptions.mIsovalues.empty())
@@ -320,6 +667,32 @@ Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions) {
             has_high_order = true;
             max_ho_order = std::max(max_ho_order, info.mOrder);
         }
+    }
+
+    if (Method == IsosurfaceMethod::Dual) {
+        if (has_high_order)
+            throw std::invalid_argument(
+                "meshio++: isosurface: method \"dual\" needs linear cells; linearize the mesh "
+                "first (convert_cells) or use \"tetra\"");
+        const IsoDualInput input =
+            iso_dual_prepare(rMesh, rOptions.mArrayName, rOptions.mComponent, rGradient);
+        std::vector<IsoContour> contours;
+        Mesh empty_like;
+        for (std::size_t k = 0; k < isovalues.size(); ++k) {
+            Mesh section = iso_dual_cut(rMesh, input, isovalues[k], rOptions.mRecordParentIds);
+            if (section.NumCellBlocks() != 0)
+                contours.push_back(
+                    IsoContour{std::move(section), isovalues[k], static_cast<std::int64_t>(k)});
+            else
+                empty_like = std::move(section);
+        }
+        detail::warn_regions_dropped(rMesh, "isosurface");
+        if (contours.empty())
+            return empty_like;
+        const NDArray& a = rMesh.PointData(rOptions.mArrayName);
+        const bool exact = rOptions.mComponent.has_value() || a.Size() == rMesh.NumPoints();
+        return iso_concat_contours(contours, 3, exact ? rOptions.mArrayName : std::string(),
+                                   rOptions.mComponent);
     }
 
     Mesh ho_work;

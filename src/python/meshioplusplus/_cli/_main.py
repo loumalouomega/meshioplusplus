@@ -361,6 +361,13 @@ _VERBS = (
         add_args="add_delaunay_args",
     ),
     _Verb(
+        "delaunay-3d",
+        "_hull",
+        "delaunay_3d_cmd",
+        "Delaunay tetrahedra of the points",
+        add_args="add_delaunay_3d_args",
+    ),
+    _Verb(
         "geodesic",
         "_geodesic",
         "geodesic_cmd",
@@ -1018,6 +1025,12 @@ _VERBS = (
         "_adapt_volume",
         "adapt_volume_cmd",
         "Remesh a tetrahedral mesh to a graded size field (collapse, split, swap, smooth)",
+    ),
+    _Verb(
+        "adapt-surface",
+        "_adapt_surface",
+        "adapt_surface_cmd",
+        "Remesh a surface to a graded size field within a distance of it",
     ),
     _Verb(
         "partition",

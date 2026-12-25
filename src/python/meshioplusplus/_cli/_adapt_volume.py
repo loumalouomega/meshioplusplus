@@ -54,6 +54,22 @@ def add_args(parser):
         default="input",
         help="input: keep the boundary's resolution; geometry: size it by curvature",
     )
+    parser.add_argument(
+        "--insert-vertices",
+        action="store_true",
+        help="last, insert vertices in the tets still below --improve-below",
+    )
+    parser.add_argument(
+        "--reconnect",
+        action="store_true",
+        help="last, search small cavities around those tets for better ones",
+    )
+    parser.add_argument(
+        "--improve-below",
+        type=float,
+        default=20.0,
+        help="the least dihedral angle those two work below, degrees (default: 20)",
+    )
     for name in ("collapse", "split", "swap", "smooth"):
         parser.add_argument(f"--no-{name}", action="store_true")
 
@@ -83,6 +99,9 @@ def adapt_volume_cmd(args):
         swap=not args.no_swap,
         smooth=not args.no_smooth,
         boundary_sizing=args.boundary_sizing,
+        insert_vertices=args.insert_vertices,
+        reconnect=args.reconnect,
+        improve_below=args.improve_below,
         return_report=True,
     )
     write(args.outfile, out, file_format=args.output_format)
@@ -104,6 +123,11 @@ def adapt_volume_cmd(args):
         f"swapped {report['num_swapped']}, smoothed {report['num_smoothed']} "
         f"in {report['iterations']} iteration(s)"
     )
+    if args.insert_vertices or args.reconnect:
+        print(
+            f"inserted {report['num_inserted']} vertices, reconnected "
+            f"{report['num_reconnected']} cavities"
+        )
     print(
         f"dihedral [{report['min_dihedral_before']:.2f}, "
         f"{report['max_dihedral_before']:.2f}] -> "

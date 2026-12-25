@@ -78,6 +78,7 @@
 #include "meshioplusplus/operations/remesh.hpp"
 #include "meshioplusplus/operations/remesh_volume.hpp"
 #include "meshioplusplus/operations/optimize_volume.hpp"
+#include "meshioplusplus/operations/adapt_surface.hpp"
 #include "meshioplusplus/operations/adapt_volume.hpp"
 #include "meshioplusplus/operations/conservative_interpolate.hpp"
 #include "meshioplusplus/operations/diff.hpp"
@@ -465,6 +466,7 @@ int cmd_point_normals(const std::vector<std::string>& rArgs);
 int cmd_reconstruct(const std::vector<std::string>& rArgs);
 int cmd_hull(const std::vector<std::string>& rArgs);
 int cmd_delaunay(const std::vector<std::string>& rArgs);
+int cmd_delaunay_3d(const std::vector<std::string>& rArgs);
 int cmd_subdivide_surface(const std::vector<std::string>& rArgs);
 int cmd_convert_units(const std::vector<std::string>& rArgs);
 int cmd_mesh_boolean(const std::vector<std::string>& rArgs);
@@ -543,6 +545,7 @@ int cmd_move(const std::vector<std::string>& rArgs);
 int cmd_remesh(const std::vector<std::string>& rArgs);
 int cmd_remesh_volume(const std::vector<std::string>& rArgs);
 int cmd_adapt_volume(const std::vector<std::string>& rArgs);
+int cmd_adapt_surface(const std::vector<std::string>& rArgs);
 int cmd_optimize_volume(const std::vector<std::string>& rArgs);
 int cmd_smooth(const std::vector<std::string>& rArgs);
 int cmd_interpolate(const std::vector<std::string>& rArgs);

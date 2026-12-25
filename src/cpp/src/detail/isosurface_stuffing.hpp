@@ -24,7 +24,7 @@
 /**
  * @file detail/isosurface_stuffing.hpp
  * @brief Isosurface stuffing of one interface through a tetrahedral mesh, for
- * `octree_mesh`.
+ * `octree_mesh` and `remesh_volume`.
  *
  * Every vertex carries a sign: -1 on the near side of the interface (inside),
  * +1 on the far side, 0 on it. Stuffing (Labelle and Shewchuk 2007) then:
@@ -118,6 +118,26 @@ struct StuffReport {
  */
 StuffReport isosurface_stuff(StuffMesh& rMesh, std::vector<std::int8_t>& rSign,
                              const StuffCut& rCut, const StuffOptions& rOptions);
+
+/// The bounds of Labelle and Shewchuk's Table 1 for the default thresholds,
+/// degrees.
+constexpr double kStuffLeastDihedral = 10.7, kStuffGreatestDihedral = 164.8;
+
+/**
+ * @brief The tetrahedra of one side that lie along the interface and miss the
+ * paper's bound, ascending.
+ *
+ * A tetrahedron whose four vertices were all moved onto the interface (@p rSign
+ * 0) keeps no lattice shape, and the paper's bound does not speak of it. Either
+ * side may take it, so those of @p rTets (one side's tetrahedra) whose angles
+ * miss the bound can go to the other. One that shares two faces with the rest
+ * is a flip of the boundary edge between them, refused where the other edge is
+ * on the boundary already; one inside the rest (three faces or more) stays, so
+ * the boundary of what is left is as manifold as it was.
+ */
+std::vector<std::size_t> stuff_flat_on_surface(
+    const std::vector<Vec3>& rPoints, const std::vector<std::int8_t>& rSign,
+    const std::vector<std::array<std::int64_t, 4>>& rTets);
 
 }  // namespace detail
 }  // namespace meshioplusplus

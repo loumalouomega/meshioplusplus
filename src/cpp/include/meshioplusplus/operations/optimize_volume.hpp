@@ -86,9 +86,9 @@
  *     fell below what it was before the pass is put back, repeatedly, until
  *     every moved vertex's star is at least as good as before;
  *  2. where the worst tet replaced is below 40 degrees: the 2-3 flip;
- *     **edge removal**, the replacement of the k tets around an interior edge (3 <= k <= `mMaxRingSize`) by the best triangulation of
- *     their ring, found by the dynamic program over polygon triangulations
- *     (k = 3 is the 3-2 flip); and **multi-face removal**, its inverse: the
+ *     **edge removal**, the replacement of the k tets around an interior edge (3 <= k <=
+ * `mMaxRingSize`) by the best triangulation of their ring, found by the dynamic program over
+ * polygon triangulations (k = 3 is the 3-2 flip); and **multi-face removal**, its inverse: the
  *     faces sandwiched between two vertices, forming a disc of at most
  *     `mMaxRingSize` boundary vertices, become the tets around a new edge
  *     between them;
@@ -98,6 +98,14 @@
  *     with a backtracking line search that accepts only a rise.
  *
  * So `mMinDihedralAfter >= mMinDihedralBefore` always holds under `Worst`.
+ *
+ * Two more moves are opt-in, for the tets those leave below `mImproveBelow`:
+ * `mInsertVertices` puts a vertex in a bad tet and digs the best cavity around
+ * it (Klingner and Shewchuk 2007), and `mReconnect` searches every
+ * triangulation of a small cavity by branch and bound (Marot and Remacle
+ * 2020). They run after the sweeps, each followed by flips and smoothing, and
+ * keep the same two promises: the least angle never drops and the boundary
+ * does not change.
  *
  * ### Boundary is invariant by construction
  *
@@ -111,8 +119,9 @@
  *
  * ### What survives
  *
- * The **point set is invariant** -- relocation moves points, flips only
- * reconnect them, and no point is ever added or removed -- so `point_data`,
+ * The **point set is invariant** unless `mInsertVertices` is set --
+ * relocation moves points, flips only reconnect them, and no point is ever
+ * removed -- so `point_data`,
  * `field_data` and named **Point** regions carry through unchanged. `cell_data`
  * has no correspondence across a flip (a 2-3 flip replaces two cells with
  * three) and is **dropped with a warning**, as are named Cell and Side
@@ -210,6 +219,19 @@ struct OptimizeVolumeOptions {
     /// `Worst` only: the largest ring an edge removal or a multi-face removal
     /// acts on, at least 3 (since ABI 37).
     std::int32_t mMaxRingSize = 7;
+
+    /// `Worst` only: after the sweeps, insert vertices in the tets left below
+    /// `mImproveBelow` where that raises the least angle (since ABI 51). The
+    /// output then has more points than the input, so it is off by default.
+    bool mInsertVertices = false;
+
+    /// `Worst` only: after the sweeps, search small cavities around the tets
+    /// left below `mImproveBelow` for a better connectivity (since ABI 51).
+    bool mReconnect = false;
+
+    /// The least dihedral angle, in degrees, below which `mInsertVertices` and
+    /// `mReconnect` try a tet (since ABI 51).
+    double mImproveBelow = 20.0;
 };
 
 /// The result of `optimize_volume`: the improved mesh plus what the run did.
@@ -255,6 +277,12 @@ struct OptimizeVolumeResult {
     /// The least dihedral angle over the output tets, in degrees; never below
     /// `mMinDihedralBefore` under `Worst` (since ABI 37).
     double mMinDihedralAfter = 0.0;
+
+    /// Vertices inserted (`mInsertVertices`), after the input's in the output
+    /// (since ABI 51).
+    std::int64_t mNumInserted = 0;
+    /// Cavities reconnected (`mReconnect`, since ABI 51).
+    std::int64_t mNumReconnected = 0;
 };
 
 /**

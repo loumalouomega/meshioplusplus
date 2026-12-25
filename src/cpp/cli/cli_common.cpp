@@ -228,6 +228,8 @@ void cli_adapt_volume_json(meshioplusplus::cli::JsonOut& rJson,
     rJson.Field("num_ridge_vertices", rR.mNumRidgeVertices);
     rJson.Field("num_chains", rR.mNumChains);
     rJson.Field("num_patches", rR.mNumPatches);
+    rJson.Field("num_inserted", rR.mNumInserted);
+    rJson.Field("num_reconnected", rR.mNumReconnected);
     rJson.Field("iterations", rR.mIterations);
     rJson.Field("min_dihedral_before", rR.mMinDihedralBefore);
     rJson.Field("min_dihedral_after", rR.mMinDihedralAfter);

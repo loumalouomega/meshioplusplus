@@ -47,7 +47,8 @@ namespace d = meshioplusplus::detail;
 // units of the forest's extent) passes `Refine` split, `Rounds` times.
 inline d::LinearOctree hds_tree(const std::array<std::int64_t, 3>& rRoots, std::int32_t MaxLevel,
                                 int Rounds,
-                                const std::function<bool(double, double, double)>& rRefine) {
+                                const std::function<bool(double, double, double)>& rRefine,
+                                d::OctreeAdjacency Kind = d::OctreeAdjacency::Full) {
     d::LinearOctree t = d::linear_octree_roots(rRoots, MaxLevel);
     std::vector<std::uint8_t> all(t.Size(), 1);
     d::linear_octree_split(t, all, 0);
@@ -62,9 +63,9 @@ inline d::LinearOctree hds_tree(const std::array<std::int64_t, 3>& rRoots, std::
                         (static_cast<double>(lo[2]) + 0.5 * s) / static_cast<double>(t.Extent(2)));
         }
         d::linear_octree_split(t, mark, 0);
-        d::linear_octree_pair(t, d::OctreeAdjacency::Full, 0);
+        d::linear_octree_pair(t, Kind, 0);
     }
-    d::linear_octree_pair(t, d::OctreeAdjacency::Full, 0);
+    d::linear_octree_pair(t, Kind, 0);
     return t;
 }
 
@@ -87,8 +88,9 @@ inline double hds_volume(const std::vector<d::Vec3>& rP, const std::array<std::i
 
 // The dual of the tree, checked: one hexahedron per interior vertex, every one
 // of positive volume and a conforming, manifold mesh.
-inline d::HexDualMesh hds_check(const d::LinearOctree& rT) {
-    const d::HexDualMesh dual = d::hex_dual_mesh(rT);
+inline d::HexDualMesh hds_check(const d::LinearOctree& rT,
+                                d::OctreeAdjacency Kind = d::OctreeAdjacency::Full) {
+    const d::HexDualMesh dual = d::hex_dual_mesh(rT, Kind);
     EXPECT_FALSE(dual.mHexes.empty());
     for (const auto& h : dual.mHexes)
         EXPECT_GT(hds_volume(dual.mPoints, h), 0.0);

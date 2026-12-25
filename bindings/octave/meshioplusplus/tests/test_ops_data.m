@@ -529,6 +529,11 @@ function t_remesh_volume()
     assert(res.num_tets > 0);
     expect_equal(res.num_vertices_warped, 0);
 
+    s = mio.remesh_volume(cube, 'cell_size', 0.4, 'method', 'stuffing', ...
+        'watertight_check', 'off');
+    expect_equal(s.num_non_manifold_edges, 0);
+    assert(s.min_dihedral > 10.7);
+
     % Neither resolution nor cell_size given is rejected by name.
     expect_error(@() mio.remesh_volume(cube));
 end

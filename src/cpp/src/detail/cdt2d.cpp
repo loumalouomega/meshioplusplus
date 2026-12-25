@@ -1106,6 +1106,7 @@ private:
     std::vector<std::array<bool, 2>> mCluster;
     std::priority_queue<Cdt2dBad, std::vector<Cdt2dBad>, Cdt2dBadOrder> mBad;
     std::set<std::array<std::int64_t, 2>> mEncroached;
+    std::set<std::array<std::int64_t, 2>> mLong;  ///< subsegments over mMaxSegment
     std::set<Cdt2dSplitRequest> mRequests;
     std::map<Tri, std::int64_t> mDeclined;  ///< left by the terminator, with the apex
     /// Corner lopping (Pav and Walkington 2005): the balls' radii by corner,
@@ -1934,12 +1935,28 @@ Cdt2dRefineReport Cdt2dRefiner::Run() {
         SetUpBalls();
     for (const auto& r_s : mInput)
         CheckSubsegment(r_s[0], r_s[1]);
+    const auto check_length = [&](std::int64_t A, std::int64_t B) {
+        if (mO.mMaxSegment > 0.0 && mO.mSplitSegments && cdt2d_length(P(A), P(B)) > mO.mMaxSegment)
+            mLong.insert({std::min(A, B), std::max(A, B)});
+    };
+    for (const auto& r_s : mInput)
+        check_length(r_s[0], r_s[1]);
     for (std::size_t t = 0; t < mC.mTris.size(); ++t)
         PushTriangle(static_cast<std::int64_t>(t));
     while (true) {
         if (mBudget <= 0) {
             mRep.mBudgetReached = true;
             break;
+        }
+        if (!mLong.empty()) {
+            const auto s = *mLong.begin();
+            mLong.erase(mLong.begin());
+            const std::int64_t v = mC.NumVertices();
+            if (SplitOrAsk(s[0], s[1])) {
+                check_length(s[0], v);
+                check_length(v, s[1]);
+            }
+            continue;
         }
         // Corner lopping's rules in their priority: a vertex inside a ball,
         // an encroached subsegment, a bad triangle.

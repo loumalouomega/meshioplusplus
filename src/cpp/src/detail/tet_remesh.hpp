@@ -90,11 +90,14 @@ struct TetRidgeChain {
     std::int64_t mFront = -1;  ///< the corner it starts at
     std::int64_t mBack = -1;   ///< the corner it ends at
     std::vector<Vec3> mPoints;
-    std::vector<double> mArc;  ///< cumulative length at each point
+    std::vector<double> mArc;             ///< cumulative length at each point
+    std::vector<std::int64_t> mVertices;  ///< the input vertex at each point
 
     double Length() const { return mArc.empty() ? 0.0 : mArc.back(); }
     /// The point at arc length @p S, clamped to the chain.
     Vec3 Eval(double S) const;
+    /// The arc length of the end @p V (the end nearer @p Near on a closed chain).
+    double EndParam(std::int64_t V, double Near) const;
     /// The arc length of the point of the chain nearest @p rP.
     double Project(const Vec3& rP) const;
 };

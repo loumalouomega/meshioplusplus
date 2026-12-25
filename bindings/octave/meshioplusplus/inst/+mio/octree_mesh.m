@@ -67,6 +67,9 @@ function r = octree_mesh(mesh, varargin)
 %                            fraction in [0, 0.5) (0.01)
 %     'crossing_gap'         ... and come this close, relative to the
 %                            shorter edge (0.05)
+%     'hex_retries'          hex output: other grids tried when a hexahedron's
+%                            scaled Jacobian is under 0.2 (4)
+%     'hex_balance'          graded hex output: 'strong' (default) or 'weak'
 %   R is a struct: mesh, the report fields of mio_octree_mesh_report (output
 %   as its name, guarantee_applies as a logical, origin and root_cells as
 %   1 x 3 rows, every count as a double), leaves_per_level (an n x 1 column
@@ -81,7 +84,8 @@ function r = octree_mesh(mesh, varargin)
         'fit_iterations', 'dihedral_floor_guard', 'fill', 'keep_outside', ...
         'attach_distance', 'attach_quality', 'pillow', 'hex_grading', ...
         'untangle_iterations', 'max_cells', 'max_tets', 'volume_fix', ...
-        'zero_volume_factor', 'cap_flatness', 'crossing_margin', 'crossing_gap'};
+        'zero_volume_factor', 'cap_flatness', 'crossing_margin', 'crossing_gap', ...
+        'hex_retries', 'hex_balance'};
     spec = cell(1, 2 * numel(names));
     spec(1:2:end) = names;
     spec(2:2:end) = {[]};
@@ -104,7 +108,8 @@ function r = octree_mesh(mesh, varargin)
         flag(o.attach_quality), flag(o.pillow), ...
         code(o.hex_grading, {'uniform', 'graded'}, 'hex grading'), ...
         flag(o.volume_fix), num(o.zero_volume_factor), num(o.cap_flatness), ...
-        num(o.crossing_margin), num(o.crossing_gap));
+        num(o.crossing_margin), num(o.crossing_gap), num(o.hex_retries), ...
+        code(o.hex_balance, {'strong', 'weak'}, 'hex balance'));
     % One newline-separated string from the C side, one cellstr entry per
     % warning here.
     if isempty(r.warnings)

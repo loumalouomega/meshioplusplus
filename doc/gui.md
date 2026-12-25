@@ -702,7 +702,7 @@ Window → Geometry → Section drawing cuts the active document's surface cells
 
 Window → Mesh → Size field edits point and line size sources (size, radius, growth) with a background size and evaluates them at the active document's nodes, reporting the size range, the worst gradation across edges (above 1.5 is flagged) and a rough cell count. Optionally the sizes are stored as the point data `size_field`; that is an undoable edit.
 
-Window → Mesh → Acceptance checks the active document's per-cell quality metrics against criteria (metric, comparison, limit, allowed violating fraction). Each row shows pass or FAIL with the violating count and fraction, and "Select violating cells" puts them in the working selection.
+Window → Mesh → Acceptance checks the active document's per-cell quality metrics against criteria (metric, comparison, limit, allowed violating fraction). Each row shows pass or FAIL with the violating count and fraction, and "Select violating cells" puts them in the working selection. Its **Remesh the volume** button takes a method: the cut (the default) or [stuffing](remesh_volume.md), whose dihedral angles are bounded (`session.remesh_volume(0.1, method="stuffing")`).
 
 Window → Geometry → Shared topology merges nodes of the open documents within a tolerance, then reports the faces each pair of documents has in common and each document's outer faces. Faces are compared by their merged node set.
 

@@ -100,6 +100,8 @@ export type OpSpec =
           array: string;
           isovalue: number;
           component: number;
+          /** `dual` places one vertex in each crossed cell (dual contouring). */
+          method: 'tetra' | 'dual';
       }
     | {
           /**
@@ -400,7 +402,7 @@ export const OP_DEFAULTS: { [K in OpName]: Extract<OpSpec, { op: K }> } = {
         normal: [0, 0, 1],
         mode: 'all',
     },
-    isosurface: { op: 'isosurface', array: '', isovalue: 0, component: -1 },
+    isosurface: { op: 'isosurface', array: '', isovalue: 0, component: -1, method: 'tetra' },
     gradient: {
         op: 'gradient',
         array: '',
@@ -446,7 +448,9 @@ export function describeOp(spec: OpSpec): string {
             return `section · ${sign}${name}`;
         }
         case 'isosurface':
-            return `isosurface · ${spec.array} = ${spec.isovalue}`;
+            return `isosurface · ${spec.array} = ${spec.isovalue}${
+                spec.method === 'dual' ? ' · dual' : ''
+            }`;
         case 'gradient':
             return `${spec.operator} · ${spec.array}`;
         case 'voxelize':

@@ -339,6 +339,7 @@ void mio_optimize_volume_opts_init(mio_optimize_volume_opts* opts) {
     opts->min_improvement = 1e-6;
     opts->objective = MIO_OPTIMIZE_VOLUME_WORST;
     opts->max_ring_size = 7;
+    opts->improve_below = 20.0;
 }
 
 mio_mesh* mio_optimize_volume_ex(const mio_mesh* mesh, const mio_optimize_volume_opts* opts,
@@ -360,6 +361,9 @@ mio_mesh* mio_optimize_volume_ex(const mio_mesh* mesh, const mio_optimize_volume
         options.mMinImprovement = o.min_improvement;
         options.mObjective = static_cast<meshioplusplus::OptimizeVolumeObjective>(o.objective);
         options.mMaxRingSize = o.max_ring_size;
+        options.mInsertVertices = o.insert_vertices != 0;
+        options.mReconnect = o.reconnect != 0;
+        options.mImproveBelow = o.improve_below;
         meshioplusplus::OptimizeVolumeResult r =
             meshioplusplus::optimize_volume(mesh->mMesh, options);
         if (report) {
@@ -371,6 +375,8 @@ mio_mesh* mio_optimize_volume_ex(const mio_mesh* mesh, const mio_optimize_volume
             report->num_multi_face_removals = r.mNumMultiFaceRemovals;
             report->num_vertices_moved = r.mNumVerticesMoved;
             report->num_worst_smoothed = r.mNumWorstSmoothed;
+            report->num_inserted = r.mNumInserted;
+            report->num_reconnected = r.mNumReconnected;
             report->num_tets = r.mNumTets;
             report->min_quality_before = r.mMinQualityBefore;
             report->min_quality_after = r.mMinQualityAfter;
@@ -386,7 +392,8 @@ static_assert(sizeof(mio_adapt_volume_opts) == 216,
 static_assert(offsetof(mio_adapt_volume_opts, size_array) == 72 &&
                   offsetof(mio_adapt_volume_opts, hausd_relative) == 112 &&
                   offsetof(mio_adapt_volume_opts, boundary_sizing) == 152 &&
-                  offsetof(mio_adapt_volume_opts, reserved) == 160,
+                  offsetof(mio_adapt_volume_opts, insert_vertices) == 160 &&
+                  offsetof(mio_adapt_volume_opts, reserved) == 176,
               "mio_adapt_volume_opts layout changed");
 static_assert(sizeof(mio_adapt_volume_report) == 320,
               "mio_adapt_volume_report grew outside its reserved tail");
@@ -410,6 +417,7 @@ void mio_adapt_volume_opts_init(mio_adapt_volume_opts* opts) {
     opts->max_normal_deviation = d.mMaxNormalDeviation;
     opts->quality_min = d.mQualityMin;
     opts->target_min_dihedral = d.mTargetMinDihedral;
+    opts->improve_below = d.mImproveBelow;
     opts->preserve_features = 1;
     opts->quality_metric = MIO_ADAPT_VOLUME_MIN_DIHEDRAL;
     opts->max_iterations = d.mMaxIterations;
@@ -450,6 +458,9 @@ meshioplusplus::AdaptVolumeOptions capi_adapt_volume_options(const mio_mesh* pMe
     options.mQualityMin = o.quality_min;
     options.mMaxIterations = o.max_iterations;
     options.mTargetMinDihedral = o.target_min_dihedral;
+    options.mInsertVertices = o.insert_vertices != 0;
+    options.mReconnect = o.reconnect != 0;
+    options.mImproveBelow = o.improve_below;
     if (!pMesh && o.frozen && o.num_frozen > 0)
         throw std::invalid_argument(
             "meshio++: octree_mesh: adapt.frozen names points of a mesh that does not exist yet");
@@ -505,6 +516,8 @@ void capi_adapt_volume_report(const meshioplusplus::AdaptVolumeResult& rR,
     rOut.hausd = rR.mHausd;
     rOut.volume_before = rR.mVolumeBefore;
     rOut.volume_after = rR.mVolumeAfter;
+    rOut.num_inserted = rR.mNumInserted;
+    rOut.num_reconnected = rR.mNumReconnected;
 }
 
 }  // namespace meshioplusplus::capi
@@ -519,6 +532,116 @@ mio_mesh* mio_adapt_volume(const mio_mesh* mesh, const mio_adapt_volume_opts* op
         meshioplusplus::AdaptVolumeResult r = meshioplusplus::adapt_volume(mesh->mMesh, options);
         if (report)
             capi_adapt_volume_report(r, *report);
+        return new mio_mesh{std::move(r.mMesh)};
+    });
+}
+
+static_assert(sizeof(mio_adapt_surface_opts) == 208 &&
+                  offsetof(mio_adapt_surface_opts, size_array) == 64 &&
+                  offsetof(mio_adapt_surface_opts, sizing) == 104 &&
+                  offsetof(mio_adapt_surface_opts, reserved) == 144,
+              "mio_adapt_surface_opts layout changed");
+static_assert(sizeof(mio_adapt_surface_report) == 352 &&
+                  offsetof(mio_adapt_surface_report, min_angle_before) == 184 &&
+                  offsetof(mio_adapt_surface_report, reserved) == 280,
+              "mio_adapt_surface_report layout changed");
+static_assert(static_cast<int>(meshioplusplus::AdaptSurfaceSizing::Input) ==
+                  MIO_ADAPT_SURFACE_SIZING_INPUT,
+              "mio_adapt_surface_sizing must match AdaptSurfaceSizing");
+
+void mio_adapt_surface_opts_init(mio_adapt_surface_opts* opts) {
+    if (!opts)
+        return;
+    *opts = mio_adapt_surface_opts{};
+    const meshioplusplus::AdaptSurfaceOptions d;
+    opts->hmin = d.mHmin;
+    opts->hmax = d.mHmax;
+    opts->hgrad = d.mHgrad;
+    opts->hausd = d.mHausd;
+    opts->min_angle = d.mMinAngle;
+    opts->feature_angle = d.mFeatureAngle;
+    opts->corner_angle = d.mCornerAngle;
+    opts->max_normal_deviation = d.mMaxNormalDeviation;
+    opts->sizing = static_cast<std::int32_t>(d.mSizing);
+    opts->preserve_features = 1;
+    opts->max_iterations = d.mMaxIterations;
+    opts->collapse = 1;
+    opts->split = 1;
+    opts->swap = 1;
+    opts->smooth = 1;
+}
+
+mio_mesh* mio_adapt_surface(const mio_mesh* mesh, const mio_adapt_surface_opts* opts,
+                            mio_adapt_surface_report* report) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        capi_require(mesh, "meshio++: mesh is NULL");
+        mio_adapt_surface_opts defaults;
+        mio_adapt_surface_opts_init(&defaults);
+        const mio_adapt_surface_opts& o = opts ? *opts : defaults;
+        meshioplusplus::AdaptSurfaceOptions options;
+        options.mHmin = o.hmin;
+        options.mHmax = o.hmax;
+        options.mHgrad = o.hgrad;
+        options.mHausd = o.hausd;
+        options.mMinAngle = o.min_angle;
+        options.mFeatureAngle = o.feature_angle;
+        options.mCornerAngle = o.corner_angle;
+        options.mMaxNormalDeviation = o.max_normal_deviation;
+        options.mHausdRelative = o.hausd_relative != 0;
+        if (o.size_array)
+            options.mSizeArray = o.size_array;
+        options.mSizing = capi_checked_enum<meshioplusplus::AdaptSurfaceSizing>(
+            o.sizing, MIO_ADAPT_SURFACE_SIZING_INPUT, "adapt_surface", "sizing");
+        options.mPreserveBoundary = o.preserve_boundary != 0;
+        options.mPreserveFeatures = o.preserve_features != 0;
+        options.mMaxIterations = o.max_iterations;
+        options.mFrozen = capi_frozen_mask(mesh, o.frozen, o.num_frozen, "adapt_surface");
+        for (int64_t i = 0; i < o.num_material_arrays && o.material_arrays; ++i)
+            if (o.material_arrays[i])
+                options.mMaterialArrays.emplace_back(o.material_arrays[i]);
+        options.mEnableCollapse = o.collapse != 0;
+        options.mEnableSplit = o.split != 0;
+        options.mEnableSwap = o.swap != 0;
+        options.mEnableSmooth = o.smooth != 0;
+        meshioplusplus::AdaptSurfaceResult r = meshioplusplus::adapt_surface(mesh->mMesh, options);
+        if (report) {
+            *report = mio_adapt_surface_report{};
+            report->num_triangles_before = r.mNumTrianglesBefore;
+            report->num_triangles_after = r.mNumTrianglesAfter;
+            report->num_points_before = r.mNumPointsBefore;
+            report->num_points_after = r.mNumPointsAfter;
+            report->num_collapsed = r.mNumCollapsed;
+            report->num_split = r.mNumSplit;
+            report->num_swapped = r.mNumSwapped;
+            report->num_smoothed = r.mNumSmoothed;
+            report->num_rejected_by_link = r.mNumRejectedByLink;
+            report->num_rejected_by_inversion = r.mNumRejectedByInversion;
+            report->num_rejected_by_quality = r.mNumRejectedByQuality;
+            report->num_rejected_by_length = r.mNumRejectedByLength;
+            report->num_rejected_by_class = r.mNumRejectedByClass;
+            report->num_rejected_by_hausdorff = r.mNumRejectedByHausdorff;
+            report->num_rejected_by_normal = r.mNumRejectedByNormal;
+            report->num_below_min_angle = r.mNumBelowMinAngle;
+            report->num_below_at_sharp_corners = r.mNumBelowAtSharpCorners;
+            report->num_corners = r.mNumCorners;
+            report->num_ridge_vertices = r.mNumRidgeVertices;
+            report->num_chains = r.mNumChains;
+            report->num_patches = r.mNumPatches;
+            report->iterations = r.mIterations;
+            report->min_angle_before = r.mMinAngleBefore;
+            report->min_angle_after = r.mMinAngleAfter;
+            report->max_angle_before = r.mMaxAngleBefore;
+            report->max_angle_after = r.mMaxAngleAfter;
+            report->mean_min_angle_before = r.mMeanMinAngleBefore;
+            report->mean_min_angle_after = r.mMeanMinAngleAfter;
+            report->max_deviation = r.mMaxDeviation;
+            report->hmin = r.mHmin;
+            report->hmax = r.mHmax;
+            report->hausd = r.mHausd;
+            report->area_before = r.mAreaBefore;
+            report->area_after = r.mAreaAfter;
+            report->num_warnings = static_cast<std::int64_t>(r.mWarnings.size());
+        }
         return new mio_mesh{std::move(r.mMesh)};
     });
 }

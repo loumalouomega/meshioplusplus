@@ -1,0 +1,421 @@
+//  ██████   ██████ ██████████  █████████  █████   █████ █████    ███████
+// ░░██████ ██████ ░░███░░░░░█ ███░░░░░███░░███   ░░███ ░░███   ███░░░░░███      ███         ███
+//  ░███░█████░███  ░███  █ ░ ░███    ░░░  ░███    ░███  ░███  ███     ░░███    ░███        ░███
+//  ░███░░███ ░███  ░██████   ░░█████████  ░███████████  ░███ ░███      ░███ ███████████ ███████████
+//  ░███ ░░░  ░███  ░███░░█    ░░░░░░░░███ ░███░░░░░███  ░███ ░███      ░███░░░░░███░░░ ░░░░░███░░░
+//  ░███      ░███  ░███ ░   █ ███    ░███ ░███    ░███  ░███ ░░███     ███     ░███        ░███
+//  █████     █████ ██████████░░█████████  █████   █████ █████ ░░░███████░      ░░░         ░░░
+// ░░░░░     ░░░░░ ░░░░░░░░░░  ░░░░░░░░░  ░░░░░   ░░░░░ ░░░░░    ░░░░░░░
+//
+//
+//  License:         MIT License
+//                   SPDX-License-Identifier: MIT
+//                   meshio++ default license: LICENSE
+//
+//  Main authors:    Vicente Mataix Ferrandiz
+//
+//
+
+// The native tetrahedral mesher; see the header.
+
+// Project includes (private, not installed)
+#include "tet_native.hpp"
+#include "fem_kernels.hpp"
+
+// System includes
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <map>
+#include <numbers>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+// Project includes
+#include "meshioplusplus/detail/value_io.hpp"
+#include "meshioplusplus/mesh.hpp"
+#include "meshioplusplus/operations/find_intersections.hpp"
+#include "meshioplusplus/operations/optimize_volume.hpp"
+#include "meshioplusplus/progress.hpp"
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+// How far a point put in stays from the surface and the other points, in units
+// of the size asked for there.
+constexpr double kTetNativeClearance = 0.6;
+
+// How often it is tried to have no point left on the surface, and how often
+// before giving up on flips when no try gave a mesh at all.
+constexpr int kTetNativeAttempts = 8;
+constexpr int kTetNativeUnfound = 3;
+// Of the 300 models of the plan's gate, those with more points left than this and
+// no mesh never came to one; the others had 44 at most.
+constexpr std::int64_t kTetNativeHopeless = 100;
+
+// The sweeps of `optimize_volume` in a step: the slivers between the lattice
+// and the surface take about nine to go.
+constexpr int kTetNativeSweeps = 3;
+
+// The later steps go over the cells around those with a dihedral angle below
+// this one alone.
+constexpr double kTetNativePoorDeg = 30.0;
+
+using TetNativeCell = std::array<std::int64_t, 4>;
+
+bool tet_native_keep = false;
+
+// Where the size comes from: a vertex of the surface and the size there.
+struct TetNativeSource {
+    Vec3 mAt;
+    double mSize;
+};
+
+std::vector<TetNativeSource> tet_native_sources(
+    const std::vector<Vec3>& rX, const std::vector<std::array<std::int64_t, 3>>& rTriangles) {
+    std::vector<double> sum(rX.size(), 0.0);
+    std::vector<std::int64_t> count(rX.size(), 0);
+    for (const auto& t : rTriangles)
+        for (std::size_t k = 0; k < 3; ++k) {
+            const auto a = static_cast<std::size_t>(t[k]);
+            const auto b = static_cast<std::size_t>(t[(k + 1) % 3]);
+            const Vec3 e = vec3_sub(rX[b], rX[a]);
+            const double length = std::sqrt(vec3_dot(e, e));
+            sum[a] += length;
+            sum[b] += length;
+            ++count[a];
+            ++count[b];
+        }
+    std::vector<TetNativeSource> out;
+    for (std::size_t i = 0; i < rX.size(); ++i)
+        if (count[i] > 0)
+            out.push_back({rX[i], sum[i] / static_cast<double>(count[i])});
+    return out;
+}
+
+// The points of the octree, each with its size.
+class TetNativeLattice {
+public:
+    TetNativeLattice(std::vector<TetNativeSource> Sources, const TetNativeOptions& rOptions)
+        : mSources(std::move(Sources)), mOptions(rOptions) {
+        Vec3 lo = mSources[0].mAt, hi = lo;
+        for (const TetNativeSource& s : mSources)
+            for (std::size_t k = 0; k < 3; ++k) {
+                lo[k] = std::min(lo[k], s.mAt[k]);
+                hi[k] = std::max(hi[k], s.mAt[k]);
+            }
+        mEdge = std::max({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
+        mOrigin = lo;
+        std::vector<std::int32_t> all(mSources.size());
+        for (std::size_t i = 0; i < all.size(); ++i)
+            all[i] = static_cast<std::int32_t>(i);
+        Split({0, 0, 0}, kLevels, all);
+    }
+
+    void Points(std::vector<Vec3>& rPoints, std::vector<double>& rSizes) const {
+        for (const auto& [key, size] : mFound) {
+            rPoints.push_back(At(key));
+            rSizes.push_back(size);
+        }
+    }
+
+private:
+    static constexpr int kLevels = 20;
+    using Key = std::array<std::int32_t, 3>;
+
+    Vec3 At(const Key& rKey) const {
+        Vec3 p = mOrigin;
+        for (std::size_t k = 0; k < 3; ++k)
+            p[k] += std::ldexp(mEdge * rKey[k], -kLevels);
+        return p;
+    }
+
+    void Split(const Key& rLo, int Level, const std::vector<std::int32_t>& rNear) {
+        const std::int32_t half = Level > 0 ? 1 << (Level - 1) : 0;
+        const double edge = std::ldexp(mEdge, Level - kLevels);
+        const Vec3 centre = At({rLo[0] + half, rLo[1] + half, rLo[2] + half});
+        // Only sources that can have the least size somewhere in the leaf go
+        // on to its children.
+        const double reach = edge * 0.5 * std::numbers::sqrt3;
+        double size = mOptions.mMaxSize > 0.0 ? mOptions.mMaxSize : 1e300;
+        std::vector<double> here(rNear.size());
+        for (std::size_t i = 0; i < rNear.size(); ++i) {
+            const TetNativeSource& r_s = mSources[static_cast<std::size_t>(rNear[i])];
+            const Vec3 d = vec3_sub(r_s.mAt, centre);
+            here[i] = r_s.mSize + mOptions.mGrading * std::sqrt(vec3_dot(d, d));
+            size = std::min(size, here[i]);
+        }
+        if (edge <= size * 4.0 / 3.0 || Level < 2) {
+            for (std::int32_t c = 0; c < 8; ++c)
+                Add({rLo[0] + (c & 1) * 2 * half, rLo[1] + (c >> 1 & 1) * 2 * half,
+                     rLo[2] + (c >> 2) * 2 * half},
+                    size);
+            Add({rLo[0] + half, rLo[1] + half, rLo[2] + half}, size);
+            return;
+        }
+        std::vector<std::int32_t> next;
+        for (std::size_t i = 0; i < rNear.size(); ++i)
+            if (here[i] - mOptions.mGrading * reach <= size + mOptions.mGrading * reach)
+                next.push_back(rNear[i]);
+        for (std::int32_t c = 0; c < 8; ++c)
+            Split({rLo[0] + (c & 1) * half, rLo[1] + (c >> 1 & 1) * half, rLo[2] + (c >> 2) * half},
+                  Level - 1, next);
+    }
+
+    void Add(const Key& rKey, double Size) {
+        const auto [it, fresh] = mFound.emplace(rKey, Size);
+        if (!fresh)
+            it->second = std::min(it->second, Size);
+        // Each point makes about six cells.
+        if (mOptions.mMaxCells > 0 &&
+            static_cast<std::int64_t>(mFound.size()) > 100000 + 2 * mOptions.mMaxCells)
+            throw std::length_error("the mesh would have more than " +
+                                    std::to_string(mOptions.mMaxCells) + " tetrahedra (max_cells)");
+    }
+
+    std::vector<TetNativeSource> mSources;
+    TetNativeOptions mOptions;
+    double mEdge = 0.0;
+    Vec3 mOrigin{};
+    std::map<Key, double> mFound;
+};
+
+// `optimize_volume` on these cells of one component, whose boundary it holds
+// still; they are replaced by what it makes of them.
+void tet_native_improve(std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& rCells,
+                        int Sweeps) {
+    std::vector<std::int64_t> used, conn;
+    for (const TetNativeCell& t : rCells)
+        conn.insert(conn.end(), t.begin(), t.end());
+    std::vector<std::int64_t> index(rPoints.size(), -1);
+    for (const std::int64_t v : conn)
+        index[static_cast<std::size_t>(v)] = 0;
+    for (std::size_t v = 0; v < index.size(); ++v)
+        if (index[v] == 0) {
+            index[v] = static_cast<std::int64_t>(used.size());
+            used.push_back(static_cast<std::int64_t>(v));
+        }
+    Mesh mesh;
+    NDArray x = NDArray::Uninit(DType::Float64, {used.size(), std::size_t{3}});
+    for (std::size_t i = 0; i < used.size(); ++i)
+        for (std::size_t k = 0; k < 3; ++k)
+            x.As<double>()[3 * i + k] = rPoints[static_cast<std::size_t>(used[i])][k];
+    mesh.AssignPoints(std::move(x));
+    NDArray cells = NDArray::Uninit(DType::Int64, {rCells.size(), std::size_t{4}});
+    std::transform(conn.begin(), conn.end(), cells.As<std::int64_t>(),
+                   [&](std::int64_t V) { return index[static_cast<std::size_t>(V)]; });
+    mesh.AddCellBlock("tetra", std::move(cells));
+    OptimizeVolumeOptions options;
+    options.mMaxIterations = Sweeps;
+    const OptimizeVolumeResult better = optimize_volume(mesh, options);
+    const NDArray& r_x = better.mMesh.Points();
+    for (std::size_t i = 0; i < used.size(); ++i)
+        rPoints[static_cast<std::size_t>(used[i])] = {
+            read_double(r_x, 3 * i), read_double(r_x, 3 * i + 1), read_double(r_x, 3 * i + 2)};
+    const auto block = better.mMesh.Cells(0);
+    rCells.assign(block.NumCells(), {});
+    for (std::size_t t = 0; t < rCells.size(); ++t)
+        for (std::size_t k = 0; k < 4; ++k)
+            rCells[t][k] = used[static_cast<std::size_t>(read_int(block.Conn(), 4 * t + k))];
+}
+
+// Moves the cells that share a point with a poor one to the end; the index of
+// the first of them.
+std::size_t tet_native_poor(const std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& rCells) {
+    std::vector<std::uint8_t> near(rPoints.size(), 0);
+    const auto at = [&](std::int64_t V) { return rPoints[static_cast<std::size_t>(V)]; };
+    for (const TetNativeCell& t : rCells)
+        if (tet_min_dihedral(at(t[0]), at(t[1]), at(t[2]), at(t[3])) < kTetNativePoorDeg)
+            for (const std::int64_t v : t)
+                near[static_cast<std::size_t>(v)] = 1;
+    const auto first =
+        std::stable_partition(rCells.begin(), rCells.end(), [&](const TetNativeCell& rT) {
+            return std::none_of(rT.begin(), rT.end(), [&](std::int64_t V) {
+                return near[static_cast<std::size_t>(V)] != 0;
+            });
+        });
+    return static_cast<std::size_t>(first - rCells.begin());
+}
+
+// Each component on its own: whole in the first step, then around what is
+// still poor.
+void tet_native_optimize(TetPlc::Result& rCells, int Steps) {
+    std::int32_t components = 0;
+    for (const std::int32_t c : rCells.mComponent)
+        components = std::max(components, c + 1);
+    std::vector<std::vector<TetNativeCell>> parts(static_cast<std::size_t>(components));
+    for (std::size_t t = 0; t < rCells.mTets.size(); ++t)
+        parts[static_cast<std::size_t>(rCells.mComponent[t])].push_back(rCells.mTets[t]);
+    rCells.mTets.clear();
+    rCells.mComponent.clear();
+    for (std::int32_t c = 0; c < components; ++c) {
+        std::vector<TetNativeCell>& r_part = parts[static_cast<std::size_t>(c)];
+        for (int step = 0; step < Steps && !r_part.empty(); ++step) {
+            const std::size_t first = step == 0 ? 0 : tet_native_poor(rCells.mPoints, r_part);
+            std::vector<TetNativeCell> poor(r_part.begin() + static_cast<std::ptrdiff_t>(first),
+                                            r_part.end());
+            if (poor.empty())
+                break;
+            tet_native_improve(rCells.mPoints, poor, kTetNativeSweeps);
+            r_part.resize(first);
+            r_part.insert(r_part.end(), poor.begin(), poor.end());
+        }
+        rCells.mTets.insert(rCells.mTets.end(), r_part.begin(), r_part.end());
+        rCells.mComponent.resize(rCells.mTets.size(), c);
+    }
+}
+
+// Refuses a surface that crosses itself, which takes a moment here, where the
+// mesher would find out by trying. Points at one place count as one, and
+// triangles on the same three points too.
+void tet_native_check(const std::vector<Vec3>& rPoints,
+                      const std::vector<std::array<std::int64_t, 3>>& rTriangles) {
+    std::map<Vec3, std::int64_t> first;
+    std::vector<std::int64_t> conn, kept;
+    std::set<std::array<std::int64_t, 3>> known;
+    for (std::size_t t = 0; t < rTriangles.size(); ++t) {
+        std::array<std::int64_t, 3> now{};
+        for (std::size_t k = 0; k < 3; ++k)
+            now[k] = first
+                         .try_emplace(rPoints[static_cast<std::size_t>(rTriangles[t][k])],
+                                      rTriangles[t][k])
+                         .first->second;
+        std::array<std::int64_t, 3> key = now;
+        std::sort(key.begin(), key.end());
+        if (!known.insert(key).second)
+            continue;
+        conn.insert(conn.end(), now.begin(), now.end());
+        kept.push_back(static_cast<std::int64_t>(t));
+    }
+    Mesh mesh;
+    NDArray x = NDArray::Uninit(DType::Float64, {rPoints.size(), std::size_t{3}});
+    for (std::size_t i = 0; i < rPoints.size(); ++i)
+        std::copy(rPoints[i].begin(), rPoints[i].end(), x.As<double>() + 3 * i);
+    mesh.AssignPoints(std::move(x));
+    NDArray cells = NDArray::Uninit(DType::Int64, {kept.size(), std::size_t{3}});
+    std::copy(conn.begin(), conn.end(), cells.As<std::int64_t>());
+    mesh.AddCellBlock("triangle", std::move(cells));
+    FindIntersectionsOptions options;
+    options.mAttachFlags = options.mSegments = false;
+    options.mMaxPairs = 1;
+    const FindIntersectionsResult found = find_intersections(mesh, options);
+    if (!found.mPairs.empty())
+        throw std::runtime_error(
+            "triangle " + std::to_string(kept[static_cast<std::size_t>(found.mPairs[0][0])]) +
+            " and triangle " + std::to_string(kept[static_cast<std::size_t>(found.mPairs[0][1])]) +
+            " cross");
+}
+
+}  // namespace
+
+void tet_native_keep_edge_points(bool Keep) {
+    tet_native_keep = Keep;
+}
+
+TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
+                                const std::vector<std::array<std::int64_t, 3>>& rTriangles,
+                                const TetNativeOptions& rOptions) {
+    // The points that the triangles use, in their order.
+    std::vector<std::int64_t> index(rPoints.size(), -1), used;
+    for (const auto& r_t : rTriangles)
+        for (const std::int64_t v : r_t)
+            index[static_cast<std::size_t>(v)] = 0;
+    std::vector<Vec3> x;
+    for (std::size_t i = 0; i < rPoints.size(); ++i)
+        if (index[i] == 0) {
+            index[i] = static_cast<std::int64_t>(used.size());
+            used.push_back(static_cast<std::int64_t>(i));
+            x.push_back(rPoints[i]);
+        }
+    std::vector<std::array<std::int64_t, 3>> triangles = rTriangles;
+    for (auto& r_t : triangles)
+        for (std::int64_t& r_v : r_t)
+            r_v = index[static_cast<std::size_t>(r_v)];
+
+    tet_native_check(x, triangles);
+
+    TetNativeResult out;
+    std::vector<Vec3> points;
+    std::vector<double> sizes;
+    TetNativeLattice(tet_native_sources(x, triangles), rOptions).Points(points, sizes);
+    // Now and then a point is stuck on the surface. Then again, with one more
+    // point on each such edge and the lattice further from the surface. When not
+    // even a mesh with split triangles comes of that, by splitting edges alone,
+    // without the lattice, which always leaves room but takes many points.
+    TetPlc plc;
+    std::vector<std::int32_t> stuck;
+    bool found = false;
+    for (int attempt = 0; attempt < kTetNativeAttempts; ++attempt) {
+        const bool split = !found && attempt == kTetNativeUnfound;
+        TetPlc made;
+        progress_checkpoint(0.0, "tetrahedralize:surface");
+        if (split)
+            made.BuildBySplitting(x, triangles);
+        else
+            made.Build(x, triangles, stuck);
+        progress_checkpoint(0.4, "tetrahedralize:interior");
+        if (!split) {
+            std::vector<double> clear = sizes;
+            for (double& r_s : clear)
+                r_s *= kTetNativeClearance * (1 << std::min(attempt, 2));
+            made.InsertInterior(points, clear);
+        }
+        std::string trouble;
+        try {
+            made.Finish(!tet_native_keep);
+        } catch (const std::runtime_error& error) {
+            trouble = error.what();  // points left whose rounding turns a cell over
+        }
+        stuck.insert(stuck.end(), made.Stuck().begin(), made.Stuck().end());
+        const std::int64_t left = made.GetCounts().mPointsLeft;
+        if (trouble.empty() && (!found || left < plc.GetCounts().mPointsLeft)) {
+            plc = std::move(made);
+            found = true;
+        }
+        if (found && (left == 0 || tet_native_keep))
+            break;
+        if (!found && (split || left > kTetNativeHopeless))
+            throw std::runtime_error(trouble);
+        if (split)
+            break;
+    }
+    out.mCounts = plc.GetCounts();
+    TetPlc::Result& r_cells = out.mCells;
+    r_cells = plc.Take();
+    if (rOptions.mMaxCells > 0 &&
+        static_cast<std::int64_t>(r_cells.mTets.size()) > rOptions.mMaxCells)
+        throw std::length_error("the mesh would have more than " +
+                                std::to_string(rOptions.mMaxCells) + " tetrahedra (max_cells)");
+    progress_checkpoint(0.7, "tetrahedralize:optimize");
+    if (rOptions.mOptimizeSteps > 0)
+        tet_native_optimize(r_cells, rOptions.mOptimizeSteps);
+
+    for (std::size_t t = 0; t < triangles.size(); ++t)
+        out.mSides.push_back(plc.Sides(t));
+    // Back to all the points: the input's first, then the new ones.
+    const std::size_t n = used.size();
+    const auto whole = [&](std::int64_t V) {
+        const auto v = static_cast<std::size_t>(V);
+        return v < n ? used[v] : static_cast<std::int64_t>(rPoints.size() + v - n);
+    };
+    for (std::size_t i = 0; i < rPoints.size(); ++i)
+        out.mCanonical.push_back(index[i] < 0
+                                     ? static_cast<std::int64_t>(i)
+                                     : whole(plc.Canonical(static_cast<std::size_t>(index[i]))));
+    std::vector<Vec3> all = rPoints;
+    all.insert(all.end(), r_cells.mPoints.begin() + static_cast<std::ptrdiff_t>(n),
+               r_cells.mPoints.end());
+    r_cells.mPoints = std::move(all);
+    for (auto& r_t : r_cells.mTets)
+        for (std::int64_t& r_v : r_t)
+            r_v = whole(r_v);
+    for (auto& r_t : r_cells.mTriangles)
+        for (std::int64_t& r_v : r_t)
+            r_v = whole(r_v);
+    return out;
+}
+
+}  // namespace meshioplusplus::detail

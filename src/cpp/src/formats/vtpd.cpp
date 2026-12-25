@@ -48,13 +48,13 @@ namespace {
 
 namespace fs = std::filesystem;
 
-struct vtpd_piece_ref {
+struct VtpdPieceRef {
     fs::path mPath;
     std::string mName;
     std::int64_t mIndex = 0;
 };
 
-std::vector<vtpd_piece_ref> vtpd_parse_index(const std::string& rPath, pugi::xml_document& rDoc) {
+std::vector<VtpdPieceRef> vtpd_parse_index(const std::string& rPath, pugi::xml_document& rDoc) {
     const pugi::xml_parse_result parsed = rDoc.load_file(rPath.c_str());
     if (!parsed)
         throw ReadError("Could not parse .vtpd XML: " + rPath + ": " + parsed.description());
@@ -68,11 +68,11 @@ std::vector<vtpd_piece_ref> vtpd_parse_index(const std::string& rPath, pugi::xml
     if (!pds)
         throw ReadError("Expected tag 'vtkPartitionedDataSet': " + rPath);
 
-    std::vector<vtpd_piece_ref> pieces;
+    std::vector<VtpdPieceRef> pieces;
     std::size_t seq = 0;
     for (pugi::xml_node ds : pds.children("DataSet")) {
         const std::string file = ds.attribute("file").as_string("");
-        vtpd_piece_ref ref;
+        VtpdPieceRef ref;
         ref.mPath = pidx::resolve_path(rPath, file, "vtpd", "file");
         ref.mIndex = ds.attribute("index").as_llong(static_cast<long long>(seq));
         std::string name = ds.attribute("name").as_string("");

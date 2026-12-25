@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <map>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -28,24 +29,17 @@
 #include "tet_remesh.hpp"
 
 // Project includes (private, not installed)
-#include "feature_snap.hpp"
 #include "predicates.hpp"
-#include "union_find.hpp"
+#include "surface_classify.hpp"
 
 namespace meshioplusplus {
 namespace detail {
 
 namespace {
 
-constexpr double kTetrmPi = 3.14159265358979323846;
-
 // The outward face of a positive tetrahedron opposite each corner
 // (detail/cell_faces' tetra table, indexed by the corner it omits).
 constexpr int kTetrmOppositeFace[4][3] = {{1, 2, 3}, {2, 0, 3}, {0, 1, 3}, {0, 2, 1}};
-
-Vec3 tetrm_unit_normal(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
-    return vec3_normalize(vec3_cross(vec3_sub(rB, rA), vec3_sub(rC, rA)));
-}
 
 }  // namespace
 
@@ -81,6 +75,14 @@ Vec3 TetRidgeChain::Eval(double S) const {
     const double seg = mArc[i] - mArc[i - 1];
     const double t = seg > 0.0 ? (S - mArc[i - 1]) / seg : 0.0;
     return vec3_add(mPoints[i - 1], vec3_scale(vec3_sub(mPoints[i], mPoints[i - 1]), t));
+}
+
+double TetRidgeChain::EndParam(std::int64_t V, double Near) const {
+    if (V == mFront && V != mBack)
+        return 0.0;
+    if (V == mBack && V != mFront)
+        return Length();
+    return Near < 0.5 * Length() ? 0.0 : Length();
 }
 
 int TetRemeshStore::OrientSign(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) {
@@ -267,12 +269,7 @@ double TetRemeshStore::ChainParam(std::int64_t V, std::int32_t Chain, double Nea
     const std::size_t v = static_cast<std::size_t>(V);
     if (Kind(V) == TetVertexKind::Ridge && mFeature[v] == Chain)
         return mChainParam[v];
-    const TetRidgeChain& c = mChains[static_cast<std::size_t>(Chain)];
-    if (V == c.mFront && V != c.mBack)
-        return 0.0;
-    if (V == c.mBack && V != c.mFront)
-        return c.Length();
-    return Near < 0.5 * c.Length() ? 0.0 : c.Length();
+    return mChains[static_cast<std::size_t>(Chain)].EndParam(V, Near);
 }
 
 std::array<std::int64_t, 3> TetRemeshStore::OrientedFace(const TriKey& rKey) const {
@@ -403,172 +400,33 @@ TetClassifyReport TetRemeshStore::Classify(double FeatureAngleDeg, double Corner
     for (const auto& kv : mBoundary)
         keys.push_back(kv.first);
     std::sort(keys.begin(), keys.end());
-    const std::size_t nf = keys.size();
 
-    std::vector<Vec3> normal(nf);
-    for (std::size_t f = 0; f < nf; ++f) {
-        const auto o = OrientedFace(keys[f]);
-        normal[f] = tetrm_unit_normal(Point(o[0]), Point(o[1]), Point(o[2]));
-    }
-
-    // Boundary edges and their faces.
-    struct EdgeRec {
-        std::uint64_t mKey;
-        std::int64_t mFace;
-    };
-    std::vector<EdgeRec> erecs;
-    erecs.reserve(nf * 3);
-    for (std::size_t f = 0; f < nf; ++f)
-        for (int e = 0; e < 3; ++e)
-            erecs.push_back({edge_key64(keys[f][static_cast<std::size_t>(e)],
-                                        keys[f][static_cast<std::size_t>((e + 1) % 3)]),
-                             static_cast<std::int64_t>(f)});
-    std::sort(erecs.begin(), erecs.end(), [](const EdgeRec& rA, const EdgeRec& rB) {
-        return rA.mKey != rB.mKey ? rA.mKey < rB.mKey : rA.mFace < rB.mFace;
-    });
-
-    const double cos_feature = std::cos(FeatureAngleDeg * kTetrmPi / 180.0);
-    UnionFind<std::int64_t> patches(nf);
-    std::vector<std::array<std::int64_t, 2>> ridge_edges;
-    std::vector<std::vector<std::int64_t>> ridge_faces;  // the faces of each ridge edge
-    for (std::size_t i = 0; i < erecs.size();) {
-        std::size_t j = i + 1;
-        while (j < erecs.size() && erecs[j].mKey == erecs[i].mKey)
-            ++j;
-        bool ridge = j - i != 2;
-        if (!ridge) {
-            const TetBoundaryFace& f1 =
-                mBoundary.at(keys[static_cast<std::size_t>(erecs[i].mFace)]);
-            const TetBoundaryFace& f2 =
-                mBoundary.at(keys[static_cast<std::size_t>(erecs[i + 1].mFace)]);
-            ridge = f1.mTag != f2.mTag || f1.mClassA != f2.mClassA || f1.mClassB != f2.mClassB;
-            if (!ridge && PreserveFeatures) {
-                const Vec3& n1 = normal[static_cast<std::size_t>(erecs[i].mFace)];
-                const Vec3& n2 = normal[static_cast<std::size_t>(erecs[i + 1].mFace)];
-                const bool valid = vec3_norm_sq(n1) > 0.5 && vec3_norm_sq(n2) > 0.5;
-                ridge = valid && vec3_dot(n1, n2) < cos_feature;
-            }
-        }
-        if (ridge) {
-            const std::int64_t lo = static_cast<std::int64_t>(erecs[i].mKey >> 32);
-            const std::int64_t hi = static_cast<std::int64_t>(erecs[i].mKey & 0xFFFFFFFFull);
-            ridge_edges.push_back({lo, hi});
-            std::vector<std::int64_t> fs;
-            for (std::size_t k = i; k < j; ++k)
-                fs.push_back(erecs[k].mFace);
-            ridge_faces.push_back(std::move(fs));
-        } else {
-            patches.Unite(erecs[i].mFace, erecs[i + 1].mFace);
-        }
-        i = j;
-    }
-
-    // Patches, numbered by their first face in key order.
-    std::vector<std::int32_t> patch_of_root(nf, -1);
-    std::vector<std::int32_t> patch(nf, -1);
-    std::int32_t num_patches = 0;
-    for (std::size_t f = 0; f < nf; ++f) {
-        const std::size_t r = static_cast<std::size_t>(patches.Find(static_cast<std::int64_t>(f)));
-        if (patch_of_root[r] < 0)
-            patch_of_root[r] = num_patches++;
-        patch[f] = patch_of_root[r];
-        mBoundary.at(keys[f]).mPatch = patch[f];
-    }
-    mNumPatches = num_patches;
-
-    // Per vertex: the patches of its boundary faces, and its first one.
-    std::vector<std::int32_t> first_patch(n, -1);
-    std::vector<std::uint8_t> multi_patch(n, 0);
-    for (std::size_t f = 0; f < nf; ++f)
-        for (const std::int64_t v : keys[f]) {
-            std::int32_t& fp = first_patch[static_cast<std::size_t>(v)];
-            if (fp < 0)
-                fp = patch[f];
-            else if (fp != patch[f])
-                multi_patch[static_cast<std::size_t>(v)] = 1;
-        }
-
-    // The ridge graph: corners and chains, then extra corners where two
-    // ridges separating different patches meet at a degree-2 vertex.
-    std::vector<Vec3> pts(n);
+    SurfaceClassifyInput in;
+    in.mPoints.resize(n);
     for (std::size_t v = 0; v < n; ++v)
-        pts[v] = Point(static_cast<std::int64_t>(v));
-    const FeatureGraph graph = feature_graph(pts, ridge_edges, CornerAngleDeg);
-    std::vector<std::uint8_t> corner(n, 0);
-    for (const std::int64_t c : graph.mCorners)
-        corner[static_cast<std::size_t>(c)] = 1;
-    {
-        std::unordered_map<std::uint64_t, std::vector<std::int32_t>> signature;
-        signature.reserve(ridge_edges.size() * 2 + 1);
-        for (std::size_t e = 0; e < ridge_edges.size(); ++e) {
-            std::vector<std::int32_t> sig;
-            for (const std::int64_t f : ridge_faces[e])
-                sig.push_back(patch[static_cast<std::size_t>(f)]);
-            std::sort(sig.begin(), sig.end());
-            sig.erase(std::unique(sig.begin(), sig.end()), sig.end());
-            signature[edge_key64(ridge_edges[e][0], ridge_edges[e][1])] = std::move(sig);
-        }
-        for (const auto& chain : graph.mChains)
-            for (std::size_t i = 1; i + 1 < chain.size(); ++i)
-                if (signature[edge_key64(chain[i - 1], chain[i])] !=
-                    signature[edge_key64(chain[i], chain[i + 1])])
-                    corner[static_cast<std::size_t>(chain[i])] = 1;
+        in.mPoints[v] = Point(static_cast<std::int64_t>(v));
+    // Two faces belong together when their tag and classes agree.
+    std::map<std::array<std::int32_t, 3>, std::int32_t> labels;
+    for (const TriKey& k : keys) {
+        in.mFaces.push_back(OrientedFace(k));
+        const TetBoundaryFace& f = mBoundary.at(k);
+        in.mLabel.push_back(labels
+                                .try_emplace({f.mTag, f.mClassA, f.mClassB},
+                                             static_cast<std::int32_t>(labels.size()))
+                                .first->second);
     }
-    // A vertex where patches meet without a ridge (a pinch) is a corner too.
-    std::vector<std::uint8_t> on_ridge(n, 0);
-    for (const auto& e : ridge_edges) {
-        on_ridge[static_cast<std::size_t>(e[0])] = 1;
-        on_ridge[static_cast<std::size_t>(e[1])] = 1;
-    }
-    for (std::size_t v = 0; v < n; ++v)
-        if (multi_patch[v] && !on_ridge[v])
-            corner[v] = 1;
-
-    // Chains, split at every corner.
-    mChains.clear();
-    mRidgeEdges.clear();
-    for (std::size_t v = 0; v < n; ++v) {
-        mKind[v] = static_cast<std::uint8_t>(first_patch[v] >= 0 ? TetVertexKind::Surface
-                                                                 : TetVertexKind::Interior);
-        mFeature[v] = first_patch[v];
-        mChainParam[v] = 0.0;
-    }
-    for (const auto& chain : graph.mChains) {
-        std::size_t start = 0;
-        for (std::size_t i = 1; i < chain.size(); ++i) {
-            if (!corner[static_cast<std::size_t>(chain[i])] && i + 1 < chain.size())
-                continue;
-            TetRidgeChain rc;
-            rc.mFront = chain[start];
-            rc.mBack = chain[i];
-            corner[static_cast<std::size_t>(rc.mFront)] = 1;  // every chain ends at corners
-            corner[static_cast<std::size_t>(rc.mBack)] = 1;
-            const std::int32_t id = static_cast<std::int32_t>(mChains.size());
-            double arc = 0.0;
-            for (std::size_t k = start; k <= i; ++k) {
-                const Vec3 p = Point(chain[k]);
-                if (k > start)
-                    arc += vec3_norm(vec3_sub(p, rc.mPoints.back()));
-                rc.mPoints.push_back(p);
-                rc.mArc.push_back(arc);
-                if (k > start)
-                    mRidgeEdges[edge_key64(chain[k - 1], chain[k])] = id;
-                if (k > start && k < i) {
-                    const std::size_t v = static_cast<std::size_t>(chain[k]);
-                    mKind[v] = static_cast<std::uint8_t>(TetVertexKind::Ridge);
-                    mFeature[v] = id;
-                    mChainParam[v] = arc;
-                }
-            }
-            mChains.push_back(std::move(rc));
-            start = i;
-        }
-    }
-    for (std::size_t v = 0; v < n; ++v)
-        if (corner[v]) {
-            mKind[v] = static_cast<std::uint8_t>(TetVertexKind::Corner);
-            mFeature[v] = -1;
-        }
+    in.mFeatureAngleDeg = FeatureAngleDeg;
+    in.mCornerAngleDeg = CornerAngleDeg;
+    in.mPreserveFeatures = PreserveFeatures;
+    SurfaceClassification c = classify_surface(in);
+    for (std::size_t f = 0; f < keys.size(); ++f)
+        mBoundary.at(keys[f]).mPatch = c.mPatch[f];
+    mNumPatches = c.mNumPatches;
+    mKind = std::move(c.mKind);
+    mFeature = std::move(c.mFeature);
+    mChainParam = std::move(c.mChainParam);
+    mRidgeEdges = std::move(c.mRidgeEdges);
+    mChains = std::move(c.mChains);
 
     for (std::size_t v = 0; v < n; ++v) {
         if (!mVertexAlive[v])
@@ -577,7 +435,7 @@ TetClassifyReport TetRemeshStore::Classify(double FeatureAngleDeg, double Corner
         report.mNumRidgeVertices += Kind(static_cast<std::int64_t>(v)) == TetVertexKind::Ridge;
     }
     report.mNumChains = static_cast<std::int64_t>(mChains.size());
-    report.mNumPatches = num_patches;
+    report.mNumPatches = mNumPatches;
     return report;
 }
 

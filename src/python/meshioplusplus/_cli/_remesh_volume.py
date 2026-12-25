@@ -46,9 +46,17 @@ def add_args(parser):
         "--warp-fraction",
         type=float,
         default=0.35,
-        help="fraction of a lattice vertex's shortest incident edge within "
-        "which it may be warped onto the surface; 0 disables warping "
+        help="--method cut only: fraction of a cell within which a lattice vertex "
+        "may be warped onto the surface; 0 disables warping "
         "(default: 0.35, negatives need --warp-fraction=)",
+    )
+    parser.add_argument(
+        "--method",
+        type=str,
+        default="cut",
+        choices=["cut", "stuffing"],
+        help="cut (default): the output of v22.0.0 and before; "
+        "stuffing: dihedral angles bounded and a manifold boundary",
     )
     parser.add_argument(
         "--sign",
@@ -85,6 +93,7 @@ def remesh_volume_cmd(args):
         max_cells=args.max_cells,
         max_tets=args.max_tets,
         warp_fraction=args.warp_fraction,
+        method=args.method,
         sign=args.sign,
         watertight_check=args.watertight_check,
         return_report=True,
@@ -96,6 +105,12 @@ def remesh_volume_cmd(args):
         print(f"  vertices warped:          {report['num_vertices_warped']}")
         print(f"  tets rejected (degen.):   {report['num_tets_rejected']}")
         print(f"  non-manifold edges:       {report['num_non_manifold_edges']}")
+        print(
+            f"  dihedral angles:          {report['min_dihedral']:.2f} .. "
+            f"{report['max_dihedral']:.2f} degrees"
+        )
+        for w in report["warnings"]:
+            print(f"  warning: {w}")
 
     write(args.outfile, out, file_format=args.output_format)
     return 0

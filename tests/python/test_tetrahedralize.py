@@ -38,7 +38,9 @@ _REPORT_KEYS = {
     "num_new_points",
     "num_regions",
     "num_boundary_triangles",
+    "num_boundary_points_added",
     "boundary_preserved",
+    "boundary_subdivided",
     "hausdorff_to_surface",
     "min_dihedral_deg",
     "max_dihedral_deg",
@@ -263,11 +265,10 @@ def test_the_octree_backend_fits_the_sphere():
 @needs_core
 def test_the_octree_backend_keeps_two_regions():
     surface = _boxes((0.0, 3.0), (1.0, 2.0))
-    with pytest.warns(RuntimeWarning, match="regions"):
-        out, report = mio.tetrahedralize(
-            surface, backend="octree", max_size=0.25, return_report=True
-        )
-    assert report["num_regions"] == 2
+    out, report = mio.tetrahedralize(
+        surface, backend="octree", max_size=0.25, return_report=True
+    )
+    assert report["num_regions"] == 2 and report["warnings"] == []
     assert report["volume"] == pytest.approx(27.0, rel=0.02)
     regions = np.concatenate(
         [
@@ -277,8 +278,70 @@ def test_the_octree_backend_keeps_two_regions():
         ]
     )
     assert set(regions.tolist()) == {0, 1}
+    # One mesh over both regions: they share the points of their interface.
+    tets = np.vstack([c.data for c in out.cells if c.type == "tetra"])
+    shared = np.intersect1d(tets[regions == 0], tets[regions == 1])
+    assert len(shared) > 8
+    p = np.asarray(out.points)
+    assert len(np.unique(p, axis=0)) == len(p)
     with pytest.raises(ValueError, match="max_cells"):
         mio.tetrahedralize(surface, backend="octree", max_cells=10)
+
+
+@needs_core
+def test_the_native_backend_keeps_the_skin():
+    skin = _sphere_skin()
+    out, report = mio.tetrahedralize(skin, backend="native", return_report=True)
+    assert set(report) == _REPORT_KEYS
+    assert report["backend"] == "native" and report["warnings"] == []
+    assert report["boundary_preserved"] and not report["boundary_subdivided"]
+    assert report["num_boundary_points_added"] == 0
+    assert report["hausdorff_to_surface"] == 0.0
+    n = len(skin.points)
+    np.testing.assert_array_equal(np.asarray(out.points)[:n], skin.points)
+    np.testing.assert_array_equal(_triangles(out), _triangles(skin))
+    assert report["num_new_points"] == len(out.points) - n > 0
+    assert report["volume"] == pytest.approx(_enclosed_volume(skin), rel=1e-12)
+    assert 0.0 < report["min_dihedral_deg"] < report["max_dihedral_deg"] < 180.0
+    sides = [r.name for r in out.regions if r.name.startswith("face:")]
+    assert sides != []
+    again = mio.tetrahedralize(skin, backend="native")
+    np.testing.assert_array_equal(again.points, out.points)
+    # A smaller size makes more tetrahedra, on the same skin.
+    _, fine = mio.tetrahedralize(
+        skin, backend="native", max_size=0.15, return_report=True
+    )
+    assert fine["num_tetrahedra"] > 2 * report["num_tetrahedra"]
+    assert fine["boundary_preserved"]
+
+
+@needs_core
+def test_the_native_backend_shares_the_wall_between_regions():
+    surface = _boxes((0.0, 3.0), (1.0, 2.0))
+    out, report = mio.tetrahedralize(
+        surface, backend="native", strict_boundary=True, return_report=True
+    )
+    assert report["num_regions"] == 2 and report["boundary_preserved"]
+    assert report["volume"] == pytest.approx(27.0, rel=1e-12)
+    tets = np.vstack([c.data for c in out.cells if c.type == "tetra"])
+    region = np.concatenate(
+        [
+            np.asarray(out.cell_data["tetrahedralize:region"][b])
+            for b, c in enumerate(out.cells)
+            if c.type == "tetra"
+        ]
+    )
+    shared = np.intersect1d(tets[region == 0], tets[region == 1])
+    np.testing.assert_array_equal(shared, np.arange(8, 16))
+
+
+@needs_core
+def test_the_native_backend_names_what_is_wrong_with_the_surface():
+    crossing = _boxes((0.0, 2.0), (1.0, 3.0))
+    with pytest.raises(RuntimeError, match=r"triangle \d+ and triangle \d+ cross"):
+        mio.tetrahedralize(crossing, backend="native")
+    with pytest.raises(ValueError, match="max_cells"):
+        mio.tetrahedralize(_sphere_skin(), backend="native", max_cells=10)
 
 
 @needs_core
@@ -286,7 +349,7 @@ def test_backends_are_listed_and_an_unknown_one_is_named():
     """Roadmap 7.7.2: the backend names besides auto, and a name no mesher is
     registered under refused listing them."""
     names = mio.tetrahedralize_backends()
-    assert "octree" in names and names == sorted(names)
+    assert {"native", "octree"} <= set(names) and names == sorted(names)
     assert ("netgen" in names) == HAS_NETGEN
     with pytest.raises(NotImplementedError, match="no-such-mesher"):
         mio.tetrahedralize(_boxes((0.0, 1.0)), backend="no-such-mesher")

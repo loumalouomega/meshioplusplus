@@ -44,14 +44,17 @@ jobs:
       # Linux builds them in the same manylinux_2_34 image and gcc-toolset-13 the
       # wheel uses, through a mounted checkout, so the prefix lands on the host (and
       # in the cache) and cibuildwheel copies it in with the project
-      # (/project/build/deps). Windows keeps these formats on h5py and netCDF4:
+      # (/project/build/deps). CC and CXX are exported, or the script would take the
+      # image's default GCC 14: what that compiles asks for __cxa_call_terminate,
+      # which GCC 13's libstdc++ does not have, and the add-on fails at import.
+      # "gcc13" in the cache keys keeps such a build from being reused. Windows keeps these formats on h5py and netCDF4:
       # the script has no MSVC recipe yet.
       - name: Cache the static libraries
         if: runner.os != 'Windows'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/deps
-          key: deps-wheels-${{ matrix.os }}-${{ hashFiles('build/build-permissive-libs.sh', 'build/deps-pins.sh') }}
+          key: deps-wheels-gcc13-${{ matrix.os }}-${{ hashFiles('build/build-permissive-libs.sh', 'build/deps-pins.sh') }}
 
       - name: Build the static libraries (Linux)
         if: runner.os == 'Linux'
@@ -60,7 +63,7 @@ jobs:
             "quay.io/pypa/manylinux_2_34_$(uname -m)" bash -c \
             "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ git cmake make curl &&
              git config --global --add safe.directory '*' &&
-             CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++
+             export CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++ &&
              sh build/build-permissive-libs.sh build/deps --jobs \$(nproc)"
 
       - name: Build the static libraries (universal, macOS)
@@ -221,7 +224,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/occt-shared
-          key: occt-shared-${{ matrix.os }}-${{ hashFiles('build/occt-recipe.sh', 'build/build-occt.sh', 'build/patches/OCCT-*.patch') }}
+          key: occt-shared-gcc13-${{ matrix.os }}-${{ hashFiles('build/occt-recipe.sh', 'build/build-occt.sh', 'build/patches/OCCT-*.patch') }}
 
       - name: Build OpenCASCADE (shared, Linux)
         if: runner.os == 'Linux'
@@ -230,7 +233,7 @@ jobs:
             "quay.io/pypa/manylinux_2_34_$(uname -m)" bash -c \
             "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ git &&
              git config --global --add safe.directory '*' &&
-             CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++
+             export CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++ &&
              sh build/build-occt.sh build/occt-shared --shared --jobs \$(nproc)"
 
       - name: Build OpenCASCADE (shared, universal, macOS)
@@ -318,7 +321,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/netgen-prefix
-          key: netgen-prefix-${{ matrix.os }}-${{ hashFiles('build/build-netgen.sh') }}
+          key: netgen-prefix-gcc13-${{ matrix.os }}-${{ hashFiles('build/build-netgen.sh') }}
 
       - name: Build Netgen (shared) (Linux)
         if: runner.os == 'Linux'
@@ -327,7 +330,7 @@ jobs:
             "quay.io/pypa/manylinux_2_34_$(uname -m)" bash -c \
             "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ git cmake &&
              git config --global --add safe.directory '*' &&
-             CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++
+             export CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++ &&
              sh build/build-netgen.sh build/netgen-prefix --jobs \$(nproc)"
 
       - name: Build Netgen (shared) (macOS)
@@ -419,7 +422,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/mmg-prefix
-          key: mmg-prefix-${{ matrix.os }}-${{ hashFiles('build/build-mmg.sh') }}
+          key: mmg-prefix-gcc13-${{ matrix.os }}-${{ hashFiles('build/build-mmg.sh') }}
 
       - name: Build MMG (shared, without ELAS) (Linux)
         if: runner.os == 'Linux'
@@ -428,7 +431,7 @@ jobs:
             "quay.io/pypa/manylinux_2_34_$(uname -m)" bash -c \
             "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ git cmake &&
              git config --global --add safe.directory '*' &&
-             CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++
+             export CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++ &&
              sh build/build-mmg.sh build/mmg-prefix --jobs \$(nproc)"
 
       - name: Build MMG (shared, without ELAS) (macOS)
@@ -507,7 +510,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/manifold-prefix
-          key: manifold-prefix-${{ matrix.os }}-${{ hashFiles('build/build-manifold.sh', 'build/deps-pins.sh') }}
+          key: manifold-prefix-gcc13-${{ matrix.os }}-${{ hashFiles('build/build-manifold.sh', 'build/deps-pins.sh') }}
 
       - name: Build Manifold (static) (Linux)
         if: runner.os == 'Linux'
@@ -516,7 +519,7 @@ jobs:
             "quay.io/pypa/manylinux_2_34_$(uname -m)" bash -c \
             "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ git cmake &&
              git config --global --add safe.directory '*' &&
-             CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++
+             export CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++ &&
              sh build/build-manifold.sh build/manifold-prefix --jobs \$(nproc)"
 
       - name: Build Manifold (static) (macOS)

@@ -165,7 +165,11 @@ These follow the R binding exactly, apart from the layout rules above:
 
 ## Tetrahedral remeshing
 
-`r = mio.adapt_volume(mesh, 'hmin', h, 'hmax', H, ...)` ports `mio_adapt_volume` option for option ([adapt_volume](adapt_volume.md)): `'hgrad'`, `'hausd'`, `'hausd_relative'`, `'size_array'`, `'preserve_boundary'`, `'preserve_features'`, `'quality_metric'`, `'quality_min'`, `'max_iterations'`, `'collapse'`, `'split'`, `'swap'`, `'smooth'` and `'boundary_sizing'`; `r` holds `mesh` and every counter of the report. As in R, `mio.octree_mesh` has no `post_adapt`; call `mio.adapt_volume` on its mesh.
+`r = mio.adapt_volume(mesh, 'hmin', h, 'hmax', H, ...)` ports `mio_adapt_volume` option for option ([adapt_volume](adapt_volume.md)): `'hgrad'`, `'hausd'`, `'hausd_relative'`, `'size_array'`, `'preserve_boundary'`, `'preserve_features'`, `'quality_metric'`, `'quality_min'`, `'max_iterations'`, `'collapse'`, `'split'`, `'swap'`, `'smooth'`, `'boundary_sizing'`, `'insert_vertices'`, `'reconnect'` and `'improve_below'`; `r` holds `mesh` and every counter of the report. As in R, `mio.octree_mesh` has no `post_adapt`; call `mio.adapt_volume` on its mesh.
+
+## Surface remeshing and Delaunay
+
+`r = mio.adapt_surface(mesh, 'hausd', d, 'hmax', H, ...)` remeshes a surface to a graded size field within `'hausd'` of it ([adapt_surface](adapt_surface.md)), and `r = mio.delaunay_2d(mesh, 'max_size', h, 'min_angle', a, 'alpha', r, 'constraints', true)` and `r = mio.delaunay_3d(mesh, 'alpha', r)` triangulate a mesh's points ([hull](hull.md)); each struct holds `mesh` and every counter of the C report.
 
 ## Where the shapes differ from R
 

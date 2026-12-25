@@ -183,6 +183,10 @@ struct Cdt2dRefineOptions {
     /// for it (`Cdt2dRefineReport::mRequests`), when the caller owns the
     /// boundary (a curved edge shared with other faces).
     bool mSplitSegments = true;
+    /// Split every subsegment longer than this before anything else (0: none;
+    /// only with `mSplitSegments`), so that a size asked for by `mRatio` holds
+    /// at a small input angle too, whose triangles are otherwise left.
+    double mMaxSegment = 0.0;
     /// The ratio to judge a triangle (its vertex ids) by; null: in the
     /// plane. A negative value exempts the triangle (counted as forced).
     std::function<double(const std::array<std::int64_t, 3>&)> mRatio;

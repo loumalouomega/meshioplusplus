@@ -325,6 +325,59 @@ std::uint64_t bits_of(double V) {
 }
 }  // namespace
 
+// insphere's middle stage: near and exact ties of lattice points, whose
+// spacing is a power of two or not, against the reference arithmetic.
+TEST(Predicates, InsphereCloseCallsHaveTheExactSign) {
+    using mio::detail::exp_diff;
+    using mio::detail::exp_sum;
+    const auto reference = [](const double(&rP)[5][3]) {
+        Ex d[4][3];
+        for (int i = 0; i < 4; ++i)
+            for (int k = 0; k < 3; ++k)
+                d[i][k] = exp_diff(rP[i][k], rP[4][k]);
+        Ex det;
+        for (int i = 0; i < 4; ++i) {  // along the column of the lifts
+            const int a = i == 0 ? 1 : 0, b = i <= 1 ? 2 : 1, c = i <= 2 ? 3 : 2;
+            Ex cof = ref_mul(d[a][2], ref_minor(d[b][0], d[c][1], d[c][0], d[b][1]));
+            cof = exp_sum(cof, ref_mul(d[b][2], ref_minor(d[c][0], d[a][1], d[a][0], d[c][1])));
+            cof = exp_sum(cof, ref_mul(d[c][2], ref_minor(d[a][0], d[b][1], d[b][0], d[a][1])));
+            const Ex lift = exp_sum(exp_sum(ref_mul(d[i][0], d[i][0]), ref_mul(d[i][1], d[i][1])),
+                                    ref_mul(d[i][2], d[i][2]));
+            Ex term = ref_mul(lift, cof);
+            if (i % 2 == 0)  // the cofactor of (i, 3) has the sign of i + 3
+                for (double& r_c : term)
+                    r_c = -r_c;
+            det = exp_sum(det, term);
+        }
+        return sign_of(mio::detail::exp_estimate(det));
+    };
+    std::mt19937_64 rng(31);
+    std::uniform_int_distribution<int> cell(0, 97), corner(0, 1), nudge(-1, 1);
+    // The last two are too small and too large for the middle stage, and not yet
+    // for the reference.
+    const double spacing[] = {
+        1.0, 0.25, 0.1, 1.0 / 3.0, 1e-3, std::ldexp(1.0, -20), 1e6 / 7.0, 1e-25 / 3.0, 1e52 / 3.0};
+    int zeros = 0, others = 0;
+    for (const double h : spacing)
+        for (int it = 0; it < 1500; ++it) {
+            const int at[3] = {cell(rng), cell(rng), cell(rng)};
+            double p[5][3];
+            for (auto& r_p : p)
+                for (int k = 0; k < 3; ++k)
+                    r_p[k] = (at[k] + corner(rng)) * h;
+            if (it % 3 == 0) {
+                double& r_c = p[it % 5][it % 2];
+                r_c = std::nextafter(r_c, nudge(rng) * 1e300);
+            }
+            const int want = reference(p);
+            (want == 0 ? zeros : others) += 1;
+            ASSERT_EQ(sign_of(mio::detail::insphere(p[0], p[1], p[2], p[3], p[4])), want)
+                << h << " " << it;
+        }
+    EXPECT_GT(zeros, 2000);
+    EXPECT_GT(others, 1000);
+}
+
 TEST(Predicates, ExactStagesMatchTheVectorArithmetic) {
     std::mt19937_64 rng(23);
     std::uniform_real_distribution<double> coord(-3.0, 3.0);
@@ -364,6 +417,82 @@ TEST(Predicates, ExactStagesMatchTheVectorArithmetic) {
     }
     EXPECT_GT(exact3, 10000) << "the inputs no longer reach orient3d's exact stage";
     EXPECT_GT(exact2, 1000) << "the inputs no longer reach orient2d's exact stage";
+}
+
+TEST(Predicates, PairsAgreeWithTheExactSignsOrSaySo) {
+    using mio::detail::PairPoint;
+    const auto pair = [](const double* pX) {
+        return PairPoint{{pX[0], pX[1], pX[2]}, {0.0, 0.0, 0.0}};
+    };
+    const auto sign = [](double X) { return (X > 0.0) - (X < 0.0); };
+    std::mt19937_64 rng(29);
+    std::uniform_real_distribution<double> coord(-3.0, 3.0);
+    int settled = 0;
+    for (int it = 0; it < 5000; ++it) {
+        // Nearly on one plane and one sphere, as in the test above.
+        double a[3], u[3], v[3], b[3], c[3], d[3], e[3];
+        for (int k = 0; k < 3; ++k)
+            a[k] = coord(rng), u[k] = coord(rng), v[k] = coord(rng);
+        for (int k = 0; k < 3; ++k) {
+            b[k] = a[k] + u[k];
+            c[k] = a[k] + v[k];
+            d[k] = a[k] + 0.3 * u[k] + 0.4 * v[k];
+            e[k] = a[k] + u[k] + v[k];
+        }
+        const double o = mio::detail::orient3d_pairs(pair(a), pair(b), pair(c), pair(d));
+        const int i = mio::detail::insphere_pairs(pair(a), pair(b), pair(c), pair(d), pair(e));
+        settled += static_cast<int>(o != 0.0) + static_cast<int>(i != 0);
+        ASSERT_TRUE(o == 0.0 || sign(o) == sign(mio::detail::orient3d(a, b, c, d))) << it;
+        ASSERT_TRUE(i == 0 || i == sign(mio::detail::insphere(a, b, c, d, e))) << it;
+    }
+    EXPECT_GT(settled, 9000);
+    // What the low parts say, where the high parts are on the plane or sphere.
+    const PairPoint a{{0.1, 0.0, 1.0}, {}}, b{{1.0, 0.3, 1.0}, {}}, c{{0.0, 1.0, 1.0}, {}};
+    const PairPoint p{{1.0, 0.0, 0.0}, {}}, q{{0.0, 1.0, 0.0}, {}}, r{{-1.0, 0.0, 0.0}, {}},
+        s{{0.0, 0.0, -1.0}, {}};
+    const auto at = [](double High, double Low) {
+        return PairPoint{{0.0, 0.0, High}, {0.0, 0.0, Low}};
+    };
+    for (const double low : {0x1p-54, 0x1p-58, 0x1p-61}) {
+        EXPECT_GT(mio::detail::orient3d_pairs(a, b, c, at(1.0, -low)), 0.0) << low;
+        EXPECT_LT(mio::detail::orient3d_pairs(a, b, c, at(1.0, low)), 0.0) << low;
+        EXPECT_EQ(mio::detail::insphere_pairs(p, q, r, s, at(1.0, low)),
+                  mio::detail::insphere_pairs(p, q, r, s, at(1.5, 0.0)))
+            << low;
+        EXPECT_EQ(mio::detail::insphere_pairs(p, q, r, s, at(1.0, -low)),
+                  mio::detail::insphere_pairs(p, q, r, s, at(0.5, 0.0)))
+            << low;
+    }
+    EXPECT_EQ(mio::detail::orient3d_pairs(a, b, c, at(1.0, 0.0)), 0.0);
+    EXPECT_EQ(mio::detail::orient3d_pairs(a, b, c, at(1.0, 0x1p-104)), 0.0) << "below its bound";
+    EXPECT_EQ(mio::detail::insphere_pairs(p, q, r, s, at(1.0, 0.0)), 0);
+}
+
+TEST(Predicates, CompressKeepsTheValueInFewerComponents) {
+    using mio::detail::exp_compress;
+    using mio::detail::exp_scale;
+    using mio::detail::exp_sign;
+    using mio::detail::exp_sub;
+    EXPECT_TRUE(exp_compress({}).empty());
+    EXPECT_EQ(exp_compress(mio::detail::exp_of(3.0)), (Ex{3.0}));
+    // 1 in pieces that overlap nowhere is one component again.
+    Ex e = mio::detail::exp_of(1.0);
+    for (int k = 1; k <= 60; ++k)
+        e = mio::detail::exp_sum(e, mio::detail::exp_of(std::ldexp(1.0, -k)));
+    e = mio::detail::exp_sum(e, mio::detail::exp_of(std::ldexp(1.0, -60)));
+    EXPECT_EQ(exp_compress(e), (Ex{2.0}));
+    std::mt19937_64 g(5);
+    for (int i = 0; i < 300; ++i) {
+        Ex v = mio::detail::exp_of(1.0);
+        for (int k = 0; k < 4; ++k)
+            v = mio::detail::exp_mul(
+                v, mio::detail::exp_diff(static_cast<double>(g() >> 11) * 0x1p-53,
+                                         static_cast<double>(g() >> 11) * 0x1p-60));
+        const Ex c = exp_compress(v);
+        EXPECT_LE(c.size(), v.size());
+        EXPECT_EQ(exp_sign(exp_sub(v, c)), 0);
+        EXPECT_EQ(c.back(), mio::detail::exp_estimate(v));
+    }
 }
 
 TEST(Predicates, InsphereRandomAndCospherical) {

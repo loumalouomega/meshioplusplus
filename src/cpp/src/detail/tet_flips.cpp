@@ -390,8 +390,13 @@ bool tet_flip_edge_removal_eval(const std::vector<double>& rXyz,
         return false;  // a boundary edge (open fan) or a non-manifold one
     // Orient the ring so that (r_i, r_j, r_l, u) is positive for i < j < l.
     const Vec3 pu = tet_flip_point(rXyz, uu), pv = tet_flip_point(rXyz, vv);
-    if (detail::tet_volume6(pu, pv, tet_flip_point(rXyz, ring[0]), tet_flip_point(rXyz, ring[1])) >
-        0.0)
+    double turn =
+        detail::tet_volume6(pu, pv, tet_flip_point(rXyz, ring[0]), tet_flip_point(rXyz, ring[1]));
+    // The sign of a flat tet says nothing: that of another then.
+    for (std::size_t i = 1; std::fabs(turn) <= eps_vol6 && i < ring.size(); ++i)
+        turn = detail::tet_volume6(pu, pv, tet_flip_point(rXyz, ring[i]),
+                                   tet_flip_point(rXyz, ring[(i + 1) % ring.size()]));
+    if (turn > 0.0)
         std::reverse(ring.begin() + 1, ring.end());
 
     double old_sum = 0.0;
@@ -406,14 +411,19 @@ bool tet_flip_edge_removal_eval(const std::vector<double>& rXyz,
     constexpr double none = -std::numeric_limits<double>::infinity();
     best.assign(kk * kk, std::numeric_limits<double>::infinity());
     pick.assign(kk * kk, -1);
+    // A triangulation counts only when all of it is above `bar`, so a part at
+    // or below it is as good as none, and what cannot beat `b` is not measured.
+    const double bar = q_old + min_improve;
     const auto tri_q = [&](int i, int j, int l) {
         const TetFlipTet a{ring[static_cast<std::size_t>(i)], ring[static_cast<std::size_t>(j)],
                            ring[static_cast<std::size_t>(l)], uu};
         const TetFlipTet b{ring[static_cast<std::size_t>(i)], ring[static_cast<std::size_t>(l)],
                            ring[static_cast<std::size_t>(j)], vv};
         const double qa = tet_flip_worst_q(rXyz, a, eps_vol6);
+        if (qa < 0.0 || !(qa > bar))
+            return none;
         const double qb = tet_flip_worst_q(rXyz, b, eps_vol6);
-        return qa < 0.0 || qb < 0.0 ? none : std::min(qa, qb);
+        return qb < 0.0 ? none : std::min(qa, qb);
     };
     for (int len = 2; len < k; ++len)
         for (int i = 0; i + len < k; ++i) {
@@ -421,10 +431,12 @@ bool tet_flip_edge_removal_eval(const std::vector<double>& rXyz,
             double b = none;
             int arg = -1;
             for (int j = i + 1; j < l; ++j) {
-                const double q =
-                    std::min({best[static_cast<std::size_t>(i) * kk + static_cast<std::size_t>(j)],
-                              best[static_cast<std::size_t>(j) * kk + static_cast<std::size_t>(l)],
-                              tri_q(i, j, l)});
+                const double sides =
+                    std::min(best[static_cast<std::size_t>(i) * kk + static_cast<std::size_t>(j)],
+                             best[static_cast<std::size_t>(j) * kk + static_cast<std::size_t>(l)]);
+                if (!(sides > b) || !(sides > bar))
+                    continue;
+                const double q = std::min(sides, tri_q(i, j, l));
                 if (q > b) {
                     b = q;
                     arg = j;
@@ -434,7 +446,7 @@ bool tet_flip_edge_removal_eval(const std::vector<double>& rXyz,
             pick[static_cast<std::size_t>(i) * kk + static_cast<std::size_t>(l)] = arg;
         }
     const double q_new = best[kk - 1];
-    if (!(q_new > q_old + min_improve))
+    if (!(q_new > bar))
         return false;
     made.clear();
     todo.assign(1, std::array<int, 2>{0, k - 1});
@@ -602,27 +614,34 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
     const auto has_edge = [&](std::int64_t a, std::int64_t b) {
         return std::binary_search(edges.begin(), edges.end(), tet_flip_edge_key(a, b));
     };
-    // The (tet, apex) pairs of an interior face, or nullptr.
-    const auto face_pair = [&](const std::array<std::int64_t, 3>& rKey) -> const FaceRec* {
-        auto it = std::lower_bound(
-            recs.begin(), recs.end(), rKey,
-            [](const FaceRec& r, const std::array<std::int64_t, 3>& k) { return r.mKey < k; });
-        if (it == recs.end() || it->mKey != rKey || it + 1 == recs.end() || (it + 1)->mKey != rKey)
-            return nullptr;
-        if (it + 2 != recs.end() && (it + 2)->mKey == rKey)
-            return nullptr;  // non-manifold
-        return &*it;
+    // Each tet's four neighbours, as the record on the other side of the face
+    // opposite each corner; `nt * 4` for a boundary or non-manifold face.
+    std::vector<std::size_t> link(nt * 4, nt * 4);
+    const auto slot_of = [&](const FaceRec& rR) {
+        std::size_t lf = 0;
+        while (lf < 3 && rTets[rR.mTet][lf] != rR.mApex)
+            ++lf;
+        return rR.mTet * 4 + lf;
     };
+    parallel_for(recs.size(), [&](std::size_t r) {
+        const auto same = [&](std::size_t q) {
+            return q < recs.size() && recs[q].mKey == recs[r].mKey;
+        };
+        const bool first = r == 0 || !same(r - 1);
+        if (first ? same(r + 1) && !same(r + 2) : (r < 2 || !same(r - 2)) && !same(r + 1))
+            link[slot_of(recs[r])] = first ? r + 1 : r - 1;
+    });
     // The apex across the face (x, y, apex) from the tet `from`, or -1.
     const auto across = [&](std::int64_t x, std::int64_t y, std::int64_t apex,
                             std::size_t from) -> std::pair<std::int64_t, std::size_t> {
-        const FaceRec* p = face_pair(tet_flip_face_key(x, y, apex));
-        if (p == nullptr)
+        const TetFlipTet& t = rTets[from];
+        std::size_t lf = 0;
+        while (lf < 3 && (t[lf] == x || t[lf] == y || t[lf] == apex))
+            ++lf;
+        const std::size_t r = link[from * 4 + lf];
+        if (r == nt * 4 || recs[r].mTet == from)
             return {-1, 0};
-        const FaceRec& other = p[0].mTet == from ? p[1] : p[0];
-        if (other.mTet == from)
-            return {-1, 0};
-        return {other.mApex, other.mTet};
+        return {recs[r].mApex, recs[r].mTet};
     };
 
     struct SFace {
@@ -757,10 +776,9 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
             }
         if (std::fabs(new_sum - old_sum) > 1e-9 * old_sum + eps_vol6)
             return false;
-        double q_new = 180.0;
-        for (const TetFlipTet& t : rS.mMade)
-            q_new = std::min(q_new, tet_flip_worst_q(rXyz, t, eps_vol6));
-        return q_new > q_old + min_improve;
+        return std::all_of(rS.mMade.begin(), rS.mMade.end(), [&](const TetFlipTet& rT) {
+            return tet_flip_worst_q(rXyz, rT, eps_vol6) > q_old + min_improve;
+        });
     };
 
     std::vector<TetFlipTet> new_tets;
@@ -1209,6 +1227,12 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
     for (const std::uint8_t m : moved)
         improved += m;
     return improved;
+}
+
+bool tet_flip_smooth_one(std::vector<double>& rXyz, const std::vector<TetFlipTet>& rTets,
+                         const TetFlipStar& rStar, std::size_t V, double eps_vol6) {
+    static thread_local TetFlipSmoothScratch scratch;
+    return tet_flip_smooth_vertex(rXyz, rTets, rStar, V, eps_vol6, scratch);
 }
 
 // The boundary vertices: those on a face only one tet has.

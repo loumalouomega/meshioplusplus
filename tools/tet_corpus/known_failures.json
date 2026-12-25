@@ -1,6 +1,6 @@
 {
   "Version": 1,
-  "comment": "Roadmap 6.7.8: the Thingi10K sample models on which the Netgen backend crashes or hangs, as of the weekly run of 2026-12-08 (meshio++ 21.0.0). `tools/tet_corpus.py run` fails only on a crash or hang of a model that is not listed here, and reports a listed model that no longer crashes or hangs so it can be removed. Ids only; status records what the run saw.",
+  "comment": "Roadmap 6.7.8: the Thingi10K sample models on which the Netgen backend crashes or hangs, as of the weekly runs of 2026-12-08, 2026-12-16 and 2026-12-22. `tools/tet_corpus.py run` fails only on a crash or hang of a model that is not listed here, and reports a listed model that no longer crashes or hangs so it can be removed. Netgen writes outside its own memory on some models (`Illegal hash-position`, then `double free or corruption`), so 59376, 96066, 343549 and 1681123 crash in one run and fail with an error in another: keep them. 132349 takes 257 s or more, near the limit of 300 s. Ids only; status records what the run saw.",
   "models": {
     "43399": "crashed",
     "44921": "crashed",
@@ -18,11 +18,13 @@
     "69404": "crashed",
     "77508": "crashed",
     "95427": "crashed",
+    "96066": "crashed",
     "96074": "timeout",
     "105685": "crashed",
     "109772": "crashed",
     "113419": "crashed",
     "118296": "timeout",
+    "132349": "timeout",
     "135077": "crashed",
     "188499": "crashed",
     "226674": "timeout",
@@ -55,6 +57,7 @@
     "1315832": "crashed",
     "1454018": "crashed",
     "1504272": "crashed",
-    "1582438": "timeout"
+    "1582438": "timeout",
+    "1681123": "crashed"
   }
 }

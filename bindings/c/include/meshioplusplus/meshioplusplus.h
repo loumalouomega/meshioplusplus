@@ -259,7 +259,7 @@ typedef struct mio_region_info {
  * c_api.cpp, and CMake hard-fails at configure time if either disagrees with
  * project(... VERSION ...), so the copies cannot drift.
  */
-#define MIO_VERSION_MAJOR 22
+#define MIO_VERSION_MAJOR 23
 #define MIO_VERSION_MINOR 0
 #define MIO_VERSION_PATCH 0
 #define MIO_VERSION (MIO_VERSION_MAJOR * 10000 + MIO_VERSION_MINOR * 100 + MIO_VERSION_PATCH)
@@ -1991,6 +1991,25 @@ MIO_API mio_mesh* mio_sections(const mio_mesh* mesh, const double* direction,
 MIO_API mio_mesh* mio_isosurface(const mio_mesh* mesh, const char* array_name,
                                  const double* isovalues, int n_isovalues, int component,
                                  int record_parent_ids);
+
+/** How mio_isosurface_ex extracts a level set. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef enum mio_isosurface_method {
+    MIO_ISOSURFACE_TETRA = 0, /**< mio_isosurface's cutter: vertices on the mesh's edges */
+    /** Dual contouring: a vertex inside each crossed cell and a face around each
+     *  crossed interior edge. Conforming, linear volume meshes only. */
+    MIO_ISOSURFACE_DUAL = 1
+} mio_isosurface_method;
+
+/**
+ * mio_isosurface by the method of choice (doc/isosurface.md).
+ * @param method   a mio_isosurface_method.
+ * @param gradient MIO_ISOSURFACE_DUAL only: the 3-component point_data array
+ *                 holding the field's gradient; NULL or "" fits it.
+ */
+MIO_API mio_mesh* mio_isosurface_ex(const mio_mesh* mesh, const char* array_name,
+                                    const double* isovalues, int n_isovalues, int component,
+                                    int record_parent_ids, int32_t method, const char* gradient);
 
 /**
  * Differentiate a point_data field: its gradient, divergence or curl.
@@ -3889,6 +3908,13 @@ typedef enum mio_octree_mesh_hex_grading {
     MIO_OCTREE_MESH_HEX_GRADED = 1   /**< the octree's grading, through dual transition schemes */
 } mio_octree_mesh_hex_grading;
 
+/** Which neighbours of a leaf graded hexahedra keep within one level. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef enum mio_octree_mesh_hex_balance {
+    MIO_OCTREE_MESH_BALANCE_STRONG = 0, /**< across faces, edges and corners */
+    MIO_OCTREE_MESH_BALANCE_WEAK = 1    /**< across faces alone, which refines a little less */
+} mio_octree_mesh_hex_balance;
+
 /** Which leaves a castellated mio_octree_mesh output keeps. */
 typedef enum mio_octree_mesh_fill {
     MIO_OCTREE_MESH_FILL_ALL = 0,    /**< every leaf */
@@ -3955,7 +3981,11 @@ typedef struct mio_octree_mesh_opts {
     int32_t post_adapt;
     /** Its options (borrowed); NULL takes mio_adapt_volume_opts_init()'s defaults. */
     const struct mio_adapt_volume_opts* adapt;
-    int64_t reserved[3]; /**< must be zero; room for additive growth */
+    /** Hexahedral output: other grids to try while a corner's scaled Jacobian is
+     *  below 0.2 (init: 4; 0 tries none; was reserved, new in v23.0.0). */
+    int32_t hex_retries;
+    int32_t hex_balance; /**< graded hexahedra: a mio_octree_mesh_hex_balance (STRONG) */
+    int64_t reserved[2]; /**< must be zero; room for additive growth */
 } mio_octree_mesh_opts;
 
 /** What mio_octree_mesh reports; see doc/octree_mesh.md for every field. */
@@ -4018,7 +4048,9 @@ typedef struct mio_octree_mesh_report {
     int64_t num_split;
     int64_t num_slivers;
     int64_t num_untangled;
-    int64_t reserved[4]; /**< zeroed */
+    /** Hexahedral output: the meshes made after the first (hex_retries). */
+    int64_t num_hex_retries;
+    int64_t reserved[3]; /**< zeroed */
 } mio_octree_mesh_report;
 
 /** Initialize octree_mesh options to their defaults. */
@@ -4179,6 +4211,15 @@ MIO_API mio_mesh* mio_compute_sdf(const mio_mesh* surface, const mio_compute_sdf
                                   int64_t* max_depth_out, int64_t* num_banded,
                                   mio_surface_quality* quality);
 
+/** mio_remesh_volume_opts.method. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef enum mio_remesh_volume_method {
+    /** The warp and cut of v22.0.0 and before, unchanged (the default). */
+    MIO_REMESH_VOLUME_CUT = 0,
+    /** Isosurface stuffing: dihedral angles in [10.7, 164.8] degrees, a manifold boundary. */
+    MIO_REMESH_VOLUME_STUFFING = 1
+} mio_remesh_volume_method;
+
 /**
  * Options for mio_remesh_volume_ex.
  *
@@ -4217,10 +4258,13 @@ typedef struct mio_remesh_volume_opts {
      *  mio_remesh_volume_opts_init()'s default (20000000) unless a smaller
      *  budget is genuinely wanted. */
     int64_t max_tets;
-    /** Fraction of a lattice vertex's shortest incident edge within which it
-     *  may be warped onto the surface; 0 disables warping. */
+    /** MIO_REMESH_VOLUME_CUT only (another value than the default is refused
+     *  under STUFFING): fraction of a cell within which a lattice vertex may be
+     *  warped onto the surface; 0 disables warping. */
     double warp_fraction;
-    int64_t reserved[6]; /**< must be zero; room for additive growth */
+    int32_t method; /**< a mio_remesh_volume_method (CUT) */
+    int32_t reserved32;
+    int64_t reserved[5]; /**< must be zero; room for additive growth */
     /** Sign, region restriction and watertight-check policy for every
      *  surface query. Embedded by value, as in C++ -- see the ABI note above. */
     mio_sdf_opts distance;
@@ -4241,22 +4285,22 @@ typedef struct mio_remesh_volume_report {
     int64_t num_tets;
     /** Lattice vertices moved onto the surface. */
     int64_t num_vertices_warped;
-    /** Cut sub-tets discarded as degenerate. */
+    /** Tets left out: cut pieces without volume (CUT), or tets lying along the
+     *  surface whose angles miss the bound (STUFFING). */
     int64_t num_tets_rejected;
     /**
-     * Non-manifold edges of the OUTPUT tet mesh's own boundary. `warp_fraction
-     * == 0` gives a mathematically watertight cut and this is always 0 there.
-     * A nonzero `warp_fraction` reuses a warped lattice vertex's position for
-     * every cut edge it touches, which on some inputs can leave a small
-     * number of coincident-but-topologically-distinct boundary edges near the
-     * warped region -- MEASURED and reported here rather than hidden. See
-     * doc/remesh_volume.md for the measured magnitude on this repo's own test
-     * fixtures. A caller needing an exactly watertight result should check
-     * this counter, or fall back to `warp_fraction = 0` / post-process with
-     * mio_clean(weld=true).
+     * Non-manifold edges of the OUTPUT tet mesh's own boundary: 0 under
+     * MIO_REMESH_VOLUME_STUFFING unless parts of the surface come closer than
+     * the cells, some under MIO_REMESH_VOLUME_CUT with a nonzero
+     * `warp_fraction`. See doc/remesh_volume.md.
      */
     int64_t num_non_manifold_edges;
-    int64_t reserved[4]; /**< must be zero; room for additive growth */
+    /** Warps refused because they would invert a tet (STUFFING): a part thinner
+     *  than the cells. */
+    int64_t num_warp_refused;
+    double min_dihedral; /**< least dihedral angle of the output, degrees (0 when empty) */
+    double max_dihedral; /**< greatest one, degrees */
+    int64_t reserved[1]; /**< must be zero; room for additive growth */
 } mio_remesh_volume_report;
 
 /**
@@ -4341,7 +4385,13 @@ typedef struct mio_optimize_volume_opts {
     double min_improvement;    /**< the strict gain a move must deliver (default 1e-6) */
     int32_t objective;         /**< a mio_optimize_volume_objective */
     int32_t max_ring_size;     /**< largest ring an edge or multi-face removal takes (7) */
-    int64_t reserved[8];       /**< must be zero; room for additive growth */
+    /** WORST only, nonzero: last, insert vertices in the tets still below improve_below (init: 0).
+     */
+    int32_t insert_vertices;
+    /** Nonzero: last, search small cavities around those tets (init: 0). */
+    int32_t reconnect;
+    double improve_below; /**< the least dihedral angle those two work below, degrees (20) */
+    int64_t reserved[6];  /**< must be zero; room for additive growth */
 } mio_optimize_volume_opts;
 
 /** Initialize optimize_volume options: 10 sweeps, both halves, the boundary
@@ -4362,7 +4412,9 @@ typedef struct mio_optimize_volume_report {
     double min_quality_after;        /**< least scaled Jacobian out */
     double min_dihedral_before;      /**< least dihedral angle in, degrees */
     double min_dihedral_after;       /**< least dihedral angle out, degrees */
-    int64_t reserved[4];             /**< must be zero; room for additive growth */
+    int64_t num_inserted;            /**< vertices inserted, after the input's */
+    int64_t num_reconnected;         /**< cavities reconnected */
+    int64_t reserved[2];             /**< must be zero; room for additive growth */
 } mio_optimize_volume_report;
 
 /**
@@ -4427,7 +4479,12 @@ typedef struct mio_adapt_volume_opts {
      *  resolution, 1 sizes the boundary by curvature (hmax where flat). */
     int32_t boundary_sizing;
     int32_t reserved32;          /**< must be zero */
-    int64_t reserved[7];         /**< must be zero; room for additive growth */
+    /** Nonzero: last, insert vertices in the tets still below improve_below (init: 0). */
+    int32_t insert_vertices;
+    /** Nonzero: last, search small cavities around those tets (init: 0). */
+    int32_t reconnect;
+    double improve_below; /**< the least dihedral angle those two work below, degrees (20) */
+    int64_t reserved[5];  /**< must be zero; room for additive growth */
 } mio_adapt_volume_opts;
 
 /** Initialize adapt_volume options to the defaults (every pass on). */
@@ -4467,7 +4524,9 @@ typedef struct mio_adapt_volume_report {
     double hausd;
     double volume_before;
     double volume_after;
-    int64_t reserved[8]; /**< zero */
+    int64_t num_inserted;    /**< vertices inserted (insert_vertices) */
+    int64_t num_reconnected; /**< cavities reconnected (reconnect) */
+    int64_t reserved[6];     /**< zero */
 } mio_adapt_volume_report;
 
 /**
@@ -4490,6 +4549,103 @@ MIO_API mio_mesh* mio_adapt_volume(const mio_mesh* mesh, const mio_adapt_volume_
  *         not, -1 on a NULL @p report.
  */
 MIO_API int mio_octree_mesh_adapt_report(mio_adapt_volume_report* report);
+
+/** mio_adapt_surface_opts.sizing: where the sizes come from. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef enum mio_adapt_surface_sizing {
+    MIO_ADAPT_SURFACE_SIZING_GEOMETRY = 0, /**< curvature, hmax where flat (default) */
+    MIO_ADAPT_SURFACE_SIZING_INPUT = 1     /**< the input's own resolution */
+} mio_adapt_surface_sizing;
+
+/**
+ * Options for mio_adapt_surface. Same ABI rules as mio_feature_edges_opts; always
+ * initialize through mio_adapt_surface_opts_init(). See doc/adapt_surface.md.
+ */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_adapt_surface_opts {
+    double hmin;                 /**< smallest target edge; <= 0 hausd */
+    double hmax;                 /**< largest target edge; <= 0 a diagonal over 8 */
+    double hgrad;                /**< gradation (1.3) */
+    double hausd;                /**< distance bound; <= 0 1e-3 of the diagonal */
+    double min_angle;            /**< the angle worked towards, degrees (30) */
+    double feature_angle;        /**< ridge angle, degrees (30) */
+    double corner_angle;         /**< corner angle along a chain, degrees (30) */
+    double max_normal_deviation; /**< the most a face turns per edit, degrees (30) */
+    const char* size_array;      /**< point_data of target sizes, or NULL (borrowed) */
+    const int64_t* frozen;       /**< point ids that never move (borrowed), or NULL */
+    int64_t num_frozen;
+    const char* const* material_arrays; /**< integer cell_data whose interfaces stay (borrowed) */
+    int64_t num_material_arrays;        /**< 0 takes the known material names */
+    int32_t sizing;                     /**< a mio_adapt_surface_sizing */
+    int32_t hausd_relative;             /**< nonzero: hausd is a fraction of the diagonal */
+    int32_t preserve_boundary;          /**< nonzero: leave the open border bit for bit */
+    int32_t preserve_features;          /**< nonzero (default): keep ridges and corners */
+    int32_t max_iterations;             /**< split / collapse / flip / smooth cycles (10) */
+    int32_t collapse;                   /**< nonzero (default): run the collapse pass */
+    int32_t split;                      /**< nonzero (default): run the split pass */
+    int32_t swap;                       /**< nonzero (default): run the flip pass */
+    int32_t smooth;                     /**< nonzero (default): run the smoothing pass */
+    int32_t reserved32;                 /**< must be zero */
+    int64_t reserved[8];                /**< must be zero; room for additive growth */
+} mio_adapt_surface_opts;
+
+/** Initialize adapt_surface options to the defaults (every pass on). */
+MIO_API void mio_adapt_surface_opts_init(mio_adapt_surface_opts* opts);
+
+/** What mio_adapt_surface did; see doc/adapt_surface.md for every field. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_adapt_surface_report {
+    int64_t num_triangles_before;
+    int64_t num_triangles_after;
+    int64_t num_points_before;
+    int64_t num_points_after;
+    int64_t num_collapsed;
+    int64_t num_split;
+    int64_t num_swapped;
+    int64_t num_smoothed;
+    int64_t num_rejected_by_link;
+    int64_t num_rejected_by_inversion;
+    int64_t num_rejected_by_quality;
+    int64_t num_rejected_by_length;
+    int64_t num_rejected_by_class;
+    int64_t num_rejected_by_hausdorff;
+    int64_t num_rejected_by_normal;
+    int64_t num_below_min_angle; /**< triangles still below min_angle */
+    int64_t num_below_at_sharp_corners;
+    int64_t num_corners;
+    int64_t num_ridge_vertices;
+    int64_t num_chains;
+    int64_t num_patches;
+    int64_t iterations;
+    int64_t num_warnings; /**< what the C++ and Python reports say in words */
+    double min_angle_before;
+    double min_angle_after;
+    double max_angle_before;
+    double max_angle_after;
+    double mean_min_angle_before;
+    double mean_min_angle_after;
+    double max_deviation; /**< symmetric Hausdorff distance to the input */
+    double hmin;          /**< the sizes and bound the run used */
+    double hmax;
+    double hausd;
+    double area_before;
+    double area_after;
+    int64_t reserved[9]; /**< zero */
+} mio_adapt_surface_report;
+
+/**
+ * Remesh a surface to a graded isotropic size field within `hausd` of it: split,
+ * collapse, flip and smooth, keeping corners, ridges, open borders, materials
+ * and regions, then work on the triangles below `min_angle`.
+ *
+ * @param mesh   triangles, quads and polygons (cut into triangles), with any
+ *               line and vertex cells on them.
+ * @param opts   options; NULL means every mio_adapt_surface_opts_init() default.
+ * @param report optional out.
+ * @return the remeshed surface (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_adapt_surface(const mio_mesh* mesh, const mio_adapt_surface_opts* opts,
+                                    mio_adapt_surface_report* report);
 
 /** Which dual area a per-vertex curvature is divided by. */
 typedef enum mio_curvature_dual_area {
@@ -5447,6 +5603,75 @@ MIO_API mio_mesh* mio_convex_hull(const mio_mesh* mesh, int32_t dimension, mio_h
  */
 MIO_API mio_mesh* mio_delaunay_2d(const mio_mesh* mesh, int64_t* num_triangles,
                                   int64_t* num_duplicates, int64_t* num_boundary);
+
+/** Options for mio_delaunay_2d_ex; initialize through mio_delaunay_2d_opts_init(). */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_delaunay_2d_opts {
+    double max_size;     /**< refine until no edge is longer; 0 does not (default) */
+    double min_angle;    /**< refine until no angle is under this, degrees; 0 does not (default) */
+    double alpha;        /**< keep triangles of circumradius at most this; 0 keeps all (default) */
+    int64_t max_points;  /**< the most points the refinement may add (1000000) */
+    int32_t constraints; /**< nonzero: recover the mesh's `line` cells as edges */
+    int32_t reserved32;  /**< must be zero */
+    int64_t reserved[4]; /**< must be zero; room for additive growth */
+} mio_delaunay_2d_opts;
+
+MIO_API void mio_delaunay_2d_opts_init(mio_delaunay_2d_opts* opts);
+
+/** What mio_delaunay_2d_ex built. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_delaunay_2d_report {
+    int64_t num_triangles;
+    int64_t num_duplicates;
+    int64_t num_boundary;         /**< points on the boundary of the triangles kept */
+    int64_t num_trimmed;          /**< triangles alpha took away */
+    int64_t num_unused;           /**< distinct input points in no triangle */
+    int64_t num_constraint_edges; /**< edges of the `line` block */
+    int64_t num_added;            /**< points the refinement added, after the input's */
+    int64_t num_forced;           /**< triangles off target at a small input angle */
+    int64_t num_unresolved;       /**< triangles off target for another reason (max_points) */
+    double least_angle;           /**< degrees */
+    double longest_edge;
+    int64_t reserved[5]; /**< zero */
+} mio_delaunay_2d_report;
+
+/**
+ * mio_delaunay_2d, then in this order: the `line` cells recovered as edges, the
+ * triangles of circumradius beyond `alpha` taken away, and the rest refined to
+ * `min_angle` and `max_size`. `opts` and `report` may be NULL.
+ *
+ * @return the new mesh (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_delaunay_2d_ex(const mio_mesh* mesh, const mio_delaunay_2d_opts* opts,
+                                     mio_delaunay_2d_report* report);
+
+/** What mio_delaunay_3d built. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_delaunay_3d_report {
+    int64_t num_tetrahedra;
+    int64_t num_duplicates;
+    int64_t num_trimmed;            /**< tetrahedra alpha took away */
+    int64_t num_unused;             /**< distinct points in no tetrahedron */
+    int64_t num_hull_facets;        /**< triangles of the convex hull */
+    int64_t num_boundary_facets;    /**< triangles bounding the tetrahedra kept */
+    int64_t num_open_edges;         /**< ... whose edges one of them has, */
+    int64_t num_non_manifold_edges; /**< ... or more than two */
+    double volume;
+    int64_t reserved[7]; /**< zero */
+} mio_delaunay_3d_report;
+
+/**
+ * The Delaunay tetrahedra of a mesh's points: every input point kept with its
+ * data, one positively oriented `tetra` block over their convex hull. With
+ * `alpha` > 0 only the tetrahedra of circumradius at most `alpha` stay. The
+ * result does not depend on the order of the points. See doc/hull.md. `report`
+ * may be NULL.
+ *
+ * @return the new mesh (free with mio_mesh_free), or NULL on failure
+ *         (MIO_ERR_INVALID_ARG for coplanar points).
+ */
+MIO_API mio_mesh* mio_delaunay_3d(const mio_mesh* mesh, double alpha,
+                                  mio_delaunay_3d_report* report);
 
 /**
  * Options for mio_geodesic_distance. Initialize through
@@ -8971,7 +9196,10 @@ typedef enum mio_tetrahedralize_backend {
     /** The mesher named by mio_tetrahedralize_opts.provider (unreleased, after
      *  v18.0.0): the installed "tetgen" or "gmsh", run as a separate process,
      *  or a plugin's; see mio_tet_mesher_name(). */
-    MIO_TETRAHEDRALIZE_BACKEND_NAMED = 3
+    MIO_TETRAHEDRALIZE_BACKEND_NAMED = 3,
+    /** Built-in constrained Delaunay tetrahedra: the surface kept (new in
+     *  v23.0.0). */
+    MIO_TETRAHEDRALIZE_BACKEND_NATIVE = 4
 } mio_tetrahedralize_backend;
 
 /**
@@ -8994,7 +9222,9 @@ typedef struct mio_tetrahedralize_opts {
      *  boundary and the points kept (init: 0; was reserved, unreleased after
      *  v20.2.0). */
     int32_t post_optimize;
-    int32_t reserved32;
+    /** Non-zero: fail when points had to be added on the surface, rather than
+     *  report it (init: 0; was reserved, new in v23.0.0). */
+    int32_t strict_boundary;
     int64_t reserved[2];
 } mio_tetrahedralize_opts;
 
@@ -9015,18 +9245,24 @@ typedef struct mio_tetrahedralize_report {
      *  static, valid for the library's lifetime (was reserved, unreleased
      *  after v18.0.0). */
     const char* backend_name;
-    int64_t reserved[5];
+    /** Points added on the surface's edges and triangles, which then come back
+     *  cut in pieces; the surface itself is where it was. */
+    int64_t num_boundary_points_added;
+    int32_t boundary_subdivided; /**< nonzero when there are any */
+    int32_t reserved32;
+    int64_t reserved[3];
 } mio_tetrahedralize_report;
 
 MIO_API void mio_tetrahedralize_opts_init(mio_tetrahedralize_opts* opts);
 
 /** Nonzero when this library was built with mio_tetrahedralize's Netgen
- *  backend (-DMESHIOPLUSPLUS_WITH_NETGEN=ON); the octree backend always is. */
+ *  backend (-DMESHIOPLUSPLUS_WITH_NETGEN=ON); the octree and native backends
+ *  always are. */
 MIO_API int mio_has_netgen(void);
 
 /** The number of backend names mio_tetrahedralize takes besides AUTO:
- *  "octree", then every registered mesher ("netgen", the installed "tetgen"
- *  and "gmsh"), sorted (unreleased, after v18.0.0). */
+ *  "native", "octree" and every registered mesher ("netgen", the installed
+ *  "tetgen" and "gmsh"), sorted (unreleased, after v18.0.0). */
 MIO_API int64_t mio_tet_mesher_count(void);
 /** Backend name `index` (0-based, as mio_tet_mesher_count() counts them);
  *  static, valid for the library's lifetime. NULL when out of range. */
@@ -9038,7 +9274,9 @@ MIO_API const char* mio_tet_mesher_name(int64_t index);
  * bounds a region (a box inside a box gives two), meshed on its own. With
  * Netgen the surface's triangles and points are kept exactly (the input's
  * points first, then the new ones, and the surface's `triangle` block), so
- * neighbouring regions conform; the native octree backend fits the
+ * neighbouring regions conform. NATIVE, always built, keeps them too without
+ * Netgen; where it has to add a point on the surface, that triangle comes back
+ * in pieces and boundary_subdivided says so. The octree backend fits the
  * boundary within the reported hausdorff_to_surface (new points, and the
  * tetrahedra's boundary facets as the `triangle` block). AUTO takes Netgen
  * when mio_has_netgen() is nonzero and the octree backend otherwise; NETGEN

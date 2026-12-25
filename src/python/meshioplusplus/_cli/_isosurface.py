@@ -29,6 +29,21 @@ def add_args(parser):
         action="store_true",
         help="attach the originating input cell id as iso:parent_cell cell_data",
     )
+    parser.add_argument(
+        "--method",
+        type=str,
+        default="tetra",
+        choices=["tetra", "dual"],
+        help="tetra (default) cuts each cell on its own; dual places a vertex per "
+        "cell, for better-shaped faces and sharp creases (volume meshes only)",
+    )
+    parser.add_argument(
+        "--gradient",
+        type=str,
+        default=None,
+        help="--method dual only: 3-component point_data array holding the field's "
+        "gradient (default: fitted)",
+    )
 
 
 def isosurface_cmd(args):
@@ -44,6 +59,8 @@ def isosurface_cmd(args):
         values,
         component=args.component,
         record_parent_ids=args.record_parent_ids,
+        method=args.method,
+        gradient=args.gradient,
     )
 
     write(args.outfile, out, file_format=args.output_format)

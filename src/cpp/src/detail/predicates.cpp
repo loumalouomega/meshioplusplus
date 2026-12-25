@@ -21,8 +21,12 @@
 // concatenates every translation unit into one).
 
 // System includes
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -446,37 +450,208 @@ double pred_orient3d_exact(const double* pA, const double* pB, const double* pC,
     return pred_festimate(det, n);
 }
 
-double pred_insphere_exact(const double* pA, const double* pB, const double* pC, const double* pD,
-                           const double* pE) {
-    PredExpansion d[4][3];
+/// The insphere determinant on fixed buffers, for a point on or near the
+/// sphere (a grid's points are on it constantly). Differences of at most 2
+/// components give minors of 16, cofactors of 192, lifts of 24 and products of
+/// 9216, so the last ones live in a buffer each thread keeps. Every product
+/// scales its longer factor by the components of its shorter one.
+MIO_NOINLINE double pred_insphere_exact(const double* pA, const double* pB, const double* pC,
+                                        const double* pD, const double* pE) {
+    constexpr std::ptrdiff_t product_size = std::ptrdiff_t{2} * 24 * 192;
+    static thread_local std::vector<double> buffer;
+    if (buffer.empty())
+        buffer.resize(static_cast<std::size_t>(13 * product_size + 384));
+    double* p_term = buffer.data();
+    double* p_half[2] = {p_term + product_size, p_term + 3 * product_size};  // sums of two products
+    double* p_det = p_half[1] + 2 * product_size;                            // and of all four
+    double* p_merge = p_det + 4 * product_size;                              // and the scratch
+    double d[4][3][2];
+    int nd[4][3];
     const double* pts[4] = {pA, pB, pC, pD};
     for (int i = 0; i < 4; ++i)
         for (int k = 0; k < 3; ++k)
-            d[i][k] = pred_diff(pts[i][k], pE[k]);
+            nd[i][k] = pred_fdiff(pts[i][k], pE[k], d[i][k]);
     // The 2x2 minors of the (x, y) columns, then the 3x3 cofactors and the
-    // lifted determinant in the paper's arrangement.
-    const auto xy = [&](int I, int J) { return pred_minor(d[I][0], d[J][1], d[J][0], d[I][1]); };
-    const PredExpansion ab = xy(0, 1);
-    const PredExpansion bc = xy(1, 2);
-    const PredExpansion cd = xy(2, 3);
-    const PredExpansion da = xy(3, 0);
-    const PredExpansion ac = xy(0, 2);
-    const PredExpansion bd = xy(1, 3);
-    const PredExpansion abc =
-        pred_sum(pred_sub(pred_mul(d[0][2], bc), pred_mul(d[1][2], ac)), pred_mul(d[2][2], ab));
-    const PredExpansion bcd =
-        pred_sum(pred_sub(pred_mul(d[1][2], cd), pred_mul(d[2][2], bd)), pred_mul(d[3][2], bc));
-    const PredExpansion cda =
-        pred_sum(pred_sum(pred_mul(d[2][2], da), pred_mul(d[3][2], ac)), pred_mul(d[0][2], cd));
-    const PredExpansion dab =
-        pred_sum(pred_sum(pred_mul(d[3][2], ab), pred_mul(d[0][2], bd)), pred_mul(d[1][2], da));
-    PredExpansion lift[4];
+    // lifted determinant in the paper's arrangement:
+    // (dlift abc - clift dab) + (blift cda - alift bcd).
+    enum { kAb, kBc, kCd, kDa, kAc, kBd };
+    constexpr int minor_rows[6][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 2}, {1, 3}};
+    double m[6][16];
+    int nm[6];
+    for (int k = 0; k < 6; ++k) {
+        const int i = minor_rows[k][0], j = minor_rows[k][1];
+        nm[k] = pred_fminor2(d[i][0], nd[i][0], d[j][1], nd[j][1], d[j][0], nd[j][0], d[i][1],
+                             nd[i][1], m[k]);
+    }
+    // Each cofactor: three terms (a point's z, a minor, a sign), in the order
+    // abc, dab, cda, bcd, with the point whose lift multiplies it.
+    struct Term {
+        int mPoint, mMinor;
+        double mSign;
+    };
+    constexpr Term cofactor[4][3] = {{{0, kBc, 1.0}, {1, kAc, -1.0}, {2, kAb, 1.0}},
+                                     {{3, kAb, 1.0}, {0, kBd, 1.0}, {1, kDa, 1.0}},
+                                     {{2, kDa, 1.0}, {3, kAc, 1.0}, {0, kCd, 1.0}},
+                                     {{1, kCd, 1.0}, {2, kBd, -1.0}, {3, kBc, 1.0}}};
+    constexpr int lift_of[4] = {3, 2, 1, 0};
+    int nhalf[2] = {0, 0};
+    for (int c = 0; c < 4; ++c) {
+        double part[64], sum2[128], cof[192], merge[192], scratch[2 * 64 + 32];
+        int n2 = 0, ncof = 0;
+        for (int t = 0; t < 3; ++t) {
+            const Term& r_t = cofactor[c][t];
+            const int np = pred_fmul(m[r_t.mMinor], nm[r_t.mMinor], d[r_t.mPoint][2],
+                                     nd[r_t.mPoint][2], part, scratch);
+            if (t == 0) {
+                std::copy(part, part + np, cof);
+                ncof = np;
+            } else if (t == 1) {
+                n2 = pred_fsum(cof, ncof, part, np, r_t.mSign, sum2, merge);
+            } else {
+                ncof = pred_fsum(sum2, n2, part, np, r_t.mSign, cof, merge);
+            }
+        }
+        const int l = lift_of[c];
+        double sq[3][8], xy[16], lift[24];
+        int nsq[3];
+        for (int k = 0; k < 3; ++k)
+            nsq[k] = pred_fmul(d[l][k], nd[l][k], d[l][k], nd[l][k], sq[k], scratch);
+        const int nxy = pred_fsum(sq[0], nsq[0], sq[1], nsq[1], 1.0, xy, merge);
+        const int nlift = pred_fsum(xy, nxy, sq[2], nsq[2], 1.0, lift, merge);
+        const bool lift_short = nlift <= ncof;
+        const int nterm =
+            pred_fmul(lift_short ? cof : lift, lift_short ? ncof : nlift, lift_short ? lift : cof,
+                      lift_short ? nlift : ncof, p_term, p_merge);
+        double* p_out = p_half[c / 2];
+        if (c % 2 == 0) {
+            std::copy(p_term, p_term + nterm, p_out);
+            nhalf[c / 2] = nterm;
+        } else {
+            nhalf[c / 2] = pred_fsum(p_out, nhalf[c / 2], p_term, nterm, -1.0, p_det, p_merge);
+            std::copy(p_det, p_det + nhalf[c / 2], p_out);
+        }
+    }
+    const int n = pred_fsum(p_half[0], nhalf[0], p_half[1], nhalf[1], 1.0, p_det, p_merge);
+    return pred_festimate(p_det, n);
+}
+
+/// An unevaluated sum of two doubles, and the two operations `insphere`'s
+/// middle stage needs. With magnitudes in place of values, each is off by less
+/// than 8 eps^2 of its result.
+struct PredTwo {
+    double mHi, mLo;
+};
+
+MIO_ALWAYS_INLINE PredTwo pred_two_add(const PredTwo& rA, const PredTwo& rB) {
+    MESHIOPLUSPLUS_PRED_NO_CONTRACT
+    double x = 0.0, y = 0.0;
+    pred_two_sum(rA.mHi, rB.mHi, x, y);
+    PredTwo r{};
+    pred_two_sum(x, y + (rA.mLo + rB.mLo), r.mHi, r.mLo);
+    return r;
+}
+
+MIO_ALWAYS_INLINE PredTwo pred_two_mul(const PredTwo& rA, const PredTwo& rB) {
+    MESHIOPLUSPLUS_PRED_NO_CONTRACT
+    double x = 0.0, y = 0.0;
+    pred_two_product(rA.mHi, rB.mHi, x, y);
+    PredTwo r{};
+    pred_two_sum(x, y + (rA.mHi * rB.mLo + rA.mLo * rB.mHi), r.mHi, r.mLo);
+    return r;
+}
+
+MIO_ALWAYS_INLINE PredTwo pred_two_neg(const PredTwo& rA) {
+    return {-rA.mHi, -rA.mLo};
+}
+
+/// The exponent of the lowest set bit of a normal number: it is a whole
+/// multiple of two to that power. Very low for zero's neighbours.
+MIO_ALWAYS_INLINE int pred_lowest_bit(double A) {
+    const std::uint64_t bits = std::bit_cast<std::uint64_t>(A);
+    const int e = static_cast<int>((bits >> 52) & 0x7ffU);
+    if (e == 0)
+        return -1074;
+    return e - 1075 + std::countr_zero(bits | (std::uint64_t{1} << 52));
+}
+
+/// Whether each coordinate takes at most two values over the five points. They
+/// are corners of one box then, and lie on the sphere around it exactly.
+bool pred_on_one_box(const double* pA, const double* pB, const double* pC, const double* pD,
+                     const double* pE) {
+    for (int k = 0; k < 3; ++k) {
+        const double one = pE[k];
+        double other = one;
+        for (const double* p : {pA, pB, pC, pD}) {
+            if (p[k] == one || p[k] == other)
+                continue;
+            if (other != one)
+                return false;
+            other = p[k];
+        }
+    }
+    return true;
+}
+
+/// `insphere` where the filter cannot tell: the determinant in twice the
+/// precision, from differences that are exact. It has ten operations between
+/// a difference and the result, so it is off by less than 100 eps^2 of the
+/// permanent; the bound takes 1024. What that leaves is mostly an exact zero, of
+/// points on a lattice; the corners of one box are told first. All differences are multiples of
+/// some 2^k then, and the determinant, a sum of products of five, is one of 2^5k: when it is
+/// smaller than that, it is zero. The exact stage has the rest, and all inputs so large or small
+/// that a product could overflow or lose bits below the last double.
+MIO_NOINLINE double pred_insphere_close(const double* pA, const double* pB, const double* pC,
+                                        const double* pD, const double* pE, double Permanent) {
+    MESHIOPLUSPLUS_PRED_NO_CONTRACT
+    if (pred_on_one_box(pA, pB, pC, pD, pE))
+        return 0.0;
+    const double* pts[4] = {pA, pB, pC, pD};
+    PredTwo d[4][3];
+    double largest = 0.0;
     for (int i = 0; i < 4; ++i)
-        lift[i] = pred_sum(pred_sum(pred_mul(d[i][0], d[i][0]), pred_mul(d[i][1], d[i][1])),
-                           pred_mul(d[i][2], d[i][2]));
-    const PredExpansion det = pred_sum(pred_sub(pred_mul(lift[3], abc), pred_mul(lift[2], dab)),
-                                       pred_sub(pred_mul(lift[1], cda), pred_mul(lift[0], bcd)));
-    return pred_estimate(det);
+        for (int k = 0; k < 3; ++k) {
+            pred_two_diff(pts[i][k], pE[k], d[i][k].mHi, d[i][k].mLo);
+            largest = std::max(largest, std::fabs(d[i][k].mHi));
+        }
+    if (!(largest < 1e50 && Permanent > 1e-100))
+        return pred_insphere_exact(pA, pB, pC, pD, pE);
+    const auto minor = [&](int I, int J) {
+        return pred_two_add(pred_two_mul(d[I][0], d[J][1]),
+                            pred_two_neg(pred_two_mul(d[J][0], d[I][1])));
+    };
+    const auto cofactor = [&](int I, const PredTwo& rI, int J, const PredTwo& rJ, int K,
+                              const PredTwo& rK) {
+        return pred_two_add(pred_two_add(pred_two_mul(d[I][2], rI), pred_two_mul(d[J][2], rJ)),
+                            pred_two_mul(d[K][2], rK));
+    };
+    const auto lifted = [&](int I, const PredTwo& rCofactor) {
+        const PredTwo lift = pred_two_add(
+            pred_two_add(pred_two_mul(d[I][0], d[I][0]), pred_two_mul(d[I][1], d[I][1])),
+            pred_two_mul(d[I][2], d[I][2]));
+        return pred_two_mul(lift, rCofactor);
+    };
+    const PredTwo ab = minor(0, 1), bc = minor(1, 2), cd = minor(2, 3), da = minor(3, 0),
+                  ac = minor(0, 2), bd = minor(1, 3);
+    const PredTwo abc = cofactor(0, bc, 1, pred_two_neg(ac), 2, ab);
+    const PredTwo bcd = cofactor(1, cd, 2, pred_two_neg(bd), 3, bc);
+    const PredTwo cda = cofactor(2, da, 3, ac, 0, cd);
+    const PredTwo dab = cofactor(3, ab, 0, bd, 1, da);
+    const PredTwo det = pred_two_add(pred_two_add(lifted(3, abc), pred_two_neg(lifted(2, dab))),
+                                     pred_two_add(lifted(1, cda), pred_two_neg(lifted(0, bcd))));
+    const double bound = 1024.0 * kPredEps * kPredEps * Permanent;
+    if (std::fabs(det.mHi) > bound)
+        return det.mHi;
+    int unit = 1024;
+    for (const auto& r_row : d)
+        for (const PredTwo& r_x : r_row) {
+            if (r_x.mHi != 0.0)
+                unit = std::min(unit, pred_lowest_bit(r_x.mHi));
+            if (r_x.mLo != 0.0)
+                unit = std::min(unit, pred_lowest_bit(r_x.mLo));
+        }
+    if (unit > -200 && unit < 200 && 2.0 * bound < std::ldexp(1.0, 5 * unit))
+        return 0.0;
+    return pred_insphere_exact(pA, pB, pC, pD, pE);
 }
 
 /// `(a - p) . (b - p)` and `(a - p) x (b - p)` exactly.
@@ -529,6 +704,39 @@ Expansion exp_scale(const Expansion& rE, double B) {
 Expansion exp_mul(const Expansion& rE, const Expansion& rF) {
     // The shorter one scaled by: one scaling per component of `rF`.
     return rE.size() < rF.size() ? pred_mul(rF, rE) : pred_mul(rE, rF);
+}
+Expansion exp_compress(const Expansion& rE) {
+    MESHIOPLUSPLUS_PRED_NO_CONTRACT
+    // Not `return rE`: GCC 13 warns (stringop-overflow) on that copy.
+    if (rE.size() < 2)
+        return rE.empty() ? Expansion{} : Expansion{rE.front()};
+    // Down: each component absorbs the ones below it, what is left over goes on.
+    Expansion g(rE.size());
+    std::size_t bottom = rE.size() - 1;
+    double q = rE.back();
+    for (std::size_t i = rE.size() - 1; i-- > 0;) {
+        const double sum = q + rE[i];
+        const double rest = rE[i] - (sum - q);
+        if (rest != 0.0) {
+            g[bottom--] = sum;
+            q = rest;
+        } else {
+            q = sum;
+        }
+    }
+    g[bottom] = q;
+    // And up again, dropping the zeros.
+    Expansion out;
+    for (std::size_t i = bottom + 1; i < rE.size(); ++i) {
+        const double sum = g[i] + q;
+        const double rest = q - (sum - g[i]);
+        if (rest != 0.0)
+            out.push_back(rest);
+        q = sum;
+    }
+    if (q != 0.0)
+        out.push_back(q);
+    return out;
 }
 double exp_estimate(const Expansion& rE) {
     return pred_estimate(rE);
@@ -679,11 +887,11 @@ double insphere(const double* pA, const double* pB, const double* pC, const doub
                              (dezp * ab_p + aezp * bd_p + bezp * da_p) * clift +
                              (cezp * da_p + dezp * ac_p + aezp * cd_p) * blift +
                              (bezp * cd_p + cezp * bd_p + dezp * bc_p) * alift;
-    // Twice the paper's bound: conservative, the exact stage decides the rest.
+    // Twice the paper's bound: conservative, the next stages decide the rest.
     const double errbound = 2.0 * kPredIspBound * permanent;
     if (det > errbound || -det > errbound)
         return det;
-    return pred_insphere_exact(pA, pB, pC, pD, pE);
+    return pred_insphere_close(pA, pB, pC, pD, pE, permanent);
 }
 
 double diametral(const double* pA, const double* pB, const double* pP) {
@@ -720,6 +928,112 @@ double lens_angle(const double* pA, const double* pB, const double* pP) {
     if (det > errbound || -det > errbound)
         return det;
     return pred_lens_angle_exact(pA, pB, pP);
+}
+
+namespace {
+
+// Numbers as unevaluated sums of two doubles. Each operation is within 16 u^2
+// of its result, u = 2^-53 (Joldes, Muller and Popescu, ACM TOMS 44(2), 2017).
+struct PredPair {
+    double mHi, mLo;
+};
+
+inline PredPair pred_pair_add(PredPair A, PredPair B) {
+    MESHIOPLUSPLUS_PRED_NO_CONTRACT
+    double s = 0.0, e = 0.0, t = 0.0, f = 0.0;
+    pred_two_sum(A.mHi, B.mHi, s, e);
+    pred_two_sum(A.mLo, B.mLo, t, f);
+    double hi = 0.0, lo = 0.0;
+    pred_two_sum(s, e + t, hi, lo);
+    pred_two_sum(hi, lo + f, s, e);
+    return {s, e};
+}
+
+inline PredPair pred_pair_sub(PredPair A, PredPair B) {
+    return pred_pair_add(A, {-B.mHi, -B.mLo});
+}
+
+inline PredPair pred_pair_mul(PredPair A, PredPair B) {
+    MESHIOPLUSPLUS_PRED_NO_CONTRACT
+    double p = 0.0, e = 0.0, hi = 0.0, lo = 0.0;
+    pred_two_product(A.mHi, B.mHi, p, e);
+    e += A.mHi * B.mLo + A.mLo * B.mHi;
+    pred_two_sum(p, e, hi, lo);
+    return {hi, lo};
+}
+
+struct PredPairRow {
+    PredPair mX[3];
+};
+
+// The differences from rTo, with the largest of them and of the coordinates on
+// each axis.
+template <std::size_t N>
+void pred_pair_rows(const std::array<const PairPoint*, N>& rFrom, const PairPoint& rTo,
+                    std::array<PredPairRow, N>& rRows, std::array<double, 3>& rMost,
+                    std::array<double, 3>& rSize) {
+    for (std::size_t k = 0; k < 3; ++k) {
+        rSize[k] = std::max(rSize[k], std::fabs(rTo.mHi[k]));
+        for (std::size_t i = 0; i < N; ++i) {
+            rRows[i].mX[k] =
+                pred_pair_sub({rFrom[i]->mHi[k], rFrom[i]->mLo[k]}, {rTo.mHi[k], rTo.mLo[k]});
+            rMost[k] = std::max(rMost[k], std::fabs(rRows[i].mX[k].mHi));
+            rSize[k] = std::max(rSize[k], std::fabs(rFrom[i]->mHi[k]));
+        }
+    }
+}
+
+PredPair pred_pair_det3(const PredPairRow& rA, const PredPairRow& rB, const PredPairRow& rC) {
+    PredPair sum{0.0, 0.0};
+    for (std::size_t k = 0; k < 3; ++k) {
+        const std::size_t u = (k + 1) % 3, v = (k + 2) % 3;
+        const PredPair minor =
+            pred_pair_sub(pred_pair_mul(rB.mX[u], rC.mX[v]), pred_pair_mul(rB.mX[v], rC.mX[u]));
+        sum = pred_pair_add(sum, pred_pair_mul(rA.mX[k], minor));
+    }
+    return sum;
+}
+
+}  // namespace
+
+double orient3d_pairs(const PairPoint& rA, const PairPoint& rB, const PairPoint& rC,
+                      const PairPoint& rD) {
+    std::array<PredPairRow, 3> m{};
+    std::array<double, 3> most{}, size{};
+    pred_pair_rows<3>({&rA, &rB, &rC}, rD, m, most, size);
+    // A difference is within 36 u^2 of the size on its axis, and `most` at most
+    // twice that: the six products of three are within 6 (36 + 2 * 5 * 16) u^2 of
+    // the size on one axis times the greatest differences on the others, summed
+    // over the axes, below 2^11 u^2 = 2^-95 of it; and what is above 2^-64 is
+    // within 2^-31 of itself.
+    const double det = pred_pair_det3(m[0], m[1], m[2]).mHi;
+    const double scale =
+        size[0] * most[1] * most[2] + most[0] * size[1] * most[2] + most[0] * most[1] * size[2];
+    return std::fabs(det) > 0x1p-64 * scale ? det : 0.0;
+}
+
+int insphere_pairs(const PairPoint& rA, const PairPoint& rB, const PairPoint& rC,
+                   const PairPoint& rD, const PairPoint& rE) {
+    std::array<PredPairRow, 4> m{};
+    std::array<double, 3> mosts{}, sizes{};
+    pred_pair_rows<4>({&rA, &rB, &rC, &rD}, rE, m, mosts, sizes);
+    const double most = std::max({mosts[0], mosts[1], mosts[2]});
+    const double size = std::max({sizes[0], sizes[1], sizes[2]});
+    std::array<PredPair, 4> lift{};
+    for (std::size_t i = 0; i < 4; ++i)
+        lift[i] = pred_pair_add(pred_pair_add(pred_pair_mul(m[i].mX[0], m[i].mX[0]),
+                                              pred_pair_mul(m[i].mX[1], m[i].mX[1])),
+                                pred_pair_mul(m[i].mX[2], m[i].mX[2]));
+    const double det =
+        pred_pair_sub(pred_pair_add(pred_pair_mul(lift[1], pred_pair_det3(m[0], m[2], m[3])),
+                                    pred_pair_mul(lift[3], pred_pair_det3(m[0], m[1], m[2]))),
+                      pred_pair_add(pred_pair_mul(lift[0], pred_pair_det3(m[1], m[2], m[3])),
+                                    pred_pair_mul(lift[2], pred_pair_det3(m[0], m[1], m[3]))))
+            .mHi;
+    // As above: four products of a lift, at most three squares, and such a
+    // determinant.
+    const double bound = 0x1p-88 * size * most * most * most * most;
+    return det > bound ? 1 : (det < -bound ? -1 : 0);
 }
 
 }  // namespace detail

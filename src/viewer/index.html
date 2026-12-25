@@ -479,9 +479,18 @@
                 step="1"
                 placeholder="magnitude"
             /></label>
+            <label
+              ><span>method</span>
+              <select id="op-iso-method">
+                <option value="tetra" selected>marching tetrahedra</option>
+                <option value="dual">dual contouring</option>
+              </select></label
+            >
             <p class="hint" id="op-iso-note">
               The level set of a point field — the data-driven cousin of the
               section. Leave the component blank to contour the row magnitude.
+              Dual contouring makes fewer, better-shaped faces and needs a
+              conforming volume mesh.
             </p>
             <button type="button" id="op-iso-apply">Apply</button>
           </details>

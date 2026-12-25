@@ -1,5 +1,7 @@
 """Tests for surface remeshing (the ``remesh`` operation)."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -14,6 +16,9 @@ except ImportError:  # pragma: no cover - a pure-Python build
 needs_core = pytest.mark.skipif(
     _core is None, reason="remesh has no pure-Python fallback"
 )
+
+
+_BUNNY = Path(__file__).resolve().parents[2] / "example" / "data" / "Bunny.stl"
 
 
 def _icosahedron():
@@ -360,3 +365,26 @@ def test_auto_subdivision_splits_needles():
     assert _max_aspect(out) < 10.0
     fixed = remesh(skin, 3000, subsample_ratio=1.0, subdivide=0)
     assert _max_aspect(fixed) > 10.0
+
+
+@needs_core
+@pytest.mark.skipif(not _BUNNY.exists(), reason="the Stanford bunny is not checked out")
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("clusters", [3000, 6000, 12000])
+def test_quadric_bunny_stays_on_the_surface(clusters, dtype):
+    # Some vertices were several sizes of the mesh away from it.
+    mesh = meshioplusplus.read(_BUNNY)
+    mesh.points = mesh.points.astype(dtype)
+    out = remesh(mesh, clusters, metric="quadric")
+    far = np.abs(
+        meshioplusplus.sample_distance(mesh, out.points, watertight_check="off")
+    ).max()
+    x = mesh.points[mesh.cells[0].data].astype(float)
+    area = 0.5 * np.linalg.norm(np.cross(x[:, 1] - x[:, 0], x[:, 2] - x[:, 0]), axis=1)
+    assert far < np.sqrt(area.sum() / clusters)
+    p = out.points[out.cells[0].data]
+    e = np.stack([p[:, 2] - p[:, 1], p[:, 0] - p[:, 2], p[:, 1] - p[:, 0]], axis=1)
+    e /= np.linalg.norm(e, axis=2, keepdims=True)
+    cos = -(e * np.roll(e, 1, axis=1)).sum(axis=2)
+    least = np.degrees(np.arccos(np.clip(cos, -1, 1))).min(axis=1)
+    assert (least < 20).mean() < 0.002

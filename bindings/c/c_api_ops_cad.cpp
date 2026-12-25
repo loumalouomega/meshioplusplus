@@ -597,6 +597,13 @@ mio_mesh* mio_sections(const mio_mesh* mesh, const double* direction, const doub
 
 mio_mesh* mio_isosurface(const mio_mesh* mesh, const char* array_name, const double* isovalues,
                          int n_isovalues, int component, int record_parent_ids) {
+    return mio_isosurface_ex(mesh, array_name, isovalues, n_isovalues, component, record_parent_ids,
+                             MIO_ISOSURFACE_TETRA, nullptr);
+}
+
+mio_mesh* mio_isosurface_ex(const mio_mesh* mesh, const char* array_name, const double* isovalues,
+                            int n_isovalues, int component, int record_parent_ids, int32_t method,
+                            const char* gradient) {
     return capi_guarded_mesh([&]() -> mio_mesh* {
         if (!mesh || !array_name || !isovalues)
             throw meshioplusplus::ReadError("meshio++: mesh/array_name/isovalues is NULL");
@@ -608,7 +615,10 @@ mio_mesh* mio_isosurface(const mio_mesh* mesh, const char* array_name, const dou
         if (component >= 0)
             opts.mComponent = component;
         opts.mRecordParentIds = record_parent_ids != 0;
-        return new mio_mesh{meshioplusplus::isosurface(mesh->mMesh, opts)};
+        const auto how = capi_checked_enum<meshioplusplus::IsosurfaceMethod>(
+            method, MIO_ISOSURFACE_DUAL, "isosurface", "method");
+        return new mio_mesh{
+            meshioplusplus::isosurface(mesh->mMesh, opts, how, gradient ? gradient : "")};
     });
 }
 

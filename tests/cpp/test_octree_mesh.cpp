@@ -483,6 +483,99 @@ TEST(OctreeMeshTet, UniformSkinsKeepTheStuffingAngleBounds) {
     }
 }
 
+// A guarantee is a statement about the mesh: over random blobs its angles never
+// miss the bound, a lattice tetrahedron lying along the skin included, and only a
+// refused warp takes the guarantee away.
+TEST(OctreeMeshTet, TheGuaranteeHoldsOnRandomBlobs) {
+    for (unsigned seed = 30; seed < 60; ++seed)
+        for (int fit : {0, 5}) {
+            SCOPED_TRACE("blob " + std::to_string(seed) + ", " + std::to_string(fit) + " rounds");
+            auto o = om_tet(0.5, 0.12, true);
+            o.mSurfaceSize = 0.12;
+            o.mPreserveFeatures = false;
+            o.mFitIterations = fit;
+            const auto r = mio::octree_mesh(om_blob(seed, 3), o);
+            EXPECT_EQ(r.mGuaranteeApplies, r.mNumWarpRefused == 0);
+            if (r.mGuaranteeApplies) {
+                EXPECT_GE(r.mMinDihedral, 10.7);
+                EXPECT_LE(r.mMaxDihedral, 164.8);
+            }
+            EXPECT_EQ(r.mNumInverted, 0);
+            EXPECT_EQ(r.mNumBoundaryEdgesOpen, 0);
+            EXPECT_EQ(r.mNumNonManifoldBoundaryEdges, 0);
+        }
+}
+
+// With both sides kept, a tetrahedron along the skin has no side to go to: the
+// report says what the angles are.
+TEST(OctreeMeshTet, TheGuaranteeFollowsTheAnglesWithTheOutsideKept) {
+    int missed = 0;
+    for (unsigned seed = 30; seed < 50; ++seed) {
+        SCOPED_TRACE("blob " + std::to_string(seed));
+        auto o = om_tet(0.5, 0.12, true);
+        o.mSurfaceSize = 0.12;
+        o.mPreserveFeatures = false;
+        o.mFitIterations = 0;
+        o.mKeepOutside = true;
+        const auto r = mio::octree_mesh(om_blob(seed, 3), o);
+        if (r.mMinDihedral < 10.7 || r.mMaxDihedral > 164.8) {
+            EXPECT_FALSE(r.mGuaranteeApplies);
+            ++missed;
+        }
+    }
+    EXPECT_GT(missed, 0);  // Or the shapes test nothing.
+}
+
+// A shell within the solid of another bounds nothing without cleaving: the mesh is
+// the one of the outer skin alone, however close the inner corners come to it.
+TEST(OctreeMeshTet, AShellInsideTheSolidIsLeftOut) {
+    const mio::Mesh ball = mio::icosa_sphere(1.0, 4), nest = om_box_in_ball(1.0, 4);
+    for (bool uniform : {true, false}) {
+        auto o = om_tet(0.5, 0.1, uniform);
+        const auto alone = mio::octree_mesh(ball, o), both = mio::octree_mesh(nest, o);
+        EXPECT_EQ(om_digest(alone.mMesh), om_digest(both.mMesh));
+        EXPECT_EQ(both.mNumCorners, 0);
+        EXPECT_DOUBLE_EQ(alone.mHausdorffToSkin, both.mHausdorffToSkin);
+        EXPECT_EQ(both.mWarnings.size(), alone.mWarnings.size() + 1);
+        o.mConformity = mio::OctreeMeshConformity::Cleaving;
+        EXPECT_EQ(mio::octree_mesh(nest, o).mNumCorners, 8);
+    }
+}
+
+// What bounds the solid stays: a cavity, an island in a cavity, two parts that
+// overlap, and a skin given twice.
+TEST(OctreeMeshTet, ShellsThatBoundTheSolidStay) {
+    const auto o = om_tet(0.5, 0.1, false);
+    const mio::Mesh hollow = om_nested_spheres({1.0, 0.6, 0.3}, 3);
+    // The middle sphere faces inwards.
+    mio::NDArray conn = hollow.Cells(0).Conn();
+    auto* c = conn.As<std::int64_t>();
+    const std::size_t per_shell = conn.Size() / 9;
+    for (std::size_t t = per_shell; t < 2 * per_shell; ++t)
+        std::swap(c[3 * t], c[3 * t + 1]);
+    mio::Mesh cavity;
+    cavity.AssignPoints(mio::NDArray(hollow.Points()));
+    cavity.AddCellBlock("triangle", std::move(conn));
+    const auto r = mio::octree_mesh(cavity, o);
+    const OmTetCheck check = om_check_tets(r.mMesh);
+    const double unit = 4.0 / 3.0 * 3.14159265358979323846;
+    EXPECT_NEAR(check.mVolume, unit * (1.0 - 0.216 + 0.027), 0.05 * unit);
+
+    const mio::Mesh ball = mio::icosa_sphere(1.0, 3);
+    mio::Mesh other = mio::icosa_sphere(1.0, 3);
+    const auto twice = mio::octree_mesh(mio::merge({&ball, &other}, mio::MergeOptions{}).mMesh, o);
+    EXPECT_NEAR(om_check_tets(twice.mMesh).mVolume, unit, 0.05 * unit);
+    mio::NDArray moved = other.Points();
+    for (std::size_t i = 0; i < other.NumPoints(); ++i)
+        moved.As<double>()[3 * i] += 0.9;
+    other.AssignPoints(std::move(moved));
+    const auto overlap =
+        mio::octree_mesh(mio::merge({&ball, &other}, mio::MergeOptions{}).mMesh, o);
+    // Two balls less their lens, of height h = 1 - 0.45 on each side.
+    const double lens = 2.0 * 3.14159265358979323846 * 0.55 * 0.55 * (3.0 - 0.55) / 3.0;
+    EXPECT_NEAR(om_check_tets(overlap.mMesh).mVolume, 2.0 * unit - lens, 0.05 * unit);
+}
+
 TEST(OctreeMeshTet, CubeCornersAndEdgesArePreserved) {
     const double lo[3] = {-0.61, -0.67, -0.7}, L = 1.37;
     const mio::Mesh cube =
@@ -889,6 +982,42 @@ TEST(OctreeMeshHex, ACappedCylindersHexahedraKeepAFifth) {
     }
 }
 
+// Sizes at which the first mesh of the cylinder has corners near or below zero:
+// held by the grid's connectivity, so no fit repairs them. Shifted by half a
+// cell (uniform) or refined around them (graded), every corner keeps a fifth.
+TEST(OctreeMeshHex, AnotherGridRepairsWhatNoFitDoes) {
+    const mio::Mesh skin = analytic::capped_cylinder(0.5, 2.0, 6, 48);
+    struct Case {
+        mio::OctreeMeshHexGrading mGrading;
+        double mSize;
+    };
+    std::int64_t retried = 0;
+    for (const Case& c : {Case{mio::OctreeMeshHexGrading::Uniform, 0.035},
+                          Case{mio::OctreeMeshHexGrading::Uniform, 0.036},
+                          Case{mio::OctreeMeshHexGrading::Graded, 0.036},
+                          Case{mio::OctreeMeshHexGrading::Graded, 0.034},
+                          Case{mio::OctreeMeshHexGrading::Graded, 0.060}}) {
+        auto o = om_hex(0.0);
+        o.mMinSize = c.mSize;
+        o.mHexGrading = c.mGrading;
+        const auto r = mio::octree_mesh(skin, o);
+        const OmHexCheck check = om_check_hexes(r.mMesh);
+        EXPECT_GE(check.mMinScaledJacobian, 0.2) << c.mSize;
+        EXPECT_EQ(r.mNumInverted, 0);
+        EXPECT_LT(r.mHausdorffToSkin, 0.01);
+        EXPECT_TRUE(r.mWarnings.empty());
+        retried += r.mNumHexRetries;
+        if (r.mNumHexRetries > 0) {
+            o.mHexRetries = 0;
+            const auto once = mio::octree_mesh(skin, o);
+            EXPECT_EQ(once.mNumHexRetries, 0);
+            EXPECT_LT(once.mMinScaledJacobian, 0.2);
+            EXPECT_FALSE(once.mWarnings.empty());
+        }
+    }
+    EXPECT_GT(retried, 1);
+}
+
 // Features off (feature_angle 0, or preserve_features false): near a box's
 // edges and corners a graded boundary node is about as near two or three
 // faces, and its closest point put a face's pillow copies on the side face,
@@ -1031,6 +1160,22 @@ TEST(OctreeMeshHex, GradedNestedShellsLeaveNoCavity) {
                                   p[3 * v + 2] * p[3 * v + 2]),
                         1.0, 0.05);
         }
+}
+
+TEST(OctreeMeshHex, AShellInsideTheSolidIsLeftOut) {
+    const mio::Mesh ball = mio::icosa_sphere(1.0, 4), nest = om_box_in_ball(1.0, 4);
+    for (bool graded : {false, true}) {
+        auto o = om_hex(0.17);
+        o.mMinSize = o.mMaxSize = 0.17;
+        if (graded) {
+            o.mHexGrading = mio::OctreeMeshHexGrading::Graded;
+            o.mMinSize = 0.1;
+            o.mMaxSize = 0.4;
+        }
+        const auto alone = mio::octree_mesh(ball, o), both = mio::octree_mesh(nest, o);
+        EXPECT_EQ(om_digest(alone.mMesh), om_digest(both.mMesh));
+        EXPECT_DOUBLE_EQ(alone.mHausdorffToSkin, both.mHausdorffToSkin);
+    }
 }
 
 TEST(OctreeMeshHex, CleavingIsTheSameOnEveryThreadCount) {

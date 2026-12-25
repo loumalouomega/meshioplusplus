@@ -106,7 +106,7 @@ export contact_pairs, split_interface, match_periodic_nodes, adjacency, write_gr
 
 # Operations
 export extract_surface, extract_skin, attach_quality, quality_counts
-export transform, clean, smooth, optimize_volume, adapt_volume, crop_bbox, crop_plane, crop_predicate, slice, isosurface
+export transform, clean, smooth, optimize_volume, adapt_volume, adapt_surface, crop_bbox, crop_plane, crop_predicate, slice, isosurface
 export gradient
 export hessian
 export estimate_error, error_size
@@ -133,7 +133,7 @@ export sample_distance, distance_to_surface, surface_watertight_check, compute_s
 export compute_curvature, compute_normals, feature_edges, hausdorff_distance, check_quality
 export segment, select_region, fit_primitives, refine_patches, fit_cad, has_occt
 export repair, shrinkwrap, sobolev_deform, geodesic_distance, parameterize, convert_coordinates,
-       convex_hull, delaunay_2d, estimate_normals, reconstruct_surface, register_rigid, register_landmarks, sections, fit_curves, silhouette, write_step_elements, measure, align_datums, measure_element_primitive,
+       convex_hull, delaunay_2d, delaunay_3d, estimate_normals, reconstruct_surface, register_rigid, register_landmarks, sections, fit_curves, silhouette, write_step_elements, measure, align_datums, measure_element_primitive,
        remove_islands, flip_normals, clip, offset_surface, thicken, hollow,
        constrain_primitives, face_support, recognize_holes, fit_cad_iterate, profile_solid,
        find_symmetry_plane, auto_align, laplacian_eigenmodes, morph,

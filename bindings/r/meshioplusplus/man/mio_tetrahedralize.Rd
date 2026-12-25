@@ -4,45 +4,61 @@
 \alias{mio_tetrahedralize}
 \title{Fill a closed triangle surface with tetrahedra}
 \usage{
-mio_tetrahedralize(mesh, backend = "auto", max_size = 0, max_volume = 0,
-  grading = 0.3, optimize_steps = 3, max_cells = 5e7,
+mio_tetrahedralize(
+  mesh,
+  backend = "auto",
+  max_size = 0,
+  max_volume = 0,
+  grading = 0.3,
+  optimize_steps = 3,
+  max_cells = 5e+07,
   face_array = "cad:face",
-  post_optimize = FALSE
+  post_optimize = FALSE,
+  strict_boundary = FALSE
 )
 }
 \arguments{
 \item{mesh}{A closed triangle surface.}
-\item{backend}{\code{"auto"}, \code{"netgen"}, \code{"octree"}, or another name of
-\code{\link[=mio_tetrahedralize_backends]{mio_tetrahedralize_backends()}} (\code{"tetgen"}, \code{"gmsh"}).}
-\item{max_size, max_volume}{The largest edge and volume asked of the tetrahedra; 0 is none.}
+
+\item{backend}{`"auto"`, `"netgen"`, `"octree"`, `"native"`, or another name of
+[mio_tetrahedralize_backends()] (`"tetgen"`, `"gmsh"`).}
+
+\item{max_size, max_volume}{The largest edge and volume asked of the
+tetrahedra; 0 is none.}
+
 \item{grading}{How fast the size grows away from the surface, in [0, 1].}
-\item{optimize_steps}{Passes of the backend's volume optimisation (0 to 100).}
+
+\item{optimize_steps}{Passes of the backend's volume optimisation (0 to
+100).}
+
 \item{max_cells}{Refuse a result of more tetrahedra.}
+
 \item{face_array}{The cell data naming each triangle's CAD face.}
 
-\item{post_optimize}{\code{TRUE} runs \code{optimize_volume} on each region after the
+\item{post_optimize}{`TRUE` runs `optimize_volume` on each region after the
 backend, the boundary and the points kept.}
+
+\item{strict_boundary}{`TRUE` refuses a result whose boundary triangles had
+to be divided.}
 }
 \value{
-A list: \code{mesh}, \code{num_tetrahedra}, \code{num_points},
-\code{num_new_points}, \code{num_regions}, \code{num_boundary_triangles},
-\code{boundary_preserved}, \code{hausdorff_to_surface},
-\code{min_dihedral_deg}, \code{max_dihedral_deg}, \code{volume} and
-\code{backend}.
+A list: `mesh`, `num_tetrahedra`, `num_points`, `num_new_points`,
+  `num_regions`, `num_boundary_triangles`, `boundary_preserved`,
+  `hausdorff_to_surface`, `min_dihedral_deg`, `max_dihedral_deg`, `volume`,
+  `backend`, `num_boundary_points_added` and `boundary_subdivided`.
 }
 \description{
-The closed, manifold, consistently oriented triangle surface \code{mesh} is
-filled with tetrahedra (roadmap 6.7): through Netgen its triangles and points
-are kept exactly, through the native octree backend its boundary is fitted
-within \code{hausdorff_to_surface}. Each shell bounds a region (a box inside a
-box gives two), meshed on its own. The result has a \code{tetra} block, a
-\code{triangle} block (the surface's with Netgen, its input points first; the
+The closed, manifold, consistently oriented triangle surface `mesh` is
+filled with tetrahedra (roadmap 6.7): through Netgen its triangles and
+points are kept exactly, through the native octree backend its boundary is
+fitted within `hausdorff_to_surface`. Each shell bounds a region (a box
+inside a box gives two), meshed on its own. The result has a `tetra` block,
+a `triangle` block (the surface's with Netgen, its input points first; the
 tetrahedra's boundary with the octree backend) and the cell data
-\code{tetrahedralize:region}. \code{backend = "auto"} takes Netgen when
-\code{\link[=mio_has_netgen]{mio_has_netgen()}} is \code{TRUE} and the octree
-backend otherwise; \code{"netgen"} without it fails naming
-\code{MESHIOPLUSPLUS_WITH_NETGEN}.
-\code{"tetgen"} and \code{"gmsh"} run those installed programs on the surface as
+`tetrahedralize:region`. `backend = "auto"` takes Netgen when
+[mio_has_netgen()] is `TRUE` and the octree backend otherwise;
+`"netgen"` without it fails naming `MESHIOPLUSPLUS_WITH_NETGEN`.
+`"tetgen"` and `"gmsh"` run those installed programs on the surface as
 separate processes, its triangles kept (checked); see
-\code{\link[=mio_tetrahedralize_backends]{mio_tetrahedralize_backends()}}.
+[mio_tetrahedralize_backends()].
 }

@@ -135,6 +135,14 @@ enum class OctreeMeshHexGrading {
     Graded = 1,
 };
 
+/// Which neighbours of a leaf the graded hexahedra's octree keeps within one level.
+enum class OctreeMeshHexBalance {
+    /// Across faces, edges and corners.
+    Strong = 0,
+    /// Across faces alone, which refines less and needs five more schemes.
+    Weak = 1,
+};
+
 /// Which leaves a castellated output keeps.
 enum class OctreeMeshFill {
     All = 0,     ///< every leaf
@@ -151,6 +159,8 @@ MESHIOPLUSPLUS_API OctreeMeshSkinGrading
 octree_mesh_skin_grading_from_name(const std::string& rName);
 /// Parse an `OctreeMeshHexGrading` name (`uniform`, `graded`).
 MESHIOPLUSPLUS_API OctreeMeshHexGrading octree_mesh_hex_grading_from_name(const std::string& rName);
+/// Parse an `OctreeMeshHexBalance` name (`strong`, `weak`).
+MESHIOPLUSPLUS_API OctreeMeshHexBalance octree_mesh_hex_balance_from_name(const std::string& rName);
 /// Parse an `OctreeMeshFill` name (`all`, `inside`, `cover`).
 MESHIOPLUSPLUS_API OctreeMeshFill octree_mesh_fill_from_name(const std::string& rName);
 /// The name of an `OctreeMeshOutput` (`castellated`, `tet`, `hex`).
@@ -258,6 +268,13 @@ struct OctreeMeshOptions {
     bool mPostAdapt = false;
     /// The options of that `adapt_volume` run.
     AdaptVolumeOptions mAdapt;
+    /// Hexahedral output: how often to mesh again, on another grid, while a
+    /// corner's scaled Jacobian stays below 0.2: a uniform grid is shifted by
+    /// half a cell (at most 7 times), a graded octree is split around the bad
+    /// hexahedra, below `mMinSize` too. The best mesh is kept; 0 never does (ABI 51).
+    std::int64_t mHexRetries = 4;
+    /// Graded hexahedral output: how its octree is balanced (ABI 51).
+    OctreeMeshHexBalance mHexBalance = OctreeMeshHexBalance::Strong;
 };
 
 /// The result of `octree_mesh`.
@@ -311,7 +328,8 @@ struct OctreeMeshResult {
     std::int64_t mNumReordered = 0;                 ///< Inverted tetrahedra made positive by swapping two nodes.
     std::int64_t mNumOverlaps = 0;                  ///< Pairs of tetrahedra sharing a face whose opposite nodes lie on the same side of it.
     /// The Labelle-Shewchuk dihedral bound applies to every tetrahedron:
-    /// `Uniform` grading, nothing snapped to features, nothing refused.
+    /// `Uniform` grading, nothing snapped to features, nothing refused, and
+    /// no measured angle outside it.
     bool mGuaranteeApplies = false;
     std::int64_t mNumWindingRechecks = 0;  ///< Winding numbers re-evaluated near 0.5.
     /// Winding numbers not evaluated: the point lies deep in a region the
@@ -326,6 +344,8 @@ struct OctreeMeshResult {
     bool mAdapted = false;
     /// Its report; `mAdapt.mMesh` is empty (the mesh is `mMesh`).
     AdaptVolumeResult mAdapt;
+    /// Hexahedral output: the meshes made after the first (`mHexRetries`, ABI 51).
+    std::int64_t mNumHexRetries = 0;
 };
 
 /**

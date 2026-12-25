@@ -29,6 +29,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -92,6 +93,45 @@ inline mio::OctreeMeshOptions om_castellated(double MaxSize, double MinSize) {
     o.mMinSize = MinSize;
     o.mPaddingRelative = 0.05;
     return o;
+}
+
+// A closed blob of random shape, one per @p Seed: a sphere with waves on it,
+// stretched along the axes. Some leave a lattice tetrahedron with all four
+// vertices on the skin and angles outside the stuffing's bound.
+inline mio::Mesh om_blob(unsigned Seed, int Level) {
+    std::mt19937 rng(Seed);
+    const auto uniform = [&](double Lo, double Hi) {
+        return Lo + (Hi - Lo) * (static_cast<double>(rng()) / 4294967296.0);
+    };
+    std::array<std::array<double, 5>, 3> wave{};
+    for (auto& w : wave)
+        w = {uniform(-0.2, 0.2), uniform(-4.0, 4.0), uniform(-4.0, 4.0), uniform(-4.0, 4.0),
+             uniform(0.0, 6.0)};
+    const Vec3 stretch{uniform(0.5, 1.2), uniform(0.5, 1.2), uniform(0.5, 1.2)};
+    mio::Mesh m = mio::icosa_sphere(1.0, Level);
+    mio::NDArray points = m.Points();
+    double* p = points.As<double>();
+    for (std::size_t i = 0; i < m.NumPoints(); ++i, p += 3) {
+        double radius = 1.0;
+        for (const auto& w : wave)
+            radius += w[0] * std::sin(w[1] * p[0] + w[2] * p[1] + w[3] * p[2] + w[4]);
+        for (std::size_t k = 0; k < 3; ++k)
+            p[k] *= radius * stretch[k];
+    }
+    m.AssignPoints(std::move(points));
+    return m;
+}
+
+// The cube of side @p Side about the origin inside the sphere of radius 1, both
+// facing out: a shell within the solid of the other.
+inline mio::Mesh om_box_in_ball(double Side, int Level) {
+    const mio::Mesh cube =
+        mio::convert_cells(mio::extract_surface(mio::box({{1, 1, 1}}, {{Side, Side, Side}},
+                                                         {{-Side / 2, -Side / 2, -Side / 2}})),
+                           {mio::ConvertCellsMode::Simplexify, false})
+            .mMesh;
+    const mio::Mesh ball = mio::icosa_sphere(1.0, Level);
+    return mio::merge({&ball, &cube}, mio::MergeOptions{}).mMesh;
 }
 
 // The checks every tetrahedral output must pass: positive volumes, every

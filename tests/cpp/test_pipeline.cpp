@@ -215,7 +215,7 @@ TEST(Pipeline, TetrahedralizeFillsTheSurface) {
         clone_mesh(sphere), step("Tetrahedralize", {{"MaxSize", 0.3}}), report);
     ASSERT_EQ(report.mSteps.size(), 1u);
     const auto& counters = report.mSteps[0].mCounters;
-    ASSERT_EQ(counters.size(), 10u);
+    ASSERT_EQ(counters.size(), 12u);
     EXPECT_EQ(counters[0].first, "NumTetrahedra");
     EXPECT_GT(counters[0].second, 0.0);
     EXPECT_EQ(counters[3].first, "NumRegions");
@@ -224,8 +224,12 @@ TEST(Pipeline, TetrahedralizeFillsTheSurface) {
     EXPECT_EQ(counters[4].second, 320.0);
     EXPECT_EQ(counters[5].first, "BoundaryPreserved");
     EXPECT_EQ(counters[5].second, 1.0);
-    EXPECT_EQ(counters[9].first, "Volume");
-    EXPECT_GT(counters[9].second, 3.9);
+    EXPECT_EQ(counters[6].first, "BoundarySubdivided");
+    EXPECT_EQ(counters[6].second, 0.0);
+    EXPECT_EQ(counters[7].first, "NumBoundaryPointsAdded");
+    EXPECT_EQ(counters[7].second, 0.0);
+    EXPECT_EQ(counters[11].first, "Volume");
+    EXPECT_GT(counters[11].second, 3.9);
     EXPECT_TRUE(out.HasCellData(meshioplusplus::kTetrahedralizeRegion));
     EXPECT_EQ(out.NumPoints() - sphere.NumPoints(), static_cast<std::size_t>(counters[2].second));
 }

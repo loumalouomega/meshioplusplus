@@ -514,7 +514,8 @@ static_assert(offsetof(meshioplusplus::DeviationOptions, mRegister) == 73,
 MIO_ABI_LAYOUT(meshioplusplus::OctreeOptions, 304, 8);
 // ABI 36: `mHexGrading` (roadmap 3.1.4.3) in the padding after `mPillow`.
 // ABI 45: `mPostAdapt` and `mAdapt` (an AdaptVolumeOptions) appended, 376 -> 576.
-MIO_ABI_LAYOUT(meshioplusplus::OctreeMeshOptions, 576, 8);
+// ABI 51: `mHexRetries` and `mHexBalance` appended and AdaptVolumeOptions grown, 576 -> 608.
+MIO_ABI_LAYOUT(meshioplusplus::OctreeMeshOptions, 608, 8);
 static_assert(offsetof(meshioplusplus::OctreeMeshOptions, mHexGrading) == 308,
               "OctreeMeshOptions::mHexGrading moved");
 static_assert(offsetof(meshioplusplus::OctreeMeshOptions, mPostAdapt) == 376,
@@ -609,10 +610,12 @@ MIO_ABI_LAYOUT(meshioplusplus::RemeshVolumeOptions, 224, 8);
 // RefineOptions/RemeshOptions "pin in advance" lesson. OptimizeVolumeResult is
 // deliberately NOT pinned, embedding a `Mesh` like every other *Result.
 // ABI 37 appends mObjective and mMaxRingSize (worst-cell moves): 40 -> 48.
-MIO_ABI_LAYOUT(meshioplusplus::OptimizeVolumeOptions, 48, 8);
+// ABI 51 appends mInsertVertices, mReconnect and mImproveBelow: 48 -> 64.
+MIO_ABI_LAYOUT(meshioplusplus::OptimizeVolumeOptions, 64, 8);
 // ABI 45: adapt_volume (operations/adapt_volume.hpp, a new header). The result
-// embeds a Mesh and is not pinned.
-MIO_ABI_LAYOUT(meshioplusplus::AdaptVolumeOptions, 192, 8);
+// embeds a Mesh and is not pinned. ABI 51 appends mInsertVertices, mReconnect
+// and mImproveBelow: 192 -> 208.
+MIO_ABI_LAYOUT(meshioplusplus::AdaptVolumeOptions, 208, 8);
 static_assert(offsetof(meshioplusplus::AdaptVolumeOptions, mFrozen) == 136,
               "meshio++ ABI: AdaptVolumeOptions layout changed (Tier A, doc/abi.md)");
 static_assert(offsetof(meshioplusplus::AdaptVolumeOptions, mEnableCollapse) == 184,
@@ -963,7 +966,7 @@ MIO_ABI_LAYOUT(meshioplusplus::ReconstructSurfaceOptions, 88, 8);
 MIO_ABI_LAYOUT(meshioplusplus::RemeshQuadsOptions, 56, 8);
 // ABI 38 (roadmap 7.7.2): `mProvider` (a `std::string`) appended, 80 -> 112 bytes;
 // `TetrahedralizeOptions` is passed by const-ref through the exported `tetrahedralize()`.
-MIO_ABI_LAYOUT(meshioplusplus::TetrahedralizeOptions, 112, 8);
+MIO_ABI_LAYOUT(meshioplusplus::TetrahedralizeOptions, 120, 8);
 // ABI 47: `mPostOptimize` took the padding after `mOptimizeSteps` (offset 36).
 static_assert(offsetof(meshioplusplus::TetrahedralizeOptions, mPostOptimize) == 36,
               "meshio++ ABI: TetrahedralizeOptions::mPostOptimize moved (ABI 47 placed it at 36)");

@@ -631,14 +631,17 @@ static_assert(offsetof(mio_tetrahedralize_report, boundary_preserved) == 72,
               "mio_tetrahedralize_report layout");
 static_assert(offsetof(mio_tetrahedralize_report, backend_name) == 80,
               "mio_tetrahedralize_report layout");
-static_assert(offsetof(mio_tetrahedralize_report, reserved) == 88,
+static_assert(offsetof(mio_tetrahedralize_report, num_boundary_points_added) == 88 &&
+                  offsetof(mio_tetrahedralize_report, reserved) == 104,
               "mio_tetrahedralize_report layout");
 static_assert(static_cast<int>(meshioplusplus::TetrahedralizeBackend::Netgen) ==
                       MIO_TETRAHEDRALIZE_BACKEND_NETGEN &&
                   static_cast<int>(meshioplusplus::TetrahedralizeBackend::Octree) ==
                       MIO_TETRAHEDRALIZE_BACKEND_OCTREE &&
                   static_cast<int>(meshioplusplus::TetrahedralizeBackend::Named) ==
-                      MIO_TETRAHEDRALIZE_BACKEND_NAMED,
+                      MIO_TETRAHEDRALIZE_BACKEND_NAMED &&
+                  static_cast<int>(meshioplusplus::TetrahedralizeBackend::Native) ==
+                      MIO_TETRAHEDRALIZE_BACKEND_NATIVE,
               "mio_tetrahedralize_backend drifted from TetrahedralizeBackend");
 
 }  // extern "C"
@@ -709,6 +712,7 @@ mio_mesh* mio_tetrahedralize(const mio_mesh* mesh, const mio_tetrahedralize_opts
         o.mOptimizeSteps = r_in.optimize_steps;
         o.mMaxCells = r_in.max_cells;
         o.mPostOptimize = r_in.post_optimize != 0;
+        o.mStrictBoundary = r_in.strict_boundary != 0;
         if (r_in.face_array)
             o.mFaceArray = r_in.face_array;
         if (r_in.backend == MIO_TETRAHEDRALIZE_BACKEND_NAMED && r_in.provider)
@@ -726,10 +730,13 @@ mio_mesh* mio_tetrahedralize(const mio_mesh* mesh, const mio_tetrahedralize_opts
             report->max_dihedral_deg = r.mMaxDihedralDeg;
             report->volume = r.mVolume;
             report->boundary_preserved = r.mBoundaryPreserved ? 1 : 0;
+            report->boundary_subdivided = r.mBoundarySubdivided ? 1 : 0;
+            report->num_boundary_points_added = r.mNumBoundaryPointsAdded;
             // The enum names the built-in backends; any other mesher is NAMED,
             // its name in backend_name.
             report->backend = r.mBackend == "octree"   ? MIO_TETRAHEDRALIZE_BACKEND_OCTREE
                               : r.mBackend == "netgen" ? MIO_TETRAHEDRALIZE_BACKEND_NETGEN
+                              : r.mBackend == "native" ? MIO_TETRAHEDRALIZE_BACKEND_NATIVE
                                                        : MIO_TETRAHEDRALIZE_BACKEND_NAMED;
             report->backend_name = capi_tet_name(r.mBackend);
         }

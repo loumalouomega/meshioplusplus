@@ -1065,6 +1065,8 @@ export interface TetrahedralizeOptions {
   /** Run optimize_volume on each region after the backend, the boundary and the
    * points kept (default false). */
   postOptimize?: boolean;
+  /** Refuse a result whose boundary triangles had to be divided (default false). */
+  strictBoundary?: boolean;
 }
 
 /** What `tetrahedralize` returns. */
@@ -1080,6 +1082,10 @@ export interface TetrahedralizeResult {
   numBoundaryTriangles: number;
   /** Every surface triangle and its points kept exactly. */
   boundaryPreserved: boolean;
+  /** Points the mesher had to add on the boundary. */
+  numBoundaryPointsAdded: number;
+  /** Whether boundary triangles were divided (their union is unchanged). */
+  boundarySubdivided: boolean;
   hausdorffToSurface: number;
   minDihedralDeg: number;
   maxDihedralDeg: number;
@@ -2270,6 +2276,9 @@ export type OctreeMeshSkinGrading = 'graded' | 'uniform';
 
 /** How a hexahedral `octreeMesh` output grades: one grid at the skin's size, or the octree's own grading through dual transition schemes. */
 export type OctreeMeshHexGrading = 'uniform' | 'graded';
+
+/** The octree balance of a graded hexahedral `octreeMesh` output. */
+export type OctreeMeshHexBalance = 'strong' | 'weak';
 
 /** Which leaves a castellated `octreeMesh` output keeps. */
 export type OctreeMeshFill = 'inside' | 'all' | 'cover';
@@ -3790,6 +3799,9 @@ export interface MeshioPlusPlusModule {
    * ordinal — the integer tag `split(…, "tag")` needs). `component` is negative
    * for the row magnitude, in which case the contoured value is approximate
    * rather than exactly the isovalue.
+   * `method` `'dual'` puts one vertex in each hexahedron the surface crosses
+   * instead, so sharp edges survive; `gradient` then names the point data of
+   * the field's gradient (estimated from the field when empty).
    * @throws {Error} when `array` names a `cell_data` array (piecewise constant,
    *   so it has no level set — convert it with `dataCellToPoint` first) or no
    *   array at all.
@@ -3800,6 +3812,8 @@ export interface MeshioPlusPlusModule {
     isovalues: number | number[],
     component?: number,
     recordParentIds?: boolean,
+    method?: 'tetra' | 'dual',
+    gradient?: string,
   ): Mesh;
 
   /**
@@ -4401,13 +4415,12 @@ export interface MeshioPlusPlusModule {
    * dropped, `field_data` carried.
    *
    * Exactly one of `resolution`/`cellSize` must be given, sizing a body-
-   * centered cubic (BCC) lattice whose uncut tets have dihedral angles from
-   * a fixed, mesh-size-independent set. `warpFraction` (default `0.35`)
-   * moves lattice vertices near the surface onto it, trading a small,
-   * measured chance of non-manifold boundary edges (reported as
-   * `numNonManifoldEdges`) for substantially better boundary tet quality;
-   * `0` disables warping and gives an exactly watertight but lower-quality
-   * boundary. See doc/remesh_volume.md for the measured tradeoff.
+   * centered cubic (BCC) lattice. `method` `'cut'` (the default) warps the
+   * lattice and cuts it, where `warpFraction` trades a chance of non-manifold
+   * boundary edges (`numNonManifoldEdges`) for better boundary tetrahedra;
+   * `'stuffing'` fills the cut cells from the paper's stencils, so every
+   * dihedral angle lies between 10.7 and 164.8 degrees and the boundary is
+   * closed and manifold. See doc/remesh_volume.md.
    * @throws {Error} when neither or both of `resolution`/`cellSize` are
    *   set, on a non-positive resolution/cell size, on a negative
    *   `warpFraction`, when the root lattice would exceed `maxCells`, when
@@ -4426,20 +4439,26 @@ export interface MeshioPlusPlusModule {
     warpFraction?: number,
     sign?: SdfSign,
     watertightCheck?: SdfWatertightCheck,
+    method?: 'cut' | 'stuffing',
   ): {
     mesh: Mesh;
     numTets: number;
     numVerticesWarped: number;
     numTetsRejected: number;
     numNonManifoldEdges: number;
+    numWarpRefused: number;
+    minDihedral: number;
+    maxDihedral: number;
   };
 
   /**
    * ODT-remesh a tetrahedral mesh: raise its worst element quality by
-   * relocating vertices AND changing connectivity, predicate-free. `objective`
+   * relocating vertices AND changing connectivity. `objective`
    * `'worst'` (the default) raises the least dihedral angle and never lowers
    * it (guarded ODT relocation, 2-3 flips, edge and multi-face removal over
-   * rings of up to `maxRingSize` tets, worst-cell smoothing); `'energy'` is
+   * rings of up to `maxRingSize` tets, worst-cell smoothing), and works on the
+   * cavities of cells under `improveBelow` degrees when `insertVertices` or
+   * `reconnect` is set; `'energy'` is
    * the ODT energy with scaled-Jacobian flips.
    * The genuine "ODT remeshing" sibling of `remeshVolume` (which generates a
    * fresh lattice mesh) and of `smooth` method `"odt"` (which only moves
@@ -4458,6 +4477,9 @@ export interface MeshioPlusPlusModule {
     minImprovement?: number,
     objective?: 'worst' | 'energy',
     maxRingSize?: number,
+    insertVertices?: boolean,
+    reconnect?: boolean,
+    improveBelow?: number,
   ): {
     mesh: Mesh;
     numFlips: number;
@@ -4472,6 +4494,8 @@ export interface MeshioPlusPlusModule {
     minQualityAfter: number;
     minDihedralBefore: number;
     minDihedralAfter: number;
+    numInserted: number;
+    numReconnected: number;
   };
 
   /**
@@ -5452,6 +5476,12 @@ export interface MeshioPlusPlusModule {
       swap?: boolean;
       smooth?: boolean;
       boundarySizing?: 'input' | 'geometry';
+      /** Insert a point inside the cavity of a cell under `improveBelow` (false). */
+      insertVertices?: boolean;
+      /** Re-tetrahedralize the cavity of such a cell without a point (false). */
+      reconnect?: boolean;
+      /** Degrees; 0 takes `targetMinDihedral`. */
+      improveBelow?: number;
     },
   ): {
     mesh: Mesh;
@@ -5463,6 +5493,8 @@ export interface MeshioPlusPlusModule {
     numSplit: number;
     numSwapped: number;
     numSmoothed: number;
+    numInserted: number;
+    numReconnected: number;
     numRejectedByLink: number;
     numRejectedByInversion: number;
     numRejectedByQuality: number;
@@ -5482,6 +5514,74 @@ export interface MeshioPlusPlusModule {
     hausd: number;
     volumeBefore: number;
     volumeAfter: number;
+    numCorners: number;
+    numRidgeVertices: number;
+    numChains: number;
+    numPatches: number;
+    iterations: number;
+    warnings: string[];
+  };
+
+  /**
+   * Remesh a surface (triangles, quadrilaterals or polygons in, triangles out)
+   * to a graded size field while staying within `hausd` of it: collapse, split,
+   * swap and smooth, keeping corners, ridges, materials, regions and the rim.
+   * See doc/adapt_surface.md.
+   * @throws {Error} on a mesh without faces, an unknown key or a bad option.
+   */
+  adaptSurface(
+    mesh: Mesh,
+    options?: {
+      hmin?: number;
+      hmax?: number;
+      hgrad?: number;
+      hausd?: number;
+      hausdRelative?: boolean;
+      sizeArray?: string;
+      sizing?: 'geometry' | 'input';
+      minAngle?: number;
+      featureAngle?: number;
+      cornerAngle?: number;
+      maxNormalDeviation?: number;
+      preserveBoundary?: boolean;
+      preserveFeatures?: boolean;
+      maxIterations?: number;
+      collapse?: boolean;
+      split?: boolean;
+      swap?: boolean;
+      smooth?: boolean;
+    },
+  ): {
+    mesh: Mesh;
+    numTrianglesBefore: number;
+    numTrianglesAfter: number;
+    numPointsBefore: number;
+    numPointsAfter: number;
+    numCollapsed: number;
+    numSplit: number;
+    numSwapped: number;
+    numSmoothed: number;
+    numRejectedByLink: number;
+    numRejectedByInversion: number;
+    numRejectedByQuality: number;
+    numRejectedByLength: number;
+    numRejectedByClass: number;
+    numRejectedByHausdorff: number;
+    numRejectedByNormal: number;
+    minAngleBefore: number;
+    minAngleAfter: number;
+    maxAngleBefore: number;
+    maxAngleAfter: number;
+    meanMinAngleBefore: number;
+    meanMinAngleAfter: number;
+    numBelowMinAngle: number;
+    numBelowAtSharpCorners: number;
+    maxDeviation: number;
+    hmin: number;
+    hmax: number;
+    hausd: number;
+    areaBefore: number;
+    areaAfter: number;
     numCorners: number;
     numRidgeVertices: number;
     numChains: number;
@@ -6026,13 +6126,56 @@ export interface MeshioPlusPlusModule {
    * The Delaunay triangulation of a mesh's points in the x, y plane: every
    * point kept (with its z and point data), one counter-clockwise `triangle`
    * block; a point coinciding in x, y with an earlier one is in no triangle.
-   * See doc/hull.md.
+   * `constraints` keeps the mesh's `line` cells as edges, `alpha` drops the
+   * triangles of a larger circumradius, and `maxSize` and `minAngle` (degrees)
+   * add points, at most `maxPoints` of them. See doc/hull.md.
    */
-  delaunay2d(mesh: Mesh): {
+  delaunay2d(
+    mesh: Mesh,
+    options?: {
+      maxSize?: number;
+      minAngle?: number;
+      alpha?: number;
+      constraints?: boolean;
+      maxPoints?: number;
+    },
+  ): {
     mesh: Mesh;
     numTriangles: number;
     numDuplicates: number;
     numBoundary: number;
+    numTrimmed: number;
+    numUnused: number;
+    numConstraintEdges: number;
+    numAdded: number;
+    numForced: number;
+    numUnresolved: number;
+    leastAngle: number;
+    longestEdge: number;
+    warnings: string[];
+  };
+
+  /**
+   * Delaunay tetrahedra of a mesh's points: every point kept (with its point
+   * data) under one `tetra` block that covers the convex hull; `alpha` drops
+   * the tetrahedra of a larger circumradius. See doc/hull.md.
+   * @throws {Error} on coplanar points.
+   */
+  delaunay3d(
+    mesh: Mesh,
+    options?: { alpha?: number },
+  ): {
+    mesh: Mesh;
+    numTetrahedra: number;
+    numDuplicates: number;
+    numTrimmed: number;
+    numUnused: number;
+    numHullFacets: number;
+    numBoundaryFacets: number;
+    numOpenEdges: number;
+    numNonManifoldEdges: number;
+    volume: number;
+    warnings: string[];
   };
 
   /**
@@ -6849,6 +6992,10 @@ export interface OctreeMeshOptions {
   crossingMargin?: number;
   /** ... and the edges come this close, relative to the shorter one (default 0.05). */
   crossingGap?: number;
+  /** Hexahedral output: how many other grids are tried when a hexahedron's scaled Jacobian is under 0.2 (default 4). */
+  hexRetries?: number;
+  /** Graded hexahedral output: the octree's 2:1 balance across faces, edges and corners (`'strong'`, the default) or faces only (`'weak'`). */
+  hexBalance?: OctreeMeshHexBalance;
 }
 
 /** What {@link MeshioPlusPlusModule.octreeMesh} built. See doc/octree_mesh.md#report. */
@@ -6956,6 +7103,7 @@ export interface OctreeMeshResult {
   numSlivers: number;
   /** Inverted tetrahedra repaired by moving a free node. */
   numUntangled: number;
+  numHexRetries: number;
   /** Seconds spent in each stage, in order, as `[stage, seconds]` pairs. */
   timings: Array<[string, number]>;
   /** Everything that did not meet its target, in order. */

@@ -297,6 +297,9 @@ src/cpp/src/operations/fit_curves.cpp	push_warning	a chain lies up to
 src/cpp/src/operations/fit_primitives.cpp	push_warning	no seed grew a region
 src/cpp/src/operations/fit_primitives.cpp	push_warning	the surface has no 2-D cells to grow from
 src/cpp/src/operations/geodesic.cpp	log::warn	geodesic_distance: a solve hit its iteration cap; the distance is approximate
+src/cpp/src/operations/hull.cpp	log::warn	meshio++: delaunay_2d
+src/cpp/src/operations/hull.cpp	log::warn	meshio++: delaunay_3d
+src/cpp/src/operations/hull.cpp	push_warning	the tetrahedra alpha keeps have
 src/cpp/src/operations/interfaces.cpp	log::warn	region_adjacency: source Cell/Side regions are represented by the
 src/cpp/src/operations/interpolate.cpp	log::warn	meshio++: interpolate
 src/cpp/src/operations/interpolate.cpp	log::warn	meshio++: interpolate: cell_data requested but the target has no cell blocks;
@@ -343,7 +346,7 @@ src/cpp/src/operations/subsample_points.cpp	push_warning	dropped cell_data with 
 src/cpp/src/operations/tessellate.cpp	log::warn	tessellate: dropped region entries
 src/cpp/src/operations/tessellate.cpp	log::warn	tessellate: dropping cell data '
 src/cpp/src/operations/tetrahedralize.cpp	push_warning	no Netgen backend is built in: the native octree backend fits the boundary
-src/cpp/src/operations/tetrahedralize.cpp	push_warning	the octree backend meshes each of the
+src/cpp/src/operations/tetrahedralize.cpp	push_warning	the octree backend meshes
 src/cpp/src/operations/thickness.cpp	push_warning	the mesh has no 2-D cells to measure
 src/cpp/src/operations/thickness.cpp	push_warning	the target surface has no 2-D cells to reach
 src/cpp/src/operations/transform.cpp	log::warn	transform: orientation-reversing (negative determinant): every cell comes out

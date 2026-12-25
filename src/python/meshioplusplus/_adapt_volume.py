@@ -48,6 +48,8 @@ _REPORT_INTS = (
     "num_ridge_vertices",
     "num_chains",
     "num_patches",
+    "num_inserted",
+    "num_reconnected",
     "iterations",
 )
 _REPORT_FLOATS = (
@@ -102,6 +104,9 @@ def adapt_volume_options(
     swap=True,
     smooth=True,
     boundary_sizing="input",
+    insert_vertices=False,
+    reconnect=False,
+    improve_below=20.0,
 ):
     """Validate and normalise :func:`adapt_volume`'s options into the keyword
     dictionary ``_core`` reads (shared with ``octree_mesh(post_adapt=True)``)."""
@@ -145,6 +150,9 @@ def adapt_volume_options(
         "swap": bool(swap),
         "smooth": bool(smooth),
         "boundary_sizing": str(boundary_sizing),
+        "insert_vertices": bool(insert_vertices),
+        "reconnect": bool(reconnect),
+        "improve_below": float(improve_below),
     }
 
 
@@ -174,6 +182,9 @@ def adapt_volume(
     swap=True,
     smooth=True,
     boundary_sizing="input",
+    insert_vertices=False,
+    reconnect=False,
+    improve_below=20.0,
     return_report=False,
 ):
     """Remesh a tetrahedral mesh towards a graded isotropic size field.
@@ -217,12 +228,19 @@ def adapt_volume(
         length of each boundary vertex's edges), ``"geometry"`` sizes it by
         curvature, ``sqrt(8 hausd R)``, and ``hmax`` where it is flat, as MMG
         does, so a planar or gently curved boundary coarsens too.
+    :param insert_vertices: last, insert vertices in the tetrahedra whose least
+        dihedral angle is still below ``improve_below``, where that raises it,
+        whatever the sizes ask for (:func:`optimize_volume`'s option).
+    :param reconnect: last, search small cavities around those tetrahedra for a
+        better connectivity (:func:`optimize_volume`'s option).
+    :param improve_below: the angle, in degrees, those two work below.
     :param return_report: also return the report: counts before and after,
         the edits, the refusals by guard (``num_rejected_by_*``), the dihedral
         range, the mean quality, ``max_boundary_deviation`` (the symmetric
         Hausdorff distance to the input boundary), ``hmin``/``hmax``/``hausd``
         used, the volumes, ``region_volume_change`` per material class, the
-        classification counts, ``iterations``, ``timings`` and ``warnings``.
+        classification counts, ``num_inserted`` and ``num_reconnected`` (the
+        two options above), ``iterations``, ``timings`` and ``warnings``.
     :returns: the adapted mesh, or ``(mesh, report)``.
     :raises ValueError: on a non-``tetra`` or ragged block, no tetrahedra, a
         tangled or non-manifold volume, or a bad option.
@@ -252,6 +270,9 @@ def adapt_volume(
         swap=swap,
         smooth=smooth,
         boundary_sizing=boundary_sizing,
+        insert_vertices=insert_vertices,
+        reconnect=reconnect,
+        improve_below=improve_below,
     )
     try:
         from . import _core

@@ -15,7 +15,10 @@ octree backend, always built, is :func:`meshioplusplus.octree_mesh`'s
 isosurface stuffing at the surface's own size: its boundary is fitted to the
 surface within the reported ``hausdorff_to_surface``. ``backend="auto"`` takes
 Netgen when ``meshioplusplus._core.__has_netgen__`` and the octree backend
-otherwise, with a warning. The installed TetGen and Gmsh programs are named
+otherwise, with a warning. ``backend="native"``, also always built, keeps the
+surface as Netgen does, by constrained Delaunay tetrahedra on exact
+predicates; a point it has to leave on the surface divides the triangles
+there, which the report says (``boundary_subdivided``). The installed TetGen and Gmsh programs are named
 meshers too (``backend="tetgen"``, ``"gmsh"``; :func:`tetrahedralize_backends`),
 run as separate processes with the surface kept, and so is the installed
 fTetWild (``backend="ftetwild"``; Hu et al., *Fast Tetrahedral Meshing in the
@@ -36,12 +39,12 @@ __all__ = ["tetrahedralize", "has_netgen", "tetrahedralize_backends"]
 
 _PREFIX = "meshio++: tetrahedralize: "
 
-_BACKENDS = ("auto", "netgen", "octree")
+_BACKENDS = ("auto", "netgen", "octree", "native")
 
 
 def tetrahedralize_backends() -> list:
     """The ``backend`` names :func:`tetrahedralize` accepts besides ``"auto"``,
-    sorted: ``"octree"``, then every registered tetrahedral mesher --
+    sorted: ``"native"``, ``"octree"`` and every registered tetrahedral mesher --
     ``"netgen"`` when built in or added, and the installed ``"tetgen"``,
     ``"gmsh"`` and ``"ftetwild"`` (fTetWild's ``FloatTetwild_bin``) programs,
     found on ``PATH`` (or through ``MESHIOPLUSPLUS_TETGEN``,
@@ -77,6 +80,7 @@ _REPORT_INTS = (
     "num_new_points",
     "num_regions",
     "num_boundary_triangles",
+    "num_boundary_points_added",
 )
 _REPORT_FLOATS = (
     "hausdorff_to_surface",
@@ -105,6 +109,7 @@ def tetrahedralize(
     max_cells: int = 50_000_000,
     face_array: str = "cad:face",
     post_optimize: bool = False,
+    strict_boundary: bool = False,
     return_report: bool = False,
 ):
     """Fill the closed triangle surface ``mesh`` with tetrahedra.
@@ -115,18 +120,20 @@ def tetrahedralize(
         are refused.
     :param backend: ``"auto"`` (Netgen when built in, else ``"octree"``),
         ``"netgen"`` (the surface's triangles kept), ``"octree"`` (the
-        native backend, the boundary fitted), or another name of
-        :func:`tetrahedralize_backends`: ``"tetgen"`` and ``"gmsh"`` run the
-        installed programs on the surface as separate processes, the surface
-        kept (checked); ``"ftetwild"`` runs fTetWild the same way, its
+        native backend, the boundary fitted), ``"native"`` (built in as well,
+        the surface's triangles kept without Netgen), or another name of
+        :func:`tetrahedralize_backends`. ``"tetgen"``, ``"gmsh"``, ``"cdt"``
+        and ``"delmesher"`` run the installed programs on the surface as
+        separate processes: the first two keep the surface (checked), the
+        other two are measured. ``"ftetwild"`` runs fTetWild the same way, its
         boundary fitted within its envelope (``boundary_preserved`` false,
-        ``hausdorff_to_surface`` measured); never in WebAssembly.
+        ``hausdorff_to_surface`` measured). No program runs in WebAssembly.
     :param max_size: the largest edge asked of the tetrahedra (0, the
         default, is none: the surface's triangles size the inside).
     :param max_volume: the largest volume asked of a tetrahedron (0 is none);
         a regular tetrahedron's edge for it joins ``max_size``.
     :param grading: how fast the size grows away from the surface, in
-        ``[0, 1]`` (Netgen).
+        ``[0, 1]`` (Netgen and ``"native"``).
     :param optimize_steps: passes of the backend's volume optimisation (0 to
         100).
     :param max_cells: refuse a result of more tetrahedra.
@@ -137,6 +144,8 @@ def tetrahedralize(
         tetrahedra: the points and the boundary stay as the backend left them
         (a mesher that keeps the skin still does, the regions still conform)
         and the worst tetrahedra improve.
+    :param strict_boundary: fail when points had to be added on the surface
+        (``backend="native"``), rather than report it.
     :param return_report: also return the report.
     :returns: the mesh (a ``tetra`` block and a ``triangle`` block: with
         Netgen the input's points first and unchanged and the surface's
@@ -145,8 +154,8 @@ def tetrahedralize(
         ``region:<k>`` Cell regions), or ``(mesh, report)``: ``num_tetrahedra``, ``num_points``,
         ``num_new_points``, ``num_regions``, ``num_boundary_triangles``,
         ``boundary_preserved``, ``hausdorff_to_surface``,
-        ``min_dihedral_deg``, ``max_dihedral_deg``, ``volume``, ``backend``
-        and ``warnings`` (each also emitted as a :class:`RuntimeWarning`).
+        ``min_dihedral_deg``, ``max_dihedral_deg``, ``volume``, ``backend``,
+        ``num_boundary_points_added``, ``boundary_subdivided`` and ``warnings`` (each also emitted as a :class:`RuntimeWarning`).
     :raises ValueError: for an option out of range, a surface that has no
         triangle, another cell type, or is open, non-manifold, misoriented or
         degenerate, or a result past ``max_cells``.
@@ -158,7 +167,7 @@ def tetrahedralize(
     """
     if not isinstance(backend, str) or not backend.strip():
         raise ValueError(
-            f"{_PREFIX}backend must be 'auto', 'netgen', 'octree' or a mesher's "
+            f"{_PREFIX}backend must be 'auto', 'netgen', 'octree', 'native' or a mesher's "
             f"name (tetrahedralize_backends()), not {backend!r}"
         )
     max_size = float(max_size)
@@ -174,6 +183,8 @@ def tetrahedralize(
     max_cells = _int_option("max_cells", max_cells, 1, 2**63 - 1)
     if not isinstance(post_optimize, bool):
         raise ValueError(f"{_PREFIX}post_optimize must be True or False")
+    if not isinstance(strict_boundary, bool):
+        raise ValueError(f"{_PREFIX}strict_boundary must be True or False")
     _core = _core_or_raise("tetrahedralize")
     res = _core.tetrahedralize(
         mesh,
@@ -185,6 +196,7 @@ def tetrahedralize(
         max_cells=max_cells,
         face_array=str(face_array),
         post_optimize=post_optimize,
+        strict_boundary=strict_boundary,
     )
     out = res["mesh"]
     found = [str(w) for w in res["warnings"]]
@@ -194,6 +206,7 @@ def tetrahedralize(
         return out
     report = {k: int(res[k]) for k in _REPORT_INTS}
     report["boundary_preserved"] = bool(res["boundary_preserved"])
+    report["boundary_subdivided"] = bool(res["boundary_subdivided"])
     report.update({k: float(res[k]) for k in _REPORT_FLOATS})
     report["backend"] = str(res["backend"])
     report["warnings"] = found

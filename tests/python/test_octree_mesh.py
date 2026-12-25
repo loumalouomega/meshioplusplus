@@ -616,3 +616,18 @@ def test_the_volume_fix_can_be_switched_off():
     assert all(off[key] == 0 for key in keys)
     assert on["num_inverted"] == 0 and on["num_overlaps"] == 0
     assert out.cells
+
+
+def test_hexahedral_retries_and_balance():
+    skin = mio.cylinder(0.5, 2.0, 48) if hasattr(mio, "cylinder") else None
+    if skin is None:
+        pytest.skip("no cylinder generator")
+    kwargs = dict(output="hex", min_size=0.08, max_size=0.3, return_report=True)
+    one, r1 = mio.octree_mesh(skin, hex_retries=0, **kwargs)
+    more, r2 = mio.octree_mesh(skin, **kwargs)
+    assert r1["num_hex_retries"] == 0
+    assert r2["min_scaled_jacobian"] >= r1["min_scaled_jacobian"]
+    weak, r3 = mio.octree_mesh(skin, hex_balance="weak", hex_grading="graded", **kwargs)
+    assert r3["min_scaled_jacobian"] > 0.0 and set(weak.cells_dict) >= {"hexahedron"}
+    with pytest.raises(ValueError, match="hex_balance"):
+        mio.octree_mesh(skin, output="hex", hex_balance="none")

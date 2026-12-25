@@ -43,9 +43,14 @@
 #include "meshioplusplus/parallel.hpp"
 
 // Project includes (private, not installed)
+#include "../detail/bcc_octree_tets.hpp"
+#include "../detail/geometry_utils.hpp"
 #include "../detail/hash_utils.hpp"
+#include "../detail/isosurface_stuffing.hpp"
+#include "../detail/linear_octree.hpp"
 #include "../detail/slot_runs.hpp"
 #include "../detail/surface_edge_runs.hpp"
+#include "../detail/tri_bvh.hpp"
 #include "../detail/fem_kernels.hpp"
 
 namespace meshioplusplus {
@@ -546,77 +551,36 @@ bool rvol_has_volume_cells(const Mesh& rMesh) {
     return false;
 }
 
-}  // namespace
+// What a method makes: compacted points and positively oriented tetrahedra.
+struct RvolCells {
+    std::vector<Vec3> mPoints;
+    std::vector<std::array<std::int64_t, 4>> mTets;
+    std::int64_t mNumWarped = 0;
+    std::int64_t mNumWarpRefused = 0;
+    std::int64_t mNumRejected = 0;
+    std::int64_t mNumFlat = 0;
+};
 
-RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& rOptions) {
-    if (!(rOptions.mWarpFraction >= 0.0))
-        throw std::invalid_argument(std::string(kRvolPrefix) +
-                                    "warp_fraction must not be "
-                                    "negative, got " +
-                                    std::to_string(rOptions.mWarpFraction));
+void rvol_check_budget(std::size_t NumTets, std::int64_t MaxTets) {
+    if (static_cast<std::int64_t>(NumTets) > MaxTets)
+        throw std::invalid_argument(std::string(kRvolPrefix) + "the cut output has " +
+                                    std::to_string(NumTets) + " tets, exceeding max_tets (" +
+                                    std::to_string(MaxTets) +
+                                    "); coarsen the lattice or raise max_tets");
+}
 
-    const bool is_volume = rvol_has_volume_cells(rMesh);
-    const Mesh surface_owner = is_volume ? extract_surface(rMesh) : Mesh{};
-    const Mesh& surface = is_volume ? surface_owner : rMesh;
+// --- RemeshVolumeMethod::Cut -------------------------------------------------
 
-    const detail::TriangleSoup soup =
-        detail::build_triangle_soup(surface, rOptions.mDistance.mSurfaceRegion);
+RvolCells rvol_cut(const detail::LatticeSpec& rSpec, const detail::DistanceQuery& rQuery,
+                   const RemeshVolumeOptions& rOptions) {
+    RvolCells out;
+    const RvolLattice lattice = rvol_build_lattice(rSpec);
 
-    detail::LatticeRequest req;
-    req.mResolution = rOptions.mResolution;
-    req.mCellSize = rOptions.mCellSize;
-    req.mBounds = rOptions.mBounds;
-    req.mPadding = rOptions.mPadding;
-    req.mPaddingRelative = rOptions.mPaddingRelative;
-    req.mMaxCells = rOptions.mMaxCells;
-    const detail::LatticeSpec spec = detail::lattice_resolve(surface, req, kRvolPrefix);
-
-    // The BCC construction assumes a genuinely cubic cell; a per-axis
-    // mResolution over a non-cube bounding box can resolve to a rectangular
-    // one, which would silently distort every dihedral-angle guarantee this
-    // operation makes. Named rather than allowed through.
-    if (spec.mDims[0] > 0 && spec.mDims[1] > 0 && spec.mDims[2] > 0) {
-        const double h0 = spec.mSpacing[0];
-        const double tol = 1e-9 * (h0 > 0.0 ? h0 : 1.0);
-        if (std::fabs(spec.mSpacing[1] - h0) > tol || std::fabs(spec.mSpacing[2] - h0) > tol)
-            throw std::invalid_argument(
-                std::string(kRvolPrefix) + "the resolved lattice cell is not cubic (spacing " +
-                std::to_string(spec.mSpacing[0]) + ", " + std::to_string(spec.mSpacing[1]) + ", " +
-                std::to_string(spec.mSpacing[2]) +
-                ") -- a per-axis resolution over a non-cube bounding box does not fit this "
-                "operation's fixed BCC cell; use cell_size instead");
-    }
-
-    detail::warn_regions_dropped(rMesh, "remesh_volume");
-
-    RemeshVolumeResult result;
-    const detail::SurfaceEdgeRuns edge_runs = detail::surface_edge_runs(soup);
-    result.mQuality =
-        detail::soup_quality(soup, detail::build_surface_edges_from_runs(soup, edge_runs));
-    if (rOptions.mDistance.mWatertightCheck == SdfWatertightCheck::Error &&
-        !result.mQuality.mWatertight)
-        throw std::invalid_argument(
-            std::string(kRvolPrefix) +
-            "the surface is not watertight "
-            "(boundary_edges=" +
-            std::to_string(result.mQuality.mBoundaryEdges) +
-            ", non_manifold_edges=" + std::to_string(result.mQuality.mNonManifoldEdges) +
-            ", inconsistent_pairs=" + std::to_string(result.mQuality.mInconsistentPairs) + ")");
-    else if (rOptions.mDistance.mWatertightCheck == SdfWatertightCheck::Warn &&
-             !result.mQuality.mWatertight)
-        log::warn(
-            "remesh_volume: the surface is not watertight; signs may be unreliable "
-            "near the defect");
-
-    const detail::DistanceQuery query =
-        detail::build_distance_query_from_runs(soup, rOptions.mDistance, edge_runs);
-    const RvolLattice lattice = rvol_build_lattice(spec);
-
-    const double h = spec.mSpacing[0];
+    const double h = rSpec.mSpacing[0];
     std::int64_t num_warped = 0;
-    const RvolClassification cls = rvol_classify_and_warp(lattice, query, rOptions.mDistance,
+    const RvolClassification cls = rvol_classify_and_warp(lattice, rQuery, rOptions.mDistance,
                                                           rOptions.mWarpFraction * h, num_warped);
-    result.mNumVerticesWarped = num_warped;
+    out.mNumWarped = num_warped;
 
     // --- cut: every root tet in parallel against a tet-local resolver (at
     // most three sub-tets and four crossing edges each), then the fresh
@@ -751,13 +715,9 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
         num_rejected += static_cast<std::int64_t>(raw_tets.size() - welded.size());
         raw_tets = std::move(welded);
     }
-    result.mNumTetsRejected = num_rejected;
+    out.mNumRejected = num_rejected;
 
-    if (static_cast<std::int64_t>(raw_tets.size()) > rOptions.mMaxTets)
-        throw std::invalid_argument(
-            std::string(kRvolPrefix) + "the cut output has " + std::to_string(raw_tets.size()) +
-            " tets, exceeding max_tets (" + std::to_string(rOptions.mMaxTets) +
-            "); coarsen the lattice or raise max_tets");
+    rvol_check_budget(raw_tets.size(), rOptions.mMaxTets);
 
     // --- compact: used lattice vertices (in ascending original id) + the
     // fresh points (in their first-seen order) ------------------------------
@@ -778,33 +738,284 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
         return new_base + (id - num_lattice);
     };
 
-    result.mNumTets = static_cast<std::int64_t>(raw_tets.size());
+    out.mPoints.resize(static_cast<std::size_t>(num_used) + fresh.size());
+    parallel_for_bw(static_cast<std::size_t>(num_lattice), [&](std::size_t i) {
+        if (used[i])
+            out.mPoints[used_at[i]] = cls.mFinalPosition[i];
+    });
+    parallel_for_bw(fresh.size(), [&](std::size_t f) {
+        out.mPoints[static_cast<std::size_t>(num_used) + f] = fresh[f];
+    });
+    parallel_for_bw(raw_tets.size(), [&](std::size_t i) {
+        for (std::int64_t& id : raw_tets[i])
+            id = final_id(id);
+    });
+    out.mTets = std::move(raw_tets);
+    return out;
+}
+
+// --- RemeshVolumeMethod::Stuffing --------------------------------------------
+//
+// detail/isosurface_stuffing's stencils on a uniform BCC lattice of
+// detail/bcc_octree_tets: the lattice of the cells the options size, every one
+// a leaf at level 0. A warped vertex lies on the surface (sign 0), so no edge
+// at it is cut and the pieces around it share it; the boundary is the closed
+// surface of the inside pieces.
+
+// Where the surface crosses the edge from the inside point rA to the outside
+// point rB: the first crossing that leaves the solid, else (a sign the
+// crossings do not explain: a defect of the surface, or an edge in its plane)
+// bisection on the sign of the distance.
+Vec3 rvol_crossing(const detail::TriBvh& rBvh, const detail::DistanceQuery& rQuery,
+                   const SurfaceDistanceOptions& rDistance, const Vec3& rA, const Vec3& rB) {
+    const Vec3 ab = detail::vec3_sub(rB, rA);
+    thread_local std::vector<detail::TriSegmentHit> hits;
+    detail::tri_bvh_segment_hits_into(rBvh, rA, rB, hits);
+    double depth = 1.0;
+    for (const detail::TriSegmentHit& r_hit : hits) {
+        depth -= r_hit.mSide;
+        if (depth <= 0.0)
+            return detail::vec3_add(rA, detail::vec3_scale(ab, r_hit.mT));
+    }
+    double lo = 0.0, hi = 1.0;
+    for (int it = 0; it < 40; ++it) {
+        const double mid = 0.5 * (lo + hi);
+        const Vec3 at = detail::vec3_add(rA, detail::vec3_scale(ab, mid));
+        const double d = detail::query_distances(rQuery, {at}, rDistance)[0].mSignedDistance;
+        if (d == 0.0)
+            return at;
+        (d < 0.0 ? lo : hi) = mid;
+    }
+    return detail::vec3_add(rA, detail::vec3_scale(ab, 0.5 * (lo + hi)));
+}
+
+RvolCells rvol_stuff(const detail::LatticeSpec& rSpec, const detail::TriangleSoup& rSoup,
+                     const detail::DistanceQuery& rQuery, const RemeshVolumeOptions& rOptions) {
+    // The doubled coordinates of the lattice's 63-bit keys.
+    constexpr std::int64_t max_cells_per_axis = std::int64_t{1} << 20;
+    for (const std::int64_t n : rSpec.mDims)
+        if (n > max_cells_per_axis)
+            throw std::invalid_argument(std::string(kRvolPrefix) + "the lattice has " +
+                                        std::to_string(n) + " cells along one axis, more than " +
+                                        std::to_string(max_cells_per_axis) +
+                                        "; raise cell_size or use method=\"cut\"");
+    detail::BccLattice lattice =
+        detail::bcc_octree_lattice(detail::linear_octree_roots(rSpec.mDims, 0), 0);
+    const double h = rSpec.mSpacing[0];
+    const std::size_t nv = lattice.mIjk2.size();
+    detail::StuffMesh mesh;
+    mesh.mPoints.resize(nv);
+    mesh.mCentre.resize(nv);
+    mesh.mPinned.assign(nv, 0);
+    parallel_for_bw(nv, [&](std::size_t p) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::int64_t at = lattice.mIjk2[p][k];
+            mesh.mPoints[p][k] = rSpec.mOrigin[k] + static_cast<double>(at) * (0.5 * h);
+            // The lattice's own boundary stays on its box.
+            if (at == 0 || at == 2 * rSpec.mDims[k])
+                mesh.mPinned[p] = 1;
+        }
+        mesh.mCentre[p] = lattice.mType[p] == detail::BccVertexType::Centre;
+    });
+    mesh.mTets = std::move(lattice.mTets);
+    lattice = {};
+    const std::size_t nt = mesh.mTets.size();
+    mesh.mMaterial.assign(nt, 0);
+    mesh.mParent.assign(nt, 0);
+    mesh.mCut.assign(nt, 0);
+
+    std::vector<std::int8_t> sign(nv);
+    {
+        const std::vector<detail::DistanceHit> hits =
+            detail::query_distances(rQuery, mesh.mPoints, rOptions.mDistance);
+        parallel_for_bw(nv, [&](std::size_t p) {
+            const double d = hits[p].mSignedDistance;
+            sign[p] = static_cast<std::int8_t>((d > 0.0) - (d < 0.0));
+        });
+    }
+    const detail::TriBvh bvh = detail::build_tri_bvh(rSoup);
+    detail::StuffOptions so;
+    so.mMinVolume = 1e-12 * h * h * h;
+    const detail::StuffReport rep = detail::isosurface_stuff(
+        mesh, sign,
+        [&](std::int64_t A, std::int64_t B) {
+            return rvol_crossing(bvh, rQuery, rOptions.mDistance,
+                                 mesh.mPoints[static_cast<std::size_t>(A)],
+                                 mesh.mPoints[static_cast<std::size_t>(B)]);
+        },
+        so);
+
+    RvolCells out;
+    out.mNumWarped = rep.mNumWarped;
+    out.mNumWarpRefused = rep.mNumWarpRefused;
+    out.mNumFlat = rep.mNumDegenerate;
+    // The inside pieces, and the points they use in ascending order.
+    std::vector<std::int64_t> id(mesh.mPoints.size(), -1);
+    for (std::size_t t = 0; t < mesh.mTets.size(); ++t)
+        if (mesh.mMaterial[t] == 1)
+            out.mTets.push_back(mesh.mTets[t]);
+    // One lying along the surface is left outside where its angles miss the bound.
+    const std::vector<std::size_t> flat =
+        detail::stuff_flat_on_surface(mesh.mPoints, sign, out.mTets);
+    out.mNumRejected = static_cast<std::int64_t>(flat.size());
+    for (std::size_t t = 0, to = 0, next = 0; t < out.mTets.size(); ++t) {
+        if (next < flat.size() && flat[next] == t)
+            ++next;
+        else
+            out.mTets[to++] = out.mTets[t];
+    }
+    out.mTets.resize(out.mTets.size() - flat.size());
+    for (const auto& r_t : out.mTets)
+        for (const std::int64_t v : r_t)
+            id[static_cast<std::size_t>(v)] = 0;
+    rvol_check_budget(out.mTets.size(), rOptions.mMaxTets);
+    for (std::size_t p = 0; p < id.size(); ++p)
+        if (id[p] == 0) {
+            id[p] = static_cast<std::int64_t>(out.mPoints.size());
+            out.mPoints.push_back(mesh.mPoints[p]);
+        }
+    parallel_for_bw(out.mTets.size(), [&](std::size_t t) {
+        for (std::int64_t& v : out.mTets[t])
+            v = id[static_cast<std::size_t>(v)];
+    });
+    return out;
+}
+
+// The least and the greatest dihedral angle, in degrees.
+void rvol_dihedral_range(const RvolCells& rCells, RemeshVolumeResult& rResult) {
+    const std::size_t nt = rCells.mTets.size();
+    if (nt == 0)
+        return;
+    std::vector<std::array<double, 2>> range(nt);
+    parallel_for(nt, [&](std::size_t t) {
+        const auto& r_t = rCells.mTets[t];
+        const auto angles = detail::GeometryUtils::TetDihedralAnglesDeg(
+            rCells.mPoints[static_cast<std::size_t>(r_t[0])],
+            rCells.mPoints[static_cast<std::size_t>(r_t[1])],
+            rCells.mPoints[static_cast<std::size_t>(r_t[2])],
+            rCells.mPoints[static_cast<std::size_t>(r_t[3])]);
+        const auto [lo, hi] = std::minmax_element(angles.begin(), angles.end());
+        range[t] = {*lo, *hi};
+    });
+    rResult.mMinDihedral = 180.0;
+    for (const auto& r_r : range) {
+        rResult.mMinDihedral = std::min(rResult.mMinDihedral, r_r[0]);
+        rResult.mMaxDihedral = std::max(rResult.mMaxDihedral, r_r[1]);
+    }
+}
+
+}  // namespace
+
+RemeshVolumeMethod remesh_volume_method_from_name(const std::string& rName) {
+    if (rName == "stuffing")
+        return RemeshVolumeMethod::Stuffing;
+    if (rName == "cut")
+        return RemeshVolumeMethod::Cut;
+    throw std::invalid_argument(std::string(kRvolPrefix) + "unknown method '" + rName +
+                                "' (expected 'cut' or 'stuffing')");
+}
+
+RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& rOptions) {
+    return remesh_volume(rMesh, rOptions, RemeshVolumeMethod::Cut);
+}
+
+RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& rOptions,
+                                 RemeshVolumeMethod Method) {
+    if (Method != RemeshVolumeMethod::Stuffing && Method != RemeshVolumeMethod::Cut)
+        throw std::invalid_argument(std::string(kRvolPrefix) + "method must be cut or stuffing");
+    if (!(rOptions.mWarpFraction >= 0.0))
+        throw std::invalid_argument(std::string(kRvolPrefix) +
+                                    "warp_fraction must not be "
+                                    "negative, got " +
+                                    std::to_string(rOptions.mWarpFraction));
+    if (Method == RemeshVolumeMethod::Stuffing &&
+        rOptions.mWarpFraction != RemeshVolumeOptions{}.mWarpFraction)
+        throw std::invalid_argument(
+            std::string(kRvolPrefix) +
+            "warp_fraction only applies to method=\"cut\": method=\"stuffing\" warps by its own "
+            "fixed thresholds; leave one of the two out");
+
+    const bool is_volume = rvol_has_volume_cells(rMesh);
+    const Mesh surface_owner = is_volume ? extract_surface(rMesh) : Mesh{};
+    const Mesh& surface = is_volume ? surface_owner : rMesh;
+
+    const detail::TriangleSoup soup =
+        detail::build_triangle_soup(surface, rOptions.mDistance.mSurfaceRegion);
+
+    detail::LatticeRequest req;
+    req.mResolution = rOptions.mResolution;
+    req.mCellSize = rOptions.mCellSize;
+    req.mBounds = rOptions.mBounds;
+    req.mPadding = rOptions.mPadding;
+    req.mPaddingRelative = rOptions.mPaddingRelative;
+    req.mMaxCells = rOptions.mMaxCells;
+    const detail::LatticeSpec spec = detail::lattice_resolve(surface, req, kRvolPrefix);
+
+    // The BCC construction assumes a genuinely cubic cell; a per-axis
+    // mResolution over a non-cube bounding box can resolve to a rectangular
+    // one, which would silently distort every dihedral-angle guarantee this
+    // operation makes. Named rather than allowed through.
+    if (spec.mDims[0] > 0 && spec.mDims[1] > 0 && spec.mDims[2] > 0) {
+        const double h0 = spec.mSpacing[0];
+        const double tol = 1e-9 * (h0 > 0.0 ? h0 : 1.0);
+        if (std::fabs(spec.mSpacing[1] - h0) > tol || std::fabs(spec.mSpacing[2] - h0) > tol)
+            throw std::invalid_argument(
+                std::string(kRvolPrefix) + "the resolved lattice cell is not cubic (spacing " +
+                std::to_string(spec.mSpacing[0]) + ", " + std::to_string(spec.mSpacing[1]) + ", " +
+                std::to_string(spec.mSpacing[2]) +
+                ") -- a per-axis resolution over a non-cube bounding box does not fit this "
+                "operation's fixed BCC cell; use cell_size instead");
+    }
+
+    detail::warn_regions_dropped(rMesh, "remesh_volume");
+
+    RemeshVolumeResult result;
+    const detail::SurfaceEdgeRuns edge_runs = detail::surface_edge_runs(soup);
+    result.mQuality =
+        detail::soup_quality(soup, detail::build_surface_edges_from_runs(soup, edge_runs));
+    if (rOptions.mDistance.mWatertightCheck == SdfWatertightCheck::Error &&
+        !result.mQuality.mWatertight)
+        throw std::invalid_argument(
+            std::string(kRvolPrefix) +
+            "the surface is not watertight "
+            "(boundary_edges=" +
+            std::to_string(result.mQuality.mBoundaryEdges) +
+            ", non_manifold_edges=" + std::to_string(result.mQuality.mNonManifoldEdges) +
+            ", inconsistent_pairs=" + std::to_string(result.mQuality.mInconsistentPairs) + ")");
+    else if (rOptions.mDistance.mWatertightCheck == SdfWatertightCheck::Warn &&
+             !result.mQuality.mWatertight)
+        log::warn(
+            "remesh_volume: the surface is not watertight; signs may be unreliable "
+            "near the defect");
+
+    const detail::DistanceQuery query =
+        detail::build_distance_query_from_runs(soup, rOptions.mDistance, edge_runs);
+    const RvolCells cells = Method == RemeshVolumeMethod::Cut
+                                ? rvol_cut(spec, query, rOptions)
+                                : rvol_stuff(spec, soup, query, rOptions);
+    result.mNumVerticesWarped = cells.mNumWarped;
+    result.mNumWarpRefused = cells.mNumWarpRefused;
+    result.mNumTetsRejected = cells.mNumRejected;
+    result.mNumTets = static_cast<std::int64_t>(cells.mTets.size());
 
     Mesh& out = result.mMesh;
     {
-        const std::size_t npts = static_cast<std::size_t>(num_used) + fresh.size();
-        NDArray pts = NDArray::Uninit(DType::Float64, {npts, std::size_t{3}});
+        NDArray pts = NDArray::Uninit(DType::Float64, {cells.mPoints.size(), std::size_t{3}});
         double* dst = pts.As<double>();
-        parallel_for_bw(static_cast<std::size_t>(num_lattice), [&](std::size_t i) {
-            if (!used[i])
-                return;
+        parallel_for_bw(cells.mPoints.size(), [&](std::size_t i) {
             for (std::size_t d = 0; d < 3; ++d)
-                dst[used_at[i] * 3 + d] = cls.mFinalPosition[i][d];
-        });
-        parallel_for_bw(fresh.size(), [&](std::size_t f) {
-            for (std::size_t d = 0; d < 3; ++d)
-                dst[(static_cast<std::size_t>(num_used) + f) * 3 + d] = fresh[f][d];
+                dst[i * 3 + d] = cells.mPoints[i][d];
         });
         out.AssignPoints(std::move(pts));
     }
     {
-        NDArray conn = NDArray::Uninit(DType::Int64, {raw_tets.size(), std::size_t{4}});
+        NDArray conn = NDArray::Uninit(DType::Int64, {cells.mTets.size(), std::size_t{4}});
         std::int64_t* dst = conn.As<std::int64_t>();
-        parallel_for_bw(raw_tets.size(), [&](std::size_t i) {
+        parallel_for_bw(cells.mTets.size(), [&](std::size_t i) {
             for (std::size_t c = 0; c < 4; ++c)
-                dst[i * 4 + c] = final_id(raw_tets[i][c]);
+                dst[i * 4 + c] = cells.mTets[i][c];
         });
-        if (!raw_tets.empty())
+        if (!cells.mTets.empty())
             out.AddCellBlock(cell_type_name(CellType::Tetra), std::move(conn));
     }
     for (const std::string& name : rMesh.FieldDataNames())
@@ -814,9 +1025,36 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
     // manifoldness rather than trust the warp/cut construction blindly (see
     // RemeshVolumeResult::mNumNonManifoldEdges' doc comment). Skipped for an
     // empty result, which extract_surface refuses.
-    if (!raw_tets.empty())
+    if (!cells.mTets.empty())
         result.mNumNonManifoldEdges =
             surface_watertight_check(extract_surface(out)).mNonManifoldEdges;
+    rvol_dihedral_range(cells, result);
+
+    // What did not meet the method's promise. The old cut promises nothing; its
+    // non-manifold edges are reported all the same.
+    if (Method == RemeshVolumeMethod::Stuffing && !cells.mTets.empty()) {
+        const auto warn = [&](const std::string& rWhat) {
+            result.mWarnings.push_back(rWhat);
+            log::warn("{}{}", kRvolPrefix, rWhat);
+        };
+        if (cells.mNumWarpRefused > 0)
+            warn(std::to_string(cells.mNumWarpRefused) +
+                 " lattice vertices could not be moved onto the surface without inverting a "
+                 "tetrahedron: a part there is thinner than the cells; lower cell_size");
+        if (cells.mNumFlat > 0)
+            warn(std::to_string(cells.mNumFlat) + " tetrahedra are flat");
+        if (result.mNumNonManifoldEdges > 0)
+            warn(std::to_string(result.mNumNonManifoldEdges) +
+                 " edges of the boundary are not manifold: parts of the surface touch at the "
+                 "scale of the cells; lower cell_size");
+        if (result.mMinDihedral < detail::kStuffLeastDihedral)
+            warn("the least dihedral angle is " + std::to_string(result.mMinDihedral) +
+                 " degrees, under stuffing's bound of 10.7");
+    }
+    if (Method == RemeshVolumeMethod::Cut && result.mNumNonManifoldEdges > 0)
+        result.mWarnings.push_back(std::to_string(result.mNumNonManifoldEdges) +
+                                   " non-manifold boundary edge(s), from warping (see "
+                                   "doc/remesh_volume.md)");
 
     return result;
 }

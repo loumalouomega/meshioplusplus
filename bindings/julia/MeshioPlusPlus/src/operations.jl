@@ -207,11 +207,13 @@ end
 """
     optimize_volume(mesh; max_iterations=10, relocate=true, flip=true,
                     preserve_boundary=true, min_improvement=1e-6,
-                    objective="worst", max_ring_size=7)
+                    objective="worst", max_ring_size=7, insert_vertices=false,
+                    reconnect=false, improve_below=20.0)
         -> (; mesh, num_flips, num_23_flips, num_32_flips, num_edge_removals,
               num_multi_face_removals, num_vertices_moved, num_worst_smoothed,
               num_tets, min_quality_before, min_quality_after,
-              min_dihedral_before, min_dihedral_after)
+              min_dihedral_before, min_dihedral_after, num_inserted,
+              num_reconnected)
 
 ODT-remesh a tetrahedral mesh: raise its worst element quality by relocating
 vertices AND changing connectivity, predicate-free. `objective="worst"` (the
@@ -224,17 +226,22 @@ mesh) and of `smooth(method="odt")` (which only moves points on fixed
 connectivity). Tet-only, raises on any other block. The point set is invariant,
 so point data and named Point regions carry; cell data and Cell/Side regions are
 dropped. With `preserve_boundary` the boundary surface is exactly preserved.
+`insert_vertices` adds a point inside the cavity of a cell whose least dihedral
+angle is under `improve_below` degrees (20), and
+`reconnect` re-tetrahedralizes such a cavity without one.
 See `doc/optimize_volume.md`.
 """
 function optimize_volume(m::Mesh; max_iterations::Integer=10, relocate::Bool=true,
                          flip::Bool=true, preserve_boundary::Bool=true,
                          min_improvement::Real=1e-6, objective::AbstractString="worst",
-                         max_ring_size::Integer=7)
+                         max_ring_size::Integer=7, insert_vertices::Bool=false,
+                         reconnect::Bool=false, improve_below::Real=20.0)
     obj = objective == "worst" ? Int32(0) : objective == "energy" ? Int32(1) :
           throw(ArgumentError("meshio++: optimize_volume: objective must be \"worst\" or \"energy\""))
     opts = _COptimizeVolumeOpts(Int32(max_iterations), Int32(relocate), Int32(flip),
                                 Int32(preserve_boundary), Float64(min_improvement), obj,
-                                Int32(max_ring_size), ntuple(_ -> Int64(0), 8))
+                                Int32(max_ring_size), Int32(insert_vertices), Int32(reconnect),
+                                Float64(improve_below), ntuple(_ -> Int64(0), 6))
     report = Ref{_COptimizeVolumeReport}()
     ptr = ccall(_sym(:mio_optimize_volume_ex), Ptr{Cvoid},
                 (Ptr{Cvoid}, Ref{_COptimizeVolumeOpts}, Ptr{_COptimizeVolumeReport}),
@@ -247,7 +254,8 @@ function optimize_volume(m::Mesh; max_iterations::Integer=10, relocate::Bool=tru
      num_vertices_moved=Int(rep.num_vertices_moved),
      num_worst_smoothed=Int(rep.num_worst_smoothed), num_tets=Int(rep.num_tets),
      min_quality_before=rep.min_quality_before, min_quality_after=rep.min_quality_after,
-     min_dihedral_before=rep.min_dihedral_before, min_dihedral_after=rep.min_dihedral_after)
+     min_dihedral_before=rep.min_dihedral_before, min_dihedral_after=rep.min_dihedral_after,
+     num_inserted=Int(rep.num_inserted), num_reconnected=Int(rep.num_reconnected))
 end
 
 const _ADAPT_VOLUME_QUALITIES = Dict("min_dihedral" => Int32(0), "mean_ratio" => Int32(1),
@@ -262,15 +270,16 @@ function _adapt_volume_opts!(opts::Ref{_CAdaptVolumeOpts}; hmin=nothing, hmax=no
                              quality_metric=nothing, quality_min=nothing,
                              max_iterations=nothing, target_min_dihedral=nothing,
                              collapse=nothing, split=nothing, swap=nothing, smooth=nothing,
-                             boundary_sizing=nothing)
+                             boundary_sizing=nothing, insert_vertices=nothing,
+                             reconnect=nothing, improve_below=nothing)
     ccall(_sym(:mio_adapt_volume_opts_init), Cvoid, (Ref{_CAdaptVolumeOpts},), opts)
     scalars = (; hmin, hmax, hgrad, hausd, feature_angle, corner_angle, max_normal_deviation,
-               quality_min, target_min_dihedral, max_iterations)
+               quality_min, target_min_dihedral, max_iterations, improve_below)
     for (k, v) in pairs(scalars)
         v === nothing || _setopt!(opts, k, v)
     end
     flags = (; hausd_relative, curvature_sizing, preserve_boundary, preserve_features,
-             collapse, split, swap, smooth)
+             collapse, split, swap, smooth, insert_vertices, reconnect)
     for (k, v) in pairs(flags)
         v === nothing || _setopt!(opts, k, Bool(v) ? Int32(1) : Int32(0))
     end
@@ -308,13 +317,15 @@ _adapt_volume_named(rep::_CAdaptVolumeReport) =
      max_dihedral_after=rep.max_dihedral_after, mean_quality_before=rep.mean_quality_before,
      mean_quality_after=rep.mean_quality_after,
      max_boundary_deviation=rep.max_boundary_deviation, hmin=rep.hmin, hmax=rep.hmax,
-     hausd=rep.hausd, volume_before=rep.volume_before, volume_after=rep.volume_after)
+     hausd=rep.hausd, volume_before=rep.volume_before, volume_after=rep.volume_after,
+     num_inserted=Int(rep.num_inserted), num_reconnected=Int(rep.num_reconnected))
 
 """
     adapt_volume(m; hmin, hmax, hgrad, hausd, hausd_relative, size_array,
                  curvature_sizing, feature_angle, corner_angle, max_normal_deviation,
                  preserve_boundary, preserve_features, quality_metric, quality_min,
-                 max_iterations, target_min_dihedral, collapse, split, swap, smooth)
+                 max_iterations, target_min_dihedral, collapse, split, swap, smooth,
+                 boundary_sizing, insert_vertices, reconnect, improve_below)
 
 Remesh a tetrahedral mesh to a graded isotropic size field: collapse, split, swap
 and smooth under a boundary Hausdorff bound, keeping corners, ridges, materials,
@@ -335,6 +346,59 @@ function adapt_volume(m::Mesh; size_array=nothing, kwargs...)
     end
     r = _check_ptr(ptr)
     Base.merge((mesh=Mesh(r),), _adapt_volume_named(report[]))
+end
+
+const _ADAPT_SURFACE_SIZINGS = Dict("geometry" => Int32(0), "input" => Int32(1))
+
+# Every field of a flat C report but its padding, as a NamedTuple.
+function _report_named(rep::T) where {T}
+    names = Tuple(n for n in fieldnames(T) if !startswith(String(n), "reserved"))
+    NamedTuple{names}(Tuple(v isa Integer ? Int(v) : Float64(v)
+                            for v in (getfield(rep, n) for n in names)))
+end
+
+"""
+    adapt_surface(m; hmin, hmax, hgrad, hausd, hausd_relative, size_array, sizing,
+                  min_angle, feature_angle, corner_angle, max_normal_deviation,
+                  preserve_boundary, preserve_features, max_iterations, collapse,
+                  split, swap, smooth)
+
+Remesh a surface (triangles, quadrilaterals or polygons in, triangles out) to a
+graded size field while staying within `hausd` of it: collapse, split, swap and
+smooth, keeping corners, ridges, materials, regions and the rim. `sizing` is
+`"geometry"` (the default) or `"input"`. Every keyword defaults to
+`mio_adapt_surface_opts_init`'s value. Returns `(; mesh, num_triangles_before,
+num_triangles_after, ...)` with every field of the C report (see
+`doc/adapt_surface.md`).
+"""
+function adapt_surface(m::Mesh; hmin=nothing, hmax=nothing, hgrad=nothing, hausd=nothing,
+                       hausd_relative=nothing, size_array=nothing, sizing=nothing,
+                       min_angle=nothing, feature_angle=nothing, corner_angle=nothing,
+                       max_normal_deviation=nothing, preserve_boundary=nothing,
+                       preserve_features=nothing, max_iterations=nothing, collapse=nothing,
+                       split=nothing, swap=nothing, smooth=nothing)
+    opts = Ref{_CAdaptSurfaceOpts}()
+    ccall(_sym(:mio_adapt_surface_opts_init), Cvoid, (Ref{_CAdaptSurfaceOpts},), opts)
+    for (k, v) in pairs((; hmin, hmax, hgrad, hausd, min_angle, feature_angle, corner_angle,
+                         max_normal_deviation, max_iterations))
+        v === nothing || _setopt!(opts, k, v)
+    end
+    for (k, v) in pairs((; hausd_relative, preserve_boundary, preserve_features, collapse,
+                         split, swap, smooth))
+        v === nothing || _setopt!(opts, k, Bool(v) ? Int32(1) : Int32(0))
+    end
+    sizing === nothing ||
+        _setopt!(opts, :sizing, _code(_ADAPT_SURFACE_SIZINGS, sizing, "sizing"))
+    name = size_array === nothing ? "" : String(size_array)
+    report = Ref{_CAdaptSurfaceReport}()
+    ptr = GC.@preserve name begin
+        isempty(name) || _setopt!(opts, :size_array, Base.unsafe_convert(Cstring, name))
+        ccall(_sym(:mio_adapt_surface), Ptr{Cvoid},
+              (Ptr{Cvoid}, Ref{_CAdaptSurfaceOpts}, Ref{_CAdaptSurfaceReport}),
+              _handle(m), opts, report)
+    end
+    r = _check_ptr(ptr)
+    Base.merge((mesh=Mesh(r),), _report_named(report[]))
 end
 
 # --- subsetting --------------------------------------------------------------
@@ -972,8 +1036,11 @@ function sections(m::Mesh, direction::AbstractVector{<:Real}, offsets::AbstractV
     Mesh(_check_ptr(ptr))
 end
 
+const _ISOSURFACE_METHODS = Dict("tetra" => Int32(0), "dual" => Int32(1))
+
 """
-    isosurface(mesh, array, isovalues; component=-1, record_parent_ids=false) -> Mesh
+    isosurface(mesh, array, isovalues; component=-1, record_parent_ids=false,
+               method="tetra", gradient="") -> Mesh
 
 Level set of a scalar **point-data** field — the data-driven sibling of
 [`slice`](@ref), sharing its marching-tetrahedra cutter.
@@ -981,20 +1048,26 @@ Level set of a scalar **point-data** field — the data-driven sibling of
 `isovalues` may be a single number or a vector; all contours land in the one
 returned mesh, tagged per cell with a Float64 `"iso:value"` and an Int64
 `"iso:index"`. `component` selects a component of a multi-component array;
-negative means the row magnitude.
+negative means the row magnitude. `method="dual"` contours a hexahedral mesh
+with one vertex per cell instead, which keeps the sharp edges of the level set;
+`gradient` names the point array of its gradients (else it is estimated).
 
 Naming a *cell-data* array fails by name: cell data is piecewise constant and
 has no level set — convert it with [`data_cell_to_point`](@ref) first. See
 `doc/isosurface.md`.
 """
 function isosurface(m::Mesh, array::AbstractString, isovalues;
-                    component::Integer=-1, record_parent_ids::Bool=false)
+                    component::Integer=-1, record_parent_ids::Bool=false,
+                    method="tetra", gradient::AbstractString="")
+    method_c = _code(_ISOSURFACE_METHODS, method, "method")
     vals = Float64[Float64(v) for v in (isovalues isa Number ? (isovalues,) : isovalues)]
     isempty(vals) && throw(ArgumentError("at least one isovalue is required"))
-    ptr = GC.@preserve vals ccall(_sym(:mio_isosurface), Ptr{Cvoid},
-                                  (Ptr{Cvoid}, Cstring, Ptr{Cdouble}, Cint, Cint, Cint),
+    ptr = GC.@preserve vals ccall(_sym(:mio_isosurface_ex), Ptr{Cvoid},
+                                  (Ptr{Cvoid}, Cstring, Ptr{Cdouble}, Cint, Cint, Cint,
+                                   Int32, Cstring),
                                   _handle(m), array, pointer(vals), Cint(length(vals)),
-                                  Cint(component), record_parent_ids ? Cint(1) : Cint(0))
+                                  Cint(component), record_parent_ids ? Cint(1) : Cint(0),
+                                  method_c, gradient)
     Mesh(_check_ptr(ptr))
 end
 
@@ -1668,13 +1741,16 @@ function remesh(m::Mesh, num_clusters::Integer; subdivide::Integer=-1,
      num_non_manifold_vertices=Int(rep.num_non_manifold_vertices))
 end
 
+const _REMESH_VOLUME_METHODS = Dict("cut" => Int32(0), "stuffing" => Int32(1))
+
 """
     remesh_volume(mesh; resolution=nothing, cell_size=nothing, bounds=nothing,
                   padding=0.0, padding_relative=0.1, max_cells=20_000_000,
                   max_tets=20_000_000, warp_fraction=0.35, sign=:pseudonormal,
-                  watertight_check=:warn)
+                  watertight_check=:warn, method="cut")
         -> (; mesh, num_tets, num_vertices_warped, num_tets_rejected,
-             num_non_manifold_edges, input_quality)
+             num_non_manifold_edges, input_quality, num_warp_refused,
+             min_dihedral, max_dihedral)
 
 Retetrahedralize `mesh` (a volume mesh, or a closed surface) at a
 caller-chosen resolution by isosurface stuffing — the volumetric sibling of
@@ -1685,13 +1761,13 @@ connectivity, `point_data`/`cell_data`/named regions dropped, `field_data`
 carried.
 
 Exactly one of `resolution`/`cell_size` must be given, sizing a
-body-centered cubic (BCC) lattice whose uncut tets have dihedral angles from
-a fixed, mesh-size-independent set. `warp_fraction` (default `0.35`) moves
-lattice vertices near the surface onto it, trading a small, measured chance
-of non-manifold boundary edges (reported as `num_non_manifold_edges`) for
-substantially better boundary tet quality; `0` disables warping and gives an
-exactly watertight but lower-quality boundary. See `doc/remesh_volume.md`
-for the measured tradeoff.
+body-centered cubic (BCC) lattice. `method="cut"` (the default) warps the
+lattice and cuts it, where `warp_fraction` (`0.35`, used by this method only)
+trades a chance of non-manifold boundary edges for better boundary tetrahedra.
+`method="stuffing"` fills the cut cells from the paper's stencils, so every
+dihedral angle lies between 10.7 and 164.8 degrees and the boundary is closed
+and manifold.
+See `doc/remesh_volume.md`.
 
 Attribution: implemented from the PUBLISHED DESCRIPTION of Labelle &
 Shewchuk, "Isosurface Stuffing" (SIGGRAPH 2007) only — neither the paper's
@@ -1703,7 +1779,9 @@ function remesh_volume(m::Mesh; resolution=nothing, cell_size=nothing, bounds=no
                        max_cells::Integer=20_000_000, max_tets::Integer=20_000_000,
                        warp_fraction::Real=0.35, sign=:pseudonormal, weight=:angle,
                        watertight_check=:warn, surface_region::AbstractString="",
-                       grid_cell_size::Real=0.0, max_winding_work::Real=2.0e9)
+                       grid_cell_size::Real=0.0, max_winding_work::Real=2.0e9,
+                       method="cut")
+    method_c = _code(_REMESH_VOLUME_METHODS, method, "method")
     res = resolution === nothing ? Int64[] : Int64[Int64(v) for v in resolution]
     (resolution === nothing || length(res) == 3) ||
         throw(ArgumentError("resolution must have three entries"))
@@ -1723,7 +1801,8 @@ function remesh_volume(m::Mesh; resolution=nothing, cell_size=nothing, bounds=no
                                   Cdouble(cell_size === nothing ? 0.0 : cell_size),
                                   Cdouble(padding), Cdouble(padding_relative),
                                   Int64(max_cells), Int64(max_tets), Cdouble(warp_fraction),
-                                  (Int64(0), Int64(0), Int64(0), Int64(0), Int64(0), Int64(0)),
+                                  method_c, Int32(0),
+                                  (Int64(0), Int64(0), Int64(0), Int64(0), Int64(0)),
                                   inner)
         ccall(_sym(:mio_remesh_volume_ex), Ptr{Cvoid},
               (Ptr{Cvoid}, Ref{_CRemeshVolumeOpts}, Ptr{_CRemeshVolumeReport}),
@@ -1740,7 +1819,9 @@ function remesh_volume(m::Mesh; resolution=nothing, cell_size=nothing, bounds=no
                     non_manifold_edges=Int(q.non_manifold_edges),
                     inconsistent_pairs=Int(q.inconsistent_pairs),
                     degenerate_triangles=Int(q.degenerate_triangles),
-                    watertight=q.watertight != 0))
+                    watertight=q.watertight != 0),
+     num_warp_refused=Int(rep.num_warp_refused), min_dihedral=rep.min_dihedral,
+     max_dihedral=rep.max_dihedral)
 end
 
 # --- combining / comparing ---------------------------------------------------
@@ -2546,10 +2627,12 @@ end
 
 """
     tetrahedralize(mesh; backend="auto", max_size=0.0, max_volume=0.0, grading=0.3,
-                   optimize_steps=3, max_cells=50_000_000, face_array="cad:face")
+                   optimize_steps=3, max_cells=50_000_000, face_array="cad:face",
+                   post_optimize=false, strict_boundary=false)
         -> (; mesh, num_tetrahedra, num_points, num_new_points, num_regions,
               num_boundary_triangles, boundary_preserved, hausdorff_to_surface,
-              min_dihedral_deg, max_dihedral_deg, volume, backend)
+              min_dihedral_deg, max_dihedral_deg, volume, backend,
+              num_boundary_points_added, boundary_subdivided)
 
 Fill a closed, manifold, consistently oriented triangle surface with tetrahedra
 (roadmap 6.7): through Netgen its triangles and points are kept exactly, through
@@ -2562,7 +2645,8 @@ The result has a `tetra` block, a `triangle` block (the surface's with Netgen,
 its input points first; the tetrahedra's boundary with the octree backend) and
 the cell data `tetrahedralize:region`. `backend` is `"auto"` (Netgen when
 [`has_netgen`](@ref), else `"octree"`), `"netgen"` (throws naming
-`MESHIOPLUSPLUS_WITH_NETGEN` without it), `"octree"`, or another name of
+`MESHIOPLUSPLUS_WITH_NETGEN` without it), `"octree"`, `"native"` (built in, the
+surface kept without Netgen), or another name of
 [`tetrahedralize_backends`](@ref): `"tetgen"` and `"gmsh"` run those installed
 programs as separate processes, the surface kept (checked).
 See `doc/tetrahedralize.md`.
@@ -2570,13 +2654,13 @@ See `doc/tetrahedralize.md`.
 function tetrahedralize(mesh::Mesh; backend::AbstractString="auto", max_size::Real=0.0,
                         max_volume::Real=0.0, grading::Real=0.3, optimize_steps::Integer=3,
                         max_cells::Integer=50_000_000, face_array::AbstractString="cad:face",
-                        post_optimize::Bool=false)
+                        post_optimize::Bool=false, strict_boundary::Bool=false)
     isempty(backend) &&
-        throw(ArgumentError("meshio++: tetrahedralize: backend must be \"auto\", \"netgen\", \"octree\" or a mesher's name"))
+        throw(ArgumentError("meshio++: tetrahedralize: backend must be \"auto\", \"netgen\", \"octree\", \"native\" or a mesher's name"))
     # Any other name is a named mesher (3); the library refuses an unknown one,
     # listing the available names.
     backend_c = backend == "auto" ? Int32(0) : backend == "netgen" ? Int32(1) :
-                backend == "octree" ? Int32(2) : Int32(3)
+                backend == "octree" ? Int32(2) : backend == "native" ? Int32(4) : Int32(3)
     fname = Vector{UInt8}(codeunits(String(face_array)))
     push!(fname, 0x00)
     pname = Vector{UInt8}(codeunits(String(backend)))
@@ -2587,7 +2671,7 @@ function tetrahedralize(mesh::Mesh; backend::AbstractString="auto", max_size::Re
                                     Int64(max_cells), pointer(fname), backend_c,
                                     Int32(optimize_steps),
                                     backend_c == 3 ? pointer(pname) : Ptr{UInt8}(C_NULL),
-                                    Int32(post_optimize), Int32(0), (0, 0))
+                                    Int32(post_optimize), Int32(strict_boundary), (0, 0))
         ccall(_sym(:mio_tetrahedralize), Ptr{Cvoid},
               (Ptr{Cvoid}, Ref{_CTetrahedralizeOpts}, Ref{_CTetrahedralizeReport}),
               _handle(mesh), Ref(opts), report)
@@ -2602,7 +2686,9 @@ function tetrahedralize(mesh::Mesh; backend::AbstractString="auto", max_size::Re
      min_dihedral_deg=Float64(r.min_dihedral_deg), max_dihedral_deg=Float64(r.max_dihedral_deg),
      volume=Float64(r.volume),
      backend=r.backend_name == C_NULL ? (r.backend == 1 ? "netgen" : "octree") :
-             unsafe_string(r.backend_name))
+             unsafe_string(r.backend_name),
+     num_boundary_points_added=Int(r.num_boundary_points_added),
+     boundary_subdivided=r.boundary_subdivided != 0)
 end
 
 """
@@ -2735,7 +2821,7 @@ end
     tetrahedralize_backends() -> Vector{String}
 
 The `backend` names [`tetrahedralize`](@ref) takes besides `"auto"`, sorted:
-`"octree"`, then every registered mesher (`"netgen"` when built in, the installed
+`"native"`, `"octree"` and every registered mesher (`"netgen"` when built in, the installed
 `"tetgen"` and `"gmsh"`, found on `PATH`).
 """
 function tetrahedralize_backends()
@@ -4503,6 +4589,7 @@ const _OCTREE_MESH_OUTPUT_NAMES = ("castellated", "tet", "hex")
 const _OCTREE_MESH_CONFORMITIES = Dict("stuffing" => Int32(0), "cleaving" => Int32(1))
 const _OCTREE_MESH_SKIN_GRADINGS = Dict("graded" => Int32(0), "uniform" => Int32(1))
 const _OCTREE_MESH_FILLS = Dict("all" => Int32(0), "inside" => Int32(1), "cover" => Int32(2))
+const _OCTREE_MESH_HEX_BALANCES = Dict("strong" => Int32(0), "weak" => Int32(1))
 const _OCTREE_MESH_HEX_GRADINGS = Dict("uniform" => Int32(0), "graded" => Int32(1))
 
 """
@@ -4518,7 +4605,7 @@ const _OCTREE_MESH_HEX_GRADINGS = Dict("uniform" => Int32(0), "graded" => Int32(
                 pillow=true, hex_grading=:uniform, untangle_iterations=50,
                 max_cells=20_000_000, max_tets=100_000_000, volume_fix=true,
                 zero_volume_factor=1e-6, cap_flatness=0.01, crossing_margin=0.01,
-                crossing_gap=0.05) -> NamedTuple
+                crossing_gap=0.05, hex_retries=4, hex_balance=:strong) -> NamedTuple
 
 Mesh the inside of the skin `m` on a balanced octree: conforming graded
 tetrahedra by default (`output=:tet`), or the castellated leaves
@@ -4526,7 +4613,9 @@ tetrahedra by default (`output=:tet`), or the castellated leaves
 `sdf:closest_point`; `:hex` is the all-hexahedral dual. `conformity` is
 `:stuffing` or `:cleaving`, `skin_grading` `:graded` or `:uniform`, `fill`
 (castellated output) `:all`, `:inside` or `:cover`, and `hex_grading`
-(hexahedral output) `:uniform` or `:graded`; an unknown one throws
+(hexahedral output) `:uniform` or `:graded`, `hex_balance` `:strong` or `:weak`,
+and `hex_retries` how many other grids are tried when a hexahedron is bad; an
+unknown one throws
 `ArgumentError`. Every keyword left at `nothing` takes its default from
 `mio_octree_mesh_opts_init`, i.e. from the C side; the defaults shown above are
 those. See `doc/octree_mesh.md` for every option and report field.
@@ -4540,7 +4629,7 @@ hausdorff_to_skin, num_inverted, num_boundary_edges_open,
 num_non_manifold_boundary_edges, num_corners, num_corners_snapped,
 num_feature_chains, num_feature_chains_missed, num_feature_moves,
 num_optimized_moves, num_flips, num_winding_rechecks, num_winding_skipped, num_gaps_filled, num_gaps_skipped, num_collapsed, num_reordered, num_overlaps, num_caps_removed, num_split,
-num_slivers, num_untangled, num_warnings, leaves_per_level, timings, warnings)`,
+num_slivers, num_untangled, num_hex_retries, num_warnings, leaves_per_level, timings, warnings)`,
 with `output` the name of the output produced and `warnings` a
 `Vector{String}`, one entry per warning.
 """
@@ -4560,7 +4649,8 @@ function octree_mesh(m::Mesh; output=nothing, min_size=nothing, max_size=nothing
                      cap_flatness=nothing, crossing_margin=nothing, crossing_gap=nothing,
                      post_adapt=nothing, adapt_hmin=nothing, adapt_hmax=nothing,
                      adapt_hgrad=nothing, adapt_hausd=nothing, adapt_max_iterations=nothing,
-                     adapt_preserve_boundary=nothing)
+                     adapt_preserve_boundary=nothing, hex_retries=nothing,
+                     hex_balance=nothing)
     bnd = bounds === nothing ? Cdouble[] : Cdouble[Cdouble(v) for v in bounds]
     (bounds === nothing || length(bnd) == 6) ||
         throw(ArgumentError("bounds must have six entries"))
@@ -4580,11 +4670,14 @@ function octree_mesh(m::Mesh; output=nothing, min_size=nothing, max_size=nothing
     hex_grading === nothing ||
         _setopt!(opts, :hex_grading,
                  _code(_OCTREE_MESH_HEX_GRADINGS, hex_grading, "hex grading"))
+    hex_balance === nothing ||
+        _setopt!(opts, :hex_balance,
+                 _code(_OCTREE_MESH_HEX_BALANCES, hex_balance, "hex balance"))
     scalars = (; min_size, max_size, padding, padding_relative, curvature_angle,
                feature_angle, corner_angle, feature_size, gap_cells, surface_size,
                winding_threshold, winding_beta, alpha_long, alpha_short, max_level,
                grading_layers, fit_iterations, untangle_iterations, max_cells, max_tets,
-               zero_volume_factor, cap_flatness, crossing_margin, crossing_gap)
+               zero_volume_factor, cap_flatness, crossing_margin, crossing_gap, hex_retries)
     for (k, v) in pairs(scalars)
         v === nothing || _setopt!(opts, k, v)
     end
@@ -4665,7 +4758,7 @@ function octree_mesh(m::Mesh; output=nothing, min_size=nothing, max_size=nothing
      num_collapsed=Int(r.num_collapsed), num_reordered=Int(r.num_reordered),
      num_overlaps=Int(r.num_overlaps), num_caps_removed=Int(r.num_caps_removed),
      num_split=Int(r.num_split), num_slivers=Int(r.num_slivers),
-     num_untangled=Int(r.num_untangled),
+     num_untangled=Int(r.num_untangled), num_hex_retries=Int(r.num_hex_retries),
      num_warnings=Int(r.num_warnings),
      leaves_per_level=Int.(leaves_per_level),
      timings=[(stages[i], Float64(stage_seconds[i])) for i in 1:min(length(stages), length(stage_seconds))],
@@ -6322,19 +6415,51 @@ function convex_hull(m::Mesh; dimension::Integer=0)
 end
 
 """
-    delaunay_2d(m) -> (; mesh, num_triangles, num_duplicates, num_boundary)
+    delaunay_2d(m; max_size=0.0, min_angle=0.0, alpha=0.0, constraints=false,
+                max_points=nothing)
+        -> (; mesh, num_triangles, num_duplicates, num_boundary, num_trimmed,
+              num_unused, num_constraint_edges, num_added, num_forced,
+              num_unresolved, least_angle, longest_edge)
 
 The Delaunay triangulation of the mesh's points in the x, y plane: every point
 kept (with its z and point data), one counter-clockwise `triangle` block; a
-point coinciding in x, y with an earlier one is in no triangle. See
-`doc/hull.md`.
+point coinciding in x, y with an earlier one is in no triangle. `constraints`
+keeps the mesh's `line` cells as edges, `alpha` drops the triangles whose
+circumradius exceeds it, and `max_size` and `min_angle` (degrees) add points, at
+most `max_points` of them. See `doc/hull.md`.
 """
-function delaunay_2d(m::Mesh)
-    nt, nd, nb = Ref{Int64}(0), Ref{Int64}(0), Ref{Int64}(0)
-    ptr = ccall(_sym(:mio_delaunay_2d), Ptr{Cvoid},
-                (Ptr{Cvoid}, Ptr{Int64}, Ptr{Int64}, Ptr{Int64}), _handle(m), nt, nd, nb)
+function delaunay_2d(m::Mesh; max_size::Real=0.0, min_angle::Real=0.0, alpha::Real=0.0,
+                     constraints::Bool=false, max_points=nothing)
+    opts = Ref{_CDelaunay2dOpts}()
+    ccall(_sym(:mio_delaunay_2d_opts_init), Cvoid, (Ref{_CDelaunay2dOpts},), opts)
+    for (k, v) in pairs((; max_size, min_angle, alpha, max_points))
+        v === nothing || _setopt!(opts, k, v)
+    end
+    _setopt!(opts, :constraints, Int32(constraints))
+    report = Ref{_CDelaunay2dReport}()
+    ptr = ccall(_sym(:mio_delaunay_2d_ex), Ptr{Cvoid},
+                (Ptr{Cvoid}, Ref{_CDelaunay2dOpts}, Ref{_CDelaunay2dReport}),
+                _handle(m), opts, report)
     r = _check_ptr(ptr)
-    (mesh=Mesh(r), num_triangles=Int(nt[]), num_duplicates=Int(nd[]), num_boundary=Int(nb[]))
+    Base.merge((mesh=Mesh(r),), _report_named(report[]))
+end
+
+"""
+    delaunay_3d(m; alpha=0.0)
+        -> (; mesh, num_tetrahedra, num_duplicates, num_trimmed, num_unused,
+              num_hull_facets, num_boundary_facets, num_open_edges,
+              num_non_manifold_edges, volume)
+
+The Delaunay tetrahedra of the mesh's points: every point kept (with its point
+data), one `tetra` block. `alpha` drops the tetrahedra whose circumradius
+exceeds it (0 keeps all of them, the convex hull). See `doc/hull.md`.
+"""
+function delaunay_3d(m::Mesh; alpha::Real=0.0)
+    report = Ref{_CDelaunay3dReport}()
+    ptr = ccall(_sym(:mio_delaunay_3d), Ptr{Cvoid},
+                (Ptr{Cvoid}, Cdouble, Ref{_CDelaunay3dReport}), _handle(m), Cdouble(alpha), report)
+    r = _check_ptr(ptr)
+    Base.merge((mesh=Mesh(r),), _report_named(report[]))
 end
 
 """

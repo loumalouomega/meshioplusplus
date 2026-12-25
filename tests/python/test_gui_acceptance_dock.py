@@ -182,6 +182,16 @@ def test_remesh_the_volume(qtbot):
     assert "Volume remeshed" in dock.status.text()
     win.session.undo()
     assert win.session.documents["box"].mesh.cells[0].type == "quad"
+    # The other method is passed through to remesh_volume.
+    assert dock.volume_method.currentData() == "cut"
+    cut = np.asarray(
+        mio.remesh_volume(win.session.documents["box"].mesh, cell_size=0.25).points
+    )
+    dock.volume_method.setCurrentIndex(dock.volume_method.findData("stuffing"))
+    assert dock.remesh_volume()["after"] > 100
+    points = np.asarray(win.session.documents["box"].mesh.points)
+    assert points.shape != cut.shape or not np.allclose(points, cut)
+    win.session.undo()
     with pytest.raises(ValueError):
         win.session.remesh_volume(0)
     dock.gradation.setValue(1.0)

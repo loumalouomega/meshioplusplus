@@ -74,6 +74,8 @@ def test_report_has_every_field():
         "num_split",
         "num_swapped",
         "num_smoothed",
+        "num_inserted",
+        "num_reconnected",
         "num_rejected_by_link",
         "num_rejected_by_inversion",
         "num_rejected_by_quality",
@@ -202,3 +204,16 @@ def test_geometry_boundary_sizing_coarsens_a_flat_boundary():
     assert g["volume_after"] == pytest.approx(1.0, abs=1e-12)
     with pytest.raises(ValueError, match="boundary_sizing"):
         mp.adapt_volume(box, boundary_sizing="curvature")
+
+
+def test_vertex_insertion_and_reconnection_only_help():
+    cloud = mp.delaunay_3d(np.random.default_rng(5).random((200, 3)))
+    _, r0 = mp.adapt_volume(cloud, return_report=True)
+    assert r0["num_inserted"] == 0 and r0["num_reconnected"] == 0
+    kwargs = {"insert_vertices": True, "reconnect": True, "improve_below": 25.0}
+    out, r1 = mp.adapt_volume(cloud, return_report=True, **kwargs)
+    assert r1["num_inserted"] > 0 and r1["num_reconnected"] > 0
+    assert r1["min_dihedral_after"] >= r0["min_dihedral_after"] - 1e-9
+    assert r1["volume_after"] == pytest.approx(r0["volume_after"], rel=1e-9)
+    again = mp.adapt_volume(cloud, **kwargs)
+    np.testing.assert_array_equal(out.points, again.points)

@@ -35,8 +35,8 @@
 #include "bcc_octree_tets.hpp"
 #include "geometry_utils.hpp"
 #include "implicit_surface.hpp"
-#include "jacobi_eigen.hpp"
 #include "linear_octree.hpp"
+#include "quadric_minimiser.hpp"
 #include "surface_intersections.hpp"
 
 namespace meshioplusplus::detail {
@@ -536,8 +536,7 @@ struct ImsMinimiser {
 };
 
 ImsMinimiser ims_minimise(const std::vector<ImsPlane>& rPlanes, const Vec3& rFrom) {
-    std::array<double, 9> a{}, v{};
-    std::array<double, 3> w{};
+    std::array<double, 9> a{};
     Vec3 b{0.0, 0.0, 0.0};
     for (const ImsPlane& r_p : rPlanes) {
         const double d = vec3_dot(r_p.mNormal, vec3_sub(r_p.mAt, rFrom));
@@ -547,19 +546,11 @@ ImsMinimiser ims_minimise(const std::vector<ImsPlane>& rPlanes, const Vec3& rFro
                 a[3 * i + j] += r_p.mNormal[i] * r_p.mNormal[j];
         }
     }
-    jacobi_eigen_sym(a.data(), 3, w.data(), v.data(), 1e-30);
-    const double most = std::max({w[0], w[1], w[2]});
+    const QuadricMinimum best = quadric_minimise(a, b, rFrom, kImsRank);
     ImsMinimiser out;
-    out.mPoint = rFrom;
-    for (std::size_t k = 0; k < 3; ++k) {
-        const Vec3 axis{v[k], v[3 + k], v[6 + k]};
-        if (!(w[k] > kImsRank * most)) {
-            out.mFree = axis;
-            continue;
-        }
-        out.mPoint = vec3_add(out.mPoint, vec3_scale(axis, vec3_dot(axis, b) / w[k]));
-        ++out.mRank;
-    }
+    out.mPoint = best.mPoint;
+    out.mRank = best.mRank;
+    out.mFree = best.mFree;
     for (const ImsPlane& r_p : rPlanes)
         out.mResidual =
             std::max(out.mResidual, std::abs(vec3_dot(r_p.mNormal, vec3_sub(out.mPoint, r_p.mAt))));

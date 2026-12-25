@@ -111,3 +111,19 @@ TEST(QuickHexDualSchemes, RandomTreesConform) {
     }
     EXPECT_EQ(failed, 0) << first;
 }
+
+// Balanced across faces alone: the weak schemes, on small trees.
+TEST(QuickHexDualSchemes, WeaklyBalancedTreesConform) {
+    std::int64_t weak = 0;
+    for (std::uint32_t seed = 1; seed <= 4; ++seed) {
+        std::mt19937 rng(seed);
+        const d::LinearOctree t = hds_tree(
+            {{2, 2, 2}}, 5, 3, [&](double, double, double) { return rng() % 40 == 0; },
+            d::OctreeAdjacency::Face);
+        const d::HexDualMesh dual = hds_check(t, d::OctreeAdjacency::Face);
+        for (auto k = static_cast<std::size_t>(d::HexTransition::EdgeWeak);
+             k < d::kNumHexTransitions; ++k)
+            weak += dual.mNumSchemes[k];
+    }
+    EXPECT_GT(weak, 0);
+}

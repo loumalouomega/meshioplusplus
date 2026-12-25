@@ -119,7 +119,10 @@ def test_delaunay_duplicates_and_grid():
     g = np.stack(np.meshgrid(np.arange(4.0), np.arange(4.0)), -1).reshape(-1, 2)
     pts = np.vstack([g, g[5:6]])
     out, report = mp.delaunay_2d(pts, return_report=True)
-    assert report == {"num_triangles": 18, "num_duplicates": 1, "num_boundary": 12}
+    assert report["num_triangles"] == 18 and report["num_duplicates"] == 1
+    assert report["num_boundary"] == 12 and report["num_added"] == 0
+    assert report["least_angle"] == pytest.approx(45.0)
+    assert report["longest_edge"] == pytest.approx(np.sqrt(2.0))
     assert 16 not in out.cells_dict["triangle"]
     again = mp.delaunay_2d(pts)
     np.testing.assert_array_equal(again.cells[0].data, out.cells[0].data)
@@ -150,6 +153,10 @@ def test_refusals():
         {"Op": "ConvexHull"},
         {"Op": "ConvexHull", "Dimension": 2},
         {"Op": "Delaunay2D"},
+        {"Op": "Delaunay2D", "MaxSize": 0.2, "MinAngle": 20.0},
+        {"Op": "Delaunay2D", "Alpha": 0.08},
+        {"Op": "Delaunay3D"},
+        {"Op": "Delaunay3D", "Alpha": 0.2},
     ],
 )
 def test_pipeline_step_in_both_engines(tmp_path, step):
@@ -177,3 +184,90 @@ def test_pipeline_step_in_both_engines(tmp_path, step):
     np.testing.assert_array_equal(cpp.points, py.points)
     np.testing.assert_array_equal(cpp.cells[0].data, py.cells[0].data)
     assert rep_py["steps"][0] == rep_cpp["steps"][0]
+
+
+def test_delaunay_2d_options():
+    square = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
+    out, r = mp.delaunay_2d(square, max_size=0.3, min_angle=25.0, return_report=True)
+    assert r["num_added"] == len(out.points) - 4 > 0
+    assert r["longest_edge"] <= 0.3 + 1e-12 and r["least_angle"] >= 25.0
+    assert r["num_forced"] == r["num_unresolved"] == 0 and r["warnings"] == []
+    # A budget too small is reported, not hidden.
+    _, r = mp.delaunay_2d(square, max_size=0.05, max_points=5, return_report=True)
+    assert r["num_added"] <= 5 and r["num_unresolved"] > 0 and r["warnings"]
+    # A constraint the Delaunay triangulation does not have.
+    kite = np.array([[0.0, 0.0], [4.0, 0.0], [2.0, 0.5], [2.0, -0.5]])
+    line = mp.Mesh(kite, [("line", np.array([[0, 1]]))])
+    free = mp.delaunay_2d(line)
+    out, r = mp.delaunay_2d(line, constraints=True, return_report=True)
+
+    def has(mesh):
+        return any({0, 1} <= set(t) for t in mesh.cells_dict["triangle"].tolist())
+
+    assert has(out) and not has(free) and r["num_constraint_edges"] == 1
+    # Two squares far apart: alpha drops what bridges them.
+    g = np.stack(np.meshgrid(np.arange(4.0), np.arange(4.0)), -1).reshape(-1, 2)
+    two = np.vstack([g, g + [10.0, 0.0]])
+    out, r = mp.delaunay_2d(two, alpha=1.0, return_report=True)
+    assert r["num_triangles"] == 36 and r["num_trimmed"] > 0
+    with pytest.raises(ValueError, match="min_angle"):
+        mp.delaunay_2d(square, min_angle=70.0)
+    with pytest.raises(ValueError, match="alpha"):
+        mp.delaunay_2d(two, alpha=1e-3)
+
+
+def test_delaunay_3d_fills_the_hull_whatever_the_order():
+    rng = np.random.default_rng(3)
+    cloud = rng.random((300, 3))
+    out, r = mp.delaunay_3d(cloud, return_report=True)
+    _, hull = mp.convex_hull(cloud, return_report=True)
+    assert r["volume"] == pytest.approx(hull["volume"], rel=1e-12)
+    assert r["num_hull_facets"] == hull["num_facets"]
+    assert r["num_open_edges"] == 0 and r["num_tetrahedra"] == len(out.cells[0].data)
+    # A lattice is as cospherical as it gets: no flat cell, no order effect.
+    g = np.stack(np.meshgrid(*[np.arange(4.0)] * 3), -1).reshape(-1, 3)
+    perm = rng.permutation(len(g))
+    a = mp.delaunay_3d(g).cells[0].data
+    b = perm[mp.delaunay_3d(g[perm]).cells[0].data]
+    assert {tuple(sorted(t)) for t in a.tolist()} == {
+        tuple(sorted(t)) for t in b.tolist()
+    }
+    p = g[a]
+    vol = np.einsum(
+        "ij,ij->i",
+        np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]),
+        p[:, 3] - p[:, 0],
+    )
+    assert vol.min() > 0.0 and vol.sum() / 6.0 == pytest.approx(27.0)
+
+
+def test_delaunay_3d_alpha_and_refusals():
+    g = np.stack(np.meshgrid(*[np.arange(3.0)] * 3), -1).reshape(-1, 3)
+    two = np.vstack([g, g + [10.0, 0.0, 0.0], g[:1]])
+    out, r = mp.delaunay_3d(two, alpha=1.0, return_report=True)
+    assert r["volume"] == pytest.approx(16.0) and r["num_duplicates"] == 1
+    assert r["num_trimmed"] > 0 and r["num_open_edges"] == 0
+    with pytest.raises(ValueError, match="plane"):
+        mp.delaunay_3d(np.c_[g[:, :2], np.zeros(len(g))])
+    with pytest.raises(ValueError, match="alpha"):
+        mp.delaunay_3d(two, alpha=1e-3)
+
+
+@pytest.mark.parametrize(
+    "argv, key",
+    [
+        (["delaunay", "--max-size", "0.3", "--min-angle", "25"], "num_added"),
+        (["delaunay-3d", "--alpha", "2"], "num_tetrahedra"),
+    ],
+)
+def test_cli_verbs(tmp_path, capsys, argv, key):
+    g = np.stack(np.meshgrid(*[np.arange(3.0)] * 3), -1).reshape(-1, 3)
+    mp.Mesh(g, [("vertex", np.arange(len(g))[:, None])]).write(tmp_path / "in.vtu")
+    out = tmp_path / "out.vtu"
+    code = mp._cli.main(
+        [argv[0], str(tmp_path / "in.vtu"), str(out), *argv[1:], "--json"]
+    )
+    assert code in (0, None)
+    report = json.loads(capsys.readouterr().out)
+    assert report[key] > 0
+    assert len(mp.read(out).points) >= len(g)

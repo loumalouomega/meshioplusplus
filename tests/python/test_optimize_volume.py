@@ -201,3 +201,20 @@ def test_energy_objective_is_the_former_behaviour():
         optimize_volume(m, objective="best")
     with pytest.raises(ValueError, match="max_ring_size"):
         optimize_volume(m, max_ring_size=2)
+
+
+def test_insertion_and_reconnection_raise_the_least_angle():
+    rng = np.random.default_rng(5)
+    mesh = meshioplusplus.delaunay_3d(rng.random((60, 3)))
+    base, r0 = meshioplusplus.optimize_volume(mesh, return_report=True)
+    assert r0["num_inserted"] == 0 and r0["num_reconnected"] == 0
+    out, r1 = meshioplusplus.optimize_volume(
+        mesh,
+        insert_vertices=True,
+        reconnect=True,
+        improve_below=20.0,
+        return_report=True,
+    )
+    assert r1["num_inserted"] + r1["num_reconnected"] > 0
+    assert r1["min_dihedral_after"] >= r0["min_dihedral_after"] - 1e-9
+    assert len(out.points) == len(mesh.points) + r1["num_inserted"]

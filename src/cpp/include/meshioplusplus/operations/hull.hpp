@@ -18,13 +18,15 @@
 
 /**
  * @file operations/hull.hpp
- * @brief The convex hull and the planar Delaunay triangulation of a point set
- * (roadmap 7.5.1): scattered points from an `xyz`, `pcd` or `ply` scan turned
- * into a footprint, a closed hull, or a terrain.
+ * @brief The convex hull and the Delaunay triangulations, planar and spatial,
+ * of a point set (roadmap 7.5.1 and 23.2): scattered points from an `xyz`,
+ * `pcd` or `ply` scan turned into a footprint, a closed hull, a terrain or a
+ * body.
  *
- * Both read only the mesh's points (its cells are ignored), and every
- * decision is one of the exact predicates of `detail/predicates.hpp`, so the
- * result depends on the coordinates alone and is the same on every platform.
+ * They read the mesh's points (its cells are ignored, but for the `line` cells
+ * `delaunay_2d` is asked to recover), and every decision is one of the exact
+ * predicates of `detail/predicates.hpp`, so the result depends on the
+ * coordinates alone and is the same on every platform.
  *
  * - `convex_hull(mesh, {dimension})`: in 3-D (quickhull, C. B. Barber, D. P.
  *   Dobkin and H. Huhdanpaa, ACM TOMS 22(4), 1996, with exact `orient3d`
@@ -46,14 +48,30 @@
  *   `triangle` block; a point that coincides in `x, y` with an earlier one is
  *   in no triangle (`mNumDuplicates`). Fewer than three distinct points, or
  *   collinear ones, are refused by name.
+ * - `delaunay_2d(mesh, options)`: the same, then in this order: the mesh's
+ *   `line` cells recovered as edges, the triangles whose circumradius exceeds
+ *   `alpha` taken away (H. Edelsbrunner and E. P. Muecke, "Three-dimensional
+ *   alpha shapes", ACM Trans. Graph. 13(1), 1994, in the plane), and what is
+ *   left refined to `min_angle` and `max_size` (Ruppert's algorithm,
+ *   `Cdt2d::Refine`), the points added taking interpolated `z` and data.
+ * - `delaunay_3d(mesh, {alpha})`: the Delaunay tetrahedra of the points
+ *   (`detail/dt3d.hpp`: Bowyer-Watson insertion with exact predicates;
+ *   cospherical points by the symbolic perturbation of Devillers and Teillaud,
+ *   so the tetrahedra are unique, never flat, and do not depend on the order
+ *   of the points). The output keeps every input point and its data, with one
+ *   positively oriented `tetra` block. With `alpha` > 0 only the tetrahedra of
+ *   circumradius at most `alpha` stay, so a cloud gives a body rather than its
+ *   hull. Points that all lie in one plane are refused by name.
  *
- * Coordinates must be finite; `delaunay_2d` also needs each within the
+ * Coordinates must be finite; the triangulations also need each within the
  * exact range of `detail::cdt2d_in_range` (zero, or a magnitude in
  * [2^-128, 2^128]). Sequential and deterministic.
  */
 
 // System includes
 #include <cstdint>
+#include <string>
+#include <vector>
 
 // Project includes
 #include "meshioplusplus/export.hpp"
@@ -117,5 +135,97 @@ struct Delaunay2dResult {
  *         1-D points, fewer than three distinct points, or collinear points.
  */
 MESHIOPLUSPLUS_API Delaunay2dResult delaunay_2d(const Mesh& rMesh);
+
+/// What the second overload of `delaunay_2d` does besides triangulating; the
+/// defaults do nothing more.
+struct Delaunay2dOptions {
+    /// Keep only the triangles of circumradius at most this; 0 keeps all.
+    double mAlpha = 0.0;
+    /// Recover the mesh's `line` cells as edges.
+    bool mConstraints = false;
+    /// Refine until no angle is under this many degrees (at most 60); 0 does not.
+    double mMinAngle = 0.0;
+    /// Refine until no edge is longer than this; 0 does not.
+    double mMaxSize = 0.0;
+    /// The most points the refinement may add.
+    std::int64_t mMaxPoints = 1000000;
+};
+
+/// What `delaunay_2d` built with options.
+struct Delaunay2dOptionsResult {
+    /// Every input point then the added ones, one `triangle` block and, with
+    /// `mConstraints`, one `line` block: the recovered edges, in pieces where a
+    /// point lies on them.
+    Mesh mMesh;
+    std::int64_t mNumTriangles = 0;
+    std::int64_t mNumDuplicates = 0;
+    /// Points on the boundary of the triangles kept.
+    std::int64_t mNumBoundary = 0;
+    /// Triangles `mAlpha` took away.
+    std::int64_t mNumTrimmed = 0;
+    /// Distinct input points in no triangle.
+    std::int64_t mNumUnused = 0;
+    /// Edges of the `line` block.
+    std::int64_t mNumConstraintEdges = 0;
+    /// Points the refinement added.
+    std::int64_t mNumAdded = 0;
+    /// Triangles still past `mMinAngle` or `mMaxSize`: because a small angle of
+    /// the outline or of the constraints forces them, and otherwise (the
+    /// budget of points).
+    std::int64_t mNumForced = 0;
+    std::int64_t mNumUnresolved = 0;
+    /// The least angle, in degrees, and the longest edge of the result.
+    double mLeastAngle = 0.0;
+    double mLongestEdge = 0.0;
+    /// What was asked for and not reached, in words.
+    std::vector<std::string> mWarnings;
+};
+
+/**
+ * @brief `delaunay_2d` with options (see the file comment).
+ * @throws std::invalid_argument also on an option out of range, a `line` cell
+ *         that crosses another or names a point out of range, and an `alpha`
+ *         that keeps no triangle.
+ */
+MESHIOPLUSPLUS_API Delaunay2dOptionsResult delaunay_2d(const Mesh& rMesh,
+                                                       const Delaunay2dOptions& rOptions);
+
+/// What `delaunay_3d` builds.
+struct Delaunay3dOptions {
+    /// Keep only the tetrahedra of circumradius at most this; 0 keeps all.
+    double mAlpha = 0.0;
+};
+
+/// What `delaunay_3d` built.
+struct Delaunay3dResult {
+    /// Every input point, one `tetra` block.
+    Mesh mMesh;
+    std::int64_t mNumTetrahedra = 0;
+    /// Points coinciding with an earlier point (in no tetrahedron).
+    std::int64_t mNumDuplicates = 0;
+    /// Tetrahedra `mAlpha` took away, and the distinct points left in none.
+    std::int64_t mNumTrimmed = 0;
+    std::int64_t mNumUnused = 0;
+    /// Triangles of the convex hull, as the tetrahedra cut it.
+    std::int64_t mNumHullFacets = 0;
+    /// Triangles of the boundary of the tetrahedra kept, and its edges that
+    /// one, or more than two, of them share.
+    std::int64_t mNumBoundaryFacets = 0;
+    std::int64_t mNumOpenEdges = 0;
+    std::int64_t mNumNonManifoldEdges = 0;
+    /// The volume of the tetrahedra kept.
+    double mVolume = 0.0;
+    std::vector<std::string> mWarnings;
+};
+
+/**
+ * @brief The Delaunay tetrahedra of a mesh's points (see the file comment).
+ * @throws std::invalid_argument on a non-finite or out-of-range coordinate,
+ *         points without three coordinates, points that all lie in one plane
+ *         (naming `delaunay_2d`), a negative or non-finite `alpha`, or one that
+ *         keeps no tetrahedron.
+ */
+MESHIOPLUSPLUS_API Delaunay3dResult delaunay_3d(const Mesh& rMesh,
+                                                const Delaunay3dOptions& rOptions = {});
 
 }  // namespace meshioplusplus

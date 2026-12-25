@@ -33,7 +33,7 @@
  * so neighbouring regions share the inner shell's triangles exactly and the
  * tetrahedra conform across it.
  *
- * Two backends. Netgen's nglib (J. Schöberl, "NETGEN: an advancing front
+ * Three built-in backends. Netgen's nglib (J. Schöberl, "NETGEN: an advancing front
  * 2D/3D-mesh generator based on abstract rules", Comput. Visual. Sci. 1,
  * 1997; LGPL-2.1, built with `MESHIOPLUSPLUS_WITH_NETGEN`, linked
  * dynamically, never vendored) keeps the surface's triangles and points
@@ -43,12 +43,22 @@
  * isosurface stuffing at the surface's own size (F. Labelle and J. R.
  * Shewchuk, "Isosurface stuffing", ACM TOG 26, 2007): its boundary is fitted
  * to the surface within the reported Hausdorff distance rather than kept,
- * its dihedral angles bounded where the stuffing's guarantee holds, and
- * two regions do not share points across their interface. `Auto` takes
+ * its dihedral angles bounded where the stuffing's guarantee holds. `Auto` takes
  * Netgen when it is built in and the octree backend otherwise, with a
  * warning; asking for Netgen without it throws `Unsupported` naming the
  * flag. Each region is meshed in one thread, so the result is
  * deterministic.
+ *
+ * A third backend, `Native` (unreleased), is built in and keeps the surface:
+ * a constrained Delaunay tetrahedralization (L. Diazzi, D. Panozzo,
+ * A. Vaxman and M. Attene, "Constrained Delaunay Tetrahedrization: A Robust
+ * and Practical Approach", ACM TOG 42(6), 2023) of all shells at once, with
+ * graded points inside, then `optimize_volume`, three sweeps for each of
+ * `mOptimizeSteps`.
+ * Where the surface cannot be kept without points on its edges, which is
+ * rare, these are moved inside; any that has to stay splits the triangles
+ * around it, which the result says (`mBoundarySubdivided`) and
+ * `mStrictBoundary` refuses. `Auto` does not choose it.
  *
  * The result holds the points, then a `tetra` block (positively oriented,
  * region by region) and a `triangle` block: with Netgen the input's points
@@ -84,6 +94,8 @@ enum class TetrahedralizeBackend : std::int32_t {
     /// (`tet_mesher_names()`: the installed `tetgen` and `gmsh`, a plugin's), the
     /// surface kept (roadmap 7.7.2).
     Named = 3,
+    /// Built-in constrained Delaunay tetrahedra (unreleased): the surface kept.
+    Native = 4,
 };
 
 struct TetrahedralizeOptions {
@@ -111,6 +123,9 @@ struct TetrahedralizeOptions {
     std::string mFaceArray = "cad:face";
     /// `TetrahedralizeBackend::Named` only: the mesher's name.
     std::string mProvider;
+    /// `Native` only: refuse (by `std::runtime_error`) a surface whose
+    /// triangles would have to be split, instead of reporting it (ABI 51).
+    bool mStrictBoundary = false;
 };
 
 struct TetrahedralizeResult {
@@ -131,6 +146,12 @@ struct TetrahedralizeResult {
     double mVolume = 0.0;  ///< the tetrahedra's total
     std::string mBackend;  ///< the backend that ran
     std::vector<std::string> mWarnings;
+    /// `Native` only: some of the surface's triangles are split by points on
+    /// their edges. The boundary is still the surface, and the regions
+    /// conform, but `mBoundaryPreserved` is false (ABI 51).
+    bool mBoundarySubdivided = false;
+    /// The number of points added on the surface's edges (ABI 51).
+    std::int64_t mNumBoundaryPointsAdded = 0;
 };
 
 /// Whether the Netgen backend is built in (the octree backend always is).

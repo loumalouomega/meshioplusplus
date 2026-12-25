@@ -174,6 +174,40 @@ TEST(QuickOctreeMeshTet, UniformSkinsKeepTheStuffingAngleBounds) {
     }
 }
 
+// Blobs with a lattice tetrahedron lying along the skin, outside the bound: it is
+// left out, and the guarantee is a statement about the mesh's own angles.
+TEST(QuickOctreeMeshTet, TheGuaranteeHoldsWhereATetrahedronLiesOnTheSkin) {
+    for (unsigned seed : {68u, 107u}) {
+        auto o = om_tet(0.5, 0.2, true);
+        o.mSurfaceSize = 0.2;
+        o.mPreserveFeatures = false;
+        o.mFitIterations = 0;
+        const mio::Mesh blob = om_blob(seed, 2);
+        const auto r = mio::octree_mesh(blob, o);
+        EXPECT_TRUE(r.mGuaranteeApplies) << "blob " << seed;
+        EXPECT_GE(r.mMinDihedral, 10.7);
+        EXPECT_LE(r.mMaxDihedral, 164.8);
+        EXPECT_EQ(r.mNumNonManifoldBoundaryEdges, 0);
+        // Both sides kept: nowhere to move it to, so there is no guarantee.
+        o.mKeepOutside = true;
+        const auto kept = mio::octree_mesh(blob, o);
+        EXPECT_FALSE(kept.mGuaranteeApplies) << "blob " << seed;
+    }
+}
+
+// Without cleaving, a shell inside the solid leaves the mesh of the outer skin alone.
+TEST(QuickOctreeMeshTet, AShellInsideTheSolidIsLeftOut) {
+    const mio::Mesh ball = quick_sphere(), nest = om_box_in_ball(1.0, 2);
+    const auto o = om_tet(0.5, 0.2, false);
+    const auto both = mio::octree_mesh(nest, o);
+    EXPECT_EQ(quick_digest(mio::octree_mesh(ball, o).mMesh), quick_digest(both.mMesh));
+    EXPECT_FALSE(both.mWarnings.empty());
+    auto hex = om_hex(0.25);
+    hex.mMinSize = hex.mMaxSize = 0.25;
+    EXPECT_EQ(quick_digest(mio::octree_mesh(ball, hex).mMesh),
+              quick_digest(mio::octree_mesh(nest, hex).mMesh));
+}
+
 // The fitted and optimised output stays valid and reports the boundary's distance.
 TEST(QuickOctreeMeshTet, FittingAndOptimisationKeepTheMeshValid) {
     const mio::Mesh skin = quick_sphere();
@@ -288,6 +322,54 @@ TEST(QuickOctreeMeshHex, GradedHexahedraConformAndSaveCells) {
     EXPECT_EQ(cc.mNumHangingNodes, 0);
     EXPECT_EQ(cc.mNumNonManifoldFacets, 0);
     EXPECT_EQ(quick_digest(mio::octree_mesh(skin, g).mMesh), quick_digest(r.mMesh));
+}
+
+// Where the grid's connectivity holds a bad corner, another grid is tried: shifted by
+// half a cell (uniform), refined around the corner (graded).
+TEST(QuickOctreeMeshHex, AnotherGridRepairsABadCorner) {
+    for (bool graded : {false, true}) {
+        const mio::Mesh skin = graded ? analytic::capped_cylinder(0.5, 2.0, 4, 24)
+                                      : analytic::capped_cylinder(0.5, 1.0, 1, 3);
+        auto o = om_hex(0.0);
+        o.mMinSize = graded ? 0.16 : 0.17;
+        o.mMaxSize = 0.4;
+        o.mHexGrading =
+            graded ? mio::OctreeMeshHexGrading::Graded : mio::OctreeMeshHexGrading::Uniform;
+        o.mHexRetries = 0;
+        const auto once = mio::octree_mesh(skin, o);
+        EXPECT_LT(once.mMinScaledJacobian, 0.2);
+        EXPECT_FALSE(once.mWarnings.empty());
+        o.mHexRetries = 4;
+        const auto r = mio::octree_mesh(skin, o);
+        EXPECT_GE(om_check_hexes(r.mMesh).mMinScaledJacobian, 0.2);
+        EXPECT_GT(r.mNumHexRetries, 0);
+        EXPECT_TRUE(r.mWarnings.empty());
+        EXPECT_LT(r.mHausdorffToSkin, 0.05);
+        // The smallest leaf is reported as it is.
+        EXPECT_LE(r.mMinSize, once.mMinSize);
+    }
+}
+
+// Balanced across faces alone, the graded octree never has more hexahedra.
+TEST(QuickOctreeMeshHex, WeakBalanceNeverHasMoreCells) {
+    const mio::Mesh skins[] = {quick_sphere(), analytic::capped_cylinder(0.5, 2.0, 4, 24)};
+    for (const mio::Mesh& skin : skins)
+        for (std::int64_t layers : {0, 1}) {
+            auto o = om_hex(0.0);
+            o.mMinSize = 0.1;
+            o.mMaxSize = 0.8;
+            o.mGradingLayers = layers;
+            o.mHexRetries = 0;
+            o.mHexGrading = mio::OctreeMeshHexGrading::Graded;
+            const auto strong = mio::octree_mesh(skin, o);
+            o.mHexBalance = mio::octree_mesh_hex_balance_from_name("weak");
+            const auto weak = mio::octree_mesh(skin, o);
+            om_check_hexes(weak.mMesh);
+            EXPECT_LE(weak.mNumLeaves, strong.mNumLeaves);
+            EXPECT_LE(weak.mNumHexahedra, strong.mNumHexahedra);
+            EXPECT_EQ(weak.mNumBoundaryEdgesOpen, 0);
+        }
+    EXPECT_THROW((void)mio::octree_mesh_hex_balance_from_name("full"), std::invalid_argument);
 }
 
 // A box with features keeps its corners and edges and has no flat corner; cleaving two

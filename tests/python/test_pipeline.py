@@ -1374,15 +1374,18 @@ def test_tetrahedralize_pipeline_step(tmp_path):
                     [dict(op, Backend="no-such-mesher")], tmp_path / "bad.vtu"
                 )
             )
-    fitted = []
-    for name, run in _engines():
-        report = run(
-            _cad_sphere_doc([dict(op, Backend="octree")], tmp_path / f"o{name}.vtu")
-        )
-        step = report["steps"][-1]
-        assert step["BoundaryPreserved"] == 0.0 and step["NumTetrahedra"] > 0, name
-        fitted.append(step)
-    assert all(s == fitted[0] for s in fitted)
+    for backend, kept in (("octree", 0.0), ("native", 1.0)):
+        filled = []
+        for name, run in _engines():
+            step = run(
+                _cad_sphere_doc(
+                    [dict(op, Backend=backend)], tmp_path / f"{backend}{name}.vtu"
+                )
+            )["steps"][-1]
+            assert step["BoundaryPreserved"] == kept, (backend, name)
+            assert step["NumTetrahedra"] > 0, (backend, name)
+            filled.append(step)
+        assert all(s == filled[0] for s in filled)
     if not meshioplusplus.has_netgen():
         for _, run in _engines():
             with pytest.raises(NotImplementedError, match="MESHIOPLUSPLUS_WITH_NETGEN"):

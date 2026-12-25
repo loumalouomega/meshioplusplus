@@ -44,13 +44,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
-#include <memory>
-#include <queue>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -64,24 +61,22 @@
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/decimate_common.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
-#include "meshioplusplus/detail/point_triangle.hpp"
-#include "meshioplusplus/detail/spatial_hash.hpp"
-#include "meshioplusplus/detail/surface_distance.hpp"
 #include "meshioplusplus/detail/subset.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/log.hpp"
-#include "meshioplusplus/operations/hausdorff.hpp"
-#include "meshioplusplus/operations/sdf.hpp"
 #include "meshioplusplus/operations/smooth.hpp"
 #include "meshioplusplus/progress.hpp"
 #include "meshioplusplus/parallel.hpp"
 
 // Project includes (private, not installed)
 #include "adapt_volume_internal.hpp"
+#include "../detail/cell_classes.hpp"
 #include "../detail/decimate_shared.hpp"
+#include "../detail/edge_queue.hpp"
 #include "../detail/fem_kernels.hpp"
 #include "../detail/size_field_utils.hpp"
-#include "../detail/surface_distance_internal.hpp"
+#include "../detail/surface_envelope.hpp"
+#include "../detail/tet_cavity.hpp"
 #include "../detail/tet_flips.hpp"
 #include "../detail/tet_remesh.hpp"
 #include "../detail/tet_scope.hpp"
@@ -100,10 +95,6 @@ using detail::Vec3;
 
 constexpr const char* kAdvPrefix = "meshio++: adapt_volume: ";
 
-/// The integer cell_data names read as materials when the caller names none.
-constexpr const char* kAdvDefaultMaterials[] = {"octree_mesh:material", "medit:ref",
-                                                "gmsh:physical", "gmsh:geometrical", "cell_tags"};
-
 /// The local facet (cell_faces' tetra order) of a tetrahedron opposite each corner.
 constexpr int kAdvFacetOpposite[4] = {1, 2, 0, 3};
 /// The corners of each local facet of a tetrahedron (cell_faces' tetra table).
@@ -114,16 +105,6 @@ using AdvClock = std::chrono::steady_clock;
 double adv_seconds(AdvClock::time_point Since) {
     return std::chrono::duration<double>(AdvClock::now() - Since).count();
 }
-
-/// A material class: the input block, the cell regions and the material values
-/// a tetrahedron carries, all inherited by every tetrahedron made from it.
-struct AdvClass {
-    std::size_t mBlock = 0;
-    std::vector<std::int32_t> mRegions;    ///< cell-region indices, ascending
-    std::vector<std::int64_t> mMaterials;  ///< one value per material array
-    std::int64_t mRepresentative = 0;      ///< a local input cell of mBlock with these values
-    std::string mLabel;
-};
 
 /// The measures the report takes before and after.
 struct AdvMeasures {
@@ -147,30 +128,6 @@ enum class AdvReject : std::uint8_t {
     Normal,
 };
 
-/// A candidate edge in a pass's queue: stale once either end's version moved.
-struct AdvEdgeCand {
-    double mKey = 0.0;  ///< the metric length (collapse) or its negative (split)
-    std::int64_t mA = 0;
-    std::int64_t mB = 0;
-    std::uint32_t mVersionA = 0;
-    std::uint32_t mVersionB = 0;
-
-    bool operator>(const AdvEdgeCand& rO) const {
-        if (mKey != rO.mKey)
-            return mKey > rO.mKey;
-        if (mA != rO.mA)
-            return mA > rO.mA;
-        return mB > rO.mB;
-    }
-};
-
-using AdvQueue =
-    std::priority_queue<AdvEdgeCand, std::vector<AdvEdgeCand>, std::greater<AdvEdgeCand>>;
-
-/// Edges shorter than this (in the metric) are collapsed, longer than kAdvLong split.
-constexpr double kAdvShort = 0.8;
-constexpr double kAdvLong = 4.0 / 3.0;
-
 /**
  * The remesher: the store, the size field, the classes and tags, the data
  * carried per vertex, and one method per pass.
@@ -192,7 +149,7 @@ private:
     AdaptVolumeResult& mrResult;
 
     TetRemeshStore mStore;
-    std::vector<AdvClass> mClasses;
+    std::vector<detail::CellClass> mClasses;
     std::vector<std::string> mMaterialNames;
     /// Per tag id: the (side region, owner class) pairs a boundary face carries.
     std::vector<std::vector<std::pair<std::int32_t, std::int32_t>>> mTags;
@@ -207,38 +164,14 @@ private:
     double mEpsVol6 = 0.0;
     std::map<std::string, double> mTimes;
     // the reference skin: the input's boundary and interfaces, by patch
-    detail::TriangleSoup mRefSoup;
-    std::unique_ptr<detail::DistanceQuery> mRefQuery;
-    std::vector<std::int32_t> mRefPatch;
-    std::vector<std::array<std::int64_t, 3>> mRefTriangles;
+    detail::SurfaceEnvelope mReference;
     double mCosNormal = 0.0;
-    /// Reference vertices, edge midpoints and centroids, and a grid over them
-    /// (the reverse half of the Hausdorff bound).
-    std::vector<Vec3> mRefSamples;
-    std::unique_ptr<detail::SpatialGrid> mRefGrid;
     std::vector<std::uint32_t> mVersion;  ///< per vertex, bumped by every edit of its star
     bool mCheck = false;  ///< MESHIOPLUSPLUS_ADAPT_VOLUME_CHECK: verify after each pass
     std::vector<TetCorners> mFlatKeys;  ///< input tetrahedra that were already flat, sorted
 
     // scratch, reused across candidates
     std::vector<std::int64_t> mScratchShared, mScratchRingA, mScratchRingB, mScratchTetsA;
-    // Scratch of InEnvelope / ReverseCovered (serial callers), reused across calls.
-    struct EnvSample {
-        std::array<std::uint64_t, 3> mBits;
-        std::int32_t mPatch;
-        Vec3 mPoint;
-        bool operator<(const EnvSample& rO) const {
-            if (mPatch != rO.mPatch)
-                return mPatch < rO.mPatch;
-            return mBits < rO.mBits;
-        }
-        bool operator==(const EnvSample& rO) const {
-            return mPatch == rO.mPatch && mBits == rO.mBits;
-        }
-    };
-    mutable std::vector<EnvSample> mEnvSamples;
-    mutable std::vector<Vec3> mEnvPoints;
-    mutable std::vector<std::int32_t> mEnvPatchOf;
     std::vector<TriKey> mRcAround, mRcFaces;
     std::vector<std::array<Vec3, 3>> mRcKeep, mScratchOldFaces;
     std::vector<std::int64_t> mScratchNb, mScratchAround;
@@ -248,7 +181,6 @@ private:
     std::vector<TriKey> mScratchTriA, mScratchTriB, mScratchFaces;
 
     void Setup();
-    void ReadClasses(std::vector<std::int32_t>& rClassOfCell);
     void ReadTags(const std::vector<std::int32_t>& rClassOfCell,
                   const std::vector<TetCorners>& rTets,
                   std::unordered_map<TriKey, std::int32_t, detail::TriKeyHash>& rFaceTags);
@@ -265,7 +197,7 @@ private:
     }
     /// Every edge of an alive tetrahedron, sorted, as (lo, hi).
     std::vector<std::array<std::int64_t, 2>> AliveEdges() const;
-    void PushEdge(AdvQueue& rQueue, std::int64_t A, std::int64_t B, double Key) const;
+    void PushEdge(detail::EdgeQueue& rQueue, std::int64_t A, std::int64_t B, double Key) const;
 
     // collapse
     AdvReject LinkCondition(std::int64_t A, std::int64_t B);
@@ -292,14 +224,12 @@ private:
                           std::vector<detail::TetFlipTet>& rFixed,
                           std::vector<std::int32_t>& rFixedClass);
     std::int64_t SwapPass();
+    /// The expensive repairs of the worst cells: true when either applied.
+    bool CavityPass();
+    void NewInteriorVertex(const detail::TetInsertedVertex& rFrom, const Vec3& rP);
 
     // the boundary: reference skin, envelope, normals
     void BuildReference();
-    /// The nearest point of patch @p Patch of the reference skin to @p rP.
-    bool ProjectToPatch(const Vec3& rP, std::int32_t Patch, Vec3& rOut) const;
-    /// Every sample of every triangle within hausd of its patch of the reference.
-    bool InEnvelope(const std::vector<std::array<Vec3, 3>>& rTris,
-                    const std::vector<std::int32_t>& rPatches) const;
     /// The boundary faces of V (each wound outward from its class-A side) and
     /// the same faces with V at @p rP, their patches, and whether every face's
     /// normal turns by at most the bound.
@@ -357,87 +287,6 @@ public:
 };
 
 // --- setup -----------------------------------------------------------------
-
-void AdvRemesher::ReadClasses(std::vector<std::int32_t>& rClassOfCell) {
-    const std::vector<std::int64_t> bases = detail::block_bases(mrMesh);
-    const std::size_t total = static_cast<std::size_t>(detail::total_cells(bases));
-
-    // Material arrays: the caller's, or the known names present.
-    if (!mrOptions.mMaterialArrays.empty()) {
-        for (const std::string& name : mrOptions.mMaterialArrays)
-            if (!mrMesh.HasCellData(name))
-                throw std::invalid_argument(std::string(kAdvPrefix) + "material array '" + name +
-                                            "' is not a cell_data array");
-        mMaterialNames = mrOptions.mMaterialArrays;
-    } else {
-        for (const char* name : kAdvDefaultMaterials)
-            if (mrMesh.HasCellData(name))
-                mMaterialNames.emplace_back(name);
-    }
-    for (const std::string& name : mMaterialNames) {
-        if (mrMesh.CellDataNumBlocks(name) != mrMesh.NumCellBlocks())
-            throw std::invalid_argument(std::string(kAdvPrefix) + "material array '" + name +
-                                        "' does not have one entry per block");
-        for (std::size_t b = 0; b < mrMesh.NumCellBlocks(); ++b) {
-            const NDArray& a = mrMesh.CellData(name, b);
-            if (detail::is_float_dtype(a.Dtype()) ||
-                detail::rows(a) != mrMesh.Cells(b).NumCells() || (a.Size() != detail::rows(a)))
-                throw std::invalid_argument(std::string(kAdvPrefix) + "material array '" + name +
-                                            "' must be one integer per cell");
-        }
-    }
-
-    // Cell-region memberships.
-    std::vector<std::vector<std::int32_t>> regions_of(total);
-    for (std::size_t r = 0; r < mrMesh.NumRegions(); ++r) {
-        const Region& reg = mrMesh.Region(r);
-        if (reg.mKind != RegionKind::Cell)
-            continue;
-        const std::int64_t* e = reg.Entries();
-        for (std::size_t i = 0; i < reg.NumEntries(); ++i)
-            if (e[i] >= 0 && static_cast<std::size_t>(e[i]) < total)
-                regions_of[static_cast<std::size_t>(e[i])].push_back(static_cast<std::int32_t>(r));
-    }
-
-    rClassOfCell.assign(total, 0);
-    std::map<std::vector<std::int64_t>, std::int32_t> ids;
-    for (std::size_t b = 0; b < mrMesh.NumCellBlocks(); ++b) {
-        const std::size_t nc = mrMesh.Cells(b).NumCells();
-        std::vector<const NDArray*> mats;
-        for (const std::string& name : mMaterialNames)
-            mats.push_back(&mrMesh.CellData(name, b));
-        for (std::size_t c = 0; c < nc; ++c) {
-            const std::size_t g = static_cast<std::size_t>(bases[b]) + c;
-            std::vector<std::int64_t> key{static_cast<std::int64_t>(b)};
-            for (const std::int32_t r : regions_of[g])
-                key.push_back(r);
-            key.push_back(-1);
-            std::vector<std::int64_t> values;
-            for (const NDArray* a : mats)
-                values.push_back(detail::read_int(*a, c));
-            key.insert(key.end(), values.begin(), values.end());
-            const auto it = ids.find(key);
-            if (it != ids.end()) {
-                rClassOfCell[g] = it->second;
-                continue;
-            }
-            const std::int32_t id = static_cast<std::int32_t>(mClasses.size());
-            ids.emplace(key, id);
-            AdvClass cls;
-            cls.mBlock = b;
-            cls.mRegions = regions_of[g];
-            cls.mMaterials = values;
-            cls.mRepresentative = static_cast<std::int64_t>(c);
-            cls.mLabel = "block " + std::to_string(b);
-            for (const std::int32_t r : cls.mRegions)
-                cls.mLabel += " " + mrMesh.Region(static_cast<std::size_t>(r)).mName;
-            for (std::size_t m = 0; m < values.size(); ++m)
-                cls.mLabel += " " + mMaterialNames[m] + "=" + std::to_string(values[m]);
-            mClasses.push_back(std::move(cls));
-            rClassOfCell[g] = id;
-        }
-    }
-}
 
 void AdvRemesher::ReadTags(
     const std::vector<std::int32_t>& rClassOfCell, const std::vector<TetCorners>& rTets,
@@ -515,8 +364,11 @@ void AdvRemesher::Setup() {
                     tets[base + c][k] = cv[c * 4 + k];
         }
     }
-    std::vector<std::int32_t> class_of_cell;
-    ReadClasses(class_of_cell);
+    detail::CellClasses classes =
+        detail::read_cell_classes(mrMesh, mrOptions.mMaterialArrays, kAdvPrefix);
+    mClasses = std::move(classes.mClasses);
+    mMaterialNames = std::move(classes.mMaterialNames);
+    std::vector<std::int32_t> class_of_cell = std::move(classes.mClassOfCell);
     std::unordered_map<TriKey, std::int32_t, detail::TriKeyHash> face_tags;
     ReadTags(class_of_cell, tets, face_tags);
 
@@ -797,7 +649,8 @@ std::vector<std::array<std::int64_t, 2>> AdvRemesher::AliveEdges() const {
     return edges;
 }
 
-void AdvRemesher::PushEdge(AdvQueue& rQueue, std::int64_t A, std::int64_t B, double Key) const {
+void AdvRemesher::PushEdge(detail::EdgeQueue& rQueue, std::int64_t A, std::int64_t B,
+                           double Key) const {
     const std::int64_t lo = std::min(A, B), hi = std::max(A, B);
     rQueue.push({Key, lo, hi, mVersion[static_cast<std::size_t>(lo)],
                  mVersion[static_cast<std::size_t>(hi)]});
@@ -936,7 +789,7 @@ AdvReject AdvRemesher::TryCollapse(std::int64_t A, std::int64_t B, bool* pLinkPa
     for (const std::int64_t x : mScratchRingA) {
         if (x == B || std::binary_search(mScratchRingB.begin(), mScratchRingB.end(), x))
             continue;
-        if (EdgeLength(B, x) > kAdvLong)
+        if (EdgeLength(B, x) > detail::kEdgeLong)
             return AdvReject::Length;
     }
     if (new_min < std::min(old_min, mQualityMin))
@@ -973,20 +826,20 @@ void AdvRemesher::CommitCollapse(std::int64_t A, std::int64_t B) {
 }
 
 std::int64_t AdvRemesher::CollapsePass() {
-    AdvQueue queue;
+    detail::EdgeQueue queue;
     {
         const auto edges = AliveEdges();
         std::vector<double> len(edges.size());
         parallel_for(edges.size(),
                      [&](std::size_t i) { len[i] = EdgeLength(edges[i][0], edges[i][1]); });
         for (std::size_t i = 0; i < edges.size(); ++i)
-            if (len[i] < kAdvShort)
+            if (len[i] < detail::kEdgeShort)
                 PushEdge(queue, edges[i][0], edges[i][1], len[i]);
     }
     std::int64_t applied = 0;
     std::vector<std::int64_t> ring;
     while (!queue.empty()) {
-        const AdvEdgeCand e = queue.top();
+        const detail::EdgeQueueItem e = queue.top();
         queue.pop();
         const std::size_t ea = static_cast<std::size_t>(e.mA), eb = static_cast<std::size_t>(e.mB);
         if (!mStore.mVertexAlive[ea] || !mStore.mVertexAlive[eb] || mVersion[ea] != e.mVersionA ||
@@ -1021,7 +874,7 @@ std::int64_t AdvRemesher::CollapsePass() {
         mStore.VertexRing(kept, ring);
         for (const std::int64_t x : ring) {
             const double l = EdgeLength(kept, x);
-            if (l < kAdvShort)
+            if (l < detail::kEdgeShort)
                 PushEdge(queue, kept, x, l);
         }
     }
@@ -1122,7 +975,7 @@ AdvReject AdvRemesher::TrySplit(std::int64_t A, std::int64_t B, Vec3& rP, double
             bool one_patch = true;
             for (const TriKey& k : mScratchFaces)
                 one_patch = one_patch && mStore.mBoundary.at(k).mPatch == patch;
-            have = one_patch && ProjectToPatch(mid, patch, proj);
+            have = one_patch && mReference.Project(mid, patch, proj);
         }
         if (have && children(proj) == AdvReject::None) {
             std::vector<std::array<Vec3, 3>> faces;
@@ -1153,7 +1006,7 @@ AdvReject AdvRemesher::TrySplit(std::int64_t A, std::int64_t B, Vec3& rP, double
                 around.insert(around.end(), k.begin(), k.end());
             std::sort(around.begin(), around.end());
             around.erase(std::unique(around.begin(), around.end()), around.end());
-            if (ok && InEnvelope(faces, patches) &&
+            if (ok && mReference.Contains(faces, patches) &&
                 ReverseCovered(FaceGeometry(mScratchFaces), faces, around, mScratchFaces)) {
                 rP = proj;
                 return AdvReject::None;
@@ -1218,14 +1071,14 @@ void AdvRemesher::CommitSplit(std::int64_t A, std::int64_t B, const Vec3& rP, do
 }
 
 std::int64_t AdvRemesher::SplitPass() {
-    AdvQueue queue;  // keyed by the negative length: longest first
+    detail::EdgeQueue queue;  // keyed by the negative length: longest first
     {
         const auto edges = AliveEdges();
         std::vector<double> len(edges.size());
         parallel_for(edges.size(),
                      [&](std::size_t i) { len[i] = EdgeLength(edges[i][0], edges[i][1]); });
         for (std::size_t i = 0; i < edges.size(); ++i)
-            if (len[i] > kAdvLong)
+            if (len[i] > detail::kEdgeLong)
                 PushEdge(queue, edges[i][0], edges[i][1], -len[i]);
     }
     // a bound on the work of one pass, against a size field far below the mesh
@@ -1233,7 +1086,7 @@ std::int64_t AdvRemesher::SplitPass() {
     std::int64_t applied = 0;
     std::vector<std::int64_t> ring;
     while (!queue.empty() && applied < budget) {
-        const AdvEdgeCand e = queue.top();
+        const detail::EdgeQueueItem e = queue.top();
         queue.pop();
         const std::size_t ea = static_cast<std::size_t>(e.mA), eb = static_cast<std::size_t>(e.mB);
         if (!mStore.mVertexAlive[ea] || !mStore.mVertexAlive[eb] || mVersion[ea] != e.mVersionA ||
@@ -1254,7 +1107,7 @@ std::int64_t AdvRemesher::SplitPass() {
         mStore.VertexRing(m, ring);
         for (const std::int64_t x : ring) {
             const double l = EdgeLength(m, x);
-            if (l > kAdvLong)
+            if (l > detail::kEdgeLong)
                 PushEdge(queue, m, x, -l);
         }
     }
@@ -1346,6 +1199,60 @@ std::int64_t AdvRemesher::SwapPass() {
     return applied;
 }
 
+void AdvRemesher::NewInteriorVertex(const detail::TetInsertedVertex& rFrom, const Vec3& rP) {
+    const std::size_t most = static_cast<std::size_t>(
+        std::max_element(rFrom.mWeight.begin(), rFrom.mWeight.end()) - rFrom.mWeight.begin());
+    const std::size_t nearest = static_cast<std::size_t>(rFrom.mFrom[most]);
+    mStore.AddVertex(rP, mStore.mSize[nearest], TetVertexKind::Interior, -1, 0.0,
+                     mStore.mSource[nearest]);
+    for (detail::DecimFloatData& f : mFloatData)
+        for (std::size_t k = 0; k < f.mNumComponents; ++k) {
+            double sum = 0.0;
+            for (std::size_t c = 0; c < 4; ++c)
+                sum += rFrom.mWeight[c] *
+                       f.mValues[static_cast<std::size_t>(rFrom.mFrom[c]) * f.mNumComponents + k];
+            f.mValues.push_back(sum);
+        }
+    // A region of whole tetrahedra takes it; one of boundary points does not.
+    bool any_interior = false;
+    for (const std::int64_t v : rFrom.mFrom)
+        any_interior = any_interior || mStore.Kind(v) == TetVertexKind::Interior;
+    for (auto& member : mPointMember)
+        member.push_back(static_cast<std::uint8_t>(
+            any_interior &&
+            std::all_of(rFrom.mFrom.begin(), rFrom.mFrom.end(),
+                        [&](std::int64_t V) { return member[static_cast<std::size_t>(V)] != 0; })));
+    mVersion.push_back(0);
+}
+
+bool AdvRemesher::CavityPass() {
+    std::vector<std::vector<detail::TetFlipTet>> by_class;
+    std::vector<detail::TetFlipTet> fixed;
+    std::vector<std::int32_t> fixed_class;
+    TetsByClass(by_class, fixed, fixed_class);
+    detail::TetCavityOptions options;
+    options.mBelow = mrOptions.mImproveBelow;
+    options.mEpsVol6 = mEpsVol6;
+    std::vector<double> xyz = mStore.mXyz;
+    std::vector<detail::TetInsertedVertex> inserted;
+    std::int64_t made = 0;
+    for (auto& tets : by_class) {
+        if (mrOptions.mInsertVertices)
+            detail::tet_cavity_insert(xyz, tets, options, inserted);
+        if (mrOptions.mReconnect)
+            made += detail::tet_cavity_reconnect(xyz, tets, options);
+    }
+    mrResult.mNumInserted += static_cast<std::int64_t>(inserted.size());
+    mrResult.mNumReconnected += made;
+    if (inserted.empty() && made == 0)
+        return false;
+    for (const detail::TetInsertedVertex& v : inserted)
+        NewInteriorVertex(
+            v, detail::tet_flip_point(xyz, static_cast<std::int64_t>(mStore.NumVertices())));
+    StoreTetsByClass(by_class, fixed, fixed_class);
+    return true;
+}
+
 // --- the boundary ------------------------------------------------------------------
 
 void AdvRemesher::BuildReference() {
@@ -1355,55 +1262,18 @@ void AdvRemesher::BuildReference() {
         keys.push_back(kv.first);
     std::sort(keys.begin(), keys.end());
     mCosNormal = std::cos(mrOptions.mMaxNormalDeviation * 3.14159265358979323846 / 180.0);
-    if (keys.empty())
-        return;
     const std::size_t n = mStore.NumVertices();
-    mRefSoup.mPoints.resize(n);
+    std::vector<Vec3> points(n);
     for (std::size_t v = 0; v < n; ++v)
-        mRefSoup.mPoints[v] = mStore.Point(static_cast<std::int64_t>(v));
-    for (std::size_t f = 0; f < keys.size(); ++f) {
-        const auto o = mStore.OrientedFace(keys[f]);
-        mRefTriangles.push_back(o);
-        for (const std::int64_t v : o)
-            mRefSoup.mCorners.push_back(mStore.Point(v));
-        mRefSoup.mVertices.push_back(o);
-        mRefSoup.mSourceCell.push_back(static_cast<std::int64_t>(f));
-        mRefPatch.push_back(mStore.mBoundary.at(keys[f]).mPatch);
+        points[v] = mStore.Point(static_cast<std::int64_t>(v));
+    std::vector<std::array<std::int64_t, 3>> triangles;
+    std::vector<std::int32_t> patches;
+    for (const TriKey& k : keys) {
+        triangles.push_back(mStore.OrientedFace(k));
+        patches.push_back(mStore.mBoundary.at(k).mPatch);
     }
-    SurfaceDistanceOptions so;
-    so.mWatertightCheck = SdfWatertightCheck::Off;
-    mRefQuery = std::make_unique<detail::DistanceQuery>(detail::build_distance_query(mRefSoup, so));
-
-    // reverse samples: every used vertex, edge midpoint and centroid
-    std::vector<std::uint8_t> used(n, 0);
-    std::vector<std::uint64_t> edges;
-    double edge_sum = 0.0;
-    for (const auto& t : mRefTriangles) {
-        Vec3 c{0.0, 0.0, 0.0};
-        for (std::size_t i = 0; i < 3; ++i) {
-            used[static_cast<std::size_t>(t[i])] = 1;
-            c = detail::vec3_add(c, mStore.Point(t[i]));
-            edges.push_back(detail::edge_key64(t[i], t[(i + 1) % 3]));
-        }
-        mRefSamples.push_back(detail::vec3_scale(c, 1.0 / 3.0));
-    }
-    std::sort(edges.begin(), edges.end());
-    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
-    for (const std::uint64_t e : edges) {
-        const Vec3 pa = mStore.Point(static_cast<std::int64_t>(e >> 32));
-        const Vec3 pb = mStore.Point(static_cast<std::int64_t>(e & 0xFFFFFFFFull));
-        mRefSamples.push_back(detail::vec3_scale(detail::vec3_add(pa, pb), 0.5));
-        edge_sum += detail::vec3_norm(detail::vec3_sub(pa, pb));
-    }
-    for (std::size_t v = 0; v < n; ++v)
-        if (used[v])
-            mRefSamples.push_back(mStore.Point(static_cast<std::int64_t>(v)));
-    const double cell =
-        edges.empty() ? mDiagonal
-                      : std::max(edge_sum / static_cast<double>(edges.size()), 1e-12 * mDiagonal);
-    mRefGrid = std::make_unique<detail::SpatialGrid>(cell);
-    for (std::size_t i = 0; i < mRefSamples.size(); ++i)
-        mRefGrid->Insert(mRefGrid->KeyOf(mRefSamples[i].data()), static_cast<std::int64_t>(i));
+    mReference.Build(std::move(points), std::move(triangles), std::move(patches), mHausd,
+                     mDiagonal);
 }
 
 std::vector<std::array<Vec3, 3>> AdvRemesher::FaceGeometry(const std::vector<TriKey>& rKeys) const {
@@ -1418,26 +1288,8 @@ bool AdvRemesher::ReverseCovered(const std::vector<std::array<Vec3, 3>>& rOld,
                                  const std::vector<std::array<Vec3, 3>>& rNew,
                                  const std::vector<std::int64_t>& rAround,
                                  const std::vector<TriKey>& rReplaced) {
-    if (!mRefGrid || rOld.empty())
+    if (mReference.Empty() || rOld.empty())
         return true;
-    Vec3 lo = rOld[0][0], hi = rOld[0][0];
-    for (const auto& f : rOld)
-        for (const Vec3& p : f)
-            for (std::size_t d = 0; d < 3; ++d) {
-                lo[d] = std::min(lo[d], p[d]);
-                hi[d] = std::max(hi[d], p[d]);
-            }
-    for (std::size_t d = 0; d < 3; ++d) {
-        lo[d] -= mHausd;
-        hi[d] += mHausd;
-    }
-    auto dist2 = [](const Vec3& rP, const std::vector<std::array<Vec3, 3>>& rFaces) {
-        double best = std::numeric_limits<double>::infinity();
-        for (const auto& f : rFaces)
-            best =
-                std::min(best, detail::closest_point_on_triangle(rP, f[0], f[1], f[2]).mDistanceSq);
-        return best;
-    };
     // the unchanged faces around: boundary faces of the vertices around, minus
     // the ones the edit replaces
     std::vector<TriKey>& around = mRcAround;
@@ -1455,85 +1307,7 @@ bool AdvRemesher::ReverseCovered(const std::vector<std::array<Vec3, 3>>& rOld,
     keep.assign(rNew.begin(), rNew.end());
     const auto unchanged = FaceGeometry(around);
     keep.insert(keep.end(), unchanged.begin(), unchanged.end());
-    const double h2 = mHausd * mHausd, margin2 = 0.81 * h2;
-    bool ok = true;
-    mRefGrid->ForEachInBox(mRefGrid->KeyOf(lo.data()), mRefGrid->KeyOf(hi.data()),
-                           [&](const std::vector<std::int64_t>& rIds) {
-                               for (const std::int64_t i : rIds) {
-                                   if (!ok)
-                                       return;
-                                   const Vec3& p = mRefSamples[static_cast<std::size_t>(i)];
-                                   bool inside = true;
-                                   for (std::size_t d = 0; d < 3; ++d)
-                                       inside = inside && p[d] >= lo[d] && p[d] <= hi[d];
-                                   if (!inside)
-                                       continue;
-                                   const double before = dist2(p, rOld);
-                                   if (before > h2)
-                                       continue;
-                                   if (dist2(p, keep) > std::max(margin2, before))
-                                       ok = false;
-                               }
-                           });
-    return ok;
-}
-
-bool AdvRemesher::ProjectToPatch(const Vec3& rP, std::int32_t Patch, Vec3& rOut) const {
-    if (!mRefQuery)
-        return false;
-    detail::SurfaceProjection hit;
-    if (!detail::query_surface_projection_patch(*mRefQuery, rP, mRefPatch.data(), Patch,
-                                                std::numeric_limits<double>::infinity(), hit))
-        return false;
-    rOut = hit.mPoint;
-    return true;
-}
-
-bool AdvRemesher::InEnvelope(const std::vector<std::array<Vec3, 3>>& rTris,
-                             const std::vector<std::int32_t>& rPatches) const {
-    if (!mRefQuery || rTris.empty())
-        return true;
-    // a barycentric grid per face, its spacing at most hausd (2 to 6
-    // subdivisions), every sample within 0.9 hausd of the face's patch: the
-    // margin covers the face between the samples
-    std::vector<EnvSample>& samples = mEnvSamples;
-    samples.clear();
-    for (std::size_t f = 0; f < rTris.size(); ++f) {
-        const auto& t = rTris[f];
-        double lmax = 0.0;
-        for (std::size_t i = 0; i < 3; ++i)
-            lmax = std::max(lmax, detail::vec3_norm(detail::vec3_sub(t[(i + 1) % 3], t[i])));
-        const int n = std::clamp(static_cast<int>(std::ceil(lmax / mHausd)), 2, 6);
-        const std::int32_t patch = rPatches[f];
-        for (int i = 0; i <= n; ++i)
-            for (int j = 0; i + j <= n; ++j) {
-                const double u = static_cast<double>(i) / n, v = static_cast<double>(j) / n;
-                const double w = 1.0 - u - v;
-                const Vec3 p = detail::vec3_add(
-                    detail::vec3_add(detail::vec3_scale(t[0], w), detail::vec3_scale(t[1], u)),
-                    detail::vec3_scale(t[2], v));
-                EnvSample s{};
-                std::memcpy(s.mBits.data(), p.data(), sizeof(s.mBits));
-                s.mPatch = patch;
-                s.mPoint = p;
-                samples.push_back(s);
-            }
-    }
-    std::sort(samples.begin(), samples.end());
-    samples.erase(std::unique(samples.begin(), samples.end()), samples.end());
-    const double max_d = 0.9 * mHausd;
-    std::int64_t hint = -1;
-    std::int32_t hint_patch = -1;
-    for (const EnvSample& s : samples) {
-        if (s.mPatch != hint_patch) {
-            hint = -1;
-            hint_patch = s.mPatch;
-        }
-        if (!detail::any_triangle_within_filtered(*mRefQuery, s.mPoint, max_d, mRefPatch.data(),
-                                                  s.mPatch, &hint))
-            return false;
-    }
-    return true;
+    return mReference.Covers(rOld, keep);
 }
 
 bool AdvRemesher::MovedFaces(std::int64_t V, std::int64_t Onto, const Vec3& rP,
@@ -1612,7 +1386,7 @@ AdvReject AdvRemesher::BoundaryCollapse(std::int64_t A, std::int64_t B) {
     std::vector<std::int32_t> patches;
     if (!MovedFaces(A, B, mStore.Point(B), faces, patches))
         return AdvReject::Normal;
-    if (!InEnvelope(faces, patches))
+    if (!mReference.Contains(faces, patches))
         return AdvReject::Hausdorff;
     // the other way: the reference the old faces covered stays covered
     mStore.BoundaryFacesOf(A, mScratchTriA);
@@ -1718,7 +1492,7 @@ std::int64_t AdvRemesher::BoundarySmoothPass() {
             const Vec3 n = detail::vec3_normalize(normal);
             Vec3 d = detail::vec3_scale(detail::vec3_sub(mean, p0), 0.5);
             d = detail::vec3_sub(d, detail::vec3_scale(n, detail::vec3_dot(d, n)));
-            if (!ProjectToPatch(detail::vec3_add(p0, d), mStore.mFeature[v], target))
+            if (!mReference.Project(detail::vec3_add(p0, d), mStore.mFeature[v], target))
                 continue;
         } else {
             const std::int32_t chain = mStore.mFeature[v];
@@ -1737,7 +1511,8 @@ std::int64_t AdvRemesher::BoundarySmoothPass() {
             continue;
         if (!StarValid(V, target, StarMinQuality(V)))
             continue;
-        if (!MovedFaces(V, -1, target, new_faces, patches) || !InEnvelope(new_faces, patches))
+        if (!MovedFaces(V, -1, target, new_faces, patches) ||
+            !mReference.Contains(new_faces, patches))
             continue;
         mStore.BoundaryFacesOf(V, faces);
         std::vector<std::int64_t>& around = mScratchAround;
@@ -1765,27 +1540,8 @@ std::int64_t AdvRemesher::BoundarySmoothPass() {
 }
 
 double AdvRemesher::BoundaryDeviation() const {
-    if (mRefTriangles.empty())
+    if (mReference.Empty())
         return 0.0;
-    auto skin = [](const std::vector<double>& rXyz, std::size_t N,
-                   const std::vector<std::array<std::int64_t, 3>>& rTris) {
-        Mesh m;
-        NDArray pts = NDArray::Uninit(DType::Float64, {N, 3});
-        std::copy(rXyz.begin(), rXyz.begin() + static_cast<std::ptrdiff_t>(N * 3),
-                  pts.As<double>());
-        m.AssignPoints(std::move(pts));
-        NDArray conn = NDArray::Uninit(DType::Int64, {rTris.size(), 3});
-        std::int64_t* c = conn.As<std::int64_t>();
-        for (std::size_t i = 0; i < rTris.size(); ++i)
-            for (std::size_t k = 0; k < 3; ++k)
-                c[i * 3 + k] = rTris[i][k];
-        m.AddCellBlock(cell_type_name(CellType::Triangle), std::move(conn));
-        return m;
-    };
-    std::vector<double> ref(mRefSoup.mPoints.size() * 3);
-    for (std::size_t v = 0; v < mRefSoup.mPoints.size(); ++v)
-        for (std::size_t d = 0; d < 3; ++d)
-            ref[v * 3 + d] = mRefSoup.mPoints[v][d];
     std::vector<TriKey> keys;
     for (const auto& kv : mStore.mBoundary)
         keys.push_back(kv.first);
@@ -1793,12 +1549,7 @@ double AdvRemesher::BoundaryDeviation() const {
     std::vector<std::array<std::int64_t, 3>> now;
     for (const TriKey& k : keys)
         now.push_back(mStore.OrientedFace(k));
-    HausdorffOptions ho;
-    ho.mFaceSamples = 4;
-    const HausdorffResult h =
-        hausdorff_distance(skin(mStore.mXyz, mStore.NumVertices(), now),
-                           skin(ref, mRefSoup.mPoints.size(), mRefTriangles), ho);
-    return h.mDistance;
+    return mReference.Deviation(mStore.mXyz, now);
 }
 
 // --- smoothing -------------------------------------------------------------------
@@ -2302,6 +2053,18 @@ void AdvRemesher::Run() {
         Time("polish", t0);
         Verify("polish");
     }
+    if (mrOptions.mInsertVertices || mrOptions.mReconnect) {
+        t0 = AdvClock::now();
+        for (int round = 0; round < 5 && CavityPass(); ++round) {
+            Verify("cavities");
+            if (mrOptions.mEnableSwap)
+                mrResult.mNumSwapped += SwapPass();
+            if (mrOptions.mEnableSmooth)
+                mrResult.mNumSmoothed += SmoothInteriorPass(false);
+        }
+        Time("cavities", t0);
+        Verify("cavities");
+    }
 
     t0 = AdvClock::now();
     const AdvMeasures after = Measure();
@@ -2317,6 +2080,8 @@ void AdvRemesher::Run() {
     Time("output", t0);
     for (const char* stage : {"setup", "collapse", "split", "swap", "smooth", "polish", "output"})
         mrResult.mTimings.emplace_back(stage, mTimes.count(stage) ? mTimes[stage] : 0.0);
+    if (mTimes.count("cavities"))
+        mrResult.mTimings.emplace_back("cavities", mTimes["cavities"]);
 }
 
 }  // namespace

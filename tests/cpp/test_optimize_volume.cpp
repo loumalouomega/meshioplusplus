@@ -71,12 +71,9 @@ Mesh two_tet_23_fixture() {
 // Three tets around edge (3,4); the 3-2 flip to two caps over triangle (0,1,2)
 // raises the worst scaled Jacobian from ~0.299 to ~0.904.
 Mesh three_tet_32_fixture() {
-    return mt::make_mesh({{0.0, 0.0, 0.0},
-                          {1.0, 0.0, 0.0},
-                          {0.3, 0.9, 0.0},
-                          {0.45, 0.35, 0.9},
-                          {0.45, 0.35, -0.9}},
-                         "tetra", {{3, 4, 0, 1}, {3, 4, 1, 2}, {3, 4, 2, 0}});
+    return mt::make_mesh(
+        {{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {0.3, 0.9, 0.0}, {0.45, 0.35, 0.9}, {0.45, 0.35, -0.9}},
+        "tetra", {{3, 4, 0, 1}, {3, 4, 1, 2}, {3, 4, 2, 0}});
 }
 
 // The sorted set of boundary triangle facets (as sorted node-id triples). Point
@@ -375,6 +372,29 @@ Mesh edge_ring_fixture(int k) {
     for (int i = 0; i < k; ++i)
         tets.push_back({k, k + 1, i, (i + 1) % k});
     return mt::make_mesh(pts, "tetra", tets);
+}
+
+// A flat tetrahedron on an edge says nothing about which way its ring turns:
+// the 3-2 flip that removes it must be found on either side.
+TEST(OptimizeVolume, AFlatTetrahedronIsFlippedAwayOnEitherSide) {
+    for (const double up : {1.0, -1.0}) {
+        Mesh m;
+        const std::vector<double> x{-1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0,
+                                    0.0,  0.0, 1.0, 0.0, 0.0, 0.0, up};
+        meshioplusplus::NDArray points = meshioplusplus::NDArray::Uninit(
+            meshioplusplus::DType::Float64, {std::size_t{5}, std::size_t{3}});
+        std::copy(x.begin(), x.end(), points.As<double>());
+        m.AssignPoints(std::move(points));
+        const std::vector<std::int64_t> t{0, 1, 2, 3, 0, 1, 3, 4, 0, 1, 4, 2};
+        meshioplusplus::NDArray cells = meshioplusplus::NDArray::Uninit(
+            meshioplusplus::DType::Int64, {std::size_t{3}, std::size_t{4}});
+        std::copy(t.begin(), t.end(), cells.As<std::int64_t>());
+        m.AddCellBlock("tetra", std::move(cells));
+        const OptimizeVolumeResult r = optimize_volume(m, {});
+        EXPECT_EQ(r.mNum32Flips, 1) << up;
+        EXPECT_EQ(r.mNumTets, 2) << up;
+        EXPECT_GT(r.mMinDihedralAfter, 40.0) << up;
+    }
 }
 
 TEST(OptimizeVolume, EdgeRemovalReplacesARingByItsBestTriangulation) {

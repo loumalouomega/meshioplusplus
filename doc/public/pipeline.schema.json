@@ -224,6 +224,9 @@
             "$ref": "#/$defs/Delaunay2D"
           },
           {
+            "$ref": "#/$defs/Delaunay3D"
+          },
+          {
             "$ref": "#/$defs/EstimateNormals"
           },
           {
@@ -291,6 +294,9 @@
           },
           {
             "$ref": "#/$defs/AdaptVolume"
+          },
+          {
+            "$ref": "#/$defs/AdaptSurface"
           },
           {
             "$ref": "#/$defs/Isosurface"
@@ -3940,12 +3946,61 @@
       "properties": {
         "Op": {
           "const": "Delaunay2D"
+        },
+        "MaxSize": {
+          "type": "number",
+          "default": 0.0,
+          "description": "Refine until no edge is longer than this; 0 does not."
+        },
+        "MinAngle": {
+          "type": "number",
+          "default": 0.0,
+          "description": "Refine until no angle is under this many degrees; 0 does not."
+        },
+        "Alpha": {
+          "type": "number",
+          "default": 0.0,
+          "description": "Keep only the triangles of circumradius at most this; 0 keeps all."
+        },
+        "Constraints": {
+          "type": "boolean",
+          "default": false,
+          "description": "Recover the mesh's line cells as edges."
+        },
+        "MaxPoints": {
+          "type": "number",
+          "default": 1000000.0,
+          "description": "The most points the refinement may add."
         }
       },
-      "description": "replaces the cells with the Delaunay triangulation of the points' x, y (every point kept) (hull); counters NumTriangles, NumDuplicates",
+      "description": "replaces the cells with the Delaunay triangulation of the points' x, y (every point kept), optionally constrained, trimmed and refined (hull); counters NumTriangles, NumDuplicates, NumTrimmed, NumAdded, NumForced, NumUnresolved, LeastAngle, LongestEdge",
       "examples": [
         {
           "Op": "Delaunay2D"
+        }
+      ]
+    },
+    "Delaunay3D": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "Delaunay3D"
+        },
+        "Alpha": {
+          "type": "number",
+          "default": 0.0,
+          "description": "Keep only the tetrahedra of circumradius at most this; 0 keeps all."
+        }
+      },
+      "description": "replaces the cells with the Delaunay tetrahedra of the points (every point kept) (hull); counters NumTetrahedra, NumDuplicates, NumTrimmed, NumUnused, NumBoundaryFacets, Volume",
+      "examples": [
+        {
+          "Op": "Delaunay3D",
+          "Alpha": 0.0
         }
       ]
     },
@@ -5109,9 +5164,14 @@
           "type": "string",
           "default": "warn",
           "description": "Watertight Check parameter."
+        },
+        "Method": {
+          "type": "string",
+          "default": "cut",
+          "description": "\"cut\" (the output of v22.0.0 and before; WarpFraction is for it alone) or \"stuffing\" (dihedral angles in [10.7, 164.8] degrees, a manifold boundary)."
         }
       },
-      "description": "Tetrahedral volume remeshing with optional size field and feature preservation.",
+      "description": "Tetrahedra of a chosen size inside a volume mesh or closed surface, by isosurface stuffing (remesh_volume); counters NumTets, NumVerticesWarped, NumTetsRejected, NumNonManifoldEdges, NumWarpRefused, MinDihedral, MaxDihedral",
       "examples": [
         {
           "Op": "RemeshVolume",
@@ -5163,9 +5223,24 @@
           "type": "number",
           "default": 7.0,
           "description": "Max Ring Size parameter."
+        },
+        "InsertVertices": {
+          "type": "boolean",
+          "default": false,
+          "description": "Last, insert vertices in the tetrahedra still below ImproveBelow where that raises the least dihedral angle."
+        },
+        "Reconnect": {
+          "type": "boolean",
+          "default": false,
+          "description": "Last, search small cavities around the tetrahedra still below ImproveBelow for a better connectivity."
+        },
+        "ImproveBelow": {
+          "type": "number",
+          "default": 20.0,
+          "description": "Least dihedral angle, in degrees, below which InsertVertices and Reconnect try a tetrahedron."
         }
       },
-      "description": "ODT remeshing of a tetrahedral mesh (see optimize_volume); reports the flip counts, NumEdgeRemovals, NumMultiFaceRemovals, NumWorstSmoothed, NumVerticesMoved, NumTets, MinQualityBefore/After and MinDihedralBefore/After",
+      "description": "ODT remeshing of a tetrahedral mesh (see optimize_volume); reports the flip counts, NumEdgeRemovals, NumMultiFaceRemovals, NumWorstSmoothed, NumInserted, NumReconnected, NumVerticesMoved, NumTets, MinQualityBefore/After and MinDihedralBefore/After",
       "examples": [
         {
           "Op": "OptimizeVolume",
@@ -5289,15 +5364,144 @@
           "type": "string",
           "default": "input",
           "description": "Boundary Sizing parameter."
+        },
+        "InsertVertices": {
+          "type": "boolean",
+          "default": false,
+          "description": "Last, insert vertices in the tetrahedra still below ImproveBelow where that raises the least dihedral angle."
+        },
+        "Reconnect": {
+          "type": "boolean",
+          "default": false,
+          "description": "Last, search small cavities around the tetrahedra still below ImproveBelow for a better connectivity."
+        },
+        "ImproveBelow": {
+          "type": "number",
+          "default": 20.0,
+          "description": "Least dihedral angle, in degrees, below which InsertVertices and Reconnect try a tetrahedron."
         }
       },
-      "description": "Size-field tetrahedral remeshing (adapt_volume); counters NumTetsBefore, NumTetsAfter, NumPointsBefore, NumPointsAfter, NumCollapsed, NumSplit, NumSwapped, NumSmoothed, MinDihedralBefore, MinDihedralAfter, MaxDihedralAfter, MaxBoundaryDeviation, Iterations. OctreeMesh takes PostAdapt and AdaptHmin, AdaptHmax, AdaptHgrad, AdaptHausd, AdaptMaxIterations, AdaptPreserveBoundary, AdaptBoundarySizing",
+      "description": "Size-field tetrahedral remeshing (adapt_volume); counters NumTetsBefore, NumTetsAfter, NumPointsBefore, NumPointsAfter, NumCollapsed, NumSplit, NumSwapped, NumSmoothed, NumInserted, NumReconnected, MinDihedralBefore, MinDihedralAfter, MaxDihedralAfter, MaxBoundaryDeviation, Iterations. OctreeMesh takes PostAdapt and AdaptHmin, AdaptHmax, AdaptHgrad, AdaptHausd, AdaptMaxIterations, AdaptPreserveBoundary, AdaptBoundarySizing",
       "examples": [
         {
           "Op": "AdaptVolume",
           "Hmin": 0.0,
           "Hmax": 0.0,
           "Hgrad": 1.3
+        }
+      ]
+    },
+    "AdaptSurface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "AdaptSurface"
+        },
+        "Hmin": {
+          "type": "number",
+          "default": 0.0,
+          "description": "Smallest target edge length; 0 or less takes Hausd."
+        },
+        "Hmax": {
+          "type": "number",
+          "default": 0.0,
+          "description": "Largest target edge length; 0 or less takes an eighth of the bounding-box diagonal."
+        },
+        "Hgrad": {
+          "type": "number",
+          "default": 1.3,
+          "description": "Gradation: neighbouring sizes differ by at most (Hgrad - 1) times their distance."
+        },
+        "Hausd": {
+          "type": "number",
+          "default": 0.0,
+          "description": "How far the surface may lie from the input; 0 or less takes 1e-3 of the bounding-box diagonal."
+        },
+        "HausdRelative": {
+          "type": "boolean",
+          "default": false,
+          "description": "Read Hausd as a fraction of the bounding-box diagonal."
+        },
+        "SizeArray": {
+          "type": "string",
+          "default": "",
+          "description": "A point_data array of target sizes."
+        },
+        "Sizing": {
+          "type": "string",
+          "default": "geometry",
+          "description": "\"geometry\" sizes by curvature, \"input\" keeps the input's own resolution."
+        },
+        "MinAngle": {
+          "type": "number",
+          "default": 30.0,
+          "description": "Work on triangles below this angle, in degrees."
+        },
+        "FeatureAngle": {
+          "type": "number",
+          "default": 30.0,
+          "description": "Edges whose faces turn by more than this many degrees are ridges."
+        },
+        "CornerAngle": {
+          "type": "number",
+          "default": 30.0,
+          "description": "A ridge vertex where its chain turns by more than this many degrees is a corner."
+        },
+        "MaxNormalDeviation": {
+          "type": "number",
+          "default": 30.0,
+          "description": "The most a face may turn in one edit, in degrees."
+        },
+        "PreserveBoundary": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep the open border's edges bit for bit."
+        },
+        "PreserveFeatures": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep sharp edges and corners."
+        },
+        "MaxIterations": {
+          "type": "number",
+          "default": 10.0,
+          "description": "Split, collapse, flip and smooth cycles."
+        },
+        "Collapse": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run the collapse pass."
+        },
+        "Split": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run the split pass."
+        },
+        "Swap": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run the flip pass."
+        },
+        "Smooth": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run the smoothing pass."
+        },
+        "MaterialArrays": {
+          "description": "Integer cell_data names whose interfaces are kept; the known material names when absent."
+        }
+      },
+      "description": "Size-field surface remeshing within a distance of the input (adapt_surface); counters NumTrianglesBefore, NumTrianglesAfter, NumPointsBefore, NumPointsAfter, NumCollapsed, NumSplit, NumSwapped, NumSmoothed, MinAngleBefore, MinAngleAfter, NumBelowMinAngle, MaxDeviation, Iterations",
+      "examples": [
+        {
+          "Op": "AdaptSurface",
+          "Hausd": 0.001,
+          "HausdRelative": true,
+          "MinAngle": 30.0
         }
       ]
     },
@@ -5333,6 +5537,16 @@
           "type": "boolean",
           "default": false,
           "description": "Record source cell/face parent indices on output elements."
+        },
+        "Method": {
+          "type": "string",
+          "default": "tetra",
+          "description": "\"tetra\" cuts each cell on its own; \"dual\" places one vertex per cell, for better-shaped faces and sharp creases (conforming volume meshes only)."
+        },
+        "Gradient": {
+          "type": "string",
+          "default": "",
+          "description": "Method \"dual\" only: 3-component point_data array holding the field's gradient; empty fits it."
         }
       },
       "description": "counter ContourCells; warns when empty",
@@ -5834,6 +6048,16 @@
           "type": "string",
           "default": "input",
           "description": "Adapt Boundary Sizing parameter."
+        },
+        "HexRetries": {
+          "type": "number",
+          "default": 4.0,
+          "description": "Hexahedral output: other grids to try while a corner's scaled Jacobian is below 0.2; 0 tries none."
+        },
+        "HexBalance": {
+          "type": "string",
+          "default": "strong",
+          "description": "Graded hexahedra: balance the octree across faces, edges and corners (\"strong\") or across faces alone (\"weak\")."
         }
       },
       "description": "Generate an octree-based tetrahedral or hex-dominant volume mesh from a surface.",
@@ -7348,9 +7572,12 @@
         },
         "FaceArray": {
           "description": "Face Array parameter."
+        },
+        "StrictBoundary": {
+          "description": "Fail when points had to be added on the surface, rather than report it."
         }
       },
-      "description": "\"netgen\" \\| \"octree\", or a mesher's name such as \"tetgen\" or \"gmsh\"), MaxSize (0: none), MaxVolume (0: none), Grading (0.3), OptimizeSteps (3), MaxCells (50000000), FaceArray (\"cad:face\"), PostOptimize (false: optimize_volume on each region afterwards, the boundary and the points kept) | fills the closed triangle surface with tetrahedra, its triangles kept through Netgen or its boundary fitted through the native octree backend (tetrahedralize); the mesh becomes the tetrahedra and the surface. Counters NumTetrahedra, NumPoints, NumNewPoints, NumRegions, NumBoundaryTriangles, BoundaryPreserved (1 or 0), HausdorffToSurface, MinDihedralDeg, MaxDihedralDeg, Volume; the operation's warnings join the run's, prefixed Tetrahedralize:. Backend \"auto\" takes Netgen when the build has it (-DMESHIOPLUSPLUS_WITH_NETGEN=ON) and \"octree\" otherwise; \"netgen\" without it fails naming the flag",
+      "description": "\"netgen\" \\| \"octree\", or a mesher's name such as \"tetgen\" or \"gmsh\"), MaxSize (0: none), MaxVolume (0: none), Grading (0.3), OptimizeSteps (3), MaxCells (50000000), FaceArray (\"cad:face\"), PostOptimize (false: optimize_volume on each region afterwards, the boundary and the points kept) | fills the closed triangle surface with tetrahedra, its triangles kept through Netgen or its boundary fitted through the native octree backend (tetrahedralize); the mesh becomes the tetrahedra and the surface. Counters NumTetrahedra, NumPoints, NumNewPoints, NumRegions, NumBoundaryTriangles, BoundaryPreserved (1 or 0), BoundarySubdivided (1 or 0), NumBoundaryPointsAdded, HausdorffToSurface, MinDihedralDeg, MaxDihedralDeg, Volume; the operation's warnings join the run's, prefixed Tetrahedralize:. Backend \"auto\" takes Netgen when the build has it (-DMESHIOPLUSPLUS_WITH_NETGEN=ON) and \"octree\" otherwise; \"netgen\" without it fails naming the flag",
       "examples": [
         {
           "Op": "Tetrahedralize",

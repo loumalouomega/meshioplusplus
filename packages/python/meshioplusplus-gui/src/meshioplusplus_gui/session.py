@@ -4651,11 +4651,18 @@ class Session:
             edges=[[index[a], index[b]] for a, b in sorted(edges)],
         )
 
-    def remesh_volume(self, cell_size: float, document: Optional[str] = None) -> dict:
+    def remesh_volume(
+        self,
+        cell_size: float,
+        document: Optional[str] = None,
+        method: str = "cut",
+    ) -> dict:
         """Retetrahedralise the document's volume at ``cell_size`` (the mesh's
         boundary is kept as the domain) as one undoable edit; returns the cell
         counts and the shortest bounding-box side in cells, so a size that is
-        too coarse for the part can be noticed."""
+        too coarse for the part can be noticed. ``method`` is
+        :func:`meshioplusplus.remesh_volume`'s: ``"cut"`` or ``"stuffing"``
+        (bounded dihedral angles)."""
         import meshioplusplus as mio
 
         if not cell_size > 0:
@@ -4664,7 +4671,7 @@ class Session:
         before = sum(len(b.data) for b in doc.mesh.cells)
         span = np.ptp(np.asarray(doc.mesh.points, float), axis=0)
         cells_across = float(span[span > 0].min() / cell_size) if span.any() else 0.0
-        out = mio.remesh_volume(doc.mesh, cell_size=float(cell_size))
+        out = mio.remesh_volume(doc.mesh, cell_size=float(cell_size), method=method)
         self._replace(doc, out, label="remesh volume")
         return dict(
             before=before,

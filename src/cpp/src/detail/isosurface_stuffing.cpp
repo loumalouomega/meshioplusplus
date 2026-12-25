@@ -30,6 +30,7 @@
 
 // Project includes
 #include "fem_kernels.hpp"
+#include "geometry_utils.hpp"
 #include "isosurface_stuffing.hpp"
 #include "vertex_cell_csr.hpp"
 #include "meshioplusplus/parallel.hpp"
@@ -345,6 +346,82 @@ StuffReport isosurface_stuff(StuffMesh& rMesh, std::vector<std::int8_t>& rSign,
     rSign.resize(out.mPoints.size(), 0);
     rMesh = std::move(out);
     return report;
+}
+
+std::vector<std::size_t> stuff_flat_on_surface(
+    const std::vector<Vec3>& rPoints, const std::vector<std::int8_t>& rSign,
+    const std::vector<std::array<std::int64_t, 4>>& rTets) {
+    std::vector<std::size_t> flat;
+    for (std::size_t t = 0; t < rTets.size(); ++t) {
+        const auto& v = rTets[t];
+        if (!std::all_of(v.begin(), v.end(),
+                         [&](std::int64_t V) { return rSign[static_cast<std::size_t>(V)] == 0; }))
+            continue;
+        std::array<Vec3, 4> p{};
+        for (std::size_t k = 0; k < 4; ++k)
+            p[k] = rPoints[static_cast<std::size_t>(v[k])];
+        const auto angles = GeometryUtils::TetDihedralAnglesDeg(p[0], p[1], p[2], p[3]);
+        const auto [lo, hi] = std::minmax_element(angles.begin(), angles.end());
+        if (!(*lo >= kStuffLeastDihedral && *hi <= kStuffGreatestDihedral))
+            flat.push_back(t);
+    }
+    if (flat.empty())
+        return flat;
+    std::vector<std::int64_t> start, at;
+    vertex_cell_csr(rTets, rPoints.size(), start, at);
+    std::vector<std::uint8_t> gone(rTets.size(), 0);
+    // The tetrahedra left that hold both ends of an edge, other than T.
+    const auto around = [&](std::size_t T, std::int64_t A, std::int64_t B, const auto& rVisit) {
+        for (std::int64_t q = start[static_cast<std::size_t>(A)];
+             q < start[static_cast<std::size_t>(A) + 1]; ++q) {
+            const auto t = static_cast<std::size_t>(at[static_cast<std::size_t>(q)]);
+            const auto& v = rTets[t];
+            if (t != T && gone[t] == 0 && std::find(v.begin(), v.end(), B) != v.end())
+                rVisit(v);
+        }
+    };
+    std::vector<std::size_t> left_out;
+    for (const std::size_t t : flat) {
+        const auto v = rTets[t];
+        // The corners opposite the faces it shares.
+        std::array<std::size_t, 4> shared{};
+        std::size_t n = 0;
+        for (std::size_t k = 0; k < 4; ++k) {
+            const std::int64_t a = v[(k + 1) % 4], b = v[(k + 2) % 4], c = v[(k + 3) % 4];
+            bool found = false;
+            around(t, a, b, [&](const auto& rV) {
+                found = found || std::find(rV.begin(), rV.end(), c) != rV.end();
+            });
+            if (found)
+                shared[n++] = k;
+        }
+        if (n > 2)
+            continue;
+        if (n == 2) {
+            // The edge of both shared faces comes to the boundary: every other
+            // face around it must have a tetrahedron on each side.
+            std::array<std::int64_t, 2> e{};
+            for (std::size_t k = 0, j = 0; k < 4; ++k)
+                if (k != shared[0] && k != shared[1])
+                    e[j++] = v[k];
+            std::vector<std::int64_t> third;
+            around(t, e[0], e[1], [&](const auto& rV) {
+                for (const std::int64_t w : rV)
+                    if (w != e[0] && w != e[1])
+                        third.push_back(w);
+            });
+            std::sort(third.begin(), third.end());
+            std::size_t once = 0;
+            for (std::size_t i = 0; i < third.size(); ++i)
+                once += (i == 0 || third[i - 1] != third[i]) &&
+                        (i + 1 == third.size() || third[i + 1] != third[i]);
+            if (once != 2)
+                continue;
+        }
+        gone[t] = 1;
+        left_out.push_back(t);
+    }
+    return left_out;
 }
 
 }  // namespace detail

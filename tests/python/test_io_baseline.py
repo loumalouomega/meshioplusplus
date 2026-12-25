@@ -82,10 +82,10 @@ def _sha(path) -> str:
 # change**. They were recorded at v10.19.0 and went stale for three releases
 # before anyone noticed, which is what this note is for.
 BASELINE_HASHES = {
-    "vtu_ascii": "904c3e8220ea2798f2986f2bd09afc5d3009d21a2b06e55c86d0fc7e386bb914",
-    "vtu_binary_raw": "78dd4236138eb2eaf6b0eb7b5659bd7d3a5c6112b804dd7216049aabb6ad66f0",
-    "vtp_ascii": "75d7195214300d0497c46be34b70f933ddee5b718c862a6ba5e336db4772fc04",
-    "vtp_binary_raw": "b2702cf77b4342903d8959ffd85614ab8515c2ee84b9d84579fe4c7d1d921356",
+    "vtu_ascii": "c6055b38e29c0bb006ca9129026e08e8d8e9b2ce41d58c49936bba9aed4ddca0",
+    "vtu_binary_raw": "3c431b62670862d9ba669fdf0367347e0cdc2b90d5bf590dc8d83666986e0807",
+    "vtp_ascii": "71085e6b54adc83df4a7ddb3682b3fb1187641e555bd10e73dad4ddcdcb1840e",
+    "vtp_binary_raw": "5fafbfdedeb67cded6ee1e500722e2a484d16d74c8521daa8ece71b8a3727d6f",
 }
 
 

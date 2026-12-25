@@ -6,7 +6,10 @@ import importlib.util
 import io
 import json
 import pathlib
+import subprocess
+import sys
 import tarfile
+import time
 
 import pytest
 
@@ -148,10 +151,13 @@ def test_one_sample_end_to_end(tmp_path, capsys):
     assert rows[1]["status"] == "ok", rows[1]
     assert rows[1]["boundary_preserved"] is True and rows[1]["num_tetrahedra"] > 0
     assert 0.0 < rows[1]["min_dihedral_deg"] < rows[1]["max_dihedral_deg"] < 180.0
+    assert rows[1]["num_skin_points_added"] == 0 <= rows[1]["num_points_added"]
+    assert 0 <= rows[1]["num_below_5_deg"] <= rows[1]["num_below_20_deg"]
     assert rows[2]["status"] == "refused" and "open" in rows[2]["error"]
     assert corpus.main(["summary", str(out)]) == 0
     text = capsys.readouterr().out
     assert "| meshed | 1 of 1 (100.0%) |" in text
+    assert "| points added on the skin | 0 net, in 0 models |" in text
     assert "| accepted (closed, manifold, oriented as read) | 1 of 2 (50.0%) |" in text
 
 
@@ -178,11 +184,11 @@ def _crashing_run(tmp_path, monkeypatch, ids, crashing, known):
             self.stdout = "" if crash else json.dumps(row)
             self.stderr = "Segmentation fault" if crash else ""
 
-    def fake(cmd, **_):
+    def fake(cmd, _timeout):
         fid = int(pathlib.Path(cmd[3]).stem)
         return Done(fid, fid in crashing)
 
-    monkeypatch.setattr(corpus.subprocess, "run", fake)
+    monkeypatch.setattr(corpus, "_run", fake)
     list_ = tmp_path / "known.json"
     list_.write_text(
         json.dumps({"Version": 1, "models": {str(i): "crashed" for i in known}})
@@ -225,3 +231,14 @@ def test_the_committed_known_failures_are_sample_ids():
     assert all(v in ("crashed", "timeout") for v in known["models"].values())
     assert corpus.load_known(corpus.KNOWN) == {int(k) for k in known["models"]}
     assert corpus.load_known("") == set()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="process groups")
+def test_a_timeout_ends_the_programs_of_the_model(tmp_path):
+    late = tmp_path / "late"
+    child = f"import time, pathlib; time.sleep(3); pathlib.Path({str(late)!r}).touch()"
+    code = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"
+    with pytest.raises(subprocess.TimeoutExpired):
+        corpus._run([sys.executable, "-c", code], 1.0)
+    time.sleep(3)
+    assert not late.exists()

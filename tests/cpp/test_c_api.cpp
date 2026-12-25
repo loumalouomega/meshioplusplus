@@ -2595,6 +2595,24 @@ TEST(CApi, Tetrahedralize) {
         EXPECT_GE(block_of(out, "triangle"), 0);
         mio_mesh_free(out);
     }
+    // The native constrained Delaunay backend, always there: the surface kept.
+    {
+        mio_tetrahedralize_opts own;
+        mio_tetrahedralize_opts_init(&own);
+        own.backend = MIO_TETRAHEDRALIZE_BACKEND_NATIVE;
+        own.strict_boundary = 1;
+        mio_mesh* out = mio_tetrahedralize(m, &own, &report);
+        ASSERT_NE(out, nullptr) << mio_last_error();
+        EXPECT_EQ(report.backend, MIO_TETRAHEDRALIZE_BACKEND_NATIVE);
+        EXPECT_STREQ(report.backend_name, "native");
+        EXPECT_EQ(report.boundary_preserved, 1);
+        EXPECT_EQ(report.boundary_subdivided, 0);
+        EXPECT_EQ(report.num_boundary_points_added, 0);
+        EXPECT_EQ(report.hausdorff_to_surface, 0.0);
+        EXPECT_NEAR(report.volume, 1.0, 1e-9);
+        EXPECT_EQ(report.num_points - report.num_new_points, mio_mesh_num_points(m));
+        mio_mesh_free(out);
+    }
     // Named meshers (roadmap 7.7.2): the list, an unknown name, and each
     // installed external program, which keeps the surface.
     {
@@ -4090,6 +4108,12 @@ TEST(CApi, IsosurfaceContoursAScalarPointField) {
     mio_mesh_free(out);
 
     // Two isovalues land in one mesh.
+    mio_mesh* dual = mio_isosurface_ex(m, "fx", isovalues, 1, -1, 0, MIO_ISOSURFACE_DUAL, nullptr);
+    EXPECT_NE(dual, nullptr) << mio_last_error();
+    mio_mesh_free(dual);
+    EXPECT_EQ(mio_isosurface_ex(m, "fx", isovalues, 1, -1, 0, 9, nullptr), nullptr);
+    EXPECT_EQ(mio_isosurface_ex(m, "fx", isovalues, 1, -1, 0, MIO_ISOSURFACE_DUAL, "nope"),
+              nullptr);
     mio_mesh* both = mio_isosurface(m, "fx", isovalues, 2, -1, 0);
     ASSERT_NE(both, nullptr);
     ASSERT_EQ(mio_mesh_get_cell_data(both, "iso:index", 0, &data, &dt, &ndim, got_shape), MIO_OK);
@@ -4600,9 +4624,13 @@ TEST(CApi, RemeshVolumeOptsInitDefaultsAndRemeshVolume) {
     // mio_sdf_opts_init's own defaults are honoured for the embedded distance
     // options -- the mio_compute_sdf_opts nesting precedent.
     EXPECT_EQ(opts.distance.sign, MIO_SDF_PSEUDONORMAL);
+    // A caller compiled against v22.0.0 left the field zero: it is the old output.
+    EXPECT_EQ(opts.method, MIO_REMESH_VOLUME_CUT);
+    EXPECT_EQ(MIO_REMESH_VOLUME_CUT, 0);
     opts.cell_size = 0.4;
     opts.distance.watertight_check = MIO_SDF_WATERTIGHT_OFF;
 
+    opts.method = MIO_REMESH_VOLUME_STUFFING;
     mio_remesh_volume_report report;
     mio_mesh* out = mio_remesh_volume_ex(octa, &opts, &report);
     ASSERT_NE(out, nullptr) << mio_last_error();
@@ -4611,8 +4639,22 @@ TEST(CApi, RemeshVolumeOptsInitDefaultsAndRemeshVolume) {
     EXPECT_EQ(block_type(out, 0), "tetra");
     EXPECT_GE(report.num_vertices_warped, 0);
     EXPECT_GE(report.num_tets_rejected, 0);
-    EXPECT_GE(report.num_non_manifold_edges, 0);
+    EXPECT_EQ(report.num_non_manifold_edges, 0);
+    EXPECT_GT(report.min_dihedral, 10.0);
+    EXPECT_LT(report.max_dihedral, 165.0);
     mio_mesh_free(out);
+
+    // The default method, warped not at all.
+    opts.method = MIO_REMESH_VOLUME_CUT;
+    opts.warp_fraction = 0.0;
+    out = mio_remesh_volume_ex(octa, &opts, &report);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_EQ(report.num_vertices_warped, 0);
+    mio_mesh_free(out);
+    opts.method = 9;
+    EXPECT_EQ(mio_remesh_volume_ex(octa, &opts, nullptr), nullptr);
+    opts.method = MIO_REMESH_VOLUME_STUFFING;
+    opts.warp_fraction = 0.35;
 
     // NULL report is fine.
     mio_mesh* out2 = mio_remesh_volume_ex(octa, &opts, nullptr);
@@ -7834,7 +7876,131 @@ TEST(CApi, ConvexHullAndDelaunay) {
     EXPECT_EQ(mio_mesh_num_cell_blocks(del), 1);
     mio_mesh_free(del);
     EXPECT_EQ(mio_delaunay_2d(nullptr, nullptr, nullptr, nullptr), nullptr);
+
+    mio_delaunay_2d_opts dopts;
+    mio_delaunay_2d_opts_init(&dopts);
+    EXPECT_EQ(dopts.max_points, 1000000);
+    dopts.max_size = 0.3;
+    mio_delaunay_2d_report drep;
+    del = mio_delaunay_2d_ex(m, &dopts, &drep);
+    ASSERT_NE(del, nullptr) << mio_last_error();
+    EXPECT_GT(drep.num_added, 0);
+    EXPECT_EQ(drep.num_unresolved, 0);
+    EXPECT_LE(drep.longest_edge, 0.3);
+    mio_mesh_free(del);
+    dopts.min_angle = 70.0;
+    EXPECT_EQ(mio_delaunay_2d_ex(m, &dopts, nullptr), nullptr);
+    del = mio_delaunay_2d_ex(m, nullptr, nullptr);  // NULL: the defaults
+    EXPECT_NE(del, nullptr) << mio_last_error();
+    mio_mesh_free(del);
+
+    mio_delaunay_3d_report trep;
+    mio_mesh* tets = mio_delaunay_3d(m, 0.0, &trep);
+    ASSERT_NE(tets, nullptr) << mio_last_error();
+    EXPECT_EQ(block_type(tets, 0), "tetra");
+    EXPECT_GE(trep.num_tetrahedra, 5);
+    EXPECT_EQ(trep.num_hull_facets, 12);
+    EXPECT_EQ(trep.num_open_edges, 0);
+    EXPECT_DOUBLE_EQ(trep.volume, 1.0);
+    mio_mesh_free(tets);
+    EXPECT_EQ(mio_delaunay_3d(m, -1.0, nullptr), nullptr);
+    EXPECT_EQ(mio_delaunay_3d(nullptr, 0.0, nullptr), nullptr);
     mio_mesh_free(m);
+}
+
+TEST(CApi, AdaptSurfaceStaysWithinItsBound) {
+    mio_gen_opts g;
+    mio_gen_opts_init(&g);
+    g.counts[0] = 32;
+    g.counts[1] = 16;
+    mio_mesh* ball = mio_uv_sphere(&g);
+    ASSERT_NE(ball, nullptr) << mio_last_error();
+    mio_adapt_surface_opts o;
+    mio_adapt_surface_opts_init(&o);
+    EXPECT_DOUBLE_EQ(o.hgrad, 1.3);
+    EXPECT_DOUBLE_EQ(o.min_angle, 30.0);
+    EXPECT_EQ(o.collapse + o.split + o.swap + o.smooth, 4);
+    o.hausd = 0.01;
+    mio_adapt_surface_report r;
+    mio_mesh* out = mio_adapt_surface(ball, &o, &r);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_EQ(block_type(out, 0), "triangle");
+    EXPECT_LE(r.max_deviation, r.hausd);
+    EXPECT_GT(r.min_angle_after, r.min_angle_before);
+    mio_mesh_free(out);
+    out = mio_adapt_surface(ball, nullptr, nullptr);
+    EXPECT_NE(out, nullptr) << mio_last_error();
+    mio_mesh_free(out);
+    o.sizing = 9;
+    EXPECT_EQ(mio_adapt_surface(ball, &o, nullptr), nullptr);
+    o.sizing = MIO_ADAPT_SURFACE_SIZING_INPUT;
+    const int64_t frozen[1] = {1000000};
+    o.frozen = frozen;
+    o.num_frozen = 1;
+    EXPECT_EQ(mio_adapt_surface(ball, &o, nullptr), nullptr);
+    EXPECT_EQ(mio_adapt_surface(nullptr, nullptr, nullptr), nullptr);
+    mio_mesh_free(ball);
+}
+
+TEST(CApi, CavityOptionsReachOptimizeAndAdaptVolume) {
+    mio_gen_opts g;
+    mio_gen_opts_init(&g);
+    g.counts[0] = g.counts[1] = g.counts[2] = 4;
+    g.cell_type = MIO_GEN_TETRA;
+    mio_mesh* box = mio_box(&g);
+    ASSERT_NE(box, nullptr) << mio_last_error();
+    mio_optimize_volume_opts o;
+    mio_optimize_volume_opts_init(&o);
+    EXPECT_EQ(o.insert_vertices + o.reconnect, 0);
+    o.insert_vertices = o.reconnect = 1;
+    o.improve_below = 60.0;
+    mio_optimize_volume_report r;
+    mio_mesh* out = mio_optimize_volume_ex(box, &o, &r);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_GE(r.min_dihedral_after, r.min_dihedral_before);
+    EXPECT_EQ(mio_mesh_num_points(out), mio_mesh_num_points(box) + r.num_inserted);
+    mio_mesh_free(out);
+    mio_adapt_volume_opts a;
+    mio_adapt_volume_opts_init(&a);
+    a.hmax = 0.4;
+    a.insert_vertices = a.reconnect = 1;
+    mio_adapt_volume_report ar;
+    out = mio_adapt_volume(box, &a, &ar);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_GE(ar.num_inserted, 0);
+    EXPECT_GE(ar.num_reconnected, 0);
+    mio_mesh_free(out);
+    mio_mesh_free(box);
+}
+
+TEST(CApi, OctreeMeshHexOptionsAndTetrahedralizeStrictBoundary) {
+    mio_mesh* cube = capi_cube_surface();
+    mio_octree_mesh_opts oo;
+    mio_octree_mesh_opts_init(&oo);
+    EXPECT_EQ(oo.hex_retries, 4);
+    EXPECT_EQ(oo.hex_balance, 0);
+    oo.output = MIO_OCTREE_MESH_HEX;
+    oo.max_size = 0.25;
+    oo.hex_balance = 1;
+    mio_octree_mesh_report rep;
+    mio_mesh* out = mio_octree_mesh(cube, &oo, &rep);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_GE(rep.num_hex_retries, 0);
+    mio_mesh_free(out);
+    oo.hex_balance = 7;
+    EXPECT_EQ(mio_octree_mesh(cube, &oo, nullptr), nullptr);
+
+    mio_tetrahedralize_opts t;
+    mio_tetrahedralize_opts_init(&t);
+    EXPECT_EQ(t.strict_boundary, 0);
+    t.backend = MIO_TETRAHEDRALIZE_BACKEND_OCTREE;
+    mio_tetrahedralize_report tr;
+    out = mio_tetrahedralize(cube, &t, &tr);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_EQ(tr.boundary_subdivided, 0);
+    EXPECT_EQ(tr.num_boundary_points_added, 0);
+    mio_mesh_free(out);
+    mio_mesh_free(cube);
 }
 
 TEST(CApi, GeodesicDistance) {

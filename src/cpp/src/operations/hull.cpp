@@ -23,18 +23,26 @@
 #include <cstdint>
 #include <deque>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 // Project includes
 #include "meshioplusplus/operations/hull.hpp"
+#include "meshioplusplus/log.hpp"
+#include "meshioplusplus/parallel.hpp"
+#include "meshioplusplus/detail/surface_distance.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/subset.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "../detail/cdt2d.hpp"
+#include "../detail/dt3d.hpp"
+#include "../detail/edge_use_table.hpp"
+#include "../detail/fem_kernels.hpp"
 #include "../detail/geometry_utils.hpp"
 #include "../detail/predicates.hpp"
 #include "../detail/union_find.hpp"
@@ -543,55 +551,288 @@ ConvexHullResult convex_hull(const Mesh& rMesh, const ConvexHullOptions& rOption
     return result;
 }
 
-Delaunay2dResult delaunay_2d(const Mesh& rMesh) {
-    const std::vector<Vec3> p = hull_points(rMesh, "delaunay_2d");
+namespace {
+
+/// Refuses a coordinate the exact predicates do not hold for.
+void hull_check_range(const std::vector<Vec3>& rP, std::size_t Dim, const char* pOp) {
+    for (std::size_t i = 0; i < rP.size(); ++i)
+        for (std::size_t k = 0; k < Dim; ++k)
+            if (!detail::cdt2d_in_range(rP[i][k]))
+                throw std::invalid_argument(
+                    std::string("meshio++: ") + pOp + ": point " + std::to_string(i) +
+                    " has a coordinate outside the exact range (zero, or a magnitude in "
+                    "[2^-128, 2^128]); rescale the points first");
+}
+
+/// The triangulation of the points' `x, y`, its hull's edges constrained and
+/// its inside classified.
+struct HullPlane {
+    detail::Cdt2d mCdt;
+    std::vector<std::int64_t> mVertexOf;  // per input point
+    std::vector<std::int64_t> mInputOf;   // per vertex: the first input point at it
+    std::int64_t mNumDuplicates = 0;
+};
+
+HullPlane hull_plane(const std::vector<Vec3>& rP) {
     double lo[2] = {std::numeric_limits<double>::infinity(),
                     std::numeric_limits<double>::infinity()};
     double hi[2] = {-lo[0], -lo[1]};
-    for (std::size_t i = 0; i < p.size(); ++i)
-        for (int k = 0; k < 2; ++k) {
-            if (!detail::cdt2d_in_range(p[i][static_cast<std::size_t>(k)]))
-                throw std::invalid_argument(
-                    "meshio++: delaunay_2d: point " + std::to_string(i) +
-                    " has a coordinate outside the exact range (zero, or a magnitude in "
-                    "[2^-128, 2^128]); rescale the points first");
-            lo[k] = std::min(lo[k], p[i][static_cast<std::size_t>(k)]);
-            hi[k] = std::max(hi[k], p[i][static_cast<std::size_t>(k)]);
+    for (const Vec3& q : rP)
+        for (std::size_t k = 0; k < 2; ++k) {
+            lo[k] = std::min(lo[k], q[k]);
+            hi[k] = std::max(hi[k], q[k]);
         }
-    const std::vector<std::int64_t> chain = hull_chain_2d(p);
+    const std::vector<std::int64_t> chain = hull_chain_2d(rP);
     if (chain.size() < 3)
         throw std::invalid_argument(
             "meshio++: delaunay_2d: needs at least three distinct points that are not collinear "
             "in x, y");
-
-    detail::Cdt2d cdt(lo[0], lo[1], hi[0], hi[1]);
-    std::vector<detail::Cdt2d::Vec2> xy(p.size());
-    for (std::size_t i = 0; i < p.size(); ++i)
-        xy[i] = {p[i][0], p[i][1]};
-    const std::vector<std::int64_t> vid = cdt.InsertBatch(xy);
-    // Vertex id -> the first input point at it.
-    std::vector<std::int64_t> input_of(static_cast<std::size_t>(cdt.NumVertices()), -1);
-    Delaunay2dResult result;
-    for (std::size_t i = 0; i < vid.size(); ++i) {
-        std::int64_t& slot = input_of[static_cast<std::size_t>(vid[i])];
+    HullPlane out{detail::Cdt2d(lo[0], lo[1], hi[0], hi[1]), {}, {}, 0};
+    std::vector<detail::Cdt2d::Vec2> xy(rP.size());
+    for (std::size_t i = 0; i < rP.size(); ++i)
+        xy[i] = {rP[i][0], rP[i][1]};
+    out.mVertexOf = out.mCdt.InsertBatch(xy);
+    out.mInputOf.assign(static_cast<std::size_t>(out.mCdt.NumVertices()), -1);
+    for (std::size_t i = 0; i < out.mVertexOf.size(); ++i) {
+        std::int64_t& slot = out.mInputOf[static_cast<std::size_t>(out.mVertexOf[i])];
         if (slot < 0)
             slot = static_cast<std::int64_t>(i);
         else
-            ++result.mNumDuplicates;
+            ++out.mNumDuplicates;
     }
     for (std::size_t i = 0; i < chain.size(); ++i) {
-        const detail::Cdt2dStatus status =
-            cdt.InsertSegment(vid[static_cast<std::size_t>(chain[i])],
-                              vid[static_cast<std::size_t>(chain[(i + 1) % chain.size()])]);
+        const detail::Cdt2dStatus status = out.mCdt.InsertSegment(
+            out.mVertexOf[static_cast<std::size_t>(chain[i])],
+            out.mVertexOf[static_cast<std::size_t>(chain[(i + 1) % chain.size()])]);
         if (status != detail::Cdt2dStatus::Ok)
             throw std::runtime_error(std::string("meshio++: delaunay_2d: internal error: a hull "
                                                  "edge was refused (") +
                                      detail::cdt2d_status_name(status) + ")");
     }
-    const detail::Cdt2dStatus status = cdt.Classify();
+    const detail::Cdt2dStatus status = out.mCdt.Classify();
     if (status != detail::Cdt2dStatus::Ok)
         throw std::runtime_error(std::string("meshio++: delaunay_2d: internal error: ") +
                                  detail::cdt2d_status_name(status));
+    return out;
+}
+
+/// The input mesh's points, point data and field data: a triangulation's
+/// output before its cells.
+Mesh hull_same_points(const Mesh& rMesh) {
+    Mesh out;
+    out.AssignPoints(detail::data_owned_copy(rMesh.Points()));
+    for (const std::string& name : rMesh.PointDataNames())
+        out.AddPointData(name, detail::data_owned_copy(rMesh.PointData(name)));
+    for (const std::string& name : rMesh.FieldDataNames())
+        out.AddFieldData(name, detail::data_owned_copy(rMesh.FieldData(name)));
+    return out;
+}
+
+/// A connectivity array of @p N-node cells.
+template <std::size_t N>
+NDArray hull_connectivity(const std::vector<std::array<std::int64_t, N>>& rCells) {
+    NDArray conn = NDArray::Uninit(DType::Int64, {rCells.size(), N});
+    std::int64_t* p = conn.As<std::int64_t>();
+    for (const auto& r_c : rCells)
+        p = std::copy(r_c.begin(), r_c.end(), p);
+    return conn;
+}
+
+/// The squared circumradius of a triangle in `x, y`, from its corners in the
+/// order of their coordinates, so that it does not depend on their ids.
+double hull_radius2(Vec3 A, Vec3 B, Vec3 C) {
+    if (B < A)
+        std::swap(A, B);
+    if (C < B)
+        std::swap(B, C);
+    if (B < A)
+        std::swap(A, B);
+    const double ux = B[0] - A[0], uy = B[1] - A[1];
+    const double vx = C[0] - A[0], vy = C[1] - A[1];
+    const double wx = C[0] - B[0], wy = C[1] - B[1];
+    const double twice = ux * vy - uy * vx;
+    return (ux * ux + uy * uy) * (vx * vx + vy * vy) * (wx * wx + wy * wy) / (4.0 * twice * twice);
+}
+
+/// The `line` cells as pairs of input points; refuses higher-order lines and
+/// points out of range by name.
+std::vector<std::array<std::int64_t, 2>> hull_line_cells(const Mesh& rMesh) {
+    std::vector<std::array<std::int64_t, 2>> out;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const auto cells = rMesh.Cells(b);
+        const std::string_view type = cells.Type();
+        if (!type.starts_with("line"))
+            continue;
+        if (type != "line")
+            throw std::invalid_argument(
+                "meshio++: delaunay_2d: constraints takes 'line' cells, "
+                "not '" +
+                std::string(type) + "' (linearize them first)");
+        for (std::size_t c = 0; c < cells.NumCells(); ++c) {
+            const std::array<std::int64_t, 2> e{detail::read_int(cells.Conn(), 2 * c),
+                                                detail::read_int(cells.Conn(), 2 * c + 1)};
+            for (const std::int64_t v : e)
+                if (v < 0 || static_cast<std::size_t>(v) >= rMesh.NumPoints())
+                    throw std::invalid_argument("meshio++: delaunay_2d: line cell " +
+                                                std::to_string(c) + " of block " +
+                                                std::to_string(b) + " names a point out of range");
+            out.push_back(e);
+        }
+    }
+    return out;
+}
+
+/// The pieces of the segment between two vertices: the constrained edges a
+/// segment through other vertices was split into are found again by walking
+/// from one end along the edges that lie on it.
+struct HullSegments {
+    detail::Cdt2d& mCdt;
+    std::vector<std::array<std::int64_t, 2>> mEdges;  // vertices, ascending
+
+    void Recover(std::int64_t A, std::int64_t B, std::size_t Index) {
+        if (A == B)
+            return;
+        if (mCdt.InsertSegment(A, B) != detail::Cdt2dStatus::Ok)
+            throw std::invalid_argument("meshio++: delaunay_2d: line cell " +
+                                        std::to_string(Index) +
+                                        " crosses another constrained edge; split the lines "
+                                        "where they cross first");
+        while (A != B) {
+            std::int64_t next = -1;
+            for (const std::int64_t v : mCdt.Neighbours(A)) {
+                if (v < detail::Cdt2d::kFirstVertex || !mCdt.IsConstrainedEdge(A, v))
+                    continue;
+                const double* a = mCdt.Point(A).data();
+                const double* b = mCdt.Point(B).data();
+                const double* c = mCdt.Point(v).data();
+                if (v == B ||
+                    (detail::orient2d(a, b, c) == 0.0 && detail::diametral(a, b, c) < 0.0)) {
+                    next = v;
+                    break;
+                }
+            }
+            if (next < 0)
+                throw std::runtime_error(
+                    "meshio++: delaunay_2d: internal error: a recovered edge is missing");
+            mEdges.push_back({std::min(A, next), std::max(A, next)});
+            A = next;
+        }
+    }
+};
+
+/// The pieces refinement left of some constrained edges. A point that split
+/// one (an id from @p First on) has two constrained edges, so each edge is
+/// followed through such points from one end to the other.
+std::vector<std::array<std::int64_t, 2>> hull_split_edges(
+    const detail::Cdt2d& rCdt, const std::vector<std::array<std::int64_t, 2>>& rEdges,
+    std::int64_t First) {
+    std::vector<std::array<std::int64_t, 2>> half;  // each constrained edge both ways
+    for (const auto& r_e : rCdt.ConstrainedEdges()) {
+        half.push_back(r_e);
+        half.push_back({r_e[1], r_e[0]});
+    }
+    std::sort(half.begin(), half.end());
+    const auto from = [&](std::int64_t V) {
+        return std::lower_bound(half.begin(), half.end(), std::array<std::int64_t, 2>{V, -1});
+    };
+    std::vector<std::array<std::int64_t, 2>> out, path;
+    for (const auto& r_e : rEdges) {
+        for (auto it = from(r_e[0]); it != half.end() && (*it)[0] == r_e[0]; ++it) {
+            path.assign(1, *it);
+            while (path.back()[1] >= First) {
+                const auto [back, v] = path.back();
+                const auto next = from(v);
+                path.push_back((*next)[1] != back ? *next : *(next + 1));
+            }
+            if (path.back()[1] == r_e[1])
+                break;
+        }
+        out.insert(out.end(), path.begin(), path.end());
+    }
+    return out;
+}
+
+/// @p rMesh's points and data with @p rAdded points (in `x, y`) after them, each
+/// interpolated in the triangle of @p rTris it lies in: `z` and floating-point
+/// data by its barycentric coordinates, other data from the nearest corner.
+/// @p rFlat the points with `z` = 0.
+Mesh hull_extend(const Mesh& rMesh, const std::vector<Vec3>& rFlat,
+                 const std::vector<std::array<std::int64_t, 3>>& rTris,
+                 const std::vector<std::array<double, 2>>& rAdded) {
+    const std::size_t np = rFlat.size(), na = rAdded.size();
+    Mesh flat;
+    NDArray x = NDArray::Uninit(DType::Float64, {np, std::size_t{3}});
+    for (std::size_t i = 0; i < np; ++i)
+        std::copy(rFlat[i].begin(), rFlat[i].end(), x.As<double>() + 3 * i);
+    flat.AssignPoints(std::move(x));
+    flat.AddCellBlock("triangle", hull_connectivity<3>(rTris));
+    const detail::TriangleSoup soup = detail::build_triangle_soup(flat, "");
+    const detail::DistanceQuery query =
+        detail::build_distance_query(soup, SurfaceDistanceOptions{});
+    std::vector<Vec3> at(na);
+    for (std::size_t i = 0; i < na; ++i)
+        at[i] = {rAdded[i][0], rAdded[i][1], 0.0};
+    const auto hits = detail::query_closest_points(query, at);
+    std::vector<std::array<std::int64_t, 3>> corner(na);
+    std::vector<std::array<double, 3>> weight(na);
+    for (std::size_t i = 0; i < na; ++i) {
+        corner[i] = rTris[static_cast<std::size_t>(std::max<std::int64_t>(0, hits[i].mSourceCell))];
+        weight[i] = detail::GeometryUtils::TriangleWeights(
+            hits[i].mPoint, rFlat[static_cast<std::size_t>(corner[i][0])],
+            rFlat[static_cast<std::size_t>(corner[i][1])],
+            rFlat[static_cast<std::size_t>(corner[i][2])]);
+    }
+    const auto extend = [&](const NDArray& rA, bool Coordinates) {
+        std::vector<std::size_t> shape = rA.Shape();
+        const std::size_t width = np == 0 ? 0 : rA.Size() / np;
+        shape[0] = np + na;
+        NDArray out = NDArray::Uninit(rA.Dtype(), std::move(shape));
+        std::copy_n(rA.Data(), rA.Nbytes(), out.Data());
+        const bool real = rA.Dtype() == DType::Float64 || rA.Dtype() == DType::Float32;
+        for (std::size_t i = 0; i < na; ++i) {
+            const auto& c = corner[i];
+            const auto& w = weight[i];
+            const std::size_t nearest = w[1] > w[0] ? (w[2] > w[1] ? 2 : 1) : (w[2] > w[0] ? 2 : 0);
+            for (std::size_t k = 0; k < width; ++k) {
+                const std::size_t to = (np + i) * width + k;
+                const auto from = [&](std::size_t C) {
+                    return static_cast<std::size_t>(c[C]) * width + k;
+                };
+                if (Coordinates && k < 2)
+                    detail::write_double(out, to, rAdded[i][k]);
+                else if (real)
+                    detail::write_double(out, to,
+                                         w[0] * detail::read_double(rA, from(0)) +
+                                             w[1] * detail::read_double(rA, from(1)) +
+                                             w[2] * detail::read_double(rA, from(2)));
+                else
+                    detail::write_int(out, to, detail::read_int(rA, from(nearest)));
+            }
+        }
+        return out;
+    };
+    Mesh out;
+    out.AssignPoints(extend(rMesh.Points(), true));
+    for (const std::string& name : rMesh.PointDataNames()) {
+        const NDArray& r_a = rMesh.PointData(name);
+        out.AddPointData(
+            name, detail::rows(r_a) == np ? extend(r_a, false) : detail::data_owned_copy(r_a));
+    }
+    for (const std::string& name : rMesh.FieldDataNames())
+        out.AddFieldData(name, detail::data_owned_copy(rMesh.FieldData(name)));
+    return out;
+}
+
+}  // namespace
+
+Delaunay2dResult delaunay_2d(const Mesh& rMesh) {
+    const std::vector<Vec3> p = hull_points(rMesh, "delaunay_2d");
+    hull_check_range(p, 2, "delaunay_2d");
+    const HullPlane plane = hull_plane(p);
+    const detail::Cdt2d& cdt = plane.mCdt;
+    const std::vector<std::int64_t>& input_of = plane.mInputOf;
+    Delaunay2dResult result;
+    result.mNumDuplicates = plane.mNumDuplicates;
     const std::vector<detail::Cdt2d::Tri> tris = cdt.InsideTriangles();
     NDArray conn(DType::Int64, {tris.size(), std::size_t{3}});
     std::int64_t* pc = conn.As<std::int64_t>();
@@ -614,14 +855,350 @@ Delaunay2dResult delaunay_2d(const Mesh& rMesh) {
         result.mNumBoundary += b;
     result.mNumTriangles = static_cast<std::int64_t>(tris.size());
 
-    Mesh out;
-    out.AssignPoints(detail::data_owned_copy(rMesh.Points()));
-    for (const std::string& name : rMesh.PointDataNames())
-        out.AddPointData(name, detail::data_owned_copy(rMesh.PointData(name)));
-    for (const std::string& name : rMesh.FieldDataNames())
-        out.AddFieldData(name, detail::data_owned_copy(rMesh.FieldData(name)));
+    Mesh out = hull_same_points(rMesh);
     out.AddCellBlock("triangle", std::move(conn));
     result.mMesh = std::move(out);
+    return result;
+}
+
+Delaunay2dOptionsResult delaunay_2d(const Mesh& rMesh, const Delaunay2dOptions& rOptions) {
+    using Cdt2d = detail::Cdt2d;
+    const Delaunay2dOptions& o = rOptions;
+    const auto fail = [](const std::string& rWhy) {
+        throw std::invalid_argument("meshio++: delaunay_2d: " + rWhy);
+    };
+    if (!(std::isfinite(o.mAlpha) && o.mAlpha >= 0.0))
+        fail("alpha must be finite and not negative");
+    if (!(o.mMinAngle >= 0.0 && o.mMinAngle < 60.0))
+        fail("min_angle must lie in [0, 60)");
+    if (!(std::isfinite(o.mMaxSize) && o.mMaxSize >= 0.0))
+        fail("max_size must be finite and not negative");
+    if (o.mMaxPoints < 0)
+        fail("max_points must not be negative");
+    const std::vector<Vec3> p = hull_points(rMesh, "delaunay_2d");
+    hull_check_range(p, 2, "delaunay_2d");
+    HullPlane plane = hull_plane(p);
+    Delaunay2dOptionsResult result;
+    result.mNumDuplicates = plane.mNumDuplicates;
+
+    // The line cells, recovered as edges.
+    HullSegments recovered{plane.mCdt, {}};
+    if (o.mConstraints) {
+        const std::vector<std::array<std::int64_t, 2>> lines = hull_line_cells(rMesh);
+        for (std::size_t c = 0; c < lines.size(); ++c)
+            recovered.Recover(plane.mVertexOf[static_cast<std::size_t>(lines[c][0])],
+                              plane.mVertexOf[static_cast<std::size_t>(lines[c][1])], c);
+        std::sort(recovered.mEdges.begin(), recovered.mEdges.end());
+        recovered.mEdges.erase(std::unique(recovered.mEdges.begin(), recovered.mEdges.end()),
+                               recovered.mEdges.end());
+    }
+
+    // The triangles alpha keeps.
+    const auto at = [&](std::int64_t V) -> const Vec3& {
+        return p[static_cast<std::size_t>(plane.mInputOf[static_cast<std::size_t>(V)])];
+    };
+    std::vector<Cdt2d::Tri> kept = plane.mCdt.InsideTriangles();
+    if (o.mAlpha > 0.0) {
+        const std::size_t all = kept.size();
+        const double alpha2 = o.mAlpha * o.mAlpha;
+        std::erase_if(kept, [&](const Cdt2d::Tri& rT) {
+            return !(hull_radius2(at(rT[0]), at(rT[1]), at(rT[2])) <= alpha2);
+        });
+        result.mNumTrimmed = static_cast<std::int64_t>(all - kept.size());
+        if (kept.empty())
+            fail("alpha keeps no triangle: every circumradius is larger; raise it");
+    }
+    // The outline of the triangles kept: the edges one of them has.
+    const auto outline_of = [](const std::vector<Cdt2d::Tri>& rTris) {
+        detail::EdgeUseTable<std::int64_t> uses;
+        for (std::size_t t = 0; t < rTris.size(); ++t)
+            for (std::size_t k = 0; k < 3; ++k)
+                uses.Add(rTris[t][k], rTris[t][(k + 1) % 3], static_cast<std::int64_t>(t));
+        uses.Build();
+        std::vector<std::array<std::int64_t, 2>> out;
+        for (std::size_t e = 0; e < uses.NumEdges(); ++e)
+            if (uses.Count(e) == 1)
+                out.push_back({uses.Lo(e), uses.Hi(e)});
+        return out;
+    };
+
+    // The points of the result: the input's, then the refinement's.
+    std::vector<std::array<std::int64_t, 3>> tris;
+    std::vector<std::array<std::int64_t, 2>> edges;
+    std::vector<Cdt2d::Vec2> added;
+    const std::size_t np = p.size();
+    if (o.mMinAngle > 0.0 || o.mMaxSize > 0.0) {
+        // Refining needs a triangulation whose inside is what alpha kept: its
+        // outline bounds a second one of the points in use. (The inside is
+        // decided by crossings of the outline, before the recovered edges
+        // that lie in it go in.)
+        Cdt2d* p_cdt = &plane.mCdt;
+        std::vector<std::int64_t> input_of = plane.mInputOf;
+        std::vector<std::array<std::int64_t, 2>> held;  // recovered edges, of this one
+        Cdt2d trimmed(0.0, 0.0, 1.0, 1.0);
+        if (result.mNumTrimmed == 0) {
+            held = recovered.mEdges;
+        } else {
+            std::vector<std::int64_t> used;
+            for (const auto& r_t : kept)
+                used.insert(used.end(), r_t.begin(), r_t.end());
+            std::sort(used.begin(), used.end());
+            used.erase(std::unique(used.begin(), used.end()), used.end());
+            double lo[2] = {std::numeric_limits<double>::infinity(),
+                            std::numeric_limits<double>::infinity()};
+            double hi[2] = {-lo[0], -lo[1]};
+            std::vector<Cdt2d::Vec2> xy;
+            for (const std::int64_t v : used) {
+                xy.push_back(plane.mCdt.Point(v));
+                for (std::size_t k = 0; k < 2; ++k) {
+                    lo[k] = std::min(lo[k], xy.back()[k]);
+                    hi[k] = std::max(hi[k], xy.back()[k]);
+                }
+            }
+            trimmed = Cdt2d(lo[0], lo[1], hi[0], hi[1]);
+            const std::vector<std::int64_t> ids = trimmed.InsertBatch(xy);
+            const auto to = [&](std::int64_t V) {
+                return ids[static_cast<std::size_t>(std::lower_bound(used.begin(), used.end(), V) -
+                                                    used.begin())];
+            };
+            input_of.assign(static_cast<std::size_t>(trimmed.NumVertices()), -1);
+            for (std::size_t i = 0; i < used.size(); ++i)
+                input_of[static_cast<std::size_t>(ids[i])] =
+                    plane.mInputOf[static_cast<std::size_t>(used[i])];
+            const auto check = [&](detail::Cdt2dStatus Status) {
+                if (Status != detail::Cdt2dStatus::Ok)
+                    throw std::runtime_error(
+                        std::string("meshio++: delaunay_2d: internal error: the trimmed outline "
+                                    "was refused (") +
+                        detail::cdt2d_status_name(Status) + ")");
+            };
+            for (const auto& r_e : outline_of(kept))
+                check(trimmed.InsertSegment(to(r_e[0]), to(r_e[1])));
+            check(trimmed.Classify());
+            std::vector<std::array<std::int64_t, 2>> inside;
+            for (const auto& r_t : kept)
+                for (std::size_t k = 0; k < 3; ++k)
+                    inside.push_back(
+                        {std::min(r_t[k], r_t[(k + 1) % 3]), std::max(r_t[k], r_t[(k + 1) % 3])});
+            std::sort(inside.begin(), inside.end());
+            for (const auto& r_e : recovered.mEdges) {
+                if (std::binary_search(inside.begin(), inside.end(), r_e)) {
+                    const std::int64_t a = to(r_e[0]), b = to(r_e[1]);
+                    check(trimmed.InsertSegment(a, b));
+                    held.push_back({std::min(a, b), std::max(a, b)});
+                } else {
+                    // Left dangling by the trim: nothing to refine there.
+                    edges.push_back({plane.mInputOf[static_cast<std::size_t>(r_e[0])],
+                                     plane.mInputOf[static_cast<std::size_t>(r_e[1])]});
+                }
+            }
+            p_cdt = &trimmed;
+        }
+        const Cdt2d& cdt = *p_cdt;
+        detail::Cdt2dRefineOptions ro;
+        ro.mMinAngleDeg = o.mMinAngle > 0.0 ? o.mMinAngle : 1.0;
+        ro.mMaxPoints = o.mMaxPoints;
+        ro.mMaxSegment = o.mMaxSize;
+        const double bound = 1.0 / (2.0 * std::sin(ro.mMinAngleDeg * std::numbers::pi / 180.0));
+        const auto shape = [&](const Cdt2d::Tri& rT, double& rRatio, double& rLongest) {
+            double e2[3];
+            for (std::size_t k = 0; k < 3; ++k) {
+                const Cdt2d::Vec2& a = cdt.Point(rT[k]);
+                const Cdt2d::Vec2& b = cdt.Point(rT[(k + 1) % 3]);
+                e2[k] = (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]);
+            }
+            const Cdt2d::Vec2& a = cdt.Point(rT[0]);
+            const Cdt2d::Vec2& b = cdt.Point(rT[1]);
+            const Cdt2d::Vec2& c = cdt.Point(rT[2]);
+            const double twice = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            rLongest = std::sqrt(std::max({e2[0], e2[1], e2[2]}));
+            rRatio = std::sqrt(e2[0]) * std::sqrt(e2[1]) * std::sqrt(e2[2]) /
+                     (2.0 * std::fabs(twice) * std::sqrt(std::min({e2[0], e2[1], e2[2]})));
+        };
+        if (o.mMaxSize > 0.0)
+            ro.mRatio = [&](const Cdt2d::Tri& rT) {
+                double ratio = 0.0, longest = 0.0;
+                shape(rT, ratio, longest);
+                if (o.mMinAngle <= 0.0)
+                    ratio = 0.0;
+                // Too long an edge is as bad as an angle under the bound, the
+                // longer the worse.
+                return longest > o.mMaxSize ? std::max(ratio, bound * (1.0 + longest / o.mMaxSize))
+                                            : ratio;
+            };
+        const std::int64_t first = cdt.NumVertices();
+        const detail::Cdt2dRefineReport r = p_cdt->Refine(ro);
+        result.mNumForced = r.mNumForced;
+        result.mNumUnresolved = r.mNumUnresolved;
+        input_of.resize(static_cast<std::size_t>(first), -1);
+        for (std::int64_t v = first; v < cdt.NumVertices(); ++v) {
+            input_of.push_back(static_cast<std::int64_t>(np + added.size()));
+            added.push_back(cdt.Point(v));
+        }
+        for (const auto& r_t : cdt.InsideTriangles())
+            tris.push_back({input_of[static_cast<std::size_t>(r_t[0])],
+                            input_of[static_cast<std::size_t>(r_t[1])],
+                            input_of[static_cast<std::size_t>(r_t[2])]});
+        if (!held.empty()) {
+            for (const auto& r_e : hull_split_edges(cdt, held, first))
+                edges.push_back({input_of[static_cast<std::size_t>(r_e[0])],
+                                 input_of[static_cast<std::size_t>(r_e[1])]});
+        }
+    } else {
+        for (const auto& r_t : kept)
+            tris.push_back({plane.mInputOf[static_cast<std::size_t>(r_t[0])],
+                            plane.mInputOf[static_cast<std::size_t>(r_t[1])],
+                            plane.mInputOf[static_cast<std::size_t>(r_t[2])]});
+        for (const auto& r_e : recovered.mEdges)
+            edges.push_back({plane.mInputOf[static_cast<std::size_t>(r_e[0])],
+                             plane.mInputOf[static_cast<std::size_t>(r_e[1])]});
+    }
+    for (auto& r_e : edges)
+        if (r_e[0] > r_e[1])
+            std::swap(r_e[0], r_e[1]);
+    std::sort(edges.begin(), edges.end());
+
+    // The mesh. A point the refinement added lies in a triangle of the
+    // triangulation before it: its z and data come from those corners.
+    if (added.empty()) {
+        result.mMesh = hull_same_points(rMesh);
+    } else {
+        std::vector<Vec3> flat(np);
+        for (std::size_t i = 0; i < np; ++i)
+            flat[i] = {p[i][0], p[i][1], 0.0};
+        std::vector<std::array<std::int64_t, 3>> before(kept.size());
+        for (std::size_t t = 0; t < kept.size(); ++t)
+            for (std::size_t k = 0; k < 3; ++k)
+                before[t][k] = plane.mInputOf[static_cast<std::size_t>(kept[t][k])];
+        result.mMesh = hull_extend(rMesh, flat, before, added);
+    }
+    result.mMesh.AddCellBlock("triangle", hull_connectivity<3>(tris));
+    if (o.mConstraints)
+        result.mMesh.AddCellBlock("line", hull_connectivity<2>(edges));
+
+    // The report.
+    result.mNumTriangles = static_cast<std::int64_t>(tris.size());
+    result.mNumConstraintEdges = static_cast<std::int64_t>(edges.size());
+    result.mNumAdded = static_cast<std::int64_t>(added.size());
+    std::vector<char> seen(np + added.size(), 0);
+    for (const auto& r_e : outline_of(tris))
+        for (const std::int64_t v : r_e)
+            seen[static_cast<std::size_t>(v)] = 1;
+    result.mNumBoundary = std::count(seen.begin(), seen.end(), 1);
+    double least = 180.0, longest = 0.0;
+    for (const auto& r_t : tris) {
+        std::array<Vec3, 3> x{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const auto v = static_cast<std::size_t>(r_t[k]);
+            seen[v] = 1;
+            x[k] = v < np ? Vec3{p[v][0], p[v][1], 0.0}
+                          : Vec3{added[v - np][0], added[v - np][1], 0.0};
+        }
+        for (const double angle : detail::GeometryUtils::TriangleAnglesDeg(x[0], x[1], x[2]))
+            least = std::min(least, angle);
+        for (std::size_t k = 0; k < 3; ++k)
+            longest = std::max(longest, detail::vec3_norm(detail::vec3_sub(x[(k + 1) % 3], x[k])));
+    }
+    result.mLeastAngle = least;
+    result.mLongestEdge = longest;
+    result.mNumUnused = static_cast<std::int64_t>(np) - result.mNumDuplicates -
+                        std::count(seen.begin(), seen.begin() + static_cast<std::ptrdiff_t>(np), 1);
+    if (result.mNumForced > 0)
+        result.mWarnings.push_back(
+            std::to_string(result.mNumForced) +
+            " triangles miss min_angle or max_size because a small angle of the outline or of the "
+            "constraints forces them");
+    if (result.mNumUnresolved > 0)
+        result.mWarnings.push_back(std::to_string(result.mNumUnresolved) +
+                                   " triangles miss min_angle or max_size: the refinement stopped "
+                                   "after adding " +
+                                   std::to_string(result.mNumAdded) + " points (max_points " +
+                                   std::to_string(o.mMaxPoints) + ")");
+    for (const std::string& r_w : result.mWarnings)
+        log::warn("meshio++: delaunay_2d: {}", r_w);
+    return result;
+}
+
+Delaunay3dResult delaunay_3d(const Mesh& rMesh, const Delaunay3dOptions& rOptions) {
+    const auto fail = [](const std::string& rWhy) {
+        throw std::invalid_argument("meshio++: delaunay_3d: " + rWhy);
+    };
+    if (!(std::isfinite(rOptions.mAlpha) && rOptions.mAlpha >= 0.0))
+        fail("alpha must be finite and not negative");
+    if (rMesh.NumPoints() > 0 && rMesh.PointDim() != 3)
+        fail("the points must have three coordinates (delaunay_2d takes two)");
+    const std::vector<Vec3> p = hull_points(rMesh, "delaunay_3d");
+    hull_check_range(p, 3, "delaunay_3d");
+    detail::Dt3d dt;
+    if (!dt.Build(p))
+        fail(
+            "the points all lie in one plane (or are fewer than four), so they span no "
+            "tetrahedron; delaunay_2d triangulates points in the x, y plane");
+    Delaunay3dResult result;
+    result.mNumDuplicates = dt.NumDuplicates();
+    for (detail::Dt3d::Cell c = 0; c < dt.NumSlots(); ++c)
+        if (dt.Alive(c) && dt.Ghost(c))
+            ++result.mNumHullFacets;
+    std::vector<std::array<std::int64_t, 4>> tets = dt.CanonicalTets();
+    const auto at = [&](std::int64_t I) -> const Vec3& { return p[static_cast<std::size_t>(I)]; };
+    if (rOptions.mAlpha > 0.0) {
+        const std::size_t all = tets.size();
+        const double alpha2 = rOptions.mAlpha * rOptions.mAlpha;
+        std::erase_if(tets, [&](const std::array<std::int64_t, 4>& rT) {
+            // From the corners in the order of their coordinates, so that the
+            // rounding does not depend on the points' ids.
+            std::array<Vec3, 4> x{at(rT[0]), at(rT[1]), at(rT[2]), at(rT[3])};
+            std::sort(x.begin(), x.end());
+            double radius2 = 0.0;
+            detail::GeometryUtils::TetCircumcentre(x[0], x[1], x[2], x[3], &radius2);
+            return !(radius2 <= alpha2);
+        });
+        result.mNumTrimmed = static_cast<std::int64_t>(all - tets.size());
+        if (tets.empty())
+            fail("alpha keeps no tetrahedron: every circumradius is larger; raise it");
+    }
+    // The boundary of what is kept: the facets of one tetrahedron.
+    std::vector<std::array<std::int64_t, 3>> facets;
+    facets.reserve(4 * tets.size());
+    std::vector<char> used(p.size(), 0);
+    double six_volume = 0.0;
+    for (const auto& r_t : tets) {
+        six_volume += detail::tet_volume6(at(r_t[0]), at(r_t[1]), at(r_t[2]), at(r_t[3]));
+        for (std::size_t k = 0; k < 4; ++k) {
+            used[static_cast<std::size_t>(r_t[k])] = 1;
+            std::array<std::int64_t, 3> f{r_t[(k + 1) % 4], r_t[(k + 2) % 4], r_t[(k + 3) % 4]};
+            std::sort(f.begin(), f.end());
+            facets.push_back(f);
+        }
+    }
+    parallel_sort(facets.begin(), facets.end());
+    detail::EdgeUseTable<std::int64_t> edges;
+    for (std::size_t i = 0; i < facets.size(); ++i) {
+        if (i + 1 < facets.size() && facets[i] == facets[i + 1]) {
+            ++i;
+            continue;
+        }
+        for (std::size_t k = 0; k < 3; ++k)
+            edges.Add(facets[i][k], facets[i][(k + 1) % 3], result.mNumBoundaryFacets);
+        ++result.mNumBoundaryFacets;
+    }
+    edges.Build();
+    for (std::size_t e = 0; e < edges.NumEdges(); ++e) {
+        result.mNumOpenEdges += edges.Count(e) == 1;
+        result.mNumNonManifoldEdges += edges.Count(e) > 2;
+    }
+    result.mVolume = six_volume / 6.0;
+    result.mNumTetrahedra = static_cast<std::int64_t>(tets.size());
+    result.mNumUnused = static_cast<std::int64_t>(p.size()) - result.mNumDuplicates -
+                        std::count(used.begin(), used.end(), 1);
+    if (result.mNumNonManifoldEdges > 0) {
+        result.mWarnings.push_back("the tetrahedra alpha keeps have " +
+                                   std::to_string(result.mNumNonManifoldEdges) +
+                                   " non-manifold boundary edges: their boundary touches itself");
+        log::warn("meshio++: delaunay_3d: {}", result.mWarnings.back());
+    }
+    result.mMesh = hull_same_points(rMesh);
+    result.mMesh.AddCellBlock("tetra", hull_connectivity<4>(tets));
     return result;
 }
 

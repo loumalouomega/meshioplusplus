@@ -257,6 +257,7 @@
 #include "meshioplusplus/operations/remesh.hpp"
 #include "meshioplusplus/operations/remesh_volume.hpp"
 #include "meshioplusplus/operations/optimize_volume.hpp"
+#include "meshioplusplus/operations/adapt_surface.hpp"
 #include "meshioplusplus/operations/adapt_volume.hpp"
 #include "meshioplusplus/read_options.hpp"
 #include "meshioplusplus/registry.hpp"
@@ -5387,7 +5388,7 @@ val octree_js(const val& rMeshObj, const val& rRootCells, double minLevel, doubl
  *   alphaLong, alphaShort, preserveFeatures, fitIterations,
  *   dihedralFloorGuard, fill, keepOutside, attachDistance, attachQuality,
  *   pillow, hexGrading, untangleIterations, maxCells, maxTets, volumeFix, zeroVolumeFactor,
- *   capFlatness, crossingMargin, crossingGap}`, every key optional
+ *   capFlatness, crossingMargin, crossingGap, hexRetries, hexBalance}`, every key optional
  *   (an unknown key is an error) and defaulting to `OctreeMeshOptions`;
  *   `output` is `'tet'`, `'castellated'` or `'hex'`, `skinGrading`
  *   `'graded'` or `'uniform'`, `conformity` `'stuffing'` or `'cleaving'`,
@@ -5441,7 +5442,9 @@ val octree_mesh_js(const val& rMeshObj, const val& rOptions) {
                                  "zeroVolumeFactor",
                                  "capFlatness",
                                  "crossingMargin",
-                                 "crossingGap"});
+                                 "crossingGap",
+                                 "hexRetries",
+                                 "hexBalance"});
             const auto has = [&](const char* pKey) {
                 return rOptions.hasOwnProperty(pKey) && !rOptions[pKey].isUndefined() &&
                        !rOptions[pKey].isNull();
@@ -5544,6 +5547,11 @@ val octree_mesh_js(const val& rMeshObj, const val& rOptions) {
                 options.mCrossingMargin = number("crossingMargin");
             if (has("crossingGap"))
                 options.mCrossingGap = number("crossingGap");
+            if (has("hexRetries"))
+                options.mHexRetries = integer("hexRetries");
+            if (has("hexBalance"))
+                options.mHexBalance =
+                    meshioplusplus::octree_mesh_hex_balance_from_name(text("hexBalance"));
         }
 
         meshioplusplus::OctreeMeshResult r =
@@ -5613,6 +5621,7 @@ val octree_mesh_js(const val& rMeshObj, const val& rOptions) {
             {"numSplit", r.mNumSplit},
             {"numSlivers", r.mNumSlivers},
             {"numUntangled", r.mNumUntangled},
+            {"numHexRetries", r.mNumHexRetries},
         };
         for (const auto& [name, value] : counters)
             out.set(name, static_cast<double>(value));
@@ -5784,7 +5793,8 @@ val compute_sdf_js(const val& rSurfaceObj, const std::string& rStructure, const 
 }
 
 val isosurface_js(const val& rMeshObj, const std::string& rArray, const val& rIsovalues,
-                  int component, bool recordParentIds) {
+                  int component, bool recordParentIds, const std::string& rMethod,
+                  const std::string& rGradient) {
     return with_js_errors([&]() -> val {
         meshioplusplus::IsosurfaceOptions options;
         options.mArrayName = rArray;
@@ -5795,7 +5805,9 @@ val isosurface_js(const val& rMeshObj, const std::string& rArray, const val& rIs
         if (component >= 0)
             options.mComponent = component;
         options.mRecordParentIds = recordParentIds;
-        return mesh_to_val(meshioplusplus::isosurface(val_to_mesh(rMeshObj), options));
+        return mesh_to_val(meshioplusplus::isosurface(
+            val_to_mesh(rMeshObj), options, meshioplusplus::isosurface_method_from_name(rMethod),
+            rGradient));
     });
 }
 
@@ -6375,7 +6387,7 @@ val remesh_js(const val& rMeshObj, std::int64_t numClusters, int subdivide, doub
 val remesh_volume_js(const val& rMeshObj, const val& rResolution, double cellSize,
                      const val& rBounds, double padding, double paddingRelative, double maxCells,
                      double maxTets, double warpFraction, const std::string& rSign,
-                     const std::string& rWatertightCheck) {
+                     const std::string& rWatertightCheck, const std::string& rMethod) {
     return with_js_errors([&]() -> val {
         meshioplusplus::RemeshVolumeOptions options;
         if (!rResolution.isUndefined() && !rResolution.isNull() &&
@@ -6401,13 +6413,17 @@ val remesh_volume_js(const val& rMeshObj, const val& rResolution, double cellSiz
         options.mDistance.mWatertightCheck =
             meshioplusplus::sdf_watertight_check_from_name(rWatertightCheck);
         meshioplusplus::RemeshVolumeResult r =
-            meshioplusplus::remesh_volume(val_to_mesh(rMeshObj), options);
+            meshioplusplus::remesh_volume(val_to_mesh(rMeshObj), options,
+                                          meshioplusplus::remesh_volume_method_from_name(rMethod));
         val out = val::object();
         out.set("mesh", mesh_to_val(r.mMesh));
         out.set("numTets", static_cast<double>(r.mNumTets));
         out.set("numVerticesWarped", static_cast<double>(r.mNumVerticesWarped));
         out.set("numTetsRejected", static_cast<double>(r.mNumTetsRejected));
         out.set("numNonManifoldEdges", static_cast<double>(r.mNumNonManifoldEdges));
+        out.set("numWarpRefused", static_cast<double>(r.mNumWarpRefused));
+        out.set("minDihedral", r.mMinDihedral);
+        out.set("maxDihedral", r.mMaxDihedral);
         return out;
     });
 }
@@ -9913,14 +9929,71 @@ val convex_hull_js(const val& rMeshObj, const val& rOptions) {
 }
 
 /// The Delaunay triangulation of a mesh's points in the x, y plane.
-val delaunay_2d_js(const val& rMeshObj) {
+val delaunay_2d_js(const val& rMeshObj, const val& rOptions) {
     return with_js_errors([&]() -> val {
-        meshioplusplus::Delaunay2dResult r = meshioplusplus::delaunay_2d(val_to_mesh(rMeshObj));
+        meshioplusplus::Delaunay2dOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(rOptions, "the delaunay2d options",
+                                {"maxSize", "minAngle", "alpha", "constraints", "maxPoints"});
+            if (rOptions.hasOwnProperty("maxSize"))
+                o.mMaxSize = rOptions["maxSize"].as<double>();
+            if (rOptions.hasOwnProperty("minAngle"))
+                o.mMinAngle = rOptions["minAngle"].as<double>();
+            if (rOptions.hasOwnProperty("alpha"))
+                o.mAlpha = rOptions["alpha"].as<double>();
+            if (rOptions.hasOwnProperty("constraints"))
+                o.mConstraints = rOptions["constraints"].as<bool>();
+            if (rOptions.hasOwnProperty("maxPoints"))
+                o.mMaxPoints = static_cast<std::int64_t>(rOptions["maxPoints"].as<double>());
+        }
+        meshioplusplus::Delaunay2dOptionsResult r =
+            meshioplusplus::delaunay_2d(val_to_mesh(rMeshObj), o);
         val out = val::object();
         out.set("mesh", mesh_to_val(r.mMesh));
         out.set("numTriangles", static_cast<double>(r.mNumTriangles));
         out.set("numDuplicates", static_cast<double>(r.mNumDuplicates));
         out.set("numBoundary", static_cast<double>(r.mNumBoundary));
+        out.set("numTrimmed", static_cast<double>(r.mNumTrimmed));
+        out.set("numUnused", static_cast<double>(r.mNumUnused));
+        out.set("numConstraintEdges", static_cast<double>(r.mNumConstraintEdges));
+        out.set("numAdded", static_cast<double>(r.mNumAdded));
+        out.set("numForced", static_cast<double>(r.mNumForced));
+        out.set("numUnresolved", static_cast<double>(r.mNumUnresolved));
+        out.set("leastAngle", r.mLeastAngle);
+        out.set("longestEdge", r.mLongestEdge);
+        val warnings = val::array();
+        for (const std::string& w : r.mWarnings)
+            warnings.call<void>("push", w);
+        out.set("warnings", warnings);
+        return out;
+    });
+}
+
+/** @brief Delaunay tetrahedra of a mesh's points (`delaunay3d`). See doc/hull.md. */
+val delaunay_3d_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::Delaunay3dOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(rOptions, "the delaunay3d options", {"alpha"});
+            if (rOptions.hasOwnProperty("alpha"))
+                o.mAlpha = rOptions["alpha"].as<double>();
+        }
+        meshioplusplus::Delaunay3dResult r = meshioplusplus::delaunay_3d(val_to_mesh(rMeshObj), o);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("numTetrahedra", static_cast<double>(r.mNumTetrahedra));
+        out.set("numDuplicates", static_cast<double>(r.mNumDuplicates));
+        out.set("numTrimmed", static_cast<double>(r.mNumTrimmed));
+        out.set("numUnused", static_cast<double>(r.mNumUnused));
+        out.set("numHullFacets", static_cast<double>(r.mNumHullFacets));
+        out.set("numBoundaryFacets", static_cast<double>(r.mNumBoundaryFacets));
+        out.set("numOpenEdges", static_cast<double>(r.mNumOpenEdges));
+        out.set("numNonManifoldEdges", static_cast<double>(r.mNumNonManifoldEdges));
+        out.set("volume", r.mVolume);
+        val warnings = val::array();
+        for (const std::string& w : r.mWarnings)
+            warnings.call<void>("push", w);
+        out.set("warnings", warnings);
         return out;
     });
 }
@@ -10037,7 +10110,8 @@ val parameterize_js(const val& rMeshObj, const val& rOptions) {
 
 val optimize_volume_js(const val& rMeshObj, double maxIterations, bool relocate, bool flip,
                        bool preserveBoundary, double minImprovement, const std::string& rObjective,
-                       double maxRingSize) {
+                       double maxRingSize, bool insertVertices, bool reconnect,
+                       double improveBelow) {
     return with_js_errors([&]() -> val {
         meshioplusplus::OptimizeVolumeOptions options;
         options.mObjective = meshioplusplus::optimize_volume_objective_from_name(rObjective);
@@ -10047,6 +10121,9 @@ val optimize_volume_js(const val& rMeshObj, double maxIterations, bool relocate,
         options.mFlip = flip;
         options.mPreserveBoundary = preserveBoundary;
         options.mMinImprovement = minImprovement;
+        options.mInsertVertices = insertVertices;
+        options.mReconnect = reconnect;
+        options.mImproveBelow = improveBelow;
         meshioplusplus::OptimizeVolumeResult r =
             meshioplusplus::optimize_volume(val_to_mesh(rMeshObj), options);
         val out = val::object();
@@ -10063,6 +10140,8 @@ val optimize_volume_js(const val& rMeshObj, double maxIterations, bool relocate,
         out.set("numWorstSmoothed", static_cast<double>(r.mNumWorstSmoothed));
         out.set("minDihedralBefore", r.mMinDihedralBefore);
         out.set("minDihedralAfter", r.mMinDihedralAfter);
+        out.set("numInserted", static_cast<double>(r.mNumInserted));
+        out.set("numReconnected", static_cast<double>(r.mNumReconnected));
         return out;
     });
 }
@@ -10108,6 +10187,9 @@ val adapt_volume_js(const val& rMeshObj, const val& rOptions) {
             flag("split", options.mEnableSplit);
             flag("swap", options.mEnableSwap);
             flag("smooth", options.mEnableSmooth);
+            flag("insertVertices", options.mInsertVertices);
+            flag("reconnect", options.mReconnect);
+            number("improveBelow", options.mImproveBelow);
             if (rOptions.hasOwnProperty("boundarySizing"))
                 options.mBoundarySizing = meshioplusplus::adapt_volume_boundary_sizing_from_name(
                     rOptions["boundarySizing"].as<std::string>());
@@ -10143,6 +10225,107 @@ val adapt_volume_js(const val& rMeshObj, const val& rOptions) {
         out.set("hausd", r.mHausd);
         out.set("volumeBefore", r.mVolumeBefore);
         out.set("volumeAfter", r.mVolumeAfter);
+        out.set("numCorners", static_cast<double>(r.mNumCorners));
+        out.set("numRidgeVertices", static_cast<double>(r.mNumRidgeVertices));
+        out.set("numChains", static_cast<double>(r.mNumChains));
+        out.set("numPatches", static_cast<double>(r.mNumPatches));
+        out.set("iterations", static_cast<double>(r.mIterations));
+        out.set("numInserted", static_cast<double>(r.mNumInserted));
+        out.set("numReconnected", static_cast<double>(r.mNumReconnected));
+        val warnings = val::array();
+        for (const std::string& w : r.mWarnings)
+            warnings.call<void>("push", w);
+        out.set("warnings", warnings);
+        return out;
+    });
+}
+
+/**
+ * @brief Surface remeshing to a graded size field within a distance
+ * (`adaptSurface`). Every option is optional, camelCase; an unknown key is an
+ * error. See doc/adapt_surface.md.
+ */
+val adapt_surface_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::AdaptSurfaceOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(rOptions, "the adaptSurface options",
+                                {"hmin", "hmax", "hgrad", "hausd", "hausdRelative", "sizeArray",
+                                 "sizing", "minAngle", "featureAngle", "cornerAngle",
+                                 "maxNormalDeviation", "preserveBoundary", "preserveFeatures",
+                                 "maxIterations", "collapse", "split", "swap", "smooth"});
+            const auto has = [&](const char* pKey) { return rOptions.hasOwnProperty(pKey); };
+            if (has("hmin"))
+                o.mHmin = rOptions["hmin"].as<double>();
+            if (has("hmax"))
+                o.mHmax = rOptions["hmax"].as<double>();
+            if (has("hgrad"))
+                o.mHgrad = rOptions["hgrad"].as<double>();
+            if (has("hausd"))
+                o.mHausd = rOptions["hausd"].as<double>();
+            if (has("hausdRelative"))
+                o.mHausdRelative = rOptions["hausdRelative"].as<bool>();
+            if (has("sizeArray"))
+                o.mSizeArray = rOptions["sizeArray"].as<std::string>();
+            if (has("sizing"))
+                o.mSizing = meshioplusplus::adapt_surface_sizing_from_name(
+                    rOptions["sizing"].as<std::string>());
+            if (has("minAngle"))
+                o.mMinAngle = rOptions["minAngle"].as<double>();
+            if (has("featureAngle"))
+                o.mFeatureAngle = rOptions["featureAngle"].as<double>();
+            if (has("cornerAngle"))
+                o.mCornerAngle = rOptions["cornerAngle"].as<double>();
+            if (has("maxNormalDeviation"))
+                o.mMaxNormalDeviation = rOptions["maxNormalDeviation"].as<double>();
+            if (has("preserveBoundary"))
+                o.mPreserveBoundary = rOptions["preserveBoundary"].as<bool>();
+            if (has("preserveFeatures"))
+                o.mPreserveFeatures = rOptions["preserveFeatures"].as<bool>();
+            if (has("maxIterations"))
+                o.mMaxIterations = static_cast<int>(rOptions["maxIterations"].as<double>());
+            if (has("collapse"))
+                o.mEnableCollapse = rOptions["collapse"].as<bool>();
+            if (has("split"))
+                o.mEnableSplit = rOptions["split"].as<bool>();
+            if (has("swap"))
+                o.mEnableSwap = rOptions["swap"].as<bool>();
+            if (has("smooth"))
+                o.mEnableSmooth = rOptions["smooth"].as<bool>();
+        }
+        meshioplusplus::AdaptSurfaceResult r =
+            meshioplusplus::adapt_surface(val_to_mesh(rMeshObj), o);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("numTrianglesBefore", static_cast<double>(r.mNumTrianglesBefore));
+        out.set("numTrianglesAfter", static_cast<double>(r.mNumTrianglesAfter));
+        out.set("numPointsBefore", static_cast<double>(r.mNumPointsBefore));
+        out.set("numPointsAfter", static_cast<double>(r.mNumPointsAfter));
+        out.set("numCollapsed", static_cast<double>(r.mNumCollapsed));
+        out.set("numSplit", static_cast<double>(r.mNumSplit));
+        out.set("numSwapped", static_cast<double>(r.mNumSwapped));
+        out.set("numSmoothed", static_cast<double>(r.mNumSmoothed));
+        out.set("numRejectedByLink", static_cast<double>(r.mNumRejectedByLink));
+        out.set("numRejectedByInversion", static_cast<double>(r.mNumRejectedByInversion));
+        out.set("numRejectedByQuality", static_cast<double>(r.mNumRejectedByQuality));
+        out.set("numRejectedByLength", static_cast<double>(r.mNumRejectedByLength));
+        out.set("numRejectedByClass", static_cast<double>(r.mNumRejectedByClass));
+        out.set("numRejectedByHausdorff", static_cast<double>(r.mNumRejectedByHausdorff));
+        out.set("numRejectedByNormal", static_cast<double>(r.mNumRejectedByNormal));
+        out.set("minAngleBefore", r.mMinAngleBefore);
+        out.set("minAngleAfter", r.mMinAngleAfter);
+        out.set("maxAngleBefore", r.mMaxAngleBefore);
+        out.set("maxAngleAfter", r.mMaxAngleAfter);
+        out.set("meanMinAngleBefore", r.mMeanMinAngleBefore);
+        out.set("meanMinAngleAfter", r.mMeanMinAngleAfter);
+        out.set("numBelowMinAngle", static_cast<double>(r.mNumBelowMinAngle));
+        out.set("numBelowAtSharpCorners", static_cast<double>(r.mNumBelowAtSharpCorners));
+        out.set("maxDeviation", r.mMaxDeviation);
+        out.set("hmin", r.mHmin);
+        out.set("hmax", r.mHmax);
+        out.set("hausd", r.mHausd);
+        out.set("areaBefore", r.mAreaBefore);
+        out.set("areaAfter", r.mAreaAfter);
         out.set("numCorners", static_cast<double>(r.mNumCorners));
         out.set("numRidgeVertices", static_cast<double>(r.mNumRidgeVertices));
         out.set("numChains", static_cast<double>(r.mNumChains));
@@ -11631,19 +11814,19 @@ val thickness_js(const val& rMeshObj, const val& rOptions) {
 }
 
 // tetrahedralize (roadmap 6.7): tetrahedra filling a closed triangle surface;
-// options {backend ("auto" | "netgen" | "octree"), maxSize, maxVolume,
+// options {backend ("auto" | "netgen" | "octree" | "native"), maxSize, maxVolume,
 // grading, optimizeSteps, maxCells, faceArray, postOptimize}, all optional. The full
 // artifact links Netgen (`hasNetgen()` is true), so "auto" keeps the
 // surface's triangles there; the lean one has none, so "auto" is the native
 // octree backend, its boundary fitted, and "netgen" throws pointing at the
-// full artifact.
+// full artifact. "native" keeps the surface's triangles in both.
 val tetrahedralize_js(const val& rMeshObj, const val& rOptions) {
     return with_js_errors([&]() -> val {
         meshioplusplus::TetrahedralizeOptions o;
         if (!rOptions.isUndefined() && !rOptions.isNull()) {
             check_settings_keys(rOptions, "the tetrahedralize options",
                                 {"backend", "maxSize", "maxVolume", "grading", "optimizeSteps",
-                                 "maxCells", "faceArray", "postOptimize"});
+                                 "maxCells", "faceArray", "postOptimize", "strictBoundary"});
             if (rOptions.hasOwnProperty("backend")) {
                 const std::string b = rOptions["backend"].as<std::string>();
                 if (b == "auto")
@@ -11652,6 +11835,8 @@ val tetrahedralize_js(const val& rMeshObj, const val& rOptions) {
                     o.mBackend = meshioplusplus::TetrahedralizeBackend::Netgen;
                 else if (b == "octree")
                     o.mBackend = meshioplusplus::TetrahedralizeBackend::Octree;
+                else if (b == "native")
+                    o.mBackend = meshioplusplus::TetrahedralizeBackend::Native;
                 else if (!b.empty()) {
                     // A named mesher: the external tetgen and gmsh never run in
                     // WebAssembly, so the core refuses it, naming what is here.
@@ -11659,7 +11844,8 @@ val tetrahedralize_js(const val& rMeshObj, const val& rOptions) {
                     o.mProvider = b;
                 } else
                     throw std::invalid_argument(
-                        "meshio++: tetrahedralize: backend must be 'auto', 'netgen' or 'octree'");
+                        "meshio++: tetrahedralize: backend must be 'auto', 'netgen', 'octree' or "
+                        "'native'");
             }
             if (rOptions.hasOwnProperty("maxSize"))
                 o.mMaxSize = rOptions["maxSize"].as<double>();
@@ -11675,6 +11861,8 @@ val tetrahedralize_js(const val& rMeshObj, const val& rOptions) {
                 o.mFaceArray = rOptions["faceArray"].as<std::string>();
             if (rOptions.hasOwnProperty("postOptimize"))
                 o.mPostOptimize = rOptions["postOptimize"].as<bool>();
+            if (rOptions.hasOwnProperty("strictBoundary"))
+                o.mStrictBoundary = rOptions["strictBoundary"].as<bool>();
         }
         if (o.mBackend == meshioplusplus::TetrahedralizeBackend::Netgen &&
             !meshioplusplus::tetrahedralize_has_netgen())
@@ -11696,6 +11884,8 @@ val tetrahedralize_js(const val& rMeshObj, const val& rOptions) {
         out.set("maxDihedralDeg", r.mMaxDihedralDeg);
         out.set("volume", r.mVolume);
         out.set("backend", r.mBackend);
+        out.set("numBoundaryPointsAdded", static_cast<double>(r.mNumBoundaryPointsAdded));
+        out.set("boundarySubdivided", r.mBoundarySubdivided);
         val warnings = val::array();
         for (const std::string& w : r.mWarnings)
             warnings.call<void>("push", w);
@@ -12817,6 +13007,7 @@ EMSCRIPTEN_BINDINGS(meshioplusplus_wasm) {
     emscripten::function("remeshVolume", &remesh_volume_js);
     emscripten::function("optimizeVolume", &optimize_volume_js);
     emscripten::function("adaptVolume", &adapt_volume_js);
+    emscripten::function("adaptSurface", &adapt_surface_js);
     emscripten::function("computeCurvature", &compute_curvature_js);
     emscripten::function("computeNormals", &compute_normals_js);
     emscripten::function("featureEdges", &feature_edges_js);
@@ -12914,6 +13105,7 @@ EMSCRIPTEN_BINDINGS(meshioplusplus_wasm) {
     emscripten::function("hasCutcells", &has_cutcells_js);
     emscripten::function("convexHull", &convex_hull_js);
     emscripten::function("delaunay2d", &delaunay_2d_js);
+    emscripten::function("delaunay3d", &delaunay_3d_js);
     emscripten::function("cropBbox", &crop_bbox_js);
     emscripten::function("cropPlane", &crop_plane_js);
     emscripten::function("cropPredicate", &crop_predicate_js);

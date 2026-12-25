@@ -23,6 +23,7 @@ Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a m
 | [16. Curved, hex & swept](#curved-hex-swept) | Curved untangling, sweeping, quad/hex cleanup | [16_curved_hex_swept.md](./roadmap_details/16_curved_hex_swept.md) |
 | [17. Intrinsic & deformation](#intrinsic-reconstruction-deformation) | Reconstruction, ARAP, SLIM | [17_intrinsic_reconstruction_deformation.md](./roadmap_details/17_intrinsic_reconstruction_deformation.md) |
 | [20. Native GUI](#desktop-review) | Desktop engineering review & workflows | [20_desktop_gui.md](./roadmap_details/20_desktop_gui.md) |
+| [23. Mesh generation](#mesh-generation) | Voronoi polyhedra, hexahedra at interfaces and on hard shapes, the limits of the native tetrahedra, `adapt_surface` and dual contouring | [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md) |
 
 ## How this file works
 
@@ -281,8 +282,8 @@ Full context, code anchors, and probes: [03_quality_of_implementation.md](./road
 - **Steps.**
   - **3.3.1 NIST MBE PMI CTC/FTC archives.** Record the downloaded archive SHA-256 hashes from a scheduled `cad_corpus.yml` run (`tools/cad_corpus.py fetch --record`) and commit them to the CAD…
   - **3.3.2 ABC chunk sample.** Record the SHA-256 hashes of the selected ABC STEP chunk from a scheduled `cad_corpus.yml` run and commit them to the manifest.
-  - **3.3.3 Thingi10K hashes and baseline table.** Scheduled `tet_corpus.yml` run `46777557604` failed in the `Tetrahedralize and measure every model` step; inspect the failure log once GitHub Actions logs…
-- **Done when.** Both `cad_corpus.yml` and `tet_corpus.yml` finish green with pinned SHA-256 hashes in their manifests and the Thingi10K summary table is published in [tetrahedralize](./tetrahedralize.md). ([Details →](./roadmap_details/03_quality_of_implementation.md#33-the-meshing-corpora-sources-and-first-numbers))
+  - **3.3.3 The scheduled Thingi10K run.** The hashes and the table are in; get a green scheduled run of `tet_corpus.yml` (run `46777557604` failed in the `Tetrahedralize and measure every model` step).
+- **Done when.** Both `cad_corpus.yml` and `tet_corpus.yml` finish green with pinned SHA-256 hashes in their manifests. ([Details →](./roadmap_details/03_quality_of_implementation.md#33-the-meshing-corpora-sources-and-first-numbers))
 
 ### 3.5 Clang-Tidy beyond includes **S–M**
 
@@ -1499,9 +1500,82 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Math and reduced-order analysis | 15.7 to 15.12 | `vortex_criteria`, streaming `sequence_pod`/`sequence_dmd`, `vector_field_topology`, `ErrorMethod::Spr`, `mortar_interface` and DEC operators match analytical/VTK references |
 | Curved, hex and swept meshes | 16.1 to 16.4 | `untangle_curved` eliminates inverted curved elements on the CAD corpus (`order=2`); `sweep_path`, `loft`, `sweep_hex` and `pillow_hex` produce positive-Jacobian volume blocks |
 | Intrinsic geometry and deformation | 17.2 to 17.4 | Screened Poisson, BPA, `deform_arap`/`deform_cage` and SLIM UV parameterization pass parity and injectivity gates. |
+| Mesh generators | 23.8, 23.11 to 23.17 | no cell of non-positive volume at a cleaved interface; the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own; Voronoi cells pass `check_conformity` |
 | Desktop engineering review | 20.2, 20.3, 20.6, 20.9 to 20.36, 20.42, 20.43, 20.46 | Full Qt/VTK viewport integration for review workflows, large-model budgets, and signed native desktop installers (`.AppImage`, `.dmg`, `.exe`) |
 | Reach and outreach | 4.1, 4.16, 4.24, 4.25, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 
 ### Specification index
 
 Full format and standard bibliography lives in [Specification index](./roadmap_details/spec_index.md).
+
+## 23. Mesh generation {#mesh-generation}
+
+Full context, code anchors, and probes: [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md).
+
+### 23.8 Voronoi polyhedra (`tet_to_poly(dual="voronoi")`) **L** {#voronoi-polyhedra}
+
+- **State today.** `tet_to_poly` builds the median dual, whose interior faces are not planar in general. The [design](./voronoi_plan.md) compares clipping Voronoi cells at the skin with VoroCrust and recommends clipping; `detail/dt3d.hpp` gives the Delaunay tetrahedra it starts from.
+- **Steps.**
+  - **23.8.1** Interior cells from the Delaunay tetrahedra of the mesh's vertices, with exact ties merged. **S**
+  - **23.8.2** Clip the cells that reach the skin, by exact predicates on circumcentres. **L**
+  - **23.8.3** Split cells in several parts, and report the cells that are not convex and the angle between each face and the line of its centres. **M**
+  - **23.8.4** Collapse short edges, off by default. **S**
+- **Done when.** `check_conformity` is clean, the volume equals the tetrahedra's to rounding, and every face without a collapse is orthogonal to its centres' line to rounding, on the shapes of `104_meshing_strategies.ipynb`. ([Details →](./roadmap_details/23_mesh_generation.md#voronoi-polyhedra))
+
+### 23.11 `octree_mesh`: positive cells between cleaved, graded hexahedra **M** {#hex-graded-cleaving}
+
+- **State today.** `output="hex"` with `hex_grading="graded"` and `conformity="cleaving"` can leave cells of no volume at an interface with corners: 6 on a cube of side 1 in a ball of radius 1 at `min_size=0.1`. A warning counts them, and the uniform grid gives none.
+- **Steps.**
+  - **23.11.1** Find which layer the cells belong to (the pillow of the interface, or the dual cells between two levels), with the 6 as a test. **S**
+  - **23.11.2** Let the retry on another grid (`hex_retries`) see the corners at interfaces, and refine around them. **M**
+- **Done when.** The cube in the ball and the nested shapes of the tests have no cell of non-positive volume, and hexahedra without interfaces keep their digests. ([Details →](./roadmap_details/23_mesh_generation.md#hex-graded-cleaving))
+
+### 23.12 `octree_mesh`: hexahedra that stay poor on every grid **L** {#hex-connectivity}
+
+- **State today.** `hex_retries` tries other grids while a corner's scaled Jacobian is below 0.2. Some shapes stay below it: the Stanford bunny graded at `min_size=2` ends at 0.129 after four retries, and a cylinder graded at 0.027 stays below even with eight. The grid's connectivity holds them, not the fit ([measured](./octree_mesh.md#measured-and-parked)).
+- **Steps.**
+  - **23.12.1** Measure on those two shapes what a sheet inserted through the bad cells gives. **M**
+  - **23.12.2** Compare with the MCHex templates, and keep the one with the higher least corner at the same cell count. **M**
+- **Done when.** Both shapes pass 0.2 without a global refinement, or the measurement is written under *Measured and parked*. ([Details →](./roadmap_details/23_mesh_generation.md#hex-connectivity))
+
+### 23.13 The angle bound where the outside or an interface is kept **M** {#stuffing-bound-both-sides}
+
+- **State today.** A tetrahedron with all four vertices on the skin can miss the angle bound. Under uniform grading it is left out, but with `keep_outside=True` or `conformity="cleaving"` it has to stay in the mesh, and `guarantee_applies` is false.
+- **Steps.**
+  - **23.13.1** Keep one of the four vertices off the skin, by refusing the warp that completes such a tetrahedron, and see whether the cut it leaves keeps the bound. **S**
+  - **23.13.2** Otherwise remove it by a flip with its neighbours, in one fixed order. **M**
+- **Done when.** 240 random closed shapes with the outside kept stay between 10.7 and 164.8 degrees where no warp is refused, and the default output keeps its digests. ([Details →](./roadmap_details/23_mesh_generation.md#stuffing-bound-both-sides))
+
+### 23.14 `remesh_volume`: `stuffing` as the default, and shells inside others **S** {#remesh-volume-default}
+
+- **State today.** `method="cut"` stays the default so that released output does not move, although `method="stuffing"` has bounded angles and a manifold boundary. With either, a shell inside another one that faces outwards leaves a gap around itself, half way to the outer shell, because the sign comes from the nearest triangle.
+- **Steps.**
+  - **23.14.1** Make `stuffing` the default in a major release, with a **Breaking:** line. **S**
+  - **23.14.2** Leave out a shell that bounds nothing, as `octree_mesh` does (`octm_drop_buried_shells`, moved to `detail/`), or refuse it by name. **S**
+- **Done when.** The default has bounded angles on every binding, and a box in a box gives the volume of the outer box. ([Details →](./roadmap_details/23_mesh_generation.md#remesh-volume-default))
+
+### 23.15 Native tetrahedra: the surfaces still refused, and the flat cells **L** {#native-tetrahedra-limits}
+
+- **State today.** `tetrahedralize(backend="native")` meshes 204 of the 300 surfaces of the Thingi10K sample. Of the 96 it refuses, 63 cross themselves, 29 are not closed, manifold and oriented, and 4 (135077, 186559, 518035, 1504272) reach its own limits. 106 of the 204 meshes hold a tetrahedron flatter than 0.01 degrees, and TetGen is several times faster ([gate](./tetrahedralize_native_plan.md#the-gate)).
+- **Steps.**
+  - **23.15.1** Mesh the four, mostly fans of several hundred needles, or say sooner that they are refused. **M**
+  - **23.15.2** An opt-in that runs `resolve_self_intersections` on a surface that crosses itself first, and reports that the skin changed. **M**
+  - **23.15.3** Count how many of the flat tetrahedra the surface's own triangles force, and remove the others. **M**
+  - **23.15.4** Profile the recovery and the insertion of the inner points on the ten slowest models. **M**
+- **Done when.** The weekly sample shows no refusal for the mesher's own limits, a flat tetrahedron is left only where the surface forces it, and the median time on the models both mesh is at most twice that of TetGen (0.4 s against 0.12 s today). ([Details →](./roadmap_details/23_mesh_generation.md#native-tetrahedra-limits))
+
+### 23.16 `adapt_surface`: speed, and sheets that touch **M** {#adapt-surface-speed}
+
+- **State today.** It costs 1 to 12 times the time of `mmgs` (23 s against 2 s on the bunny), since every edit asks for the distance both ways, and every pass is serial. Two sheets closer than twice `hausd` may end up crossing, which only [`find_intersections`](./find_intersections.md) tells.
+- **Steps.**
+  - **23.16.1** Reject an edit by a bound on its distance before the exact query, as 5.51 plans for `adapt_volume`, in one shared helper. **M**
+  - **23.16.2** An opt-in check that refuses an edit whose triangles cross others. **M**
+- **Done when.** The bunny takes at most a third of the time with the same digest, and two sheets one `hausd` apart come out without a crossing under the option. ([Details →](./roadmap_details/23_mesh_generation.md#adapt-surface-speed))
+
+### 23.17 Dual contouring: creases, and faces that cross **M** {#dual-contouring-creases}
+
+- **State today.** `isosurface(method="dual")` finds the crossings by linear interpolation along each edge. A field with a crease is not linear there, so the corners of a cube are missed by up to 0.017 even with the exact gradient. Where one cell holds a corner sharper than itself, faces can pass through each other.
+- **Steps.**
+  - **23.17.1** Place each crossing from the values and the gradients at both ends of its edge when `gradient` is given. **S**
+  - **23.17.2** Find the crossing faces, and pull their vertices back to the crossings' mean until none is left, counted in the report. **M**
+- **Done when.** The turned cube at n = 48 is met within 1e-3 with its gradient, and `find_intersections` finds nothing on the shapes of the tests. ([Details →](./roadmap_details/23_mesh_generation.md#dual-contouring-creases))

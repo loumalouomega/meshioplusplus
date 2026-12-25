@@ -17,8 +17,8 @@ SHA-256 hashes, never the files. Subcommands:
 ``run``
     tetrahedralize each fetched model in its own process under a time limit,
     so a crash or a hang is a result that names the model, and measure it:
-    status, tetrahedra, whether the boundary was kept, the dihedral extremes
-    and the time. The run exits non-zero when a model crashed or hung that is
+    status, tetrahedra, whether the boundary was kept, the points added, the
+    dihedral extremes, the tetrahedra below 5 and 20 degrees and the time. The run exits non-zero when a model crashed or hung that is
     not listed in ``tools/tet_corpus/known_failures.json`` (the models the
     backend already crashes or hangs on); a listed model that no longer does
     is reported as fixed, to be removed from the file (``--known ""`` lists
@@ -38,9 +38,11 @@ import hashlib
 import io
 import json
 import math
+import os
 import pathlib
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -181,6 +183,29 @@ def fetch(args):
     return 1 if bad else 0
 
 
+def _skin_points(mesh):
+    """The number of points on the boundary of each region of `mesh`."""
+    import numpy as np
+
+    tets = np.concatenate([c.data for c in mesh.cells if c.type == "tetra"])
+    where = [i for i, c in enumerate(mesh.cells) if c.type == "tetra"]
+    region = np.concatenate([mesh.cell_data["tetrahedralize:region"][i] for i in where])
+    faces = np.sort(
+        np.concatenate(
+            [tets[:, k] for k in ([1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2])]
+        ),
+        axis=1,
+    )
+    side = np.tile(region, 4)
+    order = np.lexsort(faces.T)
+    faces, side = faces[order], side[order]
+    same = (faces[1:] == faces[:-1]).all(axis=1) & (side[1:] == side[:-1])
+    inner = np.zeros(len(faces), dtype=bool)
+    inner[1:] |= same
+    inner[:-1] |= same
+    return len(np.unique(faces[~inner]))
+
+
 def measure_one(path, backend, max_cells):
     """Read and tetrahedralize one model; runs in its own process."""
     import numpy as np
@@ -198,7 +223,7 @@ def measure_one(path, backend, max_cells):
     out["num_triangles"] = int(sum(len(c.data) for c in surface.cells))
     t0 = time.perf_counter()
     try:
-        _, report = mio.tetrahedralize(
+        mesh, report = mio.tetrahedralize(
             surface, backend=backend, max_cells=max_cells, return_report=True
         )
     except ValueError as exc:  # the surface is refused by name
@@ -212,13 +237,49 @@ def measure_one(path, backend, max_cells):
         "num_tetrahedra",
         "num_regions",
         "boundary_preserved",
+        "boundary_subdivided",
         "hausdorff_to_surface",
         "min_dihedral_deg",
         "max_dihedral_deg",
         "backend",
     ):
         out[key] = report[key]
+    least = np.concatenate(
+        [
+            np.asarray(a)
+            for a, c in zip(
+                mio.attach_quality(mesh).cell_data["quality:min_dihedral"], mesh.cells
+            )
+            if c.type == "tetra"
+        ]
+    )
+    # Counted on the mesh, for a mesher in its own program does not say: the
+    # points of the surface and of the walls between regions, and the surface's.
+    used = len(np.unique(np.concatenate([c.data for c in surface.cells])))
+    out["num_points_added"] = len(mesh.points) - used
+    out["num_skin_points_added"] = _skin_points(mesh) - used
+    out["num_below_5_deg"] = int((least < 5.0).sum())
+    out["num_below_20_deg"] = int((least < 20.0).sum())
     return out
+
+
+def _run(cmd, timeout):
+    """``subprocess.run`` that at the timeout also ends what ``cmd`` started: a
+    mesher's own program would go on and slow the next models down."""
+    with subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    ) as proc:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except BaseException:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
 def run(args):
@@ -248,9 +309,7 @@ def run(args):
         ]
         t0 = time.perf_counter()
         try:
-            proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=args.timeout
-            )
+            proc = _run(cmd, args.timeout)
             lines = proc.stdout.strip().splitlines()
             if proc.returncode == 0 and lines:
                 row.update(json.loads(lines[-1]))
@@ -345,6 +404,19 @@ def render(doc):
             f"| tetrahedra | {sum(r['num_tetrahedra'] for r in ok):,} |",
             f"| time, meshed models | {sum(r.get('mesh_s', 0.0) for r in ok):.1f} s |",
         ]
+        # Runs of before the points and the poor cells were counted lack these.
+        if all("num_below_20_deg" in r for r in ok):
+            tets = max(1, sum(r["num_tetrahedra"] for r in ok))
+            low, poor = (
+                100.0 * sum(r[f"num_below_{d}_deg"] for r in ok) / tets for d in (5, 20)
+            )
+            lines += [
+                f"| tetrahedra below 5 / 20 deg | {low:.2f}% / {poor:.2f}% |",
+                f"| points added | {sum(r['num_points_added'] for r in ok):,} |",
+                f"| points added on the skin | "
+                f"{sum(r['num_skin_points_added'] for r in ok):,} net, in "
+                f"{sum(1 for r in ok if r['num_skin_points_added'])} models |",
+            ]
     by = {}
     for r in rows:
         by[r["status"]] = by.get(r["status"], 0) + 1

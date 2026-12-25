@@ -16,8 +16,9 @@ One command, two kinds of output:
 * **Raster** (``doc/public/viewer/*.png``) -- ``screenshot()``, i.e. the
   Polyscope ``[viewer]`` extra, for the shaded 3D views a flat vector
   projection cannot convey.
-* **Notebook figures** (``doc/public/images/repair_*.png``) -- the figures of
-  the executed repair notebooks, cropped and made small. Execute the notebooks
+* **Notebook figures** (``doc/public/images/{repair,generators}_*.png``) -- the
+  figures of the executed repair and mesh generator notebooks, cropped and made
+  small. Execute the notebooks
   first; this only copies what they hold. Needs Pillow.
 
 This *complements* the PyVista notebook convention rather than replacing it:
@@ -390,6 +391,20 @@ NOTEBOOK_FIGURES = {
         "repair_wrap_local_sharp.png",
         "repair_wrap_close_gaps.png",
     ),
+    "103_delaunay_and_dual_surfaces.ipynb": (
+        "generators_delaunay_3d.png",
+        "generators_delaunay_2d.png",
+        "generators_isosurface_dual.png",
+        "generators_adapt_surface.png",
+        "generators_remesh_volume.png",
+    ),
+    "104_meshing_strategies.ipynb": (
+        "generators_strategies.png",
+        "generators_strategies_cells.png",
+        "generators_strategies_jacobian.png",
+        "generators_strategies_dihedral.png",
+        "generators_strategies_seconds.png",
+    ),
 }
 
 
@@ -419,7 +434,7 @@ def notebook_figures(dry_run: bool) -> list[pathlib.Path]:
             blank = Image.new("RGB", image.size, "white")
             left, top, right, bottom = ImageChops.difference(image, blank).getbbox()
             image = image.crop((left - 20, top - 20, right + 20, bottom + 20))
-            image.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+            image.thumbnail((1400, 2800), Image.Resampling.LANCZOS)
             image.quantize(128).save(IMAGES / name, optimize=True)
             print(f"  wrote {_display(IMAGES / name)}")
             paths.append(IMAGES / name)

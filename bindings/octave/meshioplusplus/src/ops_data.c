@@ -628,7 +628,7 @@ static mxArray *O_mio_octree(const mxArray **a) {
  *   max_cells, max_tets, gap_outside, preserve_features,
  *   dihedral_floor_guard, keep_outside, attach_distance, attach_quality,
  *   pillow, hex_grading, volume_fix, zero_volume_factor, cap_flatness,
- *   crossing_margin, crossing_gap */
+ *   crossing_margin, crossing_gap, hex_retries, hex_balance */
 static mxArray *O_mio_octree_mesh(const mxArray **a) {
     mio_octree_mesh_opts opts;
     mio_octree_mesh_opts_init(&opts);
@@ -678,6 +678,8 @@ static mxArray *O_mio_octree_mesh(const mxArray **a) {
     OD_DOUBLE(38, cap_flatness);
     OD_DOUBLE(39, crossing_margin);
     OD_DOUBLE(40, crossing_gap);
+    OD_ENUM(41, hex_retries);
+    OD_ENUM(42, hex_balance);
 #undef OD_ENUM
 #undef OD_DOUBLE
 #undef OD_INT64
@@ -705,7 +707,7 @@ static mxArray *O_mio_octree_mesh(const mxArray **a) {
     const char *output_name =
         (report.output >= 0 && report.output <= 2) ? outputs[report.output] : "unknown";
 
-    enum { OD_OCTREE_MESH_N = 53 };
+    enum { OD_OCTREE_MESH_N = 54 };
     const char *names[OD_OCTREE_MESH_N];
     mxArray *values[OD_OCTREE_MESH_N];
     int k = 0;
@@ -764,6 +766,7 @@ static mxArray *O_mio_octree_mesh(const mxArray **a) {
     OD_NUM(num_split);
     OD_NUM(num_slivers);
     OD_NUM(num_untangled);
+    OD_NUM(num_hex_retries);
     OD_NUM(num_warnings);
     /* One string, newline-separated; the .m wrapper splits it. */
     OD_SET("warnings", warnings);
@@ -879,17 +882,40 @@ static mxArray *O_mio_remesh_volume(const mxArray **a) {
     opts.distance.grid_cell_size = mio_o_double(a[12], "grid_cell_size");
     opts.distance.max_winding_work = mio_o_double(a[13], "max_winding_work");
 
+    {
+        // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
+        const char* m = mio_o_string(a[14], "method");
+        if (strcmp(m, "cut") == 0)
+            // NOLINTNEXTLINE(bugprone-branch-clone): one name per line
+            opts.method = MIO_REMESH_VOLUME_CUT;
+        else if (strcmp(m, "stuffing") == 0)
+            opts.method = MIO_REMESH_VOLUME_STUFFING;
+        else
+            mio_o_error("remesh_volume",
+                        // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
+                        "meshio++: remesh_volume: method must be \"cut\" or \"stuffing\"");
+    }
     mio_mesh *out = mio_remesh_volume_ex(mio_o_mesh(a[0]), &opts, &report);
     if (out == NULL) mio_o_fail("remesh_volume");
-    const char *names[] = {"mesh", "num_tets", "num_vertices_warped", "num_tets_rejected",
-                           "num_non_manifold_edges", "input_quality"};
-    mxArray *values[] = {mio_o_wrap_mesh(out),
+    const char* names[] = {"mesh",
+                           "num_tets",
+                           "num_vertices_warped",
+                           "num_tets_rejected",
+                           "num_non_manifold_edges",
+                           "input_quality",
+                           "num_warp_refused",
+                           "min_dihedral",
+                           "max_dihedral"};
+    mxArray* values[] = {mio_o_wrap_mesh(out),
                          mio_o_scalar((double)report.num_tets),
                          mio_o_scalar((double)report.num_vertices_warped),
                          mio_o_scalar((double)report.num_tets_rejected),
                          mio_o_scalar((double)report.num_non_manifold_edges),
-                         mio_o_surface_quality(&report.input_quality)};
-    return mio_o_struct(6, names, values);
+                         mio_o_surface_quality(&report.input_quality),
+                         mio_o_scalar((double)report.num_warp_refused),
+                         mio_o_scalar(report.min_dihedral),
+                         mio_o_scalar(report.max_dihedral)};
+    return mio_o_struct(9, names, values);
 }
 
 static mxArray *O_mio_surface_watertight_check(const mxArray **a) {
@@ -1105,9 +1131,9 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_reference_cells, 2),
     MIO_O_ENTRY(mio_voxelize, 12),
     MIO_O_ENTRY(mio_octree, 23),
-    MIO_O_ENTRY(mio_octree_mesh, 41),
+    MIO_O_ENTRY(mio_octree_mesh, 43),
     MIO_O_ENTRY(mio_compute_sdf, 16),
-    MIO_O_ENTRY(mio_remesh_volume, 14),
+    MIO_O_ENTRY(mio_remesh_volume, 15),
     MIO_O_ENTRY(mio_surface_watertight_check, 1),
     MIO_O_ENTRY(mio_sample_distance, 5),
     MIO_O_ENTRY(mio_distance_to_surface, 7),
