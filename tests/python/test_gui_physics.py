@@ -258,6 +258,13 @@ def test_physics_docks(qtbot):
     frames = win.material_table_dock
     frames.axis.setText("0 0 1")
     assert frames.draw_frames() is not None
+    doc = win.session.document()
+    doc.mesh.cell_data["dir"] = [
+        np.tile([1.0, 0, 0], (len(b.data), 1)) for b in doc.mesh.cells
+    ]
+    frames.method.setCurrentText("direction field")
+    frames.axis.setText("dir")
+    assert frames.draw_frames()[2] == []
     frames.method.setCurrentText("reference edge")
     frames.axis.setText("0 1")
     assert frames.draw_frames() is not None

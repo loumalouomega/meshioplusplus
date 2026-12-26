@@ -773,6 +773,9 @@ class LargeModelDock(ToolDock):
         self.badge.setReadOnly(True)
         layout.addWidget(self.badge)
         self.button(layout, "Refine now", self.refine)
+        layout = section(self.layout_, "Benchmark")
+        self.button(layout, "Measure", self.benchmark)
+        self.results = self.table(layout, "Measurements", ("Quantity", "Value"))
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(250)
@@ -827,6 +830,29 @@ class LargeModelDock(ToolDock):
         out = self.attempt("open", build)
         if out is not None:
             self.status.setText(f"Opened {out}: geometry first, then fields")
+        return out
+
+    def benchmark(self):
+        """First image, interaction latency, peak memory and read volume of
+        the chosen file, on this machine."""
+
+        def build():
+            from pathlib import Path
+
+            path = Path(self.path.text())
+            first = lm.time_operation(self.open_progressive, repeats=1)
+            latency = lm.time_operation(self.refine, repeats=3)
+            return [
+                ("first image and fields (s)", f"{first['best']:.3f}"),
+                ("refinement latency (s)", f"{latency['mean']:.3f}"),
+                ("peak memory (MiB)", f"{lm.peak_memory_mib() or float('nan'):.0f}"),
+                ("file size read (MiB)", f"{path.stat().st_size / 2**20:.2f}"),
+                ("machine", str(lm.machine_description())),
+            ]
+
+        out = self.attempt("benchmark", build)
+        if out is not None:
+            fill_table(self.results, out)
         return out
 
     def toggle(self, on):

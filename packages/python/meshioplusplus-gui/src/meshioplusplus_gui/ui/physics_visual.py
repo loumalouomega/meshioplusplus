@@ -189,9 +189,13 @@ class MaterialTableDock(ToolDock):
         self.button(layout, "Check stiffness", self.check_stiffness)
 
         layout = section(self.layout_, "Frames on the model")
-        self.method = self.combo("Frame source", ("cylinder", "reference edge"))
+        self.method = self.combo(
+            "Frame source", ("cylinder", "reference edge", "direction field")
+        )
         self.axis = self.line(
-            "Axis or edge nodes", "0 0 1", "axis x y z, or two node ids"
+            "Axis or edge nodes",
+            "0 0 1",
+            "axis x y z, two node ids, or a vector cell field",
         )
         layout.addWidget(self.method)
         layout.addWidget(self.axis)
@@ -265,6 +269,19 @@ class MaterialTableDock(ToolDock):
             pts = np.pad(pts, ((0, 0), (0, 3 - pts.shape[1])))
             cells = [row for b in mesh.cells if b.dim >= 2 for row in b.data]
             centres = np.array([pts[r].mean(axis=0) for r in cells])
+            if self.method.currentText() == "direction field":
+                field = mesh.cell_data[self.axis.text().strip()]
+                t = np.concatenate(
+                    [
+                        np.asarray(v, float)
+                        for v, b in zip(field, mesh.cells)
+                        if b.dim >= 2
+                    ]
+                )
+                length = np.linalg.norm(t, axis=1)
+                ok = length > 0
+                t = np.where(ok[:, None], t / np.where(ok, length, 1)[:, None], np.nan)
+                return centres, t, np.flatnonzero(~ok).tolist()
             values = [float(v) for v in self.axis.text().split()]
             if self.method.currentText() == "cylinder":
                 frames = mt.wrap_frames(centres, values)

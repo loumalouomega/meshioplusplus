@@ -257,6 +257,7 @@ def test_docks(qtbot, tmp_path, monkeypatch):
     assert large.refine() is not None and "of" in large.badge.text()
     assert large.source_cell(1) >= 0
     large.follow.setChecked(False)
+    assert len(large.benchmark()) == 5
 
     for attr in ("job_simulation_dock", "flow_view_dock"):
         d = getattr(win, attr)
