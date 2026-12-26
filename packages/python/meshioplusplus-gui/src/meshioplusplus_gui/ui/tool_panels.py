@@ -114,6 +114,11 @@ TOOLS = {
         ),
     },
     "Mesh": {
+        "sizing rules": (
+            "frame",
+            "setup_button",
+            "Set the background, add or derive rules, inspect and translate them.",
+        ),
         "size field": (
             "points",
             "add_button",
