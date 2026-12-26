@@ -1,0 +1,117 @@
+"""Session commands of the solver and analysis helpers (roadmap 20.30-20.36)."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from . import deck_audit as da
+from . import derived as dv
+from . import design_study as ds
+from . import job_run as jr
+from . import sample_inspect as si
+
+
+class SolverCommands:
+    # 20.30
+    def deck_tree(self, path) -> dict:
+        out = da.include_tree(path)
+        return dict(tree=out["tree"], records=da.classify(out["records"]))
+
+    def deck_compare(self, one, two, ignore_renumbering: bool = True) -> list:
+        return da.compare(
+            da.include_tree(one)["records"], da.include_tree(two)["records"],
+            ignore_renumbering=ignore_renumbering,
+        )
+
+    def deck_line(self, path, file: str, line: int) -> dict:
+        """Entities of a deck line, selected on the active model."""
+        return da.link_line(da.include_tree(path)["records"], file, line)
+
+    # 20.31
+    def job_simulation(self, stages: str, fail=()) -> dict:
+        """Simulate the stage graph; ``fail`` names stages that fail once."""
+        left = set(fail)
+
+        def runner(name):
+            if name in left:
+                left.discard(name)
+                return False
+            return True
+
+        run = jr.Orchestrator(stages, runner)
+        self.__dict__["_orchestrator"] = run
+        return dict(status=run.run(), held=run.held())
+
+    def job_retry(self, name: str) -> dict:
+        run = self.__dict__["_orchestrator"]
+        return dict(status=run.retry(name), launches=dict(run.launches))
+
+    # 20.32
+    def study_design(self, parameters, kind: str = "latin", n: int = 20, seed: int = 0) -> dict:
+        ranges = {k: (tuple(v) if len(v) == 2 and not isinstance(v[0], str) else list(v)) for k, v in parameters.items()}
+        out = ds.design(ranges, kind, n, seed)
+        out["coverage"] = ds.coverage(out["rows"], ranges)
+        return out
+
+    def study_analysis(self, rows, responses, records, objectives, limits=None) -> dict:
+        table = ds.outcomes(rows, responses, records)
+        return dict(
+            table=table,
+            pareto=ds.pareto(table, objectives, limits),
+        )
+
+    def study_sensitivity(self, table, response: str, names, seed: int = 0) -> dict:
+        return ds.analyse(table, response, names, seed=seed)
+
+    # 20.33
+    def derived_recipes(self, sources, expressions, rule=None) -> dict:
+        recipes = dv.Recipes(sources)
+        for name, expr in expressions.items():
+            recipes.define(name, expr, rule)
+        recipes.evaluate()
+        self.__dict__["_recipes"] = recipes
+        return {k: v.tolist() for k, v in recipes.values.items()}
+
+    def derived_change(self, source: str, values) -> dict:
+        recipes = self.__dict__["_recipes"]
+        stale = recipes.set_source(source, values)
+        return dict(stale=stale)
+
+    def derived_rate(self, times, values, gap=None, restarts=()) -> dict:
+        d, missing, stencils = dv.rate(times, values, gap=gap, restarts=restarts)
+        return dict(derivative=d.tolist(), missing=missing, stencils=stencils)
+
+    # 20.34
+    def stress_methods(self, field: str, material: str | None = None, document=None) -> dict:
+        """Raw, element, extrapolated and per-material nodal values of an
+        integration-point cell field."""
+        mesh = self._require(document).mesh
+        block = next(i for i, b in enumerate(mesh.cells) if b.dim == 2)
+        groups = None if material is None else np.asarray(mesh.cell_data[material][block])
+        return si.compare_methods(
+            mesh.cells[block].data, mesh.cell_data[field][block], len(mesh.points), groups
+        )
+
+    def stress_node(self, field: str, node: int, material=None, document=None) -> dict:
+        return si.inspect_node(self.stress_methods(field, material, document), node)
+
+    def integration_points(self, document=None) -> list:
+        mesh = self._require(document).mesh
+        block = next(b for b in mesh.cells if b.dim == 2)
+        return si.quadrature_points(mesh.points, block.data, block.type)
+
+    # 20.36
+    def flow_criterion_view(self, field: str, method: str = "green-gauss", document=None) -> dict:
+        """Vorticity and vortex criteria with their association, method and
+        the boundary support that is missing, ready to view side by side."""
+        doc = self._require(document)
+        out = self.add_vortex_fields(field, method=method, document=doc.name)
+        mesh = self._require(doc.name).mesh
+        boundary = 0
+        if any(b.dim == 3 for b in mesh.cells):
+            import meshioplusplus as mio
+
+            boundary = len(mio.extract_surface(mesh).points)
+        out["boundary_nodes_with_one_sided_support"] = boundary
+        out["views"] = [f"{a}" for a in out["arrays"]]
+        return out

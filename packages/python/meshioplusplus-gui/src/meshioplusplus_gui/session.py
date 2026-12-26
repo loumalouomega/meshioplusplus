@@ -42,6 +42,7 @@ from .commands_physics import PhysicsCommands
 from .commands_review import ReviewCommands
 from .commands_sheet import SheetCommands
 from .commands_sizes import SizeCommands
+from .commands_solver import SolverCommands
 from .commands_sketch import SketchCommands
 
 #: Header written at the top of a saved macro, so it also runs as a script.
@@ -277,6 +278,7 @@ class Session(
     PatchCommands,
     AcceptanceCommands,
     PhysicsCommands,
+    SolverCommands,
 ):
     """Documents plus the namespace their commands run in.
 

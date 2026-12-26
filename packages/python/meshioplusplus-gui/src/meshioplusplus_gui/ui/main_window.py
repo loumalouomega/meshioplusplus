@@ -260,6 +260,12 @@ class MainWindow(QMainWindow):
         from .quality_dock import QualityDiagnosticsDock
         from .recovery_dock import RecoveryDock
         from .review_dock import ReviewDock
+        from .solver_docks import FlowViewDock
+        from .solver_docks import StressDock
+        from .solver_docks import DerivedDataDock
+        from .solver_docks import DesignStudyDock
+        from .solver_docks import JobSimulationDock
+        from .solver_docks import DeckAuditDock
         from .physics_docks import FlowThermalDock
         from .physics_docks import ConnectionsDesignDock
         from .physics_docks import LoadScheduleDock
@@ -565,6 +571,42 @@ class MainWindow(QMainWindow):
         self.flow_thermal_dock.hide()
         self.flow_thermal_dock.visibilityChanged.connect(
             lambda v: v and self.flow_thermal_dock.refresh()
+        )
+        self.deck_audit_dock = DeckAuditDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.deck_audit_dock)
+        self.deck_audit_dock.hide()
+        self.deck_audit_dock.visibilityChanged.connect(
+            lambda v: v and self.deck_audit_dock.refresh()
+        )
+        self.job_simulation_dock = JobSimulationDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.job_simulation_dock)
+        self.job_simulation_dock.hide()
+        self.job_simulation_dock.visibilityChanged.connect(
+            lambda v: v and self.job_simulation_dock.refresh()
+        )
+        self.design_study_dock = DesignStudyDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.design_study_dock)
+        self.design_study_dock.hide()
+        self.design_study_dock.visibilityChanged.connect(
+            lambda v: v and self.design_study_dock.refresh()
+        )
+        self.derived_data_dock = DerivedDataDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.derived_data_dock)
+        self.derived_data_dock.hide()
+        self.derived_data_dock.visibilityChanged.connect(
+            lambda v: v and self.derived_data_dock.refresh()
+        )
+        self.stress_inspect_dock = StressDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.stress_inspect_dock)
+        self.stress_inspect_dock.hide()
+        self.stress_inspect_dock.visibilityChanged.connect(
+            lambda v: v and self.stress_inspect_dock.refresh()
+        )
+        self.flow_view_dock = FlowViewDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.flow_view_dock)
+        self.flow_view_dock.hide()
+        self.flow_view_dock.visibilityChanged.connect(
+            lambda v: v and self.flow_view_dock.refresh()
         )
         self.review_dock = ReviewDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.review_dock)
@@ -1371,6 +1413,12 @@ class MainWindow(QMainWindow):
             ("material curve", self.curve_dock),
             ("surface preparation", self.idealisation_dock),
             ("review", self.review_dock),
+            ("vortex views", self.flow_view_dock),
+            ("integration points", self.stress_inspect_dock),
+            ("derived data", self.derived_data_dock),
+            ("design exploration runs", self.design_study_dock),
+            ("stage orchestration", self.job_simulation_dock),
+            ("deck audit", self.deck_audit_dock),
             ("thermal flow case", self.flow_thermal_dock),
             ("connections design", self.fastener_design_dock),
             ("load schedule", self.load_schedule_dock),

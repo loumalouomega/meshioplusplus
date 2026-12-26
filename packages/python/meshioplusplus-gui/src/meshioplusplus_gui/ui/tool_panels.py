@@ -114,6 +114,36 @@ TOOLS = {
         ),
     },
     "Mesh": {
+        "vortex views": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "integration points": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "derived data": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "design exploration runs": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "stage orchestration": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "deck audit": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
         "thermal flow case": (
             "frame",
             "run_button",
