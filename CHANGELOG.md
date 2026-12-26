@@ -12,6 +12,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 ## v23.1.0 (2026-12-26)
 
 - **Breaking:** The minimum supported Python version is raised from 3.10 to 3.11 (`requires-python = ">=3.11"` across the root and add-on/GUI packages), following Python 3.10 end of life (PEP 619). Wheels add `cp315` (and `cp315t` for the base package; `cp314t` for the add-ons).
+- **Breaking:** No ParaView plugin bundle for Python 3.10 (Kitware ParaView 5.13) any more; bundles cover Python 3.11 to 3.13.
 - **Fixed:** Nastran free-format and fixed-large point formatting (`_float_to_nastran_string`) lowers precision to fit 16 characters on negative and multi-digit-exponent values instead of raising `AssertionError`; `fixed-small` falls back to width-fitted scientific notation for extreme magnitudes (roadmap 1.3).
 - **Fixed:** VTKHDF readers validate `PolyhedronToFaces` ids against each piece's face count before shifting (throwing `ReadError` naming the piece and id) and decode negative shared-face ids `-(n+1)` (VTKHDF 2.9/2.10) with reversed node order in both C++ and Python (roadmap 1.2.1–1.2.2).
 - **Fixed:** VTU and PVTU readers decode the four-array polyhedron layout (`face_connectivity`, `face_offsets`, `polyhedron_to_faces`, `polyhedron_offsets`) for VTK XML 2.3–2.5 including signed shared-face ids, and refuse polyhedral files declaring a newer minor version by name (roadmap 1.2.3).

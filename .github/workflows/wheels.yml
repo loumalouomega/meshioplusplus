@@ -668,7 +668,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["310", "311", "312", "313"]
+        python: ["311", "312", "313"]
         platform: ${{ fromJSON(inputs.platform == 'macos-only' && '["macos-x64","macos-arm64"]' || (vars.SKIP_MACOS == 'true' && '["linux-x64","windows-x64"]' || '["linux-x64","windows-x64","macos-x64","macos-arm64"]')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
