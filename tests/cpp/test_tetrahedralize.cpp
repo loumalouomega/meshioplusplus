@@ -1037,8 +1037,7 @@ TEST(Tetrahedralize, PostOptimizeRaisesTheWorstAndKeepsTheSkin) {
 
 // A drum whose lids are fans of needles from one point of the rim, the rim going
 // up and down a little: many of the needles take more points than their budget,
-// and what one leaves behind must not put the next out of reach (with 100 needles a
-// lid, 24 s before the mesh was put back as it was, 4 s since).
+// and every one of them must still come out of the recovery.
 TEST(TetrahedralizeNative, NeedleFansKeepTheirTriangles) {
     constexpr std::int64_t n = 60;
     mio::Mesh skin;
