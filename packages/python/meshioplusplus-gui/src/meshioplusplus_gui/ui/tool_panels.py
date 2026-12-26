@@ -47,6 +47,11 @@ def section(layout, title, *, toggle=None):
 # Each entry shares its action with command search and quick access.
 TOOLS = {
     "Geometry": {
+        "design constraints": (
+            "frame",
+            "solve_button",
+            "Name the parameters, solve, then edit dimensions or switch configuration.",
+        ),
         "sketch drawing": (
             "edges",
             "start_button",

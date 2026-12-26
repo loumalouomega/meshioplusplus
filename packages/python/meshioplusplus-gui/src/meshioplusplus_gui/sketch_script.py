@@ -18,6 +18,9 @@ _KINDS = {
     "coincident": ("coincident", 2, False),
     "radius": ("radius", 3, True),
     "tangent": ("tangent", 5, False),
+    "midpoint": ("midpoint", 3, False),
+    "concentric": ("concentric", 6, False),
+    "symmetry": ("symmetry", 4, False),
 }
 
 
