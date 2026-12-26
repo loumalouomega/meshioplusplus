@@ -1118,15 +1118,7 @@ Full context, code anchors, and probes: [17_intrinsic_reconstruction_deformation
 
 Full context, code anchors, and probes: [20_desktop_gui.md](./roadmap_details/20_desktop_gui.md).
 
-The review, CAD, mesh, physics, solver, analysis and scale workflows of this section ship in the [desktop GUI](./gui.md#engineering-workflows). What is left needs a meshio++ core or provider feature, or a release credential.
-
-### 20.21 Boundary layer design and inspection **S–M** {#gui-boundary-layer-design-and-inspection}
-
-- **State today.** The boundary-layer docks solve, preview, grow and inspect native layers, and report which settings an external provider cannot express.
-- **Steps.**
-  - **20.21.1** Pass painted growth directions and exclusion or symmetry roles into Netgen and Mmg runs. meshio++ does not forward layer settings to either provider.
-  - **20.21.4** Wire provider-specific local truncation, reduced growth and exclusion options for the volume meshers that support them.
-- **Done when.** A channel meshed by an external provider keeps the roles and truncation chosen in the dock. ([Details →](./roadmap_details/20_desktop_gui.md#gui-boundary-layer-design-and-inspection))
+The review, CAD, mesh, physics, solver, analysis and scale workflows of this section ship in the [desktop GUI](./gui.md#engineering-workflows). What is left needs a release credential.
 
 ### 20.46 Native desktop installers, code signing, and update channels **S** {#gui-native-installers-and-signing}
 
@@ -1162,7 +1154,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 12. **Intrinsic geometry, reconstruction, and deformation ([§17](#intrinsic-reconstruction-deformation))** — `deform_arap` and `deform_cage` reusing `CsrLdlt` (17.3) first, then SLIM flip-free UV parameterization with parallel chart solves (17.4), and adaptive-octree Screened Poisson + interpolatory Ball-Pivoting surface reconstruction (17.2).
 13. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
 14. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
-15. **[Native GUI and desktop engineering review](#desktop-review)** — external-provider boundary-layer options (20.21) and signed installers (20.46).
+15. **[Native GUI and desktop engineering review](#desktop-review)** — signed installers (20.46).
 
 ### Dependency overview
 
@@ -1203,7 +1195,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Curved, hex and swept meshes | 16.1 to 16.4 | `untangle_curved` eliminates inverted curved elements on the CAD corpus (`order=2`); `sweep_path`, `loft`, `sweep_hex` and `pillow_hex` produce positive-Jacobian volume blocks |
 | Intrinsic geometry and deformation | 17.2 to 17.4 | Screened Poisson, BPA, `deform_arap`/`deform_cage` and SLIM UV parameterization pass parity and injectivity gates. |
 | Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |
-| Desktop engineering review | 20.21, 20.46 | Provider boundary-layer options and signed desktop installers. |
+| Desktop engineering review | 20.46 | Signed desktop installers. |
 | Reach and outreach | 4.1, 4.16, 4.24, 4.25, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 
 ### Specification index

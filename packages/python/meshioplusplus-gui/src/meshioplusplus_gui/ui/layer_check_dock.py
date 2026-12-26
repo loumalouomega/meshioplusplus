@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QFormLayout
 
+from .. import netgen_layers as nl
 from .dock_kit import ToolDock
 from .tool_panels import section
 
@@ -44,7 +45,47 @@ class LayerCheckDock(ToolDock):
         form.addRow("Provider", self.provider)
         self.button(layout, "Compare y+ with target", self.yplus)
         self.button(layout, "Check provider support", self.support)
+        layout = section(self.layout_, "Netgen layers on the CAD model")
+        form = QFormLayout()
+        layout.addLayout(form)
+        self.walls_off = self.line("Excluded faces", "", "face ids, e.g. 0 1")
+        self.mirrors = self.line("Symmetry faces", "", "face ids")
+        self.strategy = self.combo("Where layers collide", nl.STRATEGIES)
+        self.reduced = self.number("Reduced growth", 1.0, 0.1, 10.0, 3)
+        self.size = self.number("Cell size (0: automatic)", 0.0, 0.0, 1e12, 4)
+        form.addRow("Excluded faces", self.walls_off)
+        form.addRow("Symmetry faces", self.mirrors)
+        form.addRow("Collisions", self.strategy)
+        form.addRow("Reduced growth", self.reduced)
+        form.addRow("Cell size", self.size)
+        self.netgen_button = self.button(layout, "Mesh with Netgen", self.netgen)
         self.finish()
+
+    def netgen(self):
+        def build():
+            heights = _numbers(self.heights.text())
+            roles = {int(v): "exclude" for v in _numbers(self.walls_off.text())}
+            roles.update({int(v): "symmetry" for v in _numbers(self.mirrors.text())})
+            return heights, roles
+
+        parsed = self.attempt("read the settings", build)
+        if parsed is None or not parsed[0]:
+            return False
+        heights, roles = parsed
+        done = self.run(
+            "netgen_layers",
+            heights[0],
+            len(heights),
+            roles,
+            growth=heights[1] / heights[0] if len(heights) > 1 else 1.0,
+            strategy=self.strategy.currentText(),
+            reduced_growth=self.reduced.value(),
+            outward=self.side.currentText() == "outward",
+            max_size=self.size.value(),
+        )
+        if done:
+            self.status.setText("Netgen mesh added as a new document")
+        return done
 
     def ribbons(self):
         parsed = self.attempt(

@@ -53,3 +53,25 @@ class LayerInspectCommands:
             roles=roles,
             reverse=reverse,
         )
+
+    def netgen_layers(
+        self,
+        first_height,
+        layers,
+        roles=None,
+        document=None,
+        as_new="netgen layers",
+        **options,
+    ):
+        """Mesh a CAD document with Netgen, layers on its wall faces."""
+        from . import netgen_layers as nl
+
+        doc, part = self._cad_part(document)
+        mesh = nl.grow(
+            part.shape,
+            roles,
+            first_height=first_height,
+            layers=layers,
+            **options,
+        )
+        return self._take(doc, mesh, as_new)

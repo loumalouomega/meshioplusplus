@@ -173,7 +173,19 @@ def layer_options(
         notes = []
         if len(symmetry) > 1:
             notes.append("only one symmetry plane can be held")
-    elif provider in ("netgen", "mmg"):
+    elif provider == "netgen":
+        options = dict(
+            first_height=first_height,
+            growth=growth,
+            layers=layers,
+            outward=bool(reverse),
+            roles=dict(roles),
+        )
+        notes = [
+            "netgen needs a CAD document and takes a growth side per run, not "
+            "painted per-node directions"
+        ]
+    elif provider == "mmg":
         options = {}
         notes = [
             f"meshio++ does not pass layer settings to {provider}: grow the layers "

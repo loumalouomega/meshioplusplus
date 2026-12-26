@@ -260,7 +260,7 @@ def provider_bl_options(
     """Translate BL strategy options for supported external volume meshers (20.21.1, 20.21.4)."""
     supported = {
         "native": {"truncate", "reduce growth", "exclude"},
-        "netgen": {"truncate", "exclude"},
+        "netgen": {"truncate", "reduce growth", "exclude"},
         "mmg": {"truncate"},
     }
     p = str(provider).lower()

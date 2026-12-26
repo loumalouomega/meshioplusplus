@@ -890,6 +890,8 @@ Each dock opens from the tool search or its ribbon group, and its actions call `
 | Derived data, Integration points, Vortex views | Field expressions with unit checks, provenance and temporal operators; quadrature points and linked stress recovery methods; vorticity and vortex criteria. |
 | Large model view | Estimate before opening, geometry-first loading, detail that follows the camera and a benchmark table. |
 
+**Netgen boundary layers.** With `pip install 'meshioplusplus-gui[cad,netgen-layers]'`, the Layer inspection dock meshes a CAD model with [Netgen](https://ngsolve.org/) (LGPL, run in a separate process) and grows prism layers on its wall faces. Excluded faces get none, symmetry faces take the neighbouring layers, the collision setting truncates or reduces growth, and the Grow setting picks the side. Netgen has no per-node growth directions, and Mmg grows no layers. In Python: `session.netgen_layers(0.02, 3, {0: "exclude", 2: "symmetry"}, strategy="truncate")`, with faces numbered as in the CAD selection.
+
 `Session.open_progressively(path)` yields the document with geometry only, then with its fields. A [recorded workflow](#replay-an-offline-tutorial) skips unchanged steps from its cache, never skips a step that writes a file, and exports to a headless script that can assert result digests.
 
 ## Precise selection {#precise-selection}
