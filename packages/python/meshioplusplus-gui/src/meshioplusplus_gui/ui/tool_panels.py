@@ -47,6 +47,11 @@ def section(layout, title, *, toggle=None):
 # Each entry shares its action with command search and quick access.
 TOOLS = {
     "Geometry": {
+        "sketch drawing": (
+            "edges",
+            "start_button",
+            "Choose a plane, type shapes, check defects, then sweep the domains.",
+        ),
         "review": (
             "quality_check",
             "compare_button",

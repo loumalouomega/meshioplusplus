@@ -31,6 +31,7 @@ import meshioplusplus as mio
 
 from .commands_layers import LayerCommands
 from .commands_review import ReviewCommands
+from .commands_sketch import SketchCommands
 
 #: Header written at the top of a saved macro, so it also runs as a script.
 _MACRO_HEADER = (
@@ -251,7 +252,7 @@ def _revalidate_view(doc) -> None:
         view.warp_field = None
 
 
-class Session(LayerCommands, ReviewCommands):
+class Session(LayerCommands, ReviewCommands, SketchCommands):
     """Documents plus the namespace their commands run in.
 
     Listeners registered with :meth:`subscribe` are called as
