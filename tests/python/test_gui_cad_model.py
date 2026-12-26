@@ -213,7 +213,9 @@ def test_hole_grid_diameter_keeps_centres_faces_and_a_boss():
     walls = [f for f in after.Faces() if f.geomType() == "CYLINDER"]
     centres = set()
     for f in walls:
-        c = f._geomAdaptor().Cylinder()
+        surface = f._geomAdaptor()
+        c = getattr(surface, "Cylinder", None) or surface.BasisSurface().Cylinder
+        c = c()
         if c.Radius() > 3.99 and f.Center().z < 5:
             centres.add((round(c.Location().X(), 4), round(c.Location().Y(), 4)))
     assert centres == {(15, 10), (15, 30), (45, 10), (45, 30)}

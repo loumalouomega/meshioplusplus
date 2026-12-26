@@ -138,7 +138,10 @@ def wall_faces(shape, centres, axis, diameter, tolerance):
     for i, face in enumerate(faces):
         if face.geomType() != "CYLINDER":
             continue
-        cylinder = face._geomAdaptor().Cylinder()
+        surface = face._geomAdaptor()
+        if not hasattr(surface, "Cylinder"):  # trimmed surface (OCCT 7.9 reads)
+            surface = surface.BasisSurface()
+        cylinder = surface.Cylinder()
         line, place = cylinder.Axis().Direction(), cylinder.Location()
         direction = np.array([line.X(), line.Y(), line.Z()])
         location = np.array([place.X(), place.Y(), place.Z()])
