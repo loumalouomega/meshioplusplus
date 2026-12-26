@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import numpy as np
+
+from . import beam_chains as bc
 from . import fastener_design as fd
 from . import flow_thermal as ft
 from . import layup_design as ld
 from . import load_schedule as ls
 from . import material_tables as mt
+from . import opposed_pads as op
 from . import problem_schema as ps
+from .beam_sections import shell_surfaces
 
 
 class PhysicsCommands:
@@ -87,6 +92,40 @@ class PhysicsCommands:
     # 20.28
     def bolt_pattern(self, holes, **options) -> dict:
         return fd.bolt_pattern(holes, **options)
+
+    def pad_pairs(self, max_gap: float, max_offset: float, document=None) -> list:
+        """Opposed planar pads of the surface cells."""
+        mesh = self._require(document).mesh
+        faces = [list(r) for b in mesh.cells if b.dim == 2 for r in b.data]
+        return op.opposed_pads(
+            mesh.points, faces, max_gap=max_gap, max_offset=max_offset
+        )
+
+    def beam_frames(self, document=None, **options) -> list:
+        """Frames along the chains of the model's line cells."""
+        mesh = self._require(document).mesh
+        lines = [row for b in mesh.cells if b.type == "line" for row in b.data]
+        if not lines:
+            raise ValueError("the model has no line cells")
+        return bc.chain_frames(mesh.points, lines, **options)
+
+    def shell_faces(self, thickness: float, offset: str = "middle", document=None):
+        """Top and bottom node positions of the surface cells at physical
+        thickness, with the cells."""
+        mesh = self._require(document).mesh
+        cells = [list(map(int, r)) for b in mesh.cells if b.dim == 2 for r in b.data]
+        if not cells:
+            raise ValueError("the model has no shell cells")
+        pts = np.asarray(mesh.points, float)
+        pts = np.pad(pts, ((0, 0), (0, 3 - pts.shape[1])))
+        normals = np.zeros_like(pts)
+        for c in cells:
+            ring = pts[c]
+            normals[c] += np.cross(ring, np.roll(ring, -1, axis=0)).sum(axis=0)
+        normals /= np.maximum(np.linalg.norm(normals, axis=1), 1e-30)[:, None]
+        out = shell_surfaces(pts, normals, thickness, offset)
+        out["cells"] = cells
+        return out
 
     def fastener_deck(self, fasteners, restraints=None) -> dict:
         lines = [line for f in fasteners for line in fd.deck_lines(f)]

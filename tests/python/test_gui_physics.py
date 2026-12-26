@@ -306,3 +306,50 @@ def test_matrix_conditions_and_recovery(tmp_path):
     assert out["status"] == {"a": "complete", "b": "complete"}
     report = s.job_resources({"a": {"time": 10}}, {"a": {"time": 15}})
     assert report["a"]["time"]["ratio"] == 1.5
+
+
+def test_beam_frames_shell_faces_pads_and_connectors():
+    from meshioplusplus_gui import beam_chains as bc
+    from meshioplusplus_gui import flow_thermal as ft
+
+    pts = np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [2, 1, 0], [3, 0, 0]], float)
+    lines = [[0, 1], [2, 1], [2, 4], [2, 3]]
+    out = bc.chain_frames(pts, lines, roll_deg={1: 90.0})
+    assert {f["cell"] for f in out} == {0, 1, 2, 3}
+    member = {f["cell"]: f for f in out}
+    assert member[1]["twisted"] and member[1]["reversed"] != member[0]["reversed"]
+    assert np.allclose(member[0]["z"], [0, 0, 1])
+    for f in out:
+        assert np.allclose(np.cross(f["x"], f["y"]), f["z"])
+
+    s = Session()
+    square = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
+    plates = np.vstack([square, square + (0, 0, 0.5)])
+    s.add(mio.Mesh(plates, [("quad", [[0, 1, 2, 3], [4, 7, 6, 5]])]), "p")
+    pairs = s.pad_pairs(1.0, 0.2)
+    assert len(pairs) == 1 and pairs[0]["gap"] == pytest.approx(0.5)
+    assert s.pad_pairs(0.1, 0.2) == []
+    faces = s.shell_faces(0.1)
+    assert faces["top"][0][2] == pytest.approx(0.05)
+    assert ft.patch_conditions("wall", "calculix 2.10")["hidden"] == ["film"]
+
+
+def test_structural_drawing_docks(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    win = MainWindow()
+    qtbot.addWidget(win)
+    pts = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
+    win.session.add(
+        mio.Mesh(pts, [("quad", [[0, 1, 2, 3]]), ("line", [[0, 1], [1, 2]])]), "m"
+    )
+    sections = win.layup_design_dock
+    assert sections.show_shell()["cells"] == [[0, 1, 2, 3]]
+    sections.roll.setText("1=90")
+    assert [f["twisted"] for f in sections.show_frames()] == [False, True]
+    links = win.fastener_design_dock
+    assert links.find_pads() == []
+    flow = win.flow_thermal_dock
+    flow.kind.setCurrentText("wall")
+    flow.patch_solver.setCurrentText("calculix 2.10")
+    assert "hidden for this release: film" in flow.controls.text()

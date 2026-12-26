@@ -461,6 +461,11 @@ class ConnectionsDesignDock(ToolDock):
         self.deck_text = self.editor("Deck lines", "", 110)
         self.deck_text.setReadOnly(True)
         layout.addWidget(self.deck_text)
+        layout = section(self.layout_, "Opposed pads")
+        self.gap = self.number("Largest gap", 1.0, 0.0, 1e12, 4)
+        layout.addWidget(self.gap)
+        self.button(layout, "Find pads", self.find_pads)
+        self.pad_table = self.table(layout, "Pads", ("Name", "Gap", "Offset"))
         layout = section(self.layout_, "Result channels")
         self.history = self.editor("Force history CSV", "fastener,time,fx,fy,fz", 80)
         layout.addWidget(self.history)
@@ -527,6 +532,22 @@ class ConnectionsDesignDock(ToolDock):
             self.status.setText("; ".join(out["problems"]) or "No conflicts")
         return out
 
+    def find_pads(self):
+        out = self.attempt(
+            "find pads",
+            lambda: self.session.pad_pairs(self.gap.value(), self.gap.value()),
+        )
+        if out is None:
+            return None
+        fill_table(self.pad_table, [(p["name"], p["gap"], p["offset"]) for p in out])
+        ends = [c for p in out for c in p["centres"]]
+        if ends:
+            self.overlay(ends, [(2 * i, 2 * i + 1) for i in range(len(out))])
+        else:
+            self.overlay()
+        self.status.setText(f"{len(out)} opposed pad pair(s)")
+        return out
+
     def plot_channels(self):
         def build():
             history: dict = {}
@@ -555,6 +576,9 @@ class FlowThermalDock(ToolDock):
         super().__init__("Thermal and flow case", "flowThermalDock", window)
         layout = section(self.layout_, "Inlet patch")
         self.kind = self.combo("Patch kind", ("inlet", "outlet", "wall", "symmetry"))
+        self.patch_solver = self.combo("Solver release", tuple(ft.UNAVAILABLE))
+        layout.addWidget(self.patch_solver)
+        self.patch_solver.currentTextChanged.connect(lambda _: self.describe())
         self.controls = QLabel()
         self.controls.setWordWrap(True)
         layout.addWidget(self.kind)
@@ -598,10 +622,13 @@ class FlowThermalDock(ToolDock):
         self.mapping = None
 
     def describe(self):
-        out = ft.patch_conditions(self.kind.currentText())
-        self.controls.setText(
-            f"{', '.join(out['controls']) or 'no inputs'} ({out['normal']})"
+        out = ft.patch_conditions(
+            self.kind.currentText(), self.patch_solver.currentText()
         )
+        text = f"{', '.join(out['controls']) or 'no inputs'} ({out['normal']})"
+        if out["hidden"]:
+            text += f"; hidden for this release: {', '.join(out['hidden'])}"
+        self.controls.setText(text)
 
     def patch_nodes(self):
         mesh = self.session.document().mesh

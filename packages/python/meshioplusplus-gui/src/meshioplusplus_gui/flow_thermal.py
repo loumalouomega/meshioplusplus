@@ -34,7 +34,15 @@ def map_inlet(
     )
 
 
-def patch_conditions(kind, solver="calculix") -> list:
+#: patch controls a solver release cannot express
+UNAVAILABLE = {
+    "calculix 2.21": ("velocity profile", "pressure"),
+    "calculix 2.10": ("velocity profile", "pressure", "film"),
+    "kratos 10": (),
+}
+
+
+def patch_conditions(kind, solver="kratos 10") -> dict:
     """The controls a solver offers on a boundary patch and its normal
     convention."""
     table = {
@@ -45,8 +53,14 @@ def patch_conditions(kind, solver="calculix") -> list:
     }
     if kind not in table:
         raise ValueError("kind is inlet, outlet, wall or symmetry")
+    missing = [c for c in table[kind] if c in UNAVAILABLE.get(solver, ())]
     normal = "positive flux enters the domain"
-    return dict(controls=table[kind], normal=normal, solver=solver)
+    return dict(
+        controls=[c for c in table[kind] if c not in missing],
+        hidden=missing,
+        normal=normal,
+        solver=solver,
+    )
 
 
 def temperature(value, unit: str, *, difference: bool = False) -> float:
