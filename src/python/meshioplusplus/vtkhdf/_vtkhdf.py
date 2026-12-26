@@ -49,7 +49,7 @@ ROOT = "VTKHDF"
 #: The newest minor version this code knows about. A newer file is read with a
 #: warning (the spec's own rule is that minors add things older readers may
 #: ignore); a different *major* is refused.
-KNOWN_MINOR = 8
+KNOWN_MINOR = 10
 
 #: The group attribute the provenance block rides in (the ``zarr`` shape).
 PROVENANCE_ATTR = "meshioplusplus:provenance"
@@ -265,15 +265,27 @@ def _polyhedron_run(a, b, poly, raw, blocks, cell_data, perm, at):
             "PolyhedronOffsets datasets"
         )
     face_conn, face_end, to_faces, poly_end = poly
+    n_faces_total = int(face_end.size)
     cells, counts = [], []
     for c in range(a, b):
         ps = int(poly_end[c - 1]) if c > 0 else 0
         pe = int(poly_end[c])
         faces = []
-        for f in to_faces[ps:pe]:
-            f = int(f)
+        for raw_f in to_faces[ps:pe]:
+            raw_f = int(raw_f)
+            rev = raw_f < 0
+            f = -(raw_f + 1) if rev else raw_f
+            if f < 0 or f >= n_faces_total:
+                raise ReadError(
+                    f"meshio++: vtkhdf: polyhedron cell {c} references out-of-range "
+                    f"face id {raw_f} (has {n_faces_total} faces)"
+                )
             fs = int(face_end[f - 1]) if f > 0 else 0
-            faces.append(np.array(face_conn[fs : int(face_end[f])], dtype=int))
+            fe = int(face_end[f])
+            nodes = np.array(face_conn[fs:fe], dtype=int)
+            if rev:
+                nodes = nodes[::-1].copy()
+            faces.append(nodes)
         cells.append(faces)
         counts.append(
             int(np.unique(np.concatenate(faces)).size) if faces and pe > ps else 0
@@ -401,9 +413,28 @@ def _gather_faces(g, steps, k, part0, first, cnt, pt_starts, ncells, c0):
     face_end = _join_offsets(
         g["FaceOffsets"][f0 + lo : f0 + lo + int(nfaces.sum()) + cnt], nfaces, nfconn
     )
-    to_faces = np.asarray(
+    to_faces_raw = np.asarray(
         g["PolyhedronToFaces"][pf0 : pf0 + int(npf.sum())], dtype=np.int64
-    ) + np.repeat(_starts(nfaces), npf)
+    )
+    fstarts = _starts(nfaces)
+    to_faces = np.empty_like(to_faces_raw)
+    pos = 0
+    for j in range(len(npf)):
+        count = int(npf[j])
+        nf = int(nfaces[j])
+        fstart = int(fstarts[j])
+        chunk = to_faces_raw[pos : pos + count]
+        rev = chunk < 0
+        decoded = np.where(rev, -(chunk + 1), chunk)
+        bad = (decoded < 0) | (decoded >= nf)
+        if np.any(bad):
+            bad_id = int(chunk[np.flatnonzero(bad)[0]])
+            raise ReadError(
+                f"meshio++: vtkhdf: piece {lo + j} PolyhedronToFaces id {bad_id} "
+                f"is out of range for {nf} faces"
+            )
+        to_faces[pos : pos + count] = np.where(rev, chunk - fstart, chunk + fstart)
+        pos += count
     poly_end = _join_offsets(
         g["PolyhedronOffsets"][c0 + lo : c0 + lo + int(ncells.sum()) + cnt], ncells, npf
     )

@@ -2264,10 +2264,12 @@ jobs:
       matrix:
         # Set repository variable SKIP_MACOS=true to exclude macos-latest during outages.
         os: ${{ fromJSON(vars.SKIP_MACOS == 'true' && '["ubuntu-24.04","windows-latest"]' || '["ubuntu-24.04","macos-latest","windows-latest"]') }}
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         include:
           - os: ubuntu-24.04
             python-version: "3.14t"
+          - os: ubuntu-24.04
+            python-version: "3.15t"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

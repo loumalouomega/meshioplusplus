@@ -243,3 +243,26 @@ def test_ids_agree_between_engines(tmp_path):
     twin = _nastran.read(str(path))
     assert native.points_id.tolist() == twin.points_id.tolist() == [10, 20, 30, 40]
     assert [a.tolist() for a in native.cells_id] == [a.tolist() for a in twin.cells_id]
+
+
+@pytest.mark.parametrize("point_format", ["free", "fixed-large", "fixed-small"])
+@pytest.mark.parametrize("writer", ["public", "python"])
+def test_point_formats_extreme_coordinates(tmp_path, point_format, writer):
+    # Roadmap 1.3: negative full-mantissa values, tiny and huge coordinates must
+    # fit each field width without raising AssertionError.
+    pts = np.array(
+        [
+            [-0.123456789012345, 3.1415926535897932, 0.0],
+            [-1.23456789012345e-100, 1.23456789012345e100, -1.0e-10],
+            [1.0e308, -1.0e-308, 123456789.0],
+        ],
+        dtype=np.float64,
+    )
+    mesh = meshioplusplus.Mesh(pts, [("triangle", np.array([[0, 1, 2]]))])
+    path = tmp_path / f"extreme_{point_format}_{writer}.bdf"
+    write_fn = meshioplusplus.nastran.write if writer == "public" else py_nastran.write
+    write_fn(str(path), mesh, point_format=point_format)
+    back = py_nastran.read(str(path))
+    rtol = 0.5 if point_format == "fixed-small" else 1e-8
+    assert back.points.shape == pts.shape
+    np.testing.assert_allclose(back.points, pts, rtol=rtol, atol=0.0)

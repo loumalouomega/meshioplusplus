@@ -7,7 +7,7 @@ name = "meshioplusplus-netgen"
 version = "23.0.0"
 description = "Netgen tetrahedral mesher for meshio++: the Netgen backend of tetrahedralize"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT AND LGPL-2.1-only"
 license-files = ["LICENSE", "COPYING*", "RELINKING.md"]
 dependencies = ["meshioplusplus==23.0.0"]

@@ -7,7 +7,7 @@ name = "meshioplusplus-openvdb"
 version = "23.0.0"
 description = "OpenVDB (.vdb) sparse-volume reader and writer for meshio++"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT AND Apache-2.0"
 license-files = ["LICENSE"]
 dependencies = ["meshioplusplus==23.0.0"]

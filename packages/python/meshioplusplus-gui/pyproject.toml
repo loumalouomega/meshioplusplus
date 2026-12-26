@@ -7,7 +7,7 @@ name = "meshioplusplus-gui"
 version = "23.0.0"
 description = "Desktop GUI for meshio++: a Qt shell with a VTK viewport and an IPython console"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT"
 dependencies = [
   "meshioplusplus==23.0.0",

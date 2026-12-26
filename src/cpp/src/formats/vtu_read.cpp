@@ -47,6 +47,7 @@
 #include "../detail/vtu_decode.hpp"
 #include "../detail/vtk_xml_read.hpp"
 #include "../detail/vtk_hex_order.hpp"
+#include "../detail/vtk_polyhedron.hpp"
 
 namespace meshioplusplus {
 
@@ -625,6 +626,8 @@ Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
         const std::size_t num_cells =
             static_cast<std::size_t>(piece.attribute("NumberOfCells").as_ullong());
         std::vector<std::int64_t> p_conn, p_offsets, p_types, p_faces, p_face_offsets;
+        std::vector<std::int64_t> p_face_conn, p_face_offs4, p_to_faces, p_poly_offs;
+        bool has_four_array = false;
         for (pugi::xml_node child : piece.children()) {
             std::string tag = child.name();
             if (tag == "Points") {
@@ -640,7 +643,9 @@ Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
                     int nc = 0;
                     std::string name = da.attribute("Name").as_string();
                     if (name != "connectivity" && name != "offsets" && name != "types" &&
-                        name != "faces" && name != "faceoffsets")
+                        name != "faces" && name != "faceoffsets" &&
+                        name != "face_connectivity" && name != "face_offsets" &&
+                        name != "polyhedron_to_faces" && name != "polyhedron_offsets")
                         continue;
                     NDArray arr = vtu_read_data_array(da, ctx, nc);
                     if (name == "connectivity")
@@ -651,8 +656,21 @@ Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
                         p_types = vtu_to_int64(arr);
                     else if (name == "faces")
                         p_faces = vtu_to_int64(arr);
-                    else
+                    else if (name == "faceoffsets")
                         p_face_offsets = vtu_to_int64(arr);
+                    else if (name == "face_connectivity") {
+                        p_face_conn = vtu_to_int64(arr);
+                        has_four_array = true;
+                    } else if (name == "face_offsets") {
+                        p_face_offs4 = vtu_to_int64(arr);
+                        has_four_array = true;
+                    } else if (name == "polyhedron_to_faces") {
+                        p_to_faces = vtu_to_int64(arr);
+                        has_four_array = true;
+                    } else {
+                        p_poly_offs = vtu_to_int64(arr);
+                        has_four_array = true;
+                    }
                 }
             } else if (tag == "PointData" || tag == "CellData") {
                 if (!want_data)
@@ -681,6 +699,23 @@ Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
         }
         if (many && (p_offsets.size() != num_cells || p_types.size() != num_cells))
             throw ReadError("VTU: piece " + std::to_string(k) + " has inconsistent cells");
+        const bool piece_has_poly =
+            std::find(p_types.begin(), p_types.end(), std::int64_t{42}) != p_types.end();
+        if (piece_has_poly) {
+            const auto ver = detail::vtk_parse_version_pair(
+                h.mGrid.parent().attribute("version").as_string());
+            if (ver && ver->first == 2 && ver->second > detail::kVtkXmlKnownMinor) {
+                throw ReadError("VTU: polyhedral file declares VTK XML version " +
+                                std::to_string(ver->first) + "." + std::to_string(ver->second) +
+                                ", newer than 2." + std::to_string(detail::kVtkXmlKnownMinor) +
+                                " this reader knows");
+            }
+        }
+        if (has_four_array && p_faces.empty() && p_face_offsets.empty()) {
+            detail::vtk_four_array_to_legacy_faces(p_face_conn, p_face_offs4, p_to_faces,
+                                                   p_poly_offs, p_types, p_faces, p_face_offsets,
+                                                   "VTU");
+        }
         // One stream across pieces: node ids shift by the points before the
         // piece, offsets by the connectivity before it, face offsets by the
         // face stream before it (-1 marks a cell that is not a polyhedron).

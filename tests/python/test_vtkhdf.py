@@ -1394,3 +1394,140 @@ def test_vtk_amr_reads_as_vtk_reads_it(tmp_path, read):
     blanked = np.concatenate(mesh.cell_data["vtkhdf:amr:blanked"]).astype(bool)
     np.testing.assert_array_equal(blanked, hidden)
     assert hidden.any()
+
+
+def _write_two_cube_vtkhdf(path, shared=True, bad_piece1_id=None, two_pieces=False):
+    import h5py
+
+    pts = np.array(
+        [
+            [0.0, 0.0, 0.0],  # 0
+            [1.0, 0.0, 0.0],  # 1
+            [1.0, 1.0, 0.0],  # 2
+            [0.0, 1.0, 0.0],  # 3
+            [0.0, 0.0, 1.0],  # 4
+            [1.0, 0.0, 1.0],  # 5
+            [1.0, 1.0, 1.0],  # 6
+            [0.0, 1.0, 1.0],  # 7
+            [2.0, 0.0, 0.0],  # 8
+            [2.0, 1.0, 0.0],  # 9
+            [2.0, 0.0, 1.0],  # 10
+            [2.0, 1.0, 1.0],  # 11
+        ],
+        dtype=np.float64,
+    )
+    # Faces of cube 0 (outward normals)
+    c0_faces = [
+        [0, 3, 2, 1],  # 0: z=0
+        [4, 5, 6, 7],  # 1: z=1
+        [0, 1, 5, 4],  # 2: y=0
+        [2, 3, 7, 6],  # 3: y=1
+        [0, 4, 7, 3],  # 4: x=0
+        [1, 2, 6, 5],  # 5: x=1 (shared)
+    ]
+    # Faces of cube 1 (outward normals, without/with shared x=1)
+    c1_other = [
+        [1, 2, 9, 8],  # z=0
+        [5, 10, 11, 6],  # z=1
+        [1, 8, 10, 5],  # y=0
+        [2, 6, 11, 9],  # y=1
+        [8, 9, 11, 10],  # x=2
+    ]
+    c1_shared_rev = [1, 5, 6, 2]
+    with h5py.File(path, "w") as f:
+        g = f.create_group("VTKHDF")
+        g.attrs["Version"] = np.array([2, 9 if shared else 8], dtype=np.int64)
+        g.attrs["Type"] = np.bytes_(b"UnstructuredGrid")
+        if two_pieces:
+            p0_pts = pts[:8]
+            p1_pts = pts[:8]
+            g.create_dataset("NumberOfPoints", data=np.array([8, 8], dtype=np.int64))
+            g.create_dataset("Points", data=np.vstack([p0_pts, p1_pts]))
+            g.create_dataset("NumberOfCells", data=np.array([1, 1], dtype=np.int64))
+            g.create_dataset("Types", data=np.array([42, 42], dtype=np.uint8))
+            g.create_dataset(
+                "NumberOfConnectivityIds", data=np.array([8, 8], dtype=np.int64)
+            )
+            g.create_dataset(
+                "Connectivity", data=np.tile(np.arange(8, dtype=np.int64), 2)
+            )
+            g.create_dataset("Offsets", data=np.array([0, 8, 0, 8], dtype=np.int64))
+            f_conn = np.concatenate(c0_faces + c0_faces).astype(np.int64)
+            f_offs = np.array([0, 4, 8, 12, 16, 20, 24] * 2, dtype=np.int64)
+            g.create_dataset("NumberOfFaces", data=np.array([6, 6], dtype=np.int64))
+            g.create_dataset(
+                "NumberOfFaceConnectivityIds", data=np.array([24, 24], dtype=np.int64)
+            )
+            g.create_dataset("FaceConnectivity", data=f_conn)
+            g.create_dataset("FaceOffsets", data=f_offs)
+            p1_to_faces = [
+                0,
+                1,
+                2,
+                3,
+                4,
+                bad_piece1_id if bad_piece1_id is not None else 5,
+            ]
+            to_faces = np.array([0, 1, 2, 3, 4, 5] + p1_to_faces, dtype=np.int64)
+            g.create_dataset(
+                "NumberOfPolyhedronToFaceIds", data=np.array([6, 6], dtype=np.int64)
+            )
+            g.create_dataset("PolyhedronToFaces", data=to_faces)
+            g.create_dataset(
+                "PolyhedronOffsets", data=np.array([0, 6, 0, 6], dtype=np.int64)
+            )
+            return
+
+        if shared:
+            faces = c0_faces + c1_other
+            to_faces = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, -6]
+        else:
+            faces = c0_faces + c1_other + [c1_shared_rev]
+            to_faces = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        g.create_dataset("NumberOfPoints", data=np.array([len(pts)], dtype=np.int64))
+        g.create_dataset("Points", data=pts)
+        g.create_dataset("NumberOfCells", data=np.array([2], dtype=np.int64))
+        g.create_dataset("Types", data=np.array([42, 42], dtype=np.uint8))
+        conn = np.array(
+            [0, 1, 2, 3, 4, 5, 6, 7, 1, 2, 5, 6, 8, 9, 10, 11], dtype=np.int64
+        )
+        g.create_dataset(
+            "NumberOfConnectivityIds", data=np.array([len(conn)], dtype=np.int64)
+        )
+        g.create_dataset("Connectivity", data=conn)
+        g.create_dataset("Offsets", data=np.array([0, 8, 16], dtype=np.int64))
+        f_conn = np.concatenate(faces).astype(np.int64)
+        f_offs = np.array([4 * i for i in range(len(faces) + 1)], dtype=np.int64)
+        g.create_dataset("NumberOfFaces", data=np.array([len(faces)], dtype=np.int64))
+        g.create_dataset(
+            "NumberOfFaceConnectivityIds", data=np.array([len(f_conn)], dtype=np.int64)
+        )
+        g.create_dataset("FaceConnectivity", data=f_conn)
+        g.create_dataset("FaceOffsets", data=f_offs)
+        g.create_dataset(
+            "NumberOfPolyhedronToFaceIds",
+            data=np.array([len(to_faces)], dtype=np.int64),
+        )
+        g.create_dataset("PolyhedronToFaces", data=np.array(to_faces, dtype=np.int64))
+        g.create_dataset("PolyhedronOffsets", data=np.array([0, 6, 12], dtype=np.int64))
+
+
+def test_polyhedron_shared_face_2_9(tmp_path, read):
+    shared_path = tmp_path / "shared_2_9.vtkhdf"
+    dup_path = tmp_path / "dup_2_8.vtkhdf"
+    _write_two_cube_vtkhdf(shared_path, shared=True)
+    _write_two_cube_vtkhdf(dup_path, shared=False)
+    m_shared = read(shared_path)
+    m_dup = read(dup_path)
+    assert len(m_shared.cells) == 1 and m_shared.cells[0].type == "polyhedron8"
+    assert len(m_shared.cells[0].data) == 2
+    assert m_shared.cells[0].data == m_dup.cells[0].data
+    # Verify cell 1's reversed shared face matches cube 0's face reversed
+    assert m_shared.cells[0].data[1][-1] == m_shared.cells[0].data[0][-1][::-1]
+
+
+def test_polyhedron_face_id_out_of_range_two_pieces(tmp_path, read):
+    bad_path = tmp_path / "bad_two_pieces.vtkhdf"
+    _write_two_cube_vtkhdf(bad_path, shared=True, bad_piece1_id=-7, two_pieces=True)
+    with pytest.raises(meshioplusplus.ReadError, match="out of range"):
+        read(bad_path)

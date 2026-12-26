@@ -696,7 +696,12 @@ def write(filename, mesh, point_format="fixed-large", cell_format="fixed-small")
 
 
 def _float_rstrip(x, n=8):
-    return f"{x:f}".rstrip("0")[:n]
+    if x == 0.0:
+        return "0."
+    prefix = f"{x:f}".rstrip("0")[:n]
+    if "." not in prefix or prefix in ("0.", "-0.") or float(prefix) == 0.0:
+        return _float_to_nastran_string(x, length=n)
+    return prefix
 
 
 def _float_to_nastran_string(value, length=16):
@@ -721,11 +726,15 @@ def _float_to_nastran_string(value, length=16):
         -0.1234 --> "-1.234E-1"
         3.1415926535897932 --> "3.14159265359E+0"
     """
-    out = np.format_float_scientific(value, exp_digits=1, precision=11).replace(
+    for precision in range(max(length - 5, 0), -1, -1):
+        out = np.format_float_scientific(
+            value, exp_digits=1, precision=precision
+        ).replace("e", "E")
+        if len(out) <= length:
+            return out
+    return np.format_float_scientific(value, exp_digits=1, precision=0).replace(
         "e", "E"
     )
-    assert len(out) <= 16
-    return out
     # The following is the manual float conversion. Keep it around for a while in case
     # we still need it.
 

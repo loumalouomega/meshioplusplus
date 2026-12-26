@@ -73,12 +73,9 @@ if sys.platform != "win32":
             for f in sorted(os.listdir(lib_dir))
             if f.startswith("libmeshioplusplus_core") and f.endswith(".so")
         )
-        exported = subprocess.run(
-            ["nm", "-D", "--defined-only", core_lib],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
+        from wheel_elf_check import check_no_static_libstdcxx
+
+        exported = check_no_static_libstdcxx(core_lib)
         leaked = sorted(
             {
                 line.split()[-1]
@@ -89,31 +86,6 @@ if sys.platform != "win32":
             }
         )
         assert not leaked, f"the core exports its dependencies' symbols: {leaked[:10]}"
-
-        # The Linux split wheel must link libstdc++.so.6 dynamically rather than
-        # exporting a static libstdc++ copy, whose STB_GNU_UNIQUE locale facet
-        # IDs collide with the system libstdc++.so.6 loaded by NumPy (#306).
-        leaked_facets = sorted(
-            {
-                line.split()[-1]
-                for line in exported.splitlines()
-                if re.match(r"_Z(?:GV)?NSt.*2idE$", line.split()[-1])
-            }
-        )
-        assert not leaked_facets, (
-            "the core exports libstdc++ locale facet IDs (static libstdc++ leak, "
-            f"#306): {leaked_facets[:10]}"
-        )
-        if shutil.which("readelf"):
-            dynamic = subprocess.run(
-                ["readelf", "-d", core_lib],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout
-            assert (
-                "libstdc++.so.6" in dynamic
-            ), "the Linux shared core must dynamically link libstdc++.so.6 (#306)"
 
     # h5py (its own HDF5) and the native core (the static one) in one process, on
     # the same file: each reads what the other wrote. STRICT_CORE makes a fallback

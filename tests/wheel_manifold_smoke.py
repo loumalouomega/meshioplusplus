@@ -32,3 +32,7 @@ print("Manifold wheel smoke OK:", vol)
 
 _files = {str(f) for f in metadata.files("meshioplusplus-manifold")}
 assert any(f.endswith("LICENSE-MANIFOLD") for f in _files), sorted(_files)
+
+from wheel_elf_check import check_dist_elfs  # noqa: E402
+
+check_dist_elfs("meshioplusplus-manifold")

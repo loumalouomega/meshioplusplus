@@ -7,7 +7,7 @@ name = "meshioplusplus-manifold"
 version = "23.0.0"
 description = "Manifold surface booleans for meshio++: mesh_boolean's union, difference and intersection"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT AND Apache-2.0"
 license-files = ["LICENSE", "LICENSE-MANIFOLD"]
 dependencies = ["meshioplusplus==23.0.0"]

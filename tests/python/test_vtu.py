@@ -695,3 +695,67 @@ def test_points_only_vtu_reads_back_without_cells(tmp_path):
     np.testing.assert_array_equal(back.points, pts)
     assert back.cells == []
     assert back.cell_data == {}
+
+
+def _four_array_two_cubes_vtu(version="2.5"):
+    return f"""<?xml version="1.0"?>
+<VTKFile type="UnstructuredGrid" version="{version}" byte_order="LittleEndian">
+  <UnstructuredGrid>
+    <Piece NumberOfPoints="12" NumberOfCells="2">
+      <Points>
+        <DataArray type="Float64" NumberOfComponents="3" format="ascii">
+          0 0 0 1 0 0 1 1 0 0 1 0
+          0 0 1 1 0 1 1 1 1 0 1 1
+          2 0 0 2 1 0 2 0 1 2 1 1
+        </DataArray>
+      </Points>
+      <Cells>
+        <DataArray type="Int64" Name="connectivity" format="ascii">
+          0 1 2 3 4 5 6 7 1 2 5 6 8 9 10 11
+        </DataArray>
+        <DataArray type="Int64" Name="offsets" format="ascii">8 16</DataArray>
+        <DataArray type="UInt8" Name="types" format="ascii">42 42</DataArray>
+        <DataArray type="Int64" Name="face_connectivity" format="ascii">
+          0 3 2 1  4 5 6 7  0 1 5 4  2 3 7 6  0 4 7 3  1 2 6 5
+          1 2 9 8  5 10 11 6  1 8 10 5  2 6 11 9  8 9 11 10
+        </DataArray>
+        <DataArray type="Int64" Name="face_offsets" format="ascii">
+          0 4 8 12 16 20 24 28 32 36 40 44
+        </DataArray>
+        <DataArray type="Int64" Name="polyhedron_to_faces" format="ascii">
+          0 1 2 3 4 5  6 7 8 9 10 -6
+        </DataArray>
+        <DataArray type="Int64" Name="polyhedron_offsets" format="ascii">
+          0 6 12
+        </DataArray>
+      </Cells>
+    </Piece>
+  </UnstructuredGrid>
+</VTKFile>
+"""
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+def test_vtu_four_array_polyhedron_shared_faces(tmp_path, engine):
+    from meshioplusplus import _core
+    from meshioplusplus.vtu import _vtu
+
+    path = tmp_path / "shared_2_5.vtu"
+    path.write_text(_four_array_two_cubes_vtu("2.5"))
+    reader = _core.vtu_read if engine == "core" else _vtu.read
+    m = reader(str(path))
+    assert len(m.cells) == 1 and m.cells[0].type == "polyhedron8"
+    assert len(m.cells[0].data) == 2
+    assert m.cells[0].data[1][-1] == m.cells[0].data[0][-1][::-1]
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+def test_vtu_polyhedron_newer_minor_refused(tmp_path, engine):
+    from meshioplusplus import _core
+    from meshioplusplus.vtu import _vtu
+
+    path = tmp_path / "poly_2_6.vtu"
+    path.write_text(_four_array_two_cubes_vtu("2.6"))
+    reader = _core.vtu_read if engine == "core" else _vtu.read
+    with pytest.raises(meshioplusplus.ReadError, match="2.6"):
+        reader(str(path))
