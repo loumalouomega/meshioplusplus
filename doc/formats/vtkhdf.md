@@ -66,9 +66,9 @@ A transient file is best written through the [time-series writers](../vtkhdf_tim
 
 ## Versions
 
-The version written is the **oldest that covers the content**, never a fixed maximum: `2.0` for a plain mesh (the version that added time), `2.1` for a composite, `2.5` once a polyhedron is present. Pin one with `version=(major, minor)`; a version too old for the content is a `WriteError` naming the feature (`polyhedral cells needs VTKHDF 2.5 or newer`). VTK master documents `2.8`, and this build knows minors up to 8.
+The version written is the **oldest that covers the content**, never a fixed maximum: `2.0` for a plain mesh (the version that added time), `2.1` for a composite, `2.5` once a polyhedron is present. Pin one with `version=(major, minor)`; a version too old for the content is a `WriteError` naming the feature (`polyhedral cells needs VTKHDF 2.5 or newer`). VTK master documents `2.10` (with `2.9` adding negative `PolyhedronToFaces` ids `-(n+1)` for reversed shared faces), and this build knows minors up to 10.
 
-The reader accepts major versions 1 and 2 and **dispatches on features, not on the declared minor**: if `FaceConnectivity` exists it decodes polyhedra whatever `Version` claims, and if `Steps` exists it honours it. Files in the wild declare sloppy versions, so the minor only produces a good message — a newer minor than 8 is read with a warning, a different major is refused.
+The reader accepts major versions 1 and 2 and **dispatches on features, not on the declared minor**: if `FaceConnectivity` exists it decodes polyhedra whatever `Version` claims, and if `Steps` exists it honours it. Files in the wild declare sloppy versions, so the minor only produces a good message — a newer minor than 10 is read with a warning, a different major is refused.
 
 ## Partitions
 

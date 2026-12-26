@@ -1,16 +1,16 @@
 [build-system]
-requires = ["scikit-build-core>=0.11", "pybind11>=2.11", "meshioplusplus==23.0.0"]
+requires = ["scikit-build-core>=0.11", "pybind11>=2.11", "meshioplusplus==23.1.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
 name = "meshioplusplus-netgen"
-version = "23.0.0"
+version = "23.1.0"
 description = "Netgen tetrahedral mesher for meshio++: the Netgen backend of tetrahedralize"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT AND LGPL-2.1-only"
 license-files = ["LICENSE", "COPYING*", "RELINKING.md"]
-dependencies = ["meshioplusplus==23.0.0"]
+dependencies = ["meshioplusplus==23.1.0"]
 
 [project.entry-points."meshioplusplus.plugins"]
 netgen = "meshioplusplus_netgen"

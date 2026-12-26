@@ -9,6 +9,14 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 "Version bumps" section of `AGENTS.md`.
 
 
+## v23.1.0 (2026-12-26)
+
+- **Breaking:** The minimum supported Python version is raised from 3.10 to 3.11 (`requires-python = ">=3.11"` across the root and add-on/GUI packages), following Python 3.10 end of life (PEP 619). Wheels add `cp315` (and `cp315t` for the base package; `cp314t` for the add-ons).
+- **Fixed:** Nastran free-format and fixed-large point formatting (`_float_to_nastran_string`) lowers precision to fit 16 characters on negative and multi-digit-exponent values instead of raising `AssertionError`; `fixed-small` falls back to width-fitted scientific notation for extreme magnitudes (roadmap 1.3).
+- **Fixed:** VTKHDF readers validate `PolyhedronToFaces` ids against each piece's face count before shifting (throwing `ReadError` naming the piece and id) and decode negative shared-face ids `-(n+1)` (VTKHDF 2.9/2.10) with reversed node order in both C++ and Python (roadmap 1.2.1–1.2.2).
+- **Fixed:** VTU and PVTU readers decode the four-array polyhedron layout (`face_connectivity`, `face_offsets`, `polyhedron_to_faces`, `polyhedron_offsets`) for VTK XML 2.3–2.5 including signed shared-face ids, and refuse polyhedral files declaring a newer minor version by name (roadmap 1.2.3).
+- **Added:** Shared ELF libstdc++ linkage guard (`tests/wheel_elf_check.py`) run by the base and all add-on Linux wheel smoke tests, plus a post-build `ubuntu-24.04` verification job in `wheels.yml` testing inline/HDF5 XDMF and HMF reads under `MESHIOPLUSPLUS_STRICT_CORE=1` alone and after `import h5py` / `import vtk` (roadmap 3.34.3).
+
 ## v23.0.0 (2026-12-24)
 
 A major release: the C++ ABI moves from 50 to 51. The mesh generators are improved and extended: Delaunay tetrahedra, a native tetrahedral mesher that keeps the skin, curvature-adapted surface remeshing, dual contouring, better hexahedra, and bounded angles in `remesh_volume` on request. Two notebooks compare them. The Linux Manifold wheel, whose failure had stopped the PyPI release of 22.0.0, is fixed.
