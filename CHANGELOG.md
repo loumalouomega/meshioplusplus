@@ -23,6 +23,7 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Improved:** [`adapt_surface`](doc/adapt_surface.md) takes 28% of the time on the Stanford bunny (14.3 s to 4.0 s, four threads) with the same result. `avoid_intersections=True` refuses an edit whose triangles would cross others, and `num_rejected_by_intersection` counts them (roadmap 23.16).
 - **Improved:** [`isosurface(method="dual")`](doc/isosurface.md) with `gradient` places the crossings from the values and the gradients at both ends of each edge, so the creases and corners of a turned cube are met to rounding (0.017 off before). Vertices of faces that pass through each other are moved until none does; `return_report=True` counts them (roadmap 23.17).
 - **Added:** [`tetrahedralize(resolve_intersections=True)`](doc/tetrahedralize.md) resolves a surface that crosses itself first and reports how far the skin moved. The report counts the flat tetrahedra and those among them that the surface's own triangles force (roadmap 23.15.2, 23.15.3).
+- **Fixed:** the native tetrahedra no longer read outside an array while removing an added point that is already gone (found by the sanitizers on fans of needles; no mesh changes).
 
 ## v23.1.0 (2026-12-26)
 

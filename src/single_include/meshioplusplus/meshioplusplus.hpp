@@ -156377,8 +156377,8 @@ bool TetPlc::FlipAway(Cell C, double Below) {
 // Move a point inside onto the neighbour that leaves the best cells, when they
 // are better than the worst of its own and that one is bad.
 bool TetPlc::Collapse(Vertex P, double Below) {
-    if (!Alive(mVertexCell[static_cast<std::size_t>(P)]) ||
-        SlotOf(mVertexCell[static_cast<std::size_t>(P)], P) < 0)
+    const Cell at = mVertexCell[static_cast<std::size_t>(P)];
+    if (at == kNone || !Alive(at) || SlotOf(at, P) < 0)
         return true;  // collapsed already
     const std::vector<Cell> star = Star(P);
     double best = Worst(star);
