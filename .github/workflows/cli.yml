@@ -525,6 +525,15 @@ jobs:
       - name: Package native GUI artifact (AppImage / DMG / EXE)
         env:
           PLATFORM: ${{ matrix.platform }}
+          # Signing is skipped when the secrets are absent, e.g. in forks.
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
@@ -583,24 +592,63 @@ jobs:
             curl -fsSL -o appimagetool.AppImage \
               "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
             chmod +x appimagetool.AppImage
+            # Update information for AppImageUpdate; appimagetool writes the
+            # .zsync sidecar when zsyncmake is present (roadmap 20.46.2).
+            sudo apt-get install -y --no-install-recommends zsync
+            update="gh-releases-zsync|${GITHUB_REPOSITORY%/*}|${GITHUB_REPOSITORY#*/}|latest|meshioplusplus-gui-*-${PLATFORM}.AppImage.zsync"
             ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool.AppImage \
-              "$appdir" "${base}.AppImage"
+              -u "$update" "$appdir" "${base}.AppImage"
+            test -s "${base}.AppImage.zsync"
             ls -lh "${base}.AppImage"
 
           elif [[ "$RUNNER_OS" == macOS ]]; then
             app="dist/meshioplusplus-gui.app"
             mkdir -p "$app/Contents/Resources/licenses"
             cp -r gui-licenses/* "$app/Contents/Resources/licenses/"
+            if [[ -n "${MACOS_CERT_P12:-}" ]]; then
+              keychain="$RUNNER_TEMP/signing.keychain-db"
+              printf '%s' "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+              security create-keychain -p ci "$keychain"
+              security unlock-keychain -p ci "$keychain"
+              security import "$RUNNER_TEMP/cert.p12" -k "$keychain" \
+                -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+              security set-key-partition-list -S apple-tool:,apple: -s -k ci "$keychain"
+              security list-keychains -d user -s "$keychain" login.keychain-db
+              rm "$RUNNER_TEMP/cert.p12"
+              codesign --force --deep --timestamp --options runtime \
+                --sign "$MACOS_SIGN_IDENTITY" "$app"
+              codesign --verify --deep --strict "$app"
+            else
+              echo "::warning::no macOS signing certificate: the .app is unsigned"
+            fi
             rm -rf dmg-root
             mkdir -p dmg-root
             cp -R "$app" dmg-root/
             ln -s /Applications dmg-root/Applications
             hdiutil create -volname "meshio++" -srcfolder dmg-root \
               -ov -format UDZO "${base}.dmg"
+            if [[ -n "${MACOS_CERT_P12:-}" ]]; then
+              codesign --timestamp --sign "$MACOS_SIGN_IDENTITY" "${base}.dmg"
+              xcrun notarytool submit "${base}.dmg" --wait \
+                --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+                --password "$APPLE_APP_PASSWORD"
+              xcrun stapler staple "${base}.dmg"
+              spctl --assess --type open --context context:primary-signature -v "${base}.dmg"
+            fi
             ls -lh "${base}.dmg"
 
           else
             cp dist/meshioplusplus-gui.exe "${base}.exe"
+            if [[ -n "${WINDOWS_CERT_PFX:-}" ]]; then
+              printf '%s' "$WINDOWS_CERT_PFX" | base64 --decode > cert.pfx
+              signtool="$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin"/*/x64/signtool.exe | tail -1)"
+              MSYS2_ARG_CONV_EXCL='*' "$signtool" sign /fd SHA256 /td SHA256 \
+                /tr http://timestamp.digicert.com /f cert.pfx /p "$WINDOWS_CERT_PASSWORD" "${base}.exe"
+              rm cert.pfx
+              MSYS2_ARG_CONV_EXCL='*' "$signtool" verify /pa "${base}.exe"
+            else
+              echo "::warning::no Windows signing certificate: the .exe is unsigned"
+            fi
             ls -lh "${base}.exe"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -610,6 +658,7 @@ jobs:
             meshioplusplus-gui-*-${{ matrix.platform }}.AppImage
             meshioplusplus-gui-*-${{ matrix.platform }}.dmg
             meshioplusplus-gui-*-${{ matrix.platform }}.exe
+            meshioplusplus-gui-*-${{ matrix.platform }}.AppImage.zsync
           if-no-files-found: error
           compression-level: 0
 
@@ -646,7 +695,7 @@ jobs:
           import sys
 
           root = Path(os.environ["RUNNER_TEMP"])
-          artifact, = (root / "download").iterdir()
+          artifact, = [p for p in (root / "download").iterdir() if p.suffix != ".zsync"]
           target = root / "Desktop package test"
           target.mkdir(parents=True, exist_ok=True)
           work = root / "Fresh study"
@@ -798,6 +847,10 @@ jobs:
           for pat in "${optional[@]}"; do
             compgen -G "dist-cli/${pat}" >/dev/null || echo "::warning::macOS release asset unavailable: ${pat}"
           done
+      - name: Generate winget and Homebrew manifests (roadmap 20.46.2)
+        run: |
+          python3 tools/gen_gui_manifests.py --version "${GITHUB_REF_NAME#v}" \
+            --repository "$GITHUB_REPOSITORY" --assets dist-cli --out dist-cli
       - name: Generate CycloneDX SBOM for CLI archives (roadmap 3.14.6)
         run: python3 tools/gen_sbom.py --artifact cli --out dist-cli/meshioplusplus-cli.cdx.json
       - name: Attest build provenance for CLI and GUI packages (roadmap 3.14.5)

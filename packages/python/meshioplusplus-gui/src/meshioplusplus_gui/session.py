@@ -445,6 +445,21 @@ class Session(
         mesh = mio.read(path, **read_kwargs)
         return self.add(mesh, name or Path(path).stem, source=str(path))
 
+    def open_progressively(
+        self, path: str, name: Optional[str] = None, arrays=None, **read_kwargs
+    ):
+        """Show the geometry first, then read the fields (``arrays`` narrows
+        them). Returns a generator of documents: geometry only, then complete.
+        Formats without selective reads deliver the full mesh at once."""
+        first = mio.read(path, points_only=True, **read_kwargs)
+        doc = self.add(first, name or Path(path).stem, source=str(path))
+        yield doc
+        if arrays is None or arrays:
+            full = mio.read(path, arrays=arrays, **read_kwargs)
+            doc.mesh = doc.saved = full
+            self._emit("changed", doc.name)
+            yield doc
+
     def save(self, path: str, document: Optional[str] = None, **write_kwargs) -> None:
         """Write a document with :func:`meshioplusplus.write`."""
         doc = self._require(document)

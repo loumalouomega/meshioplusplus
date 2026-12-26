@@ -194,6 +194,12 @@ class StepCache:
         return "not cached"
 
 
+def _writes(code: str) -> bool:
+    """Whether a command has an effect outside the mesh, which a cache hit
+    would silently skip."""
+    return re.search(r"\b(write|save|export)\w*\(", code) is not None
+
+
 def run(
     workflow,
     fixtures,
@@ -239,7 +245,7 @@ def run(
                 key = cache.key(code, mesh_digest(doc.mesh), version)
                 hit = cache.get(key)
                 try:
-                    if hit is not None:
+                    if hit is not None and not _writes(code):
                         session.namespace["mesh"] = hit
                         session.adopt_namespace_mesh()
                         info["cached"] += 1
