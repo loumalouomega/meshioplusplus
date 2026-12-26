@@ -84,3 +84,19 @@ def test_record_once_replay_on_ten_fixtures(tmp_path):
     out.unlink()
     wf.run(export_flow(False), [0], Session, load, cache=cache)
     assert out.exists()  # an export is never skipped by the cache
+
+
+def test_recipe_checks_expected_outputs(tmp_path):
+
+    path = tmp_path / "a.vtu"
+    mio.box(dims=(1, 1, 1)).write(path)
+    session = Session()
+    session.add(mio.read(path), "input")
+    digest = wf.result_digest(session.document().mesh)
+    flow = wf.Workflow([], {})
+    code, desktop = wf.recipe(flow, [path], expected={path: digest})
+    exec(code, {})
+    bad, _ = wf.recipe(flow, [path], expected={path: "0"})
+    with pytest.raises(AssertionError):
+        exec(bad, {})
+    assert desktop == []

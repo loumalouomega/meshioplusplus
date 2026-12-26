@@ -275,9 +275,10 @@ def run(
     return report
 
 
-def recipe(workflow, fixtures, bindings=None):
+def recipe(workflow, fixtures, bindings=None, expected=None):
     """A headless script for the supported subset plus the steps that still
-    need the desktop."""
+    need the desktop. ``expected`` maps fixtures to :func:`result_digest`
+    values that the script asserts."""
     values = {**workflow.roles, **(bindings or {})}
     codes = [
         (
@@ -291,8 +292,10 @@ def recipe(workflow, fixtures, bindings=None):
     lines = [
         "import meshioplusplus as mio",
         "from meshioplusplus_gui.session import Session",
+        "from meshioplusplus_gui.workflow import result_digest",
         "",
         f"FIXTURES = {list(map(str, fixtures))!r}",
+        f"EXPECTED = {dict((str(k), v) for k, v in (expected or {}).items())!r}",
         "for path in FIXTURES:",
         "    session = Session()",
         "    session.add(mio.read(path), 'input')",
@@ -305,4 +308,8 @@ def recipe(workflow, fixtures, bindings=None):
             lines.append(f"        exec({code!r}.replace('__PART__', part))")
         else:
             lines.extend("    " + c for c in code.splitlines())
+    lines.append("    if path in EXPECTED:")
+    lines.append(
+        "        assert result_digest(session.document().mesh) == EXPECTED[path], path"
+    )
     return "\n".join(lines) + "\n", desktop
