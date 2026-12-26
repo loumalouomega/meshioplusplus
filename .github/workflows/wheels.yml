@@ -122,7 +122,7 @@ jobs:
           # build THREADS instead - see the manylinux_2_34 comment below.
           # macOS 13.3+ is required for std::format (its floating-point
           # formatting symbols live in the OS libc++ dylib).
-          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
+          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           # macOS: libomp gives Apple clang an OpenMP runtime (libc++ has no PSTL).
@@ -259,7 +259,7 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-occt
         env:
-          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
@@ -356,7 +356,7 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-netgen
         env:
-          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
@@ -457,7 +457,7 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-mmg
         env:
-          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
@@ -545,7 +545,7 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-manifold
         env:
-          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
@@ -668,7 +668,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["311", "312", "313"]
+        python: ["310", "311", "312", "313"]
         platform: ${{ fromJSON(inputs.platform == 'macos-only' && '["macos-x64","macos-arm64"]' || (vars.SKIP_MACOS == 'true' && '["linux-x64","windows-x64"]' || '["linux-x64","windows-x64","macos-x64","macos-arm64"]')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -726,7 +726,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

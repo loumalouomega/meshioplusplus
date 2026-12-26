@@ -10,7 +10,7 @@ The base install requires NumPy and Rich (the CLI's output library). Most text-b
 
 ## Supported Python versions
 
-A CPython minor release is supported until its CPython end of life. Python 3.10 reached end of life on 1 October 2026 (PEP 619), so the minimum supported version is Python 3.11 (`requires-python = ">=3.11"`), with wheels built for 3.11 through 3.15.
+The minimum supported version is Python 3.10 (`requires-python = ">=3.10"`), with wheels built for 3.10 through 3.15. Python 3.10 reached its CPython end of life on 1 October 2026 and is still supported for now: ParaView 5.13 runs it.
 
 Free-threaded CPython wheels (`cp314t`, `cp315t` for the base package; `cp314t` for the add-ons) declare `py::mod_gil_not_used()`, so importing `meshioplusplus` leaves `sys._is_gil_enabled() == False` under `PYTHON_GIL=0`. Importing any third-party extension that does not declare free-threading support (including `h5py` or `netCDF4` wheels without free-threaded builds) turns the GIL back on for the entire process.
 
@@ -94,7 +94,7 @@ Run the test suite with:
 pytest tests/python/
 ```
 
-or via tox (tests against Python 3.11 and 3.14):
+or via tox (tests against Python 3.10 and 3.14):
 
 ```
 tox
