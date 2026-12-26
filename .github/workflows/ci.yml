@@ -2357,6 +2357,21 @@ jobs:
         run: |
           pip install "adios2==2.12.1.1001" || echo "no adios2 wheel: the vtx tests skip"
 
+      # h5py publishes no CPython 3.15 wheel yet and Windows has no system
+      # HDF5, so build it against conda-forge's and bundle the DLLs into the
+      # wheel. Drop this step once h5py ships cp315 wheels.
+      - name: Build h5py from source (Windows, Python 3.15)
+        if: runner.os == 'Windows' && matrix.python-version == '3.15'
+        shell: bash
+        run: |
+          "$CONDA/Scripts/conda.exe" create -y -p "$RUNNER_TEMP/hdf5" -c conda-forge "hdf5=1.14"
+          python -m pip install --upgrade pip
+          pip install delvewheel
+          HDF5_DIR="$RUNNER_TEMP/hdf5/Library" pip wheel --no-deps --no-binary h5py -w "$RUNNER_TEMP/h5py-built" h5py
+          delvewheel repair --add-path "$RUNNER_TEMP/hdf5/Library/bin" -w "$RUNNER_TEMP/h5py-bundled" "$RUNNER_TEMP"/h5py-built/h5py-*.whl
+          pip install "$RUNNER_TEMP"/h5py-bundled/h5py-*.whl
+          python -c "import h5py; print(h5py.version.info)"
+
       - name: Install meshio++ and test deps
         shell: bash
         run: |

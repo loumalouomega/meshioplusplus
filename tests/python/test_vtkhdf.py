@@ -1435,7 +1435,7 @@ def _write_two_cube_vtkhdf(path, shared=True, bad_piece1_id=None, two_pieces=Fal
         [2, 6, 11, 9],  # y=1
         [8, 9, 11, 10],  # x=2
     ]
-    c1_shared_rev = [1, 5, 6, 2]
+    c1_shared_rev = [5, 6, 2, 1]
     with h5py.File(path, "w") as f:
         g = f.create_group("VTKHDF")
         g.attrs["Version"] = np.array([2, 9 if shared else 8], dtype=np.int64)
