@@ -540,8 +540,13 @@ class FlowThermalDock(ToolDock):
             self.status.setText("Preview the mapping first")
             return
         nodes, mapped = self.mapping
-        values = [float(v) for v in mapped["values"]]
-        if self.run("set_patch_values", "inlet_velocity", nodes, values):
+        # Uncovered nodes have no value; they stay NaN in the stored field.
+        covered = [(n, float(v)) for n, v in zip(nodes, mapped["values"]) if np.isfinite(v)]
+        if not covered:
+            self.status.setText("No patch node is covered by the profile")
+            return
+        kept, values = map(list, zip(*covered))
+        if self.run("set_patch_values", "inlet_velocity", kept, values):
             self.status.setText("Stored inlet_velocity on the patch nodes")
 
     def balance(self):
