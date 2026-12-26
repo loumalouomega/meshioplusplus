@@ -69,6 +69,23 @@ class SolverCommands:
     def study_sensitivity(self, table, response: str, names, seed: int = 0) -> dict:
         return ds.analyse(table, response, names, seed=seed)
 
+    def job_save(self, path: str, external=None) -> dict:
+        """Persist the queue for recovery after a restart."""
+        return self.__dict__["_orchestrator"].save(path, external)
+
+    def job_restore(self, stages: str, path: str, confirmed=None) -> dict:
+        """Reload a queue; a running stage resumes only when its external id
+        is listed in ``confirmed``."""
+        run = jr.Orchestrator(stages)
+        lost = run.restore(path, confirm=lambda n, i: i in (confirmed or ()))
+        self.__dict__["_orchestrator"] = run
+        return dict(status=dict(run.status), lost=lost)
+
+    def job_resources(self, estimated, actual) -> dict:
+        from .job_graph import compare_resource_use
+
+        return compare_resource_use(estimated, actual)
+
     # 20.33
     def derived_recipes(self, sources, expressions, rule=None) -> dict:
         recipes = dv.Recipes(sources)

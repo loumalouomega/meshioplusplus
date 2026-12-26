@@ -67,12 +67,58 @@ HEAT = {
     },
 }
 
-#: what each solver release can express: supported, approximate, unavailable
+#: what each solver release can express: supported, approximate, unavailable.
+#: Keys are a plain feature or ``category:name``.
 SOLVERS = {
-    "calculix 2.21": {"convection": "supported", "radiation": "approximate"},
-    "calculix 2.10": {"radiation": "unavailable"},
-    "kratos 10": {"convection": "supported"},
+    "calculix 2.21": {
+        "convection": "supported",
+        "radiation": "approximate",
+        "element:tetra10": "supported",
+        "element:hexahedron8": "supported",
+        "element:wedge15": "supported",
+        "law:linear conduction": "supported",
+        "law:temperature dependent": "supported",
+        "stage:steady": "supported",
+        "stage:transient": "supported",
+        "output:temperature": "supported",
+        "output:heat flux": "supported",
+    },
+    "calculix 2.10": {
+        "radiation": "unavailable",
+        "element:tetra10": "supported",
+        "element:hexahedron8": "supported",
+        "element:wedge15": "approximate",
+        "law:linear conduction": "supported",
+        "stage:steady": "supported",
+        "output:temperature": "supported",
+    },
+    "kratos 10": {
+        "convection": "supported",
+        "element:tetra10": "approximate",
+        "element:hexahedron8": "supported",
+        "law:linear conduction": "supported",
+        "stage:steady": "supported",
+        "stage:transient": "approximate",
+        "output:temperature": "supported",
+    },
 }
+
+#: the rows every matrix shows beside the features a case needs
+CATEGORIES = sorted({k for caps in SOLVERS.values() for k in caps if ":" in k})
+
+
+def matrix(features=(), catalogue=None) -> list:
+    """``(solver, category, name, state)`` rows for element families, laws,
+    stages, outputs and the given features."""
+    catalogue = catalogue or SOLVERS
+    wanted = list(features) + [k for k in CATEGORIES]
+    table = capability_matrix(catalogue, wanted)
+    rows = []
+    for solver, states in table.items():
+        for key, state in states.items():
+            category, _, name = key.rpartition(":")
+            rows.append((solver, category or "feature", name, state))
+    return rows
 
 
 def check_schema(schema) -> list:

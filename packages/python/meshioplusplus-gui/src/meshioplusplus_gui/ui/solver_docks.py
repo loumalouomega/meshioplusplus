@@ -23,6 +23,10 @@ class JobSimulationDock(JsonDock):
             },
         ),
         "Retry stage": ("job_retry", {"name": "transfer"}),
+        "Estimated against actual": (
+            "job_resources",
+            {"estimated": {"solve": {"time": 10}}, "actual": {"solve": {"time": 14}}},
+        ),
         "Edges and carried outputs": (
             "stage_edges",
             {"stages": "mesh: needs\nsolve: needs mesh"},

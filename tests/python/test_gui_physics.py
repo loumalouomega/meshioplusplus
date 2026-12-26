@@ -278,3 +278,24 @@ def test_physics_docks(qtbot):
             if title == "Reverse shell":
                 continue
             assert dock.run_selected() is not None, (title, dock.status.text())
+
+
+def test_matrix_conditions_and_recovery(tmp_path):
+    s = Session()
+    rows = ps.matrix(["convection"])
+    assert {r[1] for r in rows} == {"feature", "element", "law", "stage", "output"}
+    s.add(mio.box(dims=(1, 1, 1), cell_type="tetra"), "b")
+    with pytest.raises(ValueError, match="select"):
+        s.thermal_condition("film", [10, 20], "C")
+    s.select_cells([0, 1])
+    film = s.thermal_condition("film", [10, 20], "C")
+    assert film["value"] == [10.0, pytest.approx(293.15)]
+    plan = s.thermal_condition("ambient schedule", [0, 0, 1, 10], "C")
+    assert plan["value"][1][1] == pytest.approx(283.15)
+    assert len(s.thermal_conditions()) == 2
+    s.job_simulation("a: needs\nb: needs a")
+    s.job_save(str(tmp_path / "q.json"))
+    out = s.job_restore("a: needs\nb: needs a", str(tmp_path / "q.json"))
+    assert out["status"] == {"a": "complete", "b": "complete"}
+    report = s.job_resources({"a": {"time": 10}}, {"a": {"time": 15}})
+    assert report["a"]["time"]["ratio"] == 1.5

@@ -40,7 +40,7 @@ class ProblemSchemaDock(ToolDock):
         self.solver = self.combo("Solver release", tuple(ps.SOLVERS))
         layout.addWidget(self.solver)
         self.matrix = self.table(
-            layout, "Support matrix", ("Solver", "Feature", "State")
+            layout, "Support matrix", ("Solver", "Category", "Name", "State")
         )
         self.previous = self.editor(
             "Current deck", "paste the deck to compare with", 90
@@ -105,11 +105,12 @@ class ProblemSchemaDock(ToolDock):
         self.reasons.setText(
             "\n".join(f"{k}: {v}" for k, v in state["hidden_reasons"].items())
         )
-        rows = []
-        for solver in ps.SOLVERS:
-            report = ps.support(self.schema, values, solver)
-            rows += [(solver, f, s) for f, s in report["matrix"][solver].items()]
-        fill_table(self.matrix, rows)
+        features = [
+            f["feature"]
+            for f in self.schema["fields"]
+            if f["name"] in state["visible"] and "feature" in f
+        ]
+        fill_table(self.matrix, ps.matrix(sorted(set(features))))
         bad = ps.support(self.schema, values, self.solver.currentText())["unsupported"]
         parts = state["errors"] + [f"{b['field']} is {b['state']}" for b in bad]
         self.status.setText("; ".join(parts) or "Ready to export")
@@ -436,7 +437,8 @@ class ConnectionsDesignDock(ToolDock):
         self.released = self.line("Released DOF", "rz")
         self.preload = self.number("Preload", 1000.0, 0.0, 1e12, 2)
         self.stage = self.line("Activation stage", "clamp")
-        for w in (self.released, self.preload, self.stage):
+        self.footprint = self.combo("Footprint", ("hole edge", "washer", "distributed"))
+        for w in (self.released, self.preload, self.stage, self.footprint):
             layout.addWidget(w)
         self.button(layout, "Write deck lines", self.deck)
         self.deck_text = self.editor("Deck lines", "", 110)
@@ -496,6 +498,7 @@ class ConnectionsDesignDock(ToolDock):
                     preload_force=self.preload.value(),
                     stage=self.stage.text(),
                     released=self.released.text().split(),
+                    footprint=self.footprint.currentText(),
                 )
                 for p in self._found["aligned"]
             ]
@@ -556,6 +559,17 @@ class FlowThermalDock(ToolDock):
         self.button(layout, "Store on patch nodes", self.apply)
         self.chart = Plot("Profile and patch nodes", 160)
         layout.addWidget(self.chart)
+        layout = section(self.layout_, "Heat sources and films")
+        self.condition = self.combo(
+            "Condition", ("heat generation", "film", "ambient schedule")
+        )
+        self.value = self.line(
+            "Value", "1000", "a number, or time value pairs for a schedule"
+        )
+        self.unit = self.combo("Temperature unit", ("K", "C", "F"))
+        for w in (self.condition, self.value, self.unit):
+            layout.addWidget(w)
+        self.button(layout, "Add to working selection", self.add_condition)
         layout = section(self.layout_, "Balance")
         self.fluxes = self.editor("Fluxes", "patch value per line", 80)
         self.fluxes.setPlainText("inlet 1\noutlet -1")
@@ -632,6 +646,21 @@ class FlowThermalDock(ToolDock):
         kept, values = map(list, zip(*covered))
         if self.run("set_patch_values", "inlet_velocity", kept, values):
             self.status.setText("Stored inlet_velocity on the patch nodes")
+
+    def add_condition(self):
+        out = self.attempt(
+            "add the condition",
+            lambda: self.session.thermal_condition(
+                self.condition.currentText(),
+                [float(v) for v in self.value.text().split()],
+                self.unit.currentText(),
+            ),
+        )
+        if out is not None:
+            self.status.setText(
+                f"{out['condition']} on {len(out['cells'])} cell(s): {out['value']}"
+            )
+        return out
 
     def balance(self):
         def build():

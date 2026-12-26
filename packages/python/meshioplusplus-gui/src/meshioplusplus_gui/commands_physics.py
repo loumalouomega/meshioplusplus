@@ -144,3 +144,46 @@ class PhysicsCommands:
         field[list(nodes)] = values
         mesh.point_data[name] = field
         self._replace(doc, mesh, label=f"set {name}")
+
+    def thermal_condition(
+        self, kind: str, values, unit: str = "K", document=None
+    ) -> dict:
+        """A heat source, film or ambient schedule on the working selection.
+        Film values are ``coefficient, ambient``; schedules are ``t T`` pairs.
+        Temperatures are converted to kelvin, differences are not offset."""
+        doc = self._require(document)
+        cells = self.working_selection(doc.name)
+        if not cells:
+            raise ValueError("select the cells or faces first")
+        if kind == "heat generation":
+            if len(values) != 1:
+                raise ValueError("give one volumetric power")
+            value = float(values[0])
+        elif kind == "film":
+            if len(values) != 2 or values[0] <= 0:
+                raise ValueError(
+                    "give a positive coefficient and an ambient temperature"
+                )
+            value = [float(values[0]), ft.temperature(values[1], unit)]
+        elif kind == "ambient schedule":
+            if len(values) < 4 or len(values) % 2:
+                raise ValueError("give two or more time value pairs")
+            times = values[0::2]
+            if any(b <= a for a, b in zip(times, times[1:])):
+                raise ValueError("times must rise")
+            value = [
+                [float(t), ft.temperature(v, unit)] for t, v in zip(times, values[1::2])
+            ]
+        else:
+            raise ValueError("unknown condition")
+        record = dict(
+            condition=kind,
+            cells=cells,
+            value=value,
+            unit="K" if kind != "heat generation" else "W/m3",
+        )
+        self.__dict__.setdefault("_thermal_conditions", []).append(record)
+        return record
+
+    def thermal_conditions(self) -> list:
+        return list(self.__dict__.get("_thermal_conditions", []))
