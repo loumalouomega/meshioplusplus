@@ -1023,6 +1023,7 @@ class Session(LayerCommands, ReviewCommands, SketchCommands, DesignCommands):
             features,
             part.base if part else "",
             lambda: self._cancel.is_cancelled,
+            part.marker if part and index is not None else None,
         )
         if not part:
             return self.add(mesh, name)
@@ -1098,10 +1099,133 @@ class Session(LayerCommands, ReviewCommands, SketchCommands, DesignCommands):
         else:
             raise ValueError("Unknown feature action")
         mesh = self._run(
-            solid.build, features, part.base, lambda: self._cancel.is_cancelled
+            solid.build,
+            features,
+            part.base,
+            lambda: self._cancel.is_cancelled,
+            part.marker,
         )
         self._replace(doc, mesh, label=action + " feature")
         return doc
+
+    def _cad_part(self, document=None):
+        from . import solid
+
+        doc = self._require(document)
+        part = solid.model(doc.mesh)
+        if part is None:
+            raise ValueError("Choose an editable CAD model")
+        return doc, part
+
+    def cad_rollback(self, count: Optional[int] = None, document=None):
+        """Build only the first ``count`` features (all of them for ``None``)."""
+        from . import solid
+
+        doc, part = self._cad_part(document)
+        if count is not None and not 1 <= count <= len(part.features):
+            raise ValueError("keep at least the first feature")
+        mesh = self._run(
+            solid.build,
+            part.features,
+            part.base,
+            lambda: self._cancel.is_cancelled,
+            count,
+        )
+        self._replace(doc, mesh, label="history marker")
+        return doc
+
+    def cad_graph(self, document=None) -> list:
+        """Each feature with its parents, children and faces."""
+        from . import solid
+
+        return solid.graph(self._cad_part(document)[1])
+
+    def cad_highlight(self, index: int, document=None) -> list:
+        """Select the faces the feature's surfaces make up."""
+        doc, _ = self._cad_part(document)
+        faces = self.cad_graph(doc.name)[index]["faces"]
+        self.select(faces=faces, document=doc.name)
+        return faces
+
+    def cad_dependents(self, index: int, document=None) -> list:
+        """What deleting a feature would take with it."""
+        from . import solid
+
+        part = self._cad_part(document)[1]
+        return [
+            dict(index=i, tool=part.features[i]["tool"])
+            for i in solid.dependents(part, index)
+        ]
+
+    def cad_delete(self, index: int, cascade: bool = False, document=None):
+        """Delete a feature; dependents go too only when ``cascade`` is set."""
+        from . import solid
+
+        doc, part = self._cad_part(document)
+        deps = solid.dependents(part, index)
+        if deps and not cascade:
+            listed = ", ".join(f"{i + 1} {part.features[i]['tool']}" for i in deps)
+            raise ValueError(f"feature {index + 1} supports {listed}")
+        drop = {index, *deps}
+        features = [f for i, f in enumerate(part.features) if i not in drop]
+        for f in features:
+            if f["tool"] == "PathPattern":
+                old = int(f["parameters"]["source"])
+                f["parameters"] = dict(
+                    f["parameters"], source=old - sum(d < old for d in drop)
+                )
+        mesh = self._run(
+            solid.build, features, part.base, lambda: self._cancel.is_cancelled
+        )
+        self._replace(doc, mesh, label="delete feature")
+        return doc
+
+    def cad_reorder_preview(self, index: int, new_index: int, document=None) -> dict:
+        from . import solid
+
+        ok, why = solid.can_move(self._cad_part(document)[1], index, new_index)
+        return dict(ok=ok, reason=why)
+
+    def cad_move(self, index: int, new_index: int, document=None):
+        """Move a feature, refusing an order that reads a later one."""
+        from . import solid
+
+        doc, part = self._cad_part(document)
+        ok, why = solid.can_move(part, index, new_index)
+        if not ok:
+            raise ValueError(why)
+        features = list(part.features)
+        features.insert(new_index, features.pop(index))
+        mesh = self._run(
+            solid.build,
+            features,
+            part.base,
+            lambda: self._cancel.is_cancelled,
+            part.marker,
+        )
+        self._replace(doc, mesh, label="move feature")
+        return doc
+
+    def cad_reference_candidates(self, index: int, document=None) -> list:
+        """Replacement faces or edges for a feature's references, nearest the
+        place each one was last found."""
+        from . import solid
+
+        part = self._cad_part(document)[1]
+        anchors = part.anchors[index] if index < len(part.anchors) else {}
+        if not anchors:
+            return []
+        upto = solid.build(part.features[:index], part.base)._solid_model.shape
+        return [
+            dict(kind=kind, lost=k, candidates=solid.candidates(upto, anchor, kind)[:5])
+            for (kind, k), anchor in anchors.items()
+        ]
+
+    def cad_extrude_preview(self, document=None, **params) -> dict:
+        """Which way and how far an Extrude would go, without applying it."""
+        from . import solid
+
+        return solid.extrude_preview(self._cad_part(document)[1].shape, params)
 
     def cad_surface(self, document=None):
         """Detach the triangulated boundary for mesh operations."""

@@ -27,9 +27,22 @@ PROFILES = {
 }
 TOOLS = {
     **{name: {**params, **ORIGIN} for name, params in PROFILES.items()},
-    "Hole": dict(diameter=6.0, axis=AXES, **ORIGIN),
+    "Hole": dict(
+        diameter=6.0,
+        axis=AXES,
+        **ORIGIN,
+        end=("through all", "blind", "up to face"),
+        depth=10.0,
+        to_face=0,
+    ),
     "Counterbore": dict(diameter=6.0, bore=10.0, depth=3.0, x=0.0, y=0.0),
-    "Extrude": dict(distance=5.0, face=0),
+    "Extrude": dict(
+        distance=5.0,
+        face=0,
+        end=("blind", "symmetric", "through all", "up to face", "offset from face"),
+        to_face=0,
+        offset=0.0,
+    ),
     "Fillet": dict(radius=2.0, edges="all"),
     "Chamfer": dict(distance=1.0, edges="all"),
     "Move": ORIGIN,
@@ -74,6 +87,44 @@ ICONS = dict(
     )
 )
 ICONS.update(HoleGrid="patternLinear", HoleCircle="patternCircular")
+# Added after the icon table so that its order stays fixed.
+TOOLS.update(
+    Shell=dict(thickness=2.0, face=0),
+    Draft=dict(angle=3.0, faces="0", neutral_z=0.0),
+    Rib=dict(x=-10.0, y=0.0, z=0.0, x2=10.0, y2=0.0, thickness=2.0, height=10.0),
+    Countersink=dict(diameter=6.0, sink=12.0, angle=90.0, x=0.0, y=0.0),
+    VariableFillet=dict(radius=1.0, end_radius=3.0, edge=0),
+    PathPattern=dict(
+        source=1,
+        path="0,0,0; 40,0,0",
+        count=3,
+        spacing=0.0,
+        orient=("fixed", "follow"),
+        skipped="",
+    ),
+)
+ICONS.update(
+    Shell="extrude",
+    Draft="chamfer",
+    Rib="addBox",
+    Countersink="addCounterboreHole",
+    VariableFillet="fillet",
+    PathPattern="patternLinear",
+)
+#: What the kernel can do per tool and how accurate it is.
+CAPABILITY = {
+    "Shell": "One planar face is opened; the thickness must be smaller than the "
+    "smallest fillet radius and half the narrowest wall (kernel tolerance 1e-4).",
+    "Draft": "Planar and cylindrical faces only; the neutral plane is Z = neutral_z.",
+    "Rib": "A prismatic wall from (x, y) to (x2, y2) rising from z, fused to the body.",
+    "Countersink": "Through hole along Z with a conical entry from the top face.",
+    "VariableFillet": "A linear radius along one edge; both radii must fit the faces.",
+    "PathPattern": "Repeats one primitive or hole feature along a polyline.",
+}
+_FREE_KEYS = (
+    "x y z x2 y2 angle face top distance pitch_y to_face offset neutral_z spacing edge "
+    "source"
+).split()
 MODES = ("New", "Union", "Subtract", "Intersect")
 EXTENSIONS = (".step", ".stp", ".brep", ".mppcad")
 
@@ -99,6 +150,58 @@ class Model:
     shape: object
     edges: object
     summary: str
+    #: The history marker: only ``features[:marker]`` are built (all if None).
+    marker: object = None
+    #: Feature that created the surface of each face (-1: imported base).
+    owners: tuple = ()
+    #: ``reads[i]``: features whose geometry feature ``i`` changed or refers to.
+    reads: tuple = ()
+    #: Where the face and edge references of each feature were last found.
+    anchors: tuple = ()
+
+
+def graph(part):
+    """``[{index, tool, parents, children, faces}]`` of the built history."""
+    out = [
+        dict(
+            index=i,
+            tool=f["tool"],
+            parents=sorted(part.reads[i]) if i < len(part.reads) else [],
+            children=[],
+            faces=[k for k, o in enumerate(part.owners) if o == i],
+        )
+        for i, f in enumerate(part.features)
+    ]
+    for node in out:
+        for p in node["parents"]:
+            out[p]["children"].append(node["index"])
+    return out
+
+
+def dependents(part, index):
+    """Every feature that directly or indirectly reads ``index``."""
+    found = {index}
+    for i in range(index + 1, len(part.features)):
+        if i < len(part.reads) and found & set(part.reads[i]):
+            found.add(i)
+    return sorted(found - {index})
+
+
+def can_move(part, index, new):
+    """``(ok, why)`` for moving feature ``index`` to position ``new``."""
+    order = [i for i in range(len(part.features)) if i != index]
+    order.insert(max(0, min(len(order), new)), index)
+    place = {f: k for k, f in enumerate(order)}
+    for f in order:
+        for parent in part.reads[f] if f < len(part.reads) else ():
+            if place[parent] > place[f]:
+                names = part.features
+                return False, (
+                    f"feature {f + 1} ({names[f]['tool']}) reads feature "
+                    f"{parent + 1} ({names[parent]['tool']}), which would come after "
+                    "it: a cycle"
+                )
+    return True, "ok"
 
 
 def parameters(tool, values):
@@ -121,11 +224,7 @@ def parameters(tool, values):
                 if not value.is_integer():
                     raise ValueError(f"Expected an integer for {key}")
                 value = int(value)
-            if (
-                key
-                not in ("x", "y", "z", "angle", "face", "top", "distance", "pitch_y")
-                and value <= 0
-            ):
+            if key not in _FREE_KEYS and value <= 0:
                 raise ValueError(f"{key} must be positive")
         p[key] = value
     return p
@@ -185,7 +284,202 @@ def _primitive(cq, tool, p, pos, axis):
     return wp.extrude(p["height"]).val()
 
 
-def _feature(cq, shape, feature):
+def _face(shape, index, planar=False):
+    faces = shape.Faces()
+    if not 0 <= index < len(faces):
+        raise ValueError(f"face {index} no longer exists")
+    if planar and faces[index].geomType() != "PLANE":
+        raise ValueError("Select a planar face")
+    return faces[index]
+
+
+def _termination(cq, shape, p):
+    """The profile face, the signed travel along its normal and, for a
+    symmetric end, the opposite travel."""
+    face = _face(shape, p["face"], planar=True)
+    end, distance = p["end"], p["distance"]
+    if end in ("blind", "symmetric", "through all") and not distance:
+        raise ValueError("Choose a face and a nonzero distance")
+    if end == "blind":
+        return face, distance, 0.0
+    if end == "symmetric":
+        return face, distance / 2, -distance / 2
+    if end == "through all":
+        span = shape.BoundingBox().DiagonalLength * 2
+        return face, float(np.sign(distance)) * span, 0.0
+    target = _face(shape, p["to_face"])
+    normal = face.normalAt()
+    travel = (target.Center() - face.Center()).dot(normal)
+    if end == "offset from face":
+        travel += p["offset"]
+    if abs(travel) < 1e-9:
+        raise ValueError("The target face is in the plane of the profile")
+    return face, travel, 0.0
+
+
+def extrude_preview(shape, params):
+    """The direction and length an Extrude would travel, and which side it
+    keeps, without building it."""
+    face, travel, back = _termination(kernel(), shape, parameters("Extrude", params))
+    normal = face.normalAt()
+    return dict(
+        origin=list(face.Center().toTuple()),
+        normal=list(normal.toTuple()),
+        travel=travel,
+        backward=back,
+        adds=(params.get("distance", 5.0) if params.get("end") == "symmetric" else travel)
+        > 0,
+    )
+
+
+def _draft(cq, shape, p):
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
+    from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
+
+    maker = BRepOffsetAPI_DraftAngle(shape.wrapped)
+    neutral = gp_Pln(gp_Pnt(0, 0, p["neutral_z"]), gp_Dir(0, 0, 1))
+    ids = sorted({int(i) for i in p["faces"].split(",") if i.strip()})
+    if not ids:
+        raise ValueError("Name the faces to draft")
+    for i in ids:
+        maker.Add(_face(shape, i).wrapped, gp_Dir(0, 0, 1), np.radians(p["angle"]), neutral)
+        if not maker.AddDone():
+            raise ValueError(f"face {i} cannot be drafted")
+    maker.Build()
+    return cq.Shape.cast(maker.Shape())
+
+
+def path_stations(path: str, count: int, spacing: float):
+    """``(position, heading)`` of each instance along a polyline; heading is
+    the angle of travel in the XY plane."""
+    points = [tuple(map(float, t.split(","))) for t in path.split(";") if t.strip()]
+    pts = np.asarray(points, float)
+    if pts.ndim != 2 or pts.shape[1] != 3 or len(pts) < 2:
+        raise ValueError("Enter at least two x,y,z points separated by semicolons")
+    seg = np.diff(pts, axis=0)
+    length = np.linalg.norm(seg, axis=1)
+    if not np.all(length > 0):
+        raise ValueError("Path points must differ")
+    total = float(length.sum())
+    step = spacing if spacing > 0 else total / max(count - 1, 1)
+    if step * (count - 1) > total * (1 + 1e-9):
+        raise ValueError("The instances run past the end of the path")
+    cumulative = np.concatenate([[0.0], np.cumsum(length)])
+    out = []
+    for k in range(count):
+        s = min(k * step, total)
+        i = min(int(np.searchsorted(cumulative, s, side="right")) - 1, len(seg) - 1)
+        position = pts[i] + seg[i] * (s - cumulative[i]) / length[i]
+        out.append((position, float(np.degrees(np.arctan2(seg[i][1], seg[i][0])))))
+    return out
+
+
+def _path_pattern(cq, shape, p, history):
+    index = p["source"]
+    if not 0 <= index < len(history):
+        raise ValueError("The source feature comes earlier in the history")
+    source = history[index]
+    tool = source["tool"]
+    if tool not in PROFILES and tool not in ("Hole", "Countersink", "Counterbore"):
+        raise ValueError("Pattern a primitive or a hole feature")
+    if not 2 <= p["count"] <= 200:
+        raise ValueError("Use 2 to 200 instances")
+    skipped = {int(i) for i in p["skipped"].split(",") if i.strip()}
+    stations = path_stations(p["path"], p["count"], p["spacing"])
+    origin, heading0 = stations[0]
+    q = parameters(tool, source["parameters"])
+    for k in range(1, p["count"]):
+        if k in skipped:
+            continue
+        position, heading = stations[k]
+        move = position - origin
+        if tool in PROFILES:
+            pos = tuple(q.get(c, 0.0) for c in "xyz")
+            axis = tuple(int(c == q.get("axis", "Z")) for c in "XYZ")
+            body = _primitive(cq, tool, q, pos, axis).translate(tuple(move))
+            if p["orient"] == "follow":
+                centre = np.asarray(pos) + move
+                body = body.rotate(
+                    tuple(centre), tuple(centre + (0, 0, 1)), heading - heading0
+                )
+            op = {"Subtract": shape.cut, "Intersect": shape.intersect}.get(
+                source["mode"], shape.fuse
+            )
+            shape = op(body).clean()
+        else:
+            moved = dict(source["parameters"])
+            for c, key in enumerate("xyz"):
+                if key in TOOLS[tool]:
+                    moved[key] = q[key] + float(move[c])
+            shape = _feature(cq, shape, dict(source, parameters=moved), history)
+    return shape
+
+
+def signature(face):
+    """A surface identity that survives trimming: the plane or cylinder it
+    lies on, else its type and centre."""
+    kind = face.geomType()
+    if kind == "PLANE":
+        n = np.array(face.normalAt().toTuple())
+        d = float(n @ np.array(face.Center().toTuple()))
+        key = (*np.round(n, 5), round(d, 5))
+    elif kind == "CYLINDER":
+        surface = face._geomAdaptor()
+        if not hasattr(surface, "Cylinder"):
+            surface = surface.BasisSurface()
+        c = surface.Cylinder()
+        axis = c.Axis().Direction()
+        place = c.Location()
+        d = np.array([axis.X(), axis.Y(), axis.Z()])
+        if d[np.argmax(np.abs(d))] < 0:
+            d = -d
+        x = np.array([place.X(), place.Y(), place.Z()])
+        x -= (x @ d) * d
+        key = (*np.round(d, 5), *np.round(x, 4), round(float(c.Radius()), 4))
+    else:
+        key = tuple(np.round(face.Center().toTuple(), 4))
+    return (kind,) + tuple(float(v) for v in key)
+
+
+def _areas(shape):
+    out = {}
+    for face in shape.Faces() if shape is not None else []:
+        key = signature(face)
+        out[key] = out.get(key, 0.0) + face.Area()
+    return out
+
+
+def anchor_keys(feature):
+    """The face and edge references of a feature as ``[(kind, index)]``."""
+    p = feature["parameters"]
+    tool = feature["tool"]
+    out = []
+    if tool in ("Extrude", "Shell"):
+        out.append(("face", int(p.get("face", 0))))
+    if tool in ("Extrude", "Hole") and p.get("end", "").endswith("face"):
+        out.append(("face", int(p.get("to_face", 0))))
+    if tool == "Draft":
+        out += [("face", int(i)) for i in str(p.get("faces", "")).split(",") if i]
+    if tool == "VariableFillet":
+        out.append(("edge", int(p.get("edge", 0))))
+    if tool in ("Fillet", "Chamfer") and p.get("edges", "all") != "all":
+        out += [("edge", int(i)) for i in str(p["edges"]).split(",") if i.strip()]
+    return out
+
+
+def candidates(shape, anchor, kind):
+    """The faces or edges of ``shape`` nearest a lost reference."""
+    items = shape.Faces() if kind == "face" else shape.Edges()
+    wanted = anchor.get("type")
+    ranked = [
+        (float(np.linalg.norm(np.subtract(item.Center().toTuple(), anchor["centre"]))), i)
+        for i, item in enumerate(items)
+        if wanted is None or item.geomType() == wanted
+    ]
+    return [i for _, i in sorted(ranked)]
+
+
+def _feature(cq, shape, feature, history=()):
     tool = feature["tool"]
     p = parameters(tool, feature["parameters"])
     pos = tuple(p.get(k, 0.0) for k in "xyz")
@@ -213,14 +507,89 @@ def _feature(cq, shape, feature):
         from .hole_patterns import rebuild
 
         return rebuild(cq, shape, tool, p, feature["pattern"])
+    if tool == "PathPattern":
+        return _path_pattern(cq, shape, p, history)
+    if tool == "Shell":
+        face = _face(shape, p["face"], planar=True)
+        return shape.Solids()[0].hollow([face], -p["thickness"]).clean()
+    if tool == "Draft":
+        return _draft(cq, shape, p)
+    if tool == "Rib":
+        start = np.array([p["x"], p["y"]])
+        span = np.array([p["x2"], p["y2"]]) - start
+        length = float(np.linalg.norm(span))
+        if length <= 0:
+            raise ValueError("The rib needs two different end points")
+        middle = start + span / 2
+        body = (
+            cq.Workplane("XY", origin=(middle[0], middle[1], p["z"]))
+            .box(length, p["thickness"], p["height"], centered=(True, True, False))
+            .val()
+            .rotate(
+                (middle[0], middle[1], 0),
+                (middle[0], middle[1], 1),
+                float(np.degrees(np.arctan2(span[1], span[0]))),
+            )
+        )
+        return shape.fuse(body).clean()
+    if tool == "Countersink":
+        if not p["sink"] > p["diameter"] or not 0 < p["angle"] < 180:
+            raise ValueError("The sink must be wider than the hole, angle below 180")
+        box = shape.BoundingBox()
+        start = (p["x"], p["y"], box.zmin - 1)
+        ray = cq.Edge.makeLine(start, (p["x"], p["y"], box.zmax + 1))
+        hits = shape.intersect(ray).Vertices()
+        if not hits:
+            raise ValueError("The drill axis misses the solid")
+        entry = max(v.Z for v in hits)
+        drop = (p["sink"] - p["diameter"]) / 2 / np.tan(np.radians(p["angle"]) / 2)
+        cone = cq.Solid.makeCone(
+            p["sink"] / 2 + np.tan(np.radians(p["angle"]) / 2),
+            p["diameter"] / 2,
+            drop + 1,
+            (p["x"], p["y"], entry + 1),
+            (0, 0, -1),
+        )
+        drill = cq.Solid.makeCylinder(
+            p["diameter"] / 2, box.DiagonalLength + 2, start, (0, 0, 1)
+        )
+        return shape.cut(cone.fuse(drill)).clean()
+    if tool == "VariableFillet":
+        from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+
+        edges = shape.Edges()
+        if not 0 <= p["edge"] < len(edges):
+            raise ValueError("Invalid edge selection")
+        maker = BRepFilletAPI_MakeFillet(shape.wrapped)
+        maker.Add(p["radius"], p["end_radius"], edges[p["edge"]].wrapped)
+        return cq.Shape.cast(maker.Shape()).clean()
     if tool in ("Hole", "Counterbore"):
         box = shape.BoundingBox()
         start = list(pos)
         i = axis.index(1)
         start[i] = (box.xmin, box.ymin, box.zmin)[i] - 1
-        cutter = cq.Solid.makeCylinder(
-            p["diameter"] / 2, box.DiagonalLength + 2, start, axis
-        )
+        length = box.DiagonalLength + 2
+        direction = axis
+        end = p.get("end", "through all")
+        if end != "through all":  # entered from the far side, towards -axis
+            top = (box.xmax, box.ymax, box.zmax)[i]
+            far = list(start)
+            far[i] = top + 1
+            ray = cq.Edge.makeLine(start, far)
+            hits = shape.intersect(ray).Vertices()
+            if not hits:
+                raise ValueError("The drill axis misses the solid")
+            entry = max(v.toTuple()[i] for v in hits)
+            start[i] = entry + 1
+            direction = tuple(-a for a in axis)
+            if end == "blind":
+                length = p["depth"] + 1
+            else:
+                target = _face(shape, p["to_face"])
+                length = entry - target.Center().toTuple()[i] + 1
+                if length <= 1:
+                    raise ValueError("The target face is not below the entry face")
+        cutter = cq.Solid.makeCylinder(p["diameter"] / 2, length, start, direction)
         if tool == "Counterbore":
             if p["bore"] <= p["diameter"]:
                 raise ValueError("Bore diameter must exceed the hole diameter")
@@ -239,15 +608,19 @@ def _feature(cq, shape, feature):
             )
         return shape.cut(cutter).clean()
     if tool == "Extrude":
-        if not 0 <= p["face"] < len(shape.Faces()) or not p["distance"]:
-            raise ValueError("Choose a face and a nonzero distance")
-        face = shape.Faces()[p["face"]]
-        if face.geomType() != "PLANE":
-            raise ValueError("Select a planar face")
+        face, travel, back = _termination(cq, shape, p)
         body = cq.Solid.extrudeLinear(
-            face.outerWire(), face.innerWires(), face.normalAt() * p["distance"]
+            face.outerWire(), face.innerWires(), face.normalAt() * travel
         )
-        return (shape.fuse(body) if p["distance"] > 0 else shape.cut(body)).clean()
+        if back:
+            body = body.fuse(
+                cq.Solid.extrudeLinear(
+                    face.outerWire(), face.innerWires(), face.normalAt() * back
+                )
+            )
+        if p["end"] == "symmetric":
+            return (shape.fuse(body) if p["distance"] > 0 else shape.cut(body)).clean()
+        return (shape.fuse(body) if travel > 0 else shape.cut(body)).clean()
     if tool in ("Fillet", "Chamfer"):
         edges = shape.Edges()
         if p["edges"] != "all":
@@ -337,10 +710,14 @@ def _display(shape, features, base):
     return mesh
 
 
-def build(features, base="", cancelled=lambda: False):
+def build(features, base="", cancelled=lambda: False, upto=None):
     cq = kernel()
     shape = cq.Shape.importBrep(io.BytesIO(base.encode())) if base else None
-    for i, feature in enumerate(features, 1):
+    features = [dict(f) for f in features]
+    surfaces = {key: -1 for key in _areas(shape)}
+    reads, anchors = [], []
+    body = None
+    for i, feature in enumerate(features[:upto], 0):
         if cancelled():
             raise mio.CancelledError("CAD rebuild cancelled")
         if feature.get("tool") not in (*TOOLS, *PATTERNS) or feature.get(
@@ -349,25 +726,55 @@ def build(features, base="", cancelled=lambda: False):
             *MODES,
             "Edit",
         ):
-            raise ValueError(f"Unknown CAD feature {i}")
+            raise ValueError(f"Unknown CAD feature {i + 1}")
+        reads.append(set())
+        anchors.append({})
         if feature.get("suppressed"):
             continue
         try:
             previous = shape
-            shape = _feature(cq, shape, feature)
+            for kind, k in anchor_keys(feature):
+                items = previous.Faces() if kind == "face" else previous.Edges()
+                if 0 <= k < len(items):
+                    anchors[i][(kind, k)] = dict(
+                        centre=list(items[k].Center().toTuple()),
+                        type=items[k].geomType(),
+                    )
+                    if kind == "face" and surfaces.get(signature(items[k]), -1) >= 0:
+                        reads[i].add(surfaces[signature(items[k])])
+            shape = _feature(cq, shape, feature, features[:i])
             if not shape.Solids() or not shape.isValid():
                 raise ValueError("No valid solid remains")
             if (
-                feature["tool"] in ("Hole", "Counterbore")
+                feature["tool"] in ("Hole", "Counterbore", "Countersink")
                 or feature.get("mode") == "Subtract"
             ):
                 if shape.Volume() >= previous.Volume() - 1e-10:
                     raise ValueError("The cutter misses the solid")
         except Exception as exc:
-            raise ValueError(f"Feature {i} ({feature['tool']}): {exc}") from exc
+            raise ValueError(f"Feature {i + 1} ({feature['tool']}): {exc}") from exc
+        before, after = _areas(previous), _areas(shape)
+        for key, area in before.items():
+            if abs(after.get(key, 0.0) - area) > 1e-6 * max(area, 1.0):
+                if surfaces.get(key, -1) >= 0:
+                    reads[i].add(surfaces[key])
+        for key in after:
+            surfaces.setdefault(key, i)
+        if body is None:
+            body = i
+        else:
+            reads[i].add(body)
+        if feature["tool"] == "PathPattern":
+            reads[i].add(int(feature["parameters"].get("source", 0)))
+        reads[i].discard(i)
     if shape is None or not shape.Solids() or not shape.isValid():
         raise ValueError("Expected a valid solid")
     result = _display(shape, features, base)
+    part = result._solid_model
+    part.marker = upto
+    part.owners = tuple(surfaces.get(signature(f), -1) for f in shape.Faces())
+    part.reads = tuple(frozenset(r) for r in reads)
+    part.anchors = tuple(anchors)
     if cancelled():
         raise mio.CancelledError("CAD rebuild cancelled")
     return result

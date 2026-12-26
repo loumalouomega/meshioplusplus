@@ -101,6 +101,24 @@ class CadDock(QDockWidget):
             )
             button.clicked.connect(lambda checked=False, a=action: self.history(a))
             row.addWidget(button)
+        row = QHBoxLayout()
+        layout.addLayout(row)
+        self.history_buttons = {}
+        for label, action, tip in (
+            ("Roll back", "cad_rollback", "Build only up to the selected feature"),
+            ("Roll forward", "forward", "Build the whole history again"),
+            ("Highlight", "cad_highlight", "Select the faces this feature made"),
+            ("Dependents", "cad_dependents", "List what reads this feature"),
+            ("Delete all", "cascade", "Delete the feature and its dependents"),
+        ):
+            button = QPushButton(label)
+            button.setToolTip(tip)
+            button.clicked.connect(lambda _=False, a=action: self.marker(a))
+            row.addWidget(button)
+            self.history_buttons[label] = button
+        self.info = QLabel()
+        self.info.setWordWrap(True)
+        layout.addWidget(self.info)
         self.tool = QComboBox()
         self.tool.setAccessibleName("CAD operation")
         for name in solid.TOOLS:
@@ -137,8 +155,9 @@ class CadDock(QDockWidget):
         if creating and tool in solid.PROFILES:
             self.mode.setCurrentText("New")
         self.refresh()
-        if tool in ("Fillet", "Chamfer", "Extrude") and self.part():
-            self.window.set_pick_mode("faces" if tool == "Extrude" else "edges")
+        faces = ("Extrude", "Shell", "Draft")
+        if tool in (*faces, "Fillet", "Chamfer", "VariableFillet") and self.part():
+            self.window.set_pick_mode("faces" if tool in faces else "edges")
 
     def refresh(self):
         doc = self.window.session.document()
@@ -170,6 +189,8 @@ class CadDock(QDockWidget):
                     label = f"{i + 1}   {f['tool']}   {f['mode']}"
                     if f.get("suppressed"):
                         label += "  (off)"
+                    if part.marker is not None and i >= part.marker:
+                        label += "  (rolled back)"
                     item = QListWidgetItem(icon("cad_" + f["tool"]), label, self.tree)
                     item.setToolTip(str(f["parameters"]))
                 self.tree.setCurrentRow(self.tree.count() - 1)
@@ -219,6 +240,8 @@ class CadDock(QDockWidget):
         available = find_spec("cadquery") is not None
         self.apply.setEnabled(available and bool(part or tool in solid.PROFILES))
         hint = HINTS.get(tool, "Lengths in mm and angles in degrees.")
+        if tool in solid.CAPABILITY:
+            hint = solid.CAPABILITY[tool]
         if not available:
             hint = "Install the CAD extra and restart: pip install 'meshioplusplus-gui[cad]'"
         elif not primitive and not part:
@@ -313,6 +336,35 @@ class CadDock(QDockWidget):
                     document=self.window.session.active,
                 ),
                 True,
+            )
+
+    def marker(self, action):
+        """History marker, contribution highlight and dependency-safe delete."""
+        row = self.tree.currentRow()
+        doc = self.window.session.active
+        if action == "forward":
+            self.window.run_command(
+                call_text("session", "cad_rollback", None, document=doc), True
+            )
+        elif row < 0:
+            self.info.setText("Select a feature first")
+        elif action == "cad_dependents":
+            found = self.window.session.cad_dependents(row, document=doc)
+            self.info.setText(
+                "Read by: "
+                + (", ".join(f"{d['index'] + 1} {d['tool']}" for d in found) or "nothing")
+            )
+        elif action == "cad_rollback":
+            self.window.run_command(
+                call_text("session", "cad_rollback", row + 1, document=doc), True
+            )
+        elif action == "cascade":
+            self.window.run_command(
+                call_text("session", "cad_delete", row, True, document=doc), True
+            )
+        else:
+            self.window.run_command(
+                call_text("session", "cad_highlight", row, document=doc), True
             )
 
     def new_part(self):
