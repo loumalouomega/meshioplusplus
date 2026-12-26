@@ -114,6 +114,11 @@ TOOLS = {
         ),
     },
     "Mesh": {
+        "layer inspection": (
+            "frame",
+            "preview_button",
+            "Preview fronts on a section, count layers and compare wall y+.",
+        ),
         "block editor": (
             "frame",
             "template_button",
