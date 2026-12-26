@@ -260,6 +260,7 @@ class MainWindow(QMainWindow):
         from .quality_dock import QualityDiagnosticsDock
         from .recovery_dock import RecoveryDock
         from .review_dock import ReviewDock
+        from .sheet_dock import SheetDock
         from .passage_dock import PassageDock
         from .mates_dock import MatesDock
         from .simplify_dock import SimplifyDock
@@ -481,6 +482,12 @@ class MainWindow(QMainWindow):
         self.passage_dock.hide()
         self.passage_dock.visibilityChanged.connect(
             lambda v: v and self.passage_dock.refresh()
+        )
+        self.sheet_dock = SheetDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.sheet_dock)
+        self.sheet_dock.hide()
+        self.sheet_dock.visibilityChanged.connect(
+            lambda v: v and self.sheet_dock.refresh()
         )
         self.review_dock = ReviewDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.review_dock)
@@ -1287,6 +1294,7 @@ class MainWindow(QMainWindow):
             ("material curve", self.curve_dock),
             ("surface preparation", self.idealisation_dock),
             ("review", self.review_dock),
+            ("drawing sheet", self.sheet_dock),
             ("fluid passage", self.passage_dock),
             ("mates and motion", self.mates_dock),
             ("cad simplification", self.simplify_dock),

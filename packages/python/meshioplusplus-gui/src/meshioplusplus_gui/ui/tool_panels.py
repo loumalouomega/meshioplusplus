@@ -47,6 +47,11 @@ def section(layout, title, *, toggle=None):
 # Each entry shares its action with command search and quick access.
 TOOLS = {
     "Geometry": {
+        "drawing sheet": (
+            "frame",
+            "start_button",
+            "Start a sheet, add views, annotate, check and export.",
+        ),
         "fluid passage": (
             "frame",
             "extract_button",

@@ -35,6 +35,7 @@ from .commands_design import DesignCommands
 from .commands_fluid import FluidCommands
 from .commands_layers import LayerCommands
 from .commands_review import ReviewCommands
+from .commands_sheet import SheetCommands
 from .commands_sketch import SketchCommands
 
 #: Header written at the top of a saved macro, so it also runs as a script.
@@ -263,6 +264,7 @@ class Session(
     DesignCommands,
     AssemblyCommands,
     FluidCommands,
+    SheetCommands,
 ):
     """Documents plus the namespace their commands run in.
 
