@@ -12,18 +12,48 @@ HEAT = {
     "name": "steady heat",
     "version": 2,
     "fields": [
-        {"name": "conductivity", "type": "float", "required": True, "min": 0,
-         "entity": "material", "help": "W/(m K)"},
-        {"name": "wall", "type": "choice", "choices": ["temperature", "convection"],
-         "default": "temperature", "entity": "surface region"},
-        {"name": "wall_temperature", "type": "float", "required": True, "min": 0,
-         "visible_when": {"wall": "temperature"}, "entity": "surface region"},
-        {"name": "film_coefficient", "type": "float", "required": True, "min": 0,
-         "visible_when": {"wall": "convection"}, "entity": "surface region",
-         "help": "W/(m2 K)", "feature": "convection"},
-        {"name": "ambient_temperature", "type": "float", "required": True, "min": 0,
-         "visible_when": {"wall": "convection"}, "entity": "surface region",
-         "feature": "convection"},
+        {
+            "name": "conductivity",
+            "type": "float",
+            "required": True,
+            "min": 0,
+            "entity": "material",
+            "help": "W/(m K)",
+        },
+        {
+            "name": "wall",
+            "type": "choice",
+            "choices": ["temperature", "convection"],
+            "default": "temperature",
+            "entity": "surface region",
+        },
+        {
+            "name": "wall_temperature",
+            "type": "float",
+            "required": True,
+            "min": 0,
+            "visible_when": {"wall": "temperature"},
+            "entity": "surface region",
+        },
+        {
+            "name": "film_coefficient",
+            "type": "float",
+            "required": True,
+            "min": 0,
+            "visible_when": {"wall": "convection"},
+            "entity": "surface region",
+            "help": "W/(m2 K)",
+            "feature": "convection",
+        },
+        {
+            "name": "ambient_temperature",
+            "type": "float",
+            "required": True,
+            "min": 0,
+            "visible_when": {"wall": "convection"},
+            "entity": "surface region",
+            "feature": "convection",
+        },
     ],
     "keys": {
         "conductivity": "*CONDUCTIVITY",
@@ -32,7 +62,9 @@ HEAT = {
         "ambient_temperature": "*AMPLITUDE, AMBIENT",
     },
     # field renames from version 1 to 2
-    "migrations": {1: {"rename": {"h": "film_coefficient"}, "add": {"wall": "temperature"}}},
+    "migrations": {
+        1: {"rename": {"h": "film_coefficient"}, "add": {"wall": "temperature"}}
+    },
 }
 
 #: what each solver release can express: supported, approximate, unavailable
@@ -82,7 +114,11 @@ def support(schema, values, solver: str, catalogue=None) -> dict:
         raise KeyError(f"unknown solver {solver!r}")
     shown = form(schema, values)["visible"]
     features = sorted(
-        {f["feature"] for f in schema["fields"] if f["name"] in shown and "feature" in f}
+        {
+            f["feature"]
+            for f in schema["fields"]
+            if f["name"] in shown and "feature" in f
+        }
     )
     matrix = capability_matrix(catalogue, features)
     states = matrix[solver]
@@ -116,8 +152,10 @@ def deck_diff(schema, values, previous: str = "") -> str:
     """A dry run: what an export would change in ``previous``."""
     return "".join(
         difflib.unified_diff(
-            previous.splitlines(True), deck(schema, values).splitlines(True),
-            "current", "proposed",
+            previous.splitlines(True),
+            deck(schema, values).splitlines(True),
+            "current",
+            "proposed",
         )
     )
 

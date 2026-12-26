@@ -28,7 +28,9 @@ def _enclosure():
 
 
 def _holes(found, size):
-    return [c for c in found if c["kind"] == "small hole" and np.isclose(c["size"], size)]
+    return [
+        c for c in found if c["kind"] == "small hole" and np.isclose(c["size"], size)
+    ]
 
 
 def test_remove_only_approved_holes_and_keep_the_port():

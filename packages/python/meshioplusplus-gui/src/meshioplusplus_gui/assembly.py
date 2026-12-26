@@ -155,9 +155,7 @@ class Assembly:
         return np.array(out, float)
 
     def _free(self):
-        return [
-            n for n in self.active() if not self.occurrences[n]["grounded"]
-        ]
+        return [n for n in self.active() if not self.occurrences[n]["grounded"]]
 
     def _apply(self, free, x, base):
         poses = dict(base)
@@ -205,9 +203,7 @@ class Assembly:
                 self.occurrences[name]["pose"] = poses[name]
         n = 6 * len(free)
         J = self._jacobian(free, poses) if len(r) and free else np.zeros((len(r), n))
-        sing, vt = (
-            np.linalg.svd(J)[1:] if J.size else (np.zeros(0), np.eye(n))
-        )
+        sing, vt = np.linalg.svd(J)[1:] if J.size else (np.zeros(0), np.eye(n))
         rank = int(np.sum(sing > 1e-5))
         # Each plane or axis mate writes a cross product (2 independent rows).
         wanted = sum(
@@ -219,7 +215,9 @@ class Assembly:
             for k, name in enumerate(free):
                 t, w = row[6 * k : 6 * k + 3], row[6 * k + 3 : 6 * k + 6]
                 if np.linalg.norm(w) > 1e-3:
-                    motion.append((name, "turns about", (w / np.linalg.norm(w)).tolist()))
+                    motion.append(
+                        (name, "turns about", (w / np.linalg.norm(w)).tolist())
+                    )
                 elif np.linalg.norm(t) > 1e-3:
                     motion.append(
                         (name, "slides along", (t / np.linalg.norm(t)).tolist())
@@ -239,7 +237,9 @@ class Assembly:
 
     def candidates(self, gap: float = 0.0) -> list:
         """Pairs whose bounding boxes come within ``gap`` (broad phase)."""
-        boxes = {n: (p.min(0), p.max(0)) for n in self.active() for p in [self.points(n)]}
+        boxes = {
+            n: (p.min(0), p.max(0)) for n in self.active() for p in [self.points(n)]
+        }
         names = sorted(boxes)
         return [
             (a, b)
@@ -256,16 +256,13 @@ class Assembly:
         ``spacing`` (the labelled tolerance).
         """
         shapes = [
-            self.definitions[self.occurrences[n]["definition"]]["shape"]
-            for n in (a, b)
+            self.definitions[self.occurrences[n]["definition"]]["shape"] for n in (a, b)
         ]
         if all(s is not None for s in shapes):
             value, method = self._exact(a, b, shapes), "exact CAD"
         else:
             pa, pb = self.points(a), self.points(b)
-            size = float(
-                max(np.ptp(pa, axis=0).max(), np.ptp(pb, axis=0).max()) or 1.0
-            )
+            size = float(max(np.ptp(pa, axis=0).max(), np.ptp(pb, axis=0).max()) or 1.0)
             spacing = spacing or size / 20
             value = np.inf
             for one, other in ((a, b), (b, a)):
@@ -286,9 +283,8 @@ class Assembly:
         return dict(pair=(a, b), value=value, kind=kind, method=method)
 
     def _exact(self, a, b, shapes):
-        from OCP.BRepExtrema import BRepExtrema_DistShapeShape
-
         import cadquery as cq
+        from OCP.BRepExtrema import BRepExtrema_DistShapeShape
         from OCP.gp import gp_Trsf
 
         moved = []

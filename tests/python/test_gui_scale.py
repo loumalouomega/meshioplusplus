@@ -70,7 +70,9 @@ def test_record_once_replay_on_ten_fixtures(tmp_path):
     def export_flow(option):
         return wf.Workflow.from_log(
             log[:2]
-            + [f"mio.write(r'{tmp_path}/out.vtu', session.document().mesh, binary={option})"]
+            + [
+                f"mio.write(r'{tmp_path}/out.vtu', session.document().mesh, binary={option})"
+            ]
         )
 
     first = wf.run(export_flow(True), [0], Session, load, cache=cache)

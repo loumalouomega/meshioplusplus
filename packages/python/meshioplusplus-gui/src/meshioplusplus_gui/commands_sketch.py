@@ -113,9 +113,7 @@ class SketchCommands:
             override=override,
         )
 
-    def sketch_edit(
-        self, operation: str, index: int, *args
-    ) -> int:
+    def sketch_edit(self, operation: str, index: int, *args) -> int:
         """``trim``, ``extend``, ``split`` (a point), ``offset`` (a distance),
         ``mirror`` (two axis points) or ``delete`` one entity."""
         entities = self._drawing()["entities"]

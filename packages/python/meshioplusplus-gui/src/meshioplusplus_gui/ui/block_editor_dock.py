@@ -63,7 +63,8 @@ class BlockEditorDock(ToolDock):
 
     def create(self):
         values = self.attempt(
-            "read the template", lambda: [float(v) for v in self.parameters.text().split()]
+            "read the template",
+            lambda: [float(v) for v in self.parameters.text().split()],
         )
         if values is None:
             return
@@ -104,9 +105,7 @@ class BlockEditorDock(ToolDock):
             )
         except CountConflict as exc:
             self.status.setText(str(exc))
-            points = [
-                self.session.blocks().stations(a, b) for a, b in exc.chain
-            ]
+            points = [self.session.blocks().stations(a, b) for a, b in exc.chain]
             self.overlay(
                 [p for path in points for p in (path[0], path[-1])],
                 [(2 * i, 2 * i + 1) for i in range(len(points))],

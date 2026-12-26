@@ -28,7 +28,9 @@ class PatchDock(ToolDock):
         layout = section(self.layout_, "Alternatives")
         self.button(layout, "Rank alternatives", self.rank)
         self.trials = self.table(
-            layout, "Alternatives", ("#", "Trial", "Min angle", "Deviation", "Cells", "Refused")
+            layout,
+            "Alternatives",
+            ("#", "Trial", "Min angle", "Deviation", "Cells", "Refused"),
         )
         self.button(layout, "Take selected", self.accept)
 
@@ -116,8 +118,11 @@ class PatchDock(ToolDock):
         report = self.attempt(
             "drag",
             lambda: self.session.patch_step(
-                "drag", int(self.node.value()), parsed[0],
-                along=self.along.currentText(), axis=parsed[1],
+                "drag",
+                int(self.node.value()),
+                parsed[0],
+                along=self.along.currentText(),
+                axis=parsed[1],
             ),
         )
         if report is not None:

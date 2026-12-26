@@ -9,8 +9,20 @@ from .deck_inspect import parse
 
 #: keywords the case forms can edit
 EDITABLE = {
-    "NODE", "ELEMENT", "NSET", "ELSET", "MATERIAL", "ELASTIC", "DENSITY",
-    "BOUNDARY", "CLOAD", "DLOAD", "STEP", "END STEP", "STATIC", "INCLUDE",
+    "NODE",
+    "ELEMENT",
+    "NSET",
+    "ELSET",
+    "MATERIAL",
+    "ELASTIC",
+    "DENSITY",
+    "BOUNDARY",
+    "CLOAD",
+    "DLOAD",
+    "STEP",
+    "END STEP",
+    "STATIC",
+    "INCLUDE",
     "SOLID SECTION",
 }
 
@@ -27,15 +39,25 @@ def include_tree(path, _seen=None) -> dict:
             raise ValueError(f"include cycle at {file.name}")
         children = []
         for block in parse(file.read_text(encoding="utf-8")):
-            block["file"] = file.relative_to(root).as_posix() if file.is_relative_to(root) else str(file)
+            block["file"] = (
+                file.relative_to(root).as_posix()
+                if file.is_relative_to(root)
+                else str(file)
+            )
             if block["keyword"] == "INCLUDE":
                 target = (file.parent / block["params"]["INPUT"]).resolve()
                 if not target.is_file():
-                    raise FileNotFoundError(f"{block['file']}:{block['line']}: {target.name}")
+                    raise FileNotFoundError(
+                        f"{block['file']}:{block['line']}: {target.name}"
+                    )
                 children.append(read(target, stack + [file]))
             else:
                 records.append(block)
-        name = file.relative_to(root).as_posix() if file.is_relative_to(root) else str(file)
+        name = (
+            file.relative_to(root).as_posix()
+            if file.is_relative_to(root)
+            else str(file)
+        )
         return dict(file=name, includes=children)
 
     tree = read(path, [])
@@ -54,7 +76,9 @@ def classify(records) -> list:
         else:
             status = "preserved_verbatim"
         out.append(
-            dict(keyword=r["keyword"], file=r.get("file"), line=r["line"], status=status)
+            dict(
+                keyword=r["keyword"], file=r.get("file"), line=r["line"], status=status
+            )
         )
     return out
 
@@ -83,7 +107,8 @@ def entities(records) -> dict:
         if kind in ("NSET", "ELSET"):
             ids = [int(v) for row in r["data"] for v in row if v]
             members = (
-                {nodes[i] for i in ids} if kind == "NSET"
+                {nodes[i] for i in ids}
+                if kind == "NSET"
                 else {elements[i][1] for i in ids}
             )
             sets[(kind, params.get(kind, ""))] = frozenset(members)
@@ -111,16 +136,28 @@ def compare(one, two, *, ignore_renumbering: bool = True) -> list:
     changes = []
     for label in ("nodes", "elements"):
         if a[label] != b[label]:
-            changes.append(dict(kind=label, removed=len(a[label] - b[label]), added=len(b[label] - a[label])))
+            changes.append(
+                dict(
+                    kind=label,
+                    removed=len(a[label] - b[label]),
+                    added=len(b[label] - a[label]),
+                )
+            )
     if not ignore_renumbering and a["numbering"] != b["numbering"]:
         changes.append(dict(kind="numbering"))
-    for kind, x, y in (("set", a["sets"], b["sets"]), ("record", a["other"], b["other"])):
+    for kind, x, y in (
+        ("set", a["sets"], b["sets"]),
+        ("record", a["other"], b["other"]),
+    ):
         for key in sorted(set(x) | set(y), key=repr):
             if x.get(key) != y.get(key):
                 changes.append(
-                    dict(kind=kind, name=key[1] if kind == "set" else key[0],
-                         before=x.get(key) if kind == "record" else len(x.get(key, ())),
-                         after=y.get(key) if kind == "record" else len(y.get(key, ())))
+                    dict(
+                        kind=kind,
+                        name=key[1] if kind == "set" else key[0],
+                        before=x.get(key) if kind == "record" else len(x.get(key, ())),
+                        after=y.get(key) if kind == "record" else len(y.get(key, ())),
+                    )
                 )
     return changes
 
@@ -128,7 +165,10 @@ def compare(one, two, *, ignore_renumbering: bool = True) -> list:
 def reimport_check(records, exported_records) -> list:
     """Discrepancies of an export, each with the form it comes from."""
     forms = {"nodes": "mesh", "elements": "mesh", "set": "sets", "record": "problem"}
-    return [dict(c, form=forms.get(c["kind"], "mesh")) for c in compare(records, exported_records)]
+    return [
+        dict(c, form=forms.get(c["kind"], "mesh"))
+        for c in compare(records, exported_records)
+    ]
 
 
 def link_line(records, file: str, line: int) -> dict:
@@ -141,5 +181,15 @@ def link_line(records, file: str, line: int) -> dict:
             kind = "element" if r["keyword"] == "ELEMENT" else "node"
             if r["keyword"] == "ELEMENT":
                 return dict(keyword=r["keyword"], element=ids[:1], nodes=ids[1:])
-            return dict(keyword=r["keyword"], **{kind + "s": ids[:1] if r["keyword"] in ("NODE", "CLOAD", "BOUNDARY") else ids})
+            return dict(
+                keyword=r["keyword"],
+                **{
+                    kind
+                    + "s": (
+                        ids[:1]
+                        if r["keyword"] in ("NODE", "CLOAD", "BOUNDARY")
+                        else ids
+                    )
+                },
+            )
     raise KeyError(f"no record at {file}:{line}")

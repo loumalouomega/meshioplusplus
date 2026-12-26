@@ -37,10 +37,19 @@ class LayerInspectCommands:
         return report
 
     def layer_provider_options(
-        self, provider: str, first_height: float, growth: float, layers: int,
-        roles=None, reverse: bool = False,
+        self,
+        provider: str,
+        first_height: float,
+        growth: float,
+        layers: int,
+        roles=None,
+        reverse: bool = False,
     ) -> dict:
         return li.layer_options(
-            provider, first_height=first_height, growth=growth, layers=layers,
-            roles=roles, reverse=reverse,
+            provider,
+            first_height=first_height,
+            growth=growth,
+            layers=layers,
+            roles=roles,
+            reverse=reverse,
         )

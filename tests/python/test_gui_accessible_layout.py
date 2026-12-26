@@ -10,6 +10,8 @@ import pytest  # noqa: E402
 pytest.importorskip("PySide6")
 pytest.importorskip("meshioplusplus_gui")
 
+from meshioplusplus_gui.ui.dock_kit import cue_status, status_level  # noqa: E402
+from meshioplusplus_gui.ui.main_window import MainWindow  # noqa: E402
 from PySide6.QtCore import QLocale, Qt  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
@@ -20,8 +22,6 @@ from PySide6.QtWidgets import (  # noqa: E402
 )
 
 import meshioplusplus as mio  # noqa: E402
-from meshioplusplus_gui.ui.dock_kit import cue_status, status_level  # noqa: E402
-from meshioplusplus_gui.ui.main_window import MainWindow  # noqa: E402
 
 
 def test_status_cues_are_shape_and_word(qtbot):

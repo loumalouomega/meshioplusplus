@@ -73,7 +73,10 @@ def test_split_merge_collapse_and_bias():
 
 def test_stack_hexes_cgrid_sweep_and_diagram(tmp_path):
     s = Session()
-    square = lambda z: [(0, 0, z), (1, 0, z), (1, 1, z), (0, 1, z)]
+
+    def square(z):
+        return [(0, 0, z), (1, 0, z), (1, 1, z), (0, 1, z)]
+
     s.blocks().from_sections("col", [square(0), square(1), square(3)])
     mesh = s.block_mesh().mesh
     assert mesh.cells[0].type == "hexahedron" and len(mesh.cells[0].data) == 2
@@ -81,7 +84,10 @@ def test_stack_hexes_cgrid_sweep_and_diagram(tmp_path):
     assert mio.compute_quality(s.block_mesh("c").mesh)["num_inverted"] == 0
     out = s.block_diagram(tmp_path / "d.svg").read_text()
     assert "wake_top" in out and "<polyline" in out
-    ring = lambda r: [(r * np.cos(a), r * np.sin(a)) for a in np.linspace(0, 6.0, 6)]
+
+    def ring(r):
+        return [(r * np.cos(a), r * np.sin(a)) for a in np.linspace(0, 6.0, 6)]
+
     ok = s.block_sweep([ring(1)], [ring(2)], 4)
     assert ok["failed_station"] is None and len(ok["sections"]) == 4
     bad = s.block_sweep(

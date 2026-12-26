@@ -84,7 +84,9 @@ class MatesDock(ToolDock):
         form.addRow("Sweep degrees", self.sweep_range)
         self.button(layout, "Check interference", self.interference)
         self.button(layout, "Sweep selected about axis and pivot", self.sweep)
-        self.results = self.table(layout, "Clearances", ("Pair", "Kind", "Gap", "Method"))
+        self.results = self.table(
+            layout, "Clearances", ("Pair", "Kind", "Gap", "Method")
+        )
         self.finish()
         self._interval = None
 
@@ -148,7 +150,10 @@ class MatesDock(ToolDock):
     def mate(self):
         sides = self.attempt(
             "read the features",
-            lambda: (self._feature(self.first.text()), self._feature(self.second.text())),
+            lambda: (
+                self._feature(self.first.text()),
+                self._feature(self.second.text()),
+            ),
         )
         if sides is None:
             return

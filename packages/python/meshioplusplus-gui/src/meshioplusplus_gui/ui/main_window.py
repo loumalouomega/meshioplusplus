@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import (
-    QLocale,
     QByteArray,
+    QLocale,
     QObject,
     QRunnable,
     QSignalBlocker,
@@ -66,12 +66,12 @@ from ..session import Session, call_text, find_macros
 from .announcements import Announcements, selection_summary
 from .appearance import THEMES, gradient_icon, style_window
 from .console import Console
+from .dock_kit import cue_status
 from .model_tree import ModelTreeDock
 from .navigation import Navigation
 from .op_dialog import CommandDialog, OperationDialog
 from .panels import PlotDock, TimeBar
 from .preferences import Preferences, read_options
-from .dock_kit import cue_status
 from .results_table_dock import ResultsTableDock
 from .ribbon import Ribbon
 from .start_page import EmptyView
@@ -228,15 +228,19 @@ class MainWindow(QMainWindow):
         from .assistant_dock import AssistantDock
         from .beam_section_dock import BeamSectionDock
         from .bl_dock import BoundaryLayerDock
+        from .block_editor_dock import BlockEditorDock
         from .blocking_dock import BlockingDock
         from .cad_dock import CadDock
         from .calculator_dock import CalculatorTableDock
         from .capability_dock import CapabilityDock
+        from .clusters_dock import ClustersDock
         from .composition_dock import CompositionDock
         from .connector_dock import ConnectorDock
         from .curve_dock import CurveDock
         from .deck_dock import DeckDock
         from .derived_field_dock import DerivedFieldDock
+        from .design_dock import DesignDock
+        from .drawing_dock import DrawingDock
         from .envelope_dock import EnvelopeDock
         from .events_dock import EventsDock
         from .extension_dock import ExtensionDock
@@ -246,11 +250,23 @@ class MainWindow(QMainWindow):
         from .gallery_dock import GalleryDock
         from .idealisation_dock import IdealisationDock
         from .job_graph_dock import JobGraphDock
+        from .layer_check_dock import LayerCheckDock
         from .layup_dock import LayupDock
         from .load_dock import LoadDock
+        from .mates_dock import MatesDock
         from .measurement_dock import MeasurementDock
         from .mesh_edit_dock import MeshEditDock
         from .modal_dock import ModalDock
+        from .passage_dock import PassageDock
+        from .patch_dock import PatchDock
+        from .physics_docks import (
+            ConnectionsDesignDock,
+            FlowThermalDock,
+            LoadScheduleDock,
+            MaterialTableDock,
+            ProblemSchemaDock,
+            SectionDesignDock,
+        )
         from .pipeline_graph_dock import PipelineGraphDock
         from .presentation_dock import PresentationDock
         from .presentation_plan_dock import PresentationPlanDock
@@ -259,37 +275,25 @@ class MainWindow(QMainWindow):
         from .project_recovery_dock import ProjectRecoveryDock
         from .quality_dock import QualityDiagnosticsDock
         from .recovery_dock import RecoveryDock
-        from .review_dock import ReviewDock
-        from .solver_docks import LargeModelDock
-        from .solver_docks import FlowViewDock
-        from .solver_docks import StressDock
-        from .solver_docks import DerivedDataDock
-        from .solver_docks import DesignStudyDock
-        from .solver_docks import JobSimulationDock
-        from .solver_docks import DeckAuditDock
-        from .physics_docks import FlowThermalDock
-        from .physics_docks import ConnectionsDesignDock
-        from .physics_docks import LoadScheduleDock
-        from .physics_docks import SectionDesignDock
-        from .physics_docks import MaterialTableDock
-        from .physics_docks import ProblemSchemaDock
-        from .clusters_dock import ClustersDock
-        from .patch_dock import PatchDock
-        from .layer_check_dock import LayerCheckDock
-        from .block_editor_dock import BlockEditorDock
-        from .sizing_dock import SizingDock
-        from .sheet_dock import SheetDock
-        from .passage_dock import PassageDock
-        from .mates_dock import MatesDock
-        from .simplify_dock import SimplifyDock
-        from .design_dock import DesignDock
-        from .drawing_dock import DrawingDock
         from .restart_dock import RestartDock
+        from .review_dock import ReviewDock
         from .run_monitor_dock import RunMonitorDock
         from .section_dock import SectionDock
         from .selection_dock import SelectionSetsDock
+        from .sheet_dock import SheetDock
+        from .simplify_dock import SimplifyDock
         from .size_field_dock import SizeFieldDock
+        from .sizing_dock import SizingDock
         from .sketch_dock import SketchDock
+        from .solver_docks import (
+            DeckAuditDock,
+            DerivedDataDock,
+            DesignStudyDock,
+            FlowViewDock,
+            JobSimulationDock,
+            LargeModelDock,
+            StressDock,
+        )
         from .solver_log_dock import SolverLogDock
         from .streamline_dock import StreamlineDock
         from .study_dock import StudyDock

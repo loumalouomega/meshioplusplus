@@ -53,9 +53,7 @@ def test_protection_stagnation_brush_and_matrix():
     assert out["stop"] == "stagnated"
     brushed = s.brush_failures("min_angle", 0.0, 25.0)
     assert len(brushed["components"]) == 2 and "<" in brushed["expression"]
-    rows = s.pass_table(
-        {"a": CRITERIA, "b": [("scaled_jacobian", ">=", 0.5)]}
-    )
+    rows = s.pass_table({"a": CRITERIA, "b": [("scaled_jacobian", ">=", 0.5)]})
     status = {(r["profile"], r["group"]): r["status"] for r in rows}
     assert status[("a", "family triangle")] == "fail"
     assert status[("b", "family triangle")] == "missing"

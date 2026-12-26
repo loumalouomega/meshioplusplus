@@ -85,10 +85,18 @@ def test_modes():
     for mode, expected in (("max", 0.5), ("priority", 0.3), ("min", 0.3)):
         s.sizes_setup(1.0, mode=mode)
         s.__dict__["_size_design"]["rules"] = []
-        s.sizes_add({"kind": "box", "lo": [-9, -9], "hi": [9, 9], "size": 0.5, "growth": 0})
         s.sizes_add(
-            {"kind": "box", "lo": [-9, -9], "hi": [9, 9], "size": 0.3, "growth": 0,
-             "priority": 2}
+            {"kind": "box", "lo": [-9, -9], "hi": [9, 9], "size": 0.5, "growth": 0}
+        )
+        s.sizes_add(
+            {
+                "kind": "box",
+                "lo": [-9, -9],
+                "hi": [9, 9],
+                "size": 0.3,
+                "growth": 0,
+                "priority": 2,
+            }
         )
         assert np.isclose(s.sizes_explain([0, 0])["size"], expected)
     s.sizes_setup(1.0, mode="smooth")

@@ -44,7 +44,10 @@ def pass_table(mesh, profiles) -> list:
     """One row per profile, family or region, and metric. A metric that no
     cell of the group can report is ``missing``, never ``pass``."""
     values = metrics_of(mesh)
-    groups = {f"family {f}": np.flatnonzero(_families(mesh) == f) for f in np.unique(_families(mesh))}
+    groups = {
+        f"family {f}": np.flatnonzero(_families(mesh) == f)
+        for f in np.unique(_families(mesh))
+    }
     groups.update({f"region {k}": v for k, v in _regions(mesh).items()})
     rows = []
     for profile, criteria in profiles.items():

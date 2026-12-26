@@ -73,9 +73,7 @@ def test_contradiction_highlights_without_losing_the_shape():
 
 def test_freedom_and_drag_of_an_underconstrained_sketch():
     s = Session()
-    report = s.design_define(
-        [[0, 0], [3, 0]], "fix 0\ndistance 0 1 3", ""
-    )
+    report = s.design_define([[0, 0], [3, 0]], "fix 0\ndistance 0 1 3", "")
     assert report["dof"] == 1 and report["point_dof"] == [0, 1]
     pts = s.design_drag(1, 0, 5)
     assert np.allclose(np.linalg.norm(np.subtract(pts[1], pts[0])), 3)

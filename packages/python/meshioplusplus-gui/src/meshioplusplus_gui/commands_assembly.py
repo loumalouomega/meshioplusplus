@@ -44,9 +44,7 @@ class AssemblyCommands:
         doc = self._require(document)
         points, tris = _triangles(doc.mesh)
         part = getattr(doc.mesh, "_solid_model", None)
-        self.assembly().add_definition(
-            name, points, tris, part.shape if part else None
-        )
+        self.assembly().add_definition(name, points, tris, part.shape if part else None)
         self._asm_done()
 
     def asm_add(

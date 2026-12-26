@@ -10,7 +10,14 @@ from __future__ import annotations
 
 import numpy as np
 
-from .size_field import BoxSource, CylinderSource, LineSource, Source, curvature_size, gap_size
+from .size_field import (
+    BoxSource,
+    CylinderSource,
+    LineSource,
+    Source,
+    curvature_size,
+    gap_size,
+)
 
 KINDS = ("point", "line", "box", "cylinder", "paint", "cloud")
 MODES = ("min", "max", "priority", "smooth")
@@ -37,11 +44,16 @@ def rule_values(rule, x, background):
     """One rule's target at points ``x`` (``(n, 3)``)."""
     kind, growth = rule["kind"], rule.get("growth", 0.3)
     if kind == "point":
-        src = Source(_pad(rule["point"])[0], rule["size"], rule.get("radius", 0), growth)
+        src = Source(
+            _pad(rule["point"])[0], rule["size"], rule.get("radius", 0), growth
+        )
     elif kind == "line":
         src = LineSource(
-            _pad(rule["a"])[0], _pad(rule["b"])[0], rule["size"],
-            rule.get("radius", 0), growth,
+            _pad(rule["a"])[0],
+            _pad(rule["b"])[0],
+            rule["size"],
+            rule.get("radius", 0),
+            growth,
         )
     elif kind == "box":
         src = BoxSource(_pad(rule["lo"])[0], _pad(rule["hi"])[0], rule["size"], growth)
@@ -123,7 +135,8 @@ def mesh_edges(mesh):
         for row in data:
             if ring:
                 pairs.update(
-                    tuple(sorted((int(row[i]), int(row[(i + 1) % n])))) for i in range(n)
+                    tuple(sorted((int(row[i]), int(row[(i + 1) % n]))))
+                    for i in range(n)
                 )
             else:
                 pairs.update(
@@ -172,16 +185,31 @@ def curvature_rule(mesh, angle: float = 15.0, *, lower=0.0, upper=np.inf, growth
     pts, sizes = [], []
     for loop in boundary_loops(mesh):
         for k, node in enumerate(loop):
-            a, b, c = (points[loop[k - 1]], points[node], points[loop[(k + 1) % len(loop)]])
+            a, b, c = (
+                points[loop[k - 1]],
+                points[node],
+                points[loop[(k + 1) % len(loop)]],
+            )
             cross = np.linalg.norm(np.cross(b - a, c - b))
             if cross < 1e-9 * np.linalg.norm(b - a) * np.linalg.norm(c - b):
                 continue  # straight
             radius = (
-                np.linalg.norm(b - a) * np.linalg.norm(c - b) * np.linalg.norm(c - a)
+                np.linalg.norm(b - a)
+                * np.linalg.norm(c - b)
+                * np.linalg.norm(c - a)
                 / (2 * np.linalg.norm(np.cross(b - a, c - a)))
             )
             turn = np.degrees(
-                np.arccos(np.clip((b - a) @ (c - b) / np.linalg.norm(b - a) / np.linalg.norm(c - b), -1, 1))
+                np.arccos(
+                    np.clip(
+                        (b - a)
+                        @ (c - b)
+                        / np.linalg.norm(b - a)
+                        / np.linalg.norm(c - b),
+                        -1,
+                        1,
+                    )
+                )
             )
             if turn > 60:  # a corner, not a curve
                 continue
@@ -190,8 +218,15 @@ def curvature_rule(mesh, angle: float = 15.0, *, lower=0.0, upper=np.inf, growth
     if not pts:
         raise ValueError("there is no curved boundary")
     return dict(
-        kind="cloud", name="curvature", points=pts, sizes=sizes, growth=growth,
-        priority=0, angle=angle, lower=lower, upper=None if np.isinf(upper) else upper,
+        kind="cloud",
+        name="curvature",
+        points=pts,
+        sizes=sizes,
+        growth=growth,
+        priority=0,
+        angle=angle,
+        lower=lower,
+        upper=None if np.isinf(upper) else upper,
     )
 
 
@@ -213,8 +248,14 @@ def gap_rule(mesh, elements: int = 3, *, max_gap, lower=0.0, growth=0.3, name="g
     if not pts:
         raise ValueError("no two boundary loops come that close")
     return dict(
-        kind="cloud", name=name, points=pts, sizes=sizes, growth=growth,
-        priority=0, elements=elements, max_gap=max_gap,
+        kind="cloud",
+        name=name,
+        points=pts,
+        sizes=sizes,
+        growth=growth,
+        priority=0,
+        elements=elements,
+        max_gap=max_gap,
     )
 
 
@@ -234,8 +275,13 @@ def paint_rule(mesh, cells, size: float, *, growth=0.3, name="paint"):
         raise ValueError("paint some cells first")
     nodes = sorted(nodes)
     return dict(
-        kind="paint", name=name, points=points[nodes].tolist(),
-        sizes=[float(size)] * len(nodes), growth=growth, priority=1, cells=cells,
+        kind="paint",
+        name=name,
+        points=points[nodes].tolist(),
+        sizes=[float(size)] * len(nodes),
+        growth=growth,
+        priority=1,
+        cells=cells,
     )
 
 
@@ -248,10 +294,16 @@ def estimate(mesh, sizes) -> dict:
         h = np.asarray(sizes)[data].mean(axis=1)
         p = points[data]
         if block.dim == 2:
-            area = np.linalg.norm(
-                sum(np.cross(p[:, i], p[:, (i + 1) % data.shape[1]]) for i in range(data.shape[1])),
-                axis=1,
-            ) / 2
+            area = (
+                np.linalg.norm(
+                    sum(
+                        np.cross(p[:, i], p[:, (i + 1) % data.shape[1]])
+                        for i in range(data.shape[1])
+                    ),
+                    axis=1,
+                )
+                / 2
+            )
             total += float(np.sum(area / (np.sqrt(3) / 4 * h**2)))
         elif block.dim == 3:
             a, b, c = (p[:, k] - p[:, 0] for k in (1, 2, 3))
@@ -267,8 +319,11 @@ def translate(provider: str, rules, sizes, mode: str) -> dict:
     notes: list = []
     kinds = {r["kind"] for r in rules}
     if provider == "mmg":
-        options = dict(size_field="per node (.sol)", hmin=float(sizes.min()),
-                       hmax=float(sizes.max()))
+        options = dict(
+            size_field="per node (.sol)",
+            hmin=float(sizes.min()),
+            hmax=float(sizes.max()),
+        )
     elif provider == "netgen":
         points = [r for r in rules if r["kind"] == "point"]
         options = dict(

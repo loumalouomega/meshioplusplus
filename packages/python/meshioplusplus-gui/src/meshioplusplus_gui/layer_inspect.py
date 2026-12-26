@@ -12,8 +12,12 @@ from . import sketch_geometry as sg
 _FACES = {
     "tetra": [(0, 2, 1), (0, 1, 3), (1, 2, 3), (0, 3, 2)],
     "hexahedron": [
-        (0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4),
-        (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7),
+        (0, 3, 2, 1),
+        (4, 5, 6, 7),
+        (0, 1, 5, 4),
+        (1, 2, 6, 5),
+        (2, 3, 7, 6),
+        (3, 0, 4, 7),
     ],
     "wedge": [(0, 2, 1), (3, 4, 5), (0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5)],
     "pyramid": [(0, 3, 2, 1), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)],
@@ -113,9 +117,7 @@ def ribbon_preview(wall, origin, normal, heights, inward: bool = True) -> dict:
             x, y = issues[0]["point"]
             world = np.asarray(origin, float) + x * u + y * v
             first = dict(layer=k + 1, height=float(height), point=world.tolist())
-    return dict(
-        outline=[r["points"] for r in base], ribbons=ribbons, collision=first
-    )
+    return dict(outline=[r["points"] for r in base], ribbons=ribbons, collision=first)
 
 
 def _corners(ring):
@@ -152,16 +154,20 @@ def yplus_overlay(mesh, field: str, target: float):
     )
 
 
-def layer_options(provider: str, *, first_height, growth, layers, roles=None,
-                  reverse=False) -> dict:
+def layer_options(
+    provider: str, *, first_height, growth, layers, roles=None, reverse=False
+) -> dict:
     """What a provider can be given, and what it cannot express."""
     roles = roles or {}
     excluded = sorted(n for n, r in roles.items() if r == "exclude")
     symmetry = sorted(n for n, r in roles.items() if r == "symmetry")
     if provider == "native":
         options = dict(
-            first_height=first_height, growth=growth, num_layers=layers,
-            reverse=bool(reverse), faces_left_out=excluded,
+            first_height=first_height,
+            growth=growth,
+            num_layers=layers,
+            reverse=bool(reverse),
+            faces_left_out=excluded,
             hold_on_plane=symmetry[0] if symmetry else None,
         )
         notes = []

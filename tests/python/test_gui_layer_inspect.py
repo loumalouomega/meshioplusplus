@@ -40,7 +40,15 @@ def test_section_verifies_count_and_height():
     s.add(layers, "layers")
     probe = s.probe_layers((0.4, 0.3, 0), (0, 0, 1))
     assert probe["count"] == 3 and np.allclose(probe["heights"], 0.1)
-    s.add(mio.Mesh(np.column_stack([np.asarray(flat.points)[:, :2], np.zeros(len(flat.points))]), flat.cells), "wall")
+    s.add(
+        mio.Mesh(
+            np.column_stack(
+                [np.asarray(flat.points)[:, :2], np.zeros(len(flat.points))]
+            ),
+            flat.cells,
+        ),
+        "wall",
+    )
     reach = s.layer_thickness_from_wall("wall", "layers")
     assert np.isclose(reach["mean"], 0.1)
 

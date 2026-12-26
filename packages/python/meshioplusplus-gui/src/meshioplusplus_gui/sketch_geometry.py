@@ -516,9 +516,7 @@ def defects(entities, tiny: float = 1e-4, tol: float = 1e-6) -> list:
     for chain in chains:
         for end in (chain[0], chain[-1]):
             out.append({"kind": "open endpoint", "point": tuple(map(float, end))})
-    solid = [
-        (i, e) for i, e in enumerate(entities) if not e["construction"]
-    ]
+    solid = [(i, e) for i, e in enumerate(entities) if not e["construction"]]
     for i, e in solid:
         for a, b in segments_of(e):
             if np.linalg.norm(np.subtract(b, a)) < tiny:
@@ -526,7 +524,9 @@ def defects(entities, tiny: float = 1e-4, tol: float = 1e-6) -> list:
     seen = []
     for i, e in solid:
         segs = segments_of(e)
-        seen.extend((i, k, a, b, len(segs), e["closed"]) for k, (a, b) in enumerate(segs))
+        seen.extend(
+            (i, k, a, b, len(segs), e["closed"]) for k, (a, b) in enumerate(segs)
+        )
     for m, (i, k, a, b, n, closed) in enumerate(seen):
         for j, q, c, d, _, _ in seen[m + 1 :]:
             shared = any(
@@ -536,7 +536,11 @@ def defects(entities, tiny: float = 1e-4, tol: float = 1e-6) -> list:
                 hit = intersect(a, b, c, d)
                 if hit is not None:
                     out.append(
-                        {"kind": "crossing", "point": tuple(map(float, hit)), "entity": i}
+                        {
+                            "kind": "crossing",
+                            "point": tuple(map(float, hit)),
+                            "entity": i,
+                        }
                     )
             d1, d2 = np.subtract(b, a), np.subtract(d, c)
             if abs(d1[0] * d2[1] - d1[1] * d2[0]) < 1e-12:
@@ -548,7 +552,11 @@ def defects(entities, tiny: float = 1e-4, tol: float = 1e-6) -> list:
                     )
                     if min(1.0, t[1]) - max(0.0, t[0]) > 1e-6:
                         out.append(
-                            {"kind": "overlap", "point": tuple(map(float, a)), "entity": i}
+                            {
+                                "kind": "overlap",
+                                "point": tuple(map(float, a)),
+                                "entity": i,
+                            }
                         )
     return out
 
@@ -600,9 +608,7 @@ def extrude_domains(plane: Plane, selected: list, distance: float, layers: int =
     if not selected:
         raise ValueError("choose at least one domain")
     solids = [
-        mio.extrude(
-            face_mesh(plane, d), tuple(plane.n * distance), num_layers=layers
-        )
+        mio.extrude(face_mesh(plane, d), tuple(plane.n * distance), num_layers=layers)
         for d in selected
     ]
     return solids[0] if len(solids) == 1 else mio.merge(solids)

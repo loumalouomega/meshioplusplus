@@ -17,12 +17,12 @@ mesh, undoably.
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import threading
 import uuid
 from dataclasses import dataclass, field
-import json
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -42,8 +42,8 @@ from .commands_physics import PhysicsCommands
 from .commands_review import ReviewCommands
 from .commands_sheet import SheetCommands
 from .commands_sizes import SizeCommands
-from .commands_solver import SolverCommands
 from .commands_sketch import SketchCommands
+from .commands_solver import SolverCommands
 
 #: Header written at the top of a saved macro, so it also runs as a script.
 _MACRO_HEADER = (
@@ -1276,9 +1276,7 @@ class Session(
         relative to the target size (:func:`~.simplification.inventory`)."""
         from . import simplification
 
-        return simplification.inventory(
-            self._cad_part(document)[1].shape, target, keep
-        )
+        return simplification.inventory(self._cad_part(document)[1].shape, target, keep)
 
     def cad_metrics(self, document=None) -> dict:
         from . import simplification

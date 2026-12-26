@@ -352,7 +352,10 @@ class CadDock(QDockWidget):
             found = self.window.session.cad_dependents(row, document=doc)
             self.info.setText(
                 "Read by: "
-                + (", ".join(f"{d['index'] + 1} {d['tool']}" for d in found) or "nothing")
+                + (
+                    ", ".join(f"{d['index'] + 1} {d['tool']}" for d in found)
+                    or "nothing"
+                )
             )
         elif action == "cad_rollback":
             self.window.run_command(

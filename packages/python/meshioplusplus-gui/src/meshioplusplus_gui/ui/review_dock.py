@@ -160,7 +160,9 @@ class ReviewDock(ToolDock):
         form = QFormLayout()
         layout.addLayout(form)
         self.stage = self.combo("Load case", ["(all stages)"])
-        self.free = self.line("Free regions", hint="intentionally free, comma separated")
+        self.free = self.line(
+            "Free regions", hint="intentionally free, comma separated"
+        )
         form.addRow("Load case", self.stage)
         form.addRow("Free regions", self.free)
         self.button(layout, "Classify boundary", self.classify)

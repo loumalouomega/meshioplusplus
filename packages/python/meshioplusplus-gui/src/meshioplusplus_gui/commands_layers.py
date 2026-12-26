@@ -153,10 +153,7 @@ class LayerCommands:
         """
         stack = self.layer_stack
         stack.validate_sources(
-            {
-                name: available_fields(doc.mesh)
-                for name, doc in self.documents.items()
-            }
+            {name: available_fields(doc.mesh) for name, doc in self.documents.items()}
         )
         out = []
         for layer in stack.layers:

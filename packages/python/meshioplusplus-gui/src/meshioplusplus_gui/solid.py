@@ -334,7 +334,9 @@ def extrude_preview(shape, params):
         normal=list(normal.toTuple()),
         travel=travel,
         backward=back,
-        adds=(params.get("distance", 5.0) if params.get("end") == "symmetric" else travel)
+        adds=(
+            params.get("distance", 5.0) if params.get("end") == "symmetric" else travel
+        )
         > 0,
     )
 
@@ -349,7 +351,9 @@ def _draft(cq, shape, p):
     if not ids:
         raise ValueError("Name the faces to draft")
     for i in ids:
-        maker.Add(_face(shape, i).wrapped, gp_Dir(0, 0, 1), np.radians(p["angle"]), neutral)
+        maker.Add(
+            _face(shape, i).wrapped, gp_Dir(0, 0, 1), np.radians(p["angle"]), neutral
+        )
         if not maker.AddDone():
             raise ValueError(f"face {i} cannot be drafted")
     maker.Build()
@@ -479,7 +483,12 @@ def candidates(shape, anchor, kind):
     items = shape.Faces() if kind == "face" else shape.Edges()
     wanted = anchor.get("type")
     ranked = [
-        (float(np.linalg.norm(np.subtract(item.Center().toTuple(), anchor["centre"]))), i)
+        (
+            float(
+                np.linalg.norm(np.subtract(item.Center().toTuple(), anchor["centre"]))
+            ),
+            i,
+        )
         for i, item in enumerate(items)
         if wanted is None or item.geomType() == wanted
     ]

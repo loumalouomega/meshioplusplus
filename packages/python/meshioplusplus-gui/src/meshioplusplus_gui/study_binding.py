@@ -46,10 +46,18 @@ def rule_filter(rules):
     """A feasibility test from ``(a, op, b)`` rules; names or numbers."""
     import operator
 
-    ops = {"<=": operator.le, ">=": operator.ge, "<": operator.lt, ">": operator.gt, "!=": operator.ne}
+    ops = {
+        "<=": operator.le,
+        ">=": operator.ge,
+        "<": operator.lt,
+        ">": operator.gt,
+        "!=": operator.ne,
+    }
 
     def feasible(row):
-        value = lambda x: row[x] if isinstance(x, str) else x
+        def value(x):
+            return row[x] if isinstance(x, str) else x
+
         return all(ops[op](value(a), value(b)) for a, op, b in rules)
 
     return feasible

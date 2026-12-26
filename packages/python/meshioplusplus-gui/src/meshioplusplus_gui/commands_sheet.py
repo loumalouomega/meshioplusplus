@@ -32,7 +32,13 @@ class SheetCommands:
         self.__dict__["_sheet_source"] = doc.name
 
     def sheet_section(
-        self, name: str, origin, normal, scale=(1, 1), at=None, parent=None,
+        self,
+        name: str,
+        origin,
+        normal,
+        scale=(1, 1),
+        at=None,
+        parent=None,
         document=None,
     ) -> None:
         doc = self._require(document)

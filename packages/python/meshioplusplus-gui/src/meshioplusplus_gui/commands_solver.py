@@ -19,7 +19,8 @@ class SolverCommands:
 
     def deck_compare(self, one, two, ignore_renumbering: bool = True) -> list:
         return da.compare(
-            da.include_tree(one)["records"], da.include_tree(two)["records"],
+            da.include_tree(one)["records"],
+            da.include_tree(two)["records"],
             ignore_renumbering=ignore_renumbering,
         )
 
@@ -47,8 +48,13 @@ class SolverCommands:
         return dict(status=run.retry(name), launches=dict(run.launches))
 
     # 20.32
-    def study_design(self, parameters, kind: str = "latin", n: int = 20, seed: int = 0) -> dict:
-        ranges = {k: (tuple(v) if len(v) == 2 and not isinstance(v[0], str) else list(v)) for k, v in parameters.items()}
+    def study_design(
+        self, parameters, kind: str = "latin", n: int = 20, seed: int = 0
+    ) -> dict:
+        ranges = {
+            k: (tuple(v) if len(v) == 2 and not isinstance(v[0], str) else list(v))
+            for k, v in parameters.items()
+        }
         out = ds.design(ranges, kind, n, seed)
         out["coverage"] = ds.coverage(out["rows"], ranges)
         return out
@@ -82,14 +88,21 @@ class SolverCommands:
         return dict(derivative=d.tolist(), missing=missing, stencils=stencils)
 
     # 20.34
-    def stress_methods(self, field: str, material: str | None = None, document=None) -> dict:
+    def stress_methods(
+        self, field: str, material: str | None = None, document=None
+    ) -> dict:
         """Raw, element, extrapolated and per-material nodal values of an
         integration-point cell field."""
         mesh = self._require(document).mesh
         block = next(i for i, b in enumerate(mesh.cells) if b.dim == 2)
-        groups = None if material is None else np.asarray(mesh.cell_data[material][block])
+        groups = (
+            None if material is None else np.asarray(mesh.cell_data[material][block])
+        )
         return si.compare_methods(
-            mesh.cells[block].data, mesh.cell_data[field][block], len(mesh.points), groups
+            mesh.cells[block].data,
+            mesh.cell_data[field][block],
+            len(mesh.points),
+            groups,
         )
 
     def stress_node(self, field: str, node: int, material=None, document=None) -> dict:
@@ -101,7 +114,9 @@ class SolverCommands:
         return si.quadrature_points(mesh.points, block.data, block.type)
 
     # 20.36
-    def flow_criterion_view(self, field: str, method: str = "green-gauss", document=None) -> dict:
+    def flow_criterion_view(
+        self, field: str, method: str = "green-gauss", document=None
+    ) -> dict:
         """Vorticity and vortex criteria with their association, method and
         the boundary support that is missing, ready to view side by side."""
         doc = self._require(document)
@@ -134,14 +149,21 @@ class SolverCommands:
         from . import field_expr
 
         doc = self._require(document)
-        sources = {k: np.asarray(v, float) for k, v in doc.mesh.point_data.items() if np.asarray(v).ndim == 1}
+        sources = {
+            k: np.asarray(v, float)
+            for k, v in doc.mesh.point_data.items()
+            if np.asarray(v).ndim == 1
+        }
         values = np.asarray(field_expr.evaluate(expression, sources), float)
         mesh = doc.mesh.copy()
         mesh.point_data[name] = values
         self._replace(doc, mesh, label=f"derived field {name}")
         recipes = self.__dict__.setdefault("_provenance", {})
-        recipes[name] = dict(expression=expression, revision=len(recipes) + 1,
-                             reads=sorted(field_expr.reads(expression)))
+        recipes[name] = dict(
+            expression=expression,
+            revision=len(recipes) + 1,
+            reads=sorted(field_expr.reads(expression)),
+        )
         return dict(name=name, **recipes[name])
 
     def provenance(self, name: str) -> dict:

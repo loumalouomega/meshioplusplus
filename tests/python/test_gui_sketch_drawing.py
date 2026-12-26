@@ -114,9 +114,7 @@ def test_face_plane_and_revolve():
 
     s = Session()
     s.add(
-        mio.Mesh(
-            [[0, 0, 1], [1, 0, 1], [0, 1, 1]], [("triangle", [[0, 1, 2]])]
-        ),
+        mio.Mesh([[0, 0, 1], [1, 0, 1], [0, 1, 1]], [("triangle", [[0, 1, 2]])]),
         "f",
     )
     s.sketch_start("face", cell=0, document="f")

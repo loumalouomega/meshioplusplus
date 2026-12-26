@@ -8,13 +8,7 @@ import io
 
 import numpy as np
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import (
-    QComboBox,
-    QDoubleSpinBox,
-    QFormLayout,
-    QLabel,
-    QWidget,
-)
+from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel, QWidget
 
 from .. import flow_thermal as ft
 from .. import geometry_holes as gh
@@ -45,8 +39,12 @@ class ProblemSchemaDock(ToolDock):
         layout = section(self.layout_, "Solver support and export")
         self.solver = self.combo("Solver release", tuple(ps.SOLVERS))
         layout.addWidget(self.solver)
-        self.matrix = self.table(layout, "Support matrix", ("Solver", "Feature", "State"))
-        self.previous = self.editor("Current deck", "paste the deck to compare with", 90)
+        self.matrix = self.table(
+            layout, "Support matrix", ("Solver", "Feature", "State")
+        )
+        self.previous = self.editor(
+            "Current deck", "paste the deck to compare with", 90
+        )
         layout.addWidget(self.previous)
         self.diff = self.editor("Deck changes", "", 120)
         self.diff.setReadOnly(True)
@@ -81,7 +79,9 @@ class ProblemSchemaDock(ToolDock):
         out = {}
         for field in self.schema["fields"]:
             box = self.inputs[field["name"]]
-            text = box.currentText() if isinstance(box, QComboBox) else box.text().strip()
+            text = (
+                box.currentText() if isinstance(box, QComboBox) else box.text().strip()
+            )
             if text:
                 out[field["name"]] = (
                     text if field.get("type") == "choice" else float(text)
@@ -117,7 +117,9 @@ class ProblemSchemaDock(ToolDock):
     def preview_deck(self):
         text = self.attempt(
             "export",
-            lambda: ps.deck_diff(self.schema, self.values(), self.previous.toPlainText()),
+            lambda: ps.deck_diff(
+                self.schema, self.values(), self.previous.toPlainText()
+            ),
         )
         if text is not None:
             self.diff.setPlainText(text or "No changes")
@@ -128,7 +130,9 @@ class ProblemSchemaDock(ToolDock):
 
         out = self.attempt(
             "preview the migration",
-            lambda: ps.migration_preview(self.schema, json.loads(self.old_case.toPlainText())),
+            lambda: ps.migration_preview(
+                self.schema, json.loads(self.old_case.toPlainText())
+            ),
         )
         if out is not None:
             self.diff.setPlainText("\n".join(out["notes"]) or "Nothing to change")
@@ -163,7 +167,12 @@ class MaterialTableDock(ToolDock):
         self.revision = self.line("Source revision", "")
         self.policy = self.combo("Outside the table", ("reject", "clamp", "extend"))
         self.query = self.number("Evaluate at", 60.0, -1e12, 1e12, 4)
-        for label, w in (("Unit", self.unit), ("Revision", self.revision), ("Policy", self.policy), ("Evaluate at", self.query)):
+        for label, w in (
+            ("Unit", self.unit),
+            ("Revision", self.revision),
+            ("Policy", self.policy),
+            ("Evaluate at", self.query),
+        ):
             form.addRow(label, w)
         self.run_button = self.button(layout, "Plot and check", self.plot_table)
         self.chart = Plot("Table and interpolation", 160)
@@ -171,7 +180,8 @@ class MaterialTableDock(ToolDock):
 
         layout = section(self.layout_, "Orthotropic solid")
         self.constants = self.line(
-            "Constants", "140e3 10e3 10e3 5e3 5e3 3e3 0.3 0.3 0.4",
+            "Constants",
+            "140e3 10e3 10e3 5e3 5e3 3e3 0.3 0.3 0.4",
             "E1 E2 E3 G12 G13 G23 nu12 nu13 nu23",
         )
         layout.addWidget(self.constants)
@@ -179,7 +189,9 @@ class MaterialTableDock(ToolDock):
 
         layout = section(self.layout_, "Frames on the model")
         self.method = self.combo("Frame source", ("cylinder", "reference edge"))
-        self.axis = self.line("Axis or edge nodes", "0 0 1", "axis x y z, or two node ids")
+        self.axis = self.line(
+            "Axis or edge nodes", "0 0 1", "axis x y z, or two node ids"
+        )
         layout.addWidget(self.method)
         layout.addWidget(self.axis)
         self.button(layout, "Draw frames", self.draw_frames)
@@ -188,8 +200,10 @@ class MaterialTableDock(ToolDock):
     def plot_table(self):
         def build():
             table = mt.Table.from_csv(
-                self.text.toPlainText(), unit=self.unit.text(),
-                revision=self.revision.text(), policy=self.policy.currentText(),
+                self.text.toPlainText(),
+                unit=self.unit.text(),
+                revision=self.revision.text(),
+                policy=self.policy.currentText(),
             )
             return table, table.problems()
 
@@ -206,7 +220,10 @@ class MaterialTableDock(ToolDock):
             except ValueError:
                 curve.append(float("nan"))
         self.chart.set_data(
-            [("raw", table.x, table.y, "points"), ("interpolated", grid, curve, "line")],
+            [
+                ("raw", table.x, table.y, "points"),
+                ("interpolated", grid, curve, "line"),
+            ],
             x_label=f"{table.axis} {table.unit}",
             y_label=table.value,
         )
@@ -214,17 +231,30 @@ class MaterialTableDock(ToolDock):
             value = f"{float(table.at(self.query.value())):.6g}"
         except ValueError as exc:
             value = str(exc)
-        self.status.setText(f"at {self.query.value():g}: {value}; " + ("; ".join(problems) or "no problems"))
+        self.status.setText(
+            f"at {self.query.value():g}: {value}; "
+            + ("; ".join(problems) or "no problems")
+        )
         return table
 
     def check_stiffness(self):
-        values = self.attempt("read constants", lambda: [float(v) for v in self.constants.text().split()])
+        values = self.attempt(
+            "read constants", lambda: [float(v) for v in self.constants.text().split()]
+        )
         if values is None or len(values) != 9:
             self.status.setText("Nine constants are needed")
             return None
-        out = self.session.orthotropic_check(**dict(zip(
-            ("E1", "E2", "E3", "G12", "G13", "G23", "nu12", "nu13", "nu23"), values)))
-        self.status.setText("Valid stiffness" if out["valid"] else "; ".join(out["errors"]))
+        out = self.session.orthotropic_check(
+            **dict(
+                zip(
+                    ("E1", "E2", "E3", "G12", "G13", "G23", "nu12", "nu13", "nu23"),
+                    values,
+                )
+            )
+        )
+        self.status.setText(
+            "Valid stiffness" if out["valid"] else "; ".join(out["errors"])
+        )
         return out
 
     def draw_frames(self):
@@ -249,7 +279,11 @@ class MaterialTableDock(ToolDock):
         if out is None:
             return None
         centres, tangent, degenerate = out
-        length = 0.3 * float(np.ptp(centres, axis=0).max() or 1) / max(len(centres) ** 0.5, 1)
+        length = (
+            0.3
+            * float(np.ptp(centres, axis=0).max() or 1)
+            / max(len(centres) ** 0.5, 1)
+        )
         ends = centres + length * np.nan_to_num(tangent)
         self.overlay(
             list(centres) + list(ends),
@@ -300,10 +334,16 @@ class LoadScheduleDock(ToolDock):
         self.plot_knots()
 
     def parse(self, text):
-        return [tuple(float(v) for v in line.split()) for line in text.splitlines() if line.strip()]
+        return [
+            tuple(float(v) for v in line.split())
+            for line in text.splitlines()
+            if line.strip()
+        ]
 
     def function(self):
-        return ls.Knots(self.parse(self.knots.toPlainText()), self.outside.currentText())
+        return ls.Knots(
+            self.parse(self.knots.toPlainText()), self.outside.currentText()
+        )
 
     def plot_knots(self):
         f = self.attempt("read the knots", self.function)
@@ -311,7 +351,8 @@ class LoadScheduleDock(ToolDock):
             return None
         times = [t for t, _ in f.knots]
         self.chart.set_data(
-            [(self.name.text(), times, [v for _, v in f.knots], "line")], draggable=(0,),
+            [(self.name.text(), times, [v for _, v in f.knots], "line")],
+            draggable=(0,),
             x_label="time",
         )
         jumps = f.jumps()
@@ -333,7 +374,9 @@ class LoadScheduleDock(ToolDock):
     def show_time(self):
         f = self.attempt("read the knots", self.function)
         if f is not None:
-            self.status.setText(f"{self.name.text()}({self.time.value():g}) = {f(self.time.value()):.6g}")
+            self.status.setText(
+                f"{self.name.text()}({self.time.value():g}) = {f(self.time.value()):.6g}"
+            )
 
     def animate(self):
         if self.timer.isActive():
@@ -344,7 +387,9 @@ class LoadScheduleDock(ToolDock):
         def build():
             f = self.function()
             times = np.linspace(f.knots[0][0], f.knots[-1][0], 40)
-            return ls.direction_frames([float(v) for v in self.direction.text().split()], f, times)
+            return ls.direction_frames(
+                [float(v) for v in self.direction.text().split()], f, times
+            )
 
         frames = self.attempt("animate", build)
         if frames is None:
@@ -370,7 +415,9 @@ class LoadScheduleDock(ToolDock):
 
         diffs = self.attempt("compare", compare)
         if diffs is not None:
-            self.status.setText(f"{len(diffs)} difference(s)" if diffs else "Deck matches")
+            self.status.setText(
+                f"{len(diffs)} difference(s)" if diffs else "Deck matches"
+            )
         return diffs
 
 
@@ -383,7 +430,9 @@ class ConnectionsDesignDock(ToolDock):
         self.tolerance = self.number("Offset tolerance", 0.05, 0.0, 1e9, 4)
         layout.addWidget(self.tolerance)
         self.run_button = self.button(layout, "Find holes and pairs", self.match)
-        self.pairs = self.table(layout, "Pairs", ("Name", "Holes", "Separation", "Offset", "Diameter"))
+        self.pairs = self.table(
+            layout, "Pairs", ("Name", "Holes", "Separation", "Offset", "Diameter")
+        )
         self.released = self.line("Released DOF", "rz")
         self.preload = self.number("Preload", 1000.0, 0.0, 1e12, 2)
         self.stage = self.line("Activation stage", "clamp")
@@ -408,7 +457,9 @@ class ConnectionsDesignDock(ToolDock):
             mesh = self.session.document().mesh
             cells = [list(r) for b in mesh.cells if b.dim == 2 for r in b.data]
             holes = gh.circular_holes(mesh.points, cells)
-            return holes, self.session.bolt_pattern(holes, offset_tol=self.tolerance.value())
+            return holes, self.session.bolt_pattern(
+                holes, offset_tol=self.tolerance.value()
+            )
 
         out = self.attempt("find holes", build)
         if out is None:
@@ -416,7 +467,16 @@ class ConnectionsDesignDock(ToolDock):
         self.holes, found = out
         fill_table(
             self.pairs,
-            [(p["name"], "+".join(p["pair"]), p["separation"], p["offset"], p["diameter_diff"]) for p in found["aligned"]],
+            [
+                (
+                    p["name"],
+                    "+".join(p["pair"]),
+                    p["separation"],
+                    p["offset"],
+                    p["diameter_diff"],
+                )
+                for p in found["aligned"]
+            ],
         )
         self._found = found
         self.status.setText(
@@ -431,8 +491,10 @@ class ConnectionsDesignDock(ToolDock):
             names = {h["name"]: h["nodes"] for h in self.holes}
             self.fasteners = [
                 fd.define_fastener(
-                    p["name"], (names[p["pair"][0]][0] + 1, names[p["pair"][1]][0] + 1),
-                    preload_force=self.preload.value(), stage=self.stage.text(),
+                    p["name"],
+                    (names[p["pair"][0]][0] + 1, names[p["pair"][1]][0] + 1),
+                    preload_force=self.preload.value(),
+                    stage=self.stage.text(),
                     released=self.released.text().split(),
                 )
                 for p in self._found["aligned"]
@@ -458,7 +520,10 @@ class ConnectionsDesignDock(ToolDock):
             return None
         series = []
         for name, c in out.items():
-            series += [(f"{name} axial", c["time"], c["axial"], "line"), (f"{name} shear", c["time"], c["shear"], "line")]
+            series += [
+                (f"{name} axial", c["time"], c["axial"], "line"),
+                (f"{name} shear", c["time"], c["shear"], "line"),
+            ]
         self.chart.set_data(series, x_label="time")
         return out
 
@@ -478,10 +543,16 @@ class FlowThermalDock(ToolDock):
         self.profile = self.editor("Profile", "coordinate value per line", 80)
         self.profile.setPlainText("0 0\n0.5 1\n1 0")
         self.shift = self.number("Shift", 0.0, -1e12, 1e12, 4)
-        for label, w in (("Coordinate", self.axis), ("Profile", self.profile), ("Shift", self.shift)):
+        for label, w in (
+            ("Coordinate", self.axis),
+            ("Profile", self.profile),
+            ("Shift", self.shift),
+        ):
             layout.addWidget(QLabel(label))
             layout.addWidget(w)
-        self.run_button = self.button(layout, "Preview on working selection", self.preview)
+        self.run_button = self.button(
+            layout, "Preview on working selection", self.preview
+        )
         self.button(layout, "Store on patch nodes", self.apply)
         self.chart = Plot("Profile and patch nodes", 160)
         layout.addWidget(self.chart)
@@ -497,7 +568,9 @@ class FlowThermalDock(ToolDock):
 
     def describe(self):
         out = ft.patch_conditions(self.kind.currentText())
-        self.controls.setText(f"{', '.join(out['controls']) or 'no inputs'} ({out['normal']})")
+        self.controls.setText(
+            f"{', '.join(out['controls']) or 'no inputs'} ({out['normal']})"
+        )
 
     def patch_nodes(self):
         mesh = self.session.document().mesh
@@ -510,8 +583,14 @@ class FlowThermalDock(ToolDock):
     def preview(self):
         def build():
             mesh, nodes = self.patch_nodes()
-            coord = np.asarray(mesh.points, float)[nodes, "xyz".index(self.axis.currentText())]
-            table = [tuple(float(v) for v in line.split()) for line in self.profile.toPlainText().splitlines() if line.strip()]
+            coord = np.asarray(mesh.points, float)[
+                nodes, "xyz".index(self.axis.currentText())
+            ]
+            table = [
+                tuple(float(v) for v in line.split())
+                for line in self.profile.toPlainText().splitlines()
+                if line.strip()
+            ]
             x, v = zip(*table)
             out = ft.map_inlet(coord, x, v, shift=self.shift.value())
             return nodes, coord, x, v, out
@@ -526,7 +605,10 @@ class FlowThermalDock(ToolDock):
         shaded = [(float(coord.min()), lo)] if coord.min() < lo else []
         shaded += [(hi, float(coord.max()))] if coord.max() > hi else []
         self.chart.set_data(
-            [("profile", np.asarray(x) + shift, v, "line"), ("nodes", coord, mapped["values"], "points")],
+            [
+                ("profile", np.asarray(x) + shift, v, "line"),
+                ("nodes", coord, mapped["values"], "points"),
+            ],
             shaded=shaded,
         )
         self.status.setText(
@@ -541,7 +623,9 @@ class FlowThermalDock(ToolDock):
             return
         nodes, mapped = self.mapping
         # Uncovered nodes have no value; they stay NaN in the stored field.
-        covered = [(n, float(v)) for n, v in zip(nodes, mapped["values"]) if np.isfinite(v)]
+        covered = [
+            (n, float(v)) for n, v in zip(nodes, mapped["values"]) if np.isfinite(v)
+        ]
         if not covered:
             self.status.setText("No patch node is covered by the profile")
             return
@@ -555,14 +639,23 @@ class FlowThermalDock(ToolDock):
             for line in self.fluxes.toPlainText().splitlines():
                 parts = line.split()
                 if parts:
-                    rows.append(dict(patch=parts[0], value=float(parts[1]) if len(parts) > 1 else None))
+                    rows.append(
+                        dict(
+                            patch=parts[0],
+                            value=float(parts[1]) if len(parts) > 1 else None,
+                        )
+                    )
             return self.session.mass_balance(rows)
 
         out = self.attempt("balance", build)
         if out is not None:
             self.status.setText(
                 f"in {out['total_in']:.4g}, out {out['total_out']:.4g}, "
-                + ("balanced" if out["balanced"] else f"imbalance {out['relative_imbalance']:.2%}, missing {out['missing_patches']}")
+                + (
+                    "balanced"
+                    if out["balanced"]
+                    else f"imbalance {out['relative_imbalance']:.2%}, missing {out['missing_patches']}"
+                )
             )
         return out
 

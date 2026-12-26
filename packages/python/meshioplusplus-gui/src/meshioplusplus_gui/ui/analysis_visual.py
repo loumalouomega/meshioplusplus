@@ -29,7 +29,11 @@ from .dock_kit import ToolDock, fill_table
 from .plots import Parallel, Plot
 from .tool_panels import section
 
-_COLOURS = {"editable": "#e6f4ea", "preserved_verbatim": "#fff4d6", "unsupported": "#fde2e0"}
+_COLOURS = {
+    "editable": "#e6f4ea",
+    "preserved_verbatim": "#fff4d6",
+    "unsupported": "#fde2e0",
+}
 
 
 class DeckAuditDock(ToolDock):
@@ -56,8 +60,12 @@ class DeckAuditDock(ToolDock):
         self.text.setMinimumHeight(180)
         self.text.cursorPositionChanged.connect(self.line_clicked)
         self.layout_.addWidget(self.text)
-        self.records = self.table(self.layout_, "Records", ("Keyword", "File", "Line", "State"))
-        self.numbering = self.table(self.layout_, "Numbering", ("Deck node", "Model node"))
+        self.records = self.table(
+            self.layout_, "Records", ("Keyword", "File", "Line", "State")
+        )
+        self.numbering = self.table(
+            self.layout_, "Numbering", ("Deck node", "Model node")
+        )
         layout = section(self.layout_, "Compare and rewrite")
         self.other = self.line("Other case", "", "deck to compare with")
         layout.addWidget(self.other)
@@ -65,7 +73,9 @@ class DeckAuditDock(ToolDock):
         self.renumbering.setChecked(True)
         layout.addWidget(self.renumbering)
         self.button(layout, "Compare", self.compare)
-        self.changes = self.table(layout, "Changes", ("Kind", "Name", "Before", "After"))
+        self.changes = self.table(
+            layout, "Changes", ("Kind", "Name", "Before", "After")
+        )
         self.button(layout, "Save rewritten copy…", self.save_rewrite)
         self.loaded = None
         self.current = None
@@ -75,7 +85,9 @@ class DeckAuditDock(ToolDock):
     def open_deck(self, path=None):
         path = path or self.path.text()
         if not path:
-            path, _ = QFileDialog.getOpenFileName(self, "Open deck", "", "Decks (*.inp *.dat);;All (*)")
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Open deck", "", "Decks (*.inp *.dat);;All (*)"
+            )
         out = self.attempt("open the deck", lambda: da.include_tree(path))
         if out is None:
             return None
@@ -88,14 +100,21 @@ class DeckAuditDock(ToolDock):
 
         def add(parent, node):
             item = QTreeWidgetItem([node["file"]])
-            parent.addTopLevelItem(item) if parent is self.tree else parent.addChild(item)
+            (
+                parent.addTopLevelItem(item)
+                if parent is self.tree
+                else parent.addChild(item)
+            )
             for child in node["includes"]:
                 add(item, child)
 
         add(self.tree, out["tree"])
         self.tree.expandAll()
         rows = da.classify(out["records"])
-        fill_table(self.records, [(r["keyword"], r["file"], r["line"], r["status"]) for r in rows])
+        fill_table(
+            self.records,
+            [(r["keyword"], r["file"], r["line"], r["status"]) for r in rows],
+        )
         nodes = da._nodes(out["records"])
         fill_table(self.numbering, [(i, k) for k, i in enumerate(sorted(nodes))][:200])
         self.show_file(out["tree"]["file"])
@@ -117,7 +136,9 @@ class DeckAuditDock(ToolDock):
                 mark.format.setProperty(QTextFormat.FullWidthSelection, True)
                 cursor = self.text.textCursor()
                 cursor.movePosition(QTextCursor.Start)
-                cursor.movePosition(QTextCursor.Down, QTextCursor.MoveAnchor, r["line"] - 1)
+                cursor.movePosition(
+                    QTextCursor.Down, QTextCursor.MoveAnchor, r["line"] - 1
+                )
                 mark.cursor = cursor
                 marks.append(mark)
         self.text.setExtraSelections(marks)
@@ -166,7 +187,18 @@ class DeckAuditDock(ToolDock):
             ),
         )
         if out is not None:
-            fill_table(self.changes, [(c["kind"], c.get("name", ""), c.get("before", c.get("removed", "")), c.get("after", c.get("added", ""))) for c in out])
+            fill_table(
+                self.changes,
+                [
+                    (
+                        c["kind"],
+                        c.get("name", ""),
+                        c.get("before", c.get("removed", "")),
+                        c.get("after", c.get("added", "")),
+                    )
+                    for c in out
+                ],
+            )
             self.status.setText(f"{len(out)} semantic change(s)")
         return out
 
@@ -176,13 +208,23 @@ class DeckAuditDock(ToolDock):
             self.status.setText("Open a deck first")
             return None
         lost = ["include structure", "comments"]
-        lost += sorted({f"unsupported {r['keyword']}" for r in da.classify(self.loaded["records"]) if r["status"] == "unsupported"})
+        lost += sorted(
+            {
+                f"unsupported {r['keyword']}"
+                for r in da.classify(self.loaded["records"])
+                if r["status"] == "unsupported"
+            }
+        )
         if not self.confirmed_loss:
             self.confirmed_loss = True
-            self.status.setText(f"Rewriting loses: {', '.join(lost)}. Press again to save.")
+            self.status.setText(
+                f"Rewriting loses: {', '.join(lost)}. Press again to save."
+            )
             return lost
         if not path:
-            path, _ = QFileDialog.getSaveFileName(self, "Save rewritten deck", "rewritten.inp")
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Save rewritten deck", "rewritten.inp"
+            )
         if not path:
             return None
         from ..deck_inspect import normalise
@@ -206,18 +248,30 @@ class DesignStudyDock(ToolDock):
         self.layout_.addLayout(form)
         self.parameters = self.editor("Parameters", "name low high (or name a,b,c)", 70)
         self.parameters.setPlainText("t 1 5\nw 10 20")
-        self.bindings = self.editor("Bindings", "name sketch:dim | material:m.E | mesh:size | solver:ctl", 60)
+        self.bindings = self.editor(
+            "Bindings", "name sketch:dim | material:m.E | mesh:size | solver:ctl", 60
+        )
         self.bindings.setPlainText("t mesh:size\nw solver:steps")
         self.kind = self.combo("Plan", ("latin", "factorial", "random"))
         self.count = self.number("Cases", 12, 1, 100000, 0)
         self.seed = self.number("Seed", 1, 0, 1e9, 0)
-        for label, w in (("Parameters", self.parameters), ("Bindings", self.bindings), ("Plan", self.kind), ("Cases", self.count), ("Seed", self.seed)):
+        for label, w in (
+            ("Parameters", self.parameters),
+            ("Bindings", self.bindings),
+            ("Plan", self.kind),
+            ("Cases", self.count),
+            ("Seed", self.seed),
+        ):
             form.addRow(label, w)
         self.run_button = self.button(self.layout_, "Generate design", self.generate)
         self.cases = self.table(self.layout_, "Cases", ("#", "Parameters", "Status"))
         self.button(self.layout_, "Apply selected case to model", self.apply_case)
         layout = section(self.layout_, "Results")
-        self.results = self.editor("Recorded outputs", 'JSON list, one per case: {"outputs": {...}} or null', 90)
+        self.results = self.editor(
+            "Recorded outputs",
+            'JSON list, one per case: {"outputs": {...}} or null',
+            90,
+        )
         self.responses = self.line("Responses", "f=f", "name=expression; ...")
         self.objectives = self.line("Objectives", "f=min", "name=min|max; ...")
         for w in (self.results, self.responses, self.objectives):
@@ -252,14 +306,25 @@ class DesignStudyDock(ToolDock):
             problems = sb.parameter_range_check(params)
             if problems:
                 raise ValueError("; ".join(problems))
-            return ds.design(params, self.kind.currentText(), int(self.count.value()), int(self.seed.value())), ds.coverage
+            return (
+                ds.design(
+                    params,
+                    self.kind.currentText(),
+                    int(self.count.value()),
+                    int(self.seed.value()),
+                ),
+                ds.coverage,
+            )
 
         out = self.attempt("generate", build)
         if out is None:
             return None
         design, coverage = out
         self.design = design
-        fill_table(self.cases, [(i, json.dumps(r), "planned") for i, r in enumerate(design["rows"])])
+        fill_table(
+            self.cases,
+            [(i, json.dumps(r), "planned") for i, r in enumerate(design["rows"])],
+        )
         cover = coverage(design["rows"], self._parameters())
         self.status.setText(
             f"{len(design['rows'])} case(s), {design['repeated']} repeated, coverage "
@@ -274,12 +339,21 @@ class DesignStudyDock(ToolDock):
             return None
 
         def build():
-            bindings = dict(line.split() for line in self.bindings.toPlainText().splitlines() if line.strip())
+            bindings = dict(
+                line.split()
+                for line in self.bindings.toPlainText().splitlines()
+                if line.strip()
+            )
             return sb.apply_case(self.session, self.design["rows"][row], bindings)
 
         done = self.attempt("apply the case", build)
         if done is not None:
-            self.status.setText("Set " + ", ".join(f"{k} = {v:g}" for k, v in done.items() if isinstance(v, float)))
+            self.status.setText(
+                "Set "
+                + ", ".join(
+                    f"{k} = {v:g}" for k, v in done.items() if isinstance(v, float)
+                )
+            )
         return done
 
     def evaluate(self):
@@ -289,11 +363,21 @@ class DesignStudyDock(ToolDock):
 
         def build():
             records = json.loads(self.results.toPlainText())
-            responses = dict(part.split("=", 1) for part in self.responses.text().split(";") if part.strip())
-            objectives = dict(part.split("=", 1) for part in self.objectives.text().split(";") if part.strip())
+            responses = dict(
+                part.split("=", 1)
+                for part in self.responses.text().split(";")
+                if part.strip()
+            )
+            objectives = dict(
+                part.split("=", 1)
+                for part in self.objectives.text().split(";")
+                if part.strip()
+            )
             responses = {k.strip(): v.strip() for k, v in responses.items()}
             objectives = {k.strip(): v.strip() for k, v in objectives.items()}
-            return self.session.study_analysis(self.design["rows"], responses, records, objectives), list(responses)
+            return self.session.study_analysis(
+                self.design["rows"], responses, records, objectives
+            ), list(responses)
 
         out = self.attempt("evaluate", build)
         if out is None:
@@ -301,17 +385,27 @@ class DesignStudyDock(ToolDock):
         report, names = out
         self.table_data = table = report["table"]
         front = set(report["pareto"])
-        fill_table(self.cases, [(i, json.dumps(r["parameters"]), r["status"]) for i, r in enumerate(table)])
+        fill_table(
+            self.cases,
+            [
+                (i, json.dumps(r["parameters"]), r["status"])
+                for i, r in enumerate(table)
+            ],
+        )
         ok = [i for i, r in enumerate(table) if r["status"] == "ok"]
         axes = [k for k, v in self.design["rows"][0].items() if isinstance(v, float)]
         cols = axes + names
         values = [
-            [table[i]["parameters"].get(c, table[i]["values"].get(c, np.nan)) for c in cols]
+            [
+                table[i]["parameters"].get(c, table[i]["values"].get(c, np.nan))
+                for c in cols
+            ]
             for i in range(len(table))
         ]
         self.parallel.set_data(cols, values, front)
         x = names[0]
         y = names[1] if len(names) > 1 else (axes[0] if axes else names[0])
+
         def at(i, key):
             r = table[i]
             return r["values"].get(key, r["parameters"].get(key, np.nan))
@@ -320,12 +414,25 @@ class DesignStudyDock(ToolDock):
         self.scatter_rows = [rest, sorted(front)]
         self.scatter.set_data(
             [
-                ("dominated", [at(i, x) for i in rest], [at(i, y) for i in rest], "points"),
-                ("Pareto", [at(i, x) for i in sorted(front)], [at(i, y) for i in sorted(front)], "points"),
+                (
+                    "dominated",
+                    [at(i, x) for i in rest],
+                    [at(i, y) for i in rest],
+                    "points",
+                ),
+                (
+                    "Pareto",
+                    [at(i, x) for i in sorted(front)],
+                    [at(i, y) for i in sorted(front)],
+                    "points",
+                ),
             ],
-            x_label=x, y_label=y,
+            x_label=x,
+            y_label=y,
         )
-        self.status.setText(f"{len(ok)} usable case(s), {len(front)} on the Pareto front")
+        self.status.setText(
+            f"{len(ok)} usable case(s), {len(front)} on the Pareto front"
+        )
         return report
 
     def pick(self, index):
@@ -333,7 +440,11 @@ class DesignStudyDock(ToolDock):
             return
         self.cases.selectRow(index)
         if self.baseline is not None:
-            self.diff_text.setPlainText(json.dumps(ds.candidate_diff(self.baseline, self.table_data[index]), indent=1))
+            self.diff_text.setPlainText(
+                json.dumps(
+                    ds.candidate_diff(self.baseline, self.table_data[index]), indent=1
+                )
+            )
 
     def pin(self):
         row = self.cases.currentRow()
@@ -356,9 +467,16 @@ class DerivedDataDock(ToolDock):
         self.expression = self.line("Expression", "", "sqrt(ux**2 + uy**2)")
         self.units = self.line("Operand units", "", "name=unit; ...")
         self.node = self.number("Preview node", 0, 0, 1e12, 0)
-        for label, w in (("Name", self.name), ("Expression", self.expression), ("Units", self.units), ("Node", self.node)):
+        for label, w in (
+            ("Name", self.name),
+            ("Expression", self.expression),
+            ("Units", self.units),
+            ("Node", self.node),
+        ):
             form.addRow(label, w)
-        self.fields = self.table(self.layout_, "Operands", ("Field", "Association", "Shape", "Hint"))
+        self.fields = self.table(
+            self.layout_, "Operands", ("Field", "Association", "Shape", "Hint")
+        )
         self.run_button = self.button(self.layout_, "Preview", self.preview)
         self.button(self.layout_, "Create field", self.create)
         self.button(self.layout_, "Show provenance", self.show_provenance)
@@ -385,9 +503,24 @@ class DerivedDataDock(ToolDock):
         for name, values in mesh.point_data.items():
             v = np.asarray(values)
             names.append(name)
-            hint = {1: "scalar", 3: "vector x y z", 6: "symmetric tensor xx yy zz xy yz xz", 9: "full tensor"}
-            rows.append((name, "point", "x".join(map(str, v.shape[1:])) or "1", hint.get(v.shape[1] if v.ndim > 1 else 1, "")))
-        rows += [(n, "cell", "per block", "needs a projection to mix with points") for n in mesh.cell_data]
+            hint = {
+                1: "scalar",
+                3: "vector x y z",
+                6: "symmetric tensor xx yy zz xy yz xz",
+                9: "full tensor",
+            }
+            rows.append(
+                (
+                    name,
+                    "point",
+                    "x".join(map(str, v.shape[1:])) or "1",
+                    hint.get(v.shape[1] if v.ndim > 1 else 1, ""),
+                )
+            )
+        rows += [
+            (n, "cell", "per block", "needs a projection to mix with points")
+            for n in mesh.cell_data
+        ]
         fill_table(self.fields, rows)
         from PySide6.QtCore import QStringListModel
 
@@ -395,7 +528,9 @@ class DerivedDataDock(ToolDock):
 
     def check_units(self):
         """Terms that are added must share a dimension."""
-        units = dict(part.split("=", 1) for part in self.units.text().split(";") if part.strip())
+        units = dict(
+            part.split("=", 1) for part in self.units.text().split(";") if part.strip()
+        )
         dims = {k.strip(): unit_dimension(v.strip()) for k, v in units.items()}
         unknown = [k for k, d in dims.items() if d is None]
         if unknown:
@@ -405,7 +540,11 @@ class DerivedDataDock(ToolDock):
         tree = ast.parse(self.expression.text(), mode="eval")
         for node in ast.walk(tree):
             if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub)):
-                sides = [dims.get(s.id) for s in (node.left, node.right) if isinstance(s, ast.Name)]
+                sides = [
+                    dims.get(s.id)
+                    for s in (node.left, node.right)
+                    if isinstance(s, ast.Name)
+                ]
                 sides = [s for s in sides if s is not None]
                 if len(sides) == 2 and sides[0] != sides[1]:
                     raise ValueError("adding quantities of different dimensions")
@@ -416,15 +555,24 @@ class DerivedDataDock(ToolDock):
 
             self.check_units()
             mesh = self.session.document().mesh
-            data = {k: np.asarray(v, float) for k, v in mesh.point_data.items() if np.asarray(v).ndim == 1}
+            data = {
+                k: np.asarray(v, float)
+                for k, v in mesh.point_data.items()
+                if np.asarray(v).ndim == 1
+            }
             values = np.asarray(field_expr.evaluate(self.expression.text(), data))
             node = int(self.node.value())
-            inputs = {k: float(data[k][node]) for k in field_expr.reads(self.expression.text())}
+            inputs = {
+                k: float(data[k][node])
+                for k in field_expr.reads(self.expression.text())
+            }
             return inputs, float(values[node])
 
         out = self.attempt("preview", build)
         if out is not None:
-            self.status.setText(f"node {int(self.node.value())}: {out[0]} -> {out[1]:.6g}")
+            self.status.setText(
+                f"node {int(self.node.value())}: {out[0]} -> {out[1]:.6g}"
+            )
         return out
 
     def create(self):
@@ -448,7 +596,11 @@ class DerivedDataDock(ToolDock):
         def build():
             from .. import derived as dv
 
-            rows = [line.split() for line in self.series.toPlainText().splitlines() if line.strip()]
+            rows = [
+                line.split()
+                for line in self.series.toPlainText().splitlines()
+                if line.strip()
+            ]
             t = [float(r[0]) for r in rows]
             y = [float("nan") if r[1] == "?" else float(r[1]) for r in rows]
             d, missing, stencils = dv.rate(t, y, gap=self.gap.value() or None)
@@ -458,8 +610,17 @@ class DerivedDataDock(ToolDock):
         if out is None:
             return None
         t, y, d, integral, missing, stencils = out
-        self.chart.set_data([("value", t, y, "line"), ("rate", t, d, "line"), ("integral", t, integral, "line")], x_label="time")
-        self.status.setText(f"missing at samples {missing}" if missing else f"stencils {stencils}")
+        self.chart.set_data(
+            [
+                ("value", t, y, "line"),
+                ("rate", t, d, "line"),
+                ("integral", t, integral, "line"),
+            ],
+            x_label="time",
+        )
+        self.status.setText(
+            f"missing at samples {missing}" if missing else f"stencils {stencils}"
+        )
         return d, missing
 
 
@@ -475,11 +636,20 @@ class StressDock(ToolDock):
         self.material = self.line("Material field", "", "cell data naming the material")
         self.node = self.number("Node", 0, 0, 1e12, 0)
         self.method = self.combo("Method", ("raw", "element", "extrapolated", "nodal"))
-        for label, w in (("Field", self.field), ("Material", self.material), ("Node", self.node), ("Method", self.method)):
+        for label, w in (
+            ("Field", self.field),
+            ("Material", self.material),
+            ("Node", self.node),
+            ("Method", self.method),
+        ):
             form.addRow(label, w)
-        self.run_button = self.button(self.layout_, "Show quadrature points", self.points)
+        self.run_button = self.button(
+            self.layout_, "Show quadrature points", self.points
+        )
         self.button(self.layout_, "Compare methods", self.compare)
-        self.panes = self.table(self.layout_, "Methods", ("Cell", "Raw", "Element", "Extrapolated", "Nodal"))
+        self.panes = self.table(
+            self.layout_, "Methods", ("Cell", "Raw", "Element", "Extrapolated", "Nodal")
+        )
         self.button(self.layout_, "Inspect node", self.inspect)
         self.button(self.layout_, "Through thickness at selection", self.thickness)
         self.chart = Plot("Through thickness", 160)
@@ -489,17 +659,29 @@ class StressDock(ToolDock):
     def points(self):
         out = self.attempt("locate points", self.session.integration_points)
         if out is not None:
-            positions = [np.pad(np.asarray(p["position"], float), (0, 3))[:3] for p in out]
-            size = 0.01 * float(np.ptp(self.session.document().mesh.points, axis=0).max() or 1)
+            positions = [
+                np.pad(np.asarray(p["position"], float), (0, 3))[:3] for p in out
+            ]
+            size = 0.01 * float(
+                np.ptp(self.session.document().mesh.points, axis=0).max() or 1
+            )
             ends = [p + (size, 0, 0) for p in positions]
-            self.overlay(positions + ends, [(i, i + len(positions)) for i in range(len(positions))], color=(0.9, 0.2, 0.7))
-            self.status.setText(f"{len(out)} points; point 0 at {out[0]['local']} weight {out[0]['weight']:.3g}")
+            self.overlay(
+                positions + ends,
+                [(i, i + len(positions)) for i in range(len(positions))],
+                color=(0.9, 0.2, 0.7),
+            )
+            self.status.setText(
+                f"{len(out)} points; point 0 at {out[0]['local']} weight {out[0]['weight']:.3g}"
+            )
         return out
 
     def compare(self):
         out = self.attempt(
             "compare",
-            lambda: self.session.stress_methods(self.field.text(), self.material.text() or None),
+            lambda: self.session.stress_methods(
+                self.field.text(), self.material.text() or None
+            ),
         )
         if out is not None:
             mesh = self.session.document().mesh
@@ -507,21 +689,34 @@ class StressDock(ToolDock):
             rows = []
             for e, row in enumerate(cells):
                 nodal = out["nodal"][next(iter(out["nodal"]))]
-                rows.append((e, " ".join(f"{v:.3g}" for v in out["raw"][e]), float(out["element"][e]),
-                             " ".join(f"{v:.3g}" for v in out["extrapolated"][e]),
-                             " ".join(f"{v:.3g}" for v in nodal[row])))
+                rows.append(
+                    (
+                        e,
+                        " ".join(f"{v:.3g}" for v in out["raw"][e]),
+                        float(out["element"][e]),
+                        " ".join(f"{v:.3g}" for v in out["extrapolated"][e]),
+                        " ".join(f"{v:.3g}" for v in nodal[row]),
+                    )
+                )
             fill_table(self.panes, rows)
-            self.status.setText(f"method: {out['method']}; selected {self.method.currentText()}")
+            self.status.setText(
+                f"method: {out['method']}; selected {self.method.currentText()}"
+            )
         return out
 
     def inspect(self):
         out = self.attempt(
             "inspect",
-            lambda: self.session.stress_node(self.field.text(), int(self.node.value()), self.material.text() or None),
+            lambda: self.session.stress_node(
+                self.field.text(), int(self.node.value()), self.material.text() or None
+            ),
         )
         if out is not None:
             self.status.setText(
-                "; ".join(f"cell {c['element']} (mat {c['material']}): {c['value']:.4g}" for c in out["contributions"])
+                "; ".join(
+                    f"cell {c['element']} (mat {c['material']}): {c['value']:.4g}"
+                    for c in out["contributions"]
+                )
                 + f"; per material {out['per_material']}"
             )
         return out
@@ -533,14 +728,25 @@ class StressDock(ToolDock):
             if not cells:
                 raise ValueError("select a stack of cells first")
             rows = [r for b in mesh.cells for r in b.data]
-            data = np.concatenate([np.asarray(v, float).reshape(len(v), -1) for v in mesh.cell_data[self.field.text()]])
+            data = np.concatenate(
+                [
+                    np.asarray(v, float).reshape(len(v), -1)
+                    for v in mesh.cell_data[self.field.text()]
+                ]
+            )
             pts = np.asarray(mesh.points, float)
             z = [float(pts[rows[i]][:, -1].mean()) for i in cells]
-            return si.through_thickness(z, [float(data[i].mean()) for i in cells], ply=None, layer=None)
+            return si.through_thickness(
+                z, [float(data[i].mean()) for i in cells], ply=None, layer=None
+            )
 
         out = self.attempt("plot", build)
         if out is not None:
-            self.chart.set_data([(self.field.text(), out["values"], out["z"], "line")], x_label="value", y_label="z")
+            self.chart.set_data(
+                [(self.field.text(), out["values"], out["z"], "line")],
+                x_label="value",
+                y_label="z",
+            )
         return out
 
 
@@ -587,7 +793,14 @@ class LargeModelDock(ToolDock):
             geometry = n * 24 + corners * 8
             fields = sum(n * 8 for _ in meta.get("point_data_names", []))
             fields += sum(cells * 8 for _ in meta.get("cell_data_names", []))
-            return dict(points=n, cells=cells, geometry_bytes=geometry, field_bytes=fields, gpu_bytes=2 * geometry, steps=len(meta.get("time_values", [])))
+            return dict(
+                points=n,
+                cells=cells,
+                geometry_bytes=geometry,
+                field_bytes=fields,
+                gpu_bytes=2 * geometry,
+                steps=len(meta.get("time_values", [])),
+            )
 
         out = self.attempt("estimate", build)
         if out is not None:
@@ -602,7 +815,9 @@ class LargeModelDock(ToolDock):
         def build():
             names = self.arrays.text().split() or None
             kwargs = {"time_step": int(self.step.value())} if self.step.value() else {}
-            stages = self.session.open_progressively(self.path.text(), arrays=names, **kwargs)
+            stages = self.session.open_progressively(
+                self.path.text(), arrays=names, **kwargs
+            )
             doc = next(stages)
             self.window._render()
             for doc in stages:
@@ -617,7 +832,9 @@ class LargeModelDock(ToolDock):
     def toggle(self, on):
         camera = self.window.scene.renderer.GetActiveCamera()
         if on and self.observer is None:
-            self.observer = camera.AddObserver("ModifiedEvent", lambda *_: self.timer.start())
+            self.observer = camera.AddObserver(
+                "ModifiedEvent", lambda *_: self.timer.start()
+            )
         elif not on and self.observer is not None:
             camera.RemoveObserver(self.observer)
             self.observer = None
@@ -626,7 +843,9 @@ class LargeModelDock(ToolDock):
         def build():
             scene = self.window.scene
             planes = [0.0] * 24
-            scene.renderer.GetActiveCamera().GetFrustumPlanes(scene.renderer.GetTiledAspectRatio() or 1.0, planes)
+            scene.renderer.GetActiveCamera().GetFrustumPlanes(
+                scene.renderer.GetTiledAspectRatio() or 1.0, planes
+            )
             doc = self.session.document()
             mesh, source = lm.refine_visible(doc.mesh, planes, int(self.budget.value()))
             return doc, mesh, source
@@ -646,4 +865,10 @@ class LargeModelDock(ToolDock):
         return lm.pick_full_resolution(self.source, picked)
 
 
-__all__ = ["DeckAuditDock", "DerivedDataDock", "DesignStudyDock", "LargeModelDock", "StressDock"]
+__all__ = [
+    "DeckAuditDock",
+    "DerivedDataDock",
+    "DesignStudyDock",
+    "LargeModelDock",
+    "StressDock",
+]

@@ -8,8 +8,15 @@ import numpy as np
 from .thermal_setup import flux_balance
 
 
-def map_inlet(coords, table_x, table_v, *, area_weights=None, shift: float = 0.0,
-              tolerance: float = 1e-9) -> dict:
+def map_inlet(
+    coords,
+    table_x,
+    table_v,
+    *,
+    area_weights=None,
+    shift: float = 0.0,
+    tolerance: float = 1e-9,
+) -> dict:
     """Interpolate a tabulated profile onto patch coordinates (1-D), shifted by
     ``shift``.  Points outside the table are *uncovered* and get NaN."""
     x = np.asarray(coords, float)
@@ -57,8 +64,15 @@ def temperature(value, unit: str, *, difference: bool = False) -> float:
     return k
 
 
-def handoff(source_points, source_values, target_points, *, time: float,
-            reference: float, radius: float) -> dict:
+def handoff(
+    source_points,
+    source_values,
+    target_points,
+    *,
+    time: float,
+    reference: float,
+    radius: float,
+) -> dict:
     """Carry a stage temperature onto another mesh by inverse distance within
     ``radius``; nodes with no support are uncovered."""
     s = np.asarray(source_points, float)
@@ -78,8 +92,11 @@ def handoff(source_points, source_values, target_points, *, time: float,
             w = 1 / d[near] ** 2
             out[i] = (w * v[near]).sum() / w.sum()
     return dict(
-        values=out, rise=out - reference, uncovered=uncovered,
-        time=float(time), reference=float(reference),
+        values=out,
+        rise=out - reference,
+        uncovered=uncovered,
+        time=float(time),
+        reference=float(reference),
     )
 
 
@@ -87,14 +104,24 @@ def balance(contributions, *, rel_tol: float = 1e-3) -> dict:
     return flux_balance(contributions, rel_tol=rel_tol)
 
 
-def channel_balance(inlet_coords, inlet_values, outlet_coords, outlet_values,
-                    inlet_weights, outlet_weights, *, rel_tol: float = 1e-3) -> dict:
+def channel_balance(
+    inlet_coords,
+    inlet_values,
+    outlet_coords,
+    outlet_values,
+    inlet_weights,
+    outlet_weights,
+    *,
+    rel_tol: float = 1e-3,
+) -> dict:
     """Flow and balance of a channel from recorded inlet and outlet data."""
     qin = float(np.dot(inlet_values, inlet_weights))
     qout = float(np.dot(outlet_values, outlet_weights))
     report = flux_balance(
-        [dict(patch="inlet", quantity="volume", value=qin),
-         dict(patch="outlet", quantity="volume", value=-qout)],
+        [
+            dict(patch="inlet", quantity="volume", value=qin),
+            dict(patch="outlet", quantity="volume", value=-qout),
+        ],
         rel_tol=rel_tol,
     )
     report.update(inflow=qin, outflow=qout)

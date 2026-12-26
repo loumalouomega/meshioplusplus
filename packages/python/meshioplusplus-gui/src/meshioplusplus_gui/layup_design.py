@@ -21,14 +21,13 @@ def beam_preview(kind, roll_deg: float = 0.0, **dims) -> dict:
     shape = profile(kind, **dims)
     outer, hole = shape if isinstance(shape, tuple) else (shape, None)
     props = section_properties(outer, hole)
-    rolled = rotated_principal_axes(
-        props["iyy"], props["izz"], props["iyz"], roll_deg
-    )
+    rolled = rotated_principal_axes(props["iyy"], props["izz"], props["iyz"], roll_deg)
     return dict(outline=np.asarray(outer), hole=hole, properties=props, rolled=rolled)
 
 
-def build_stack(plies, material, *, symmetric=False, repeat: int = 1,
-                density=None, drops=None) -> dict:
+def build_stack(
+    plies, material, *, symmetric=False, repeat: int = 1, density=None, drops=None
+) -> dict:
     """``plies``: ``(angle, thickness)`` bottom to top; the report lists the
     order seen from the bottom and from the top face."""
     if repeat < 1:
@@ -80,5 +79,9 @@ def export_check(layup_report, solver: str) -> dict:
         solver=solver,
         supported=supported,
         kept_stack=layup_report["rows"],
-        note="" if supported else f"{solver} export cannot hold ply stacks; the stack is kept with the case",
+        note=(
+            ""
+            if supported
+            else f"{solver} export cannot hold ply stacks; the stack is kept with the case"
+        ),
     )

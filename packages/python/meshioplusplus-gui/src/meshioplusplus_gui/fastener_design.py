@@ -21,9 +21,18 @@ def bolt_pattern(holes, *, axis_tol_deg: float = 2.0, offset_tol: float = 1e-2) 
     return found
 
 
-def define_fastener(name, pair, *, preload_force=None, torque=None, diameter=None,
-                    stage: str = "", released=(), footprint: str = "hole edge",
-                    stiffness: float = 0.0) -> dict:
+def define_fastener(
+    name,
+    pair,
+    *,
+    preload_force=None,
+    torque=None,
+    diameter=None,
+    stage: str = "",
+    released=(),
+    footprint: str = "hole edge",
+    stiffness: float = 0.0,
+) -> dict:
     if preload_force is None:
         if torque is None or diameter is None:
             raise ValueError("give a preload or a torque with a diameter")
@@ -34,8 +43,13 @@ def define_fastener(name, pair, *, preload_force=None, torque=None, diameter=Non
     if footprint not in ("hole edge", "washer", "distributed"):
         raise ValueError("footprint is hole edge, washer or distributed")
     return dict(
-        name=name, pair=list(pair), preload=float(preload_force), stage=stage,
-        released=sorted(released), footprint=footprint, stiffness=float(stiffness),
+        name=name,
+        pair=list(pair),
+        preload=float(preload_force),
+        stage=stage,
+        released=sorted(released),
+        footprint=footprint,
+        stiffness=float(stiffness),
     )
 
 
@@ -46,7 +60,9 @@ def deck_lines(fastener) -> list:
     kept = [i + 1 for i, d in enumerate(DOFS) if d not in fastener["released"]]
     lines = [f"** fastener {fastener['name']} ({fastener['footprint']})"]
     lines += [f"*EQUATION\n2\n{b}, {d}, 1.0, {a}, {d}, -1.0" for d in kept]
-    lines.append(f"** preload {fastener['preload']:g} in stage {fastener['stage'] or '-'}")
+    lines.append(
+        f"** preload {fastener['preload']:g} in stage {fastener['stage'] or '-'}"
+    )
     return lines
 
 

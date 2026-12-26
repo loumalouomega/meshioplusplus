@@ -212,10 +212,16 @@ def test_isosurface_coloured_by_speed_reopens_beside_a_pressure_cut():
     )
     legends = s.layer_stack.legends()
     assert [x["color_field"] for x in legends] == ["point:speed", "point:p"]
-    s.save_scene("both", camera={
-        "position": [0, 0, 5], "focal_point": [0, 0, 0], "view_up": [0, 1, 0],
-        "parallel_scale": 1, "view_angle": 30,
-    })
+    s.save_scene(
+        "both",
+        camera={
+            "position": [0, 0, 5],
+            "focal_point": [0, 0, 0],
+            "view_up": [0, 1, 0],
+            "parallel_scale": 1,
+            "view_angle": 30,
+        },
+    )
     for name in ("iso", "cut"):
         s.remove_result_layer(name)
     s.apply_view_preset("both")

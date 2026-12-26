@@ -11,6 +11,7 @@ from .physics_visual import (
     ProblemSchemaDock,
 )
 
+
 class SectionDesignDock(JsonDock):
     TITLE, NAME = "Sections and layups", "layupDesignDock"
     OPERATIONS = {
@@ -20,8 +21,11 @@ class SectionDesignDock(JsonDock):
         ),
         "Ply stack": (
             "ply_stack",
-            {"plies": [[0, 0.125], [90, 0.125]], "symmetric": True,
-             "material": {"E1": 140e3, "E2": 10e3, "G12": 5e3, "nu12": 0.3}},
+            {
+                "plies": [[0, 0.125], [90, 0.125]],
+                "symmetric": True,
+                "material": {"E1": 140e3, "E2": 10e3, "G12": 5e3, "nu12": 0.3},
+            },
         ),
         "Reverse shell": ("shell_reversal", {"seed": 0, "thickness": 0.1}),
     }

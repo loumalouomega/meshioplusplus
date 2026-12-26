@@ -32,8 +32,7 @@ def min_angles(points, triangles) -> np.ndarray:
 class Patch:
     """A repair region of one triangle block."""
 
-    def __init__(self, mesh, cells, *, locked=(), lock_perimeter=True,
-                 lock_sets=True):
+    def __init__(self, mesh, cells, *, locked=(), lock_perimeter=True, lock_sets=True):
         blocks = [b for b in mesh.cells if b.type == "triangle"]
         if len(mesh.cells) != 1 or not blocks:
             raise ValueError("patch repair works on a single triangle block")
@@ -135,11 +134,25 @@ class Patch:
         before = self.points[node].copy()
         self.points[node] = new
         rows = np.flatnonzero((self.tris == node).any(axis=1))
-        old_normals = _normals(np.where(np.arange(len(self.points))[:, None] == node, before, self.points), self.tris[rows])
-        if np.any(np.einsum("ij,ij->i", old_normals, _normals(self.points, self.tris[rows])) <= 0):
+        old_normals = _normals(
+            np.where(np.arange(len(self.points))[:, None] == node, before, self.points),
+            self.tris[rows],
+        )
+        if np.any(
+            np.einsum("ij,ij->i", old_normals, _normals(self.points, self.tris[rows]))
+            <= 0
+        ):
             self.points[node] = before
             raise ValueError("that move inverts a triangle")
-        self.log.append(("drag", int(node), target.tolist(), along, None if axis is None else list(axis)))
+        self.log.append(
+            (
+                "drag",
+                int(node),
+                target.tolist(),
+                along,
+                None if axis is None else list(axis),
+            )
+        )
         return self.summary()
 
     def smooth(self, iterations: int = 10):
@@ -172,7 +185,14 @@ class Patch:
         if t[(t.index(a) + 1) % 3] != b:
             a, b = b, a
         new = np.array([[c, a, d], [d, b, c]])
-        if np.any(np.einsum("ij,ij->i", _normals(self.points, new), _normals(self.points, self.tris[rows])) <= 0):
+        if np.any(
+            np.einsum(
+                "ij,ij->i",
+                _normals(self.points, new),
+                _normals(self.points, self.tris[rows]),
+            )
+            <= 0
+        ):
             raise ValueError("that swap inverts a triangle")
         self.tris[one], self.tris[two] = new
         self.log.append(("swap", int(a), int(b)))
@@ -208,7 +228,14 @@ class Patch:
         tris = self.tris.copy()
         tris[tris == b] = a
         moved = np.flatnonzero((self.tris == b).any(axis=1) & keep)
-        if np.any(np.einsum("ij,ij->i", _normals(self.points, tris[moved]), _normals(self.points, self.tris[moved])) <= 0):
+        if np.any(
+            np.einsum(
+                "ij,ij->i",
+                _normals(self.points, tris[moved]),
+                _normals(self.points, self.tris[moved]),
+            )
+            <= 0
+        ):
             raise ValueError("that collapse inverts a triangle")
         new_index = np.cumsum(keep) - 1
         self.cells = [int(new_index[i]) for i in self.cells if keep[i]]
@@ -262,7 +289,9 @@ class Patch:
                 refused.append(dict(name=name, reason=str(exc)))
                 continue
             good.append(dict(name=name, patch=trial, **stats))
-        good.sort(key=lambda c: (-c["min_quality"], c["max_deviation"], c["element_count"]))
+        good.sort(
+            key=lambda c: (-c["min_quality"], c["max_deviation"], c["element_count"])
+        )
         return good + refused
 
     def transfers(self) -> dict:
@@ -270,7 +299,9 @@ class Patch:
         mesh = self.original
         before = set(range(len(mesh.cells[0])))
         lost = sorted(before - set(self.parent.tolist()))
-        new = [i for i in range(len(self.tris)) if i >= len(before) or i != self.parent[i]]
+        new = [
+            i for i in range(len(self.tris)) if i >= len(before) or i != self.parent[i]
+        ]
         gone_nodes = sorted(
             {int(n) for n in np.asarray(mesh.cells[0].data).ravel()}
             - {int(n) for n in self.tris.ravel()}
@@ -348,7 +379,9 @@ def seed_patch(mesh, seeds=None, *, below: float = 20.0, rings: int = 1) -> list
     cells = {int(c) for c in seeds}
     for _ in range(rings):
         nodes = set(tris[sorted(cells)].ravel().tolist())
-        cells |= {int(i) for i in np.flatnonzero(np.isin(tris, list(nodes)).any(axis=1))}
+        cells |= {
+            int(i) for i in np.flatnonzero(np.isin(tris, list(nodes)).any(axis=1))
+        }
     return sorted(cells)
 
 

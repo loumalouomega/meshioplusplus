@@ -17,7 +17,10 @@ class JobSimulationDock(JsonDock):
     OPERATIONS = {
         "Simulate": (
             "job_simulation",
-            {"stages": "mesh: needs\nsolve: needs transfer\ntransfer: needs mesh\nreport: needs mesh", "fail": ["transfer"]},
+            {
+                "stages": "mesh: needs\nsolve: needs transfer\ntransfer: needs mesh\nreport: needs mesh",
+                "fail": ["transfer"],
+            },
         ),
         "Retry stage": ("job_retry", {"name": "transfer"}),
         "Edges and carried outputs": (
@@ -29,7 +32,9 @@ class JobSimulationDock(JsonDock):
 
 class FlowViewDock(JsonDock):
     TITLE, NAME = "Vortex views", "flowViewDock"
-    OPERATIONS = {"Criteria of a velocity field": ("flow_criterion_view", {"field": "u"})}
+    OPERATIONS = {
+        "Criteria of a velocity field": ("flow_criterion_view", {"field": "u"})
+    }
 
 
 __all__ = [

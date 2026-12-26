@@ -30,7 +30,11 @@ class ClustersDock(ToolDock):
         self.brush_metric = self.line("Metric", "min_angle")
         self.low = self.number("From", 0.0, -1e9, 1e9, 4)
         self.high = self.number("Below", 20.0, -1e9, 1e9, 4)
-        for label, w in (("Metric", self.brush_metric), ("From", self.low), ("Below", self.high)):
+        for label, w in (
+            ("Metric", self.brush_metric),
+            ("From", self.low),
+            ("Below", self.high),
+        ):
             form.addRow(label, w)
         self.button(layout, "Select interval", self.brush)
 
@@ -74,13 +78,21 @@ class ClustersDock(ToolDock):
             return None
         fill_table(
             self.matrix,
-            [(r["group"], r["metric"], r["status"], r["failed"], r["cells"]) for r in rows],
+            [
+                (r["group"], r["metric"], r["status"], r["failed"], r["cells"])
+                for r in rows
+            ],
         )
         fill_table(
             self.clusters,
             [
-                (i, c["kind"], c["size"], round(c["severity"], 3),
-                 " ".join(f"{v:.3g}" for v in c["centre"]))
+                (
+                    i,
+                    c["kind"],
+                    c["size"],
+                    round(c["severity"], 3),
+                    " ".join(f"{v:.3g}" for v in c["centre"]),
+                )
                 for i, c in enumerate(found)
             ],
         )

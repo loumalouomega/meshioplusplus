@@ -51,8 +51,17 @@ def test_material_tables_frames_and_library():
         s.material_table("T,E\n0,1\n1,2\n", query=3.0)
     dup = s.material_table("T,E\n0,1\n0,2\n1,3\n")["problems"]
     assert "duplicate" in dup[0]
-    good = dict(E1=140e3, E2=10e3, E3=10e3, G12=5e3, G13=5e3, G23=3e3,
-                nu12=0.3, nu13=0.3, nu23=0.4)
+    good = dict(
+        E1=140e3,
+        E2=10e3,
+        E3=10e3,
+        G12=5e3,
+        G13=5e3,
+        G23=3e3,
+        nu12=0.3,
+        nu13=0.3,
+        nu23=0.4,
+    )
     assert s.orthotropic_check(**good)["valid"]
     bad = s.orthotropic_check(**{**good, "nu23": 1.2})
     assert not bad["valid"] and any("nu23" in e for e in bad["errors"])
@@ -61,9 +70,13 @@ def test_material_tables_frames_and_library():
     wrap = mt.wrap_frames(points)
     assert not wrap["jumps"] and wrap["radial_leak"] < 1e-12
     lib = {"steel": {"E": 210}}
-    assert s.material_revisions(lib, {"steel": {"E": 200}})[0]["changes"]["E"] == (200, 210)
-    new = s.material_update(lib, {"steel": {"E": 200}}, ["steel"],
-                            [{"name": "r1", "materials": ["steel"]}])
+    assert s.material_revisions(lib, {"steel": {"E": 200}})[0]["changes"]["E"] == (
+        200,
+        210,
+    )
+    new = s.material_update(
+        lib, {"steel": {"E": 200}}, ["steel"], [{"name": "r1", "materials": ["steel"]}]
+    )
     assert new["stale_runs"] == ["r1"] and new["copies"]["steel"]["E"] == 210
 
 
@@ -73,8 +86,13 @@ def test_coupon_reversal_and_roll():
     assert stack["thickness"] == pytest.approx(0.5)
     assert stack["from_bottom"] == [0, 90, 90, 0] == stack["from_top"]
     assert stack["symmetric"]
-    s.add(mio.Mesh(np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0.0)]),
-                   [("triangle", [[0, 1, 2], [0, 2, 3]])]), "shell")
+    s.add(
+        mio.Mesh(
+            np.array([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0.0)]),
+            [("triangle", [[0, 1, 2], [0, 2, 3]])],
+        ),
+        "shell",
+    )
     out = s.shell_reversal(0, 0.2)
     assert out["patch"] == [0, 1]
     assert np.allclose(out["top_before"][0][2], 0.1)
@@ -113,9 +131,13 @@ def test_fasteners():
     holes = []
     for i, (x, y) in enumerate([(0, 0), (1, 0), (0, 1), (1, 1)]):
         for z, tag in ((0, "a"), (1, "b")):
-            holes.append(dict(name=f"{tag}{i}", center=[x, y, z], axis=[0, 0, 1], diameter=6))
-    holes += [dict(name="a4", center=[2, 2, 0], axis=[0, 0, 1], diameter=6),
-              dict(name="b4", center=[2.2, 2, 1], axis=[0, 0, 1], diameter=6)]
+            holes.append(
+                dict(name=f"{tag}{i}", center=[x, y, z], axis=[0, 0, 1], diameter=6)
+            )
+    holes += [
+        dict(name="a4", center=[2, 2, 0], axis=[0, 0, 1], diameter=6),
+        dict(name="b4", center=[2.2, 2, 1], axis=[0, 0, 1], diameter=6),
+    ]
     s = Session()
     found = s.bolt_pattern(holes)
     assert len(found["aligned"]) == 4 and found["excluded"] == ["a4", "b4"]
@@ -142,9 +164,12 @@ def test_channel_inlet_and_handoff():
     shifted = ft.map_inlet(y, y, u, shift=0.25, area_weights=w)
     assert shifted["uncovered"] == [0, 1, 2]
     s = Session()
-    plate = mio.triangulate_polygon_2d(np.array([(0, 0), (1, 0), (1, 1), (0, 1)], float), [], 0.4)
-    src = mio.Mesh(plate.points, plate.cells,
-                   point_data={"T": np.full(len(plate.points), 350.0)})
+    plate = mio.triangulate_polygon_2d(
+        np.array([(0, 0), (1, 0), (1, 1), (0, 1)], float), [], 0.4
+    )
+    src = mio.Mesh(
+        plate.points, plate.cells, point_data={"T": np.full(len(plate.points), 350.0)}
+    )
     s.add(src, "thermal")
     s.add(plate, "structure")
     out = s.temperature_handoff("thermal", "T", 1.0, 300.0, 1.0)
@@ -156,6 +181,7 @@ def test_channel_inlet_and_handoff():
 
 def _plates():
     """Two coaxial drilled plates, one hole offset."""
+
     def ring(cx, cy, z, r=0.2, n=16):
         a = np.linspace(0, 2 * np.pi, n, endpoint=False)
         return np.column_stack([cx + r * np.cos(a), cy + r * np.sin(a), np.full(n, z)])
@@ -167,7 +193,9 @@ def _plates():
             a = np.linspace(0, 2 * np.pi, 16, endpoint=False)
             square = np.column_stack([np.cos(a), np.sin(a)])
             square /= np.abs(square).max(axis=1)[:, None]
-            outer = np.column_stack([cx + 0.5 * square[:, 0], cy + 0.5 * square[:, 1], np.full(16, z)])
+            outer = np.column_stack(
+                [cx + 0.5 * square[:, 0], cy + 0.5 * square[:, 1], np.full(16, z)]
+            )
             n = len(inner)
             tris = []
             for i in range(n):
@@ -193,7 +221,9 @@ def test_physics_docks(qtbot):
     problem.solver.setCurrentText("calculix 2.10")
     assert "film_coefficient is unavailable" in problem.status.text()
     assert "*FILM" in problem.preview_deck()
-    problem.old_case.setPlainText('{"version": 1, "values": {"conductivity": 1, "h": 3}}')
+    problem.old_case.setPlainText(
+        '{"version": 1, "values": {"conductivity": 1, "h": 3}}'
+    )
     problem.migrate()
     problem.apply_migration()
     assert problem.inputs["film_coefficient"].text() == "3"

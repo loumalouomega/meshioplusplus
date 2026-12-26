@@ -2090,9 +2090,7 @@ class Scene:
             found = locator.IntersectWithLine(
                 start, target, 1e-9 * span, t, hit, pcoords, sub_id, cell_id
             )
-            return (
-                not found or np.linalg.norm(np.asarray(hit) - target) <= 1e-6 * span
-            )
+            return not found or np.linalg.norm(np.asarray(hit) - target) <= 1e-6 * span
 
         visible = set()
         for c in cells:

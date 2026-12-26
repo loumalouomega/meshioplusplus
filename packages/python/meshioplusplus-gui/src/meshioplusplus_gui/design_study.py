@@ -22,10 +22,16 @@ def design(parameters, kind: str = "latin", n: int = 20, seed: int = 0, feasible
             rows = [{**r, name: v} for r in rows for v in values]
     else:
         if kind == "latin":
-            names, data = latin_hypercube(ranges, n, seed) if ranges else ([], np.zeros((n, 0)))
+            names, data = (
+                latin_hypercube(ranges, n, seed) if ranges else ([], np.zeros((n, 0)))
+            )
         elif kind == "random":
             names = list(ranges)
-            data = rng.uniform([ranges[k][0] for k in names], [ranges[k][1] for k in names], (n, len(names)))
+            data = rng.uniform(
+                [ranges[k][0] for k in names],
+                [ranges[k][1] for k in names],
+                (n, len(names)),
+            )
         else:
             raise ValueError("kind is factorial, latin or random")
         rows = [dict(zip(names, map(float, row))) for row in data]
@@ -67,7 +73,9 @@ def outcomes(rows, responses, records) -> list:
                 if missing:
                     row["status"] = "missing output"
                     continue
-                row["values"][name] = float(np.ravel(field_expr.evaluate(expr, data))[0])
+                row["values"][name] = float(
+                    np.ravel(field_expr.evaluate(expr, data))[0]
+                )
         out.append(row)
     return out
 
@@ -77,7 +85,13 @@ def pareto(table, objectives, limits=None) -> list:
     ``max``, ``limits`` names to ``(low, high)``."""
     names = list(objectives)
     values = np.array(
-        [[r["values"].get(n, np.nan) if r["status"] == "ok" else np.nan for n in names] for r in table]
+        [
+            [
+                r["values"].get(n, np.nan) if r["status"] == "ok" else np.nan
+                for n in names
+            ]
+            for r in table
+        ]
     )
     feasible = [
         all(
@@ -108,7 +122,9 @@ def candidate_diff(baseline, candidate) -> dict:
     )
 
 
-def analyse(table, response: str, names, *, bootstrap: int = 200, seed: int = 0) -> dict:
+def analyse(
+    table, response: str, names, *, bootstrap: int = 200, seed: int = 0
+) -> dict:
     """Ranked sensitivities with bootstrap bands and warnings."""
     ok = [r for r in table if r["status"] == "ok" and response in r["values"]]
     x = np.array([[r["parameters"][n] for n in names] for r in ok], float)
@@ -121,7 +137,9 @@ def analyse(table, response: str, names, *, bootstrap: int = 200, seed: int = 0)
         for i in range(len(names)):
             for j in range(i + 1, len(names)):
                 if abs(corr[i, j]) > 0.5:
-                    warnings.append(f"{names[i]} and {names[j]} are correlated ({corr[i, j]:.2f})")
+                    warnings.append(
+                        f"{names[i]} and {names[j]} are correlated ({corr[i, j]:.2f})"
+                    )
     coef, r2 = sensitivity(x, y)
     rng = np.random.default_rng(seed)
     draws = []
@@ -132,7 +150,12 @@ def analyse(table, response: str, names, *, bootstrap: int = 200, seed: int = 0)
     order_ = np.argsort(-np.abs(coef))
     return dict(
         ranking=[
-            dict(name=names[i], coefficient=float(coef[i]), p05=float(low[i]), p95=float(high[i]))
+            dict(
+                name=names[i],
+                coefficient=float(coef[i]),
+                p05=float(low[i]),
+                p95=float(high[i]),
+            )
             for i in order_
         ],
         r2=r2,

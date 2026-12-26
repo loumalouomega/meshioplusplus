@@ -66,7 +66,9 @@ def test_passage_keeps_named_caps_and_drops_the_void(tmp_path):
     report = s.extract_passage(SEED, _ports(s))
     patches = {p["name"]: p for p in report["patches"]}
     assert set(patches) == {"in", "out", "wall"}
-    assert np.isclose(patches["in"]["area"], 4) and np.isclose(patches["out"]["area"], 4)
+    assert np.isclose(patches["in"]["area"], 4) and np.isclose(
+        patches["out"]["area"], 4
+    )
     assert np.allclose(patches["in"]["normal"], [-1, 0, 0])
     assert np.allclose(patches["out"]["normal"], [0, 1, 0])
     assert patches["in"]["source_faces"] == ["cap:in"]

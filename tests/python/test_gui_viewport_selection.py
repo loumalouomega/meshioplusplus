@@ -11,9 +11,10 @@ import pytest  # noqa: E402
 pytest.importorskip("PySide6")
 pytest.importorskip("meshioplusplus_gui")
 
-import meshioplusplus as mio  # noqa: E402
 from meshioplusplus_gui.selection_ops import lasso_crossing  # noqa: E402
 from meshioplusplus_gui.ui.main_window import MainWindow  # noqa: E402
+
+import meshioplusplus as mio  # noqa: E402
 
 
 def _plates():

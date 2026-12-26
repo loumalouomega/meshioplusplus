@@ -128,9 +128,7 @@ class FluidCommands:
             for n in names
         }
         corners = all_pts[tri]
-        normals = np.cross(
-            corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
-        )
+        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         inventory = []
         for n in names:
             mask = np.array([p == n for p in patch])
@@ -182,7 +180,7 @@ class FluidCommands:
         import cadquery as cq
         from OCP.BOPAlgo import BOPAlgo_Builder
 
-        from . import simplification, solid
+        from . import solid
 
         parts = [self._cad_part(n) for n in documents]
         if len(parts) < 2:
@@ -208,8 +206,7 @@ class FluidCommands:
         narrow = [
             f
             for f, _ in owners.values()
-            if sliver
-            and 2 * f.Area() / sum(e.Length() for e in f.Edges()) < sliver
+            if sliver and 2 * f.Area() / sum(e.Length() for e in f.Edges()) < sliver
         ]
         names = []
         for (doc, part), solids in zip(parts, images):

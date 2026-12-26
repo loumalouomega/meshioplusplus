@@ -65,9 +65,7 @@ def feature_edges(mesh, angle: float = 30.0):
             for a, b in zip(row, np.roll(row, -1)):
                 edges.setdefault((min(a, b), max(a, b)), []).append(normal)
     cos = math.cos(math.radians(angle))
-    keep = [
-        e for e, n in edges.items() if len(n) != 2 or abs(float(n[0] @ n[1])) < cos
-    ]
+    keep = [e for e, n in edges.items() if len(n) != 2 or abs(float(n[0] @ n[1])) < cos]
     return points[np.array(keep, int).reshape(-1, 2)]
 
 
@@ -159,8 +157,17 @@ def _break(segments, lo, hi, gap):
 
 
 class Sheet:
-    def __init__(self, page="A4", *, title="", revision="A", units="mm",
-                 convention="third angle", notes="", author=""):
+    def __init__(
+        self,
+        page="A4",
+        *,
+        title="",
+        revision="A",
+        units="mm",
+        convention="third angle",
+        notes="",
+        author="",
+    ):
         if page not in PAGES:
             raise ValueError(f"page sizes are {list(PAGES)}")
         if convention not in ("first angle", "third angle"):
@@ -184,8 +191,9 @@ class Sheet:
         )
         return self.views[name]
 
-    def add_view(self, name, mesh, kind=None, scale=(1, 1), at=None, direction=None,
-                 edges=None):
+    def add_view(
+        self, name, mesh, kind=None, scale=(1, 1), at=None, direction=None, edges=None
+    ):
         """A projected view centred ``at`` sheet coordinates; standard views
         are placed about the front view by the projection convention."""
         kind = kind or name
@@ -205,8 +213,18 @@ class Sheet:
             "side": (fx + sign * width * 0.3, fy),
         }.get(kind, (width * 0.75, height * 0.72))
 
-    def add_section(self, name, mesh, origin, normal, scale=(1, 1), at=None,
-                    parent=None, parts=None, hatch_spacing=2.0):
+    def add_section(
+        self,
+        name,
+        mesh,
+        origin,
+        normal,
+        scale=(1, 1),
+        at=None,
+        parent=None,
+        parts=None,
+        hatch_spacing=2.0,
+    ):
         """Cut lines, hatched; separate ``parts`` hatch at different angles."""
         u, v = sd.plane_basis(normal)
         meshes = parts or [mesh]
@@ -225,7 +243,12 @@ class Sheet:
         if at is None:
             at = (PAGES[self.page][0] * 0.75, PAGES[self.page][1] * 0.3)
         view = self._add(
-            name, segs, scale, at, kind="section", axes=(u, v),
+            name,
+            segs,
+            scale,
+            at,
+            kind="section",
+            axes=(u, v),
             hatches=np.asarray(hatches, float).reshape(-1, 2, 2),
             origin=np.asarray(origin, float),
         )
@@ -248,7 +271,12 @@ class Sheet:
         if at is None:
             at = (PAGES[self.page][0] * 0.78, PAGES[self.page][1] * 0.35)
         return self._add(
-            name, segs, scale, at, kind="detail", axes=source["axes"],
+            name,
+            segs,
+            scale,
+            at,
+            kind="detail",
+            axes=source["axes"],
             anchor=tuple(map(float, centre)),
         )
 
@@ -327,10 +355,15 @@ class Sheet:
             lines += [(map_(a), map_(b), "visible") for a, b in v["segments"]]
             lines += [(map_(a), map_(b), "hatch") for a, b in v.get("hatches", [])]
             lo = map_(v["segments"].reshape(-1, 2).min(axis=0))
-            texts.append(((lo[0], lo[1] - 8), f"{name} {v['scale'][0]:g}:{v['scale'][1]:g}", 4))
+            texts.append(
+                ((lo[0], lo[1] - 8), f"{name} {v['scale'][0]:g}:{v['scale'][1]:g}", 4)
+            )
             for origin, direction, label in v.get("arrows", []):
                 span = np.ptp(v["segments"].reshape(-1, 2) @ direction) * 0.6 + 1
-                ends = [map_(origin - direction * span), map_(origin + direction * span)]
+                ends = [
+                    map_(origin - direction * span),
+                    map_(origin + direction * span),
+                ]
                 lines.append((ends[0], ends[1], "section"))
                 for end in ends:
                     texts.append((end, f"{label}>", 4))

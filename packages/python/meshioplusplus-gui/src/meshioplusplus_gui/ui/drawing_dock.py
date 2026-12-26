@@ -30,9 +30,7 @@ class DrawingDock(ToolDock):
             "Plane source", ("datum", "picked face", "three points")
         )
         self.datum = self.combo("Datum plane", ("xy", "yz", "zx"))
-        self.three = self.line(
-            "Three points", hint="x,y,z ; x,y,z ; x,y,z"
-        )
+        self.three = self.line("Three points", hint="x,y,z ; x,y,z ; x,y,z")
         form.addRow("From", self.plane_kind)
         form.addRow("Datum", self.datum)
         form.addRow("Points", self.three)
@@ -106,7 +104,16 @@ class DrawingDock(ToolDock):
         self.snap_point = self.line("Point to snap", hint="x,y")
         self.snap_override = self.combo(
             "Snap override",
-            ("all", "off", "vertex", "midpoint", "intersection", "centre", "tangent", "grid"),
+            (
+                "all",
+                "off",
+                "vertex",
+                "midpoint",
+                "intersection",
+                "centre",
+                "tangent",
+                "grid",
+            ),
         )
         self.grid = self.number("Grid spacing", 0.0, 0.0, 1e9)
         form.addRow("Snap", self.snap_point)
@@ -136,7 +143,9 @@ class DrawingDock(ToolDock):
             self.refresh()
 
     def snap(self):
-        point = self.attempt("read the point", lambda: parse_coord(self.snap_point.text()))
+        point = self.attempt(
+            "read the point", lambda: parse_coord(self.snap_point.text())
+        )
         if point is None:
             return None
         override = self.snap_override.currentText()
@@ -262,7 +271,11 @@ class DrawingDock(ToolDock):
         info = self.session.sketch_plane_info()
         self.axes_label.setText(
             "u {u}  v {v}  n {normal}".format(
-                **{k: [round(x, 4) for x in v] for k, v in info.items() if k != "matrix"}
+                **{
+                    k: [round(x, 4) for x in v]
+                    for k, v in info.items()
+                    if k != "matrix"
+                }
             )
         )
         self.preview()

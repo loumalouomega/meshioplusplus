@@ -27,8 +27,9 @@ class BlockCommands:
     def block_count(self, a: int, b: int, count: int, locked: bool = False) -> list:
         return self.blocks().set_count(a, b, count, locked=locked)
 
-    def block_bias(self, a: int, b: int, bias: float = 1.0, symmetric: bool = False,
-                   table=None) -> None:
+    def block_bias(
+        self, a: int, b: int, bias: float = 1.0, symmetric: bool = False, table=None
+    ) -> None:
         self.blocks().set_bias(a, b, bias, symmetric=symmetric, table=table)
 
     def block_split(self, a: int, b: int, fraction: float = 0.5) -> list:

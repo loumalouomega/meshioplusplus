@@ -91,7 +91,11 @@ class SizingDock(ToolDock):
             elif kind == "box":
                 rule["lo"], rule["hi"] = values[:3], values[3:6]
             elif kind == "cylinder":
-                rule["a"], rule["b"], rule["radius"] = values[:3], values[3:6], values[6]
+                rule["a"], rule["b"], rule["radius"] = (
+                    values[:3],
+                    values[3:6],
+                    values[6],
+                )
             else:
                 raise ValueError("use the paint and derive buttons for that")
             return rule

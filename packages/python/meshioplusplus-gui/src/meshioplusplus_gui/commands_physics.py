@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from . import (
-    fastener_design as fd,
-    flow_thermal as ft,
-    layup_design as ld,
-    load_schedule as ls,
-    material_tables as mt,
-    problem_schema as ps,
-)
+from . import fastener_design as fd
+from . import flow_thermal as ft
+from . import layup_design as ld
+from . import load_schedule as ls
+from . import material_tables as mt
+from . import problem_schema as ps
 
 
 class PhysicsCommands:
@@ -98,21 +96,35 @@ class PhysicsCommands:
         return fd.channels(fasteners, history)
 
     # 20.29
-    def inlet_mapping(self, coords, table_x, table_v, shift: float = 0.0,
-                      area_weights=None) -> dict:
-        out = ft.map_inlet(coords, table_x, table_v, shift=shift, area_weights=area_weights)
+    def inlet_mapping(
+        self, coords, table_x, table_v, shift: float = 0.0, area_weights=None
+    ) -> dict:
+        out = ft.map_inlet(
+            coords, table_x, table_v, shift=shift, area_weights=area_weights
+        )
         out["values"] = out["values"].tolist()
         return out
 
-    def temperature_handoff(self, source: str, field: str, time: float,
-                            reference: float, radius: float, document=None) -> dict:
+    def temperature_handoff(
+        self,
+        source: str,
+        field: str,
+        time: float,
+        reference: float,
+        radius: float,
+        document=None,
+    ) -> dict:
         """Map a stage temperature from one document onto another's nodes, as a
         new point field (one undoable edit)."""
         src = self._require(source)
         doc = self._require(document)
         out = ft.handoff(
-            src.mesh.points, src.mesh.point_data[field], doc.mesh.points,
-            time=time, reference=reference, radius=radius,
+            src.mesh.points,
+            src.mesh.point_data[field],
+            doc.mesh.points,
+            time=time,
+            reference=reference,
+            radius=radius,
         )
         mesh = doc.mesh.copy()
         mesh.point_data[f"{field}_mapped"] = out["values"]

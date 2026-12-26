@@ -557,13 +557,17 @@ class SelectionSetsDock(QDockWidget):
         parts = [self.entity_kind.currentText(), self.depth_mode.currentText()]
         base = ops.SelectionFilter(
             "element",
-            cell_types=[t.strip() for t in self.type_filter.text().split(",") if t.strip()],
+            cell_types=[
+                t.strip() for t in self.type_filter.text().split(",") if t.strip()
+            ],
             blocks=[
                 int(w)
                 for w in self.block_filter.text().replace(",", " ").split()
                 if w.isdigit()
             ],
-            regions=[r.strip() for r in self.region_filter.text().split(",") if r.strip()],
+            regions=[
+                r.strip() for r in self.region_filter.text().split(",") if r.strip()
+            ],
         )
         parts += base.readout().split(" · ")[2:]
         cad = self.entity_filter.text().strip()

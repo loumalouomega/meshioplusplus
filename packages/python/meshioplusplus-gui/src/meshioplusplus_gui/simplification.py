@@ -12,8 +12,6 @@ import numpy as np
 
 import meshioplusplus as mio
 
-from . import solid
-
 #: Reasons a face can be kept.
 KEEP_KINDS = ("load", "sealing", "bolt seat", "port")
 

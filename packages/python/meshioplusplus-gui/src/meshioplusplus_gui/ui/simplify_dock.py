@@ -19,7 +19,8 @@ class SimplifyDock(ToolDock):
         self.target = self.number("Target mesh size", 2.0, 1e-9, 1e9)
         form.addRow("Target size", self.target)
         self.keep_edit = self.line(
-            "Keep rules", hint="port=3,4 load=7  (kinds: load, sealing, bolt seat, port)"
+            "Keep rules",
+            hint="port=3,4 load=7  (kinds: load, sealing, bolt seat, port)",
         )
         form.addRow("Keep faces", self.keep_edit)
         self.find_button = self.button(layout, "Find candidates", self.find)

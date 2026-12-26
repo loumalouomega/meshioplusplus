@@ -38,7 +38,9 @@ class Orchestrator:
                 if self.status[name] not in ("waiting", "blocked"):
                     continue
                 if any(self.status[d] != "complete" for d in j["needs"]):
-                    bad = any(self.status[d] in ("failed", "blocked") for d in j["needs"])
+                    bad = any(
+                        self.status[d] in ("failed", "blocked") for d in j["needs"]
+                    )
                     self.status[name] = "blocked" if bad else "waiting"
                     continue
                 self.launches[name] += 1
@@ -65,7 +67,9 @@ class Orchestrator:
         external = state["metadata"].get("external", {})
         lost = []
         for name, value in state["statuses"].items():
-            if value == "running" and not (confirm and confirm(name, external.get(name))):
+            if value == "running" and not (
+                confirm and confirm(name, external.get(name))
+            ):
                 value = "failed"
                 lost.append(name)
             if name in self.status:

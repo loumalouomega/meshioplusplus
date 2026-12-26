@@ -10,7 +10,12 @@ _QUAD = np.array([(-_G, -_G), (_G, -_G), (_G, _G), (-_G, _G)])
 
 
 def _quad_shape(x, y):
-    return np.array([(1 - x) * (1 - y), (1 + x) * (1 - y), (1 + x) * (1 + y), (1 - x) * (1 + y)]) / 4
+    return (
+        np.array(
+            [(1 - x) * (1 - y), (1 + x) * (1 - y), (1 + x) * (1 + y), (1 - x) * (1 + y)]
+        )
+        / 4
+    )
 
 
 def quadrature_points(points, cells, kind: str) -> list:
@@ -27,7 +32,15 @@ def quadrature_points(points, cells, kind: str) -> list:
         else:
             raise ValueError("quadrature points are known for triangle and quad")
         for k, (local, weight, n) in enumerate(rule):
-            out.append(dict(element=e, point=k, local=list(local), weight=weight, position=(n @ x).tolist()))
+            out.append(
+                dict(
+                    element=e,
+                    point=k,
+                    local=list(local),
+                    weight=weight,
+                    position=(n @ x).tolist(),
+                )
+            )
     return out
 
 
@@ -54,7 +67,12 @@ def compare_methods(cells, sample_values, n_points: int, material=None) -> dict:
     for e, row in enumerate(cells):
         for k, n in enumerate(row):
             contributions.setdefault(int(n), []).append(
-                dict(element=e, material=material[e], value=float(corners[e, k]), weight=1.0)
+                dict(
+                    element=e,
+                    material=material[e],
+                    value=float(corners[e, k]),
+                    weight=1.0,
+                )
             )
     groups = sorted(set(material))
     for g in groups:
@@ -95,7 +113,15 @@ def gradient_of_linear_patch(points, values) -> np.ndarray:
     return coef[:2]
 
 
-def through_thickness(z, values, *, side: str = "bottom", layer: int | None = None, ply=None, normal=(0, 0, 1)) -> dict:
+def through_thickness(
+    z,
+    values,
+    *,
+    side: str = "bottom",
+    layer: int | None = None,
+    ply=None,
+    normal=(0, 0, 1),
+) -> dict:
     """A profile with its side, layer, ply and normal kept beside it."""
     order_ = np.argsort(z)
     if side == "top":
@@ -105,5 +131,8 @@ def through_thickness(z, values, *, side: str = "bottom", layer: int | None = No
     return dict(
         z=np.asarray(z, float)[order_].tolist(),
         values=np.asarray(values, float)[order_].tolist(),
-        side=side, layer=layer, ply=ply, normal=list(map(float, normal)),
+        side=side,
+        layer=layer,
+        ply=ply,
+        normal=list(map(float, normal)),
     )

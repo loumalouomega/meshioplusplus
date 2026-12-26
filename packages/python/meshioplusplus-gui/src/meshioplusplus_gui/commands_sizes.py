@@ -15,7 +15,11 @@ class SizeCommands:
         state = self.__dict__.get("_size_design")
         if state is None:
             state = self.__dict__["_size_design"] = dict(
-                rules=[], background=1.0, mode="min", minimum=0.0, growth=None,
+                rules=[],
+                background=1.0,
+                mode="min",
+                minimum=0.0,
+                growth=None,
                 previous=None,
             )
         return state
@@ -29,7 +33,9 @@ class SizeCommands:
         if mode not in sd.MODES:
             raise ValueError(f"combination modes are {sd.MODES}")
         self._sizes().update(
-            background=float(background), mode=mode, minimum=float(minimum),
+            background=float(background),
+            mode=mode,
+            minimum=float(minimum),
             growth=growth,
         )
 
@@ -62,9 +68,7 @@ class SizeCommands:
         self, elements: int, max_gap: float, lower: float = 0.0, document=None
     ):
         mesh = self._require(document).mesh
-        return self.sizes_add(
-            sd.gap_rule(mesh, elements, max_gap=max_gap, lower=lower)
-        )
+        return self.sizes_add(sd.gap_rule(mesh, elements, max_gap=max_gap, lower=lower))
 
     def sizes_paint(self, size: float, cells=None, document=None):
         """A target on cells, by default the selected ones."""

@@ -81,17 +81,30 @@ def test_design_study_with_known_optimum():
     d2 = s.study_design(params, "latin", 30, 5)
     assert d1["rows"] == d2["rows"] and d1["coverage"]["t"] == 1.0
     rows = d1["rows"] + [{"t": 2.0, "w": 2.0}, {"t": 3.9, "w": 3.9}]
-    records = [{"outputs": {"f": [(r["t"] - 2) ** 2 + (r["w"] - 2) ** 2], "g": [abs(r["t"] - 2)]}} for r in rows]
+    records = [
+        {
+            "outputs": {
+                "f": [(r["t"] - 2) ** 2 + (r["w"] - 2) ** 2],
+                "g": [abs(r["t"] - 2)],
+            }
+        }
+        for r in rows
+    ]
     records[0] = None
     records[1] = {"invalid_geometry": True}
     records[2] = {"outputs": {"f": [1.0]}}
-    out = s.study_analysis(rows, {"f": "f", "g": "g"}, records, {"f": "min", "g": "min"})
+    out = s.study_analysis(
+        rows, {"f": "f", "g": "g"}, records, {"f": "min", "g": "min"}
+    )
     status = [r["status"] for r in out["table"][:3]]
     assert status == ["failed", "invalid geometry", "missing output"]
     assert out["pareto"] == [len(rows) - 2]
     assert len(out["table"]) == len(rows)
     sens = s.study_sensitivity(out["table"], "f", ["t", "w"], seed=1)
-    assert sens["samples"] == len(rows) - 3 and sens["ranking"][0]["p05"] <= sens["ranking"][0]["p95"]
+    assert (
+        sens["samples"] == len(rows) - 3
+        and sens["ranking"][0]["p05"] <= sens["ranking"][0]["p95"]
+    )
     base, cand = out["table"][3], out["table"][-2]
     assert set(ds.candidate_diff(base, cand)["parameters"]) == {"t", "w"}
 
@@ -126,7 +139,8 @@ def _two_materials():
     pts = np.array([(i, j, 0.0) for i in range(3) for j in range(2)])
     quads = np.array([[0, 2, 3, 1], [2, 4, 5, 3]])
     return mio.Mesh(
-        pts, [("quad", quads)],
+        pts,
+        [("quad", quads)],
         cell_data={"s": [np.array([[1.0] * 4, [5.0] * 4])], "mat": [np.array([0, 1])]},
     )
 
@@ -141,7 +155,10 @@ def test_material_jump_and_linear_patch():
     assert out["nodal"][0][2] == pytest.approx(3.0)
     mesh = s.document().mesh
     quad = s.integration_points()
-    values = [[2 * p["position"][0] - p["position"][1] for p in quad[4 * e : 4 * e + 4]] for e in range(2)]
+    values = [
+        [2 * p["position"][0] - p["position"][1] for p in quad[4 * e : 4 * e + 4]]
+        for e in range(2)
+    ]
     res = si.compare_methods(mesh.cells[0].data, values, len(mesh.points))
     grad = si.gradient_of_linear_patch(mesh.points, res["nodal"][0])
     assert np.allclose(grad, [2, -1])

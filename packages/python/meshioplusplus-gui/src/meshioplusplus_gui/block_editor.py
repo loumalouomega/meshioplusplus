@@ -51,7 +51,9 @@ class Blocking:
             raise ValueError(f"block {name!r} exists")
         if len(corners) not in (4, 8):
             raise ValueError("a block has 4 (quad) or 8 (hexahedron) corners")
-        ids = [c if isinstance(c, (int, np.integer)) else self.vertex(c) for c in corners]
+        ids = [
+            c if isinstance(c, (int, np.integer)) else self.vertex(c) for c in corners
+        ]
         if len(set(ids)) != len(ids):
             raise ValueError("block corners must differ")
         self.blocks[name] = [int(i) for i in ids]
@@ -276,7 +278,9 @@ class Blocking:
             t = np.asarray(spec["table"], float)
         else:
             t = edge_distribution(
-                1.0, count, bias=spec.get("bias", 1.0),
+                1.0,
+                count,
+                bias=spec.get("bias", 1.0),
                 symmetric=spec.get("symmetric", False),
             )
         p, q = self.vertices[key[0]], self.vertices[key[1]]
@@ -325,8 +329,7 @@ class Blocking:
         nk = self.count(ids[0], ids[4])
         w = _params(self.stations(ids[0], ids[4]))
         sides = [
-            self.stations(ids[i], ids[j])
-            for i, j in ((0, 4), (1, 5), (2, 6), (3, 7))
+            self.stations(ids[i], ids[j]) for i, j in ((0, 4), (1, 5), (2, 6), (3, 7))
         ]
         out = (1 - w)[None, None, :, None] * bottom[:, :, None, :] + w[
             None, None, :, None
@@ -364,8 +367,18 @@ class Blocking:
                 cells[4].append(c)
                 ids[4].append(np.full(len(c), k))
             else:
-                base = [index[:-1, :-1, :-1], index[1:, :-1, :-1], index[1:, 1:, :-1], index[:-1, 1:, :-1]]
-                base += [index[:-1, :-1, 1:], index[1:, :-1, 1:], index[1:, 1:, 1:], index[:-1, 1:, 1:]]
+                base = [
+                    index[:-1, :-1, :-1],
+                    index[1:, :-1, :-1],
+                    index[1:, 1:, :-1],
+                    index[:-1, 1:, :-1],
+                ]
+                base += [
+                    index[:-1, :-1, 1:],
+                    index[1:, :-1, 1:],
+                    index[1:, 1:, 1:],
+                    index[:-1, 1:, 1:],
+                ]
                 c = np.stack(base, axis=-1).reshape(-1, 8)
                 cells[8].append(c)
                 ids[8].append(np.full(len(c), k))
@@ -445,7 +458,9 @@ class Blocking:
             x, y = (p[:2] - lo) * scale + 20
             return x, size - y
 
-        out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}">']
+        out = [
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}">'
+        ]
         for (a, b), owners in sorted(self.edges().items()):
             path = self.stations(a, b)
             line = " ".join(f"{at(p)[0]:.2f},{at(p)[1]:.2f}" for p in path)
@@ -466,9 +481,7 @@ class CountConflict(ValueError):
     """A locked count refuses another; ``chain`` leads between the edges."""
 
     def __init__(self, chain, count):
-        super().__init__(
-            f"count {count} conflicts with a locked edge along {chain}"
-        )
+        super().__init__(f"count {count} conflicts with a locked edge along {chain}")
         self.chain = chain
 
 
@@ -500,8 +513,17 @@ def _arc(a, mid, b, t):
     return centre + np.cos(theta)[:, None] * start + np.sin(theta)[:, None] * across
 
 
-def ogrid(centre, inner, outer, sectors: int = 4, *, around: int = 8, across: int = 4,
-          height: float = 0.0, layers: int = 1) -> Blocking:
+def ogrid(
+    centre,
+    inner,
+    outer,
+    sectors: int = 4,
+    *,
+    around: int = 8,
+    across: int = 4,
+    height: float = 0.0,
+    layers: int = 1,
+) -> Blocking:
     """An O-grid annulus of ``sectors`` blocks, extruded if ``height``."""
     if not 0 < inner < outer or sectors < 3:
         raise ValueError("require 0 < inner < outer and at least three sectors")
@@ -518,7 +540,12 @@ def ogrid(centre, inner, outer, sectors: int = 4, *, around: int = 8, across: in
         corners = []
         for z in levels:
             a0, a1 = angle[k], angle[k + 1]
-            corners += [point(inner, a0, z), point(outer, a0, z), point(outer, a1, z), point(inner, a1, z)]
+            corners += [
+                point(inner, a0, z),
+                point(outer, a0, z),
+                point(outer, a1, z),
+                point(inner, a1, z),
+            ]
         b.add_block(f"sector_{k}", corners)
         ids = b.blocks[f"sector_{k}"]
         for level, z in enumerate(levels):
@@ -535,8 +562,15 @@ def ogrid(centre, inner, outer, sectors: int = 4, *, around: int = 8, across: in
     return b
 
 
-def cgrid(radius: float, outer: float, wake: float, *, around: int = 8, across: int = 4,
-          along: int = 8) -> Blocking:
+def cgrid(
+    radius: float,
+    outer: float,
+    wake: float,
+    *,
+    around: int = 8,
+    across: int = 4,
+    along: int = 8,
+) -> Blocking:
     """A C-grid: two quarter blocks ahead of the hole and two wake blocks."""
     if not 0 < radius < outer or wake <= 0:
         raise ValueError("require 0 < radius < outer and a positive wake")
@@ -555,9 +589,11 @@ def cgrid(radius: float, outer: float, wake: float, *, around: int = 8, across: 
         y_in, y_out = sign * radius, sign * outer
         b.add_block(
             name,
-            [(0, y_in, 0), (0, y_out, 0), (wake, y_out, 0), (wake, y_in, 0)]
-            if sign > 0
-            else [(0, y_out, 0), (0, y_in, 0), (wake, y_in, 0), (wake, y_out, 0)],
+            (
+                [(0, y_in, 0), (0, y_out, 0), (wake, y_out, 0), (wake, y_in, 0)]
+                if sign > 0
+                else [(0, y_out, 0), (0, y_in, 0), (wake, y_in, 0), (wake, y_out, 0)]
+            ),
         )
     top, bottom = b.blocks["front_top"], b.blocks["front_bottom"]
     b.set_count(top[1], top[2], around)

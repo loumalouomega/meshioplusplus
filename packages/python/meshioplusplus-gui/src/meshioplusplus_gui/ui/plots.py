@@ -125,7 +125,9 @@ class Plot(QWidget):
         for lo, hi in self.shaded:
             left = self.to_pixel(max(lo, x0), y0).x()
             right = self.to_pixel(min(hi, x1), y0).x()
-            p.fillRect(QRectF(left, a.top(), right - left, a.height()), QColor(255, 170, 0, 70))
+            p.fillRect(
+                QRectF(left, a.top(), right - left, a.height()), QColor(255, 170, 0, 70)
+            )
         p.drawText(QPointF(2, a.top() + 10), f"{y1:.3g}")
         p.drawText(QPointF(2, a.bottom()), f"{y0:.3g}")
         p.drawText(QPointF(a.left(), self.height() - 6), f"{x0:.3g}")
@@ -182,7 +184,11 @@ class Parallel(QWidget):
         for j, value in enumerate(self.rows[row]):
             lo, hi = _range([r[j] for r in self.rows], 0.0)
             x = 20 + j / n * max(self.width() - 40, 1)
-            y = self.height() - 22 - (value - lo) / (hi - lo) * max(self.height() - 36, 1)
+            y = (
+                self.height()
+                - 22
+                - (value - lo) / (hi - lo) * max(self.height() - 36, 1)
+            )
             out.append(QPointF(x, y) if isfinite(value) else None)
         return out
 

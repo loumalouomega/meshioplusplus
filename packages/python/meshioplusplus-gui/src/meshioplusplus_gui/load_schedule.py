@@ -34,7 +34,9 @@ class Knots:
 
     def jumps(self) -> list:
         """Times carrying two values: a step, not a ramp."""
-        return [a for (a, b), (c, d) in zip(self.knots, self.knots[1:]) if a == c and b != d]
+        return [
+            a for (a, b), (c, d) in zip(self.knots, self.knots[1:]) if a == c and b != d
+        ]
 
 
 def scrub(functions, boundaries) -> list:
@@ -59,10 +61,14 @@ def combine(cases, combinations, *, exclusive=(), case_kinds=None) -> dict:
         [c for c in combinations if c["name"] not in mixed],
         exclusive_groups=[set(g) for g in exclusive],
     )
-    return dict(results=out, flagged_nonlinear=mixed, matrix={
-        c["name"]: {k: float(c["factors"].get(k, 0.0)) for k in cases}
-        for c in combinations
-    })
+    return dict(
+        results=out,
+        flagged_nonlinear=mixed,
+        matrix={
+            c["name"]: {k: float(c["factors"].get(k, 0.0)) for k in cases}
+            for c in combinations
+        },
+    )
 
 
 def audit_against_deck(functions, deck_table, times, tol: float = 1e-6) -> list:

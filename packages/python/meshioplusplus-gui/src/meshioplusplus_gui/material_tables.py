@@ -18,8 +18,18 @@ from .material_curves import (
 class Table:
     """``values`` against one named axis, with units and a source revision."""
 
-    def __init__(self, axis, unit, x, y, *, value="value", value_unit="",
-                 revision="", policy="reject"):
+    def __init__(
+        self,
+        axis,
+        unit,
+        x,
+        y,
+        *,
+        value="value",
+        value_unit="",
+        revision="",
+        policy="reject",
+    ):
         self.axis, self.unit = axis, unit
         self.value, self.value_unit = value, value_unit
         self.revision, self.policy = revision, policy
@@ -58,9 +68,13 @@ class Table:
 
     def record(self) -> dict:
         return dict(
-            axis=self.axis, unit=self.unit, value=self.value,
-            value_unit=self.value_unit, revision=self.revision,
-            policy=self.policy, limits=[float(self.x.min()), float(self.x.max())],
+            axis=self.axis,
+            unit=self.unit,
+            value=self.value,
+            value_unit=self.value_unit,
+            revision=self.revision,
+            policy=self.policy,
+            limits=[float(self.x.min()), float(self.x.max())],
         )
 
 
@@ -68,7 +82,14 @@ def orthotropic_stiffness(E1, E2, E3, G12, G13, G23, nu12, nu13, nu23):
     """The 6 x 6 stiffness of an orthotropic solid and why it is invalid."""
     errors = [
         f"{n} must be positive"
-        for n, v in (("E1", E1), ("E2", E2), ("E3", E3), ("G12", G12), ("G13", G13), ("G23", G23))
+        for n, v in (
+            ("E1", E1),
+            ("E2", E2),
+            ("E3", E3),
+            ("G12", G12),
+            ("G13", G13),
+            ("G23", G23),
+        )
         if not v > 0
     ]
     if errors:
@@ -80,12 +101,16 @@ def orthotropic_stiffness(E1, E2, E3, G12, G13, G23, nu12, nu13, nu23):
     S[1, 2] = S[2, 1] = -nu23 / E2
     S[3, 3], S[4, 4], S[5, 5] = 1 / G23, 1 / G13, 1 / G12
     for n, value, a, b in (
-        ("nu12", nu12, E1, E2), ("nu13", nu13, E1, E3), ("nu23", nu23, E2, E3)
+        ("nu12", nu12, E1, E2),
+        ("nu13", nu13, E1, E3),
+        ("nu23", nu23, E2, E3),
     ):
         if value**2 >= a / b:
             errors.append(f"{n}^2 must be below the ratio of its moduli")
     if np.linalg.det(S) == 0:
-        return dict(valid=False, errors=errors + ["the compliance is singular"], matrix=None)
+        return dict(
+            valid=False, errors=errors + ["the compliance is singular"], matrix=None
+        )
     C = np.linalg.inv(S)
     report = validate_stiffness_matrix(C, tol=1e-6 * np.abs(C).max())
     errors += report["errors"]
@@ -110,7 +135,9 @@ def wrap_frames(points, axis=(0, 0, 1), origin=(0, 0, 0), normals=None) -> dict:
         for i, j in zip(order, np.roll(order, -1)):
             if np.dot(tang[i], tang[j]) < 0:
                 jumps.append((int(i), int(j)))
-    tangent_error = float(np.abs(np.einsum("ij,ij->i", tang, rel - np.outer(rel @ ax, ax))).max())
+    tangent_error = float(
+        np.abs(np.einsum("ij,ij->i", tang, rel - np.outer(rel @ ax, ax))).max()
+    )
     return dict(
         frames=frames,
         degenerate=[i for i, d in enumerate(frames["degenerate"]) if d],
@@ -140,7 +167,5 @@ def compare_library(library, case_copies) -> list:
 def apply_revision(library, case_copies, names, runs=()) -> dict:
     """Update the chosen copies; every run that used one is stale."""
     updated = {n: dict(library[n]) for n in names}
-    stale = sorted(
-        r["name"] for r in runs if set(r.get("materials", ())) & set(names)
-    )
+    stale = sorted(r["name"] for r in runs if set(r.get("materials", ())) & set(names))
     return dict(copies={**case_copies, **updated}, stale_runs=stale)
