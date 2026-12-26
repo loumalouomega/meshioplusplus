@@ -9,7 +9,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 "Version bumps" section of `AGENTS.md`.
 
 
-## Unreleased
+## v23.1.0 (2026-12-26)
 
 - **Breaking:** The minimum supported Python version is raised from 3.10 to 3.11 (`requires-python = ">=3.11"` across the root and add-on/GUI packages), following Python 3.10 end of life (PEP 619). Wheels add `cp315` (and `cp315t` for the base package; `cp314t` for the add-ons).
 - **Fixed:** Nastran free-format and fixed-large point formatting (`_float_to_nastran_string`) lowers precision to fit 16 characters on negative and multi-digit-exponent values instead of raising `AssertionError`; `fixed-small` falls back to width-fitted scientific notation for extreme magnitudes (roadmap 1.3).

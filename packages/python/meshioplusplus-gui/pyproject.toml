@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "meshioplusplus-gui"
-version = "23.0.0"
+version = "23.1.0"
 description = "Desktop GUI for meshio++: a Qt shell with a VTK viewport and an IPython console"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 dependencies = [
-  "meshioplusplus==23.0.0",
+  "meshioplusplus==23.1.0",
   "PySide6>=6.5",
   "vtk>=9.2",
   "qtconsole>=5.4",
