@@ -114,6 +114,36 @@ TOOLS = {
         ),
     },
     "Mesh": {
+        "thermal flow case": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "connections design": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "load schedule": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "layups": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "material tables": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "problem form": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
         "failure clusters": (
             "frame",
             "check_button",

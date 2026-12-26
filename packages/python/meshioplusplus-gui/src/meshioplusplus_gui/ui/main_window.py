@@ -260,6 +260,12 @@ class MainWindow(QMainWindow):
         from .quality_dock import QualityDiagnosticsDock
         from .recovery_dock import RecoveryDock
         from .review_dock import ReviewDock
+        from .physics_docks import FlowThermalDock
+        from .physics_docks import ConnectionsDesignDock
+        from .physics_docks import LoadScheduleDock
+        from .physics_docks import SectionDesignDock
+        from .physics_docks import MaterialTableDock
+        from .physics_docks import ProblemSchemaDock
         from .clusters_dock import ClustersDock
         from .patch_dock import PatchDock
         from .layer_check_dock import LayerCheckDock
@@ -523,6 +529,42 @@ class MainWindow(QMainWindow):
         self.clusters_dock.hide()
         self.clusters_dock.visibilityChanged.connect(
             lambda v: v and self.clusters_dock.refresh()
+        )
+        self.problem_schema_dock = ProblemSchemaDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.problem_schema_dock)
+        self.problem_schema_dock.hide()
+        self.problem_schema_dock.visibilityChanged.connect(
+            lambda v: v and self.problem_schema_dock.refresh()
+        )
+        self.material_table_dock = MaterialTableDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.material_table_dock)
+        self.material_table_dock.hide()
+        self.material_table_dock.visibilityChanged.connect(
+            lambda v: v and self.material_table_dock.refresh()
+        )
+        self.layup_design_dock = SectionDesignDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.layup_design_dock)
+        self.layup_design_dock.hide()
+        self.layup_design_dock.visibilityChanged.connect(
+            lambda v: v and self.layup_design_dock.refresh()
+        )
+        self.load_schedule_dock = LoadScheduleDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.load_schedule_dock)
+        self.load_schedule_dock.hide()
+        self.load_schedule_dock.visibilityChanged.connect(
+            lambda v: v and self.load_schedule_dock.refresh()
+        )
+        self.fastener_design_dock = ConnectionsDesignDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.fastener_design_dock)
+        self.fastener_design_dock.hide()
+        self.fastener_design_dock.visibilityChanged.connect(
+            lambda v: v and self.fastener_design_dock.refresh()
+        )
+        self.flow_thermal_dock = FlowThermalDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.flow_thermal_dock)
+        self.flow_thermal_dock.hide()
+        self.flow_thermal_dock.visibilityChanged.connect(
+            lambda v: v and self.flow_thermal_dock.refresh()
         )
         self.review_dock = ReviewDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.review_dock)
@@ -1329,6 +1371,12 @@ class MainWindow(QMainWindow):
             ("material curve", self.curve_dock),
             ("surface preparation", self.idealisation_dock),
             ("review", self.review_dock),
+            ("thermal flow case", self.flow_thermal_dock),
+            ("connections design", self.fastener_design_dock),
+            ("load schedule", self.load_schedule_dock),
+            ("layups", self.layup_design_dock),
+            ("material tables", self.material_table_dock),
+            ("problem form", self.problem_schema_dock),
             ("failure clusters", self.clusters_dock),
             ("patch repair", self.patch_dock),
             ("layer inspection", self.layer_check_dock),

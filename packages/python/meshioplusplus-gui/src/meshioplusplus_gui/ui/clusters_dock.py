@@ -27,10 +27,10 @@ class ClustersDock(ToolDock):
         layout = section(self.layout_, "Histogram brush")
         form = QFormLayout()
         layout.addLayout(form)
-        self.metric = self.line("Metric", "min_angle")
+        self.brush_metric = self.line("Metric", "min_angle")
         self.low = self.number("From", 0.0, -1e9, 1e9, 4)
         self.high = self.number("Below", 20.0, -1e9, 1e9, 4)
-        for label, w in (("Metric", self.metric), ("From", self.low), ("Below", self.high)):
+        for label, w in (("Metric", self.brush_metric), ("From", self.low), ("Below", self.high)):
             form.addRow(label, w)
         self.button(layout, "Select interval", self.brush)
 
@@ -101,7 +101,7 @@ class ClustersDock(ToolDock):
         out = self.attempt(
             "select",
             lambda: self.session.brush_failures(
-                self.metric.text(), self.low.value(), self.high.value()
+                self.brush_metric.text(), self.low.value(), self.high.value()
             ),
         )
         if out is not None:

@@ -38,6 +38,7 @@ from .commands_fluid import FluidCommands
 from .commands_layer_inspect import LayerInspectCommands
 from .commands_layers import LayerCommands
 from .commands_patch import PatchCommands
+from .commands_physics import PhysicsCommands
 from .commands_review import ReviewCommands
 from .commands_sheet import SheetCommands
 from .commands_sizes import SizeCommands
@@ -275,6 +276,7 @@ class Session(
     LayerInspectCommands,
     PatchCommands,
     AcceptanceCommands,
+    PhysicsCommands,
 ):
     """Documents plus the namespace their commands run in.
 

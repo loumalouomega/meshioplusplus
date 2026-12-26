@@ -105,6 +105,9 @@ class ToolDock(QDockWidget):
         layout.addWidget(button)
         return button
 
+    def refresh(self) -> None:
+        """Update shown state when the dock appears; docks override this."""
+
     def combo(self, name: str, items=()) -> QComboBox:
         box = QComboBox()
         box.setAccessibleName(name)
