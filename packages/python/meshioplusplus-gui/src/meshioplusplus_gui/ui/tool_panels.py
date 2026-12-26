@@ -114,6 +114,11 @@ TOOLS = {
         ),
     },
     "Mesh": {
+        "patch repair": (
+            "frame",
+            "start_button",
+            "Start from failing angles, rank trials and commit one edit.",
+        ),
         "layer inspection": (
             "frame",
             "preview_button",
