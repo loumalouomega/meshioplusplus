@@ -24,6 +24,9 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Improved:** [`isosurface(method="dual")`](doc/isosurface.md) with `gradient` places the crossings from the values and the gradients at both ends of each edge, so the creases and corners of a turned cube are met to rounding (0.017 off before). Vertices of faces that pass through each other are moved until none does; `return_report=True` counts them (roadmap 23.17).
 - **Added:** [`tetrahedralize(resolve_intersections=True)`](doc/tetrahedralize.md) resolves a surface that crosses itself first and reports how far the skin moved. The report counts the flat tetrahedra and those among them that the surface's own triangles force (roadmap 23.15.2, 23.15.3).
 - **Improved:** the native tetrahedra put the mesh back as it was when a triangle cannot be recovered, instead of keeping the points it took. Fans of 100 needles a side take 2 to 4 s instead of 10 to 25 s; fans of several hundred that are not flat still take minutes (roadmap 23.15.1).
+- **Added:** desktop GUI [engineering workflows](doc/gui.md#engineering-workflows) (roadmap 20): CAD revision review, boundary coverage and layered result scenes; sketching, constraints, solid history, simplification, assemblies, fluid domains and drawing sheets; sizing, block editing, layer inspection, patch repair and acceptance cycles; problem forms, material, section, load, connection and thermal docks; deck audit, stage orchestration, design exploration, derived fields, stress inspection and large-model loading.
+- **Added:** `tools/gen_gui_manifests.py` writes winget and Homebrew cask manifests, and the release workflow signs the GUI packages when signing secrets exist and publishes `.zsync` update data.
+- **Fixed:** replaying a recorded workflow no longer skips a cached step that writes a file.
 
 ## v23.1.0 (2026-12-26)
 
