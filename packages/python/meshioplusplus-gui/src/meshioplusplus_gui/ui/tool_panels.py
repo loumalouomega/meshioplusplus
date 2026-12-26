@@ -47,6 +47,11 @@ def section(layout, title, *, toggle=None):
 # Each entry shares its action with command search and quick access.
 TOOLS = {
     "Geometry": {
+        "mates and motion": (
+            "frame",
+            "define_button",
+            "Define parts, add occurrences, mate them and check clearance.",
+        ),
         "cad simplification": (
             "frame",
             "find_button",

@@ -30,6 +30,7 @@ import numpy as np
 
 import meshioplusplus as mio
 
+from .commands_assembly import AssemblyCommands
 from .commands_design import DesignCommands
 from .commands_layers import LayerCommands
 from .commands_review import ReviewCommands
@@ -254,7 +255,9 @@ def _revalidate_view(doc) -> None:
         view.warp_field = None
 
 
-class Session(LayerCommands, ReviewCommands, SketchCommands, DesignCommands):
+class Session(
+    LayerCommands, ReviewCommands, SketchCommands, DesignCommands, AssemblyCommands
+):
     """Documents plus the namespace their commands run in.
 
     Listeners registered with :meth:`subscribe` are called as
