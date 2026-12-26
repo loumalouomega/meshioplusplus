@@ -2367,6 +2367,9 @@ jobs:
           "$CONDA/Scripts/conda.exe" create -y -p "$RUNNER_TEMP/hdf5" -c conda-forge "hdf5=1.14"
           python -m pip install --upgrade pip
           pip install delvewheel
+          # hdf5.dll loads zlib and friends from its own folder: the build finds
+          # them through PATH.
+          export PATH="$(cygpath -u "$RUNNER_TEMP/hdf5/Library/bin"):$PATH"
           HDF5_DIR="$RUNNER_TEMP/hdf5/Library" pip wheel --no-deps --no-binary h5py -w "$RUNNER_TEMP/h5py-built" h5py
           delvewheel repair --add-path "$RUNNER_TEMP/hdf5/Library/bin" -w "$RUNNER_TEMP/h5py-bundled" "$RUNNER_TEMP"/h5py-built/h5py-*.whl
           pip install "$RUNNER_TEMP"/h5py-bundled/h5py-*.whl
