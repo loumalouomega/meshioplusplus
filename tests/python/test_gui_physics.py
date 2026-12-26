@@ -346,7 +346,10 @@ def test_structural_drawing_docks(qtbot):
     sections = win.layup_design_dock
     assert sections.show_shell()["cells"] == [[0, 1, 2, 3]]
     sections.roll.setText("1=90")
-    assert [f["twisted"] for f in sections.show_frames()] == [False, True]
+    sections.releases.setText("0=rz")
+    frames = sections.show_frames()
+    assert [f["twisted"] for f in frames] == [False, True]
+    assert frames[0]["releases"] == ["rz"] and "rz" in sections.status.text()
     links = win.fastener_design_dock
     assert links.find_pads() == []
     flow = win.flow_thermal_dock

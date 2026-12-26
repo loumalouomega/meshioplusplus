@@ -37,7 +37,15 @@ class SectionDesignDock(JsonDock):
         self.thickness = self.number("Shell thickness", 0.1, 0.0, 1e9, 4)
         self.offset = self.combo("Reference surface", ("middle", "bottom", "top"))
         self.roll = self.line("Member rolls", "", "cell=degrees; ...")
-        for w in (self.thickness, self.offset, self.roll):
+        self.insertion = self.line("Insertion offset", "0 0", "local y z")
+        self.releases = self.line("Member releases", "", "cell=rx,ry; ...")
+        for w in (
+            self.thickness,
+            self.offset,
+            self.roll,
+            self.insertion,
+            self.releases,
+        ):
             layout.addWidget(w)
         self.button(layout, "Show shell faces", self.show_shell)
         self.button(layout, "Show beam frames", self.show_frames)
@@ -67,8 +75,15 @@ class SectionDesignDock(JsonDock):
             rolls = dict(
                 part.split("=") for part in self.roll.text().split(";") if part.strip()
             )
+            releases = dict(
+                part.split("=")
+                for part in self.releases.text().split(";")
+                if part.strip()
+            )
             return self.session.beam_frames(
-                roll_deg={int(k): float(v) for k, v in rolls.items()}
+                roll_deg={int(k): float(v) for k, v in rolls.items()},
+                offset=tuple(float(v) for v in self.insertion.text().split()),
+                releases={int(k): v.strip().split(",") for k, v in releases.items()},
             )
 
         out = self.attempt("draw the frames", build)
@@ -88,8 +103,10 @@ class SectionDesignDock(JsonDock):
         self.overlay(vertices, segments, color=(0.9, 0.5, 0.1))
         twisted = [f["cell"] for f in out if f["twisted"]]
         backwards = [f["cell"] for f in out if f["reversed"]]
+        released = {f["cell"]: f["releases"] for f in out if f["releases"]}
         self.status.setText(
-            f"{len(out)} frames; twisted {twisted}, reversed {backwards}"
+            f"{len(out)} frames; twisted {twisted}, reversed {backwards}, "
+            f"released {released or 'none'}"
         )
         return out
 
