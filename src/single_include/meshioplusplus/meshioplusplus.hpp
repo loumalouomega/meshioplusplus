@@ -152866,9 +152866,6 @@ constexpr int kTetNativeUnfound = 3;
 // no mesh never came to one; the others had 44 at most.
 constexpr std::int64_t kTetNativeHopeless = 100;
 
-// With a mesh in hand, how many attempts in a row that are no better end it.
-constexpr int kTetNativeWorse = 2;
-
 // The sweeps of `optimize_volume` in a step: the slivers between the lattice
 // and the surface take about nine to go.
 constexpr int kTetNativeSweeps = 3;
@@ -153276,7 +153273,6 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
     TetPlc plc;
     std::vector<std::int32_t> stuck;
     bool found = false;
-    int worse = 0;
     for (int attempt = 0; attempt < kTetNativeAttempts; ++attempt) {
         const bool split = !found && attempt == kTetNativeUnfound;
         TetPlc made;
@@ -153303,11 +153299,8 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
         if (trouble.empty() && (!found || left < plc.GetCounts().mPointsLeft)) {
             plc = std::move(made);
             found = true;
-            worse = 0;
-        } else if (found) {
-            ++worse;
         }
-        if (found && (left == 0 || worse == kTetNativeWorse || tet_native_keep))
+        if (found && (left == 0 || tet_native_keep))
             break;
         if (!found && (split || left > kTetNativeHopeless))
             throw std::runtime_error(trouble);

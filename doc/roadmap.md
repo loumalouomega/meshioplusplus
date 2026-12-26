@@ -1539,7 +1539,7 @@ Full context, code anchors, and probes: [23_mesh_generation.md](./roadmap_detail
 
 ### 23.15 Native tetrahedra: the surfaces still refused, and the flat cells **L** {#native-tetrahedra-limits}
 
-- **State today.** `tetrahedralize(backend="native")` meshes 204 of the 300 surfaces of the Thingi10K sample. Of the 96 it refuses, 63 cross themselves, 29 are not closed, manifold and oriented, and 4 (135077, 186559, 518035, 1504272) reach its own limits. Since then 518035 is known to need more than the 5 million tetrahedra the sample run allows, and 1504272 gets a mesh at the third attempt, slowly. Surfaces that cross themselves can be resolved first on request. 106 of the 204 meshes hold a tetrahedron flatter than 0.01 degrees, and TetGen is several times faster ([gate](./tetrahedralize_native_plan.md#the-gate)).
+- **State today.** `tetrahedralize(backend="native")` meshes 204 of the 300 surfaces of the Thingi10K sample. Of the 96 it refuses, 63 cross themselves, 29 are not closed, manifold and oriented, and 4 (135077, 186559, 518035, 1504272) reach its own limits. Since then 518035 is known to need more than the 5 million tetrahedra the sample run allows, and 1504272 finds a mesh and then spends more than nine minutes looking for a better one. Surfaces that cross themselves can be resolved first on request. 106 of the 204 meshes hold a tetrahedron flatter than 0.01 degrees, and TetGen is several times faster ([gate](./tetrahedralize_native_plan.md#the-gate)).
 - **Steps.**
   - **23.15.1** Mesh 135077 and 186559, fans of several hundred needles, or say sooner that they are refused. **M**
   - **23.15.3** Count how many of the flat tetrahedra the surface's own triangles force, and remove the others. **M**
