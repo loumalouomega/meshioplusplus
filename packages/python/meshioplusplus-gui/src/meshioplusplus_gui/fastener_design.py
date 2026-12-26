@@ -12,6 +12,10 @@ from .connectors import DOFS
 def bolt_pattern(holes, *, axis_tol_deg: float = 2.0, offset_tol: float = 1e-2) -> dict:
     """Aligned hole pairs with their mismatch; offset holes are excluded."""
     found = find_coaxial_holes(holes, axis_tol_deg=axis_tol_deg, offset_tol=offset_tol)
+    # Loops in one plane are concentric rims of one part, not a bolted pair.
+    found["aligned"] = [p for p in found["aligned"] if p["separation"] > 1e-6]
+    paired = {n for p in found["aligned"] for n in p["pair"]}
+    found["excluded"] = sorted(h["name"] for h in holes if h["name"] not in paired)
     for i, pair in enumerate(found["aligned"]):
         pair["name"] = f"bolt_{i + 1}"
     return found

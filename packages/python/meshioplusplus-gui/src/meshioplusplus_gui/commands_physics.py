@@ -121,3 +121,14 @@ class PhysicsCommands:
 
     def mass_balance(self, contributions, rel_tol: float = 1e-3) -> dict:
         return ft.balance(contributions, rel_tol=rel_tol)
+
+    def set_patch_values(self, name: str, nodes, values, document=None) -> None:
+        """A point field holding values on a patch, NaN elsewhere."""
+        import numpy as np
+
+        doc = self._require(document)
+        mesh = doc.mesh.copy()
+        field = np.full(len(mesh.points), np.nan)
+        field[list(nodes)] = values
+        mesh.point_data[name] = field
+        self._replace(doc, mesh, label=f"set {name}")
