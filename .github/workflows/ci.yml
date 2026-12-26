@@ -2264,7 +2264,7 @@ jobs:
       matrix:
         # Set repository variable SKIP_MACOS=true to exclude macos-latest during outages.
         os: ${{ fromJSON(vars.SKIP_MACOS == 'true' && '["ubuntu-24.04","windows-latest"]' || '["ubuntu-24.04","macos-latest","windows-latest"]') }}
-        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
         include:
           - os: ubuntu-24.04
             python-version: "3.14t"
@@ -2370,7 +2370,10 @@ jobs:
           # hdf5.dll loads zlib and friends from its own folder: the build finds
           # them through PATH.
           export PATH="$(cygpath -u "$RUNNER_TEMP/hdf5/Library/bin"):$PATH"
-          HDF5_DIR="$RUNNER_TEMP/hdf5/Library" pip wheel --no-deps --no-binary h5py -w "$RUNNER_TEMP/h5py-built" h5py
+          # h5py's object paths repeat the source folder, which overruns MAX_PATH
+          # (link.exe LNK1104) under the default temp directory.
+          mkdir -p /d/t
+          TMPDIR='D:\t' TEMP='D:\t' TMP='D:\t' HDF5_DIR="$RUNNER_TEMP/hdf5/Library" pip wheel --no-deps --no-binary h5py -w "$RUNNER_TEMP/h5py-built" h5py
           delvewheel repair --add-path "$RUNNER_TEMP/hdf5/Library/bin" -w "$RUNNER_TEMP/h5py-bundled" "$RUNNER_TEMP"/h5py-built/h5py-*.whl
           pip install "$RUNNER_TEMP"/h5py-bundled/h5py-*.whl
           python -c "import h5py; print(h5py.version.info)"

@@ -7,7 +7,7 @@ name = "meshioplusplus"
 version = "23.1.0"
 description = "meshio++: I/O for many mesh formats (C++20 core + Python bindings)"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.10"
 # The base wheel carries no copyleft code: OpenCASCADE, Netgen and MMG are the
 # meshioplusplus-{occt,netgen,mmg} add-ons (packages/python), pulled in by the
 # `occt`, `netgen` and `mmg` extras. Eigen (MPL-2.0, file-level) is compiled in on
@@ -32,6 +32,7 @@ classifiers = [
   "Operating System :: OS Independent",
   "Programming Language :: Python",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
@@ -237,7 +238,7 @@ profile = "black"
 known_third_party = ["paraview"]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.10"
 mypy_path = "src/python"
 explicit_package_bases = true
 warn_unused_configs = true
