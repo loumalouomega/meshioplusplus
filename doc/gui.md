@@ -873,6 +873,10 @@ Nothing runs until *Apply*, and then only lines that pass `assistant.check_comma
 
 **Preferences → Appearance → Text size** scales the application font from 100 to 200 %; long forms keep scroll bars, and panels follow a right-to-left layout direction. **Reduce motion** turns dock animations off. Status lines in every panel start with a shape and a word (`● OK`, `▲ Warning`, `■ Error`), so colour is never the only cue, and **Analysis → Contrast** checks translucent labels against the model colours behind them. Numbers are typed and shown with a `.` whatever the system locale, and macros always write them that way.
 
+## Precise selection {#precise-selection}
+
+**Selections → Limit viewport picks** holds one filter for every gesture: what it picks (**element**, **part** for whole blocks, or **node** saved as the set `picked nodes`), its depth (**through** or **visible only**, where a ray from the camera must reach the cell's centroid, or near a corner for touching gestures), and the cell type, region, block and CAD filters. The effective filter is shown in the panel, in the status bar and as the viewport's tooltip. A window drag to the left, or a lasso drawn clockwise, also takes cells it only touches. In **Query** mode a click lists every cell under the pointer front to back with its document, block and original ID; **Next candidate** highlights them one at a time.
+
 ## Review a revised design {#review-a-revised-design}
 
 **Geometry → Review** compares two open revisions of a part and checks which faces of its skin carry a condition. **Compare revisions** samples every face of both revisions (corners and centroid) against the exact surface of the other one, so a bore that moved inside an unchanged outer box shows up on both walls; a face whose region name exists in both revisions is compared with that region only. Each row jumps to the sampled cells and draws the line to the closest point. Accuracy is that of the samples, so a feature smaller than a face can fall between them.

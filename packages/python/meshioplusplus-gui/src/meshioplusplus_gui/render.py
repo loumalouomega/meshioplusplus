@@ -1976,6 +1976,21 @@ class Scene:
             positions[hidden] = np.nan
         return positions
 
+    def point_screen_positions(self, document: Optional[str] = None, size=None):
+        """Display pixel position of every node, as an (n, 2) array."""
+        from .selection_ops import project
+
+        doc = self.session.document(document)
+        if doc is None:
+            raise ValueError("No document")
+        width, height = size or self.renderer.GetSize()
+        if width <= 0 or height <= 0:
+            raise ValueError("The view has no size yet")
+        cam = self.renderer.GetActiveCamera()
+        m = cam.GetCompositeProjectionTransformMatrix(width / height, -1, 1)
+        matrix = [[m.GetElement(i, j) for j in range(4)] for i in range(4)]
+        return project(doc.mesh.points, matrix, width, height)
+
     def cell_screen_bounds(self, document: Optional[str] = None, size=None):
         """Screen bounding box ``(x0, y0, x1, y1)`` of every cell, from its
         nodes; ``nan`` rows for cells with a node behind the eye or ragged
@@ -2010,6 +2025,135 @@ class Scene:
                 )
             )
         return np.vstack(out) if out else np.empty((0, 4))
+
+    def _occluder(self):
+        """A ray locator over the outer faces of every document drawn."""
+        from vtkmodules.vtkCommonDataModel import vtkStaticCellLocator
+        from vtkmodules.vtkFiltersCore import vtkAppendPolyData
+
+        append = vtkAppendPolyData()
+        count = 0
+        for name, entry in self._entries.items():
+            doc = self.session.documents.get(name)
+            if doc is None or entry.grid is None or not self.shows(doc):
+                continue
+            surface = vtkDataSetSurfaceFilter()
+            surface.SetInputData(entry.grid)
+            surface.Update()
+            append.AddInputData(surface.GetOutput())
+            count += 1
+        if not count:
+            return None
+        append.Update()
+        locator = vtkStaticCellLocator()
+        locator.SetDataSet(append.GetOutput())
+        locator.BuildLocator()
+        return locator
+
+    def cell_visibility(self, cells, document: Optional[str] = None, any_part=False):
+        """The ids of ``cells`` the camera can see: a ray from the eye to the
+        cell's centroid (with ``any_part``, or to a point near any of its
+        corners) is not blocked by the model."""
+        from vtkmodules.vtkCommonCore import reference
+
+        from .selections import _cell_centroids
+
+        doc = self.session.document(document)
+        if doc is None:
+            raise ValueError("No document")
+        locator = self._occluder()
+        if locator is None:
+            return set()
+        centroids = _cell_centroids(doc.mesh)
+        points = np.asarray(doc.mesh.points, float)
+        if points.shape[1] < 3:
+            points = np.pad(points, ((0, 0), (0, 3 - points.shape[1])))
+        rows = []
+        if any_part:
+            for block in doc.mesh.cells:
+                rows.extend(np.asarray(block.data))
+        cam = self.renderer.GetActiveCamera()
+        eye = np.array(cam.GetPosition())
+        direction = np.array(cam.GetDirectionOfProjection())
+        parallel = bool(cam.GetParallelProjection())
+        span = float(np.linalg.norm(np.ptp(points, axis=0))) or 1.0
+        t = reference(0.0)
+        hit, pcoords = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
+        sub_id, cell_id = reference(0), reference(0)
+
+        def seen(target):
+            start = (
+                target - direction * (np.linalg.norm(eye - target) + span)
+                if parallel
+                else eye
+            )
+            found = locator.IntersectWithLine(
+                start, target, 1e-9 * span, t, hit, pcoords, sub_id, cell_id
+            )
+            return (
+                not found or np.linalg.norm(np.asarray(hit) - target) <= 1e-6 * span
+            )
+
+        visible = set()
+        for c in cells:
+            targets = [centroids[c]]
+            if any_part:
+                corners = points[np.asarray(rows[c], dtype=np.int64)]
+                targets += list(corners + 0.05 * (centroids[c] - corners))
+            if any(seen(np.asarray(p, float)) for p in targets):
+                visible.add(int(c))
+        return visible
+
+    def candidates_at(self, x: float, y: float) -> list:
+        """Every cell under display ``(x, y)`` of every document, front to
+        back, as :class:`~.selection_ops.PickCandidate` with its document,
+        block and original id."""
+        from vtkmodules.vtkCommonCore import vtkIdList
+        from vtkmodules.vtkCommonDataModel import vtkCellTreeLocator
+
+        from . import results_display as rd
+        from .selection_ops import PickCandidate
+
+        def world(z):
+            self.renderer.SetDisplayPoint(float(x), float(y), z)
+            self.renderer.DisplayToWorld()
+            p = np.array(self.renderer.GetWorldPoint())
+            return p[:3] / p[3]
+
+        start, end = world(0.0), world(1.0)
+        length = float(np.linalg.norm(end - start)) or 1.0
+        out = []
+        for name, entry in self._entries.items():
+            doc = self.session.documents.get(name)
+            if doc is None or entry.grid is None or not self.shows(doc):
+                continue
+            locator = vtkCellTreeLocator()
+            locator.SetDataSet(entry.grid)
+            locator.BuildLocator()
+            points, ids = vtkPoints(), vtkIdList()
+            locator.IntersectWithLine(start, end, 1e-9 * length, points, ids)
+            n_cells = sum(len(b) for b in doc.mesh.cells)
+            key = rd.id_source(doc.mesh, "cell")
+            sizes = [len(b) for b in doc.mesh.cells]
+            for i in range(ids.GetNumberOfIds()):
+                cell = int(ids.GetId(i))
+                if entry.grid.GetNumberOfCells() != n_cells:
+                    from .vtk_adapter import PARENT_CELL
+
+                    parent = entry.grid.GetCellData().GetArray(PARENT_CELL)
+                    if parent is None:
+                        continue
+                    cell = int(parent.GetTuple1(cell))
+                block = int(np.searchsorted(np.cumsum(sizes), cell, side="right"))
+                local = cell - sum(sizes[:block])
+                original = (
+                    int(doc.mesh.cell_data[key][block][local]) if key else cell + 1
+                )
+                depth = float(np.linalg.norm(np.array(points.GetPoint(i)) - start))
+                candidate = PickCandidate(name, block, original, depth / length)
+                candidate.cell = cell
+                out.append(candidate)
+        return sorted(out, key=lambda c: (c.depth, c.document, c.block, c.original_id))
 
     def highlight_cells(
         self,

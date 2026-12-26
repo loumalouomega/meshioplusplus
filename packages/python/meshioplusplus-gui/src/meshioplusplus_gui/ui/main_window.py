@@ -61,6 +61,7 @@ from vtkmodules.vtkRenderingAnnotation import vtkAxesActor
 from .. import results_display as rd
 from ..operations import MissingPipelineOutput, command_spec
 from ..render import BACKGROUND, COLORMAPS, Scene, text_color_for
+from ..selection_ops import lasso_crossing
 from ..session import Session, call_text, find_macros
 from .announcements import Announcements, selection_summary
 from .appearance import THEMES, gradient_icon, style_window
@@ -361,6 +362,7 @@ class MainWindow(QMainWindow):
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.selection_dock)
         self.selection_dock.hide()
+        self.selection_dock.on_readout = self._show_filter
 
         self.clip_dock = ClipPlaneDock(
             self.session, self.scene, on_render=self._render_canvas, parent=self
@@ -2034,8 +2036,16 @@ class MainWindow(QMainWindow):
         self.mode_badge.setText(label)
         self.mode_badge.setIcon(action.icon())
         self.mode_badge.setToolTip(action.toolTip())
+        if self.pick_mode != "off" and hasattr(self, "selection_dock"):
+            self._show_filter(self.selection_dock.readout())
         self.mode_badge.setAccessibleName(f"Picking mode: {label}")
         self.vtk_widget.setAccessibleDescription(action.toolTip())
+
+    def _show_filter(self, text: str) -> None:
+        """The effective selection filter, at the pointer and in the status bar."""
+        self.vtk_widget.setToolTip(f"Picking {text}")
+        if self.pick_mode != "off":
+            self.statusBar().showMessage(f"Picking {text}", 5000)
 
     def _on_left_press(self, obj, event):
         if self.commands["pick_probe"].isChecked():
@@ -2187,7 +2197,12 @@ class MainWindow(QMainWindow):
             if len(outline) < 3:  # a click, not an outline
                 self._restore_highlight()
                 return
-            self.pick_region("lasso", outline, add=bool(self.vtk_widget.GetShiftKey()))
+            self.pick_region(
+                "lasso",
+                outline,
+                crossing=True if lasso_crossing(outline) else None,
+                add=bool(self.vtk_widget.GetShiftKey()),
+            )
             return
         start = getattr(self, "_window_start", None)
         if self.pick_mode != "window" or start is None:
@@ -2205,7 +2220,7 @@ class MainWindow(QMainWindow):
             add=bool(self.vtk_widget.GetShiftKey()),
         )
 
-    def pick_region(self, shape, geometry, *, crossing=False, add=False):
+    def pick_region(self, shape, geometry, *, crossing=None, add=False):
         """Select cells by screen region through the Selection Sets dock."""
         n = self.selection_dock.pick_in_view(
             shape, geometry, crossing=crossing, add=add
@@ -2233,6 +2248,7 @@ class MainWindow(QMainWindow):
         """Read the cell and point at display ``(x, y)`` into the status bar
         and outline the cell; returns the :class:`~.readout.EntityReadout`."""
         hit = self.scene.query(x, y)
+        self.selection_dock.show_candidates(self.scene.candidates_at(x, y))
         self._last_query_cell = None if hit is None else hit.cell
         self._last_hit = hit
         self.envelope_dock.pick(hit)
