@@ -31,6 +31,7 @@ import numpy as np
 import meshioplusplus as mio
 
 from .commands_assembly import AssemblyCommands
+from .commands_blocks import BlockCommands
 from .commands_design import DesignCommands
 from .commands_fluid import FluidCommands
 from .commands_layers import LayerCommands
@@ -267,6 +268,7 @@ class Session(
     FluidCommands,
     SheetCommands,
     SizeCommands,
+    BlockCommands,
 ):
     """Documents plus the namespace their commands run in.
 

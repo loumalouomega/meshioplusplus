@@ -114,6 +114,11 @@ TOOLS = {
         ),
     },
     "Mesh": {
+        "block editor": (
+            "frame",
+            "template_button",
+            "Make a template or add blocks, set counts, inspect and mesh.",
+        ),
         "sizing rules": (
             "frame",
             "setup_button",
