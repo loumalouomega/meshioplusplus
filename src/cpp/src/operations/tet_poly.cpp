@@ -1156,9 +1156,9 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     Mesh out;
     if (voronoi)
         out.AssignPoints(
-            detail::append_rows(rMesh.Points(), num_points, num_new, 3, [&](double* const vals) {
+            detail::append_rows(rMesh.Points(), num_points, num_new, 3, [&](double* const pVals) {
                 for (std::size_t i = 0; i < num_new; ++i)
-                    std::copy_n(clipped.mNewPoints[i].begin(), 3, vals + 3 * i);
+                    std::copy_n(clipped.mNewPoints[i].begin(), 3, pVals + 3 * i);
             }));
     else
         out.AssignPoints(extend(rMesh.Points()));

@@ -4205,8 +4205,7 @@ SEXP R_mio_tetrahedralize(SEXP mesh, SEXP backend, SEXP max_size, SEXP max_volum
     opts.face_array = mio_r_string(face_array, "face_array");
     opts.post_optimize = mio_r_bool(post_optimize, "post_optimize") ? 1 : 0;
     opts.strict_boundary = mio_r_bool(strict_boundary, "strict_boundary") ? 1 : 0;
-    opts.resolve_intersections =
-        mio_r_bool(resolve_intersections, "resolve_intersections") ? 1 : 0;
+    opts.resolve_intersections = mio_r_bool(resolve_intersections, "resolve_intersections") ? 1 : 0;
     mio_tetrahedralize_report report;
     mio_mesh *out = mio_tetrahedralize(mio_r_mesh(mesh), &opts, &report);
     if (out == NULL) mio_r_fail("tetrahedralize");
@@ -4237,9 +4236,8 @@ SEXP R_mio_tetrahedralize(SEXP mesh, SEXP backend, SEXP max_size, SEXP max_volum
                            "surface_deviation",
                            "num_flat_tetrahedra",
                            "num_forced_flat_tetrahedra"};
-    const SEXP values[] = {v0,   NULL, NULL, NULL, NULL, NULL, v6,
-                           NULL, NULL, NULL, NULL, v11,  NULL, v13,
-                           v14,  NULL, NULL, NULL, NULL};
+    const SEXP values[] = {v0,   NULL, NULL, NULL, NULL, NULL, v6,   NULL, NULL, NULL,
+                           NULL, v11,  NULL, v13,  v14,  NULL, NULL, NULL, NULL};
     const double numbers[] = {(double)report.num_tetrahedra,
                               (double)report.num_points,
                               (double)report.num_new_points,
@@ -4798,11 +4796,12 @@ SEXP R_mio_tet_to_poly(SEXP mesh, SEXP feature_angle, SEXP point_data_to_cell_da
     opts.point_data_to_cell_data =
         mio_r_bool(point_data_to_cell_data, "point_data_to_cell_data");
     opts.record_vertex_ids = mio_r_bool(record_vertex_ids, "record_vertex_ids");
-    const char *which = mio_r_string(dual, "dual");
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): it is, by a function of R's headers
+    const char* which = mio_r_string(dual, "dual");
     if (strcmp(which, "voronoi") == 0)
         opts.dual = MIO_TET_TO_POLY_VORONOI;
     else if (strcmp(which, "median") != 0)
-        Rf_error("meshio++: tet_to_poly: dual must be \"median\" or \"voronoi\"");
+        Rf_error("meshio++: tet_to_poly: dual must be 'median' or 'voronoi'");
     opts.collapse_edges = mio_r_double(collapse_edges, "collapse_edges");
     mio_tet_to_poly_result *r = mio_tet_to_poly(mio_r_mesh(mesh), &opts);
     if (r == NULL) mio_r_fail("tet_to_poly");
@@ -4825,12 +4824,18 @@ SEXP R_mio_tet_to_poly(SEXP mesh, SEXP feature_angle, SEXP point_data_to_cell_da
     }
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
     SEXP a = PROTECT(Rf_ScalarReal((double)nnew));
-    const char *names[] = {"mesh", "vertex_map", "num_new_points", "num_boundary_faces",
-                           "num_split_vertices", "num_parts", "num_non_convex",
-                           "num_collapsed_edges", "max_tilt_deg"};
+    const char* names[] = {"mesh",
+                           "vertex_map",
+                           "num_new_points",
+                           "num_boundary_faces",
+                           "num_split_vertices",
+                           "num_parts",
+                           "num_non_convex",
+                           "num_collapsed_edges",
+                           "max_tilt_deg"};
     const SEXP values[] = {mo, vm, a, NULL, NULL, NULL, NULL, NULL, NULL};
-    const double numbers[] = {(double)nbnd, (double)nsplit, (double)nparts, (double)nbent,
-                              (double)ncollapsed, tilt};
+    const double numbers[] = {(double)nbnd,  (double)nsplit,     (double)nparts,
+                              (double)nbent, (double)ncollapsed, tilt};
     SEXP res = mio_r_report_list(9, names, values, numbers);
     UNPROTECT(3);
     return res;

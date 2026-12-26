@@ -122211,9 +122211,9 @@ std::array<std::int64_t, 2> stuff_repair_bound(
                 Vec3 to = from;
                 for (const double step : {0.1, 0.05, 0.02, 0.01, 0.005})
                     for (int k = 0; k < 27; ++k) {
-                        const Vec3 way{static_cast<double>(k % 3 - 1),
-                                       static_cast<double>(k / 3 % 3 - 1),
-                                       static_cast<double>(k / 9 - 1)};
+                        const int i = k % 3 - 1, j = (k / 3) % 3 - 1, l = k / 9 - 1;
+                        const Vec3 way{static_cast<double>(i), static_cast<double>(j),
+                                       static_cast<double>(l)};
                         const Vec3 q = vec3_add(from, vec3_scale(vec3_normalize(way), step * size));
                         if (rOn[v] == 0)
                             rPoints[v] = q;
@@ -148853,6 +148853,7 @@ void SurfaceEnvelope::Build(std::vector<Vec3> Points,
         std::max(edge_sum / static_cast<double>(edges.size()), std::max(Bound, 1e-12 * Diagonal));
     lo.resize(mTriangles.size());
     std::vector<GridKey> hi(lo.size());
+    // NOLINTNEXTLINE(cert-flp30-c): doubling is exact
     for (;; cell *= 2.0) {
         double filled = 0.0;
         for (std::size_t f = 0; f < lo.size(); ++f) {
@@ -151189,7 +151190,7 @@ private:
         std::int32_t& slot = mSlot[K];
         if (slot < 0) {
             slot = static_cast<std::int32_t>(mAngles.size());
-            mMasks.push_back({std::numeric_limits<double>::infinity(), 0});
+            mMasks.emplace_back(std::numeric_limits<double>::infinity(), 0U);
             mInside.insert(mInside.end(), mN, kNotAsked);
             for (std::size_t v = 0; v < mN; ++v) {
                 double q = -1.0;
@@ -153175,7 +153176,7 @@ std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>& rPoints,
                                          const std::vector<std::array<std::int64_t, 4>>& rTets,
                                          const std::vector<TComponent>& rComponent) {
     // The edges in the order of `TetDihedralAnglesDeg`.
-    static constexpr std::size_t kEdges[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
+    static constexpr std::size_t edges[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
     const auto angles = [&](std::size_t T) {
         const auto at = [&](std::size_t K) {
             return rPoints[static_cast<std::size_t>(rTets[T][K])];
@@ -153183,7 +153184,7 @@ std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>& rPoints,
         return GeometryUtils::TetDihedralAnglesDeg(at(0), at(1), at(2), at(3));
     };
     const auto key = [&](std::size_t T, std::size_t E) {
-        const auto [a, b] = std::minmax(rTets[T][kEdges[E][0]], rTets[T][kEdges[E][1]]);
+        const auto [a, b] = std::minmax(rTets[T][edges[E][0]], rTets[T][edges[E][1]]);
         return std::array<std::int64_t, 3>{static_cast<std::int64_t>(rComponent[T]), a, b};
     };
     std::vector<std::uint8_t> out(rTets.size(), 0);
@@ -159155,7 +159156,7 @@ struct VclKeyHash {
 /// before it and its own. A side is a seed (the bisector with it) or `-1 - k`,
 /// edge k of the triangle.
 struct VclPiece {
-    std::int64_t mSeed;
+    std::int64_t mSeed = -1;
     std::vector<std::int64_t> mSides;
     std::vector<VclKey> mCorners;  ///< corner i starts side i
 };
@@ -159441,10 +159442,10 @@ void VclClipper::VoronoiSegments() {
         {{1, 3, 2}, {0, 2, 3}, {0, 3, 1}, {0, 1, 2}}};
     constexpr std::int32_t unknown = -2;
     struct Edge {
-        std::int64_t mFrom, mTo;            // Delaunay cells
-        std::array<std::int64_t, 3> mRing;  // its seeds, the edge along their normal
-        std::vector<std::int64_t> mCuts;    // triangles, in order
-        std::vector<std::int32_t> mRegion;  // of each piece
+        std::int64_t mFrom = -1, mTo = -1;    // Delaunay cells
+        std::array<std::int64_t, 3> mRing{};  // its seeds, the edge along their normal
+        std::vector<std::int64_t> mCuts;      // triangles, in order
+        std::vector<std::int32_t> mRegion;    // of each piece
     };
     std::vector<Edge> edges;
     for (Dt3d::Cell c = 0; c < mDt.NumSlots(); ++c) {
@@ -159521,6 +159522,7 @@ void VclClipper::VoronoiSegments() {
         set(e.mFrom, e.mRegion.front());
         set(e.mTo, e.mRegion.back());
     }
+    // NOLINTNEXTLINE(modernize-loop-convert): `set` appends to the queue
     for (std::size_t head = 0; head < queue.size(); ++head) {
         const std::int64_t c = queue[head];
         for (const std::int64_t d : plain[static_cast<std::size_t>(c)])
@@ -159632,7 +159634,7 @@ void VclClipper::Place() {
             mWeight[i] = {1.0 - t, t, 0.0, 0.0};
             return;
         }
-        std::array<Vec3, 4> c;
+        std::array<Vec3, 4> c{};
         if (w[0] == VclKey::OnTriangle) {
             const VclTri f = Triangle(w[1]);
             r_at = vec3_add(Seed(w[2]), vcl_on_triangle(Seed(w[2]), Seed(w[3]), Seed(w[4]), f));
@@ -333915,8 +333917,8 @@ void octmh_sheets(OctmhFit& rFit, std::vector<HexNodeMode>& rMode, const HexProj
         }
         for (std::size_t n = 0; n < nodes.size(); ++n)
             mesh.mPoints[static_cast<std::size_t>(nodes[n])] = made_best.mPoints[n];
-        for (std::size_t a = 0; a < on[best].size(); ++a) {
-            const std::int64_t from = region[static_cast<std::size_t>(on[best][a])];
+        for (const auto a : on[best]) {
+            const std::int64_t from = region[static_cast<std::size_t>(a)];
             rFit.mAddedOn.push_back(
                 from < grid ? from : rFit.mAddedOn[static_cast<std::size_t>(from - grid)]);
             region.push_back(static_cast<std::int64_t>(mesh.mHexes.size()));
@@ -334894,7 +334896,7 @@ std::int64_t octmh_retry(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
         const bool shift = graded && shells && tried < static_cast<std::int64_t>(shifts.size());
         if (shift)
             octmh_shift(rS, rO, first.mFrame, shifts[static_cast<std::size_t>(tried)],
-                        rBefore.mSurfaceLevel);
+                        static_cast<std::int32_t>(rBefore.mSurfaceLevel));
         else if (graded && !octmh_refine(rS, rO, rBad))
             break;
         OctreeMeshResult again = octmh_unmeshed(rBefore);
@@ -377890,9 +377892,9 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     Mesh out;
     if (voronoi)
         out.AssignPoints(
-            detail::append_rows(rMesh.Points(), num_points, num_new, 3, [&](double* const vals) {
+            detail::append_rows(rMesh.Points(), num_points, num_new, 3, [&](double* const pVals) {
                 for (std::size_t i = 0; i < num_new; ++i)
-                    std::copy_n(clipped.mNewPoints[i].begin(), 3, vals + 3 * i);
+                    std::copy_n(clipped.mNewPoints[i].begin(), 3, pVals + 3 * i);
             }));
     else
         out.AssignPoints(extend(rMesh.Points()));
@@ -378533,12 +378535,12 @@ bool tet_resolved(Mesh& rSurface, const std::vector<Vec3>& rX,
                   const std::vector<std::array<std::int64_t, 3>>& rTris,
                   const std::vector<std::int64_t>& rTriFace, const TetrahedralizeOptions& rOptions,
                   TetrahedralizeResult& rResult) {
-    constexpr const char* kFace = "tetrahedralize:source_triangle";
+    const std::string face_name = "tetrahedralize:source_triangle";
     NDArray source = NDArray::Uninit(DType::Int64, {rTris.size()});
     std::iota(source.As<std::int64_t>(), source.As<std::int64_t>() + rTris.size(), std::int64_t{0});
     std::vector<NDArray> column;
     column.push_back(std::move(source));
-    rSurface.AddCellData(kFace, std::move(column));
+    rSurface.AddCellData(face_name, std::move(column));
     const RepairStepResult step = resolve_self_intersections(rSurface);
     const std::int64_t before = step.Count("num_pairs_before"),
                        after = step.Count("num_pairs_after");
@@ -378559,7 +378561,7 @@ bool tet_resolved(Mesh& rSurface, const std::vector<Vec3>& rX,
     std::vector<std::int64_t> face;
     for (std::size_t b = 0; b < step.mMesh.NumCellBlocks(); ++b) {
         const auto cells = step.mMesh.Cells(b);
-        const NDArray& r_source = step.mMesh.CellData(kFace, b);
+        const NDArray& r_source = step.mMesh.CellData(face_name, b);
         for (std::size_t c = 0; c < cells.NumCells(); ++c) {
             tris.push_back({detail::read_int(cells.Conn(), 3 * c),
                             detail::read_int(cells.Conn(), 3 * c + 1),

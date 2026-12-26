@@ -109,8 +109,7 @@ extern SEXP R_mio_adapt_volume(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, S
                                SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 // NOLINTNEXTLINE(readability-identifier-naming): a C source
 extern SEXP R_mio_adapt_surface(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
-                                SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
-                                SEXP);
+                                SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_crop_bbox(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_crop_plane(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_crop_predicate(SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -278,6 +277,7 @@ extern SEXP R_mio_split(SEXP, SEXP, SEXP);
 extern SEXP R_mio_convert_cells(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_subdivide(SEXP, SEXP);
 extern SEXP R_mio_agglomerate(SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): R's `.Call` name
 extern SEXP R_mio_tet_to_poly(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_poly_to_tet(SEXP, SEXP);
 extern SEXP R_mio_blend_steps(SEXP, SEXP, SEXP, SEXP);

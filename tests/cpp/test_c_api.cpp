@@ -2593,8 +2593,9 @@ TEST(CApi, Tetrahedralize) {
         EXPECT_EQ(report.num_new_points, report.num_points);
         ASSERT_NE(report.backend_name, nullptr);
         EXPECT_STREQ(report.backend_name, "octree");
-        for (int64_t k : report.reserved)
-            EXPECT_EQ(k, 0);
+        EXPECT_EQ(report.num_intersections_resolved, 0);
+        EXPECT_EQ(report.surface_deviation, 0.0);
+        EXPECT_LE(report.num_forced_flat_tetrahedra, report.num_flat_tetrahedra);
         EXPECT_GE(block_of(out, "triangle"), 0);
         mio_mesh_free(out);
     }
@@ -2671,8 +2672,9 @@ TEST(CApi, Tetrahedralize) {
         EXPECT_LT(report.max_dihedral_deg, 180.0);
         EXPECT_EQ(report.num_points, mio_mesh_num_points(out));
         EXPECT_EQ(report.num_points - report.num_new_points, mio_mesh_num_points(m));
-        for (int64_t k : report.reserved)
-            EXPECT_EQ(k, 0);
+        EXPECT_EQ(report.num_intersections_resolved, 0);
+        EXPECT_EQ(report.surface_deviation, 0.0);
+        EXPECT_LE(report.num_forced_flat_tetrahedra, report.num_flat_tetrahedra);
         EXPECT_GE(block_of(out, "tetra"), 0);
         EXPECT_GE(block_of(out, "triangle"), 0);
         mio_mesh_free(out);

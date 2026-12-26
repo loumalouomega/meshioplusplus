@@ -1565,7 +1565,8 @@ static mxArray *O_mio_tet_to_poly(const mxArray **a) {
     opts.feature_angle = mio_o_double(a[1], "feature_angle");
     opts.point_data_to_cell_data = mio_o_bool(a[2], "point_data_to_cell_data");
     opts.record_vertex_ids = mio_o_bool(a[3], "record_vertex_ids");
-    const char *dual = mio_o_string(a[4], "dual");
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): it is, by a function of mex.h's types
+    const char* dual = mio_o_string(a[4], "dual");
     if (strcmp(dual, "voronoi") == 0)
         opts.dual = MIO_TET_TO_POLY_VORONOI;
     else if (strcmp(dual, "median") != 0)
@@ -1589,13 +1590,24 @@ static mxArray *O_mio_tet_to_poly(const mxArray **a) {
     mio_mesh *out = mio_tet_to_poly_result_take_mesh(r);
     mio_tet_to_poly_result_free(r);
     if (out == NULL) mio_o_fail("tet_to_poly take_mesh");
-    const char *names[] = {"mesh", "vertex_map", "num_new_points", "num_boundary_faces",
-                           "num_split_vertices", "num_parts", "num_non_convex",
-                           "num_collapsed_edges", "max_tilt_deg"};
-    mxArray *values[] = {mio_o_wrap_mesh(out), vm, mio_o_scalar((double)nnew),
-                         mio_o_scalar((double)nbnd), mio_o_scalar((double)nsplit),
-                         mio_o_scalar((double)nparts), mio_o_scalar((double)nbent),
-                         mio_o_scalar((double)ncollapsed), mio_o_scalar(tilt)};
+    const char* names[] = {"mesh",
+                           "vertex_map",
+                           "num_new_points",
+                           "num_boundary_faces",
+                           "num_split_vertices",
+                           "num_parts",
+                           "num_non_convex",
+                           "num_collapsed_edges",
+                           "max_tilt_deg"};
+    mxArray* values[] = {mio_o_wrap_mesh(out),
+                         vm,
+                         mio_o_scalar((double)nnew),
+                         mio_o_scalar((double)nbnd),
+                         mio_o_scalar((double)nsplit),
+                         mio_o_scalar((double)nparts),
+                         mio_o_scalar((double)nbent),
+                         mio_o_scalar((double)ncollapsed),
+                         mio_o_scalar(tilt)};
     return mio_o_struct(9, names, values);
 }
 

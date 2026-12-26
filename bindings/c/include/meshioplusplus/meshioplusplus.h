@@ -2605,6 +2605,7 @@ MIO_API mio_status mio_agglomerate_result_cell_map(const mio_agglomerate_result*
 MIO_API void mio_agglomerate_result_free(mio_agglomerate_result* result);
 
 /** Which dual mio_tet_to_poly() builds. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef enum mio_tet_to_poly_dual {
     /** Through the centroids of the faces and tetrahedra (the default). */
     MIO_TET_TO_POLY_MEDIAN = 0,

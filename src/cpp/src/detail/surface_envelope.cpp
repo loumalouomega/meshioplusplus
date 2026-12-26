@@ -192,6 +192,7 @@ void SurfaceEnvelope::Build(std::vector<Vec3> Points,
         std::max(edge_sum / static_cast<double>(edges.size()), std::max(Bound, 1e-12 * Diagonal));
     lo.resize(mTriangles.size());
     std::vector<GridKey> hi(lo.size());
+    // NOLINTNEXTLINE(cert-flp30-c): doubling is exact
     for (;; cell *= 2.0) {
         double filled = 0.0;
         for (std::size_t f = 0; f < lo.size(); ++f) {

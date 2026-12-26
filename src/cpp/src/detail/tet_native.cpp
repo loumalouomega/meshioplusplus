@@ -368,7 +368,7 @@ std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>& rPoints,
                                          const std::vector<std::array<std::int64_t, 4>>& rTets,
                                          const std::vector<TComponent>& rComponent) {
     // The edges in the order of `TetDihedralAnglesDeg`.
-    static constexpr std::size_t kEdges[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
+    static constexpr std::size_t edges[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
     const auto angles = [&](std::size_t T) {
         const auto at = [&](std::size_t K) {
             return rPoints[static_cast<std::size_t>(rTets[T][K])];
@@ -376,7 +376,7 @@ std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>& rPoints,
         return GeometryUtils::TetDihedralAnglesDeg(at(0), at(1), at(2), at(3));
     };
     const auto key = [&](std::size_t T, std::size_t E) {
-        const auto [a, b] = std::minmax(rTets[T][kEdges[E][0]], rTets[T][kEdges[E][1]]);
+        const auto [a, b] = std::minmax(rTets[T][edges[E][0]], rTets[T][edges[E][1]]);
         return std::array<std::int64_t, 3>{static_cast<std::int64_t>(rComponent[T]), a, b};
     };
     std::vector<std::uint8_t> out(rTets.size(), 0);

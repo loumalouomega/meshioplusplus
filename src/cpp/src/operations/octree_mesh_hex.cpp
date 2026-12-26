@@ -901,8 +901,8 @@ void octmh_sheets(OctmhFit& rFit, std::vector<HexNodeMode>& rMode, const HexProj
         }
         for (std::size_t n = 0; n < nodes.size(); ++n)
             mesh.mPoints[static_cast<std::size_t>(nodes[n])] = made_best.mPoints[n];
-        for (std::size_t a = 0; a < on[best].size(); ++a) {
-            const std::int64_t from = region[static_cast<std::size_t>(on[best][a])];
+        for (const auto a : on[best]) {
+            const std::int64_t from = region[static_cast<std::size_t>(a)];
             rFit.mAddedOn.push_back(
                 from < grid ? from : rFit.mAddedOn[static_cast<std::size_t>(from - grid)]);
             region.push_back(static_cast<std::int64_t>(mesh.mHexes.size()));
@@ -1880,7 +1880,7 @@ std::int64_t octmh_retry(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
         const bool shift = graded && shells && tried < static_cast<std::int64_t>(shifts.size());
         if (shift)
             octmh_shift(rS, rO, first.mFrame, shifts[static_cast<std::size_t>(tried)],
-                        rBefore.mSurfaceLevel);
+                        static_cast<std::int32_t>(rBefore.mSurfaceLevel));
         else if (graded && !octmh_refine(rS, rO, rBad))
             break;
         OctreeMeshResult again = octmh_unmeshed(rBefore);

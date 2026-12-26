@@ -321,7 +321,7 @@ struct VclKeyHash {
 /// before it and its own. A side is a seed (the bisector with it) or `-1 - k`,
 /// edge k of the triangle.
 struct VclPiece {
-    std::int64_t mSeed;
+    std::int64_t mSeed = -1;
     std::vector<std::int64_t> mSides;
     std::vector<VclKey> mCorners;  ///< corner i starts side i
 };
@@ -607,10 +607,10 @@ void VclClipper::VoronoiSegments() {
         {{1, 3, 2}, {0, 2, 3}, {0, 3, 1}, {0, 1, 2}}};
     constexpr std::int32_t unknown = -2;
     struct Edge {
-        std::int64_t mFrom, mTo;            // Delaunay cells
-        std::array<std::int64_t, 3> mRing;  // its seeds, the edge along their normal
-        std::vector<std::int64_t> mCuts;    // triangles, in order
-        std::vector<std::int32_t> mRegion;  // of each piece
+        std::int64_t mFrom = -1, mTo = -1;    // Delaunay cells
+        std::array<std::int64_t, 3> mRing{};  // its seeds, the edge along their normal
+        std::vector<std::int64_t> mCuts;      // triangles, in order
+        std::vector<std::int32_t> mRegion;    // of each piece
     };
     std::vector<Edge> edges;
     for (Dt3d::Cell c = 0; c < mDt.NumSlots(); ++c) {
@@ -687,6 +687,7 @@ void VclClipper::VoronoiSegments() {
         set(e.mFrom, e.mRegion.front());
         set(e.mTo, e.mRegion.back());
     }
+    // NOLINTNEXTLINE(modernize-loop-convert): `set` appends to the queue
     for (std::size_t head = 0; head < queue.size(); ++head) {
         const std::int64_t c = queue[head];
         for (const std::int64_t d : plain[static_cast<std::size_t>(c)])
@@ -798,7 +799,7 @@ void VclClipper::Place() {
             mWeight[i] = {1.0 - t, t, 0.0, 0.0};
             return;
         }
-        std::array<Vec3, 4> c;
+        std::array<Vec3, 4> c{};
         if (w[0] == VclKey::OnTriangle) {
             const VclTri f = Triangle(w[1]);
             r_at = vec3_add(Seed(w[2]), vcl_on_triangle(Seed(w[2]), Seed(w[3]), Seed(w[4]), f));

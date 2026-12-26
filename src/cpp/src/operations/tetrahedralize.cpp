@@ -553,12 +553,12 @@ bool tet_resolved(Mesh& rSurface, const std::vector<Vec3>& rX,
                   const std::vector<std::array<std::int64_t, 3>>& rTris,
                   const std::vector<std::int64_t>& rTriFace, const TetrahedralizeOptions& rOptions,
                   TetrahedralizeResult& rResult) {
-    constexpr const char* kFace = "tetrahedralize:source_triangle";
+    const std::string face_name = "tetrahedralize:source_triangle";
     NDArray source = NDArray::Uninit(DType::Int64, {rTris.size()});
     std::iota(source.As<std::int64_t>(), source.As<std::int64_t>() + rTris.size(), std::int64_t{0});
     std::vector<NDArray> column;
     column.push_back(std::move(source));
-    rSurface.AddCellData(kFace, std::move(column));
+    rSurface.AddCellData(face_name, std::move(column));
     const RepairStepResult step = resolve_self_intersections(rSurface);
     const std::int64_t before = step.Count("num_pairs_before"),
                        after = step.Count("num_pairs_after");
@@ -579,7 +579,7 @@ bool tet_resolved(Mesh& rSurface, const std::vector<Vec3>& rX,
     std::vector<std::int64_t> face;
     for (std::size_t b = 0; b < step.mMesh.NumCellBlocks(); ++b) {
         const auto cells = step.mMesh.Cells(b);
-        const NDArray& r_source = step.mMesh.CellData(kFace, b);
+        const NDArray& r_source = step.mMesh.CellData(face_name, b);
         for (std::size_t c = 0; c < cells.NumCells(); ++c) {
             tris.push_back({detail::read_int(cells.Conn(), 3 * c),
                             detail::read_int(cells.Conn(), 3 * c + 1),

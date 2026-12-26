@@ -482,9 +482,9 @@ std::array<std::int64_t, 2> stuff_repair_bound(
                 Vec3 to = from;
                 for (const double step : {0.1, 0.05, 0.02, 0.01, 0.005})
                     for (int k = 0; k < 27; ++k) {
-                        const Vec3 way{static_cast<double>(k % 3 - 1),
-                                       static_cast<double>(k / 3 % 3 - 1),
-                                       static_cast<double>(k / 9 - 1)};
+                        const int i = k % 3 - 1, j = (k / 3) % 3 - 1, l = k / 9 - 1;
+                        const Vec3 way{static_cast<double>(i), static_cast<double>(j),
+                                       static_cast<double>(l)};
                         const Vec3 q = vec3_add(from, vec3_scale(vec3_normalize(way), step * size));
                         if (rOn[v] == 0)
                             rPoints[v] = q;

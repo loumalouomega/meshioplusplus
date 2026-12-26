@@ -382,7 +382,7 @@ private:
         std::int32_t& slot = mSlot[K];
         if (slot < 0) {
             slot = static_cast<std::int32_t>(mAngles.size());
-            mMasks.push_back({std::numeric_limits<double>::infinity(), 0});
+            mMasks.emplace_back(std::numeric_limits<double>::infinity(), 0U);
             mInside.insert(mInside.end(), mN, kNotAsked);
             for (std::size_t v = 0; v < mN; ++v) {
                 double q = -1.0;
