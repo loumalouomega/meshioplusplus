@@ -746,7 +746,7 @@ def test_vtu_four_array_polyhedron_shared_faces(tmp_path, engine):
     m = reader(str(path))
     assert len(m.cells) == 1 and m.cells[0].type == "polyhedron8"
     assert len(m.cells[0].data) == 2
-    assert m.cells[0].data[1][-1] == m.cells[0].data[0][-1][::-1]
+    assert np.array_equal(m.cells[0].data[1][-1], m.cells[0].data[0][-1][::-1])
 
 
 @pytest.mark.parametrize("engine", ["core", "python"])

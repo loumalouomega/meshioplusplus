@@ -386,10 +386,10 @@ TEST(Vtkhdf, PlainMeshDeclaresTheOldestCoveringVersion) {
 TEST(Vtkhdf, PinnedVersions) {
     VtkhdfTempFile f;
     using V = meshioplusplus::VtkhdfVersion;
-    for (V v : {V{2, 0}, V{1, 0}, V{2, 8}})
+    for (V v : {V{2, 0}, V{1, 0}, V{2, 8}, V{2, 10}})
         EXPECT_NO_THROW(meshioplusplus::write_vtkhdf(
             f.mPath, vtkhdf_test_tets(), 4, meshioplusplus::VtkhdfType::UnstructuredGrid, v));
-    for (V v : {V{2, 9}, V{3, 0}})
+    for (V v : {V{2, 11}, V{3, 0}})
         EXPECT_THROW(meshioplusplus::write_vtkhdf(f.mPath, vtkhdf_test_tets(), 4,
                                                   meshioplusplus::VtkhdfType::UnstructuredGrid, v),
                      meshioplusplus::WriteError);

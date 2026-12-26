@@ -368,7 +368,9 @@ def test_provenance_attribute(tmp_path):
         ((2, 0), True),
         ((1, 0), True),
         ((2, 8), True),
-        ((2, 9), False),
+        ((2, 9), True),
+        ((2, 10), True),
+        ((2, 11), False),
         ((3, 0), False),
         ((0, 1), False),
     ],
@@ -1512,6 +1514,7 @@ def _write_two_cube_vtkhdf(path, shared=True, bad_piece1_id=None, two_pieces=Fal
         g.create_dataset("PolyhedronOffsets", data=np.array([0, 6, 12], dtype=np.int64))
 
 
+@pytest.mark.parametrize("read", _readers())
 def test_polyhedron_shared_face_2_9(tmp_path, read):
     shared_path = tmp_path / "shared_2_9.vtkhdf"
     dup_path = tmp_path / "dup_2_8.vtkhdf"
@@ -1521,11 +1524,16 @@ def test_polyhedron_shared_face_2_9(tmp_path, read):
     m_dup = read(dup_path)
     assert len(m_shared.cells) == 1 and m_shared.cells[0].type == "polyhedron8"
     assert len(m_shared.cells[0].data) == 2
-    assert m_shared.cells[0].data == m_dup.cells[0].data
+    assert [[np.asarray(f).tolist() for f in c] for c in m_shared.cells[0].data] == [
+        [np.asarray(f).tolist() for f in c] for c in m_dup.cells[0].data
+    ]
     # Verify cell 1's reversed shared face matches cube 0's face reversed
-    assert m_shared.cells[0].data[1][-1] == m_shared.cells[0].data[0][-1][::-1]
+    assert np.array_equal(
+        m_shared.cells[0].data[1][-1], m_shared.cells[0].data[0][-1][::-1]
+    )
 
 
+@pytest.mark.parametrize("read", _readers())
 def test_polyhedron_face_id_out_of_range_two_pieces(tmp_path, read):
     bad_path = tmp_path / "bad_two_pieces.vtkhdf"
     _write_two_cube_vtkhdf(bad_path, shared=True, bad_piece1_id=-7, two_pieces=True)

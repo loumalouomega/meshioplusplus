@@ -74647,8 +74647,7 @@ inline void vtk_hex_swap_stream(std::int64_t* pConn, const std::vector<std::int6
 
 // Project includes
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Newest VTK XML minor version whose polyhedron layout this reader knows (2.5 adds signed ids).
 constexpr int kVtkXmlKnownMinor = 5;
@@ -74782,8 +74781,7 @@ inline void vtk_four_array_to_legacy_faces(
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/vtk_polyhedron.hpp =====
 // ===== begin src/cpp/src/detail/vtk_write_cell.hpp =====
 /**
