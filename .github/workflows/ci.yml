@@ -2264,10 +2264,12 @@ jobs:
       matrix:
         # Set repository variable SKIP_MACOS=true to exclude macos-latest during outages.
         os: ${{ fromJSON(vars.SKIP_MACOS == 'true' && '["ubuntu-24.04","windows-latest"]' || '["ubuntu-24.04","macos-latest","windows-latest"]') }}
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
         include:
           - os: ubuntu-24.04
             python-version: "3.14t"
+          - os: ubuntu-24.04
+            python-version: "3.15t"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2354,6 +2356,27 @@ jobs:
         shell: bash
         run: |
           pip install "adios2==2.12.1.1001" || echo "no adios2 wheel: the vtx tests skip"
+
+      # h5py publishes no CPython 3.15 wheel yet and Windows has no system
+      # HDF5, so build it against conda-forge's and bundle the DLLs into the
+      # wheel. Drop this step once h5py ships cp315 wheels.
+      - name: Build h5py from source (Windows, Python 3.15)
+        if: runner.os == 'Windows' && matrix.python-version == '3.15'
+        shell: bash
+        run: |
+          "$CONDA/Scripts/conda.exe" create -y -p "$RUNNER_TEMP/hdf5" -c conda-forge "hdf5=1.14"
+          python -m pip install --upgrade pip
+          pip install delvewheel
+          # hdf5.dll loads zlib and friends from its own folder: the build finds
+          # them through PATH.
+          export PATH="$(cygpath -u "$RUNNER_TEMP/hdf5/Library/bin"):$PATH"
+          # h5py's object paths repeat the source folder, which overruns MAX_PATH
+          # (link.exe LNK1104) under the default temp directory.
+          mkdir -p /d/t
+          TMPDIR='D:\t' TEMP='D:\t' TMP='D:\t' HDF5_DIR="$RUNNER_TEMP/hdf5/Library" pip wheel --no-deps --no-binary h5py -w "$RUNNER_TEMP/h5py-built" h5py
+          delvewheel repair --add-path "$RUNNER_TEMP/hdf5/Library/bin" -w "$RUNNER_TEMP/h5py-bundled" "$RUNNER_TEMP"/h5py-built/h5py-*.whl
+          pip install "$RUNNER_TEMP"/h5py-bundled/h5py-*.whl
+          python -c "import h5py; print(h5py.version.info)"
 
       - name: Install meshio++ and test deps
         shell: bash

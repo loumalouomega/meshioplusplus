@@ -54,6 +54,7 @@
 #include "../detail/structured_grid.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/ndarray_utils.hpp"
+#include "../detail/vtk_polyhedron.hpp"
 #include "../detail/vtk_write_cell.hpp"
 #include "library_preflight.hpp"
 
@@ -65,7 +66,7 @@ using detail::cols;
 using detail::read_double;
 using h5::Hid;
 
-constexpr int kVtkhdfKnownMinor = 8;
+constexpr int kVtkhdfKnownMinor = 10;
 constexpr std::int64_t kVtkhdfPolyhedron = 42;
 constexpr std::size_t kVtkhdfGzipMinBytes = 4096;
 const char* const kVtkhdfRoot = "VTKHDF";
@@ -510,9 +511,12 @@ void vtkhdf_gather_faces(hid_t G, std::size_t Part0, std::size_t First, std::siz
                                      static_cast<std::size_t>(vtkhdf_sum(npf, 0, Cnt)));
     const I64Vec fstarts = vtkhdf_starts(nfaces);
     at = 0;
-    for (std::size_t j = 0; j < npf.size(); ++j)
-        for (I64 i = 0; i < npf[j]; ++i)
-            rLeaf.mToFaces[at++] += fstarts[j];
+    for (std::size_t j = 0; j < npf.size(); ++j) {
+        const auto count = static_cast<std::size_t>(npf[j]);
+        detail::vtk_shift_polyhedron_face_ids(rLeaf.mToFaces.data() + at, count, nfaces[j],
+                                              fstarts[j], lo + j, "meshio++: vtkhdf");
+        at += count;
+    }
 
     const I64 c_total = vtkhdf_sum(rTopo.mCounts, 0, rTopo.mCounts.size());
     const I64Vec poffs =
@@ -713,12 +717,13 @@ std::size_t vtkhdf_polyhedron_run(Mesh& rMesh, const VtkhdfLeaf& rLeaf, std::siz
         if (ps < 0 || pe < ps || static_cast<std::size_t>(pe) > rLeaf.mToFaces.size())
             throw ReadError("meshio++: vtkhdf: PolyhedronOffsets entry out of range");
         uniq.clear();
+        const auto nfaces_total = static_cast<I64>(rLeaf.mFaceEnd.size());
         for (I64 i = ps; i < pe; ++i) {
-            const I64 f = rLeaf.mToFaces[static_cast<std::size_t>(i)];
-            if (f < 0 || static_cast<std::size_t>(f) >= rLeaf.mFaceEnd.size())
-                throw ReadError("meshio++: vtkhdf: PolyhedronToFaces names a missing face");
-            const I64 fs = f > 0 ? rLeaf.mFaceEnd[static_cast<std::size_t>(f) - 1] : 0;
-            const I64 fe = rLeaf.mFaceEnd[static_cast<std::size_t>(f)];
+            const auto [f, rev] = detail::vtk_decode_signed_face_id(
+                rLeaf.mToFaces[static_cast<std::size_t>(i)], nfaces_total, c, "meshio++: vtkhdf");
+            (void)rev;
+            const I64 fs = f > 0 ? rLeaf.mFaceEnd[f - 1] : 0;
+            const I64 fe = rLeaf.mFaceEnd[f];
             if (fs < 0 || fe < fs || static_cast<std::size_t>(fe) > rLeaf.mFaceConn.size())
                 throw ReadError("meshio++: vtkhdf: FaceOffsets entry out of range");
             uniq.insert(uniq.end(), rLeaf.mFaceConn.begin() + fs, rLeaf.mFaceConn.begin() + fe);
@@ -741,13 +746,21 @@ std::size_t vtkhdf_polyhedron_run(Mesh& rMesh, const VtkhdfLeaf& rLeaf, std::siz
         I64Vec flat, face_rows{0}, cell_faces{0};
         std::vector<std::size_t> rows;
         rows.reserve(idx.size());
+        const auto nfaces_total = static_cast<I64>(rLeaf.mFaceEnd.size());
         for (std::size_t i : idx) {
             for (I64 k = ps_of[i]; k < pe_of[i]; ++k) {
-                const auto f =
-                    static_cast<std::size_t>(rLeaf.mToFaces[static_cast<std::size_t>(k)]);
+                const auto [f, rev] =
+                    detail::vtk_decode_signed_face_id(rLeaf.mToFaces[static_cast<std::size_t>(k)],
+                                                      nfaces_total, Lo + i, "meshio++: vtkhdf");
                 const I64 fs = f > 0 ? rLeaf.mFaceEnd[f - 1] : 0;
                 const I64 fe = rLeaf.mFaceEnd[f];
-                flat.insert(flat.end(), rLeaf.mFaceConn.begin() + fs, rLeaf.mFaceConn.begin() + fe);
+                if (rev) {
+                    for (I64 p = fe; p > fs; --p)
+                        flat.push_back(rLeaf.mFaceConn[static_cast<std::size_t>(p - 1)]);
+                } else {
+                    flat.insert(flat.end(), rLeaf.mFaceConn.begin() + fs,
+                                rLeaf.mFaceConn.begin() + fe);
+                }
                 face_rows.push_back(static_cast<I64>(flat.size()));
             }
             cell_faces.push_back(static_cast<I64>(face_rows.size() - 1));

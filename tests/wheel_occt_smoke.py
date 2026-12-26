@@ -44,3 +44,7 @@ print(
     "faces, volume",
     report["volume"],
 )
+
+from wheel_elf_check import check_dist_elfs  # noqa: E402
+
+check_dist_elfs("meshioplusplus-occt")

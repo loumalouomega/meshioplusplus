@@ -30,3 +30,7 @@ print("MMG wheel smoke OK:", len(adapted.points), "points")
 _files = {str(f) for f in metadata.files("meshioplusplus-mmg")}
 for _name in ("COPYING.LESSER", "RELINKING.md", "LICENSE"):
     assert any(f.endswith("licenses/" + _name) for f in _files), (_name, sorted(_files))
+
+from wheel_elf_check import check_dist_elfs  # noqa: E402
+
+check_dist_elfs("meshioplusplus-mmg")

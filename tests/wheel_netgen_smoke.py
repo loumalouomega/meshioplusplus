@@ -23,3 +23,7 @@ print("Netgen wheel smoke OK:", report["num_tetrahedra"], "tetrahedra")
 _files = {str(f) for f in metadata.files("meshioplusplus-netgen")}
 for _name in ("COPYING.LESSER", "RELINKING.md", "LICENSE"):
     assert any(f.endswith("licenses/" + _name) for f in _files), (_name, sorted(_files))
+
+from wheel_elf_check import check_dist_elfs  # noqa: E402
+
+check_dist_elfs("meshioplusplus-netgen")

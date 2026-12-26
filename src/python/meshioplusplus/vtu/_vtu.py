@@ -559,7 +559,8 @@ class VtuReader:
         parsed = re.fullmatch(r"(\d+)\.(\d+)", version)
         if parsed is None or int(parsed.group(1)) > 2:
             raise ReadError(f"Unknown VTU file version '{version}'.")
-        old_hex_order = (int(parsed.group(1)), int(parsed.group(2))) < (2, 2)
+        file_version = (int(parsed.group(1)), int(parsed.group(2)))
+        old_hex_order = file_version < (2, 2)
 
         # fix empty NumberOfComponents attributes as produced by Firedrake
         for da_tag in root.findall(".//DataArray[@NumberOfComponents='']"):
@@ -727,6 +728,76 @@ class VtuReader:
                     "VTU",
                 )
                 piece_cells["connectivity"] = conn
+
+        # VTK XML 2.3-2.5 four-array polyhedron layout (with signed shared-face
+        # ids since 2.5). Refuse newer minor versions when polyhedra are present.
+        for piece_cells in cells:
+            types_arr = np.asarray(piece_cells["types"]).reshape(-1)
+            has_poly = bool(np.any(types_arr == 42))
+            if has_poly and file_version[0] == 2 and file_version[1] > 5:
+                raise ReadError(
+                    f"VTU: polyhedral file declares VTK XML version "
+                    f"{file_version[0]}.{file_version[1]}, newer than 2.5 this reader knows"
+                )
+            has_four = any(
+                k in piece_cells
+                for k in (
+                    "face_connectivity",
+                    "face_offsets",
+                    "polyhedron_to_faces",
+                    "polyhedron_offsets",
+                )
+            )
+            if has_four and "faces" not in piece_cells:
+                f_conn = np.asarray(
+                    piece_cells.get("face_connectivity", []), dtype=np.int64
+                ).ravel()
+                f_offs = np.asarray(
+                    piece_cells.get("face_offsets", []), dtype=np.int64
+                ).ravel()
+                to_faces = np.asarray(
+                    piece_cells.get("polyhedron_to_faces", []), dtype=np.int64
+                ).ravel()
+                p_offs = np.asarray(
+                    piece_cells.get("polyhedron_offsets", []), dtype=np.int64
+                ).ravel()
+                if f_offs.size == 0 or int(f_offs[0]) != 0:
+                    raise ReadError("VTU: 'face_offsets' must start with 0")
+                n_faces = int(f_offs.size - 1)
+                if np.any(f_offs[1:] < f_offs[:-1]) or int(f_offs[-1]) > f_conn.size:
+                    raise ReadError("VTU: 'face_offsets' entry out of range")
+                if p_offs.size != types_arr.size + 1 or int(p_offs[0]) != 0:
+                    raise ReadError(
+                        "VTU: 'polyhedron_offsets' must have NumberOfCells + 1 entries "
+                        "starting at 0"
+                    )
+                if np.any(p_offs[1:] < p_offs[:-1]) or int(p_offs[-1]) > to_faces.size:
+                    raise ReadError("VTU: 'polyhedron_offsets' entry out of range")
+                legacy_faces = []
+                legacy_fo = np.full(types_arr.size, -1, dtype=np.int64)
+                for c_idx in range(types_arr.size):
+                    if int(types_arr[c_idx]) != 42:
+                        continue
+                    ps, pe = int(p_offs[c_idx]), int(p_offs[c_idx + 1])
+                    legacy_faces.append(pe - ps)
+                    for raw_f in to_faces[ps:pe]:
+                        raw_f = int(raw_f)
+                        rev = raw_f < 0
+                        f_id = -(raw_f + 1) if rev else raw_f
+                        if f_id < 0 or f_id >= n_faces:
+                            raise ReadError(
+                                f"VTU: polyhedron cell {c_idx} references out-of-range "
+                                f"face id {raw_f} (piece has {n_faces} faces)"
+                            )
+                        fs, fe = int(f_offs[f_id]), int(f_offs[f_id + 1])
+                        legacy_faces.append(fe - fs)
+                        nodes = f_conn[fs:fe]
+                        legacy_faces.extend(
+                            nodes[::-1].tolist() if rev else nodes.tolist()
+                        )
+                    legacy_fo[c_idx] = len(legacy_faces)
+                piece_cells["faces"] = np.asarray(legacy_faces, dtype=np.int64)
+                piece_cells["faceoffsets"] = legacy_fo
 
         # A hidden file-index array rides through the cell reconstruction, so
         # region arrays (file cell order) can be translated to the built blocks.
