@@ -62,9 +62,9 @@ struct SenvFace {
     Vec3 mHi;
 };
 
-std::vector<SenvFace> senv_boxed(const std::vector<FaceCorners>& rFaces) {
-    std::vector<SenvFace> out;
-    out.reserve(rFaces.size());
+void senv_boxed(const std::vector<FaceCorners>& rFaces, std::vector<SenvFace>& rOut) {
+    rOut.clear();
+    rOut.reserve(rFaces.size());
     for (const FaceCorners& f : rFaces) {
         SenvFace face{&f, f[0], f[0]};
         for (std::size_t i = 1; i < 3; ++i)
@@ -72,9 +72,8 @@ std::vector<SenvFace> senv_boxed(const std::vector<FaceCorners>& rFaces) {
                 face.mLo[d] = std::min(face.mLo[d], f[i][d]);
                 face.mHi[d] = std::max(face.mHi[d], f[i][d]);
             }
-        out.push_back(face);
+        rOut.push_back(face);
     }
-    return out;
 }
 
 // The squared distance to the nearest of the faces, exact where it is above
@@ -358,7 +357,10 @@ bool SurfaceEnvelope::Covers(const std::vector<FaceCorners>& rOld,
         hi[d] += mBound;
     }
     const double h2 = mBound * mBound, margin2 = 0.81 * h2;
-    std::vector<SenvFace> old = senv_boxed(rOld), now = senv_boxed(rNow);
+    // One pair of buffers per thread: this is asked once per candidate edit.
+    thread_local std::vector<SenvFace> old, now;
+    senv_boxed(rOld, old);
+    senv_boxed(rNow, now);
     bool ok = true;
     mSampleGrid.ForEachInBox(mSampleGrid.KeyOf(lo.data()), mSampleGrid.KeyOf(hi.data()),
                              [&](const BucketView& rIds) {

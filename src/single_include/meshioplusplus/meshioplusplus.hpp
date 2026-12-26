@@ -148723,9 +148723,9 @@ struct SenvFace {
     Vec3 mHi;
 };
 
-std::vector<SenvFace> senv_boxed(const std::vector<FaceCorners>& rFaces) {
-    std::vector<SenvFace> out;
-    out.reserve(rFaces.size());
+void senv_boxed(const std::vector<FaceCorners>& rFaces, std::vector<SenvFace>& rOut) {
+    rOut.clear();
+    rOut.reserve(rFaces.size());
     for (const FaceCorners& f : rFaces) {
         SenvFace face{&f, f[0], f[0]};
         for (std::size_t i = 1; i < 3; ++i)
@@ -148733,9 +148733,8 @@ std::vector<SenvFace> senv_boxed(const std::vector<FaceCorners>& rFaces) {
                 face.mLo[d] = std::min(face.mLo[d], f[i][d]);
                 face.mHi[d] = std::max(face.mHi[d], f[i][d]);
             }
-        out.push_back(face);
+        rOut.push_back(face);
     }
-    return out;
 }
 
 // The squared distance to the nearest of the faces, exact where it is above
@@ -149019,7 +149018,10 @@ bool SurfaceEnvelope::Covers(const std::vector<FaceCorners>& rOld,
         hi[d] += mBound;
     }
     const double h2 = mBound * mBound, margin2 = 0.81 * h2;
-    std::vector<SenvFace> old = senv_boxed(rOld), now = senv_boxed(rNow);
+    // One pair of buffers per thread: this is asked once per candidate edit.
+    thread_local std::vector<SenvFace> old, now;
+    senv_boxed(rOld, old);
+    senv_boxed(rNow, now);
     bool ok = true;
     mSampleGrid.ForEachInBox(mSampleGrid.KeyOf(lo.data()), mSampleGrid.KeyOf(hi.data()),
                              [&](const BucketView& rIds) {
@@ -151089,7 +151091,13 @@ TetInsertedVertex tcv_weights(const TcvMesh& rM, const std::vector<double>& rXyz
 // The branch-and-bound search over one cavity, on local vertex numbers.
 class TcvSearch {
 public:
-    TcvSearch(const std::vector<double>& rXyz, double Eps) : mrXyz(rXyz), mEps(Eps) {}
+    TcvSearch(const std::vector<double>& rXyz, double Eps) : mrXyz(rXyz), mEps(Eps) {
+        // Once, rather than as they grow.
+        mFront.reserve(3 * kTcvMaxVerts);
+        mFrontKey.reserve(3 * kTcvMaxVerts);
+        mMasks.reserve(3 * kTcvMaxVerts);
+        mSides.reserve(3 * kTcvMaxVerts);
+    }
 
     // The best triangulation of the cavity `rCavity` of `rM` with a least angle
     // above `Bound`; false when there is none within `MaxNodes`.
@@ -158374,7 +158382,9 @@ void soup_box_pairs(const TriangleSoup& rA, const TriangleSoup* pB, const TriPai
         box_a.size(),
         [&](std::size_t i) {
             const TpBox& bi = box_a[i];
-            std::vector<std::int64_t> near;
+            // One buffer per thread: no allocation per triangle.
+            thread_local std::vector<std::int64_t> near;
+            near.clear();
             grid.ForEachInBox(grid.KeyOf(bi.data()), grid.KeyOf(bi.data() + 3),
                               [&](const BucketView& rIds) {
                                   for (std::int64_t id : rIds)
@@ -283284,7 +283294,7 @@ private:
 
     // --- scratch --------------------------------------------------------------
     struct Buffers {
-        std::vector<std::int64_t> mFaces, mRingA, mRingB, mCommon;
+        std::vector<std::int64_t> mFaces, mRingA, mRingB, mCommon, mOpposite;
         std::vector<AdsNewFace> mNew;
         std::vector<FaceCorners> mCorners, mOld;
         std::vector<std::int32_t> mPatches;
@@ -284253,7 +284263,8 @@ AdsReject AdsRemesher::TryCollapse(std::int64_t A, std::int64_t B, double LongLi
     std::set_intersection(Scratch().mRingA.begin(), Scratch().mRingA.end(),
                           Scratch().mRingB.begin(), Scratch().mRingB.end(),
                           std::back_inserter(Scratch().mCommon));
-    std::vector<std::int64_t> opposite;
+    std::vector<std::int64_t>& opposite = Scratch().mOpposite;
+    opposite.clear();
     for (const std::int64_t f : Scratch().mFaces)
         for (const std::int64_t x : Tri(f))
             if (x != A && x != B)
@@ -284265,10 +284276,11 @@ AdsReject AdsRemesher::TryCollapse(std::int64_t A, std::int64_t B, double LongLi
         return AdsReject::Link;  // nothing of the star would be left
     // no face twice, and no ridge edge twice
     for (const std::int64_t f : mFacesOf[a]) {
-        std::vector<std::int64_t> o;
+        std::array<std::int64_t, 2> o{};
+        std::size_t k = 0;
         for (const std::int64_t x : Tri(f))
             if (x != A)
-                o.push_back(x);
+                o[k++] = x;
         if (o[0] == B || o[1] == B)
             continue;
         EdgeFaces(o[0], o[1], Scratch().mCommon);
@@ -284291,8 +284303,7 @@ AdsReject AdsRemesher::TryCollapse(std::int64_t A, std::int64_t B, double LongLi
         if (x != B && !std::binary_search(opposite.begin(), opposite.end(), x) &&
             EdgeLength(B, x) > LongLimit)
             return AdsReject::Length;
-    const std::vector<std::int64_t> old = mFacesOf[a];
-    return Check(old, Scratch().mNew,
+    return Check(mFacesOf[a], Scratch().mNew,
                  Improve ? before + kAdsGain : std::min(before, kAdsAngleFloor));
 }
 

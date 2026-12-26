@@ -99,7 +99,9 @@ void soup_box_pairs(const TriangleSoup& rA, const TriangleSoup* pB, const TriPai
         box_a.size(),
         [&](std::size_t i) {
             const TpBox& bi = box_a[i];
-            std::vector<std::int64_t> near;
+            // One buffer per thread: no allocation per triangle.
+            thread_local std::vector<std::int64_t> near;
+            near.clear();
             grid.ForEachInBox(grid.KeyOf(bi.data()), grid.KeyOf(bi.data() + 3),
                               [&](const BucketView& rIds) {
                                   for (std::int64_t id : rIds)

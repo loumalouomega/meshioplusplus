@@ -281,7 +281,13 @@ TetInsertedVertex tcv_weights(const TcvMesh& rM, const std::vector<double>& rXyz
 // The branch-and-bound search over one cavity, on local vertex numbers.
 class TcvSearch {
 public:
-    TcvSearch(const std::vector<double>& rXyz, double Eps) : mrXyz(rXyz), mEps(Eps) {}
+    TcvSearch(const std::vector<double>& rXyz, double Eps) : mrXyz(rXyz), mEps(Eps) {
+        // Once, rather than as they grow.
+        mFront.reserve(3 * kTcvMaxVerts);
+        mFrontKey.reserve(3 * kTcvMaxVerts);
+        mMasks.reserve(3 * kTcvMaxVerts);
+        mSides.reserve(3 * kTcvMaxVerts);
+    }
 
     // The best triangulation of the cavity `rCavity` of `rM` with a least angle
     // above `Bound`; false when there is none within `MaxNodes`.

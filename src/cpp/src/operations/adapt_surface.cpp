@@ -239,7 +239,7 @@ private:
 
     // --- scratch --------------------------------------------------------------
     struct Buffers {
-        std::vector<std::int64_t> mFaces, mRingA, mRingB, mCommon;
+        std::vector<std::int64_t> mFaces, mRingA, mRingB, mCommon, mOpposite;
         std::vector<AdsNewFace> mNew;
         std::vector<FaceCorners> mCorners, mOld;
         std::vector<std::int32_t> mPatches;
@@ -1208,7 +1208,8 @@ AdsReject AdsRemesher::TryCollapse(std::int64_t A, std::int64_t B, double LongLi
     std::set_intersection(Scratch().mRingA.begin(), Scratch().mRingA.end(),
                           Scratch().mRingB.begin(), Scratch().mRingB.end(),
                           std::back_inserter(Scratch().mCommon));
-    std::vector<std::int64_t> opposite;
+    std::vector<std::int64_t>& opposite = Scratch().mOpposite;
+    opposite.clear();
     for (const std::int64_t f : Scratch().mFaces)
         for (const std::int64_t x : Tri(f))
             if (x != A && x != B)
@@ -1220,10 +1221,11 @@ AdsReject AdsRemesher::TryCollapse(std::int64_t A, std::int64_t B, double LongLi
         return AdsReject::Link;  // nothing of the star would be left
     // no face twice, and no ridge edge twice
     for (const std::int64_t f : mFacesOf[a]) {
-        std::vector<std::int64_t> o;
+        std::array<std::int64_t, 2> o{};
+        std::size_t k = 0;
         for (const std::int64_t x : Tri(f))
             if (x != A)
-                o.push_back(x);
+                o[k++] = x;
         if (o[0] == B || o[1] == B)
             continue;
         EdgeFaces(o[0], o[1], Scratch().mCommon);
@@ -1246,8 +1248,7 @@ AdsReject AdsRemesher::TryCollapse(std::int64_t A, std::int64_t B, double LongLi
         if (x != B && !std::binary_search(opposite.begin(), opposite.end(), x) &&
             EdgeLength(B, x) > LongLimit)
             return AdsReject::Length;
-    const std::vector<std::int64_t> old = mFacesOf[a];
-    return Check(old, Scratch().mNew,
+    return Check(mFacesOf[a], Scratch().mNew,
                  Improve ? before + kAdsGain : std::min(before, kAdsAngleFloor));
 }
 
