@@ -16,6 +16,7 @@ from typing import Any, Optional
 
 import numpy as np
 
+from .interfaces import _extract_exterior_facets, _facet_region_map, _pts3
 from .layers import _region_cell_indices
 from .project import atomic_write_text, sha256_file
 
@@ -331,81 +332,123 @@ def build_correspondence(
     return table
 
 
+def _facet_triangles(mesh, facets) -> tuple[np.ndarray, np.ndarray]:
+    """Fan-triangulate ``facets`` into ``(m, 3, 3)`` corners and, per triangle,
+    the position of its facet in ``facets``."""
+    pts = _pts3(mesh)
+    tris, owner = [], []
+    for k, f in enumerate(facets):
+        nodes = f["nodes"]
+        for i in range(1, len(nodes) - 1):
+            tris.append(pts[[nodes[0], nodes[i], nodes[i + 1]]])
+            owner.append(k)
+    if not tris:
+        return np.empty((0, 3, 3)), np.empty(0, dtype=np.int64)
+    return np.asarray(tris), np.asarray(owner, dtype=np.int64)
+
+
 def sample_bidirectional_deviation(
     old_mesh,
     new_mesh,
     *,
     tol: float = 1e-4,
 ) -> dict[str, Any]:
-    """Sample old and new faces in both directions for signed deviation and uncovered areas (20.2.1).
+    """Sample old and new faces in both directions (20.2.1).
 
-    Unlike bounding-box checks, detects internal features (such as a moved bore)
-    whose outer box is unchanged.
+    Every face of one revision is sampled at its corners and its centroid and
+    measured to the exact closest point of the other revision's triangulated
+    faces; a face whose region name exists on both sides is compared with that
+    region only, so a moved bore is found even when it now lies inside another
+    face's footprint.  ``signed_deviation`` is positive on the side of the
+    closest face's outward normal; a face is ``uncovered`` when a sample is
+    farther than ``tol`` from the other side.  Accuracy is that of the sample
+    set, so features between samples smaller than a face can be missed.
     """
-    from .interfaces import _extract_exterior_facets, _facet_region_map
+    from .idealisation import closest_on_triangles
 
-    def _signed_side(src_facets, dst_facets, src_regions, dst_regions):
-        if not src_facets or not dst_facets:
-            return {
-                "max_abs_deviation": 0.0,
-                "mean_abs_deviation": 0.0,
-                "uncovered_area": sum(f["area"] for f in src_facets),
-                "samples": [],
-                "moved_face_pairs": [],
-            }
-        dst_centroids = np.array([f["centroid"] for f in dst_facets], dtype=float)
-        dst_normals = np.array([f["normal"] for f in dst_facets], dtype=float)
-        samples = []
-        uncovered = 0.0
-        abs_devs = []
-        pairs: list[tuple[str, str, float]] = []
-        for sf in src_facets:
-            c = sf["centroid"]
-            dists = np.linalg.norm(dst_centroids - c, axis=1)
-            j = int(np.argmin(dists))
-            d_abs = float(dists[j])
-            vec = c - dst_centroids[j]
-            dn = dst_normals[j]
-            signed = (
-                float(np.dot(vec, dn)) if float(np.linalg.norm(dn)) > 0.0 else d_abs
-            )
+    def _side(src, dst, src_regions, dst_regions, src_mesh, dst_mesh):
+        out = {
+            "max_abs_deviation": 0.0,
+            "mean_abs_deviation": 0.0,
+            "uncovered_area": 0.0,
+            "samples": [],
+            "moved_face_pairs": [],
+        }
+        if not src:
+            return out
+        if not dst:
+            out["uncovered_area"] = float(sum(f["area"] for f in src))
+            return out
+        tris, owner = _facet_triangles(dst_mesh, dst)
+        by_region: dict[str, list[int]] = {}
+        for t, k in enumerate(owner):
+            for name in dst_regions.get(dst[k]["index"], []):
+                by_region.setdefault(name, []).append(t)
+        src_pts = _pts3(src_mesh)
+        # Group the source faces by the destination triangles they compare with.
+        groups: dict[Optional[str], list[int]] = {}
+        for i, f in enumerate(src):
+            names = src_regions.get(f["index"], [])
+            key = next((n for n in names if n in by_region), None)
+            groups.setdefault(key, []).append(i)
+        abs_devs: list[float] = []
+        results: dict[int, tuple] = {}
+        for key, members in groups.items():
+            cand = np.arange(len(tris)) if key is None else np.asarray(by_region[key])
+            queries, slices = [], []
+            for i in members:
+                nodes = src[i]["nodes"]
+                pts = np.vstack([src_pts[nodes], src[i]["centroid"]])
+                slices.append((i, len(queries), len(queries) + len(pts)))
+                queries.extend(pts)
+            queries = np.asarray(queries)
+            closest, dist = closest_on_triangles(queries, tris[cand])
+            for i, a, b in slices:
+                w = a + int(np.argmax(dist[a:b]))
+                # The destination triangle the worst sample projects onto.
+                _, d_each = _nearest_triangle(closest[w], tris[cand])
+                t = int(cand[d_each])
+                results[i] = (queries[w], closest[w], float(dist[w]), int(owner[t]))
+        for i, f in enumerate(src):
+            point, near, d_abs, k = results[i]
+            normal = np.asarray(dst[k]["normal"], float)
+            offset = point - near
+            signed = float(np.dot(offset, normal))
+            if abs(signed) < 1e-12 * max(1.0, d_abs):
+                signed = d_abs
             abs_devs.append(d_abs)
+            s_regs = src_regions.get(f["index"], [])
+            d_regs = dst_regions.get(dst[k]["index"], [])
+            src_name = s_regs[0] if s_regs else f"face:{f['index']}"
+            dst_name = d_regs[0] if d_regs else f"face:{dst[k]['index']}"
             if d_abs > tol:
-                uncovered += sf["area"]
-                s_regs = src_regions.get(sf["index"], [])
-                d_regs = dst_regions.get(dst_facets[j]["index"], [])
-                pairs.append(
-                    (
-                        s_regs[0] if s_regs else f"face:{sf['index']}",
-                        d_regs[0] if d_regs else f"face:{dst_facets[j]['index']}",
-                        signed,
-                    )
-                )
-            samples.append(
+                out["uncovered_area"] += float(f["area"])
+                out["moved_face_pairs"].append((src_name, dst_name, signed))
+            out["samples"].append(
                 {
-                    "face_index": sf["index"],
-                    "point": tuple(float(v) for v in c),
-                    "closest_point": tuple(float(v) for v in dst_centroids[j]),
-                    "closest_face_index": dst_facets[j]["index"],
+                    "face_index": f["index"],
+                    "parent_cell": f["cell_index"],
+                    "region": src_name,
+                    "closest_region": dst_name,
+                    "point": tuple(float(v) for v in point),
+                    "closest_point": tuple(float(v) for v in near),
+                    "closest_face_index": dst[k]["index"],
+                    "closest_parent_cell": dst[k]["cell_index"],
                     "signed_deviation": signed,
                     "abs_deviation": d_abs,
                     "uncovered": d_abs > tol,
                 }
             )
-        return {
-            "max_abs_deviation": float(max(abs_devs)) if abs_devs else 0.0,
-            "mean_abs_deviation": float(np.mean(abs_devs)) if abs_devs else 0.0,
-            "uncovered_area": float(uncovered),
-            "samples": samples,
-            "moved_face_pairs": pairs,
-        }
+        out["max_abs_deviation"] = float(max(abs_devs))
+        out["mean_abs_deviation"] = float(np.mean(abs_devs))
+        return out
 
     old_f = _extract_exterior_facets(old_mesh)
     new_f = _extract_exterior_facets(new_mesh)
     old_r = _facet_region_map(old_mesh, old_f)
     new_r = _facet_region_map(new_mesh, new_f)
-    fwd = _signed_side(old_f, new_f, old_r, new_r)
-    bwd = _signed_side(new_f, old_f, new_r, old_r)
+    fwd = _side(old_f, new_f, old_r, new_r, old_mesh, new_mesh)
+    bwd = _side(new_f, old_f, new_r, old_r, new_mesh, old_mesh)
     return {
         "tolerance": float(tol),
         "old_to_new": fwd,
@@ -415,6 +458,145 @@ def sample_bidirectional_deviation(
         ),
         "total_uncovered_area": fwd["uncovered_area"] + bwd["uncovered_area"],
     }
+
+
+def _nearest_triangle(point, triangles) -> tuple[float, int]:
+    """Distance to and index of the triangle nearest ``point``."""
+    from .idealisation import closest_on_triangles
+
+    lo, hi = triangles.min(axis=1), triangles.max(axis=1)
+    box = np.linalg.norm(np.maximum(0.0, np.maximum(lo - point, point - hi)), axis=1)
+    best, index = np.inf, 0
+    for t in np.argsort(box, kind="stable"):
+        if box[t] > best:
+            break
+        _, d = closest_on_triangles(point[None, :], triangles[t : t + 1])
+        if d[0] < best:
+            best, index = float(d[0]), int(t)
+    return best, index
+
+
+def deviation_rows(deviation: dict[str, Any]) -> list[dict[str, Any]]:
+    """One row per pair of faces that moved, worst deviation first (20.2.1)."""
+    rows: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for side, label in (("old_to_new", "old → new"), ("new_to_old", "new → old")):
+        for s in deviation[side]["samples"]:
+            if not s["uncovered"]:
+                continue
+            key = (label, s["region"], s["closest_region"])
+            row = rows.setdefault(
+                key,
+                {
+                    "direction": label,
+                    "source": s["region"],
+                    "target": s["closest_region"],
+                    "max_signed_deviation": s["signed_deviation"],
+                    "faces": 0,
+                    "cells": [],
+                    "target_cells": [],
+                    "point": s["point"],
+                    "closest_point": s["closest_point"],
+                },
+            )
+            row["faces"] += 1
+            row["cells"].append(s["parent_cell"])
+            row["target_cells"].append(s["closest_parent_cell"])
+            if abs(s["signed_deviation"]) > abs(row["max_signed_deviation"]):
+                row["max_signed_deviation"] = s["signed_deviation"]
+                row["point"] = s["point"]
+                row["closest_point"] = s["closest_point"]
+    return sorted(rows.values(), key=lambda r: -abs(r["max_signed_deviation"]))
+
+
+def impacts_from_problem(problem, dimensions=(), sizes=None) -> dict[str, dict]:
+    """The assignments, dimensions and mesh sizes attached to each region
+    name (20.2.2), in the form :meth:`CorrespondenceTable.attach_impacts` takes.
+
+    ``dimensions`` are measurement records with a ``name`` and, when they were
+    placed on a region, a ``region``; ``sizes`` maps a region to size labels.
+    """
+    assignments: dict[str, list[str]] = {}
+    if problem is not None:
+        for c in problem.conditions:
+            assignments.setdefault(c.region, []).append(f"{c.kind} {c.name}")
+        for s in problem.sections:
+            assignments.setdefault(s.region, []).append(f"material {s.material}")
+    dims: dict[str, list[str]] = {}
+    for d in dimensions or ():
+        get = d.get if isinstance(d, dict) else lambda k, _d=d: getattr(_d, k, None)
+        if get("region"):
+            dims.setdefault(get("region"), []).append(str(get("name")))
+    return {
+        "assignments": assignments,
+        "dimensions": dims,
+        "mesh_sizes": dict(sizes or {}),
+    }
+
+
+def transfer_assignments(problem, table: CorrespondenceTable, new_mesh) -> dict:
+    """Move the problem's conditions and sections onto the new revision's
+    regions (20.2.2); refused while any mapping still needs a decision.
+
+    A face split into several keeps one condition per target; a
+    ``total_force`` load is shared by the targets' area so the resultant is
+    unchanged.  Returns the previous condition and section lists, so the
+    caller can restore them.
+    """
+    import copy
+
+    if table.export_blocked:
+        names = sorted(
+            e.source_name
+            for e in table.ambiguous + table.missing + table.pending_approvals
+        )
+        raise ValueError(f"approve or resolve these faces first: {names}")
+    facets = _extract_exterior_facets(new_mesh)
+    regions = _facet_region_map(new_mesh, facets)
+    area: dict[str, float] = {}
+    for f in facets:
+        for name in regions.get(f["index"], []):
+            area[name] = area.get(name, 0.0) + float(f["area"])
+    previous = {
+        "conditions": copy.deepcopy(problem.conditions),
+        "sections": copy.deepcopy(problem.sections),
+    }
+
+    def _targets(region):
+        entry = table.entries.get(region)
+        if entry is None:
+            return [region]
+        return list(entry.chosen_targets or entry.targets)
+
+    conditions = []
+    for c in problem.conditions:
+        targets = _targets(c.region)
+        total = sum(area.get(t, 0.0) for t in targets)
+        for t in targets:
+            moved = copy.deepcopy(c)
+            moved.region = t
+            if len(targets) > 1:
+                moved.name = f"{c.name}@{t}"
+                if c.distribution == "total_force" and c.kind == "force":
+                    share = area.get(t, 0.0) / total if total else 1.0 / len(targets)
+                    moved.value = _scaled(c.value, share)
+            conditions.append(moved)
+    sections = []
+    for sec in problem.sections:
+        for t in _targets(sec.region):
+            moved = copy.deepcopy(sec)
+            moved.region = t
+            sections.append(moved)
+    problem.conditions[:] = conditions
+    problem.sections[:] = sections
+    return previous
+
+
+def _scaled(value, share):
+    if value is None:
+        return None
+    if isinstance(value, (list, tuple)):
+        return [_scaled(v, share) for v in value]
+    return float(value) * share
 
 
 def export_preparation_manifest(

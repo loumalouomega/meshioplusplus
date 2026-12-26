@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import (
+    QLocale,
     QByteArray,
     QObject,
     QRunnable,
@@ -69,6 +70,7 @@ from .navigation import Navigation
 from .op_dialog import CommandDialog, OperationDialog
 from .panels import PlotDock, TimeBar
 from .preferences import Preferences, read_options
+from .dock_kit import cue_status
 from .results_table_dock import ResultsTableDock
 from .ribbon import Ribbon
 from .start_page import EmptyView
@@ -256,6 +258,7 @@ class MainWindow(QMainWindow):
         from .project_recovery_dock import ProjectRecoveryDock
         from .quality_dock import QualityDiagnosticsDock
         from .recovery_dock import RecoveryDock
+        from .review_dock import ReviewDock
         from .restart_dock import RestartDock
         from .run_monitor_dock import RunMonitorDock
         from .section_dock import SectionDock
@@ -442,6 +445,13 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.RightDockWidgetArea, self.idealisation_dock)
         self.idealisation_dock.hide()
 
+        self.review_dock = ReviewDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.review_dock)
+        self.review_dock.hide()
+        self.review_dock.visibilityChanged.connect(
+            lambda v: v and self.review_dock.refresh()
+        )
+
         self.curve_dock = CurveDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.curve_dock)
         self.curve_dock.hide()
@@ -619,6 +629,12 @@ class MainWindow(QMainWindow):
         self._apply_background()
         self._refresh_panel()
         self._name_dock_objects()
+        # Numbers are typed and shown with a '.' whatever the system locale.
+        QLocale.setDefault(QLocale.c())
+        for dock in self._dock_widgets().values():
+            label = getattr(dock, "status", None)
+            if isinstance(label, QLabel):
+                cue_status(label)
         self._fit_tool_panels()
         self._default_state = self.saveState()
         self.session.screenshot_provider = self._capture
@@ -1233,6 +1249,7 @@ class MainWindow(QMainWindow):
             ("solver log", self.solver_log_dock),
             ("material curve", self.curve_dock),
             ("surface preparation", self.idealisation_dock),
+            ("review", self.review_dock),
             ("features", self.feature_dock),
             ("sketch", self.sketch_dock),
             ("section", self.section_dock),
@@ -1581,6 +1598,7 @@ class MainWindow(QMainWindow):
     def apply_options(self, prefs):
         self.options = read_options(prefs)
         self.setAnimated(not self.options["reduce_motion"])
+        self._apply_text_size(self.options["text_percent"])
         self.time_bar.fps.setValue(self.options["playback_fps"])
         del self.recent_files[self.options["recent_limit"] :]
         minutes = self.options["autosave_minutes"]
@@ -1588,6 +1606,19 @@ class MainWindow(QMainWindow):
             self._autosave_timer.start(minutes * 60_000)
         else:
             self._autosave_timer.stop()
+
+    def _apply_text_size(self, percent: int) -> None:
+        """Scale the application font (large text), from the size it started at."""
+        app = QApplication.instance()
+        base = app.property("meshioBasePointSize")
+        if not base:
+            base = app.font().pointSizeF()
+            app.setProperty("meshioBasePointSize", base)
+        if percent != app.property("meshioTextPercent"):
+            font = app.font()
+            font.setPointSizeF(base * percent / 100.0)
+            app.setFont(font)
+            app.setProperty("meshioTextPercent", percent)
 
     def set_theme(self, theme: str) -> None:
         """Switch between ``'dark'``, ``'light'`` and ``'high_contrast'`` palettes."""
@@ -2739,6 +2770,13 @@ class MainWindow(QMainWindow):
             self.messages.cancel_frame()
         if event == "find":
             self._show_found(self.session.last_result)
+        if event == "layers":
+            self.review_dock.refresh_layers()
+            self._render_layers()
+            return
+        if event in ("changed", "added", "removed"):
+            if self.session.layer_stack.layers:
+                self._render_layers()
         if event == "added" and name in self.session.documents:
             source = self.session.documents[name].source
             if source and self.session.documents[name].series is None:
@@ -3173,6 +3211,16 @@ class MainWindow(QMainWindow):
             )
 
     def _render_canvas(self):
+        self._render()
+
+    def _render_layers(self):
+        """Redraw the derived result layers over the documents."""
+        try:
+            items = self.session.layer_meshes()
+        except Exception as exc:
+            self.statusBar().showMessage(f"Cannot draw a layer: {exc}", 6000)
+            items = []
+        self.scene.show_result_layers(items)
         self._render()
 
     def cycle_viewport_layout(self):

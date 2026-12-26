@@ -47,6 +47,11 @@ def section(layout, title, *, toggle=None):
 # Each entry shares its action with command search and quick access.
 TOOLS = {
     "Geometry": {
+        "review": (
+            "quality_check",
+            "compare_button",
+            "Compare two revisions, then check which faces of the skin are loaded.",
+        ),
         "sketch": (
             "edges",
             "solve_button",

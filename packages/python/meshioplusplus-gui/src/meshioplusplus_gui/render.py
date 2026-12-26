@@ -1593,6 +1593,60 @@ class Scene:
         self._tube_actors.append(actor)
         return len(segs)
 
+    def show_result_layers(self, items=()) -> list:
+        """Draw the derived layers of :meth:`Session.layer_meshes`, each with
+        its own lookup table and legend; an empty list removes them.  Returns
+        the legend titles drawn."""
+        from vtkmodules.util.numpy_support import numpy_to_vtk
+        from vtkmodules.vtkRenderingCore import vtkDataSetMapper
+
+        for actor in getattr(self, "_layer_actors", ()):
+            self.renderer.RemoveActor(actor)
+        for bar in getattr(self, "_layer_bars", ()):
+            self.renderer.RemoveViewProp(bar)
+        self._layer_actors, self._layer_bars, titles = [], [], []
+        for layer, mesh in items:
+            grid = mesh_to_vtk(mesh, "volume")
+            assoc, _, name = layer.color_field.partition(":")
+            _, values = rd.field_values(mesh, layer.color_field, None)
+            values = np.asarray(values, float)
+            data = grid.GetPointData() if assoc == "point" else grid.GetCellData()
+            array = numpy_to_vtk(np.ascontiguousarray(values), deep=True)
+            array.SetName(name)
+            data.AddArray(array)
+            data.SetActiveScalars(name)
+            lo, hi = layer.color_range or (
+                float(np.nanmin(values)),
+                float(np.nanmax(values)),
+            )
+            hi = hi if hi > lo else lo + 1.0
+            table = lookup_table(layer.cmap)
+            table.SetRange(lo, hi)
+            mapper = vtkDataSetMapper()
+            mapper.SetInputData(grid)
+            mapper.SetLookupTable(table)
+            mapper.SetScalarRange(lo, hi)
+            mapper.SetScalarMode(1 if assoc == "point" else 2)
+            mapper.ScalarVisibilityOn()
+            actor = vtkActor()
+            actor.SetMapper(mapper)
+            actor.GetProperty().SetOpacity(layer.opacity)
+            actor.GetProperty().SetLineWidth(2)
+            self.renderer.AddActor(actor)
+            self._layer_actors.append(actor)
+            bar = vtkScalarBarActor()
+            bar.SetLookupTable(table)
+            bar.SetTitle(f"{layer.name}: {name}")
+            bar.SetNumberOfLabels(3)
+            bar.SetWidth(0.09)
+            bar.SetHeight(0.28)
+            k = len(self._layer_bars)
+            bar.SetPosition(0.88 - 0.11 * (k // 3), 0.05 + 0.32 * (k % 3))
+            self.renderer.AddViewProp(bar)
+            self._layer_bars.append(bar)
+            titles.append(bar.GetTitle())
+        return titles
+
     def show_overlay_lines(
         self, points=None, cells=None, color=(0.1, 0.8, 0.9), *, handles=False
     ):

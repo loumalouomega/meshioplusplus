@@ -29,6 +29,9 @@ import numpy as np
 
 import meshioplusplus as mio
 
+from .commands_layers import LayerCommands
+from .commands_review import ReviewCommands
+
 #: Header written at the top of a saved macro, so it also runs as a script.
 _MACRO_HEADER = (
     "# meshio++ GUI macro. Run it with `%macro run <file>` in the GUI console,\n"
@@ -248,7 +251,7 @@ def _revalidate_view(doc) -> None:
         view.warp_field = None
 
 
-class Session:
+class Session(LayerCommands, ReviewCommands):
     """Documents plus the namespace their commands run in.
 
     Listeners registered with :meth:`subscribe` are called as
@@ -2534,6 +2537,12 @@ class Session:
         if not name.strip() or (name in self.view_presets and not replace):
             raise ValueError("Choose a non-empty, unused scene name")
         self.view_presets[name] = snapshot(self, camera, clip)
+        if self.layer_stack.layers:
+            self.view_presets[name]["layers"] = self.layer_stack.to_dict()
+            self.view_presets[name]["legends"] = self.layer_stack.legends()
+            self.view_presets[name]["source_revisions"] = {
+                x.document: x.source_revision for x in self.layer_stack.layers
+            }
         self.scenes_modified = True
         self._emit("presets", name)
 
@@ -2562,6 +2571,9 @@ class Session:
                 doc.step = candidate.step
                 changed.append(doc.name)
             doc.view = candidate.view
+        if "layers" in preset:
+            self._set_layer_stack(preset["layers"])
+            self._emit("layers", None)
         self.active = preset["active"]
         for document in changed:
             self._emit("changed", document)

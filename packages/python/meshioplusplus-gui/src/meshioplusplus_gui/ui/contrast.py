@@ -10,6 +10,27 @@ def _blend(fg, bg, alpha):
     return tuple(a * alpha + b * (1 - alpha) for a, b in zip(fg, bg))
 
 
+def _geometry_colours(scene):
+    """The colours the model itself is drawn with: each visible actor's
+    colour, or samples of its lookup table when it is coloured by a field."""
+    actors = scene.renderer.GetActors()
+    actors.InitTraversal()
+    for _ in range(actors.GetNumberOfItems()):
+        actor = actors.GetNextActor()
+        mapper = actor.GetMapper()
+        if not actor.GetVisibility() or mapper is None:
+            continue
+        if mapper.GetScalarVisibility() and mapper.GetLookupTable() is not None:
+            table = mapper.GetLookupTable()
+            lo, hi = mapper.GetScalarRange()
+            for k in range(5):
+                colour = [0.0, 0.0, 0.0]
+                table.GetColor(lo + (hi - lo) * k / 4, colour)
+                yield tuple(colour)
+        else:
+            yield actor.GetProperty().GetColor()
+
+
 def _colours(window):
     scene = window.scene
     bg = scene.renderer.GetBackground()
@@ -26,8 +47,19 @@ def _colours(window):
         actor = actors.GetNextProp()
         if actor.IsA("vtkTextActor") and actor.GetVisibility():
             prop = actor.GetTextProperty()
-            fill = _blend(prop.GetBackgroundColor(), bg, prop.GetBackgroundOpacity())
-            yield actor.GetInput() or "Annotation", prop.GetColor(), fill, False
+            opacity = prop.GetBackgroundOpacity()
+            fill = _blend(prop.GetBackgroundColor(), bg, opacity)
+            text = actor.GetInput() or "Annotation"
+            if opacity < 1.0:
+                # A translucent label sits on the model: keep the worst case.
+                for under in _geometry_colours(window.scene):
+                    worst = _blend(prop.GetBackgroundColor(), under, opacity)
+                    ink = prop.GetColor()
+                    if accessibility.contrast_ratio(
+                        ink, worst
+                    ) < accessibility.contrast_ratio(ink, fill):
+                        fill = worst
+            yield text, prop.GetColor(), fill, False
 
     from matplotlib.colors import to_rgba
 

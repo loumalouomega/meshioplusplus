@@ -869,3 +869,24 @@ Nothing runs until *Apply*, and then only lines that pass `assistant.check_comma
 - **Query.** *Inspect → Query* makes a click read the cell under the cursor into the status bar: its document, cell, block and type, the cell's point nearest the click, and every point and cell field there (the tooltip lists them all). A boundary drawn for a volume mesh reports the volume cell. Nothing is logged.
 - **Screenshots.** *Snapshot* asks for a resolution multiplier and a transparent background and runs `session.screenshot('view.png', scale=2, transparent=True)`; without a window (`--headless`, a macro in Python) the same line renders off screen.
 
+## Large text, right-to-left and typed numbers {#accessible-layout}
+
+**Preferences → Appearance → Text size** scales the application font from 100 to 200 %; long forms keep scroll bars, and panels follow a right-to-left layout direction. **Reduce motion** turns dock animations off. Status lines in every panel start with a shape and a word (`● OK`, `▲ Warning`, `■ Error`), so colour is never the only cue, and **Analysis → Contrast** checks translucent labels against the model colours behind them. Numbers are typed and shown with a `.` whatever the system locale, and macros always write them that way.
+
+## Review a revised design {#review-a-revised-design}
+
+**Geometry → Review** compares two open revisions of a part and checks which faces of its skin carry a condition. **Compare revisions** samples every face of both revisions (corners and centroid) against the exact surface of the other one, so a bore that moved inside an unchanged outer box shows up on both walls; a face whose region name exists in both revisions is compared with that region only. Each row jumps to the sampled cells and draws the line to the closest point. Accuracy is that of the samples, so a feature smaller than a face can fall between them.
+
+The **face mappings** table lists every assigned region with what changed, the proposed targets and the conditions, dimensions and sizes attached to it. A split, a tie or a missing face blocks **Transfer assignments** until you approve it or name its targets; a split total force is shared by the targets' areas, **Undo transfer** restores the previous assignments and **Save decisions** records them with the hashes of both meshes.
+
+**Boundary coverage** classifies the exterior facets of one load case into assigned, intentionally free, conflicting and unassigned patches with their areas and outward normals; a row highlights that patch only. **Contact coverage** reports the gap, penetration, unmatched area and reversed normals of a region pair, clips the view through it and saves the unmatched cells as a selection to repair.
+
+## Layered result scenes {#layered-result-scenes}
+
+The **Result layers** section of the same panel draws independent contour, threshold, slice and glyph layers over the documents. Every layer has its own source field, colour field, colour map, range, opacity and legend, so a temperature isosurface coloured by speed can sit beside a pressure cut. Layers can be locked, duplicated, reordered, shown alone (**Solo**) and hidden, and hidden derived data is dropped first when the layer memory passes its budget. A saved scene stores the layers, their legends and source revisions, and **Missing** names a field or document that is gone when the scene is reopened. The layer list lives in this panel, not in the model tree.
+
+```python
+session.add_result_layer("iso", "contour", "point:T", "point:speed", params={"levels": [300.0]})
+session.add_result_layer("cut", "slice", "point:p", params={"origin": [0.5, 0.5, 0.5], "normal": [0, 0, 1]})
+session.save_scene("comparison")
+```
