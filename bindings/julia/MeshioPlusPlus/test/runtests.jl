@@ -843,6 +843,12 @@ end
     @test b.num_fanned_cells == 5
     close(b.mesh)
     close(d.mesh)
+    # The Voronoi cells: one per vertex, their faces square to the edges.
+    v = tet_to_poly(m; dual="voronoi")
+    @test cell_block_type(v.mesh, 1) == "polyhedron"
+    @test cell_block_info(v.mesh, 1).num_cells - v.num_parts == 5
+    @test v.num_collapsed_edges == 0 && v.max_tilt_deg < 1e-6
+    close(v.mesh)
     close(m)
 end
 

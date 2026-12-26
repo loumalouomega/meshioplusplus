@@ -161,6 +161,21 @@ def test_one_sample_end_to_end(tmp_path, capsys):
     assert "| accepted (closed, manifold, oriented as read) | 1 of 2 (50.0%) |" in text
 
 
+@pytest.mark.skipif(_core is None, reason="needs the native core")
+def test_a_model_that_crosses_itself_is_meshed_when_asked_to(tmp_path):
+    parts = []
+    for lo in (0.0, 1.0):
+        box = mio.extract_surface(mio.box(dims=(1, 1, 1), cell_type="tetra"))
+        parts.append(mio.Mesh(2.0 * box.points + lo, box.cells))
+    path = tmp_path / "1.stl"
+    mio.write(path, mio.merge(parts), file_format="stl")
+    row = corpus.measure_one(path, "native", 100_000)
+    assert row["status"] == "refused" and "cross" in row["error"]
+    row = corpus.measure_one(path, "native", 100_000, resolve=True)
+    assert row["status"] == "ok" and row["surface_changed"], row
+    assert row["num_forced_flat_tetrahedra"] <= row["num_flat_tetrahedra"]
+
+
 def _crashing_run(tmp_path, monkeypatch, ids, crashing, known):
     """A run over `ids` in which the models in `crashing` segfault (the rest
     return a minimal ok row), against a known-failures file listing `known`."""

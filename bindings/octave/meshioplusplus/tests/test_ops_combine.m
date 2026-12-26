@@ -180,6 +180,15 @@ function t_tet_poly()
     expect_equal(b.num_exact_tets, 0);
     expect_equal(b.num_fanned_cells, 5);
     assert(iscell(b.cell_maps));
+    % The Voronoi cells: one per vertex, their faces square to the edges.
+    v = mio.tet_to_poly(m, 'dual', 'voronoi');
+    expect_equal(mio.cell_block_type(v.mesh, 1), 'polyhedron');
+    info = mio.cell_block_info(v.mesh, 1);
+    assert(info.num_cells >= 5);
+    expect_equal(info.num_cells - v.num_parts, 5);
+    expect_equal(v.num_collapsed_edges, 0);
+    assert(v.max_tilt_deg < 1e-6);
+    expect_error(@() mio.tet_to_poly(m, 'dual', 'delaunay'), 'voronoi');
 end
 
 function t_agglomerate()
@@ -618,6 +627,12 @@ function t_tetrahedralize()
     t = mio.tetrahedralize(s, 'backend', 'native', 'strict_boundary', true);
     expect_equal(t.backend, 'native');
     assert(t.boundary_preserved && ~t.boundary_subdivided);
+    % Nothing crosses: nothing to resolve, and the surface is meshed as given.
+    r = mio.tetrahedralize(s, 'backend', 'native', 'resolve_intersections', true);
+    expect_equal(r.num_intersections_resolved, 0);
+    expect_equal(r.surface_deviation, 0);
+    expect_equal(r.num_tetrahedra, t.num_tetrahedra);
+    assert(r.num_forced_flat_tetrahedra <= r.num_flat_tetrahedra);
     expect_equal(t.num_points - t.num_new_points, mio.num_points(s));
     % The native octree backend, always there: the boundary fitted.
     t = mio.tetrahedralize(s, 'backend', 'octree');
