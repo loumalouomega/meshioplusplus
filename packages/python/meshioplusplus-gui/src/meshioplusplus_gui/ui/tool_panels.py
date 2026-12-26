@@ -114,6 +114,11 @@ TOOLS = {
         ),
     },
     "Mesh": {
+        "large model view": (
+            "frame",
+            "run_button",
+            "Estimate, open in stages and let detail follow the camera.",
+        ),
         "vortex views": (
             "frame",
             "run_button",

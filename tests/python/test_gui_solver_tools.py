@@ -149,7 +149,7 @@ def test_material_jump_and_linear_patch():
     assert profile["values"] == [5, 3] and profile["ply"] == 1
 
 
-def test_docks(qtbot, tmp_path):
+def test_docks(qtbot, tmp_path, monkeypatch):
     from meshioplusplus_gui.ui.main_window import MainWindow
 
     win = MainWindow()
@@ -158,18 +158,106 @@ def test_docks(qtbot, tmp_path):
     quads = np.array([[0, 3, 4, 1], [1, 4, 5, 2], [3, 6, 7, 4], [4, 7, 8, 5]])
     u = np.column_stack([-pts[:, 1], pts[:, 0], np.zeros(9)])
     win.session.add(
-        mio.Mesh(pts, [("quad", quads)], point_data={"u": u}, cell_data={"s": [np.ones((4, 4))]}), "m"
+        mio.Mesh(
+            pts,
+            [("quad", quads)],
+            point_data={"u": u, "ux": u[:, 0], "uy": u[:, 1]},
+            cell_data={"s": [np.arange(16.0).reshape(4, 4)]},
+        ),
+        "m",
     )
     case = _deck(tmp_path, "case", (1, 2, 3, 4), 1.0)
     other = _deck(tmp_path, "case_new", (1, 2, 3, 4), 2.0)
-    dock = win.deck_audit_dock
-    dock.arguments.setPlainText('{"path": "%s"}' % case)
-    assert dock.run_selected()
-    dock.operation.setCurrentText("Compare decks")
-    dock.arguments.setPlainText('{"one": "%s", "two": "%s"}' % (case, other))
-    assert dock.run_selected()
-    for attr in ("job_simulation_dock", "design_study_dock", "derived_data_dock", "stress_inspect_dock", "flow_view_dock"):
+
+    deck = win.deck_audit_dock
+    assert deck.open_deck(str(case))
+    assert deck.records.rowCount() > 4 and deck.tree.topLevelItemCount() == 1
+    deck.show_file("mesh/case.inc")
+    assert deck.select_entities({"nodes": [1]}) == [0]
+    deck.search.setText("ELEMENT")
+    deck.find_next()
+    deck.other.setText(str(other))
+    assert len(deck.compare()) == 1
+    assert "comments" in deck.save_rewrite()
+    assert deck.save_rewrite(str(tmp_path / "out.inp")) == []
+
+    study = win.design_study_dock
+    study.count.setValue(6)
+    assert study.generate()
+    study.bindings.setPlainText("t mesh:size\nw solver:steps")
+    assert set(study.apply_case()) == {"mesh:size", "solver:steps"}
+    import json
+
+    study.results.setPlainText(
+        json.dumps([{"outputs": {"f": [i], "g": [6 - i]}} for i in range(6)])
+    )
+    study.responses.setText("f=f; g=g")
+    study.objectives.setText("f=min; g=min")
+    assert len(study.evaluate()["pareto"]) == 6
+    study.cases.selectRow(0)
+    study.pin()
+    study.pick(1)
+    assert "parameters" in study.diff_text.toPlainText()
+    study.scatter.resize(300, 200)
+    study.scatter.grab()
+    study.parallel.resize(300, 200)
+    study.parallel.grab()
+
+    derived = win.derived_data_dock
+    derived.refresh()
+    derived.expression.setText("sqrt(ux**2 + uy**2)")
+    derived.node.setValue(4)
+    inputs, value = derived.preview()
+    assert value == pytest.approx(2**0.5)
+    derived.units.setText("ux=m; uy=s")
+    derived.expression.setText("ux + uy")
+    assert derived.preview() is None
+    derived.units.setText("")
+    derived.name.setText("speed")
+    derived.create()
+    qtbot.waitUntil(lambda: "speed" in win.session.document().mesh.point_data)
+    assert derived.show_provenance()["revision"] == 1
+    derived.freeze()
+    qtbot.waitUntil(lambda: "speed_r1" in win.session.document().mesh.point_data)
+    assert derived.temporal()[1] == []
+
+    stress = win.stress_inspect_dock
+    assert len(stress.points()) == 16
+    assert stress.compare() and stress.panes.rowCount() == 4
+    stress.node.setValue(4)
+    assert len(stress.inspect()["contributions"]) == 4
+    win.session.select_cells([0, 1])
+    assert stress.thickness()["values"]
+
+    large = win.large_model_view_dock
+    path = tmp_path / "big.vtu"
+    mio.box(dims=(4, 4, 4), cell_type="tetra").write(path)
+    large.path.setText(str(path))
+    assert large.estimate()["cells"] > 100
+    assert large.open_progressive()
+    large.budget.setValue(40)
+    large.follow.setChecked(True)
+    assert large.refine() is not None and "of" in large.badge.text()
+    assert large.source_cell(1) >= 0
+    large.follow.setChecked(False)
+
+    for attr in ("job_simulation_dock", "flow_view_dock"):
         d = getattr(win, attr)
+        win.session.activate("m")
         for title in d.OPERATIONS:
             d.operation.setCurrentText(title)
             assert d.run_selected() is not None, (attr, title, d.status.text())
+
+
+def test_visible_blocks():
+    from meshioplusplus_gui import large_models as lm
+
+    a = mio.box(dims=(1, 1, 1), cell_type="tetra")
+    b = mio.Mesh(np.asarray(a.points) + (10, 0, 0), [("tetra", a.cells[0].data)])
+    both = mio.merge([a, b])
+    # frustum x < 5: one inward plane, the others far away
+    planes = [-1, 0, 0, 5] + [0, 0, 0, 1] * 5
+    seen = lm.visible_blocks(both, planes)
+    assert seen == ([0] if len(both.cells) == 2 else [0])
+    mesh, source = lm.refine_visible(both, planes, 100)
+    assert len(source) == sum(len(c.data) for c in mesh.cells)

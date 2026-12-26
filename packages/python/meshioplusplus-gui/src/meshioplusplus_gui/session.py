@@ -506,6 +506,21 @@ class Session(
             self.active = next(reversed(self.documents), None)
         self._emit("removed", doc.name)
 
+    def show_stand_in(self, mesh, document: Optional[str] = None) -> str:
+        """Draw ``mesh`` as ``<name> [proxy]`` in place of a document."""
+        doc = self._require(document)
+        proxy_name = f"{doc.name} [proxy]"
+        if proxy_name in self.documents:
+            self.close(proxy_name)
+        shown = self.add(mesh, proxy_name)
+        self.documents.pop(shown.name)
+        shown.name = proxy_name
+        self.documents[proxy_name] = shown
+        doc.view.visible = False
+        self.activate(doc.name)
+        self._emit("view", doc.name)
+        return proxy_name
+
     def show_proxy(self, max_cells: int, document: Optional[str] = None) -> dict:
         """Display a decimated stand-in for a large document.
 
@@ -527,13 +542,7 @@ class Session(
             self._emit("view", doc.name)
             return dict(drawn=total, total=total, proxy=None)
         proxy = reliability.build_decimated_proxy(doc.mesh, int(max_cells))
-        shown = self.add(proxy.proxy_mesh, proxy_name)
-        self.documents.pop(shown.name)
-        shown.name = proxy_name
-        self.documents[proxy_name] = shown
-        doc.view.visible = False
-        self.activate(doc.name)
-        self._emit("view", doc.name)
+        self.show_stand_in(proxy.proxy_mesh, doc.name)
         drawn = sum(len(b.data) for b in proxy.proxy_mesh.cells)
         return dict(drawn=drawn, total=total, proxy=proxy_name)
 

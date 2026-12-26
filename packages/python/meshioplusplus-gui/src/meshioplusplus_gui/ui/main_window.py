@@ -260,6 +260,7 @@ class MainWindow(QMainWindow):
         from .quality_dock import QualityDiagnosticsDock
         from .recovery_dock import RecoveryDock
         from .review_dock import ReviewDock
+        from .solver_docks import LargeModelDock
         from .solver_docks import FlowViewDock
         from .solver_docks import StressDock
         from .solver_docks import DerivedDataDock
@@ -607,6 +608,12 @@ class MainWindow(QMainWindow):
         self.flow_view_dock.hide()
         self.flow_view_dock.visibilityChanged.connect(
             lambda v: v and self.flow_view_dock.refresh()
+        )
+        self.large_model_view_dock = LargeModelDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.large_model_view_dock)
+        self.large_model_view_dock.hide()
+        self.large_model_view_dock.visibilityChanged.connect(
+            lambda v: v and self.large_model_view_dock.refresh()
         )
         self.review_dock = ReviewDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.review_dock)
@@ -1413,6 +1420,7 @@ class MainWindow(QMainWindow):
             ("material curve", self.curve_dock),
             ("surface preparation", self.idealisation_dock),
             ("review", self.review_dock),
+            ("large model view", self.large_model_view_dock),
             ("vortex views", self.flow_view_dock),
             ("integration points", self.stress_inspect_dock),
             ("derived data", self.derived_data_dock),

@@ -115,3 +115,46 @@ class SolverCommands:
         out["boundary_nodes_with_one_sided_support"] = boundary
         out["views"] = [f"{a}" for a in out["arrays"]]
         return out
+
+    # 20.31
+    def stage_edges(self, stages: str) -> list:
+        """Each dependency with the output the upstream stage declares."""
+        from .job_graph import order, parse_jobs
+
+        return [
+            dict(source=need, target=job["name"], carries=f"{need} output")
+            for job in order(parse_jobs(stages))
+            for need in job["needs"]
+        ]
+
+    # 20.33
+    def derived_from_fields(self, name: str, expression: str, document=None) -> dict:
+        """A point field from an expression over the model's point fields,
+        with the recipe kept for provenance."""
+        from . import field_expr
+
+        doc = self._require(document)
+        sources = {k: np.asarray(v, float) for k, v in doc.mesh.point_data.items() if np.asarray(v).ndim == 1}
+        values = np.asarray(field_expr.evaluate(expression, sources), float)
+        mesh = doc.mesh.copy()
+        mesh.point_data[name] = values
+        self._replace(doc, mesh, label=f"derived field {name}")
+        recipes = self.__dict__.setdefault("_provenance", {})
+        recipes[name] = dict(expression=expression, revision=len(recipes) + 1,
+                             reads=sorted(field_expr.reads(expression)))
+        return dict(name=name, **recipes[name])
+
+    def provenance(self, name: str) -> dict:
+        return dict(self.__dict__.get("_provenance", {}).get(name, {}))
+
+    def freeze_derived(self, name: str, document=None) -> dict:
+        """Copy a derived field into an independent array beside its recipe."""
+        doc = self._require(document)
+        record = self.provenance(name)
+        if not record:
+            raise KeyError(f"{name!r} is not a derived field")
+        mesh = doc.mesh.copy()
+        frozen = f"{name}_r{record['revision']}"
+        mesh.point_data[frozen] = np.array(mesh.point_data[name], copy=True)
+        self._replace(doc, mesh, label=f"freeze {name}")
+        return dict(name=frozen, **record)
