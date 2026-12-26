@@ -30,6 +30,7 @@ import numpy as np
 
 import meshioplusplus as mio
 
+from .commands_acceptance import AcceptanceCommands
 from .commands_assembly import AssemblyCommands
 from .commands_blocks import BlockCommands
 from .commands_design import DesignCommands
@@ -273,6 +274,7 @@ class Session(
     BlockCommands,
     LayerInspectCommands,
     PatchCommands,
+    AcceptanceCommands,
 ):
     """Documents plus the namespace their commands run in.
 

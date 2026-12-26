@@ -260,6 +260,7 @@ class MainWindow(QMainWindow):
         from .quality_dock import QualityDiagnosticsDock
         from .recovery_dock import RecoveryDock
         from .review_dock import ReviewDock
+        from .clusters_dock import ClustersDock
         from .patch_dock import PatchDock
         from .layer_check_dock import LayerCheckDock
         from .block_editor_dock import BlockEditorDock
@@ -516,6 +517,12 @@ class MainWindow(QMainWindow):
         self.patch_dock.hide()
         self.patch_dock.visibilityChanged.connect(
             lambda v: v and self.patch_dock.refresh()
+        )
+        self.clusters_dock = ClustersDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.clusters_dock)
+        self.clusters_dock.hide()
+        self.clusters_dock.visibilityChanged.connect(
+            lambda v: v and self.clusters_dock.refresh()
         )
         self.review_dock = ReviewDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.review_dock)
@@ -1322,6 +1329,7 @@ class MainWindow(QMainWindow):
             ("material curve", self.curve_dock),
             ("surface preparation", self.idealisation_dock),
             ("review", self.review_dock),
+            ("failure clusters", self.clusters_dock),
             ("patch repair", self.patch_dock),
             ("layer inspection", self.layer_check_dock),
             ("block editor", self.block_editor_dock),

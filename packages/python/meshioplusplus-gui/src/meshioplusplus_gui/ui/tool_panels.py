@@ -114,6 +114,11 @@ TOOLS = {
         ),
     },
     "Mesh": {
+        "failure clusters": (
+            "frame",
+            "check_button",
+            "Find failing clusters, brush intervals and adapt one with a budget.",
+        ),
         "patch repair": (
             "frame",
             "start_button",
