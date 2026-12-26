@@ -123,14 +123,11 @@ inline void vtk_shift_polyhedron_face_ids(std::int64_t* pToFaces, std::size_t Co
  * non-polyhedral cells. Negative face ids `-(n + 1)` are decoded as face `n`
  * with its nodes reversed.
  */
-inline void vtk_four_array_to_legacy_faces(const std::vector<std::int64_t>& rFaceConn,
-                                           const std::vector<std::int64_t>& rFaceOffsets,
-                                           const std::vector<std::int64_t>& rToFaces,
-                                           const std::vector<std::int64_t>& rPolyOffsets,
-                                           const std::vector<std::int64_t>& rTypes,
-                                           std::vector<std::int64_t>& rLegacyFaces,
-                                           std::vector<std::int64_t>& rLegacyFaceOffsets,
-                                           const char* pFormat) {
+inline void vtk_four_array_to_legacy_faces(
+    const std::vector<std::int64_t>& rFaceConn, const std::vector<std::int64_t>& rFaceOffsets,
+    const std::vector<std::int64_t>& rToFaces, const std::vector<std::int64_t>& rPolyOffsets,
+    const std::vector<std::int64_t>& rTypes, std::vector<std::int64_t>& rLegacyFaces,
+    std::vector<std::int64_t>& rLegacyFaceOffsets, const char* pFormat) {
     const std::size_t ncells = rTypes.size();
     if (rFaceOffsets.empty() || rFaceOffsets[0] != 0)
         throw ReadError(std::string(pFormat) + ": 'face_offsets' must start with 0");
@@ -171,7 +168,8 @@ inline void vtk_four_array_to_legacy_faces(const std::vector<std::int64_t>& rFac
                 for (std::size_t k = fe; k > fs; --k)
                     rLegacyFaces.push_back(rFaceConn[k - 1]);
             } else {
-                rLegacyFaces.insert(rLegacyFaces.end(), rFaceConn.begin() + static_cast<std::ptrdiff_t>(fs),
+                rLegacyFaces.insert(rLegacyFaces.end(),
+                                    rFaceConn.begin() + static_cast<std::ptrdiff_t>(fs),
                                     rFaceConn.begin() + static_cast<std::ptrdiff_t>(fe));
             }
         }

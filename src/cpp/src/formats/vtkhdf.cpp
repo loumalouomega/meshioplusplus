@@ -749,9 +749,9 @@ std::size_t vtkhdf_polyhedron_run(Mesh& rMesh, const VtkhdfLeaf& rLeaf, std::siz
         const auto nfaces_total = static_cast<I64>(rLeaf.mFaceEnd.size());
         for (std::size_t i : idx) {
             for (I64 k = ps_of[i]; k < pe_of[i]; ++k) {
-                const auto [f, rev] = detail::vtk_decode_signed_face_id(
-                    rLeaf.mToFaces[static_cast<std::size_t>(k)], nfaces_total, Lo + i,
-                    "meshio++: vtkhdf");
+                const auto [f, rev] =
+                    detail::vtk_decode_signed_face_id(rLeaf.mToFaces[static_cast<std::size_t>(k)],
+                                                      nfaces_total, Lo + i, "meshio++: vtkhdf");
                 const I64 fs = f > 0 ? rLeaf.mFaceEnd[f - 1] : 0;
                 const I64 fe = rLeaf.mFaceEnd[f];
                 if (rev) {

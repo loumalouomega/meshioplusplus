@@ -74728,14 +74728,11 @@ inline void vtk_shift_polyhedron_face_ids(std::int64_t* pToFaces, std::size_t Co
  * non-polyhedral cells. Negative face ids `-(n + 1)` are decoded as face `n`
  * with its nodes reversed.
  */
-inline void vtk_four_array_to_legacy_faces(const std::vector<std::int64_t>& rFaceConn,
-                                           const std::vector<std::int64_t>& rFaceOffsets,
-                                           const std::vector<std::int64_t>& rToFaces,
-                                           const std::vector<std::int64_t>& rPolyOffsets,
-                                           const std::vector<std::int64_t>& rTypes,
-                                           std::vector<std::int64_t>& rLegacyFaces,
-                                           std::vector<std::int64_t>& rLegacyFaceOffsets,
-                                           const char* pFormat) {
+inline void vtk_four_array_to_legacy_faces(
+    const std::vector<std::int64_t>& rFaceConn, const std::vector<std::int64_t>& rFaceOffsets,
+    const std::vector<std::int64_t>& rToFaces, const std::vector<std::int64_t>& rPolyOffsets,
+    const std::vector<std::int64_t>& rTypes, std::vector<std::int64_t>& rLegacyFaces,
+    std::vector<std::int64_t>& rLegacyFaceOffsets, const char* pFormat) {
     const std::size_t ncells = rTypes.size();
     if (rFaceOffsets.empty() || rFaceOffsets[0] != 0)
         throw ReadError(std::string(pFormat) + ": 'face_offsets' must start with 0");
@@ -74776,7 +74773,8 @@ inline void vtk_four_array_to_legacy_faces(const std::vector<std::int64_t>& rFac
                 for (std::size_t k = fe; k > fs; --k)
                     rLegacyFaces.push_back(rFaceConn[k - 1]);
             } else {
-                rLegacyFaces.insert(rLegacyFaces.end(), rFaceConn.begin() + static_cast<std::ptrdiff_t>(fs),
+                rLegacyFaces.insert(rLegacyFaces.end(),
+                                    rFaceConn.begin() + static_cast<std::ptrdiff_t>(fs),
                                     rFaceConn.begin() + static_cast<std::ptrdiff_t>(fe));
             }
         }
@@ -268154,9 +268152,9 @@ std::size_t vtkhdf_polyhedron_run(Mesh& rMesh, const VtkhdfLeaf& rLeaf, std::siz
         const auto nfaces_total = static_cast<I64>(rLeaf.mFaceEnd.size());
         for (std::size_t i : idx) {
             for (I64 k = ps_of[i]; k < pe_of[i]; ++k) {
-                const auto [f, rev] = detail::vtk_decode_signed_face_id(
-                    rLeaf.mToFaces[static_cast<std::size_t>(k)], nfaces_total, Lo + i,
-                    "meshio++: vtkhdf");
+                const auto [f, rev] =
+                    detail::vtk_decode_signed_face_id(rLeaf.mToFaces[static_cast<std::size_t>(k)],
+                                                      nfaces_total, Lo + i, "meshio++: vtkhdf");
                 const I64 fs = f > 0 ? rLeaf.mFaceEnd[f - 1] : 0;
                 const I64 fe = rLeaf.mFaceEnd[f];
                 if (rev) {
@@ -272235,9 +272233,9 @@ Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
                     int nc = 0;
                     std::string name = da.attribute("Name").as_string();
                     if (name != "connectivity" && name != "offsets" && name != "types" &&
-                        name != "faces" && name != "faceoffsets" &&
-                        name != "face_connectivity" && name != "face_offsets" &&
-                        name != "polyhedron_to_faces" && name != "polyhedron_offsets")
+                        name != "faces" && name != "faceoffsets" && name != "face_connectivity" &&
+                        name != "face_offsets" && name != "polyhedron_to_faces" &&
+                        name != "polyhedron_offsets")
                         continue;
                     NDArray arr = vtu_read_data_array(da, ctx, nc);
                     if (name == "connectivity")
@@ -272294,8 +272292,8 @@ Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
         const bool piece_has_poly =
             std::find(p_types.begin(), p_types.end(), std::int64_t{42}) != p_types.end();
         if (piece_has_poly) {
-            const auto ver = detail::vtk_parse_version_pair(
-                h.mGrid.parent().attribute("version").as_string());
+            const auto ver =
+                detail::vtk_parse_version_pair(h.mGrid.parent().attribute("version").as_string());
             if (ver && ver->first == 2 && ver->second > detail::kVtkXmlKnownMinor) {
                 throw ReadError("VTU: polyhedral file declares VTK XML version " +
                                 std::to_string(ver->first) + "." + std::to_string(ver->second) +

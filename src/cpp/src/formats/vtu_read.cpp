@@ -643,9 +643,9 @@ Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
                     int nc = 0;
                     std::string name = da.attribute("Name").as_string();
                     if (name != "connectivity" && name != "offsets" && name != "types" &&
-                        name != "faces" && name != "faceoffsets" &&
-                        name != "face_connectivity" && name != "face_offsets" &&
-                        name != "polyhedron_to_faces" && name != "polyhedron_offsets")
+                        name != "faces" && name != "faceoffsets" && name != "face_connectivity" &&
+                        name != "face_offsets" && name != "polyhedron_to_faces" &&
+                        name != "polyhedron_offsets")
                         continue;
                     NDArray arr = vtu_read_data_array(da, ctx, nc);
                     if (name == "connectivity")
@@ -702,8 +702,8 @@ Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
         const bool piece_has_poly =
             std::find(p_types.begin(), p_types.end(), std::int64_t{42}) != p_types.end();
         if (piece_has_poly) {
-            const auto ver = detail::vtk_parse_version_pair(
-                h.mGrid.parent().attribute("version").as_string());
+            const auto ver =
+                detail::vtk_parse_version_pair(h.mGrid.parent().attribute("version").as_string());
             if (ver && ver->first == 2 && ver->second > detail::kVtkXmlKnownMinor) {
                 throw ReadError("VTU: polyhedral file declares VTK XML version " +
                                 std::to_string(ver->first) + "." + std::to_string(ver->second) +
