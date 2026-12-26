@@ -94,6 +94,8 @@ TOOLS.update(
     Rib=dict(x=-10.0, y=0.0, z=0.0, x2=10.0, y2=0.0, thickness=2.0, height=10.0),
     Countersink=dict(diameter=6.0, sink=12.0, angle=90.0, x=0.0, y=0.0),
     VariableFillet=dict(radius=1.0, end_radius=3.0, edge=0),
+    Defeature=dict(faces="", recipe=""),
+    MergeEdges=dict(),
     PathPattern=dict(
         source=1,
         path="0,0,0; 40,0,0",
@@ -110,6 +112,8 @@ ICONS.update(
     Countersink="addCounterboreHole",
     VariableFillet="fillet",
     PathPattern="patternLinear",
+    Defeature="booleanSubtract",
+    MergeEdges="scale",
 )
 #: What the kernel can do per tool and how accurate it is.
 CAPABILITY = {
@@ -120,6 +124,9 @@ CAPABILITY = {
     "Countersink": "Through hole along Z with a conical entry from the top face.",
     "VariableFillet": "A linear radius along one edge; both radii must fit the faces.",
     "PathPattern": "Repeats one primitive or hole feature along a polyline.",
+    "Defeature": "Removes faces and closes the neighbours over them; refused when "
+    "they cannot be healed.",
+    "MergeEdges": "Merges faces on one surface and edges on one curve.",
 }
 _FREE_KEYS = (
     "x y z x2 y2 angle face top distance pitch_y to_face offset neutral_z spacing edge "
@@ -458,7 +465,7 @@ def anchor_keys(feature):
         out.append(("face", int(p.get("face", 0))))
     if tool in ("Extrude", "Hole") and p.get("end", "").endswith("face"):
         out.append(("face", int(p.get("to_face", 0))))
-    if tool == "Draft":
+    if tool in ("Draft", "Defeature"):
         out += [("face", int(i)) for i in str(p.get("faces", "")).split(",") if i]
     if tool == "VariableFillet":
         out.append(("edge", int(p.get("edge", 0))))
@@ -507,6 +514,15 @@ def _feature(cq, shape, feature, history=()):
         from .hole_patterns import rebuild
 
         return rebuild(cq, shape, tool, p, feature["pattern"])
+    if tool == "Defeature":
+        from . import simplification
+
+        ids = [int(i) for i in p["faces"].split(",") if i.strip()]
+        return simplification.remove_faces(shape, ids).clean()
+    if tool == "MergeEdges":
+        from . import simplification
+
+        return simplification.merge_edges(shape)
     if tool == "PathPattern":
         return _path_pattern(cq, shape, p, history)
     if tool == "Shell":

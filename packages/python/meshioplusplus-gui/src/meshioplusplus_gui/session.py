@@ -22,6 +22,7 @@ import tempfile
 import threading
 import uuid
 from dataclasses import dataclass, field
+import json
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -1220,6 +1221,91 @@ class Session(LayerCommands, ReviewCommands, SketchCommands, DesignCommands):
             dict(kind=kind, lost=k, candidates=solid.candidates(upto, anchor, kind)[:5])
             for (kind, k), anchor in anchors.items()
         ]
+
+    def cad_inventory(self, target: float, keep=None, document=None) -> list:
+        """Small holes, short edges, slivers, channels, walls and blends
+        relative to the target size (:func:`~.simplification.inventory`)."""
+        from . import simplification
+
+        return simplification.inventory(
+            self._cad_part(document)[1].shape, target, keep
+        )
+
+    def cad_metrics(self, document=None) -> dict:
+        from . import simplification
+
+        return simplification.metrics(self._cad_part(document)[1].shape)
+
+    def cad_simplify_preview(self, faces, document=None) -> dict:
+        """What removing the faces would change, without changing anything."""
+        from . import simplification
+
+        shape = self._cad_part(document)[1].shape
+        after = simplification.remove_faces(shape, list(faces))
+        return simplification.compare(
+            simplification.metrics(shape), simplification.metrics(after)
+        )
+
+    def cad_simplify(
+        self,
+        faces,
+        *,
+        keep=None,
+        max_volume_change: float = 0.05,
+        max_area_change: float = 0.25,
+        exception: str = "",
+        document=None,
+    ) -> dict:
+        """Remove approved faces as one undoable, suppressible feature.
+
+        Kept faces are refused; a change past the tolerances is refused unless
+        ``exception`` says why it is accepted. The recipe stores the keep rules,
+        tolerances and exception.
+        """
+        doc, part = self._cad_part(document)
+        faces = sorted({int(f) for f in faces})
+        kept = {int(f): kind for kind, ids in (keep or {}).items() for f in ids}
+        refused = [f"{f} ({kept[f]})" for f in faces if f in kept]
+        if refused:
+            raise ValueError(f"protected faces: {', '.join(refused)}")
+        report = self.cad_simplify_preview(faces, doc.name)
+        over = (
+            abs(report["volume"]) > max_volume_change
+            or abs(report["area"]) > max_area_change
+        )
+        if over and not exception:
+            raise ValueError(
+                f"volume {report['volume']:+.3%} or area {report['area']:+.3%} "
+                "is past the tolerance; give an exception to accept it"
+            )
+        recipe = json.dumps(
+            dict(
+                keep={k: sorted(map(int, v)) for k, v in (keep or {}).items()},
+                max_volume_change=max_volume_change,
+                max_area_change=max_area_change,
+                exception=exception,
+            ),
+            sort_keys=True,
+        )
+        self.cad_feature(
+            "Defeature",
+            document=doc.name,
+            faces=",".join(map(str, faces)),
+            recipe=recipe,
+        )
+        return report
+
+    def cad_midsurface(
+        self, max_thickness: float, tolerance: float = 0.05, document=None
+    ):
+        """A new document with the midsurfaces of the thin walls."""
+        from . import simplification
+
+        doc, part = self._cad_part(document)
+        mesh = self._run(
+            simplification.midsurface, part.shape, max_thickness, tolerance
+        )
+        return self.add(mesh, self._unique(doc.name + "-midsurface"))
 
     def cad_extrude_preview(self, document=None, **params) -> dict:
         """Which way and how far an Extrude would go, without applying it."""

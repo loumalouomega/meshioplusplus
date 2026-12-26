@@ -47,6 +47,11 @@ def section(layout, title, *, toggle=None):
 # Each entry shares its action with command search and quick access.
 TOOLS = {
     "Geometry": {
+        "cad simplification": (
+            "frame",
+            "find_button",
+            "Set the target size and keep rules, then remove approved features.",
+        ),
         "design constraints": (
             "frame",
             "solve_button",

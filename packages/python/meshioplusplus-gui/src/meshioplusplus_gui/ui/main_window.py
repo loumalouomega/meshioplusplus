@@ -260,6 +260,7 @@ class MainWindow(QMainWindow):
         from .quality_dock import QualityDiagnosticsDock
         from .recovery_dock import RecoveryDock
         from .review_dock import ReviewDock
+        from .simplify_dock import SimplifyDock
         from .design_dock import DesignDock
         from .drawing_dock import DrawingDock
         from .restart_dock import RestartDock
@@ -460,6 +461,12 @@ class MainWindow(QMainWindow):
         self.design_dock.hide()
         self.design_dock.visibilityChanged.connect(
             lambda v: v and self.design_dock.refresh()
+        )
+        self.simplify_dock = SimplifyDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.simplify_dock)
+        self.simplify_dock.hide()
+        self.simplify_dock.visibilityChanged.connect(
+            lambda v: v and self.simplify_dock.refresh()
         )
         self.review_dock = ReviewDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.review_dock)
@@ -1266,6 +1273,7 @@ class MainWindow(QMainWindow):
             ("material curve", self.curve_dock),
             ("surface preparation", self.idealisation_dock),
             ("review", self.review_dock),
+            ("cad simplification", self.simplify_dock),
             ("design constraints", self.design_dock),
             ("sketch drawing", self.drawing_dock),
             ("features", self.feature_dock),
