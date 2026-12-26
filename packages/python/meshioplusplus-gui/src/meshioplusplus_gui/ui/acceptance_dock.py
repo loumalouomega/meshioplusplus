@@ -132,8 +132,8 @@ class AcceptanceDock(QDockWidget):
             "Target length for volume cells. Smaller cells increase mesh density.",
         )
         self.volume_method = QComboBox()
-        self.volume_method.addItem("Cut (default)", "cut")
-        self.volume_method.addItem("Stuffing (bounded angles)", "stuffing")
+        self.volume_method.addItem("Stuffing (default, bounded angles)", "stuffing")
+        self.volume_method.addItem("Cut", "cut")
         self.volume_method.setAccessibleName("Volume method")
         parameter(
             volume,

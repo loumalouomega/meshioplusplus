@@ -139,5 +139,26 @@ std::vector<std::size_t> stuff_flat_on_surface(
     const std::vector<Vec3>& rPoints, const std::vector<std::int8_t>& rSign,
     const std::vector<std::array<std::int64_t, 4>>& rTets);
 
+/// Puts a point near an interface back on it; false where there is none near.
+using StuffProject = std::function<bool(const Vec3& rP, Vec3& rOut)>;
+
+/**
+ * @brief Repair the tetrahedra at the interface (@p rOn) that miss the angle
+ * bound.
+ *
+ * The paper's bound does not speak of one with all four vertices on it. With
+ * only the inside kept, `stuff_flat_on_surface` leaves those out; where both
+ * sides stay, their vertices move: one on the interface along it (short steps, put back by @p
+ * rProject), one off it anywhere, unless it is pinned (@p rPinned). A step is taken when it raises
+ * the worst angle of all the tetrahedra around the vertex, and those of them that are left below
+ * the bound are repaired next.
+ * @return the tetrahedra at the interface that missed the bound, and how many
+ *         tetrahedra around them miss it at the end.
+ */
+std::array<std::int64_t, 2> stuff_repair_bound(
+    std::vector<Vec3>& rPoints, const std::vector<std::uint8_t>& rOn,
+    const std::vector<std::uint8_t>& rPinned, const std::vector<std::array<std::int64_t, 4>>& rTets,
+    const StuffProject& rProject);
+
 }  // namespace detail
 }  // namespace meshioplusplus

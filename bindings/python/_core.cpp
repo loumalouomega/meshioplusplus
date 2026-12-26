@@ -3227,13 +3227,14 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("mesh"), py::arg("target_group_size") = 8, py::arg("merge_coplanar_faces") = false,
         py::arg("coplanar_angle") = 1.0, py::arg("min_sphericity") = 0.0);
 
-    // Tetrahedral -> polyhedral: the median dual, one polyhedron per vertex.
-    // Returns a dict {mesh, vertex_map, num_new_points, num_boundary_faces,
-    // num_split_vertices}. See operations/tet_poly.hpp.
+    // Tetrahedral -> polyhedral: the median or the clipped Voronoi dual, one
+    // polyhedron per vertex. Returns a dict {mesh, vertex_map, num_new_points,
+    // num_boundary_faces, num_split_vertices, num_parts, num_non_convex,
+    // num_collapsed_edges, max_tilt_deg}. See operations/tet_poly.hpp.
     m.def(
         "tet_to_poly",
         [](py::object pymesh, double feature_angle, bool point_data_to_cell_data,
-           bool record_vertex_ids) {
+           bool record_vertex_ids, const std::string& rDual, double collapse_edges) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -3241,6 +3242,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             options.mFeatureAngleDeg = feature_angle;
             options.mPointDataToCellData = point_data_to_cell_data;
             options.mRecordVertexIds = record_vertex_ids;
+            options.mDual = meshioplusplus::tet_to_poly_dual_from_name(rDual);
+            options.mCollapseEdges = collapse_edges;
             meshioplusplus::TetToPolyResult r =
                 core_nogil([&] { return meshioplusplus::tet_to_poly(cpp, options); });
             py::dict out;
@@ -3249,10 +3252,15 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             out["num_new_points"] = r.mNumNewPoints;
             out["num_boundary_faces"] = r.mNumBoundaryFaces;
             out["num_split_vertices"] = r.mNumSplitVertices;
+            out["num_parts"] = r.mNumParts;
+            out["num_non_convex"] = r.mNumNonConvex;
+            out["num_collapsed_edges"] = r.mNumCollapsedEdges;
+            out["max_tilt_deg"] = r.mMaxTiltDeg;
             return out;
         },
         py::arg("mesh"), py::arg("feature_angle") = 1.0, py::arg("point_data_to_cell_data") = false,
-        py::arg("record_vertex_ids") = false);
+        py::arg("record_vertex_ids") = false, py::arg("dual") = "median",
+        py::arg("collapse_edges") = 0.0);
 
     // Polyhedral -> tetrahedral: simplexify, emitting a polyhedron that already
     // is a tetrahedron as that one tetra. Returns a dict {mesh, point_map,
@@ -4201,7 +4209,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         "isosurface",
         [](py::object pymesh, const std::string& array, const std::vector<double>& isovalues,
            int component, bool record_parent_ids, const std::string& method,
-           const std::string& gradient) {
+           const std::string& gradient, bool return_report) -> py::object {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -4212,13 +4220,20 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             if (component >= 0)
                 options.mComponent = component;
             options.mRecordParentIds = record_parent_ids;
-            meshioplusplus::Mesh out =
-                core_nogil([&] { return meshioplusplus::isosurface(cpp, options, how, gradient); });
-            return meshioplusplus_py::mesh_to_py(std::move(out));
+            meshioplusplus::IsosurfaceReport report;
+            meshioplusplus::Mesh out = core_nogil(
+                [&] { return meshioplusplus::isosurface(cpp, options, how, gradient, report); });
+            py::object result = meshioplusplus_py::mesh_to_py(std::move(out));
+            if (!return_report)
+                return result;
+            py::dict counts;
+            counts["num_vertices_pulled"] = report.mNumVerticesPulled;
+            counts["num_crossing_faces"] = report.mNumCrossingFaces;
+            return py::make_tuple(result, counts);
         },
         py::arg("mesh"), py::arg("array"), py::arg("isovalues"), py::arg("component") = -1,
-        py::arg("record_parent_ids") = false, py::arg("method") = "tetra",
-        py::arg("gradient") = "");
+        py::arg("record_parent_ids") = false, py::arg("method") = "tetra", py::arg("gradient") = "",
+        py::arg("return_report") = false);
 
     // Regular grids. `grid` builds a lattice from nothing -- the library's first
     // mesh *generator* -- and `voxelize` builds one around a mesh, optionally
@@ -5052,7 +5067,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         "tetrahedralize",
         [](py::object pymesh, const std::string& backend, double max_size, double max_volume,
            double grading, int optimize_steps, std::int64_t max_cells,
-           const std::string& face_array, bool post_optimize, bool strict_boundary) {
+           const std::string& face_array, bool post_optimize, bool strict_boundary,
+           bool resolve_intersections) {
             auto mesh_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = mesh_in.mRefs;
             auto& mesh = mesh_in.mMesh;
@@ -5082,6 +5098,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             o.mFaceArray = face_array;
             o.mPostOptimize = post_optimize;
             o.mStrictBoundary = strict_boundary;
+            o.mResolveIntersections = resolve_intersections;
             meshioplusplus::TetrahedralizeResult r =
                 core_nogil([&] { return meshioplusplus::tetrahedralize(mesh, o); });
             py::dict out;
@@ -5094,6 +5111,11 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             out["boundary_preserved"] = r.mBoundaryPreserved;
             out["boundary_subdivided"] = r.mBoundarySubdivided;
             out["num_boundary_points_added"] = r.mNumBoundaryPointsAdded;
+            out["surface_changed"] = r.mSurfaceChanged;
+            out["num_intersections_resolved"] = r.mNumIntersectionsResolved;
+            out["surface_deviation"] = r.mSurfaceDeviation;
+            out["num_flat_tetrahedra"] = r.mNumFlatTetrahedra;
+            out["num_forced_flat_tetrahedra"] = r.mNumForcedFlatTetrahedra;
             out["hausdorff_to_surface"] = r.mHausdorffToSurface;
             out["min_dihedral_deg"] = r.mMinDihedralDeg;
             out["max_dihedral_deg"] = r.mMaxDihedralDeg;
@@ -5105,7 +5127,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("mesh"), py::arg("backend") = "auto", py::arg("max_size") = 0.0,
         py::arg("max_volume") = 0.0, py::arg("grading") = 0.3, py::arg("optimize_steps") = 3,
         py::arg("max_cells") = std::int64_t{50000000}, py::arg("face_array") = "cad:face",
-        py::arg("post_optimize") = false, py::arg("strict_boundary") = false);
+        py::arg("post_optimize") = false, py::arg("strict_boundary") = false,
+        py::arg("resolve_intersections") = false);
     m.def(
         "tetrahedralize_backends", [] { return meshioplusplus::tetrahedralize_backends(); },
         "The backend names tetrahedralize accepts besides auto (roadmap 7.7.2).");
@@ -5720,7 +5743,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
            double min_angle, double feature_angle, double corner_angle, double max_normal_deviation,
            bool preserve_boundary, bool preserve_features, int max_iterations, py::object frozen,
            const std::vector<std::string>& material_arrays, bool collapse, bool split, bool swap,
-           bool smooth) {
+           bool smooth, bool avoid_intersections) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -5746,6 +5769,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             o.mEnableSplit = split;
             o.mEnableSwap = swap;
             o.mEnableSmooth = smooth;
+            o.mAvoidIntersections = avoid_intersections;
             meshioplusplus::AdaptSurfaceResult r =
                 core_nogil([&] { return meshioplusplus::adapt_surface(cpp, o); });
             py::dict out;
@@ -5765,6 +5789,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             out["num_rejected_by_class"] = r.mNumRejectedByClass;
             out["num_rejected_by_hausdorff"] = r.mNumRejectedByHausdorff;
             out["num_rejected_by_normal"] = r.mNumRejectedByNormal;
+            out["num_rejected_by_intersection"] = r.mNumRejectedByIntersection;
             out["min_angle_before"] = r.mMinAngleBefore;
             out["min_angle_after"] = r.mMinAngleAfter;
             out["max_angle_before"] = r.mMaxAngleBefore;
@@ -5799,7 +5824,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("preserve_features") = true, py::arg("max_iterations") = 10,
         py::arg("frozen") = py::none(), py::arg("material_arrays") = std::vector<std::string>{},
         py::arg("collapse") = true, py::arg("split") = true, py::arg("swap") = true,
-        py::arg("smooth") = true);
+        py::arg("smooth") = true, py::arg("avoid_intersections") = false);
 
     // Size-field tetrahedral remeshing (operations/adapt_volume.hpp,
     // doc/adapt_volume.md): every option is a keyword, read by
@@ -6067,7 +6092,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("warp_fraction") = 0.35, py::arg("sign") = "pseudonormal",
         py::arg("weight") = "angle", py::arg("watertight_check") = "warn",
         py::arg("surface_region") = "", py::arg("grid_cell_size") = 0.0,
-        py::arg("max_winding_work") = 2.0e9, py::arg("method") = "cut");
+        py::arg("max_winding_work") = 2.0e9, py::arg("method") = "stuffing");
 
     // ODT remeshing: raise a tet mesh's worst element quality by relocating
     // vertices AND flipping connectivity (2-3/3-2, predicate-free). The point
@@ -12157,39 +12182,39 @@ data. Usable as a context manager; ``__exit__`` finalizes.
         core_nogil([&] { return meshioplusplus::write_exodus(path, cpp, info); });
     });
     m.def("exodus_read",
-          guard_read("exodus",
-                     [](const std::string& path, int time_step, py::object piece) {
-                         meshioplusplus::ReadOptions opts;
-                         opts.mTimeStep = time_step;
-                         // `piece` reads one member of a Nemesis family alone.
-                         if (!piece.is_none()) {
-                             opts.mPiece = piece.cast<std::int64_t>();
-                             opts.mPieceSet = true;
-                         }
-                         meshioplusplus::ExodusInfo info;
-                         py::object pymesh = meshioplusplus_py::mesh_to_py(core_nogil(
-                             [&] { return meshioplusplus::read_exodus(path, info, opts); }));
-                         // qa_records/info_records are strings, which NDArray cannot hold --
-                         // they ride the ExodusInfo side channel and land here, so the C++
-                         // path produces the same `mesh.info` the Python reference does.
-                         pymesh.attr("info") = py::cast(info.mInfoRecords);
-                         py::list qa;
-                         for (const auto& record : info.mQaRecords)
-                             qa.append(
-                                 py::cast(std::vector<std::string>(record.begin(), record.end())));
-                         pymesh.attr("qa_records") = qa;
-                         py::list assemblies;
-                         for (const auto& a : info.mAssemblies) {
-                             py::dict d;
-                             d["name"] = a.mName;
-                             d["id"] = a.mId;
-                             d["type"] = a.mType;
-                             d["members"] = py::cast(a.mMembers);
-                             assemblies.append(d);
-                         }
-                         pymesh.attr("exodus_assemblies") = assemblies;
-                         return pymesh;
-                     }),
+          guard_read(
+              "exodus",
+              [](const std::string& path, int time_step, py::object piece) {
+                  meshioplusplus::ReadOptions opts;
+                  opts.mTimeStep = time_step;
+                  // `piece` reads one member of a Nemesis family alone.
+                  if (!piece.is_none()) {
+                      opts.mPiece = piece.cast<std::int64_t>();
+                      opts.mPieceSet = true;
+                  }
+                  meshioplusplus::ExodusInfo info;
+                  py::object pymesh = meshioplusplus_py::mesh_to_py(
+                      core_nogil([&] { return meshioplusplus::read_exodus(path, info, opts); }));
+                  // qa_records/info_records are strings, which NDArray cannot hold --
+                  // they ride the ExodusInfo side channel and land here, so the C++
+                  // path produces the same `mesh.info` the Python reference does.
+                  pymesh.attr("info") = py::cast(info.mInfoRecords);
+                  py::list qa;
+                  for (const auto& record : info.mQaRecords)
+                      qa.append(py::cast(std::vector<std::string>(record.begin(), record.end())));
+                  pymesh.attr("qa_records") = qa;
+                  py::list assemblies;
+                  for (const auto& a : info.mAssemblies) {
+                      py::dict d;
+                      d["name"] = a.mName;
+                      d["id"] = a.mId;
+                      d["type"] = a.mType;
+                      d["members"] = py::cast(a.mMembers);
+                      assemblies.append(d);
+                  }
+                  pymesh.attr("exodus_assemblies") = assemblies;
+                  return pymesh;
+              }),
           py::arg("path"), py::arg("time_step") = 0, py::arg("piece") = py::none());
     m.def("ugrid_nc_write", [](const std::string& path, py::object pymesh) {
         meshioplusplus_py::PyMeshRefs refs;

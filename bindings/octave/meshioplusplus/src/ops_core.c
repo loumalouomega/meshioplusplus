@@ -323,7 +323,8 @@ static mxArray *O_mio_adapt_volume(const mxArray **a) {
 
 /* adapt_surface(mesh, hmin, hmax, hgrad, hausd, min_angle, feature_angle, corner_angle,
  * max_normal_deviation, size_array, sizing, max_iterations, hausd_relative,
- * preserve_boundary, preserve_features, collapse, split, swap, smooth). */
+ * preserve_boundary, preserve_features, collapse, split, swap, smooth,
+ * avoid_intersections). */
 // NOLINTNEXTLINE(misc-use-anonymous-namespace,readability-identifier-naming): a C source
 static mxArray* O_mio_adapt_surface(const mxArray** a) {
     mio_adapt_surface_opts opts;
@@ -362,6 +363,7 @@ static mxArray* O_mio_adapt_surface(const mxArray** a) {
     opts.split = mio_o_bool(a[16], "split");
     opts.swap = mio_o_bool(a[17], "swap");
     opts.smooth = mio_o_bool(a[18], "smooth");
+    opts.avoid_intersections = mio_o_bool(a[19], "avoid_intersections");
     mio_mesh* out = mio_adapt_surface(mio_o_mesh(a[0]), &opts, &rep);
     if (out == NULL)
         mio_o_fail("adapt_surface");
@@ -400,7 +402,8 @@ static mxArray* O_mio_adapt_surface(const mxArray** a) {
                            "hmax",
                            "hausd",
                            "area_before",
-                           "area_after"};
+                           "area_after",
+                           "num_rejected_by_intersection"};
     mxArray* values[] = {mio_o_wrap_mesh(out),
                          mio_o_scalar((double)rep.num_triangles_before),
                          mio_o_scalar((double)rep.num_triangles_after),
@@ -436,7 +439,8 @@ static mxArray* O_mio_adapt_surface(const mxArray** a) {
                          mio_o_scalar(rep.hmax),
                          mio_o_scalar(rep.hausd),
                          mio_o_scalar(rep.area_before),
-                         mio_o_scalar(rep.area_after)};
+                         mio_o_scalar(rep.area_after),
+                         mio_o_scalar((double)rep.num_rejected_by_intersection)};
     return mio_o_struct(36, names, values);
 }
 
@@ -3129,7 +3133,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_smooth, 10),
     MIO_O_ENTRY(mio_optimize_volume, 11),
     MIO_O_ENTRY(mio_adapt_volume, 20),
-    MIO_O_ENTRY(mio_adapt_surface, 19),
+    MIO_O_ENTRY(mio_adapt_surface, 20),
     MIO_O_ENTRY(mio_crop_bbox, 5),
     MIO_O_ENTRY(mio_crop_predicate, 5),
     MIO_O_ENTRY(mio_crop_plane, 5),

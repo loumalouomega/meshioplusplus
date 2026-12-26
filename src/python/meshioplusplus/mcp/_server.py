@@ -1288,6 +1288,8 @@ def _register_operations(server: FastMCP) -> None:
         cell the surface crosses, which gives well-shaped faces and keeps the
         creases and corners of the field. gradient (dual only) names the
         3-component point data of the field's gradient, else it is estimated.
+        Reports num_vertices_pulled (dual vertices pulled back because their
+        faces crossed others) and num_crossing_faces (faces that still do).
         See doc/isosurface.md."""
 
     @server.tool()
@@ -4628,6 +4630,8 @@ def _register_operations(server: FastMCP) -> None:
         feature_angle: float = 1.0,
         point_data_to_cell_data: bool = False,
         record_vertex_ids: bool = False,
+        dual: str = "median",
+        collapse_edges: float = 0.0,
     ) -> dict:
         """Convert a tetrahedral mesh into its polyhedral (median) dual: one
         polyhedron per vertex, bounded by the ring of tetrahedron and triangle
@@ -4639,8 +4643,14 @@ def _register_operations(server: FastMCP) -> None:
         block of its dual faces; other blocks are dropped. cell_data is
         volume-weighted (floats) or the largest tet's value (integers);
         point_data_to_cell_data copies each vertex's point data onto its cells;
-        record_vertex_ids adds dual:vertex. Reports num_new_points,
-        num_boundary_faces and num_split_vertices. See doc/tet_poly.md."""
+        record_vertex_ids adds dual:vertex. dual="voronoi" builds the vertices'
+        Voronoi cells instead, clipped by the skin and the interfaces, whose
+        shared faces are orthogonal to the line of their vertices (two-point
+        flux schemes need that); collapse_edges (0 to 0.5, 0 = off) then
+        collapses edges shorter than that share of the median edge. Reports
+        num_new_points, num_boundary_faces, num_split_vertices and, for the
+        Voronoi dual, num_parts, num_non_convex, num_collapsed_edges and
+        max_tilt_deg. See doc/tet_poly.md."""
 
     @server.tool()
     @_forward(_tools.tool_poly_to_tet)
@@ -4859,6 +4869,7 @@ def _register_operations(server: FastMCP) -> None:
         face_array: str = "cad:face",
         post_optimize: bool = False,
         strict_boundary: bool = False,
+        resolve_intersections: bool = False,
     ) -> dict:
         """Fill a closed, manifold, consistently oriented triangle surface
         (a mesh_cad_surface result, a boundary layer's cap) with tetrahedra
@@ -4878,14 +4889,18 @@ def _register_operations(server: FastMCP) -> None:
         (cad:face) is carried to the triangles; post_optimize runs
         optimize_volume on each region afterwards (worst-element objective,
         the boundary and the points kept); strict_boundary refuses a result
-        whose boundary triangles had to be divided. backend "netgen" in a build
+        whose boundary triangles had to be divided; resolve_intersections
+        mends a surface that crosses itself first, rather than refuse it, and
+        reports surface_changed, num_intersections_resolved and
+        surface_deviation. backend "netgen" in a build
         without it (the meshioplusplus-netgen package, or
         -DMESHIOPLUSPLUS_WITH_NETGEN in a source build) returns an error naming
         both. Reports num_tetrahedra, num_points,
         num_new_points, num_regions, num_boundary_triangles,
         boundary_preserved, hausdorff_to_surface, min_dihedral_deg,
         max_dihedral_deg, volume, backend, num_boundary_points_added,
-        boundary_subdivided, warnings, netgen_available and
+        boundary_subdivided, num_flat_tetrahedra (a dihedral angle under 1
+        degree), num_forced_flat_tetrahedra (those the surface forces), warnings, netgen_available and
         backends_available (every backend name besides auto)."""
 
     @server.tool()
@@ -5323,18 +5338,19 @@ def _register_operations(server: FastMCP) -> None:
         max_tets: int = 20000000,
         warp_fraction: float = 0.35,
         watertight_check: str = "warn",
-        method: str = "cut",
+        method: str = "stuffing",
     ) -> dict:
         """Retetrahedralize a volume mesh (or closed surface) at a chosen
         resolution by isosurface stuffing -- the volumetric sibling of remesh.
         Give exactly one of resolution (nx, ny, nz) or cell_size. Like remesh,
         the output has NO correspondence to the input -- point_data/cell_data/
-        named regions are dropped, field_data is carried. method="cut" (default)
-        warps the lattice and cuts it, where warp_fraction (0-1, 0.35) trades a
-        chance of non-manifold boundary edges for better boundary tetrahedra;
-        "stuffing" fills the cut cells from the stencils of Labelle and
+        named regions are dropped, field_data is carried. method="stuffing"
+        (default) fills the cut cells from the stencils of Labelle and
         Shewchuk, so every dihedral angle lies between 10.7 and 164.8 degrees
-        and the boundary is closed and manifold. Reports num_tets,
+        and the boundary is closed and manifold; "cut" (the default before
+        v24.0.0) warps the lattice and cuts it, where warp_fraction (0-1, 0.35,
+        for this method alone) trades a chance of non-manifold boundary edges
+        for better boundary tetrahedra. Reports num_tets,
         num_vertices_warped, num_warp_refused, num_non_manifold_edges,
         min_dihedral, max_dihedral and warnings."""
 
@@ -5364,6 +5380,7 @@ def _register_operations(server: FastMCP) -> None:
         split: bool = True,
         swap: bool = True,
         smooth: bool = True,
+        avoid_intersections: bool = False,
     ) -> dict:
         """Remesh a surface (triangles, quadrilaterals or polygons in,
         triangles out) into fewer, better-shaped triangles: each iteration
@@ -5377,7 +5394,9 @@ def _register_operations(server: FastMCP) -> None:
         rim are kept. A last pass works towards min_angle degrees; what stays
         under it is counted in num_below_min_angle. Reports the counts, the
         edits, the refusals by guard, the angles, max_deviation, the areas,
-        timings and warnings. It bounds the distance, not self-intersection.
+        timings and warnings. It bounds the distance, not self-intersection,
+        unless avoid_intersections refuses edits whose triangles would meet
+        others (counted in num_rejected_by_intersection).
         C++-core-only. See doc/adapt_surface.md."""
 
     @server.tool()

@@ -251,6 +251,7 @@ def isosurface(
     record_parent_ids: bool = False,
     method: str = "tetra",
     gradient=None,
+    return_report: bool = False,
 ):
     """Compute the isosurface(s) of a scalar ``point_data`` field.
 
@@ -283,11 +284,19 @@ def isosurface(
     gradient :
         ``"dual"`` only: name of a 3-component ``point_data`` array holding the
         field's gradient. ``None`` fits it to the field, which rounds a crease
-        of the field by about a cell.
+        of the field by about a cell. With it, the crossing of an edge whose
+        ends see two different sides of a crease lies on the side the zero is
+        on, so a polyhedron's faces come out flat.
+    return_report :
+        also return ``{"num_vertices_pulled", "num_crossing_faces"}``: the
+        ``"dual"`` vertices pulled back because their faces passed through
+        others, and the faces that still do (0 unless the grid is too coarse
+        for the shape). Both are 0 for ``"tetra"``.
 
     Returns
     -------
     Mesh
+        (with ``return_report``, a tuple of it and the report)
         the contours: a ``triangle``/``quad`` surface for a volume mesh, a
         ``line`` mesh for a 2D surface mesh, or an empty mesh when no isovalue
         crosses the field. Every contour cell carries a Float64 ``iso:value``
@@ -332,6 +341,7 @@ def isosurface(
             bool(record_parent_ids),
             method,
             "" if gradient is None else str(gradient),
+            bool(return_report),
         )
     except Exception as exc:
         if not core_op_declined(exc, "isosurface"):
@@ -345,4 +355,6 @@ def isosurface(
         )
     if out is None:
         out = _isosurface_py(mesh, array, isovalues, component, record_parent_ids)
+        if return_report:
+            out = out, {"num_vertices_pulled": 0, "num_crossing_faces": 0}
     return out

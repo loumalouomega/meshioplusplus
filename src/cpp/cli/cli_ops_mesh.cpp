@@ -1480,7 +1480,8 @@ int cmd_isosurface(const std::vector<std::string>& rArgs) {
                                           {"component", {}, true},
                                           {"record-parent-ids", {}, false},
                                           {"method", {}, true},
-                                          {"gradient", {}, true}}}));
+                                          {"gradient", {}, true},
+                                          {"json", {}, false}}}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("isosurface requires exactly INFILE and OUTFILE");
     const std::string array = opt_value(p, "array");
@@ -1510,9 +1511,18 @@ int cmd_isosurface(const std::vector<std::string>& rArgs) {
     options.mRecordParentIds = has_flag(p, "record-parent-ids");
     const meshioplusplus::IsosurfaceMethod method =
         meshioplusplus::isosurface_method_from_name(opt_value(p, "method", "tetra"));
-    Mesh out = meshioplusplus::isosurface(mesh, options, method, opt_value(p, "gradient"));
+    meshioplusplus::IsosurfaceReport report;
+    Mesh out = meshioplusplus::isosurface(mesh, options, method, opt_value(p, "gradient"), report);
 
     write_mesh_cli(p.positionals[1], out, opt_value(p, "output-format"));
+    if (has_flag(p, "json")) {
+        meshioplusplus::cli::JsonOut json(std::cout);
+        json.BeginObject();
+        json.Field("cells_out", total_cells(out));
+        json.Field("num_vertices_pulled", report.mNumVerticesPulled);
+        json.Field("num_crossing_faces", report.mNumCrossingFaces);
+        json.EndObject();
+    }
     return 0;
 }
 
@@ -1692,6 +1702,8 @@ int cmd_tet_to_poly(const std::vector<std::string>& rArgs) {
                                          {{"feature-angle", {}, true},
                                           {"point-data-to-cell-data", {}, false},
                                           {"record-vertex-ids", {}, false},
+                                          {"dual", {}, true},
+                                          {"collapse-edges", {}, true},
                                           {"json", {}, false}}}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("tet-to-poly requires exactly INFILE and OUTFILE");
@@ -1701,6 +1713,9 @@ int cmd_tet_to_poly(const std::vector<std::string>& rArgs) {
     cli_opt_double(p, "feature-angle", options.mFeatureAngleDeg);
     options.mPointDataToCellData = has_flag(p, "point-data-to-cell-data");
     options.mRecordVertexIds = has_flag(p, "record-vertex-ids");
+    if (const std::string dual = opt_value(p, "dual"); !dual.empty())
+        options.mDual = meshioplusplus::tet_to_poly_dual_from_name(dual);
+    cli_opt_double(p, "collapse-edges", options.mCollapseEdges);
 
     auto result = meshioplusplus::tet_to_poly(mesh, options);
     write_mesh_cli(p.positionals[1], result.mMesh, opt_value(p, "output-format"));
@@ -1712,6 +1727,10 @@ int cmd_tet_to_poly(const std::vector<std::string>& rArgs) {
         json.Field("num_new_points", result.mNumNewPoints);
         json.Field("num_boundary_faces", result.mNumBoundaryFaces);
         json.Field("num_split_vertices", result.mNumSplitVertices);
+        json.Field("num_parts", result.mNumParts);
+        json.Field("num_non_convex", result.mNumNonConvex);
+        json.Field("num_collapsed_edges", result.mNumCollapsedEdges);
+        json.Field("max_tilt_deg", result.mMaxTiltDeg);
         json.EndObject();
     }
     return 0;

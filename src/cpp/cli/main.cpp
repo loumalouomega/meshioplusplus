@@ -556,7 +556,8 @@ const CliVerb kCliVerbs[] = {
      &cmd_agglomerate},
     {"tet-to-poly", nullptr,
      "  tet-to-poly             Convert a tetrahedral mesh into its polyhedral\n"
-     "                            (median) dual: one polyhedron per vertex\n",
+     "                            (median or Voronoi) dual: one polyhedron per\n"
+     "                            vertex\n",
      &cmd_tet_to_poly},
     {"poly-to-tet", nullptr,
      "  poly-to-tet             Decompose a polyhedral mesh into tetrahedra\n", &cmd_poly_to_tet},
@@ -604,8 +605,8 @@ const CliVerb kCliVerbs[] = {
     {"remesh-volume", nullptr,
      "  remesh-volume           Retetrahedralize a volume (or closed surface) by\n"
      "                            isosurface stuffing; --cell-size or --resolution\n"
-     "                            is required, --method stuffing bounds the dihedral\n"
-     "                            angles and keeps the boundary manifold\n",
+     "                            is required, --method stuffing (default) bounds\n"
+     "                            the dihedral angles, cut does not\n",
      &cmd_remesh_volume},
     {"optimize-volume", nullptr,
      "  optimize-volume         ODT-remesh a tetrahedral mesh: relocate vertices and\n"

@@ -305,6 +305,7 @@ src/cpp/src/operations/interpolate.cpp	log::warn	meshio++: interpolate
 src/cpp/src/operations/interpolate.cpp	log::warn	meshio++: interpolate: cell_data requested but the target has no cell blocks;
 src/cpp/src/operations/ip_ops.cpp	push_warning	cell_data array '
 src/cpp/src/operations/ip_ops.cpp	push_warning	points_to_ip: no supported cell blocks for rule_id
+src/cpp/src/operations/isosurface.cpp	log::warn	meshio++: isosurface
 src/cpp/src/operations/mass_properties.cpp	push_warning	thickness ignored: the mesh has volume cells
 src/cpp/src/operations/merge.cpp	log::warn	merge: dropping cell_data '
 src/cpp/src/operations/merge.cpp	log::warn	merge: dropping partial cell_data '

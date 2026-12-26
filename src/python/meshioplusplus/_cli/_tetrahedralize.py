@@ -57,6 +57,11 @@ def add_args(parser):
         help="fail when points had to be added on the surface, rather than report it",
     )
     parser.add_argument(
+        "--resolve-intersections",
+        action="store_true",
+        help="mend a surface that crosses itself first, rather than refuse it",
+    )
+    parser.add_argument(
         "--backend",
         type=str,
         default="auto",
@@ -86,6 +91,7 @@ def tetrahedralize_cmd(args):
         face_array=args.face_array,
         post_optimize=args.post_optimize,
         strict_boundary=args.strict_boundary,
+        resolve_intersections=args.resolve_intersections,
         return_report=True,
     )
     if args.json:

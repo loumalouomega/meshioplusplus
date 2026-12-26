@@ -39,6 +39,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/operations/boundary_layer.hpp"
 #include "meshioplusplus/operations/mesh_cad.hpp"
+#include "meshioplusplus/operations/primitives.hpp"
 #include "meshioplusplus/operations/tetrahedralize.hpp"
 #include "meshioplusplus/providers.hpp"
 
@@ -881,6 +882,27 @@ TEST(TetrahedralizeNative, RefusalsAreByName) {
     } catch (const std::runtime_error& rErr) {
         EXPECT_NE(std::string(rErr.what()).find("cross"), std::string::npos) << rErr.what();
     }
+    // Unless it may be mended first.
+    mio::TetrahedralizeOptions mend;
+    mend.mResolveIntersections = true;
+    const mio::Mesh ball = mio::icosa_sphere(1.0, 3);
+    std::vector<double> two;
+    std::vector<std::int64_t> tri;
+    for (const double at : {0.0, 1.5}) {
+        const auto base = static_cast<std::int64_t>(two.size() / 3);
+        for (std::size_t i = 0; i < ball.NumPoints(); ++i)
+            for (std::size_t k = 0; k < 3; ++k)
+                two.push_back(mio::detail::read_double(ball.Points(), 3 * i + k) +
+                              (k == 0 ? at : 0.0));
+        const auto cb = ball.Cells(0);
+        for (std::size_t i = 0; i < 3 * cb.NumCells(); ++i)
+            tri.push_back(base + mio::detail::read_int(cb.Conn(), i));
+    }
+    const auto mended = native(triangles(two, tri), mend);
+    EXPECT_TRUE(mended.mSurfaceChanged);
+    EXPECT_GT(mended.mNumIntersectionsResolved, 0);
+    EXPECT_GT(mended.mSurfaceDeviation, 0.0);
+    EXPECT_LE(mended.mNumForcedFlatTetrahedra, mended.mNumFlatTetrahedra);
     mio::TetrahedralizeOptions o;
     o.mBackend = mio::TetrahedralizeBackend::Octree;
     o.mStrictBoundary = true;
@@ -1011,4 +1033,44 @@ TEST(Tetrahedralize, PostOptimizeRaisesTheWorstAndKeepsTheSkin) {
         k.mPostOptimize = false;
         EXPECT_GE(r.mMinDihedralDeg, mio::tetrahedralize(s, k).mMinDihedralDeg - 1e-9) << p_name;
     }
+}
+
+// A drum whose lids are fans of needles from one point of the rim, the rim going
+// up and down a little: many of the needles take more points than their budget,
+// and what one leaves behind must not put the next out of reach (with 100 needles a
+// lid, 24 s before the mesh was put back as it was, 4 s since).
+TEST(TetrahedralizeNative, NeedleFansKeepTheirTriangles) {
+    constexpr std::int64_t n = 60;
+    mio::Mesh skin;
+    mio::NDArray points = mio::NDArray::Uninit(mio::DType::Float64, {2 * n, 3});
+    for (std::int64_t s = 0; s < 2; ++s)
+        for (std::int64_t i = 0; i < n; ++i) {
+            const double a = 2.0 * 3.14159265358979323846 * static_cast<double>(i) / n;
+            const double r = 1.0 + 1e-4 * std::sin(7.3 * static_cast<double>(i + s));
+            double* p = points.As<double>() + 3 * (s * n + i);
+            p[0] = r * std::cos(a);
+            p[1] = r * std::sin(a);
+            p[2] = static_cast<double>(s) + 1e-4 * std::sin(3.1 * static_cast<double>(i + s));
+        }
+    std::vector<std::int64_t> tri;
+    for (std::int64_t i = 0; i < n; ++i) {
+        const std::int64_t j = (i + 1) % n;
+        tri.insert(tri.end(), {i, j, n + j, i, n + j, n + i});
+    }
+    for (std::int64_t i = 1; i + 1 < n; ++i) {
+        tri.insert(tri.end(), {0, i + 1, i});
+        const std::int64_t o = n + n / 2;
+        tri.insert(tri.end(), {o, n + (n / 2 + i) % n, n + (n / 2 + i + 1) % n});
+    }
+    mio::NDArray conn = mio::NDArray::Uninit(mio::DType::Int64, {tri.size() / 3, 3});
+    std::copy(tri.begin(), tri.end(), conn.As<std::int64_t>());
+    skin.AssignPoints(std::move(points));
+    skin.AddCellBlock("triangle", std::move(conn));
+    mio::TetrahedralizeOptions o;
+    o.mBackend = mio::TetrahedralizeBackend::Native;
+    o.mOptimizeSteps = 0;
+    const auto r = mio::tetrahedralize(skin, o);
+    EXPECT_TRUE(r.mBoundaryPreserved);
+    EXPECT_EQ(r.mNumBoundaryTriangles, static_cast<std::int64_t>(tri.size() / 3));
+    EXPECT_NEAR(r.mVolume, 3.13, 0.03);
 }

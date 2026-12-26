@@ -19,6 +19,7 @@
 // The native tetrahedral mesher; see the header.
 
 // Project includes (private, not installed)
+#include "geometry_utils.hpp"
 #include "tet_native.hpp"
 #include "fem_kernels.hpp"
 
@@ -38,6 +39,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/operations/find_intersections.hpp"
 #include "meshioplusplus/operations/optimize_volume.hpp"
+#include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/progress.hpp"
 
 namespace meshioplusplus::detail {
@@ -56,6 +58,9 @@ constexpr int kTetNativeUnfound = 3;
 // no mesh never came to one; the others had 44 at most.
 constexpr std::int64_t kTetNativeHopeless = 100;
 
+// With a mesh in hand, how many attempts in a row that are no better end it.
+constexpr int kTetNativeWorse = 2;
+
 // The sweeps of `optimize_volume` in a step: the slivers between the lattice
 // and the surface take about nine to go.
 constexpr int kTetNativeSweeps = 3;
@@ -63,6 +68,9 @@ constexpr int kTetNativeSweeps = 3;
 // The later steps go over the cells around those with a dihedral angle below
 // this one alone.
 constexpr double kTetNativePoorDeg = 30.0;
+
+// How often what is still flat is dug out.
+constexpr int kTetNativeDigs = 2;
 
 using TetNativeCell = std::array<std::int64_t, 4>;
 
@@ -185,8 +193,8 @@ private:
 
 // `optimize_volume` on these cells of one component, whose boundary it holds
 // still; they are replaced by what it makes of them.
-void tet_native_improve(std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& rCells,
-                        int Sweeps) {
+void tet_native_improve(std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& rCells, int Sweeps,
+                        bool Dig = false) {
     std::vector<std::int64_t> used, conn;
     for (const TetNativeCell& t : rCells)
         conn.insert(conn.end(), t.begin(), t.end());
@@ -210,11 +218,17 @@ void tet_native_improve(std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& 
     mesh.AddCellBlock("tetra", std::move(cells));
     OptimizeVolumeOptions options;
     options.mMaxIterations = Sweeps;
+    options.mInsertVertices = options.mReconnect = Dig;
     const OptimizeVolumeResult better = optimize_volume(mesh, options);
     const NDArray& r_x = better.mMesh.Points();
     for (std::size_t i = 0; i < used.size(); ++i)
         rPoints[static_cast<std::size_t>(used[i])] = {
             read_double(r_x, 3 * i), read_double(r_x, 3 * i + 1), read_double(r_x, 3 * i + 2)};
+    for (std::size_t i = used.size(); i < better.mMesh.NumPoints(); ++i) {
+        used.push_back(static_cast<std::int64_t>(rPoints.size()));
+        rPoints.push_back(
+            {read_double(r_x, 3 * i), read_double(r_x, 3 * i + 1), read_double(r_x, 3 * i + 2)});
+    }
     const auto block = better.mMesh.Cells(0);
     rCells.assign(block.NumCells(), {});
     for (std::size_t t = 0; t < rCells.size(); ++t)
@@ -240,8 +254,36 @@ std::size_t tet_native_poor(const std::vector<Vec3>& rPoints, std::vector<TetNat
     return static_cast<std::size_t>(first - rCells.begin());
 }
 
+// Moves the cells within two rings of one that is flat, and not because the
+// surface forces it, to the end; the index of the first of them.
+std::size_t tet_native_flat(const std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& rCells) {
+    const std::vector<std::uint8_t> flat =
+        tet_flat_cells(rPoints, rCells, std::vector<std::int32_t>(rCells.size(), 0));
+    std::vector<std::uint8_t> near(rPoints.size(), 0), cell(rCells.size(), 0);
+    for (std::size_t t = 0; t < flat.size(); ++t)
+        cell[t] = flat[t] == 1;
+    if (std::find(cell.begin(), cell.end(), 1) == cell.end())
+        return rCells.size();
+    for (int ring = 0; ring < 2; ++ring) {
+        for (std::size_t t = 0; t < cell.size(); ++t)
+            if (cell[t] != 0)
+                for (const std::int64_t v : rCells[t])
+                    near[static_cast<std::size_t>(v)] = 1;
+        for (std::size_t t = 0; t < cell.size(); ++t)
+            for (const std::int64_t v : rCells[t])
+                cell[t] = cell[t] | near[static_cast<std::size_t>(v)];
+    }
+    std::vector<TetNativeCell> rest, around;
+    for (std::size_t t = 0; t < cell.size(); ++t)
+        (cell[t] != 0 ? around : rest).push_back(rCells[t]);
+    const std::size_t first = rest.size();
+    rCells = std::move(rest);
+    rCells.insert(rCells.end(), around.begin(), around.end());
+    return first;
+}
+
 // Each component on its own: whole in the first step, then around what is
-// still poor.
+// still poor, and last around what is still flat.
 void tet_native_optimize(TetPlc::Result& rCells, int Steps) {
     std::int32_t components = 0;
     for (const std::int32_t c : rCells.mComponent)
@@ -262,6 +304,16 @@ void tet_native_optimize(TetPlc::Result& rCells, int Steps) {
             tet_native_improve(rCells.mPoints, poor, kTetNativeSweeps);
             r_part.resize(first);
             r_part.insert(r_part.end(), poor.begin(), poor.end());
+        }
+        for (int round = 0; round < kTetNativeDigs; ++round) {
+            const std::size_t first = tet_native_flat(rCells.mPoints, r_part);
+            if (first == r_part.size())
+                break;
+            std::vector<TetNativeCell> flat(r_part.begin() + static_cast<std::ptrdiff_t>(first),
+                                            r_part.end());
+            tet_native_improve(rCells.mPoints, flat, kTetNativeSweeps, true);
+            r_part.resize(first);
+            r_part.insert(r_part.end(), flat.begin(), flat.end());
         }
         rCells.mTets.insert(rCells.mTets.end(), r_part.begin(), r_part.end());
         rCells.mComponent.resize(rCells.mTets.size(), c);
@@ -311,6 +363,74 @@ void tet_native_check(const std::vector<Vec3>& rPoints,
 
 }  // namespace
 
+template <class TComponent>
+std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>& rPoints,
+                                         const std::vector<std::array<std::int64_t, 4>>& rTets,
+                                         const std::vector<TComponent>& rComponent) {
+    // The edges in the order of `TetDihedralAnglesDeg`.
+    static constexpr std::size_t kEdges[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
+    const auto angles = [&](std::size_t T) {
+        const auto at = [&](std::size_t K) {
+            return rPoints[static_cast<std::size_t>(rTets[T][K])];
+        };
+        return GeometryUtils::TetDihedralAnglesDeg(at(0), at(1), at(2), at(3));
+    };
+    const auto key = [&](std::size_t T, std::size_t E) {
+        const auto [a, b] = std::minmax(rTets[T][kEdges[E][0]], rTets[T][kEdges[E][1]]);
+        return std::array<std::int64_t, 3>{static_cast<std::int64_t>(rComponent[T]), a, b};
+    };
+    std::vector<std::uint8_t> out(rTets.size(), 0);
+    parallel_for(rTets.size(), [&](std::size_t T) {
+        const auto a = angles(T);
+        out[T] = *std::min_element(a.begin(), a.end()) < kTetFlatDeg;
+    });
+    // The component's whole angle at every sharp edge of a flat tetrahedron.
+    std::map<std::array<std::int64_t, 3>, double> whole;
+    std::vector<std::uint8_t> ends(rPoints.size(), 0);
+    for (std::size_t t = 0; t < rTets.size(); ++t) {
+        if (out[t] == 0)
+            continue;
+        const auto a = angles(t);
+        for (std::size_t e = 0; e < 6; ++e)
+            if (a[e] < kTetFlatDeg) {
+                const auto k = key(t, e);
+                whole.emplace(k, 0.0);
+                ends[static_cast<std::size_t>(k[1])] = ends[static_cast<std::size_t>(k[2])] = 1;
+            }
+    }
+    if (whole.empty())
+        return out;
+    for (std::size_t t = 0; t < rTets.size(); ++t) {
+        int n = 0;
+        for (const std::int64_t v : rTets[t])
+            n += ends[static_cast<std::size_t>(v)];
+        if (n < 2)
+            continue;
+        const auto a = angles(t);
+        for (std::size_t e = 0; e < 6; ++e) {
+            const auto it = whole.find(key(t, e));
+            if (it != whole.end())
+                it->second += a[e];
+        }
+    }
+    for (std::size_t t = 0; t < rTets.size(); ++t) {
+        if (out[t] == 0)
+            continue;
+        const auto a = angles(t);
+        for (std::size_t e = 0; e < 6; ++e)
+            if (a[e] < kTetFlatDeg && whole.at(key(t, e)) < kTetFlatDeg)
+                out[t] = 2;
+    }
+    return out;
+}
+
+template std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>&,
+                                                  const std::vector<std::array<std::int64_t, 4>>&,
+                                                  const std::vector<std::int32_t>&);
+template std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>&,
+                                                  const std::vector<std::array<std::int64_t, 4>>&,
+                                                  const std::vector<std::int64_t>&);
+
 void tet_native_keep_edge_points(bool Keep) {
     tet_native_keep = Keep;
 }
@@ -348,6 +468,7 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
     TetPlc plc;
     std::vector<std::int32_t> stuck;
     bool found = false;
+    int worse = 0;
     for (int attempt = 0; attempt < kTetNativeAttempts; ++attempt) {
         const bool split = !found && attempt == kTetNativeUnfound;
         TetPlc made;
@@ -374,8 +495,11 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
         if (trouble.empty() && (!found || left < plc.GetCounts().mPointsLeft)) {
             plc = std::move(made);
             found = true;
+            worse = 0;
+        } else if (found) {
+            ++worse;
         }
-        if (found && (left == 0 || tet_native_keep))
+        if (found && (left == 0 || worse == kTetNativeWorse || tet_native_keep))
             break;
         if (!found && (split || left > kTetNativeHopeless))
             throw std::runtime_error(trouble);

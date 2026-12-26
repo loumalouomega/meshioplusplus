@@ -20,12 +20,17 @@
 // System includes
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <numeric>
+#include <vector>
 
 // Project includes (private, not installed)
 #include "dual_contour.hpp"
 #include "math_utils.hpp"
 #include "quadric_minimiser.hpp"
+#include "tri_pairs.hpp"
+#include "tri_tri.hpp"
 
 // Project includes
 #include "meshioplusplus/parallel.hpp"
@@ -35,6 +40,10 @@ namespace meshioplusplus::detail {
 namespace {
 
 using DualKey = std::array<std::int64_t, 2>;
+
+/// The gradients of an edge's ends turn by more than this at a crease: 30
+/// degrees, which a smooth surface reaches at a radius of two cells.
+constexpr double kDcCreaseCosine = 0.8660254037844386;
 
 DualKey dc_key(std::int64_t A, std::int64_t B) {
     return A < B ? DualKey{A, B} : DualKey{B, A};
@@ -245,6 +254,43 @@ std::vector<Vec3> dual_contour_at_crossings(const DualContour& rContour,
     return out;
 }
 
+DualContourHermite dual_contour_hermite(const DualContour& rContour,
+                                        const std::vector<double>& rValues,
+                                        const std::vector<Vec3>& rPoints,
+                                        const std::vector<Vec3>& rGradients) {
+    DualContourHermite out;
+    out.mAt.resize(rContour.mCrossings.size());
+    out.mNormals.resize(out.mAt.size());
+    parallel_for(out.mAt.size(), [&](std::size_t i) {
+        const auto a = static_cast<std::size_t>(rContour.mCrossings[i][0]);
+        const auto b = static_cast<std::size_t>(rContour.mCrossings[i][1]);
+        const Vec3 along = vec3_sub(rPoints[b], rPoints[a]);
+        const Vec3 &r_ga = rGradients[a], &r_gb = rGradients[b];
+        const double fa = rValues[a], fb = rValues[b], rise = fb - fa;
+        const double da = vec3_dot(r_ga, along), db = vec3_dot(r_gb, along);
+        double t = fa / (fa - fb);
+        int plane = 0;  // the end whose tangent plane holds the zero
+        const double turn = vec3_dot(vec3_normalize(r_ga), vec3_normalize(r_gb));
+        if (turn < kDcCreaseCosine && da != db) {
+            const double meet = (rise - db) / (da - db);
+            if (meet > 0.0 && meet < 1.0) {
+                const double ridge = fa + da * meet;
+                plane = (ridge < 0.0) != (fa < 0.0) ? 1 : 2;
+                t = plane == 1 ? -fa / da : 1.0 - fb / db;
+            }
+        }
+        if (!(t >= 0.0 && t <= 1.0)) {
+            t = fa / (fa - fb);
+            plane = 0;
+        }
+        out.mAt[i] = vec3_add(rPoints[a], vec3_scale(along, t));
+        out.mNormals[i] = plane == 1   ? r_ga
+                          : plane == 2 ? r_gb
+                                       : vec3_add(r_ga, vec3_scale(vec3_sub(r_gb, r_ga), t));
+    });
+    return out;
+}
+
 std::vector<Vec3> dual_contour_gradients(const DualContour& rContour, const GlobalFaces& rCells,
                                          const std::vector<Vec3>& rPoints,
                                          const std::vector<double>& rValues) {
@@ -304,8 +350,11 @@ std::vector<Vec3> dual_contour_gradients(const DualContour& rContour, const Glob
 std::vector<Vec3> dual_contour_place(const DualContour& rContour,
                                      const std::vector<Vec3>& rCrossings,
                                      const std::vector<Vec3>& rNormals, double Rank,
-                                     const DualContourClamp& rClamp) {
+                                     const DualContourClamp& rClamp, bool Slide,
+                                     std::vector<Vec3>* pCrease) {
     const std::size_t nv = rContour.NumVertices();
+    if (pCrease != nullptr)
+        pCrease->assign(nv, Vec3{0.0, 0.0, 0.0});
     const std::size_t cells = nv - static_cast<std::size_t>(rContour.mNumArcVertices);
     std::vector<Vec3> out(nv);
     parallel_for(nv, [&](std::size_t v) {
@@ -334,9 +383,41 @@ std::vector<Vec3> dual_contour_place(const DualContour& rContour,
                     a[3 * r + c] += n[r] * n[c];
             }
         }
-        if (any)
-            out[v] =
-                rClamp(rContour.mVertexCell[v], mean, quadric_minimise(a, b, mean, Rank).mPoint);
+        if (!any)
+            return;
+        const QuadricMinimum best = quadric_minimise(a, b, mean, Rank);
+        const std::int64_t cell = rContour.mVertexCell[v];
+        out[v] = rClamp(cell, mean, best.mPoint);
+        if (pCrease != nullptr && best.mRank == 2)
+            (*pCrease)[v] = best.mFree;
+        if (!Slide || best.mRank < 2)
+            return;
+        // The crease runs through the cell, but not at its point nearest to the
+        // mean: go along it to the first point the cell holds.
+        const auto apart = [](const Vec3& rA, const Vec3& rB) {
+            return vec3_norm_sq(vec3_sub(rA, rB));
+        };
+        if (out[v] == best.mPoint)
+            return;
+        double reach = 0.0;
+        for (std::size_t i = lo; i < hi; ++i)
+            reach = std::max(reach, apart(rCrossings[at(i)], mean));
+        constexpr int steps = 32;
+        double far = apart(out[v], best.mPoint);
+        Vec3 nearest = best.mPoint;
+        for (int k = 1; best.mRank == 2 && k <= steps && far > 0.0; ++k)
+            for (const double side : {1.0, -1.0}) {
+                const Vec3 on = vec3_add(
+                    best.mPoint, vec3_scale(best.mFree, side * std::sqrt(reach) * k / steps));
+                const Vec3 held = rClamp(cell, mean, on);
+                if (apart(held, on) < far) {
+                    far = apart(held, on);
+                    nearest = on;
+                }
+            }
+        // An edge of the cell that a crease cuts twice has no crossing: the
+        // crease then passes just outside, where the vertex belongs.
+        out[v] = far <= reach ? nearest : rClamp(cell, mean, nearest);
     });
     return out;
 }
@@ -428,6 +509,140 @@ DualContourFaces dual_contour_faces(const DualContour& rContour, std::vector<Vec
             add({centre, corner(p, k), corner(p, k + 1), -1});
     }
     return out;
+}
+
+DualContourFaces dual_contour_uncross(const DualContour& rContour,
+                                      const std::vector<Vec3>& rCrossings,
+                                      std::vector<Vec3>& rPoints, DualContourUncrossed& rReport,
+                                      const std::vector<Vec3>& rCrease) {
+    constexpr std::uint8_t last = 4;  // the pull that ends at the mean
+    const std::size_t nv = rContour.NumVertices();
+    std::vector<Vec3> placed = rPoints;
+    std::vector<std::uint8_t> pulls(nv, 0), turned;
+    std::vector<std::uint8_t> slid(rCrease.empty() ? 0 : nv, 0);
+    const auto mean_of = [&](std::size_t Vertex) {
+        const auto lo = static_cast<std::size_t>(rContour.mVertexStart[Vertex]);
+        const auto hi = static_cast<std::size_t>(rContour.mVertexStart[Vertex + 1]);
+        Vec3 mean{0.0, 0.0, 0.0};
+        for (std::size_t i = lo; i < hi; ++i)
+            mean =
+                vec3_add(mean, rCrossings[static_cast<std::size_t>(rContour.mVertexCrossings[i])]);
+        return vec3_scale(mean, 1.0 / static_cast<double>(hi - lo));
+    };
+    // How well the two halves of a quadrilateral agree when it is cut from
+    // corner @p K: the cosine of the angle between their normals.
+    const auto halves = [&](const std::array<std::int64_t, 4>& rF, std::size_t K) {
+        std::array<Vec3, 4> p{};
+        for (std::size_t c = 0; c < 4; ++c)
+            p[c] = rPoints[static_cast<std::size_t>(rF[(K + c) % 4])];
+        const Vec3 d = vec3_sub(p[2], p[0]);
+        return vec3_dot(vec3_normalize(vec3_cross(vec3_sub(p[1], p[0]), d)),
+                        vec3_normalize(vec3_cross(d, vec3_sub(p[3], p[0]))));
+    };
+    for (;;) {
+        rPoints = placed;
+        DualContourFaces faces = dual_contour_faces(rContour, rPoints);
+        turned.resize(rContour.mCrossings.size(), 0);
+        for (std::size_t f = 0; f < faces.mFaces.size(); ++f)
+            if (faces.mFaces[f][3] >= 0 &&
+                turned[static_cast<std::size_t>(faces.mCrossing[f])] != 0)
+                std::rotate(faces.mFaces[f].begin(), faces.mFaces[f].begin() + 1,
+                            faces.mFaces[f].end());
+        TriangleSoup soup;
+        soup.mCorners.reserve(6 * faces.mFaces.size());
+        for (std::size_t f = 0; f < faces.mFaces.size(); ++f)
+            for (std::size_t k = 1; k < (faces.mFaces[f][3] < 0 ? 2u : 3u); ++k) {
+                for (const std::size_t c : {std::size_t{0}, k, k + 1})
+                    soup.mCorners.push_back(rPoints[static_cast<std::size_t>(faces.mFaces[f][c])]);
+                soup.mSourceCell.push_back(static_cast<std::int64_t>(f));
+            }
+        std::vector<std::vector<std::int64_t>> met(soup.NumTriangles());
+        soup_box_pairs(soup, nullptr, [&](std::size_t I, const std::vector<std::int64_t>& rJs) {
+            const Vec3* p = &soup.mCorners[3 * I];
+            for (const std::int64_t j : rJs) {
+                const Vec3* q = &soup.mCorners[3 * static_cast<std::size_t>(j)];
+                if (soup.mSourceCell[I] != soup.mSourceCell[static_cast<std::size_t>(j)] &&
+                    tri_tri_intersect_unshared(p[0].data(), p[1].data(), p[2].data(), q[0].data(),
+                                               q[1].data(), q[2].data()))
+                    met[I].push_back(j);
+            }
+        });
+        std::vector<std::uint8_t> crossing(faces.mFaces.size(), 0);
+        for (std::size_t i = 0; i < met.size(); ++i)
+            for (const std::int64_t j : met[i])
+                for (const std::size_t t : {i, static_cast<std::size_t>(j)})
+                    crossing[static_cast<std::size_t>(soup.mSourceCell[t])] = 1;
+        // A quadrilateral folded over its diagonal is cut along the other one.
+        bool cut = false;
+        for (std::size_t f = 0; f < crossing.size(); ++f) {
+            const auto& r_f = faces.mFaces[f];
+            if (crossing[f] == 0 || r_f[3] < 0)
+                continue;
+            std::uint8_t& r_turned = turned[static_cast<std::size_t>(faces.mCrossing[f])];
+            if (r_turned != 0 || halves(r_f, 0) > 0.0 || halves(r_f, 1) <= 0.0)
+                continue;
+            r_turned = 1;
+            cut = true;
+        }
+        if (cut)
+            continue;
+        // A vertex on a crease goes to the crease's point nearest to its crossings
+        // first: that keeps the order along the crease, and the vertex on it.
+        if (!slid.empty()) {
+            bool moved = false;
+            for (std::size_t f = 0; f < crossing.size(); ++f)
+                for (const std::int64_t c : faces.mFaces[f]) {
+                    if (crossing[f] == 0 || c < 0 || static_cast<std::size_t>(c) >= nv)
+                        continue;
+                    const auto v = static_cast<std::size_t>(c);
+                    if (slid[v] != 0 || !(vec3_norm_sq(rCrease[v]) > 0.0))
+                        continue;
+                    slid[v] = 1;
+                    moved = true;
+                    placed[v] =
+                        vec3_add(placed[v],
+                                 vec3_scale(rCrease[v],
+                                            vec3_dot(rCrease[v], vec3_sub(mean_of(v), placed[v]))));
+                }
+            if (moved)
+                continue;
+        }
+        // The vertices to draw back; those of the whole polygon where the face
+        // has a corner at its centre.
+        std::vector<std::uint8_t> pull(nv, 0);
+        for (std::size_t f = 0; f < crossing.size(); ++f) {
+            if (crossing[f] == 0)
+                continue;
+            for (const std::int64_t v : faces.mFaces[f]) {
+                if (v < 0)
+                    continue;
+                if (static_cast<std::size_t>(v) < nv) {
+                    pull[static_cast<std::size_t>(v)] = 1;
+                    continue;
+                }
+                const auto g =
+                    static_cast<std::size_t>(faces.mCentreOf[static_cast<std::size_t>(v) - nv]);
+                for (std::int64_t k = rContour.mPolygonStart[g]; k < rContour.mPolygonStart[g + 1];
+                     ++k)
+                    pull[static_cast<std::size_t>(
+                        rContour.mPolygonVertices[static_cast<std::size_t>(k)])] = 1;
+            }
+        }
+        bool moved = false;
+        for (std::size_t v = 0; v < nv; ++v) {
+            if (pull[v] == 0 || pulls[v] == last)
+                continue;
+            moved = true;
+            const Vec3 mean = mean_of(v);
+            placed[v] = ++pulls[v] == last ? mean : vec3_scale(vec3_add(placed[v], mean), 0.5);
+        }
+        if (!moved) {
+            rReport.mNumPulled +=
+                static_cast<std::int64_t>(nv) - std::count(pulls.begin(), pulls.end(), 0);
+            rReport.mNumCrossingFaces += std::count(crossing.begin(), crossing.end(), 1);
+            return faces;
+        }
+    }
 }
 
 }  // namespace meshioplusplus::detail

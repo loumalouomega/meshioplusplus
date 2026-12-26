@@ -44,6 +44,13 @@ std::vector<double> hausdorff_sample_distances(const Mesh& rA, const Mesh& rB,
                                                std::int64_t FaceSamples);
 
 /**
+ * @brief The largest of them alone, `hausdorff_distance`'s `mDistance`: a
+ * sample within the largest distance so far of any triangle is not measured
+ * further, which spares nearly every search.
+ */
+double hausdorff_max_distance(const Mesh& rA, const Mesh& rB, std::int64_t FaceSamples);
+
+/**
  * @brief The same against one fixed reference, its samples and its distance
  * query built once: `Distances(rOther)` is
  * `hausdorff_sample_distances(rOther, rReference, FaceSamples)` when

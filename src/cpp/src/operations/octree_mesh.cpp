@@ -46,9 +46,8 @@
 #include "meshioplusplus/operations/quality.hpp"
 #include "meshioplusplus/progress.hpp"
 #include "meshioplusplus/parallel.hpp"
-#include "../detail/geometry_utils.hpp"
+#include "../detail/buried_shells.hpp"
 #include "../detail/isosurface_stuffing.hpp"
-#include "../detail/union_find.hpp"
 
 namespace meshioplusplus {
 
@@ -115,10 +114,8 @@ void octm_check_options(const OctreeMeshOptions& rO) {
 }
 
 // Without cleaving, take out of the skin the shells the solid holds on both
-// sides (a shell inside another one that faces the same way, and what such a
-// shell holds): they bound nothing, but their features and their triangles would
-// pull the boundary to them. A shell with one triangle that has the outside on a
-// side stays whole, so a cavity does, and so does one of two equal shells.
+// sides (`detail/buried_shells.hpp`): they bound nothing, but their features and
+// their triangles would pull the boundary to them.
 void octm_drop_buried_shells(const OctreeMeshOptions& rO, detail::OctreeMeshSetup& rS,
                              OctreeMeshResult& rResult) {
     using namespace detail;
@@ -127,63 +124,22 @@ void octm_drop_buried_shells(const OctreeMeshOptions& rO, detail::OctreeMeshSetu
         return;
     OctreeSkin& skin = rS.mSkin;
     const std::size_t nt = skin.mTris.size(), np = skin.mPoints.size();
-    UnionFind<std::int64_t> shells(np);
-    for (const auto& t : skin.mTris) {
-        shells.Unite(t[0], t[1]);
-        shells.Unite(t[0], t[2]);
-    }
-    std::vector<std::size_t> shell(nt);
-    parallel_for_bw(nt, [&](std::size_t t) {
-        std::int64_t at = skin.mTris[t][0];
-        while (shells.Parent(static_cast<std::size_t>(at)) != at)
-            at = shells.Parent(static_cast<std::size_t>(at));
-        shell[t] = static_cast<std::size_t>(at);
-    });
-    if (std::all_of(shell.begin(), shell.end(), [&](std::size_t s) { return s == shell[0]; }))
+    const std::vector<std::uint8_t> drop =
+        buried_triangles(skin.mSoup, skin.mTris, np, &rS.mBvh,
+                         {rS.mWindingSign, rO.mWindingThreshold, rO.mWindingBeta, rS.mDiagonal});
+    if (drop.empty())
         return;
-    // One triangle of each shell first: most have the outside beside it.
-    std::vector<std::uint8_t> buried(np, 1), seen(np, 0);
-    const auto probe = [&](const std::vector<std::size_t>& rOf) {
-        std::vector<Vec3> beside(2 * rOf.size());
-        for (std::size_t k = 0; k < rOf.size(); ++k) {
-            beside[2 * k] = octree_mesh_beside(rS, rOf[k], 1.0);
-            beside[2 * k + 1] = octree_mesh_beside(rS, rOf[k], -1.0);
-        }
-        const std::vector<double> w = fast_windings(rS.mBvh, beside, rO.mWindingBeta);
-        for (std::size_t k = 0; k < w.size(); ++k)
-            if (!(rS.mWindingSign * w[k] > rO.mWindingThreshold))
-                buried[shell[rOf[k / 2]]] = 0;
-    };
-    std::vector<std::size_t> of;
-    for (std::size_t t = 0; t < nt; ++t)
-        if (seen[shell[t]] == 0) {
-            seen[shell[t]] = 1;
-            of.push_back(t);
-        }
-    probe(of);
-    of.clear();
-    for (std::size_t t = 0; t < nt; ++t)
-        if (buried[shell[t]])
-            of.push_back(t);
-    if (of.empty())
-        return;
-    probe(of);
     // The skin without them, points included.
     std::vector<std::int64_t> id(np, -1);
     std::size_t to = 0;
     for (std::size_t t = 0; t < nt; ++t) {
-        if (buried[shell[t]])
+        if (drop[t] != 0)
             continue;
-        for (std::size_t k = 0; k < 3; ++k) {
-            skin.mSoup.mCorners[3 * to + k] = skin.mSoup.mCorners[3 * t + k];
-            id[static_cast<std::size_t>(skin.mTris[t][k])] = 0;
-        }
-        skin.mSoup.mSourceCell[to] = skin.mSoup.mSourceCell[t];
-        skin.mSoup.mVertices[to] = skin.mSoup.mVertices[t];
+        for (const std::int64_t v : skin.mTris[t])
+            id[static_cast<std::size_t>(v)] = 0;
         skin.mTris[to++] = skin.mTris[t];
     }
-    if (to == nt)
-        return;
+    soup_drop_triangles(skin.mSoup, drop);
     std::size_t left = 0;
     for (std::size_t p = 0; p < np; ++p) {
         if (id[p] < 0)
@@ -196,9 +152,6 @@ void octm_drop_buried_shells(const OctreeMeshOptions& rO, detail::OctreeMeshSetu
     skin.mPoints.resize(left);
     skin.mSourcePoint.resize(left);
     skin.mNormal.resize(left);
-    skin.mSoup.mCorners.resize(3 * to);
-    skin.mSoup.mSourceCell.resize(to);
-    skin.mSoup.mVertices.resize(to);
     skin.mTris.resize(to);
     for (auto& t : skin.mTris)
         for (std::int64_t& v : t)
@@ -229,14 +182,7 @@ void octm_prepare(const Mesh& rMesh, const OctreeMeshOptions& rO, detail::Octree
     rS.mQuery = build_distance_query(skin.mSoup, dopt);
     // A skin wound inside out has negative volume: its winding numbers are -1
     // inside, so they are negated.
-    const double volume = detail::GeometryUtils::ClosedSurfaceVolume(
-        skin.mSoup.NumTriangles(),
-        [&](std::size_t T) {
-            const Vec3* c = &skin.mSoup.mCorners[3 * T];
-            return std::array<Vec3, 3>{c[0], c[1], c[2]};
-        },
-        Vec3{0.0, 0.0, 0.0}, true);
-    if (volume < 0.0) {
+    if (soup_winding_sign(skin.mSoup) < 0.0) {
         rS.mWindingSign = -1.0;
         octree_mesh_warn(rResult, std::string(kOctreeMeshPrefix) +
                                       "the skin is wound inside out (negative volume); its "
@@ -311,22 +257,7 @@ void octm_prepare(const Mesh& rMesh, const OctreeMeshOptions& rO, detail::Octree
         octree_mesh_warn(rResult, std::string(kOctreeMeshPrefix) +
                                       "uniform skin grading: the skin size is coarser than asked");
 
-    // The octree: refined by the size field, the cut leaves dilated, balanced.
-    rS.mOctree = octree_adaptive_build(rS.mFrame, rS.mField.mPrims, surface_level, rO.mMaxCells);
-    const std::int32_t rings =
-        uniform ? std::max<std::int32_t>(2, static_cast<std::int32_t>(rO.mGradingLayers))
-                : static_cast<std::int32_t>(rO.mGradingLayers);
-    if (rings > 0) {
-        std::vector<std::int64_t> origin;
-        linear_octree_dilate(rS.mOctree.mTree, rS.mOctree.mCut, rings, rO.mMaxCells, &origin);
-        octree_adaptive_refresh(rS.mOctree, rS.mFrame, rS.mField.mPrims, origin,
-                                std::move(rS.mOctree.mCand));
-    }
-    std::vector<std::int64_t> origin;
-    linear_octree_balance(rS.mOctree.mTree, detail::octree_mesh_adjacency(rO), rO.mMaxCells,
-                          &origin);
-    octree_adaptive_refresh(rS.mOctree, rS.mFrame, rS.mField.mPrims, origin,
-                            std::move(rS.mOctree.mCand));
+    octree_mesh_build_tree(rS, rO, surface_level);
     rResult.mOrigin = rS.mFrame.mOrigin;
     rResult.mRootSize = rS.mFrame.mRootSize;
     rResult.mRootCells = rS.mFrame.mRoots;
@@ -561,6 +492,29 @@ OctreeAdjacency octree_mesh_adjacency(const OctreeMeshOptions& rOptions) {
                    rOptions.mHexBalance == OctreeMeshHexBalance::Weak
                ? OctreeAdjacency::Face
                : OctreeAdjacency::Full;
+}
+
+void octree_mesh_build_tree(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions,
+                            std::int32_t SurfaceLevel) {
+    // The octree: refined by the size field, the cut leaves dilated, balanced.
+    rSetup.mOctree = octree_adaptive_build(rSetup.mFrame, rSetup.mField.mPrims, SurfaceLevel,
+                                           rOptions.mMaxCells);
+    const std::int32_t rings =
+        SurfaceLevel >= 0
+            ? std::max<std::int32_t>(2, static_cast<std::int32_t>(rOptions.mGradingLayers))
+            : static_cast<std::int32_t>(rOptions.mGradingLayers);
+    if (rings > 0) {
+        std::vector<std::int64_t> origin;
+        linear_octree_dilate(rSetup.mOctree.mTree, rSetup.mOctree.mCut, rings, rOptions.mMaxCells,
+                             &origin);
+        octree_adaptive_refresh(rSetup.mOctree, rSetup.mFrame, rSetup.mField.mPrims, origin,
+                                std::move(rSetup.mOctree.mCand));
+    }
+    std::vector<std::int64_t> origin;
+    linear_octree_balance(rSetup.mOctree.mTree, octree_mesh_adjacency(rOptions), rOptions.mMaxCells,
+                          &origin);
+    octree_adaptive_refresh(rSetup.mOctree, rSetup.mFrame, rSetup.mField.mPrims, origin,
+                            std::move(rSetup.mOctree.mCand));
 }
 
 void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions) {

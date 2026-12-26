@@ -10249,11 +10249,12 @@ val adapt_surface_js(const val& rMeshObj, const val& rOptions) {
     return with_js_errors([&]() -> val {
         meshioplusplus::AdaptSurfaceOptions o;
         if (!rOptions.isUndefined() && !rOptions.isNull()) {
-            check_settings_keys(rOptions, "the adaptSurface options",
-                                {"hmin", "hmax", "hgrad", "hausd", "hausdRelative", "sizeArray",
-                                 "sizing", "minAngle", "featureAngle", "cornerAngle",
-                                 "maxNormalDeviation", "preserveBoundary", "preserveFeatures",
-                                 "maxIterations", "collapse", "split", "swap", "smooth"});
+            check_settings_keys(
+                rOptions, "the adaptSurface options",
+                {"hmin", "hmax", "hgrad", "hausd", "hausdRelative", "sizeArray", "sizing",
+                 "minAngle", "featureAngle", "cornerAngle", "maxNormalDeviation",
+                 "preserveBoundary", "preserveFeatures", "maxIterations", "collapse", "split",
+                 "swap", "smooth", "avoidIntersections"});
             const auto has = [&](const char* pKey) { return rOptions.hasOwnProperty(pKey); };
             if (has("hmin"))
                 o.mHmin = rOptions["hmin"].as<double>();
@@ -10292,6 +10293,8 @@ val adapt_surface_js(const val& rMeshObj, const val& rOptions) {
                 o.mEnableSwap = rOptions["swap"].as<bool>();
             if (has("smooth"))
                 o.mEnableSmooth = rOptions["smooth"].as<bool>();
+            if (has("avoidIntersections"))
+                o.mAvoidIntersections = rOptions["avoidIntersections"].as<bool>();
         }
         meshioplusplus::AdaptSurfaceResult r =
             meshioplusplus::adapt_surface(val_to_mesh(rMeshObj), o);
@@ -10312,6 +10315,7 @@ val adapt_surface_js(const val& rMeshObj, const val& rOptions) {
         out.set("numRejectedByClass", static_cast<double>(r.mNumRejectedByClass));
         out.set("numRejectedByHausdorff", static_cast<double>(r.mNumRejectedByHausdorff));
         out.set("numRejectedByNormal", static_cast<double>(r.mNumRejectedByNormal));
+        out.set("numRejectedByIntersection", static_cast<double>(r.mNumRejectedByIntersection));
         out.set("minAngleBefore", r.mMinAngleBefore);
         out.set("minAngleAfter", r.mMinAngleAfter);
         out.set("maxAngleBefore", r.mMaxAngleBefore);
@@ -10434,23 +10438,29 @@ val agglomerate_js(const val& rMeshObj, int targetGroupSize, bool returnMaps, co
 /**
  * @brief Convert a tetrahedral mesh into its polyhedral (median) dual: one
  * polyhedron per vertex (see doc/tet_poly.md). `options` is an optional
- * `{featureAngle, pointDataToCellData, recordVertexIds}`. Returns the dual
- * mesh, or `{mesh, vertexMap, numNewPoints, numBoundaryFaces,
- * numSplitVertices}` when `returnMaps` is set -- `vertexMap` is a single flat
- * array, output global cell -> input vertex (0-based).
+ * `{featureAngle, pointDataToCellData, recordVertexIds, dual, collapseEdges}`.
+ * Returns the dual mesh, or `{mesh, vertexMap, numNewPoints, numBoundaryFaces,
+ * numSplitVertices, numParts, numNonConvex, numCollapsedEdges, maxTiltDeg}` when `returnMaps` is
+ * set -- `vertexMap` is a single flat array, output global cell -> input vertex (0-based).
  */
 val tet_to_poly_js(const val& rMeshObj, const val& rOptions, bool returnMaps) {
     return with_js_errors([&]() -> val {
         meshioplusplus::TetToPolyOptions options;
         if (!rOptions.isUndefined() && !rOptions.isNull()) {
             check_settings_keys(rOptions, "the tetToPoly options",
-                                {"featureAngle", "pointDataToCellData", "recordVertexIds"});
+                                {"featureAngle", "pointDataToCellData", "recordVertexIds", "dual",
+                                 "collapseEdges"});
             if (!rOptions["featureAngle"].isUndefined())
                 options.mFeatureAngleDeg = rOptions["featureAngle"].as<double>();
             if (!rOptions["pointDataToCellData"].isUndefined())
                 options.mPointDataToCellData = rOptions["pointDataToCellData"].as<bool>();
             if (!rOptions["recordVertexIds"].isUndefined())
                 options.mRecordVertexIds = rOptions["recordVertexIds"].as<bool>();
+            if (!rOptions["dual"].isUndefined())
+                options.mDual =
+                    meshioplusplus::tet_to_poly_dual_from_name(rOptions["dual"].as<std::string>());
+            if (!rOptions["collapseEdges"].isUndefined())
+                options.mCollapseEdges = rOptions["collapseEdges"].as<double>();
         }
         meshioplusplus::TetToPolyResult r =
             meshioplusplus::tet_to_poly(val_to_mesh(rMeshObj), options);
@@ -10462,6 +10472,10 @@ val tet_to_poly_js(const val& rMeshObj, const val& rOptions, bool returnMaps) {
         out.set("numNewPoints", static_cast<double>(r.mNumNewPoints));
         out.set("numBoundaryFaces", static_cast<double>(r.mNumBoundaryFaces));
         out.set("numSplitVertices", static_cast<double>(r.mNumSplitVertices));
+        out.set("numParts", static_cast<double>(r.mNumParts));
+        out.set("numNonConvex", static_cast<double>(r.mNumNonConvex));
+        out.set("numCollapsedEdges", static_cast<double>(r.mNumCollapsedEdges));
+        out.set("maxTiltDeg", r.mMaxTiltDeg);
         return out;
     });
 }
@@ -11824,9 +11838,10 @@ val tetrahedralize_js(const val& rMeshObj, const val& rOptions) {
     return with_js_errors([&]() -> val {
         meshioplusplus::TetrahedralizeOptions o;
         if (!rOptions.isUndefined() && !rOptions.isNull()) {
-            check_settings_keys(rOptions, "the tetrahedralize options",
-                                {"backend", "maxSize", "maxVolume", "grading", "optimizeSteps",
-                                 "maxCells", "faceArray", "postOptimize", "strictBoundary"});
+            check_settings_keys(
+                rOptions, "the tetrahedralize options",
+                {"backend", "maxSize", "maxVolume", "grading", "optimizeSteps", "maxCells",
+                 "faceArray", "postOptimize", "strictBoundary", "resolveIntersections"});
             if (rOptions.hasOwnProperty("backend")) {
                 const std::string b = rOptions["backend"].as<std::string>();
                 if (b == "auto")
@@ -11863,6 +11878,8 @@ val tetrahedralize_js(const val& rMeshObj, const val& rOptions) {
                 o.mPostOptimize = rOptions["postOptimize"].as<bool>();
             if (rOptions.hasOwnProperty("strictBoundary"))
                 o.mStrictBoundary = rOptions["strictBoundary"].as<bool>();
+            if (rOptions.hasOwnProperty("resolveIntersections"))
+                o.mResolveIntersections = rOptions["resolveIntersections"].as<bool>();
         }
         if (o.mBackend == meshioplusplus::TetrahedralizeBackend::Netgen &&
             !meshioplusplus::tetrahedralize_has_netgen())
@@ -11886,6 +11903,11 @@ val tetrahedralize_js(const val& rMeshObj, const val& rOptions) {
         out.set("backend", r.mBackend);
         out.set("numBoundaryPointsAdded", static_cast<double>(r.mNumBoundaryPointsAdded));
         out.set("boundarySubdivided", r.mBoundarySubdivided);
+        out.set("surfaceChanged", r.mSurfaceChanged);
+        out.set("numIntersectionsResolved", static_cast<double>(r.mNumIntersectionsResolved));
+        out.set("surfaceDeviation", r.mSurfaceDeviation);
+        out.set("numFlatTetrahedra", static_cast<double>(r.mNumFlatTetrahedra));
+        out.set("numForcedFlatTetrahedra", static_cast<double>(r.mNumForcedFlatTetrahedra));
         val warnings = val::array();
         for (const std::string& w : r.mWarnings)
             warnings.call<void>("push", w);

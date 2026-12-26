@@ -40,6 +40,7 @@
 #include "meshioplusplus/providers.hpp"
 #include "meshioplusplus/operations/hausdorff.hpp"
 #include "meshioplusplus/operations/octree_mesh.hpp"
+#include "meshioplusplus/operations/resolve_self_intersections.hpp"
 #include "meshioplusplus/operations/optimize_volume.hpp"
 #include "meshioplusplus/operations/sdf.hpp"
 #include "meshioplusplus/operations/tetrahedralize.hpp"
@@ -544,6 +545,74 @@ std::vector<std::string> tetrahedralize_backends() {
     return names;
 }
 
+namespace {
+
+// `mResolveIntersections`: false when the surface does not cross itself;
+// otherwise the mesh of the surface that `resolve_self_intersections` makes.
+bool tet_resolved(Mesh& rSurface, const std::vector<Vec3>& rX,
+                  const std::vector<std::array<std::int64_t, 3>>& rTris,
+                  const std::vector<std::int64_t>& rTriFace, const TetrahedralizeOptions& rOptions,
+                  TetrahedralizeResult& rResult) {
+    constexpr const char* kFace = "tetrahedralize:source_triangle";
+    NDArray source = NDArray::Uninit(DType::Int64, {rTris.size()});
+    std::iota(source.As<std::int64_t>(), source.As<std::int64_t>() + rTris.size(), std::int64_t{0});
+    std::vector<NDArray> column;
+    column.push_back(std::move(source));
+    rSurface.AddCellData(kFace, std::move(column));
+    const RepairStepResult step = resolve_self_intersections(rSurface);
+    const std::int64_t before = step.Count("num_pairs_before"),
+                       after = step.Count("num_pairs_after");
+    if (before == 0)
+        return false;
+    if (after > 0)
+        throw std::runtime_error(std::string(kTetPrefix) + std::to_string(after) + " of the " +
+                                 std::to_string(before) +
+                                 " pairs of triangles that cross are left after "
+                                 "resolve_self_intersections (resolve_intersections)");
+    // The surface it made, its triangles with the face of the one they come
+    // from (-1 for a new one).
+    std::vector<Vec3> x(step.mMesh.NumPoints());
+    for (std::size_t i = 0; i < x.size(); ++i)
+        for (std::size_t k = 0; k < 3; ++k)
+            x[i][k] = detail::read_double(step.mMesh.Points(), 3 * i + k);
+    std::vector<std::array<std::int64_t, 3>> tris;
+    std::vector<std::int64_t> face;
+    for (std::size_t b = 0; b < step.mMesh.NumCellBlocks(); ++b) {
+        const auto cells = step.mMesh.Cells(b);
+        const NDArray& r_source = step.mMesh.CellData(kFace, b);
+        for (std::size_t c = 0; c < cells.NumCells(); ++c) {
+            tris.push_back({detail::read_int(cells.Conn(), 3 * c),
+                            detail::read_int(cells.Conn(), 3 * c + 1),
+                            detail::read_int(cells.Conn(), 3 * c + 2)});
+            const std::int64_t t = detail::read_int(r_source, c);
+            const bool own = t >= 0 && static_cast<std::size_t>(t) < rTris.size();
+            face.push_back(own ? rTriFace[static_cast<std::size_t>(t)] : -1);
+        }
+    }
+    Mesh surface = tet_triangle_mesh(x, tris);
+    if (std::any_of(rTriFace.begin(), rTriFace.end(), [](std::int64_t F) { return F >= 0; })) {
+        NDArray a = NDArray::Uninit(DType::Int64, {face.size()});
+        std::copy(face.begin(), face.end(), a.As<std::int64_t>());
+        std::vector<NDArray> faces;
+        faces.push_back(std::move(a));
+        surface.AddCellData(rOptions.mFaceArray, std::move(faces));
+    }
+    TetrahedralizeOptions options = rOptions;
+    options.mResolveIntersections = false;
+    rResult = tetrahedralize(surface, options);
+    rResult.mSurfaceChanged = true;
+    rResult.mNumIntersectionsResolved = before;
+    rResult.mSurfaceDeviation = tet_boundary_hausdorff(x, tris, rX, rTris);
+    rResult.mWarnings.push_back(std::to_string(before) +
+                                " pairs of the surface's triangles crossed: the surface meshed is "
+                                "the one resolve_self_intersections made of it, " +
+                                std::to_string(rResult.mSurfaceDeviation) + " away at most");
+    log::warn("{}{}", kTetPrefix, rResult.mWarnings.back());
+    return true;
+}
+
+}  // namespace
+
 TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOptions& rOptions) {
     const TetrahedralizeOptions& o = rOptions;
     if (o.mBackend != TetrahedralizeBackend::Auto && o.mBackend != TetrahedralizeBackend::Netgen &&
@@ -623,6 +692,9 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
                 std::to_string(q.mNonManifoldEdges) + " non-manifold edges, " +
                 std::to_string(q.mInconsistentPairs) + " misoriented edge pairs and " +
                 std::to_string(q.mDegenerateTriangles) + " degenerate triangles (repair it first)");
+        TetrahedralizeResult resolved;
+        if (o.mResolveIntersections && tet_resolved(check, x, tris, tri_face, o, resolved))
+            return resolved;
     }
 
     // The backend: Netgen when asked for or, under Auto, when built in; the
@@ -1080,6 +1152,11 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
     if (flat > 0)
         result.mWarnings.push_back(std::to_string(flat) +
                                    " tetrahedra are so flat that their volume rounds to nothing");
+    if (!tets.empty() && lo < detail::kTetFlatDeg)
+        for (const std::uint8_t f : detail::tet_flat_cells(points, tets, tet_region)) {
+            result.mNumFlatTetrahedra += f != 0;
+            result.mNumForcedFlatTetrahedra += f == 2;
+        }
     result.mMinDihedralDeg = tets.empty() ? 0.0 : lo;
     result.mMaxDihedralDeg = tets.empty() ? 0.0 : hi;
 

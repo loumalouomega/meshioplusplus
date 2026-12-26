@@ -862,6 +862,23 @@ bool any_triangle_within_filtered(const DistanceQuery& rQuery, const Vec3& rPoin
     return false;
 }
 
+namespace {
+
+// What a hit on triangle @p Tri reports.
+void sd_report_hit(const DistanceQuery& rQuery, std::int64_t Tri, const PointTriangleHit& rHit,
+                   SurfaceProjection& rOut) {
+    const TriangleSoup& soup = *rQuery.mpSoup;
+    rOut.mFound = true;
+    rOut.mPoint = rHit.mPoint;
+    rOut.mDistance = std::sqrt(rHit.mDistanceSq);
+    rOut.mTriangle = Tri;
+    rOut.mSourceCell = soup.mSourceCell[static_cast<std::size_t>(Tri)];
+    rOut.mFeature = rHit.mFeature;
+    rOut.mNormal = sd_feature_normal(rQuery, soup, Tri, rHit.mFeature);
+}
+
+}  // namespace
+
 bool query_surface_projection_patch(const DistanceQuery& rQuery, const Vec3& rPoint,
                                     const std::int32_t* pTriPatch, std::int32_t Patch,
                                     double MaxDistance, SurfaceProjection& rOut) {
@@ -877,14 +894,14 @@ bool query_surface_projection_patch(const DistanceQuery& rQuery, const Vec3& rPo
         rOut.mFound = false;
         return false;
     }
-    rOut.mFound = true;
-    rOut.mPoint = found.mHit.mPoint;
-    rOut.mDistance = std::sqrt(found.mHit.mDistanceSq);
-    rOut.mTriangle = found.mTri;
-    rOut.mSourceCell = soup.mSourceCell[static_cast<std::size_t>(found.mTri)];
-    rOut.mFeature = found.mHit.mFeature;
-    rOut.mNormal = sd_feature_normal(rQuery, soup, found.mTri, found.mHit.mFeature);
+    sd_report_hit(rQuery, found.mTri, found.mHit, rOut);
     return true;
+}
+
+void surface_projection_on_triangle(const DistanceQuery& rQuery, const Vec3& rPoint,
+                                    std::int64_t Tri, SurfaceProjection& rOut) {
+    const Vec3* c = &rQuery.mpSoup->mCorners[3 * static_cast<std::size_t>(Tri)];
+    sd_report_hit(rQuery, Tri, closest_point_on_triangle(rPoint, c[0], c[1], c[2]), rOut);
 }
 
 bool query_closest_point_within(const DistanceQuery& rQuery, const Vec3& rPoint, double Limit2,

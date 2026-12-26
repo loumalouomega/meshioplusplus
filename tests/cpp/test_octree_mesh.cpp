@@ -506,10 +506,10 @@ TEST(OctreeMeshTet, TheGuaranteeHoldsOnRandomBlobs) {
         }
 }
 
-// With both sides kept, a tetrahedron along the skin has no side to go to: the
-// report says what the angles are.
-TEST(OctreeMeshTet, TheGuaranteeFollowsTheAnglesWithTheOutsideKept) {
-    int missed = 0;
+// With both sides kept, a tetrahedron along the skin has no side to go to: its
+// vertices move until it keeps the bound (before, blobs 30 to 49 had some that
+// did not).
+TEST(OctreeMeshTet, TheGuaranteeHoldsWithTheOutsideKept) {
     for (unsigned seed = 30; seed < 50; ++seed) {
         SCOPED_TRACE("blob " + std::to_string(seed));
         auto o = om_tet(0.5, 0.12, true);
@@ -518,12 +518,11 @@ TEST(OctreeMeshTet, TheGuaranteeFollowsTheAnglesWithTheOutsideKept) {
         o.mFitIterations = 0;
         o.mKeepOutside = true;
         const auto r = mio::octree_mesh(om_blob(seed, 3), o);
-        if (r.mMinDihedral < 10.7 || r.mMaxDihedral > 164.8) {
-            EXPECT_FALSE(r.mGuaranteeApplies);
-            ++missed;
-        }
+        EXPECT_EQ(r.mGuaranteeApplies, r.mNumWarpRefused == 0);
+        EXPECT_GE(r.mMinDihedral, 10.7);
+        EXPECT_LE(r.mMaxDihedral, 164.8);
+        EXPECT_EQ(r.mNumInverted, 0);
     }
-    EXPECT_GT(missed, 0);  // Or the shapes test nothing.
 }
 
 // A shell within the solid of another bounds nothing without cleaving: the mesh is
@@ -1016,6 +1015,50 @@ TEST(OctreeMeshHex, AnotherGridRepairsWhatNoFitDoes) {
         }
     }
     EXPECT_GT(retried, 1);
+}
+
+// Where no grid reaches a fifth the last repair does: this cylinder kept corners
+// at zero after eight more grids. It adds a few sheets, not a finer grid.
+TEST(OctreeMeshHex, TheLastRepairMendsWhatNoGridDoes) {
+    const mio::Mesh skin = analytic::capped_cylinder(0.5, 2.0, 6, 48);
+    auto o = om_hex(0.0);
+    o.mMinSize = 0.033;
+    o.mHexGrading = mio::OctreeMeshHexGrading::Graded;
+    o.mHexRetries = 0;
+    const auto once = mio::octree_mesh(skin, o);
+    EXPECT_LT(once.mMinScaledJacobian, 0.2);
+    o.mHexRetries = 1;
+    const auto r = mio::octree_mesh(skin, o);
+    const OmHexCheck check = om_check_hexes(r.mMesh);
+    EXPECT_GE(check.mMinScaledJacobian, 0.2);
+    EXPECT_EQ(r.mNumInverted, 0);
+    EXPECT_EQ(r.mNumBoundaryEdgesOpen, 0);
+    EXPECT_LT(r.mHausdorffToSkin, 0.01);
+    EXPECT_GT(r.mNumHexahedra, once.mNumHexahedra);
+    EXPECT_LT(r.mNumHexahedra, once.mNumHexahedra + once.mNumHexahedra / 100);
+}
+
+// A cube inside a ball whose faces lie on lattice planes: graded grids are
+// shifted by half a cell, as uniform ones are, and no cell stays flat.
+TEST(OctreeMeshHex, AShiftMendsAnInterfaceOnLatticePlanes) {
+    const mio::Mesh nest = om_box_in_ball(1.0, 4);
+    auto o = om_hex(0.0);
+    o.mMinSize = 0.1;
+    o.mMaxSize = 0.4;
+    o.mHexGrading = mio::OctreeMeshHexGrading::Graded;
+    o.mConformity = mio::OctreeMeshConformity::Cleaving;
+    o.mHexRetries = 0;
+    const auto once = mio::octree_mesh(nest, o);
+    EXPECT_LE(once.mMinScaledJacobian, 0.0);
+    o.mHexRetries = 4;
+    const auto r = mio::octree_mesh(nest, o);
+    const OmHexCheck check = om_check_hexes(r.mMesh);
+    EXPECT_GE(check.mMinScaledJacobian, 0.2);
+    EXPECT_EQ(r.mNumInverted, 0);
+    EXPECT_GT(r.mNumHexRetries, 0);
+    const auto volumes = om_material_volumes(r.mMesh);
+    EXPECT_NEAR(volumes[2], 1.0, 0.03);
+    EXPECT_NEAR(volumes[1] + volumes[2], om_enclosed(mio::icosa_sphere(1.0, 4)), 0.05);
 }
 
 // Features off (feature_angle 0, or preserve_features false): near a box's

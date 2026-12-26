@@ -1871,7 +1871,7 @@ program test_fortran_api
 
             rv_out = octa%remesh_volume(cell_size=0.4_real64, watertight_check='off', &
                                         num_non_manifold_edges=nonmanifold, stat=rv_st, &
-                                        method='stuffing', min_dihedral=least)
+                                        min_dihedral=least)
             call check(rv_st == 0, 'remesh_volume by stuffing succeeded')
             call check(nonmanifold == 0_int64, 'stuffing leaves a manifold boundary')
             call check(least > 10.7_real64, 'stuffing keeps its angle bound')

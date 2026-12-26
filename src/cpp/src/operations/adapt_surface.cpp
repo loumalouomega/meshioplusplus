@@ -40,6 +40,8 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
+#include <numeric>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -53,13 +55,16 @@
 #include "meshioplusplus/detail/cell_index.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
+#include "meshioplusplus/detail/spatial_hash.hpp"
 #include "meshioplusplus/detail/subset.hpp"
 #include "meshioplusplus/detail/surface_distance.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/log.hpp"
+#include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/progress.hpp"
 
 // Project includes (private, not installed)
+#include "../detail/bounding_box_utils.hpp"
 #include "../detail/cell_classes.hpp"
 #include "../detail/edge_queue.hpp"
 #include "../detail/geometry_utils.hpp"
@@ -69,6 +74,7 @@
 #include "../detail/surface_edit.hpp"
 #include "../detail/surface_envelope.hpp"
 #include "../detail/tet_remesh.hpp"
+#include "../detail/tri_tri.hpp"
 
 namespace meshioplusplus {
 
@@ -113,6 +119,7 @@ enum class AdsReject : std::uint8_t {
     Class,
     Hausdorff,
     Normal,
+    Intersection,
 };
 
 /// A face an edit would make, with the normal of the face it comes from.
@@ -151,6 +158,23 @@ using AdsSources = std::vector<std::pair<std::int64_t, double>>;
 double ads_min_angle(const FaceCorners& rF) {
     const auto a = GeometryUtils::TriangleAnglesDeg(rF[0], rF[1], rF[2]);
     return std::min({a[0], a[1], a[2]});
+}
+
+detail::BoundingBox3 ads_box(const FaceCorners& rF) {
+    detail::BoundingBox3 box{rF[0], rF[0]};
+    detail::BoundingBoxUtils::Expand(box, rF[1]);
+    detail::BoundingBoxUtils::Expand(box, rF[2]);
+    return box;
+}
+
+/// Whether two faces meet anywhere but at the corners they share.
+bool ads_meet(const FaceCorners& rA, const FaceCorners& rB) {
+    for (std::size_t d = 0; d < 3; ++d)
+        if (std::max({rA[0][d], rA[1][d], rA[2][d]}) < std::min({rB[0][d], rB[1][d], rB[2][d]}) ||
+            std::max({rB[0][d], rB[1][d], rB[2][d]}) < std::min({rA[0][d], rA[1][d], rA[2][d]}))
+            return false;
+    return detail::tri_tri_intersect_unshared(rA[0].data(), rA[1].data(), rA[2].data(),
+                                              rB[0].data(), rB[1].data(), rB[2].data());
 }
 
 /// Sorted, without repeats.
@@ -207,16 +231,26 @@ private:
         mSharpCorner;  ///< per input point: a face angle sector below min_angle
     std::map<std::uint64_t, AdsEdgeTags> mEdgeTags;
     detail::SurfaceEnvelope mReference;
+    std::unique_ptr<detail::SpatialGrid> mFaceGrid;  ///< with `avoid_intersections` only
     double mDiagonal = 1.0;
     double mHausd = 0.0;
     double mCosNormal = 0.0;
     std::map<std::string, double> mTimes;
 
     // --- scratch --------------------------------------------------------------
-    std::vector<std::int64_t> mScratchFaces, mScratchRingA, mScratchRingB, mScratchCommon;
-    std::vector<AdsNewFace> mScratchNew;
-    std::vector<FaceCorners> mScratchCorners, mScratchOld;
-    std::vector<std::int32_t> mScratchPatches;
+    struct Buffers {
+        std::vector<std::int64_t> mFaces, mRingA, mRingB, mCommon;
+        std::vector<AdsNewFace> mNew;
+        std::vector<FaceCorners> mCorners, mOld;
+        std::vector<std::int32_t> mPatches;
+    };
+    /// The calling thread's: edits are judged in parallel.
+    static Buffers& Scratch() {
+        thread_local Buffers buffers;
+        return buffers;
+    }
+    std::vector<std::int64_t> mTouched;  ///< per vertex, the last collapse that changed its faces
+    std::int64_t mNumCollapses = 0;
 
     // --- queries --------------------------------------------------------------
     std::size_t NumVertices() const { return mKind.size(); }
@@ -266,6 +300,9 @@ private:
     // --- edits of the store -----------------------------------------------------
     std::int64_t AddFace(const AdsTriangle& rT, std::int32_t Patch);
     void KillFace(std::int64_t F);
+    /// Put the alive face @p F in the grid of `avoid_intersections` where it lies
+    /// now. What it left behind stays: the grid gives candidates only.
+    void PlaceFace(std::int64_t F);
 
     // --- setup ------------------------------------------------------------------
     void Setup();
@@ -282,12 +319,23 @@ private:
     // --- guards and passes --------------------------------------------------------
     /// Whether the faces @p rNew may replace the faces @p rOld (ascending).
     AdsReject Check(const std::vector<std::int64_t>& rOld, const std::vector<AdsNewFace>& rNew,
-                    double Floor);
+                    double Floor) const;
+    /// Whether the faces of `Buffers::mNew` meet each other, or an alive face that
+    /// none of the faces @p rOld they replace meets.
+    bool Crosses(const std::vector<std::int64_t>& rOld, const std::vector<AdsNewFace>& rNew) const;
     /// The faces of @p V with it at @p rP, without those of @p Onto when it is >= 0.
     void MovedFaces(std::int64_t V, std::int64_t Onto, const Vec3& rP,
                     std::vector<AdsNewFace>& rOut) const;
     double LeastAngle(const std::vector<AdsNewFace>& rFaces) const;
-    AdsReject TryCollapse(std::int64_t A, std::int64_t B, double LongLimit, bool Improve);
+    AdsReject TryCollapse(std::int64_t A, std::int64_t B, double LongLimit, bool Improve) const;
+    /// What a collapse pass does with one short edge.
+    struct Collapse {
+        EdgeQueueItem mItem;
+        std::int64_t mRemoved = 0, mKept = 0;
+        AdsReject mWhy = AdsReject::None;  ///< of the end tried first
+        bool mApply = false;
+    };
+    Collapse JudgeCollapse(const EdgeQueueItem& rItem) const;
     void CommitCollapse(std::int64_t A, std::int64_t B);
     bool SplitEdge(std::int64_t A, std::int64_t B);
     /// Flip the edge when that raises the least angle of its two faces by @p Gain.
@@ -304,6 +352,7 @@ private:
     std::int64_t CollapsePass();
     std::int64_t FlipPass();
     std::int64_t SmoothPass();
+    bool SmoothVertex(std::int64_t V, double Keep);
     std::int64_t ImprovePass();
     bool ImproveVertex(std::int64_t V);
     bool ImproveFace(std::int64_t F);
@@ -409,6 +458,9 @@ void AdsRemesher::CountReject(AdsReject Why) {
         case AdsReject::Normal:
             ++mrResult.mNumRejectedByNormal;
             break;
+        case AdsReject::Intersection:
+            ++mrResult.mNumRejectedByIntersection;
+            break;
         case AdsReject::None:
         case AdsReject::NotEdge:
             break;
@@ -423,7 +475,14 @@ std::int64_t AdsRemesher::AddFace(const AdsTriangle& rT, std::int32_t Patch) {
     for (const std::int64_t v : rT)
         mFacesOf[static_cast<std::size_t>(v)].push_back(f);
     ++mNumAlive;
+    if (mFaceGrid)
+        PlaceFace(f);
     return f;
+}
+
+void AdsRemesher::PlaceFace(std::int64_t F) {
+    const detail::BoundingBox3 box = ads_box(Corners(F));
+    mFaceGrid->InsertBox(mFaceGrid->KeyOf(box.mMin.data()), mFaceGrid->KeyOf(box.mMax.data()), F);
 }
 
 void AdsRemesher::KillFace(std::int64_t F) {
@@ -908,11 +967,12 @@ double AdsRemesher::LeastAngle(const std::vector<AdsNewFace>& rFaces) const {
 }
 
 AdsReject AdsRemesher::Check(const std::vector<std::int64_t>& rOld,
-                             const std::vector<AdsNewFace>& rNew, double Floor) {
+                             const std::vector<AdsNewFace>& rNew, double Floor) const {
     if (LeastAngle(rNew) < Floor)
         return AdsReject::Quality;
-    mScratchCorners.clear();
-    mScratchPatches.clear();
+    Scratch().mCorners.clear();
+    Scratch().mPatches.clear();
+    std::int64_t near = -1;
     for (const AdsNewFace& f : rNew) {
         const Vec3 n = GeometryUtils::TriangleNormal(f.mCorners[0], f.mCorners[1], f.mCorners[2]);
         const double l = detail::vec3_norm(n);
@@ -925,23 +985,24 @@ AdsReject AdsRemesher::Check(const std::vector<std::int64_t>& rOld,
             detail::vec3_add(detail::vec3_add(f.mCorners[0], f.mCorners[1]), f.mCorners[2]),
             1.0 / 3.0);
         double cos_input = 1.0;
-        if (mReference.Project(centre, f.mPatch, hit) && detail::vec3_norm(hit.mNormal) > 0.0)
+        if (mReference.Project(centre, f.mPatch, hit, near) && detail::vec3_norm(hit.mNormal) > 0.0)
             cos_input = detail::vec3_dot(n, hit.mNormal) / (l * detail::vec3_norm(hit.mNormal));
+        near = hit.mTriangle;
         const double l0 = detail::vec3_norm(f.mOldNormal);
         const double cos_old = l0 > 0.0 ? detail::vec3_dot(n, f.mOldNormal) / (l * l0) : 1.0;
         if (!(cos_input > 0.0) || (cos_old < mCosNormal && cos_input < mCosNormal))
             return AdsReject::Normal;
-        mScratchCorners.push_back(f.mCorners);
-        mScratchPatches.push_back(f.mPatch);
+        Scratch().mCorners.push_back(f.mCorners);
+        Scratch().mPatches.push_back(f.mPatch);
     }
-    if (!mReference.Contains(mScratchCorners, mScratchPatches))
+    if (!mReference.Contains(Scratch().mCorners, Scratch().mPatches))
         return AdsReject::Hausdorff;
     // the other way: what the old faces covered stays covered by the new ones and
     // the unchanged ones around them
     std::vector<std::int64_t> around;
-    mScratchOld.clear();
+    Scratch().mOld.clear();
     for (const std::int64_t f : rOld) {
-        mScratchOld.push_back(Corners(f));
+        Scratch().mOld.push_back(Corners(f));
         for (const std::int64_t v : Tri(f))
             around.insert(around.end(), mFacesOf[static_cast<std::size_t>(v)].begin(),
                           mFacesOf[static_cast<std::size_t>(v)].end());
@@ -949,10 +1010,43 @@ AdsReject AdsRemesher::Check(const std::vector<std::int64_t>& rOld,
     ads_unique(around);
     for (const std::int64_t f : around)
         if (!std::binary_search(rOld.begin(), rOld.end(), f))
-            mScratchCorners.push_back(Corners(f));
-    if (!mReference.Covers(mScratchOld, mScratchCorners))
+            Scratch().mCorners.push_back(Corners(f));
+    if (!mReference.Covers(Scratch().mOld, Scratch().mCorners))
         return AdsReject::Hausdorff;
+    if (mFaceGrid && Crosses(rOld, rNew))
+        return AdsReject::Intersection;
     return AdsReject::None;
+}
+
+bool AdsRemesher::Crosses(const std::vector<std::int64_t>& rOld,
+                          const std::vector<AdsNewFace>& rNew) const {
+    for (std::size_t i = 0; i < rNew.size(); ++i)
+        for (std::size_t j = i + 1; j < rNew.size(); ++j)
+            if (ads_meet(rNew[i].mCorners, rNew[j].mCorners))
+                return true;
+    std::vector<std::int64_t> near;
+    for (const AdsNewFace& f : rNew) {
+        const detail::BoundingBox3 box = ads_box(f.mCorners);
+        near.clear();
+        mFaceGrid->ForEachInBox(mFaceGrid->KeyOf(box.mMin.data()),
+                                mFaceGrid->KeyOf(box.mMax.data()),
+                                [&](const std::vector<std::int64_t>& rIds) {
+                                    near.insert(near.end(), rIds.begin(), rIds.end());
+                                });
+        ads_unique(near);
+        for (const std::int64_t g : near) {
+            if (!mAlive[static_cast<std::size_t>(g)] ||
+                std::binary_search(rOld.begin(), rOld.end(), g))
+                continue;
+            const FaceCorners c = Corners(g);
+            if (!ads_meet(f.mCorners, c))
+                continue;
+            if (std::none_of(rOld.begin(), rOld.end(),
+                             [&](std::int64_t O) { return ads_meet(Corners(O), c); }))
+                return true;
+        }
+    }
+    return false;
 }
 
 void AdsRemesher::MovedFaces(std::int64_t V, std::int64_t Onto, const Vec3& rP,
@@ -985,8 +1079,8 @@ void AdsRemesher::PushEdge(EdgeQueue& rQueue, std::int64_t A, std::int64_t B, do
 // Split the edge at its metric midpoint, put back on its ridge or patch when the
 // guards allow, else on the edge itself, which changes nothing.
 bool AdsRemesher::SplitEdge(std::int64_t A, std::int64_t B) {
-    EdgeFaces(A, B, mScratchFaces);
-    const std::vector<std::int64_t> faces = mScratchFaces;
+    EdgeFaces(A, B, Scratch().mFaces);
+    const std::vector<std::int64_t> faces = Scratch().mFaces;
     if (faces.empty())
         return false;
     if (mrOptions.mPreserveBoundary && faces.size() == 1) {
@@ -1010,7 +1104,7 @@ bool AdsRemesher::SplitEdge(std::int64_t A, std::int64_t B) {
         mReference.Project(mid, mPatch[static_cast<std::size_t>(faces.front())], target);
     }
     const auto children = [&](const Vec3& rP) {
-        mScratchNew.clear();
+        Scratch().mNew.clear();
         for (const std::int64_t f : faces)
             for (const std::int64_t replaced : {B, A}) {
                 AdsNewFace face;
@@ -1021,14 +1115,14 @@ bool AdsRemesher::SplitEdge(std::int64_t A, std::int64_t B) {
                     if (Tri(f)[k] == replaced)
                         face.mCorners[k] = rP;
                 face.mPatch = mPatch[static_cast<std::size_t>(f)];
-                mScratchNew.push_back(face);
+                Scratch().mNew.push_back(face);
             }
     };
     children(mid);
-    const double floor = 0.5 * LeastAngle(mScratchNew);
+    const double floor = 0.5 * LeastAngle(Scratch().mNew);
     if (target != mid) {
         children(target);
-        if (Check(faces, mScratchNew, floor) != AdsReject::None)
+        if (Check(faces, Scratch().mNew, floor) != AdsReject::None)
             target = mid;
     }
     const std::int64_t m = static_cast<std::int64_t>(NumVertices());
@@ -1094,33 +1188,35 @@ std::int64_t AdsRemesher::SplitPass() {
 
 // --- collapse ------------------------------------------------------------------------
 
-AdsReject AdsRemesher::TryCollapse(std::int64_t A, std::int64_t B, double LongLimit, bool Improve) {
+AdsReject AdsRemesher::TryCollapse(std::int64_t A, std::int64_t B, double LongLimit,
+                                   bool Improve) const {
     const std::size_t a = static_cast<std::size_t>(A);
     const TetVertexKind ka = Kind(A);
     if (mFrozen[a] || ka == TetVertexKind::Corner)
         return AdsReject::Class;
-    EdgeFaces(A, B, mScratchFaces);
-    if (mScratchFaces.empty())
+    EdgeFaces(A, B, Scratch().mFaces);
+    if (Scratch().mFaces.empty())
         return AdsReject::NotEdge;
     // a surface vertex moves along an edge of its patch, a ridge vertex along its chain
     const std::int32_t chain = RidgeChain(A, B);
     if (ka == TetVertexKind::Surface ? chain >= 0 : chain != mFeature[a])
         return AdsReject::Class;
     // the vertices joined to both ends are the far corners of the faces on the edge
-    Ring(A, mScratchRingA);
-    Ring(B, mScratchRingB);
-    mScratchCommon.clear();
-    std::set_intersection(mScratchRingA.begin(), mScratchRingA.end(), mScratchRingB.begin(),
-                          mScratchRingB.end(), std::back_inserter(mScratchCommon));
+    Ring(A, Scratch().mRingA);
+    Ring(B, Scratch().mRingB);
+    Scratch().mCommon.clear();
+    std::set_intersection(Scratch().mRingA.begin(), Scratch().mRingA.end(),
+                          Scratch().mRingB.begin(), Scratch().mRingB.end(),
+                          std::back_inserter(Scratch().mCommon));
     std::vector<std::int64_t> opposite;
-    for (const std::int64_t f : mScratchFaces)
+    for (const std::int64_t f : Scratch().mFaces)
         for (const std::int64_t x : Tri(f))
             if (x != A && x != B)
                 opposite.push_back(x);
     ads_unique(opposite);
-    if (mScratchCommon != opposite)
+    if (Scratch().mCommon != opposite)
         return AdsReject::Link;
-    if (mScratchFaces.size() == mFacesOf[a].size())
+    if (Scratch().mFaces.size() == mFacesOf[a].size())
         return AdsReject::Link;  // nothing of the star would be left
     // no face twice, and no ridge edge twice
     for (const std::int64_t f : mFacesOf[a]) {
@@ -1130,33 +1226,39 @@ AdsReject AdsRemesher::TryCollapse(std::int64_t A, std::int64_t B, double LongLi
                 o.push_back(x);
         if (o[0] == B || o[1] == B)
             continue;
-        EdgeFaces(o[0], o[1], mScratchCommon);
-        for (const std::int64_t g : mScratchCommon)
+        EdgeFaces(o[0], o[1], Scratch().mCommon);
+        for (const std::int64_t g : Scratch().mCommon)
             if (Tri(g)[0] == B || Tri(g)[1] == B || Tri(g)[2] == B)
                 return AdsReject::Link;
     }
     if (ka == TetVertexKind::Ridge)
-        for (const std::int64_t x : mScratchRingA)
+        for (const std::int64_t x : Scratch().mRingA)
             if (x != B && RidgeChain(A, x) >= 0 && RidgeChain(B, x) >= 0)
                 return AdsReject::Link;
     const Vec3 pb = Point(B);
-    MovedFaces(A, B, pb, mScratchNew);
+    MovedFaces(A, B, pb, Scratch().mNew);
     const double before = StarMinAngle(A);
     if (Improve) {
-        if (LeastAngle(mScratchNew) < before + kAdsGain)
+        if (LeastAngle(Scratch().mNew) < before + kAdsGain)
             return AdsReject::Quality;
     }
-    for (const std::int64_t x : mScratchRingA)
+    for (const std::int64_t x : Scratch().mRingA)
         if (x != B && !std::binary_search(opposite.begin(), opposite.end(), x) &&
             EdgeLength(B, x) > LongLimit)
             return AdsReject::Length;
     const std::vector<std::int64_t> old = mFacesOf[a];
-    return Check(old, mScratchNew, Improve ? before + kAdsGain : std::min(before, kAdsAngleFloor));
+    return Check(old, Scratch().mNew,
+                 Improve ? before + kAdsGain : std::min(before, kAdsAngleFloor));
 }
 
 void AdsRemesher::CommitCollapse(std::int64_t A, std::int64_t B) {
     std::vector<std::int64_t> ring;
     Ring(A, ring);
+    ++mNumCollapses;
+    mTouched.resize(NumVertices(), 0);
+    mTouched[static_cast<std::size_t>(A)] = mNumCollapses;
+    for (const std::int64_t x : ring)
+        mTouched[static_cast<std::size_t>(x)] = mNumCollapses;
     const std::vector<std::int64_t> old = mFacesOf[static_cast<std::size_t>(A)];
     for (const std::int64_t f : old) {
         AdsTriangle t = Tri(f);
@@ -1182,39 +1284,92 @@ void AdsRemesher::CommitCollapse(std::int64_t A, std::int64_t B) {
     ++mVersion[static_cast<std::size_t>(B)];
 }
 
+AdsRemesher::Collapse AdsRemesher::JudgeCollapse(const EdgeQueueItem& rItem) const {
+    // remove the less constrained end first (the lower kind survives), then the other
+    Collapse c{rItem, rItem.mB, rItem.mA};
+    if (mKind[static_cast<std::size_t>(rItem.mA)] > mKind[static_cast<std::size_t>(rItem.mB)])
+        std::swap(c.mRemoved, c.mKept);
+    c.mWhy = TryCollapse(c.mRemoved, c.mKept, kEdgeLong, false);
+    c.mApply = c.mWhy == AdsReject::None;
+    if (!c.mApply && c.mWhy != AdsReject::NotEdge) {
+        std::swap(c.mRemoved, c.mKept);
+        c.mApply = TryCollapse(c.mRemoved, c.mKept, kEdgeLong, false) == AdsReject::None;
+    }
+    return c;
+}
+
+// The shortest edge first. The next edges of the queue are judged together, in
+// parallel, and then applied one by one in the queue's order: a judgement holds
+// unless a collapse since has changed a face at either end or at one of their
+// neighbours, which is all it looked at, and is made again where one has. So the
+// result is that of judging each edge when its turn comes. With
+// `avoid_intersections` a judgement looks at every face near by, so there each
+// waits for its turn.
 std::int64_t AdsRemesher::CollapsePass() {
     EdgeQueue queue;
     for (const auto& e : Edges())
         if (const double l = EdgeLength(e[0], e[1]); l < kEdgeShort)
             PushEdge(queue, e[0], e[1], l);
+    const auto stale = [&](const EdgeQueueItem& rE) {
+        return mVersion[static_cast<std::size_t>(rE.mA)] != rE.mVersionA ||
+               mVersion[static_cast<std::size_t>(rE.mB)] != rE.mVersionB;
+    };
+    mTouched.resize(NumVertices(), 0);
+    std::int64_t judged_at = 0;
+    const auto holds = [&](const Collapse& rC) {
+        for (const std::int64_t v : {rC.mItem.mA, rC.mItem.mB}) {
+            if (mTouched[static_cast<std::size_t>(v)] > judged_at)
+                return false;
+            for (const std::int64_t f : mFacesOf[static_cast<std::size_t>(v)])
+                for (const std::int64_t x : Tri(f))
+                    if (mTouched[static_cast<std::size_t>(x)] > judged_at)
+                        return false;
+        }
+        return true;
+    };
+    const std::size_t batch_size = mFaceGrid ? 1 : 512;
+    std::vector<Collapse> batch;
+    std::size_t next = 0;
     std::int64_t applied = 0;
     std::vector<std::int64_t> ring;
-    while (!queue.empty()) {
-        const EdgeQueueItem e = queue.top();
-        queue.pop();
-        const std::size_t ea = static_cast<std::size_t>(e.mA), eb = static_cast<std::size_t>(e.mB);
-        if (mVersion[ea] != e.mVersionA || mVersion[eb] != e.mVersionB)
-            continue;  // stale
-        // remove the less constrained end first (the lower kind survives), then the other
-        std::int64_t removed = e.mB, kept = e.mA;
-        if (mKind[ea] > mKind[eb])
-            std::swap(removed, kept);
-        const AdsReject why = TryCollapse(removed, kept, kEdgeLong, false);
-        if (why == AdsReject::NotEdge)
-            continue;
-        if (why != AdsReject::None) {
-            std::swap(removed, kept);
-            if (TryCollapse(removed, kept, kEdgeLong, false) != AdsReject::None) {
-                CountReject(why);
-                continue;
-            }
+    for (;;) {
+        if (next == batch.size()) {
+            next = 0;
+            batch.clear();
+            for (; !queue.empty() && batch.size() < batch_size; queue.pop())
+                if (!stale(queue.top()))
+                    batch.push_back({queue.top()});
+            if (batch.empty())
+                break;
+            judged_at = mNumCollapses;
+            parallel_for(
+                batch.size(), [&](std::size_t i) { batch[i] = JudgeCollapse(batch[i].mItem); }, 8);
         }
-        CommitCollapse(removed, kept);
+        Collapse c;
+        if (!queue.empty() && batch[next].mItem > queue.top()) {
+            // an edge a collapse of this batch made short
+            c.mItem = queue.top();
+            queue.pop();
+            if (stale(c.mItem))
+                continue;
+            c = JudgeCollapse(c.mItem);
+        } else {
+            c = batch[next++];
+            if (stale(c.mItem))
+                continue;
+            if (!holds(c))
+                c = JudgeCollapse(c.mItem);
+        }
+        if (!c.mApply) {
+            CountReject(c.mWhy);
+            continue;
+        }
+        CommitCollapse(c.mRemoved, c.mKept);
         ++applied;
-        Ring(kept, ring);
+        Ring(c.mKept, ring);
         for (const std::int64_t x : ring)
-            if (const double l = EdgeLength(kept, x); l < kEdgeShort)
-                PushEdge(queue, kept, x, l);
+            if (const double l = EdgeLength(c.mKept, x); l < kEdgeShort)
+                PushEdge(queue, c.mKept, x, l);
     }
     return applied;
 }
@@ -1225,10 +1380,10 @@ bool AdsRemesher::TryFlip(std::int64_t A, std::int64_t B, double Gain,
                           std::vector<std::array<std::int64_t, 2>>* pOuter) {
     if (RidgeChain(A, B) >= 0)
         return false;
-    EdgeFaces(A, B, mScratchFaces);
-    if (mScratchFaces.size() != 2)
+    EdgeFaces(A, B, Scratch().mFaces);
+    if (Scratch().mFaces.size() != 2)
         return false;
-    const std::vector<std::int64_t> faces = mScratchFaces;
+    const std::vector<std::int64_t> faces = Scratch().mFaces;
     // f0 = (p, q, c) wound, f1 = (q, p, d): the pair becomes (p, d, c), (d, q, c)
     const AdsTriangle &t0 = Tri(faces[0]), &t1 = Tri(faces[1]);
     std::size_t k0 = 0, k1 = 0;
@@ -1239,8 +1394,8 @@ bool AdsRemesher::TryFlip(std::int64_t A, std::int64_t B, double Gain,
     const std::int64_t c = t0[k0], p = t0[(k0 + 1) % 3], q = t0[(k0 + 2) % 3], d = t1[k1];
     if (c == d || t1[(k1 + 1) % 3] != q)
         return false;
-    EdgeFaces(c, d, mScratchCommon);
-    if (!mScratchCommon.empty())
+    EdgeFaces(c, d, Scratch().mCommon);
+    if (!Scratch().mCommon.empty())
         return false;
     const FaceCorners o0 = Corners(faces[0]), o1 = Corners(faces[1]);
     const double before = std::min(ads_min_angle(o0), ads_min_angle(o1));
@@ -1250,12 +1405,12 @@ bool AdsRemesher::TryFlip(std::int64_t A, std::int64_t B, double Gain,
     const std::int32_t patch = mPatch[static_cast<std::size_t>(faces[0])];
     // each new face lies half on each old one: compare it with both together
     const Vec3 n = detail::vec3_add(n0, n1);
-    mScratchNew.clear();
-    mScratchNew.push_back({{pp, pd, pc}, patch, n});
-    mScratchNew.push_back({{pd, pq, pc}, patch, n});
-    if (LeastAngle(mScratchNew) < before + Gain)
+    Scratch().mNew.clear();
+    Scratch().mNew.push_back({{pp, pd, pc}, patch, n});
+    Scratch().mNew.push_back({{pd, pq, pc}, patch, n});
+    if (LeastAngle(Scratch().mNew) < before + Gain)
         return false;
-    if (const AdsReject why = Check(faces, mScratchNew, before + Gain); why != AdsReject::None) {
+    if (const AdsReject why = Check(faces, Scratch().mNew, before + Gain); why != AdsReject::None) {
         CountReject(why);
         return false;
     }
@@ -1305,11 +1460,14 @@ bool AdsRemesher::OnFeature(std::int64_t V, const Vec3& rP, double Param, Vec3& 
 }
 
 bool AdsRemesher::TryMove(std::int64_t V, const Vec3& rTarget, double Param, double Floor) {
-    MovedFaces(V, -1, rTarget, mScratchNew);
+    MovedFaces(V, -1, rTarget, Scratch().mNew);
     const std::vector<std::int64_t> old = mFacesOf[static_cast<std::size_t>(V)];
-    if (Check(old, mScratchNew, Floor) != AdsReject::None)
+    if (Check(old, Scratch().mNew, Floor) != AdsReject::None)
         return false;
     SetPoint(V, rTarget);
+    if (mFaceGrid)
+        for (const std::int64_t f : old)
+            PlaceFace(f);
     if (Kind(V) == TetVertexKind::Ridge)
         mChainParam[static_cast<std::size_t>(V)] = Param;
     return true;
@@ -1318,57 +1476,96 @@ bool AdsRemesher::TryMove(std::int64_t V, const Vec3& rTarget, double Param, dou
 // Surface vertices go towards the centroid of their star, each face weighted by its
 // area over the squared size (Dunyach et al.), in the tangent plane and back onto
 // their patch; ridge vertices towards the middle of their chain neighbours.
-std::int64_t AdsRemesher::SmoothPass() {
-    std::int64_t moved = 0;
-    std::vector<std::int64_t> ring;
-    const double keep = std::max(kAdsAngleFloor, mrOptions.mMinAngle);
-    for (std::size_t v = 0; v < NumVertices(); ++v) {
-        const std::int64_t vertex = static_cast<std::int64_t>(v);
-        const TetVertexKind kind = Kind(vertex);
-        if (mFrozen[v] || (kind != TetVertexKind::Surface && kind != TetVertexKind::Ridge))
-            continue;
-        const Vec3 p0 = Point(vertex);
-        Vec3 goal = p0, target = p0;
-        double param = mChainParam[v];
-        if (kind == TetVertexKind::Surface) {
-            Vec3 sum{0.0, 0.0, 0.0};
-            double weight = 0.0;
-            for (const std::int64_t f : mFacesOf[v]) {
-                const FaceCorners c = Corners(f);
-                double h = 0.0;
-                for (const std::int64_t x : Tri(f))
-                    h += mSize[static_cast<std::size_t>(x)] / 3.0;
-                const double w = GeometryUtils::TriangleTwiceArea(c[0], c[1], c[2]) / (h * h);
-                sum = detail::vec3_add(
-                    sum, detail::vec3_scale(detail::vec3_add(detail::vec3_add(c[0], c[1]), c[2]),
-                                            w / 3.0));
-                weight += w;
-            }
-            if (!(weight > 0.0))
-                continue;
-            const Vec3 n = VertexNormal(vertex);
-            Vec3 d = detail::vec3_sub(detail::vec3_scale(sum, 1.0 / weight), p0);
-            d = detail::vec3_sub(d, detail::vec3_scale(n, detail::vec3_dot(d, n)));
-            goal = detail::vec3_add(p0, d);
-        } else {
-            const std::int32_t chain = mFeature[v];
-            Ring(vertex, ring);
-            double s = 0.0;
-            int count = 0;
-            for (const std::int64_t x : ring)
-                if (RidgeChain(vertex, x) == chain) {
-                    s += ChainParam(x, chain, param);
-                    ++count;
-                }
-            if (count != 2)
-                continue;
-            param = 0.5 * (param + 0.5 * s);
+bool AdsRemesher::SmoothVertex(std::int64_t V, double Keep) {
+    const auto v = static_cast<std::size_t>(V);
+    const TetVertexKind kind = Kind(V);
+    const Vec3 p0 = Point(V);
+    Vec3 goal = p0, target = p0;
+    double param = mChainParam[v];
+    if (kind == TetVertexKind::Surface) {
+        Vec3 sum{0.0, 0.0, 0.0};
+        double weight = 0.0;
+        for (const std::int64_t f : mFacesOf[v]) {
+            const FaceCorners c = Corners(f);
+            double h = 0.0;
+            for (const std::int64_t x : Tri(f))
+                h += mSize[static_cast<std::size_t>(x)] / 3.0;
+            const double w = GeometryUtils::TriangleTwiceArea(c[0], c[1], c[2]) / (h * h);
+            sum = detail::vec3_add(
+                sum,
+                detail::vec3_scale(detail::vec3_add(detail::vec3_add(c[0], c[1]), c[2]), w / 3.0));
+            weight += w;
         }
-        if (!OnFeature(vertex, goal, param, target) || target == p0)
-            continue;
-        moved += TryMove(vertex, target, param, std::min(StarMinAngle(vertex), keep));
+        if (!(weight > 0.0))
+            return false;
+        const Vec3 n = VertexNormal(V);
+        Vec3 d = detail::vec3_sub(detail::vec3_scale(sum, 1.0 / weight), p0);
+        d = detail::vec3_sub(d, detail::vec3_scale(n, detail::vec3_dot(d, n)));
+        goal = detail::vec3_add(p0, d);
+    } else {
+        const std::int32_t chain = mFeature[v];
+        std::vector<std::int64_t> ring;
+        Ring(V, ring);
+        double s = 0.0;
+        int count = 0;
+        for (const std::int64_t x : ring)
+            if (RidgeChain(V, x) == chain) {
+                s += ChainParam(x, chain, param);
+                ++count;
+            }
+        if (count != 2)
+            return false;
+        param = 0.5 * (param + 0.5 * s);
     }
-    return moved;
+    if (!OnFeature(V, goal, param, target) || target == p0)
+        return false;
+    return TryMove(V, target, param, std::min(StarMinAngle(V), Keep));
+}
+
+// One vertex after the other, in ascending order, each seeing the moves before it.
+// A move looks no further than the neighbours of the neighbours, so the vertices
+// go in rounds, each after the lower ones it can see: the positions are those of
+// the plain loop. With `avoid_intersections` it looks at every face near by.
+std::int64_t AdsRemesher::SmoothPass() {
+    const double keep = std::max(kAdsAngleFloor, mrOptions.mMinAngle);
+    const std::size_t nv = NumVertices();
+    const auto moves = [&](std::size_t I) {
+        const TetVertexKind kind = Kind(static_cast<std::int64_t>(I));
+        return !mFrozen[I] && (kind == TetVertexKind::Surface || kind == TetVertexKind::Ridge);
+    };
+    std::vector<std::int32_t> round(nv, 0);  // 0: does not move
+    std::int32_t rounds = 0;
+    for (std::size_t v = 0; v < nv; ++v) {
+        if (!moves(v))
+            continue;
+        std::int32_t after = mFaceGrid ? rounds : 0;
+        for (const std::int64_t f : mFacesOf[v])
+            for (const std::int64_t x : Tri(f))
+                if (static_cast<std::size_t>(x) != v)
+                    for (const std::int64_t g : mFacesOf[static_cast<std::size_t>(x)])
+                        for (const std::int64_t u : Tri(g))
+                            if (static_cast<std::size_t>(u) < v)
+                                after = std::max(after, round[static_cast<std::size_t>(u)]);
+        round[v] = after + 1;
+        rounds = std::max(rounds, round[v]);
+    }
+    std::vector<std::size_t> start(static_cast<std::size_t>(rounds) + 2, 0);
+    for (const std::int32_t r : round)
+        ++start[static_cast<std::size_t>(r) + 1];
+    std::partial_sum(start.begin(), start.end(), start.begin());
+    std::vector<std::size_t> order(nv), fill(start.begin(), start.end() - 1);
+    for (std::size_t v = 0; v < nv; ++v)
+        order[fill[static_cast<std::size_t>(round[v])]++] = v;
+    std::vector<std::uint8_t> moved(nv, 0);
+    for (std::size_t r = 1; r + 1 < start.size(); ++r)
+        parallel_for(
+            start[r + 1] - start[r],
+            [&](std::size_t i) {
+                const std::size_t v = order[start[r] + i];
+                moved[v] = SmoothVertex(static_cast<std::int64_t>(v), keep) ? 1 : 0;
+            },
+            8);
+    return std::count(moved.begin(), moved.end(), std::uint8_t{1});
 }
 
 // --- the triangles below the least angle ---------------------------------------------------
@@ -1421,8 +1618,8 @@ bool AdsRemesher::ImproveVertex(std::int64_t V) {
                 Vec3 target;
                 if (!OnFeature(V, q, param, target))
                     continue;
-                MovedFaces(V, -1, target, mScratchNew);
-                if (const double angle = LeastAngle(mScratchNew); angle > best) {
+                MovedFaces(V, -1, target, Scratch().mNew);
+                if (const double angle = LeastAngle(Scratch().mNew); angle > best) {
                     best = angle;
                     best_point = target;
                     best_param = param;
@@ -1834,6 +2031,18 @@ void AdsRemesher::Run() {
     mrResult.mAreaBefore = before.mArea;
     Time("setup", t0);
     progress_checkpoint(0.05, "adapt_surface:setup");
+
+    if (mrOptions.mAvoidIntersections) {
+        // cells of the mean target size, bounded so a large face spans few of them
+        double sum = 0.0;
+        for (const double h : mSize)
+            sum += h;
+        mFaceGrid = std::make_unique<detail::SpatialGrid>(
+            std::max(sum / static_cast<double>(mSize.size()), mDiagonal / 64.0));
+        for (std::size_t f = 0; f < mTris.size(); ++f)
+            if (mAlive[f])
+                PlaceFace(static_cast<std::int64_t>(f));
+    }
 
     const int max_it = std::max(1, mrOptions.mMaxIterations);
     for (int it = 0; it < mrOptions.mMaxIterations; ++it) {

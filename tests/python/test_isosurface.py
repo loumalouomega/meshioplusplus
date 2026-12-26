@@ -369,3 +369,14 @@ def test_dual_method_refusals():
         mp.isosurface(grid, "f", 0.0, method="best")
     with pytest.raises((ValueError, KeyError), match="nope"):
         mp.isosurface(grid, "f", 0.0, method="dual", gradient="nope")
+
+
+def test_dual_reports_the_faces_that_cross():
+    pytest.importorskip("meshioplusplus._core")
+    grid = _hexes(12, lambda p: np.linalg.norm(p, axis=1) - 0.6)
+    plain = mp.isosurface(grid, "f", 0.0, method="dual")
+    out, report = mp.isosurface(grid, "f", 0.0, method="dual", return_report=True)
+    assert report == {"num_vertices_pulled": 0, "num_crossing_faces": 0}
+    np.testing.assert_array_equal(out.points, plain.points)
+    _, report = mp.isosurface(grid, "f", 0.0, return_report=True)
+    assert report == {"num_vertices_pulled": 0, "num_crossing_faces": 0}

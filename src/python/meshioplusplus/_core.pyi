@@ -1051,6 +1051,7 @@ def adapt_surface(
     split: bool = True,
     swap: bool = True,
     smooth: bool = True,
+    avoid_intersections: bool = False,
 ) -> dict: ...
 def adapt_volume(mesh: typing.Any, **kwargs) -> dict: ...
 def adcirc_read(
@@ -2438,6 +2439,7 @@ def isosurface(
     record_parent_ids: bool = False,
     method: str = "tetra",
     gradient: str = "",
+    return_report: bool = False,
 ) -> typing.Any: ...
 def laplacian_eigenmodes(
     mesh: typing.Any,
@@ -3364,7 +3366,7 @@ def remesh_volume(
     surface_region: str = "",
     grid_cell_size: typing.SupportsFloat | typing.SupportsIndex = 0.0,
     max_winding_work: typing.SupportsFloat | typing.SupportsIndex = 2000000000.0,
-    method: str = "cut",
+    method: str = "stuffing",
 ) -> dict: ...
 def remove_degenerate_faces(
     mesh: typing.Any,
@@ -3792,6 +3794,8 @@ def tet_to_poly(
     feature_angle: typing.SupportsFloat | typing.SupportsIndex = 1.0,
     point_data_to_cell_data: bool = False,
     record_vertex_ids: bool = False,
+    dual: str = "median",
+    collapse_edges: typing.SupportsFloat | typing.SupportsIndex = 0.0,
 ) -> dict: ...
 def tetgen_read(arg0: str) -> typing.Any: ...
 def tetgen_write(arg0: str, arg1: typing.Any) -> None: ...
@@ -3817,6 +3821,7 @@ def tetrahedralize(
     face_array: str = "cad:face",
     post_optimize: bool = False,
     strict_boundary: bool = False,
+    resolve_intersections: bool = False,
 ) -> dict: ...
 def tetrahedralize_backends() -> list[str]:
     """

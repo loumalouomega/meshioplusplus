@@ -131,6 +131,7 @@ def test_cli(tmp_path, capsys):
         {"Op": "AdaptSurface", "Hmax": 0.3},
         {"Op": "AdaptSurface", "Hausd": 0.01, "HausdRelative": True, "Sizing": "input"},
         {"Op": "AdaptSurface", "Hmax": 0.4, "PreserveFeatures": False, "MinAngle": 20},
+        {"Op": "AdaptSurface", "Hmax": 0.3, "AvoidIntersections": True},
     ],
 )
 def test_pipeline_step_in_both_engines(tmp_path, step):
@@ -150,3 +151,24 @@ def test_pipeline_step_in_both_engines(tmp_path, step):
     np.testing.assert_array_equal(a.points, b.points)
     np.testing.assert_array_equal(a.cells[0].data, b.cells[0].data)
     assert rep_py["steps"][0] == rep_cpp["steps"][0]
+
+
+def test_sheets_closer_than_the_bound_stay_apart():
+    points, tris = [], []
+    for sheet, n in enumerate((24, 31)):
+        g = np.linspace(0.0, 1.0, n + 1)
+        x, y = (c.ravel() for c in np.meshgrid(g, g))
+        a = (np.arange(n)[:, None] * (n + 1) + np.arange(n)).ravel()
+        a += sum(len(p) for p in points)
+        tris += [np.c_[a, a + 1, a + n + 2], np.c_[a, a + n + 2, a + n + 1]]
+        z = 0.05 * np.sin(9.0 * x) * np.cos(8.0 * y) + 0.02 * sheet
+        points.append(np.c_[x, y, z])
+    mesh = mp.Mesh(np.vstack(points), [("triangle", np.vstack(tris))])
+    out, report = mp.adapt_surface(mesh, hausd=0.06, return_report=True)
+    assert report["num_rejected_by_intersection"] == 0
+    assert not mp.find_intersections(out, return_report=True)[1]["clean"]
+    out, report = mp.adapt_surface(
+        mesh, hausd=0.06, avoid_intersections=True, return_report=True
+    )
+    assert report["num_rejected_by_intersection"] > 0
+    assert mp.find_intersections(out, return_report=True)[1]["clean"]

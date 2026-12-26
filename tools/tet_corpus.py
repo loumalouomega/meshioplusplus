@@ -206,7 +206,7 @@ def _skin_points(mesh):
     return len(np.unique(faces[~inner]))
 
 
-def measure_one(path, backend, max_cells):
+def measure_one(path, backend, max_cells, resolve=False):
     """Read and tetrahedralize one model; runs in its own process."""
     import numpy as np
 
@@ -224,7 +224,11 @@ def measure_one(path, backend, max_cells):
     t0 = time.perf_counter()
     try:
         mesh, report = mio.tetrahedralize(
-            surface, backend=backend, max_cells=max_cells, return_report=True
+            surface,
+            backend=backend,
+            max_cells=max_cells,
+            resolve_intersections=resolve,
+            return_report=True,
         )
     except ValueError as exc:  # the surface is refused by name
         out.update(status="refused", error=str(exc)[:500])
@@ -242,6 +246,10 @@ def measure_one(path, backend, max_cells):
         "min_dihedral_deg",
         "max_dihedral_deg",
         "backend",
+        "num_flat_tetrahedra",
+        "num_forced_flat_tetrahedra",
+        "surface_changed",
+        "surface_deviation",
     ):
         out[key] = report[key]
     least = np.concatenate(
@@ -306,7 +314,7 @@ def run(args):
             str(path),
             args.backend,
             str(args.max_cells),
-        ]
+        ] + (["resolve"] if args.resolve_intersections else [])
         t0 = time.perf_counter()
         try:
             proc = _run(cmd, args.timeout)
@@ -336,6 +344,7 @@ def run(args):
         "settings": {
             "backend": args.backend,
             "max_cells": args.max_cells,
+            "resolve_intersections": args.resolve_intersections,
             "timeout_s": args.timeout,
         },
         "models": results,
@@ -417,6 +426,20 @@ def render(doc):
                 f"{sum(r['num_skin_points_added'] for r in ok):,} net, in "
                 f"{sum(1 for r in ok if r['num_skin_points_added'])} models |",
             ]
+        if all("num_flat_tetrahedra" in r for r in ok):
+            flat, forced = (
+                [r for r in ok if r[k] > 0]
+                for k in ("num_flat_tetrahedra", "num_forced_flat_tetrahedra")
+            )
+            loose = [
+                r
+                for r in ok
+                if r["num_flat_tetrahedra"] > r["num_forced_flat_tetrahedra"]
+            ]
+            lines += [
+                f"| models with flat tetrahedra | {len(flat)}, forced by the "
+                f"surface in {len(forced)}, others in {len(loose)} |",
+            ]
     by = {}
     for r in rows:
         by[r["status"]] = by.get(r["status"], 0) + 1
@@ -475,12 +498,17 @@ def main(argv=None):
         help="the JSON list of models known to crash or hang (default: %(default)s)",
     )
     p.add_argument("--models", help="a comma-separated subset of ids")
+    p.add_argument(
+        "--resolve-intersections",
+        action="store_true",
+        help="resolve a surface that crosses itself before meshing it",
+    )
     p = sub.add_parser("summary", help="a Markdown summary of a run")
     p.add_argument("results")
     if argv is None:
         argv = sys.argv[1:]
     if argv and argv[0] == "_one":
-        row = measure_one(argv[1], argv[2], int(argv[3]))
+        row = measure_one(argv[1], argv[2], int(argv[3]), argv[4:5] == ["resolve"])
         print(json.dumps(finite(row), allow_nan=False, default=float))
         return 0
     args = parser.parse_args(argv)

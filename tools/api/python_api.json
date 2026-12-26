@@ -2569,6 +2569,11 @@
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "return_report"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "avoid_intersections"
      }
     ]
    }
@@ -8011,6 +8016,11 @@
       "default": "None",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "gradient"
+     },
+     {
+      "default": "False",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "return_report"
      }
     ]
    }
@@ -10943,7 +10953,7 @@
       "name": "return_report"
      },
      {
-      "default": "'cut'",
+      "default": "'stuffing'",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "method"
      }
@@ -13175,6 +13185,16 @@
       "default": "False",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "return_report"
+     },
+     {
+      "default": "'median'",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "dual"
+     },
+     {
+      "default": "0.0",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "collapse_edges"
      }
     ]
    }
@@ -13271,6 +13291,11 @@
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "strict_boundary"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "resolve_intersections"
      },
      {
       "default": "False",

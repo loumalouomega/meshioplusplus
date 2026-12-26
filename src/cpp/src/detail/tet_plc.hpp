@@ -254,6 +254,9 @@ private:
     mutable std::vector<std::uint32_t> mStarStamp;
     mutable std::uint32_t mStarRound = 0;
     mutable std::array<std::vector<Cell>, 2> mStarGrown;
+    mutable std::uint32_t mFacetRound = 0;  // `FindFacet`'s, one stamp a corner
+    mutable std::array<std::vector<std::uint32_t>, 3> mFacetStamp;
+    mutable std::array<std::vector<Cell>, 3> mFacetGrown;
     Cell mLast = 0;
 
     static std::size_t Slot(Cell C, int K) {
@@ -315,7 +318,8 @@ private:
     std::vector<std::int32_t> mStuck;
     std::vector<std::int32_t> mOutOfReach;  // triangles whose hole could not be filled
     static constexpr std::int64_t kMaxAttempts = 8;
-    static constexpr std::size_t kMaxTrianglePoints = 1000;
+    static constexpr std::size_t kMaxTrianglePoints = 200;
+    static constexpr std::size_t kMaxPointsAfter = 20;  // once one is out of reach
     void ReadTriangles(const std::vector<std::array<std::int64_t, 3>>& rTriangles);
     void RecoverEdges();
     static constexpr int kMaxDepth = 2;

@@ -61,6 +61,10 @@ export interface TetToPolyOptions {
   featureAngle?: number;
   pointDataToCellData?: boolean;
   recordVertexIds?: boolean;
+  /** `'median'` (default) or `'voronoi'`: Voronoi cells clipped by the skin. */
+  dual?: 'median' | 'voronoi';
+  /** `'voronoi'` only: collapse edges shorter than this share of the median edge. */
+  collapseEdges?: number;
 }
 
 /** `resampleSequence`'s options: the settings document's `Resample` object. */
@@ -1067,6 +1071,8 @@ export interface TetrahedralizeOptions {
   postOptimize?: boolean;
   /** Refuse a result whose boundary triangles had to be divided (default false). */
   strictBoundary?: boolean;
+  /** Mend a surface that crosses itself first, rather than refuse it (default false). */
+  resolveIntersections?: boolean;
 }
 
 /** What `tetrahedralize` returns. */
@@ -1084,6 +1090,13 @@ export interface TetrahedralizeResult {
   boundaryPreserved: boolean;
   /** Points the mesher had to add on the boundary. */
   numBoundaryPointsAdded: number;
+  /** Whether `resolveIntersections` changed the surface. */
+  surfaceChanged: boolean;
+  numIntersectionsResolved: number;
+  surfaceDeviation: number;
+  /** Tetrahedra with a dihedral angle under 1 degree, and those the surface forces. */
+  numFlatTetrahedra: number;
+  numForcedFlatTetrahedra: number;
   /** Whether boundary triangles were divided (their union is unchanged). */
   boundarySubdivided: boolean;
   hausdorffToSurface: number;
@@ -4415,12 +4428,12 @@ export interface MeshioPlusPlusModule {
    * dropped, `field_data` carried.
    *
    * Exactly one of `resolution`/`cellSize` must be given, sizing a body-
-   * centered cubic (BCC) lattice. `method` `'cut'` (the default) warps the
-   * lattice and cuts it, where `warpFraction` trades a chance of non-manifold
-   * boundary edges (`numNonManifoldEdges`) for better boundary tetrahedra;
-   * `'stuffing'` fills the cut cells from the paper's stencils, so every
-   * dihedral angle lies between 10.7 and 164.8 degrees and the boundary is
-   * closed and manifold. See doc/remesh_volume.md.
+   * centered cubic (BCC) lattice. `method` `'stuffing'` (the default) fills
+   * the cut cells from the paper's stencils, so every dihedral angle lies
+   * between 10.7 and 164.8 degrees and the boundary is closed and manifold;
+   * `'cut'` (the default before v24.0.0) warps the lattice and cuts it, where
+   * `warpFraction` trades a chance of non-manifold boundary edges
+   * (`numNonManifoldEdges`) for better boundary tetrahedra. See doc/remesh_volume.md.
    * @throws {Error} when neither or both of `resolution`/`cellSize` are
    *   set, on a non-positive resolution/cell size, on a negative
    *   `warpFraction`, when the root lattice would exceed `maxCells`, when
@@ -5550,6 +5563,8 @@ export interface MeshioPlusPlusModule {
       split?: boolean;
       swap?: boolean;
       smooth?: boolean;
+      /** Refuse edits whose triangles would meet others (default false). */
+      avoidIntersections?: boolean;
     },
   ): {
     mesh: Mesh;
@@ -5568,6 +5583,7 @@ export interface MeshioPlusPlusModule {
     numRejectedByClass: number;
     numRejectedByHausdorff: number;
     numRejectedByNormal: number;
+    numRejectedByIntersection: number;
     minAngleBefore: number;
     minAngleAfter: number;
     maxAngleBefore: number;
@@ -6385,6 +6401,10 @@ export interface MeshioPlusPlusModule {
     numNewPoints: number;
     numBoundaryFaces: number;
     numSplitVertices: number;
+    numParts: number;
+    numNonConvex: number;
+    numCollapsedEdges: number;
+    maxTiltDeg: number;
   };
 
   /**

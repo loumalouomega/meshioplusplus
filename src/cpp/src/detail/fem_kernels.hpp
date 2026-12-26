@@ -181,7 +181,7 @@ inline bool tet_dihedral_cosines(const Vec3& rA, const Vec3& rB, const Vec3& rC,
  * whatever its orientation; 0 for a degenerate one.
  *
  * The angle through each edge is the one between the normals of the two faces
- * through it. A cosine more than 1e-12 below the largest one already evaluated
+ * through it. A cosine more than 1e-12 below the largest one
  * cannot give the least angle (acos is decreasing with slope at least 1 and
  * accurate to an ulp or so), so its acos is skipped: the result is bit for bit
  * what evaluating all six gives (roadmap 5.5.2). Moved verbatim from
@@ -193,13 +193,14 @@ inline double tet_min_dihedral(const Vec3& rA, const Vec3& rB, const Vec3& rC, c
     if (!tet_dihedral_cosines(rA, rB, rC, rD, cs))
         return 0.0;
     double least = 180.0;
-    double c_most = -2.0;  // the largest cosine whose acos was evaluated
-    for (const double c : cs) {
-        if (!(c > c_most - kTetAcosSkip))
-            continue;
-        least = std::min(least, std::acos(c) * kTetRadToDeg);
-        c_most = std::max(c_most, c);
-    }
+    // The largest cosine first, so that mostly one acos is evaluated.
+    double c_most = -2.0;
+    for (const double c : cs)
+        if (c > c_most)
+            c_most = c;
+    for (const double c : cs)
+        if (c > c_most - kTetAcosSkip)
+            least = std::min(least, std::acos(c) * kTetRadToDeg);
     return least;
 }
 

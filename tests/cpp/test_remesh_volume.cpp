@@ -130,8 +130,8 @@ Mesh box_volume(double Half) {
         {-Half, -Half, -Half}, {Half, -Half, -Half}, {Half, Half, -Half}, {-Half, Half, -Half},
         {-Half, -Half, Half},  {Half, -Half, Half},  {Half, Half, Half},  {-Half, Half, Half},
     };
-    const std::vector<std::vector<std::int64_t>> tets = {
-        {0, 1, 2, 6}, {0, 2, 3, 6}, {0, 3, 7, 6}, {0, 7, 4, 6}, {0, 4, 5, 6}, {0, 5, 1, 6}};
+    const std::vector<std::vector<std::int64_t>> tets = {{0, 1, 2, 6}, {0, 2, 3, 6}, {0, 3, 7, 6},
+                                                         {0, 7, 4, 6}, {0, 4, 5, 6}, {0, 5, 1, 6}};
     return mt::make_mesh(pts, "tetra", tets);
 }
 
@@ -200,11 +200,6 @@ TEST(RemeshVolume, UncutLatticeHasFixedDihedralAnglesAndConservesVolume) {
 }
 
 // --- cut, watertightness and volume, through real geometry ------------------
-
-
-
-
-
 
 TEST(RemeshVolume, AWarplessCutIsExactlyWatertightAndPositivelyOriented) {
     // mWarpFraction = 0 disables the one step (reusing a warped vertex's own
@@ -306,13 +301,13 @@ TEST(RemeshVolume, WarpingImprovesTheWorstDihedralAngleOverAnUnwarpedCut) {
     // A worst-case dihedral comparison: warping should not make the very
     // worst angle in the mesh worse, and in practice measurably improves it
     // (an unwarped cut can leave arbitrarily thin slivers near the boundary).
-    EXPECT_GE(summary_min(qw, "quality:min_dihedral"), summary_min(qu, "quality:min_dihedral") - 1e-9);
-    EXPECT_LE(summary_max(qw, "quality:max_dihedral"), summary_max(qu, "quality:max_dihedral") + 1e-9);
+    EXPECT_GE(summary_min(qw, "quality:min_dihedral"),
+              summary_min(qu, "quality:min_dihedral") - 1e-9);
+    EXPECT_LE(summary_max(qw, "quality:max_dihedral"),
+              summary_max(qu, "quality:max_dihedral") + 1e-9);
 }
 
 // --- scope --------------------------------------------------------------
-
-
 
 TEST(RemeshVolume, AcceptsAVolumeMeshByExtractingItsBoundary) {
     const Mesh vol = box_volume(1.0);
@@ -374,19 +369,63 @@ TEST(RemeshVolume, AWarpFractionNeedsTheCut) {
     } catch (const std::invalid_argument& rE) {
         EXPECT_NE(std::string(rE.what()).find("method=\"cut\""), std::string::npos) << rE.what();
     }
-    EXPECT_GT(remesh_volume(box_surface(1.0), o).mNumTets, 0);
+    EXPECT_THROW((void)remesh_volume(box_surface(1.0), o), std::invalid_argument);
+    EXPECT_GT(remesh_volume(box_surface(1.0), o, RemeshVolumeMethod::Cut).mNumTets, 0);
 }
 
-// Released behaviour: a call that names no method gets the cut.
-TEST(RemeshVolume, TheDefaultMethodIsTheCut) {
+// Since v24.0.0 a call that names no method gets the stuffing.
+TEST(RemeshVolume, TheDefaultMethodIsTheStuffing) {
     RemeshVolumeOptions o = no_check({});
     o.mCellSize = 0.4;
     const RemeshVolumeResult def = remesh_volume(box_surface(1.0), o);
     const RemeshVolumeResult cut = remesh_volume(box_surface(1.0), o, RemeshVolumeMethod::Cut);
     const RemeshVolumeResult stuffed =
         remesh_volume(box_surface(1.0), o, RemeshVolumeMethod::Stuffing);
-    EXPECT_EQ(def.mNumTets, cut.mNumTets);
-    EXPECT_NE(def.mNumTets, stuffed.mNumTets);
+    EXPECT_EQ(def.mNumTets, stuffed.mNumTets);
+    EXPECT_NE(def.mNumTets, cut.mNumTets);
+}
+
+// A box inside a box, both facing outwards: the inner one bounds nothing. Facing
+// inwards it is a cavity.
+TEST(RemeshVolume, AShellInsideTheSolidIsLeftOut) {
+    const auto shells = [](bool Cavity) {
+        const Mesh outer = box_surface(1.0), inner = box_surface(0.4);
+        std::vector<std::vector<double>> pts;
+        std::vector<std::vector<std::int64_t>> tris;
+        const Mesh* both[2] = {&outer, &inner};
+        for (int m = 0; m < 2; ++m) {
+            const auto base = static_cast<std::int64_t>(pts.size());
+            const double shift = m == 0 ? 0.0 : 0.3;
+            const double* p = both[m]->Points().As<double>();
+            for (std::size_t i = 0; i < both[m]->NumPoints(); ++i)
+                pts.push_back({p[3 * i] + shift, p[3 * i + 1] + shift, p[3 * i + 2] + shift});
+            for (const auto cb : both[m]->CellRange())
+                for (std::size_t c = 0; c < cb.NumCells(); ++c) {
+                    std::vector<std::int64_t> t;
+                    for (std::size_t k = 0; k < 3; ++k)
+                        t.push_back(base + meshioplusplus::detail::read_int(cb.Conn(), 3 * c + k));
+                    if (m == 1 && Cavity)
+                        std::swap(t[1], t[2]);
+                    tris.push_back(t);
+                }
+        }
+        return mt::make_mesh(pts, "triangle", tris);
+    };
+    RemeshVolumeOptions o = no_check({});
+    o.mCellSize = 0.08;
+    for (const auto method : {RemeshVolumeMethod::Cut, RemeshVolumeMethod::Stuffing}) {
+        const RemeshVolumeResult alone = remesh_volume(box_surface(1.0), o, method);
+        const RemeshVolumeResult buried = remesh_volume(shells(false), o, method);
+        EXPECT_EQ(buried.mNumTets, alone.mNumTets);
+        EXPECT_DOUBLE_EQ(compute_stats(buried.mMesh).mSignedVolume,
+                         compute_stats(alone.mMesh).mSignedVolume);
+        ASSERT_FALSE(buried.mWarnings.empty());
+        EXPECT_NE(buried.mWarnings.front().find("bound nothing"), std::string::npos);
+        const RemeshVolumeResult cavity = remesh_volume(shells(true), o, method);
+        EXPECT_NEAR(
+            compute_stats(alone.mMesh).mSignedVolume - compute_stats(cavity.mMesh).mSignedVolume,
+            0.512, 0.05);
+    }
 }
 
 TEST(RemeshVolume, MethodNames) {

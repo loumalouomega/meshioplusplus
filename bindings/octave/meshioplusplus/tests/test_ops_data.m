@@ -525,12 +525,11 @@ function t_remesh_volume()
     assert(r.input_quality.watertight);
 
     res = mio.remesh_volume(cube, 'resolution', [3 3 3], 'warp_fraction', 0, ...
-        'watertight_check', 'off');
+        'method', 'cut', 'watertight_check', 'off');
     assert(res.num_tets > 0);
     expect_equal(res.num_vertices_warped, 0);
 
-    s = mio.remesh_volume(cube, 'cell_size', 0.4, 'method', 'stuffing', ...
-        'watertight_check', 'off');
+    s = mio.remesh_volume(cube, 'cell_size', 0.4, 'watertight_check', 'off');
     expect_equal(s.num_non_manifold_edges, 0);
     assert(s.min_dihedral > 10.7);
 

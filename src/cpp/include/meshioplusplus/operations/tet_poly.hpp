@@ -48,6 +48,16 @@
  * With the default `mFeatureAngleDeg = 1` every boundary face is planar, and
  * the dual's total volume equals the tetrahedral mesh's up to rounding.
  *
+ * ### The Voronoi dual (`TetToPolyDual::Voronoi`)
+ *
+ * Each vertex's Voronoi cell among all vertices, cut off at the skin and at the
+ * interfaces between the blocks. The faces between two cells are planar and
+ * orthogonal to the line between their vertices, which a two-point flux needs.
+ * The tetrahedra need not be Delaunay: only their vertices and their skin
+ * count. A cell the skin cuts in several parts gives one cell per part, and a
+ * concave skin can leave a cell that is not convex; both are counted. The new
+ * points are the corners of the cells; everything else is as below.
+ *
  * #### Output structure
  *
  * - Points: the input points keep their indices (an interior vertex is left
@@ -85,6 +95,7 @@
 
 // System includes
 #include <cstdint>
+#include <string>
 #include <vector>
 
 // Project includes
@@ -93,6 +104,12 @@
 #include "meshioplusplus/ndarray.hpp"
 
 namespace meshioplusplus {
+
+/// Which dual `tet_to_poly` builds.
+enum class TetToPolyDual : std::int32_t {
+    Median = 0,   ///< through the centroids of the faces and tetrahedra (the default)
+    Voronoi = 1,  ///< the vertices' Voronoi cells, clipped by the skin and the interfaces
+};
 
 /// Options for `tet_to_poly`.
 struct TetToPolyOptions {
@@ -107,6 +124,11 @@ struct TetToPolyOptions {
     /// Attach an Int64 `dual:vertex` `cell_data` array: the input vertex each
     /// output cell was built around.
     bool mRecordVertexIds = false;
+    /// Which dual.
+    TetToPolyDual mDual = TetToPolyDual::Median;
+    /// `Voronoi` only: collapse the edges shorter than this share of the
+    /// tetrahedra's median edge; in `[0, 0.5]`, 0 (the default) for none.
+    double mCollapseEdges = 0.0;
 };
 
 /// The result of `tet_to_poly`.
@@ -123,14 +145,32 @@ struct TetToPolyResult {
     /// Vertices that yielded more than one dual cell (block interfaces and
     /// pinched vertices).
     std::int64_t mNumSplitVertices = 0;
+    // The rest is about `TetToPolyDual::Voronoi` and zero for the median dual.
+    /// Cells beyond the first of one vertex in one block: pieces the skin cuts
+    /// a Voronoi cell into.
+    std::int64_t mNumParts = 0;
+    /// Cells the skin leaves with a re-entrant corner.
+    std::int64_t mNumNonConvex = 0;
+    /// Edges `mCollapseEdges` collapsed.
+    std::int64_t mNumCollapsedEdges = 0;
+    /// The largest angle, in degrees, between the normal of a face between two
+    /// cells and the line of their vertices: rounding, unless edges collapsed.
+    double mMaxTiltDeg = 0.0;
 };
+
+/**
+ * @brief Parse a `TetToPolyDual` from `"median"` or `"voronoi"`.
+ * @throws std::invalid_argument naming the accepted values.
+ */
+MESHIOPLUSPLUS_API TetToPolyDual tet_to_poly_dual_from_name(const std::string& rName);
 
 /**
  * @brief Build the median dual of a tetrahedral mesh: one polyhedron per vertex.
  * @param rMesh the tetrahedral mesh (never modified).
  * @param rOptions the feature angle and data options.
  * @return the dual mesh, the per-cell source vertex and the counts.
- * @throws std::invalid_argument when a volume block is not linear `tetra`, the
+ * @throws std::invalid_argument for the Voronoi dual when two vertices coincide
+ *         or the tetrahedra overlap, and for either when a volume block is not linear `tetra`, the
  *         mesh has no tetrahedra, its points are not 3D, a face is shared by
  *         three or more tetrahedra, or the feature angle is out of range.
  */

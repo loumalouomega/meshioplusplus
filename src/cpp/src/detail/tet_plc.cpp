@@ -26,6 +26,7 @@
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -661,16 +662,48 @@ bool TetPlc::HasEdge(Vertex A, Vertex B) const {
 }
 
 std::int32_t TetPlc::FindFacet(const Tri& rT) const {
-    for (const Cell c : Star(rT[0])) {
-        if (SlotOf(c, rT[1]) < 0 || SlotOf(c, rT[2]) < 0)
-            continue;
+    // As in `HasEdge`, the smallest of the three stars decides. Which of the two
+    // cells on the facet it is does not matter to any caller.
+    const auto on_it = [&](Cell C) {
+        std::int32_t at = kNone;
         for (int k = 0; k < 4; ++k) {
-            const Vertex v = V(c)[static_cast<std::size_t>(k)];
-            if (v != rT[0] && v != rT[1] && v != rT[2])
-                return static_cast<std::int32_t>(Slot(c, k));
+            const Vertex v = V(C)[static_cast<std::size_t>(k)];
+            if (v == rT[0] || v == rT[1] || v == rT[2])
+                continue;
+            if (at != kNone)
+                return kNone;
+            at = static_cast<std::int32_t>(Slot(C, k));
         }
+        return at;
+    };
+    std::array<std::size_t, 3> at{0, 0, 0};
+    ++mFacetRound;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const Cell c = mVertexCell[static_cast<std::size_t>(rT[i])];
+        if (const std::int32_t found = on_it(c); found != kNone)
+            return found;
+        mFacetGrown[i].assign(1, c);
+        mFacetStamp[i].resize(mCells.size(), 0);
+        mFacetStamp[i][static_cast<std::size_t>(c)] = mFacetRound;
     }
-    return kNone;
+    while (true)
+        for (std::size_t i = 0; i < 3; ++i) {
+            if (at[i] == mFacetGrown[i].size())
+                return kNone;
+            const Cell c = mFacetGrown[i][at[i]++];
+            for (int k = 0; k < 4; ++k) {
+                const std::int32_t across = mLinks[Slot(c, k)];
+                if (V(c)[static_cast<std::size_t>(k)] == rT[i] || across == kNone)
+                    continue;
+                std::uint32_t& r_stamp = mFacetStamp[i][static_cast<std::size_t>(across / 4)];
+                if (r_stamp == mFacetRound)
+                    continue;
+                if (const std::int32_t found = on_it(across / 4); found != kNone)
+                    return found;
+                r_stamp = mFacetRound;
+                mFacetGrown[i].push_back(across / 4);
+            }
+        }
 }
 
 void TetPlc::AroundEdge(Cell C, Vertex A, Vertex B, std::vector<Cell>& rOut) const {
@@ -1806,8 +1839,18 @@ bool TetPlc::Pierces(Vertex P, Vertex Q, const Tri& rT) const {
 }
 
 void TetPlc::RecoverTriangle(std::int32_t T) {
-    if (!RecoverOnce(T).empty() && !RecoverByPoints(T))
-        mOutOfReach.push_back(T);
+    if (RecoverOnce(T).empty())
+        return;
+    // A triangle that does not get there has left hundreds of points behind,
+    // which put those after it out of reach too: back to before it.
+    std::optional<TetPlc> before;
+    if (mFlips)
+        before = *this;
+    if (RecoverByPoints(T))
+        return;
+    if (before)
+        *this = std::move(*before);
+    mOutOfReach.push_back(T);
 }
 
 void TetPlc::AddWall(std::int32_t At, std::int32_t T) {
@@ -1834,6 +1877,14 @@ bool TetPlc::RecoverByPoints(std::int32_t T) {
     const std::size_t corners = on.size();
     mSpare = true;
     std::vector<Cell> ring;
+    // No point moves here, so what crosses the triangle is found out once.
+    std::unordered_map<std::uint64_t, bool> known;
+    const auto pierces = [&](Vertex P, Vertex Q) {
+        const auto [it, fresh] = known.try_emplace(EdgeKey(P, Q), false);
+        if (fresh)
+            it->second = Pierces(P, Q, t);
+        return it->second;
+    };
     // A crossing edge is opposite one of the points on the triangle in a cell.
     for (std::size_t i = 0; i < on.size(); ++i)
         for (bool found = true; found;) {
@@ -1844,7 +1895,7 @@ bool TetPlc::RecoverByPoints(std::int32_t T) {
                 for (const auto& r_e : kPlcEdge) {
                     const Vertex p = V(c)[static_cast<std::size_t>(r_e[0])];
                     const Vertex q = V(c)[static_cast<std::size_t>(r_e[1])];
-                    if (!Pierces(p, q, t))
+                    if (!pierces(p, q))
                         continue;
                     if (const auto it = mSegmentOf.find(EdgeKey(p, q)); it != mSegmentOf.end())
                         plc_refuse(
@@ -1880,7 +1931,8 @@ bool TetPlc::RecoverByPoints(std::int32_t T) {
                     ++mCounts.mTrianglePoints;
                     // Through needles side by side there is no end to it: halving
                     // the triangle's longest edge does better.
-                    if (on.size() - corners > kMaxTrianglePoints)
+                    if (on.size() - corners >
+                        (mOutOfReach.empty() ? kMaxTrianglePoints : kMaxPointsAfter))
                         return false;
                     break;
                 }

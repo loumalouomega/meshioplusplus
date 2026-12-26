@@ -470,7 +470,7 @@ module meshioplusplus
         integer(c_int32_t) :: split = 1
         integer(c_int32_t) :: swap = 1
         integer(c_int32_t) :: smooth = 1
-        integer(c_int32_t) :: reserved32 = 0
+        integer(c_int32_t) :: avoid_intersections = 0
         integer(c_int64_t) :: reserved(8) = 0
     end type
 
@@ -512,7 +512,8 @@ module meshioplusplus
         real(c_double) :: hausd = 0.0_c_double
         real(c_double) :: area_before = 0.0_c_double
         real(c_double) :: area_after = 0.0_c_double
-        integer(c_int64_t) :: reserved(9) = 0
+        integer(c_int64_t) :: num_rejected_by_intersection = 0
+        integer(c_int64_t) :: reserved(8) = 0
     end type
 
     !> Interop mirror of C `mio_delaunay_2d_opts` (ABI 51, 72 bytes).
@@ -1474,7 +1475,10 @@ module meshioplusplus
         integer(c_int32_t) :: post_optimize = 0
         !> Non-zero: refuse a result whose boundary triangles were divided (was reserved).
         integer(c_int32_t) :: strict_boundary = 0
-        integer(c_int64_t) :: reserved(2) = 0
+        !> Non-zero: mend a surface that crosses itself first (was reserved).
+        integer(c_int32_t) :: resolve_intersections = 0
+        integer(c_int32_t) :: reserved_i32 = 0
+        integer(c_int64_t) :: reserved(1) = 0
     end type
 
     !> `mio_tetrahedralize_report` (128 bytes): what `mio_tetrahedralize` did.
@@ -1497,8 +1501,13 @@ module meshioplusplus
         !> ABI 51: points added on the surface, and whether triangles were divided there.
         integer(c_int64_t) :: num_boundary_points_added = 0
         integer(c_int32_t) :: boundary_subdivided = 0
-        integer(c_int32_t) :: reserved32 = 0
-        integer(c_int64_t) :: reserved(3) = 0
+        !> ABI 52: the pairs of triangles `resolve_intersections` mended, how far the
+        !> surface meshed is from the one given, and the tetrahedra with a dihedral
+        !> angle under 1 degree, with those of them that the surface forces.
+        integer(c_int32_t) :: num_intersections_resolved = 0
+        real(c_double) :: surface_deviation = 0.0_c_double
+        integer(c_int64_t) :: num_flat_tetrahedra = 0
+        integer(c_int64_t) :: num_forced_flat_tetrahedra = 0
     end type
 
     !> Interop mirror of C `mio_remesh_quads_opts` (80 bytes; roadmap 7.7.3).
@@ -1913,7 +1922,10 @@ module meshioplusplus
         real(c_double) :: feature_angle = 1.0_c_double
         integer(c_int32_t) :: point_data_to_cell_data = 0
         integer(c_int32_t) :: record_vertex_ids = 0
-        integer(c_int64_t) :: reserved(6) = 0
+        real(c_double) :: collapse_edges = 0.0_c_double
+        integer(c_int32_t) :: dual = 0
+        integer(c_int32_t) :: reserved_i32 = 0
+        integer(c_int64_t) :: reserved(4) = 0
     end type
 
     !> Interop mirror of C `mio_resample_opts` (v16.25.0).
@@ -6095,6 +6107,16 @@ module meshioplusplus
             type(c_ptr), value :: r
             integer(c_int64_t), intent(out) :: num_new_points, num_boundary_faces, &
                                                num_split_vertices
+            integer(c_int) :: s
+        end function
+
+        function c_mio_tet_to_poly_result_voronoi(r, num_parts, num_non_convex, &
+                                                  num_collapsed_edges, max_tilt_deg) &
+                bind(c, name="mio_tet_to_poly_result_voronoi") result(s)
+            import :: c_ptr, c_int, c_int64_t, c_double
+            type(c_ptr), value :: r
+            integer(c_int64_t), intent(out) :: num_parts, num_non_convex, num_collapsed_edges
+            real(c_double), intent(out) :: max_tilt_deg
             integer(c_int) :: s
         end function
 
@@ -10629,7 +10651,7 @@ contains
                                 sizing, min_angle, feature_angle, corner_angle, &
                                 max_normal_deviation, preserve_boundary, preserve_features, &
                                 max_iterations, collapse, split, swap, smooth, report, stat, &
-                                errmsg) result(out)
+                                errmsg, avoid_intersections) result(out)
         class(mio_mesh), intent(in) :: self
         real(real64), intent(in), optional :: hmin, hmax, hgrad, hausd, min_angle
         real(real64), intent(in), optional :: feature_angle, corner_angle, max_normal_deviation
@@ -10640,6 +10662,7 @@ contains
         type(mio_adapt_surface_report_t), intent(out), optional :: report
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
+        logical, intent(in), optional :: avoid_intersections
         type(mio_mesh) :: out
         type(mio_adapt_surface_opts_t) :: opts
         type(mio_adapt_surface_report_t) :: rep
@@ -10672,6 +10695,8 @@ contains
             opts%swap = merge(1_c_int32_t, 0_c_int32_t, swap)
         if (present(smooth)) &
             opts%smooth = merge(1_c_int32_t, 0_c_int32_t, smooth)
+        if (present(avoid_intersections)) &
+            opts%avoid_intersections = merge(1_c_int32_t, 0_c_int32_t, avoid_intersections)
         if (present(max_iterations)) opts%max_iterations = int(max_iterations, c_int32_t)
         if (present(size_array)) then
             sname = c_str(size_array)
@@ -15840,9 +15865,10 @@ contains
     !> (default 0.35) trades a small, measured chance of non-manifold
     !> boundary edges (reported in `num_non_manifold_edges`) for
     !> substantially better boundary tet quality; 0 disables warping.
-    !> `method='stuffing'` (the default is 'cut') fills the lattice from the
-    !> stencils of Labelle and Shewchuk instead: dihedral angles between 10.7
-    !> and 164.8 degrees and a manifold boundary, without a `warp_fraction`.
+    !> `method='stuffing'` (the default) fills the lattice from the
+    !> stencils of Labelle and Shewchuk: dihedral angles between 10.7
+    !> and 164.8 degrees and a manifold boundary, without a `warp_fraction`,
+    !> which needs `method='cut'` (the default before v24.0.0).
     !> See doc/remesh_volume.md for both.
     function mesh_remesh_volume(self, resolution, cell_size, bounds, padding, &
                                 padding_relative, max_cells, max_tets, warp_fraction, sign, &
@@ -15890,7 +15916,8 @@ contains
         if (present(warp_fraction)) opts%warp_fraction = real(warp_fraction, c_double)
         if (present(method)) then
             select case (trim(method))
-            case ('', 'cut'); opts%method = 0
+            case (''); continue
+            case ('cut'); opts%method = 0
             case ('stuffing'); opts%method = 1
             case default
                 call handle_failure('remesh_volume', "method must be 'cut' or 'stuffing'", &
@@ -16085,9 +16112,16 @@ contains
     !> is dropped. The input points keep their (1-based) indices.
     !> `point_data_to_cell_data` copies each vertex's point data onto its cells;
     !> `record_vertex_ids` attaches the dual:vertex cell data (0-based ids).
+    !> `dual="voronoi"` builds the vertices' Voronoi cells instead, clipped by
+    !> the skin and the interfaces: their shared faces are orthogonal to the
+    !> line of their vertices. `collapse_edges` (in [0, 0.5], default 0: none)
+    !> then collapses the edges shorter than that share of the median edge, and
+    !> `num_parts`, `num_non_convex`, `num_collapsed_edges` and `max_tilt_deg`
+    !> report on it.
     function mesh_tet_to_poly(self, stat, errmsg, feature_angle, point_data_to_cell_data, &
                               record_vertex_ids, num_new_points, num_boundary_faces, &
-                              num_split_vertices) result(out)
+                              num_split_vertices, dual, collapse_edges, num_parts, &
+                              num_non_convex, num_collapsed_edges, max_tilt_deg) result(out)
         class(mio_mesh), intent(in) :: self
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
@@ -16095,16 +16129,32 @@ contains
         logical, intent(in), optional :: point_data_to_cell_data, record_vertex_ids
         integer(int64), intent(out), optional :: num_new_points, num_boundary_faces, &
                                                  num_split_vertices
+        character(*), intent(in), optional :: dual
+        real(real64), intent(in), optional :: collapse_edges
+        integer(int64), intent(out), optional :: num_parts, num_non_convex, num_collapsed_edges
+        real(real64), intent(out), optional :: max_tilt_deg
         type(mio_mesh) :: out
         type(c_ptr) :: res
         type(mio_tet_to_poly_opts_t) :: opts
-        integer(c_int64_t) :: nnew, nbnd, nsplit
+        integer(c_int64_t) :: nnew, nbnd, nsplit, nparts, nbent, ncollapsed
+        real(c_double) :: tilt
         integer(c_int) :: s
         if (present(feature_angle)) opts%feature_angle = real(feature_angle, c_double)
         if (present(point_data_to_cell_data)) &
             opts%point_data_to_cell_data = merge(1_c_int32_t, 0_c_int32_t, point_data_to_cell_data)
         if (present(record_vertex_ids)) &
             opts%record_vertex_ids = merge(1_c_int32_t, 0_c_int32_t, record_vertex_ids)
+        if (present(collapse_edges)) opts%collapse_edges = real(collapse_edges, c_double)
+        if (present(dual)) then
+            select case (trim(dual))
+            case ('median'); opts%dual = 0
+            case ('voronoi'); opts%dual = 1
+            case default
+                call handle_failure('tet_to_poly', "dual must be 'median' or 'voronoi'", &
+                                    stat, errmsg)
+                return
+            end select
+        end if
         res = c_mio_tet_to_poly(self%handle, opts)
         if (.not. c_associated(res)) then
             call handle_failure('tet_to_poly', mio_error_message(), stat, errmsg)
@@ -16114,6 +16164,11 @@ contains
         if (present(num_new_points)) num_new_points = int(nnew, int64)
         if (present(num_boundary_faces)) num_boundary_faces = int(nbnd, int64)
         if (present(num_split_vertices)) num_split_vertices = int(nsplit, int64)
+        s = c_mio_tet_to_poly_result_voronoi(res, nparts, nbent, ncollapsed, tilt)
+        if (present(num_parts)) num_parts = int(nparts, int64)
+        if (present(num_non_convex)) num_non_convex = int(nbent, int64)
+        if (present(num_collapsed_edges)) num_collapsed_edges = int(ncollapsed, int64)
+        if (present(max_tilt_deg)) max_tilt_deg = real(tilt, real64)
         out%handle = c_mio_tet_to_poly_result_take_mesh(res)
         call c_mio_tet_to_poly_result_free(res)
         if (.not. c_associated(out%handle)) then
@@ -22060,7 +22115,7 @@ contains
     !> (`mio_has_netgen()` is false) fails naming MESHIOPLUSPLUS_WITH_NETGEN.
     function mio_tetrahedralize(mesh, max_size, max_volume, grading, optimize_steps, max_cells, &
                                 face_array, backend, report, stat, errmsg, post_optimize, &
-                                strict_boundary) result(out)
+                                strict_boundary, resolve_intersections) result(out)
         type(mio_mesh), intent(in) :: mesh
         real(real64), intent(in), optional :: max_size, max_volume, grading
         integer, intent(in), optional :: optimize_steps
@@ -22069,7 +22124,7 @@ contains
         type(mio_tetrahedralize_report), intent(out), optional :: report
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
-        logical, intent(in), optional :: post_optimize, strict_boundary
+        logical, intent(in), optional :: post_optimize, strict_boundary, resolve_intersections
         type(mio_mesh) :: out
         type(mio_tetrahedralize_opts_t) :: opts
         type(mio_tetrahedralize_report) :: rep
@@ -22089,6 +22144,9 @@ contains
         end if
         if (present(strict_boundary)) then
             if (strict_boundary) opts%strict_boundary = 1
+        end if
+        if (present(resolve_intersections)) then
+            if (resolve_intersections) opts%resolve_intersections = 1
         end if
         if (present(face_array)) then
             fname = c_str(face_array)

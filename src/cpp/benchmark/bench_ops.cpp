@@ -1835,7 +1835,7 @@ int main(int argc, char** argv) {
         row("remesh_volume", [&](MeshDigest* pD) {
             mio::RemeshVolumeOptions o;
             o.mCellSize = 1.5 / static_cast<double>(n);
-            of(pD, mio::remesh_volume(surface, o).mMesh);
+            of(pD, mio::remesh_volume(surface, o, mio::RemeshVolumeMethod::Cut).mMesh);
         });
         row("remesh_volume_stuffing", [&](MeshDigest* pD) {
             mio::RemeshVolumeOptions o;

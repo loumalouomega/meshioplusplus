@@ -182,6 +182,7 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/slice.hpp"
 #include "meshioplusplus/operations/registration.hpp"
 #include "meshioplusplus/operations/tet_poly.hpp"
+#include "meshioplusplus/operations/adapt_surface.hpp"
 #include "meshioplusplus/operations/tetrahedralize.hpp"
 #include "meshioplusplus/operations/cut.hpp"
 #include "meshioplusplus/operations/fvm_quality.hpp"
@@ -899,7 +900,8 @@ static_assert(sizeof(meshioplusplus::InterfaceMode) == 4 &&
 // Tetrahedral <-> polyhedral conversion is additive; its options are passed by
 // const-ref through the exported `tet_to_poly()`/`poly_to_tet()` and pinned
 // from the release that introduces them. Both results embed a Mesh.
-MIO_ABI_LAYOUT(meshioplusplus::TetToPolyOptions, 16, 8);
+// ABI 52 appends mDual and mCollapseEdges: 16 -> 24.
+MIO_ABI_LAYOUT(meshioplusplus::TetToPolyOptions, 24, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SelectOptions, 352, 8);
 MIO_ABI_LAYOUT(meshioplusplus::PolyToTetOptions, 1, 1);
 
@@ -943,7 +945,8 @@ MIO_ABI_LAYOUT(meshioplusplus::CoordinateOptions, 144, 8);
 MIO_ABI_LAYOUT(meshioplusplus::ConvexHullOptions, 4, 4);
 MIO_ABI_LAYOUT(meshioplusplus::PointNormalsOptions, 48, 8);
 MIO_ABI_LAYOUT(meshioplusplus::MassPropertiesOptions, 88, 8);
-// ABI 47 (roadmap 9.3.1, 9.9.1, 9.9.2, 9.16): mAllHits, mVoxelMode, SubsamplePointsOptions, ProgressContext.
+// ABI 47 (roadmap 9.3.1, 9.9.1, 9.9.2, 9.16): mAllHits, mVoxelMode, SubsamplePointsOptions,
+// ProgressContext.
 MIO_ABI_LAYOUT(meshioplusplus::CastRaysOptions, 48, 8);
 MIO_ABI_LAYOUT(meshioplusplus::PointFilterOptions, 56, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SubsamplePointsOptions, 104, 8);
@@ -970,6 +973,15 @@ MIO_ABI_LAYOUT(meshioplusplus::TetrahedralizeOptions, 120, 8);
 // ABI 47: `mPostOptimize` took the padding after `mOptimizeSteps` (offset 36).
 static_assert(offsetof(meshioplusplus::TetrahedralizeOptions, mPostOptimize) == 36,
               "meshio++ ABI: TetrahedralizeOptions::mPostOptimize moved (ABI 47 placed it at 36)");
+// ABI 52: `mResolveIntersections` took the padding after `mStrictBoundary`.
+static_assert(
+    offsetof(meshioplusplus::TetrahedralizeOptions, mResolveIntersections) == 113,
+    "meshio++ ABI: TetrahedralizeOptions::mResolveIntersections moved (ABI 52 placed it at 113)");
+// ABI 52: `mAvoidIntersections` took the padding after `mEnableSmooth`.
+MIO_ABI_LAYOUT(meshioplusplus::AdaptSurfaceOptions, 176, 8);
+static_assert(
+    offsetof(meshioplusplus::AdaptSurfaceOptions, mAvoidIntersections) == 172,
+    "meshio++ ABI: AdaptSurfaceOptions::mAvoidIntersections moved (ABI 52 placed it at 172)");
 // ABI 38 (doc/cut.md): the level-set cut's options, passed by const-ref through
 // the exported cut_level_set() and cut_quadrature().
 MIO_ABI_LAYOUT(meshioplusplus::CutPlane, 48, 8);

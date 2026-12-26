@@ -110,6 +110,18 @@ HexBoundary hex_boundary(const HexMesh& rMesh);
  */
 std::vector<std::int64_t> hex_pillow(HexMesh& rMesh, const HexBoundary& rBoundary);
 
+/**
+ * @brief Insert a closed sheet of hexahedra around the set @p rInside: every
+ * node of the set's boundary gets a copy (appended to the points) that the
+ * set's hexahedra move onto, a share @p Depth of the way to the mean of their
+ * centres, and every face of that boundary a hexahedron between the copies and
+ * the original nodes (appended). The mesh's own boundary keeps its faces and
+ * nodes; the set's must be a manifold (`hex_make_manifold`).
+ * @return per hexahedron added, the one of the set it lies on.
+ */
+std::vector<std::int64_t> hex_insert_sheet(HexMesh& rMesh, const std::vector<std::uint8_t>& rInside,
+                                           double Depth);
+
 /// What `hex_pillow_interface` did.
 struct HexInterface {
     /// Per point of the mesh after it, the shell node and the inner copy made

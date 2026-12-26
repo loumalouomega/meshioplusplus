@@ -297,22 +297,29 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
         o.mFaceArray = pipe_text(rStep, "FaceArray", o.mFaceArray.c_str());
         o.mPostOptimize = pipe_flag(rStep, "PostOptimize", false);
         o.mStrictBoundary = pipe_flag(rStep, "StrictBoundary", false);
+        o.mResolveIntersections = pipe_flag(rStep, "ResolveIntersections", false);
         TetrahedralizeResult r = tetrahedralize(mesh, o);
         for (const std::string& w : r.mWarnings)
             rReport.mWarnings.push_back("Tetrahedralize: " + w);
-        pipe_push_step(rReport, rStep,
-                       {{"NumTetrahedra", static_cast<double>(r.mNumTetrahedra)},
-                        {"NumPoints", static_cast<double>(r.mNumPoints)},
-                        {"NumNewPoints", static_cast<double>(r.mNumNewPoints)},
-                        {"NumRegions", static_cast<double>(r.mNumRegions)},
-                        {"NumBoundaryTriangles", static_cast<double>(r.mNumBoundaryTriangles)},
-                        {"BoundaryPreserved", r.mBoundaryPreserved ? 1.0 : 0.0},
-                        {"BoundarySubdivided", r.mBoundarySubdivided ? 1.0 : 0.0},
-                        {"NumBoundaryPointsAdded", static_cast<double>(r.mNumBoundaryPointsAdded)},
-                        {"HausdorffToSurface", r.mHausdorffToSurface},
-                        {"MinDihedralDeg", r.mMinDihedralDeg},
-                        {"MaxDihedralDeg", r.mMaxDihedralDeg},
-                        {"Volume", r.mVolume}});
+        pipe_push_step(
+            rReport, rStep,
+            {{"NumTetrahedra", static_cast<double>(r.mNumTetrahedra)},
+             {"NumPoints", static_cast<double>(r.mNumPoints)},
+             {"NumNewPoints", static_cast<double>(r.mNumNewPoints)},
+             {"NumRegions", static_cast<double>(r.mNumRegions)},
+             {"NumBoundaryTriangles", static_cast<double>(r.mNumBoundaryTriangles)},
+             {"BoundaryPreserved", r.mBoundaryPreserved ? 1.0 : 0.0},
+             {"BoundarySubdivided", r.mBoundarySubdivided ? 1.0 : 0.0},
+             {"NumBoundaryPointsAdded", static_cast<double>(r.mNumBoundaryPointsAdded)},
+             {"SurfaceChanged", r.mSurfaceChanged ? 1.0 : 0.0},
+             {"NumIntersectionsResolved", static_cast<double>(r.mNumIntersectionsResolved)},
+             {"SurfaceDeviation", r.mSurfaceDeviation},
+             {"NumFlatTetrahedra", static_cast<double>(r.mNumFlatTetrahedra)},
+             {"NumForcedFlatTetrahedra", static_cast<double>(r.mNumForcedFlatTetrahedra)},
+             {"HausdorffToSurface", r.mHausdorffToSurface},
+             {"MinDihedralDeg", r.mMinDihedralDeg},
+             {"MaxDihedralDeg", r.mMaxDihedralDeg},
+             {"Volume", r.mVolume}});
         return std::move(r.mMesh);
     }
 

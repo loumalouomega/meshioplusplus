@@ -44,7 +44,8 @@
  * regions.
  *
  * `hausd` bounds the distance to the input, not self-intersection: two sheets
- * closer together than twice `hausd` may touch.
+ * closer together than twice `hausd` may touch, unless `mAvoidIntersections` is
+ * set, which refuses an edit whose triangles would meet others.
  *
  * Every pass is serial in a fixed order, so the output is byte-identical across
  * mesh backends, parallel backends and thread counts.
@@ -115,6 +116,10 @@ struct AdaptSurfaceOptions {
     bool mEnableSplit = true;
     bool mEnableSwap = true;
     bool mEnableSmooth = true;
+    /// Refuse an edit whose triangles meet, away from a shared corner, one that
+    /// the triangles they replace do not meet (exact, as `find_intersections`).
+    /// A surface that does not cross itself then never comes to.
+    bool mAvoidIntersections = false;
 };
 
 /// The output of `adapt_surface`.
@@ -171,6 +176,8 @@ struct AdaptSurfaceResult {
     std::vector<std::pair<std::string, double>> mTimings;
     /// What was dropped, or missed.
     std::vector<std::string> mWarnings;
+    /// Edits refused under `mAvoidIntersections`.
+    std::int64_t mNumRejectedByIntersection = 0;
 };
 
 /**

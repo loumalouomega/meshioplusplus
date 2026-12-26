@@ -1174,6 +1174,6 @@ def test_forms_offer_the_mesh_generators():
     assert pipeline_document(log)["Operations"] == [{"Op": "Delaunay3D", "Alpha": 0.5}]
     backends = op_spec("tetrahedralize").param("backend").choices
     assert {"native", "tetgen", "gmsh", "cdt", "delmesher"} <= set(backends)
-    assert op_spec("remesh_volume").param("method").choices == ("cut", "stuffing")
+    assert op_spec("remesh_volume").param("method").choices == ("stuffing", "cut")
     assert op_spec("isosurface").param("method").choices == ("tetra", "dual")
     assert all(p.help for p in op_spec("adapt_surface").params)

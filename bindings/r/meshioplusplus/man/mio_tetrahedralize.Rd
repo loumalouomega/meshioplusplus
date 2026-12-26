@@ -14,7 +14,8 @@ mio_tetrahedralize(
   max_cells = 5e+07,
   face_array = "cad:face",
   post_optimize = FALSE,
-  strict_boundary = FALSE
+  strict_boundary = FALSE,
+  resolve_intersections = FALSE
 )
 }
 \arguments{
@@ -40,12 +41,18 @@ backend, the boundary and the points kept.}
 
 \item{strict_boundary}{`TRUE` refuses a result whose boundary triangles had
 to be divided.}
+
+\item{resolve_intersections}{`TRUE` mends a surface that crosses itself first
+([mio_resolve_self_intersections()]), rather than refuse it.}
 }
 \value{
 A list: `mesh`, `num_tetrahedra`, `num_points`, `num_new_points`,
   `num_regions`, `num_boundary_triangles`, `boundary_preserved`,
   `hausdorff_to_surface`, `min_dihedral_deg`, `max_dihedral_deg`, `volume`,
-  `backend`, `num_boundary_points_added` and `boundary_subdivided`.
+  `backend`, `num_boundary_points_added`, `boundary_subdivided`,
+  `surface_changed`, `num_intersections_resolved`, `surface_deviation`,
+  `num_flat_tetrahedra` (a dihedral angle under 1 degree) and
+  `num_forced_flat_tetrahedra` (of those, the ones the surface forces).
 }
 \description{
 The closed, manifold, consistently oriented triangle surface `mesh` is

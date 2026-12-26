@@ -47,6 +47,11 @@ _REPORT_KEYS = {
     "volume",
     "backend",
     "warnings",
+    "surface_changed",
+    "num_intersections_resolved",
+    "surface_deviation",
+    "num_flat_tetrahedra",
+    "num_forced_flat_tetrahedra",
 }
 
 _BOX_TRIANGLES = np.array(
@@ -342,6 +347,35 @@ def test_the_native_backend_names_what_is_wrong_with_the_surface():
         mio.tetrahedralize(crossing, backend="native")
     with pytest.raises(ValueError, match="max_cells"):
         mio.tetrahedralize(_sphere_skin(), backend="native", max_cells=10)
+
+
+@needs_core
+def test_a_surface_that_crosses_itself_is_mended_on_request():
+    ball = mio.icosa_sphere(1.0, 3)
+    n = len(ball.points)
+    skin = mio.Mesh(
+        np.vstack([ball.points, ball.points + [1.5, 0.0, 0.0]]),
+        [("triangle", np.vstack([ball.cells[0].data, ball.cells[0].data + n]))],
+    )
+    with pytest.raises(RuntimeError, match="cross"):
+        mio.tetrahedralize(skin, backend="native")
+    with pytest.warns(RuntimeWarning, match="resolve_self_intersections"):
+        out, report = mio.tetrahedralize(
+            skin, backend="native", resolve_intersections=True, return_report=True
+        )
+    assert report["surface_changed"] and report["num_intersections_resolved"] > 0
+    assert report["surface_deviation"] > 0.0
+    boundary = mio.extract_surface(out)
+    assert mio.find_intersections(boundary, return_report=True)[1]["clean"]
+    same, report = mio.tetrahedralize(
+        ball, backend="native", resolve_intersections=True, return_report=True
+    )
+    assert not report["surface_changed"] and report["surface_deviation"] == 0.0
+    np.testing.assert_array_equal(
+        same.cells[0].data, mio.tetrahedralize(ball, backend="native").cells[0].data
+    )
+    with pytest.raises(ValueError, match="resolve_intersections"):
+        mio.tetrahedralize(ball, resolve_intersections=1)
 
 
 @needs_core

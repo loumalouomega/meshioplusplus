@@ -27,10 +27,11 @@
 #include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/detail/point_triangle.hpp"
 #include "meshioplusplus/mesh.hpp"
-#include "meshioplusplus/operations/hausdorff.hpp"
 #include "meshioplusplus/operations/sdf.hpp"
 
 // Project includes (private, not installed)
+#include "bucket_build.hpp"
+#include "hausdorff_samples.hpp"
 #include "surface_distance_internal.hpp"
 #include "surface_envelope.hpp"
 #include "tet_remesh.hpp"
@@ -54,10 +55,51 @@ Mesh senv_mesh(const std::vector<double>& rXyz,
     return m;
 }
 
-double senv_distance_sq(const Vec3& rP, const std::vector<FaceCorners>& rFaces) {
+// A face and its box.
+struct SenvFace {
+    const FaceCorners* mpFace;
+    Vec3 mLo;
+    Vec3 mHi;
+};
+
+std::vector<SenvFace> senv_boxed(const std::vector<FaceCorners>& rFaces) {
+    std::vector<SenvFace> out;
+    out.reserve(rFaces.size());
+    for (const FaceCorners& f : rFaces) {
+        SenvFace face{&f, f[0], f[0]};
+        for (std::size_t i = 1; i < 3; ++i)
+            for (std::size_t d = 0; d < 3; ++d) {
+                face.mLo[d] = std::min(face.mLo[d], f[i][d]);
+                face.mHi[d] = std::max(face.mHi[d], f[i][d]);
+            }
+        out.push_back(face);
+    }
+    return out;
+}
+
+// The squared distance to the nearest of the faces, exact where it is above
+// @p Enough: the search stops at the first face within that, and a face whose
+// box lies no nearer than the best so far is not measured. The box bound is
+// taken down by more than its rounding, so it never hides a nearer face.
+double senv_distance_sq(const Vec3& rP, std::vector<SenvFace>& rFaces, double Enough) {
     double best = std::numeric_limits<double>::infinity();
-    for (const FaceCorners& f : rFaces)
+    for (std::size_t i = 0; i < rFaces.size(); ++i) {
+        const SenvFace& r_face = rFaces[i];
+        double bound = 0.0;
+        for (std::size_t d = 0; d < 3; ++d) {
+            const double out = std::max({r_face.mLo[d] - rP[d], rP[d] - r_face.mHi[d], 0.0});
+            bound += out * out;
+        }
+        if (bound * (1.0 - 1e-9) > best)
+            continue;
+        const FaceCorners& f = *r_face.mpFace;
         best = std::min(best, closest_point_on_triangle(rP, f[0], f[1], f[2]).mDistanceSq);
+        if (best <= Enough) {
+            // the next sample is likely near the same face
+            std::swap(rFaces[0], rFaces[i]);
+            return best;
+        }
+    }
     return best;
 }
 
@@ -77,7 +119,8 @@ void SurfaceEnvelope::Build(std::vector<Vec3> Points,
     mSoup = TriangleSoup{};
     mSamples.clear();
     mQuery.reset();
-    mGrid.reset();
+    mSampleGrid = BucketTable();
+    mFaceGrid = BucketTable();
     mBound = Bound;
     mTriangles = std::move(Triangles);
     mPatch = std::move(Patch);
@@ -139,14 +182,99 @@ void SurfaceEnvelope::Build(std::vector<Vec3> Points,
     double cell = std::max(edge_sum / static_cast<double>(edges.size()), 1e-12 * Diagonal);
     if (Spacing > 0.0)
         cell = std::min(cell, std::max(Spacing, 1e-12 * Diagonal));
-    mGrid = std::make_unique<SpatialGrid>(cell);
-    for (std::size_t i = 0; i < mSamples.size(); ++i)
-        mGrid->Insert(mGrid->KeyOf(mSamples[i].data()), static_cast<std::int64_t>(i));
+    std::vector<GridKey> lo(mSamples.size());
+    for (std::size_t i = 0; i < lo.size(); ++i)
+        lo[i] = bucket_key(mSamples[i].data(), cell);
+    mSampleGrid = build_bucket_table(cell, lo, lo);
+
+    // The triangles; larger cells while a few large ones would fill many.
+    cell =
+        std::max(edge_sum / static_cast<double>(edges.size()), std::max(Bound, 1e-12 * Diagonal));
+    lo.resize(mTriangles.size());
+    std::vector<GridKey> hi(lo.size());
+    for (;; cell *= 2.0) {
+        double filled = 0.0;
+        for (std::size_t f = 0; f < lo.size(); ++f) {
+            const Vec3* c = &mSoup.mCorners[3 * f];
+            Vec3 a = c[0], b = c[0];
+            for (std::size_t d = 0; d < 3; ++d) {
+                a[d] = std::min({c[0][d], c[1][d], c[2][d]});
+                b[d] = std::max({c[0][d], c[1][d], c[2][d]});
+            }
+            lo[f] = bucket_key(a.data(), cell);
+            hi[f] = bucket_key(b.data(), cell);
+            filled += static_cast<double>(hi[f].x - lo[f].x + 1) *
+                      static_cast<double>(hi[f].y - lo[f].y + 1) *
+                      static_cast<double>(hi[f].z - lo[f].z + 1);
+        }
+        if (!(filled > 16.0 * static_cast<double>(lo.size())))
+            break;
+    }
+    mFaceGrid = build_bucket_table(cell, lo, hi);
 }
 
-bool SurfaceEnvelope::Project(const Vec3& rP, std::int32_t Patch, SurfaceProjection& rOut) const {
-    return mQuery && query_surface_projection_patch(*mQuery, rP, mPatch.data(), Patch,
-                                                    std::numeric_limits<double>::infinity(), rOut);
+template <class TDo>
+bool SurfaceEnvelope::ForEachNear(const Vec3& rP, double Reach, const TDo& rDo) const {
+    Vec3 lo = rP, hi = rP;
+    for (std::size_t d = 0; d < 3; ++d) {
+        // wider than the rounding of the distances compared with the reach
+        const double wide = Reach + (Reach + std::fabs(rP[d])) * 0x1p-40;
+        lo[d] -= wide;
+        hi[d] += wide;
+    }
+    const GridKey from = mFaceGrid.KeyOf(lo.data()), to = mFaceGrid.KeyOf(hi.data());
+    if (to.x - from.x > 2 || to.y - from.y > 2 || to.z - from.z > 2)
+        return false;
+    bool done = false;
+    mFaceGrid.ForEachInBox(from, to, [&](const BucketView& rIds) {
+        for (std::size_t i = 0; !done && i < rIds.size(); ++i)
+            done = rDo(rIds[i]);
+    });
+    return true;
+}
+
+double SurfaceEnvelope::DistanceSq(const Vec3& rP, std::int64_t T, double Limit2) const {
+    const Vec3* c = &mSoup.mCorners[3 * static_cast<std::size_t>(T)];
+    double bound = 0.0;
+    for (std::size_t d = 0; d < 3; ++d) {
+        const double lo = std::min({c[0][d], c[1][d], c[2][d]});
+        const double hi = std::max({c[0][d], c[1][d], c[2][d]});
+        const double out = std::max({lo - rP[d], rP[d] - hi, 0.0}) -
+                           (std::fabs(rP[d]) + std::fabs(lo) + std::fabs(hi)) * 0x1p-40;
+        if (out > 0.0)
+            bound += out * out;
+    }
+    return bound > Limit2 ? std::numeric_limits<double>::infinity()
+                          : closest_point_on_triangle(rP, c[0], c[1], c[2]).mDistanceSq;
+}
+
+bool SurfaceEnvelope::Project(const Vec3& rP, std::int32_t Patch, SurfaceProjection& rOut,
+                              std::int64_t Hint) const {
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    if (!mQuery)
+        return false;
+    // The nearest triangle, the lowest on a tie, among those as near as the
+    // hint or within the bound: the search of the whole tree finds the same.
+    std::int64_t best = -1;
+    double best2 = inf;
+    const auto measure = [&](std::int64_t T) {
+        if (mPatch[static_cast<std::size_t>(T)] == Patch) {
+            const double d2 = DistanceSq(rP, T, best2);
+            if (d2 < best2 || (d2 == best2 && T < best)) {
+                best = T;
+                best2 = d2;
+            }
+        }
+        return false;
+    };
+    if (Hint >= 0)
+        measure(Hint);
+    const double reach = best >= 0 ? std::sqrt(best2) : mBound;
+    if (ForEachNear(rP, reach, measure) && best2 <= reach * reach * (1.0 + 0x1p-40)) {
+        surface_projection_on_triangle(*mQuery, rP, best, rOut);
+        return true;
+    }
+    return query_surface_projection_patch(*mQuery, rP, mPatch.data(), Patch, inf, rOut);
 }
 
 bool SurfaceEnvelope::Project(const Vec3& rP, std::int32_t Patch, Vec3& rOut) const {
@@ -164,7 +292,8 @@ bool SurfaceEnvelope::Contains(const std::vector<FaceCorners>& rFaces,
     // a barycentric grid per face, its spacing at most the bound (2 to 6
     // subdivisions), every sample within 0.9 of the bound of the face's patch:
     // the margin covers the face between the samples
-    mScratch.clear();
+    thread_local std::vector<Sample> samples;
+    samples.clear();
     for (std::size_t f = 0; f < rFaces.size(); ++f) {
         const FaceCorners& t = rFaces[f];
         double lmax = 0.0;
@@ -180,28 +309,41 @@ bool SurfaceEnvelope::Contains(const std::vector<FaceCorners>& rFaces,
                                     vec3_scale(t[2], v));
                 std::memcpy(s.mBits.data(), s.mPoint.data(), sizeof(s.mBits));
                 s.mPatch = rPatches[f];
-                mScratch.push_back(s);
+                samples.push_back(s);
             }
     }
-    std::sort(mScratch.begin(), mScratch.end());
-    mScratch.erase(std::unique(mScratch.begin(), mScratch.end()), mScratch.end());
-    const double max_d = 0.9 * mBound;
+    std::sort(samples.begin(), samples.end());
+    samples.erase(std::unique(samples.begin(), samples.end()), samples.end());
+    const double max_d = 0.9 * mBound, max_d2 = max_d * max_d;
     std::int64_t hint = -1;
     std::int32_t hint_patch = -1;
-    for (const Sample& s : mScratch) {
+    for (const Sample& s : samples) {
         if (s.mPatch != hint_patch) {
             hint = -1;
             hint_patch = s.mPatch;
         }
-        if (!any_triangle_within_filtered(*mQuery, s.mPoint, max_d, mPatch.data(), s.mPatch, &hint))
+        if (hint >= 0 && DistanceSq(s.mPoint, hint, max_d2) <= max_d2)
+            continue;
+        std::int64_t found = -1;
+        const bool walked = ForEachNear(s.mPoint, max_d, [&](std::int64_t T) {
+            if (mPatch[static_cast<std::size_t>(T)] == s.mPatch &&
+                DistanceSq(s.mPoint, T, max_d2) <= max_d2)
+                found = T;
+            return found >= 0;
+        });
+        if (!walked &&
+            any_triangle_within_filtered(*mQuery, s.mPoint, max_d, mPatch.data(), s.mPatch, &hint))
+            continue;
+        if (found < 0)
             return false;
+        hint = found;
     }
     return true;
 }
 
 bool SurfaceEnvelope::Covers(const std::vector<FaceCorners>& rOld,
                              const std::vector<FaceCorners>& rNow) const {
-    if (!mGrid || rOld.empty())
+    if (mSampleGrid.Empty() || rOld.empty())
         return true;
     Vec3 lo = rOld[0][0], hi = rOld[0][0];
     for (const FaceCorners& f : rOld)
@@ -215,25 +357,27 @@ bool SurfaceEnvelope::Covers(const std::vector<FaceCorners>& rOld,
         hi[d] += mBound;
     }
     const double h2 = mBound * mBound, margin2 = 0.81 * h2;
+    std::vector<SenvFace> old = senv_boxed(rOld), now = senv_boxed(rNow);
     bool ok = true;
-    mGrid->ForEachInBox(mGrid->KeyOf(lo.data()), mGrid->KeyOf(hi.data()),
-                        [&](const std::vector<std::int64_t>& rIds) {
-                            for (const std::int64_t i : rIds) {
-                                if (!ok)
-                                    return;
-                                const Vec3& p = mSamples[static_cast<std::size_t>(i)];
-                                bool inside = true;
-                                for (std::size_t d = 0; d < 3; ++d)
-                                    inside = inside && p[d] >= lo[d] && p[d] <= hi[d];
-                                if (!inside)
-                                    continue;
-                                const double before = senv_distance_sq(p, rOld);
-                                if (before > h2)
-                                    continue;
-                                if (senv_distance_sq(p, rNow) > std::max(margin2, before))
-                                    ok = false;
-                            }
-                        });
+    mSampleGrid.ForEachInBox(mSampleGrid.KeyOf(lo.data()), mSampleGrid.KeyOf(hi.data()),
+                             [&](const BucketView& rIds) {
+                                 for (const std::int64_t i : rIds) {
+                                     if (!ok)
+                                         return;
+                                     const Vec3& p = mSamples[static_cast<std::size_t>(i)];
+                                     bool inside = true;
+                                     for (std::size_t d = 0; d < 3; ++d)
+                                         inside = inside && p[d] >= lo[d] && p[d] <= hi[d];
+                                     if (!inside)
+                                         continue;
+                                     const double after = senv_distance_sq(p, now, margin2);
+                                     if (after <= margin2)
+                                         continue;
+                                     const double before = senv_distance_sq(p, old, -1.0);
+                                     if (before <= h2 && after > before)
+                                         ok = false;
+                                 }
+                             });
     return ok;
 }
 
@@ -246,10 +390,7 @@ double SurfaceEnvelope::Deviation(
     for (std::size_t v = 0; v < mSoup.mPoints.size(); ++v)
         for (std::size_t d = 0; d < 3; ++d)
             ref[v * 3 + d] = mSoup.mPoints[v][d];
-    HausdorffOptions ho;
-    ho.mFaceSamples = 4;
-    return hausdorff_distance(senv_mesh(rXyz, rTriangles), senv_mesh(ref, mTriangles), ho)
-        .mDistance;
+    return hausdorff_max_distance(senv_mesh(rXyz, rTriangles), senv_mesh(ref, mTriangles), 4);
 }
 
 }  // namespace meshioplusplus::detail

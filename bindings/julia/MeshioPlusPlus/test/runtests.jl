@@ -1526,7 +1526,7 @@ end
     @test r.input_quality.watertight
     close(r.mesh)
 
-    s = remesh_volume(octa; cell_size=0.4, watertight_check=:off, method="stuffing")
+    s = remesh_volume(octa; cell_size=0.4, watertight_check=:off)
     @test s.num_non_manifold_edges == 0
     @test s.min_dihedral > 10.7
     close(s.mesh)

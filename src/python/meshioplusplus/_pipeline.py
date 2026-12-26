@@ -1040,6 +1040,7 @@ def _tetrahedralize_step(mesh, step, entry, warnings):
             face_array=_text(step, "FaceArray", "cad:face"),
             post_optimize=_flag(step, "PostOptimize", False),
             strict_boundary=_flag(step, "StrictBoundary", False),
+            resolve_intersections=_flag(step, "ResolveIntersections", False),
             return_report=True,
         )
     warnings.extend("Tetrahedralize: " + w for w in report["warnings"])
@@ -1052,6 +1053,11 @@ def _tetrahedralize_step(mesh, step, entry, warnings):
         BoundaryPreserved=1.0 if report["boundary_preserved"] else 0.0,
         BoundarySubdivided=1.0 if report["boundary_subdivided"] else 0.0,
         NumBoundaryPointsAdded=float(report["num_boundary_points_added"]),
+        SurfaceChanged=1.0 if report["surface_changed"] else 0.0,
+        NumIntersectionsResolved=float(report["num_intersections_resolved"]),
+        SurfaceDeviation=float(report["surface_deviation"]),
+        NumFlatTetrahedra=float(report["num_flat_tetrahedra"]),
+        NumForcedFlatTetrahedra=float(report["num_forced_flat_tetrahedra"]),
         HausdorffToSurface=float(report["hausdorff_to_surface"]),
         MinDihedralDeg=float(report["min_dihedral_deg"]),
         MaxDihedralDeg=float(report["max_dihedral_deg"]),
@@ -3035,7 +3041,7 @@ def _apply_step(mesh, step, steps, warnings):
             max_cells=int(_number(step, "MaxCells", 20000000.0)),
             max_tets=int(_number(step, "MaxTets", 20000000.0)),
             warp_fraction=_number(step, "WarpFraction", 0.35),
-            method=_text(step, "Method", "cut"),
+            method=_text(step, "Method", "stuffing"),
             sign=_text(step, "Sign", "pseudonormal"),
             watertight_check=_text(step, "WatertightCheck", "warn"),
             return_report=True,
@@ -3154,6 +3160,7 @@ def _apply_step(mesh, step, steps, warnings):
             split=_flag(step, "Split", True),
             swap=_flag(step, "Swap", True),
             smooth=_flag(step, "Smooth", True),
+            avoid_intersections=_flag(step, "AvoidIntersections", False),
             material_arrays=_svec(step, "MaterialArrays") or None,
             return_report=True,
         )
@@ -3166,6 +3173,7 @@ def _apply_step(mesh, step, steps, warnings):
             ("NumSplit", "num_split"),
             ("NumSwapped", "num_swapped"),
             ("NumSmoothed", "num_smoothed"),
+            ("NumRejectedByIntersection", "num_rejected_by_intersection"),
             ("MinAngleBefore", "min_angle_before"),
             ("MinAngleAfter", "min_angle_after"),
             ("NumBelowMinAngle", "num_below_min_angle"),
@@ -3435,11 +3443,17 @@ def _apply_step(mesh, step, steps, warnings):
             feature_angle=_number(step, "FeatureAngle", 1.0),
             point_data_to_cell_data=_flag(step, "PointDataToCellData", False),
             record_vertex_ids=_flag(step, "RecordVertexIds", False),
+            dual=_text(step, "Dual", "median"),
+            collapse_edges=_number(step, "CollapseEdges", 0.0),
             return_report=True,
         )
         entry["NumNewPoints"] = float(report["num_new_points"])
         entry["NumBoundaryFaces"] = float(report["num_boundary_faces"])
         entry["NumSplitVertices"] = float(report["num_split_vertices"])
+        entry["NumParts"] = float(report["num_parts"])
+        entry["NumNonConvex"] = float(report["num_non_convex"])
+        entry["NumCollapsedEdges"] = float(report["num_collapsed_edges"])
+        entry["MaxTiltDeg"] = float(report["max_tilt_deg"])
     elif op == "PolyToTet":
         mesh, report = poly_to_tet(
             mesh,

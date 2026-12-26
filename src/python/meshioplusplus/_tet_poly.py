@@ -7,7 +7,9 @@ A dependency-free mesh *operation* (not a file format):
   polyhedral cell, bounded by the ring of tetrahedron and triangle centroids
   around each edge leaving it and, on the boundary, by the planar pieces of
   the boundary triangles around it (fused while their normals agree within
-  ``feature_angle``, so feature edges and corners survive).
+  ``feature_angle``, so feature edges and corners survive). With
+  ``dual="voronoi"`` the cells are the vertices' Voronoi cells, clipped by the
+  skin of the tetrahedra.
 * :func:`poly_to_tet` decomposes a polyhedral (or mixed) mesh into
   tetrahedra: ``convert_cells(mode="simplexify")``, except that a polyhedron
   that already is a tetrahedron becomes exactly that one ``tetra``, with no
@@ -50,9 +52,11 @@ def tet_to_poly(
     point_data_to_cell_data: bool = False,
     record_vertex_ids: bool = False,
     return_report: bool = False,
+    dual: str = "median",
+    collapse_edges: float = 0.0,
 ):
-    """Convert a tetrahedral mesh into its polyhedral (median) dual: one
-    polyhedron per vertex.
+    """Convert a tetrahedral mesh into its polyhedral dual (the median one
+    unless ``dual="voronoi"``): one polyhedron per vertex.
 
     Each vertex's cell is bounded by one face per edge leaving it (the ring of
     tetrahedron and triangle centroids around the edge, closed through the
@@ -78,6 +82,15 @@ def tet_to_poly(
     blocks weight by triangle area). Point regions survive; cell and side
     regions come back empty.
 
+    ``dual="voronoi"`` gives each vertex its Voronoi cell instead, cut off at
+    the skin and at the interfaces. The faces between two cells are planar and
+    orthogonal to the line between their vertices, as a two-point flux scheme
+    needs. Only the vertices and the skin count, not how the tetrahedra join
+    them. A cell the skin cuts into several parts gives one cell per part, and
+    a concave skin can leave cells that are not convex; both are reported. The
+    new points are the corners of the cells, ``point_data`` interpolated there;
+    everything else is as above.
+
     :param mesh: the tetrahedral mesh (never modified).
     :param feature_angle: degrees, in ``[0, 180)``; boundary triangles whose
         normals differ by more start a new dual boundary face.
@@ -87,11 +100,23 @@ def tet_to_poly(
     :param record_vertex_ids: attach an Int64 ``dual:vertex`` ``cell_data``
         array holding each output cell's source vertex.
     :param return_report: also return ``{"vertex_map", "num_new_points",
-        "num_boundary_faces", "num_split_vertices"}``.
+        "num_boundary_faces", "num_split_vertices", "num_parts",
+        "num_non_convex", "num_collapsed_edges", "max_tilt_deg"}``. The last
+        four are about the Voronoi dual (zero for the median one): the cells
+        beyond the first of a vertex in a block, the cells that are not convex,
+        the collapsed edges, and the largest angle in degrees between a shared
+        face's normal and the line of its two vertices.
+    :param dual: ``"median"`` (the default) or ``"voronoi"``.
+    :param collapse_edges: ``"voronoi"`` only: collapse the edges shorter than
+        this share of the tetrahedra's median edge, in ``[0, 0.5]``. 0 (the
+        default) keeps them all. A collapse tilts the faces round it, which
+        ``max_tilt_deg`` reports.
     :returns: the dual mesh; with ``return_report``, ``(mesh, report)``.
     :raises ValueError: when a volume block is not linear ``tetra``, the mesh
         has no tetrahedra or 3D points, a face is shared by three or more
-        tetrahedra, or ``feature_angle`` is out of range.
+        tetrahedra, or ``feature_angle``, ``dual`` or ``collapse_edges`` is out
+        of range; for the Voronoi dual also when two vertices coincide or the
+        tetrahedra overlap.
     :raises NotImplementedError: when the compiled C++ core is unavailable.
     """
     _core = _core_or_raise("tet_to_poly")
@@ -100,6 +125,8 @@ def tet_to_poly(
         float(feature_angle),
         bool(point_data_to_cell_data),
         bool(record_vertex_ids),
+        str(dual),
+        float(collapse_edges),
     )
     if return_report:
         return res["mesh"], {
@@ -107,6 +134,10 @@ def tet_to_poly(
             "num_new_points": int(res["num_new_points"]),
             "num_boundary_faces": int(res["num_boundary_faces"]),
             "num_split_vertices": int(res["num_split_vertices"]),
+            "num_parts": int(res["num_parts"]),
+            "num_non_convex": int(res["num_non_convex"]),
+            "num_collapsed_edges": int(res["num_collapsed_edges"]),
+            "max_tilt_deg": float(res["max_tilt_deg"]),
         }
     return res["mesh"]
 

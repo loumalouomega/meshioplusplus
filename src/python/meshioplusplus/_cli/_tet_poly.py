@@ -24,6 +24,21 @@ def add_tet_to_poly_args(parser):
         action="store_true",
         help="attach a dual:vertex cell_data array with each cell's source vertex",
     )
+    parser.add_argument(
+        "--dual",
+        choices=("median", "voronoi"),
+        default="median",
+        help="the median dual, or the vertices' Voronoi cells clipped by the skin "
+        "(default: median)",
+    )
+    parser.add_argument(
+        "--collapse-edges",
+        type=float,
+        default=0.0,
+        metavar="SHARE",
+        help="voronoi only: collapse edges shorter than this share of the median "
+        "edge, in [0, 0.5] (default: 0, none)",
+    )
     parser.add_argument("--json", action="store_true", help="emit a summary as JSON")
 
 
@@ -45,6 +60,8 @@ def tet_to_poly_cmd(args):
         point_data_to_cell_data=args.point_data_to_cell_data,
         record_vertex_ids=args.record_vertex_ids,
         return_report=True,
+        dual=args.dual,
+        collapse_edges=args.collapse_edges,
     )
     write(args.outfile, out, file_format=args.output_format)
     if args.json:
@@ -55,6 +72,10 @@ def tet_to_poly_cmd(args):
                 "num_new_points": report["num_new_points"],
                 "num_boundary_faces": report["num_boundary_faces"],
                 "num_split_vertices": report["num_split_vertices"],
+                "num_parts": report["num_parts"],
+                "num_non_convex": report["num_non_convex"],
+                "num_collapsed_edges": report["num_collapsed_edges"],
+                "max_tilt_deg": report["max_tilt_deg"],
             }
         )
     return 0

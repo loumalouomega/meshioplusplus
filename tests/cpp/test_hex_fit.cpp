@@ -331,6 +331,37 @@ TEST(HexFit, InterfacePillowKeepsEveryHexahedronPositive) {
     EXPECT_EQ(det::hex_boundary(m).mNumOpenEdges, 0);
 }
 
+// A sheet around a set of hexahedra, one of them on the boundary: the boundary's
+// faces stay as they are, every hexahedron positive, and the volume the same.
+TEST(HexFit, ASheetLeavesTheBoundaryAlone) {
+    for (const auto& set : {std::vector<std::size_t>{13}, std::vector<std::size_t>{4, 13}}) {
+        det::HexMesh m = hf_grid({{3, 3, 3}}, std::vector<std::uint8_t>(27, 1));
+        const std::size_t np = m.mPoints.size();
+        std::vector<std::uint8_t> inside(27, 0);
+        for (const std::size_t h : set)
+            inside[h] = 1;
+        auto before = det::hex_boundary(m).mQuads;
+        const std::vector<std::int64_t> on = det::hex_insert_sheet(m, inside, 0.3);
+        // Around k cells in a row: 4k + 2 faces and 4 (k + 1) nodes.
+        EXPECT_EQ(on.size(), 4 * set.size() + 2);
+        EXPECT_EQ(m.mHexes.size(), 27 + on.size());
+        EXPECT_EQ(m.mPoints.size(), np + 4 * (set.size() + 1));
+        for (const std::int64_t h : on)
+            EXPECT_EQ(inside[static_cast<std::size_t>(h)], 1);
+        for (const auto& hex : m.mHexes)
+            EXPECT_GT(det::hex_min_scaled_jacobian(m.mPoints, hex), 0.3);
+        const det::HexBoundary b = det::hex_boundary(m);
+        EXPECT_EQ(b.mNumOpenEdges, 0);
+        auto after = b.mQuads;
+        for (auto* p_quads : {&before, &after}) {
+            for (auto& q : *p_quads)
+                std::rotate(q.begin(), std::min_element(q.begin(), q.end()), q.end());
+            std::sort(p_quads->begin(), p_quads->end());
+        }
+        EXPECT_EQ(before, after);
+    }
+}
+
 // The masked repair adds only allowed hexahedra; without a mask it is the
 // plain one; and the shrinking repair always ends manifold.
 TEST(HexFit, MaskedAndShrinkingRepairs) {

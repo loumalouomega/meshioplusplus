@@ -259,7 +259,8 @@ int cmd_tetrahedralize(const std::vector<std::string>& rArgs) {
                                           {"max-cells", {}, true},
                                           {"face-array", {}, true},
                                           {"post-optimize", {}, false},
-                                          {"strict-boundary", {}, false}},
+                                          {"strict-boundary", {}, false},
+                                          {"resolve-intersections", {}, false}},
                                          report_flag_specs()}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("tetrahedralize requires exactly INFILE and OUTFILE");
@@ -288,6 +289,7 @@ int cmd_tetrahedralize(const std::vector<std::string>& rArgs) {
     cli_opt_string(p, "face-array", o.mFaceArray);
     o.mPostOptimize = has_flag(p, "post-optimize");
     o.mStrictBoundary = has_flag(p, "strict-boundary");
+    o.mResolveIntersections = has_flag(p, "resolve-intersections");
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
     auto r = meshioplusplus::tetrahedralize(mesh, o);
     if (has_flag(p, "json")) {
@@ -301,6 +303,11 @@ int cmd_tetrahedralize(const std::vector<std::string>& rArgs) {
         json.Field("num_boundary_points_added", r.mNumBoundaryPointsAdded);
         json.Field("boundary_preserved", r.mBoundaryPreserved);
         json.Field("boundary_subdivided", r.mBoundarySubdivided);
+        json.Field("surface_changed", r.mSurfaceChanged);
+        json.Field("num_intersections_resolved", r.mNumIntersectionsResolved);
+        json.Field("surface_deviation", r.mSurfaceDeviation);
+        json.Field("num_flat_tetrahedra", r.mNumFlatTetrahedra);
+        json.Field("num_forced_flat_tetrahedra", r.mNumForcedFlatTetrahedra);
         json.Field("hausdorff_to_surface", r.mHausdorffToSurface);
         json.Field("min_dihedral_deg", r.mMinDihedralDeg);
         json.Field("max_dihedral_deg", r.mMaxDihedralDeg);
@@ -895,7 +902,7 @@ int cmd_remesh_volume(const std::vector<std::string>& rArgs) {
 
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
     const meshioplusplus::RemeshVolumeMethod method =
-        meshioplusplus::remesh_volume_method_from_name(opt_value(p, "method", "cut"));
+        meshioplusplus::remesh_volume_method_from_name(opt_value(p, "method", "stuffing"));
     meshioplusplus::RemeshVolumeResult r = meshioplusplus::remesh_volume(mesh, options, method);
 
     if (!has_flag(p, "quiet")) {
@@ -1027,6 +1034,7 @@ int cmd_adapt_surface(const std::vector<std::string>& rArgs) {
                                           {"no-split", {}, false},
                                           {"no-swap", {}, false},
                                           {"no-smooth", {}, false},
+                                          {"avoid-intersections", {}, false},
                                           {"json", {}, false}}}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("adapt-surface requires INFILE OUTFILE");
@@ -1051,6 +1059,7 @@ int cmd_adapt_surface(const std::vector<std::string>& rArgs) {
     o.mEnableSplit = !has_flag(p, "no-split");
     o.mEnableSwap = !has_flag(p, "no-swap");
     o.mEnableSmooth = !has_flag(p, "no-smooth");
+    o.mAvoidIntersections = has_flag(p, "avoid-intersections");
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
     mio::AdaptSurfaceResult r = mio::adapt_surface(mesh, o);
     write_mesh_cli(p.positionals[1], r.mMesh, opt_value(p, "output-format"));
@@ -1074,6 +1083,7 @@ int cmd_adapt_surface(const std::vector<std::string>& rArgs) {
         json.Field("num_rejected_by_class", r.mNumRejectedByClass);
         json.Field("num_rejected_by_hausdorff", r.mNumRejectedByHausdorff);
         json.Field("num_rejected_by_normal", r.mNumRejectedByNormal);
+        json.Field("num_rejected_by_intersection", r.mNumRejectedByIntersection);
         json.Field("num_below_min_angle", r.mNumBelowMinAngle);
         json.Field("num_below_at_sharp_corners", r.mNumBelowAtSharpCorners);
         json.Field("num_corners", r.mNumCorners);

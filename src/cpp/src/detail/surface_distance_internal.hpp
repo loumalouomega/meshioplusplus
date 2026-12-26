@@ -42,6 +42,11 @@ bool query_surface_projection_patch(const DistanceQuery& rQuery, const Vec3& rPo
                                     const std::int32_t* pTriPatch, std::int32_t Patch,
                                     double MaxDistance, SurfaceProjection& rOut);
 
+/// The projection of `rPoint` onto the soup's triangle `Tri`: what
+/// `query_surface_projection_patch` reports when that triangle is the nearest.
+void surface_projection_on_triangle(const DistanceQuery& rQuery, const Vec3& rPoint,
+                                    std::int64_t Tri, SurfaceProjection& rOut);
+
 /// Single-point nearest-surface query bounded by squared distance `Limit2`.
 /// Returns false if no triangle lies at squared distance `<= Limit2` (when
 /// `Limit2` is finite). A true result is guaranteed to be the global nearest

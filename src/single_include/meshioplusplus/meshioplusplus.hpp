@@ -128,7 +128,7 @@
  * supported opt-out.
  */
 
-#define MESHIOPLUSPLUS_ABI_VERSION 51  // NOLINT(modernize-macro-to-enum): public preprocessor macro
+#define MESHIOPLUSPLUS_ABI_VERSION 52  // NOLINT(modernize-macro-to-enum): public preprocessor macro
 // ===== end src/cpp/include/meshioplusplus/abi_version.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/cell_type.hpp =====
 /**
@@ -28221,7 +28221,8 @@ ModelPart from_model_part(const TModelPart& rSource, std::string rName = "Main")
  * regions.
  *
  * `hausd` bounds the distance to the input, not self-intersection: two sheets
- * closer together than twice `hausd` may touch.
+ * closer together than twice `hausd` may touch, unless `mAvoidIntersections` is
+ * set, which refuses an edit whose triangles would meet others.
  *
  * Every pass is serial in a fixed order, so the output is byte-identical across
  * mesh backends, parallel backends and thread counts.
@@ -28290,6 +28291,10 @@ struct AdaptSurfaceOptions {
     bool mEnableSplit = true;
     bool mEnableSwap = true;
     bool mEnableSmooth = true;
+    /// Refuse an edit whose triangles meet, away from a shared corner, one that
+    /// the triangles they replace do not meet (exact, as `find_intersections`).
+    /// A surface that does not cross itself then never comes to.
+    bool mAvoidIntersections = false;
 };
 
 /// The output of `adapt_surface`.
@@ -28346,6 +28351,8 @@ struct AdaptSurfaceResult {
     std::vector<std::pair<std::string, double>> mTimings;
     /// What was dropped, or missed.
     std::vector<std::string> mWarnings;
+    /// Edits refused under `mAvoidIntersections`.
+    std::int64_t mNumRejectedByIntersection = 0;
 };
 
 /**
@@ -37428,6 +37435,7 @@ MESHIOPLUSPLUS_API IpOpResult points_to_ip(const Mesh& rMesh,
  */
 
 // System includes
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -37500,13 +37508,14 @@ MESHIOPLUSPLUS_API Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& r
  *   where three do, and `triangle`s fanned over larger rings. They form a
  *   manifold for any field and any conforming mesh, open only along the mesh's
  *   boundary, where the surface ends in the middle of the boundary cells: an
- *   edge on the boundary has no ring of cells. The faces are not checked for
- *   intersections; where a cell holds a corner sharper than its size they can
- *   pass through each other.
+ *   edge on the boundary has no ring of cells. Where a cell holds a
+ *   corner sharper than its size, faces could pass through each other: their
+ *   vertices are drawn back toward the mean of their crossings until none does.
  * - A vertex lies at the least-squares meeting point of the planes at its
  *   cell's crossings, held inside the cell. The planes take their normals from
  *   @p rGradient, a 3-component `point_data` array holding the field's
- *   gradient, interpolated along the edges; when it is empty the gradient is
+ *   gradient, which also places the crossings (at a crease, on the plane of the
+ *   end they belong to); when it is empty the gradient is
  *   fitted to the field at the nodes, which rounds a crease of the field by
  *   about a cell.
  * - `point_data` is interpolated inside the cell, exactly for a linear field.
@@ -37517,6 +37526,18 @@ MESHIOPLUSPLUS_API Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& r
  */
 MESHIOPLUSPLUS_API Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions,
                                    IsosurfaceMethod Method, const std::string& rGradient = {});
+
+/// What `isosurface` did with `IsosurfaceMethod::Dual`, summed over the
+/// isovalues; zero for `Tetra`.
+struct IsosurfaceReport {
+    std::int64_t mNumVerticesPulled = 0;  ///< drawn back so that no two faces cross
+    std::int64_t mNumCrossingFaces = 0;   ///< faces that pass through others all the same
+};
+
+/// The same, with a report.
+MESHIOPLUSPLUS_API Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions,
+                                   IsosurfaceMethod Method, const std::string& rGradient,
+                                   IsosurfaceReport& rReport);
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/isosurface.hpp =====
@@ -43114,7 +43135,7 @@ MESHIOPLUSPLUS_API RemeshQuadsResult remesh_quads(const Mesh& rSurface,
  *    surface (0), by its signed distance.
  * 3. **Warp, then cut**, by the method:
  *
- *  - `RemeshVolumeMethod::Stuffing` is Labelle and Shewchuk's:
+ *  - `RemeshVolumeMethod::Stuffing` (the default) is Labelle and Shewchuk's:
  *    the lattice's tetrahedra are the BCC ones (60 and 90 degrees); a cut
  *    point nearer a vertex than a fixed fraction of its edge (0.24799 on a
  *    long edge, 0.40173 on a short one) draws the vertex onto the surface,
@@ -43125,7 +43146,7 @@ MESHIOPLUSPLUS_API RemeshQuadsResult remesh_quads(const Mesh& rSurface,
  *    is left outside. Every dihedral angle then lies in [10.7, 164.8]
  *    degrees, and the boundary is a closed surface. The stencils are
  *    `octree_mesh`'s (`detail/isosurface_stuffing.hpp`).
- *  - `RemeshVolumeMethod::Cut` (the default) is this operation's construction
+ *  - `RemeshVolumeMethod::Cut` is this operation's construction
  *    up to v22.0.0, with its output: a 12-tetrahedra-per-cell
  *    lattice (45, 60, 90 and 120 degrees), vertices within `mWarpFraction` of
  *    a cell of the surface moved onto it while keeping their inside or outside
@@ -43180,10 +43201,11 @@ namespace meshioplusplus {
 
 /// How `remesh_volume` fits the lattice to the surface.
 enum class RemeshVolumeMethod {
-    /// The warp and cut of v22.0.0 and before, unchanged (the default).
+    /// The warp and cut of v22.0.0 and before, unchanged (the default before
+    /// v24.0.0).
     Cut = 0,
     /// Isosurface stuffing (Labelle and Shewchuk 2007): dihedral angles in
-    /// [10.7, 164.8] degrees and a manifold boundary.
+    /// [10.7, 164.8] degrees and a manifold boundary (the default).
     Stuffing = 1,
 };
 
@@ -43242,9 +43264,9 @@ struct RemeshVolumeOptions {
 
 /// The result of `remesh_volume`: the generated tet mesh and what was found.
 struct RemeshVolumeResult {
-    Mesh mMesh;                ///< The output mesh, a single `tetra` block.
-    SurfaceQuality mQuality;   ///< The surface verdict (see `surface_watertight_check`).
-    std::int64_t mNumTets = 0;         ///< Tets emitted.
+    Mesh mMesh;                           ///< The output mesh, a single `tetra` block.
+    SurfaceQuality mQuality;              ///< The surface verdict (see `surface_watertight_check`).
+    std::int64_t mNumTets = 0;            ///< Tets emitted.
     std::int64_t mNumVerticesWarped = 0;  ///< Lattice vertices moved onto the surface.
     /// Tetrahedra left out: cut pieces with no volume (`Cut`), or tetrahedra
     /// whose four vertices all moved onto the surface and whose angles miss the
@@ -43265,6 +43287,9 @@ struct RemeshVolumeResult {
 };
 
 /**
+ * @note A shell that lies inside the solid and faces outwards bounds nothing: it
+ * is left out, with a warning. One that faces inwards is a cavity.
+ *
  * @brief Retetrahedralize @p rMesh at a caller-chosen resolution by isosurface
  *        stuffing.
  * @param rMesh a volume mesh (its boundary is extracted via `extract_surface`)
@@ -43284,7 +43309,7 @@ struct RemeshVolumeResult {
 MESHIOPLUSPLUS_API RemeshVolumeResult remesh_volume(const Mesh& rMesh,
                                                     const RemeshVolumeOptions& rOptions = {});
 
-/// The same, by @p Method; the overload above is `RemeshVolumeMethod::Cut`.
+/// The same, by @p Method; the overload above is `RemeshVolumeMethod::Stuffing`.
 MESHIOPLUSPLUS_API RemeshVolumeResult remesh_volume(const Mesh& rMesh,
                                                     const RemeshVolumeOptions& rOptions,
                                                     RemeshVolumeMethod Method);
@@ -47472,6 +47497,16 @@ MESHIOPLUSPLUS_API TessellateResult tessellate(const Mesh& rMesh,
  * With the default `mFeatureAngleDeg = 1` every boundary face is planar, and
  * the dual's total volume equals the tetrahedral mesh's up to rounding.
  *
+ * ### The Voronoi dual (`TetToPolyDual::Voronoi`)
+ *
+ * Each vertex's Voronoi cell among all vertices, cut off at the skin and at the
+ * interfaces between the blocks. The faces between two cells are planar and
+ * orthogonal to the line between their vertices, which a two-point flux needs.
+ * The tetrahedra need not be Delaunay: only their vertices and their skin
+ * count. A cell the skin cuts in several parts gives one cell per part, and a
+ * concave skin can leave a cell that is not convex; both are counted. The new
+ * points are the corners of the cells; everything else is as below.
+ *
  * #### Output structure
  *
  * - Points: the input points keep their indices (an interior vertex is left
@@ -47509,11 +47544,18 @@ MESHIOPLUSPLUS_API TessellateResult tessellate(const Mesh& rMesh,
 
 // System includes
 #include <cstdint>
+#include <string>
 #include <vector>
 
 // Project includes
 
 namespace meshioplusplus {
+
+/// Which dual `tet_to_poly` builds.
+enum class TetToPolyDual : std::int32_t {
+    Median = 0,   ///< through the centroids of the faces and tetrahedra (the default)
+    Voronoi = 1,  ///< the vertices' Voronoi cells, clipped by the skin and the interfaces
+};
 
 /// Options for `tet_to_poly`.
 struct TetToPolyOptions {
@@ -47528,6 +47570,11 @@ struct TetToPolyOptions {
     /// Attach an Int64 `dual:vertex` `cell_data` array: the input vertex each
     /// output cell was built around.
     bool mRecordVertexIds = false;
+    /// Which dual.
+    TetToPolyDual mDual = TetToPolyDual::Median;
+    /// `Voronoi` only: collapse the edges shorter than this share of the
+    /// tetrahedra's median edge; in `[0, 0.5]`, 0 (the default) for none.
+    double mCollapseEdges = 0.0;
 };
 
 /// The result of `tet_to_poly`.
@@ -47544,14 +47591,32 @@ struct TetToPolyResult {
     /// Vertices that yielded more than one dual cell (block interfaces and
     /// pinched vertices).
     std::int64_t mNumSplitVertices = 0;
+    // The rest is about `TetToPolyDual::Voronoi` and zero for the median dual.
+    /// Cells beyond the first of one vertex in one block: pieces the skin cuts
+    /// a Voronoi cell into.
+    std::int64_t mNumParts = 0;
+    /// Cells the skin leaves with a re-entrant corner.
+    std::int64_t mNumNonConvex = 0;
+    /// Edges `mCollapseEdges` collapsed.
+    std::int64_t mNumCollapsedEdges = 0;
+    /// The largest angle, in degrees, between the normal of a face between two
+    /// cells and the line of their vertices: rounding, unless edges collapsed.
+    double mMaxTiltDeg = 0.0;
 };
+
+/**
+ * @brief Parse a `TetToPolyDual` from `"median"` or `"voronoi"`.
+ * @throws std::invalid_argument naming the accepted values.
+ */
+MESHIOPLUSPLUS_API TetToPolyDual tet_to_poly_dual_from_name(const std::string& rName);
 
 /**
  * @brief Build the median dual of a tetrahedral mesh: one polyhedron per vertex.
  * @param rMesh the tetrahedral mesh (never modified).
  * @param rOptions the feature angle and data options.
  * @return the dual mesh, the per-cell source vertex and the counts.
- * @throws std::invalid_argument when a volume block is not linear `tetra`, the
+ * @throws std::invalid_argument for the Voronoi dual when two vertices coincide
+ *         or the tetrahedra overlap, and for either when a volume block is not linear `tetra`, the
  *         mesh has no tetrahedra, its points are not 3D, a face is shared by
  *         three or more tetrahedra, or the feature angle is out of range.
  */
@@ -47703,6 +47768,11 @@ struct TetrahedralizeOptions {
     /// `Native` only: refuse (by `std::runtime_error`) a surface whose
     /// triangles would have to be split, instead of reporting it (ABI 51).
     bool mStrictBoundary = false;
+    /// Mend a surface that crosses itself first
+    /// (`resolve_self_intersections`), instead of refusing it; the result then
+    /// keeps the surface that comes out, and says so in `mSurfaceChanged` (ABI
+    /// 52). A surface that does not cross itself is not touched.
+    bool mResolveIntersections = false;
 };
 
 struct TetrahedralizeResult {
@@ -47729,6 +47799,19 @@ struct TetrahedralizeResult {
     bool mBoundarySubdivided = false;
     /// The number of points added on the surface's edges (ABI 51).
     std::int64_t mNumBoundaryPointsAdded = 0;
+    // The rest is ABI 52.
+    /// `mResolveIntersections` changed the surface: `mBoundaryPreserved` and
+    /// `mHausdorffToSurface` then speak of the surface it made.
+    bool mSurfaceChanged = false;
+    /// Pairs of triangles that crossed before it.
+    std::int64_t mNumIntersectionsResolved = 0;
+    /// The largest distance between the surface given and the one meshed.
+    double mSurfaceDeviation = 0.0;
+    /// Tetrahedra with a dihedral angle under 1 degree, and those of them that
+    /// the surface forces: at one of their edges its own triangles, or the
+    /// interface's, meet at less than that.
+    std::int64_t mNumFlatTetrahedra = 0;
+    std::int64_t mNumForcedFlatTetrahedra = 0;
 };
 
 /// Whether the Netgen backend is built in (the octree backend always is).
@@ -53777,6 +53860,218 @@ BucketTable build_bucket_table(double Cell, const std::vector<GridKey>& rLo,
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/bucket_build.hpp =====
+// ===== begin src/cpp/src/detail/tri_bvh.hpp =====
+/**
+ * @file detail/tri_bvh.hpp
+ * @brief A bounding-volume hierarchy over a triangle soup, for the fast
+ * generalised winding number and for ray casts, used by `octree_mesh`.
+ *
+ * **The winding number.** `w(q) = (1/4π) Σ Ω_t(q)`, the solid angles of the
+ * triangles seen from `q` (Van Oosterom and Strackee, IEEE Trans. Biomed.
+ * Eng. 30(2), 1983), is 1 inside a closed, outward-wound surface and 0
+ * outside, and degrades gracefully on holes, self-intersections and
+ * non-manifold edges (Jacobson, Kavan and Sorkine-Hornung, "Robust
+ * inside-outside segmentation using generalized winding numbers", SIGGRAPH
+ * 2013). Evaluated directly it is O(T) per query; the tree makes it
+ * O(log T) for points away from the surface (Barill, Dickson, Schmidt, Levin
+ * and Jacobson, "Fast winding numbers for soups and clouds", SIGGRAPH 2018):
+ * a node whose centre `p` is farther than `β` times its radius from `q` is
+ * replaced by the far-field expansion of its triangles' dipoles,
+ *
+ *     Ω ≈ N·F(r) + J(r):M + ½ H(r)⋮C,   r = p - q,   F(r) = r / |r|^3,
+ *
+ * the Taylor expansion of `F` to second order (`J` and `H` its first and
+ * second derivatives), where `N = Σ a_t n_t` is the area-weighted normal,
+ * `M = Σ_t a_t n_t (c_t - p)^T` the first moment and
+ * `C = Σ_t n_t ⊗ ∫_t (x - p)(x - p)^T dA` the second, integrated exactly over
+ * each triangle (`∫ (x - c)(x - c)^T = (a / 12) Σ_v (v - c)(v - c)^T`); nearer
+ * nodes are opened, and leaves sum the exact solid angles.
+ *
+ * **Determinism.** The tree is built over the triangles sorted by the Morton
+ * key of their centroids (ties by triangle id) and split at the median count,
+ * so its shape is a function of the triangle count alone; node data is
+ * accumulated bottom-up in a fixed (left, right) order, and every query
+ * traverses left first and adds in traversal order. A query's value is
+ * therefore the same bits on every backend and thread count. The ray cast
+ * keeps the nearest hit with ties broken by triangle id, so which node is
+ * visited first is unobservable (the reason `surface_distance.hpp` gives for
+ * not using a BVH for its own nearest-point search does not apply).
+ *
+ * A **core-private** header: nothing installed names it.
+ */
+
+// System includes
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace detail {
+
+/// One node in preorder: the left child is the next node, the right child is
+/// `mRight` (-1 for a leaf, whose triangles are `mOrder[mBegin, mBegin + mCount)`).
+struct TriBvhNode {
+    Vec3 mLo{0.0, 0.0, 0.0};
+    Vec3 mHi{0.0, 0.0, 0.0};
+    std::int32_t mBegin = 0;
+    std::int32_t mCount = 0;
+    std::int32_t mRight = -1;
+};
+
+/// The tree, and the far-field data of every node.
+struct TriBvh {
+    const TriangleSoup* mpSoup = nullptr;
+    /// Soup triangle ids in leaf order.
+    std::vector<std::int32_t> mOrder;
+    std::vector<TriBvhNode> mNodes;
+    /// Per node, the area-weighted centroid of its triangles.
+    std::vector<Vec3> mCentre;
+    /// Per node, `Σ a_t n_t` = `Σ ½ (b - a) × (c - a)`.
+    std::vector<Vec3> mNormalSum;
+    /// Per node, `Σ a_t n_t (c_t - p)^T`, row-major.
+    std::vector<std::array<double, 9>> mMoment;
+    /// Per node, `Σ n_t ⊗ ∫ (x - p)(x - p)^T dA`, index `9 i + 3 j + k`.
+    std::vector<std::array<double, 27>> mSecond;
+    /// Per node, an upper bound of the distance from `mCentre` to its corners.
+    std::vector<double> mRadius;
+};
+
+/// Build the tree over @p rSoup (kept by pointer: it must outlive the tree).
+TriBvh build_tri_bvh(const TriangleSoup& rSoup, std::int32_t LeafSize = 8);
+
+/// The signed solid angle of triangle `(A, B, C)` seen from @p rQ: positive
+/// when `rQ` lies behind it, on the side opposite `cross(B - A, C - A)`.
+double tri_solid_angle(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rQ);
+
+/// The generalised winding number at @p rQ; @p Beta <= 0 sums every triangle
+/// exactly.
+double fast_winding(const TriBvh& rTree, const Vec3& rQ, double Beta);
+
+/// `fast_winding` at every point, in parallel.
+std::vector<double> fast_windings(const TriBvh& rTree, const std::vector<Vec3>& rPoints,
+                                  double Beta);
+
+/// The nearest hit of a ray.
+struct TriRayHit {
+    double mT = 0.0;              ///< Ray parameter of the hit.
+    std::int64_t mTriangle = -1;  ///< Soup triangle id; -1 when nothing was hit.
+    Vec3 mNormal{0.0, 0.0, 0.0};  ///< The triangle's unnormalised normal.
+};
+
+/// The nearest triangle hit by `rOrigin + t rDir` with `TMin < t <= TMax`
+/// (Möller and Trumbore, JGT 2(1), 1997), skipping triangle @p Skip; ties
+/// go to the lower triangle id. Barycentric coordinates within 1e-10 of a
+/// triangle's edge count as a hit, so a ray through a shared edge or vertex
+/// does not slip between its triangles.
+TriRayHit tri_bvh_ray(const TriBvh& rTree, const Vec3& rOrigin, const Vec3& rDir, double TMin,
+                      double TMax, std::int64_t Skip = -1);
+
+/// Whether ray `rOrigin + t rDir` meets triangle `(A, B, C)`, and where
+/// (`rT`, unbounded in sign): Möller and Trumbore, JGT 2(1), 1997, with
+/// barycentric coordinates within 1e-10 of an edge counted as a hit. The
+/// one ray-triangle kernel of the core (`tri_bvh_ray`, `thickness`).
+bool ray_triangle(const Vec3& rOrigin, const Vec3& rDir, const Vec3& rA, const Vec3& rB,
+                  const Vec3& rC, double& rT);
+
+/// Which triangles a ray may stop at: `(soup triangle id, unnormalised normal)`.
+using TriRayFilter = std::function<bool(std::int64_t, const Vec3&)>;
+
+/// `tri_bvh_ray`, stopping only at triangles @p rAccept takes: the nearest
+/// accepted hit, ties to the lower triangle id. The filter must not depend on
+/// the order it is asked in, so the hit is the same on every traversal.
+TriRayHit tri_bvh_ray_filtered(const TriBvh& rTree, const Vec3& rOrigin, const Vec3& rDir,
+                               double TMin, double TMax, const TriRayFilter& rAccept);
+
+/// Every triangle hit by `rOrigin + t rDir` with `TMin < t <= TMax`, ascending
+/// in `t`; crossings of several triangles at one point (a shared edge or
+/// vertex, within `1e-9 * max(1, |t|)`) are deduplicated, keeping the lowest
+/// triangle id.
+std::vector<TriRayHit> tri_bvh_ray_all_hits(const TriBvh& rTree, const Vec3& rOrigin,
+                                            const Vec3& rDir, double TMin, double TMax);
+
+/// Where a segment crosses the skin.
+struct TriSegmentHit {
+    double mT = 0.0;  ///< Segment parameter in [0, 1].
+    /// +1 when the segment leaves through the triangle's front (its normal
+    /// side), -1 when it enters: the winding number drops or rises by one.
+    double mSide = 0.0;
+};
+
+/// Every crossing of the segment `rA` to `rB` with the skin, ascending in `t`;
+/// crossings of several triangles at one point (a shared edge or vertex) count
+/// once, with the side their triangles agree on.
+void tri_bvh_segment_hits_into(const TriBvh& rTree, const Vec3& rA, const Vec3& rB,
+                               std::vector<TriSegmentHit>& rOut);
+
+std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3& rA,
+                                                const Vec3& rB);
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/tri_bvh.hpp =====
+// ===== begin src/cpp/src/detail/buried_shells.hpp =====
+/**
+ * @file detail/buried_shells.hpp
+ * @brief The shells of a surface that lie inside the solid and bound nothing
+ * (`octree_mesh`, `remesh_volume`).
+ *
+ * A shell inside another one that faces the same way has the solid on both of
+ * its sides, and so has what such a shell holds. The generalized winding number
+ * a little off each triangle tells: a shell with one triangle that has the
+ * outside on a side stays whole, so a cavity does, and so does one of two
+ * equal shells.
+ *
+ * A **core-private** header: nothing installed names it.
+ */
+
+// System includes
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+/// How `buried_triangles` tells the inside.
+struct BuriedShellsSpec {
+    double mWindingSign = 1.0;  ///< -1 for a surface wound inside out
+    double mThreshold = 0.5;    ///< a winding number above it is inside
+    double mBeta = 2.0;         ///< as for `fast_windings`
+    double mDiagonal = 0.0;     ///< of the surface
+};
+
+/// -1 where the surface encloses a negative volume (wound inside out), else 1.
+double soup_winding_sign(const TriangleSoup& rSoup);
+
+/// A point just off the centroid of @p Triangle: on its inner side for a
+/// positive @p Inward, on its outer side for a negative one.
+Vec3 soup_beside(const TriangleSoup& rSoup, std::size_t Triangle, double Inward,
+                 const BuriedShellsSpec& rSpec);
+
+/**
+ * @brief Per triangle, 1 when its shell bounds nothing; empty when none does.
+ * @param rTris the triangles' vertices, which join them into shells.
+ * @param NumPoints of those vertices.
+ * @param pBvh of @p rSoup, or null to build one when there is more than one shell.
+ */
+std::vector<std::uint8_t> buried_triangles(const TriangleSoup& rSoup,
+                                           const std::vector<std::array<std::int64_t, 3>>& rTris,
+                                           std::size_t NumPoints, const TriBvh* pBvh,
+                                           const BuriedShellsSpec& rSpec);
+
+/// Take the triangles marked in @p rDrop out of @p rSoup; its points stay.
+void soup_drop_triangles(TriangleSoup& rSoup, const std::vector<std::uint8_t>& rDrop);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/buried_shells.hpp =====
 // ===== begin src/cpp/src/detail/cdt2d.hpp =====
 /**
  * @file detail/cdt2d.hpp
@@ -58042,6 +58337,30 @@ std::vector<Vec3> dual_contour_at_crossings(const DualContour& rContour,
                                             const std::vector<double>& rValues,
                                             const std::vector<Vec3>& rNodal);
 
+/// Where the edges cross the surface, and the field's gradient there.
+struct DualContourHermite {
+    std::vector<Vec3> mAt;
+    std::vector<Vec3> mNormals;
+};
+
+/**
+ * @brief The crossings from the values *and* the gradients at both ends of
+ * each edge (Hermite data), where `dual_contour_at_crossings` takes the field
+ * to be linear.
+ *
+ * Between two ends whose gradients turn by more than 30 degrees the field is
+ * taken to have a crease: its two tangent planes meet inside the edge, the
+ * zero lies on one of them, and the crossing and the normal are that plane's.
+ * Elsewhere, and where the planes contradict the values, the crossing is the
+ * linear one, with the gradients' interpolation as the normal: on a curved
+ * surface its error and that of the least-squares vertex have opposite signs,
+ * so a better crossing would give a worse vertex.
+ */
+DualContourHermite dual_contour_hermite(const DualContour& rContour,
+                                        const std::vector<double>& rValues,
+                                        const std::vector<Vec3>& rPoints,
+                                        const std::vector<Vec3>& rGradients);
+
 /**
  * @brief The field's gradient at every crossing, from the values alone: at
  * each end the least-squares fit over the edges of the complex that meet
@@ -58059,15 +58378,18 @@ using DualContourClamp = std::function<Vec3(std::int64_t Cell, const Vec3&, cons
 /**
  * @brief Place the vertices: each at the least-squares meeting point of the
  * planes through its crossings (`quadric_minimise` from the mean of the
- * crossings), held in its cell by @p rClamp.
+ * crossings), held in its cell by @p rClamp. With @p Slide, a vertex on a
+ * crease whose point leaves the cell goes along the crease back into it.
  * @param rNormals the direction of the field's gradient at each crossing, of
  *        any length; a zero vector contributes no plane.
  * @param Rank as for `quadric_minimise`: what counts as a crease.
+ * @param pCrease receives each vertex's crease (unit), zero for one on none.
  */
 std::vector<Vec3> dual_contour_place(const DualContour& rContour,
                                      const std::vector<Vec3>& rCrossings,
                                      const std::vector<Vec3>& rNormals, double Rank,
-                                     const DualContourClamp& rClamp);
+                                     const DualContourClamp& rClamp, bool Slide = false,
+                                     std::vector<Vec3>* pCrease = nullptr);
 
 /// Replace every polygon that is neither a triangle nor a quadrilateral by
 /// triangles: the fan with the best least angle, or, where one of its
@@ -58082,6 +58404,34 @@ struct DualContourFaces {
     std::vector<std::int64_t> mCentreOf;
 };
 DualContourFaces dual_contour_faces(const DualContour& rContour, std::vector<Vec3>& rPoints);
+
+/// What `dual_contour_uncross` did.
+struct DualContourUncrossed {
+    std::int64_t mNumPulled = 0;         ///< vertices drawn back
+    std::int64_t mNumCrossingFaces = 0;  ///< faces that still pass through others
+};
+
+/**
+ * @brief Take back the vertices of faces that pass through each other.
+ *
+ * A vertex held inside its cell can still fold the faces around it when the
+ * cell holds a corner sharper than itself. The vertices of every face that
+ * meets another away from a shared corner go half way to the mean of their
+ * crossings, then half of the rest, and at the fourth time all the way, until
+ * no face crosses another or no vertex is left to move. The faces are tested
+ * exactly, as `find_intersections` tests them, a quadrilateral cut from its
+ * first corner; one that folds over its diagonal is cut along the other first,
+ * its corners turned by one.
+ *
+ * With @p rCrease (`dual_contour_place`'s), a vertex on a crease goes to the
+ * point of the crease nearest to its crossings first, which leaves it on the
+ * crease; it does not count as drawn back. @p rPoints holds the vertices of @p rContour on input
+ * and those of the faces on output; where nothing crosses the result is `dual_contour_faces`' own.
+ */
+DualContourFaces dual_contour_uncross(const DualContour& rContour,
+                                      const std::vector<Vec3>& rCrossings,
+                                      std::vector<Vec3>& rPoints, DualContourUncrossed& rReport,
+                                      const std::vector<Vec3>& rCrease = {});
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/dual_contour.hpp =====
@@ -60498,7 +60848,7 @@ inline bool tet_dihedral_cosines(const Vec3& rA, const Vec3& rB, const Vec3& rC,
  * whatever its orientation; 0 for a degenerate one.
  *
  * The angle through each edge is the one between the normals of the two faces
- * through it. A cosine more than 1e-12 below the largest one already evaluated
+ * through it. A cosine more than 1e-12 below the largest one
  * cannot give the least angle (acos is decreasing with slope at least 1 and
  * accurate to an ulp or so), so its acos is skipped: the result is bit for bit
  * what evaluating all six gives (roadmap 5.5.2). Moved verbatim from
@@ -60510,13 +60860,14 @@ inline double tet_min_dihedral(const Vec3& rA, const Vec3& rB, const Vec3& rC, c
     if (!tet_dihedral_cosines(rA, rB, rC, rD, cs))
         return 0.0;
     double least = 180.0;
-    double c_most = -2.0;  // the largest cosine whose acos was evaluated
-    for (const double c : cs) {
-        if (!(c > c_most - kTetAcosSkip))
-            continue;
-        least = std::min(least, std::acos(c) * kTetRadToDeg);
-        c_most = std::max(c_most, c);
-    }
+    // The largest cosine first, so that mostly one acos is evaluated.
+    double c_most = -2.0;
+    for (const double c : cs)
+        if (c > c_most)
+            c_most = c;
+    for (const double c : cs)
+        if (c > c_most - kTetAcosSkip)
+            least = std::min(least, std::acos(c) * kTetRadToDeg);
     return least;
 }
 
@@ -62399,6 +62750,13 @@ std::vector<double> hausdorff_sample_distances(const Mesh& rA, const Mesh& rB,
                                                std::int64_t FaceSamples);
 
 /**
+ * @brief The largest of them alone, `hausdorff_distance`'s `mDistance`: a
+ * sample within the largest distance so far of any triangle is not measured
+ * further, which spares nearly every search.
+ */
+double hausdorff_max_distance(const Mesh& rA, const Mesh& rB, std::int64_t FaceSamples);
+
+/**
  * @brief The same against one fixed reference, its samples and its distance
  * query built once: `Distances(rOther)` is
  * `hausdorff_sample_distances(rOther, rReference, FaceSamples)` when
@@ -62674,6 +63032,18 @@ HexBoundary hex_boundary(const HexMesh& rMesh);
  */
 std::vector<std::int64_t> hex_pillow(HexMesh& rMesh, const HexBoundary& rBoundary);
 
+/**
+ * @brief Insert a closed sheet of hexahedra around the set @p rInside: every
+ * node of the set's boundary gets a copy (appended to the points) that the
+ * set's hexahedra move onto, a share @p Depth of the way to the mean of their
+ * centres, and every face of that boundary a hexahedron between the copies and
+ * the original nodes (appended). The mesh's own boundary keeps its faces and
+ * nodes; the set's must be a manifold (`hex_make_manifold`).
+ * @return per hexahedron added, the one of the set it lies on.
+ */
+std::vector<std::int64_t> hex_insert_sheet(HexMesh& rMesh, const std::vector<std::uint8_t>& rInside,
+                                           double Depth);
+
 /// What `hex_pillow_interface` did.
 struct HexInterface {
     /// Per point of the mesh after it, the shell node and the inner copy made
@@ -62852,159 +63222,6 @@ RepairStepResult fill_holes_from_rim(const Mesh& rMesh, const FillHolesOptions& 
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/hole_fill.hpp =====
-// ===== begin src/cpp/src/detail/tri_bvh.hpp =====
-/**
- * @file detail/tri_bvh.hpp
- * @brief A bounding-volume hierarchy over a triangle soup, for the fast
- * generalised winding number and for ray casts, used by `octree_mesh`.
- *
- * **The winding number.** `w(q) = (1/4π) Σ Ω_t(q)`, the solid angles of the
- * triangles seen from `q` (Van Oosterom and Strackee, IEEE Trans. Biomed.
- * Eng. 30(2), 1983), is 1 inside a closed, outward-wound surface and 0
- * outside, and degrades gracefully on holes, self-intersections and
- * non-manifold edges (Jacobson, Kavan and Sorkine-Hornung, "Robust
- * inside-outside segmentation using generalized winding numbers", SIGGRAPH
- * 2013). Evaluated directly it is O(T) per query; the tree makes it
- * O(log T) for points away from the surface (Barill, Dickson, Schmidt, Levin
- * and Jacobson, "Fast winding numbers for soups and clouds", SIGGRAPH 2018):
- * a node whose centre `p` is farther than `β` times its radius from `q` is
- * replaced by the far-field expansion of its triangles' dipoles,
- *
- *     Ω ≈ N·F(r) + J(r):M + ½ H(r)⋮C,   r = p - q,   F(r) = r / |r|^3,
- *
- * the Taylor expansion of `F` to second order (`J` and `H` its first and
- * second derivatives), where `N = Σ a_t n_t` is the area-weighted normal,
- * `M = Σ_t a_t n_t (c_t - p)^T` the first moment and
- * `C = Σ_t n_t ⊗ ∫_t (x - p)(x - p)^T dA` the second, integrated exactly over
- * each triangle (`∫ (x - c)(x - c)^T = (a / 12) Σ_v (v - c)(v - c)^T`); nearer
- * nodes are opened, and leaves sum the exact solid angles.
- *
- * **Determinism.** The tree is built over the triangles sorted by the Morton
- * key of their centroids (ties by triangle id) and split at the median count,
- * so its shape is a function of the triangle count alone; node data is
- * accumulated bottom-up in a fixed (left, right) order, and every query
- * traverses left first and adds in traversal order. A query's value is
- * therefore the same bits on every backend and thread count. The ray cast
- * keeps the nearest hit with ties broken by triangle id, so which node is
- * visited first is unobservable (the reason `surface_distance.hpp` gives for
- * not using a BVH for its own nearest-point search does not apply).
- *
- * A **core-private** header: nothing installed names it.
- */
-
-// System includes
-#include <array>
-#include <cstddef>
-#include <cstdint>
-#include <functional>
-#include <vector>
-
-// Project includes
-
-namespace meshioplusplus {
-namespace detail {
-
-/// One node in preorder: the left child is the next node, the right child is
-/// `mRight` (-1 for a leaf, whose triangles are `mOrder[mBegin, mBegin + mCount)`).
-struct TriBvhNode {
-    Vec3 mLo{0.0, 0.0, 0.0};
-    Vec3 mHi{0.0, 0.0, 0.0};
-    std::int32_t mBegin = 0;
-    std::int32_t mCount = 0;
-    std::int32_t mRight = -1;
-};
-
-/// The tree, and the far-field data of every node.
-struct TriBvh {
-    const TriangleSoup* mpSoup = nullptr;
-    /// Soup triangle ids in leaf order.
-    std::vector<std::int32_t> mOrder;
-    std::vector<TriBvhNode> mNodes;
-    /// Per node, the area-weighted centroid of its triangles.
-    std::vector<Vec3> mCentre;
-    /// Per node, `Σ a_t n_t` = `Σ ½ (b - a) × (c - a)`.
-    std::vector<Vec3> mNormalSum;
-    /// Per node, `Σ a_t n_t (c_t - p)^T`, row-major.
-    std::vector<std::array<double, 9>> mMoment;
-    /// Per node, `Σ n_t ⊗ ∫ (x - p)(x - p)^T dA`, index `9 i + 3 j + k`.
-    std::vector<std::array<double, 27>> mSecond;
-    /// Per node, an upper bound of the distance from `mCentre` to its corners.
-    std::vector<double> mRadius;
-};
-
-/// Build the tree over @p rSoup (kept by pointer: it must outlive the tree).
-TriBvh build_tri_bvh(const TriangleSoup& rSoup, std::int32_t LeafSize = 8);
-
-/// The signed solid angle of triangle `(A, B, C)` seen from @p rQ: positive
-/// when `rQ` lies behind it, on the side opposite `cross(B - A, C - A)`.
-double tri_solid_angle(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rQ);
-
-/// The generalised winding number at @p rQ; @p Beta <= 0 sums every triangle
-/// exactly.
-double fast_winding(const TriBvh& rTree, const Vec3& rQ, double Beta);
-
-/// `fast_winding` at every point, in parallel.
-std::vector<double> fast_windings(const TriBvh& rTree, const std::vector<Vec3>& rPoints,
-                                  double Beta);
-
-/// The nearest hit of a ray.
-struct TriRayHit {
-    double mT = 0.0;              ///< Ray parameter of the hit.
-    std::int64_t mTriangle = -1;  ///< Soup triangle id; -1 when nothing was hit.
-    Vec3 mNormal{0.0, 0.0, 0.0};  ///< The triangle's unnormalised normal.
-};
-
-/// The nearest triangle hit by `rOrigin + t rDir` with `TMin < t <= TMax`
-/// (Möller and Trumbore, JGT 2(1), 1997), skipping triangle @p Skip; ties
-/// go to the lower triangle id. Barycentric coordinates within 1e-10 of a
-/// triangle's edge count as a hit, so a ray through a shared edge or vertex
-/// does not slip between its triangles.
-TriRayHit tri_bvh_ray(const TriBvh& rTree, const Vec3& rOrigin, const Vec3& rDir, double TMin,
-                      double TMax, std::int64_t Skip = -1);
-
-/// Whether ray `rOrigin + t rDir` meets triangle `(A, B, C)`, and where
-/// (`rT`, unbounded in sign): Möller and Trumbore, JGT 2(1), 1997, with
-/// barycentric coordinates within 1e-10 of an edge counted as a hit. The
-/// one ray-triangle kernel of the core (`tri_bvh_ray`, `thickness`).
-bool ray_triangle(const Vec3& rOrigin, const Vec3& rDir, const Vec3& rA, const Vec3& rB,
-                  const Vec3& rC, double& rT);
-
-/// Which triangles a ray may stop at: `(soup triangle id, unnormalised normal)`.
-using TriRayFilter = std::function<bool(std::int64_t, const Vec3&)>;
-
-/// `tri_bvh_ray`, stopping only at triangles @p rAccept takes: the nearest
-/// accepted hit, ties to the lower triangle id. The filter must not depend on
-/// the order it is asked in, so the hit is the same on every traversal.
-TriRayHit tri_bvh_ray_filtered(const TriBvh& rTree, const Vec3& rOrigin, const Vec3& rDir,
-                               double TMin, double TMax, const TriRayFilter& rAccept);
-
-/// Every triangle hit by `rOrigin + t rDir` with `TMin < t <= TMax`, ascending
-/// in `t`; crossings of several triangles at one point (a shared edge or
-/// vertex, within `1e-9 * max(1, |t|)`) are deduplicated, keeping the lowest
-/// triangle id.
-std::vector<TriRayHit> tri_bvh_ray_all_hits(const TriBvh& rTree, const Vec3& rOrigin,
-                                            const Vec3& rDir, double TMin, double TMax);
-
-/// Where a segment crosses the skin.
-struct TriSegmentHit {
-    double mT = 0.0;  ///< Segment parameter in [0, 1].
-    /// +1 when the segment leaves through the triangle's front (its normal
-    /// side), -1 when it enters: the winding number drops or rises by one.
-    double mSide = 0.0;
-};
-
-/// Every crossing of the segment `rA` to `rB` with the skin, ascending in `t`;
-/// crossings of several triangles at one point (a shared edge or vertex) count
-/// once, with the side their triangles agree on.
-void tri_bvh_segment_hits_into(const TriBvh& rTree, const Vec3& rA, const Vec3& rB,
-                               std::vector<TriSegmentHit>& rOut);
-
-std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3& rA,
-                                                const Vec3& rB);
-
-}  // namespace detail
-}  // namespace meshioplusplus
-// ===== end src/cpp/src/detail/tri_bvh.hpp =====
 // ===== begin src/cpp/src/detail/octree_size_field.hpp =====
 /**
  * @file detail/octree_size_field.hpp
@@ -65603,6 +65820,27 @@ constexpr double kStuffLeastDihedral = 10.7, kStuffGreatestDihedral = 164.8;
 std::vector<std::size_t> stuff_flat_on_surface(
     const std::vector<Vec3>& rPoints, const std::vector<std::int8_t>& rSign,
     const std::vector<std::array<std::int64_t, 4>>& rTets);
+
+/// Puts a point near an interface back on it; false where there is none near.
+using StuffProject = std::function<bool(const Vec3& rP, Vec3& rOut)>;
+
+/**
+ * @brief Repair the tetrahedra at the interface (@p rOn) that miss the angle
+ * bound.
+ *
+ * The paper's bound does not speak of one with all four vertices on it. With
+ * only the inside kept, `stuff_flat_on_surface` leaves those out; where both
+ * sides stay, their vertices move: one on the interface along it (short steps, put back by @p
+ * rProject), one off it anywhere, unless it is pinned (@p rPinned). A step is taken when it raises
+ * the worst angle of all the tetrahedra around the vertex, and those of them that are left below
+ * the bound are repaired next.
+ * @return the tetrahedra at the interface that missed the bound, and how many
+ *         tetrahedra around them miss it at the end.
+ */
+std::array<std::int64_t, 2> stuff_repair_bound(
+    std::vector<Vec3>& rPoints, const std::vector<std::uint8_t>& rOn,
+    const std::vector<std::uint8_t>& rPinned, const std::vector<std::array<std::int64_t, 4>>& rTets,
+    const StuffProject& rProject);
 
 }  // namespace detail
 }  // namespace meshioplusplus
@@ -72180,6 +72418,11 @@ bool query_surface_projection_patch(const DistanceQuery& rQuery, const Vec3& rPo
                                     const std::int32_t* pTriPatch, std::int32_t Patch,
                                     double MaxDistance, SurfaceProjection& rOut);
 
+/// The projection of `rPoint` onto the soup's triangle `Tri`: what
+/// `query_surface_projection_patch` reports when that triangle is the nearest.
+void surface_projection_on_triangle(const DistanceQuery& rQuery, const Vec3& rPoint,
+                                    std::int64_t Tri, SurfaceProjection& rOut);
+
 /// Single-point nearest-surface query bounded by squared distance `Limit2`.
 /// Returns false if no triangle lies at squared distance `<= Limit2` (when
 /// `Limit2` is finite). A true result is guaranteed to be the global nearest
@@ -72464,7 +72707,9 @@ public:
     std::int32_t Patch(std::size_t T) const { return mPatch[T]; }
 
     /// The nearest point of patch @p Patch to @p rP; false when the patch is empty.
-    bool Project(const Vec3& rP, std::int32_t Patch, SurfaceProjection& rOut) const;
+    /// @p Hint, a reference triangle likely to be near, only makes it faster.
+    bool Project(const Vec3& rP, std::int32_t Patch, SurfaceProjection& rOut,
+                 std::int64_t Hint = -1) const;
     bool Project(const Vec3& rP, std::int32_t Patch, Vec3& rOut) const;
 
     /// Every sample of every face within the bound of its patch.
@@ -72484,6 +72729,14 @@ public:
                      const std::vector<std::array<std::int64_t, 3>>& rTriangles) const;
 
 private:
+    /// The buckets of `mFaceGrid` within @p Reach of @p rP, by `rDo(triangle)` until
+    /// it returns true; false when they are too many to be worth it.
+    template <class TDo>
+    bool ForEachNear(const Vec3& rP, double Reach, const TDo& rDo) const;
+    /// The squared distance to triangle @p T, or infinity where its box is
+    /// farther than @p Limit2.
+    double DistanceSq(const Vec3& rP, std::int64_t T, double Limit2) const;
+
     struct Sample {
         std::array<std::uint64_t, 3> mBits;
         std::int32_t mPatch;
@@ -72502,8 +72755,10 @@ private:
     double mBound = 0.0;
     /// Reference vertices, edge points and centroids, and a grid over them.
     std::vector<Vec3> mSamples;
-    std::unique_ptr<SpatialGrid> mGrid;
-    mutable std::vector<Sample> mScratch;
+    BucketTable mSampleGrid;
+    /// The triangles by the buckets their boxes meet: a query of an edited
+    /// surface lies within the bound of the reference, so few buckets answer it.
+    BucketTable mFaceGrid;
 };
 
 }  // namespace meshioplusplus::detail
@@ -73649,6 +73904,9 @@ private:
     mutable std::vector<std::uint32_t> mStarStamp;
     mutable std::uint32_t mStarRound = 0;
     mutable std::array<std::vector<Cell>, 2> mStarGrown;
+    mutable std::uint32_t mFacetRound = 0;  // `FindFacet`'s, one stamp a corner
+    mutable std::array<std::vector<std::uint32_t>, 3> mFacetStamp;
+    mutable std::array<std::vector<Cell>, 3> mFacetGrown;
     Cell mLast = 0;
 
     static std::size_t Slot(Cell C, int K) {
@@ -73710,7 +73968,8 @@ private:
     std::vector<std::int32_t> mStuck;
     std::vector<std::int32_t> mOutOfReach;  // triangles whose hole could not be filled
     static constexpr std::int64_t kMaxAttempts = 8;
-    static constexpr std::size_t kMaxTrianglePoints = 1000;
+    static constexpr std::size_t kMaxTrianglePoints = 200;
+    static constexpr std::size_t kMaxPointsAfter = 20;  // once one is out of reach
     void ReadTriangles(const std::vector<std::array<std::int64_t, 3>>& rTriangles);
     void RecoverEdges();
     static constexpr int kMaxDepth = 2;
@@ -73786,7 +74045,9 @@ private:
  * J. R. Shewchuk's choice for its good angles), are the points put in, but for
  * those too close to the surface or to a point there is. `optimize_volume`
  * then improves the worst angles, the surface's and the interfaces' points
- * held still.
+ * held still. A tetrahedron still flat after that (a dihedral angle under
+ * `kTetFlatDeg`) is dug out with its neighbours, a point put in where that
+ * helps, unless the surface forces it.
  *
  * A **core-private** header: nothing installed names it.
  */
@@ -73819,6 +74080,20 @@ struct TetNativeResult {
     /// that no triangle uses).
     std::vector<std::int64_t> mCanonical;
 };
+
+/// A tetrahedron with a dihedral angle under this one is flat (degrees).
+constexpr double kTetFlatDeg = 1.0;
+
+/**
+ * @brief Of each tetrahedron: 0, or 1 when it is flat, or 2 when it is and the
+ * boundary of its component forces it: at one of its edges the whole
+ * component's angle is under `kTetFlatDeg`, so that whatever tetrahedra fill
+ * it there have one under it too.
+ */
+template <class TComponent>
+std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>& rPoints,
+                                         const std::vector<std::array<std::int64_t, 4>>& rTets,
+                                         const std::vector<TComponent>& rComponent);
 
 /// Tests only: leave the points put on the surface's edges where they are, so
 /// that a result with split triangles can be had. Not thread-safe.
@@ -74524,6 +74799,125 @@ VertexFanSplit split_vertex_fans(const std::int64_t* pStart, std::size_t NumFace
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/vertex_fans.hpp =====
+// ===== begin src/cpp/src/detail/voronoi_clip.hpp =====
+/**
+ * @file detail/voronoi_clip.hpp
+ * @brief The Voronoi cells of the vertices of a tetrahedral mesh, clipped by the
+ * mesh's skin and by the interfaces between its regions: `tet_to_poly`'s
+ * `dual="voronoi"`.
+ *
+ * The design is `doc/voronoi_plan.md`. The skin is cut into the cells that meet
+ * it, walking from each cell to its neighbours across each triangle (the walk
+ * D.-M. Yan, W. Wang, B. Levy and Y. Liu describe in "Efficient computation of
+ * clipped Voronoi diagram for mesh generation", Computer-Aided Design 45(4),
+ * 2013); the rest follows from it:
+ *
+ *  - **Vertices are symbols.** A vertex of the result is an input vertex, a
+ *    bisector on an edge of the skin, a Voronoi edge (three seeds) through a
+ *    triangle of the skin, or a Voronoi vertex (a Delaunay tetrahedron). Each
+ *    is named by what defines it, never found by its coordinates, so the faces
+ *    on both sides of an edge share it by construction.
+ *  - **The decisions are exact.** Which side of a bisector an input vertex, an
+ *    edge's crossing or a triangle's crossing lies on, and which of two
+ *    triangles a Voronoi edge meets first, are signs of polynomials of the
+ *    coordinates: evaluated in doubles with a running error bound, then in
+ *    expansions (`expansion.hpp`).
+ *  - **There are no ties.** Where a sign is zero, the seeds' heights are raised
+ *    by the infinitesimals `Dt3d` breaks its own ties with, the largest for the
+ *    lexicographically greatest seed. Each of these polynomials is linear in
+ *    the heights, so the sign is that of its first non-zero coefficient, and
+ *    all of them together are the decisions of one diagram in general position.
+ *    A circumcentre exactly on the skin, as every box has, needs no case.
+ *  - **Inside is counted.** A Voronoi edge changes region at each triangle it
+ *    crosses, so the regions of the Voronoi vertices follow from the crossings
+ *    by walking along the edges from the outside. No point is located.
+ *  - **Then what coincides is merged.** Vertices the perturbation had held
+ *    apart become one, and faces left without an area go; an edge along such a
+ *    face is cut at the vertices on it, in every face that has it, so the
+ *    result stays conforming.
+ *
+ * Everything is numbered in a fixed order, so the output is identical across
+ * backends and thread counts. A **core-private** header: nothing installed names
+ * it.
+ */
+
+// System includes
+#include <array>
+#include <cstdint>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// The tetrahedra to take the cells of.
+struct VoronoiClipInput {
+    /// Every point; those no tetrahedron uses are no seeds.
+    std::vector<Vec3> mPoints;
+    /// The tetrahedra.
+    std::vector<std::array<std::int64_t, 4>> mTets;
+    /// The region of each, 0 and up.
+    std::vector<std::int32_t> mRegion;
+    /// The triangles between two regions, or a region and the outside.
+    struct Skin {
+        std::array<std::int64_t, 3> mNodes;  ///< its normal points out of `mBehind`
+        std::int32_t mBehind;                ///< the region behind it
+        std::int32_t mBefore;                ///< the region before it, -1 for none
+        std::int64_t mTag;                   ///< triangles of one tag may share a face
+    };
+    std::vector<Skin> mSkin;
+    /// Triangles of the skin next to each other share a face of a cell while
+    /// the cosine of the angle between their normals is at least this.
+    double mCosFlat = 1.0;
+    /// Collapse the edges shorter than this share of the tetrahedra's median
+    /// edge; 0 for none.
+    double mCollapse = 0.0;
+};
+
+/// The clipped cells. Points: those of the input, then the new ones.
+struct VoronoiClipCells {
+    std::vector<Vec3> mNewPoints;
+    /// What the data of each new point comes from: input points and weights
+    /// that sum to 1 (a point of -1 has no weight).
+    std::vector<std::array<std::int64_t, 4>> mSource;
+    std::vector<std::array<double, 4>> mWeight;
+
+    /// The faces, CSR over `mFaceNodes`, wound outward from `mFaceCell[0]`.
+    std::vector<std::int64_t> mFaceStart{0};
+    std::vector<std::int64_t> mFaceNodes;
+    /// The cells on both sides; the second is -1 on the outside.
+    std::vector<std::array<std::int64_t, 2>> mFaceCell;
+    /// Of a face on the skin, its first triangle; -1 for the others.
+    std::vector<std::int64_t> mFaceSkin;
+    /// The triangles of the skin under each face, CSR.
+    std::vector<std::int64_t> mSkinStart{0};
+    std::vector<std::int64_t> mSkinOf;
+
+    /// Per cell, ascending by (region, seed, part): its seed (an input point)
+    /// and its region.
+    std::vector<std::int64_t> mCellSeed;
+    std::vector<std::int32_t> mCellRegion;
+
+    /// Seeds with more than one cell: on an interface, or in several parts.
+    std::int64_t mNumSplit = 0;
+    /// Cells that are a second part (or more) of their seed's in one region.
+    std::int64_t mNumParts = 0;
+    std::int64_t mNumNonConvex = 0;
+    std::int64_t mNumCollapsed = 0;
+    /// The largest angle between a face and the line of its cells' seeds, less
+    /// 90 degrees: 0 where every face is orthogonal.
+    double mMaxTiltDeg = 0.0;
+};
+
+/**
+ * @brief Clip the Voronoi cells of the mesh's vertices.
+ * @throws std::invalid_argument when two vertices coincide, when coordinates are
+ *         out of the predicates' range, or when the tetrahedra overlap.
+ */
+VoronoiClipCells voronoi_clip(const VoronoiClipInput& rIn);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/voronoi_clip.hpp =====
 // ===== begin src/cpp/src/detail/vtk_hex_order.hpp =====
 /**
  * @file detail/vtk_hex_order.hpp
@@ -80631,6 +81025,12 @@ void octree_mesh_warn(OctreeMeshResult& rResult, const std::string& rMessage);
 /// those across faces for weakly balanced graded hexahedra.
 OctreeAdjacency octree_mesh_adjacency(const OctreeMeshOptions& rOptions);
 
+/// Build the setup's octree over its frame: refined by the size field (and to
+/// @p SurfaceLevel at the skin when that is not negative), the leaves the skin
+/// cuts dilated by the grading layers, and balanced.
+void octree_mesh_build_tree(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions,
+                            std::int32_t SurfaceLevel);
+
 /// Flood the winding numbers of a closed skin through the leaves of the
 /// setup's octree it does not cut; a skin that is not closed, a winding
 /// threshold within 0.1 of an integer, or `MESHIOPLUSPLUS_OCTREE_MESH_FLOOD=0`
@@ -81104,7 +81504,7 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
          {"Hmin", "Hmax", "Hgrad", "Hausd", "HausdRelative", "SizeArray", "Sizing", "MinAngle",
           "FeatureAngle", "CornerAngle", "MaxNormalDeviation", "PreserveBoundary",
           "PreserveFeatures", "MaxIterations", "Collapse", "Split", "Swap", "Smooth",
-          "MaterialArrays"}},
+          "AvoidIntersections", "MaterialArrays"}},
         {"Isosurface",
          {"Array", "Isovalue", "Isovalues", "Component", "RecordParentIds", "Method", "Gradient"}},
         {"Voxelize",
@@ -81148,7 +81548,8 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
         {"Tessellate", {"Levels", "Curved", "Fields", "RecordStencil"}},
         {"Agglomerate",
          {"TargetGroupSize", "MergeCoplanarFaces", "CoplanarAngle", "MinSphericity"}},
-        {"TetToPoly", {"FeatureAngle", "PointDataToCellData", "RecordVertexIds"}},
+        {"TetToPoly",
+         {"FeatureAngle", "PointDataToCellData", "RecordVertexIds", "Dual", "CollapseEdges"}},
         {"PolyToTet", {"RecordParentIds"}},
         {"Crop", {"Bbox", "Point", "Normal", "Where", "Compare", "Value", "Mode", "RecordIds"}},
         {"ExtractSurface", {"RecordParentIds"}},
@@ -81194,7 +81595,7 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
         // Tetrahedra filling the closed triangle surface (roadmap 6.7).
         {"Tetrahedralize",
          {"Backend", "MaxSize", "MaxVolume", "Grading", "OptimizeSteps", "PostOptimize", "MaxCells",
-          "FaceArray", "StrictBoundary"}},
+          "FaceArray", "StrictBoundary", "ResolveIntersections"}},
         {"RemeshQuads",
          {"TargetFaces", "Backend", "Sharp", "Boundary", "Adaptive", "Dominant", "Seed",
           "MaxCells"}},
@@ -99161,6 +99562,120 @@ BucketTable build_bucket_table(double Cell, const std::vector<GridKey>& rLo,
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/bucket_build.cpp =====
+// ===== begin src/cpp/src/detail/buried_shells.cpp =====
+#include <algorithm>
+
+// Project includes (private, not installed)
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+double soup_winding_sign(const TriangleSoup& rSoup) {
+    const double volume = GeometryUtils::ClosedSurfaceVolume(
+        rSoup.NumTriangles(),
+        [&](std::size_t T) {
+            const Vec3* c = &rSoup.mCorners[3 * T];
+            return std::array<Vec3, 3>{c[0], c[1], c[2]};
+        },
+        Vec3{0.0, 0.0, 0.0}, true);
+    return volume < 0.0 ? -1.0 : 1.0;
+}
+
+Vec3 soup_beside(const TriangleSoup& rSoup, std::size_t Triangle, double Inward,
+                 const BuriedShellsSpec& rSpec) {
+    const Vec3* corner = &rSoup.mCorners[3 * Triangle];
+    const Vec3 &a = corner[0], &b = corner[1], &c = corner[2];
+    const Vec3 centroid = vec3_scale(vec3_add(vec3_add(a, b), c), 1.0 / 3.0);
+    const Vec3 n = vec3_cross(vec3_sub(b, a), vec3_sub(c, a));
+    const double edge =
+        std::min({vec3_norm(vec3_sub(b, a)), vec3_norm(vec3_sub(c, b)), vec3_norm(vec3_sub(a, c))});
+    if (!(vec3_norm(n) > 0.0))
+        return centroid;
+    return vec3_sub(
+        centroid, vec3_scale(vec3_normalize(n), Inward * rSpec.mWindingSign *
+                                                    std::max(1e-3 * edge, 1e-9 * rSpec.mDiagonal)));
+}
+
+std::vector<std::uint8_t> buried_triangles(const TriangleSoup& rSoup,
+                                           const std::vector<std::array<std::int64_t, 3>>& rTris,
+                                           std::size_t NumPoints, const TriBvh* pBvh,
+                                           const BuriedShellsSpec& rSpec) {
+    const std::size_t nt = rTris.size();
+    UnionFind<std::int64_t> shells(NumPoints);
+    for (const auto& t : rTris) {
+        shells.Unite(t[0], t[1]);
+        shells.Unite(t[0], t[2]);
+    }
+    std::vector<std::size_t> shell(nt);
+    parallel_for_bw(nt, [&](std::size_t t) {
+        std::int64_t at = rTris[t][0];
+        while (shells.Parent(static_cast<std::size_t>(at)) != at)
+            at = shells.Parent(static_cast<std::size_t>(at));
+        shell[t] = static_cast<std::size_t>(at);
+    });
+    if (std::all_of(shell.begin(), shell.end(), [&](std::size_t s) { return s == shell[0]; }))
+        return {};
+    TriBvh own;
+    if (pBvh == nullptr) {
+        own = build_tri_bvh(rSoup);
+        pBvh = &own;
+    }
+    // One triangle of each shell first: most have the outside beside it.
+    std::vector<std::uint8_t> buried(NumPoints, 1), seen(NumPoints, 0);
+    const auto probe = [&](const std::vector<std::size_t>& rOf) {
+        std::vector<Vec3> beside(2 * rOf.size());
+        for (std::size_t k = 0; k < rOf.size(); ++k) {
+            beside[2 * k] = soup_beside(rSoup, rOf[k], 1.0, rSpec);
+            beside[2 * k + 1] = soup_beside(rSoup, rOf[k], -1.0, rSpec);
+        }
+        const std::vector<double> w = fast_windings(*pBvh, beside, rSpec.mBeta);
+        for (std::size_t k = 0; k < w.size(); ++k)
+            if (!(rSpec.mWindingSign * w[k] > rSpec.mThreshold))
+                buried[shell[rOf[k / 2]]] = 0;
+    };
+    std::vector<std::size_t> of;
+    for (std::size_t t = 0; t < nt; ++t)
+        if (seen[shell[t]] == 0) {
+            seen[shell[t]] = 1;
+            of.push_back(t);
+        }
+    probe(of);
+    of.clear();
+    for (std::size_t t = 0; t < nt; ++t)
+        if (buried[shell[t]])
+            of.push_back(t);
+    if (of.empty())
+        return {};
+    probe(of);
+    std::vector<std::uint8_t> drop(nt, 0);
+    bool any = false;
+    for (std::size_t t = 0; t < nt; ++t) {
+        drop[t] = buried[shell[t]];
+        any = any || drop[t] != 0;
+    }
+    if (!any)
+        drop.clear();
+    return drop;
+}
+
+void soup_drop_triangles(TriangleSoup& rSoup, const std::vector<std::uint8_t>& rDrop) {
+    std::size_t to = 0;
+    for (std::size_t t = 0; t < rDrop.size(); ++t) {
+        if (rDrop[t] != 0)
+            continue;
+        for (std::size_t k = 0; k < 3; ++k)
+            rSoup.mCorners[3 * to + k] = rSoup.mCorners[3 * t + k];
+        rSoup.mSourceCell[to] = rSoup.mSourceCell[t];
+        rSoup.mVertices[to++] = rSoup.mVertices[t];
+    }
+    rSoup.mCorners.resize(3 * to);
+    rSoup.mSourceCell.resize(to);
+    rSoup.mVertices.resize(to);
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/buried_shells.cpp =====
 // ===== begin src/cpp/src/detail/cdt2d.cpp =====
 #include <algorithm>
 #include <array>
@@ -108163,7 +108678,10 @@ std::vector<std::array<std::int64_t, 4>> Dt3d::CanonicalTets() const {
 // ===== begin src/cpp/src/detail/dual_contour.cpp =====
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <numeric>
+#include <vector>
 
 // Project includes (private, not installed)
 
@@ -108174,6 +108692,10 @@ namespace meshioplusplus::detail {
 namespace {
 
 using DualKey = std::array<std::int64_t, 2>;
+
+/// The gradients of an edge's ends turn by more than this at a crease: 30
+/// degrees, which a smooth surface reaches at a radius of two cells.
+constexpr double kDcCreaseCosine = 0.8660254037844386;
 
 DualKey dc_key(std::int64_t A, std::int64_t B) {
     return A < B ? DualKey{A, B} : DualKey{B, A};
@@ -108384,6 +108906,43 @@ std::vector<Vec3> dual_contour_at_crossings(const DualContour& rContour,
     return out;
 }
 
+DualContourHermite dual_contour_hermite(const DualContour& rContour,
+                                        const std::vector<double>& rValues,
+                                        const std::vector<Vec3>& rPoints,
+                                        const std::vector<Vec3>& rGradients) {
+    DualContourHermite out;
+    out.mAt.resize(rContour.mCrossings.size());
+    out.mNormals.resize(out.mAt.size());
+    parallel_for(out.mAt.size(), [&](std::size_t i) {
+        const auto a = static_cast<std::size_t>(rContour.mCrossings[i][0]);
+        const auto b = static_cast<std::size_t>(rContour.mCrossings[i][1]);
+        const Vec3 along = vec3_sub(rPoints[b], rPoints[a]);
+        const Vec3 &r_ga = rGradients[a], &r_gb = rGradients[b];
+        const double fa = rValues[a], fb = rValues[b], rise = fb - fa;
+        const double da = vec3_dot(r_ga, along), db = vec3_dot(r_gb, along);
+        double t = fa / (fa - fb);
+        int plane = 0;  // the end whose tangent plane holds the zero
+        const double turn = vec3_dot(vec3_normalize(r_ga), vec3_normalize(r_gb));
+        if (turn < kDcCreaseCosine && da != db) {
+            const double meet = (rise - db) / (da - db);
+            if (meet > 0.0 && meet < 1.0) {
+                const double ridge = fa + da * meet;
+                plane = (ridge < 0.0) != (fa < 0.0) ? 1 : 2;
+                t = plane == 1 ? -fa / da : 1.0 - fb / db;
+            }
+        }
+        if (!(t >= 0.0 && t <= 1.0)) {
+            t = fa / (fa - fb);
+            plane = 0;
+        }
+        out.mAt[i] = vec3_add(rPoints[a], vec3_scale(along, t));
+        out.mNormals[i] = plane == 1   ? r_ga
+                          : plane == 2 ? r_gb
+                                       : vec3_add(r_ga, vec3_scale(vec3_sub(r_gb, r_ga), t));
+    });
+    return out;
+}
+
 std::vector<Vec3> dual_contour_gradients(const DualContour& rContour, const GlobalFaces& rCells,
                                          const std::vector<Vec3>& rPoints,
                                          const std::vector<double>& rValues) {
@@ -108443,8 +109002,11 @@ std::vector<Vec3> dual_contour_gradients(const DualContour& rContour, const Glob
 std::vector<Vec3> dual_contour_place(const DualContour& rContour,
                                      const std::vector<Vec3>& rCrossings,
                                      const std::vector<Vec3>& rNormals, double Rank,
-                                     const DualContourClamp& rClamp) {
+                                     const DualContourClamp& rClamp, bool Slide,
+                                     std::vector<Vec3>* pCrease) {
     const std::size_t nv = rContour.NumVertices();
+    if (pCrease != nullptr)
+        pCrease->assign(nv, Vec3{0.0, 0.0, 0.0});
     const std::size_t cells = nv - static_cast<std::size_t>(rContour.mNumArcVertices);
     std::vector<Vec3> out(nv);
     parallel_for(nv, [&](std::size_t v) {
@@ -108473,9 +109035,41 @@ std::vector<Vec3> dual_contour_place(const DualContour& rContour,
                     a[3 * r + c] += n[r] * n[c];
             }
         }
-        if (any)
-            out[v] =
-                rClamp(rContour.mVertexCell[v], mean, quadric_minimise(a, b, mean, Rank).mPoint);
+        if (!any)
+            return;
+        const QuadricMinimum best = quadric_minimise(a, b, mean, Rank);
+        const std::int64_t cell = rContour.mVertexCell[v];
+        out[v] = rClamp(cell, mean, best.mPoint);
+        if (pCrease != nullptr && best.mRank == 2)
+            (*pCrease)[v] = best.mFree;
+        if (!Slide || best.mRank < 2)
+            return;
+        // The crease runs through the cell, but not at its point nearest to the
+        // mean: go along it to the first point the cell holds.
+        const auto apart = [](const Vec3& rA, const Vec3& rB) {
+            return vec3_norm_sq(vec3_sub(rA, rB));
+        };
+        if (out[v] == best.mPoint)
+            return;
+        double reach = 0.0;
+        for (std::size_t i = lo; i < hi; ++i)
+            reach = std::max(reach, apart(rCrossings[at(i)], mean));
+        constexpr int steps = 32;
+        double far = apart(out[v], best.mPoint);
+        Vec3 nearest = best.mPoint;
+        for (int k = 1; best.mRank == 2 && k <= steps && far > 0.0; ++k)
+            for (const double side : {1.0, -1.0}) {
+                const Vec3 on = vec3_add(
+                    best.mPoint, vec3_scale(best.mFree, side * std::sqrt(reach) * k / steps));
+                const Vec3 held = rClamp(cell, mean, on);
+                if (apart(held, on) < far) {
+                    far = apart(held, on);
+                    nearest = on;
+                }
+            }
+        // An edge of the cell that a crease cuts twice has no crossing: the
+        // crease then passes just outside, where the vertex belongs.
+        out[v] = far <= reach ? nearest : rClamp(cell, mean, nearest);
     });
     return out;
 }
@@ -108567,6 +109161,140 @@ DualContourFaces dual_contour_faces(const DualContour& rContour, std::vector<Vec
             add({centre, corner(p, k), corner(p, k + 1), -1});
     }
     return out;
+}
+
+DualContourFaces dual_contour_uncross(const DualContour& rContour,
+                                      const std::vector<Vec3>& rCrossings,
+                                      std::vector<Vec3>& rPoints, DualContourUncrossed& rReport,
+                                      const std::vector<Vec3>& rCrease) {
+    constexpr std::uint8_t last = 4;  // the pull that ends at the mean
+    const std::size_t nv = rContour.NumVertices();
+    std::vector<Vec3> placed = rPoints;
+    std::vector<std::uint8_t> pulls(nv, 0), turned;
+    std::vector<std::uint8_t> slid(rCrease.empty() ? 0 : nv, 0);
+    const auto mean_of = [&](std::size_t Vertex) {
+        const auto lo = static_cast<std::size_t>(rContour.mVertexStart[Vertex]);
+        const auto hi = static_cast<std::size_t>(rContour.mVertexStart[Vertex + 1]);
+        Vec3 mean{0.0, 0.0, 0.0};
+        for (std::size_t i = lo; i < hi; ++i)
+            mean =
+                vec3_add(mean, rCrossings[static_cast<std::size_t>(rContour.mVertexCrossings[i])]);
+        return vec3_scale(mean, 1.0 / static_cast<double>(hi - lo));
+    };
+    // How well the two halves of a quadrilateral agree when it is cut from
+    // corner @p K: the cosine of the angle between their normals.
+    const auto halves = [&](const std::array<std::int64_t, 4>& rF, std::size_t K) {
+        std::array<Vec3, 4> p{};
+        for (std::size_t c = 0; c < 4; ++c)
+            p[c] = rPoints[static_cast<std::size_t>(rF[(K + c) % 4])];
+        const Vec3 d = vec3_sub(p[2], p[0]);
+        return vec3_dot(vec3_normalize(vec3_cross(vec3_sub(p[1], p[0]), d)),
+                        vec3_normalize(vec3_cross(d, vec3_sub(p[3], p[0]))));
+    };
+    for (;;) {
+        rPoints = placed;
+        DualContourFaces faces = dual_contour_faces(rContour, rPoints);
+        turned.resize(rContour.mCrossings.size(), 0);
+        for (std::size_t f = 0; f < faces.mFaces.size(); ++f)
+            if (faces.mFaces[f][3] >= 0 &&
+                turned[static_cast<std::size_t>(faces.mCrossing[f])] != 0)
+                std::rotate(faces.mFaces[f].begin(), faces.mFaces[f].begin() + 1,
+                            faces.mFaces[f].end());
+        TriangleSoup soup;
+        soup.mCorners.reserve(6 * faces.mFaces.size());
+        for (std::size_t f = 0; f < faces.mFaces.size(); ++f)
+            for (std::size_t k = 1; k < (faces.mFaces[f][3] < 0 ? 2u : 3u); ++k) {
+                for (const std::size_t c : {std::size_t{0}, k, k + 1})
+                    soup.mCorners.push_back(rPoints[static_cast<std::size_t>(faces.mFaces[f][c])]);
+                soup.mSourceCell.push_back(static_cast<std::int64_t>(f));
+            }
+        std::vector<std::vector<std::int64_t>> met(soup.NumTriangles());
+        soup_box_pairs(soup, nullptr, [&](std::size_t I, const std::vector<std::int64_t>& rJs) {
+            const Vec3* p = &soup.mCorners[3 * I];
+            for (const std::int64_t j : rJs) {
+                const Vec3* q = &soup.mCorners[3 * static_cast<std::size_t>(j)];
+                if (soup.mSourceCell[I] != soup.mSourceCell[static_cast<std::size_t>(j)] &&
+                    tri_tri_intersect_unshared(p[0].data(), p[1].data(), p[2].data(), q[0].data(),
+                                               q[1].data(), q[2].data()))
+                    met[I].push_back(j);
+            }
+        });
+        std::vector<std::uint8_t> crossing(faces.mFaces.size(), 0);
+        for (std::size_t i = 0; i < met.size(); ++i)
+            for (const std::int64_t j : met[i])
+                for (const std::size_t t : {i, static_cast<std::size_t>(j)})
+                    crossing[static_cast<std::size_t>(soup.mSourceCell[t])] = 1;
+        // A quadrilateral folded over its diagonal is cut along the other one.
+        bool cut = false;
+        for (std::size_t f = 0; f < crossing.size(); ++f) {
+            const auto& r_f = faces.mFaces[f];
+            if (crossing[f] == 0 || r_f[3] < 0)
+                continue;
+            std::uint8_t& r_turned = turned[static_cast<std::size_t>(faces.mCrossing[f])];
+            if (r_turned != 0 || halves(r_f, 0) > 0.0 || halves(r_f, 1) <= 0.0)
+                continue;
+            r_turned = 1;
+            cut = true;
+        }
+        if (cut)
+            continue;
+        // A vertex on a crease goes to the crease's point nearest to its crossings
+        // first: that keeps the order along the crease, and the vertex on it.
+        if (!slid.empty()) {
+            bool moved = false;
+            for (std::size_t f = 0; f < crossing.size(); ++f)
+                for (const std::int64_t c : faces.mFaces[f]) {
+                    if (crossing[f] == 0 || c < 0 || static_cast<std::size_t>(c) >= nv)
+                        continue;
+                    const auto v = static_cast<std::size_t>(c);
+                    if (slid[v] != 0 || !(vec3_norm_sq(rCrease[v]) > 0.0))
+                        continue;
+                    slid[v] = 1;
+                    moved = true;
+                    placed[v] =
+                        vec3_add(placed[v],
+                                 vec3_scale(rCrease[v],
+                                            vec3_dot(rCrease[v], vec3_sub(mean_of(v), placed[v]))));
+                }
+            if (moved)
+                continue;
+        }
+        // The vertices to draw back; those of the whole polygon where the face
+        // has a corner at its centre.
+        std::vector<std::uint8_t> pull(nv, 0);
+        for (std::size_t f = 0; f < crossing.size(); ++f) {
+            if (crossing[f] == 0)
+                continue;
+            for (const std::int64_t v : faces.mFaces[f]) {
+                if (v < 0)
+                    continue;
+                if (static_cast<std::size_t>(v) < nv) {
+                    pull[static_cast<std::size_t>(v)] = 1;
+                    continue;
+                }
+                const auto g =
+                    static_cast<std::size_t>(faces.mCentreOf[static_cast<std::size_t>(v) - nv]);
+                for (std::int64_t k = rContour.mPolygonStart[g]; k < rContour.mPolygonStart[g + 1];
+                     ++k)
+                    pull[static_cast<std::size_t>(
+                        rContour.mPolygonVertices[static_cast<std::size_t>(k)])] = 1;
+            }
+        }
+        bool moved = false;
+        for (std::size_t v = 0; v < nv; ++v) {
+            if (pull[v] == 0 || pulls[v] == last)
+                continue;
+            moved = true;
+            const Vec3 mean = mean_of(v);
+            placed[v] = ++pulls[v] == last ? mean : vec3_scale(vec3_add(placed[v], mean), 0.5);
+        }
+        if (!moved) {
+            rReport.mNumPulled +=
+                static_cast<std::int64_t>(nv) - std::count(pulls.begin(), pulls.end(), 0);
+            rReport.mNumCrossingFaces += std::count(crossing.begin(), crossing.end(), 1);
+            return faces;
+        }
+    }
 }
 
 }  // namespace meshioplusplus::detail
@@ -118548,6 +119276,59 @@ std::vector<std::int64_t> hex_pillow(HexMesh& rMesh, const HexBoundary& rBoundar
     return copy;
 }
 
+std::vector<std::int64_t> hex_insert_sheet(HexMesh& rMesh, const std::vector<std::uint8_t>& rInside,
+                                           double Depth) {
+    HexMesh set;
+    std::vector<std::int64_t> of;
+    for (std::size_t h = 0; h < rMesh.mHexes.size(); ++h)
+        if (rInside[h]) {
+            of.push_back(static_cast<std::int64_t>(h));
+            set.mHexes.push_back(rMesh.mHexes[h]);
+        }
+    set.mPoints = rMesh.mPoints;
+    const HexBoundary boundary = hex_boundary(set);
+    const std::size_t np = rMesh.mPoints.size();
+    std::vector<std::int64_t> copy(np, -1);
+    for (const auto& q : boundary.mQuads)
+        for (std::int64_t v : q)
+            copy[static_cast<std::size_t>(v)] = 0;
+    // The mean centre of the set's hexahedra around each of them.
+    std::vector<Vec3> sum(np, Vec3{0.0, 0.0, 0.0});
+    std::vector<double> count(np, 0.0);
+    for (const auto& hex : set.mHexes) {
+        Vec3 c{0.0, 0.0, 0.0};
+        for (std::int64_t v : hex)
+            c = vec3_add(c, vec3_scale(rMesh.mPoints[static_cast<std::size_t>(v)], 0.125));
+        for (std::int64_t v : hex) {
+            sum[static_cast<std::size_t>(v)] = vec3_add(sum[static_cast<std::size_t>(v)], c);
+            count[static_cast<std::size_t>(v)] += 1.0;
+        }
+    }
+    for (std::size_t p = 0; p < np; ++p)
+        if (copy[p] == 0) {
+            copy[p] = static_cast<std::int64_t>(rMesh.mPoints.size());
+            const Vec3 at = rMesh.mPoints[p];
+            rMesh.mPoints.push_back(
+                vec3_add(at, vec3_scale(vec3_sub(vec3_scale(sum[p], 1.0 / count[p]), at), Depth)));
+        }
+    for (std::int64_t h : of)
+        for (std::int64_t& v : rMesh.mHexes[static_cast<std::size_t>(h)])
+            if (copy[static_cast<std::size_t>(v)] >= 0)
+                v = copy[static_cast<std::size_t>(v)];
+    std::vector<std::int64_t> added;
+    added.reserve(boundary.mQuads.size());
+    for (std::size_t f = 0; f < boundary.mQuads.size(); ++f) {
+        std::array<std::int64_t, 8> h{};
+        for (std::size_t c = 0; c < 4; ++c) {
+            h[c] = copy[static_cast<std::size_t>(boundary.mQuads[f][c])];
+            h[c + 4] = boundary.mQuads[f][c];
+        }
+        rMesh.mHexes.push_back(h);
+        added.push_back(of[static_cast<std::size_t>(boundary.mSides[f][0])]);
+    }
+    return added;
+}
+
 double hex_min_scaled_jacobian(const std::vector<Vec3>& rPoints,
                                const std::array<std::int64_t, 8>& rHex) {
     double lo = 1.0;
@@ -121370,6 +122151,94 @@ std::vector<std::size_t> stuff_flat_on_surface(
         left_out.push_back(t);
     }
     return left_out;
+}
+
+namespace {
+
+// How far inside the paper's bound the worst dihedral angle lies, in degrees.
+double isostuff_margin(const std::vector<Vec3>& rPoints, const std::array<std::int64_t, 4>& rT) {
+    std::array<Vec3, 4> p{};
+    for (std::size_t c = 0; c < 4; ++c)
+        p[c] = rPoints[static_cast<std::size_t>(rT[c])];
+    if (!(tet_volume(p[0], p[1], p[2], p[3]) > 0.0))
+        return -180.0;
+    const auto angles = GeometryUtils::TetDihedralAnglesDeg(p[0], p[1], p[2], p[3]);
+    const auto [lo, hi] = std::minmax_element(angles.begin(), angles.end());
+    return std::min(*lo - kStuffLeastDihedral, kStuffGreatestDihedral - *hi);
+}
+
+}  // namespace
+
+std::array<std::int64_t, 2> stuff_repair_bound(
+    std::vector<Vec3>& rPoints, const std::vector<std::uint8_t>& rOn,
+    const std::vector<std::uint8_t>& rPinned, const std::vector<std::array<std::int64_t, 4>>& rTets,
+    const StuffProject& rProject) {
+    constexpr double enough = 0.01;  // degrees inside the bound
+    std::vector<std::size_t> flat;
+    for (std::size_t t = 0; t < rTets.size(); ++t)
+        if (std::any_of(rTets[t].begin(), rTets[t].end(),
+                        [&](std::int64_t V) { return rOn[static_cast<std::size_t>(V)] != 0; }) &&
+            !(isostuff_margin(rPoints, rTets[t]) >= 0.0))
+            flat.push_back(t);
+    const auto found = static_cast<std::int64_t>(flat.size());
+    if (flat.empty())
+        return {0, 0};
+    std::vector<std::int64_t> start, at;
+    vertex_cell_csr(rTets, rPoints.size(), start, at);
+    const auto star = [&](std::size_t V) {
+        double worst = enough;
+        for (std::int64_t q = start[V]; q < start[V + 1]; ++q) {
+            const std::int64_t t = at[static_cast<std::size_t>(q)];
+            worst = std::min(worst, isostuff_margin(rPoints, rTets[static_cast<std::size_t>(t)]));
+        }
+        return worst;
+    };
+    for (int round = 0; round < 64 && !flat.empty(); ++round) {
+        bool moved = false;
+        std::vector<std::size_t> next;
+        for (const std::size_t t : flat) {
+            double size = 0.0;
+            for (std::size_t k = 1; k < 4; ++k)
+                size = std::max(
+                    size, vec3_norm(vec3_sub(rPoints[static_cast<std::size_t>(rTets[t][k])],
+                                             rPoints[static_cast<std::size_t>(rTets[t][0])])));
+            for (const std::int64_t id : rTets[t]) {
+                const auto v = static_cast<std::size_t>(id);
+                if (rOn[v] == 0 && rPinned[v] != 0)
+                    continue;
+                const Vec3 from = rPoints[v];
+                double best = star(v);
+                Vec3 to = from;
+                for (const double step : {0.1, 0.05, 0.02, 0.01, 0.005})
+                    for (int k = 0; k < 27; ++k) {
+                        const Vec3 way{static_cast<double>(k % 3 - 1),
+                                       static_cast<double>(k / 3 % 3 - 1),
+                                       static_cast<double>(k / 9 - 1)};
+                        const Vec3 q = vec3_add(from, vec3_scale(vec3_normalize(way), step * size));
+                        if (rOn[v] == 0)
+                            rPoints[v] = q;
+                        else if (!rProject(q, rPoints[v]))
+                            continue;
+                        if (const double m = star(v); m > best + 1e-6) {
+                            best = m;
+                            to = rPoints[v];
+                        }
+                    }
+                rPoints[v] = to;
+                moved = moved || to != from;
+                for (std::int64_t q = start[v]; q < start[v + 1]; ++q)
+                    next.push_back(static_cast<std::size_t>(at[static_cast<std::size_t>(q)]));
+            }
+        }
+        std::sort(next.begin(), next.end());
+        next.erase(std::unique(next.begin(), next.end()), next.end());
+        std::erase_if(next,
+                      [&](std::size_t T) { return isostuff_margin(rPoints, rTets[T]) >= 0.0; });
+        flat = std::move(next);
+        if (!moved)
+            break;
+    }
+    return {found, static_cast<std::int64_t>(flat.size())};
 }
 
 }  // namespace detail
@@ -147141,6 +148010,23 @@ bool any_triangle_within_filtered(const DistanceQuery& rQuery, const Vec3& rPoin
     return false;
 }
 
+namespace {
+
+// What a hit on triangle @p Tri reports.
+void sd_report_hit(const DistanceQuery& rQuery, std::int64_t Tri, const PointTriangleHit& rHit,
+                   SurfaceProjection& rOut) {
+    const TriangleSoup& soup = *rQuery.mpSoup;
+    rOut.mFound = true;
+    rOut.mPoint = rHit.mPoint;
+    rOut.mDistance = std::sqrt(rHit.mDistanceSq);
+    rOut.mTriangle = Tri;
+    rOut.mSourceCell = soup.mSourceCell[static_cast<std::size_t>(Tri)];
+    rOut.mFeature = rHit.mFeature;
+    rOut.mNormal = sd_feature_normal(rQuery, soup, Tri, rHit.mFeature);
+}
+
+}  // namespace
+
 bool query_surface_projection_patch(const DistanceQuery& rQuery, const Vec3& rPoint,
                                     const std::int32_t* pTriPatch, std::int32_t Patch,
                                     double MaxDistance, SurfaceProjection& rOut) {
@@ -147156,14 +148042,14 @@ bool query_surface_projection_patch(const DistanceQuery& rQuery, const Vec3& rPo
         rOut.mFound = false;
         return false;
     }
-    rOut.mFound = true;
-    rOut.mPoint = found.mHit.mPoint;
-    rOut.mDistance = std::sqrt(found.mHit.mDistanceSq);
-    rOut.mTriangle = found.mTri;
-    rOut.mSourceCell = soup.mSourceCell[static_cast<std::size_t>(found.mTri)];
-    rOut.mFeature = found.mHit.mFeature;
-    rOut.mNormal = sd_feature_normal(rQuery, soup, found.mTri, found.mHit.mFeature);
+    sd_report_hit(rQuery, found.mTri, found.mHit, rOut);
     return true;
+}
+
+void surface_projection_on_triangle(const DistanceQuery& rQuery, const Vec3& rPoint,
+                                    std::int64_t Tri, SurfaceProjection& rOut) {
+    const Vec3* c = &rQuery.mpSoup->mCorners[3 * static_cast<std::size_t>(Tri)];
+    sd_report_hit(rQuery, Tri, closest_point_on_triangle(rPoint, c[0], c[1], c[2]), rOut);
 }
 
 bool query_closest_point_within(const DistanceQuery& rQuery, const Vec3& rPoint, double Limit2,
@@ -147830,10 +148716,51 @@ Mesh senv_mesh(const std::vector<double>& rXyz,
     return m;
 }
 
-double senv_distance_sq(const Vec3& rP, const std::vector<FaceCorners>& rFaces) {
+// A face and its box.
+struct SenvFace {
+    const FaceCorners* mpFace;
+    Vec3 mLo;
+    Vec3 mHi;
+};
+
+std::vector<SenvFace> senv_boxed(const std::vector<FaceCorners>& rFaces) {
+    std::vector<SenvFace> out;
+    out.reserve(rFaces.size());
+    for (const FaceCorners& f : rFaces) {
+        SenvFace face{&f, f[0], f[0]};
+        for (std::size_t i = 1; i < 3; ++i)
+            for (std::size_t d = 0; d < 3; ++d) {
+                face.mLo[d] = std::min(face.mLo[d], f[i][d]);
+                face.mHi[d] = std::max(face.mHi[d], f[i][d]);
+            }
+        out.push_back(face);
+    }
+    return out;
+}
+
+// The squared distance to the nearest of the faces, exact where it is above
+// @p Enough: the search stops at the first face within that, and a face whose
+// box lies no nearer than the best so far is not measured. The box bound is
+// taken down by more than its rounding, so it never hides a nearer face.
+double senv_distance_sq(const Vec3& rP, std::vector<SenvFace>& rFaces, double Enough) {
     double best = std::numeric_limits<double>::infinity();
-    for (const FaceCorners& f : rFaces)
+    for (std::size_t i = 0; i < rFaces.size(); ++i) {
+        const SenvFace& r_face = rFaces[i];
+        double bound = 0.0;
+        for (std::size_t d = 0; d < 3; ++d) {
+            const double out = std::max({r_face.mLo[d] - rP[d], rP[d] - r_face.mHi[d], 0.0});
+            bound += out * out;
+        }
+        if (bound * (1.0 - 1e-9) > best)
+            continue;
+        const FaceCorners& f = *r_face.mpFace;
         best = std::min(best, closest_point_on_triangle(rP, f[0], f[1], f[2]).mDistanceSq);
+        if (best <= Enough) {
+            // the next sample is likely near the same face
+            std::swap(rFaces[0], rFaces[i]);
+            return best;
+        }
+    }
     return best;
 }
 
@@ -147853,7 +148780,8 @@ void SurfaceEnvelope::Build(std::vector<Vec3> Points,
     mSoup = TriangleSoup{};
     mSamples.clear();
     mQuery.reset();
-    mGrid.reset();
+    mSampleGrid = BucketTable();
+    mFaceGrid = BucketTable();
     mBound = Bound;
     mTriangles = std::move(Triangles);
     mPatch = std::move(Patch);
@@ -147915,14 +148843,99 @@ void SurfaceEnvelope::Build(std::vector<Vec3> Points,
     double cell = std::max(edge_sum / static_cast<double>(edges.size()), 1e-12 * Diagonal);
     if (Spacing > 0.0)
         cell = std::min(cell, std::max(Spacing, 1e-12 * Diagonal));
-    mGrid = std::make_unique<SpatialGrid>(cell);
-    for (std::size_t i = 0; i < mSamples.size(); ++i)
-        mGrid->Insert(mGrid->KeyOf(mSamples[i].data()), static_cast<std::int64_t>(i));
+    std::vector<GridKey> lo(mSamples.size());
+    for (std::size_t i = 0; i < lo.size(); ++i)
+        lo[i] = bucket_key(mSamples[i].data(), cell);
+    mSampleGrid = build_bucket_table(cell, lo, lo);
+
+    // The triangles; larger cells while a few large ones would fill many.
+    cell =
+        std::max(edge_sum / static_cast<double>(edges.size()), std::max(Bound, 1e-12 * Diagonal));
+    lo.resize(mTriangles.size());
+    std::vector<GridKey> hi(lo.size());
+    for (;; cell *= 2.0) {
+        double filled = 0.0;
+        for (std::size_t f = 0; f < lo.size(); ++f) {
+            const Vec3* c = &mSoup.mCorners[3 * f];
+            Vec3 a = c[0], b = c[0];
+            for (std::size_t d = 0; d < 3; ++d) {
+                a[d] = std::min({c[0][d], c[1][d], c[2][d]});
+                b[d] = std::max({c[0][d], c[1][d], c[2][d]});
+            }
+            lo[f] = bucket_key(a.data(), cell);
+            hi[f] = bucket_key(b.data(), cell);
+            filled += static_cast<double>(hi[f].x - lo[f].x + 1) *
+                      static_cast<double>(hi[f].y - lo[f].y + 1) *
+                      static_cast<double>(hi[f].z - lo[f].z + 1);
+        }
+        if (!(filled > 16.0 * static_cast<double>(lo.size())))
+            break;
+    }
+    mFaceGrid = build_bucket_table(cell, lo, hi);
 }
 
-bool SurfaceEnvelope::Project(const Vec3& rP, std::int32_t Patch, SurfaceProjection& rOut) const {
-    return mQuery && query_surface_projection_patch(*mQuery, rP, mPatch.data(), Patch,
-                                                    std::numeric_limits<double>::infinity(), rOut);
+template <class TDo>
+bool SurfaceEnvelope::ForEachNear(const Vec3& rP, double Reach, const TDo& rDo) const {
+    Vec3 lo = rP, hi = rP;
+    for (std::size_t d = 0; d < 3; ++d) {
+        // wider than the rounding of the distances compared with the reach
+        const double wide = Reach + (Reach + std::fabs(rP[d])) * 0x1p-40;
+        lo[d] -= wide;
+        hi[d] += wide;
+    }
+    const GridKey from = mFaceGrid.KeyOf(lo.data()), to = mFaceGrid.KeyOf(hi.data());
+    if (to.x - from.x > 2 || to.y - from.y > 2 || to.z - from.z > 2)
+        return false;
+    bool done = false;
+    mFaceGrid.ForEachInBox(from, to, [&](const BucketView& rIds) {
+        for (std::size_t i = 0; !done && i < rIds.size(); ++i)
+            done = rDo(rIds[i]);
+    });
+    return true;
+}
+
+double SurfaceEnvelope::DistanceSq(const Vec3& rP, std::int64_t T, double Limit2) const {
+    const Vec3* c = &mSoup.mCorners[3 * static_cast<std::size_t>(T)];
+    double bound = 0.0;
+    for (std::size_t d = 0; d < 3; ++d) {
+        const double lo = std::min({c[0][d], c[1][d], c[2][d]});
+        const double hi = std::max({c[0][d], c[1][d], c[2][d]});
+        const double out = std::max({lo - rP[d], rP[d] - hi, 0.0}) -
+                           (std::fabs(rP[d]) + std::fabs(lo) + std::fabs(hi)) * 0x1p-40;
+        if (out > 0.0)
+            bound += out * out;
+    }
+    return bound > Limit2 ? std::numeric_limits<double>::infinity()
+                          : closest_point_on_triangle(rP, c[0], c[1], c[2]).mDistanceSq;
+}
+
+bool SurfaceEnvelope::Project(const Vec3& rP, std::int32_t Patch, SurfaceProjection& rOut,
+                              std::int64_t Hint) const {
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    if (!mQuery)
+        return false;
+    // The nearest triangle, the lowest on a tie, among those as near as the
+    // hint or within the bound: the search of the whole tree finds the same.
+    std::int64_t best = -1;
+    double best2 = inf;
+    const auto measure = [&](std::int64_t T) {
+        if (mPatch[static_cast<std::size_t>(T)] == Patch) {
+            const double d2 = DistanceSq(rP, T, best2);
+            if (d2 < best2 || (d2 == best2 && T < best)) {
+                best = T;
+                best2 = d2;
+            }
+        }
+        return false;
+    };
+    if (Hint >= 0)
+        measure(Hint);
+    const double reach = best >= 0 ? std::sqrt(best2) : mBound;
+    if (ForEachNear(rP, reach, measure) && best2 <= reach * reach * (1.0 + 0x1p-40)) {
+        surface_projection_on_triangle(*mQuery, rP, best, rOut);
+        return true;
+    }
+    return query_surface_projection_patch(*mQuery, rP, mPatch.data(), Patch, inf, rOut);
 }
 
 bool SurfaceEnvelope::Project(const Vec3& rP, std::int32_t Patch, Vec3& rOut) const {
@@ -147940,7 +148953,8 @@ bool SurfaceEnvelope::Contains(const std::vector<FaceCorners>& rFaces,
     // a barycentric grid per face, its spacing at most the bound (2 to 6
     // subdivisions), every sample within 0.9 of the bound of the face's patch:
     // the margin covers the face between the samples
-    mScratch.clear();
+    thread_local std::vector<Sample> samples;
+    samples.clear();
     for (std::size_t f = 0; f < rFaces.size(); ++f) {
         const FaceCorners& t = rFaces[f];
         double lmax = 0.0;
@@ -147956,28 +148970,41 @@ bool SurfaceEnvelope::Contains(const std::vector<FaceCorners>& rFaces,
                                     vec3_scale(t[2], v));
                 std::memcpy(s.mBits.data(), s.mPoint.data(), sizeof(s.mBits));
                 s.mPatch = rPatches[f];
-                mScratch.push_back(s);
+                samples.push_back(s);
             }
     }
-    std::sort(mScratch.begin(), mScratch.end());
-    mScratch.erase(std::unique(mScratch.begin(), mScratch.end()), mScratch.end());
-    const double max_d = 0.9 * mBound;
+    std::sort(samples.begin(), samples.end());
+    samples.erase(std::unique(samples.begin(), samples.end()), samples.end());
+    const double max_d = 0.9 * mBound, max_d2 = max_d * max_d;
     std::int64_t hint = -1;
     std::int32_t hint_patch = -1;
-    for (const Sample& s : mScratch) {
+    for (const Sample& s : samples) {
         if (s.mPatch != hint_patch) {
             hint = -1;
             hint_patch = s.mPatch;
         }
-        if (!any_triangle_within_filtered(*mQuery, s.mPoint, max_d, mPatch.data(), s.mPatch, &hint))
+        if (hint >= 0 && DistanceSq(s.mPoint, hint, max_d2) <= max_d2)
+            continue;
+        std::int64_t found = -1;
+        const bool walked = ForEachNear(s.mPoint, max_d, [&](std::int64_t T) {
+            if (mPatch[static_cast<std::size_t>(T)] == s.mPatch &&
+                DistanceSq(s.mPoint, T, max_d2) <= max_d2)
+                found = T;
+            return found >= 0;
+        });
+        if (!walked &&
+            any_triangle_within_filtered(*mQuery, s.mPoint, max_d, mPatch.data(), s.mPatch, &hint))
+            continue;
+        if (found < 0)
             return false;
+        hint = found;
     }
     return true;
 }
 
 bool SurfaceEnvelope::Covers(const std::vector<FaceCorners>& rOld,
                              const std::vector<FaceCorners>& rNow) const {
-    if (!mGrid || rOld.empty())
+    if (mSampleGrid.Empty() || rOld.empty())
         return true;
     Vec3 lo = rOld[0][0], hi = rOld[0][0];
     for (const FaceCorners& f : rOld)
@@ -147991,25 +149018,27 @@ bool SurfaceEnvelope::Covers(const std::vector<FaceCorners>& rOld,
         hi[d] += mBound;
     }
     const double h2 = mBound * mBound, margin2 = 0.81 * h2;
+    std::vector<SenvFace> old = senv_boxed(rOld), now = senv_boxed(rNow);
     bool ok = true;
-    mGrid->ForEachInBox(mGrid->KeyOf(lo.data()), mGrid->KeyOf(hi.data()),
-                        [&](const std::vector<std::int64_t>& rIds) {
-                            for (const std::int64_t i : rIds) {
-                                if (!ok)
-                                    return;
-                                const Vec3& p = mSamples[static_cast<std::size_t>(i)];
-                                bool inside = true;
-                                for (std::size_t d = 0; d < 3; ++d)
-                                    inside = inside && p[d] >= lo[d] && p[d] <= hi[d];
-                                if (!inside)
-                                    continue;
-                                const double before = senv_distance_sq(p, rOld);
-                                if (before > h2)
-                                    continue;
-                                if (senv_distance_sq(p, rNow) > std::max(margin2, before))
-                                    ok = false;
-                            }
-                        });
+    mSampleGrid.ForEachInBox(mSampleGrid.KeyOf(lo.data()), mSampleGrid.KeyOf(hi.data()),
+                             [&](const BucketView& rIds) {
+                                 for (const std::int64_t i : rIds) {
+                                     if (!ok)
+                                         return;
+                                     const Vec3& p = mSamples[static_cast<std::size_t>(i)];
+                                     bool inside = true;
+                                     for (std::size_t d = 0; d < 3; ++d)
+                                         inside = inside && p[d] >= lo[d] && p[d] <= hi[d];
+                                     if (!inside)
+                                         continue;
+                                     const double after = senv_distance_sq(p, now, margin2);
+                                     if (after <= margin2)
+                                         continue;
+                                     const double before = senv_distance_sq(p, old, -1.0);
+                                     if (before <= h2 && after > before)
+                                         ok = false;
+                                 }
+                             });
     return ok;
 }
 
@@ -148022,10 +149051,7 @@ double SurfaceEnvelope::Deviation(
     for (std::size_t v = 0; v < mSoup.mPoints.size(); ++v)
         for (std::size_t d = 0; d < 3; ++d)
             ref[v * 3 + d] = mSoup.mPoints[v][d];
-    HausdorffOptions ho;
-    ho.mFaceSamples = 4;
-    return hausdorff_distance(senv_mesh(rXyz, rTriangles), senv_mesh(ref, mTriangles), ho)
-        .mDistance;
+    return hausdorff_max_distance(senv_mesh(rXyz, rTriangles), senv_mesh(ref, mTriangles), 4);
 }
 
 }  // namespace meshioplusplus::detail
@@ -150083,8 +151109,13 @@ public:
         mSign.assign(n * n * n * n, kUnknown);
         mState.assign(n * n * n, 0);
         mSlot.assign(n * n * n, -1);
+        mSideSlot.assign(n * n * n, -1);
+        mSides.clear();
         mAngles.clear();
+        mMasks.clear();
+        mInside.clear();
         mFront.clear();
+        mFrontKey.clear();
         mOnFront.assign(n, 0);
         mUsed.assign(n, 0);
         mMade.clear();
@@ -150114,6 +151145,7 @@ public:
 private:
     using Face = std::array<std::uint8_t, 3>;
     static constexpr std::int8_t kUnknown = 2;
+    static constexpr std::uint32_t kNotAsked = ~std::uint32_t{0};
 
     std::size_t Key(const Face& rF) const {
         // The rotation that starts at the smallest corner: the same for every
@@ -150130,28 +151162,35 @@ private:
         return s;
     }
     void Push(const Face& rF) {
+        const std::size_t k = Key(rF);
         mFront.push_back(rF);
-        mState[Key(rF)] = 1;
+        mFrontKey.push_back(k);
+        mState[k] = 1;
         for (const std::uint8_t v : rF)
             ++mOnFront[v];
     }
     void Pop(const Face& rF) {
         const std::size_t k = Key(rF);
         for (std::size_t i = mFront.size(); i-- > 0;)
-            if (Key(mFront[i]) == k) {
+            if (mFrontKey[i] == k) {
                 mFront[i] = mFront.back();
+                mFrontKey[i] = mFrontKey.back();
                 mFront.pop_back();
+                mFrontKey.pop_back();
                 break;
             }
         mState[k] = 0;
         for (const std::uint8_t v : rF)
             --mOnFront[v];
     }
-    // The least angle of the tetrahedron on the face `rF` at each vertex.
-    const double* Angles(const Face& rF) {
-        std::int32_t& slot = mSlot[Key(rF)];
+    // Where `mAngles` has the face of key `K`, with the least angle of the
+    // tetrahedron on it at each vertex.
+    std::size_t SlotOf(const Face& rF, std::size_t K) {
+        std::int32_t& slot = mSlot[K];
         if (slot < 0) {
             slot = static_cast<std::int32_t>(mAngles.size());
+            mMasks.push_back({std::numeric_limits<double>::infinity(), 0});
+            mInside.insert(mInside.end(), mN, kNotAsked);
             for (std::size_t v = 0; v < mN; ++v) {
                 double q = -1.0;
                 if (v != rF[0] && v != rF[1] && v != rF[2] &&
@@ -150161,30 +151200,85 @@ private:
                 mAngles.push_back(q);
             }
         }
-        return mAngles.data() + slot;
+        return static_cast<std::size_t>(slot);
     }
-    // The segment (P, Q) passes through the inside of the triangle `rF`.
-    bool Pierces(std::size_t P, std::size_t Q, const Face& rF) {
-        if (Sign(rF[0], rF[1], rF[2], P) * Sign(rF[0], rF[1], rF[2], Q) >= 0)
+    // The vertices that make a tetrahedron above the bound on the face, which
+    // moves only when a triangulation is found.
+    std::uint32_t MaskOf(std::size_t Slot) {
+        auto& [bound, mask] = mMasks[Slot / mN];
+        if (bound != mBound) {
+            bound = mBound;
+            mask = 0;
+            for (std::size_t v = 0; v < mN; ++v)
+                if (mAngles[Slot + v] > mBound)
+                    mask |= std::uint32_t{1} << v;
+        }
+        return mask;
+    }
+    // The vertices inside the tetrahedron on `rF` at `V`.
+    std::uint32_t InsideOf(const Face& rF, std::size_t V) {
+        const std::size_t slot = SlotOf(rF, Key(rF)) + V;
+        if (mInside[slot] == kNotAsked) {
+            std::uint32_t in = 0;
+            for (std::size_t w = 0; w < mN; ++w)
+                if (w != V && w != rF[0] && w != rF[1] && w != rF[2] &&
+                    Sign(rF[0], rF[1], V, w) < 0 && Sign(rF[1], rF[2], V, w) < 0 &&
+                    Sign(rF[2], rF[0], V, w) < 0 && Sign(rF[0], rF[1], rF[2], w) > 0)
+                    in |= std::uint32_t{1} << w;
+            mInside[slot] = in;
+        }
+        return mInside[slot];
+    }
+    // The vertices a tetrahedron may still use.
+    std::uint32_t Open() const {
+        std::uint32_t open = 0;
+        for (std::size_t v = 0; v < mN; ++v)
+            if (mOnFront[v] || !mUsed[v])
+                open |= std::uint32_t{1} << v;
+        return open;
+    }
+    // The vertices above and below the plane of the face of key `K`.
+    const std::array<std::uint32_t, 2>& SidesOf(const Face& rF, std::size_t K) {
+        std::int32_t& slot = mSideSlot[K];
+        if (slot < 0) {
+            slot = static_cast<std::int32_t>(mSides.size());
+            std::array<std::uint32_t, 2> sides{0, 0};
+            for (std::size_t v = 0; v < mN; ++v)
+                if (const std::int8_t s = Sign(rF[0], rF[1], rF[2], v); s != 0)
+                    sides[s > 0 ? 0 : 1] |= std::uint32_t{1} << v;
+            mSides.push_back(sides);
+        }
+        return mSides[static_cast<std::size_t>(slot)];
+    }
+    // The segment (P, Q) passes through the inside of the triangle `rF`, which
+    // has the vertices `rSides` above and below it.
+    bool Pierces(std::size_t P, std::size_t Q, const Face& rF,
+                 const std::array<std::uint32_t, 2>& rSides) {
+        const std::uint32_t p = std::uint32_t{1} << P, q = std::uint32_t{1} << Q;
+        if (!((rSides[0] & p) != 0 && (rSides[1] & q) != 0) &&
+            !((rSides[1] & p) != 0 && (rSides[0] & q) != 0))
             return false;
         const std::int8_t s = Sign(P, Q, rF[0], rF[1]);
         return s != 0 && s == Sign(P, Q, rF[1], rF[2]) && s == Sign(P, Q, rF[2], rF[0]);
     }
     // The tetrahedron on `rF` at `V` runs into the front: it can lead nowhere.
     bool Blocked(const Face& rF, std::size_t V) {
-        for (std::size_t w = 0; w < mN; ++w)
-            if ((mOnFront[w] || !mUsed[w]) && w != V && w != rF[0] && w != rF[1] && w != rF[2] &&
-                Sign(rF[0], rF[1], V, w) < 0 && Sign(rF[1], rF[2], V, w) < 0 &&
-                Sign(rF[2], rF[0], V, w) < 0 && Sign(rF[0], rF[1], rF[2], w) > 0)
-                return true;
+        if ((InsideOf(rF, V) & Open()) != 0)
+            return true;
         for (std::size_t e = 0; e < 3; ++e) {
             const std::uint8_t a = rF[e], b = rF[(e + 1) % 3];
             const Face side{b, a, static_cast<std::uint8_t>(V)};
-            for (const Face& f : mFront) {
-                if (Pierces(a, V, f))
+            const std::array<std::uint32_t, 2> across = SidesOf(side, Key(side));
+            for (std::size_t i = 0; i < mFront.size(); ++i) {
+                const Face& f = mFront[i];
+                if (Pierces(a, V, f, SidesOf(f, mFrontKey[i])))
                     return true;
+                const std::uint32_t at =
+                    std::uint32_t{1} << f[0] | std::uint32_t{1} << f[1] | std::uint32_t{1} << f[2];
+                if ((at & across[0]) == 0 || (at & across[1]) == 0)
+                    continue;
                 for (std::size_t k = 0; k < 3; ++k)
-                    if (f[k] < f[(k + 1) % 3] && Pierces(f[k], f[(k + 1) % 3], side))
+                    if (f[k] < f[(k + 1) % 3] && Pierces(f[k], f[(k + 1) % 3], side, across))
                         return true;
             }
         }
@@ -150207,32 +151301,25 @@ private:
         if (mNodes-- <= 0)
             return;
         // The face with the fewest vertices to choose from.
-        std::uint32_t open = 0;
-        for (std::size_t v = 0; v < mN; ++v)
-            if (mOnFront[v] || !mUsed[v])
-                open |= std::uint32_t{1} << v;
+        const std::uint32_t open = Open();
         std::size_t pick = 0;
         std::uint32_t choice = 0;
         int fewest = std::numeric_limits<int>::max();
         for (std::size_t i = 0; i < mFront.size() && fewest > 0; ++i) {
-            const double* angles = Angles(mFront[i]);
-            std::uint32_t mask = 0;
-            for (std::size_t v = 0; v < mN; ++v)
-                if (angles[v] > mBound)
-                    mask |= std::uint32_t{1} << v;
-            mask &= open;
+            const std::uint32_t mask = MaskOf(SlotOf(mFront[i], mFrontKey[i])) & open;
             const int c = std::popcount(mask);
-            if (c < fewest || (c == fewest && Key(mFront[i]) < Key(mFront[pick]))) {
+            if (c < fewest || (c == fewest && mFrontKey[i] < mFrontKey[pick])) {
                 fewest = c;
                 pick = i;
                 choice = mask;
             }
         }
         const Face face = mFront[pick];
+        const std::size_t slot = SlotOf(face, mFrontKey[pick]);
         std::vector<std::pair<double, std::size_t>> order;
         for (std::size_t v = 0; v < mN; ++v)
             if (choice >> v & 1U)
-                order.emplace_back(-Angles(face)[v], v);
+                order.emplace_back(-mAngles[slot + v], v);
         std::sort(order.begin(), order.end());
         for (const auto& [neg_q, v] : order) {
             if (-neg_q <= mBound || mNodes <= 0)
@@ -150279,9 +151366,13 @@ private:
     std::vector<Vec3> mPoints;
     std::vector<std::int8_t> mSign;
     std::vector<std::uint8_t> mState;
-    std::vector<std::int32_t> mSlot;
+    std::vector<std::int32_t> mSlot, mSideSlot;
+    std::vector<std::array<std::uint32_t, 2>> mSides;
     std::vector<double> mAngles;
+    std::vector<std::pair<double, std::uint32_t>> mMasks;  // per face asked for: `MaskOf`'s bound
+    std::vector<std::uint32_t> mInside;
     std::vector<Face> mFront;
+    std::vector<std::size_t> mFrontKey;
     std::vector<std::int32_t> mOnFront, mUsed;
     std::vector<std::pair<double, std::array<std::uint8_t, 4>>> mMade;
     std::int64_t mNodes = 0;
@@ -151774,6 +152865,9 @@ constexpr int kTetNativeUnfound = 3;
 // no mesh never came to one; the others had 44 at most.
 constexpr std::int64_t kTetNativeHopeless = 100;
 
+// With a mesh in hand, how many attempts in a row that are no better end it.
+constexpr int kTetNativeWorse = 2;
+
 // The sweeps of `optimize_volume` in a step: the slivers between the lattice
 // and the surface take about nine to go.
 constexpr int kTetNativeSweeps = 3;
@@ -151781,6 +152875,9 @@ constexpr int kTetNativeSweeps = 3;
 // The later steps go over the cells around those with a dihedral angle below
 // this one alone.
 constexpr double kTetNativePoorDeg = 30.0;
+
+// How often what is still flat is dug out.
+constexpr int kTetNativeDigs = 2;
 
 using TetNativeCell = std::array<std::int64_t, 4>;
 
@@ -151903,8 +153000,8 @@ private:
 
 // `optimize_volume` on these cells of one component, whose boundary it holds
 // still; they are replaced by what it makes of them.
-void tet_native_improve(std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& rCells,
-                        int Sweeps) {
+void tet_native_improve(std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& rCells, int Sweeps,
+                        bool Dig = false) {
     std::vector<std::int64_t> used, conn;
     for (const TetNativeCell& t : rCells)
         conn.insert(conn.end(), t.begin(), t.end());
@@ -151928,11 +153025,17 @@ void tet_native_improve(std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& 
     mesh.AddCellBlock("tetra", std::move(cells));
     OptimizeVolumeOptions options;
     options.mMaxIterations = Sweeps;
+    options.mInsertVertices = options.mReconnect = Dig;
     const OptimizeVolumeResult better = optimize_volume(mesh, options);
     const NDArray& r_x = better.mMesh.Points();
     for (std::size_t i = 0; i < used.size(); ++i)
         rPoints[static_cast<std::size_t>(used[i])] = {
             read_double(r_x, 3 * i), read_double(r_x, 3 * i + 1), read_double(r_x, 3 * i + 2)};
+    for (std::size_t i = used.size(); i < better.mMesh.NumPoints(); ++i) {
+        used.push_back(static_cast<std::int64_t>(rPoints.size()));
+        rPoints.push_back(
+            {read_double(r_x, 3 * i), read_double(r_x, 3 * i + 1), read_double(r_x, 3 * i + 2)});
+    }
     const auto block = better.mMesh.Cells(0);
     rCells.assign(block.NumCells(), {});
     for (std::size_t t = 0; t < rCells.size(); ++t)
@@ -151958,8 +153061,36 @@ std::size_t tet_native_poor(const std::vector<Vec3>& rPoints, std::vector<TetNat
     return static_cast<std::size_t>(first - rCells.begin());
 }
 
+// Moves the cells within two rings of one that is flat, and not because the
+// surface forces it, to the end; the index of the first of them.
+std::size_t tet_native_flat(const std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& rCells) {
+    const std::vector<std::uint8_t> flat =
+        tet_flat_cells(rPoints, rCells, std::vector<std::int32_t>(rCells.size(), 0));
+    std::vector<std::uint8_t> near(rPoints.size(), 0), cell(rCells.size(), 0);
+    for (std::size_t t = 0; t < flat.size(); ++t)
+        cell[t] = flat[t] == 1;
+    if (std::find(cell.begin(), cell.end(), 1) == cell.end())
+        return rCells.size();
+    for (int ring = 0; ring < 2; ++ring) {
+        for (std::size_t t = 0; t < cell.size(); ++t)
+            if (cell[t] != 0)
+                for (const std::int64_t v : rCells[t])
+                    near[static_cast<std::size_t>(v)] = 1;
+        for (std::size_t t = 0; t < cell.size(); ++t)
+            for (const std::int64_t v : rCells[t])
+                cell[t] = cell[t] | near[static_cast<std::size_t>(v)];
+    }
+    std::vector<TetNativeCell> rest, around;
+    for (std::size_t t = 0; t < cell.size(); ++t)
+        (cell[t] != 0 ? around : rest).push_back(rCells[t]);
+    const std::size_t first = rest.size();
+    rCells = std::move(rest);
+    rCells.insert(rCells.end(), around.begin(), around.end());
+    return first;
+}
+
 // Each component on its own: whole in the first step, then around what is
-// still poor.
+// still poor, and last around what is still flat.
 void tet_native_optimize(TetPlc::Result& rCells, int Steps) {
     std::int32_t components = 0;
     for (const std::int32_t c : rCells.mComponent)
@@ -151980,6 +153111,16 @@ void tet_native_optimize(TetPlc::Result& rCells, int Steps) {
             tet_native_improve(rCells.mPoints, poor, kTetNativeSweeps);
             r_part.resize(first);
             r_part.insert(r_part.end(), poor.begin(), poor.end());
+        }
+        for (int round = 0; round < kTetNativeDigs; ++round) {
+            const std::size_t first = tet_native_flat(rCells.mPoints, r_part);
+            if (first == r_part.size())
+                break;
+            std::vector<TetNativeCell> flat(r_part.begin() + static_cast<std::ptrdiff_t>(first),
+                                            r_part.end());
+            tet_native_improve(rCells.mPoints, flat, kTetNativeSweeps, true);
+            r_part.resize(first);
+            r_part.insert(r_part.end(), flat.begin(), flat.end());
         }
         rCells.mTets.insert(rCells.mTets.end(), r_part.begin(), r_part.end());
         rCells.mComponent.resize(rCells.mTets.size(), c);
@@ -152029,6 +153170,74 @@ void tet_native_check(const std::vector<Vec3>& rPoints,
 
 }  // namespace
 
+template <class TComponent>
+std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>& rPoints,
+                                         const std::vector<std::array<std::int64_t, 4>>& rTets,
+                                         const std::vector<TComponent>& rComponent) {
+    // The edges in the order of `TetDihedralAnglesDeg`.
+    static constexpr std::size_t kEdges[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
+    const auto angles = [&](std::size_t T) {
+        const auto at = [&](std::size_t K) {
+            return rPoints[static_cast<std::size_t>(rTets[T][K])];
+        };
+        return GeometryUtils::TetDihedralAnglesDeg(at(0), at(1), at(2), at(3));
+    };
+    const auto key = [&](std::size_t T, std::size_t E) {
+        const auto [a, b] = std::minmax(rTets[T][kEdges[E][0]], rTets[T][kEdges[E][1]]);
+        return std::array<std::int64_t, 3>{static_cast<std::int64_t>(rComponent[T]), a, b};
+    };
+    std::vector<std::uint8_t> out(rTets.size(), 0);
+    parallel_for(rTets.size(), [&](std::size_t T) {
+        const auto a = angles(T);
+        out[T] = *std::min_element(a.begin(), a.end()) < kTetFlatDeg;
+    });
+    // The component's whole angle at every sharp edge of a flat tetrahedron.
+    std::map<std::array<std::int64_t, 3>, double> whole;
+    std::vector<std::uint8_t> ends(rPoints.size(), 0);
+    for (std::size_t t = 0; t < rTets.size(); ++t) {
+        if (out[t] == 0)
+            continue;
+        const auto a = angles(t);
+        for (std::size_t e = 0; e < 6; ++e)
+            if (a[e] < kTetFlatDeg) {
+                const auto k = key(t, e);
+                whole.emplace(k, 0.0);
+                ends[static_cast<std::size_t>(k[1])] = ends[static_cast<std::size_t>(k[2])] = 1;
+            }
+    }
+    if (whole.empty())
+        return out;
+    for (std::size_t t = 0; t < rTets.size(); ++t) {
+        int n = 0;
+        for (const std::int64_t v : rTets[t])
+            n += ends[static_cast<std::size_t>(v)];
+        if (n < 2)
+            continue;
+        const auto a = angles(t);
+        for (std::size_t e = 0; e < 6; ++e) {
+            const auto it = whole.find(key(t, e));
+            if (it != whole.end())
+                it->second += a[e];
+        }
+    }
+    for (std::size_t t = 0; t < rTets.size(); ++t) {
+        if (out[t] == 0)
+            continue;
+        const auto a = angles(t);
+        for (std::size_t e = 0; e < 6; ++e)
+            if (a[e] < kTetFlatDeg && whole.at(key(t, e)) < kTetFlatDeg)
+                out[t] = 2;
+    }
+    return out;
+}
+
+template std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>&,
+                                                  const std::vector<std::array<std::int64_t, 4>>&,
+                                                  const std::vector<std::int32_t>&);
+template std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>&,
+                                                  const std::vector<std::array<std::int64_t, 4>>&,
+                                                  const std::vector<std::int64_t>&);
+
 void tet_native_keep_edge_points(bool Keep) {
     tet_native_keep = Keep;
 }
@@ -152066,6 +153275,7 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
     TetPlc plc;
     std::vector<std::int32_t> stuck;
     bool found = false;
+    int worse = 0;
     for (int attempt = 0; attempt < kTetNativeAttempts; ++attempt) {
         const bool split = !found && attempt == kTetNativeUnfound;
         TetPlc made;
@@ -152092,8 +153302,11 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
         if (trouble.empty() && (!found || left < plc.GetCounts().mPointsLeft)) {
             plc = std::move(made);
             found = true;
+            worse = 0;
+        } else if (found) {
+            ++worse;
         }
-        if (found && (left == 0 || tet_native_keep))
+        if (found && (left == 0 || worse == kTetNativeWorse || tet_native_keep))
             break;
         if (!found && (split || left > kTetNativeHopeless))
             throw std::runtime_error(trouble);
@@ -152145,6 +153358,7 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -152775,16 +153989,48 @@ bool TetPlc::HasEdge(Vertex A, Vertex B) const {
 }
 
 std::int32_t TetPlc::FindFacet(const Tri& rT) const {
-    for (const Cell c : Star(rT[0])) {
-        if (SlotOf(c, rT[1]) < 0 || SlotOf(c, rT[2]) < 0)
-            continue;
+    // As in `HasEdge`, the smallest of the three stars decides. Which of the two
+    // cells on the facet it is does not matter to any caller.
+    const auto on_it = [&](Cell C) {
+        std::int32_t at = kNone;
         for (int k = 0; k < 4; ++k) {
-            const Vertex v = V(c)[static_cast<std::size_t>(k)];
-            if (v != rT[0] && v != rT[1] && v != rT[2])
-                return static_cast<std::int32_t>(Slot(c, k));
+            const Vertex v = V(C)[static_cast<std::size_t>(k)];
+            if (v == rT[0] || v == rT[1] || v == rT[2])
+                continue;
+            if (at != kNone)
+                return kNone;
+            at = static_cast<std::int32_t>(Slot(C, k));
         }
+        return at;
+    };
+    std::array<std::size_t, 3> at{0, 0, 0};
+    ++mFacetRound;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const Cell c = mVertexCell[static_cast<std::size_t>(rT[i])];
+        if (const std::int32_t found = on_it(c); found != kNone)
+            return found;
+        mFacetGrown[i].assign(1, c);
+        mFacetStamp[i].resize(mCells.size(), 0);
+        mFacetStamp[i][static_cast<std::size_t>(c)] = mFacetRound;
     }
-    return kNone;
+    while (true)
+        for (std::size_t i = 0; i < 3; ++i) {
+            if (at[i] == mFacetGrown[i].size())
+                return kNone;
+            const Cell c = mFacetGrown[i][at[i]++];
+            for (int k = 0; k < 4; ++k) {
+                const std::int32_t across = mLinks[Slot(c, k)];
+                if (V(c)[static_cast<std::size_t>(k)] == rT[i] || across == kNone)
+                    continue;
+                std::uint32_t& r_stamp = mFacetStamp[i][static_cast<std::size_t>(across / 4)];
+                if (r_stamp == mFacetRound)
+                    continue;
+                if (const std::int32_t found = on_it(across / 4); found != kNone)
+                    return found;
+                r_stamp = mFacetRound;
+                mFacetGrown[i].push_back(across / 4);
+            }
+        }
 }
 
 void TetPlc::AroundEdge(Cell C, Vertex A, Vertex B, std::vector<Cell>& rOut) const {
@@ -153920,8 +155166,18 @@ bool TetPlc::Pierces(Vertex P, Vertex Q, const Tri& rT) const {
 }
 
 void TetPlc::RecoverTriangle(std::int32_t T) {
-    if (!RecoverOnce(T).empty() && !RecoverByPoints(T))
-        mOutOfReach.push_back(T);
+    if (RecoverOnce(T).empty())
+        return;
+    // A triangle that does not get there has left hundreds of points behind,
+    // which put those after it out of reach too: back to before it.
+    std::optional<TetPlc> before;
+    if (mFlips)
+        before = *this;
+    if (RecoverByPoints(T))
+        return;
+    if (before)
+        *this = std::move(*before);
+    mOutOfReach.push_back(T);
 }
 
 void TetPlc::AddWall(std::int32_t At, std::int32_t T) {
@@ -153948,6 +155204,14 @@ bool TetPlc::RecoverByPoints(std::int32_t T) {
     const std::size_t corners = on.size();
     mSpare = true;
     std::vector<Cell> ring;
+    // No point moves here, so what crosses the triangle is found out once.
+    std::unordered_map<std::uint64_t, bool> known;
+    const auto pierces = [&](Vertex P, Vertex Q) {
+        const auto [it, fresh] = known.try_emplace(EdgeKey(P, Q), false);
+        if (fresh)
+            it->second = Pierces(P, Q, t);
+        return it->second;
+    };
     // A crossing edge is opposite one of the points on the triangle in a cell.
     for (std::size_t i = 0; i < on.size(); ++i)
         for (bool found = true; found;) {
@@ -153958,7 +155222,7 @@ bool TetPlc::RecoverByPoints(std::int32_t T) {
                 for (const auto& r_e : kPlcEdge) {
                     const Vertex p = V(c)[static_cast<std::size_t>(r_e[0])];
                     const Vertex q = V(c)[static_cast<std::size_t>(r_e[1])];
-                    if (!Pierces(p, q, t))
+                    if (!pierces(p, q))
                         continue;
                     if (const auto it = mSegmentOf.find(EdgeKey(p, q)); it != mSegmentOf.end())
                         plc_refuse(
@@ -153994,7 +155258,8 @@ bool TetPlc::RecoverByPoints(std::int32_t T) {
                     ++mCounts.mTrianglePoints;
                     // Through needles side by side there is no end to it: halving
                     // the triangle's longest edge does better.
-                    if (on.size() - corners > kMaxTrianglePoints)
+                    if (on.size() - corners >
+                        (mOutOfReach.empty() ? kMaxTrianglePoints : kMaxPointsAfter))
                         return false;
                     break;
                 }
@@ -157595,6 +158860,1542 @@ VertexFanSplit split_vertex_fans(const std::int64_t* pStart, std::size_t NumFace
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/vertex_fans.cpp =====
+// ===== begin src/cpp/src/detail/voronoi_clip.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <map>
+#include <numeric>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes (private, not installed)
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+constexpr const char* kVclPrefix = "meshio++: tet_to_poly: ";
+constexpr const char* kVclOverlap =
+    "dual 'voronoi': the tetrahedra overlap, or their skin crosses itself";
+
+// --- numbers ------------------------------------------------------------------
+
+/// A double and a bound on its error.
+struct VclApprox {
+    double mV = 0.0;
+    double mE = 0.0;
+    static constexpr double kUnit = 0x1p-53;
+
+    static VclApprox Of(double A) { return {A, 0.0}; }
+    static VclApprox Diff(double A, double B) {
+        const double v = A - B;
+        return {v, std::fabs(v) * kUnit};
+    }
+    VclApprox operator+(const VclApprox& rO) const {
+        const double v = mV + rO.mV;
+        return {v, mE + rO.mE + std::fabs(v) * kUnit};
+    }
+    VclApprox operator-(const VclApprox& rO) const {
+        const double v = mV - rO.mV;
+        return {v, mE + rO.mE + std::fabs(v) * kUnit};
+    }
+    VclApprox operator*(const VclApprox& rO) const {
+        const double v = mV * rO.mV;
+        return {v,
+                std::fabs(mV) * rO.mE + std::fabs(rO.mV) * mE + mE * rO.mE + std::fabs(v) * kUnit};
+    }
+    VclApprox Twice() const { return {2.0 * mV, 2.0 * mE}; }
+    /// The sign when the bound settles it (its own rounding covered), else 0.
+    int Sign() const {
+        if (std::fabs(mV) <= mE * (1.0 + 1e-6))
+            return 0;
+        return mV > 0.0 ? 1 : -1;
+    }
+    double Value() const { return mV; }
+};
+
+/// The same operations, exact.
+struct VclExact {
+    Expansion mX;
+
+    static VclExact Of(double A) { return {exp_of(A)}; }
+    static VclExact Diff(double A, double B) { return {exp_diff(A, B)}; }
+    VclExact operator+(const VclExact& rO) const { return {exp_sum(mX, rO.mX)}; }
+    VclExact operator-(const VclExact& rO) const { return {exp_sub(mX, rO.mX)}; }
+    VclExact operator*(const VclExact& rO) const { return {exp_compress(exp_mul(mX, rO.mX))}; }
+    VclExact Twice() const { return {exp_scale(mX, 2.0)}; }
+    int Sign() const { return exp_sign(mX); }
+    double Value() const { return exp_estimate(mX); }
+};
+
+template <class N>
+struct VclVec {
+    N mX, mY, mZ;
+};
+
+template <class N>
+VclVec<N> vcl_diff(const Vec3& rA, const Vec3& rB) {
+    return {N::Diff(rA[0], rB[0]), N::Diff(rA[1], rB[1]), N::Diff(rA[2], rB[2])};
+}
+template <class N>
+N vcl_dot(const VclVec<N>& rA, const VclVec<N>& rB) {
+    return rA.mX * rB.mX + rA.mY * rB.mY + rA.mZ * rB.mZ;
+}
+template <class N>
+VclVec<N> vcl_cross(const VclVec<N>& rA, const VclVec<N>& rB) {
+    return {rA.mY * rB.mZ - rA.mZ * rB.mY, rA.mZ * rB.mX - rA.mX * rB.mZ,
+            rA.mX * rB.mY - rA.mY * rB.mX};
+}
+template <class N>
+VclVec<N> vcl_scale(const VclVec<N>& rA, const N& rB) {
+    return {rA.mX * rB, rA.mY * rB, rA.mZ * rB};
+}
+template <class N>
+VclVec<N> vcl_add(const VclVec<N>& rA, const VclVec<N>& rB) {
+    return {rA.mX + rB.mX, rA.mY + rB.mY, rA.mZ + rB.mZ};
+}
+
+using VclTri = std::array<Vec3, 3>;
+
+/// A polynomial's value, and the sign of a factor its caller divides by.
+/// `mCoef[i]` is its coefficient in the height of the i-th seed but the first,
+/// whose own is minus their sum.
+template <class N, std::size_t M>
+struct VclPoly {
+    N mValue;
+    std::array<N, M> mCoef;
+    N mFactor;
+};
+
+// Below, everything is relative to the first seed s; with b(t) = |t - s|^2 (plus
+// the height of t less that of s), x is nearer to s than to t while
+// b(t) - 2 (t - s).(x - s) is positive.
+
+/// The input vertex @p rP against the bisector of (s, v).
+template <class N>
+VclPoly<N, 1> vcl_poly_vertex(const Vec3& rS, const Vec3& rV, const Vec3& rP) {
+    const auto v = vcl_diff<N>(rV, rS), p = vcl_diff<N>(rP, rS);
+    return {vcl_dot(v, v) - vcl_dot(v, p).Twice(), {N::Of(1.0)}, N::Of(1.0)};
+}
+
+/// The bisector of (s, t) on the edge (p, q), against that of (s, v).
+template <class N>
+VclPoly<N, 2> vcl_poly_edge(const Vec3& rS, const Vec3& rT, const Vec3& rV, const Vec3& rP,
+                            const Vec3& rQ) {
+    const auto t = vcl_diff<N>(rT, rS), v = vcl_diff<N>(rV, rS), p = vcl_diff<N>(rP, rS),
+               d = vcl_diff<N>(rQ, rP);
+    const N td = vcl_dot(t, d).Twice(), vd = vcl_dot(v, d).Twice();
+    const N gt = vcl_dot(t, t) - vcl_dot(t, p).Twice(), gv = vcl_dot(v, v) - vcl_dot(v, p).Twice();
+    return {gv * td - gt * vd, {N::Of(0.0) - vd, td}, td};
+}
+
+/// The Voronoi edge of (s, t, u) on the plane of @p rF, against the bisector of
+/// (s, v).
+template <class N>
+VclPoly<N, 3> vcl_poly_triangle(const Vec3& rS, const Vec3& rT, const Vec3& rU, const Vec3& rV,
+                                const VclTri& rF) {
+    const auto t = vcl_diff<N>(rT, rS), u = vcl_diff<N>(rU, rS), v = vcl_diff<N>(rV, rS),
+               p = vcl_diff<N>(rF[0], rS);
+    const auto n = vcl_cross(vcl_diff<N>(rF[1], rF[0]), vcl_diff<N>(rF[2], rF[0]));
+    const auto tu = vcl_cross(t, u);
+    const N det = vcl_dot(n, tu), h = vcl_dot(n, p).Twice();
+    const N ct = vcl_dot(v, vcl_cross(n, u)), cu = vcl_dot(v, vcl_cross(t, n));
+    return {vcl_dot(v, v) * det + vcl_dot(t, t) * ct + vcl_dot(u, u) * cu - h * vcl_dot(v, tu),
+            {ct, cu, det},
+            det};
+}
+
+/// Where the Voronoi edge of (s, t, u) meets the plane of @p rF, against the
+/// plane of @p rG: positive before it, along (t - s) x (u - s), once divided by
+/// the factor.
+template <class N>
+VclPoly<N, 2> vcl_poly_order(const Vec3& rS, const Vec3& rT, const Vec3& rU, const VclTri& rF,
+                             const VclTri& rG) {
+    const auto t = vcl_diff<N>(rT, rS), u = vcl_diff<N>(rU, rS);
+    const auto f = vcl_cross(vcl_diff<N>(rF[1], rF[0]), vcl_diff<N>(rF[2], rF[0]));
+    const auto g = vcl_cross(vcl_diff<N>(rG[1], rG[0]), vcl_diff<N>(rG[2], rG[0]));
+    const auto tu = vcl_cross(t, u);
+    const N df = vcl_dot(f, tu), dg = vcl_dot(g, tu);
+    const N hf = vcl_dot(f, vcl_diff<N>(rF[0], rS)).Twice(),
+            hg = vcl_dot(g, vcl_diff<N>(rG[0], rS)).Twice();
+    const N ct = vcl_dot(g, vcl_cross(f, u)), cu = vcl_dot(g, vcl_cross(t, f));
+    return {hg * df - hf * dg + vcl_dot(t, t) * ct + vcl_dot(u, u) * cu, {ct, cu}, df * dg};
+}
+
+/// The sign of a polynomial over its factor, never 0 for one that depends on
+/// the heights: a zero goes to the seeds in turn, the greatest first.
+template <std::size_t M, class TPoly>
+int vcl_sign(const std::array<const Vec3*, M + 1>& rSeeds, TPoly&& rPoly) {
+    {
+        const auto a = rPoly(VclApprox{});
+        const int s = a.mValue.Sign(), f = a.mFactor.Sign();
+        if (s != 0 && f != 0)
+            return s * f;
+    }
+    const auto e = rPoly(VclExact{});
+    const int f = e.mFactor.Sign();
+    if (const int s = e.mValue.Sign(); s != 0)
+        return s * f;
+    std::array<std::size_t, M + 1> order{};
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::sort(order.begin(), order.end(),
+              [&](std::size_t A, std::size_t B) { return *rSeeds[A] > *rSeeds[B]; });
+    for (const std::size_t i : order) {
+        int c = 0;
+        if (i > 0) {
+            c = e.mCoef[i - 1].Sign();
+        } else {
+            VclExact sum = VclExact::Of(0.0);
+            for (const VclExact& r_coef : e.mCoef)
+                sum = sum - r_coef;
+            c = sum.Sign();
+        }
+        if (c != 0)
+            return c * f;
+    }
+    return 0;
+}
+
+/// The sign of (b - a) x (c - a) . normal of @p rF.
+int vcl_crossing(const Vec3& rA, const Vec3& rB, const Vec3& rC, const VclTri& rF) {
+    const auto value = [&](auto Kind) {
+        using N = decltype(Kind);
+        return vcl_dot(vcl_cross(vcl_diff<N>(rB, rA), vcl_diff<N>(rC, rA)),
+                       vcl_cross(vcl_diff<N>(rF[1], rF[0]), vcl_diff<N>(rF[2], rF[0])));
+    };
+    const int s = value(VclApprox{}).Sign();
+    return s != 0 ? s : value(VclExact{}).Sign();
+}
+
+// --- positions ------------------------------------------------------------------
+
+/// @p rValue(kind) is a vector and a divisor: their quotient, from doubles while
+/// their error stays at rounding, else from the exact values.
+template <class TValue>
+Vec3 vcl_quotient(TValue&& rValue) {
+    {
+        const auto [v, d] = rValue(VclApprox{});
+        const double size = std::max({std::fabs(v.mX.mV), std::fabs(v.mY.mV), std::fabs(v.mZ.mV)});
+        const double error = std::max({v.mX.mE, v.mY.mE, v.mZ.mE});
+        if (d.mE <= 1e-14 * std::fabs(d.mV) && error <= 1e-14 * size)
+            return {v.mX.mV / d.mV, v.mY.mV / d.mV, v.mZ.mV / d.mV};
+    }
+    const auto [v, d] = rValue(VclExact{});
+    const double x = d.Value();
+    return {v.mX.Value() / x, v.mY.Value() / x, v.mZ.Value() / x};
+}
+
+/// The centre of the sphere through four points, relative to the first.
+Vec3 vcl_centre(const Vec3& rS, const Vec3& rT, const Vec3& rU, const Vec3& rV) {
+    return vcl_quotient([&](auto Kind) {
+        using N = decltype(Kind);
+        const auto t = vcl_diff<N>(rT, rS), u = vcl_diff<N>(rU, rS), v = vcl_diff<N>(rV, rS);
+        const auto uv = vcl_cross(u, v);
+        return std::pair{vcl_add(vcl_add(vcl_scale(uv, vcl_dot(t, t)),
+                                         vcl_scale(vcl_cross(v, t), vcl_dot(u, u))),
+                                 vcl_scale(vcl_cross(t, u), vcl_dot(v, v))),
+                         vcl_dot(t, uv).Twice()};
+    });
+}
+
+/// Where the Voronoi edge of three seeds meets a plane, relative to the first.
+Vec3 vcl_on_triangle(const Vec3& rS, const Vec3& rT, const Vec3& rU, const VclTri& rF) {
+    return vcl_quotient([&](auto Kind) {
+        using N = decltype(Kind);
+        const auto t = vcl_diff<N>(rT, rS), u = vcl_diff<N>(rU, rS), p = vcl_diff<N>(rF[0], rS);
+        const auto n = vcl_cross(vcl_diff<N>(rF[1], rF[0]), vcl_diff<N>(rF[2], rF[0]));
+        const auto tu = vcl_cross(t, u);
+        return std::pair{vcl_add(vcl_add(vcl_scale(vcl_cross(u, n), vcl_dot(t, t)),
+                                         vcl_scale(vcl_cross(n, t), vcl_dot(u, u))),
+                                 vcl_scale(tu, vcl_dot(n, p).Twice())),
+                         vcl_dot(n, tu).Twice()};
+    });
+}
+
+/// Where the bisector of (s, t) meets the edge (p, q): the share of q.
+double vcl_on_edge(const Vec3& rS, const Vec3& rT, const Vec3& rP, const Vec3& rQ) {
+    return vcl_quotient([&](auto Kind) {
+        using N = decltype(Kind);
+        const auto t = vcl_diff<N>(rT, rS);
+        const N g = vcl_dot(t, t) - vcl_dot(t, vcl_diff<N>(rP, rS)).Twice();
+        return std::pair{VclVec<N>{g, g, g}, vcl_dot(t, vcl_diff<N>(rQ, rP)).Twice()};
+    })[0];
+}
+
+// --- symbols --------------------------------------------------------------------
+
+/// What defines a vertex; unused entries are -1.
+struct VclKey {
+    enum Kind : std::int64_t { Input = 0, OnEdge = 1, OnTriangle = 2, Voronoi = 3 };
+    /// Input: the point. OnEdge: the edge's points, the two seeds. OnTriangle:
+    /// the triangle, the three seeds. Voronoi: the Delaunay cell.
+    std::array<std::int64_t, 5> mWhat;
+    bool operator==(const VclKey& rO) const { return mWhat == rO.mWhat; }
+};
+struct VclKeyHash {
+    std::size_t operator()(const VclKey& rK) const {
+        std::size_t h = 0;
+        for (const std::int64_t v : rK.mWhat)
+            h ^= std::hash<std::int64_t>{}(v) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+/// The part of one triangle in one cell: its corners, each between the side
+/// before it and its own. A side is a seed (the bisector with it) or `-1 - k`,
+/// edge k of the triangle.
+struct VclPiece {
+    std::int64_t mSeed;
+    std::vector<std::int64_t> mSides;
+    std::vector<VclKey> mCorners;  ///< corner i starts side i
+};
+
+/// A directed segment of the face between the cells of two seeds in a region.
+struct VclSegment {
+    std::array<std::int64_t, 3> mFace;  ///< region, lower seed, higher seed
+    std::int64_t mFrom;
+    std::int64_t mTo;
+    bool operator<(const VclSegment& rO) const {
+        return mFace != rO.mFace ? mFace < rO.mFace : mFrom < rO.mFrom;
+    }
+};
+
+/// A face of the result while it is edited: a loop, and a cell on each side.
+struct VclFace {
+    std::vector<std::int64_t> mLoop;
+    std::array<std::int64_t, 2> mCell{-1, -1};
+    std::vector<std::int64_t> mSkin;  ///< its triangles; none between two seeds
+};
+
+using VclEdge = std::array<std::int64_t, 2>;
+VclEdge vcl_edge(std::int64_t A, std::int64_t B) {
+    return A < B ? VclEdge{A, B} : VclEdge{B, A};
+}
+
+Vec3 vcl_newell(const std::vector<Vec3>& rPoints, const std::vector<std::int64_t>& rLoop) {
+    Vec3 n{0.0, 0.0, 0.0};
+    const Vec3& r_o = rPoints[static_cast<std::size_t>(rLoop[0])];
+    for (std::size_t i = 1; i + 1 < rLoop.size(); ++i)
+        n = vec3_add(n, vec3_cross(vec3_sub(rPoints[static_cast<std::size_t>(rLoop[i])], r_o),
+                                   vec3_sub(rPoints[static_cast<std::size_t>(rLoop[i + 1])], r_o)));
+    return vec3_scale(n, 0.5);
+}
+
+class VclClipper {
+public:
+    explicit VclClipper(const VoronoiClipInput& rIn) : mrIn(rIn) {}
+    VoronoiClipCells Run();
+
+private:
+    using Skin = VoronoiClipInput::Skin;
+
+    const VoronoiClipInput& mrIn;
+    Dt3d mDt;
+    /// Per input point, its kernel vertex (-1 when no tetrahedron uses it); the
+    /// seeds below are kernel vertices.
+    std::vector<std::int64_t> mSeedOf;
+    std::vector<std::int64_t> mNearStart, mNear;  ///< Delaunay neighbours, CSR
+    std::vector<std::vector<VclPiece>> mPieces;   ///< per triangle of the skin
+
+    // The vertices: the input points, then the symbols as they are met.
+    std::unordered_map<VclKey, std::int64_t, VclKeyHash> mIdOf;
+    std::vector<VclKey> mKeys;  ///< of the vertices after the input's
+    std::vector<Vec3> mPoints;
+    std::vector<std::array<std::int64_t, 4>> mSource;
+    std::vector<std::array<double, 4>> mWeight;
+
+    std::vector<VclSegment> mSegments;
+    std::vector<VclFace> mFaces;
+    std::vector<std::array<std::int64_t, 3>> mCells;  ///< region, seed (kernel), part
+    double mTiny = 0.0;
+    double mMedian = 0.0;
+    std::int64_t mNumCollapsed = 0;
+
+    const Vec3& Seed(std::int64_t S) const { return mDt.Point(static_cast<Dt3d::Vertex>(S)); }
+    const Vec3& Input(std::int64_t P) const { return mrIn.mPoints[static_cast<std::size_t>(P)]; }
+    const Vec3& At(std::int64_t V) const { return mPoints[static_cast<std::size_t>(V)]; }
+    VclTri Triangle(std::int64_t T) const {
+        const auto& n = mrIn.mSkin[static_cast<std::size_t>(T)].mNodes;
+        return {Input(n[0]), Input(n[1]), Input(n[2])};
+    }
+    std::int64_t Id(const VclKey& rKey);
+
+    void RefuseOverlap() const;
+    void Seeds();
+    VclKey CornerKey(std::int64_t T, std::int64_t S, std::int64_t Before, std::int64_t After) const;
+    int CornerSide(std::int64_t T, std::int64_t S, std::int64_t Before, std::int64_t After,
+                   std::int64_t V) const;
+    void CutTriangle(std::int64_t T);
+    void SkinSegments();
+    void VoronoiSegments();
+    void MakeFaces();
+    void Place();
+    void Parts();
+    std::vector<std::vector<std::int64_t>> EdgeSheets() const;
+
+    // --- the clean-up -----------------------------------------------------------
+    int Rank(std::int64_t V) const;
+    void Renumber(std::vector<std::int64_t>& rOnto);
+    void Tidy();
+    bool MergeShort();
+    bool OpenFlat();
+    void DropFlatCells();
+    void FuseSkin();
+    void DropStraight();
+    void Collapse();
+    VoronoiClipCells Emit();
+};
+
+std::int64_t VclClipper::Id(const VclKey& rKey) {
+    if (rKey.mWhat[0] == VclKey::Input)
+        return rKey.mWhat[1];
+    const auto [it, fresh] =
+        mIdOf.emplace(rKey, static_cast<std::int64_t>(mrIn.mPoints.size() + mKeys.size()));
+    if (fresh)
+        mKeys.push_back(rKey);
+    return it->second;
+}
+
+// The Delaunay tetrahedra of the points in use, and each one's neighbours.
+void VclClipper::Seeds() {
+    std::vector<std::uint8_t> used(mrIn.mPoints.size(), 0);
+    for (const auto& t : mrIn.mTets)
+        for (const std::int64_t v : t)
+            used[static_cast<std::size_t>(v)] = 1;
+    std::vector<Vec3> points;
+    std::vector<std::int64_t> from;
+    for (std::size_t p = 0; p < used.size(); ++p)
+        if (used[p] != 0) {
+            for (const double x : mrIn.mPoints[p])
+                if (!cdt2d_in_range(x))
+                    throw std::invalid_argument(std::string(kVclPrefix) +
+                                                "dual 'voronoi' needs coordinates of zero or a "
+                                                "magnitude in [2^-128, 2^128]");
+            points.push_back(mrIn.mPoints[p]);
+            from.push_back(static_cast<std::int64_t>(p));
+        }
+    if (!mDt.Build(points))
+        throw std::invalid_argument(std::string(kVclPrefix) + "the tetrahedra span no volume");
+    if (mDt.NumDuplicates() != 0)
+        throw std::invalid_argument(std::string(kVclPrefix) +
+                                    "dual 'voronoi': " + std::to_string(mDt.NumDuplicates()) +
+                                    " vertices coincide with others; weld them first (merge)");
+    mSeedOf.assign(used.size(), -1);
+    for (std::size_t i = 0; i < from.size(); ++i)
+        mSeedOf[static_cast<std::size_t>(from[i])] = mDt.VertexOf(i);
+    std::vector<VclEdge> links;
+    for (Dt3d::Cell c = 0; c < mDt.NumSlots(); ++c)
+        if (mDt.Kept(c))
+            for (const auto a : mDt.Vertices(c))
+                for (const auto b : mDt.Vertices(c))
+                    if (a != b)
+                        links.push_back({a, b});
+    std::sort(links.begin(), links.end());
+    links.erase(std::unique(links.begin(), links.end()), links.end());
+    mNearStart.assign(static_cast<std::size_t>(mDt.NumVertices()) + 1, 0);
+    for (const VclEdge& l : links) {
+        ++mNearStart[static_cast<std::size_t>(l[0]) + 1];
+        mNear.push_back(l[1]);
+    }
+    std::partial_sum(mNearStart.begin(), mNearStart.end(), mNearStart.begin());
+}
+
+VclKey VclClipper::CornerKey(std::int64_t T, std::int64_t S, std::int64_t Before,
+                             std::int64_t After) const {
+    const auto& n = mrIn.mSkin[static_cast<std::size_t>(T)].mNodes;
+    if (Before < 0 && After < 0)
+        return {{VclKey::Input, n[static_cast<std::size_t>(-1 - After)], -1, -1, -1}};
+    if (Before < 0 || After < 0) {
+        const auto k = static_cast<std::size_t>(-1 - std::min(Before, After));
+        const VclEdge e = vcl_edge(n[k], n[(k + 1) % 3]), s = vcl_edge(S, std::max(Before, After));
+        return {{VclKey::OnEdge, e[0], e[1], s[0], s[1]}};
+    }
+    std::array<std::int64_t, 3> s{S, Before, After};
+    std::sort(s.begin(), s.end());
+    return {{VclKey::OnTriangle, T, s[0], s[1], s[2]}};
+}
+
+// Whether the corner is nearer to S than to V.
+int VclClipper::CornerSide(std::int64_t T, std::int64_t S, std::int64_t Before, std::int64_t After,
+                           std::int64_t V) const {
+    const auto& n = mrIn.mSkin[static_cast<std::size_t>(T)].mNodes;
+    const Vec3 &r_s = Seed(S), &r_v = Seed(V);
+    if (Before < 0 && After < 0) {
+        const Vec3& r_p = Input(n[static_cast<std::size_t>(-1 - After)]);
+        return vcl_sign<1>({&r_s, &r_v}, [&](auto Kind) {
+            return vcl_poly_vertex<decltype(Kind)>(r_s, r_v, r_p);
+        });
+    }
+    if (Before < 0 || After < 0) {
+        const auto k = static_cast<std::size_t>(-1 - std::min(Before, After));
+        const VclEdge e = vcl_edge(n[k], n[(k + 1) % 3]);
+        const Vec3& r_t = Seed(std::max(Before, After));
+        return vcl_sign<2>({&r_s, &r_t, &r_v}, [&](auto Kind) {
+            return vcl_poly_edge<decltype(Kind)>(r_s, r_t, r_v, Input(e[0]), Input(e[1]));
+        });
+    }
+    const Vec3 &r_t = Seed(Before), &r_u = Seed(After);
+    const VclTri f = Triangle(T);
+    return vcl_sign<3>({&r_s, &r_t, &r_u, &r_v}, [&](auto Kind) {
+        return vcl_poly_triangle<decltype(Kind)>(r_s, r_t, r_u, r_v, f);
+    });
+}
+
+// A triangle among the cells it meets: from the cell of its first corner over
+// every bisector that bounds a piece.
+void VclClipper::CutTriangle(std::int64_t T) {
+    std::vector<VclPiece>& r_out = mPieces[static_cast<std::size_t>(T)];
+    std::vector<std::int64_t> queue{
+        mSeedOf[static_cast<std::size_t>(mrIn.mSkin[static_cast<std::size_t>(T)].mNodes[0])]};
+    std::vector<int> side;
+    std::vector<std::int64_t> cut;
+    for (std::size_t head = 0; head < queue.size(); ++head) {
+        const std::int64_t s = queue[head];
+        std::vector<std::int64_t> sides{-1, -2, -3};
+        for (std::int64_t k = mNearStart[static_cast<std::size_t>(s)];
+             k < mNearStart[static_cast<std::size_t>(s) + 1]; ++k) {
+            const std::int64_t v = mNear[static_cast<std::size_t>(k)];
+            const std::size_t n = sides.size();
+            side.resize(n);
+            std::size_t behind = 0;
+            for (std::size_t i = 0; i < n; ++i) {
+                side[i] = CornerSide(T, s, sides[(i + n - 1) % n], sides[i], v);
+                behind += side[i] < 0;
+            }
+            if (behind == 0)
+                continue;
+            // The corners behind are one run: the side that enters it stays, then
+            // the bisector, then the side that leaves it.
+            std::size_t first = 0;
+            while (first < n && !(side[first] < 0 && side[(first + n - 1) % n] > 0))
+                ++first;
+            std::size_t run = 0;
+            while (first < n && run < n && side[(first + run) % n] < 0)
+                ++run;
+            if (first == n || run != behind)
+                throw std::logic_error(std::string(kVclPrefix) + "a cell left a triangle twice");
+            cut.assign(1, v);
+            for (std::size_t i = first + run - 1; i < first + n; ++i)
+                cut.push_back(sides[i % n]);
+            sides = cut;
+        }
+        VclPiece piece;
+        piece.mSeed = s;
+        const std::size_t n = sides.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            piece.mCorners.push_back(CornerKey(T, s, sides[(i + n - 1) % n], sides[i]));
+            if (sides[i] >= 0 && std::find(queue.begin(), queue.end(), sides[i]) == queue.end())
+                queue.push_back(sides[i]);
+        }
+        piece.mSides = std::move(sides);
+        r_out.push_back(std::move(piece));
+    }
+}
+
+// The bisector sides of the pieces, as sides of the faces between the seeds. A
+// piece is wound as its triangle, so the face outward from its seed walks the
+// side the other way in the region behind the triangle.
+void VclClipper::SkinSegments() {
+    for (std::size_t t = 0; t < mPieces.size(); ++t) {
+        const Skin& r_skin = mrIn.mSkin[t];
+        for (const VclPiece& p : mPieces[t]) {
+            const std::size_t n = p.mSides.size();
+            for (std::size_t i = 0; i < n; ++i) {
+                if (p.mSides[i] < p.mSeed)
+                    continue;  // an edge of the triangle, or met from the other seed
+                const std::int64_t a = Id(p.mCorners[i]), b = Id(p.mCorners[(i + 1) % n]);
+                mSegments.push_back({{r_skin.mBehind, p.mSeed, p.mSides[i]}, b, a});
+                if (r_skin.mBefore >= 0)
+                    mSegments.push_back({{r_skin.mBefore, p.mSeed, p.mSides[i]}, a, b});
+            }
+        }
+    }
+}
+
+// The Voronoi edges, cut at the triangles they cross, each piece in its region.
+void VclClipper::VoronoiSegments() {
+    struct Crossing {
+        std::array<std::int64_t, 3> mSeeds;
+        std::int64_t mTriangle;
+    };
+    std::vector<Crossing> crossings;
+    for (std::size_t t = 0; t < mPieces.size(); ++t)
+        for (const VclPiece& p : mPieces[t])
+            for (const VclKey& k : p.mCorners)
+                if (k.mWhat[0] == VclKey::OnTriangle && k.mWhat[2] == p.mSeed)
+                    crossings.push_back(
+                        {{k.mWhat[2], k.mWhat[3], k.mWhat[4]}, static_cast<std::int64_t>(t)});
+    std::stable_sort(crossings.begin(), crossings.end(),
+                     [](const Crossing& rA, const Crossing& rB) { return rA.mSeeds < rB.mSeeds; });
+    constexpr std::array<std::array<std::size_t, 3>, 4> rings{
+        {{1, 3, 2}, {0, 2, 3}, {0, 3, 1}, {0, 1, 2}}};
+    constexpr std::int32_t unknown = -2;
+    struct Edge {
+        std::int64_t mFrom, mTo;            // Delaunay cells
+        std::array<std::int64_t, 3> mRing;  // its seeds, the edge along their normal
+        std::vector<std::int64_t> mCuts;    // triangles, in order
+        std::vector<std::int32_t> mRegion;  // of each piece
+    };
+    std::vector<Edge> edges;
+    for (Dt3d::Cell c = 0; c < mDt.NumSlots(); ++c) {
+        if (!mDt.Kept(c))
+            continue;
+        for (std::size_t k = 0; k < 4; ++k) {
+            const Dt3d::Cell d = mDt.Neighbour(c, static_cast<int>(k));
+            if (mDt.Kept(d) && d < c)
+                continue;
+            Edge e;
+            e.mFrom = c;
+            e.mTo = d;
+            for (std::size_t i = 0; i < 3; ++i)
+                e.mRing[i] = mDt.Vertices(c)[rings[k][i]];
+            edges.push_back(std::move(e));
+        }
+    }
+    parallel_for(edges.size(), [&](std::size_t i) {
+        Edge& r_e = edges[i];
+        std::array<std::int64_t, 3> key = r_e.mRing;
+        std::sort(key.begin(), key.end());
+        auto it =
+            std::lower_bound(crossings.begin(), crossings.end(), key,
+                             [](const Crossing& rA, const auto& rKey) { return rA.mSeeds < rKey; });
+        const Vec3 &r_s = Seed(r_e.mRing[0]), &r_t = Seed(r_e.mRing[1]), &r_u = Seed(r_e.mRing[2]);
+        for (; it != crossings.end() && it->mSeeds == key; ++it)
+            r_e.mCuts.push_back(it->mTriangle);
+        std::sort(r_e.mCuts.begin(), r_e.mCuts.end(), [&](std::int64_t A, std::int64_t B) {
+            if (A == B)
+                return false;
+            const VclTri a = Triangle(A), b = Triangle(B);
+            return vcl_sign<2>({&r_s, &r_t, &r_u}, [&](auto Kind) {
+                       return vcl_poly_order<decltype(Kind)>(r_s, r_t, r_u, a, b);
+                   }) > 0;
+        });
+        r_e.mRegion.assign(r_e.mCuts.size() + 1, unknown);
+        for (std::size_t j = 0; j < r_e.mCuts.size(); ++j) {
+            const Skin& r_skin = mrIn.mSkin[static_cast<std::size_t>(r_e.mCuts[j])];
+            const bool leaves = vcl_crossing(r_s, r_t, r_u, Triangle(r_e.mCuts[j])) > 0;
+            const std::int32_t before = leaves ? r_skin.mBehind : r_skin.mBefore;
+            // A region that does not follow from the crossing before: found below.
+            if (j > 0 && r_e.mRegion[j] != before)
+                r_e.mRegion[j] = unknown - 1;
+            else
+                r_e.mRegion[j] = before;
+            r_e.mRegion[j + 1] = leaves ? r_skin.mBefore : r_skin.mBehind;
+        }
+    });
+    // The regions of the Voronoi vertices.
+    std::vector<std::int32_t> region(static_cast<std::size_t>(mDt.NumSlots()), unknown);
+    std::vector<std::int64_t> queue;
+    std::vector<std::vector<std::int64_t>> plain(region.size());
+    bool overlap = false;
+    const auto set = [&](std::int64_t C, std::int32_t R) {
+        std::int32_t& r_at = region[static_cast<std::size_t>(C)];
+        if (r_at == unknown) {
+            r_at = R;
+            queue.push_back(C);
+        } else {
+            overlap = overlap || r_at != R;
+        }
+    };
+    for (Dt3d::Cell c = 0; c < mDt.NumSlots(); ++c)
+        if (mDt.Alive(c) && mDt.Ghost(c))
+            set(c, -1);
+    for (const Edge& e : edges) {
+        if (e.mCuts.empty()) {
+            plain[static_cast<std::size_t>(e.mFrom)].push_back(e.mTo);
+            plain[static_cast<std::size_t>(e.mTo)].push_back(e.mFrom);
+            continue;
+        }
+        overlap = overlap ||
+                  std::find(e.mRegion.begin(), e.mRegion.end(), unknown - 1) != e.mRegion.end();
+        set(e.mFrom, e.mRegion.front());
+        set(e.mTo, e.mRegion.back());
+    }
+    for (std::size_t head = 0; head < queue.size(); ++head) {
+        const std::int64_t c = queue[head];
+        for (const std::int64_t d : plain[static_cast<std::size_t>(c)])
+            set(d, region[static_cast<std::size_t>(c)]);
+    }
+    if (overlap)
+        throw std::invalid_argument(std::string(kVclPrefix) + kVclOverlap);
+    for (Edge& e : edges) {
+        if (e.mCuts.empty())
+            e.mRegion[0] = region[static_cast<std::size_t>(e.mFrom)];
+        std::array<std::int64_t, 3> key = e.mRing;
+        std::sort(key.begin(), key.end());
+        for (std::size_t j = 0; j < e.mRegion.size(); ++j) {
+            if (e.mRegion[j] < 0)
+                continue;
+            const auto end = [&](std::size_t J) {
+                return Id({{VclKey::OnTriangle, e.mCuts[J], key[0], key[1], key[2]}});
+            };
+            const std::int64_t a =
+                j == 0 ? Id({{VclKey::Voronoi, e.mFrom, -1, -1, -1}}) : end(j - 1);
+            const std::int64_t b =
+                j == e.mCuts.size() ? Id({{VclKey::Voronoi, e.mTo, -1, -1, -1}}) : end(j);
+            // Along the normal of the ring, the edge runs counter-clockwise about
+            // the way from each seed to the next.
+            for (std::size_t k = 0; k < 3; ++k) {
+                const std::int64_t s = e.mRing[k], t = e.mRing[(k + 1) % 3];
+                if (s < t)
+                    mSegments.push_back({{e.mRegion[j], s, t}, a, b});
+                else
+                    mSegments.push_back({{e.mRegion[j], t, s}, b, a});
+            }
+        }
+    }
+}
+
+// The segments of each face joined into loops, and the pieces of the skin.
+void VclClipper::MakeFaces() {
+    std::sort(mSegments.begin(), mSegments.end());
+    std::map<std::array<std::int64_t, 2>, std::int64_t> cell_of;  // region, seed
+    const auto cell = [&](std::int64_t Region, std::int64_t Seed) {
+        const auto [it, fresh] = cell_of.emplace(std::array<std::int64_t, 2>{Region, Seed}, 0);
+        if (fresh) {
+            it->second = static_cast<std::int64_t>(mCells.size());
+            mCells.push_back({Region, Seed, 0});
+        }
+        return it->second;
+    };
+    for (std::size_t lo = 0, hi = 0; lo < mSegments.size(); lo = hi) {
+        while (hi < mSegments.size() && mSegments[hi].mFace == mSegments[lo].mFace)
+            ++hi;
+        std::vector<std::uint8_t> done(hi - lo, 0);
+        const auto& face = mSegments[lo].mFace;
+        for (std::size_t i = lo; i < hi; ++i) {
+            if (done[i - lo] != 0)
+                continue;
+            VclFace f;
+            f.mCell = {cell(face[0], face[1]), cell(face[0], face[2])};
+            for (std::size_t j = i; done[j - lo] == 0;) {
+                done[j - lo] = 1;
+                f.mLoop.push_back(mSegments[j].mFrom);
+                const std::int64_t next = mSegments[j].mTo;
+                j = static_cast<std::size_t>(
+                    std::lower_bound(
+                        mSegments.begin() + static_cast<std::ptrdiff_t>(lo),
+                        mSegments.begin() + static_cast<std::ptrdiff_t>(hi), next,
+                        [](const VclSegment& rS, std::int64_t V) { return rS.mFrom < V; }) -
+                    mSegments.begin());
+                if (j == hi || mSegments[j].mFrom != next)
+                    throw std::logic_error(std::string(kVclPrefix) + "a Voronoi face is open");
+            }
+            mFaces.push_back(std::move(f));
+        }
+    }
+    mSegments.clear();
+    for (std::size_t t = 0; t < mPieces.size(); ++t) {
+        const Skin& r_skin = mrIn.mSkin[t];
+        for (const VclPiece& p : mPieces[t]) {
+            VclFace f;
+            for (const VclKey& k : p.mCorners)
+                f.mLoop.push_back(Id(k));
+            f.mCell = {cell(r_skin.mBehind, p.mSeed),
+                       r_skin.mBefore >= 0 ? cell(r_skin.mBefore, p.mSeed) : -1};
+            f.mSkin = {static_cast<std::int64_t>(t)};
+            mFaces.push_back(std::move(f));
+        }
+    }
+    mPieces.clear();
+}
+
+void VclClipper::Place() {
+    const std::size_t first = mrIn.mPoints.size();
+    mPoints = mrIn.mPoints;
+    mPoints.resize(first + mKeys.size());
+    mSource.assign(mKeys.size(), {-1, -1, -1, -1});
+    mWeight.assign(mKeys.size(), {0.0, 0.0, 0.0, 0.0});
+    std::vector<std::int64_t> point_of(static_cast<std::size_t>(mDt.NumVertices()), -1);
+    for (std::size_t p = 0; p < mSeedOf.size(); ++p)
+        if (mSeedOf[p] >= 0)
+            point_of[static_cast<std::size_t>(mSeedOf[p])] = static_cast<std::int64_t>(p);
+    parallel_for(mKeys.size(), [&](std::size_t i) {
+        const auto& w = mKeys[i].mWhat;
+        Vec3& r_at = mPoints[first + i];
+        if (w[0] == VclKey::OnEdge) {
+            const Vec3 &r_p = Input(w[1]), &r_q = Input(w[2]);
+            const double t = vcl_on_edge(Seed(w[3]), Seed(w[4]), r_p, r_q);
+            r_at = t < 0.5 ? vec3_add(r_p, vec3_scale(vec3_sub(r_q, r_p), t))
+                           : vec3_add(r_q, vec3_scale(vec3_sub(r_p, r_q), 1.0 - t));
+            mSource[i] = {w[1], w[2], -1, -1};
+            mWeight[i] = {1.0 - t, t, 0.0, 0.0};
+            return;
+        }
+        std::array<Vec3, 4> c;
+        if (w[0] == VclKey::OnTriangle) {
+            const VclTri f = Triangle(w[1]);
+            r_at = vec3_add(Seed(w[2]), vcl_on_triangle(Seed(w[2]), Seed(w[3]), Seed(w[4]), f));
+            // Of the triangle's plane: areas over the whole.
+            const Vec3 n = vec3_cross(vec3_sub(f[1], f[0]), vec3_sub(f[2], f[0]));
+            const double whole = vec3_norm_sq(n);
+            double sum = 0.0;
+            for (std::size_t k = 0; k < 3; ++k) {
+                mSource[i][k] = mrIn.mSkin[static_cast<std::size_t>(w[1])].mNodes[k];
+                mWeight[i][k] =
+                    std::max(0.0, vec3_dot(n, vec3_cross(vec3_sub(f[(k + 1) % 3], r_at),
+                                                         vec3_sub(f[(k + 2) % 3], r_at))) /
+                                      whole);
+                sum += mWeight[i][k];
+            }
+            for (double& x : mWeight[i])
+                x /= sum;
+            return;
+        }
+        const Dt3d::Tet& r_tet = mDt.Vertices(static_cast<Dt3d::Cell>(w[1]));
+        for (std::size_t k = 0; k < 4; ++k) {
+            c[k] = Seed(r_tet[k]);
+            mSource[i][k] = point_of[static_cast<std::size_t>(r_tet[k])];
+        }
+        r_at = vec3_add(c[0], vcl_centre(c[0], c[1], c[2], c[3]));
+        // Its coordinates in its own tetrahedron, drawn in where it lies outside.
+        const Vec3 a = vec3_sub(c[1], c[0]), b = vec3_sub(c[2], c[0]), d = vec3_sub(c[3], c[0]),
+                   x = vec3_sub(r_at, c[0]);
+        const double det = triple_product(a, b, d);
+        std::array<double, 4> l{0.25, 0.25, 0.25, 0.25};
+        if (det != 0.0) {
+            l[1] = triple_product(x, b, d) / det;
+            l[2] = triple_product(a, x, d) / det;
+            l[3] = triple_product(a, b, x) / det;
+            l[0] = 1.0 - l[1] - l[2] - l[3];
+        }
+        double sum = 0.0;
+        for (double& y : l) {
+            y = std::max(y, 0.0);
+            sum += y;
+        }
+        for (std::size_t k = 0; k < 4; ++k)
+            mWeight[i][k] = l[k] / sum;
+    });
+    const BoundingBox3 box = BoundingBoxUtils::FromPointsOrEmpty(mrIn.mPoints);
+    mTiny = 1e-12 * BoundingBoxUtils::Diagonal(box);
+    std::vector<double> lengths;
+    for (const auto& t : mrIn.mTets)
+        for (std::size_t i = 0; i < 4; ++i)
+            for (std::size_t j = i + 1; j < 4; ++j)
+                lengths.push_back(vec3_norm(vec3_sub(Input(t[i]), Input(t[j]))));
+    const auto mid = lengths.begin() + static_cast<std::ptrdiff_t>(lengths.size() / 2);
+    std::nth_element(lengths.begin(), mid, lengths.end());
+    mMedian = *mid;
+}
+
+// --- cells in several parts --------------------------------------------------------
+
+// For the edges of the skin more than two triangles of a region meet at: the
+// sheet of each, two triangles that bound the same wedge of tetrahedra having
+// the same. Per triangle, the sheet at its three edges behind it and before it.
+std::vector<std::vector<std::int64_t>> VclClipper::EdgeSheets() const {
+    struct Use {
+        VclEdge mEdge;
+        std::int32_t mRegion;
+        std::int64_t mTriangle;
+        std::size_t mSlot;  // edge, +3 for the region before the triangle
+        bool operator<(const Use& rO) const {
+            return std::tie(mEdge, mRegion, mTriangle, mSlot) <
+                   std::tie(rO.mEdge, rO.mRegion, rO.mTriangle, rO.mSlot);
+        }
+    };
+    std::vector<Use> uses;
+    for (std::size_t t = 0; t < mrIn.mSkin.size(); ++t) {
+        const Skin& r_skin = mrIn.mSkin[t];
+        for (std::size_t k = 0; k < 3; ++k) {
+            const VclEdge e = vcl_edge(r_skin.mNodes[k], r_skin.mNodes[(k + 1) % 3]);
+            uses.push_back({e, r_skin.mBehind, static_cast<std::int64_t>(t), k});
+            if (r_skin.mBefore >= 0)
+                uses.push_back({e, r_skin.mBefore, static_cast<std::int64_t>(t), k + 3});
+        }
+    }
+    std::sort(uses.begin(), uses.end());
+    std::vector<std::vector<std::int64_t>> sheet(mrIn.mSkin.size(),
+                                                 std::vector<std::int64_t>(6, 0));
+    std::map<std::pair<VclEdge, std::int32_t>, std::vector<std::int64_t>> crowded;
+    for (std::size_t lo = 0, hi = 0; lo < uses.size(); lo = hi) {
+        while (hi < uses.size() && uses[hi].mEdge == uses[lo].mEdge &&
+               uses[hi].mRegion == uses[lo].mRegion)
+            ++hi;
+        if (hi - lo > 2)
+            crowded[{uses[lo].mEdge, uses[lo].mRegion}];
+    }
+    if (crowded.empty())
+        return sheet;
+    for (std::size_t t = 0; t < mrIn.mTets.size(); ++t)
+        for (std::size_t i = 0; i < 4; ++i)
+            for (std::size_t j = i + 1; j < 4; ++j) {
+                const auto it =
+                    crowded.find({vcl_edge(mrIn.mTets[t][i], mrIn.mTets[t][j]), mrIn.mRegion[t]});
+                if (it != crowded.end())
+                    it->second.push_back(static_cast<std::int64_t>(t));
+            }
+    for (const auto& [key, tets] : crowded) {
+        // The tetrahedra round the edge, joined where they share a face on it.
+        const auto& [edge, region] = key;
+        std::map<std::int64_t, std::vector<std::size_t>> at;  // third node -> tetrahedra
+        for (std::size_t i = 0; i < tets.size(); ++i)
+            for (const std::int64_t v : mrIn.mTets[static_cast<std::size_t>(tets[i])])
+                if (v != edge[0] && v != edge[1])
+                    at[v].push_back(i);
+        UnionFind<std::size_t> joined(tets.size());
+        for (const auto& [v, both] : at)
+            if (both.size() == 2)
+                joined.Unite(both[0], both[1]);
+        for (auto it = std::lower_bound(uses.begin(), uses.end(), Use{edge, region, -1, 0});
+             it != uses.end() && it->mEdge == edge && it->mRegion == region; ++it) {
+            const auto& n = mrIn.mSkin[static_cast<std::size_t>(it->mTriangle)].mNodes;
+            const std::int64_t third = n[0] + n[1] + n[2] - edge[0] - edge[1];
+            sheet[static_cast<std::size_t>(it->mTriangle)][it->mSlot] =
+                static_cast<std::int64_t>(joined.Find(at.at(third).front()));
+        }
+    }
+    return sheet;
+}
+
+// The faces of each cell that hang together through their edges are one part.
+void VclClipper::Parts() {
+    const std::vector<std::vector<std::int64_t>> sheets = EdgeSheets();
+    struct Side {
+        std::int64_t mCell;
+        VclEdge mEdge;
+        std::int64_t mSheet;
+        std::size_t mFace;  // twice, plus the side
+        bool operator<(const Side& rO) const {
+            return std::tie(mCell, mEdge, mSheet, mFace) <
+                   std::tie(rO.mCell, rO.mEdge, rO.mSheet, rO.mFace);
+        }
+    };
+    // The edge of its triangle a side of a piece lies on, or -1.
+    const auto edge_of = [&](std::int64_t A, std::int64_t B, const Skin& rSkin) {
+        for (int k = 0; k < 3; ++k) {
+            const VclEdge e = vcl_edge(rSkin.mNodes[static_cast<std::size_t>(k)],
+                                       rSkin.mNodes[static_cast<std::size_t>((k + 1) % 3)]);
+            const auto on = [&](std::int64_t V) {
+                const auto np = static_cast<std::int64_t>(mrIn.mPoints.size());
+                if (V < np)
+                    return V == e[0] || V == e[1];
+                const auto& w = mKeys[static_cast<std::size_t>(V - np)].mWhat;
+                return w[0] == VclKey::OnEdge && w[1] == e[0] && w[2] == e[1];
+            };
+            if (on(A) && on(B))
+                return k;
+        }
+        return -1;
+    };
+    std::vector<Side> sides;
+    for (std::size_t f = 0; f < mFaces.size(); ++f) {
+        const VclFace& r_f = mFaces[f];
+        const std::size_t n = r_f.mLoop.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::int64_t a = r_f.mLoop[i], b = r_f.mLoop[(i + 1) % n];
+            int k = -1;
+            if (!r_f.mSkin.empty())
+                k = edge_of(a, b, mrIn.mSkin[static_cast<std::size_t>(r_f.mSkin[0])]);
+            for (std::size_t s = 0; s < 2; ++s)
+                if (r_f.mCell[s] >= 0)
+                    sides.push_back({r_f.mCell[s], vcl_edge(a, b),
+                                     k < 0 ? 0
+                                           : sheets[static_cast<std::size_t>(r_f.mSkin[0])]
+                                                   [static_cast<std::size_t>(k) + 3 * s],
+                                     2 * f + s});
+        }
+    }
+    std::sort(sides.begin(), sides.end());
+    UnionFind<std::size_t> joined(2 * mFaces.size());
+    for (std::size_t i = 1; i < sides.size(); ++i)
+        if (sides[i].mCell == sides[i - 1].mCell && sides[i].mEdge == sides[i - 1].mEdge &&
+            sides[i].mSheet == sides[i - 1].mSheet)
+            joined.Unite(sides[i - 1].mFace, sides[i].mFace);
+    // Number the parts by (region, seed, first face); the one that holds the
+    // seed itself, where it is on the skin, goes first.
+    std::map<std::array<std::int64_t, 4>, std::vector<std::size_t>> parts;
+    std::unordered_map<std::size_t, std::size_t> lowest;
+    std::unordered_map<std::size_t, std::uint8_t> holds;
+    const auto side_cell = [&](std::size_t I) { return mFaces[I / 2].mCell[I % 2]; };
+    std::vector<std::int64_t> input_of(static_cast<std::size_t>(mDt.NumVertices()), -1);
+    for (std::size_t p = 0; p < mSeedOf.size(); ++p)
+        if (mSeedOf[p] >= 0)
+            input_of[static_cast<std::size_t>(mSeedOf[p])] = static_cast<std::int64_t>(p);
+    for (std::size_t i = 0; i < 2 * mFaces.size(); ++i) {
+        if (side_cell(i) < 0)
+            continue;
+        const std::size_t root = joined.Find(i);
+        lowest.emplace(root, i);
+        const std::int64_t seed =
+            input_of[static_cast<std::size_t>(mCells[static_cast<std::size_t>(side_cell(i))][1])];
+        const auto& r_loop = mFaces[i / 2].mLoop;
+        if (std::find(r_loop.begin(), r_loop.end(), seed) != r_loop.end())
+            holds[root] = 1;
+    }
+    for (std::size_t i = 0; i < 2 * mFaces.size(); ++i) {
+        if (side_cell(i) < 0)
+            continue;
+        const std::size_t root = joined.Find(i);
+        const auto& r_cell = mCells[static_cast<std::size_t>(side_cell(i))];
+        parts[{r_cell[0], input_of[static_cast<std::size_t>(r_cell[1])], holds.count(root) == 0,
+               static_cast<std::int64_t>(lowest.at(root))}]
+            .push_back(i);
+    }
+    std::vector<std::array<std::int64_t, 3>> cells;
+    for (const auto& [key, members] : parts) {
+        const std::int64_t part =
+            !cells.empty() && cells.back()[0] == key[0] && cells.back()[1] == key[1]
+                ? cells.back()[2] + 1
+                : 0;
+        for (const std::size_t i : members)
+            mFaces[i / 2].mCell[i % 2] = static_cast<std::int64_t>(cells.size());
+        cells.push_back({key[0], key[1], part});
+    }
+    mCells = std::move(cells);  // the seed is an input point from here on
+}
+
+// --- the clean-up --------------------------------------------------------------------
+
+// What a vertex may not leave: an input point 3, an edge of the skin 2, a
+// triangle 1, nothing 0.
+int VclClipper::Rank(std::int64_t V) const {
+    const auto np = static_cast<std::int64_t>(mrIn.mPoints.size());
+    if (V < np)
+        return 3;
+    const std::int64_t kind = mKeys[static_cast<std::size_t>(V - np)].mWhat[0];
+    return kind == VclKey::OnEdge ? 2 : kind == VclKey::OnTriangle ? 1 : 0;
+}
+
+// Take every vertex onto the one @p rOnto names, and repair the loops.
+void VclClipper::Renumber(std::vector<std::int64_t>& rOnto) {
+    const auto root = [&](std::int64_t V) {
+        while (rOnto[static_cast<std::size_t>(V)] != V)
+            V = rOnto[static_cast<std::size_t>(V)];
+        return V;
+    };
+    for (VclFace& f : mFaces)
+        for (std::int64_t& v : f.mLoop)
+            v = root(v);
+    Tidy();
+}
+
+// No corner twice in a row, and a loop that comes back to a vertex cut there;
+// what has no three corners is no face.
+void VclClipper::Tidy() {
+    std::vector<VclFace> out;
+    out.reserve(mFaces.size());
+    std::vector<std::int64_t> open;
+    for (VclFace& f : mFaces) {
+        open.clear();
+        const auto close = [&](std::size_t From) {
+            if (open.size() - From >= 3) {
+                VclFace g;
+                g.mLoop.assign(open.begin() + static_cast<std::ptrdiff_t>(From), open.end());
+                g.mCell = f.mCell;
+                g.mSkin = f.mSkin;
+                out.push_back(std::move(g));
+            }
+            open.resize(From);
+        };
+        for (const std::int64_t v : f.mLoop) {
+            const auto it = std::find(open.begin(), open.end(), v);
+            if (it != open.end())
+                close(static_cast<std::size_t>(it - open.begin()));
+            open.push_back(v);
+        }
+        close(0);
+    }
+    mFaces = std::move(out);
+}
+
+// One vertex for the ends of an edge without a length.
+bool VclClipper::MergeShort() {
+    std::vector<std::int64_t> onto(mPoints.size());
+    std::iota(onto.begin(), onto.end(), std::int64_t{0});
+    const auto root = [&](std::int64_t V) {
+        while (onto[static_cast<std::size_t>(V)] != V)
+            V = onto[static_cast<std::size_t>(V)];
+        return V;
+    };
+    bool any = false;
+    for (const VclFace& f : mFaces)
+        for (std::size_t i = 0; i < f.mLoop.size(); ++i) {
+            std::int64_t a = root(f.mLoop[i]), b = root(f.mLoop[(i + 1) % f.mLoop.size()]);
+            if (a == b || vec3_norm(vec3_sub(At(a), At(b))) > mTiny)
+                continue;
+            const int ra = Rank(a), rb = Rank(b);
+            if (ra == 3 && rb == 3)
+                continue;
+            if (ra < rb || (ra == rb && b < a))
+                std::swap(a, b);
+            onto[static_cast<std::size_t>(b)] = a;
+            any = true;
+        }
+    if (any)
+        Renumber(onto);
+    return any;
+}
+
+// A face without an area goes once every edge along it is cut at the vertices
+// on it, in all the faces that have the edge: what is left of it is each step
+// there and back.
+bool VclClipper::OpenFlat() {
+    std::map<VclEdge, std::vector<std::int64_t>> cuts;  // from the lower end
+    bool any = false;
+    std::vector<std::pair<double, std::int64_t>> along;
+    for (const VclFace& f : mFaces) {
+        // The line between the two corners farthest apart from the first.
+        std::size_t far = 0, other = 0;
+        const auto farthest = [&](std::size_t From) {
+            std::size_t best = From;
+            double d = -1.0;
+            for (std::size_t i = 0; i < f.mLoop.size(); ++i)
+                if (const double x = vec3_norm_sq(vec3_sub(At(f.mLoop[i]), At(f.mLoop[From])));
+                    x > d) {
+                    d = x;
+                    best = i;
+                }
+            return best;
+        };
+        far = farthest(0);
+        other = farthest(far);
+        const Vec3 o = At(f.mLoop[far]);
+        const Vec3 line = vec3_normalize(vec3_sub(At(f.mLoop[other]), o));
+        bool flat = true;
+        along.clear();
+        for (const std::int64_t v : f.mLoop) {
+            const Vec3 d = vec3_sub(At(v), o);
+            flat = flat && vec3_norm(vec3_cross(line, d)) <= 4.0 * mTiny;
+            along.emplace_back(vec3_dot(line, d), v);
+        }
+        if (!flat)
+            continue;
+        std::sort(along.begin(), along.end());
+        std::vector<std::pair<VclEdge, std::vector<std::int64_t>>> mine;
+        bool taken = false;
+        for (std::size_t i = 0; i < f.mLoop.size() && !taken; ++i) {
+            const std::int64_t a = f.mLoop[i], b = f.mLoop[(i + 1) % f.mLoop.size()];
+            const VclEdge e = vcl_edge(a, b);
+            taken = cuts.count(e) != 0;
+            const auto place = [&](std::int64_t V) {
+                return std::find_if(along.begin(), along.end(),
+                                    [&](const auto& rP) { return rP.second == V; }) -
+                       along.begin();
+            };
+            auto p = place(e[0]);
+            const auto q = place(e[1]);
+            const std::ptrdiff_t step = p < q ? 1 : -1;
+            std::vector<std::int64_t> between;
+            for (p += step; p != q; p += step)
+                between.push_back(along[static_cast<std::size_t>(p)].second);
+            mine.emplace_back(e, std::move(between));
+        }
+        if (taken)
+            continue;  // in the next round
+        any = true;
+        for (auto& [e, between] : mine)
+            cuts[e] = std::move(between);
+    }
+    if (!any)
+        return false;
+    for (VclFace& f : mFaces) {
+        std::vector<std::int64_t> loop;
+        for (std::size_t i = 0; i < f.mLoop.size(); ++i) {
+            const std::int64_t a = f.mLoop[i], b = f.mLoop[(i + 1) % f.mLoop.size()];
+            loop.push_back(a);
+            const auto it = cuts.find(vcl_edge(a, b));
+            if (it == cuts.end())
+                continue;
+            if (a < b)
+                loop.insert(loop.end(), it->second.begin(), it->second.end());
+            else
+                loop.insert(loop.end(), it->second.rbegin(), it->second.rend());
+        }
+        f.mLoop = std::move(loop);
+    }
+    Tidy();
+    return true;
+}
+
+// A part without a volume lies between a plane of the skin and a face in it: its
+// neighbour takes its skin.
+void VclClipper::DropFlatCells() {
+    std::vector<std::vector<std::size_t>> of(mCells.size());
+    for (std::size_t f = 0; f < mFaces.size(); ++f)
+        for (const std::int64_t c : mFaces[f].mCell)
+            if (c >= 0)
+                of[static_cast<std::size_t>(c)].push_back(f);
+    std::vector<std::uint8_t> gone(mFaces.size(), 0);
+    for (std::size_t c = 0; c < of.size(); ++c) {
+        if (of[c].empty())
+            continue;
+        const auto me = static_cast<std::int64_t>(c);
+        const Vec3 o = At(mFaces[of[c][0]].mLoop[0]);
+        double volume = 0.0, area = 0.0;
+        for (const std::size_t f : of[c]) {
+            const Vec3 n = vcl_newell(mPoints, mFaces[f].mLoop);
+            area += vec3_norm(n);
+            volume += (mFaces[f].mCell[0] == me ? 1.0 : -1.0) *
+                      vec3_dot(n, vec3_sub(At(mFaces[f].mLoop[0]), o)) / 3.0;
+        }
+        if (std::fabs(volume) > 4.0 * mTiny * area)
+            continue;
+        std::int64_t neighbour = -1;
+        bool one = true;
+        for (const std::size_t f : of[c])
+            if (mFaces[f].mSkin.empty()) {
+                const std::int64_t n =
+                    mFaces[f].mCell[0] == me ? mFaces[f].mCell[1] : mFaces[f].mCell[0];
+                one = one && (neighbour < 0 || neighbour == n);
+                neighbour = n;
+            }
+        if (!one || neighbour < 0)
+            continue;
+        for (const std::size_t f : of[c]) {
+            if (mFaces[f].mSkin.empty()) {
+                gone[f] = 1;
+                continue;
+            }
+            for (std::int64_t& r_cell : mFaces[f].mCell)
+                if (r_cell == me)
+                    r_cell = neighbour;
+            of[static_cast<std::size_t>(neighbour)].push_back(f);
+        }
+        of[c].clear();
+        auto& r_near = of[static_cast<std::size_t>(neighbour)];
+        r_near.erase(std::remove_if(r_near.begin(), r_near.end(),
+                                    [&](std::size_t F) { return gone[F] != 0; }),
+                     r_near.end());
+    }
+    std::size_t kept = 0;
+    for (std::size_t f = 0; f < mFaces.size(); ++f)
+        if (gone[f] == 0) {
+            if (kept != f)
+                mFaces[kept] = std::move(mFaces[f]);
+            ++kept;
+        }
+    mFaces.resize(kept);
+}
+
+// The pieces of one cell on triangles that lie flat next to each other become
+// one face, where they form one loop.
+void VclClipper::FuseSkin() {
+    struct Side {
+        std::array<std::int64_t, 2> mCell;
+        std::int64_t mTag;
+        VclEdge mEdge;
+        std::size_t mFace;
+        bool operator<(const Side& rO) const {
+            return std::tie(mCell, mTag, mEdge, mFace) <
+                   std::tie(rO.mCell, rO.mTag, rO.mEdge, rO.mFace);
+        }
+    };
+    std::vector<Side> sides;
+    std::vector<Vec3> normal(mFaces.size(), Vec3{0.0, 0.0, 0.0});
+    for (std::size_t f = 0; f < mFaces.size(); ++f) {
+        const VclFace& r_f = mFaces[f];
+        if (r_f.mSkin.empty())
+            continue;
+        const VclTri t = Triangle(r_f.mSkin[0]);
+        normal[f] = vec3_normalize(vec3_cross(vec3_sub(t[1], t[0]), vec3_sub(t[2], t[0])));
+        for (std::size_t i = 0; i < r_f.mLoop.size(); ++i)
+            sides.push_back({r_f.mCell, mrIn.mSkin[static_cast<std::size_t>(r_f.mSkin[0])].mTag,
+                             vcl_edge(r_f.mLoop[i], r_f.mLoop[(i + 1) % r_f.mLoop.size()]), f});
+    }
+    std::sort(sides.begin(), sides.end());
+    UnionFind<std::size_t> joined(mFaces.size());
+    for (std::size_t lo = 0, hi = 0; lo < sides.size(); lo = hi) {
+        while (hi < sides.size() && sides[hi].mCell == sides[lo].mCell &&
+               sides[hi].mTag == sides[lo].mTag && sides[hi].mEdge == sides[lo].mEdge)
+            ++hi;
+        if (hi - lo == 2 &&
+            vec3_dot(normal[sides[lo].mFace], normal[sides[lo + 1].mFace]) >= mrIn.mCosFlat)
+            joined.Unite(sides[lo].mFace, sides[lo + 1].mFace);
+    }
+    std::map<std::size_t, std::vector<std::size_t>> groups;
+    for (std::size_t f = 0; f < mFaces.size(); ++f)
+        if (!mFaces[f].mSkin.empty())
+            groups[joined.Find(f)].push_back(f);
+    std::vector<std::uint8_t> gone(mFaces.size(), 0);
+    for (const auto& [root, members] : groups) {
+        if (members.size() < 2)
+            continue;
+        std::map<std::int64_t, std::int64_t> next;  // the outline
+        std::map<VclEdge, int> directed;
+        for (const std::size_t f : members)
+            for (std::size_t i = 0; i < mFaces[f].mLoop.size(); ++i)
+                ++directed[{mFaces[f].mLoop[i], mFaces[f].mLoop[(i + 1) % mFaces[f].mLoop.size()]}];
+        bool simple = true;
+        for (const auto& [e, n] : directed) {
+            simple = simple && n == 1;
+            if (directed.count({e[1], e[0]}) == 0)
+                simple = next.emplace(e[0], e[1]).second && simple;
+        }
+        if (!simple || next.size() < 3)
+            continue;
+        std::vector<std::int64_t> loop{next.begin()->first};
+        while (loop.size() <= next.size()) {
+            const auto it = next.find(loop.back());
+            if (it == next.end() || it->second == loop.front())
+                break;
+            loop.push_back(it->second);
+        }
+        if (loop.size() != next.size() || next.at(loop.back()) != loop.front())
+            continue;
+        VclFace& r_first = mFaces[members.front()];
+        r_first.mLoop = std::move(loop);
+        for (std::size_t i = 1; i < members.size(); ++i) {
+            const auto& r_skin = mFaces[members[i]].mSkin;
+            r_first.mSkin.insert(r_first.mSkin.end(), r_skin.begin(), r_skin.end());
+            gone[members[i]] = 1;
+        }
+        std::sort(r_first.mSkin.begin(), r_first.mSkin.end());
+        r_first.mSkin.erase(std::unique(r_first.mSkin.begin(), r_first.mSkin.end()),
+                            r_first.mSkin.end());
+    }
+    std::size_t kept = 0;
+    for (std::size_t f = 0; f < mFaces.size(); ++f)
+        if (gone[f] == 0) {
+            if (kept != f)
+                mFaces[kept] = std::move(mFaces[f]);
+            ++kept;
+        }
+    mFaces.resize(kept);
+}
+
+// A vertex in the middle of a straight edge of every face it is on says nothing.
+void VclClipper::DropStraight() {
+    std::vector<VclEdge> between(mPoints.size(), VclEdge{-1, -1});
+    std::vector<std::uint8_t> keep(mPoints.size(), 0);
+    for (const VclFace& f : mFaces)
+        for (std::size_t i = 0; i < f.mLoop.size(); ++i) {
+            const auto v = static_cast<std::size_t>(f.mLoop[i]);
+            const VclEdge e = vcl_edge(f.mLoop[(i + f.mLoop.size() - 1) % f.mLoop.size()],
+                                       f.mLoop[(i + 1) % f.mLoop.size()]);
+            if (between[v][0] < 0)
+                between[v] = e;
+            else if (between[v] != e)
+                keep[v] = 1;
+            if (f.mLoop.size() <= 3)
+                keep[v] = 1;
+        }
+    for (std::size_t v = 0; v < mPoints.size(); ++v) {
+        if (between[v][0] < 0 || keep[v] != 0)
+            continue;
+        const Vec3 a = At(between[v][0]), d = vec3_sub(At(between[v][1]), a);
+        const double off = vec3_norm(vec3_cross(vec3_normalize(d), vec3_sub(mPoints[v], a)));
+        // Not two in a row: the next one then has another edge to be straight on.
+        if (off > 4.0 * mTiny || keep[static_cast<std::size_t>(between[v][0])] == 2 ||
+            keep[static_cast<std::size_t>(between[v][1])] == 2)
+            keep[v] = 1;
+        else
+            keep[v] = 2;
+    }
+    for (VclFace& f : mFaces) {
+        std::vector<std::int64_t> loop;
+        for (const std::int64_t v : f.mLoop)
+            if (keep[static_cast<std::size_t>(v)] != 2)
+                loop.push_back(v);
+        if (loop.size() >= 3)
+            f.mLoop = std::move(loop);
+    }
+}
+
+// Collapse the short edges, the shortest first, each vertex once: a vertex on
+// the skin does not leave the edge or the triangle it lies on.
+void VclClipper::Collapse() {
+    const double limit = mrIn.mCollapse * mMedian;
+    std::vector<std::pair<double, VclEdge>> edges;
+    for (const VclFace& f : mFaces)
+        for (std::size_t i = 0; i < f.mLoop.size(); ++i) {
+            const VclEdge e = vcl_edge(f.mLoop[i], f.mLoop[(i + 1) % f.mLoop.size()]);
+            if (const double l = vec3_norm(vec3_sub(At(e[0]), At(e[1]))); l < limit)
+                edges.emplace_back(l, e);
+        }
+    std::sort(edges.begin(), edges.end());
+    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+    std::vector<std::int64_t> onto(mPoints.size());
+    std::iota(onto.begin(), onto.end(), std::int64_t{0});
+    std::vector<std::uint8_t> used(mPoints.size(), 0);
+    const auto np = static_cast<std::int64_t>(mrIn.mPoints.size());
+    const auto what = [&](std::int64_t V) { return mKeys[static_cast<std::size_t>(V - np)].mWhat; };
+    for (const auto& [l, e] : edges) {
+        std::int64_t a = e[0], b = e[1];  // b goes onto a
+        if (used[static_cast<std::size_t>(a)] != 0 || used[static_cast<std::size_t>(b)] != 0)
+            continue;
+        if (Rank(a) < Rank(b))
+            std::swap(a, b);
+        const int ra = Rank(a), rb = Rank(b);
+        if (rb == 3)
+            continue;
+        if (rb == 2) {
+            const auto w = what(b);
+            if (ra == 3 ? a != w[1] && a != w[2] : what(a)[1] != w[1] || what(a)[2] != w[2])
+                continue;
+        } else if (rb == 1) {
+            const auto& n = mrIn.mSkin[static_cast<std::size_t>(what(b)[1])].mNodes;
+            const auto of = [&](std::int64_t V) {
+                return std::find(n.begin(), n.end(), V) != n.end();
+            };
+            if (ra == 3   ? !of(a)
+                : ra == 2 ? !of(what(a)[1]) || !of(what(a)[2])
+                          : what(a)[1] != what(b)[1])
+                continue;
+        }
+        if (ra == 0)
+            mPoints[static_cast<std::size_t>(a)] = vec3_scale(vec3_add(At(a), At(b)), 0.5);
+        onto[static_cast<std::size_t>(b)] = a;
+        used[static_cast<std::size_t>(a)] = used[static_cast<std::size_t>(b)] = 1;
+        ++mNumCollapsed;
+    }
+    if (mNumCollapsed != 0)
+        Renumber(onto);
+}
+
+VoronoiClipCells VclClipper::Emit() {
+    VoronoiClipCells out;
+    out.mNumCollapsed = mNumCollapsed;
+    // The cells that have faces, and the points in use, in their order.
+    std::vector<std::int64_t> cell(mCells.size(), -1);
+    for (const VclFace& f : mFaces)
+        for (const std::int64_t c : f.mCell)
+            if (c >= 0)
+                cell[static_cast<std::size_t>(c)] = 0;
+    std::map<std::int64_t, std::int64_t> of_seed;
+    std::array<std::int64_t, 2> last{-1, -1};
+    for (std::size_t c = 0; c < cell.size(); ++c) {
+        if (cell[c] < 0)
+            continue;
+        cell[c] = static_cast<std::int64_t>(out.mCellSeed.size());
+        out.mCellRegion.push_back(static_cast<std::int32_t>(mCells[c][0]));
+        out.mCellSeed.push_back(mCells[c][1]);
+        ++of_seed[mCells[c][1]];
+        const std::array<std::int64_t, 2> me{mCells[c][0], mCells[c][1]};
+        out.mNumParts += me == last;
+        last = me;
+    }
+    for (const auto& [seed, n] : of_seed)
+        out.mNumSplit += n > 1;
+    const auto np = static_cast<std::int64_t>(mrIn.mPoints.size());
+    std::vector<std::int64_t> id(mPoints.size(), -1);
+    for (const VclFace& f : mFaces)
+        for (const std::int64_t v : f.mLoop)
+            id[static_cast<std::size_t>(v)] = 0;
+    for (std::int64_t v = 0; v < np; ++v)
+        id[static_cast<std::size_t>(v)] = v;
+    for (std::size_t v = static_cast<std::size_t>(np); v < id.size(); ++v)
+        if (id[v] == 0) {
+            id[v] = np + static_cast<std::int64_t>(out.mNewPoints.size());
+            out.mNewPoints.push_back(mPoints[v]);
+            out.mSource.push_back(mSource[v - static_cast<std::size_t>(np)]);
+            out.mWeight.push_back(mWeight[v - static_cast<std::size_t>(np)]);
+        }
+    std::vector<std::vector<std::size_t>> faces_of(out.mCellSeed.size());
+    for (std::size_t f = 0; f < mFaces.size(); ++f) {
+        const VclFace& r_f = mFaces[f];
+        for (const std::int64_t v : r_f.mLoop)
+            out.mFaceNodes.push_back(id[static_cast<std::size_t>(v)]);
+        out.mFaceStart.push_back(static_cast<std::int64_t>(out.mFaceNodes.size()));
+        std::array<std::int64_t, 2> c{-1, -1};
+        for (std::size_t s = 0; s < 2; ++s)
+            if (r_f.mCell[s] >= 0) {
+                c[s] = cell[static_cast<std::size_t>(r_f.mCell[s])];
+                faces_of[static_cast<std::size_t>(c[s])].push_back(f);
+            }
+        out.mFaceCell.push_back(c);
+        out.mFaceSkin.push_back(r_f.mSkin.empty() ? -1 : r_f.mSkin.front());
+        out.mSkinOf.insert(out.mSkinOf.end(), r_f.mSkin.begin(), r_f.mSkin.end());
+        out.mSkinStart.push_back(static_cast<std::int64_t>(out.mSkinOf.size()));
+        if (!r_f.mSkin.empty())
+            continue;
+        const Vec3 n = vcl_newell(mPoints, r_f.mLoop);
+        const Vec3 d = vec3_sub(Input(mCells[static_cast<std::size_t>(r_f.mCell[1])][1]),
+                                Input(mCells[static_cast<std::size_t>(r_f.mCell[0])][1]));
+        out.mMaxTiltDeg =
+            std::max(out.mMaxTiltDeg,
+                     std::atan2(vec3_norm(vec3_cross(n, d)), vec3_dot(n, d)) * 57.29577951308232);
+    }
+    // Not convex: a corner of the cell before the plane of one of its faces.
+    std::vector<std::uint8_t> bent(faces_of.size(), 0);
+    const double slack = 1e-7 * mMedian;
+    parallel_for(faces_of.size(), [&](std::size_t c) {
+        for (const std::size_t f : faces_of[c]) {
+            Vec3 n = vec3_normalize(vcl_newell(mPoints, mFaces[f].mLoop));
+            if (out.mFaceCell[f][0] != static_cast<std::int64_t>(c))
+                n = vec3_scale(n, -1.0);
+            const Vec3 o = At(mFaces[f].mLoop[0]);
+            for (const std::size_t g : faces_of[c])
+                for (const std::int64_t v : mFaces[g].mLoop)
+                    if (vec3_dot(n, vec3_sub(At(v), o)) > slack)
+                        bent[c] = 1;
+        }
+    });
+    out.mNumNonConvex = std::count(bent.begin(), bent.end(), std::uint8_t{1});
+    return out;
+}
+
+// Two triangles of the skin that pass through each other bound tetrahedra that
+// overlap. (One solid wholly inside another is found by `VoronoiSegments`.)
+void VclClipper::RefuseOverlap() const {
+    TriangleSoup soup;
+    soup.mCorners.reserve(3 * mrIn.mSkin.size());
+    for (std::size_t t = 0; t < mrIn.mSkin.size(); ++t) {
+        for (const std::int64_t v : mrIn.mSkin[t].mNodes)
+            soup.mCorners.push_back(Input(v));
+        soup.mSourceCell.push_back(static_cast<std::int64_t>(t));
+    }
+    std::vector<std::uint8_t> crosses(soup.NumTriangles(), 0);
+    soup_box_pairs(soup, nullptr, [&](std::size_t I, const std::vector<std::int64_t>& rJs) {
+        const Vec3* p = &soup.mCorners[3 * I];
+        for (const std::int64_t j : rJs) {
+            const Vec3* q = &soup.mCorners[3 * static_cast<std::size_t>(j)];
+            if (tri_tri_intersect_unshared(p[0].data(), p[1].data(), p[2].data(), q[0].data(),
+                                           q[1].data(), q[2].data()))
+                crosses[I] = 1;
+        }
+    });
+    if (std::find(crosses.begin(), crosses.end(), std::uint8_t{1}) != crosses.end())
+        throw std::invalid_argument(std::string(kVclPrefix) + kVclOverlap);
+}
+
+VoronoiClipCells VclClipper::Run() {
+    RefuseOverlap();
+    Seeds();
+    mPieces.resize(mrIn.mSkin.size());
+    parallel_for(mPieces.size(), [&](std::size_t t) { CutTriangle(static_cast<std::int64_t>(t)); });
+    SkinSegments();
+    VoronoiSegments();
+    MakeFaces();
+    Place();
+    Parts();
+    const auto settle = [&] {
+        for (int round = 0; round < 32; ++round) {
+            const bool merged = MergeShort();
+            if (!OpenFlat() && !merged)
+                break;
+        }
+        DropFlatCells();
+    };
+    settle();
+    if (mrIn.mCollapse > 0.0) {
+        Collapse();
+        settle();
+    }
+    FuseSkin();
+    DropStraight();
+    return Emit();
+}
+
+}  // namespace
+
+VoronoiClipCells voronoi_clip(const VoronoiClipInput& rIn) {
+    return VclClipper(rIn).Run();
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/voronoi_clip.cpp =====
 // ===== begin src/cpp/src/detail/vtk_cells.cpp =====
 #include <algorithm>
 #include <cstring>
@@ -280312,6 +283113,8 @@ void ndarray_heap_free(void* pPtr) noexcept {
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
+#include <numeric>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -280366,6 +283169,7 @@ enum class AdsReject : std::uint8_t {
     Class,
     Hausdorff,
     Normal,
+    Intersection,
 };
 
 /// A face an edit would make, with the normal of the face it comes from.
@@ -280404,6 +283208,23 @@ using AdsSources = std::vector<std::pair<std::int64_t, double>>;
 double ads_min_angle(const FaceCorners& rF) {
     const auto a = GeometryUtils::TriangleAnglesDeg(rF[0], rF[1], rF[2]);
     return std::min({a[0], a[1], a[2]});
+}
+
+detail::BoundingBox3 ads_box(const FaceCorners& rF) {
+    detail::BoundingBox3 box{rF[0], rF[0]};
+    detail::BoundingBoxUtils::Expand(box, rF[1]);
+    detail::BoundingBoxUtils::Expand(box, rF[2]);
+    return box;
+}
+
+/// Whether two faces meet anywhere but at the corners they share.
+bool ads_meet(const FaceCorners& rA, const FaceCorners& rB) {
+    for (std::size_t d = 0; d < 3; ++d)
+        if (std::max({rA[0][d], rA[1][d], rA[2][d]}) < std::min({rB[0][d], rB[1][d], rB[2][d]}) ||
+            std::max({rB[0][d], rB[1][d], rB[2][d]}) < std::min({rA[0][d], rA[1][d], rA[2][d]}))
+            return false;
+    return detail::tri_tri_intersect_unshared(rA[0].data(), rA[1].data(), rA[2].data(),
+                                              rB[0].data(), rB[1].data(), rB[2].data());
 }
 
 /// Sorted, without repeats.
@@ -280460,16 +283281,26 @@ private:
         mSharpCorner;  ///< per input point: a face angle sector below min_angle
     std::map<std::uint64_t, AdsEdgeTags> mEdgeTags;
     detail::SurfaceEnvelope mReference;
+    std::unique_ptr<detail::SpatialGrid> mFaceGrid;  ///< with `avoid_intersections` only
     double mDiagonal = 1.0;
     double mHausd = 0.0;
     double mCosNormal = 0.0;
     std::map<std::string, double> mTimes;
 
     // --- scratch --------------------------------------------------------------
-    std::vector<std::int64_t> mScratchFaces, mScratchRingA, mScratchRingB, mScratchCommon;
-    std::vector<AdsNewFace> mScratchNew;
-    std::vector<FaceCorners> mScratchCorners, mScratchOld;
-    std::vector<std::int32_t> mScratchPatches;
+    struct Buffers {
+        std::vector<std::int64_t> mFaces, mRingA, mRingB, mCommon;
+        std::vector<AdsNewFace> mNew;
+        std::vector<FaceCorners> mCorners, mOld;
+        std::vector<std::int32_t> mPatches;
+    };
+    /// The calling thread's: edits are judged in parallel.
+    static Buffers& Scratch() {
+        thread_local Buffers buffers;
+        return buffers;
+    }
+    std::vector<std::int64_t> mTouched;  ///< per vertex, the last collapse that changed its faces
+    std::int64_t mNumCollapses = 0;
 
     // --- queries --------------------------------------------------------------
     std::size_t NumVertices() const { return mKind.size(); }
@@ -280519,6 +283350,9 @@ private:
     // --- edits of the store -----------------------------------------------------
     std::int64_t AddFace(const AdsTriangle& rT, std::int32_t Patch);
     void KillFace(std::int64_t F);
+    /// Put the alive face @p F in the grid of `avoid_intersections` where it lies
+    /// now. What it left behind stays: the grid gives candidates only.
+    void PlaceFace(std::int64_t F);
 
     // --- setup ------------------------------------------------------------------
     void Setup();
@@ -280535,12 +283369,23 @@ private:
     // --- guards and passes --------------------------------------------------------
     /// Whether the faces @p rNew may replace the faces @p rOld (ascending).
     AdsReject Check(const std::vector<std::int64_t>& rOld, const std::vector<AdsNewFace>& rNew,
-                    double Floor);
+                    double Floor) const;
+    /// Whether the faces of `Buffers::mNew` meet each other, or an alive face that
+    /// none of the faces @p rOld they replace meets.
+    bool Crosses(const std::vector<std::int64_t>& rOld, const std::vector<AdsNewFace>& rNew) const;
     /// The faces of @p V with it at @p rP, without those of @p Onto when it is >= 0.
     void MovedFaces(std::int64_t V, std::int64_t Onto, const Vec3& rP,
                     std::vector<AdsNewFace>& rOut) const;
     double LeastAngle(const std::vector<AdsNewFace>& rFaces) const;
-    AdsReject TryCollapse(std::int64_t A, std::int64_t B, double LongLimit, bool Improve);
+    AdsReject TryCollapse(std::int64_t A, std::int64_t B, double LongLimit, bool Improve) const;
+    /// What a collapse pass does with one short edge.
+    struct Collapse {
+        EdgeQueueItem mItem;
+        std::int64_t mRemoved = 0, mKept = 0;
+        AdsReject mWhy = AdsReject::None;  ///< of the end tried first
+        bool mApply = false;
+    };
+    Collapse JudgeCollapse(const EdgeQueueItem& rItem) const;
     void CommitCollapse(std::int64_t A, std::int64_t B);
     bool SplitEdge(std::int64_t A, std::int64_t B);
     /// Flip the edge when that raises the least angle of its two faces by @p Gain.
@@ -280557,6 +283402,7 @@ private:
     std::int64_t CollapsePass();
     std::int64_t FlipPass();
     std::int64_t SmoothPass();
+    bool SmoothVertex(std::int64_t V, double Keep);
     std::int64_t ImprovePass();
     bool ImproveVertex(std::int64_t V);
     bool ImproveFace(std::int64_t F);
@@ -280662,6 +283508,9 @@ void AdsRemesher::CountReject(AdsReject Why) {
         case AdsReject::Normal:
             ++mrResult.mNumRejectedByNormal;
             break;
+        case AdsReject::Intersection:
+            ++mrResult.mNumRejectedByIntersection;
+            break;
         case AdsReject::None:
         case AdsReject::NotEdge:
             break;
@@ -280676,7 +283525,14 @@ std::int64_t AdsRemesher::AddFace(const AdsTriangle& rT, std::int32_t Patch) {
     for (const std::int64_t v : rT)
         mFacesOf[static_cast<std::size_t>(v)].push_back(f);
     ++mNumAlive;
+    if (mFaceGrid)
+        PlaceFace(f);
     return f;
+}
+
+void AdsRemesher::PlaceFace(std::int64_t F) {
+    const detail::BoundingBox3 box = ads_box(Corners(F));
+    mFaceGrid->InsertBox(mFaceGrid->KeyOf(box.mMin.data()), mFaceGrid->KeyOf(box.mMax.data()), F);
 }
 
 void AdsRemesher::KillFace(std::int64_t F) {
@@ -281161,11 +284017,12 @@ double AdsRemesher::LeastAngle(const std::vector<AdsNewFace>& rFaces) const {
 }
 
 AdsReject AdsRemesher::Check(const std::vector<std::int64_t>& rOld,
-                             const std::vector<AdsNewFace>& rNew, double Floor) {
+                             const std::vector<AdsNewFace>& rNew, double Floor) const {
     if (LeastAngle(rNew) < Floor)
         return AdsReject::Quality;
-    mScratchCorners.clear();
-    mScratchPatches.clear();
+    Scratch().mCorners.clear();
+    Scratch().mPatches.clear();
+    std::int64_t near = -1;
     for (const AdsNewFace& f : rNew) {
         const Vec3 n = GeometryUtils::TriangleNormal(f.mCorners[0], f.mCorners[1], f.mCorners[2]);
         const double l = detail::vec3_norm(n);
@@ -281178,23 +284035,24 @@ AdsReject AdsRemesher::Check(const std::vector<std::int64_t>& rOld,
             detail::vec3_add(detail::vec3_add(f.mCorners[0], f.mCorners[1]), f.mCorners[2]),
             1.0 / 3.0);
         double cos_input = 1.0;
-        if (mReference.Project(centre, f.mPatch, hit) && detail::vec3_norm(hit.mNormal) > 0.0)
+        if (mReference.Project(centre, f.mPatch, hit, near) && detail::vec3_norm(hit.mNormal) > 0.0)
             cos_input = detail::vec3_dot(n, hit.mNormal) / (l * detail::vec3_norm(hit.mNormal));
+        near = hit.mTriangle;
         const double l0 = detail::vec3_norm(f.mOldNormal);
         const double cos_old = l0 > 0.0 ? detail::vec3_dot(n, f.mOldNormal) / (l * l0) : 1.0;
         if (!(cos_input > 0.0) || (cos_old < mCosNormal && cos_input < mCosNormal))
             return AdsReject::Normal;
-        mScratchCorners.push_back(f.mCorners);
-        mScratchPatches.push_back(f.mPatch);
+        Scratch().mCorners.push_back(f.mCorners);
+        Scratch().mPatches.push_back(f.mPatch);
     }
-    if (!mReference.Contains(mScratchCorners, mScratchPatches))
+    if (!mReference.Contains(Scratch().mCorners, Scratch().mPatches))
         return AdsReject::Hausdorff;
     // the other way: what the old faces covered stays covered by the new ones and
     // the unchanged ones around them
     std::vector<std::int64_t> around;
-    mScratchOld.clear();
+    Scratch().mOld.clear();
     for (const std::int64_t f : rOld) {
-        mScratchOld.push_back(Corners(f));
+        Scratch().mOld.push_back(Corners(f));
         for (const std::int64_t v : Tri(f))
             around.insert(around.end(), mFacesOf[static_cast<std::size_t>(v)].begin(),
                           mFacesOf[static_cast<std::size_t>(v)].end());
@@ -281202,10 +284060,43 @@ AdsReject AdsRemesher::Check(const std::vector<std::int64_t>& rOld,
     ads_unique(around);
     for (const std::int64_t f : around)
         if (!std::binary_search(rOld.begin(), rOld.end(), f))
-            mScratchCorners.push_back(Corners(f));
-    if (!mReference.Covers(mScratchOld, mScratchCorners))
+            Scratch().mCorners.push_back(Corners(f));
+    if (!mReference.Covers(Scratch().mOld, Scratch().mCorners))
         return AdsReject::Hausdorff;
+    if (mFaceGrid && Crosses(rOld, rNew))
+        return AdsReject::Intersection;
     return AdsReject::None;
+}
+
+bool AdsRemesher::Crosses(const std::vector<std::int64_t>& rOld,
+                          const std::vector<AdsNewFace>& rNew) const {
+    for (std::size_t i = 0; i < rNew.size(); ++i)
+        for (std::size_t j = i + 1; j < rNew.size(); ++j)
+            if (ads_meet(rNew[i].mCorners, rNew[j].mCorners))
+                return true;
+    std::vector<std::int64_t> near;
+    for (const AdsNewFace& f : rNew) {
+        const detail::BoundingBox3 box = ads_box(f.mCorners);
+        near.clear();
+        mFaceGrid->ForEachInBox(mFaceGrid->KeyOf(box.mMin.data()),
+                                mFaceGrid->KeyOf(box.mMax.data()),
+                                [&](const std::vector<std::int64_t>& rIds) {
+                                    near.insert(near.end(), rIds.begin(), rIds.end());
+                                });
+        ads_unique(near);
+        for (const std::int64_t g : near) {
+            if (!mAlive[static_cast<std::size_t>(g)] ||
+                std::binary_search(rOld.begin(), rOld.end(), g))
+                continue;
+            const FaceCorners c = Corners(g);
+            if (!ads_meet(f.mCorners, c))
+                continue;
+            if (std::none_of(rOld.begin(), rOld.end(),
+                             [&](std::int64_t O) { return ads_meet(Corners(O), c); }))
+                return true;
+        }
+    }
+    return false;
 }
 
 void AdsRemesher::MovedFaces(std::int64_t V, std::int64_t Onto, const Vec3& rP,
@@ -281238,8 +284129,8 @@ void AdsRemesher::PushEdge(EdgeQueue& rQueue, std::int64_t A, std::int64_t B, do
 // Split the edge at its metric midpoint, put back on its ridge or patch when the
 // guards allow, else on the edge itself, which changes nothing.
 bool AdsRemesher::SplitEdge(std::int64_t A, std::int64_t B) {
-    EdgeFaces(A, B, mScratchFaces);
-    const std::vector<std::int64_t> faces = mScratchFaces;
+    EdgeFaces(A, B, Scratch().mFaces);
+    const std::vector<std::int64_t> faces = Scratch().mFaces;
     if (faces.empty())
         return false;
     if (mrOptions.mPreserveBoundary && faces.size() == 1) {
@@ -281263,7 +284154,7 @@ bool AdsRemesher::SplitEdge(std::int64_t A, std::int64_t B) {
         mReference.Project(mid, mPatch[static_cast<std::size_t>(faces.front())], target);
     }
     const auto children = [&](const Vec3& rP) {
-        mScratchNew.clear();
+        Scratch().mNew.clear();
         for (const std::int64_t f : faces)
             for (const std::int64_t replaced : {B, A}) {
                 AdsNewFace face;
@@ -281274,14 +284165,14 @@ bool AdsRemesher::SplitEdge(std::int64_t A, std::int64_t B) {
                     if (Tri(f)[k] == replaced)
                         face.mCorners[k] = rP;
                 face.mPatch = mPatch[static_cast<std::size_t>(f)];
-                mScratchNew.push_back(face);
+                Scratch().mNew.push_back(face);
             }
     };
     children(mid);
-    const double floor = 0.5 * LeastAngle(mScratchNew);
+    const double floor = 0.5 * LeastAngle(Scratch().mNew);
     if (target != mid) {
         children(target);
-        if (Check(faces, mScratchNew, floor) != AdsReject::None)
+        if (Check(faces, Scratch().mNew, floor) != AdsReject::None)
             target = mid;
     }
     const std::int64_t m = static_cast<std::int64_t>(NumVertices());
@@ -281347,33 +284238,35 @@ std::int64_t AdsRemesher::SplitPass() {
 
 // --- collapse ------------------------------------------------------------------------
 
-AdsReject AdsRemesher::TryCollapse(std::int64_t A, std::int64_t B, double LongLimit, bool Improve) {
+AdsReject AdsRemesher::TryCollapse(std::int64_t A, std::int64_t B, double LongLimit,
+                                   bool Improve) const {
     const std::size_t a = static_cast<std::size_t>(A);
     const TetVertexKind ka = Kind(A);
     if (mFrozen[a] || ka == TetVertexKind::Corner)
         return AdsReject::Class;
-    EdgeFaces(A, B, mScratchFaces);
-    if (mScratchFaces.empty())
+    EdgeFaces(A, B, Scratch().mFaces);
+    if (Scratch().mFaces.empty())
         return AdsReject::NotEdge;
     // a surface vertex moves along an edge of its patch, a ridge vertex along its chain
     const std::int32_t chain = RidgeChain(A, B);
     if (ka == TetVertexKind::Surface ? chain >= 0 : chain != mFeature[a])
         return AdsReject::Class;
     // the vertices joined to both ends are the far corners of the faces on the edge
-    Ring(A, mScratchRingA);
-    Ring(B, mScratchRingB);
-    mScratchCommon.clear();
-    std::set_intersection(mScratchRingA.begin(), mScratchRingA.end(), mScratchRingB.begin(),
-                          mScratchRingB.end(), std::back_inserter(mScratchCommon));
+    Ring(A, Scratch().mRingA);
+    Ring(B, Scratch().mRingB);
+    Scratch().mCommon.clear();
+    std::set_intersection(Scratch().mRingA.begin(), Scratch().mRingA.end(),
+                          Scratch().mRingB.begin(), Scratch().mRingB.end(),
+                          std::back_inserter(Scratch().mCommon));
     std::vector<std::int64_t> opposite;
-    for (const std::int64_t f : mScratchFaces)
+    for (const std::int64_t f : Scratch().mFaces)
         for (const std::int64_t x : Tri(f))
             if (x != A && x != B)
                 opposite.push_back(x);
     ads_unique(opposite);
-    if (mScratchCommon != opposite)
+    if (Scratch().mCommon != opposite)
         return AdsReject::Link;
-    if (mScratchFaces.size() == mFacesOf[a].size())
+    if (Scratch().mFaces.size() == mFacesOf[a].size())
         return AdsReject::Link;  // nothing of the star would be left
     // no face twice, and no ridge edge twice
     for (const std::int64_t f : mFacesOf[a]) {
@@ -281383,33 +284276,39 @@ AdsReject AdsRemesher::TryCollapse(std::int64_t A, std::int64_t B, double LongLi
                 o.push_back(x);
         if (o[0] == B || o[1] == B)
             continue;
-        EdgeFaces(o[0], o[1], mScratchCommon);
-        for (const std::int64_t g : mScratchCommon)
+        EdgeFaces(o[0], o[1], Scratch().mCommon);
+        for (const std::int64_t g : Scratch().mCommon)
             if (Tri(g)[0] == B || Tri(g)[1] == B || Tri(g)[2] == B)
                 return AdsReject::Link;
     }
     if (ka == TetVertexKind::Ridge)
-        for (const std::int64_t x : mScratchRingA)
+        for (const std::int64_t x : Scratch().mRingA)
             if (x != B && RidgeChain(A, x) >= 0 && RidgeChain(B, x) >= 0)
                 return AdsReject::Link;
     const Vec3 pb = Point(B);
-    MovedFaces(A, B, pb, mScratchNew);
+    MovedFaces(A, B, pb, Scratch().mNew);
     const double before = StarMinAngle(A);
     if (Improve) {
-        if (LeastAngle(mScratchNew) < before + kAdsGain)
+        if (LeastAngle(Scratch().mNew) < before + kAdsGain)
             return AdsReject::Quality;
     }
-    for (const std::int64_t x : mScratchRingA)
+    for (const std::int64_t x : Scratch().mRingA)
         if (x != B && !std::binary_search(opposite.begin(), opposite.end(), x) &&
             EdgeLength(B, x) > LongLimit)
             return AdsReject::Length;
     const std::vector<std::int64_t> old = mFacesOf[a];
-    return Check(old, mScratchNew, Improve ? before + kAdsGain : std::min(before, kAdsAngleFloor));
+    return Check(old, Scratch().mNew,
+                 Improve ? before + kAdsGain : std::min(before, kAdsAngleFloor));
 }
 
 void AdsRemesher::CommitCollapse(std::int64_t A, std::int64_t B) {
     std::vector<std::int64_t> ring;
     Ring(A, ring);
+    ++mNumCollapses;
+    mTouched.resize(NumVertices(), 0);
+    mTouched[static_cast<std::size_t>(A)] = mNumCollapses;
+    for (const std::int64_t x : ring)
+        mTouched[static_cast<std::size_t>(x)] = mNumCollapses;
     const std::vector<std::int64_t> old = mFacesOf[static_cast<std::size_t>(A)];
     for (const std::int64_t f : old) {
         AdsTriangle t = Tri(f);
@@ -281435,39 +284334,92 @@ void AdsRemesher::CommitCollapse(std::int64_t A, std::int64_t B) {
     ++mVersion[static_cast<std::size_t>(B)];
 }
 
+AdsRemesher::Collapse AdsRemesher::JudgeCollapse(const EdgeQueueItem& rItem) const {
+    // remove the less constrained end first (the lower kind survives), then the other
+    Collapse c{rItem, rItem.mB, rItem.mA};
+    if (mKind[static_cast<std::size_t>(rItem.mA)] > mKind[static_cast<std::size_t>(rItem.mB)])
+        std::swap(c.mRemoved, c.mKept);
+    c.mWhy = TryCollapse(c.mRemoved, c.mKept, kEdgeLong, false);
+    c.mApply = c.mWhy == AdsReject::None;
+    if (!c.mApply && c.mWhy != AdsReject::NotEdge) {
+        std::swap(c.mRemoved, c.mKept);
+        c.mApply = TryCollapse(c.mRemoved, c.mKept, kEdgeLong, false) == AdsReject::None;
+    }
+    return c;
+}
+
+// The shortest edge first. The next edges of the queue are judged together, in
+// parallel, and then applied one by one in the queue's order: a judgement holds
+// unless a collapse since has changed a face at either end or at one of their
+// neighbours, which is all it looked at, and is made again where one has. So the
+// result is that of judging each edge when its turn comes. With
+// `avoid_intersections` a judgement looks at every face near by, so there each
+// waits for its turn.
 std::int64_t AdsRemesher::CollapsePass() {
     EdgeQueue queue;
     for (const auto& e : Edges())
         if (const double l = EdgeLength(e[0], e[1]); l < kEdgeShort)
             PushEdge(queue, e[0], e[1], l);
+    const auto stale = [&](const EdgeQueueItem& rE) {
+        return mVersion[static_cast<std::size_t>(rE.mA)] != rE.mVersionA ||
+               mVersion[static_cast<std::size_t>(rE.mB)] != rE.mVersionB;
+    };
+    mTouched.resize(NumVertices(), 0);
+    std::int64_t judged_at = 0;
+    const auto holds = [&](const Collapse& rC) {
+        for (const std::int64_t v : {rC.mItem.mA, rC.mItem.mB}) {
+            if (mTouched[static_cast<std::size_t>(v)] > judged_at)
+                return false;
+            for (const std::int64_t f : mFacesOf[static_cast<std::size_t>(v)])
+                for (const std::int64_t x : Tri(f))
+                    if (mTouched[static_cast<std::size_t>(x)] > judged_at)
+                        return false;
+        }
+        return true;
+    };
+    const std::size_t batch_size = mFaceGrid ? 1 : 512;
+    std::vector<Collapse> batch;
+    std::size_t next = 0;
     std::int64_t applied = 0;
     std::vector<std::int64_t> ring;
-    while (!queue.empty()) {
-        const EdgeQueueItem e = queue.top();
-        queue.pop();
-        const std::size_t ea = static_cast<std::size_t>(e.mA), eb = static_cast<std::size_t>(e.mB);
-        if (mVersion[ea] != e.mVersionA || mVersion[eb] != e.mVersionB)
-            continue;  // stale
-        // remove the less constrained end first (the lower kind survives), then the other
-        std::int64_t removed = e.mB, kept = e.mA;
-        if (mKind[ea] > mKind[eb])
-            std::swap(removed, kept);
-        const AdsReject why = TryCollapse(removed, kept, kEdgeLong, false);
-        if (why == AdsReject::NotEdge)
-            continue;
-        if (why != AdsReject::None) {
-            std::swap(removed, kept);
-            if (TryCollapse(removed, kept, kEdgeLong, false) != AdsReject::None) {
-                CountReject(why);
-                continue;
-            }
+    for (;;) {
+        if (next == batch.size()) {
+            next = 0;
+            batch.clear();
+            for (; !queue.empty() && batch.size() < batch_size; queue.pop())
+                if (!stale(queue.top()))
+                    batch.push_back({queue.top()});
+            if (batch.empty())
+                break;
+            judged_at = mNumCollapses;
+            parallel_for(
+                batch.size(), [&](std::size_t i) { batch[i] = JudgeCollapse(batch[i].mItem); }, 8);
         }
-        CommitCollapse(removed, kept);
+        Collapse c;
+        if (!queue.empty() && batch[next].mItem > queue.top()) {
+            // an edge a collapse of this batch made short
+            c.mItem = queue.top();
+            queue.pop();
+            if (stale(c.mItem))
+                continue;
+            c = JudgeCollapse(c.mItem);
+        } else {
+            c = batch[next++];
+            if (stale(c.mItem))
+                continue;
+            if (!holds(c))
+                c = JudgeCollapse(c.mItem);
+        }
+        if (!c.mApply) {
+            CountReject(c.mWhy);
+            continue;
+        }
+        CommitCollapse(c.mRemoved, c.mKept);
         ++applied;
-        Ring(kept, ring);
+        Ring(c.mKept, ring);
         for (const std::int64_t x : ring)
-            if (const double l = EdgeLength(kept, x); l < kEdgeShort)
-                PushEdge(queue, kept, x, l);
+            if (const double l = EdgeLength(c.mKept, x); l < kEdgeShort)
+                PushEdge(queue, c.mKept, x, l);
     }
     return applied;
 }
@@ -281478,10 +284430,10 @@ bool AdsRemesher::TryFlip(std::int64_t A, std::int64_t B, double Gain,
                           std::vector<std::array<std::int64_t, 2>>* pOuter) {
     if (RidgeChain(A, B) >= 0)
         return false;
-    EdgeFaces(A, B, mScratchFaces);
-    if (mScratchFaces.size() != 2)
+    EdgeFaces(A, B, Scratch().mFaces);
+    if (Scratch().mFaces.size() != 2)
         return false;
-    const std::vector<std::int64_t> faces = mScratchFaces;
+    const std::vector<std::int64_t> faces = Scratch().mFaces;
     // f0 = (p, q, c) wound, f1 = (q, p, d): the pair becomes (p, d, c), (d, q, c)
     const AdsTriangle &t0 = Tri(faces[0]), &t1 = Tri(faces[1]);
     std::size_t k0 = 0, k1 = 0;
@@ -281492,8 +284444,8 @@ bool AdsRemesher::TryFlip(std::int64_t A, std::int64_t B, double Gain,
     const std::int64_t c = t0[k0], p = t0[(k0 + 1) % 3], q = t0[(k0 + 2) % 3], d = t1[k1];
     if (c == d || t1[(k1 + 1) % 3] != q)
         return false;
-    EdgeFaces(c, d, mScratchCommon);
-    if (!mScratchCommon.empty())
+    EdgeFaces(c, d, Scratch().mCommon);
+    if (!Scratch().mCommon.empty())
         return false;
     const FaceCorners o0 = Corners(faces[0]), o1 = Corners(faces[1]);
     const double before = std::min(ads_min_angle(o0), ads_min_angle(o1));
@@ -281503,12 +284455,12 @@ bool AdsRemesher::TryFlip(std::int64_t A, std::int64_t B, double Gain,
     const std::int32_t patch = mPatch[static_cast<std::size_t>(faces[0])];
     // each new face lies half on each old one: compare it with both together
     const Vec3 n = detail::vec3_add(n0, n1);
-    mScratchNew.clear();
-    mScratchNew.push_back({{pp, pd, pc}, patch, n});
-    mScratchNew.push_back({{pd, pq, pc}, patch, n});
-    if (LeastAngle(mScratchNew) < before + Gain)
+    Scratch().mNew.clear();
+    Scratch().mNew.push_back({{pp, pd, pc}, patch, n});
+    Scratch().mNew.push_back({{pd, pq, pc}, patch, n});
+    if (LeastAngle(Scratch().mNew) < before + Gain)
         return false;
-    if (const AdsReject why = Check(faces, mScratchNew, before + Gain); why != AdsReject::None) {
+    if (const AdsReject why = Check(faces, Scratch().mNew, before + Gain); why != AdsReject::None) {
         CountReject(why);
         return false;
     }
@@ -281558,11 +284510,14 @@ bool AdsRemesher::OnFeature(std::int64_t V, const Vec3& rP, double Param, Vec3& 
 }
 
 bool AdsRemesher::TryMove(std::int64_t V, const Vec3& rTarget, double Param, double Floor) {
-    MovedFaces(V, -1, rTarget, mScratchNew);
+    MovedFaces(V, -1, rTarget, Scratch().mNew);
     const std::vector<std::int64_t> old = mFacesOf[static_cast<std::size_t>(V)];
-    if (Check(old, mScratchNew, Floor) != AdsReject::None)
+    if (Check(old, Scratch().mNew, Floor) != AdsReject::None)
         return false;
     SetPoint(V, rTarget);
+    if (mFaceGrid)
+        for (const std::int64_t f : old)
+            PlaceFace(f);
     if (Kind(V) == TetVertexKind::Ridge)
         mChainParam[static_cast<std::size_t>(V)] = Param;
     return true;
@@ -281571,57 +284526,96 @@ bool AdsRemesher::TryMove(std::int64_t V, const Vec3& rTarget, double Param, dou
 // Surface vertices go towards the centroid of their star, each face weighted by its
 // area over the squared size (Dunyach et al.), in the tangent plane and back onto
 // their patch; ridge vertices towards the middle of their chain neighbours.
-std::int64_t AdsRemesher::SmoothPass() {
-    std::int64_t moved = 0;
-    std::vector<std::int64_t> ring;
-    const double keep = std::max(kAdsAngleFloor, mrOptions.mMinAngle);
-    for (std::size_t v = 0; v < NumVertices(); ++v) {
-        const std::int64_t vertex = static_cast<std::int64_t>(v);
-        const TetVertexKind kind = Kind(vertex);
-        if (mFrozen[v] || (kind != TetVertexKind::Surface && kind != TetVertexKind::Ridge))
-            continue;
-        const Vec3 p0 = Point(vertex);
-        Vec3 goal = p0, target = p0;
-        double param = mChainParam[v];
-        if (kind == TetVertexKind::Surface) {
-            Vec3 sum{0.0, 0.0, 0.0};
-            double weight = 0.0;
-            for (const std::int64_t f : mFacesOf[v]) {
-                const FaceCorners c = Corners(f);
-                double h = 0.0;
-                for (const std::int64_t x : Tri(f))
-                    h += mSize[static_cast<std::size_t>(x)] / 3.0;
-                const double w = GeometryUtils::TriangleTwiceArea(c[0], c[1], c[2]) / (h * h);
-                sum = detail::vec3_add(
-                    sum, detail::vec3_scale(detail::vec3_add(detail::vec3_add(c[0], c[1]), c[2]),
-                                            w / 3.0));
-                weight += w;
-            }
-            if (!(weight > 0.0))
-                continue;
-            const Vec3 n = VertexNormal(vertex);
-            Vec3 d = detail::vec3_sub(detail::vec3_scale(sum, 1.0 / weight), p0);
-            d = detail::vec3_sub(d, detail::vec3_scale(n, detail::vec3_dot(d, n)));
-            goal = detail::vec3_add(p0, d);
-        } else {
-            const std::int32_t chain = mFeature[v];
-            Ring(vertex, ring);
-            double s = 0.0;
-            int count = 0;
-            for (const std::int64_t x : ring)
-                if (RidgeChain(vertex, x) == chain) {
-                    s += ChainParam(x, chain, param);
-                    ++count;
-                }
-            if (count != 2)
-                continue;
-            param = 0.5 * (param + 0.5 * s);
+bool AdsRemesher::SmoothVertex(std::int64_t V, double Keep) {
+    const auto v = static_cast<std::size_t>(V);
+    const TetVertexKind kind = Kind(V);
+    const Vec3 p0 = Point(V);
+    Vec3 goal = p0, target = p0;
+    double param = mChainParam[v];
+    if (kind == TetVertexKind::Surface) {
+        Vec3 sum{0.0, 0.0, 0.0};
+        double weight = 0.0;
+        for (const std::int64_t f : mFacesOf[v]) {
+            const FaceCorners c = Corners(f);
+            double h = 0.0;
+            for (const std::int64_t x : Tri(f))
+                h += mSize[static_cast<std::size_t>(x)] / 3.0;
+            const double w = GeometryUtils::TriangleTwiceArea(c[0], c[1], c[2]) / (h * h);
+            sum = detail::vec3_add(
+                sum,
+                detail::vec3_scale(detail::vec3_add(detail::vec3_add(c[0], c[1]), c[2]), w / 3.0));
+            weight += w;
         }
-        if (!OnFeature(vertex, goal, param, target) || target == p0)
-            continue;
-        moved += TryMove(vertex, target, param, std::min(StarMinAngle(vertex), keep));
+        if (!(weight > 0.0))
+            return false;
+        const Vec3 n = VertexNormal(V);
+        Vec3 d = detail::vec3_sub(detail::vec3_scale(sum, 1.0 / weight), p0);
+        d = detail::vec3_sub(d, detail::vec3_scale(n, detail::vec3_dot(d, n)));
+        goal = detail::vec3_add(p0, d);
+    } else {
+        const std::int32_t chain = mFeature[v];
+        std::vector<std::int64_t> ring;
+        Ring(V, ring);
+        double s = 0.0;
+        int count = 0;
+        for (const std::int64_t x : ring)
+            if (RidgeChain(V, x) == chain) {
+                s += ChainParam(x, chain, param);
+                ++count;
+            }
+        if (count != 2)
+            return false;
+        param = 0.5 * (param + 0.5 * s);
     }
-    return moved;
+    if (!OnFeature(V, goal, param, target) || target == p0)
+        return false;
+    return TryMove(V, target, param, std::min(StarMinAngle(V), Keep));
+}
+
+// One vertex after the other, in ascending order, each seeing the moves before it.
+// A move looks no further than the neighbours of the neighbours, so the vertices
+// go in rounds, each after the lower ones it can see: the positions are those of
+// the plain loop. With `avoid_intersections` it looks at every face near by.
+std::int64_t AdsRemesher::SmoothPass() {
+    const double keep = std::max(kAdsAngleFloor, mrOptions.mMinAngle);
+    const std::size_t nv = NumVertices();
+    const auto moves = [&](std::size_t I) {
+        const TetVertexKind kind = Kind(static_cast<std::int64_t>(I));
+        return !mFrozen[I] && (kind == TetVertexKind::Surface || kind == TetVertexKind::Ridge);
+    };
+    std::vector<std::int32_t> round(nv, 0);  // 0: does not move
+    std::int32_t rounds = 0;
+    for (std::size_t v = 0; v < nv; ++v) {
+        if (!moves(v))
+            continue;
+        std::int32_t after = mFaceGrid ? rounds : 0;
+        for (const std::int64_t f : mFacesOf[v])
+            for (const std::int64_t x : Tri(f))
+                if (static_cast<std::size_t>(x) != v)
+                    for (const std::int64_t g : mFacesOf[static_cast<std::size_t>(x)])
+                        for (const std::int64_t u : Tri(g))
+                            if (static_cast<std::size_t>(u) < v)
+                                after = std::max(after, round[static_cast<std::size_t>(u)]);
+        round[v] = after + 1;
+        rounds = std::max(rounds, round[v]);
+    }
+    std::vector<std::size_t> start(static_cast<std::size_t>(rounds) + 2, 0);
+    for (const std::int32_t r : round)
+        ++start[static_cast<std::size_t>(r) + 1];
+    std::partial_sum(start.begin(), start.end(), start.begin());
+    std::vector<std::size_t> order(nv), fill(start.begin(), start.end() - 1);
+    for (std::size_t v = 0; v < nv; ++v)
+        order[fill[static_cast<std::size_t>(round[v])]++] = v;
+    std::vector<std::uint8_t> moved(nv, 0);
+    for (std::size_t r = 1; r + 1 < start.size(); ++r)
+        parallel_for(
+            start[r + 1] - start[r],
+            [&](std::size_t i) {
+                const std::size_t v = order[start[r] + i];
+                moved[v] = SmoothVertex(static_cast<std::int64_t>(v), keep) ? 1 : 0;
+            },
+            8);
+    return std::count(moved.begin(), moved.end(), std::uint8_t{1});
 }
 
 // --- the triangles below the least angle ---------------------------------------------------
@@ -281674,8 +284668,8 @@ bool AdsRemesher::ImproveVertex(std::int64_t V) {
                 Vec3 target;
                 if (!OnFeature(V, q, param, target))
                     continue;
-                MovedFaces(V, -1, target, mScratchNew);
-                if (const double angle = LeastAngle(mScratchNew); angle > best) {
+                MovedFaces(V, -1, target, Scratch().mNew);
+                if (const double angle = LeastAngle(Scratch().mNew); angle > best) {
                     best = angle;
                     best_point = target;
                     best_param = param;
@@ -282087,6 +285081,18 @@ void AdsRemesher::Run() {
     mrResult.mAreaBefore = before.mArea;
     Time("setup", t0);
     progress_checkpoint(0.05, "adapt_surface:setup");
+
+    if (mrOptions.mAvoidIntersections) {
+        // cells of the mean target size, bounded so a large face spans few of them
+        double sum = 0.0;
+        for (const double h : mSize)
+            sum += h;
+        mFaceGrid = std::make_unique<detail::SpatialGrid>(
+            std::max(sum / static_cast<double>(mSize.size()), mDiagonal / 64.0));
+        for (std::size_t f = 0; f < mTris.size(); ++f)
+            if (mAlive[f])
+                PlaceFace(static_cast<std::int64_t>(f));
+    }
 
     const int max_it = std::max(1, mrOptions.mMaxIterations);
     for (int it = 0; it < mrOptions.mMaxIterations; ++it) {
@@ -309651,9 +312657,11 @@ GradientResult gradient(const Mesh& rMesh, const GradientOptions& rOptions) {
 // ===== end src/cpp/src/operations/gradient.cpp =====
 // ===== begin src/cpp/src/operations/hausdorff.cpp =====
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -309816,6 +312824,45 @@ std::vector<double> HausdorffSampler::Distances(const Mesh& rOther) const {
 std::vector<double> hausdorff_sample_distances(const Mesh& rA, const Mesh& rB,
                                                std::int64_t FaceSamples) {
     return HausdorffSampler(rB, FaceSamples, FaceSamples).Distances(rA);
+}
+
+namespace {
+
+// The largest distance of @p rSamples to @p rSoup, at least @p Floor.
+double hd_max(const TriangleSoup& rSoup, const std::vector<Vec3>& rSamples, double Floor) {
+    const DistanceQuery query = hd_query(rSoup, 0.0);
+    const std::vector<std::int32_t> one(rSoup.NumTriangles(), 0);
+    constexpr std::size_t block = 1024;
+    std::vector<double> worst((rSamples.size() + block - 1) / block, Floor);
+    std::atomic<double> shared{Floor};
+    parallel_for(
+        worst.size(),
+        [&](std::size_t b) {
+            double far = std::max(Floor, shared.load(std::memory_order_relaxed));
+            std::int64_t near = -1;
+            for (std::size_t i = b * block; i < std::min((b + 1) * block, rSamples.size()); ++i) {
+                if (any_triangle_within_filtered(query, rSamples[i], far * (1.0 - 0x1p-40),
+                                                 one.data(), 0, &near))
+                    continue;
+                ClosestPointHit hit;
+                query_closest_point_within(query, rSamples[i],
+                                           std::numeric_limits<double>::infinity(), hit);
+                far = std::max(far, hit.mDistance);
+            }
+            worst[b] = far;
+            double seen = shared.load(std::memory_order_relaxed);
+            while (seen < far && !shared.compare_exchange_weak(seen, far)) {
+            }
+        },
+        1);
+    return worst.empty() ? Floor : *std::max_element(worst.begin(), worst.end());
+}
+
+}  // namespace
+
+double hausdorff_max_distance(const Mesh& rA, const Mesh& rB, std::int64_t FaceSamples) {
+    const TriangleSoup sa = hd_soup(rA, "", "A"), sb = hd_soup(rB, "", "B");
+    return hd_max(sa, hd_samples(sb, FaceSamples), hd_max(sb, hd_samples(sa, FaceSamples), 0.0));
 }
 
 double coverage_quantile(std::vector<double> Values, double Coverage) {
@@ -315883,21 +318930,30 @@ IsoDualInput iso_dual_prepare(const Mesh& rMesh, const std::string& rArray,
 // One contour, laid out as marching_cut lays out a section: triangle and quad
 // blocks, the point data interpolated, the cell data of the parents. Without a
 // face there is no block.
-Mesh iso_dual_cut(const Mesh& rMesh, const IsoDualInput& rIn, double Isovalue, bool RecordParents) {
+Mesh iso_dual_cut(const Mesh& rMesh, const IsoDualInput& rIn, double Isovalue, bool RecordParents,
+                  IsosurfaceReport& rReport) {
     std::vector<double> value(rIn.mField.size());
     parallel_for(value.size(), [&](std::size_t i) { value[i] = rIn.mField[i] - Isovalue; });
     const detail::DualContour contour = detail::dual_contour(rIn.mFaces, value);
-    const std::vector<Vec3> at = detail::dual_contour_at_crossings(contour, value, rIn.mPoints);
-    const std::vector<Vec3> normals =
-        rIn.mGradient.empty()
-            ? detail::dual_contour_gradients(contour, rIn.mFaces, rIn.mPoints, value)
-            : detail::dual_contour_at_crossings(contour, value, rIn.mGradient);
-    std::vector<Vec3> points =
-        detail::dual_contour_place(contour, at, normals, kIsoDualRank,
-                                   [&](std::int64_t Cell, const Vec3& rFrom, const Vec3& rTo) {
-                                       return iso_dual_clamp(rIn, Cell, rFrom, rTo);
-                                   });
-    const detail::DualContourFaces faces = detail::dual_contour_faces(contour, points);
+    detail::DualContourHermite cut;
+    if (rIn.mGradient.empty()) {
+        cut.mAt = detail::dual_contour_at_crossings(contour, value, rIn.mPoints);
+        cut.mNormals = detail::dual_contour_gradients(contour, rIn.mFaces, rIn.mPoints, value);
+    } else {
+        cut = detail::dual_contour_hermite(contour, value, rIn.mPoints, rIn.mGradient);
+    }
+    std::vector<Vec3> creases;
+    std::vector<Vec3> points = detail::dual_contour_place(
+        contour, cut.mAt, cut.mNormals, kIsoDualRank,
+        [&](std::int64_t Cell, const Vec3& rFrom, const Vec3& rTo) {
+            return iso_dual_clamp(rIn, Cell, rFrom, rTo);
+        },
+        !rIn.mGradient.empty(), rIn.mGradient.empty() ? nullptr : &creases);
+    detail::DualContourUncrossed uncrossed;
+    const detail::DualContourFaces faces =
+        detail::dual_contour_uncross(contour, cut.mAt, points, uncrossed, creases);
+    rReport.mNumVerticesPulled += uncrossed.mNumPulled;
+    rReport.mNumCrossingFaces += uncrossed.mNumCrossingFaces;
     // A vertex no polygon uses lies in a boundary cell: not part of the surface.
     std::vector<std::int64_t> id(points.size(), -1);
     for (const auto& f : faces.mFaces)
@@ -316046,6 +319102,13 @@ Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions) {
 
 Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions, IsosurfaceMethod Method,
                 const std::string& rGradient) {
+    IsosurfaceReport report;
+    return isosurface(rMesh, rOptions, Method, rGradient, report);
+}
+
+Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions, IsosurfaceMethod Method,
+                const std::string& rGradient, IsosurfaceReport& rReport) {
+    rReport = IsosurfaceReport{};
     if (Method == IsosurfaceMethod::Tetra && !rGradient.empty())
         throw std::invalid_argument(
             "meshio++: isosurface: a gradient needs method 'dual'; 'tetra' does not use it");
@@ -316105,7 +319168,8 @@ Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions, Isosurface
         std::vector<IsoContour> contours;
         Mesh empty_like;
         for (std::size_t k = 0; k < isovalues.size(); ++k) {
-            Mesh section = iso_dual_cut(rMesh, input, isovalues[k], rOptions.mRecordParentIds);
+            Mesh section =
+                iso_dual_cut(rMesh, input, isovalues[k], rOptions.mRecordParentIds, rReport);
             if (section.NumCellBlocks() != 0)
                 contours.push_back(
                     IsoContour{std::move(section), isovalues[k], static_cast<std::int64_t>(k)});
@@ -316113,6 +319177,11 @@ Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions, Isosurface
                 empty_like = std::move(section);
         }
         detail::warn_regions_dropped(rMesh, "isosurface");
+        if (rReport.mNumCrossingFaces != 0)
+            log::warn(
+                "meshio++: isosurface: {} faces still pass through others; a finer mesh resolves "
+                "them",
+                rReport.mNumCrossingFaces);
         if (contours.empty())
             return empty_like;
         const NDArray& a = rMesh.PointData(rOptions.mArrayName);
@@ -328931,10 +332000,8 @@ void octm_check_options(const OctreeMeshOptions& rO) {
 }
 
 // Without cleaving, take out of the skin the shells the solid holds on both
-// sides (a shell inside another one that faces the same way, and what such a
-// shell holds): they bound nothing, but their features and their triangles would
-// pull the boundary to them. A shell with one triangle that has the outside on a
-// side stays whole, so a cavity does, and so does one of two equal shells.
+// sides (`detail/buried_shells.hpp`): they bound nothing, but their features and
+// their triangles would pull the boundary to them.
 void octm_drop_buried_shells(const OctreeMeshOptions& rO, detail::OctreeMeshSetup& rS,
                              OctreeMeshResult& rResult) {
     using namespace detail;
@@ -328943,63 +332010,22 @@ void octm_drop_buried_shells(const OctreeMeshOptions& rO, detail::OctreeMeshSetu
         return;
     OctreeSkin& skin = rS.mSkin;
     const std::size_t nt = skin.mTris.size(), np = skin.mPoints.size();
-    UnionFind<std::int64_t> shells(np);
-    for (const auto& t : skin.mTris) {
-        shells.Unite(t[0], t[1]);
-        shells.Unite(t[0], t[2]);
-    }
-    std::vector<std::size_t> shell(nt);
-    parallel_for_bw(nt, [&](std::size_t t) {
-        std::int64_t at = skin.mTris[t][0];
-        while (shells.Parent(static_cast<std::size_t>(at)) != at)
-            at = shells.Parent(static_cast<std::size_t>(at));
-        shell[t] = static_cast<std::size_t>(at);
-    });
-    if (std::all_of(shell.begin(), shell.end(), [&](std::size_t s) { return s == shell[0]; }))
+    const std::vector<std::uint8_t> drop =
+        buried_triangles(skin.mSoup, skin.mTris, np, &rS.mBvh,
+                         {rS.mWindingSign, rO.mWindingThreshold, rO.mWindingBeta, rS.mDiagonal});
+    if (drop.empty())
         return;
-    // One triangle of each shell first: most have the outside beside it.
-    std::vector<std::uint8_t> buried(np, 1), seen(np, 0);
-    const auto probe = [&](const std::vector<std::size_t>& rOf) {
-        std::vector<Vec3> beside(2 * rOf.size());
-        for (std::size_t k = 0; k < rOf.size(); ++k) {
-            beside[2 * k] = octree_mesh_beside(rS, rOf[k], 1.0);
-            beside[2 * k + 1] = octree_mesh_beside(rS, rOf[k], -1.0);
-        }
-        const std::vector<double> w = fast_windings(rS.mBvh, beside, rO.mWindingBeta);
-        for (std::size_t k = 0; k < w.size(); ++k)
-            if (!(rS.mWindingSign * w[k] > rO.mWindingThreshold))
-                buried[shell[rOf[k / 2]]] = 0;
-    };
-    std::vector<std::size_t> of;
-    for (std::size_t t = 0; t < nt; ++t)
-        if (seen[shell[t]] == 0) {
-            seen[shell[t]] = 1;
-            of.push_back(t);
-        }
-    probe(of);
-    of.clear();
-    for (std::size_t t = 0; t < nt; ++t)
-        if (buried[shell[t]])
-            of.push_back(t);
-    if (of.empty())
-        return;
-    probe(of);
     // The skin without them, points included.
     std::vector<std::int64_t> id(np, -1);
     std::size_t to = 0;
     for (std::size_t t = 0; t < nt; ++t) {
-        if (buried[shell[t]])
+        if (drop[t] != 0)
             continue;
-        for (std::size_t k = 0; k < 3; ++k) {
-            skin.mSoup.mCorners[3 * to + k] = skin.mSoup.mCorners[3 * t + k];
-            id[static_cast<std::size_t>(skin.mTris[t][k])] = 0;
-        }
-        skin.mSoup.mSourceCell[to] = skin.mSoup.mSourceCell[t];
-        skin.mSoup.mVertices[to] = skin.mSoup.mVertices[t];
+        for (const std::int64_t v : skin.mTris[t])
+            id[static_cast<std::size_t>(v)] = 0;
         skin.mTris[to++] = skin.mTris[t];
     }
-    if (to == nt)
-        return;
+    soup_drop_triangles(skin.mSoup, drop);
     std::size_t left = 0;
     for (std::size_t p = 0; p < np; ++p) {
         if (id[p] < 0)
@@ -329012,9 +332038,6 @@ void octm_drop_buried_shells(const OctreeMeshOptions& rO, detail::OctreeMeshSetu
     skin.mPoints.resize(left);
     skin.mSourcePoint.resize(left);
     skin.mNormal.resize(left);
-    skin.mSoup.mCorners.resize(3 * to);
-    skin.mSoup.mSourceCell.resize(to);
-    skin.mSoup.mVertices.resize(to);
     skin.mTris.resize(to);
     for (auto& t : skin.mTris)
         for (std::int64_t& v : t)
@@ -329045,14 +332068,7 @@ void octm_prepare(const Mesh& rMesh, const OctreeMeshOptions& rO, detail::Octree
     rS.mQuery = build_distance_query(skin.mSoup, dopt);
     // A skin wound inside out has negative volume: its winding numbers are -1
     // inside, so they are negated.
-    const double volume = detail::GeometryUtils::ClosedSurfaceVolume(
-        skin.mSoup.NumTriangles(),
-        [&](std::size_t T) {
-            const Vec3* c = &skin.mSoup.mCorners[3 * T];
-            return std::array<Vec3, 3>{c[0], c[1], c[2]};
-        },
-        Vec3{0.0, 0.0, 0.0}, true);
-    if (volume < 0.0) {
+    if (soup_winding_sign(skin.mSoup) < 0.0) {
         rS.mWindingSign = -1.0;
         octree_mesh_warn(rResult, std::string(kOctreeMeshPrefix) +
                                       "the skin is wound inside out (negative volume); its "
@@ -329127,22 +332143,7 @@ void octm_prepare(const Mesh& rMesh, const OctreeMeshOptions& rO, detail::Octree
         octree_mesh_warn(rResult, std::string(kOctreeMeshPrefix) +
                                       "uniform skin grading: the skin size is coarser than asked");
 
-    // The octree: refined by the size field, the cut leaves dilated, balanced.
-    rS.mOctree = octree_adaptive_build(rS.mFrame, rS.mField.mPrims, surface_level, rO.mMaxCells);
-    const std::int32_t rings =
-        uniform ? std::max<std::int32_t>(2, static_cast<std::int32_t>(rO.mGradingLayers))
-                : static_cast<std::int32_t>(rO.mGradingLayers);
-    if (rings > 0) {
-        std::vector<std::int64_t> origin;
-        linear_octree_dilate(rS.mOctree.mTree, rS.mOctree.mCut, rings, rO.mMaxCells, &origin);
-        octree_adaptive_refresh(rS.mOctree, rS.mFrame, rS.mField.mPrims, origin,
-                                std::move(rS.mOctree.mCand));
-    }
-    std::vector<std::int64_t> origin;
-    linear_octree_balance(rS.mOctree.mTree, detail::octree_mesh_adjacency(rO), rO.mMaxCells,
-                          &origin);
-    octree_adaptive_refresh(rS.mOctree, rS.mFrame, rS.mField.mPrims, origin,
-                            std::move(rS.mOctree.mCand));
+    octree_mesh_build_tree(rS, rO, surface_level);
     rResult.mOrigin = rS.mFrame.mOrigin;
     rResult.mRootSize = rS.mFrame.mRootSize;
     rResult.mRootCells = rS.mFrame.mRoots;
@@ -329377,6 +332378,29 @@ OctreeAdjacency octree_mesh_adjacency(const OctreeMeshOptions& rOptions) {
                    rOptions.mHexBalance == OctreeMeshHexBalance::Weak
                ? OctreeAdjacency::Face
                : OctreeAdjacency::Full;
+}
+
+void octree_mesh_build_tree(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions,
+                            std::int32_t SurfaceLevel) {
+    // The octree: refined by the size field, the cut leaves dilated, balanced.
+    rSetup.mOctree = octree_adaptive_build(rSetup.mFrame, rSetup.mField.mPrims, SurfaceLevel,
+                                           rOptions.mMaxCells);
+    const std::int32_t rings =
+        SurfaceLevel >= 0
+            ? std::max<std::int32_t>(2, static_cast<std::int32_t>(rOptions.mGradingLayers))
+            : static_cast<std::int32_t>(rOptions.mGradingLayers);
+    if (rings > 0) {
+        std::vector<std::int64_t> origin;
+        linear_octree_dilate(rSetup.mOctree.mTree, rSetup.mOctree.mCut, rings, rOptions.mMaxCells,
+                             &origin);
+        octree_adaptive_refresh(rSetup.mOctree, rSetup.mFrame, rSetup.mField.mPrims, origin,
+                                std::move(rSetup.mOctree.mCand));
+    }
+    std::vector<std::int64_t> origin;
+    linear_octree_balance(rSetup.mOctree.mTree, octree_mesh_adjacency(rOptions), rOptions.mMaxCells,
+                          &origin);
+    octree_adaptive_refresh(rSetup.mOctree, rSetup.mFrame, rSetup.mField.mPrims, origin,
+                            std::move(rSetup.mOctree.mCand));
 }
 
 void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions) {
@@ -330581,6 +333605,9 @@ struct OctmhFitInput {
     const FeatureGraph* pGraph;                                // null: no feature snap
     const OctmhShells* pShells = nullptr;                      // cleaving: the shells
     const std::vector<OctmhInterface>* pInterfaces = nullptr;  // cleaving: the interfaces
+    // The last repair: release feature nodes, and insert sheets, below a fifth.
+    bool mLast = false;
+    const std::vector<std::int32_t>* pMaterial = nullptr;  // per hexahedron (cleaving)
 };
 
 // A fitted mesh's positions, features and quality.
@@ -330595,6 +333622,10 @@ struct OctmhFit {
     std::int64_t mReleased = 0;      // feature nodes released to untangle
     std::int64_t mShortChains = 0;   // chains shorter than a cell, not snapped
     std::int64_t mShortCorners = 0;  // corners only such chains end at
+    // With sheets, the hexahedra after them, and per hexahedron added the one of
+    // the grid whose data it takes.
+    std::vector<std::array<std::int64_t, 8>> mHexes;
+    std::vector<std::int64_t> mAddedOn;
 };
 
 // Where the line through @p rX along the unit @p rDir first meets the skin
@@ -330727,6 +333758,196 @@ Vec3 octmh_tether(const std::vector<Vec3>& rSkin, const std::vector<std::int64_t
 // within `kOctmhTether` sizes of their chain or corner) and the mesh is
 // untangled again for a fifth of the sweeps.
 constexpr double kOctmhRepairBelow = 0.05;
+
+// Insert a closed sheet around the hexahedra that no fit brings to a fifth: a
+// corner is flat where the grid gives its node too few free neighbours, and a
+// sheet around the cells there adds some, without touching the boundary's faces.
+// Each poor hexahedron (the poorest first) tries the sheets around itself, its
+// face neighbours, the hexahedra around each of its nodes and those around all
+// of them; each is untangled on the hexahedra within two rings, and the one with
+// the highest least corner there is kept when that beats what was there. A
+// sheet stays in one material (@p pMaterial), so interfaces keep their faces.
+void octmh_sheets(OctmhFit& rFit, std::vector<HexNodeMode>& rMode, const HexProjector& rProject,
+                  std::int64_t Iterations, const std::vector<std::int32_t>* pMaterial) {
+    // Sheets are for a few poor hexahedra; a grid with many is the wrong grid.
+    constexpr std::ptrdiff_t most = 32;
+    HexMesh mesh;
+    mesh.mPoints = std::move(rFit.mPoints);
+    mesh.mHexes = std::move(rFit.mHexes);
+    const auto grid = static_cast<std::int64_t>(mesh.mHexes.size());
+    std::vector<std::vector<std::int64_t>> around(mesh.mPoints.size());
+    for (std::size_t h = 0; h < mesh.mHexes.size(); ++h)
+        for (std::int64_t v : mesh.mHexes[h])
+            around[static_cast<std::size_t>(v)].push_back(static_cast<std::int64_t>(h));
+    std::vector<double> quality(mesh.mHexes.size());
+    std::vector<std::uint8_t> tried(mesh.mHexes.size(), 0);
+    for (std::size_t h = 0; h < quality.size(); ++h)
+        quality[h] = hex_min_scaled_jacobian(mesh.mPoints, mesh.mHexes[h]);
+    const auto poor = std::count_if(quality.begin(), quality.end(),
+                                    [](double Q) { return Q < kOctmhFallbackBelow; });
+    for (std::ptrdiff_t round = 0; poor <= most && round < most; ++round) {
+        std::int64_t worst = -1;
+        for (std::size_t h = 0; h < quality.size(); ++h)
+            if (!tried[h] && quality[h] < kOctmhFallbackBelow &&
+                (worst < 0 || quality[h] < quality[static_cast<std::size_t>(worst)]))
+                worst = static_cast<std::int64_t>(h);
+        if (worst < 0)
+            break;
+        tried[static_cast<std::size_t>(worst)] = 1;
+        // The hexahedra around it: itself, then ring by ring.
+        std::vector<std::int64_t> region{worst};
+        std::size_t rings[3] = {1, 0, 0};
+        const auto grow = [&](std::vector<std::int64_t>& rSet) {
+            std::vector<std::int64_t> more;
+            for (std::int64_t h : rSet)
+                for (std::int64_t v : mesh.mHexes[static_cast<std::size_t>(h)])
+                    for (std::int64_t g : around[static_cast<std::size_t>(v)])
+                        if (std::find(rSet.begin(), rSet.end(), g) == rSet.end())
+                            more.push_back(g);
+            std::sort(more.begin(), more.end());
+            more.erase(std::unique(more.begin(), more.end()), more.end());
+            rSet.insert(rSet.end(), more.begin(), more.end());
+        };
+        grow(region);
+        rings[1] = region.size();
+        grow(region);
+        rings[2] = region.size();
+        grow(region);
+        // The region as a mesh of its own, on local numbers.
+        std::vector<std::int64_t> nodes;
+        for (std::int64_t h : region)
+            for (std::int64_t v : mesh.mHexes[static_cast<std::size_t>(h)])
+                nodes.push_back(v);
+        std::sort(nodes.begin(), nodes.end());
+        nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
+        HexMesh local;
+        for (std::int64_t v : nodes)
+            local.mPoints.push_back(mesh.mPoints[static_cast<std::size_t>(v)]);
+        double before = 1.0;
+        for (std::int64_t h : region) {
+            std::array<std::int64_t, 8> hex{};
+            for (std::size_t c = 0; c < 8; ++c)
+                hex[c] = std::lower_bound(nodes.begin(), nodes.end(),
+                                          mesh.mHexes[static_cast<std::size_t>(h)][c]) -
+                         nodes.begin();
+            local.mHexes.push_back(hex);
+            before = std::min(before, quality[static_cast<std::size_t>(h)]);
+        }
+        std::vector<HexNodeMode> mode(nodes.size());
+        for (std::size_t n = 0; n < nodes.size(); ++n) {
+            const auto v = static_cast<std::size_t>(nodes[n]);
+            mode[n] = rMode[v];
+            for (std::int64_t h : around[v])
+                if (std::find(region.begin(),
+                              region.begin() + static_cast<std::ptrdiff_t>(rings[2]),
+                              h) == region.begin() + static_cast<std::ptrdiff_t>(rings[2]))
+                    mode[n] = HexNodeMode::Fixed;
+        }
+        // The sets to put a sheet around, in the poor hexahedron's material.
+        const auto material = [&](std::int64_t H) {
+            if (pMaterial == nullptr)
+                return std::int32_t{0};
+            return (*pMaterial)[static_cast<std::size_t>(
+                H < grid ? H : rFit.mAddedOn[static_cast<std::size_t>(H - grid)])];
+        };
+        std::vector<std::uint8_t> allowed(region.size(), 0);
+        for (std::size_t h = 0; h < rings[2]; ++h)
+            allowed[h] = material(region[h]) == material(worst);
+        const std::vector<double> score(region.size(), 0.0);
+        std::vector<std::vector<std::uint8_t>> sets;
+        const auto add_set = [&](const auto& rTake) {
+            std::vector<std::uint8_t> in(region.size(), 0);
+            for (std::size_t h = 0; h < rings[1]; ++h)
+                in[h] = allowed[h] != 0 && rTake(local.mHexes[h]) ? 1 : 0;
+            hex_make_manifold(local, in, score, &allowed);
+            hex_shrink_manifold(local, in, score);
+            if (in[0] != 0 && std::find(sets.begin(), sets.end(), in) == sets.end())
+                sets.push_back(std::move(in));
+        };
+        const std::array<std::int64_t, 8> self = local.mHexes[0];
+        const auto shared = [&](const std::array<std::int64_t, 8>& rHex) {
+            return std::count_if(rHex.begin(), rHex.end(), [&](std::int64_t V) {
+                return std::find(self.begin(), self.end(), V) != self.end();
+            });
+        };
+        for (const std::ptrdiff_t least : {8, 4, 2, 1})
+            add_set([&](const auto& rHex) { return shared(rHex) >= least; });
+        for (const std::int64_t v : self)
+            add_set([&](const auto& rHex) {
+                return std::find(rHex.begin(), rHex.end(), v) != rHex.end();
+            });
+        HexUntangleOptions uo;
+        uo.mIterations = Iterations;
+        uo.mRobust = true;
+        const HexProjector project = [&](std::size_t Node, const Vec3& rP) {
+            return rProject(static_cast<std::size_t>(nodes[Node]), rP);
+        };
+        if (sets.empty())
+            continue;
+        std::vector<HexMesh> made(sets.size());
+        std::vector<std::vector<std::int64_t>> on(sets.size());
+        std::vector<double> least(sets.size(), -1.0);
+        parallel_for(
+            sets.size(),
+            [&](std::size_t s) {
+                made[s] = local;
+                on[s] = hex_insert_sheet(made[s], sets[s], 0.3);
+                std::vector<HexNodeMode> m = mode;
+                m.resize(made[s].mPoints.size(), HexNodeMode::Free);
+                hex_untangle(made[s].mPoints, made[s].mHexes, m, project, uo);
+                least[s] = 1.0;
+                for (const auto& hex : made[s].mHexes)
+                    least[s] = std::min(least[s], hex_min_scaled_jacobian(made[s].mPoints, hex));
+            },
+            1);
+        const auto best =
+            static_cast<std::size_t>(std::max_element(least.begin(), least.end()) - least.begin());
+        log::debug("{}sheet around hexahedron {}: smallest corner {} from {} (set {} of {})",
+                   kOctreeMeshPrefix, worst, least[best], before, best, sets.size());
+        if (!(least[best] > before + 1e-6))
+            continue;
+        // Back to the mesh's numbers.
+        const HexMesh& made_best = made[best];
+        for (std::size_t n = nodes.size(); n < made_best.mPoints.size(); ++n) {
+            nodes.push_back(static_cast<std::int64_t>(mesh.mPoints.size()));
+            mesh.mPoints.push_back(made_best.mPoints[n]);
+            rMode.push_back(HexNodeMode::Free);
+        }
+        for (std::size_t n = 0; n < nodes.size(); ++n)
+            mesh.mPoints[static_cast<std::size_t>(nodes[n])] = made_best.mPoints[n];
+        for (std::size_t a = 0; a < on[best].size(); ++a) {
+            const std::int64_t from = region[static_cast<std::size_t>(on[best][a])];
+            rFit.mAddedOn.push_back(
+                from < grid ? from : rFit.mAddedOn[static_cast<std::size_t>(from - grid)]);
+            region.push_back(static_cast<std::int64_t>(mesh.mHexes.size()));
+            mesh.mHexes.emplace_back();
+        }
+        for (std::size_t h = 0; h < region.size(); ++h)
+            for (std::size_t c = 0; c < 8; ++c)
+                mesh.mHexes[static_cast<std::size_t>(region[h])][c] =
+                    nodes[static_cast<std::size_t>(made_best.mHexes[h][c])];
+        around.resize(mesh.mPoints.size());
+        std::sort(region.begin(), region.end());
+        for (const std::int64_t v : nodes) {
+            std::vector<std::int64_t>& r_at = around[static_cast<std::size_t>(v)];
+            std::erase_if(r_at, [&](std::int64_t H) {
+                return std::binary_search(region.begin(), region.end(), H);
+            });
+        }
+        quality.resize(mesh.mHexes.size());
+        tried.resize(mesh.mHexes.size(), 0);
+        for (const std::int64_t h : region) {
+            const auto& hex = mesh.mHexes[static_cast<std::size_t>(h)];
+            for (const std::int64_t v : hex)
+                around[static_cast<std::size_t>(v)].push_back(h);
+            quality[static_cast<std::size_t>(h)] = hex_min_scaled_jacobian(mesh.mPoints, hex);
+        }
+    }
+    rFit.mFeature.resize(mesh.mPoints.size(), 0);
+    rFit.mWorst = *std::min_element(quality.begin(), quality.end());
+    rFit.mPoints = std::move(mesh.mPoints);
+    rFit.mHexes = std::move(mesh.mHexes);
+}
 
 // Place the boundary on the skin, snap the features and untangle.
 OctmhFit octmh_fit(const OctmhFitInput& rIn, OctmhPlacement Placement) {
@@ -331000,14 +334221,15 @@ OctmhFit octmh_fit(const OctmhFitInput& rIn, OctmhPlacement Placement) {
     out.mMoves = ur.mMoves;
     for (const auto& hex : rIn.rMesh.mHexes)
         out.mWorst = std::min(out.mWorst, hex_min_scaled_jacobian(pts, hex));
+    const double release = rIn.mLast ? kOctmhFallbackBelow : kOctmhRepairBelow;
     // The repair: a feature node pinned where the boundary cannot follow its
     // feature (a crease shorter or tighter than a cell, as a scan has) can
     // hold a corner flat or inverted. Release the feature nodes of the poorest
     // hexahedra, tethered to their feature, and untangle again.
-    if (robust && !jobs.empty() && ro.mUntangleIterations >= 5 && out.mWorst < kOctmhRepairBelow) {
+    if (robust && !jobs.empty() && ro.mUntangleIterations >= 5 && out.mWorst < release) {
         std::vector<std::size_t> freeing;
         for (const auto& hex : rIn.rMesh.mHexes)
-            if (hex_min_scaled_jacobian(pts, hex) < kOctmhRepairBelow)
+            if (hex_min_scaled_jacobian(pts, hex) < release)
                 for (std::int64_t n : hex)
                     if (out.mFeature[static_cast<std::size_t>(n)])
                         freeing.push_back(static_cast<std::size_t>(n));
@@ -331032,6 +334254,10 @@ OctmhFit octmh_fit(const OctmhFitInput& rIn, OctmhPlacement Placement) {
             log::debug("{}repair: {} feature nodes released, smallest corner {}", kOctreeMeshPrefix,
                        freeing.size(), out.mWorst);
         }
+    }
+    if (rIn.mLast && out.mWorst < kOctmhFallbackBelow) {
+        out.mHexes = rIn.rMesh.mHexes;
+        octmh_sheets(out, mode, project, uo.mIterations, rIn.pMaterial);
     }
     log::debug("{}{} fit: smallest corner scaled Jacobian {} after {} sweeps", kOctreeMeshPrefix,
                robust ? "robust" : "body-fitted", out.mWorst, ur.mSweeps);
@@ -331137,9 +334363,11 @@ void octmh_bad_corners(const std::vector<Vec3>& rPoints,
 // One mesh of the hexahedral output, on the octree of @p rS or a uniform grid
 // shifted by @p rShift half cells. @return its smallest corner scaled
 // Jacobian; the @p First compares the robust fit with the body-fitted one.
-// @p rBad gets the corners of every hexahedron below a fifth.
+// @p rBad gets the corners of every hexahedron below a fifth. @p Last also
+// releases the feature nodes and inserts sheets around those hexahedra.
 double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMeshResult& rR,
-                     const std::array<int, 3>& rShift, bool First, std::vector<Vec3>& rBad) {
+                     const std::array<int, 3>& rShift, bool First, std::vector<Vec3>& rBad,
+                     bool Last = false) {
     rBad.clear();
     octree_mesh_report_tree(rS.mOctree.mTree, rR);
     HexMesh hm;
@@ -331242,7 +334470,7 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
             }
         }
     }
-    const HexBoundary boundary = rO.mPillow ? hex_boundary(hm) : grid_boundary;
+    HexBoundary boundary = rO.mPillow ? hex_boundary(hm) : grid_boundary;
     // The features of shell @p Shell (0: every feature).
     auto features_of = [&](std::int32_t Shell) -> std::optional<FeatureGraph> {
         if (!rO.mPreserveFeatures || rS.mFeatures.empty())
@@ -331315,7 +334543,9 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
                            boundary.mQuads,
                            graph ? &*graph : nullptr,
                            levels > 1 ? &shells : nullptr,
-                           levels > 1 ? &interfaces : nullptr};
+                           levels > 1 ? &interfaces : nullptr,
+                           Last,
+                           material.empty() ? nullptr : &material};
     const char* p_env = std::getenv("MESHIOPLUSPLUS_OCTREE_MESH_HEX_FIT");
     const std::string forced = p_env != nullptr ? std::string(p_env) : std::string();
     OctmhFit fit;
@@ -331344,6 +334574,17 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
         }
     }
     hm.mPoints = std::move(fit.mPoints);
+    if (!fit.mAddedOn.empty()) {
+        hm.mHexes = std::move(fit.mHexes);
+        for (const std::int64_t h : fit.mAddedOn) {
+            const auto on = static_cast<std::size_t>(h);
+            cell_level.push_back(std::int64_t{cell_level[on]});
+            is_pillow.push_back(1);
+            if (!material.empty())
+                material.push_back(std::int32_t{material[on]});
+        }
+        boundary = hex_boundary(hm);
+    }
     const std::vector<std::uint8_t>& feature = fit.mFeature;
     const bool any_features =
         graph || std::any_of(interfaces.begin(), interfaces.end(),
@@ -331512,6 +334753,19 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
     return worst;
 }
 
+// Rebuild the octree on a frame moved down by half a finest cell along the axes
+// of @p rShift, with a root cell more along them so that it covers the same box.
+void octmh_shift(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, const OctreeFrame& rFrame,
+                 const std::array<int, 3>& rShift, std::int32_t SurfaceLevel) {
+    rS.mFrame = rFrame;
+    for (std::size_t k = 0; k < 3; ++k)
+        if (rShift[k] != 0) {
+            rS.mFrame.mOrigin[k] -= 0.5 * rFrame.mMinSize;
+            ++rS.mFrame.mRoots[k];
+        }
+    octree_mesh_build_tree(rS, rO, SurfaceLevel);
+}
+
 // Split the leaves that hold a point of @p rBad, and their neighbours; the
 // tree gets one more level when the finest of them asks for it.
 // @return false when the tree cannot take it (`max_cells`, the key range).
@@ -331606,16 +334860,30 @@ OctreeMeshResult octmh_unmeshed(const OctreeMeshResult& rR) {
 // Mesh, and mesh again while a hexahedron stays below a fifth: a bad corner
 // that no fit repairs is held by the connectivity, which only another grid
 // changes. A uniform grid is shifted by half a cell, along z, y, x, then two
-// axes and all three; a graded one is refined around the bad hexahedra. The
-// first mesh that reaches a fifth is kept, or else the best, the earlier on a
-// tie. @return the attempts after the first.
+// axes and all three; a graded one is refined around the bad hexahedra, but
+// with nested shells it is shifted first: where a shell lies on a lattice plane,
+// or its corner cells reach the next one's, the cells inside it are a ragged set
+// that no refinement near them mends. The first mesh that reaches a fifth is
+// kept, or else the best, the earlier on a tie; where none does, the last repair
+// (`octmh_attempt`) runs on the first grid and then on the best.
+// @return the attempts after the first, without those of the last repair.
 std::int64_t octmh_retry(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
                          const OctreeMeshResult& rBefore, OctreeMeshResult& rR,
                          std::vector<Vec3>& rBad) {
     constexpr std::array<std::array<int, 3>, 7> shifts{
         {{0, 0, 1}, {0, 1, 0}, {1, 0, 0}, {0, 1, 1}, {1, 0, 1}, {1, 1, 0}, {1, 1, 1}}};
     const bool graded = rO.mHexGrading == OctreeMeshHexGrading::Graded;
+    // A grid of an attempt, to come back to.
+    struct Grid {
+        OctreeFrame mFrame;
+        LinearOctree mTree;
+        std::array<int, 3> mShift{0, 0, 0};
+    };
+    const Grid first{rS.mFrame, rS.mOctree.mTree, {0, 0, 0}};
+    Grid kept = first;
+    std::int64_t kept_at = 0;
     double best = octmh_attempt(rS, rO, rR, {0, 0, 0}, true, rBad);
+    const bool shells = rR.mMesh.HasCellData(kOctreeMeshMaterialName);
     // The test hook that forces a fit asks for that fit of the first grid.
     if (std::getenv("MESHIOPLUSPLUS_OCTREE_MESH_HEX_FIT") != nullptr)
         return 0;
@@ -331623,21 +334891,51 @@ std::int64_t octmh_retry(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
     std::int64_t tried = 0;
     while (best < kOctmhFallbackBelow && tried < rO.mHexRetries &&
            (graded || tried < static_cast<std::int64_t>(shifts.size()))) {
-        if (graded && !octmh_refine(rS, rO, rBad))
+        const bool shift = graded && shells && tried < static_cast<std::int64_t>(shifts.size());
+        if (shift)
+            octmh_shift(rS, rO, first.mFrame, shifts[static_cast<std::size_t>(tried)],
+                        rBefore.mSurfaceLevel);
+        else if (graded && !octmh_refine(rS, rO, rBad))
             break;
         OctreeMeshResult again = octmh_unmeshed(rBefore);
         again.mMaxLevel = rS.mFrame.mMaxLevel;
         again.mMinSize = rS.mFrame.mMinSize;
-        const double worst = octmh_attempt(
-            rS, rO, again,
-            graded ? std::array<int, 3>{0, 0, 0} : shifts[static_cast<std::size_t>(tried)], false,
-            rBad);
+        again.mOrigin = rS.mFrame.mOrigin;
+        again.mRootCells = rS.mFrame.mRoots;
+        const std::array<int, 3> half =
+            graded ? std::array<int, 3>{0, 0, 0} : shifts[static_cast<std::size_t>(tried)];
+        const double worst = octmh_attempt(rS, rO, again, half, false, rBad);
         ++tried;
         log::debug(
             "{}attempt {}: smallest corner scaled Jacobian {} (best so far {}), {} hexahedra, {} "
             "below a fifth",
             kOctreeMeshPrefix, tried + 1, worst, best, again.mNumInside, rBad.size() / 8);
         // Among meshes with a corner at or below 0, the fewest bad hexahedra.
+        if (best > 0.0 ? worst > best : worst > 0.0 || rBad.size() < fewest) {
+            best = worst;
+            fewest = rBad.size();
+            rR = std::move(again);
+            kept = {rS.mFrame, rS.mOctree.mTree, half};
+            kept_at = tried;
+        }
+    }
+    // Where no grid did: the first one again, then the best, with the feature
+    // nodes of the poor hexahedra released and sheets around what is left.
+    for (const Grid* p_grid : {&first, static_cast<const Grid*>(&kept)}) {
+        if (best >= kOctmhFallbackBelow || rO.mHexRetries == 0)
+            break;
+        if (p_grid == &kept && kept_at == 0)
+            break;
+        rS.mFrame = p_grid->mFrame;
+        rS.mOctree.mTree = p_grid->mTree;
+        OctreeMeshResult again = octmh_unmeshed(rBefore);
+        again.mMaxLevel = rS.mFrame.mMaxLevel;
+        again.mMinSize = rS.mFrame.mMinSize;
+        again.mOrigin = rS.mFrame.mOrigin;
+        again.mRootCells = rS.mFrame.mRoots;
+        const double worst = octmh_attempt(rS, rO, again, p_grid->mShift, false, rBad, true);
+        log::debug("{}last repair: smallest corner scaled Jacobian {} (best so far {})",
+                   kOctreeMeshPrefix, worst, best);
         if (best > 0.0 ? worst > best : worst > 0.0 || rBad.size() < fewest) {
             best = worst;
             fewest = rBad.size();
@@ -332071,7 +335369,6 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
 // ===== end src/cpp/src/operations/octree_mesh_optimize.cpp =====
 // ===== begin src/cpp/src/operations/octree_mesh_tetra.cpp =====
 #include <algorithm>
-#include <cstdlib>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -332259,6 +335556,20 @@ void octree_mesh_stuffed_lattice(OctreeMeshSetup& rS, const OctreeMeshOptions& r
     if (rR.mNumWarpRefused > 0)
         octree_mesh_warn(rR, std::string(kOctreeMeshPrefix) + std::to_string(rR.mNumWarpRefused) +
                                  " warps were refused to keep the tetrahedra positive");
+    if (rO.mSkinGrading == OctreeMeshSkinGrading::Uniform && (levels > 1 || rO.mKeepOutside)) {
+        const auto flat = stuff_repair_bound(
+            mesh.mPoints, on_interface, mesh.mPinned, mesh.mTets, [&](const Vec3& rP, Vec3& rOut) {
+                ClosestPointHit hit;
+                if (!query_closest_point_within(
+                        rS.mQuery, rP, 0.25 * rS.mFrame.mMinSize * rS.mFrame.mMinSize, hit))
+                    return false;
+                rOut = hit.mPoint;
+                return true;
+            });
+        if (flat[0] > 0)
+            log::debug("{}{} tetrahedra at the skin missed the angle bound, {} there still do",
+                       kOctreeMeshPrefix, flat[0], flat[1]);
+    }
     rOut.mPoints = std::move(mesh.mPoints);
     rOut.mTets = std::move(mesh.mTets);
     rOut.mMaterial = std::move(mesh.mMaterial);
@@ -332332,17 +335643,10 @@ std::int32_t octree_mesh_material(double W, double Threshold, std::int32_t Level
 }
 
 Vec3 octree_mesh_beside(const OctreeMeshSetup& rS, std::size_t Triangle, double Inward) {
-    const Vec3* corner = &rS.mSkin.mSoup.mCorners[3 * Triangle];
-    const Vec3 &a = corner[0], &b = corner[1], &c = corner[2];
-    const Vec3 centroid = vec3_scale(vec3_add(vec3_add(a, b), c), 1.0 / 3.0);
-    const Vec3 n = vec3_cross(vec3_sub(b, a), vec3_sub(c, a));
-    const double edge =
-        std::min({vec3_norm(vec3_sub(b, a)), vec3_norm(vec3_sub(c, b)), vec3_norm(vec3_sub(a, c))});
-    if (!(vec3_norm(n) > 0.0))
-        return centroid;
-    return vec3_sub(centroid,
-                    vec3_scale(vec3_normalize(n), Inward * rS.mWindingSign *
-                                                      std::max(1e-3 * edge, 1e-9 * rS.mDiagonal)));
+    BuriedShellsSpec spec;
+    spec.mWindingSign = rS.mWindingSign;
+    spec.mDiagonal = rS.mDiagonal;
+    return soup_beside(rS.mSkin.mSoup, Triangle, Inward, spec);
 }
 
 std::vector<std::int32_t> octree_mesh_triangle_shells(const OctreeMeshSetup& rS,
@@ -337090,22 +340394,29 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
         o.mFaceArray = pipe_text(rStep, "FaceArray", o.mFaceArray.c_str());
         o.mPostOptimize = pipe_flag(rStep, "PostOptimize", false);
         o.mStrictBoundary = pipe_flag(rStep, "StrictBoundary", false);
+        o.mResolveIntersections = pipe_flag(rStep, "ResolveIntersections", false);
         TetrahedralizeResult r = tetrahedralize(mesh, o);
         for (const std::string& w : r.mWarnings)
             rReport.mWarnings.push_back("Tetrahedralize: " + w);
-        pipe_push_step(rReport, rStep,
-                       {{"NumTetrahedra", static_cast<double>(r.mNumTetrahedra)},
-                        {"NumPoints", static_cast<double>(r.mNumPoints)},
-                        {"NumNewPoints", static_cast<double>(r.mNumNewPoints)},
-                        {"NumRegions", static_cast<double>(r.mNumRegions)},
-                        {"NumBoundaryTriangles", static_cast<double>(r.mNumBoundaryTriangles)},
-                        {"BoundaryPreserved", r.mBoundaryPreserved ? 1.0 : 0.0},
-                        {"BoundarySubdivided", r.mBoundarySubdivided ? 1.0 : 0.0},
-                        {"NumBoundaryPointsAdded", static_cast<double>(r.mNumBoundaryPointsAdded)},
-                        {"HausdorffToSurface", r.mHausdorffToSurface},
-                        {"MinDihedralDeg", r.mMinDihedralDeg},
-                        {"MaxDihedralDeg", r.mMaxDihedralDeg},
-                        {"Volume", r.mVolume}});
+        pipe_push_step(
+            rReport, rStep,
+            {{"NumTetrahedra", static_cast<double>(r.mNumTetrahedra)},
+             {"NumPoints", static_cast<double>(r.mNumPoints)},
+             {"NumNewPoints", static_cast<double>(r.mNumNewPoints)},
+             {"NumRegions", static_cast<double>(r.mNumRegions)},
+             {"NumBoundaryTriangles", static_cast<double>(r.mNumBoundaryTriangles)},
+             {"BoundaryPreserved", r.mBoundaryPreserved ? 1.0 : 0.0},
+             {"BoundarySubdivided", r.mBoundarySubdivided ? 1.0 : 0.0},
+             {"NumBoundaryPointsAdded", static_cast<double>(r.mNumBoundaryPointsAdded)},
+             {"SurfaceChanged", r.mSurfaceChanged ? 1.0 : 0.0},
+             {"NumIntersectionsResolved", static_cast<double>(r.mNumIntersectionsResolved)},
+             {"SurfaceDeviation", r.mSurfaceDeviation},
+             {"NumFlatTetrahedra", static_cast<double>(r.mNumFlatTetrahedra)},
+             {"NumForcedFlatTetrahedra", static_cast<double>(r.mNumForcedFlatTetrahedra)},
+             {"HausdorffToSurface", r.mHausdorffToSurface},
+             {"MinDihedralDeg", r.mMinDihedralDeg},
+             {"MaxDihedralDeg", r.mMaxDihedralDeg},
+             {"Volume", r.mVolume}});
         return std::move(r.mMesh);
     }
 
@@ -339272,7 +342583,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mDistance.mWatertightCheck =
             sdf_watertight_check_from_name(pipe_text(rStep, "WatertightCheck", "warn"));
         const RemeshVolumeMethod how =
-            remesh_volume_method_from_name(pipe_text(rStep, "Method", "cut"));
+            remesh_volume_method_from_name(pipe_text(rStep, "Method", "stuffing"));
         RemeshVolumeResult rv = remesh_volume(mesh, opts, how);
         pipe_push_step(rReport, rStep,
                        {{"NumTets", static_cast<double>(rv.mNumTets)},
@@ -339393,22 +342704,25 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mEnableSplit = pipe_flag(rStep, "Split", true);
         opts.mEnableSwap = pipe_flag(rStep, "Swap", true);
         opts.mEnableSmooth = pipe_flag(rStep, "Smooth", true);
+        opts.mAvoidIntersections = pipe_flag(rStep, "AvoidIntersections", false);
         opts.mMaterialArrays = pipe_svec(rStep, "MaterialArrays");
         AdaptSurfaceResult as = adapt_surface(mesh, opts);
-        pipe_push_step(rReport, rStep,
-                       {{"NumTrianglesBefore", static_cast<double>(as.mNumTrianglesBefore)},
-                        {"NumTrianglesAfter", static_cast<double>(as.mNumTrianglesAfter)},
-                        {"NumPointsBefore", static_cast<double>(as.mNumPointsBefore)},
-                        {"NumPointsAfter", static_cast<double>(as.mNumPointsAfter)},
-                        {"NumCollapsed", static_cast<double>(as.mNumCollapsed)},
-                        {"NumSplit", static_cast<double>(as.mNumSplit)},
-                        {"NumSwapped", static_cast<double>(as.mNumSwapped)},
-                        {"NumSmoothed", static_cast<double>(as.mNumSmoothed)},
-                        {"MinAngleBefore", as.mMinAngleBefore},
-                        {"MinAngleAfter", as.mMinAngleAfter},
-                        {"NumBelowMinAngle", static_cast<double>(as.mNumBelowMinAngle)},
-                        {"MaxDeviation", as.mMaxDeviation},
-                        {"Iterations", static_cast<double>(as.mIterations)}});
+        pipe_push_step(
+            rReport, rStep,
+            {{"NumTrianglesBefore", static_cast<double>(as.mNumTrianglesBefore)},
+             {"NumTrianglesAfter", static_cast<double>(as.mNumTrianglesAfter)},
+             {"NumPointsBefore", static_cast<double>(as.mNumPointsBefore)},
+             {"NumPointsAfter", static_cast<double>(as.mNumPointsAfter)},
+             {"NumCollapsed", static_cast<double>(as.mNumCollapsed)},
+             {"NumSplit", static_cast<double>(as.mNumSplit)},
+             {"NumSwapped", static_cast<double>(as.mNumSwapped)},
+             {"NumSmoothed", static_cast<double>(as.mNumSmoothed)},
+             {"NumRejectedByIntersection", static_cast<double>(as.mNumRejectedByIntersection)},
+             {"MinAngleBefore", as.mMinAngleBefore},
+             {"MinAngleAfter", as.mMinAngleAfter},
+             {"NumBelowMinAngle", static_cast<double>(as.mNumBelowMinAngle)},
+             {"MaxDeviation", as.mMaxDeviation},
+             {"Iterations", static_cast<double>(as.mIterations)}});
         for (const std::string& w : as.mWarnings)
             rReport.mWarnings.push_back("adapt_surface: " + w);
         return std::move(as.mMesh);
@@ -339894,11 +343208,17 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mFeatureAngleDeg = pipe_number(rStep, "FeatureAngle", 1.0);
         opts.mPointDataToCellData = pipe_flag(rStep, "PointDataToCellData", false);
         opts.mRecordVertexIds = pipe_flag(rStep, "RecordVertexIds", false);
+        opts.mDual = tet_to_poly_dual_from_name(pipe_text(rStep, "Dual", "median"));
+        opts.mCollapseEdges = pipe_number(rStep, "CollapseEdges", 0.0);
         auto result = tet_to_poly(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"NumNewPoints", static_cast<double>(result.mNumNewPoints)},
                         {"NumBoundaryFaces", static_cast<double>(result.mNumBoundaryFaces)},
-                        {"NumSplitVertices", static_cast<double>(result.mNumSplitVertices)}});
+                        {"NumSplitVertices", static_cast<double>(result.mNumSplitVertices)},
+                        {"NumParts", static_cast<double>(result.mNumParts)},
+                        {"NumNonConvex", static_cast<double>(result.mNumNonConvex)},
+                        {"NumCollapsedEdges", static_cast<double>(result.mNumCollapsedEdges)},
+                        {"MaxTiltDeg", result.mMaxTiltDeg}});
         return std::move(result.mMesh);
     }
     if (op == "PolyToTet") {
@@ -354090,6 +357410,21 @@ RvolCells rvol_stuff(const detail::LatticeSpec& rSpec, const detail::TriangleSou
     return out;
 }
 
+// Take out the shells that lie inside the solid. @return the triangles dropped.
+std::size_t rvol_drop_buried_shells(detail::TriangleSoup& rSoup) {
+    detail::BuriedShellsSpec spec;
+    spec.mWindingSign = detail::soup_winding_sign(rSoup);
+    spec.mDiagonal = detail::BoundingBoxUtils::Diagonal(
+        detail::BoundingBoxUtils::FromPointsOrEmpty(rSoup.mCorners));
+    const std::vector<std::uint8_t> drop =
+        detail::buried_triangles(rSoup, rSoup.mVertices, rSoup.mPoints.size(), nullptr, spec);
+    if (drop.empty())
+        return 0;
+    const std::size_t before = rSoup.NumTriangles();
+    detail::soup_drop_triangles(rSoup, drop);
+    return before - rSoup.NumTriangles();
+}
+
 // The least and the greatest dihedral angle, in degrees.
 void rvol_dihedral_range(const RvolCells& rCells, RemeshVolumeResult& rResult) {
     const std::size_t nt = rCells.mTets.size();
@@ -354125,7 +357460,7 @@ RemeshVolumeMethod remesh_volume_method_from_name(const std::string& rName) {
 }
 
 RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& rOptions) {
-    return remesh_volume(rMesh, rOptions, RemeshVolumeMethod::Cut);
+    return remesh_volume(rMesh, rOptions, RemeshVolumeMethod::Stuffing);
 }
 
 RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& rOptions,
@@ -354148,7 +357483,7 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
     const Mesh surface_owner = is_volume ? extract_surface(rMesh) : Mesh{};
     const Mesh& surface = is_volume ? surface_owner : rMesh;
 
-    const detail::TriangleSoup soup =
+    detail::TriangleSoup soup =
         detail::build_triangle_soup(surface, rOptions.mDistance.mSurfaceRegion);
 
     detail::LatticeRequest req;
@@ -354179,7 +357514,7 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
     detail::warn_regions_dropped(rMesh, "remesh_volume");
 
     RemeshVolumeResult result;
-    const detail::SurfaceEdgeRuns edge_runs = detail::surface_edge_runs(soup);
+    detail::SurfaceEdgeRuns edge_runs = detail::surface_edge_runs(soup);
     result.mQuality =
         detail::soup_quality(soup, detail::build_surface_edges_from_runs(soup, edge_runs));
     if (rOptions.mDistance.mWatertightCheck == SdfWatertightCheck::Error &&
@@ -354196,6 +357531,17 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
         log::warn(
             "remesh_volume: the surface is not watertight; signs may be unreliable "
             "near the defect");
+
+    // A shell inside the solid that faces outwards bounds nothing, but the nearest
+    // triangle would be its own up to half way to the outer shell, and leave a gap.
+    const std::size_t num_dropped = rvol_drop_buried_shells(soup);
+    if (num_dropped > 0) {
+        edge_runs = detail::surface_edge_runs(soup);
+        result.mWarnings.push_back(std::to_string(num_dropped) +
+                                   " triangles of the surface lie inside the solid and bound "
+                                   "nothing: they are left out");
+        log::warn("{}{}", kRvolPrefix, result.mWarnings.back());
+    }
 
     const detail::DistanceQuery query =
         detail::build_distance_query_from_runs(soup, rOptions.mDistance, edge_runs);
@@ -373430,6 +376776,7 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -373997,7 +377344,50 @@ struct TpOutBlock {
     std::size_t NumCells() const { return mVertex.size(); }
 };
 
+/// The faces between the regions (tetra blocks) and at the outside, and the
+/// clipped Voronoi cells of the vertices.
+detail::VoronoiClipCells tp_voronoi(const TpContext& rCtx, const TetToPolyOptions& rOptions,
+                                    std::vector<std::int64_t>& rSkinFace) {
+    detail::VoronoiClipInput in;
+    const std::size_t nc = rCtx.mBlockOf.size();
+    in.mPoints.resize(rCtx.mNumPoints);
+    for (std::size_t p = 0; p < rCtx.mNumPoints; ++p)
+        in.mPoints[p] = {rCtx.mpXyz[3 * p], rCtx.mpXyz[3 * p + 1], rCtx.mpXyz[3 * p + 2]};
+    in.mTets.resize(nc);
+    in.mRegion.resize(nc);
+    in.mCosFlat = rCtx.mCosFeature;
+    in.mCollapse = rOptions.mCollapseEdges;
+    for (std::size_t t = 0; t < nc; ++t) {
+        std::copy_n(rCtx.mTetNodes.begin() + static_cast<std::ptrdiff_t>(4 * t), 4,
+                    in.mTets[t].begin());
+        in.mRegion[t] = static_cast<std::int32_t>(rCtx.mBlockOf[t]);
+        for (int k = 0; k < 4; ++k) {
+            const auto me = static_cast<std::int64_t>(t);
+            const std::int64_t f = rCtx.FaceId(me, k), other = rCtx.Across(f, me);
+            if (rCtx.Interior(f) || (other >= 0 && other < me))
+                continue;
+            const std::int32_t before =
+                other < 0
+                    ? -1
+                    : static_cast<std::int32_t>(rCtx.mBlockOf[static_cast<std::size_t>(other)]);
+            in.mSkin.push_back({rCtx.Ring(me, k), in.mRegion[t], before,
+                                rCtx.mFaceTag[static_cast<std::size_t>(f)]});
+            rSkinFace.push_back(f);
+        }
+    }
+    return detail::voronoi_clip(in);
+}
+
 }  // namespace
+
+TetToPolyDual tet_to_poly_dual_from_name(const std::string& rName) {
+    if (rName == "median")
+        return TetToPolyDual::Median;
+    if (rName == "voronoi")
+        return TetToPolyDual::Voronoi;
+    throw std::invalid_argument(std::string(kTpPrefix) + "unknown dual '" + rName +
+                                "'; use 'median' or 'voronoi'");
+}
 
 // --- tet_to_poly -------------------------------------------------------------
 
@@ -374005,6 +377395,11 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     if (!(rOptions.mFeatureAngleDeg >= 0.0 && rOptions.mFeatureAngleDeg < 180.0))
         throw std::invalid_argument(std::string(kTpPrefix) +
                                     "mFeatureAngleDeg must lie in [0, 180)");
+    const bool voronoi = rOptions.mDual == TetToPolyDual::Voronoi;
+    if (!(rOptions.mCollapseEdges >= 0.0 && rOptions.mCollapseEdges <= 0.5))
+        throw std::invalid_argument(std::string(kTpPrefix) + "collapse_edges must lie in [0, 0.5]");
+    if (!voronoi && rOptions.mCollapseEdges > 0.0)
+        throw std::invalid_argument(std::string(kTpPrefix) + "collapse_edges needs dual 'voronoi'");
 
     // --- validate: every volume block linear tetra --------------------------
     const std::size_t nblocks_in = rMesh.NumCellBlocks();
@@ -374225,8 +377620,13 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
                       dropped);
     }
 
+    detail::VoronoiClipCells clipped;
+    std::vector<std::int64_t> skin_face;
+    if (voronoi)
+        clipped = tp_voronoi(ctx, rOptions, skin_face);
+
     // Edges of every boundary or interface face get a midpoint.
-    for (std::size_t f = 0; f < nf; ++f) {
+    for (std::size_t f = 0; f < nf && !voronoi; ++f) {
         if (ctx.Interior(static_cast<std::int64_t>(f)))
             continue;
         const std::int64_t* n = gf.Face(f);
@@ -374242,7 +377642,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     // chunking does not depend on the thread count, and the arenas are read
     // back in vertex order below.
     constexpr std::size_t chunk_size = 512;
-    const std::size_t num_chunks = (num_points + chunk_size - 1) / chunk_size;
+    const std::size_t num_chunks = voronoi ? 0 : (num_points + chunk_size - 1) / chunk_size;
     std::vector<TpArena> arenas(num_chunks);
     parallel_for(num_chunks, [&](std::size_t c) {
         TpScratch scratch;
@@ -374285,11 +377685,84 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     std::vector<std::int64_t> out_of_in(nblocks_in, -1);
     std::int64_t num_boundary_faces = 0;
     std::int64_t num_split = 0;
-    for (std::size_t p = 0; p < num_points; ++p) {
+    for (std::size_t p = 0; p < num_points && !voronoi; ++p) {
         const auto cr = vertex_range(arenas[p / chunk_size].mVertCellEnd, p);
         if (cr.second - cr.first > 1)
             ++num_split;
     }
+    // The faces of each Voronoi cell, and the faces of the skin over each
+    // triangle block, by the lower of the two regions.
+    std::vector<std::vector<std::int64_t>> faces_of(clipped.mCellSeed.size());
+    for (std::size_t f = 0; f < clipped.mFaceCell.size(); ++f)
+        for (const std::int64_t c : clipped.mFaceCell[f])
+            if (c >= 0) {
+                faces_of[static_cast<std::size_t>(c)].push_back(static_cast<std::int64_t>(f));
+                num_boundary_faces += clipped.mFaceSkin[f] >= 0;
+            }
+    const auto stage_voronoi = [&](TpOutBlock& rBlock, std::size_t Block) {
+        const auto ring = [&](std::size_t F, bool Reverse) {
+            const auto lo = clipped.mFaceNodes.begin() + clipped.mFaceStart[F];
+            const auto hi = clipped.mFaceNodes.begin() + clipped.mFaceStart[F + 1];
+            if (Reverse)
+                rBlock.mFlat.insert(rBlock.mFlat.end(), std::make_reverse_iterator(hi),
+                                    std::make_reverse_iterator(lo));
+            else
+                rBlock.mFlat.insert(rBlock.mFlat.end(), lo, hi);
+            rBlock.mFaceStart.push_back(static_cast<std::int64_t>(rBlock.mFlat.size()));
+        };
+        if (!rBlock.mIsPolygon) {
+            for (std::size_t c = 0; c < faces_of.size(); ++c) {
+                if (static_cast<std::size_t>(clipped.mCellRegion[c]) != Block)
+                    continue;
+                for (const std::int64_t f : faces_of[c])
+                    ring(static_cast<std::size_t>(f),
+                         clipped.mFaceCell[static_cast<std::size_t>(f)][0] !=
+                             static_cast<std::int64_t>(c));
+                rBlock.mCellStart.push_back(static_cast<std::int64_t>(rBlock.mFaceStart.size()) -
+                                            1);
+                const std::int64_t seed = clipped.mCellSeed[c];
+                rBlock.mVertex.push_back(seed);
+                for (std::int64_t k = ctx.mVertTetStart[static_cast<std::size_t>(seed)];
+                     k < ctx.mVertTetStart[static_cast<std::size_t>(seed) + 1]; ++k) {
+                    const auto t =
+                        static_cast<std::size_t>(ctx.mVertTets[static_cast<std::size_t>(k)]);
+                    if (ctx.mBlockOf[t] != Block)
+                        continue;
+                    rBlock.mMemberRow.push_back(tet_row[t]);
+                    rBlock.mMemberWeight.push_back(tet_volume[t]);
+                }
+                // A part cut off its seed has no tetrahedron of the block at it.
+                if (static_cast<std::int64_t>(rBlock.mMemberRow.size()) ==
+                    rBlock.mMemberStart.back()) {
+                    const auto near = std::find(ctx.mBlockOf.begin(), ctx.mBlockOf.end(), Block);
+                    const auto t = static_cast<std::size_t>(near - ctx.mBlockOf.begin());
+                    rBlock.mMemberRow.push_back(tet_row[t]);
+                    rBlock.mMemberWeight.push_back(tet_volume[t]);
+                }
+                rBlock.mMemberStart.push_back(static_cast<std::int64_t>(rBlock.mMemberRow.size()));
+            }
+            return;
+        }
+        for (std::size_t f = 0; f < clipped.mFaceCell.size(); ++f) {
+            if (clipped.mFaceSkin[f] < 0 ||
+                ctx.mFaceTag[static_cast<std::size_t>(
+                    skin_face[static_cast<std::size_t>(clipped.mFaceSkin[f])])] !=
+                    static_cast<std::int64_t>(Block))
+                continue;
+            const auto [a, b] = clipped.mFaceCell[f];
+            const bool reverse = b >= 0 && clipped.mCellRegion[static_cast<std::size_t>(b)] <
+                                               clipped.mCellRegion[static_cast<std::size_t>(a)];
+            ring(f, reverse);
+            rBlock.mVertex.push_back(clipped.mCellSeed[static_cast<std::size_t>(a)]);
+            for (std::int64_t k = clipped.mSkinStart[f]; k < clipped.mSkinStart[f + 1]; ++k) {
+                const auto g = static_cast<std::size_t>(skin_face[static_cast<std::size_t>(
+                    clipped.mSkinOf[static_cast<std::size_t>(k)])]);
+                rBlock.mMemberRow.push_back(face_tri_row[g]);
+                rBlock.mMemberWeight.push_back(tp_face_area(ctx, g));
+            }
+            rBlock.mMemberStart.push_back(static_cast<std::int64_t>(rBlock.mMemberRow.size()));
+        }
+    };
     {
         std::size_t bi = 0;
         for (const auto cb : rMesh.CellRange()) {
@@ -374304,7 +377777,9 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
             TpOutBlock ob;
             ob.mInBlock = bi;
             ob.mIsPolygon = is_tri[bi];
-            for (std::size_t p = 0; p < num_points; ++p) {
+            if (voronoi)
+                stage_voronoi(ob, bi);
+            for (std::size_t p = 0; p < num_points && !voronoi; ++p) {
                 const TpArena& ar = arenas[p / chunk_size];
                 if (!ob.mIsPolygon) {
                     const auto cr = vertex_range(ar.mVertCellEnd, p);
@@ -374366,7 +377841,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
 
     // --- points: originals, then edge midpoints, face and tet centroids ------
     const std::size_t n_mid = ctx.mMidEdges.size();
-    const std::size_t num_new = n_mid + nf + nc;
+    const std::size_t num_new = voronoi ? clipped.mNewPoints.size() : n_mid + nf + nc;
     auto sources = [&](std::size_t i, std::int64_t* pOut) -> std::size_t {
         if (i < n_mid) {
             pOut[0] = ctx.mMidEdges[i].first;
@@ -374389,6 +377864,17 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
         const detail::DoubleView av(rA);
         return detail::append_rows(rA, num_points, num_new, ncomp, [&](double* const vals) {
             parallel_for(num_new, [&](std::size_t i) {
+                if (voronoi) {
+                    for (std::size_t k = 0; k < ncomp; ++k) {
+                        double sum = 0.0;
+                        for (std::size_t j = 0; j < 4; ++j)
+                            if (const std::int64_t s = clipped.mSource[i][j]; s >= 0)
+                                sum += clipped.mWeight[i][j] *
+                                       av[static_cast<std::size_t>(s) * ncomp + k];
+                        vals[i * ncomp + k] = sum;
+                    }
+                    return;
+                }
                 std::int64_t src[4];
                 const std::size_t count = sources(i, src);
                 for (std::size_t k = 0; k < ncomp; ++k) {
@@ -374402,7 +377888,14 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     };
 
     Mesh out;
-    out.AssignPoints(extend(rMesh.Points()));
+    if (voronoi)
+        out.AssignPoints(
+            detail::append_rows(rMesh.Points(), num_points, num_new, 3, [&](double* const vals) {
+                for (std::size_t i = 0; i < num_new; ++i)
+                    std::copy_n(clipped.mNewPoints[i].begin(), 3, vals + 3 * i);
+            }));
+    else
+        out.AssignPoints(extend(rMesh.Points()));
     for (TpOutBlock& ob : staged) {
         if (ob.mIsPolygon)
             out.AddPolygonBlock("polygon", ob.mFlat, ob.mFaceStart);
@@ -374488,7 +377981,11 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     res.mMesh = std::move(out);
     res.mNumNewPoints = static_cast<std::int64_t>(num_new);
     res.mNumBoundaryFaces = num_boundary_faces;
-    res.mNumSplitVertices = num_split;
+    res.mNumSplitVertices = voronoi ? clipped.mNumSplit : num_split;
+    res.mNumParts = clipped.mNumParts;
+    res.mNumNonConvex = clipped.mNumNonConvex;
+    res.mNumCollapsedEdges = clipped.mNumCollapsed;
+    res.mMaxTiltDeg = clipped.mMaxTiltDeg;
 
     // Point regions keep their ids; a cell or side region has no counterpart.
     NDArray none =
@@ -375028,6 +378525,74 @@ std::vector<std::string> tetrahedralize_backends() {
     return names;
 }
 
+namespace {
+
+// `mResolveIntersections`: false when the surface does not cross itself;
+// otherwise the mesh of the surface that `resolve_self_intersections` makes.
+bool tet_resolved(Mesh& rSurface, const std::vector<Vec3>& rX,
+                  const std::vector<std::array<std::int64_t, 3>>& rTris,
+                  const std::vector<std::int64_t>& rTriFace, const TetrahedralizeOptions& rOptions,
+                  TetrahedralizeResult& rResult) {
+    constexpr const char* kFace = "tetrahedralize:source_triangle";
+    NDArray source = NDArray::Uninit(DType::Int64, {rTris.size()});
+    std::iota(source.As<std::int64_t>(), source.As<std::int64_t>() + rTris.size(), std::int64_t{0});
+    std::vector<NDArray> column;
+    column.push_back(std::move(source));
+    rSurface.AddCellData(kFace, std::move(column));
+    const RepairStepResult step = resolve_self_intersections(rSurface);
+    const std::int64_t before = step.Count("num_pairs_before"),
+                       after = step.Count("num_pairs_after");
+    if (before == 0)
+        return false;
+    if (after > 0)
+        throw std::runtime_error(std::string(kTetPrefix) + std::to_string(after) + " of the " +
+                                 std::to_string(before) +
+                                 " pairs of triangles that cross are left after "
+                                 "resolve_self_intersections (resolve_intersections)");
+    // The surface it made, its triangles with the face of the one they come
+    // from (-1 for a new one).
+    std::vector<Vec3> x(step.mMesh.NumPoints());
+    for (std::size_t i = 0; i < x.size(); ++i)
+        for (std::size_t k = 0; k < 3; ++k)
+            x[i][k] = detail::read_double(step.mMesh.Points(), 3 * i + k);
+    std::vector<std::array<std::int64_t, 3>> tris;
+    std::vector<std::int64_t> face;
+    for (std::size_t b = 0; b < step.mMesh.NumCellBlocks(); ++b) {
+        const auto cells = step.mMesh.Cells(b);
+        const NDArray& r_source = step.mMesh.CellData(kFace, b);
+        for (std::size_t c = 0; c < cells.NumCells(); ++c) {
+            tris.push_back({detail::read_int(cells.Conn(), 3 * c),
+                            detail::read_int(cells.Conn(), 3 * c + 1),
+                            detail::read_int(cells.Conn(), 3 * c + 2)});
+            const std::int64_t t = detail::read_int(r_source, c);
+            const bool own = t >= 0 && static_cast<std::size_t>(t) < rTris.size();
+            face.push_back(own ? rTriFace[static_cast<std::size_t>(t)] : -1);
+        }
+    }
+    Mesh surface = tet_triangle_mesh(x, tris);
+    if (std::any_of(rTriFace.begin(), rTriFace.end(), [](std::int64_t F) { return F >= 0; })) {
+        NDArray a = NDArray::Uninit(DType::Int64, {face.size()});
+        std::copy(face.begin(), face.end(), a.As<std::int64_t>());
+        std::vector<NDArray> faces;
+        faces.push_back(std::move(a));
+        surface.AddCellData(rOptions.mFaceArray, std::move(faces));
+    }
+    TetrahedralizeOptions options = rOptions;
+    options.mResolveIntersections = false;
+    rResult = tetrahedralize(surface, options);
+    rResult.mSurfaceChanged = true;
+    rResult.mNumIntersectionsResolved = before;
+    rResult.mSurfaceDeviation = tet_boundary_hausdorff(x, tris, rX, rTris);
+    rResult.mWarnings.push_back(std::to_string(before) +
+                                " pairs of the surface's triangles crossed: the surface meshed is "
+                                "the one resolve_self_intersections made of it, " +
+                                std::to_string(rResult.mSurfaceDeviation) + " away at most");
+    log::warn("{}{}", kTetPrefix, rResult.mWarnings.back());
+    return true;
+}
+
+}  // namespace
+
 TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOptions& rOptions) {
     const TetrahedralizeOptions& o = rOptions;
     if (o.mBackend != TetrahedralizeBackend::Auto && o.mBackend != TetrahedralizeBackend::Netgen &&
@@ -375107,6 +378672,9 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
                 std::to_string(q.mNonManifoldEdges) + " non-manifold edges, " +
                 std::to_string(q.mInconsistentPairs) + " misoriented edge pairs and " +
                 std::to_string(q.mDegenerateTriangles) + " degenerate triangles (repair it first)");
+        TetrahedralizeResult resolved;
+        if (o.mResolveIntersections && tet_resolved(check, x, tris, tri_face, o, resolved))
+            return resolved;
     }
 
     // The backend: Netgen when asked for or, under Auto, when built in; the
@@ -375564,6 +379132,11 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
     if (flat > 0)
         result.mWarnings.push_back(std::to_string(flat) +
                                    " tetrahedra are so flat that their volume rounds to nothing");
+    if (!tets.empty() && lo < detail::kTetFlatDeg)
+        for (const std::uint8_t f : detail::tet_flat_cells(points, tets, tet_region)) {
+            result.mNumFlatTetrahedra += f != 0;
+            result.mNumForcedFlatTetrahedra += f == 2;
+        }
     result.mMinDihedralDeg = tets.empty() ? 0.0 : lo;
     result.mMaxDihedralDeg = tets.empty() ? 0.0 : hi;
 

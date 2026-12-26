@@ -1554,6 +1554,10 @@ def test_adapt_surface_tool(tmp_path):
     assert out["max_deviation"] <= out["hausd"]
     assert out["min_angle_after"] > out["min_angle_before"]
     assert "num_rejected_by_hausdorff" in out and "warnings" in out
+    out = _tools.tool_adapt_surface(
+        src, str(tmp_path / "b.vtp"), hausd=0.01, avoid_intersections=True
+    )
+    assert out["num_rejected_by_intersection"] >= 0
     with pytest.raises(ValueError, match="sizing"):
         _tools.tool_adapt_surface(src, str(tmp_path / "x.vtp"), sizing="best")
 
@@ -2214,6 +2218,10 @@ def test_tet_to_poly_and_poly_to_tet(tmp_path):
     assert out["num_boundary_faces"] == 54
     assert out["num_split_vertices"] == 0
     assert out["num_new_points"] > 0
+    cells = _dump(
+        _tools.tool_tet_to_poly(src, str(tmp_path / "voronoi.vtu"), dual="voronoi")
+    )
+    assert cells["num_parts"] == 0 and cells["max_tilt_deg"] < 1e-4
     back = _dump(_tools.tool_poly_to_tet(dual_path, str(tmp_path / "back.vtu")))
     assert back["num_exact_tets"] == 0
     assert back["num_fanned_cells"] == 27

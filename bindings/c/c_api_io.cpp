@@ -480,6 +480,7 @@ void mio_remesh_volume_opts_init(mio_remesh_volume_opts* opts) {
     opts->max_cells = 20000000;
     opts->max_tets = 20000000;
     opts->warp_fraction = 0.35;
+    opts->method = MIO_REMESH_VOLUME_STUFFING;
     mio_sdf_opts_init(&opts->distance);
 }
 

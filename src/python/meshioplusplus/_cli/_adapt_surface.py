@@ -59,6 +59,11 @@ def add_args(parser):
         default="",
         help="comma-separated cell_data names whose interfaces are kept",
     )
+    parser.add_argument(
+        "--avoid-intersections",
+        action="store_true",
+        help="refuse edits whose triangles would meet others",
+    )
     for name in ("collapse", "split", "swap", "smooth"):
         parser.add_argument(f"--no-{name}", action="store_true")
 
@@ -87,6 +92,7 @@ def adapt_surface_cmd(args):
         swap=not args.no_swap,
         smooth=not args.no_smooth,
         return_report=True,
+        avoid_intersections=args.avoid_intersections,
     )
     write(args.outfile, out, file_format=args.output_format)
     if args.json:

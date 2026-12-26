@@ -31,7 +31,9 @@
  * J. R. Shewchuk's choice for its good angles), are the points put in, but for
  * those too close to the surface or to a point there is. `optimize_volume`
  * then improves the worst angles, the surface's and the interfaces' points
- * held still.
+ * held still. A tetrahedron still flat after that (a dihedral angle under
+ * `kTetFlatDeg`) is dug out with its neighbours, a point put in where that
+ * helps, unless the surface forces it.
  *
  * A **core-private** header: nothing installed names it.
  */
@@ -65,6 +67,20 @@ struct TetNativeResult {
     /// that no triangle uses).
     std::vector<std::int64_t> mCanonical;
 };
+
+/// A tetrahedron with a dihedral angle under this one is flat (degrees).
+constexpr double kTetFlatDeg = 1.0;
+
+/**
+ * @brief Of each tetrahedron: 0, or 1 when it is flat, or 2 when it is and the
+ * boundary of its component forces it: at one of its edges the whole
+ * component's angle is under `kTetFlatDeg`, so that whatever tetrahedra fill
+ * it there have one under it too.
+ */
+template <class TComponent>
+std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>& rPoints,
+                                         const std::vector<std::array<std::int64_t, 4>>& rTets,
+                                         const std::vector<TComponent>& rComponent);
 
 /// Tests only: leave the points put on the surface's edges where they are, so
 /// that a result with split triangles can be had. Not thread-safe.

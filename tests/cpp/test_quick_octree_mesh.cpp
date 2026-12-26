@@ -33,6 +33,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 // External includes
@@ -188,10 +189,13 @@ TEST(QuickOctreeMeshTet, TheGuaranteeHoldsWhereATetrahedronLiesOnTheSkin) {
         EXPECT_GE(r.mMinDihedral, 10.7);
         EXPECT_LE(r.mMaxDihedral, 164.8);
         EXPECT_EQ(r.mNumNonManifoldBoundaryEdges, 0);
-        // Both sides kept: nowhere to move it to, so there is no guarantee.
+        // Both sides kept: nowhere to move it to, so it is repaired in place.
         o.mKeepOutside = true;
         const auto kept = mio::octree_mesh(blob, o);
-        EXPECT_FALSE(kept.mGuaranteeApplies) << "blob " << seed;
+        EXPECT_TRUE(kept.mGuaranteeApplies) << "blob " << seed;
+        EXPECT_GE(kept.mMinDihedral, 10.7);
+        EXPECT_LE(kept.mMaxDihedral, 164.8);
+        om_check_tets(kept.mMesh);
     }
 }
 
@@ -263,6 +267,26 @@ TEST(QuickOctreeMeshTet, CleavingNestedSpheresGivesTwoMaterials) {
     keep.mKeepOutside = true;
     const auto k = mio::octree_mesh(quick_sphere(), keep);
     EXPECT_GT(k.mMesh.Cells(0).NumCells(), 0u);
+}
+
+// A cube inside a ball under graded hexahedra: the first grid leaves flat cells
+// at the cube's edges, and a shifted one none.
+TEST(QuickOctreeMeshHex, NestedShellsAreMeshedAgainOnAShiftedGrid) {
+    const mio::Mesh nest = om_box_in_ball(1.0, 2);
+    auto o = om_hex(0.0);
+    o.mMinSize = 0.22;
+    o.mMaxSize = 0.5;
+    o.mHexGrading = mio::OctreeMeshHexGrading::Graded;
+    o.mConformity = mio::OctreeMeshConformity::Cleaving;
+    o.mHexRetries = 0;
+    const auto once = mio::octree_mesh(nest, o);
+    o.mHexRetries = 4;
+    const auto r = mio::octree_mesh(nest, o);
+    EXPECT_LT(once.mMinScaledJacobian, 0.2);
+    EXPECT_GE(r.mMinScaledJacobian, 0.2);
+    EXPECT_GT(r.mNumHexRetries, 0);
+    EXPECT_EQ(r.mNumInverted, 0);
+    EXPECT_EQ(r.mNumBoundaryEdgesOpen, 0);
 }
 
 // A graded skin (sizes from a point array) still gives a valid mesh.

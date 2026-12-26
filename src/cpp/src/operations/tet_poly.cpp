@@ -26,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -48,6 +49,7 @@
 #include "../detail/simplexify.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/union_find.hpp"
+#include "../detail/voronoi_clip.hpp"
 #include "../detail/math_utils.hpp"
 #include "../detail/fem_kernels.hpp"
 
@@ -608,7 +610,50 @@ struct TpOutBlock {
     std::size_t NumCells() const { return mVertex.size(); }
 };
 
+/// The faces between the regions (tetra blocks) and at the outside, and the
+/// clipped Voronoi cells of the vertices.
+detail::VoronoiClipCells tp_voronoi(const TpContext& rCtx, const TetToPolyOptions& rOptions,
+                                    std::vector<std::int64_t>& rSkinFace) {
+    detail::VoronoiClipInput in;
+    const std::size_t nc = rCtx.mBlockOf.size();
+    in.mPoints.resize(rCtx.mNumPoints);
+    for (std::size_t p = 0; p < rCtx.mNumPoints; ++p)
+        in.mPoints[p] = {rCtx.mpXyz[3 * p], rCtx.mpXyz[3 * p + 1], rCtx.mpXyz[3 * p + 2]};
+    in.mTets.resize(nc);
+    in.mRegion.resize(nc);
+    in.mCosFlat = rCtx.mCosFeature;
+    in.mCollapse = rOptions.mCollapseEdges;
+    for (std::size_t t = 0; t < nc; ++t) {
+        std::copy_n(rCtx.mTetNodes.begin() + static_cast<std::ptrdiff_t>(4 * t), 4,
+                    in.mTets[t].begin());
+        in.mRegion[t] = static_cast<std::int32_t>(rCtx.mBlockOf[t]);
+        for (int k = 0; k < 4; ++k) {
+            const auto me = static_cast<std::int64_t>(t);
+            const std::int64_t f = rCtx.FaceId(me, k), other = rCtx.Across(f, me);
+            if (rCtx.Interior(f) || (other >= 0 && other < me))
+                continue;
+            const std::int32_t before =
+                other < 0
+                    ? -1
+                    : static_cast<std::int32_t>(rCtx.mBlockOf[static_cast<std::size_t>(other)]);
+            in.mSkin.push_back({rCtx.Ring(me, k), in.mRegion[t], before,
+                                rCtx.mFaceTag[static_cast<std::size_t>(f)]});
+            rSkinFace.push_back(f);
+        }
+    }
+    return detail::voronoi_clip(in);
+}
+
 }  // namespace
+
+TetToPolyDual tet_to_poly_dual_from_name(const std::string& rName) {
+    if (rName == "median")
+        return TetToPolyDual::Median;
+    if (rName == "voronoi")
+        return TetToPolyDual::Voronoi;
+    throw std::invalid_argument(std::string(kTpPrefix) + "unknown dual '" + rName +
+                                "'; use 'median' or 'voronoi'");
+}
 
 // --- tet_to_poly -------------------------------------------------------------
 
@@ -616,6 +661,11 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     if (!(rOptions.mFeatureAngleDeg >= 0.0 && rOptions.mFeatureAngleDeg < 180.0))
         throw std::invalid_argument(std::string(kTpPrefix) +
                                     "mFeatureAngleDeg must lie in [0, 180)");
+    const bool voronoi = rOptions.mDual == TetToPolyDual::Voronoi;
+    if (!(rOptions.mCollapseEdges >= 0.0 && rOptions.mCollapseEdges <= 0.5))
+        throw std::invalid_argument(std::string(kTpPrefix) + "collapse_edges must lie in [0, 0.5]");
+    if (!voronoi && rOptions.mCollapseEdges > 0.0)
+        throw std::invalid_argument(std::string(kTpPrefix) + "collapse_edges needs dual 'voronoi'");
 
     // --- validate: every volume block linear tetra --------------------------
     const std::size_t nblocks_in = rMesh.NumCellBlocks();
@@ -836,8 +886,13 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
                       dropped);
     }
 
+    detail::VoronoiClipCells clipped;
+    std::vector<std::int64_t> skin_face;
+    if (voronoi)
+        clipped = tp_voronoi(ctx, rOptions, skin_face);
+
     // Edges of every boundary or interface face get a midpoint.
-    for (std::size_t f = 0; f < nf; ++f) {
+    for (std::size_t f = 0; f < nf && !voronoi; ++f) {
         if (ctx.Interior(static_cast<std::int64_t>(f)))
             continue;
         const std::int64_t* n = gf.Face(f);
@@ -853,7 +908,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     // chunking does not depend on the thread count, and the arenas are read
     // back in vertex order below.
     constexpr std::size_t chunk_size = 512;
-    const std::size_t num_chunks = (num_points + chunk_size - 1) / chunk_size;
+    const std::size_t num_chunks = voronoi ? 0 : (num_points + chunk_size - 1) / chunk_size;
     std::vector<TpArena> arenas(num_chunks);
     parallel_for(num_chunks, [&](std::size_t c) {
         TpScratch scratch;
@@ -896,11 +951,84 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     std::vector<std::int64_t> out_of_in(nblocks_in, -1);
     std::int64_t num_boundary_faces = 0;
     std::int64_t num_split = 0;
-    for (std::size_t p = 0; p < num_points; ++p) {
+    for (std::size_t p = 0; p < num_points && !voronoi; ++p) {
         const auto cr = vertex_range(arenas[p / chunk_size].mVertCellEnd, p);
         if (cr.second - cr.first > 1)
             ++num_split;
     }
+    // The faces of each Voronoi cell, and the faces of the skin over each
+    // triangle block, by the lower of the two regions.
+    std::vector<std::vector<std::int64_t>> faces_of(clipped.mCellSeed.size());
+    for (std::size_t f = 0; f < clipped.mFaceCell.size(); ++f)
+        for (const std::int64_t c : clipped.mFaceCell[f])
+            if (c >= 0) {
+                faces_of[static_cast<std::size_t>(c)].push_back(static_cast<std::int64_t>(f));
+                num_boundary_faces += clipped.mFaceSkin[f] >= 0;
+            }
+    const auto stage_voronoi = [&](TpOutBlock& rBlock, std::size_t Block) {
+        const auto ring = [&](std::size_t F, bool Reverse) {
+            const auto lo = clipped.mFaceNodes.begin() + clipped.mFaceStart[F];
+            const auto hi = clipped.mFaceNodes.begin() + clipped.mFaceStart[F + 1];
+            if (Reverse)
+                rBlock.mFlat.insert(rBlock.mFlat.end(), std::make_reverse_iterator(hi),
+                                    std::make_reverse_iterator(lo));
+            else
+                rBlock.mFlat.insert(rBlock.mFlat.end(), lo, hi);
+            rBlock.mFaceStart.push_back(static_cast<std::int64_t>(rBlock.mFlat.size()));
+        };
+        if (!rBlock.mIsPolygon) {
+            for (std::size_t c = 0; c < faces_of.size(); ++c) {
+                if (static_cast<std::size_t>(clipped.mCellRegion[c]) != Block)
+                    continue;
+                for (const std::int64_t f : faces_of[c])
+                    ring(static_cast<std::size_t>(f),
+                         clipped.mFaceCell[static_cast<std::size_t>(f)][0] !=
+                             static_cast<std::int64_t>(c));
+                rBlock.mCellStart.push_back(static_cast<std::int64_t>(rBlock.mFaceStart.size()) -
+                                            1);
+                const std::int64_t seed = clipped.mCellSeed[c];
+                rBlock.mVertex.push_back(seed);
+                for (std::int64_t k = ctx.mVertTetStart[static_cast<std::size_t>(seed)];
+                     k < ctx.mVertTetStart[static_cast<std::size_t>(seed) + 1]; ++k) {
+                    const auto t =
+                        static_cast<std::size_t>(ctx.mVertTets[static_cast<std::size_t>(k)]);
+                    if (ctx.mBlockOf[t] != Block)
+                        continue;
+                    rBlock.mMemberRow.push_back(tet_row[t]);
+                    rBlock.mMemberWeight.push_back(tet_volume[t]);
+                }
+                // A part cut off its seed has no tetrahedron of the block at it.
+                if (static_cast<std::int64_t>(rBlock.mMemberRow.size()) ==
+                    rBlock.mMemberStart.back()) {
+                    const auto near = std::find(ctx.mBlockOf.begin(), ctx.mBlockOf.end(), Block);
+                    const auto t = static_cast<std::size_t>(near - ctx.mBlockOf.begin());
+                    rBlock.mMemberRow.push_back(tet_row[t]);
+                    rBlock.mMemberWeight.push_back(tet_volume[t]);
+                }
+                rBlock.mMemberStart.push_back(static_cast<std::int64_t>(rBlock.mMemberRow.size()));
+            }
+            return;
+        }
+        for (std::size_t f = 0; f < clipped.mFaceCell.size(); ++f) {
+            if (clipped.mFaceSkin[f] < 0 ||
+                ctx.mFaceTag[static_cast<std::size_t>(
+                    skin_face[static_cast<std::size_t>(clipped.mFaceSkin[f])])] !=
+                    static_cast<std::int64_t>(Block))
+                continue;
+            const auto [a, b] = clipped.mFaceCell[f];
+            const bool reverse = b >= 0 && clipped.mCellRegion[static_cast<std::size_t>(b)] <
+                                               clipped.mCellRegion[static_cast<std::size_t>(a)];
+            ring(f, reverse);
+            rBlock.mVertex.push_back(clipped.mCellSeed[static_cast<std::size_t>(a)]);
+            for (std::int64_t k = clipped.mSkinStart[f]; k < clipped.mSkinStart[f + 1]; ++k) {
+                const auto g = static_cast<std::size_t>(skin_face[static_cast<std::size_t>(
+                    clipped.mSkinOf[static_cast<std::size_t>(k)])]);
+                rBlock.mMemberRow.push_back(face_tri_row[g]);
+                rBlock.mMemberWeight.push_back(tp_face_area(ctx, g));
+            }
+            rBlock.mMemberStart.push_back(static_cast<std::int64_t>(rBlock.mMemberRow.size()));
+        }
+    };
     {
         std::size_t bi = 0;
         for (const auto cb : rMesh.CellRange()) {
@@ -915,7 +1043,9 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
             TpOutBlock ob;
             ob.mInBlock = bi;
             ob.mIsPolygon = is_tri[bi];
-            for (std::size_t p = 0; p < num_points; ++p) {
+            if (voronoi)
+                stage_voronoi(ob, bi);
+            for (std::size_t p = 0; p < num_points && !voronoi; ++p) {
                 const TpArena& ar = arenas[p / chunk_size];
                 if (!ob.mIsPolygon) {
                     const auto cr = vertex_range(ar.mVertCellEnd, p);
@@ -977,7 +1107,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
 
     // --- points: originals, then edge midpoints, face and tet centroids ------
     const std::size_t n_mid = ctx.mMidEdges.size();
-    const std::size_t num_new = n_mid + nf + nc;
+    const std::size_t num_new = voronoi ? clipped.mNewPoints.size() : n_mid + nf + nc;
     auto sources = [&](std::size_t i, std::int64_t* pOut) -> std::size_t {
         if (i < n_mid) {
             pOut[0] = ctx.mMidEdges[i].first;
@@ -1000,6 +1130,17 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
         const detail::DoubleView av(rA);
         return detail::append_rows(rA, num_points, num_new, ncomp, [&](double* const vals) {
             parallel_for(num_new, [&](std::size_t i) {
+                if (voronoi) {
+                    for (std::size_t k = 0; k < ncomp; ++k) {
+                        double sum = 0.0;
+                        for (std::size_t j = 0; j < 4; ++j)
+                            if (const std::int64_t s = clipped.mSource[i][j]; s >= 0)
+                                sum += clipped.mWeight[i][j] *
+                                       av[static_cast<std::size_t>(s) * ncomp + k];
+                        vals[i * ncomp + k] = sum;
+                    }
+                    return;
+                }
                 std::int64_t src[4];
                 const std::size_t count = sources(i, src);
                 for (std::size_t k = 0; k < ncomp; ++k) {
@@ -1013,7 +1154,14 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     };
 
     Mesh out;
-    out.AssignPoints(extend(rMesh.Points()));
+    if (voronoi)
+        out.AssignPoints(
+            detail::append_rows(rMesh.Points(), num_points, num_new, 3, [&](double* const vals) {
+                for (std::size_t i = 0; i < num_new; ++i)
+                    std::copy_n(clipped.mNewPoints[i].begin(), 3, vals + 3 * i);
+            }));
+    else
+        out.AssignPoints(extend(rMesh.Points()));
     for (TpOutBlock& ob : staged) {
         if (ob.mIsPolygon)
             out.AddPolygonBlock("polygon", ob.mFlat, ob.mFaceStart);
@@ -1099,7 +1247,11 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     res.mMesh = std::move(out);
     res.mNumNewPoints = static_cast<std::int64_t>(num_new);
     res.mNumBoundaryFaces = num_boundary_faces;
-    res.mNumSplitVertices = num_split;
+    res.mNumSplitVertices = voronoi ? clipped.mNumSplit : num_split;
+    res.mNumParts = clipped.mNumParts;
+    res.mNumNonConvex = clipped.mNumNonConvex;
+    res.mNumCollapsedEdges = clipped.mNumCollapsed;
+    res.mMaxTiltDeg = clipped.mMaxTiltDeg;
 
     // Point regions keep their ids; a cell or side region has no counterpart.
     NDArray none =

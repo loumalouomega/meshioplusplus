@@ -22,7 +22,6 @@
 
 // System includes
 #include <algorithm>
-#include <cstdlib>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -38,6 +37,7 @@
 
 // Project includes
 #include "../detail/bcc_octree_tets.hpp"
+#include "../detail/buried_shells.hpp"
 #include "../detail/feature_snap.hpp"
 #include "../detail/isosurface_stuffing.hpp"
 #include "../detail/mesh_from_soup.hpp"
@@ -224,6 +224,20 @@ void octree_mesh_stuffed_lattice(OctreeMeshSetup& rS, const OctreeMeshOptions& r
     if (rR.mNumWarpRefused > 0)
         octree_mesh_warn(rR, std::string(kOctreeMeshPrefix) + std::to_string(rR.mNumWarpRefused) +
                                  " warps were refused to keep the tetrahedra positive");
+    if (rO.mSkinGrading == OctreeMeshSkinGrading::Uniform && (levels > 1 || rO.mKeepOutside)) {
+        const auto flat = stuff_repair_bound(
+            mesh.mPoints, on_interface, mesh.mPinned, mesh.mTets, [&](const Vec3& rP, Vec3& rOut) {
+                ClosestPointHit hit;
+                if (!query_closest_point_within(
+                        rS.mQuery, rP, 0.25 * rS.mFrame.mMinSize * rS.mFrame.mMinSize, hit))
+                    return false;
+                rOut = hit.mPoint;
+                return true;
+            });
+        if (flat[0] > 0)
+            log::debug("{}{} tetrahedra at the skin missed the angle bound, {} there still do",
+                       kOctreeMeshPrefix, flat[0], flat[1]);
+    }
     rOut.mPoints = std::move(mesh.mPoints);
     rOut.mTets = std::move(mesh.mTets);
     rOut.mMaterial = std::move(mesh.mMaterial);
@@ -297,17 +311,10 @@ std::int32_t octree_mesh_material(double W, double Threshold, std::int32_t Level
 }
 
 Vec3 octree_mesh_beside(const OctreeMeshSetup& rS, std::size_t Triangle, double Inward) {
-    const Vec3* corner = &rS.mSkin.mSoup.mCorners[3 * Triangle];
-    const Vec3 &a = corner[0], &b = corner[1], &c = corner[2];
-    const Vec3 centroid = vec3_scale(vec3_add(vec3_add(a, b), c), 1.0 / 3.0);
-    const Vec3 n = vec3_cross(vec3_sub(b, a), vec3_sub(c, a));
-    const double edge =
-        std::min({vec3_norm(vec3_sub(b, a)), vec3_norm(vec3_sub(c, b)), vec3_norm(vec3_sub(a, c))});
-    if (!(vec3_norm(n) > 0.0))
-        return centroid;
-    return vec3_sub(centroid,
-                    vec3_scale(vec3_normalize(n), Inward * rS.mWindingSign *
-                                                      std::max(1e-3 * edge, 1e-9 * rS.mDiagonal)));
+    BuriedShellsSpec spec;
+    spec.mWindingSign = rS.mWindingSign;
+    spec.mDiagonal = rS.mDiagonal;
+    return soup_beside(rS.mSkin.mSoup, Triangle, Inward, spec);
 }
 
 std::vector<std::int32_t> octree_mesh_triangle_shells(const OctreeMeshSetup& rS,
