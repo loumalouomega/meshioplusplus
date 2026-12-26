@@ -9,6 +9,22 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 "Version bumps" section of `AGENTS.md`.
 
 
+## v24.0.0 (unreleased)
+
+A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with isosurface stuffing by default. The rest is the known defects and limits of the mesh generators of v23.0.0 (roadmap 23), and Voronoi polyhedra. Generators change their output only where it missed its target before; the determinism digests of every other case are the same bit for bit.
+
+- **Breaking:** [`remesh_volume`](doc/remesh_volume.md) uses `method="stuffing"` by default, on every binding, both CLIs, the pipeline and the GUI (roadmap 23.14.1). Its angles are bounded and its boundary is manifold where the parts of the surface are further apart than the cells. `method="cut"` gives the mesh of v23 bit for bit; `warp_fraction` belongs to it, and is refused by name without it.
+- **Breaking:** The C++ ABI moves from 51 to 52: `TetToPolyOptions` and the results of `tet_to_poly`, `adapt_surface` and `tetrahedralize` grow. Rebuild C++ consumers. C struct sizes are unchanged ([ABI](doc/abi.md)).
+- **Added:** [`tet_to_poly(dual="voronoi")`](doc/tet_poly.md#voronoi-cells-dual-voronoi) turns a tetrahedral mesh into the Voronoi cells of its vertices, cut at the skin and at the interfaces by exact predicates (roadmap 23.8). Interior faces are flat and orthogonal to the line between their two vertices, the volume is that of the tetrahedra, and the result is conforming. `collapse_edges` removes short edges; `num_parts`, `num_non_convex`, `num_collapsed_edges` and `max_tilt_deg` report on the cells. The median dual stays the default, unchanged. The [design page](doc/voronoi_plan.md) has the method.
+- **Fixed:** `remesh_volume` leaves out a shell that lies inside the solid and bounds nothing, with a warning, as `octree_mesh` does. It used to leave a gap half way to the outer shell (roadmap 23.14.2).
+- **Fixed:** the hexahedra of [`octree_mesh`](doc/octree_mesh.md) between graded, cleaved regions have a positive volume: a cube in a ball had 6 cells without one at `min_size=0.1`. Graded grids with nested shells are tried again on a grid moved by part of a cell before they are refined (roadmap 23.11).
+- **Improved:** hexahedra that stay below a scaled Jacobian of 0.2 on every grid get a last repair: a sheet of hexahedra around the poor ones, and feature points below 0.2 let go. The bunny at `min_size=2` goes from 0.129 to 0.241, a cylinder at 0.027 from -0.002 to 0.248 (roadmap 23.12).
+- **Fixed:** the angle bound of `octree_mesh`'s stuffing holds with `keep_outside=True` and `conformity="cleaving"` under uniform grading: 12 of 480 random meshes missed it, none does now (roadmap 23.13).
+- **Improved:** [`adapt_surface`](doc/adapt_surface.md) takes 28% of the time on the Stanford bunny (14.3 s to 4.0 s, four threads) with the same result. `avoid_intersections=True` refuses an edit whose triangles would cross others, and `num_rejected_by_intersection` counts them (roadmap 23.16).
+- **Improved:** [`isosurface(method="dual")`](doc/isosurface.md) with `gradient` places the crossings from the values and the gradients at both ends of each edge, so the creases and corners of a turned cube are met to rounding (0.017 off before). Vertices of faces that pass through each other are moved until none does; `return_report=True` counts them (roadmap 23.17).
+- **Added:** [`tetrahedralize(resolve_intersections=True)`](doc/tetrahedralize.md) resolves a surface that crosses itself first and reports how far the skin moved. The report counts the flat tetrahedra and those among them that the surface's own triangles force (roadmap 23.15.2, 23.15.3).
+- **Improved:** the native tetrahedra put the mesh back as it was when a triangle cannot be recovered, instead of keeping the points it took. Fans of 100 needles a side take 2 to 4 s instead of 10 to 25 s; fans of several hundred that are not flat still take minutes (roadmap 23.15.1).
+
 ## v23.1.0 (2026-12-26)
 
 - **Breaking:** The minimum supported Python version is raised from 3.10 to 3.11 (`requires-python = ">=3.11"` across the root and add-on/GUI packages), following Python 3.10 end of life (PEP 619). Wheels add `cp315` (and `cp315t` for the base package; `cp314t` for the add-ons).

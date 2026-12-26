@@ -140,7 +140,8 @@ Every verb that prints a report takes `--json`: `info` (with or without `--fast`
 | `diff` | `diff`'s report plus `equal` (the exit-code decision); the Python CLI adds its `sets` section |
 | `convert` | `input`, `output`, `num_points`, `num_cells`, `cell_blocks`, the data names and `num_regions`; for a sequence, `mode`, `num_steps` and `num_files` |
 | `agglomerate` | `cells_in`, `cells_out`, `num_faces_merged` and `num_rejected` |
-| `tet-to-poly` | `cells_in`, `cells_out`, `num_new_points`, `num_boundary_faces` and `num_split_vertices` |
+| `isosurface` | `cells_out`, `num_vertices_pulled` and `num_crossing_faces` |
+| `tet-to-poly` | `cells_in`, `cells_out`, `num_new_points`, `num_boundary_faces`, `num_split_vertices`, `num_parts`, `num_non_convex`, `num_collapsed_edges` and `max_tilt_deg` |
 | `poly-to-tet` | `cells_in`, `cells_out`, `num_exact_tets` and `num_fanned_cells` |
 | `resample` | `method`, `num_steps` and the target `times` |
 | `select` | `num_candidates`, `num_selected`, `num_grown` and `num_components` |
@@ -994,6 +995,7 @@ meshioplusplus isosurface [options] INFILE OUTFILE
 | `--record-parent-ids` | Attach `iso:parent_cell` (the input cell each contour cell was cut from) |
 | `--method tetra\|dual` | `tetra` (default) cuts every cell; `dual` is [dual contouring](/isosurface#dual-contouring-method-dual), one quadrilateral per crossed interior edge, sharp features kept |
 | `--gradient NAME` | `dual` only: a three-component `point_data` gradient to use instead of the computed one |
+| `--json` | Print `cells_out`, `num_vertices_pulled` and `num_crossing_faces` as JSON |
 | `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
 
 Negative isovalues need the `=` form (`--values=-1.5`). A `cell_data` name is rejected: cell data is piecewise constant and has no level set — convert it with `meshioplusplus data to-point` first. Every contour cell is tagged with `iso:value` (Float64) and `iso:index` (Int64, the ordinal — the integer tag `split --by region --tag …` needs).
@@ -1215,7 +1217,7 @@ meshioplusplus agglomerate fine.vtu coarse.vtu --merge-coplanar-faces --min-sphe
 
 ## meshioplusplus tet-to-poly
 
-Convert a tetrahedral mesh into its polyhedral (median) dual: one polyhedron per vertex (see [tetrahedral ⇄ polyhedral](/tet_poly)).
+Convert a tetrahedral mesh into its polyhedral dual, median or Voronoi: one polyhedron per vertex (see [tetrahedral ⇄ polyhedral](/tet_poly)).
 
 ```
 meshioplusplus tet-to-poly [options] INFILE OUTFILE
@@ -1226,7 +1228,9 @@ meshioplusplus tet-to-poly [options] INFILE OUTFILE
 | `--feature-angle DEG` | Boundary triangles whose normals differ by more start a new dual boundary face (default `1`) |
 | `--point-data-to-cell-data` | Also copy each vertex's `point_data` onto its dual cells as `cell_data` |
 | `--record-vertex-ids` | Attach a `dual:vertex` `cell_data` array with each cell's source vertex |
-| `--json` | Print `cells_in`, `cells_out`, `num_new_points`, `num_boundary_faces` and `num_split_vertices` as JSON |
+| `--dual median\|voronoi` | `median` (default) rings the centroids around each edge; `voronoi` cuts the Voronoi cells of the vertices at the skin |
+| `--collapse-edges S` | `voronoi` only: collapse the edges shorter than `S` times the tetrahedra's median edge (default `0`: none) |
+| `--json` | Print the counters as JSON |
 | `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
 
 Each `tetra` block becomes a `polyhedron` block and each `triangle` block a `polygon` block; other blocks are dropped. The input points keep their indices.
@@ -1681,21 +1685,21 @@ meshioplusplus remesh-volume [options] INFILE OUTFILE
 | `--padding-relative R` | Grow the box by this fraction of its diagonal (default `0.1`) |
 | `--max-cells N` | Refuse to generate a root lattice above this many cells |
 | `--max-tets N` | Refuse an output with more tets than this (checked after cutting; unlike `--max-cells`, has no "lifts the limit" value) |
-| `--method cut\|stuffing` | `cut` (default) is the method up to v22.0.0; `stuffing` bounds the dihedral angles and keeps the boundary manifold |
+| `--method cut\|stuffing` | `stuffing` (default) bounds the dihedral angles and keeps the boundary manifold; `cut` was the default before v24.0.0 |
 | `--warp-fraction F` | `cut` only (another value than the default is an error under `stuffing`): fraction of a lattice vertex's shortest incident edge within which it may be warped onto the surface; `0` disables warping (default `0.35`; negatives need the `--warp-fraction=` form) |
 | `--sign pseudonormal\|winding-number` | How lattice vertices are classified inside/outside |
 | `--watertight-check off\|warn\|error` | What to do about a non-watertight input surface (default `warn`) |
 | `--quiet` (`-q`) | Do not print the run summary |
 | `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
 
-The output is a brand-new single-`tetra`-block mesh with new points and new connectivity — there is no point/cell map, and `point_data`/`cell_data`/named regions are dropped (`field_data` passes through); transfer a field with `interpolate`/`conservative-interpolate` afterwards. Under `--method cut`, the default, warping trades a small, measured chance of non-manifold boundary edges (reported as `non-manifold edges` in the summary) for better boundary tets; `--warp-fraction 0` gives an exactly watertight but lower-quality boundary. See [remesh_volume](/remesh_volume) for the two methods measured.
+The output is a brand-new single-`tetra`-block mesh with new points and new connectivity — there is no point/cell map, and `point_data`/`cell_data`/named regions are dropped (`field_data` passes through); transfer a field with `interpolate`/`conservative-interpolate` afterwards. Under `--method cut`, warping trades a small, measured chance of non-manifold boundary edges (reported as `non-manifold edges` in the summary) for better boundary tets; `--warp-fraction 0` gives an exactly watertight but lower-quality boundary. See [remesh_volume](/remesh_volume) for the two methods measured.
 
 **Examples:**
 
 ```sh
 meshioplusplus remesh-volume part.vtu out.vtu --cell-size 0.5
-meshioplusplus remesh-volume part.vtu out.vtu --resolution 64,64,64 --warp-fraction 0.2
-meshioplusplus remesh-volume part.vtu out.vtu --cell-size 0.5 --method stuffing
+meshioplusplus remesh-volume part.vtu out.vtu --resolution 64,64,64 --method cut --warp-fraction 0.2
+meshioplusplus remesh-volume part.vtu out.vtu --cell-size 0.5 --method cut
 meshioplusplus remesh-volume surface.stl out.vtu --cell-size 0.3 --watertight-check error
 ```
 
@@ -1759,6 +1763,7 @@ meshioplusplus adapt-surface [options] INFILE OUTFILE
 | `--material-arrays A,B` | Integer cell-data arrays whose interfaces stay |
 | `--max-iterations N` | Split / collapse / flip / relax cycles (default: 10) |
 | `--no-collapse`, `--no-split`, `--no-swap`, `--no-smooth` | Turn a pass off |
+| `--avoid-intersections` | Refuse an edit whose triangles would pass through others |
 | `--json` | Print the report as JSON |
 
 ```bash
@@ -3823,10 +3828,11 @@ meshioplusplus tetrahedralize INFILE OUTFILE [options]
 | `--backend NAME` | the backend: `auto` (Netgen when built in, else `octree`), `netgen`, `octree`, `native`, or `tetgen` / `gmsh`, the installed programs run as separate processes with the surface kept (`meshioplusplus --version` lists the names this install takes) |
 | `--post-optimize` | `optimize_volume` on each region afterwards, the boundary and the points kept |
 | `--strict-boundary` | fail when the native backend had to add points on the surface, rather than report it |
+| `--resolve-intersections` | mend a surface that crosses itself first, rather than refuse it |
 | `--json` / `-q/--quiet` | the report as JSON / no summary |
 | `-i/--input-format` / `-o/--output-format` | force the input / output format |
 
-The summary gives the tetrahedra, regions and new points, the dihedral angle range, the volume, the backend and whether the boundary is preserved; the JSON report has `num_tetrahedra`, `num_points`, `num_new_points`, `num_regions`, `num_boundary_triangles`, `boundary_preserved`, `hausdorff_to_surface`, `min_dihedral_deg`, `max_dihedral_deg`, `volume`, `backend`, `num_boundary_points_added`, `boundary_subdivided` and `warnings`.
+The summary gives the tetrahedra, regions and new points, the dihedral angle range, the volume, the backend and whether the boundary is preserved; the JSON report has `num_tetrahedra`, `num_points`, `num_new_points`, `num_regions`, `num_boundary_triangles`, `boundary_preserved`, `hausdorff_to_surface`, `min_dihedral_deg`, `max_dihedral_deg`, `volume`, `backend`, `num_boundary_points_added`, `boundary_subdivided`, `surface_changed`, `num_intersections_resolved`, `surface_deviation`, `num_flat_tetrahedra`, `num_forced_flat_tetrahedra` and `warnings`.
 
 ```sh
 meshioplusplus mesh-cad-surface part.cad.json skin.vtu --size 0.1

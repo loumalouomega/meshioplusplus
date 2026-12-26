@@ -1,6 +1,6 @@
 # Tetrahedral ⇄ polyhedral conversion (tet_to_poly / poly_to_tet)
 
-`meshioplusplus.tet_to_poly(mesh)` converts a tetrahedral mesh into a polyhedral one. It builds the **median dual**, the tet-to-poly conversion CFD meshers use: one polyhedron per vertex, typically four to six times fewer cells than tetrahedra, with many more neighbours each. `meshioplusplus.poly_to_tet(mesh)` goes the other way and decomposes a polyhedral (or mixed) mesh into tetrahedra. Both are mesh **operations**, not file formats. They use only standard C++ and run under every mesh backend.
+`meshioplusplus.tet_to_poly(mesh)` converts a tetrahedral mesh into a polyhedral one, one polyhedron per vertex: typically four to six times fewer cells than tetrahedra, with many more neighbours each. It builds the **median dual**, the tet-to-poly conversion CFD meshers use, or with `dual="voronoi"` the [Voronoi cells](#voronoi-cells-dual-voronoi) of the vertices, whose interior faces are flat and orthogonal to the line between their two cells' vertices. `meshioplusplus.poly_to_tet(mesh)` goes the other way and decomposes a polyhedral (or mixed) mesh into tetrahedra. Both are mesh **operations**, not file formats. They use only standard C++ and run under every mesh backend.
 
 ![The polyhedral dual of a tetrahedral ball, cut away and shrunk, coloured by the number of faces per cell](/images/tet_to_poly.png)
 
@@ -45,6 +45,25 @@ A dual cell is built per **(vertex, `tetra` block, face-connected component of t
 - **`record_vertex_ids=True`** attaches an Int64 `dual:vertex` `cell_data` array holding each output cell's source vertex. The report's `vertex_map` holds the same information as one flat array over the output cells.
 - **Regions.** Point regions survive, since points are not renumbered. Cell and side regions are kept as empty groups with a warning, because a dual cell belongs to a vertex, not to a tetrahedron.
 
+### Voronoi cells: `dual="voronoi"` {#voronoi-cells-dual-voronoi}
+
+A ring of centroids is not planar in general, and the face between two cells of the median dual is not orthogonal to the line between their centres. A two-point flux is consistent only when it is. `dual="voronoi"` gives each vertex its Voronoi cell instead, cut at the boundary of its `tetra` block:
+
+```python
+poly, report = mp.tet_to_poly(tets, dual="voronoi", return_report=True)
+report["num_parts"], report["num_non_convex"], report["max_tilt_deg"]
+```
+
+- **The vertices are the seeds and the boundary is the skin.** The tetrahedra need not be Delaunay: only their vertices and their boundary count.
+- **Every decision is exact.** A Voronoi vertex is a circumcentre, not an input point, so the sides of the skin's triangles are found by expansion arithmetic, and ties are broken the way [`delaunay_3d`](/hull#delaunay-3d) breaks them. Each point is made once, from what defines it, so the cells conform without a tolerance. The cells of two blocks meet on their interface.
+- **A cell the skin cuts in several parts** becomes one cell per part (`num_parts` counts the extra ones).
+- **Cells inside are convex.** At a concave part of the skin one need not be; `num_non_convex` counts them.
+- **Volume and orthogonality.** The cells' volume is the tetrahedra's to rounding, and every interior face is orthogonal to its vertices' line to rounding (`max_tilt_deg`).
+- **Short edges** are the weakness of Voronoi cells: two tetrahedra with nearly the same circumsphere give an edge of nearly no length. `collapse_edges=0.05` collapses the edges shorter than 5% of the tetrahedra's median edge, where that turns no face or cell over. That tilts the faces around them: `num_collapsed_edges` and `max_tilt_deg` say how many and how far.
+- `feature_angle` fuses the boundary faces as in the median dual. A face fused over a slightly curved skin is not flat, so on such a skin the volume is exact with `feature_angle=0` only. The data, the regions and the blocks follow the same rules.
+
+The method and what it was compared with are in the [design page](/voronoi_plan).
+
 ### What it refuses
 
 A volume block that is not linear `tetra` raises `ValueError` naming the type. For `tetra10`, linearize with [`convert_cells`](/convert_cells) first. For hexahedra, wedges, pyramids or existing polyhedra, decompose with `poly_to_tet` first. It also refuses a mesh with no tetrahedra, with points that are not 3D, or with a face shared by three or more tetrahedra (non-manifold).
@@ -72,7 +91,7 @@ Neither operation has a pure-numpy fallback. Both depend on winding and orientat
 
 | Surface | `tet_to_poly` | `poly_to_tet` |
 | --- | --- | --- |
-| CLI | `meshioplusplus tet-to-poly IN OUT [--feature-angle DEG] [--point-data-to-cell-data] [--record-vertex-ids] [--json]` | `meshioplusplus poly-to-tet IN OUT [--record-parent-ids] [--json]` |
+| CLI | `meshioplusplus tet-to-poly IN OUT [--feature-angle DEG] [--point-data-to-cell-data] [--record-vertex-ids] [--dual median\|voronoi] [--collapse-edges S] [--json]` | `meshioplusplus poly-to-tet IN OUT [--record-parent-ids] [--json]` |
 | [Pipeline](/pipeline) | `TetToPoly` | `PolyToTet` |
 | [C API](/c_api) | `mio_tet_to_poly` (`mio_tet_to_poly_opts`) | `mio_poly_to_tet` |
 | [Fortran](/fortran) | `m%tet_to_poly(...)` | `m%poly_to_tet(...)` |

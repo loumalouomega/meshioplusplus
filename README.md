@@ -595,6 +595,7 @@ coarse, report = meshioplusplus.agglomerate(
 
 ```python
 poly, report = meshioplusplus.tet_to_poly(tets, return_report=True)
+poly = meshioplusplus.tet_to_poly(tets, dual="voronoi")  # flat faces, orthogonal to the cells' lines
 tets_again = meshioplusplus.poly_to_tet(poly)  # valid and volume-conserving, not the original
 ```
 
@@ -916,11 +917,11 @@ out = meshioplusplus.remesh(mesh, num_clusters=5000, metric="anisotropic", max_a
 ```python
 out = meshioplusplus.remesh_volume(mesh, cell_size=0.5)
 out = meshioplusplus.remesh_volume(mesh, resolution=(64, 64, 64))
-out, report = meshioplusplus.remesh_volume(mesh, cell_size=0.5, method="stuffing", return_report=True)
+out, report = meshioplusplus.remesh_volume(mesh, cell_size=0.5, return_report=True)
 print(report["num_tets"], report["min_dihedral"], report["max_dihedral"])
 ```
 
-The default, `method="cut"`, warps the lattice and cuts it; its worst angles are not bounded and some boundary edges can be non-manifold (`num_non_manifold_edges`). With `method="stuffing"` every dihedral angle lies between 10.7 and 164.8 degrees, whatever the shape, and the boundary is manifold wherever no two parts of the surface are closer than the cells. Implemented from the published description of Labelle and Shewchuk's isosurface stuffing (SIGGRAPH 2007) only.
+Every dihedral angle lies between 10.7 and 164.8 degrees, whatever the shape, and the boundary is manifold wherever no two parts of the surface are closer than the cells. `method="cut"`, the default until v24.0.0, warps the lattice and cuts it: its worst angles are not bounded and some boundary edges can be non-manifold (`num_non_manifold_edges`). Implemented from the published description of Labelle and Shewchuk's isosurface stuffing (SIGGRAPH 2007) only.
 
 #### Volume meshes on an octree (graded tetrahedra fitted to a skin)
 

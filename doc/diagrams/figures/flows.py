@@ -1183,14 +1183,7 @@ def roadmap_map():
         (
             "§23 mesh generation",
             [
-                ("Voronoi polyhedra", "L"),
-                ("graded cleaved hexahedra", "M"),
-                ("hexahedra on hard shapes", "L"),
-                ("angle bound, both sides", "M"),
-                ("remesh_volume default", "S"),
                 ("native tetrahedra limits", "L"),
-                ("adapt_surface speed", "M"),
-                ("dual contouring creases", "M"),
             ],
             [],
         ),
