@@ -32,6 +32,7 @@ import meshioplusplus as mio
 
 from .commands_assembly import AssemblyCommands
 from .commands_design import DesignCommands
+from .commands_fluid import FluidCommands
 from .commands_layers import LayerCommands
 from .commands_review import ReviewCommands
 from .commands_sketch import SketchCommands
@@ -256,7 +257,12 @@ def _revalidate_view(doc) -> None:
 
 
 class Session(
-    LayerCommands, ReviewCommands, SketchCommands, DesignCommands, AssemblyCommands
+    LayerCommands,
+    ReviewCommands,
+    SketchCommands,
+    DesignCommands,
+    AssemblyCommands,
+    FluidCommands,
 ):
     """Documents plus the namespace their commands run in.
 

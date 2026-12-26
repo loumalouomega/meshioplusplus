@@ -47,6 +47,11 @@ def section(layout, title, *, toggle=None):
 # Each entry shares its action with command search and quick access.
 TOOLS = {
     "Geometry": {
+        "fluid passage": (
+            "frame",
+            "extract_button",
+            "Find openings, name the ports, then extract the passage.",
+        ),
         "mates and motion": (
             "frame",
             "define_button",
