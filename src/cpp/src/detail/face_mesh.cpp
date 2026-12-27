@@ -561,7 +561,7 @@ std::vector<std::size_t> fm_block_offsets(std::size_t NumSlots, TIs&& rIs) {
         [&](std::size_t b) {
             for (std::size_t s = b * kFmSlotBlock, e = std::min(NumSlots, s + kFmSlotBlock); s < e;
                  ++s)
-                at[b] += rIs(s) ? 1 : 0;
+                at[b] += rIs(s) ? 1u : 0u;
         },
         1);
     std::size_t sum = 0;
