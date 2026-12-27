@@ -179,7 +179,13 @@ jobs:
           # The core DLL already ships inside the wheel (meshioplusplus/lib); delvewheel
           # must not look for it elsewhere, only bundle the runtime DLLs.
           CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: "delvewheel repair --no-dll meshioplusplus_core_meshio.dll -w {dest_dir} {wheel}"
-          CIBW_TEST_REQUIRES: "pytest h5py netCDF4"
+          CIBW_TEST_REQUIRES: "pytest"
+          # h5py and netCDF4 do not publish Python 3.15 wheels yet, so installing
+          # them unconditionally fails trying to build h5py from source in the
+          # wheel test venvs. Keep testing them on Python < 3.15; wheel_base_smoke.py
+          # already skips the interop checks when either module is absent.
+          CIBW_BEFORE_TEST: >-
+            python -c "import subprocess, sys; sys.version_info < (3, 15) and subprocess.check_call([sys.executable, '-m', 'pip', 'install', 'h5py', 'netCDF4'])"
           # The gid round trip proves the vendored static zlib actually reached
           # this wheel's compiled _core, not just that CMake configured it.
           CIBW_TEST_COMMAND: >-
@@ -744,8 +750,14 @@ jobs:
           tag="cp$(python -c 'import sys; print(f"{sys.version_info.major}{sys.version_info.minor}")')"
           whl="$(ls wheelhouse/meshioplusplus-*-${tag}-*manylinux*x86_64.whl | head -n 1)"
           python -m pip install --upgrade pip
-          python -m pip install "${whl}[all]"
-          python -m pip install vtk || true
+          if python -c 'import sys; raise SystemExit(0 if sys.version_info < (3, 15) else 1)'; then
+            python -m pip install "${whl}[all]"
+            python -m pip install vtk || true
+          else
+            # h5py and netCDF4 do not ship cp315 wheels yet; still verify the
+            # wheel itself and inline-XML XDMF under STRICT_CORE.
+            python -m pip install "${whl}"
+          fi
           python tests/wheel_ubuntu_smoke.py
 
   publish:
