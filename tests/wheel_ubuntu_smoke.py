@@ -56,7 +56,13 @@ def main() -> None:
     hmf_path = os.path.join(tmp, "tri.hmf")
     mp.write(hmf_path, tri)
 
-    preloads = [("alone", "pass"), ("h5py", "import h5py")]
+    preloads = [("alone", "pass")]
+    try:
+        import h5py  # noqa: F401
+    except ImportError:
+        pass
+    else:
+        preloads.append(("h5py", "import h5py"))
     try:
         import vtk  # noqa: F401
     except ImportError:

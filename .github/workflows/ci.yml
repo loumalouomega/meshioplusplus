@@ -2573,8 +2573,8 @@ jobs:
       # measures on master and release tags, and the occt job is where those
       # suites run without instrumentation.
       - name: Build instrumented _core and run the Python tests
-        # pytest under --cov took 167 minutes on a pull request (plus an 8-minute build).
-        timeout-minutes: 210
+        # pytest under --cov exceeded 210 minutes (at ~71%) on v23.1.0; keep headroom below GitHub's 360-minute job limit.
+        timeout-minutes: 300
         if: steps.lfs.outputs.available != 'false'
         env:
           CMAKE_ARGS: >-
