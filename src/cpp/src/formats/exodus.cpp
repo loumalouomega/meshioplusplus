@@ -32,13 +32,17 @@
 #include <limits>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 // Project includes
+#include "../detail/block_sink.hpp"
 #include "../detail/library_lock.hpp"
 #include "../detail/merge_by_global_id.hpp"
 #include "../detail/nemesis_name.hpp"
@@ -444,7 +448,8 @@ std::vector<ExodusAssembly> exo_resolve_assemblies(const std::vector<ExoRawAssem
  * with no such region gets an empty name, which is exactly what SEACAS itself
  * writes when it has none.
  */
-std::vector<std::string> exo_block_names_from_regions(const Mesh& rMesh,
+template <class M>
+std::vector<std::string> exo_block_names_from_regions(const M& rMesh,
                                                       const std::vector<std::string>& rSkip = {}) {
     std::vector<std::string> names(rMesh.NumCellBlocks());
     if (rMesh.NumRegions() == 0)
@@ -1417,7 +1422,8 @@ struct ExoWriteSet {
     std::vector<long long> mSides;
 };
 
-std::vector<ExoWriteSet> exo_write_sets(const Mesh& rMesh, RegionKind Kind,
+template <class M>
+std::vector<ExoWriteSet> exo_write_sets(const M& rMesh, RegionKind Kind,
                                         const std::vector<std::string>& rSkip = {}) {
     std::vector<const Region*> regions;
     std::unordered_set<std::int64_t> ids;
@@ -1528,7 +1534,8 @@ bool exo_integer(DType Dt) {
     return Dt != DType::Float32 && Dt != DType::Float64;
 }
 
-void exo_write_number_map(int Ncid, const Mesh& rMesh, int NodeDim, int ElemDim) {
+template <class M>
+void exo_write_number_map(int Ncid, const M& rMesh, int NodeDim, int ElemDim) {
     const auto put = [&](const char* pVar, int Dim, const std::vector<std::int64_t>& rIds) {
         bool fits = true;
         for (const std::int64_t v : rIds)
@@ -1576,7 +1583,8 @@ void exo_write_number_map(int Ncid, const Mesh& rMesh, int NodeDim, int ElemDim)
 /// the blocks and sets; a name that is not one is dropped with a warning, and an
 /// assembly left empty is not written (Exodus refuses one). Twin of
 /// `_write_assemblies`.
-void exo_put_assemblies(int Ncid, const Mesh& rMesh, const std::vector<ExoWriteSet>& rNodeSets,
+template <class M>
+void exo_put_assemblies(int Ncid, const M& rMesh, const std::vector<ExoWriteSet>& rNodeSets,
                         const std::vector<ExoWriteSet>& rSideSets,
                         const std::vector<ExodusAssembly>& rAssemblies) {
     const std::vector<std::string> blocks =
@@ -1670,8 +1678,69 @@ void exo_write_records(int Ncid, int LineDim, int FourDim, int StringDim, std::s
     }
 }
 
-void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, bool DoubleTime,
-                    const ExodusInfo* pInfo = nullptr) {
+/// `(n, dim)` points as Exodus's `(dim, n)`.
+NDArray exo_transposed_points(const NDArray& rPoints, std::size_t N, std::size_t Dim) {
+    NDArray t(rPoints.Dtype(), {Dim, N});
+    for (std::size_t c = 0; c < Dim; ++c)
+        for (std::size_t i = 0; i < N; ++i) {
+            if (t.Dtype() == DType::Float32)
+                t.As<float>()[c * N + i] = rPoints.As<float>()[i * Dim + c];
+            else
+                t.As<double>()[c * N + i] = rPoints.As<double>()[i * Dim + c];
+        }
+    return t;
+}
+
+/// Cells as Exodus stores them: 1-based, in SEACAS's node order.
+NDArray exo_file_conn(const std::string& rType, const NDArray& rConn) {
+    NDArray shifted(rConn.Dtype(), rConn.Shape());
+    const detail::NodeOrder* order = detail::node_order("exodus", rType);
+    const std::vector<int>* perm =
+        order && order->mFromMeshio.size() == detail::cols(rConn) ? &order->mFromMeshio : nullptr;
+    const std::size_t ncols = detail::cols(rConn);
+    // Exodus is 1-based, in SEACAS's node order; the dtype switch taken once.
+    const std::size_t nconn = rConn.Size();
+    if (nconn > 0) {
+        const detail::Int64View cv(rConn);
+        auto src = [&](std::size_t i) {
+            return perm ? (i / ncols) * ncols + static_cast<std::size_t>((*perm)[i % ncols]) : i;
+        };
+        switch (shifted.Dtype()) {
+            case DType::Int32: {
+                std::int32_t* p = shifted.As<std::int32_t>();
+                parallel_for_bw(nconn, [&](std::size_t i) {
+                    p[i] = static_cast<std::int32_t>(cv[src(i)] + 1);
+                });
+                break;
+            }
+            case DType::Int64: {
+                std::int64_t* p = shifted.As<std::int64_t>();
+                parallel_for_bw(nconn, [&](std::size_t i) { p[i] = cv[src(i)] + 1; });
+                break;
+            }
+            default:
+                throw WriteError("Exodus: unexpected connectivity dtype");
+        }
+    }
+    return shifted;
+}
+
+/// The variables a declared mesh's rows go to, once `exo_write_file` has defined
+/// everything and written the rest.
+struct ExoStreamVars {
+    int mNcid = -1;  ///< left open
+    int mCoord = -1;
+    std::vector<int> mConnect;               ///< by block
+    std::vector<int> mNodal;                 ///< by point data array
+    std::vector<std::vector<int>> mElement;  ///< by cell data array, then block
+};
+
+/// The file of a mesh, or, with `pStream`, that of the shell of one
+/// (`detail/block_sink.hpp`): the variables whose values are still to come are
+/// defined and left empty.
+template <class M>
+void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, bool DoubleTime,
+                    const ExodusInfo* pInfo = nullptr, ExoStreamVars* pStream = nullptr) {
     // Validate memberships and ids before creating or truncating the destination.
     const std::vector<std::string> assembly_paths =
         pInfo ? exo_assembly_paths(pInfo->mAssemblies) : std::vector<std::string>{};
@@ -1685,8 +1754,19 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
     check(nc_create(rPath.c_str(), NC_CLOBBER | NC_NETCDF4, &ncid), "create", true);
     struct Closer {
         int mId;
-        ~Closer() { nc_close(mId); }
+        ~Closer() {
+            if (mId >= 0)
+                nc_close(mId);
+        }
     } closer{ncid};
+    // Whether an array has values. One that has not is defined without a fill:
+    // the rows come later, and every one of them.
+    const auto has_values = [&](const NDArray& rArray, int Var) {
+        if (!detail::is_declared_only(rArray))
+            return true;
+        check(nc_def_var_fill(ncid, Var, NC_NOFILL, nullptr), "nofill", true);
+        return false;
+    };
 
     const NDArray& points = rMesh.Points();
     const std::size_t npts = rMesh.NumPoints();
@@ -1775,16 +1855,13 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
         int var;
         check(nc_def_var(ncid, "coord", nc_type_of(points.Dtype()), 2, dims, &var), "def coord",
               true);
-        NDArray t(points.Dtype(), {pdim, npts});
-        for (std::size_t c = 0; c < pdim; ++c)
-            for (std::size_t i = 0; i < npts; ++i) {
-                if (t.Dtype() == DType::Float32)
-                    t.As<float>()[c * npts + i] = points.As<float>()[i * pdim + c];
-                else
-                    t.As<double>()[c * npts + i] = points.As<double>()[i * pdim + c];
-            }
-        if (t.Size() > 0)
-            check(nc_put_var(ncid, var, t.Data()), "coord", true);
+        if (has_values(points, var)) {
+            const NDArray t = exo_transposed_points(points, npts, pdim);
+            if (t.Size() > 0)
+                check(nc_put_var(ncid, var, t.Data()), "coord", true);
+        } else {
+            pStream->mCoord = var;
+        }
     }
 
     // node_num_map / elem_num_map from the global ids of doc/ghosts.md.
@@ -1920,39 +1997,13 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
               "def connect", true);
         check(nc_put_att_text(ncid, var, "elem_type", it->second.size(), it->second.c_str()),
               "elem_type", true);
-        NDArray shifted(conn.Dtype(), conn.Shape());
-        const detail::NodeOrder* order = detail::node_order("exodus", cb.Type());
-        const std::vector<int>* perm = order && order->mFromMeshio.size() == detail::cols(conn)
-                                           ? &order->mFromMeshio
-                                           : nullptr;
-        const std::size_t ncols = detail::cols(conn);
-        // Exodus is 1-based, in SEACAS's node order; the dtype switch taken once.
-        const std::size_t nconn = conn.Size();
-        if (nconn > 0) {
-            const detail::Int64View cv(conn);
-            auto src = [&](std::size_t i) {
-                return perm ? (i / ncols) * ncols + static_cast<std::size_t>((*perm)[i % ncols])
-                            : i;
-            };
-            switch (shifted.Dtype()) {
-                case DType::Int32: {
-                    std::int32_t* p = shifted.As<std::int32_t>();
-                    parallel_for_bw(nconn, [&](std::size_t i) {
-                        p[i] = static_cast<std::int32_t>(cv[src(i)] + 1);
-                    });
-                    break;
-                }
-                case DType::Int64: {
-                    std::int64_t* p = shifted.As<std::int64_t>();
-                    parallel_for_bw(nconn, [&](std::size_t i) { p[i] = cv[src(i)] + 1; });
-                    break;
-                }
-                default:
-                    throw WriteError("Exodus: unexpected connectivity dtype");
-            }
+        if (has_values(conn, var)) {
+            const NDArray shifted = exo_file_conn(cb.Type(), conn);
+            if (shifted.Size() > 0)
+                check(nc_put_var(ncid, var, shifted.Data()), "connect", true);
+        } else {
+            pStream->mConnect.push_back(var);
         }
-        if (shifted.Size() > 0)
-            check(nc_put_var(ncid, var, shifted.Data()), "connect", true);
     }
 
     if (!face_blocks.empty()) {
@@ -2148,9 +2199,13 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
                     countv.push_back(1);
                     for (std::size_t s : data.Shape())
                         countv.push_back(s);
-                    if (data.Size() > 0)
+                    if (detail::is_declared_only(data)) {
+                        pStream->mElement.resize(j + 1);
+                        pStream->mElement[j].push_back(var);
+                    } else if (data.Size() > 0) {
                         check(nc_put_vara(ncid, var, startv.data(), countv.data(), data.Data()),
                               "vals_elem_var", true);
+                    }
                 }
             }
         }
@@ -2198,7 +2253,9 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
             countv.push_back(1);
             for (std::size_t s : data.Shape())
                 countv.push_back(s);
-            if (data.Size() > 0)
+            if (detail::is_declared_only(data))
+                pStream->mNodal.push_back(var);
+            else if (data.Size() > 0)
                 check(nc_put_vara(ncid, var, startv.data(), countv.data(), data.Data()),
                       "vals_nod_var", true);
             ++k;
@@ -2328,7 +2385,84 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
             }
         }
     }
+    if (pStream) {
+        pStream->mNcid = ncid;
+        closer.mId = -1;
+    }
 }
+
+/// `BlockWriter`'s Exodus: everything but the values is written from the header,
+/// then each slice goes to its place in its variable.
+class ExodusBlockSink final : public detail::BlockSink {
+public:
+    using Kind = detail::BlockSlot::Kind;
+
+    ExodusBlockSink(std::string Path, const detail::BlockShell& rShell)
+        : mPath(std::move(Path)), mrShell(rShell) {
+        const auto refuse = [](const std::string& rName, const char* pAs) {
+            throw WriteError("Exodus: '" + rName + "' is stored as " + pAs +
+                             ", which cannot be written in slices");
+        };
+        if (rShell.HasPointData(detail::kGlobalNodeId))
+            refuse(detail::kGlobalNodeId, "the node number map");
+        if (rShell.HasCellData(detail::kGlobalCellId))
+            refuse(detail::kGlobalCellId, "the element number map");
+        for (const std::string& r_name : rShell.CellDataNames())
+            if (r_name.starts_with(kExodusAttributePrefix))
+                refuse(r_name, "an element attribute");
+        const detail::LibraryLock lock;
+        exo_write_file(mPath, rShell, true, false, nullptr, &mVars);
+    }
+
+    void Begin(const detail::BlockSlot&) override { mRow = 0; }
+
+    void Write(const detail::BlockSlot& rSlot, const NDArray& rRows) override {
+        const detail::LibraryLock lock;
+        const std::size_t n = rRows.Shape()[0];
+        if (rSlot.mKind == Kind::Points) {
+            const std::size_t dim = mrShell.PointDim();
+            const NDArray t = exo_transposed_points(rRows, n, dim);
+            const std::size_t start[2] = {0, mRow}, count[2] = {dim, n};
+            check(nc_put_vara(mVars.mNcid, mVars.mCoord, start, count, t.Data()), "coord", true);
+        } else if (rSlot.mKind == Kind::Cells) {
+            const NDArray conn = exo_file_conn(mrShell.Cells(rSlot.mBlock).Type(), rRows);
+            const std::size_t start[2] = {mRow, 0}, count[2] = {n, rRows.Shape()[1]};
+            check(nc_put_vara(mVars.mNcid, mVars.mConnect[rSlot.mBlock], start, count, conn.Data()),
+                  "connect", true);
+        } else {
+            const int var = rSlot.mKind == Kind::PointData
+                                ? mVars.mNodal[rSlot.mArray]
+                                : mVars.mElement[rSlot.mArray][rSlot.mBlock];
+            std::vector<std::size_t> start(rRows.Shape().size() + 1, 0), count{1};
+            start[1] = mRow;
+            count.insert(count.end(), rRows.Shape().begin(), rRows.Shape().end());
+            check(nc_put_vara(mVars.mNcid, var, start.data(), count.data(), rRows.Data()),
+                  "variable", true);
+        }
+        mRow += n;
+    }
+
+    void Finish() override {
+        const detail::LibraryLock lock;
+        check(nc_close(std::exchange(mVars.mNcid, -1)), "close", true);
+    }
+
+    void Abandon() noexcept override {
+        {
+            const detail::LibraryLock lock;
+            if (mVars.mNcid >= 0)
+                nc_close(std::exchange(mVars.mNcid, -1));
+        }
+        std::error_code ignored;
+        std::filesystem::remove(mPath, ignored);
+    }
+
+private:
+    std::string mPath;
+    const detail::BlockShell& mrShell;
+    ExoStreamVars mVars;
+    std::size_t mRow = 0;  ///< rows of the slot already written
+};
 
 struct ExoSeriesField {
     std::string mName;
@@ -2372,6 +2506,11 @@ std::vector<ExoSeriesField> exo_series_fields(const Mesh& rMesh) {
 }
 
 }  // namespace
+
+std::unique_ptr<detail::BlockSink> detail::make_exodus_block_sink(const std::string& rPath,
+                                                                  const BlockShell& rShell) {
+    return std::make_unique<ExodusBlockSink>(rPath, rShell);
+}
 
 void write_exodus(const std::string& rPath, const Mesh& rMesh) {
     detail::LibraryLock lock;

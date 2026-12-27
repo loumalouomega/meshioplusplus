@@ -148,7 +148,8 @@ inline std::string decode_utf8_slice(const NDArray& rBytes, std::size_t Begin, s
 }
 
 /// Returns true if `field_data[rName]` is encoded as a scalar UTF-8 string.
-inline bool is_field_string(const Mesh& rMesh, const std::string& rName) {
+template <class M>
+bool is_field_string(const M& rMesh, const std::string& rName) {
     const std::string off_key = string_offsets_key(rName);
     if (!rMesh.HasFieldData(rName) || !rMesh.HasFieldData(off_key))
         return false;
@@ -166,7 +167,8 @@ inline bool is_field_string_list(const Mesh& rMesh, const std::string& rName) {
 }
 
 /// Read a scalar UTF-8 string from `field_data[rName]`, or `std::nullopt`.
-inline std::optional<std::string> get_field_string(const Mesh& rMesh, const std::string& rName) {
+template <class M>
+std::optional<std::string> get_field_string(const M& rMesh, const std::string& rName) {
     if (!is_field_string(rMesh, rName))
         return std::nullopt;
     const NDArray& bytes = rMesh.FieldData(rName);

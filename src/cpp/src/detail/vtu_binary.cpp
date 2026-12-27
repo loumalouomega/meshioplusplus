@@ -828,7 +828,7 @@ namespace {
 /// Raw bytes generated and encoded per batch by the streaming encoders: a
 /// whole number of 32 KiB compression blocks, so batch and block boundaries
 /// agree, and a constant, so the work split never depends on the thread count.
-constexpr std::size_t kVtubBlock = 32768;
+constexpr std::size_t kVtubBlock = kVtuBlockBytes;
 constexpr std::size_t kVtubBatch = 256 * kVtubBlock;
 
 // base64 text written to a stream in pieces: the bytes `Put` in any number of
@@ -885,40 +885,52 @@ private:
 void vtub_compress_stream(std::size_t nbytes, VtkCodec Codec, std::size_t Hsz, const VtuFill& rFill,
                           std::vector<unsigned char>& rHeader, std::vector<unsigned char>& rOut) {
     vtk_codec_require_write(Codec);
-    const std::size_t num_blocks = (nbytes + kVtubBlock - 1) / kVtubBlock;
-    const std::size_t last_block_size =
-        num_blocks ? nbytes - (num_blocks - 1) * kVtubBlock : kVtubBlock;
     std::vector<std::size_t> sizes;
-    sizes.reserve(num_blocks);
+    sizes.reserve((nbytes + kVtubBlock - 1) / kVtubBlock);
     std::vector<unsigned char> raw(std::min(nbytes, kVtubBatch));
-    std::vector<std::vector<unsigned char>> blocks(kVtubBatch / kVtubBlock);
     for (std::size_t lo = 0; lo < nbytes; lo += kVtubBatch) {
         const std::size_t n = std::min(kVtubBatch, nbytes - lo);
         rFill(lo, n, raw.data());
-        const std::size_t nb = (n + kVtubBlock - 1) / kVtubBlock;
-        parallel_for(
-            nb,
-            [&](std::size_t b) {
-                const std::size_t off = b * kVtubBlock;
-                blocks[b] = vtk_codec_compress_block(Codec, raw.data() + off,
-                                                     std::min(kVtubBlock, n - off));
-            },
-            /*grain=*/1);  // each block is 32 KB of deflate work
-        for (std::size_t b = 0; b < nb; ++b) {
-            rOut.insert(rOut.end(), blocks[b].begin(), blocks[b].end());
-            sizes.push_back(blocks[b].size());
-            std::vector<unsigned char>().swap(blocks[b]);
-        }
+        vtu_compress_blocks(raw.data(), n, Codec, sizes, rOut);
     }
-    rHeader.reserve((3 + num_blocks) * Hsz);
-    vtub_put(rHeader, num_blocks, Hsz);
-    vtub_put(rHeader, kVtubBlock, Hsz);
-    vtub_put(rHeader, last_block_size, Hsz);
-    for (const std::size_t sz : sizes)
-        vtub_put(rHeader, sz, Hsz);
+    vtu_put_blocks_header(nbytes, sizes, Hsz, rHeader);
 }
 
 }  // namespace
+
+void vtu_compress_blocks(const unsigned char* pData, std::size_t N, VtkCodec Codec,
+                         std::vector<std::size_t>& rSizes, std::vector<unsigned char>& rOut) {
+    const std::size_t nb = (N + kVtuBlockBytes - 1) / kVtuBlockBytes;
+    std::vector<std::vector<unsigned char>> blocks(nb);
+    parallel_for(
+        nb,
+        [&](std::size_t b) {
+            const std::size_t off = b * kVtuBlockBytes;
+            blocks[b] =
+                vtk_codec_compress_block(Codec, pData + off, std::min(kVtuBlockBytes, N - off));
+        },
+        /*grain=*/1);  // each block is 32 KB of deflate work
+    for (std::vector<unsigned char>& r_block : blocks) {
+        rOut.insert(rOut.end(), r_block.begin(), r_block.end());
+        rSizes.push_back(r_block.size());
+        std::vector<unsigned char>().swap(r_block);
+    }
+}
+
+void vtu_put_blocks_header(std::size_t nbytes, const std::vector<std::size_t>& rSizes,
+                           std::size_t hsz, std::vector<unsigned char>& rOut) {
+    const std::size_t nb = rSizes.size();
+    rOut.reserve(rOut.size() + (3 + nb) * hsz);
+    vtub_put(rOut, nb, hsz);
+    vtub_put(rOut, kVtuBlockBytes, hsz);
+    vtub_put(rOut, nb ? nbytes - (nb - 1) * kVtuBlockBytes : kVtuBlockBytes, hsz);
+    for (const std::size_t sz : rSizes)
+        vtub_put(rOut, sz, hsz);
+}
+
+void vtu_put_size_header(std::size_t nbytes, std::size_t hsz, std::vector<unsigned char>& rOut) {
+    vtub_put(rOut, nbytes, hsz);
+}
 
 void vtu_write_binary_stream(std::ostream& rOs, std::size_t nbytes, VtkCodec codec, std::size_t hsz,
                              const VtuFill& rFill) {

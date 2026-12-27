@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use meshioplusplus::{
     convert, format_readable, format_writable, ops, read, read_ex, sniff_format, sys, version,
-    version_at_least, write_ex, Mesh, ReadMetadata, ReadOptions, SurfaceQuery, WriteOptions,
-    XdmfSeriesWriter,
+    version_at_least, write_ex, BlockWriterBuilder, Mesh, ReadMetadata, ReadOptions, SurfaceQuery,
+    WriteOptions, XdmfSeriesWriter,
 };
 
 fn tmp_path(name: &str) -> PathBuf {
@@ -171,8 +171,7 @@ fn core_operations_and_surface_query() {
     let pieces = ops::partition(&g, 2, None).unwrap();
     assert_eq!(pieces.len(), 2);
 
-    let (clipped, _crep) =
-        ops::clip(&surf, [0.5, 0.0, 0.0], [1.0, 0.0, 0.0], true, false).unwrap();
+    let (clipped, _crep) = ops::clip(&surf, [0.5, 0.0, 0.0], [1.0, 0.0, 0.0], true, false).unwrap();
     assert!(clipped.num_points() > 0);
 
     let sliced = ops::slice(&g, [0.5, 0.0, 0.0], [1.0, 0.0, 0.0], false).unwrap();
@@ -240,6 +239,46 @@ fn xdmf_series_writer() {
 }
 
 #[test]
+fn block_writer_writes_slices() {
+    let path = tmp_path("sliced.vtu");
+    let declare = || {
+        BlockWriterBuilder::new::<f64>(&path, None, 4, 3)
+            .unwrap()
+            .cell_block::<i64>("tetra", 1)
+            .unwrap()
+            .point_data::<f64>("temp", &[])
+            .unwrap()
+            .cell_data::<f64>("mat", &[])
+            .unwrap()
+            .open()
+            .unwrap()
+    };
+    let mesh = make_tet_mesh();
+    let xyz = mesh.points_f64().unwrap().to_vec();
+    let mut w = declare();
+    w.write_points(&xyz[..3]).unwrap();
+    assert!(w.write_points(&xyz[3..5]).is_err()); // not whole rows
+    assert!(w.write_points(&[0f32; 3]).is_err()); // not the declared dtype
+    let err = w.write_cells(0, &[0i64, 1, 2, 3]).unwrap_err();
+    assert!(err.message.contains("the points come next"), "{err}");
+    w.write_points(&xyz[3..]).unwrap();
+    w.write_cells(0, &[0i64, 1, 2, 3]).unwrap();
+    assert!(w.finish().is_err());
+    w.write_point_data("temp", &[1.0, 2.0, 3.0, 4.0]).unwrap();
+    w.write_cell_data("mat", 0, &[42.0]).unwrap();
+    w.finish().unwrap();
+    drop(w);
+    let back = read(&path, None).unwrap();
+    assert_eq!(back.points_f64().unwrap(), &xyz[..]);
+    std::fs::remove_file(&path).unwrap();
+    // One that is dropped half way leaves nothing.
+    let mut w = declare();
+    w.write_points(&xyz).unwrap();
+    drop(w);
+    assert!(!path.exists());
+}
+
+#[test]
 fn recognize_holes_finds_three_tubes_in_a_row() {
     // Three tubes 10 apart: a through hole of radius 2 inside a boss of radius 3.
     let (mut points, mut quads) = (Vec::new(), Vec::new());
@@ -284,9 +323,7 @@ fn recognize_holes_finds_three_tubes_in_a_row() {
 #[test]
 fn diagnose_tells_a_closed_skin_from_an_open_one() {
     // The skin of a tetrahedron facing out, then without its last face.
-    let points = [
-        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
-    ];
+    let points = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
     let faces = [0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2];
     for (count, verdict) in [(4, ops::Verdict::Clean), (3, ops::Verdict::Repairable)] {
         let mut mesh = Mesh::new().unwrap();
@@ -305,9 +342,7 @@ fn diagnose_tells_a_closed_skin_from_an_open_one() {
 #[test]
 fn the_repair_operations_close_an_open_skin() {
     // The skin of a tetrahedron without its last face.
-    let points = [
-        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
-    ];
+    let points = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
     let mut mesh = Mesh::new().unwrap();
     mesh.set_points_f64(&points, 3).unwrap();
     mesh.add_cell_block_i64("triangle", &[0, 2, 1, 0, 1, 3, 1, 2, 3], 3)

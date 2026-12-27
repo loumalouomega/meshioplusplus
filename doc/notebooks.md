@@ -59,6 +59,7 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled [`exam
 | [`102_repair_operations.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/102_repair_operations.ipynb) | Unreleased: mend a surface one defect at a time (holes, seams and T-junctions, crossing bodies, mirrored cells) and all at once with the repair ladder; wrap what is past mending. |
 | [`103_delaunay_and_dual_surfaces.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/103_delaunay_and_dual_surfaces.ipynb) | v23.0.0: triangulate points with inner boundaries, an angle bound and an alpha shape (`delaunay_2d`); fill a point cloud and take its alpha shape (`delaunay_3d`); compare the two isosurface methods and the two of `remesh_volume`; remesh a cylinder and a scan with `adapt_surface`. |
 | [`104_meshing_strategies.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/104_meshing_strategies.ipynb) | v23.0.0: mesh a ball, a bracket, two nested regions and a scan with every volume mesher that is installed, and compare the number of cells, the worst cell, the distance to the skin and the time. |
+| [`105_block_writer.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/105_block_writer.ipynb) | Unreleased: stream 1.6 million tetrahedra and their fields into a VTKHDF file a layer at a time (`BlockWriter`), draw a cut through it, check the bytes against the whole-mesh writer's and compare the memory the two need. |
 
 ## Other languages
 

@@ -24,6 +24,7 @@
 #include <vector>
 
 // Project includes
+#include "block_sink.hpp"
 #include "meshioplusplus/detail/vtk_cells.hpp"
 #include "meshioplusplus/detail/vtu_binary.hpp"
 #include "meshioplusplus/exceptions.hpp"
@@ -438,7 +439,10 @@ void reconstruct_cells(const std::int64_t* pConn, const std::vector<std::int64_t
     }
 }
 
-std::size_t vtk_xml_header_bytes(const Mesh& rMesh) {
+namespace {
+
+template <class M>
+std::size_t vtk_xml_header_bytes_of(const M& rMesh) {
     std::uint64_t items = 3 * static_cast<std::uint64_t>(rMesh.NumPoints());
     std::uint64_t conn = 0;
     std::uint64_t ncells = 0;
@@ -472,6 +476,16 @@ std::size_t vtk_xml_header_bytes(const Mesh& rMesh) {
     for (const auto& name : rMesh.FieldDataNames())
         items = std::max<std::uint64_t>(items, rMesh.FieldData(name).Size());
     return vtu_header_bytes_for(8 * items);
+}
+
+}  // namespace
+
+std::size_t vtk_xml_header_bytes(const Mesh& rMesh) {
+    return vtk_xml_header_bytes_of(rMesh);
+}
+
+std::size_t vtk_xml_header_bytes(const BlockShell& rShell) {
+    return vtk_xml_header_bytes_of(rShell);
 }
 
 }  // namespace detail

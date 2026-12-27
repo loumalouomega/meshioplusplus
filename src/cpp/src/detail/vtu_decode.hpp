@@ -129,6 +129,22 @@ inline void vtu_write_binary_bytes(std::ostream& rOs, const unsigned char* pData
 void vtu_encode_raw_stream(std::size_t nbytes, VtkCodec codec, std::size_t hsz,
                            const VtuFill& rFill, std::vector<unsigned char>& rOut);
 
+/// Uncompressed bytes per block of a compressed VTK XML array.
+inline constexpr std::size_t kVtuBlockBytes = 32768;
+
+/// The @p N bytes at @p pData cut into blocks (the last one may be short), each
+/// compressed (in parallel) and appended to @p rOut, its size to @p rSizes.
+void vtu_compress_blocks(const unsigned char* pData, std::size_t N, VtkCodec Codec,
+                         std::vector<std::size_t>& rSizes, std::vector<unsigned char>& rOut);
+
+/// The header in front of the compressed blocks of an array of @p nbytes:
+/// block count, block size, last block size, each compressed size.
+void vtu_put_blocks_header(std::size_t nbytes, const std::vector<std::size_t>& rSizes,
+                           std::size_t hsz, std::vector<unsigned char>& rOut);
+
+/// The header in front of an uncompressed array: its size in bytes.
+void vtu_put_size_header(std::size_t nbytes, std::size_t hsz, std::vector<unsigned char>& rOut);
+
 /// `vtu_parse_binary(vtu_strip(...), ...)` over a view of the element's text.
 inline NDArray vtu_decode_bin_view(std::string_view Text, DType dt, VtkCodec codec,
                                    std::size_t hsz) {

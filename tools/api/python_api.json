@@ -49,6 +49,251 @@
     ]
    }
   },
+  "BlockWriter": {
+   "kind": "class",
+   "members": {
+    "__init__": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "path"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "num_points"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "cells"
+       },
+       {
+        "default": "3",
+        "kind": "KEYWORD_ONLY",
+        "name": "point_dim"
+       },
+       {
+        "default": "'float64'",
+        "kind": "KEYWORD_ONLY",
+        "name": "point_dtype"
+       },
+       {
+        "default": "None",
+        "kind": "KEYWORD_ONLY",
+        "name": "point_data"
+       },
+       {
+        "default": "None",
+        "kind": "KEYWORD_ONLY",
+        "name": "cell_data"
+       },
+       {
+        "default": "None",
+        "kind": "KEYWORD_ONLY",
+        "name": "regions"
+       },
+       {
+        "default": "None",
+        "kind": "KEYWORD_ONLY",
+        "name": "field_data"
+       },
+       {
+        "default": "None",
+        "kind": "KEYWORD_ONLY",
+        "name": "file_format"
+       },
+       {
+        "default": "'none'",
+        "kind": "KEYWORD_ONLY",
+        "name": "codec"
+       },
+       {
+        "default": "None",
+        "kind": "KEYWORD_ONLY",
+        "name": "gzip_level"
+       },
+       {
+        "default": "None",
+        "kind": "KEYWORD_ONLY",
+        "name": "data_format"
+       }
+      ]
+     }
+    },
+    "abandon": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       }
+      ]
+     }
+    },
+    "finish": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       }
+      ]
+     }
+    },
+    "finished": {
+     "kind": "property"
+    },
+    "write_cell_data": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "name"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "block"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "rows"
+       }
+      ]
+     }
+    },
+    "write_cells": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "block"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "rows"
+       }
+      ]
+     }
+    },
+    "write_point_data": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "name"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "rows"
+       }
+      ]
+     }
+    },
+    "write_points": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "rows"
+       }
+      ]
+     }
+    }
+   },
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "path"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "num_points"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cells"
+     },
+     {
+      "default": "3",
+      "kind": "KEYWORD_ONLY",
+      "name": "point_dim"
+     },
+     {
+      "default": "'float64'",
+      "kind": "KEYWORD_ONLY",
+      "name": "point_dtype"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "point_data"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "cell_data"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "regions"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "field_data"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "file_format"
+     },
+     {
+      "default": "'none'",
+      "kind": "KEYWORD_ONLY",
+      "name": "codec"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "gzip_level"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "data_format"
+     }
+    ]
+   }
+  },
   "CancelToken": {
    "kind": "class",
    "members": {

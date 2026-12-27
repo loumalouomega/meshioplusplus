@@ -254,6 +254,7 @@ export default defineConfig({
         items: [
           { text: "Settings pipeline", link: "/pipeline" },
           { text: "Sequences (transient)", link: "/sequences" },
+          { text: "Streaming writer", link: "/streaming_writer" },
           { text: "Statistics over time", link: "/sequence_stats" },
           { text: "Statistics per region", link: "/data_statistics" },
           { text: "Mesh operators", link: "/mesh_operator" },

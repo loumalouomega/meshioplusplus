@@ -1214,6 +1214,21 @@ another run's own times with `times_from`) holding at most two steps in memory,
 which aligns two solvers before a `diff`. Available from Python, both CLIs, C,
 Fortran, Julia and R. See [`doc/sequences.md`](doc/sequences.md).
 
+One mesh too large to hold is written in slices, to `vtkhdf`, `vtu`, `xdmf` or `exodus`: 100 million tetrahedra take under 90 MB of memory. See [`doc/streaming_writer.md`](doc/streaming_writer.md).
+
+<!--pytest-codeblocks:skip-->
+
+```python
+with meshioplusplus.BlockWriter("big.vtkhdf", n_points, [("tetra", n_tets)],
+                                point_data={"T": "float64"}) as w:
+    for xyz in point_slices():
+        w.write_points(xyz)
+    for conn in tet_slices():
+        w.write_cells(0, conn)
+    for values in temperature_slices():
+        w.write_point_data("T", values)
+```
+
 </details>
 
 <details>

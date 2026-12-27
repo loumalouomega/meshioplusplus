@@ -9,6 +9,7 @@
 //! Rust's borrow checker enforces the C API's "borrows expire on mutation"
 //! rule at compile time.
 
+pub mod block_writer;
 pub mod error;
 pub mod io;
 pub mod mesh;
@@ -19,6 +20,7 @@ pub mod surface_query;
 
 pub use meshioplusplus_sys as sys;
 
+pub use block_writer::{BlockWriter, BlockWriterBuilder};
 pub use error::{last_error, Error, Result};
 pub use io::{
     convert, format_readable, format_writable, read, read_ex, read_with_info, sniff_format, write,

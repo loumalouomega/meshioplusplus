@@ -22,13 +22,16 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <sstream>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 // External includes
@@ -39,6 +42,7 @@
 #include "xdmf_sets.hpp"
 
 // Project includes
+#include "../detail/block_sink.hpp"
 #include "../detail/library_lock.hpp"
 #include "meshioplusplus/formats/xdmf.hpp"
 #include "meshioplusplus/detail/fast_number.hpp"
@@ -53,10 +57,12 @@
 #include "meshioplusplus/region.hpp"
 
 #include "../detail/text_cursor.hpp"
+#include "../detail/xdmf_mixed.hpp"
 #include "../detail/typed_view.hpp"
 
 #ifdef MESHIOPLUSPLUS_HAS_HDF5
 #include "meshioplusplus/detail/hdf5_util.hpp"
+#include "../detail/hdf5_row_stream.hpp"
 #endif
 
 namespace fs = std::filesystem;
@@ -738,8 +744,8 @@ namespace {
 // through `rStore`. The element side lives here (pugixml is build-only and no
 // installed header may name it); the payload side is shared with the transient
 // writer via xdmfcommon::DataItemStore.
-void xdmf_add_data_item(pugi::xml_node parent, xdmfcommon::DataItemStore& rStore,
-                        const NDArray& rArr) {
+template <class Store>
+void xdmf_add_data_item(pugi::xml_node parent, Store& rStore, const NDArray& rArr) {
     auto [dtype_s, prec] = numpy_to_xdmf_dtype(rArr.Dtype());
     const std::string dims = dims_string(rArr);
     pugi::xml_node di = parent.append_child("DataItem");
@@ -751,8 +757,8 @@ void xdmf_add_data_item(pugi::xml_node parent, xdmfcommon::DataItemStore& rStore
 }
 
 /// One Int64 `<DataItem>`, or an empty one (`Dimensions="0"`) with no payload.
-void xdmf_add_ids(pugi::xml_node parent, xdmfcommon::DataItemStore& rStore,
-                  const std::vector<std::int64_t>& rIds) {
+template <class Store>
+void xdmf_add_ids(pugi::xml_node parent, Store& rStore, const std::vector<std::int64_t>& rIds) {
     if (rIds.empty()) {
         pugi::xml_node di = parent.append_child("DataItem");
         di.append_attribute("DataType") = "Int";
@@ -766,8 +772,9 @@ void xdmf_add_ids(pugi::xml_node parent, xdmfcommon::DataItemStore& rStore,
     xdmf_add_data_item(parent, rStore, a);
 }
 
-void xdmf_write_set(pugi::xml_node grid, xdmfcommon::DataItemStore& rStore, const Region& rRegion,
-                    const char* pSetType, const std::vector<std::int64_t>& rIds,
+template <class Store>
+void xdmf_write_set(pugi::xml_node grid, Store& rStore, const Region& rRegion, const char* pSetType,
+                    const std::vector<std::int64_t>& rIds,
                     const std::vector<std::int64_t>* pLocal) {
     pugi::xml_node set = grid.append_child("Set");
     set.append_attribute("Name") = rRegion.mName.c_str();
@@ -787,11 +794,8 @@ void xdmf_write_set(pugi::xml_node grid, xdmfcommon::DataItemStore& rStore, cons
         xdmf_add_ids(set, rStore, *pLocal);
 }
 
-}  // namespace
-
-namespace xdmfdetail {
-
-void xdmf_write_sets(pugi::xml_node grid, xdmfcommon::DataItemStore& rStore, const Mesh& rMesh) {
+template <class M, class Store>
+void xdmf_write_region_sets(pugi::xml_node grid, Store& rStore, const M& rMesh) {
     const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
     for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
         const Region& r_region = rMesh.Region(i);
@@ -826,31 +830,48 @@ void xdmf_write_sets(pugi::xml_node grid, xdmfcommon::DataItemStore& rStore, con
     }
 }
 
+}  // namespace
+
+namespace xdmfdetail {
+
+void xdmf_write_sets(pugi::xml_node grid, xdmfcommon::DataItemStore& rStore, const Mesh& rMesh) {
+    xdmf_write_region_sets(grid, rStore, rMesh);
+}
+
 }  // namespace xdmfdetail
 
-void write_xdmf(const std::string& rPath, const Mesh& rMesh, const std::string& rDataFormat,
-                int gzip_level) {
-    // Only the HDF flavour reaches HDF5; XML and Binary writes need no lock.
-    std::optional<detail::LibraryLock> lock;
-    if (rDataFormat == "HDF")
-        lock.emplace();
-#ifdef MESHIOPLUSPLUS_HAS_HDF5
-    const bool hdf_ok = true;
-#else
-    const bool hdf_ok = false;
-#endif
-    if (rDataFormat != "XML" && rDataFormat != "Binary" && !(rDataFormat == "HDF" && hdf_ok))
-        throw WriteError("XDMF C++ core cannot write data format " + rDataFormat);
+namespace {
 
-    std::string base = rPath;
-    std::size_t dot = base.find_last_of('.');
-    if (dot != std::string::npos)
-        base = base.substr(0, dot);
+NDArray xdmf_mixed_topology(const Mesh& rMesh, std::size_t& rTotalCells) {
+    return pack_mixed_topology(rMesh, rTotalCells);
+}
 
-    xdmfcommon::DataItemStore store(rDataFormat, base, gzip_level);
+NDArray xdmf_mixed_topology(const detail::BlockShell& rShell, std::size_t& rTotalCells) {
+    std::size_t items = 0;
+    rTotalCells = 0;
+    for (const auto cb : rShell.CellRange()) {
+        (void)xdmfcommon::meshio_to_xdmf_index(cb.Type());  // throws for a type that cannot mix
+        rTotalCells += cb.NumCells();
+        items += cb.NumCells() * xdmfcommon::mixed_row_items(cb.Type(), cb.NodesPerCell());
+    }
+    return detail::declared_array(DType::Int64, {items});
+}
 
-    pugi::xml_document doc;
-    pugi::xml_node xdmf = doc.append_child("Xdmf");
+NDArray xdmf_cell_rows(const Mesh& rMesh, const std::string& rName) {
+    return concat_cell_data(rMesh, rName);
+}
+
+NDArray xdmf_cell_rows(const detail::BlockShell& rShell, const std::string& rName) {
+    std::vector<std::size_t> shape = rShell.CellData(rName, 0).Shape();
+    shape[0] = static_cast<std::size_t>(detail::block_bases(rShell).back());
+    return detail::declared_array(rShell.CellData(rName, 0).Dtype(), std::move(shape));
+}
+
+/// The light data of a mesh, or of the shell of one (`detail/block_sink.hpp`),
+/// its arrays handed to `rStore` in document order.
+template <class M, class Store>
+void xdmf_fill_document(pugi::xml_document& rDoc, const M& rMesh, Store& rStore) {
+    pugi::xml_node xdmf = rDoc.append_child("Xdmf");
     xdmf.append_attribute("Version") = "3.0";
     pugi::xml_node domain = xdmf.append_child("Domain");
     pugi::xml_node grid = domain.append_child("Grid");
@@ -898,7 +919,7 @@ void write_xdmf(const std::string& rPath, const Mesh& rMesh, const std::string& 
     const char* geo_type = (pdim == 1) ? "X" : (pdim == 2) ? "XY" : "XYZ";
     pugi::xml_node geo = grid.append_child("Geometry");
     geo.append_attribute("GeometryType") = geo_type;
-    xdmf_add_data_item(geo, store, points);
+    xdmf_add_data_item(geo, rStore, points);
 
     // Topology
     if (rMesh.NumCellBlocks() == 1) {
@@ -908,14 +929,14 @@ void write_xdmf(const std::string& rPath, const Mesh& rMesh, const std::string& 
         topo.append_attribute("TopologyType") = meshio_to_xdmf(cb.Type());
         topo.append_attribute("NumberOfElements") = std::to_string(cb.NumCells()).c_str();
         topo.append_attribute("NodesPerElement") = std::to_string(detail::cols(conn)).c_str();
-        xdmf_add_data_item(topo, store, conn);
+        xdmf_add_data_item(topo, rStore, conn);
     } else if (rMesh.NumCellBlocks() > 1) {
         std::size_t total_cells = 0;
-        NDArray cd = pack_mixed_topology(rMesh, total_cells);
+        NDArray cd = xdmf_mixed_topology(rMesh, total_cells);
         pugi::xml_node topo = grid.append_child("Topology");
         topo.append_attribute("TopologyType") = "Mixed";
         topo.append_attribute("NumberOfElements") = std::to_string(total_cells).c_str();
-        xdmf_add_data_item(topo, store, cd);
+        xdmf_add_data_item(topo, rStore, cd);
     }
 
     // Point data (sorted key order for deterministic output)
@@ -925,23 +946,228 @@ void write_xdmf(const std::string& rPath, const Mesh& rMesh, const std::string& 
         att.append_attribute("Name") = name.c_str();
         att.append_attribute("AttributeType") = attribute_type(d.Shape()).c_str();
         att.append_attribute("Center") = "Node";
-        xdmf_add_data_item(att, store, d);
+        xdmf_add_data_item(att, rStore, d);
     }
 
     // Cell data (concatenated across blocks: raw_from_cell_data)
     for (const auto& name : rMesh.CellDataNames()) {
         if (rMesh.CellDataNumBlocks(name) == 0)
             continue;
-        NDArray raw = concat_cell_data(rMesh, name);
+        NDArray raw = xdmf_cell_rows(rMesh, name);
         pugi::xml_node att = grid.append_child("Attribute");
         att.append_attribute("Name") = name.c_str();
         att.append_attribute("AttributeType") = attribute_type(raw.Shape()).c_str();
         att.append_attribute("Center") = "Cell";
-        xdmf_add_data_item(att, store, raw);
+        xdmf_add_data_item(att, rStore, raw);
     }
 
     // Regions as <Set>s (see "<Set> <-> regions" above).
-    xdmfdetail::xdmf_write_sets(grid, store, rMesh);
+    xdmf_write_region_sets(grid, rStore, rMesh);
+}
+
+std::string xdmf_heavy_base(const std::string& rPath) {
+    return rPath.substr(0, rPath.find_last_of('.'));
+}
+
+/// `BlockWriter`'s stand-in for `DataItemStore`: gives every array the name the
+/// store would, and keeps the ones that have values (the sets) for the end.
+class XdmfPlanStore {
+public:
+    XdmfPlanStore(std::string DataFormat, std::string Base)
+        : mFormat(std::move(DataFormat)), mBase(std::move(Base)) {}
+    const std::string& DataFormat() const { return mFormat; }
+    std::string BinPath(std::size_t Item) const { return mBase + std::to_string(Item) + ".bin"; }
+    std::string H5Path() const { return mBase + ".h5"; }
+    std::string Store(const NDArray& rArr) {
+        const std::size_t item = mItems.size();
+        mItems.push_back(rArr);  // a view stays a view: nothing is copied of a declared array
+        if (mFormat == "Binary")
+            return BinPath(item);
+        const std::string h5 = H5Path();
+        const std::size_t slash = h5.find_last_of("/\\");
+        return (slash == std::string::npos ? h5 : h5.substr(slash + 1)) + ":/data" +
+               std::to_string(item);
+    }
+    std::vector<NDArray> mItems;
+
+private:
+    std::string mFormat, mBase;
+};
+
+/// `BlockWriter`'s XDMF: the document is known from the header and saved at the
+/// end; the arrays go to their datasets or `.bin` files as they come.
+class XdmfBlockSink final : public detail::BlockSink {
+public:
+    using Kind = detail::BlockSlot::Kind;
+
+    XdmfBlockSink(std::string Path, const detail::BlockShell& rShell,
+                  const std::string& rDataFormat, int Gzip)
+        : mPath(std::move(Path)),
+          mrShell(rShell),
+          mStore(rDataFormat, xdmf_heavy_base(mPath)),
+          mHdf(rDataFormat == "HDF"),
+          mGzip(Gzip) {
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+        const bool known = mHdf || rDataFormat == "Binary";
+#else
+        const bool known = rDataFormat == "Binary";
+#endif
+        if (!known)
+            throw WriteError("XDMF: cannot write data format " + rDataFormat + " in slices");
+        if (Gzip >= 0 && !mHdf)
+            throw WriteError("XDMF: only the HDF data format has a gzip level");
+        xdmf_fill_document(mDoc, rShell, mStore);
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+        if (mHdf) {
+            const detail::LibraryLock lock;
+            mFile = h5::create_file(mStore.H5Path());
+        }
+#endif
+    }
+
+    void Begin(const detail::BlockSlot& rSlot) override {
+        if (rSlot.mBlock == 0)
+            BeginItem();
+    }
+
+    void Write(const detail::BlockSlot& rSlot, const NDArray& rRows) override {
+        if (rSlot.mKind != Kind::Cells || mrShell.NumCellBlocks() == 1) {
+            Put(rRows.Data(), rRows.Shape()[0], rRows.Nbytes());
+            return;
+        }
+        const std::string& type = mrShell.Header().mBlocks[rSlot.mBlock].mType;
+        std::vector<std::int64_t> mixed(rRows.Shape()[0] *
+                                        xdmfcommon::mixed_row_items(type, rRows.Shape()[1]));
+        xdmfcommon::pack_mixed_rows(type, rRows, mixed.data());
+        Put(mixed.data(), mixed.size(), mixed.size() * sizeof(std::int64_t));
+    }
+
+    void End(const detail::BlockSlot& rSlot) override {
+        const bool blocks = rSlot.mKind == Kind::Cells || rSlot.mKind == Kind::CellData;
+        if (!blocks || rSlot.mBlock + 1 == mrShell.NumCellBlocks())
+            EndItem();
+    }
+
+    void Finish() override {
+        while (mItem < mStore.mItems.size()) {  // the sets
+            const NDArray& array = mStore.mItems[mItem];
+            BeginItem();
+            Put(array.Data(), array.Shape()[0], array.Nbytes());
+            EndItem();
+        }
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+        if (mHdf) {
+            const detail::LibraryLock lock;
+            h5::flush_file(mFile);
+            mFile.Reset();
+        }
+#endif
+        if (!mDoc.save_file(mPath.c_str(), "  "))
+            throw WriteError("XDMF: could not write " + mPath);
+    }
+
+    void Abandon() noexcept override {
+        std::error_code ignored;
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+        if (mHdf) {
+            const detail::LibraryLock lock;
+            mStream = h5::RowStream();
+            mFile.Reset();
+            fs::remove(mStore.H5Path(), ignored);
+        }
+#endif
+        if (mBin)
+            mBin->close();
+        if (!mHdf)
+            for (std::size_t i = 0; i < std::min(mItem + 1, mStore.mItems.size()); ++i)
+                fs::remove(mStore.BinPath(i), ignored);
+        fs::remove(mPath, ignored);
+    }
+
+private:
+    void BeginItem() {
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+        if (mHdf) {
+            const detail::LibraryLock lock;
+            const NDArray& item = mStore.mItems[mItem];
+            mStream = h5::RowStream(mFile, "data" + std::to_string(mItem), item.Dtype(),
+                                    item.Shape(), mGzip);
+            return;
+        }
+#endif
+        mBin = std::make_unique<std::ofstream>(
+            detail::make_classic_ofstream(mStore.BinPath(mItem), std::ios::binary));
+        if (!*mBin)
+            throw WriteError("XDMF: could not write " + mStore.BinPath(mItem));
+    }
+
+    void Put(const void* pData, [[maybe_unused]] std::size_t NumRows, std::size_t Bytes) {
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+        if (mHdf) {
+            const detail::LibraryLock lock;
+            mStream.Append(pData, NumRows);
+            return;
+        }
+#endif
+        mBin->write(static_cast<const char*>(pData), static_cast<std::streamsize>(Bytes));
+    }
+
+    void EndItem() {
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+        if (mHdf) {
+            const detail::LibraryLock lock;
+            mStream.Finish();
+        }
+#endif
+        if (!mHdf) {
+            mBin->close();
+            if (!*mBin)
+                throw WriteError("XDMF: could not write " + mStore.BinPath(mItem));
+        }
+        ++mItem;
+    }
+
+    std::string mPath;
+    const detail::BlockShell& mrShell;
+    XdmfPlanStore mStore;
+    bool mHdf;
+    int mGzip;
+    pugi::xml_document mDoc;
+    std::size_t mItem = 0;                ///< the array being written, into the plan
+    std::unique_ptr<std::ofstream> mBin;  ///< the open `.bin` file
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+    h5::Hid mFile;
+    h5::RowStream mStream;
+#endif
+};
+
+}  // namespace
+
+std::unique_ptr<detail::BlockSink> detail::make_xdmf_block_sink(const std::string& rPath,
+                                                                const BlockShell& rShell,
+                                                                const std::string& rDataFormat,
+                                                                int GzipLevel) {
+    return std::make_unique<XdmfBlockSink>(rPath, rShell, rDataFormat, GzipLevel);
+}
+
+void write_xdmf(const std::string& rPath, const Mesh& rMesh, const std::string& rDataFormat,
+                int gzip_level) {
+    // Only the HDF flavour reaches HDF5; XML and Binary writes need no lock.
+    std::optional<detail::LibraryLock> lock;
+    if (rDataFormat == "HDF")
+        lock.emplace();
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+    const bool hdf_ok = true;
+#else
+    const bool hdf_ok = false;
+#endif
+    if (rDataFormat != "XML" && rDataFormat != "Binary" && !(rDataFormat == "HDF" && hdf_ok))
+        throw WriteError("XDMF C++ core cannot write data format " + rDataFormat);
+
+    xdmfcommon::DataItemStore store(rDataFormat, xdmf_heavy_base(rPath), gzip_level);
+
+    pugi::xml_document doc;
+    xdmf_fill_document(doc, rMesh, store);
 
     if (!doc.save_file(rPath.c_str(), "  "))
         throw WriteError("XDMF: could not write " + rPath);

@@ -19,6 +19,8 @@
 
 #include <numbers>
 
+#include "meshioplusplus/types.hpp"
+
 using namespace meshioplusplus::capi;
 
 extern "C" {
@@ -1457,6 +1459,251 @@ mio_mesh* mio_sobolev_deform(const mio_mesh* mesh, const mio_sobolev_opts* opts,
         }
         return new mio_mesh{std::move(r.mMesh)};
     });
+}
+
+}  // extern "C"
+
+/* ------------------------------------------------------------------------- */
+/* Writing a mesh a slice at a time                                          */
+/* ------------------------------------------------------------------------- */
+
+namespace {
+
+/// `guarded`, with this section's bad arguments reported as such.
+template <class F>
+mio_status capi_block_guarded(F&& f) {
+    return guarded([&]() -> mio_status {
+        try {
+            return f();
+        } catch (const std::invalid_argument& rErr) {
+            return fail(MIO_ERR_INVALID_ARG, rErr.what());
+        }
+    });
+}
+
+mio_block_writer& capi_declaring(mio_block_writer* pWriter) {
+    if (!pWriter)
+        throw std::invalid_argument("meshio++: block writer is NULL");
+    if (pWriter->mWriter)
+        throw std::invalid_argument("meshio++: the block writer is open; its declaration is fixed");
+    return *pWriter;
+}
+
+meshioplusplus::BlockWriter& capi_writing(mio_block_writer* pWriter) {
+    if (!pWriter)
+        throw std::invalid_argument("meshio++: block writer is NULL");
+    if (!pWriter->mWriter)
+        throw std::invalid_argument("meshio++: the block writer is not open");
+    return *pWriter->mWriter;
+}
+
+DType capi_block_dtype(mio_dtype Dt) {
+    DType out = DType::Float64;
+    if (!to_dtype(Dt, out))
+        throw std::invalid_argument("meshio++: bad block writer dtype");
+    return out;
+}
+
+std::size_t capi_block_count(int64_t Count) {
+    if (Count < 0)
+        throw std::invalid_argument("meshio++: a block writer count is negative");
+    return static_cast<std::size_t>(Count);
+}
+
+meshioplusplus::BlockWriterArray capi_block_array(const char* pName, mio_dtype Dt, int32_t Ndim,
+                                                  const int64_t* pRowShape) {
+    if (!pName)
+        throw std::invalid_argument("meshio++: array name is NULL");
+    if (Ndim < 0 || Ndim >= MIO_MAX_NDIM || (Ndim > 0 && !pRowShape))
+        throw std::invalid_argument("meshio++: bad row shape");
+    meshioplusplus::BlockWriterArray out;
+    out.mName = pName;
+    out.mDtype = capi_block_dtype(Dt);
+    for (int32_t i = 0; i < Ndim; ++i)
+        out.mRowShape.push_back(capi_block_count(pRowShape[i]));
+    return out;
+}
+
+/// The caller's rows, not copied; the writer only reads them.
+NDArray capi_block_rows(DType Dt, int64_t NumRows, const std::vector<std::size_t>& rRowShape,
+                        const void* pData) {
+    std::vector<std::size_t> shape{capi_block_count(NumRows)};
+    shape.insert(shape.end(), rRowShape.begin(), rRowShape.end());
+    if (NumRows > 0 && !pData)
+        throw std::invalid_argument("meshio++: the rows are NULL");
+    return NDArray::MakeView(Dt, std::move(shape),
+                             const_cast<std::byte*>(static_cast<const std::byte*>(pData)));
+}
+
+const meshioplusplus::BlockWriterArray& capi_block_find(
+    const std::vector<meshioplusplus::BlockWriterArray>& rArrays, const char* pName) {
+    if (!pName)
+        throw std::invalid_argument("meshio++: array name is NULL");
+    for (const auto& r_array : rArrays)
+        if (r_array.mName == pName)
+            return r_array;
+    throw std::invalid_argument(std::string("meshio++: block writer: no array '") + pName +
+                                "' is declared");
+}
+
+}  // namespace
+
+extern "C" {
+
+mio_block_writer* mio_block_writer_create(const char* path, const char* format, int64_t num_points,
+                                          int64_t point_dim, mio_dtype dtype) {
+    return capi_guarded_null<mio_block_writer>([&]() -> mio_block_writer* {
+        if (!path)
+            throw std::invalid_argument("meshio++: path is NULL");
+        auto out = std::make_unique<mio_block_writer>();
+        out->mPath = path;
+        out->mFormat = format ? format : "";
+        out->mHeader.mNumPoints = capi_block_count(num_points);
+        out->mHeader.mPointDim = capi_block_count(point_dim);
+        out->mHeader.mPointDtype = capi_block_dtype(dtype);
+        return out.release();
+    });
+}
+
+mio_status mio_block_writer_add_cell_block(mio_block_writer* writer, const char* cell_type,
+                                           int64_t num_cells, mio_dtype dtype) {
+    return capi_block_guarded([&]() -> mio_status {
+        auto& r_header = capi_declaring(writer).mHeader;
+        if (!cell_type)
+            throw std::invalid_argument("meshio++: cell_type is NULL");
+        r_header.mBlocks.push_back(
+            {cell_type, capi_block_count(num_cells), capi_block_dtype(dtype)});
+        return MIO_OK;
+    });
+}
+
+mio_status mio_block_writer_add_point_data(mio_block_writer* writer, const char* name,
+                                           mio_dtype dtype, int32_t ndim,
+                                           const int64_t* row_shape) {
+    return capi_block_guarded([&]() -> mio_status {
+        capi_declaring(writer).mHeader.mPointData.push_back(
+            capi_block_array(name, dtype, ndim, row_shape));
+        return MIO_OK;
+    });
+}
+
+mio_status mio_block_writer_add_cell_data(mio_block_writer* writer, const char* name,
+                                          mio_dtype dtype, int32_t ndim, const int64_t* row_shape) {
+    return capi_block_guarded([&]() -> mio_status {
+        capi_declaring(writer).mHeader.mCellData.push_back(
+            capi_block_array(name, dtype, ndim, row_shape));
+        return MIO_OK;
+    });
+}
+
+mio_status mio_block_writer_add_region(mio_block_writer* writer, const char* name,
+                                       mio_region_kind kind, int32_t dim, int64_t tag,
+                                       const int64_t* entries, int64_t count) {
+    return capi_block_guarded([&]() -> mio_status {
+        return mio_mesh_add_region(&capi_declaring(writer).mExtras, name, kind, dim, tag, entries,
+                                   count);
+    });
+}
+
+mio_status mio_block_writer_add_field_data(mio_block_writer* writer, const char* name,
+                                           mio_dtype dtype, int32_t ndim, const int64_t* shape,
+                                           const void* data) {
+    return capi_block_guarded([&]() -> mio_status {
+        return mio_mesh_add_field_data(&capi_declaring(writer).mExtras, name, dtype, ndim, shape,
+                                       data);
+    });
+}
+
+mio_status mio_block_writer_set_options(mio_block_writer* writer, int32_t codec, int32_t gzip_level,
+                                        const char* data_format) {
+    return capi_block_guarded([&]() -> mio_status {
+        mio_write_opts opts;
+        mio_write_opts_init(&opts);
+        opts.codec = codec;
+        meshioplusplus::WriteOptions parsed;
+        if (const mio_status status = write_opts_to_cxx(opts, parsed); status != MIO_OK)
+            return status;
+        auto& r_options = capi_declaring(writer).mOptions;
+        r_options.mCodec =
+            parsed.mCodecSet ? parsed.mCodec : meshioplusplus::detail::VtkCodec::None;
+        r_options.mGzipLevel = gzip_level;
+        r_options.mDataFormat = data_format ? data_format : "";
+        return MIO_OK;
+    });
+}
+
+mio_status mio_block_writer_open(mio_block_writer* writer) {
+    return capi_block_guarded([&]() -> mio_status {
+        mio_block_writer& r_writer = capi_declaring(writer);
+        const meshioplusplus::Mesh& extras = r_writer.mExtras.mMesh;
+        meshioplusplus::BlockWriterHeader header = r_writer.mHeader;
+        for (std::size_t i = 0; i < extras.NumRegions(); ++i)
+            header.mRegions.push_back(extras.Region(i));
+        for (const auto& r_name : extras.FieldDataNames())
+            header.mFieldData.emplace_back(r_name, extras.FieldData(r_name));
+        r_writer.mWriter.emplace(r_writer.mPath, r_writer.mFormat, std::move(header),
+                                 r_writer.mOptions);
+        return MIO_OK;
+    });
+}
+
+mio_status mio_block_writer_write_points(mio_block_writer* writer, int64_t num_rows,
+                                         const void* xyz) {
+    return capi_block_guarded([&]() -> mio_status {
+        auto& r_open = capi_writing(writer);
+        const auto& header = writer->mHeader;
+        r_open.WritePoints(capi_block_rows(header.mPointDtype, num_rows, {header.mPointDim}, xyz));
+        return MIO_OK;
+    });
+}
+
+mio_status mio_block_writer_write_cells(mio_block_writer* writer, int64_t block, int64_t num_rows,
+                                        const void* connectivity) {
+    return capi_block_guarded([&]() -> mio_status {
+        auto& r_open = capi_writing(writer);
+        const auto& blocks = writer->mHeader.mBlocks;
+        const std::size_t b = capi_block_count(block);
+        if (b >= blocks.size())
+            throw std::invalid_argument("meshio++: block writer: no cell block " +
+                                        std::to_string(b) + " is declared");
+        const auto nodes =
+            static_cast<std::size_t>(meshioplusplus::num_nodes_per_cell().at(blocks[b].mType));
+        r_open.WriteCells(b, capi_block_rows(blocks[b].mDtype, num_rows, {nodes}, connectivity));
+        return MIO_OK;
+    });
+}
+
+mio_status mio_block_writer_write_point_data(mio_block_writer* writer, const char* name,
+                                             int64_t num_rows, const void* values) {
+    return capi_block_guarded([&]() -> mio_status {
+        auto& r_open = capi_writing(writer);
+        const auto& array = capi_block_find(writer->mHeader.mPointData, name);
+        r_open.WritePointData(name,
+                              capi_block_rows(array.mDtype, num_rows, array.mRowShape, values));
+        return MIO_OK;
+    });
+}
+
+mio_status mio_block_writer_write_cell_data(mio_block_writer* writer, const char* name,
+                                            int64_t block, int64_t num_rows, const void* values) {
+    return capi_block_guarded([&]() -> mio_status {
+        auto& r_open = capi_writing(writer);
+        const auto& array = capi_block_find(writer->mHeader.mCellData, name);
+        r_open.WriteCellData(name, capi_block_count(block),
+                             capi_block_rows(array.mDtype, num_rows, array.mRowShape, values));
+        return MIO_OK;
+    });
+}
+
+mio_status mio_block_writer_finish(mio_block_writer* writer) {
+    return capi_block_guarded([&]() -> mio_status {
+        capi_writing(writer).Finish();
+        return MIO_OK;
+    });
+}
+
+void mio_block_writer_free(mio_block_writer* writer) {
+    delete writer;
 }
 
 }  // extern "C"
