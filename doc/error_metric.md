@@ -47,9 +47,22 @@ A point whose Hessian could not be recovered takes the coarsest size and is coun
 
 ## Results
 
-@ERROR_METRIC@
+For `x² − 2xy + 3z²` on an irregular mesh the metric is the exact `|H|`, scaled, at every point to 1e-8. For `tanh((x − ½) / 0.1)` on a cube of 16³ cells the sizes at the layer differ by more than 100 to 1.
+
+With MMG 5.8.0 that metric (`hmin=0.002`, `hmax=0.3`, `gradation=2`) gives tetrahedra 21 times wider than thick (median) in the layer. A layer thinner than a cell of the starting mesh needs a few rounds of adapting and sampling the field again. `tanh((x − ½) / 0.02)` for 5,000 vertices, with `hgrad=5`:
+
+| Round | Points | Median width over thickness in the layer |
+| --- | --- | --- |
+| 1 | 8,090 | 2.9 |
+| 2 | 8,867 | 7.0 |
+| 3 | 12,606 | 24.2 |
+| 4 | 10,575 | 28.4 |
+
+`complexity` is what the metric asks for after `hmin` and `hmax`, and a mesher makes more points than that: MMG's own gradation, 1.3 by default, spreads the thin sizes over a wide band, and the first round makes 24,456 points without `hgrad` and 8,090 with `hgrad=5`.
 
 MMG is an [optional backend](./mmg.md); without it the metric can still be written to a Medit `.sol` file for another mesher.
+
+The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/106_math_on_meshes.ipynb) draws it.
 
 ## Everywhere else
 

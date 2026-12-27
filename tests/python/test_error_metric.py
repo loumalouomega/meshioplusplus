@@ -84,7 +84,7 @@ def test_mmg_follows_the_shock():
     p = out.points[out.cells_dict["tetra"]]
     layer = np.abs(p.mean(axis=1)[:, 0] - 0.5) < 0.1
     extent = np.ptp(p[layer], axis=1)
-    assert np.median(extent[:, 1:].max(axis=1) / extent[:, 0]) > 5
+    assert np.median(extent[:, 1:].max(axis=1) / extent[:, 0]) > 10
 
 
 def test_refusals():

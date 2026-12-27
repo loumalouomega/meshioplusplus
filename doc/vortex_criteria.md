@@ -62,7 +62,15 @@ The gradient of the cell next to a wall is the gradient at its centre, not on th
 
 ## Results
 
-@VORTEX@
+Every criterion is exact for a linear velocity on any mesh, and the wall shear for a quadratic one: a plane Poiseuille flow gives `4 μ U` on both walls to 1e-9 on an irregular mesh. The largest error of Q for a Burgers vortex, on n × n hexahedra, falls with the square of the size:
+
+| n | Error of Q |
+| --- | --- |
+| 16 | 0.0885 |
+| 32 | 0.0236 |
+| 64 | 0.0060 |
+
+The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/106_math_on_meshes.ipynb) draws it.
 
 ## Everywhere else
 

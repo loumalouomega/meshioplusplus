@@ -43,6 +43,11 @@ namespace {
 /// length is dependent on those before it.
 constexpr double kPatchRankTolerance = 1e-7;
 
+/// The remainder a patch must leave to be fitted before its last ring: a
+/// nearly dependent column is still exact for a quadratic, but multiplies
+/// whatever the field holds beyond one by the inverse of this.
+constexpr double kPatchPosedTolerance = 0.1;
+
 /// The buffers of one patch, reused across the points of a thread.
 struct PatchScratch {
     std::vector<std::int64_t> mNodes;
@@ -66,10 +71,10 @@ std::size_t patch_monomials(const double* pX, int Dim, bool Quadratic, double* p
 }
 
 /// Least squares by Householder QR: `rA` is `Rows x Cols`, `rB` `Rows x Rhs`;
-/// the solution is left in the first `Cols` rows of `rB`. False when a column
-/// depends on the ones before it.
+/// the solution is left in the first `Cols` rows of `rB`. False when a column's
+/// remainder is no more than @p Tolerance of its length.
 bool patch_least_squares(std::vector<double>& rA, std::vector<double>& rB, std::size_t Rows,
-                         std::size_t Cols, std::size_t Rhs) {
+                         std::size_t Cols, std::size_t Rhs, double Tolerance) {
     if (Rows < Cols)
         return false;
     for (std::size_t k = 0; k < Cols; ++k) {
@@ -80,7 +85,7 @@ bool patch_least_squares(std::vector<double>& rA, std::vector<double>& rB, std::
             if (i >= k)
                 below += v;
         }
-        if (!(std::sqrt(below) > kPatchRankTolerance * std::sqrt(whole)))
+        if (!(std::sqrt(below) > Tolerance * std::sqrt(whole)))
             return false;
         const double akk = rA[k * Cols + k];
         const double alpha = akk > 0.0 ? -std::sqrt(below) : std::sqrt(below);
@@ -162,11 +167,12 @@ PatchRecovery recover_patches(const Mesh& rMesh, const NDArray& rField, bool Wit
                                          Vec3{0.0, 0.0, 1.0}};
             double h = 0.0;
             // The fit over the patch as it stands.
-            const auto fit = [&](bool Quadratic) {
+            const auto fit = [&](bool Quadratic, double Tolerance) {
                 const std::size_t rows = s.mNodes.size();
                 h = 0.0;
                 for (const std::int64_t u : s.mNodes)
-                    h = std::max(h, vec3_norm_sq(vec3_sub(xyz[static_cast<std::size_t>(u)], xyz[v])));
+                    h = std::max(h,
+                                 vec3_norm_sq(vec3_sub(xyz[static_cast<std::size_t>(u)], xyz[v])));
                 h = std::sqrt(h);
                 if (!(h > 0.0))
                     return false;
@@ -205,16 +211,18 @@ PatchRecovery recover_patches(const Mesh& rMesh, const NDArray& rField, bool Wit
                     for (std::size_t c = 0; c < nc; ++c)
                         s.mB[r * nc + c] = field[u * nc + c] - field[v * nc + c];
                 }
-                return patch_least_squares(s.mA, s.mB, rows, cols, nc);
+                return patch_least_squares(s.mA, s.mB, rows, cols, nc, Tolerance);
             };
 
             bool quadratic = false;
             for (int ring = 0; ring < kPatchMaxRings && !quadratic; ++ring) {
                 if (!grow())
                     break;
-                quadratic = fit(true);
+                quadratic = fit(true, kPatchPosedTolerance);
             }
-            if (!quadratic && !fit(false)) {
+            if (!quadratic)
+                quadratic = fit(true, kPatchRankTolerance);
+            if (!quadratic && !fit(false, kPatchRankTolerance)) {
                 state[v] = 2;
                 return;
             }

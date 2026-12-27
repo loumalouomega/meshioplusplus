@@ -6074,11 +6074,12 @@ step('math on meshes: the square [-1, 1]^2 as 32 triangles', () => {
             dim: 3,
             cells: [{ type: 'triangle', data: Int32Array.from(tris), nodesPerCell: 3 }],
             point_data: {
-                turn: { data: Float64Array.from(turn), shape: [25, 2] },
-                saddle: { data: Float64Array.from(saddle), shape: [25, 2] },
+                turn: Float64Array.from(turn),
+                saddle: Float64Array.from(saddle),
                 bowl: Float64Array.from(bowl),
                 wave: Float64Array.from(wave),
             },
+            point_data_components: { turn: 2, saddle: 2 },
         };
     };
     const mesh = square();

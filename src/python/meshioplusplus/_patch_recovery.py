@@ -3,10 +3,11 @@
 
 Around every point a quadratic is fitted by least squares to the nodal values of
 the point and its neighbours (Zhang and Naga 2005), growing the patch by a ring
-of nodes until the quadratic has full rank, and falling back to a linear fit
-when it never does. The gradient of the fit at the point is exact for a
-quadratic field on any mesh. Shared by ``estimate_error(method="spr")`` and the
-wall shear of ``vortex_criteria``; not public.
+of nodes until the quadratic is well posed; a patch that never is takes the
+quadratic if it has full rank at all, else a linear fit. The gradient of the fit
+at the point is exact for a quadratic field on any mesh. Shared by
+``estimate_error(method="spr")`` and the wall shear of ``vortex_criteria``; not
+public.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from ._data_average import _cell_node_lists, _pad3
 _MAX_RINGS = 4
 #: A column whose remainder falls below this share of its length is dependent.
 _RANK_TOLERANCE = 1e-7
+#: The remainder a patch must leave to be fitted before its last ring.
+_POSED_TOLERANCE = 0.1
 
 
 def _node_neighbours(mesh):
@@ -42,7 +45,7 @@ def _frame(x, dim):
     return vectors[:, ::-1].T[:dim]
 
 
-def _fit(x, values, dim, quadratic):
+def _fit(x, values, dim, quadratic, tolerance):
     """The gradient of the least-squares polynomial at the origin of ``x``, or
     ``None`` when the patch does not determine it."""
     h = np.sqrt((x * x).sum(axis=1).max())
@@ -58,7 +61,7 @@ def _fit(x, values, dim, quadratic):
     if a.shape[0] < a.shape[1]:
         return None
     q, r = np.linalg.qr(a)
-    if np.any(np.abs(np.diag(r)) <= _RANK_TOLERANCE * np.linalg.norm(a, axis=0)):
+    if np.any(np.abs(np.diag(r)) <= tolerance * np.linalg.norm(a, axis=0)):
         return None
     solution = np.linalg.solve(r, q.T @ values)
     return (axes.T @ solution[1 : dim + 1] / h).T
@@ -80,13 +83,15 @@ def recover_gradient(mesh, field, dim):
             if len(grown) == len(patch):
                 break
             patch = grown
-            result = _fit(points[patch] - points[v], field[patch] - field[v], dim, True)
+            x, values = points[patch] - points[v], field[patch] - field[v]
+            result = _fit(x, values, dim, True, _POSED_TOLERANCE)
             if result is not None:
                 break
+        x, values = points[patch] - points[v], field[patch] - field[v]
         if result is None:
-            result = _fit(
-                points[patch] - points[v], field[patch] - field[v], dim, False
-            )
+            result = _fit(x, values, dim, True, _RANK_TOLERANCE)
+        if result is None:
+            result = _fit(x, values, dim, False, _RANK_TOLERANCE)
             if result is None:
                 failed += 1
                 continue

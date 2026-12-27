@@ -51,7 +51,15 @@ The name is that of Zienkiewicz and Zhu's superconvergent patch recovery (1992),
 out = mp.estimate_error(mesh, "T", method="spr")   # cell_data["error:spr"]
 ```
 
-@SPR@
+On an irregular tetrahedral cube, over the true error of the piecewise-linear gradient (1 is a perfect estimate):
+
+| Cells per side | quadratic, `zz` | quadratic, `spr` | smooth, `zz` | smooth, `spr` |
+| --- | --- | --- | --- | --- |
+| 8 | 0.839 | 1 to 1e-15 | 0.920 | 1.043 |
+| 16 | 0.812 | 1 to 1e-15 | 0.881 | 1.009 |
+| 32 | 0.798 | 1 to 1e-14 | 0.862 | 1.002 |
+
+The quadratic is `x² − 2xy + 3z²`, the smooth field `sin 3x · cos 2y · e^z`. The averaged estimate settles 14 to 20% low; the fitted one tends to the true error.
 
 ## Marking
 

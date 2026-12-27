@@ -9055,12 +9055,12 @@ std::vector<std::string> wasm_math_names(const val& rNames) {
 /// An array of meshes as the steps of a sequence, `times` one per step.
 meshioplusplus::SnapshotSource wasm_math_snapshots(const val& rMeshes, const val& rOptions) {
     meshioplusplus::SnapshotSource out;
-    out.mNumSteps = rMeshes["length"].as<std::size_t>();
+    out.mNumSteps = js_size(rMeshes["length"]);
     if (!rOptions.isUndefined() && !rOptions.isNull() && rOptions.hasOwnProperty("times"))
-        out.mTimes = emscripten::convertJSArrayToNumberVector<double>(rOptions["times"]);
+        out.mTimes = js_flat_doubles(rOptions["times"]);
     out.mVisit = [rMeshes](std::size_t Index,
                            const std::function<void(const meshioplusplus::Mesh&)>& rUse) {
-        rUse(val_to_mesh(rMeshes[Index]));
+        rUse(val_to_mesh(rMeshes[js_num(Index)]));
     };
     return out;
 }

@@ -79,6 +79,37 @@ TEST(PatchRecovery, ExactForAQuadraticUpToTheBoundary) {
     }
 }
 
+TEST(PatchRecovery, SmoothFieldConvergesOnAnIrregularMesh) {
+    // A patch that only just determines the quadratic would magnify the cubic
+    // part of the field: the worst gradient then grows with the refinement.
+    double previous = 0.0;
+    for (const std::int64_t n : {6, 12}) {
+        Mesh m = jiggled(box({{n, n, n}}, {{1.0, 1.0, 1.0}}, {{0.0, 0.0, 0.0}}, "tetra"),
+                         0.2 / static_cast<double>(n));
+        sample(m, "u", 1, [](const Point& rP) {
+            return std::vector<double>{std::sin(3.0 * rP[0]) * std::cos(2.0 * rP[1]) *
+                                       std::exp(rP[2])};
+        });
+        const detail::PatchRecovery rec = detail::recover_patches(m, m.PointData("u"), false);
+        double squares = 0.0;
+        for (std::size_t i = 0; i < m.NumPoints(); ++i) {
+            const Point p = math_mesh::point(m, i);
+            const double e = std::exp(p[2]);
+            const double want[3] = {3.0 * std::cos(3.0 * p[0]) * std::cos(2.0 * p[1]) * e,
+                                    -2.0 * std::sin(3.0 * p[0]) * std::sin(2.0 * p[1]) * e,
+                                    std::sin(3.0 * p[0]) * std::cos(2.0 * p[1]) * e};
+            for (std::size_t c = 0; c < 3; ++c)
+                squares += std::pow(rec.mGradient[i * 3 + c] - want[c], 2);
+        }
+        const double rms = std::sqrt(squares / static_cast<double>(m.NumPoints()));
+        EXPECT_LT(rms, 0.6);
+        if (previous > 0.0) {
+            EXPECT_GT(previous / rms, 3.0);
+        }
+        previous = rms;
+    }
+}
+
 TEST(PatchRecovery, PlanarMeshRecoversInItsPlane) {
     Mesh m = jiggled(rectangle({{6, 6}}, {{1.0, 1.0}}, {{0.0, 0.0, 0.0}}, "triangle"), 0.04);
     sample(m, "u", 2, [](const Point& rP) {
@@ -113,9 +144,8 @@ TEST(ErrorSpr, IndicatorIsTheTrueGradientErrorOfAQuadratic) {
 
 TEST(ErrorSpr, LinearFieldHasNoError) {
     Mesh m = jiggled(box({{3, 3, 3}}, {{1.0, 1.0, 1.0}}, {{0.0, 0.0, 0.0}}, "tetra"), 0.05);
-    sample(m, "u", 1, [](const Point& rP) {
-        return std::vector<double>{2.0 * rP[0] - rP[1] + 0.5 * rP[2]};
-    });
+    sample(m, "u", 1,
+           [](const Point& rP) { return std::vector<double>{2.0 * rP[0] - rP[1] + 0.5 * rP[2]}; });
     EXPECT_NEAR(estimate_total(m, ErrorMethod::Spr), 0.0, 1e-12);
     ErrorOptions o;
     o.mArrayName = "u";
@@ -148,8 +178,7 @@ TEST(ErrorMetric, SizesFollowTheCurvature) {
 
 TEST(ErrorMetric, ShockLayerAsksForThinCellsAcrossIt) {
     Mesh m = jiggled(box({{16, 5, 5}}, {{1.0, 1.0, 1.0}}, {{-0.5, 0.0, 0.0}}, "tetra"), 0.01);
-    sample(m, "u", 1,
-           [](const Point& rP) { return std::vector<double>{std::tanh(rP[0] / 0.1)}; });
+    sample(m, "u", 1, [](const Point& rP) { return std::vector<double>{std::tanh(rP[0] / 0.1)}; });
     ErrorMetricOptions o;
     o.mArrayName = "u";
     o.mTargetVertices = 2000.0;

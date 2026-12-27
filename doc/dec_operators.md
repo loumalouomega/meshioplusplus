@@ -36,9 +36,9 @@ A diagonal star is the measure of the dual cell over that of the simplex. `star0
 | `circumcentric` | Voronoi | Voronoi | Voronoi |
 | `barycentric` | barycentric | barycentric | barycentric |
 
-With `cotan`, `d0ᵀ ⋆₁ d0` is the cotangent Laplacian of [`mesh_operator`](./mesh_operator.md). On triangles its edge star is the circumcentric one. On tetrahedra the two differ, and only `cotan` gives that Laplacian. Both are zero or negative where a simplex is obtuse. `positive=True` puts the barycentric value there, which is always positive, at the price of that identity on those edges.
+With `cotan`, `d0ᵀ ⋆₁ d0` is the cotangent Laplacian of [`mesh_operator`](./mesh_operator.md). On triangles its edge star is the circumcentric one. On tetrahedra the two differ, and only `cotan` gives that Laplacian. Both are zero or negative where a simplex is obtuse. `positive=True` raises every entry to at least a thousandth of the barycentric one, which is always positive, at the price of that identity on those edges.
 
-`dec_operators` returns a dictionary: `dim`, `edges`, `faces`, `d0`, `d1`, `d2` (SciPy CSR when SciPy is installed, else `(indptr, indices, values, shape)`), `star0` to `star3`, `num_clamped` (entries `positive` replaced) and `num_degenerate` (cells without a measure, which are in the incidences but not in the stars).
+`dec_operators` returns a dictionary: `dim`, `edges`, `faces`, `d0`, `d1`, `d2` (SciPy CSR when SciPy is installed, else `(indptr, indices, values, shape)`), `star0` to `star3`, `num_clamped` (entries `positive` raised) and `num_degenerate` (cells without a measure, which are in the incidences but not in the stars).
 
 ## The Hodge decomposition
 
@@ -48,7 +48,7 @@ A 1-form `ω` splits into three parts, orthogonal in `⟨a, b⟩ = aᵀ ⋆₁ b
 - `coexact`: the part from a stream function or vector potential, which has all of the curl;
 - `harmonic`: the rest, with neither. It is zero on a domain without holes when the field does not flow through the boundary, and otherwise carries the circulation around the holes and the flow through.
 
-`location` says what the field is: a vector array at the points or the cells, turned into a 1-form by integrating along each edge, or with `"field"` a `field_data` array that is a 1-form already, one value per edge in the order of `dec_operators`. The star is used with `positive`, so the inner product is a true one on any mesh; `num_clamped` says how many entries that touched.
+`location` says what the field is: a vector array at the points or the cells, turned into a 1-form by integrating along each edge, or with `"field"` a `field_data` array that is a 1-form already, one value per edge in the order of `dec_operators`. The star is used with `positive`, so the inner product is a true one on any mesh, and `num_clamped` says how many entries that touched. On a structured grid of right triangles the diagonals have a weight of zero, and raising them moves the energies by about 0.1%. On a mesh with many obtuse angles the total is a coarser estimate of `∫‖u‖²`; the split stays orthogonal.
 
 | Array | Where | Meaning |
 | --- | --- | --- |
@@ -74,13 +74,17 @@ A 1-form `ω` splits into three parts, orthogonal in `⟨a, b⟩ = aᵀ ⋆₁ b
 | `energy_coexact` | Of its curl part. |
 | `energy_harmonic` | Of the rest. |
 | `num_edges` | Edges of the mesh. |
-| `num_clamped` | Star entries replaced by their barycentric value. |
+| `num_clamped` | Star entries raised to keep the star positive. |
 
 The three energies add up to `energy`.
 
 ## Results
 
-@DEC@
+`d1 d0` and `d2 d1` are zero, not merely small. `d0ᵀ ⋆1 d0` is the Laplacian of [`mesh_operator`](./mesh_operator.md) to 1e-12.
+
+A sampled gradient field on a triangulated square is exact but for 3e-8 of its energy at 16 × 16 squares, and 1e-10 at 64 × 64; a rotated gradient tangent to the boundary is coexact but for 1e-7. The flow around the axis of a torus is neither: of an energy of 14.69 on 3,600 triangles, 3e-12 is exact, 2e-8 coexact, and the rest harmonic.
+
+The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/106_math_on_meshes.ipynb) draws it.
 
 ## Everywhere else
 

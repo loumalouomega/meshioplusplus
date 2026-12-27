@@ -107,7 +107,12 @@ The modes have unit mass norm and are rotated so that every amplitude is real an
 
 ## Results
 
-@MODAL@
+A synthetic wake of 200 steps, a mean flow and two modes that decay at different rates while they turn at the same frequency:
+
+- `sequence_pod` finds the two modes, orthonormal in the mass of the mesh to 1e-13, that hold all the energy to 1e-15. The two methods give the same singular values to 1e-10.
+- `sequence_dmd(rank=5, delays=2)` finds the decay rates and frequencies to 1.2e-13 and rebuilds the run to 8e-14. With `delays=1` the two modes of one frequency cannot be told from a single standing wave.
+
+The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/106_math_on_meshes.ipynb) draws it.
 
 ## Everywhere else
 

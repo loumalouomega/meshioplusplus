@@ -345,6 +345,34 @@ def test_spr_recovers_a_quadratic_field_exactly():
     assert abs(zz["global_error"] - truth) > 0.05 * truth
 
 
+def test_spr_estimates_the_error_of_a_smooth_field():
+    """The estimate over the true error tends to one: no patch magnifies the
+    part of the field beyond the quadratic."""
+    ratios = []
+    for n in (8, 16):
+        mesh = _irregular_box(n)
+        x, y, z = mesh.points.T
+        u = np.sin(3 * x) * np.cos(2 * y) * np.exp(z)
+        exact = np.column_stack(
+            [
+                3 * np.cos(3 * x) * np.cos(2 * y) * np.exp(z),
+                -2 * np.sin(3 * x) * np.sin(2 * y) * np.exp(z),
+                u,
+            ]
+        )
+        mesh.point_data["u"] = u
+        tets = mesh.cells[0].data
+        p, w = mesh.points[tets], u[tets]
+        edges = p[:, 1:] - p[:, :1]
+        raw = np.linalg.solve(edges, (w[:, 1:] - w[:, :1])[..., None])[..., 0]
+        d = exact[tets] - raw[:, None, :]
+        squares = (d.sum(axis=1) ** 2).sum(axis=1) + (d**2).sum(axis=(1, 2))
+        truth = np.sqrt((np.abs(np.linalg.det(edges)) / 120 * squares).sum())
+        _, report = mp.estimate_error(mesh, "u", method="spr", return_report=True)
+        ratios.append(report["global_error"] / truth)
+    assert abs(ratios[0] - 1) < 0.1 and abs(ratios[1] - 1) < 0.03
+
+
 def test_spr_matches_its_twin():
     from meshioplusplus._error import _estimate_error_py
 

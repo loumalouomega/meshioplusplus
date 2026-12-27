@@ -34,9 +34,11 @@
  * and including the boundary, where the averaging recovery is not.
  *
  * Each patch starts with the point and the nodes it shares a cell with, and
- * grows by a ring of nodes until the quadratic has full rank, at most
- * `kPatchMaxRings` times; a patch that never does takes the linear fit over
- * all it has, and one without even that reads NaN. On a mesh of 2-D cells the
+ * grows by a ring of nodes until the quadratic is well posed, at most
+ * `kPatchMaxRings` times: a patch of bare full rank reproduces a quadratic too,
+ * but magnifies the rest of the field without bound. A patch that never is
+ * takes the quadratic if it has full rank at all, else the linear fit over all
+ * it has, and one without even that reads NaN. On a mesh of 2-D cells the
  * fit is made in the least-squares plane of the patch, so the result is exact
  * on a flat surface and its normal derivative is zero.
  *
