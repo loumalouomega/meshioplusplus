@@ -898,9 +898,17 @@ Each dock opens from the tool search or its ribbon group, and its actions call `
 
 **Library warnings.** What the library writes as a warning while an operation runs, such as the named regions [`tet_to_poly`](./tet_poly.md) drops, appears at the top of the report dock and in the console. The desktop captures the process's standard error for the duration of the operation and writes it back afterwards; a windowed Windows program without a standard error captures nothing.
 
+![The Operation report panel after tet_to_poly: the dropped regions as warnings above the report's fields](/images/desktop-gui-report.png)
+
 **Diagnose and repair.** The **Diagnostics** tab of **Quality & Diagnostics** runs [`diagnose`](./diagnose.md) and lists each defect with its count and the operations that mend it; clicking a row marks the offending cells, edges or points. Choose a [repair operation](./repair.md) or the ladder, set its options and **Preview** the defects before and after on a copy. **Apply** runs it as one logged, undoable command.
 
+![The Diagnostics tab: the defects of a holed plate, the fill_holes options and the counts before and after the repair](/images/desktop-gui-repair.png)
+
 **Recognised holes.** The **Recognised holes** dock runs [`recognize_holes`](./recognize_holes.md) (`session.recognise_holes()`, which segments and fits a mesh first), lists the holes and their patterns, outlines the selected ones on the model and saves the report. **Edit as CAD pattern** opens the drilled plate as an editable [CAD feature](#cad-modeling).
+
+![The Recognised holes panel listing four through holes and their 2 by 2 grid](/images/desktop-gui-holes.png)
+
+![The drilled plate with the recognised holes outlined](/images/desktop-gui-holes-view.png)
 
 Meshes with polyhedral cells are drawn by their boundary faces.
 

@@ -17,11 +17,12 @@ class ReportDock(ToolDock):
         self.title = QLabel("No report yet")
         self.title.setWordWrap(True)
         self.layout_.addWidget(self.title)
-        self.warnings_label = QLabel()
-        self.warnings_label.setWordWrap(True)
-        self.warnings_label.setAccessibleName("Library warnings")
-        self.warnings_label.hide()
-        self.layout_.addWidget(self.warnings_label)
+        # A bounded, scrolling box: a wrapped label of many warnings would
+        # squeeze the table and buttons below it.
+        self.warnings_box = self.editor("Library warnings", height=110)
+        self.warnings_box.setReadOnly(True)
+        self.warnings_box.hide()
+        self.layout_.addWidget(self.warnings_box)
         self.rows = self.table(
             self.layout_, "Report values", ("Field", "Value"), height=260
         )
@@ -39,10 +40,10 @@ class ReportDock(ToolDock):
         self.status.setText(f"{len(rows)} values")
 
     def show_warnings(self, warnings) -> None:
-        self.warnings_label.setText(
+        self.warnings_box.setPlainText(
             "\n".join(f"⚠ Warning: {text}" for text in warnings)
         )
-        self.warnings_label.setVisible(bool(warnings))
+        self.warnings_box.setVisible(bool(warnings))
 
     def copy_json(self) -> None:
         if self.report is None:

@@ -96,7 +96,7 @@ def test_dialog_and_report_dock(tmp_path):
         assert dock.save(tmp_path / "clean.json")
         window.run_command('session.apply("tet_to_poly", dual="voronoi")')
         app.processEvents()
-        assert "side region" in dock.warnings_label.text()
+        assert "side region" in dock.warnings_box.toPlainText()
     finally:
         window.close()
 
