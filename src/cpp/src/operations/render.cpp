@@ -2153,7 +2153,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
                         fill = detail::cdt2d_triangulate_polygon(loops, 0.0);
                     if (!loops.empty() && fill.mStatus == detail::Cdt2dStatus::Ok) {
                         for (const detail::Cdt2d::Tri& tri : fill.mTriangles) {
-                            std::vector<RndClipCorner> poly;
+                            poly.clear();
                             for (std::int64_t corner : tri) {
                                 const detail::Cdt2d::Vec2& uv =
                                     fill.mPoints[static_cast<std::size_t>(corner)];
