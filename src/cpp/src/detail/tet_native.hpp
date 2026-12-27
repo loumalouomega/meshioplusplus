@@ -31,9 +31,7 @@
  * J. R. Shewchuk's choice for its good angles), are the points put in, but for
  * those too close to the surface or to a point there is. `optimize_volume`
  * then improves the worst angles, the surface's and the interfaces' points
- * held still. A tetrahedron still flat after that (a dihedral angle under
- * `kTetFlatDeg`) is dug out with its neighbours, a point put in where that
- * helps, unless the surface forces it.
+ * held still.
  *
  * A **core-private** header: nothing installed names it.
  */

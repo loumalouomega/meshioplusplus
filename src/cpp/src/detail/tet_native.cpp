@@ -66,9 +66,6 @@ constexpr int kTetNativeSweeps = 3;
 // this one alone.
 constexpr double kTetNativePoorDeg = 30.0;
 
-// How often what is still flat is dug out.
-constexpr int kTetNativeDigs = 2;
-
 using TetNativeCell = std::array<std::int64_t, 4>;
 
 bool tet_native_keep = false;
@@ -190,8 +187,8 @@ private:
 
 // `optimize_volume` on these cells of one component, whose boundary it holds
 // still; they are replaced by what it makes of them.
-void tet_native_improve(std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& rCells, int Sweeps,
-                        bool Dig = false) {
+void tet_native_improve(std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& rCells,
+                        int Sweeps) {
     std::vector<std::int64_t> used, conn;
     for (const TetNativeCell& t : rCells)
         conn.insert(conn.end(), t.begin(), t.end());
@@ -215,17 +212,11 @@ void tet_native_improve(std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& 
     mesh.AddCellBlock("tetra", std::move(cells));
     OptimizeVolumeOptions options;
     options.mMaxIterations = Sweeps;
-    options.mInsertVertices = options.mReconnect = Dig;
     const OptimizeVolumeResult better = optimize_volume(mesh, options);
     const NDArray& r_x = better.mMesh.Points();
     for (std::size_t i = 0; i < used.size(); ++i)
         rPoints[static_cast<std::size_t>(used[i])] = {
             read_double(r_x, 3 * i), read_double(r_x, 3 * i + 1), read_double(r_x, 3 * i + 2)};
-    for (std::size_t i = used.size(); i < better.mMesh.NumPoints(); ++i) {
-        used.push_back(static_cast<std::int64_t>(rPoints.size()));
-        rPoints.push_back(
-            {read_double(r_x, 3 * i), read_double(r_x, 3 * i + 1), read_double(r_x, 3 * i + 2)});
-    }
     const auto block = better.mMesh.Cells(0);
     rCells.assign(block.NumCells(), {});
     for (std::size_t t = 0; t < rCells.size(); ++t)
@@ -251,36 +242,8 @@ std::size_t tet_native_poor(const std::vector<Vec3>& rPoints, std::vector<TetNat
     return static_cast<std::size_t>(first - rCells.begin());
 }
 
-// Moves the cells within two rings of one that is flat, and not because the
-// surface forces it, to the end; the index of the first of them.
-std::size_t tet_native_flat(const std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& rCells) {
-    const std::vector<std::uint8_t> flat =
-        tet_flat_cells(rPoints, rCells, std::vector<std::int32_t>(rCells.size(), 0));
-    std::vector<std::uint8_t> near(rPoints.size(), 0), cell(rCells.size(), 0);
-    for (std::size_t t = 0; t < flat.size(); ++t)
-        cell[t] = flat[t] == 1;
-    if (std::find(cell.begin(), cell.end(), 1) == cell.end())
-        return rCells.size();
-    for (int ring = 0; ring < 2; ++ring) {
-        for (std::size_t t = 0; t < cell.size(); ++t)
-            if (cell[t] != 0)
-                for (const std::int64_t v : rCells[t])
-                    near[static_cast<std::size_t>(v)] = 1;
-        for (std::size_t t = 0; t < cell.size(); ++t)
-            for (const std::int64_t v : rCells[t])
-                cell[t] = cell[t] | near[static_cast<std::size_t>(v)];
-    }
-    std::vector<TetNativeCell> rest, around;
-    for (std::size_t t = 0; t < cell.size(); ++t)
-        (cell[t] != 0 ? around : rest).push_back(rCells[t]);
-    const std::size_t first = rest.size();
-    rCells = std::move(rest);
-    rCells.insert(rCells.end(), around.begin(), around.end());
-    return first;
-}
-
 // Each component on its own: whole in the first step, then around what is
-// still poor, and last around what is still flat.
+// still poor.
 void tet_native_optimize(TetPlc::Result& rCells, int Steps) {
     std::int32_t components = 0;
     for (const std::int32_t c : rCells.mComponent)
@@ -301,16 +264,6 @@ void tet_native_optimize(TetPlc::Result& rCells, int Steps) {
             tet_native_improve(rCells.mPoints, poor, kTetNativeSweeps);
             r_part.resize(first);
             r_part.insert(r_part.end(), poor.begin(), poor.end());
-        }
-        for (int round = 0; round < kTetNativeDigs; ++round) {
-            const std::size_t first = tet_native_flat(rCells.mPoints, r_part);
-            if (first == r_part.size())
-                break;
-            std::vector<TetNativeCell> flat(r_part.begin() + static_cast<std::ptrdiff_t>(first),
-                                            r_part.end());
-            tet_native_improve(rCells.mPoints, flat, kTetNativeSweeps, true);
-            r_part.resize(first);
-            r_part.insert(r_part.end(), flat.begin(), flat.end());
         }
         rCells.mTets.insert(rCells.mTets.end(), r_part.begin(), r_part.end());
         rCells.mComponent.resize(rCells.mTets.size(), c);

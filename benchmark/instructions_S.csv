@@ -70,8 +70,8 @@ write_gmsh,10368,43825120
 write_vtu_base64,10368,86844564
 write_off,10368,5552768
 write_stl,10368,18614942
-optimize_volume,10368,6770606917
-optimize_volume_cavities,10368,7473505913
+optimize_volume,10368,6619388736
+optimize_volume_cavities,10368,7306899528
 agglomerate,10368,52418976
 region_adjacency,10368,46172650
 find_interface,10368,47092725
@@ -85,8 +85,8 @@ compute_normals,10368,3285676
 compute_curvature,10368,3401289
 decimate_volume,10368,1556561088
 conservative_interpolate,10368,1571254998
-find_intersections,10368,7167160
-tet_to_poly,10368,149065836
+find_intersections,10368,6512182
+tet_to_poly,10368,147409800
 poly_to_tet,10368,184109747
 thickness,10368,20048485
 extrude,10368,30905988
@@ -112,11 +112,11 @@ cylinder,10368,12567276
 remesh,10368,30269912
 remesh_volume,10368,90604661
 remesh_volume_stuffing,10368,141087452
-adapt_surface,10368,1189657293
+adapt_surface,10368,555932225
 octree,10368,287121533
 octree_mesh_castellated,10368,728437182
 octree_mesh_tet,10368,3963812974
-adapt_volume,10368,12777889174
+adapt_volume,10368,9791012752
 octree_mesh_hex,10368,717842468
 octree_mesh_hex_graded,10368,731081443
 mesh_cad_surface,10368,44103816
@@ -136,7 +136,7 @@ mesh_cad_surface_quad9,10368,228541778
 project_to_cad,10368,130250722
 boundary_layer,10368,1062568046
 tetrahedralize_octree,10368,3541741810
-tetrahedralize_native,10368,300734071
+tetrahedralize_native,10368,294203812
 sample_distance,10368,32040056
 distance_to_surface,10368,32445504
 distance_to_surface_graded,10368,35026860
@@ -144,7 +144,7 @@ distance_build,10368,3424602
 closest_points,10368,30858568
 closest_points_graded,10368,33426728
 isosurface,10368,11625814
-isosurface_dual,10368,108107921
+isosurface_dual,10368,162197222
 slice,10368,5880481
 linearize,10368,1626101
 interpolate,10368,42275377
