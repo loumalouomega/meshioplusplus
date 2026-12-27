@@ -73,6 +73,7 @@
 #include "meshioplusplus/formats/ansys_rst.hpp"
 #include "meshioplusplus/formats/ansysinp.hpp"
 #include "meshioplusplus/formats/avsucd.hpp"
+#include "meshioplusplus/formats/block_writer.hpp"
 #ifdef MESHIOPLUSPLUS_HAS_HDF5
 #include "meshioplusplus/formats/cgns.hpp"
 #include "meshioplusplus/formats/h5m.hpp"
@@ -84,7 +85,6 @@
 #include "meshioplusplus/formats/dolfin.hpp"
 #include "meshioplusplus/formats/ensight.hpp"
 #ifdef MESHIOPLUSPLUS_HAS_NETCDF
-#include "meshioplusplus/formats/block_writer.hpp"
 #include "meshioplusplus/formats/exodus.hpp"
 #include "meshioplusplus/formats/ugrid_nc.hpp"
 #endif
