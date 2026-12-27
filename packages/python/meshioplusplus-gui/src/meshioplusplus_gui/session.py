@@ -17,6 +17,7 @@ mesh, undoably.
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import threading
@@ -28,6 +29,22 @@ from typing import Any, Callable, Optional
 import numpy as np
 
 import meshioplusplus as mio
+
+from .commands_acceptance import AcceptanceCommands
+from .commands_assembly import AssemblyCommands
+from .commands_blocks import BlockCommands
+from .commands_design import DesignCommands
+from .commands_fluid import FluidCommands
+from .commands_layer_inspect import LayerInspectCommands
+from .commands_layers import LayerCommands
+from .commands_patch import PatchCommands
+from .commands_physics import PhysicsCommands
+from .commands_review import ReviewCommands
+from .commands_sheet import SheetCommands
+from .commands_sizes import SizeCommands
+from .commands_sketch import SketchCommands
+from .commands_solver import SolverCommands
+from .native_log import capture_warnings
 
 #: Header written at the top of a saved macro, so it also runs as a script.
 _MACRO_HEADER = (
@@ -248,7 +265,22 @@ def _revalidate_view(doc) -> None:
         view.warp_field = None
 
 
-class Session:
+class Session(
+    LayerCommands,
+    ReviewCommands,
+    SketchCommands,
+    DesignCommands,
+    AssemblyCommands,
+    FluidCommands,
+    SheetCommands,
+    SizeCommands,
+    BlockCommands,
+    LayerInspectCommands,
+    PatchCommands,
+    AcceptanceCommands,
+    PhysicsCommands,
+    SolverCommands,
+):
     """Documents plus the namespace their commands run in.
 
     Listeners registered with :meth:`subscribe` are called as
@@ -276,6 +308,10 @@ class Session:
         self.progress = (-1.0, "")
         #: The last non-mesh result of :meth:`apply` (a report, a number).
         self.last_result = None
+        #: The library warnings of the last command run through :meth:`_run`.
+        self.last_warnings: list = []
+        #: The operation that produced :attr:`last_result`, when known.
+        self.last_operation = ""
         #: Study metadata and Tier 18 state (all Qt/VTK-free).
         self.project_id: Optional[str] = None
         self.plugin_settings: dict[str, dict] = {}
@@ -414,6 +450,21 @@ class Session:
         mesh = mio.read(path, **read_kwargs)
         return self.add(mesh, name or Path(path).stem, source=str(path))
 
+    def open_progressively(
+        self, path: str, name: Optional[str] = None, arrays=None, **read_kwargs
+    ):
+        """Show the geometry first, then read the fields (``arrays`` narrows
+        them). Returns a generator of documents: geometry only, then complete.
+        Formats without selective reads deliver the full mesh at once."""
+        first = mio.read(path, points_only=True, **read_kwargs)
+        doc = self.add(first, name or Path(path).stem, source=str(path))
+        yield doc
+        if arrays is None or arrays:
+            full = mio.read(path, arrays=arrays, **read_kwargs)
+            doc.mesh = doc.saved = full
+            self._emit("changed", doc.name)
+            yield doc
+
     def save(self, path: str, document: Optional[str] = None, **write_kwargs) -> None:
         """Write a document with :func:`meshioplusplus.write`."""
         doc = self._require(document)
@@ -460,6 +511,21 @@ class Session:
             self.active = next(reversed(self.documents), None)
         self._emit("removed", doc.name)
 
+    def show_stand_in(self, mesh, document: Optional[str] = None) -> str:
+        """Draw ``mesh`` as ``<name> [proxy]`` in place of a document."""
+        doc = self._require(document)
+        proxy_name = f"{doc.name} [proxy]"
+        if proxy_name in self.documents:
+            self.close(proxy_name)
+        shown = self.add(mesh, proxy_name)
+        self.documents.pop(shown.name)
+        shown.name = proxy_name
+        self.documents[proxy_name] = shown
+        doc.view.visible = False
+        self.activate(doc.name)
+        self._emit("view", doc.name)
+        return proxy_name
+
     def show_proxy(self, max_cells: int, document: Optional[str] = None) -> dict:
         """Display a decimated stand-in for a large document.
 
@@ -481,13 +547,7 @@ class Session:
             self._emit("view", doc.name)
             return dict(drawn=total, total=total, proxy=None)
         proxy = reliability.build_decimated_proxy(doc.mesh, int(max_cells))
-        shown = self.add(proxy.proxy_mesh, proxy_name)
-        self.documents.pop(shown.name)
-        shown.name = proxy_name
-        self.documents[proxy_name] = shown
-        doc.view.visible = False
-        self.activate(doc.name)
-        self._emit("view", doc.name)
+        self.show_stand_in(proxy.proxy_mesh, doc.name)
         drawn = sum(len(b.data) for b in proxy.proxy_mesh.cells)
         return dict(drawn=drawn, total=total, proxy=proxy_name)
 
@@ -571,12 +631,18 @@ class Session:
         self._cancel.reset()
         self.progress = (-1.0, getattr(func, "__name__", ""))
         self._emit("progress", None)
+        self.last_operation = getattr(func, "__name__", "")
+        caught: list = []
         try:
-            with mio.progress_context(self._on_progress, self._cancel):
-                return func(*args, **kwargs)
+            with capture_warnings() as caught:
+                with mio.progress_context(self._on_progress, self._cancel):
+                    return func(*args, **kwargs)
         finally:
             self.progress = (1.0, "")
             self._emit("progress", None)
+            self.last_warnings = caught
+            if caught:
+                self._emit("warnings", None)
 
     def _on_progress(self, fraction, stage):
         self.progress = (float(fraction), str(stage))
@@ -1018,6 +1084,7 @@ class Session:
             features,
             part.base if part else "",
             lambda: self._cancel.is_cancelled,
+            part.marker if part and index is not None else None,
         )
         if not part:
             return self.add(mesh, name)
@@ -1025,6 +1092,17 @@ class Session:
             operand.view.visible = False
         self._replace(doc, mesh, label=tool, operation="cad_feature", params=feature)
         return doc
+
+    def recognise_holes(self, tolerance=0.0, document=None) -> dict:
+        """The drilled holes and patterns of a document, as the report of
+        :func:`meshioplusplus.recognize_holes`; a mesh not yet fitted is
+        segmented and fitted first. The document does not change."""
+        from . import hole_patterns
+
+        doc = self._require(document)
+        _, report = self._run(hole_patterns.recognise, doc.mesh, tolerance)
+        self.last_result = report
+        return report
 
     def recover_hole_pattern(
         self, pattern=None, *, model=None, tolerance=0.0, document=None, name=None
@@ -1093,10 +1171,216 @@ class Session:
         else:
             raise ValueError("Unknown feature action")
         mesh = self._run(
-            solid.build, features, part.base, lambda: self._cancel.is_cancelled
+            solid.build,
+            features,
+            part.base,
+            lambda: self._cancel.is_cancelled,
+            part.marker,
         )
         self._replace(doc, mesh, label=action + " feature")
         return doc
+
+    def _cad_part(self, document=None):
+        from . import solid
+
+        doc = self._require(document)
+        part = solid.model(doc.mesh)
+        if part is None:
+            raise ValueError("Choose an editable CAD model")
+        return doc, part
+
+    def cad_rollback(self, count: Optional[int] = None, document=None):
+        """Build only the first ``count`` features (all of them for ``None``)."""
+        from . import solid
+
+        doc, part = self._cad_part(document)
+        if count is not None and not 1 <= count <= len(part.features):
+            raise ValueError("keep at least the first feature")
+        mesh = self._run(
+            solid.build,
+            part.features,
+            part.base,
+            lambda: self._cancel.is_cancelled,
+            count,
+        )
+        self._replace(doc, mesh, label="history marker")
+        return doc
+
+    def cad_graph(self, document=None) -> list:
+        """Each feature with its parents, children and faces."""
+        from . import solid
+
+        return solid.graph(self._cad_part(document)[1])
+
+    def cad_highlight(self, index: int, document=None) -> list:
+        """Select the faces the feature's surfaces make up."""
+        doc, _ = self._cad_part(document)
+        faces = self.cad_graph(doc.name)[index]["faces"]
+        self.select(faces=faces, document=doc.name)
+        return faces
+
+    def cad_dependents(self, index: int, document=None) -> list:
+        """What deleting a feature would take with it."""
+        from . import solid
+
+        part = self._cad_part(document)[1]
+        return [
+            dict(index=i, tool=part.features[i]["tool"])
+            for i in solid.dependents(part, index)
+        ]
+
+    def cad_delete(self, index: int, cascade: bool = False, document=None):
+        """Delete a feature; dependents go too only when ``cascade`` is set."""
+        from . import solid
+
+        doc, part = self._cad_part(document)
+        deps = solid.dependents(part, index)
+        if deps and not cascade:
+            listed = ", ".join(f"{i + 1} {part.features[i]['tool']}" for i in deps)
+            raise ValueError(f"feature {index + 1} supports {listed}")
+        drop = {index, *deps}
+        features = [f for i, f in enumerate(part.features) if i not in drop]
+        for f in features:
+            if f["tool"] == "PathPattern":
+                old = int(f["parameters"]["source"])
+                f["parameters"] = dict(
+                    f["parameters"], source=old - sum(d < old for d in drop)
+                )
+        mesh = self._run(
+            solid.build, features, part.base, lambda: self._cancel.is_cancelled
+        )
+        self._replace(doc, mesh, label="delete feature")
+        return doc
+
+    def cad_reorder_preview(self, index: int, new_index: int, document=None) -> dict:
+        from . import solid
+
+        ok, why = solid.can_move(self._cad_part(document)[1], index, new_index)
+        return dict(ok=ok, reason=why)
+
+    def cad_move(self, index: int, new_index: int, document=None):
+        """Move a feature, refusing an order that reads a later one."""
+        from . import solid
+
+        doc, part = self._cad_part(document)
+        ok, why = solid.can_move(part, index, new_index)
+        if not ok:
+            raise ValueError(why)
+        features = list(part.features)
+        features.insert(new_index, features.pop(index))
+        mesh = self._run(
+            solid.build,
+            features,
+            part.base,
+            lambda: self._cancel.is_cancelled,
+            part.marker,
+        )
+        self._replace(doc, mesh, label="move feature")
+        return doc
+
+    def cad_reference_candidates(self, index: int, document=None) -> list:
+        """Replacement faces or edges for a feature's references, nearest the
+        place each one was last found."""
+        from . import solid
+
+        part = self._cad_part(document)[1]
+        anchors = part.anchors[index] if index < len(part.anchors) else {}
+        if not anchors:
+            return []
+        upto = solid.build(part.features[:index], part.base)._solid_model.shape
+        return [
+            dict(kind=kind, lost=k, candidates=solid.candidates(upto, anchor, kind)[:5])
+            for (kind, k), anchor in anchors.items()
+        ]
+
+    def cad_inventory(self, target: float, keep=None, document=None) -> list:
+        """Small holes, short edges, slivers, channels, walls and blends
+        relative to the target size (:func:`~.simplification.inventory`)."""
+        from . import simplification
+
+        return simplification.inventory(self._cad_part(document)[1].shape, target, keep)
+
+    def cad_metrics(self, document=None) -> dict:
+        from . import simplification
+
+        return simplification.metrics(self._cad_part(document)[1].shape)
+
+    def cad_simplify_preview(self, faces, document=None) -> dict:
+        """What removing the faces would change, without changing anything."""
+        from . import simplification
+
+        shape = self._cad_part(document)[1].shape
+        after = simplification.remove_faces(shape, list(faces))
+        return simplification.compare(
+            simplification.metrics(shape), simplification.metrics(after)
+        )
+
+    def cad_simplify(
+        self,
+        faces,
+        *,
+        keep=None,
+        max_volume_change: float = 0.05,
+        max_area_change: float = 0.25,
+        exception: str = "",
+        document=None,
+    ) -> dict:
+        """Remove approved faces as one undoable, suppressible feature.
+
+        Kept faces are refused; a change past the tolerances is refused unless
+        ``exception`` says why it is accepted. The recipe stores the keep rules,
+        tolerances and exception.
+        """
+        doc, part = self._cad_part(document)
+        faces = sorted({int(f) for f in faces})
+        kept = {int(f): kind for kind, ids in (keep or {}).items() for f in ids}
+        refused = [f"{f} ({kept[f]})" for f in faces if f in kept]
+        if refused:
+            raise ValueError(f"protected faces: {', '.join(refused)}")
+        report = self.cad_simplify_preview(faces, doc.name)
+        over = (
+            abs(report["volume"]) > max_volume_change
+            or abs(report["area"]) > max_area_change
+        )
+        if over and not exception:
+            raise ValueError(
+                f"volume {report['volume']:+.3%} or area {report['area']:+.3%} "
+                "is past the tolerance; give an exception to accept it"
+            )
+        recipe = json.dumps(
+            dict(
+                keep={k: sorted(map(int, v)) for k, v in (keep or {}).items()},
+                max_volume_change=max_volume_change,
+                max_area_change=max_area_change,
+                exception=exception,
+            ),
+            sort_keys=True,
+        )
+        self.cad_feature(
+            "Defeature",
+            document=doc.name,
+            faces=",".join(map(str, faces)),
+            recipe=recipe,
+        )
+        return report
+
+    def cad_midsurface(
+        self, max_thickness: float, tolerance: float = 0.05, document=None
+    ):
+        """A new document with the midsurfaces of the thin walls."""
+        from . import simplification
+
+        doc, part = self._cad_part(document)
+        mesh = self._run(
+            simplification.midsurface, part.shape, max_thickness, tolerance
+        )
+        return self.add(mesh, self._unique(doc.name + "-midsurface"))
+
+    def cad_extrude_preview(self, document=None, **params) -> dict:
+        """Which way and how far an Extrude would go, without applying it."""
+        from . import solid
+
+        return solid.extrude_preview(self._cad_part(document)[1].shape, params)
 
     def cad_surface(self, document=None):
         """Detach the triangulated boundary for mesh operations."""
@@ -2534,6 +2818,12 @@ class Session:
         if not name.strip() or (name in self.view_presets and not replace):
             raise ValueError("Choose a non-empty, unused scene name")
         self.view_presets[name] = snapshot(self, camera, clip)
+        if self.layer_stack.layers:
+            self.view_presets[name]["layers"] = self.layer_stack.to_dict()
+            self.view_presets[name]["legends"] = self.layer_stack.legends()
+            self.view_presets[name]["source_revisions"] = {
+                x.document: x.source_revision for x in self.layer_stack.layers
+            }
         self.scenes_modified = True
         self._emit("presets", name)
 
@@ -2562,6 +2852,9 @@ class Session:
                 doc.step = candidate.step
                 changed.append(doc.name)
             doc.view = candidate.view
+        if "layers" in preset:
+            self._set_layer_stack(preset["layers"])
+            self._emit("layers", None)
         self.active = preset["active"]
         for document in changed:
             self._emit("changed", document)

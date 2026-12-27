@@ -16,6 +16,7 @@ from typing import Optional
 
 from PySide6.QtCore import (
     QByteArray,
+    QLocale,
     QObject,
     QRunnable,
     QSignalBlocker,
@@ -60,10 +61,12 @@ from vtkmodules.vtkRenderingAnnotation import vtkAxesActor
 from .. import results_display as rd
 from ..operations import MissingPipelineOutput, command_spec
 from ..render import BACKGROUND, COLORMAPS, Scene, text_color_for
+from ..selection_ops import lasso_crossing
 from ..session import Session, call_text, find_macros
 from .announcements import Announcements, selection_summary
 from .appearance import THEMES, gradient_icon, style_window
 from .console import Console
+from .dock_kit import cue_status
 from .model_tree import ModelTreeDock
 from .navigation import Navigation
 from .op_dialog import CommandDialog, OperationDialog
@@ -225,15 +228,19 @@ class MainWindow(QMainWindow):
         from .assistant_dock import AssistantDock
         from .beam_section_dock import BeamSectionDock
         from .bl_dock import BoundaryLayerDock
+        from .block_editor_dock import BlockEditorDock
         from .blocking_dock import BlockingDock
         from .cad_dock import CadDock
         from .calculator_dock import CalculatorTableDock
         from .capability_dock import CapabilityDock
+        from .clusters_dock import ClustersDock
         from .composition_dock import CompositionDock
         from .connector_dock import ConnectorDock
         from .curve_dock import CurveDock
         from .deck_dock import DeckDock
         from .derived_field_dock import DerivedFieldDock
+        from .design_dock import DesignDock
+        from .drawing_dock import DrawingDock
         from .envelope_dock import EnvelopeDock
         from .events_dock import EventsDock
         from .extension_dock import ExtensionDock
@@ -241,13 +248,26 @@ class MainWindow(QMainWindow):
         from .feature_dock import FeatureDock
         from .field_dock import FieldDock
         from .gallery_dock import GalleryDock
+        from .holes_dock import HolesDock
         from .idealisation_dock import IdealisationDock
         from .job_graph_dock import JobGraphDock
+        from .layer_check_dock import LayerCheckDock
         from .layup_dock import LayupDock
         from .load_dock import LoadDock
+        from .mates_dock import MatesDock
         from .measurement_dock import MeasurementDock
         from .mesh_edit_dock import MeshEditDock
         from .modal_dock import ModalDock
+        from .passage_dock import PassageDock
+        from .patch_dock import PatchDock
+        from .physics_docks import (
+            ConnectionsDesignDock,
+            FlowThermalDock,
+            LoadScheduleDock,
+            MaterialTableDock,
+            ProblemSchemaDock,
+            SectionDesignDock,
+        )
         from .pipeline_graph_dock import PipelineGraphDock
         from .presentation_dock import PresentationDock
         from .presentation_plan_dock import PresentationPlanDock
@@ -256,12 +276,26 @@ class MainWindow(QMainWindow):
         from .project_recovery_dock import ProjectRecoveryDock
         from .quality_dock import QualityDiagnosticsDock
         from .recovery_dock import RecoveryDock
+        from .report_dock import ReportDock
         from .restart_dock import RestartDock
+        from .review_dock import ReviewDock
         from .run_monitor_dock import RunMonitorDock
         from .section_dock import SectionDock
         from .selection_dock import SelectionSetsDock
+        from .sheet_dock import SheetDock
+        from .simplify_dock import SimplifyDock
         from .size_field_dock import SizeFieldDock
+        from .sizing_dock import SizingDock
         from .sketch_dock import SketchDock
+        from .solver_docks import (
+            DeckAuditDock,
+            DerivedDataDock,
+            DesignStudyDock,
+            FlowViewDock,
+            JobSimulationDock,
+            LargeModelDock,
+            StressDock,
+        )
         from .solver_log_dock import SolverLogDock
         from .streamline_dock import StreamlineDock
         from .study_dock import StudyDock
@@ -358,6 +392,7 @@ class MainWindow(QMainWindow):
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.selection_dock)
         self.selection_dock.hide()
+        self.selection_dock.on_readout = self._show_filter
 
         self.clip_dock = ClipPlaneDock(
             self.session, self.scene, on_render=self._render_canvas, parent=self
@@ -366,7 +401,11 @@ class MainWindow(QMainWindow):
         self.clip_dock.hide()
 
         self.quality_dock = QualityDiagnosticsDock(
-            self.session, self.scene, on_render=self._render_canvas, parent=self
+            self.session,
+            self.scene,
+            on_render=self._render_canvas,
+            parent=self,
+            run_command=lambda code, then=None: self.run_command(code, then=then),
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.quality_dock)
         self.quality_dock.hide()
@@ -441,6 +480,169 @@ class MainWindow(QMainWindow):
         self.idealisation_dock = IdealisationDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.idealisation_dock)
         self.idealisation_dock.hide()
+
+        self.drawing_dock = DrawingDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.drawing_dock)
+        self.drawing_dock.hide()
+        self.drawing_dock.visibilityChanged.connect(
+            lambda v: v and self.drawing_dock.refresh()
+        )
+        self.design_dock = DesignDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.design_dock)
+        self.design_dock.hide()
+        self.design_dock.visibilityChanged.connect(
+            lambda v: v and self.design_dock.refresh()
+        )
+        self.simplify_dock = SimplifyDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.simplify_dock)
+        self.simplify_dock.hide()
+        self.simplify_dock.visibilityChanged.connect(
+            lambda v: v and self.simplify_dock.refresh()
+        )
+        self.mates_dock = MatesDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.mates_dock)
+        self.mates_dock.hide()
+        self.mates_dock.visibilityChanged.connect(
+            lambda v: v and self.mates_dock.refresh()
+        )
+        self.passage_dock = PassageDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.passage_dock)
+        self.passage_dock.hide()
+        self.passage_dock.visibilityChanged.connect(
+            lambda v: v and self.passage_dock.refresh()
+        )
+        self.sheet_dock = SheetDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.sheet_dock)
+        self.sheet_dock.hide()
+        self.sheet_dock.visibilityChanged.connect(
+            lambda v: v and self.sheet_dock.refresh()
+        )
+        self.sizing_dock = SizingDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.sizing_dock)
+        self.sizing_dock.hide()
+        self.sizing_dock.visibilityChanged.connect(
+            lambda v: v and self.sizing_dock.refresh()
+        )
+        self.block_editor_dock = BlockEditorDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.block_editor_dock)
+        self.block_editor_dock.hide()
+        self.block_editor_dock.visibilityChanged.connect(
+            lambda v: v and self.block_editor_dock.refresh()
+        )
+        self.layer_check_dock = LayerCheckDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.layer_check_dock)
+        self.layer_check_dock.hide()
+        self.layer_check_dock.visibilityChanged.connect(
+            lambda v: v and self.layer_check_dock.refresh()
+        )
+        self.patch_dock = PatchDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.patch_dock)
+        self.patch_dock.hide()
+        self.patch_dock.visibilityChanged.connect(
+            lambda v: v and self.patch_dock.refresh()
+        )
+        self.clusters_dock = ClustersDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.clusters_dock)
+        self.clusters_dock.hide()
+        self.clusters_dock.visibilityChanged.connect(
+            lambda v: v and self.clusters_dock.refresh()
+        )
+        self.problem_schema_dock = ProblemSchemaDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.problem_schema_dock)
+        self.problem_schema_dock.hide()
+        self.problem_schema_dock.visibilityChanged.connect(
+            lambda v: v and self.problem_schema_dock.refresh()
+        )
+        self.material_table_dock = MaterialTableDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.material_table_dock)
+        self.material_table_dock.hide()
+        self.material_table_dock.visibilityChanged.connect(
+            lambda v: v and self.material_table_dock.refresh()
+        )
+        self.layup_design_dock = SectionDesignDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.layup_design_dock)
+        self.layup_design_dock.hide()
+        self.layup_design_dock.visibilityChanged.connect(
+            lambda v: v and self.layup_design_dock.refresh()
+        )
+        self.load_schedule_dock = LoadScheduleDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.load_schedule_dock)
+        self.load_schedule_dock.hide()
+        self.load_schedule_dock.visibilityChanged.connect(
+            lambda v: v and self.load_schedule_dock.refresh()
+        )
+        self.fastener_design_dock = ConnectionsDesignDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.fastener_design_dock)
+        self.fastener_design_dock.hide()
+        self.fastener_design_dock.visibilityChanged.connect(
+            lambda v: v and self.fastener_design_dock.refresh()
+        )
+        self.flow_thermal_dock = FlowThermalDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.flow_thermal_dock)
+        self.flow_thermal_dock.hide()
+        self.flow_thermal_dock.visibilityChanged.connect(
+            lambda v: v and self.flow_thermal_dock.refresh()
+        )
+        self.deck_audit_dock = DeckAuditDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.deck_audit_dock)
+        self.deck_audit_dock.hide()
+        self.deck_audit_dock.visibilityChanged.connect(
+            lambda v: v and self.deck_audit_dock.refresh()
+        )
+        self.job_simulation_dock = JobSimulationDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.job_simulation_dock)
+        self.job_simulation_dock.hide()
+        self.job_simulation_dock.visibilityChanged.connect(
+            lambda v: v and self.job_simulation_dock.refresh()
+        )
+        self.design_study_dock = DesignStudyDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.design_study_dock)
+        self.design_study_dock.hide()
+        self.design_study_dock.visibilityChanged.connect(
+            lambda v: v and self.design_study_dock.refresh()
+        )
+        self.derived_data_dock = DerivedDataDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.derived_data_dock)
+        self.derived_data_dock.hide()
+        self.derived_data_dock.visibilityChanged.connect(
+            lambda v: v and self.derived_data_dock.refresh()
+        )
+        self.stress_inspect_dock = StressDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.stress_inspect_dock)
+        self.stress_inspect_dock.hide()
+        self.stress_inspect_dock.visibilityChanged.connect(
+            lambda v: v and self.stress_inspect_dock.refresh()
+        )
+        self.flow_view_dock = FlowViewDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.flow_view_dock)
+        self.flow_view_dock.hide()
+        self.flow_view_dock.visibilityChanged.connect(
+            lambda v: v and self.flow_view_dock.refresh()
+        )
+        self.large_model_view_dock = LargeModelDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.large_model_view_dock)
+        self.large_model_view_dock.hide()
+        self.large_model_view_dock.visibilityChanged.connect(
+            lambda v: v and self.large_model_view_dock.refresh()
+        )
+        self.report_dock = ReportDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.report_dock)
+        self.report_dock.hide()
+        self.report_dock.visibilityChanged.connect(
+            lambda v: v and self.report_dock.refresh()
+        )
+        self.holes_dock = HolesDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.holes_dock)
+        self.holes_dock.hide()
+        self.holes_dock.visibilityChanged.connect(
+            lambda v: v and self.holes_dock.refresh()
+        )
+        self.review_dock = ReviewDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.review_dock)
+        self.review_dock.hide()
+        self.review_dock.visibilityChanged.connect(
+            lambda v: v and self.review_dock.refresh()
+        )
 
         self.curve_dock = CurveDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.curve_dock)
@@ -619,6 +821,12 @@ class MainWindow(QMainWindow):
         self._apply_background()
         self._refresh_panel()
         self._name_dock_objects()
+        # Numbers are typed and shown with a '.' whatever the system locale.
+        QLocale.setDefault(QLocale.c())
+        for dock in self._dock_widgets().values():
+            label = getattr(dock, "status", None)
+            if isinstance(label, QLabel):
+                cue_status(label)
         self._fit_tool_panels()
         self._default_state = self.saveState()
         self.session.screenshot_provider = self._capture
@@ -1233,6 +1441,33 @@ class MainWindow(QMainWindow):
             ("solver log", self.solver_log_dock),
             ("material curve", self.curve_dock),
             ("surface preparation", self.idealisation_dock),
+            ("review", self.review_dock),
+            ("holes", self.holes_dock),
+            ("report", self.report_dock),
+            ("large model view", self.large_model_view_dock),
+            ("vortex views", self.flow_view_dock),
+            ("integration points", self.stress_inspect_dock),
+            ("derived data", self.derived_data_dock),
+            ("design exploration runs", self.design_study_dock),
+            ("stage orchestration", self.job_simulation_dock),
+            ("deck audit", self.deck_audit_dock),
+            ("thermal flow case", self.flow_thermal_dock),
+            ("connections design", self.fastener_design_dock),
+            ("load schedule", self.load_schedule_dock),
+            ("layups", self.layup_design_dock),
+            ("material tables", self.material_table_dock),
+            ("problem form", self.problem_schema_dock),
+            ("failure clusters", self.clusters_dock),
+            ("patch repair", self.patch_dock),
+            ("layer inspection", self.layer_check_dock),
+            ("block editor", self.block_editor_dock),
+            ("sizing rules", self.sizing_dock),
+            ("drawing sheet", self.sheet_dock),
+            ("fluid passage", self.passage_dock),
+            ("mates and motion", self.mates_dock),
+            ("cad simplification", self.simplify_dock),
+            ("design constraints", self.design_dock),
+            ("sketch drawing", self.drawing_dock),
             ("features", self.feature_dock),
             ("sketch", self.sketch_dock),
             ("section", self.section_dock),
@@ -1581,6 +1816,7 @@ class MainWindow(QMainWindow):
     def apply_options(self, prefs):
         self.options = read_options(prefs)
         self.setAnimated(not self.options["reduce_motion"])
+        self._apply_text_size(self.options["text_percent"])
         self.time_bar.fps.setValue(self.options["playback_fps"])
         del self.recent_files[self.options["recent_limit"] :]
         minutes = self.options["autosave_minutes"]
@@ -1588,6 +1824,19 @@ class MainWindow(QMainWindow):
             self._autosave_timer.start(minutes * 60_000)
         else:
             self._autosave_timer.stop()
+
+    def _apply_text_size(self, percent: int) -> None:
+        """Scale the application font (large text), from the size it started at."""
+        app = QApplication.instance()
+        base = app.property("meshioBasePointSize")
+        if not base:
+            base = app.font().pointSizeF()
+            app.setProperty("meshioBasePointSize", base)
+        if percent != app.property("meshioTextPercent"):
+            font = app.font()
+            font.setPointSizeF(base * percent / 100.0)
+            app.setFont(font)
+            app.setProperty("meshioTextPercent", percent)
 
     def set_theme(self, theme: str) -> None:
         """Switch between ``'dark'``, ``'light'`` and ``'high_contrast'`` palettes."""
@@ -2003,8 +2252,16 @@ class MainWindow(QMainWindow):
         self.mode_badge.setText(label)
         self.mode_badge.setIcon(action.icon())
         self.mode_badge.setToolTip(action.toolTip())
+        if self.pick_mode != "off" and hasattr(self, "selection_dock"):
+            self._show_filter(self.selection_dock.readout())
         self.mode_badge.setAccessibleName(f"Picking mode: {label}")
         self.vtk_widget.setAccessibleDescription(action.toolTip())
+
+    def _show_filter(self, text: str) -> None:
+        """The effective selection filter, at the pointer and in the status bar."""
+        self.vtk_widget.setToolTip(f"Picking {text}")
+        if self.pick_mode != "off":
+            self.statusBar().showMessage(f"Picking {text}", 5000)
 
     def _on_left_press(self, obj, event):
         if self.commands["pick_probe"].isChecked():
@@ -2156,7 +2413,12 @@ class MainWindow(QMainWindow):
             if len(outline) < 3:  # a click, not an outline
                 self._restore_highlight()
                 return
-            self.pick_region("lasso", outline, add=bool(self.vtk_widget.GetShiftKey()))
+            self.pick_region(
+                "lasso",
+                outline,
+                crossing=True if lasso_crossing(outline) else None,
+                add=bool(self.vtk_widget.GetShiftKey()),
+            )
             return
         start = getattr(self, "_window_start", None)
         if self.pick_mode != "window" or start is None:
@@ -2174,7 +2436,7 @@ class MainWindow(QMainWindow):
             add=bool(self.vtk_widget.GetShiftKey()),
         )
 
-    def pick_region(self, shape, geometry, *, crossing=False, add=False):
+    def pick_region(self, shape, geometry, *, crossing=None, add=False):
         """Select cells by screen region through the Selection Sets dock."""
         n = self.selection_dock.pick_in_view(
             shape, geometry, crossing=crossing, add=add
@@ -2202,6 +2464,7 @@ class MainWindow(QMainWindow):
         """Read the cell and point at display ``(x, y)`` into the status bar
         and outline the cell; returns the :class:`~.readout.EntityReadout`."""
         hit = self.scene.query(x, y)
+        self.selection_dock.show_candidates(self.scene.candidates_at(x, y))
         self._last_query_cell = None if hit is None else hit.cell
         self._last_hit = hit
         self.envelope_dock.pick(hit)
@@ -2727,6 +2990,19 @@ class MainWindow(QMainWindow):
                 text = text[:_RESULT_ECHO] + " ..."
             self.console_dock.show()
             self.console.echo(f"-> {text}")
+            if isinstance(self.session.last_result, dict):
+                self.report_dock.show_report(
+                    self.session.last_operation, self.session.last_result
+                )
+                self.report_dock.show()
+                self.report_dock.raise_()
+            return
+        if event == "warnings":
+            found = self.session.last_warnings
+            self.report_dock.show_warnings(found)
+            for text in found:
+                self.console.echo(f"warning: {text}")
+            self.messages.post(f"{len(found)} library warning(s): {found[0]}")
             return
         if event == "selection":
             self.calculator_dock.refresh_sets()
@@ -2739,6 +3015,13 @@ class MainWindow(QMainWindow):
             self.messages.cancel_frame()
         if event == "find":
             self._show_found(self.session.last_result)
+        if event == "layers":
+            self.review_dock.refresh_layers()
+            self._render_layers()
+            return
+        if event in ("changed", "added", "removed"):
+            if self.session.layer_stack.layers:
+                self._render_layers()
         if event == "added" and name in self.session.documents:
             source = self.session.documents[name].source
             if source and self.session.documents[name].series is None:
@@ -3173,6 +3456,16 @@ class MainWindow(QMainWindow):
             )
 
     def _render_canvas(self):
+        self._render()
+
+    def _render_layers(self):
+        """Redraw the derived result layers over the documents."""
+        try:
+            items = self.session.layer_meshes()
+        except Exception as exc:
+            self.statusBar().showMessage(f"Cannot draw a layer: {exc}", 6000)
+            items = []
+        self.scene.show_result_layers(items)
         self._render()
 
     def cycle_viewport_layout(self):

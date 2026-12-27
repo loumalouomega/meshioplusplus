@@ -130,7 +130,7 @@ Standalone desktop application built with PySide6 and VTK — no Python installa
 </div>
 
 ::: tip Running unsigned GUI packages
-Native GUI release packages are currently unsigned. On **Linux**, run `chmod +x meshioplusplus-gui-*.AppImage` before launching. On **macOS**, drag `meshioplusplus-gui.app` to Applications and right-click → **Open** (or clear quarantine with `xattr -dr com.apple.quarantine /Applications/meshioplusplus-gui.app`). On **Windows**, click **More info → Run anyway** if SmartScreen prompts. Code signing and notarization are tracked in [roadmap 20.46](./roadmap.md#gui-native-installers-and-signing).
+Native GUI release packages are currently unsigned. On **Linux**, run `chmod +x meshioplusplus-gui-*.AppImage` before launching. On **macOS**, drag `meshioplusplus-gui.app` to Applications and right-click → **Open** (or clear quarantine with `xattr -dr com.apple.quarantine /Applications/meshioplusplus-gui.app`). On **Windows**, click **More info → Run anyway** if SmartScreen prompts. Signing and package-manager submission are [not planned](./roadmap_details/non_goals.md) until certificates are available.
 :::
 
 ## Native CLI

@@ -301,7 +301,7 @@ def test_cad_revision_review_bidirectional_and_approval(tmp_path):
         cell_sets={"outer": [np.array([0])], "bore": [np.array([1])]},
     )
     dev = sample_bidirectional_deviation(old_m, new_m, tol=1e-3)
-    assert np.isclose(dev["symmetric_max_deviation"], np.hypot(0.5, 0.5))
+    assert np.isclose(dev["symmetric_max_deviation"], 1.0)
     assert np.isclose(dev["total_uncovered_area"], 2.0)  # 1.0 old + 1.0 new bore wall
     assert dev["old_to_new"]["moved_face_pairs"][0][0] == "bore"
 

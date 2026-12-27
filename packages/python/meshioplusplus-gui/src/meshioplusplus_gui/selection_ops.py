@@ -112,6 +112,14 @@ def brush_select(centers, centre, radius, crossing=False, bounds=None):
     return np.flatnonzero(hit)
 
 
+def lasso_crossing(outline) -> bool:
+    """Whether a freehand outline was drawn clockwise (touching counts, like a
+    right-to-left box) rather than anticlockwise (whole cells only)."""
+    p = np.asarray(outline, float)
+    x, y = p[:, 0], p[:, 1]
+    return bool(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y) < 0)
+
+
 def depth_candidates(depths, ids, tol=1e-9):
     """Coincident candidates ordered front to back (ties keep ID order)."""
     order = np.lexsort((np.asarray(ids), np.asarray(depths)))

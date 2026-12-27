@@ -320,3 +320,50 @@ def coalesce_seek(pending_frames):
     if not pending_frames:
         return None
     return pending_frames[-1]
+
+
+def visible_blocks(mesh, planes) -> list:
+    """Indices of cell blocks whose bounding box is not wholly outside any of
+    the frustum ``planes`` (24 numbers, six ``a b c d`` with the inside
+    positive, as VTK reports them)."""
+    import numpy as np
+
+    pts = np.asarray(mesh.points, float)
+    pts = np.pad(pts, ((0, 0), (0, 3 - pts.shape[1])))
+    planes = np.asarray(planes, float).reshape(6, 4)
+    out = []
+    for i, block in enumerate(mesh.cells):
+        nodes = np.unique(np.asarray(block.data))
+        lo, hi = pts[nodes].min(axis=0), pts[nodes].max(axis=0)
+        corners = np.array(
+            [[(lo, hi)[(k >> d) & 1][d] for d in range(3)] for k in range(8)]
+        )
+        outside = (corners @ planes[:, :3].T + planes[:, 3] < 0).all(axis=0)
+        if not outside.any():
+            out.append(i)
+    return out
+
+
+def refine_visible(mesh, planes, budget: int = 500):
+    """A display mesh with the visible blocks at full detail while ``budget``
+    lasts and every other block strided, plus the full-resolution cell index
+    of each displayed cell."""
+    import numpy as np
+
+    import meshioplusplus as mio
+
+    seen = set(visible_blocks(mesh, planes))
+    sizes = [len(b) for b in mesh.cells]
+    offsets = np.cumsum([0] + sizes)
+    spare = max(budget - sum(sizes[i] for i in seen), 0)
+    hidden = sum(n for i, n in enumerate(sizes) if i not in seen)
+    stride_hidden = max(1, -(-hidden // max(spare, 1)))
+    visible_total = sum(sizes[i] for i in seen)
+    stride_seen = max(1, -(-visible_total // max(budget, 1)))
+    blocks, source = [], []
+    for i, block in enumerate(mesh.cells):
+        kept = np.arange(0, sizes[i], stride_seen if i in seen else stride_hidden)
+        if len(kept):
+            blocks.append((block.type, np.asarray(block.data)[kept]))
+            source.extend((offsets[i] + kept).tolist())
+    return mio.Mesh(np.asarray(mesh.points), blocks), source

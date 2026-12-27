@@ -22,6 +22,7 @@ LIMITS = {
     "brush_radius": (20, 1, 500, " px"),
     "xray_opacity": (35, 1, 99, " %"),
     "playback_fps": (4, 1, 30, " fps"),
+    "text_percent": (100, 100, 200, " %"),
 }
 
 
@@ -81,6 +82,7 @@ class Preferences(QDialog):
         self.motion = QCheckBox("Reduce motion when arranging panels")
         for field in (self.white, self.compact, self.motion):
             display.addRow(field)
+        number(display, "text_percent", "Te&xt size")
 
         tools = page(
             "Interaction",

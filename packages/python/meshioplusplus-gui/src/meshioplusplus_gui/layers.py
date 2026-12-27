@@ -766,3 +766,126 @@ class LayerStack:
         if data.get("solo_layer"):
             stack.solo(str(data["solo_layer"]))
         return stack
+
+
+def _split_field(spec: str) -> tuple[str, str]:
+    assoc, sep, name = spec.partition(":")
+    if not sep or assoc not in ("point", "cell"):
+        raise ValueError(f"name a field as point:<name> or cell:<name>, not {spec!r}")
+    return assoc, name
+
+
+def available_fields(mesh) -> set[str]:
+    """The ``point:<name>``/``cell:<name>`` fields a layer can read."""
+    return {f"point:{n}" for n in mesh.point_data} | {
+        f"cell:{n}" for n in mesh.cell_data
+    }
+
+
+def layer_geometry(mesh, layer: ResultLayer):
+    """The mesh one layer draws, carrying its colour field (20.6.1).
+
+    The source mesh is never modified.  ``contour`` cuts the source field at
+    ``params["levels"]``; ``threshold`` keeps the cells whose source values lie
+    in ``[low, high]`` (``mode`` ``"any"`` or ``"all"`` of a cell's points) and
+    draws their skin; ``slice`` cuts a plane (``origin``, ``normal``);
+    ``glyph`` draws ``scale`` times the source vector at every ``stride``-th
+    point as a line.
+    """
+    import meshioplusplus as mio
+
+    from .results_display import field_values
+
+    assoc, name = _split_field(layer.source_field)
+    params = layer.params
+    if layer.kind == "contour":
+        if assoc != "point":
+            raise ValueError("a contour needs a point field")
+        levels = [float(v) for v in params["levels"]]
+        out = mio.isosurface(mesh, name, levels)
+    elif layer.kind == "slice":
+        out = mio.slice(
+            mesh,
+            tuple(params.get("origin", (0.0, 0.0, 0.0))),
+            tuple(params.get("normal", (0.0, 0.0, 1.0))),
+        )
+    elif layer.kind == "threshold":
+        _, values = field_values(mesh, layer.source_field, params.get("component"))
+        values = np.asarray(values, float)
+        low = float(params.get("low", -np.inf))
+        high = float(params.get("high", np.inf))
+        inside = (values >= low) & (values <= high)
+        if assoc == "cell":
+            cells = np.flatnonzero(inside)
+        else:
+            every = params.get("mode", "all") == "all"
+            keep, offset = [], 0
+            for block in mesh.cells:
+                rows = inside[np.asarray(block.data, dtype=np.int64)]
+                hit = rows.all(axis=1) if every else rows.any(axis=1)
+                keep.extend(np.flatnonzero(hit) + offset)
+                offset += len(block)
+            cells = np.asarray(keep, dtype=np.int64)
+        if not len(cells):
+            raise ValueError(f"layer {layer.name!r}: no cell is inside the range")
+        out = _extract_cells_submesh(mesh, cells)
+        if any(getattr(b, "dim", 0) == 3 for b in out.cells):
+            out = _skin_with_data(out)
+    else:  # glyph
+        _, raw = _field_array(mesh, layer.source_field)
+        raw = np.asarray(raw, float)
+        if assoc != "point" or raw.ndim != 2 or raw.shape[1] not in (2, 3):
+            raise ValueError("glyphs need a 2-D or 3-D point vector field")
+        stride = max(1, int(params.get("stride", 1)))
+        points = np.asarray(mesh.points, float)
+        if points.shape[1] < 3:
+            points = np.pad(points, ((0, 0), (0, 3 - points.shape[1])))
+        picked = np.arange(0, len(points), stride)
+        tips = points[picked] + float(params.get("scale", 1.0)) * np.pad(
+            raw[picked], ((0, 0), (0, 3 - raw.shape[1]))
+        )
+        n = len(picked)
+        data = {}
+        for key, value in mesh.point_data.items():
+            arr = np.asarray(value)[picked]
+            data[key] = np.concatenate([arr, arr])
+        lines = np.stack([np.arange(n), np.arange(n) + n], axis=1)
+        out = mio.Mesh(
+            np.vstack([points[picked], tips]), [("line", lines)], point_data=data
+        )
+    if not any(len(block) for block in out.cells):
+        raise ValueError(f"layer {layer.name!r} draws nothing with these settings")
+    return out
+
+
+def _field_array(mesh, spec: str):
+    from .results_display import field_array
+
+    return field_array(mesh, spec)
+
+
+def _skin_with_data(mesh):
+    """The skin of a volume mesh, keeping point data and the parent cells' data."""
+    import meshioplusplus as mio
+
+    skin = mio.extract_surface(mesh, record_parent_ids=True)
+    parents = np.concatenate(
+        [np.asarray(a, dtype=np.int64) for a in skin.cell_data["surface:parent_cell"]]
+    )
+    sizes = [len(b) for b in skin.cells]
+    data = {}
+    for name, blocks in mesh.cell_data.items():
+        flat = np.concatenate([np.asarray(b) for b in blocks])[parents]
+        data[name] = np.split(flat, np.cumsum(sizes)[:-1])
+    return mio.Mesh(
+        skin.points, skin.cells, point_data=dict(skin.point_data), cell_data=data
+    )
+
+
+def layer_bytes(mesh) -> int:
+    """The memory a derived mesh holds (points, connectivity and data)."""
+    total = np.asarray(mesh.points).nbytes
+    total += sum(np.asarray(b.data).nbytes for b in mesh.cells)
+    total += sum(np.asarray(v).nbytes for v in mesh.point_data.values())
+    total += sum(np.asarray(b).nbytes for v in mesh.cell_data.values() for b in v)
+    return int(total)

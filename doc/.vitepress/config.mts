@@ -376,7 +376,6 @@ export default defineConfig({
               { text: "15. Math on meshes", link: "/roadmap_details/15_math_on_meshes" },
               { text: "16. Curved, hex & swept", link: "/roadmap_details/16_curved_hex_swept" },
               { text: "17. Intrinsic & deformation", link: "/roadmap_details/17_intrinsic_reconstruction_deformation" },
-              { text: "20. Desktop GUI", link: "/roadmap_details/20_desktop_gui" },
               { text: "23. Mesh generation", link: "/roadmap_details/23_mesh_generation" },
             ],
           },

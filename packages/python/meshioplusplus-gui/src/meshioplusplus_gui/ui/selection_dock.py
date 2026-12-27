@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QListWidget,
     QMessageBox,
     QPushButton,
     QSpinBox,
@@ -165,6 +166,49 @@ class SelectionSetsDock(QDockWidget):
             self.block_filter,
             "List zero-based block numbers. The first mesh block is 0.",
         )
+        self.entity_kind = QComboBox()
+        self.entity_kind.addItems(["element", "part", "node"])
+        self.entity_kind.setAccessibleName("Pick entity")
+        parameter(
+            form,
+            "Picks",
+            self.entity_kind,
+            "Elements, whole parts (blocks), or the nodes inside the gesture.",
+        )
+        self.depth_mode = QComboBox()
+        self.depth_mode.addItems(["through", "visible only"])
+        self.depth_mode.setAccessibleName("Selection depth")
+        parameter(
+            form,
+            "Depth",
+            self.depth_mode,
+            "Through also selects what is hidden behind the model.",
+        )
+        self.filter_readout = QLabel()
+        self.filter_readout.setTextFormat(Qt.PlainText)
+        self.filter_readout.setAccessibleName("Effective selection filter")
+        filters.addWidget(self.filter_readout)
+        self.candidates = QListWidget()
+        self.candidates.setAccessibleName("Picked candidates, front to back")
+        self.candidates.setMaximumHeight(110)
+        filters.addWidget(self.candidates)
+        self.next_candidate_btn = QPushButton("Next candidate")
+        self.next_candidate_btn.setToolTip(
+            "Highlight the next of the coincident cells, front to back"
+        )
+        self.next_candidate_btn.clicked.connect(lambda: self.cycle_candidate(1))
+        filters.addWidget(self.next_candidate_btn)
+        self._cycler = None
+        for box in (self.entity_kind, self.depth_mode):
+            box.currentTextChanged.connect(lambda _: self.update_readout())
+        for edit in (
+            self.type_filter,
+            self.region_filter,
+            self.entity_filter,
+            self.block_filter,
+        ):
+            edit.textChanged.connect(lambda _: self.update_readout())
+        self.update_readout()
         create_row = QHBoxLayout()
         self.suggest_btn = QPushButton("Fill from view")
         action_icon(self.suggest_btn, "frame")
@@ -503,12 +547,102 @@ class SelectionSetsDock(QDockWidget):
             )
         self.create_btn.setEnabled(self.session.document() is not None)
 
+    #: Called with the effective filter text whenever it changes.
+    on_readout = None
+
+    def readout(self) -> str:
+        """The effective filter, as shown in the dock, status bar and tooltip."""
+        from .. import selection_ops as ops
+
+        parts = [self.entity_kind.currentText(), self.depth_mode.currentText()]
+        base = ops.SelectionFilter(
+            "element",
+            cell_types=[
+                t.strip() for t in self.type_filter.text().split(",") if t.strip()
+            ],
+            blocks=[
+                int(w)
+                for w in self.block_filter.text().replace(",", " ").split()
+                if w.isdigit()
+            ],
+            regions=[
+                r.strip() for r in self.region_filter.text().split(",") if r.strip()
+            ],
+        )
+        parts += base.readout().split(" · ")[2:]
+        cad = self.entity_filter.text().strip()
+        if cad:
+            parts.append(f"CAD {cad}")
+        return " · ".join(parts)
+
+    def update_readout(self) -> None:
+        text = self.readout()
+        self.filter_readout.setText(f"Filter: {text}")
+        if self.on_readout is not None:
+            self.on_readout(text)
+
+    def show_candidates(self, candidates) -> None:
+        """List the cells under a click, front to back, and mark the first."""
+        from .. import selection_ops as ops
+
+        self._cycler = ops.CandidateCycler(list(candidates))
+        self.candidates.clear()
+        self.candidates.addItems([c.label() for c in self._cycler.candidates])
+        if self._cycler.current is not None:
+            self.candidates.setCurrentRow(0)
+
+    def cycle_candidate(self, step: int = 1):
+        """Highlight the next (or previous) candidate of the last click."""
+        if self._cycler is None or not self._cycler.candidates:
+            self.status.setText("Click a cell in query mode first")
+            return None
+        found = self._cycler.next() if step > 0 else self._cycler.prev()
+        self.candidates.setCurrentRow(self._cycler.candidates.index(found))
+        if self.scene is not None:
+            self.scene.highlight_cells(
+                [found.cell], color=(1.0, 0.0, 1.0), document=found.document
+            )
+            if self._on_render is not None:
+                self._on_render()
+        self.status.setText(found.label())
+        return found
+
+    def _pick_nodes(self, shape, geometry, cells, preview, size):
+        """Save the nodes inside the gesture (of the filtered cells) as the
+        node selection set ``picked nodes``."""
+        from .. import selection_ops as ops
+
+        doc = self.session.document()
+        cam_points = self.scene.point_screen_positions(size=size)
+        finite = np.flatnonzero(np.isfinite(cam_points).all(axis=1))
+        xy = cam_points[finite]
+        if shape == "rect":
+            hit = ops.window_select(xy, geometry)
+        elif shape == "lasso":
+            hit = ops.lasso_select(xy, geometry)
+        else:
+            hit = ops.brush_select(xy, geometry[:2], geometry[2])
+        allowed, offset = set(), 0
+        for block in doc.mesh.cells:
+            data = np.asarray(block.data)
+            for k in range(len(block)):
+                if offset + k in cells:
+                    allowed.update(int(n) for n in np.ravel(data[k]))
+            offset += len(block)
+        nodes = sorted(set(int(n) for n in finite[hit]) & allowed)
+        if preview:
+            self.status.setText(f"Would pick {len(nodes)} node(s)")
+        else:
+            self.session.define_selection("picked nodes", target="node", ids=nodes)
+            self.status.setText(f"Picked {len(nodes)} node(s) as 'picked nodes'")
+        return len(nodes)
+
     def pick_in_view(
         self,
         shape: str,
         geometry,
         *,
-        crossing=False,
+        crossing=None,
         add=False,
         size=None,
         preview=False,
@@ -529,19 +663,28 @@ class SelectionSetsDock(QDockWidget):
             return 0
         finite = np.flatnonzero(np.isfinite(pos).all(axis=1))
         p = pos[finite]
-        if shape == "rect":
+        if shape not in ("rect", "lasso", "brush"):
+            raise ValueError("shape must be rect, lasso or brush")
+        boxes = None
+        if shape == "rect" or crossing is not None:
             try:
                 boxes = self.scene.cell_screen_bounds(size=size)[finite]
             except ValueError:
                 boxes = None
-            hit = ops.window_select(p, geometry, crossing=crossing, bounds=boxes)
+        if shape == "rect":
+            hit = ops.window_select(p, geometry, crossing=bool(crossing), bounds=boxes)
         elif shape == "lasso":
-            hit = ops.lasso_select(p, geometry)
-        elif shape == "brush":
-            hit = ops.brush_select(p, geometry[:2], geometry[2])
+            hit = ops.lasso_select(p, geometry, crossing=bool(crossing), bounds=boxes)
         else:
-            raise ValueError("shape must be rect, lasso or brush")
+            hit = ops.brush_select(
+                p, geometry[:2], geometry[2], crossing=bool(crossing), bounds=boxes
+            )
         chosen = set(map(int, finite[hit]))
+        kind = self.entity_kind.currentText()
+        if self.depth_mode.currentText() == "visible only":
+            chosen &= self.scene.cell_visibility(
+                sorted(chosen), any_part=bool(crossing)
+            )
         types = [t.strip() for t in self.type_filter.text().split(",") if t.strip()]
         if types:
             blocks = [(b.type, len(b.data)) for b in self.session.document().mesh.cells]
@@ -583,6 +726,16 @@ class SelectionSetsDock(QDockWidget):
                 self.status.setText(f"No cells on the CAD entities {entities!r}")
                 return 0
             chosen &= {int(c) for c in on_entity}
+        if kind == "node":
+            return self._pick_nodes(shape, geometry, chosen, preview, size)
+        if kind == "part" and chosen:
+            start, whole = 0, set()
+            for block in self.session.document().mesh.cells:
+                span = range(start, start + len(block))
+                if chosen & set(span):
+                    whole.update(span)
+                start += len(block)
+            chosen = whole
         if add:
             chosen |= set(self.session.working_selection())
         if preview:

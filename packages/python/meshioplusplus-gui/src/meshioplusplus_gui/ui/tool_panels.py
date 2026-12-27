@@ -47,6 +47,46 @@ def section(layout, title, *, toggle=None):
 # Each entry shares its action with command search and quick access.
 TOOLS = {
     "Geometry": {
+        "holes": (
+            "probe",
+            "recognise_button",
+            "Find the drilled holes and their patterns",
+        ),
+        "drawing sheet": (
+            "frame",
+            "start_button",
+            "Start a sheet, add views, annotate, check and export.",
+        ),
+        "fluid passage": (
+            "frame",
+            "extract_button",
+            "Find openings, name the ports, then extract the passage.",
+        ),
+        "mates and motion": (
+            "frame",
+            "define_button",
+            "Define parts, add occurrences, mate them and check clearance.",
+        ),
+        "cad simplification": (
+            "frame",
+            "find_button",
+            "Set the target size and keep rules, then remove approved features.",
+        ),
+        "design constraints": (
+            "frame",
+            "solve_button",
+            "Name the parameters, solve, then edit dimensions or switch configuration.",
+        ),
+        "sketch drawing": (
+            "edges",
+            "start_button",
+            "Choose a plane, type shapes, check defects, then sweep the domains.",
+        ),
+        "review": (
+            "quality_check",
+            "compare_button",
+            "Compare two revisions, then check which faces of the skin are loaded.",
+        ),
         "sketch": (
             "edges",
             "solve_button",
@@ -79,6 +119,96 @@ TOOLS = {
         ),
     },
     "Mesh": {
+        "large model view": (
+            "frame",
+            "run_button",
+            "Estimate, open in stages and let detail follow the camera.",
+        ),
+        "vortex views": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "integration points": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "derived data": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "design exploration runs": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "stage orchestration": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "deck audit": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "thermal flow case": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "connections design": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "load schedule": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "layups": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "material tables": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "problem form": (
+            "frame",
+            "run_button",
+            "Edit the example arguments and run the check.",
+        ),
+        "failure clusters": (
+            "frame",
+            "check_button",
+            "Find failing clusters, brush intervals and adapt one with a budget.",
+        ),
+        "patch repair": (
+            "frame",
+            "start_button",
+            "Start from failing angles, rank trials and commit one edit.",
+        ),
+        "layer inspection": (
+            "frame",
+            "preview_button",
+            "Preview fronts on a section, count layers and compare wall y+.",
+        ),
+        "block editor": (
+            "frame",
+            "template_button",
+            "Make a template or add blocks, set counts, inspect and mesh.",
+        ),
+        "sizing rules": (
+            "frame",
+            "setup_button",
+            "Set the background, add or derive rules, inspect and translate them.",
+        ),
         "size field": (
             "points",
             "add_button",
@@ -175,6 +305,11 @@ TOOLS = {
         ),
     },
     "Results and plots": {
+        "report": (
+            "table",
+            "copy_button",
+            "Read the report and warnings of the last operation",
+        ),
         "analysis": ("analysis", "run_signal", ""),
         "events": (
             "events",

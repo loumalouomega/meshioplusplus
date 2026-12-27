@@ -26,6 +26,7 @@ from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkUnstructuredGrid
 
 import meshioplusplus as mio
 from meshioplusplus._ragged import csr_of
+from meshioplusplus._skin import _CELL_FACES
 from meshioplusplus._vtk_common import meshio_to_vtk_order, meshio_to_vtk_type
 
 _ID = (
@@ -57,12 +58,59 @@ def isolated_mesh(mesh, cells):
     return _extract_cells_submesh(tagged, np.asarray(cells, dtype=np.int64))
 
 
+def _polyhedral_surface(mesh):
+    """``extract_surface`` for a mesh holding polyhedra, which the library's
+    does not take: the faces used by one volume cell only, as triangle, quad
+    and polygon blocks over the points they use, with ``surface:parent_cell``."""
+    faces, parents, seen = [], [], {}
+    base = 0
+    for block in mesh.cells:
+        if block.type.startswith("polyhedron"):
+            cells = block.data
+        elif block.type in _CELL_FACES:
+            table = _CELL_FACES[block.type]
+            cells = (
+                [np.asarray(row)[list(ids[:n])] for _, n, ids in table]
+                for row in block.data
+            )
+        else:
+            cells = None
+        if cells is not None:
+            for i, cell in enumerate(cells):
+                for face in cell:
+                    face = np.asarray(face, dtype=np.int64)
+                    key = tuple(sorted(face.tolist()))
+                    seen[key] = seen.get(key, 0) + 1
+                    faces.append(face)
+                    parents.append(base + i)
+        base += len(block.data)
+    boundary = [i for i, f in enumerate(faces) if seen[tuple(sorted(f.tolist()))] == 1]
+    used = np.unique(np.concatenate([faces[i] for i in boundary]))
+    renumber = np.full(len(mesh.points), -1, dtype=np.int64)
+    renumber[used] = np.arange(len(used))
+    blocks, owners = [], []
+    for size in sorted({len(faces[i]) for i in boundary}):
+        rows = [i for i in boundary if len(faces[i]) == size]
+        kind = {3: "triangle", 4: "quad"}.get(size, "polygon")
+        blocks.append((kind, renumber[np.stack([faces[i] for i in rows])]))
+        owners.append(np.array([parents[i] for i in rows], dtype=np.int64))
+    return mio.Mesh(
+        np.asarray(mesh.points)[used],
+        blocks,
+        point_data={k: np.asarray(v)[used] for k, v in mesh.point_data.items()},
+        cell_data={PARENT_CELL: owners},
+    )
+
+
 def surface_of(mesh):
     """The boundary of ``mesh`` with its cell data carried through
     ``surface:parent_cell`` (``extract_surface`` itself drops cell data)."""
     if not mesh.cells or max(b.dim for b in mesh.cells) < 3:
         return mesh
-    surf = mio.extract_surface(mesh, record_parent_ids=True)
+    if _has_polyhedra(mesh):
+        surf = _polyhedral_surface(mesh)
+    else:
+        surf = mio.extract_surface(mesh, record_parent_ids=True)
     parent = np.concatenate([np.asarray(d) for d in surf.cell_data[PARENT_CELL]])
     for key, blocks in mesh.cell_data.items():
         flat = np.concatenate([np.asarray(b) for b in blocks])

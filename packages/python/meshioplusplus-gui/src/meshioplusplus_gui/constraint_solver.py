@@ -116,6 +116,10 @@ class Sketch:
     def coincident(self, i, j):
         self.constraints.append(lambda p, i=i, j=j: list(p[i] - p[j]))
 
+    def midpoint(self, m, a, b):
+        """Point ``m`` is the middle of the segment ``a-b``."""
+        self.constraints.append(lambda p: list(p[m] - 0.5 * (p[a] + p[b])))
+
     def radius(self, a, b, c, r):
         """The circle through three points (an arc's start, middle and end)
         has radius ``r``. Collinear points have no circle and violate it."""

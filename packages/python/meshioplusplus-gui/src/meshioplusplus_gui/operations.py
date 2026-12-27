@@ -93,6 +93,7 @@ class OpSpec:
     summary: str = ""
     doc: str = ""
     formable: bool = True  # False when a required parameter has no field
+    has_report: bool = False  # the operation takes ``return_report``
 
     def param(self, name: str) -> ParamSpec:
         for p in self.params:
@@ -173,6 +174,7 @@ def op_spec(name: str) -> OpSpec:
     doc = inspect.getdoc(func) or ""
     helps = _param_help(doc)
     spec = OpSpec(name, summary=doc.split("\n\n", 1)[0].replace("\n", " "), doc=doc)
+    spec.has_report = "return_report" in sig.parameters
     for i, (pname, param) in enumerate(sig.parameters.items()):
         if i == 0 or pname in _HIDDEN_PARAMS:
             continue
@@ -336,6 +338,8 @@ def pipeline_document(
                 raise ValueError(f"{args[0]!r} is not a pipeline step: {line}")
             step = {"Op": op}
             for key, value in kwargs.items():
+                if key in _HIDDEN_PARAMS:  # a pipeline has its own report
+                    continue
                 pkey = _pascal(key)
                 if pkey not in steps[op]:
                     raise ValueError(f"pipeline step {op} has no key {pkey}: {line}")

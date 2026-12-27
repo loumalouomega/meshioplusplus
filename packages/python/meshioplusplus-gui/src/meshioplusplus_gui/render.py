@@ -1593,6 +1593,60 @@ class Scene:
         self._tube_actors.append(actor)
         return len(segs)
 
+    def show_result_layers(self, items=()) -> list:
+        """Draw the derived layers of :meth:`Session.layer_meshes`, each with
+        its own lookup table and legend; an empty list removes them.  Returns
+        the legend titles drawn."""
+        from vtkmodules.util.numpy_support import numpy_to_vtk
+        from vtkmodules.vtkRenderingCore import vtkDataSetMapper
+
+        for actor in getattr(self, "_layer_actors", ()):
+            self.renderer.RemoveActor(actor)
+        for bar in getattr(self, "_layer_bars", ()):
+            self.renderer.RemoveViewProp(bar)
+        self._layer_actors, self._layer_bars, titles = [], [], []
+        for layer, mesh in items:
+            grid = mesh_to_vtk(mesh, "volume")
+            assoc, _, name = layer.color_field.partition(":")
+            _, values = rd.field_values(mesh, layer.color_field, None)
+            values = np.asarray(values, float)
+            data = grid.GetPointData() if assoc == "point" else grid.GetCellData()
+            array = numpy_to_vtk(np.ascontiguousarray(values), deep=True)
+            array.SetName(name)
+            data.AddArray(array)
+            data.SetActiveScalars(name)
+            lo, hi = layer.color_range or (
+                float(np.nanmin(values)),
+                float(np.nanmax(values)),
+            )
+            hi = hi if hi > lo else lo + 1.0
+            table = lookup_table(layer.cmap)
+            table.SetRange(lo, hi)
+            mapper = vtkDataSetMapper()
+            mapper.SetInputData(grid)
+            mapper.SetLookupTable(table)
+            mapper.SetScalarRange(lo, hi)
+            mapper.SetScalarMode(1 if assoc == "point" else 2)
+            mapper.ScalarVisibilityOn()
+            actor = vtkActor()
+            actor.SetMapper(mapper)
+            actor.GetProperty().SetOpacity(layer.opacity)
+            actor.GetProperty().SetLineWidth(2)
+            self.renderer.AddActor(actor)
+            self._layer_actors.append(actor)
+            bar = vtkScalarBarActor()
+            bar.SetLookupTable(table)
+            bar.SetTitle(f"{layer.name}: {name}")
+            bar.SetNumberOfLabels(3)
+            bar.SetWidth(0.09)
+            bar.SetHeight(0.28)
+            k = len(self._layer_bars)
+            bar.SetPosition(0.88 - 0.11 * (k // 3), 0.05 + 0.32 * (k % 3))
+            self.renderer.AddViewProp(bar)
+            self._layer_bars.append(bar)
+            titles.append(bar.GetTitle())
+        return titles
+
     def show_overlay_lines(
         self, points=None, cells=None, color=(0.1, 0.8, 0.9), *, handles=False
     ):
@@ -1922,6 +1976,21 @@ class Scene:
             positions[hidden] = np.nan
         return positions
 
+    def point_screen_positions(self, document: Optional[str] = None, size=None):
+        """Display pixel position of every node, as an (n, 2) array."""
+        from .selection_ops import project
+
+        doc = self.session.document(document)
+        if doc is None:
+            raise ValueError("No document")
+        width, height = size or self.renderer.GetSize()
+        if width <= 0 or height <= 0:
+            raise ValueError("The view has no size yet")
+        cam = self.renderer.GetActiveCamera()
+        m = cam.GetCompositeProjectionTransformMatrix(width / height, -1, 1)
+        matrix = [[m.GetElement(i, j) for j in range(4)] for i in range(4)]
+        return project(doc.mesh.points, matrix, width, height)
+
     def cell_screen_bounds(self, document: Optional[str] = None, size=None):
         """Screen bounding box ``(x0, y0, x1, y1)`` of every cell, from its
         nodes; ``nan`` rows for cells with a node behind the eye or ragged
@@ -1956,6 +2025,133 @@ class Scene:
                 )
             )
         return np.vstack(out) if out else np.empty((0, 4))
+
+    def _occluder(self):
+        """A ray locator over the outer faces of every document drawn."""
+        from vtkmodules.vtkCommonDataModel import vtkStaticCellLocator
+        from vtkmodules.vtkFiltersCore import vtkAppendPolyData
+
+        append = vtkAppendPolyData()
+        count = 0
+        for name, entry in self._entries.items():
+            doc = self.session.documents.get(name)
+            if doc is None or entry.grid is None or not self.shows(doc):
+                continue
+            surface = vtkDataSetSurfaceFilter()
+            surface.SetInputData(entry.grid)
+            surface.Update()
+            append.AddInputData(surface.GetOutput())
+            count += 1
+        if not count:
+            return None
+        append.Update()
+        locator = vtkStaticCellLocator()
+        locator.SetDataSet(append.GetOutput())
+        locator.BuildLocator()
+        return locator
+
+    def cell_visibility(self, cells, document: Optional[str] = None, any_part=False):
+        """The ids of ``cells`` the camera can see: a ray from the eye to the
+        cell's centroid (with ``any_part``, or to a point near any of its
+        corners) is not blocked by the model."""
+        from vtkmodules.vtkCommonCore import reference
+
+        from .selections import _cell_centroids
+
+        doc = self.session.document(document)
+        if doc is None:
+            raise ValueError("No document")
+        locator = self._occluder()
+        if locator is None:
+            return set()
+        centroids = _cell_centroids(doc.mesh)
+        points = np.asarray(doc.mesh.points, float)
+        if points.shape[1] < 3:
+            points = np.pad(points, ((0, 0), (0, 3 - points.shape[1])))
+        rows = []
+        if any_part:
+            for block in doc.mesh.cells:
+                rows.extend(np.asarray(block.data))
+        cam = self.renderer.GetActiveCamera()
+        eye = np.array(cam.GetPosition())
+        direction = np.array(cam.GetDirectionOfProjection())
+        parallel = bool(cam.GetParallelProjection())
+        span = float(np.linalg.norm(np.ptp(points, axis=0))) or 1.0
+        t = reference(0.0)
+        hit, pcoords = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
+        sub_id, cell_id = reference(0), reference(0)
+
+        def seen(target):
+            start = (
+                target - direction * (np.linalg.norm(eye - target) + span)
+                if parallel
+                else eye
+            )
+            found = locator.IntersectWithLine(
+                start, target, 1e-9 * span, t, hit, pcoords, sub_id, cell_id
+            )
+            return not found or np.linalg.norm(np.asarray(hit) - target) <= 1e-6 * span
+
+        visible = set()
+        for c in cells:
+            targets = [centroids[c]]
+            if any_part:
+                corners = points[np.asarray(rows[c], dtype=np.int64)]
+                targets += list(corners + 0.05 * (centroids[c] - corners))
+            if any(seen(np.asarray(p, float)) for p in targets):
+                visible.add(int(c))
+        return visible
+
+    def candidates_at(self, x: float, y: float) -> list:
+        """Every cell under display ``(x, y)`` of every document, front to
+        back, as :class:`~.selection_ops.PickCandidate` with its document,
+        block and original id."""
+        from vtkmodules.vtkCommonCore import vtkIdList
+        from vtkmodules.vtkCommonDataModel import vtkCellTreeLocator
+
+        from . import results_display as rd
+        from .selection_ops import PickCandidate
+
+        def world(z):
+            self.renderer.SetDisplayPoint(float(x), float(y), z)
+            self.renderer.DisplayToWorld()
+            p = np.array(self.renderer.GetWorldPoint())
+            return p[:3] / p[3]
+
+        start, end = world(0.0), world(1.0)
+        length = float(np.linalg.norm(end - start)) or 1.0
+        out = []
+        for name, entry in self._entries.items():
+            doc = self.session.documents.get(name)
+            if doc is None or entry.grid is None or not self.shows(doc):
+                continue
+            locator = vtkCellTreeLocator()
+            locator.SetDataSet(entry.grid)
+            locator.BuildLocator()
+            points, ids = vtkPoints(), vtkIdList()
+            locator.IntersectWithLine(start, end, 1e-9 * length, points, ids)
+            n_cells = sum(len(b) for b in doc.mesh.cells)
+            key = rd.id_source(doc.mesh, "cell")
+            sizes = [len(b) for b in doc.mesh.cells]
+            for i in range(ids.GetNumberOfIds()):
+                cell = int(ids.GetId(i))
+                if entry.grid.GetNumberOfCells() != n_cells:
+                    from .vtk_adapter import PARENT_CELL
+
+                    parent = entry.grid.GetCellData().GetArray(PARENT_CELL)
+                    if parent is None:
+                        continue
+                    cell = int(parent.GetTuple1(cell))
+                block = int(np.searchsorted(np.cumsum(sizes), cell, side="right"))
+                local = cell - sum(sizes[:block])
+                original = (
+                    int(doc.mesh.cell_data[key][block][local]) if key else cell + 1
+                )
+                depth = float(np.linalg.norm(np.array(points.GetPoint(i)) - start))
+                candidate = PickCandidate(name, block, original, depth / length)
+                candidate.cell = cell
+                out.append(candidate)
+        return sorted(out, key=lambda c: (c.depth, c.document, c.block, c.original_id))
 
     def highlight_cells(
         self,
