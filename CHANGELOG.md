@@ -9,6 +9,11 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 "Version bumps" section of `AGENTS.md`.
 
 
+## v23.1.1 (2026-12-27)
+
+- **Fixed:** Wheel CI (`wheels.yml`) installs `h5py` and `netCDF4` only on Python `< 3.15` (via `CIBW_BEFORE_TEST` and in `verify_linux_ubuntu`), and `tests/wheel_ubuntu_smoke.py` guards `import h5py`, fixing the `cp315`/`cp315t` wheel smoke-test failure where pip attempted to build `h5py` from source on Linux, macOS, and Windows.
+- **Fixed:** Raised the `Coverage (Python + C++)` step timeout in `ci.yml` from 210 to 300 minutes after `v23.1.0` timed out at ~71%.
+
 ## v23.1.0 (2026-12-26)
 
 - **Added:** Wheels for CPython 3.15 (`cp315`, and `cp315t` for the base package) and free-threaded `cp314t` add-on wheels.
