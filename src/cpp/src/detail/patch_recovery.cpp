@@ -236,8 +236,8 @@ PatchRecovery recover_patches(const Mesh& rMesh, const NDArray& rField, bool Wit
                         g[i] += s.mB[(1 + k) * nc + c] / h * frame[k][i];
                 if (!WithHessian)
                     continue;
-                double* H = out.mHessian.data() + (v * nc + c) * 9;
-                std::fill(H, H + 9, 0.0);
+                double* hess = out.mHessian.data() + (v * nc + c) * 9;
+                std::fill(hess, hess + 9, 0.0);
                 if (!quadratic)
                     continue;
                 std::size_t at = 1 + d;
@@ -247,7 +247,7 @@ PatchRecovery recover_patches(const Mesh& rMesh, const NDArray& rField, bool Wit
                         const double q = s.mB[at * nc + c] / (h * h);
                         for (std::size_t i = 0; i < 3; ++i)
                             for (std::size_t j = 0; j < 3; ++j)
-                                H[i * 3 + j] +=
+                                hess[i * 3 + j] +=
                                     q * (frame[a][i] * frame[b][j] + frame[b][i] * frame[a][j]);
                     }
             }

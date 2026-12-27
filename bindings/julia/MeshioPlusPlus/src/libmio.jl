@@ -2454,7 +2454,6 @@ struct _CSobolevReport
 end
 
 """Mirror of C `mio_metric_opts`."""
-# BEGIN math on meshes
 struct _CErrorMetricOpts
     array::Ptr{UInt8}
     target_vertices::Cdouble
@@ -2622,7 +2621,6 @@ struct _CDecOperatorsOpts
     pad::Int32
     reserved::NTuple{6,Int64}
 end
-# END math on meshes
 struct _CMetricOpts
     arrays::Ptr{Cstring}
     num_arrays::Int64
@@ -3758,7 +3756,6 @@ function _check_abi_layout()
         error("meshio++: mio_shrinkwrap_opts layout mismatch ($(sizeof(_CShrinkwrapOpts)) bytes)")
     sizeof(_CShrinkwrapReport) == 136 ||
         error("meshio++: mio_shrinkwrap_report layout mismatch ($(sizeof(_CShrinkwrapReport)) bytes)")
-    # BEGIN math on meshes
     sizeof(_CErrorMetricOpts) == 112 ||
         error("meshio++: mio_error_metric_opts layout mismatch ($(sizeof(_CErrorMetricOpts)) bytes)")
     sizeof(_CErrorMetricReport) == 80 ||
@@ -3789,7 +3786,6 @@ function _check_abi_layout()
         error("meshio++: mio_mortar_interface_report layout mismatch ($(sizeof(_CMortarInterfaceReport)) bytes)")
     sizeof(_CDecOperatorsOpts) == 64 ||
         error("meshio++: mio_dec_operators_opts layout mismatch ($(sizeof(_CDecOperatorsOpts)) bytes)")
-    # END math on meshes
     sizeof(_CMetricOpts) == 104 ||
         error("meshio++: mio_metric_opts layout mismatch ($(sizeof(_CMetricOpts)) bytes)")
     sizeof(_CMetricReport) == 64 ||

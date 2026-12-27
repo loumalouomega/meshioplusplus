@@ -11,7 +11,6 @@ use crate::error::{
 use crate::io::WriteOptions;
 use crate::mesh::Mesh;
 
-// BEGIN math on meshes
 /// Options of [`Sequence::pod`]; the field `field` must be set.
 #[derive(Debug, Clone)]
 pub struct SequencePodOptions<'a> {
@@ -110,7 +109,6 @@ impl Default for SequenceDmdOptions<'_> {
         }
     }
 }
-// END math on meshes
 
 /// Owned multi-step mesh sequence handle (`*mut mio_sequence`).
 pub struct Sequence {
@@ -133,7 +131,6 @@ impl Sequence {
         Ok(Self { ptr })
     }
 
-    // BEGIN math on meshes
 
     /// The mass-orthonormal modes that hold the most energy of a field over time, out of core.
     /// `mio_sequence_pod`; see `doc/modal_decomposition.md`.
@@ -195,7 +192,6 @@ impl Sequence {
         }?;
         Ok((out, report))
     }
-    // END math on meshes
 
     /// Number of steps in the sequence.
     pub fn len(&self) -> usize {

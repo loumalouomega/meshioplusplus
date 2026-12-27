@@ -130,10 +130,10 @@ bool sym_eigen_ql(std::vector<double>& rA, std::size_t N, std::vector<double>& r
     rW.assign(n, 0.0);
     if (n == 0)
         return true;
-    std::vector<double>& V = rA;
+    std::vector<double>& vecs = rA;
     std::vector<double>& d = rW;
     std::vector<double> e(n, 0.0);
-    de_tridiagonalise(V, n, d, e);
+    de_tridiagonalise(vecs, n, d, e);
 
     for (std::size_t i = 1; i < n; ++i)
         e[i - 1] = e[i];
@@ -179,7 +179,7 @@ bool sym_eigen_ql(std::vector<double>& rA, std::size_t N, std::vector<double>& r
                     p = c * d[i] - s * g;
                     d[i + 1] = h + s * (c * g + s * d[i]);
                     for (std::size_t k = 0; k < n; ++k) {
-                        double* row = V.data() + k * n;
+                        double* row = vecs.data() + k * n;
                         const double hk = row[i + 1];
                         row[i + 1] = s * row[i] + c * hk;
                         row[i] = c * row[i] - s * hk;
@@ -204,7 +204,7 @@ bool sym_eigen_ql(std::vector<double>& rA, std::size_t N, std::vector<double>& r
     for (std::size_t j = 0; j < n; ++j) {
         w[j] = d[order[j]];
         for (std::size_t k = 0; k < n; ++k)
-            sorted[k * n + j] = V[k * n + order[j]];
+            sorted[k * n + j] = vecs[k * n + order[j]];
     }
     rW.swap(w);
     rA.swap(sorted);

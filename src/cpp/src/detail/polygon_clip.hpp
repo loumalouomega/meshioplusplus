@@ -53,7 +53,6 @@ inline void clip_ring(const Vec3* pPoly, std::size_t n, const Vec3& rPlanePoint,
     rOut.clear();
     if (n == 0)
         return;
-    const Vec3* rPoly = pPoly;
     std::vector<Vec3>& out = rOut;
     auto s = [&](const Vec3& p) { return vec3_dot(vec3_sub(p, rPlanePoint), rPlaneNormal); };
     // A vertex within EpsSide of the plane is ON it, and on-plane counts as
@@ -61,8 +60,8 @@ inline void clip_ring(const Vec3* pPoly, std::size_t n, const Vec3& rPlanePoint,
     // a vertex that is on the plane up to rounding (a coordinate like 1/3)
     // but clipped here as outside left a sliver with no cap over it.
     for (std::size_t i = 0; i < n; ++i) {
-        const Vec3& cur = rPoly[i];
-        const Vec3& prev = rPoly[(i + n - 1) % n];
+        const Vec3& cur = pPoly[i];
+        const Vec3& prev = pPoly[(i + n - 1) % n];
         const double s_cur = s(cur);
         const double s_prev = s(prev);
         const bool cur_in = s_cur <= EpsSide;

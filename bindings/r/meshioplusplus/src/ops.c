@@ -2732,7 +2732,7 @@ SEXP R_mio_intrinsic_delaunay(SEXP mesh, SEXP max_flips) {
     return res;
 }
 
-/* BEGIN math on meshes */
+// NOLINTBEGIN(misc-use-anonymous-namespace,readability-identifier-naming): a C source, R_mio_*
 SEXP R_mio_error_metric(SEXP mesh, SEXP array, SEXP target_vertices, SEXP norm, SEXP hmin,
                         SEXP hmax, SEXP gradation, SEXP output, SEXP overwrite) {
     mio_error_metric_opts opts;
@@ -2964,7 +2964,7 @@ SEXP R_mio_dec_operators(SEXP mesh, SEXP star, SEXP positive) {
     UNPROTECT(9);
     return res;
 }
-/* END math on meshes */
+// NOLINTEND(misc-use-anonymous-namespace,readability-identifier-naming)
 
 SEXP R_mio_smooth_field(SEXP mesh, SEXP array, SEXP output, SEXP length, SEXP tolerance,
                         SEXP max_iterations) {

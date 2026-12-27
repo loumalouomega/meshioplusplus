@@ -7078,7 +7078,6 @@ function critical_points(m::Mesh, array::AbstractString; tolerance::Real=1e-10,
      num_saddles=Int(nsad[]))
 end
 
-# BEGIN math on meshes
 _nul(s::AbstractString) = Vector{UInt8}(codeunits(String(s) * "\0"))
 
 """
@@ -7348,4 +7347,3 @@ function dec_operators(m::Mesh; star::AbstractString="cotan", positive::Bool=fal
         ccall(_sym(:mio_dec_free), Cvoid, (Ptr{Cvoid},), dec)
     end
 end
-# END math on meshes

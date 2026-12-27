@@ -71098,7 +71098,6 @@ inline void clip_ring(const Vec3* pPoly, std::size_t n, const Vec3& rPlanePoint,
     rOut.clear();
     if (n == 0)
         return;
-    const Vec3* rPoly = pPoly;
     std::vector<Vec3>& out = rOut;
     auto s = [&](const Vec3& p) { return vec3_dot(vec3_sub(p, rPlanePoint), rPlaneNormal); };
     // A vertex within EpsSide of the plane is ON it, and on-plane counts as
@@ -71106,8 +71105,8 @@ inline void clip_ring(const Vec3* pPoly, std::size_t n, const Vec3& rPlanePoint,
     // a vertex that is on the plane up to rounding (a coordinate like 1/3)
     // but clipped here as outside left a sliver with no cap over it.
     for (std::size_t i = 0; i < n; ++i) {
-        const Vec3& cur = rPoly[i];
-        const Vec3& prev = rPoly[(i + n - 1) % n];
+        const Vec3& cur = pPoly[i];
+        const Vec3& prev = pPoly[(i + n - 1) % n];
         const double s_cur = s(cur);
         const double s_prev = s(prev);
         const bool cur_in = s_cur <= EpsSide;
@@ -110601,10 +110600,10 @@ bool sym_eigen_ql(std::vector<double>& rA, std::size_t N, std::vector<double>& r
     rW.assign(n, 0.0);
     if (n == 0)
         return true;
-    std::vector<double>& V = rA;
+    std::vector<double>& vecs = rA;
     std::vector<double>& d = rW;
     std::vector<double> e(n, 0.0);
-    de_tridiagonalise(V, n, d, e);
+    de_tridiagonalise(vecs, n, d, e);
 
     for (std::size_t i = 1; i < n; ++i)
         e[i - 1] = e[i];
@@ -110650,7 +110649,7 @@ bool sym_eigen_ql(std::vector<double>& rA, std::size_t N, std::vector<double>& r
                     p = c * d[i] - s * g;
                     d[i + 1] = h + s * (c * g + s * d[i]);
                     for (std::size_t k = 0; k < n; ++k) {
-                        double* row = V.data() + k * n;
+                        double* row = vecs.data() + k * n;
                         const double hk = row[i + 1];
                         row[i + 1] = s * row[i] + c * hk;
                         row[i] = c * row[i] - s * hk;
@@ -110675,7 +110674,7 @@ bool sym_eigen_ql(std::vector<double>& rA, std::size_t N, std::vector<double>& r
     for (std::size_t j = 0; j < n; ++j) {
         w[j] = d[order[j]];
         for (std::size_t k = 0; k < n; ++k)
-            sorted[k * n + j] = V[k * n + order[j]];
+            sorted[k * n + j] = vecs[k * n + order[j]];
     }
     rW.swap(w);
     rA.swap(sorted);
@@ -136486,8 +136485,8 @@ PatchRecovery recover_patches(const Mesh& rMesh, const NDArray& rField, bool Wit
                         g[i] += s.mB[(1 + k) * nc + c] / h * frame[k][i];
                 if (!WithHessian)
                     continue;
-                double* H = out.mHessian.data() + (v * nc + c) * 9;
-                std::fill(H, H + 9, 0.0);
+                double* hess = out.mHessian.data() + (v * nc + c) * 9;
+                std::fill(hess, hess + 9, 0.0);
                 if (!quadratic)
                     continue;
                 std::size_t at = 1 + d;
@@ -136497,7 +136496,7 @@ PatchRecovery recover_patches(const Mesh& rMesh, const NDArray& rField, bool Wit
                         const double q = s.mB[at * nc + c] / (h * h);
                         for (std::size_t i = 0; i < 3; ++i)
                             for (std::size_t j = 0; j < 3; ++j)
-                                H[i * 3 + j] +=
+                                hess[i * 3 + j] +=
                                     q * (frame[a][i] * frame[b][j] + frame[b][i] * frame[a][j]);
                     }
             }
@@ -310714,8 +310713,8 @@ ErrorMetricResult error_metric(const Mesh& rMesh, const ErrorMetricOptions& rOpt
     std::vector<double> vectors(n * 9, 0.0);
     double top = 0.0;
     for (std::size_t i = 0; i < n; ++i) {
-        const double* H = rec.mHessian.data() + i * 9;
-        const double sym[6] = {H[0], H[4], H[8], H[1], H[5], H[2]};
+        const double* hess = rec.mHessian.data() + i * 9;
+        const double sym[6] = {hess[0], hess[4], hess[8], hess[1], hess[5], hess[2]};
         if (!std::all_of(sym, sym + 6, [](double v) { return std::isfinite(v); })) {
             ++result.mNumUnrecovered;
             continue;
@@ -310742,10 +310741,10 @@ ErrorMetricResult error_metric(const Mesh& rMesh, const ErrorMetricOptions& rOpt
         double m[9] = {floor, 0.0, 0.0, 0.0, floor, 0.0, 0.0, 0.0, floor};
         for (std::size_t k = 0; k < 3; ++k) {
             const double extra = std::max(0.0, values[i * 3 + k] - floor);
-            const double* V = vectors.data() + i * 9;
+            const double* vecs = vectors.data() + i * 9;
             for (std::size_t a = 0; a < 3; ++a)
                 for (std::size_t b = 0; b < 3; ++b)
-                    m[a * 3 + b] += extra * V[a * 3 + k] * V[b * 3 + k];
+                    m[a * 3 + b] += extra * vecs[a * 3 + k] * vecs[b * 3 + k];
         }
         double* out = pw + i * width;
         out[0] = m[0];
@@ -336637,14 +336636,14 @@ MdBasis md_basis(MdSnapshots& rSnapshots, const MdBasisOptions& rOptions,
         std::min({m, len, rOptions.mDirections + static_cast<std::size_t>(rOptions.mOversampling)});
 
     std::vector<double> tile;
-    static const std::vector<double> kNoMean;
+    static const std::vector<double> no_mean;
     std::vector<double> q(count * len, 0.0);
     if (basis.mMethod == PodMethod::Snapshots) {
         if (rOptions.mSubtractMean) {
             basis.mMean.assign(len, 0.0);
             for (std::size_t a = 0; a < m; a += budget) {
                 const std::size_t b = std::min(m, a + budget);
-                rSnapshots.Load(a, b, kNoMean, tile);
+                rSnapshots.Load(a, b, no_mean, tile);
                 for (std::size_t j = 0; j < b - a; ++j)
                     for (std::size_t p = 0; p < len; ++p)
                         basis.mMean[p] += tile[j * len + p];
@@ -336705,16 +336704,16 @@ MdBasis md_basis(MdSnapshots& rSnapshots, const MdBasisOptions& rOptions,
         // The sketch and the mean in one pass: `sum_j (x_j - mean) g_j`.
         detail::SplitMix64 random{rOptions.mSeed};
         std::vector<double> gaussian(m * count);
-        for (std::size_t i = 0; i < gaussian.size(); ++i) {
+        for (double& sample : gaussian) {
             const double u = 1.0 - random.NextUnit();
             const double v = random.NextUnit();
-            gaussian[i] = std::sqrt(-2.0 * std::log(u)) * std::cos(2.0 * std::numbers::pi * v);
+            sample = std::sqrt(-2.0 * std::log(u)) * std::cos(2.0 * std::numbers::pi * v);
         }
         if (rOptions.mSubtractMean)
             basis.mMean.assign(len, 0.0);
         for (std::size_t a = 0; a < m; a += budget) {
             const std::size_t b = std::min(m, a + budget);
-            rSnapshots.Load(a, b, kNoMean, tile);
+            rSnapshots.Load(a, b, no_mean, tile);
             md_accumulate(tile, b - a, gaussian.data() + a * count, count, len, q);
             if (!basis.mMean.empty())
                 for (std::size_t j = 0; j < b - a; ++j)
@@ -390244,7 +390243,7 @@ struct VftZero {
     Vec3 mPos{0.0, 0.0, 0.0};
     std::int64_t mCell = -1;
     std::array<double, 9> mJacobian{};
-    Vec3 mAxis[3];
+    Vec3 mAxis[3] = {};
 };
 
 /// The in-plane frame of a 2-D cell from its corners, or the global axes.
@@ -390644,8 +390643,8 @@ VectorFieldTopologyResult vector_field_topology(const Mesh& rMesh,
             }
         });
         for (std::vector<VftZero>& cell : found)
-            for (VftZero& zero : cell)
-                zeros.push_back(std::move(zero));
+            for (const VftZero& zero : cell)
+                zeros.push_back(zero);
     }
 
     // One of each, the lowest cell's.
@@ -390986,7 +390985,7 @@ VortexCriteriaResult vortex_criteria(const Mesh& rMesh, const VortexCriteriaOpti
         throw std::invalid_argument(prefix + "the viscosity must not be negative");
     const bool at_points = rOptions.mLocation == DataLocation::Point;
     const bool wall = vtx_has(bits, VortexCriterion::WallShear);
-    static const std::pair<VortexCriterion, const char*> kNames[5] = {
+    static const std::pair<VortexCriterion, const char*> criteria_names[5] = {
         {VortexCriterion::Q, kVortexQName},
         {VortexCriterion::Lambda2, kVortexLambda2Name},
         {VortexCriterion::Delta, kVortexDeltaName},
@@ -391010,7 +391009,7 @@ VortexCriteriaResult vortex_criteria(const Mesh& rMesh, const VortexCriteriaOpti
                                             (Point ? "point_data" : "cell_data") +
                                             " (pass overwrite=true to replace it)");
         };
-        for (const auto& [criterion, name] : kNames)
+        for (const auto& [criterion, name] : criteria_names)
             if (vtx_has(bits, criterion))
                 check(name, at_points);
         for (const char* name : {kVortexWallShearName, kVortexTauName}) {
@@ -391042,7 +391041,7 @@ VortexCriteriaResult vortex_criteria(const Mesh& rMesh, const VortexCriteriaOpti
         if (vtx_has(bits, VortexCriterion::NormalizedHelicity))
             cell_velocity =
                 detail::point_to_cell_array(rMesh, field, rOptions.mVelocityField, mean);
-        for (const auto& [criterion, name] : kNames) {
+        for (const auto& [criterion, name] : criteria_names) {
             if (!vtx_has(bits, criterion))
                 continue;
             const VortexCriterion which = criterion;
@@ -391056,9 +391055,9 @@ VortexCriteriaResult vortex_criteria(const Mesh& rMesh, const VortexCriteriaOpti
                 const double* pu = cell_velocity.empty() ? nullptr : cell_velocity[b].As<double>();
                 parallel_for_bw(ncells, [&](std::size_t c) {
                     const double* g = pg + c * nc * 3;
-                    static constexpr double kZero[3] = {0.0, 0.0, 0.0};
+                    static constexpr double at_rest[3] = {0.0, 0.0, 0.0};
                     po[c] = std::isfinite(g[0])
-                                ? vtx_criterion(which, g, pu != nullptr ? pu + c * nc : kZero, nc)
+                                ? vtx_criterion(which, g, pu != nullptr ? pu + c * nc : at_rest, nc)
                                 : std::numeric_limits<double>::quiet_NaN();
                 });
                 blocks.push_back(std::move(out));

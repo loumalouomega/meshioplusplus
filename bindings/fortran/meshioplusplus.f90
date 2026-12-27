@@ -102,7 +102,6 @@ module meshioplusplus
     public :: mio_cut_level_set, mio_cut_quadrature, mio_cut_report, mio_has_cutcells
     public :: mio_cut_backend_name
     public :: mio_mesh_operator, mio_smooth_field, mio_streamlines
-    ! BEGIN math on meshes: public
     public :: mio_mortar_interface, mio_dec_operators
     public :: mio_error_metric_report
     public :: mio_vortex_criteria_report
@@ -111,7 +110,6 @@ module meshioplusplus
     public :: mio_sequence_pod_report
     public :: mio_sequence_dmd_report
     public :: mio_mortar_interface_report
-    ! END math on meshes: public
     public :: mio_intrinsic_delaunay, mio_intrinsic_delaunay_report
     public :: mio_transfer_operator, mio_attach_fvm_quality
     public :: mio_has_mmg, mio_has_mmg_elas, mio_mmg_index_bits
@@ -2023,7 +2021,6 @@ module meshioplusplus
         integer(c_int64_t) :: reserved(4) = 0
     end type
 
-    ! BEGIN math on meshes: types
     !> Interop mirror of C `mio_error_metric_opts`. Field order/types are ABI.
     type, bind(c) :: mio_error_metric_opts_t
         type(c_ptr) :: array = c_null_ptr
@@ -2246,7 +2243,6 @@ module meshioplusplus
         type(mio_csr) :: d0, d1, d2
         real(real64), allocatable :: star0(:), star1(:), star2(:), star3(:)
     end type mio_dec
-    ! END math on meshes: types
 
     !> Interop mirror of C `mio_metric_opts`. Field order/types are ABI.
     type, bind(c) :: mio_metric_opts_t
@@ -3757,12 +3753,10 @@ module meshioplusplus
         procedure :: morph => mesh_morph
         procedure :: untangle => mesh_untangle
         procedure :: prepare_metric => mesh_prepare_metric
-    ! BEGIN math on meshes: bound
         procedure :: error_metric => mesh_error_metric
         procedure :: vortex_criteria => mesh_vortex_criteria
         procedure :: vector_field_topology => mesh_vector_field_topology
         procedure :: helmholtz_hodge => mesh_helmholtz_hodge
-    ! END math on meshes: bound
         procedure :: convex_hull => mesh_convex_hull
         procedure :: delaunay_2d => mesh_delaunay_2d
         procedure :: delaunay_3d => mesh_delaunay_3d
@@ -4023,10 +4017,8 @@ module meshioplusplus
         procedure :: read_step => sequence_read_step
         procedure :: to_timeseries => sequence_to_timeseries
         procedure :: resample => sequence_resample
-    ! BEGIN math on meshes: seqbound
         procedure :: pod => sequence_pod
         procedure :: dmd => sequence_dmd
-    ! END math on meshes: seqbound
     end type mio_sequence
 
     !> A reusable surface query (roadmap 9.3.2): the triangle soup and
@@ -5649,7 +5641,6 @@ module meshioplusplus
             type(c_ptr) :: r
         end function
 
-    ! BEGIN math on meshes: iface
         function c_mio_error_metric(h, opts, report) &
                 bind(c, name="mio_error_metric") result(r)
             import :: c_ptr, mio_error_metric_opts_t, mio_error_metric_report
@@ -5772,7 +5763,6 @@ module meshioplusplus
             integer(c_int64_t), intent(out) :: count
             type(c_ptr) :: r
         end function
-    ! END math on meshes: iface
 
         function c_mio_prepare_metric(h, opts, report) bind(c, name="mio_prepare_metric") &
                 result(r)
@@ -15080,7 +15070,6 @@ contains
         call clear_status(stat, errmsg)
     end function
 
-    ! BEGIN math on meshes: impl
     !> Recover the Hessian of a point field patch by patch and turn it into the anisotropic
     !> metric that spends `target_vertices` where the interpolation error is, ready for
     !> `adapt`. Options as in the C API; see doc/error_metric.md.
@@ -15485,7 +15474,6 @@ contains
             end if
         end subroutine
     end function
-    ! END math on meshes: impl
 
     !> The metric toolbox: intersect the metric fields `arrays`, normalise to
     !> `target_vertices`, clamp to [hmin, hmax] and grade, into point data

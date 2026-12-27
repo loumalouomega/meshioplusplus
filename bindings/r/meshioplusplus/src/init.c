@@ -90,6 +90,7 @@ extern SEXP R_mio_transfer_operator(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_attach_fvm_quality(SEXP);
 extern SEXP R_mio_morph(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_untangle(SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTBEGIN(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_error_metric(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_vortex_criteria(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_vector_field_topology(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -99,6 +100,7 @@ extern SEXP R_mio_sequence_dmd(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, S
                                SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_mortar_interface(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_dec_operators(SEXP, SEXP, SEXP);
+// NOLINTEND(readability-identifier-naming)
 extern SEXP R_mio_prepare_metric(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_write_graph(SEXP, SEXP, SEXP, SEXP);
 

@@ -301,7 +301,6 @@ function run_sequence_json(json_text::AbstractString)
     nothing
 end
 
-# BEGIN math on meshes
 """
     sequence_pod(s, field; kwargs...)
 
@@ -401,4 +400,3 @@ function sequence_dmd(s::Sequence, field::AbstractString; location::AbstractStri
     (mesh=mesh, num_steps=Int(r.num_steps), rank=Int(r.rank), num_modes=Int(r.num_modes),
      num_reads=Int(r.num_reads), time_step=r.time_step, residual=r.residual)
 end
-# END math on meshes

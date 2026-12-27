@@ -184,7 +184,7 @@ static mxArray *O_mio_sequence_pipeline_run_json(const mxArray **a) {
 
 /* --- table --------------------------------------------------------------- */
 
-/* BEGIN math on meshes */
+// NOLINTBEGIN(misc-use-anonymous-namespace,readability-identifier-naming): a C source, O_mio_*
 static mxArray* O_mio_sequence_pod(const mxArray** a) {
     mio_sequence_pod_opts opts;
     mio_sequence_pod_opts_init(&opts);
@@ -249,7 +249,7 @@ static mxArray* O_mio_sequence_dmd(const mxArray** a) {
                          mio_o_scalar(rep.residual)};
     return mio_o_struct(7, keys, values);
 }
-/* END math on meshes */
+// NOLINTEND(misc-use-anonymous-namespace,readability-identifier-naming)
 
 static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_sequence_pod, 11),

@@ -345,14 +345,14 @@ MdBasis md_basis(MdSnapshots& rSnapshots, const MdBasisOptions& rOptions,
         std::min({m, len, rOptions.mDirections + static_cast<std::size_t>(rOptions.mOversampling)});
 
     std::vector<double> tile;
-    static const std::vector<double> kNoMean;
+    static const std::vector<double> no_mean;
     std::vector<double> q(count * len, 0.0);
     if (basis.mMethod == PodMethod::Snapshots) {
         if (rOptions.mSubtractMean) {
             basis.mMean.assign(len, 0.0);
             for (std::size_t a = 0; a < m; a += budget) {
                 const std::size_t b = std::min(m, a + budget);
-                rSnapshots.Load(a, b, kNoMean, tile);
+                rSnapshots.Load(a, b, no_mean, tile);
                 for (std::size_t j = 0; j < b - a; ++j)
                     for (std::size_t p = 0; p < len; ++p)
                         basis.mMean[p] += tile[j * len + p];
@@ -413,16 +413,16 @@ MdBasis md_basis(MdSnapshots& rSnapshots, const MdBasisOptions& rOptions,
         // The sketch and the mean in one pass: `sum_j (x_j - mean) g_j`.
         detail::SplitMix64 random{rOptions.mSeed};
         std::vector<double> gaussian(m * count);
-        for (std::size_t i = 0; i < gaussian.size(); ++i) {
+        for (double& sample : gaussian) {
             const double u = 1.0 - random.NextUnit();
             const double v = random.NextUnit();
-            gaussian[i] = std::sqrt(-2.0 * std::log(u)) * std::cos(2.0 * std::numbers::pi * v);
+            sample = std::sqrt(-2.0 * std::log(u)) * std::cos(2.0 * std::numbers::pi * v);
         }
         if (rOptions.mSubtractMean)
             basis.mMean.assign(len, 0.0);
         for (std::size_t a = 0; a < m; a += budget) {
             const std::size_t b = std::min(m, a + budget);
-            rSnapshots.Load(a, b, kNoMean, tile);
+            rSnapshots.Load(a, b, no_mean, tile);
             md_accumulate(tile, b - a, gaussian.data() + a * count, count, len, q);
             if (!basis.mMean.empty())
                 for (std::size_t j = 0; j < b - a; ++j)

@@ -185,7 +185,7 @@ VortexCriteriaResult vortex_criteria(const Mesh& rMesh, const VortexCriteriaOpti
         throw std::invalid_argument(prefix + "the viscosity must not be negative");
     const bool at_points = rOptions.mLocation == DataLocation::Point;
     const bool wall = vtx_has(bits, VortexCriterion::WallShear);
-    static const std::pair<VortexCriterion, const char*> kNames[5] = {
+    static const std::pair<VortexCriterion, const char*> criteria_names[5] = {
         {VortexCriterion::Q, kVortexQName},
         {VortexCriterion::Lambda2, kVortexLambda2Name},
         {VortexCriterion::Delta, kVortexDeltaName},
@@ -209,7 +209,7 @@ VortexCriteriaResult vortex_criteria(const Mesh& rMesh, const VortexCriteriaOpti
                                             (Point ? "point_data" : "cell_data") +
                                             " (pass overwrite=true to replace it)");
         };
-        for (const auto& [criterion, name] : kNames)
+        for (const auto& [criterion, name] : criteria_names)
             if (vtx_has(bits, criterion))
                 check(name, at_points);
         for (const char* name : {kVortexWallShearName, kVortexTauName}) {
@@ -241,7 +241,7 @@ VortexCriteriaResult vortex_criteria(const Mesh& rMesh, const VortexCriteriaOpti
         if (vtx_has(bits, VortexCriterion::NormalizedHelicity))
             cell_velocity =
                 detail::point_to_cell_array(rMesh, field, rOptions.mVelocityField, mean);
-        for (const auto& [criterion, name] : kNames) {
+        for (const auto& [criterion, name] : criteria_names) {
             if (!vtx_has(bits, criterion))
                 continue;
             const VortexCriterion which = criterion;
@@ -255,9 +255,9 @@ VortexCriteriaResult vortex_criteria(const Mesh& rMesh, const VortexCriteriaOpti
                 const double* pu = cell_velocity.empty() ? nullptr : cell_velocity[b].As<double>();
                 parallel_for_bw(ncells, [&](std::size_t c) {
                     const double* g = pg + c * nc * 3;
-                    static constexpr double kZero[3] = {0.0, 0.0, 0.0};
+                    static constexpr double at_rest[3] = {0.0, 0.0, 0.0};
                     po[c] = std::isfinite(g[0])
-                                ? vtx_criterion(which, g, pu != nullptr ? pu + c * nc : kZero, nc)
+                                ? vtx_criterion(which, g, pu != nullptr ? pu + c * nc : at_rest, nc)
                                 : std::numeric_limits<double>::quiet_NaN();
                 });
                 blocks.push_back(std::move(out));

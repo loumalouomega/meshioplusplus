@@ -11119,6 +11119,7 @@ MIO_API mio_mesh* mio_critical_points(const mio_mesh* mesh, const mio_critical_p
  * Every string option may be NULL for its default. Every report may be NULL.
  * -------------------------------------------------------------------------- */
 
+// NOLINTBEGIN(modernize-use-using): a C header
 /** Options for mio_error_metric. Initialize through mio_error_metric_opts_init(). */
 typedef struct mio_error_metric_opts {
     const char* array;      /**< the one-component point field */
@@ -11453,6 +11454,8 @@ MIO_API mio_sparse_operator* mio_dec_derivative(const mio_dec* dec, int32_t degr
 /** The diagonal of the Hodge star of `degree`-forms (0 to 3); lives as long as
  *  the handle. */
 MIO_API const double* mio_dec_star(const mio_dec* dec, int32_t degree, int64_t* count);
+
+// NOLINTEND(modernize-use-using)
 
 /* --------------------------------------------------------------------------
  * Cooperative cancellation and progress reporting (roadmap 9.16)

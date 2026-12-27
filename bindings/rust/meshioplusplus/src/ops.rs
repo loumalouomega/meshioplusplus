@@ -430,7 +430,6 @@ pub fn intrinsic_delaunay(
     Ok((laplacian?.copy_out(), mass?.copy_out(), report))
 }
 
-// BEGIN math on meshes
 /// Options of [`error_metric`]; the fields `array`, `target_vertices` must be set.
 #[derive(Debug, Clone)]
 pub struct ErrorMetricOptions<'a> {
@@ -871,7 +870,6 @@ pub fn dec_operators(mesh: &Mesh, star: &str, positive: bool) -> Result<DecOpera
         num_degenerate: unsafe { sys::mio_dec_num_degenerate(dec) },
     })
 }
-// END math on meshes
 
 /// Split a surface into smooth patches at its creases (`mio_segment`):
 /// `feature_angle` is the largest dihedral angle, in degrees, still crossed.

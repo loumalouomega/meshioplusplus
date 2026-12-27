@@ -97,8 +97,8 @@ ErrorMetricResult error_metric(const Mesh& rMesh, const ErrorMetricOptions& rOpt
     std::vector<double> vectors(n * 9, 0.0);
     double top = 0.0;
     for (std::size_t i = 0; i < n; ++i) {
-        const double* H = rec.mHessian.data() + i * 9;
-        const double sym[6] = {H[0], H[4], H[8], H[1], H[5], H[2]};
+        const double* hess = rec.mHessian.data() + i * 9;
+        const double sym[6] = {hess[0], hess[4], hess[8], hess[1], hess[5], hess[2]};
         if (!std::all_of(sym, sym + 6, [](double v) { return std::isfinite(v); })) {
             ++result.mNumUnrecovered;
             continue;
@@ -125,10 +125,10 @@ ErrorMetricResult error_metric(const Mesh& rMesh, const ErrorMetricOptions& rOpt
         double m[9] = {floor, 0.0, 0.0, 0.0, floor, 0.0, 0.0, 0.0, floor};
         for (std::size_t k = 0; k < 3; ++k) {
             const double extra = std::max(0.0, values[i * 3 + k] - floor);
-            const double* V = vectors.data() + i * 9;
+            const double* vecs = vectors.data() + i * 9;
             for (std::size_t a = 0; a < 3; ++a)
                 for (std::size_t b = 0; b < 3; ++b)
-                    m[a * 3 + b] += extra * V[a * 3 + k] * V[b * 3 + k];
+                    m[a * 3 + b] += extra * vecs[a * 3 + k] * vecs[b * 3 + k];
         }
         double* out = pw + i * width;
         out[0] = m[0];

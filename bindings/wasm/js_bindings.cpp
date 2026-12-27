@@ -9040,7 +9040,6 @@ val intrinsic_delaunay_js(const val& rMeshObj, const val& rOptions) {
     });
 }
 
-// BEGIN math on meshes
 namespace {
 
 /// A string, or an array of them.
@@ -9408,7 +9407,6 @@ val dec_operators_js(const val& rMeshObj, const val& rOptions) {
         return out;
     });
 }
-// END math on meshes
 
 val smooth_field_js(const val& rMeshObj, const val& rOptions) {
     return with_js_errors([&]() -> val {

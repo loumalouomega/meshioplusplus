@@ -222,7 +222,7 @@ SEXP R_mio_sequence_pipeline_run_json(SEXP json_text) {
     return R_NilValue;
 }
 
-/* BEGIN math on meshes */
+// NOLINTBEGIN(misc-use-anonymous-namespace,readability-identifier-naming): a C source, R_mio_*
 SEXP R_mio_sequence_pod(SEXP seq, SEXP field, SEXP location, SEXP num_modes, SEXP method,
                         SEXP oversampling, SEXP power_iterations, SEXP seed, SEXP max_snapshots,
                         SEXP subtract_mean, SEXP mass_weighted) {
@@ -290,4 +290,4 @@ SEXP R_mio_sequence_dmd(SEXP seq, SEXP field, SEXP location, SEXP rank, SEXP tol
     UNPROTECT(1);
     return res;
 }
-/* END math on meshes */
+// NOLINTEND(misc-use-anonymous-namespace,readability-identifier-naming)

@@ -2690,7 +2690,7 @@ static mxArray* O_mio_intrinsic_delaunay(const mxArray** a) {
     return mio_o_struct(12, keys, values);
 }
 
-/* BEGIN math on meshes */
+// NOLINTBEGIN(misc-use-anonymous-namespace,readability-identifier-naming): a C source, O_mio_*
 static mxArray* O_mio_error_metric(const mxArray** a) {
     mio_error_metric_opts opts;
     mio_error_metric_opts_init(&opts);
@@ -2906,7 +2906,7 @@ static mxArray* O_mio_dec_operators(const mxArray** a) {
     mio_dec_free(dec);
     return mio_o_struct(12, keys, values);
 }
-/* END math on meshes */
+// NOLINTEND(misc-use-anonymous-namespace,readability-identifier-naming)
 
 static mxArray* O_mio_smooth_field(const mxArray** a) {
     mio_smooth_field_opts opts;

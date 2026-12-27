@@ -62,7 +62,7 @@ struct VftZero {
     Vec3 mPos{0.0, 0.0, 0.0};
     std::int64_t mCell = -1;
     std::array<double, 9> mJacobian{};
-    Vec3 mAxis[3];
+    Vec3 mAxis[3] = {};
 };
 
 /// The in-plane frame of a 2-D cell from its corners, or the global axes.
@@ -462,8 +462,8 @@ VectorFieldTopologyResult vector_field_topology(const Mesh& rMesh,
             }
         });
         for (std::vector<VftZero>& cell : found)
-            for (VftZero& zero : cell)
-                zeros.push_back(std::move(zero));
+            for (const VftZero& zero : cell)
+                zeros.push_back(zero);
     }
 
     // One of each, the lowest cell's.

@@ -769,7 +769,6 @@ mio_prepare_metric <- function(mesh, arrays, output = "metric", target_vertices 
   )
 }
 
-# BEGIN math on meshes
 #' Size a mesh from a field's recovered Hessian
 #'
 #' Recover the Hessian of a point field patch by patch and turn it into the
@@ -1008,7 +1007,6 @@ mio_mortar_interface <- function(slave, master, slave_region = "", master_region
 mio_dec_operators <- function(mesh, star = "cotan", positive = FALSE) {
   .Call(R_mio_dec_operators, mesh, as.character(star), isTRUE(positive))
 }
-# END math on meshes
 
 #' Untangle inverted tetrahedra and hexahedra
 #'
