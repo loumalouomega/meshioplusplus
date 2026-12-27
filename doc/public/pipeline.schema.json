@@ -245,6 +245,18 @@
             "$ref": "#/$defs/PrepareMetric"
           },
           {
+            "$ref": "#/$defs/ErrorMetric"
+          },
+          {
+            "$ref": "#/$defs/VortexCriteria"
+          },
+          {
+            "$ref": "#/$defs/VectorFieldTopology"
+          },
+          {
+            "$ref": "#/$defs/HelmholtzHodge"
+          },
+          {
             "$ref": "#/$defs/Morph"
           },
           {
@@ -4282,6 +4294,229 @@
           "Op": "PrepareMetric",
           "Output": "metric",
           "TargetVertices": 0.0
+        }
+      ]
+    },
+    "ErrorMetric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "ErrorMetric"
+        },
+        "Array": {
+          "type": "string",
+          "default": "",
+          "description": "The one-component point field."
+        },
+        "TargetVertices": {
+          "type": "number",
+          "default": 0.0,
+          "description": "The vertex count to aim at."
+        },
+        "Norm": {
+          "type": "number",
+          "default": 2.0,
+          "description": "The L^p norm of the error (at least 1); 0 is infinity."
+        },
+        "Hmin": {
+          "type": "number",
+          "default": 0.0,
+          "description": "The smallest size asked; 0 open."
+        },
+        "Hmax": {
+          "type": "number",
+          "default": 0.0,
+          "description": "The largest; 0 is the mesh's diagonal."
+        },
+        "Gradation": {
+          "type": "number",
+          "default": 0.0,
+          "description": "The largest growth per unit length (> 1); 0 skips."
+        },
+        "Output": {
+          "type": "string",
+          "default": "metric",
+          "description": "The metric's point-data name."
+        },
+        "Overwrite": {
+          "type": "boolean",
+          "default": false,
+          "description": "Replace an existing array of that name."
+        }
+      },
+      "description": "recover the Hessian of a point field patch by patch and turn it into the anisotropic metric that spends target_vertices where the interpolation error is, ready for adapt (error metric); counters Complexity, MaxAnisotropy, NumGraded, NumUnrecovered",
+      "examples": [
+        {
+          "Op": "ErrorMetric",
+          "Array": "u",
+          "TargetVertices": 1000.0
+        }
+      ]
+    },
+    "VortexCriteria": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "VortexCriteria"
+        },
+        "Velocity": {
+          "type": "string",
+          "default": "",
+          "description": "The 2- or 3-component point field."
+        },
+        "Criteria": {
+          "description": "Of q, lambda2, delta, enstrophy, helicity, wall_shear, all; none is every one but wall_shear."
+        },
+        "Method": {
+          "type": "string",
+          "default": "green-gauss",
+          "description": "\"green-gauss\" or \"least-squares\"."
+        },
+        "Location": {
+          "type": "string",
+          "default": "cell",
+          "description": "Where the criteria go: \"cell\" or \"point\"."
+        },
+        "Viscosity": {
+          "type": "number",
+          "default": 1.0,
+          "description": "The dynamic viscosity of the wall shear."
+        },
+        "WallRegions": {
+          "description": "The side regions that are walls; none is every outer facet."
+        },
+        "WallFacets": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also return the walls as cells, with their own stress."
+        },
+        "Overwrite": {
+          "type": "boolean",
+          "default": false,
+          "description": "Replace existing vortex:* arrays."
+        }
+      },
+      "description": "compute Q, lambda2, Delta, enstrophy, normalized helicity and the wall shear stress of a velocity field from one gradient per cell, into vortex:* arrays (vortex criteria); counters NumSkipped, NumFallback, NumWallFacets, NumWallSkipped, WallArea",
+      "examples": [
+        {
+          "Op": "VortexCriteria",
+          "Velocity": "u"
+        }
+      ]
+    },
+    "VectorFieldTopology": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "VectorFieldTopology"
+        },
+        "Array": {
+          "type": "string",
+          "default": "",
+          "description": "The 2- or 3-component point field."
+        },
+        "Tolerance": {
+          "type": "number",
+          "default": 1e-10,
+          "description": "The relative residual Newton stops at."
+        },
+        "MaxIterations": {
+          "type": "number",
+          "default": 50.0,
+          "description": "Newton steps at most."
+        },
+        "MergeTolerance": {
+          "type": "number",
+          "default": 1e-06,
+          "description": "Zeroes closer than this share of the diagonal are one."
+        },
+        "CenterTolerance": {
+          "type": "number",
+          "default": 0.01,
+          "description": "The growth of a center, as a share of its rotation."
+        },
+        "Offset": {
+          "type": "number",
+          "default": 0.001,
+          "description": "Where lines start off a saddle, as a share of the diagonal."
+        },
+        "MaxLength": {
+          "type": "number",
+          "default": 2.0,
+          "description": "The longest line, in diagonals."
+        },
+        "MaxSteps": {
+          "type": "number",
+          "default": 0.0,
+          "description": "Steps per line; 0 is 20000."
+        },
+        "Separatrices": {
+          "type": "boolean",
+          "default": true,
+          "description": "Trace the separatrices of the saddles."
+        }
+      },
+      "description": "find the zeroes of a vector field, classify each by the eigenvalues of its Jacobian and trace the separatrices of the saddles, as a mesh of vertices and lines (vector field topology); counters NumAttractingNodes, NumRepellingNodes, NumAttractingFoci, NumRepellingFoci, NumSaddles, NumCenters, NumDegenerate, NumSeparatrices, NumConnected, NumSkipped",
+      "examples": [
+        {
+          "Op": "VectorFieldTopology",
+          "Array": "u"
+        }
+      ]
+    },
+    "HelmholtzHodge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "HelmholtzHodge"
+        },
+        "Array": {
+          "type": "string",
+          "default": "",
+          "description": "The vector field, or an edge form."
+        },
+        "Location": {
+          "type": "string",
+          "default": "point",
+          "description": "\"point\", \"cell\", or \"field\" for one value per edge."
+        },
+        "Star": {
+          "type": "string",
+          "default": "cotan",
+          "description": "\"cotan\", \"circumcentric\" or \"barycentric\"."
+        },
+        "Tolerance": {
+          "type": "number",
+          "default": 1e-13,
+          "description": "The relative residual iterative solves stop at."
+        },
+        "Overwrite": {
+          "type": "boolean",
+          "default": false,
+          "description": "Replace existing output arrays."
+        }
+      },
+      "description": "split a vector field on triangles or tetrahedra into a gradient, a curl and a harmonic part, orthogonal to each other, with the potential and the stream function (dec operators); counters Energy, EnergyExact, EnergyCoexact, EnergyHarmonic, NumEdges, NumClamped",
+      "examples": [
+        {
+          "Op": "HelmholtzHodge",
+          "Array": "u"
         }
       ]
     },

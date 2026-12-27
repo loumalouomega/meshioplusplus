@@ -2146,15 +2146,18 @@ MIO_API mio_mesh* mio_hessian(const mio_mesh* mesh, const char* array_name, cons
  *                      of. A cell_data name is an error naming the fix, since
  *                      a piecewise-constant field has no derivative to
  *                      recover.
- * @param method        estimator family; NULL, "" or "zz" selects the only
- *                      one that exists today.
+ * @param method        "zz" (the default; NULL or "" also selects it), the
+ *                      cells' gradients averaged onto the points and back, or
+ *                      "spr", a quadratic fitted to the field over each
+ *                      point's patch of cells.
  * @param marking       "none" (default; NULL or "" also selects it),
  *                      "absolute", "fraction", or "dorfler".
  * @param marking_value meaning depends on marking: ignored for "none"; an
  *                      absolute indicator threshold for "absolute"; a
  *                      fraction in (0, 1] of cells for "fraction"; the
  *                      Doerfler bulk fraction theta in (0, 1] for "dorfler".
- * @param output_name   indicator array name; NULL or "" selects "error:zz".
+ * @param output_name   indicator array name; NULL or "" selects "error:zz" or,
+ *                      for "spr", "error:spr".
  * @param marked_name   marking array name; NULL or "" selects
  *                      "error:marked". Ignored when marking is "none".
  * @param overwrite     nonzero to replace an existing array of an output
@@ -11260,7 +11263,7 @@ typedef struct mio_helmholtz_hodge_report {
     double energy_coexact;  /**< of its curl part */
     double energy_harmonic; /**< of the rest */
     int64_t num_edges;      /**< edges of the mesh */
-    int64_t num_clamped;    /**< star entries replaced by their barycentric value */
+    int64_t num_clamped;    /**< star entries raised to keep the star positive */
     int64_t reserved[6];    /**< must be zero; room for additive growth */
 } mio_helmholtz_hodge_report;
 
@@ -11414,7 +11417,7 @@ MIO_API mio_status mio_mortar_interface(const mio_mesh* slave, const mio_mesh* m
 /** Options for mio_dec_operators. Initialize through mio_dec_operators_opts_init(). */
 typedef struct mio_dec_operators_opts {
     const char* star;    /**< "cotan" (default), "circumcentric" or "barycentric" */
-    int32_t positive;    /**< nonzero: replace star entries that are not positive */
+    int32_t positive;    /**< nonzero: raise star entries that are not positive */
     int32_t pad;         /**< must be zero */
     int64_t reserved[6]; /**< must be zero; room for additive growth */
 } mio_dec_operators_opts;
@@ -11435,7 +11438,7 @@ MIO_API mio_dec* mio_dec_operators(const mio_mesh* mesh, const mio_dec_operators
 MIO_API void mio_dec_free(mio_dec* dec);
 /** 2 for triangles, 3 for tetrahedra; -1 on error. */
 MIO_API int64_t mio_dec_dim(const mio_dec* dec);
-/** Star entries `positive` replaced; -1 on error. */
+/** Star entries `positive` raised; -1 on error. */
 MIO_API int64_t mio_dec_num_clamped(const mio_dec* dec);
 /** Cells without a measure; -1 on error. */
 MIO_API int64_t mio_dec_num_degenerate(const mio_dec* dec);

@@ -3932,6 +3932,235 @@ def _register_operations(server: FastMCP) -> None:
         sweeps."""
 
     @server.tool()
+    @_forward(_tools.tool_error_metric)
+    def error_metric(
+        input_path: str,
+        output_path: str,
+        array: str,
+        target_vertices: float,
+        norm: float = 2.0,
+        hmin: float = 0.0,
+        hmax: float = 0.0,
+        gradation: float = 0.0,
+        output: str = "metric",
+        overwrite: bool = False,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """Recover the Hessian of a point field patch by patch and turn it into the
+        anisotropic metric that spends target_vertices where the interpolation
+        error is, ready for adapt. array: the one-component point field.
+        target_vertices: the vertex count to aim at. norm: the L^p norm of the
+        error (at least 1); 0 is infinity. hmin: the smallest size asked; 0
+        open. hmax: the largest; 0 is the mesh's diagonal. gradation: the
+        largest growth per unit length (> 1); 0 skips. output: the metric's
+        point-data name. overwrite: replace an existing array of that name.
+        Reports complexity, max_anisotropy, num_graded, num_unrecovered. See
+        doc/error_metric.md."""
+
+    @server.tool()
+    @_forward(_tools.tool_vortex_criteria)
+    def vortex_criteria(
+        input_path: str,
+        output_path: str,
+        velocity: str,
+        criteria: Optional[List[str]] = None,
+        method: str = "green-gauss",
+        location: str = "cell",
+        viscosity: float = 1.0,
+        wall_regions: Optional[List[str]] = None,
+        wall_facets: bool = False,
+        overwrite: bool = False,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """Compute Q, lambda2, Delta, enstrophy, normalized helicity and the wall
+        shear stress of a velocity field from one gradient per cell, into
+        vortex:* arrays. velocity: the 2- or 3-component point field. criteria:
+        of q, lambda2, delta, enstrophy, helicity, wall_shear, all; none is
+        every one but wall_shear. method: "green-gauss" or "least-squares".
+        location: where the criteria go: "cell" or "point". viscosity: the
+        dynamic viscosity of the wall shear. wall_regions: the side regions that
+        are walls; none is every outer facet. wall_facets: also return the walls
+        as cells, with their own stress. overwrite: replace existing vortex:*
+        arrays. Reports num_skipped, num_fallback, num_wall_facets,
+        num_wall_skipped, wall_area, wall_force. See doc/vortex_criteria.md."""
+
+    @server.tool()
+    @_forward(_tools.tool_vector_field_topology)
+    def vector_field_topology(
+        input_path: str,
+        output_path: str,
+        array: str,
+        tolerance: float = 1e-10,
+        max_iterations: int = 50,
+        merge_tolerance: float = 1e-06,
+        center_tolerance: float = 0.01,
+        offset: float = 0.001,
+        max_length: float = 2.0,
+        max_steps: int = 0,
+        separatrices: bool = True,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """Find the zeroes of a vector field, classify each by the eigenvalues of
+        its Jacobian and trace the separatrices of the saddles, as a mesh of
+        vertices and lines. array: the 2- or 3-component point field. tolerance:
+        the relative residual Newton stops at. max_iterations: Newton steps at
+        most. merge_tolerance: zeroes closer than this share of the diagonal are
+        one. center_tolerance: the growth of a center, as a share of its
+        rotation. offset: where lines start off a saddle, as a share of the
+        diagonal. max_length: the longest line, in diagonals. max_steps: steps
+        per line; 0 is 20000. separatrices: trace the separatrices of the
+        saddles. Reports num_attracting_nodes, num_repelling_nodes,
+        num_attracting_foci, num_repelling_foci, num_saddles, num_centers,
+        num_degenerate, num_separatrices, num_connected, num_skipped. See
+        doc/vector_field_topology.md."""
+
+    @server.tool()
+    @_forward(_tools.tool_helmholtz_hodge)
+    def helmholtz_hodge(
+        input_path: str,
+        output_path: str,
+        array: str,
+        location: str = "point",
+        star: str = "cotan",
+        tolerance: float = 1e-13,
+        overwrite: bool = False,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """Split a vector field on triangles or tetrahedra into a gradient, a curl
+        and a harmonic part, orthogonal to each other, with the potential and
+        the stream function. array: the vector field, or an edge form. location:
+        "point", "cell", or "field" for one value per edge. star: "cotan",
+        "circumcentric" or "barycentric". tolerance: the relative residual
+        iterative solves stop at. overwrite: replace existing output arrays.
+        Reports energy, energy_exact, energy_coexact, energy_harmonic,
+        num_edges, num_clamped. See doc/dec_operators.md."""
+
+    @server.tool()
+    @_forward(_tools.tool_sequence_pod)
+    def sequence_pod(
+        output_path: str,
+        field: str,
+        input_pattern: Optional[str] = None,
+        input_paths: Optional[List[str]] = None,
+        location: str = "point",
+        num_modes: int = 10,
+        method: str = "auto",
+        oversampling: int = 10,
+        power_iterations: int = 1,
+        seed: int = 0,
+        max_snapshots: int = 64,
+        subtract_mean: bool = True,
+        mass_weighted: bool = True,
+        times: Optional[List[float]] = None,
+        time_from: str = "auto",
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """The mass-orthonormal modes that hold the most energy of a field over
+        time, out of core. Give the sequence as input_pattern (a glob) or
+        input_paths. field: the numeric array to decompose. location: "point" or
+        "cell". num_modes: modes to return at most. method: "auto", "snapshots"
+        or "randomized". oversampling: extra directions of the randomized
+        sketch. power_iterations: passes that refine the sketch. seed: seed of
+        the sketch. max_snapshots: the most steps held in memory at once.
+        subtract_mean: decompose the fluctuation about the mean. mass_weighted:
+        weigh by the lumped mass. Reports num_steps, num_modes, num_reads,
+        total_energy, captured_energy, randomized. See
+        doc/modal_decomposition.md."""
+
+    @server.tool()
+    @_forward(_tools.tool_sequence_dmd)
+    def sequence_dmd(
+        output_path: str,
+        field: str,
+        input_pattern: Optional[str] = None,
+        input_paths: Optional[List[str]] = None,
+        location: str = "point",
+        rank: int = 0,
+        tolerance: float = 1e-10,
+        delays: int = 1,
+        sparsity: float = 0.0,
+        time_step: float = 0.0,
+        method: str = "auto",
+        oversampling: int = 10,
+        power_iterations: int = 1,
+        seed: int = 0,
+        max_snapshots: int = 64,
+        max_directions: int = 64,
+        subtract_mean: bool = False,
+        mass_weighted: bool = True,
+        times: Optional[List[float]] = None,
+        time_from: str = "auto",
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """The modes of a field over time that grow, decay or oscillate at one rate
+        each, with their rates, frequencies and amplitudes. Give the sequence as
+        input_pattern (a glob) or input_paths. field: the numeric array to
+        decompose. location: "point" or "cell". rank: the rank of the linear
+        map; 0 is every direction above tolerance. tolerance: the smallest
+        singular value kept, over the largest. delays: consecutive steps stacked
+        into one state. sparsity: 0 keeps every mode, towards 1 fewer.
+        time_step: the spacing of the steps; 0 takes it from their times.
+        method: "auto", "snapshots" or "randomized". oversampling: extra
+        directions of the randomized sketch. power_iterations: passes that
+        refine the sketch. seed: seed of the sketch. max_snapshots: the most
+        steps held in memory at once. max_directions: the largest subspace when
+        rank is 0. subtract_mean: fit the fluctuation about the mean.
+        mass_weighted: weigh by the lumped mass. Reports num_steps, rank,
+        num_modes, num_reads, time_step, residual. See
+        doc/modal_decomposition.md."""
+
+    @server.tool()
+    @_forward(_tools.tool_mortar_interface)
+    def mortar_interface(
+        slave_path: str,
+        master_path: str,
+        output_path: str,
+        slave_region: str = "",
+        master_region: str = "",
+        basis: str = "dual",
+        max_gap: float = 0.0,
+        normal_angle: float = 45.0,
+        order: int = 0,
+        quadrature_path: Optional[str] = None,
+        input_format: Optional[str] = None,
+    ) -> dict:
+        """The mortar matrices that carry a point field from the surface of master
+        to the non-matching one of slave, written to an .npz as d_, m_ and p_
+        with indptr, indices, values and shape each: with the dual basis, p is
+        the projection. slave_region: the slave surface's side or cell region;
+        empty is all of it. master_region: the same for the master. basis:
+        "dual" or "standard". max_gap: the greatest distance between the
+        surfaces; 0 is a tenth of the mean edge. normal_angle: the greatest
+        angle between facets, in degrees. order: the degree of the quadrature; 0
+        picks it. return_quadrature: also return the quadrature points. Reports
+        num_slave_facets, num_master_facets, num_pairs, num_quadrature,
+        num_partial, num_uncovered, num_lumped, slave_area, master_area,
+        overlap_area, gap, max_gap. See doc/mortar_interface.md."""
+
+    @server.tool()
+    @_forward(_tools.tool_dec_operators)
+    def dec_operators(
+        input_path: str,
+        output_path: str,
+        star: str = "cotan",
+        positive: bool = False,
+        input_format: Optional[str] = None,
+    ) -> dict:
+        """The discrete exterior calculus of a mesh of triangles or
+        tetrahedra, written to an .npz: edges and faces, the incidence
+        matrices d0, d1, d2 (indptr, indices, values and shape each) and the
+        diagonals star0 to star3 of the Hodge stars. star: cotan,
+        circumcentric or barycentric. positive: raise star entries that are
+        not. Reports dim, num_edges, num_faces, num_clamped and
+        num_degenerate. See doc/dec_operators.md."""
+
+    @server.tool()
     @_forward(_tools.tool_untangle)
     def untangle(
         input_path: str,
@@ -4430,13 +4659,16 @@ def _register_operations(server: FastMCP) -> None:
         marked: Optional[str] = None,
         overwrite: bool = False,
     ) -> dict:
-        """ZZ recovery-based error indicator of a point_data field, plus
+        """Recovery-based error indicator of a point_data field, plus
         optional marking of cells for refinement.
 
         A composition of `gradient` (Green-Gauss, cell location) with the
         measure-weighted point<->cell averaging round trip: the indicator is
         sqrt(|measure| * sum((recovered - raw)^2)) per cell, attached as
-        `output` (default "error:zz"). marking: none|absolute|fraction|dorfler;
+        `output` (default "error:zz"). method "spr" recovers the gradient from a
+        quadratic fitted to the field over each point's patch of cells instead,
+        exact for a quadratic field on any mesh (default output "error:spr").
+        marking: none|absolute|fraction|dorfler;
         when not "none" a second Int64 0/1 array `marked` (default
         "error:marked") is attached too, so refine's own `where` selector
         needs no change at all -- the intended use is

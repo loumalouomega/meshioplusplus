@@ -2311,8 +2311,11 @@ export type SdfWatertightCheck = 'off' | 'warn' | 'error';
 /** `gradient`'s reconstruction method. See doc/gradient.md. */
 export type GradientMethod = 'green-gauss' | 'least-squares';
 
-/** `estimateError`'s estimator family. Only `"zz"` exists today. */
-export type ErrorMethod = 'zz';
+/**
+ * `estimateError`'s recovery: `"zz"` averages the cells' gradients, `"spr"` fits a
+ * quadratic to the field over each point's patch of cells.
+ */
+export type ErrorMethod = 'zz' | 'spr';
 
 /** `estimateError`'s marking policy. See doc/error.md. */
 export type ErrorMarking = 'none' | 'absolute' | 'fraction' | 'dorfler';
@@ -4224,7 +4227,9 @@ export interface MeshioPlusPlusModule {
    * field, plus optional marking. A composition of `gradient` (Green-Gauss,
    * cell location) with the measure-weighted point↔cell averaging round
    * trip: the indicator is `sqrt(|measure| * sum((recovered - raw)^2))` per
-   * cell, attached as `output` (default `"error:zz"`, Float64).
+   * cell, attached as `output` (default `"error:zz"`, Float64). With `method`
+   * `"spr"` the gradient comes from a quadratic fitted to the field over each
+   * point's patch of cells, and the default output is `"error:spr"`.
    *
    * `marking` is `"none"` (default), `"absolute"`, `"fraction"`, or
    * `"dorfler"`; when not `"none"` a second Int64 0/1 array `marked`
@@ -5619,6 +5624,312 @@ export interface MeshioPlusPlusModule {
       maxSweeps?: number;
     },
   ): { mesh: Mesh; complexityBefore: number; complexityAfter: number; numGraded: number; sweeps: number };
+
+  /**
+   * Recover the Hessian of a point field patch by patch and turn it into the
+   * anisotropic metric that spends `target_vertices` where the interpolation error
+   * is, ready for `adapt`. See doc/error_metric.md. @throws {Error} on a missing
+   * array or a bad option.
+   */
+  errorMetric(
+    mesh: Mesh,
+    options: {
+      /** the one-component point field */
+      array: string;
+      /** the vertex count to aim at */
+      targetVertices: number;
+      /** the L^p norm of the error (at least 1); 0 is infinity */
+      norm?: number;
+      /** the smallest size asked; 0 open */
+      hmin?: number;
+      /** the largest; 0 is the mesh's diagonal */
+      hmax?: number;
+      /** the largest growth per unit length (> 1); 0 skips */
+      gradation?: number;
+      /** the metric's point-data name */
+      output?: string;
+      /** replace an existing array of that name */
+      overwrite?: boolean;
+    },
+  ): {
+    mesh: Mesh;
+    complexity: number;
+    maxAnisotropy: number;
+    numGraded: number;
+    numUnrecovered: number;
+  };
+
+  /**
+   * Compute Q, lambda2, Delta, enstrophy, normalized helicity and the wall shear
+   * stress of a velocity field from one gradient per cell, into `vortex:*` arrays.
+   * See doc/vortex_criteria.md. @throws {Error} on a missing array or a bad option.
+   */
+  vortexCriteria(
+    mesh: Mesh,
+    options: {
+      /** the 2- or 3-component point field */
+      velocity: string;
+      /** of q, lambda2, delta, enstrophy, helicity, wall_shear, all; none is every one but wall_shear */
+      criteria?: string | string[];
+      /** "green-gauss" or "least-squares" */
+      method?: 'green-gauss' | 'least-squares';
+      /** where the criteria go: "cell" or "point" */
+      location?: 'point' | 'cell';
+      /** the dynamic viscosity of the wall shear */
+      viscosity?: number;
+      /** the side regions that are walls; none is every outer facet */
+      wallRegions?: string | string[];
+      /** also return the walls as cells, with their own stress */
+      wallFacets?: boolean;
+      /** replace existing vortex:* arrays */
+      overwrite?: boolean;
+    },
+  ): {
+    mesh: Mesh;
+    numSkipped: number;
+    numFallback: number;
+    numWallFacets: number;
+    numWallSkipped: number;
+    wallArea: number;
+    wallForce: number[];
+  };
+
+  /**
+   * Find the zeroes of a vector field, classify each by the eigenvalues of its
+   * Jacobian and trace the separatrices of the saddles, as a mesh of vertices and
+   * lines. See doc/vector_field_topology.md. @throws {Error} on a missing array or
+   * a bad option.
+   */
+  vectorFieldTopology(
+    mesh: Mesh,
+    options: {
+      /** the 2- or 3-component point field */
+      array: string;
+      /** the relative residual Newton stops at */
+      tolerance?: number;
+      /** Newton steps at most */
+      maxIterations?: number;
+      /** zeroes closer than this share of the diagonal are one */
+      mergeTolerance?: number;
+      /** the growth of a center, as a share of its rotation */
+      centerTolerance?: number;
+      /** where lines start off a saddle, as a share of the diagonal */
+      offset?: number;
+      /** the longest line, in diagonals */
+      maxLength?: number;
+      /** steps per line; 0 is 20000 */
+      maxSteps?: number;
+      /** trace the separatrices of the saddles */
+      separatrices?: boolean;
+    },
+  ): {
+    mesh: Mesh;
+    numAttractingNodes: number;
+    numRepellingNodes: number;
+    numAttractingFoci: number;
+    numRepellingFoci: number;
+    numSaddles: number;
+    numCenters: number;
+    numDegenerate: number;
+    numSeparatrices: number;
+    numConnected: number;
+    numSkipped: number;
+  };
+
+  /**
+   * Split a vector field on triangles or tetrahedra into a gradient, a curl and a
+   * harmonic part, orthogonal to each other, with the potential and the stream
+   * function. See doc/dec_operators.md. @throws {Error} on a missing array or a bad
+   * option.
+   */
+  helmholtzHodge(
+    mesh: Mesh,
+    options: {
+      /** the vector field, or an edge form */
+      array: string;
+      /** "point", "cell", or "field" for one value per edge */
+      location?: 'point' | 'cell' | 'field';
+      /** "cotan", "circumcentric" or "barycentric" */
+      star?: 'cotan' | 'circumcentric' | 'barycentric';
+      /** the relative residual iterative solves stop at */
+      tolerance?: number;
+      /** replace existing output arrays */
+      overwrite?: boolean;
+    },
+  ): {
+    mesh: Mesh;
+    energy: number;
+    energyExact: number;
+    energyCoexact: number;
+    energyHarmonic: number;
+    numEdges: number;
+    numClamped: number;
+  };
+
+  /**
+   * The mass-orthonormal modes that hold the most energy of a field over time, out
+   * of core. The steps are meshes in memory. See doc/modal_decomposition.md.
+   * @throws {Error} on a missing array or a bad option.
+   */
+  sequencePod(
+    meshes: Mesh[],
+    options: {
+      /** the numeric array to decompose */
+      field: string;
+      /** "point" or "cell" */
+      location?: 'point' | 'cell';
+      /** modes to return at most */
+      numModes?: number;
+      /** "auto", "snapshots" or "randomized" */
+      method?: 'auto' | 'snapshots' | 'randomized';
+      /** extra directions of the randomized sketch */
+      oversampling?: number;
+      /** passes that refine the sketch */
+      powerIterations?: number;
+      /** seed of the sketch */
+      seed?: number;
+      /** the most steps held in memory at once */
+      maxSnapshots?: number;
+      /** decompose the fluctuation about the mean */
+      subtractMean?: boolean;
+      /** weigh by the lumped mass */
+      massWeighted?: boolean;
+      /** the time of every step; 0, 1, 2, ... by default */
+      times?: ArrayLike<number>;
+    },
+  ): {
+    mesh: Mesh;
+    numSteps: number;
+    numModes: number;
+    numReads: number;
+    totalEnergy: number;
+    capturedEnergy: number;
+    method: 'snapshots' | 'randomized';
+  };
+
+  /**
+   * The modes of a field over time that grow, decay or oscillate at one rate each,
+   * with their rates, frequencies and amplitudes. The steps are meshes in memory.
+   * See doc/modal_decomposition.md. @throws {Error} on a missing array or a bad
+   * option.
+   */
+  sequenceDmd(
+    meshes: Mesh[],
+    options: {
+      /** the numeric array to decompose */
+      field: string;
+      /** "point" or "cell" */
+      location?: 'point' | 'cell';
+      /** the rank of the linear map; 0 is every direction above tolerance */
+      rank?: number;
+      /** the smallest singular value kept, over the largest */
+      tolerance?: number;
+      /** consecutive steps stacked into one state */
+      delays?: number;
+      /** 0 keeps every mode, towards 1 fewer */
+      sparsity?: number;
+      /** the spacing of the steps; 0 takes it from their times */
+      timeStep?: number;
+      /** "auto", "snapshots" or "randomized" */
+      method?: 'auto' | 'snapshots' | 'randomized';
+      /** extra directions of the randomized sketch */
+      oversampling?: number;
+      /** passes that refine the sketch */
+      powerIterations?: number;
+      /** seed of the sketch */
+      seed?: number;
+      /** the most steps held in memory at once */
+      maxSnapshots?: number;
+      /** the largest subspace when rank is 0 */
+      maxDirections?: number;
+      /** fit the fluctuation about the mean */
+      subtractMean?: boolean;
+      /** weigh by the lumped mass */
+      massWeighted?: boolean;
+      /** the time of every step; 0, 1, 2, ... by default */
+      times?: ArrayLike<number>;
+    },
+  ): {
+    mesh: Mesh;
+    numSteps: number;
+    rank: number;
+    numModes: number;
+    numReads: number;
+    timeStep: number;
+    residual: number;
+  };
+
+  /**
+   * The mortar matrices that carry a point field from the surface of `master` to
+   * the non-matching one of `slave`: `d` (slave x master points), `m` (slave x
+   * slave) and, with the dual basis, the projection `p`. See
+   * doc/mortar_interface.md. @throws {Error} on a region that does not exist or
+   * holds no surface.
+   */
+  mortarInterface(
+    slave: Mesh,
+    master: Mesh,
+    options?: {
+      /** the slave surface's side or cell region; empty is all of it */
+      slaveRegion?: string;
+      /** the same for the master */
+      masterRegion?: string;
+      /** "dual" or "standard" */
+      basis?: 'dual' | 'standard';
+      /** the greatest distance between the surfaces; 0 is a tenth of the mean edge */
+      maxGap?: number;
+      /** the greatest angle between facets, in degrees */
+      normalAngle?: number;
+      /** the degree of the quadrature; 0 picks it */
+      order?: number;
+      /** also return the quadrature points */
+      returnQuadrature?: boolean;
+    },
+  ): {
+    d: { rows: number; cols: number; nnz: number; indptr: number[]; indices: number[]; values: number[] };
+    m: { rows: number; cols: number; nnz: number; indptr: number[]; indices: number[]; values: number[] };
+    p: { rows: number; cols: number; nnz: number; indptr: number[]; indices: number[]; values: number[] };
+    quadrature: Mesh | null;
+    numSlaveFacets: number;
+    numMasterFacets: number;
+    numPairs: number;
+    numQuadrature: number;
+    numPartial: number;
+    numUncovered: number;
+    numLumped: number;
+    slaveArea: number;
+    masterArea: number;
+    overlapArea: number;
+    gap: number;
+    maxGap: number;
+  };
+
+  /**
+   * The incidence matrices and Hodge stars of a mesh of triangles or tetrahedra.
+   * `edges` has two points per edge and `faces` three per face. See
+   * doc/dec_operators.md. @throws {Error} on another cell type.
+   */
+  decOperators(
+    mesh: Mesh,
+    options?: {
+      star?: 'cotan' | 'circumcentric' | 'barycentric';
+      /** raise star entries that are not positive */
+      positive?: boolean;
+    },
+  ): {
+    dim: number;
+    edges: Int32Array;
+    faces: Int32Array;
+    d0: { rows: number; cols: number; nnz: number; indptr: number[]; indices: number[]; values: number[] };
+    d1: { rows: number; cols: number; nnz: number; indptr: number[]; indices: number[]; values: number[] };
+    d2: { rows: number; cols: number; nnz: number; indptr: number[]; indices: number[]; values: number[] };
+    star0: Float64Array;
+    star1: Float64Array;
+    star2: Float64Array;
+    star3: Float64Array;
+    numClamped: number;
+    numDegenerate: number;
+  };
 
   /**
    * Untangle tetrahedra, hexahedra, wedges and pyramids: move nodes until every corner has a
