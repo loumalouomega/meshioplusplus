@@ -117,16 +117,17 @@ jobs:
           # statically-linked zlib (see CMakeLists.txt) instead of an ordinary
           # find_package(ZLIB) dynamic link, so every wheel gets both VTU zlib
           # compression and gid write support with no new runtime dependency.
-          # The parallel backend is AUTO -> OpenMP (MSVC's built-in OpenMP on Windows,
-          # libomp on macOS; delvewheel/delocate bundle it automatically). Linux wheels
-          # build THREADS instead - see the manylinux_2_34 comment below.
+          # The parallel backend is AUTO -> OpenMP on Windows (MSVC's built-in one).
+          # Linux and macOS wheels build THREADS instead - see the manylinux_2_34
+          # comment below, and for macOS: Homebrew's libomp is keg-only, CMake did not
+          # find it, and AUTO silently fell back to SEQ (no published macOS wheel up to
+          # v21.3.0 has an OpenMP call or a libomp load command). tests/wheel_base_smoke.py
+          # asserts each platform's backend.
           # macOS 13.3+ is required for std::format (its floating-point
           # formatting symbols live in the OS libc++ dylib).
           CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
-          # macOS: libomp gives Apple clang an OpenMP runtime (libc++ has no PSTL).
-          CIBW_BEFORE_ALL_MACOS: "brew install libomp"
           # manylinux2014's stock compiler (devtoolset-10, GCC 10) has no <format>
           # (needs GCC 13+ per the C++20 std::format requirement above).
           # manylinux_2_28 (AlmaLinux 8, glibc 2.28) + gcc-toolset-13 was tried first and
@@ -168,7 +169,7 @@ jobs:
           CIBW_REPAIR_WHEEL_COMMAND_LINUX: "auditwheel -v repair -w {dest_dir} {wheel}"
           CIBW_ENVIRONMENT_MACOS: >-
             CMAKE_PREFIX_PATH="${{ env.DEPS_PREFIX }}"
-            CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON -DMESHIOPLUSPLUS_WITH_ZSTD=ON -DMESHIOPLUSPLUS_WITH_LZ4=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON -DMESHIOPLUSPLUS_WITH_KAHIP=ON -DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=ON -DKAHIP_ROOT=${{ env.DEPS_PREFIX }} -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON -DCUTCELLS_ROOT=${{ env.DEPS_PREFIX }} -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_ZLIB_STATIC=ON -DMESHIOPLUSPLUS_WITH_OCCT=OFF -DMESHIOPLUSPLUS_PYTHON_SHARED_CORE=ON -DMESHIOPLUSPLUS_HARDENING=ON"
+            CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON -DMESHIOPLUSPLUS_WITH_ZSTD=ON -DMESHIOPLUSPLUS_WITH_LZ4=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON -DMESHIOPLUSPLUS_WITH_KAHIP=ON -DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=ON -DKAHIP_ROOT=${{ env.DEPS_PREFIX }} -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON -DCUTCELLS_ROOT=${{ env.DEPS_PREFIX }} -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_ZLIB_STATIC=ON -DMESHIOPLUSPLUS_PARALLEL_BACKEND=THREADS -DMESHIOPLUSPLUS_WITH_OCCT=OFF -DMESHIOPLUSPLUS_PYTHON_SHARED_CORE=ON -DMESHIOPLUSPLUS_HARDENING=ON"
             MACOSX_DEPLOYMENT_TARGET="13.3"
           # Windows keeps HDF5, netCDF and the codecs on the Python fallbacks (h5py,
           # netCDF4, the stdlib) until build-permissive-libs.sh has an MSVC recipe.

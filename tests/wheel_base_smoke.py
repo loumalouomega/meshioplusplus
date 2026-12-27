@@ -1,7 +1,7 @@
 """Smoke test of the base wheel alone (wheels.yml's CIBW_TEST_COMMAND;
 standalone, no pytest): it carries no OpenCASCADE, so STEP reading raises an
 error naming the add-on, ``fit_cad`` falls back to the native backend, the
-shared core and its CMake package are in the wheel, CutCells cuts on every platform, and (Linux and macOS) the
+shared core and its CMake package are in the wheel, the core runs the platform's parallel backend, CutCells cuts on every platform, and (Linux and macOS) the
 native HDF5, netCDF, cgnslib and codec paths are active without their symbols
 leaking, beside h5py and netCDF4 in the same process."""
 
@@ -17,6 +17,12 @@ import numpy as np
 import meshioplusplus as mp
 from meshioplusplus import _core
 from meshioplusplus._fit_cad import has_occt
+
+# A backend that falls back to "seq" unnoticed ships a single-threaded wheel.
+backend = "openmp" if sys.platform == "win32" else "threads"
+assert (
+    _core.__parallel_backend__ == backend
+), f"the wheel was built {_core.__parallel_backend__}, not {backend}"
 
 assert (
     not has_occt() and not _core.__has_occt__
