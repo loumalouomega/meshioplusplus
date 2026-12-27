@@ -769,6 +769,247 @@ mio_prepare_metric <- function(mesh, arrays, output = "metric", target_vertices 
   )
 }
 
+# BEGIN math on meshes
+#' Size a mesh from a field's recovered Hessian
+#'
+#' Recover the Hessian of a point field patch by patch and turn it into the
+#' anisotropic metric that spends `target_vertices` where the interpolation
+#' error is, ready for `adapt`. See `doc/error_metric.md`.
+#'
+#' @param mesh A `mio_mesh`.
+#' @param array The one-component point field.
+#' @param target_vertices The vertex count to aim at.
+#' @param norm The L^p norm of the error (at least 1); 0 is infinity.
+#' @param hmin The smallest size asked; 0 open.
+#' @param hmax The largest; 0 is the mesh's diagonal.
+#' @param gradation The largest growth per unit length (> 1); 0 skips.
+#' @param output The metric's point-data name.
+#' @param overwrite Replace an existing array of that name.
+#' @return A list of `mesh`, `complexity`, `max_anisotropy`, `num_graded` and
+#'   `num_unrecovered`.
+#' @export
+mio_error_metric <- function(mesh, array, target_vertices, norm = 2, hmin = 0,
+                             hmax = 0, gradation = 0, output = "metric",
+                             overwrite = FALSE) {
+  .Call(
+    R_mio_error_metric, mesh, as.character(array), as.numeric(target_vertices),
+    as.numeric(norm), as.numeric(hmin), as.numeric(hmax), as.numeric(gradation),
+    as.character(output), isTRUE(overwrite)
+  )
+}
+
+#' Vortex criteria and wall shear stress
+#'
+#' Compute Q, lambda2, Delta, enstrophy, normalized helicity and the wall
+#' shear stress of a velocity field from one gradient per cell, into
+#' `vortex:*` arrays. See `doc/vortex_criteria.md`.
+#'
+#' @param mesh A `mio_mesh`.
+#' @param velocity The 2- or 3-component point field.
+#' @param criteria Of q, lambda2, delta, enstrophy, helicity, wall_shear, all;
+#'   none is every one but wall_shear.
+#' @param method "green-gauss" or "least-squares".
+#' @param location Where the criteria go: "cell" or "point".
+#' @param viscosity The dynamic viscosity of the wall shear.
+#' @param wall_regions The side regions that are walls; none is every outer
+#'   facet.
+#' @param wall_facets Also return the walls as cells, with their own stress.
+#' @param overwrite Replace existing vortex:* arrays.
+#' @return A list of `mesh`, `num_skipped`, `num_fallback`, `num_wall_facets`,
+#'   `num_wall_skipped`, `wall_area` and `wall_force`.
+#' @export
+mio_vortex_criteria <- function(mesh, velocity, criteria = character(),
+                                method = "green-gauss", location = "cell",
+                                viscosity = 1, wall_regions = character(),
+                                wall_facets = FALSE, overwrite = FALSE) {
+  .Call(
+    R_mio_vortex_criteria, mesh, as.character(velocity), as.character(criteria),
+    as.character(method), as.character(location), as.numeric(viscosity),
+    as.character(wall_regions), isTRUE(wall_facets), isTRUE(overwrite)
+  )
+}
+
+#' Critical points and separatrices of a vector field
+#'
+#' Find the zeroes of a vector field, classify each by the eigenvalues of its
+#' Jacobian and trace the separatrices of the saddles, as a mesh of vertices
+#' and lines. See `doc/vector_field_topology.md`.
+#'
+#' @param mesh A `mio_mesh`.
+#' @param array The 2- or 3-component point field.
+#' @param tolerance The relative residual Newton stops at.
+#' @param max_iterations Newton steps at most.
+#' @param merge_tolerance Zeroes closer than this share of the diagonal are
+#'   one.
+#' @param center_tolerance The growth of a center, as a share of its rotation.
+#' @param offset Where lines start off a saddle, as a share of the diagonal.
+#' @param max_length The longest line, in diagonals.
+#' @param max_steps Steps per line; 0 is 20000.
+#' @param separatrices Trace the separatrices of the saddles.
+#' @return A list of `mesh`, `num_attracting_nodes`, `num_repelling_nodes`,
+#'   `num_attracting_foci`, `num_repelling_foci`, `num_saddles`,
+#'   `num_centers`, `num_degenerate`, `num_separatrices`, `num_connected` and
+#'   `num_skipped`.
+#' @export
+mio_vector_field_topology <- function(mesh, array, tolerance = 1e-10,
+                                      max_iterations = 50, merge_tolerance = 1e-6,
+                                      center_tolerance = 0.01, offset = 0.001,
+                                      max_length = 2, max_steps = 0,
+                                      separatrices = TRUE) {
+  .Call(
+    R_mio_vector_field_topology, mesh, as.character(array), as.numeric(tolerance),
+    as.numeric(max_iterations), as.numeric(merge_tolerance),
+    as.numeric(center_tolerance), as.numeric(offset), as.numeric(max_length),
+    as.numeric(max_steps), isTRUE(separatrices)
+  )
+}
+
+#' Helmholtz-Hodge decomposition
+#'
+#' Split a vector field on triangles or tetrahedra into a gradient, a curl and
+#' a harmonic part, orthogonal to each other, with the potential and the
+#' stream function. See `doc/dec_operators.md`.
+#'
+#' @param mesh A `mio_mesh`.
+#' @param array The vector field, or an edge form.
+#' @param location "point", "cell", or "field" for one value per edge.
+#' @param star "cotan", "circumcentric" or "barycentric".
+#' @param tolerance The relative residual iterative solves stop at.
+#' @param overwrite Replace existing output arrays.
+#' @return A list of `mesh`, `energy`, `energy_exact`, `energy_coexact`,
+#'   `energy_harmonic`, `num_edges` and `num_clamped`.
+#' @export
+mio_helmholtz_hodge <- function(mesh, array, location = "point", star = "cotan",
+                                tolerance = 1e-13, overwrite = FALSE) {
+  .Call(
+    R_mio_helmholtz_hodge, mesh, as.character(array), as.character(location),
+    as.character(star), as.numeric(tolerance), isTRUE(overwrite)
+  )
+}
+
+#' Proper orthogonal decomposition of a sequence
+#'
+#' The mass-orthonormal modes that hold the most energy of a field over time,
+#' out of core. See `doc/modal_decomposition.md`.
+#'
+#' @param seq An open `mio_sequence`.
+#' @param field The numeric array to decompose.
+#' @param location "point" or "cell".
+#' @param num_modes Modes to return at most.
+#' @param method "auto", "snapshots" or "randomized".
+#' @param oversampling Extra directions of the randomized sketch.
+#' @param power_iterations Passes that refine the sketch.
+#' @param seed Seed of the sketch.
+#' @param max_snapshots The most steps held in memory at once.
+#' @param subtract_mean Decompose the fluctuation about the mean.
+#' @param mass_weighted Weigh by the lumped mass.
+#' @return A list of `mesh`, `num_steps`, `num_modes`, `num_reads`,
+#'   `total_energy`, `captured_energy` and `randomized`.
+#' @export
+mio_sequence_pod <- function(seq, field, location = "point", num_modes = 10,
+                             method = "auto", oversampling = 10, power_iterations = 1,
+                             seed = 0, max_snapshots = 64, subtract_mean = TRUE,
+                             mass_weighted = TRUE) {
+  .Call(
+    R_mio_sequence_pod, seq, as.character(field), as.character(location),
+    as.numeric(num_modes), as.character(method), as.numeric(oversampling),
+    as.numeric(power_iterations), as.numeric(seed), as.numeric(max_snapshots),
+    isTRUE(subtract_mean), isTRUE(mass_weighted)
+  )
+}
+
+#' Dynamic mode decomposition of a sequence
+#'
+#' The modes of a field over time that grow, decay or oscillate at one rate
+#' each, with their rates, frequencies and amplitudes. See
+#' `doc/modal_decomposition.md`.
+#'
+#' @param seq An open `mio_sequence`.
+#' @param field The numeric array to decompose.
+#' @param location "point" or "cell".
+#' @param rank The rank of the linear map; 0 is every direction above
+#'   `tolerance`.
+#' @param tolerance The smallest singular value kept, over the largest.
+#' @param delays Consecutive steps stacked into one state.
+#' @param sparsity 0 keeps every mode, towards 1 fewer.
+#' @param time_step The spacing of the steps; 0 takes it from their times.
+#' @param method "auto", "snapshots" or "randomized".
+#' @param oversampling Extra directions of the randomized sketch.
+#' @param power_iterations Passes that refine the sketch.
+#' @param seed Seed of the sketch.
+#' @param max_snapshots The most steps held in memory at once.
+#' @param max_directions The largest subspace when `rank` is 0.
+#' @param subtract_mean Fit the fluctuation about the mean.
+#' @param mass_weighted Weigh by the lumped mass.
+#' @return A list of `mesh`, `num_steps`, `rank`, `num_modes`, `num_reads`,
+#'   `time_step` and `residual`.
+#' @export
+mio_sequence_dmd <- function(seq, field, location = "point", rank = 0,
+                             tolerance = 1e-10, delays = 1, sparsity = 0,
+                             time_step = 0, method = "auto", oversampling = 10,
+                             power_iterations = 1, seed = 0, max_snapshots = 64,
+                             max_directions = 64, subtract_mean = FALSE,
+                             mass_weighted = TRUE) {
+  .Call(
+    R_mio_sequence_dmd, seq, as.character(field), as.character(location),
+    as.numeric(rank), as.numeric(tolerance), as.numeric(delays), as.numeric(sparsity),
+    as.numeric(time_step), as.character(method), as.numeric(oversampling),
+    as.numeric(power_iterations), as.numeric(seed), as.numeric(max_snapshots),
+    as.numeric(max_directions), isTRUE(subtract_mean), isTRUE(mass_weighted)
+  )
+}
+
+#' Mortar matrices between two non-matching surfaces
+#'
+#' The mortar matrices that carry a point field from the surface of `master`
+#' to the non-matching one of `slave`: `d` (slave x master points), `m` (slave
+#' x slave) and, with the dual basis, the projection `p = m^-1 d`. See
+#' `doc/mortar_interface.md`.
+#'
+#' @param slave,master The two `mio_mesh`es.
+#' @param slave_region The slave surface's side or cell region; empty is all
+#'   of it.
+#' @param master_region The same for the master.
+#' @param basis "dual" or "standard".
+#' @param max_gap The greatest distance between the surfaces; 0 is a tenth of
+#'   the mean edge.
+#' @param normal_angle The greatest angle between facets, in degrees.
+#' @param order The degree of the quadrature; 0 picks it.
+#' @param return_quadrature Also return the quadrature points.
+#' @return A list of `d`, `m`, `p`, `quadrature`, `num_slave_facets`,
+#'   `num_master_facets`, `num_pairs`, `num_quadrature`, `num_partial`,
+#'   `num_uncovered`, `num_lumped`, `slave_area`, `master_area`,
+#'   `overlap_area`, `gap` and `max_gap` (each matrix as `mio_mesh_operator`
+#'   returns it).
+#' @export
+mio_mortar_interface <- function(slave, master, slave_region = "", master_region = "",
+                                 basis = "dual", max_gap = 0, normal_angle = 45,
+                                 order = 0, return_quadrature = FALSE) {
+  .Call(
+    R_mio_mortar_interface, slave, master, as.character(slave_region),
+    as.character(master_region), as.character(basis), as.numeric(max_gap),
+    as.numeric(normal_angle), as.numeric(order), isTRUE(return_quadrature)
+  )
+}
+
+#' Exterior derivatives and Hodge stars of a mesh
+#'
+#' The discrete exterior calculus of a mesh of triangles or tetrahedra. See
+#' `doc/dec_operators.md`.
+#'
+#' @param mesh A `mio_mesh`.
+#' @param star The Hodge star: "cotan", "circumcentric" or "barycentric".
+#' @param positive Raise star entries that are not positive.
+#' @return A list of `edges` and `faces` (one row of 0-based points each, as the
+#'   matrices' indices), the incidence matrices `d0`, `d1` and `d2` (each as
+#'   `mio_mesh_operator` returns it), the diagonals `star0` to `star3`, `dim`,
+#'   `num_clamped` and `num_degenerate`.
+#' @export
+mio_dec_operators <- function(mesh, star = "cotan", positive = FALSE) {
+  .Call(R_mio_dec_operators, mesh, as.character(star), isTRUE(positive))
+}
+# END math on meshes
+
 #' Untangle inverted tetrahedra and hexahedra
 #'
 #' Move nodes until every tetrahedron and hexahedron corner has a positive
@@ -1297,10 +1538,11 @@ mio_write_graph <- function(mesh, path, kind = "node", format = NULL) {
 #'   **every** component -- deliberately the opposite sentinel.
 #' @param op For `mio_gradient`: `"gradient"`, `"divergence"` or `"curl"`.
 #' @param method For `mio_gradient`: `"green-gauss"` or `"least-squares"`. For
-#'   `mio_estimate_error`: only `"zz"` exists today; `""` selects it.
+#'   `mio_estimate_error`: `"zz"` (or `""`), the cells' gradients averaged, or
+#'   `"spr"`, a quadratic fitted to the field over each point's patch of cells.
 #' @param location For `mio_gradient`: `"cell"` or `"point"`.
 #' @param output Output array name; `""` uses `<array>:<op>` for
-#'   `mio_gradient`, `"error:zz"` for `mio_estimate_error`.
+#'   `mio_gradient`, `"error:zz"` or `"error:spr"` for `mio_estimate_error`.
 #' @param marking For `mio_estimate_error`: `"none"` (default), `"absolute"`,
 #'   `"fraction"`, or `"dorfler"`.
 #' @param marking_value For `mio_estimate_error`: meaning depends on

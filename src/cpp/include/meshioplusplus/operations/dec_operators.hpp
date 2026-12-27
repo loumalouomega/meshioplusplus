@@ -55,8 +55,9 @@
  * With `Cotan`, `d0^T *1 d0` is the cotangent Laplacian of `mesh_operator`. On
  * triangles its `*1` is the circumcentric one; on tetrahedra the two differ,
  * and only this one gives that Laplacian. Both are zero or negative where a
- * simplex is obtuse; `mPositive` puts the barycentric value there, which is
- * always positive, at the price of that identity on those edges. The last star
+ * simplex is obtuse; `mPositive` raises every entry to at least a
+ * thousandth of the barycentric one, which is always positive, at the price of
+ * that identity on those edges. The last star
  * (`*2` on triangles, `*3` on tetrahedra) is one over the measure.
  */
 
@@ -82,7 +83,7 @@ MESHIOPLUSPLUS_API DecStar dec_star_from_name(const std::string& rName);
 /// Options for `dec_operators`.
 struct DecOperatorsOptions {
     DecStar mStar = DecStar::Cotan;
-    /// Replace a star entry that is not positive by the barycentric one.
+    /// Raise every star entry to at least a thousandth of the barycentric one.
     bool mPositive = false;
 };
 
@@ -104,7 +105,7 @@ struct DecOperatorsResult {
     std::vector<double> mStar1;
     std::vector<double> mStar2;
     std::vector<double> mStar3;
-    /// Star entries `mPositive` replaced.
+    /// Star entries `mPositive` raised.
     std::int64_t mNumClamped = 0;
     /// Cells without a measure: in the incidences, but not in the stars.
     std::int64_t mNumDegenerate = 0;
@@ -158,7 +159,7 @@ struct HelmholtzHodgeResult {
      */
     Mesh mMesh;
     std::int64_t mNumEdges = 0;
-    /// Star entries replaced by their barycentric value.
+    /// Star entries raised to keep the star positive.
     std::int64_t mNumClamped = 0;
     /// The squared norms `omega^T *1 omega`; the parts add up to the total.
     double mEnergy = 0.0;

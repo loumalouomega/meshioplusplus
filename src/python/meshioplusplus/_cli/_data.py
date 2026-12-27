@@ -938,8 +938,9 @@ def add_estimate_error_args(parser):
         "--method",
         type=str,
         default="zz",
-        choices=("zz",),
-        help="estimator family (default: zz, the only one that exists today)",
+        choices=("zz", "spr"),
+        help="how the gradient is recovered: zz averages the cells' (default), spr "
+        "fits a quadratic over each point's patch of cells",
     )
     parser.add_argument(
         "--marking",
@@ -963,7 +964,7 @@ def add_estimate_error_args(parser):
         type=str,
         default=None,
         metavar="NAME",
-        help="indicator array name (default: error:zz)",
+        help="indicator array name (default: error:zz or error:spr)",
     )
     parser.add_argument(
         "--marked",
@@ -997,7 +998,7 @@ def estimate_error_cmd(args):
         return_report=True,
     )
     if not args.quiet:
-        name = args.output or "error:zz"
+        name = args.output or f"error:{args.method}"
         print(f"wrote cell_data '{name}' ({args.method})")
         print(f"  global error:             {report['global_error']:.6g}")
         print(f"  cells skipped (NaN):      {report['num_skipped']}")

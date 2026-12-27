@@ -338,6 +338,12 @@ DecStars dec_circumcentric(const DecComplex& rComplex, const DecStars& rBarycent
     return out;
 }
 
+/// What `mPositive` raises a star entry to, as a share of the barycentric one. A
+/// right angle's weight is exactly zero and an obtuse one's negative: the whole
+/// barycentric value there would add a third to the energy of a structured
+/// grid, while this keeps it to 1e-3 and the solves well conditioned.
+constexpr double kDecStarFloor = 1e-3;
+
 DecStars dec_stars(const DecComplex& rComplex, DecStar Kind, bool Positive,
                    std::int64_t& rNumClamped) {
     const DecStars centroid = dec_barycentric(rComplex);
@@ -364,8 +370,8 @@ DecStars dec_stars(const DecComplex& rComplex, DecStar Kind, bool Positive,
         for (std::size_t degree = 0; degree < 4; ++degree)
             for (std::size_t i = 0; i < out.mStar[degree].size(); ++i) {
                 double& v = out.mStar[degree][i];
-                const double floor = centroid.mStar[degree][i];
-                if (!(v > 1e-12 * floor) && floor > 0.0) {
+                const double floor = kDecStarFloor * centroid.mStar[degree][i];
+                if (!(v >= floor) && floor > 0.0) {
                     v = floor;
                     ++rNumClamped;
                 }

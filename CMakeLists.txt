@@ -2739,6 +2739,7 @@ if(MESHIOPLUSPLUS_BUILD_CLI)
     src/cpp/cli/cli_common.cpp
     src/cpp/cli/cli_io.cpp
     src/cpp/cli/cli_ops_cad.cpp
+    src/cpp/cli/cli_ops_math.cpp
     src/cpp/cli/cli_ops_geo.cpp
     src/cpp/cli/cli_ops_mesh.cpp
     src/cpp/cli/cli_ops_remesh.cpp

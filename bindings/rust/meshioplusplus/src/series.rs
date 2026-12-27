@@ -11,6 +11,107 @@ use crate::error::{
 use crate::io::WriteOptions;
 use crate::mesh::Mesh;
 
+// BEGIN math on meshes
+/// Options of [`Sequence::pod`]; the field `field` must be set.
+#[derive(Debug, Clone)]
+pub struct SequencePodOptions<'a> {
+    /// The numeric array to decompose.
+    pub field: &'a str,
+    /// "point" or "cell".
+    pub location: &'a str,
+    /// Modes to return at most.
+    pub num_modes: i64,
+    /// "auto", "snapshots" or "randomized".
+    pub method: &'a str,
+    /// Extra directions of the randomized sketch.
+    pub oversampling: i64,
+    /// Passes that refine the sketch.
+    pub power_iterations: i64,
+    /// Seed of the sketch.
+    pub seed: i64,
+    /// The most steps held in memory at once.
+    pub max_snapshots: i64,
+    /// Decompose the fluctuation about the mean.
+    pub subtract_mean: bool,
+    /// Weigh by the lumped mass.
+    pub mass_weighted: bool,
+}
+
+impl Default for SequencePodOptions<'_> {
+    fn default() -> Self {
+        Self {
+            field: "",
+            location: "point",
+            num_modes: 10,
+            method: "auto",
+            oversampling: 10,
+            power_iterations: 1,
+            seed: 0,
+            max_snapshots: 64,
+            subtract_mean: true,
+            mass_weighted: true,
+        }
+    }
+}
+
+/// Options of [`Sequence::dmd`]; the field `field` must be set.
+#[derive(Debug, Clone)]
+pub struct SequenceDmdOptions<'a> {
+    /// The numeric array to decompose.
+    pub field: &'a str,
+    /// "point" or "cell".
+    pub location: &'a str,
+    /// The rank of the linear map; 0 is every direction above `tolerance`.
+    pub rank: i64,
+    /// The smallest singular value kept, over the largest.
+    pub tolerance: f64,
+    /// Consecutive steps stacked into one state.
+    pub delays: i64,
+    /// 0 keeps every mode, towards 1 fewer.
+    pub sparsity: f64,
+    /// The spacing of the steps; 0 takes it from their times.
+    pub time_step: f64,
+    /// "auto", "snapshots" or "randomized".
+    pub method: &'a str,
+    /// Extra directions of the randomized sketch.
+    pub oversampling: i64,
+    /// Passes that refine the sketch.
+    pub power_iterations: i64,
+    /// Seed of the sketch.
+    pub seed: i64,
+    /// The most steps held in memory at once.
+    pub max_snapshots: i64,
+    /// The largest subspace when `rank` is 0.
+    pub max_directions: i64,
+    /// Fit the fluctuation about the mean.
+    pub subtract_mean: bool,
+    /// Weigh by the lumped mass.
+    pub mass_weighted: bool,
+}
+
+impl Default for SequenceDmdOptions<'_> {
+    fn default() -> Self {
+        Self {
+            field: "",
+            location: "point",
+            rank: 0,
+            tolerance: 1e-10,
+            delays: 1,
+            sparsity: 0.0,
+            time_step: 0.0,
+            method: "auto",
+            oversampling: 10,
+            power_iterations: 1,
+            seed: 0,
+            max_snapshots: 64,
+            max_directions: 64,
+            subtract_mean: false,
+            mass_weighted: true,
+        }
+    }
+}
+// END math on meshes
+
 /// Owned multi-step mesh sequence handle (`*mut mio_sequence`).
 pub struct Sequence {
     ptr: NonNull<sys::mio_sequence>,
@@ -31,6 +132,70 @@ impl Sequence {
         let ptr = check_ptr(unsafe { sys::mio_sequence_open(cpat.as_ptr()) })?;
         Ok(Self { ptr })
     }
+
+    // BEGIN math on meshes
+
+    /// The mass-orthonormal modes that hold the most energy of a field over time, out of core.
+    /// `mio_sequence_pod`; see `doc/modal_decomposition.md`.
+    pub fn pod(
+        &self,
+        options: &SequencePodOptions,
+    ) -> Result<(Mesh, sys::mio_sequence_pod_report)> {
+        let field = to_cstring(options.field)?;
+        let location = to_cstring(options.location)?;
+        let method = to_cstring(options.method)?;
+        let mut report = sys::mio_sequence_pod_report::default();
+        let mut opts = sys::mio_sequence_pod_opts::default();
+        unsafe { sys::mio_sequence_pod_opts_init(&mut opts) };
+        opts.field = field.as_ptr();
+        opts.location = location.as_ptr();
+        opts.num_modes = options.num_modes;
+        opts.method = method.as_ptr();
+        opts.oversampling = options.oversampling;
+        opts.power_iterations = options.power_iterations;
+        opts.seed = options.seed;
+        opts.max_snapshots = options.max_snapshots;
+        opts.subtract_mean = options.subtract_mean as i32;
+        opts.mass_weighted = options.mass_weighted as i32;
+        let out = unsafe {
+            Mesh::from_raw(sys::mio_sequence_pod(self.ptr.as_ptr(), &opts, &mut report))
+        }?;
+        Ok((out, report))
+    }
+
+    /// The modes of a field over time that grow, decay or oscillate at one rate each, with their
+    /// rates, frequencies and amplitudes. `mio_sequence_dmd`; see `doc/modal_decomposition.md`.
+    pub fn dmd(
+        &self,
+        options: &SequenceDmdOptions,
+    ) -> Result<(Mesh, sys::mio_sequence_dmd_report)> {
+        let field = to_cstring(options.field)?;
+        let location = to_cstring(options.location)?;
+        let method = to_cstring(options.method)?;
+        let mut report = sys::mio_sequence_dmd_report::default();
+        let mut opts = sys::mio_sequence_dmd_opts::default();
+        unsafe { sys::mio_sequence_dmd_opts_init(&mut opts) };
+        opts.field = field.as_ptr();
+        opts.location = location.as_ptr();
+        opts.rank = options.rank;
+        opts.tolerance = options.tolerance;
+        opts.delays = options.delays;
+        opts.sparsity = options.sparsity;
+        opts.time_step = options.time_step;
+        opts.method = method.as_ptr();
+        opts.oversampling = options.oversampling;
+        opts.power_iterations = options.power_iterations;
+        opts.seed = options.seed;
+        opts.max_snapshots = options.max_snapshots;
+        opts.max_directions = options.max_directions;
+        opts.subtract_mean = options.subtract_mean as i32;
+        opts.mass_weighted = options.mass_weighted as i32;
+        let out = unsafe {
+            Mesh::from_raw(sys::mio_sequence_dmd(self.ptr.as_ptr(), &opts, &mut report))
+        }?;
+        Ok((out, report))
+    }
+    // END math on meshes
 
     /// Number of steps in the sequence.
     pub fn len(&self) -> usize {

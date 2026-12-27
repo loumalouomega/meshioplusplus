@@ -2444,6 +2444,52 @@ end
     @test_throws MeshioError morph(cube, "missing")
     @test_throws MeshioError untangle(cube)  # a surface: no volume cell
     @test_throws MeshioError prepare_metric(cube, ["missing"])
+    # Math on meshes (roadmap 15): the square [-1, 1]^2 as 32 triangles.
+    function math_square(step=0)
+        s = Mesh()
+        xs = [(-1 + 0.5i, -1 + 0.5j, 0.0) for j in 0:4 for i in 0:4]
+        set_points!(s, [p[c] for c in 1:3, p in xs])
+        tris = Int64[]
+        for j in 0:3, i in 0:3
+            a = 5j + i + 1
+            append!(tris, (a, a + 1, a + 6, a, a + 6, a + 5))
+        end
+        add_cell_block!(s, "triangle", reshape(tris, 3, :))
+        add_point_data!(s, "turn", [c == 1 ? -p[2] : p[1] for c in 1:2, p in xs])
+        add_point_data!(s, "saddle", [c == 1 ? p[1] : -p[2] for c in 1:2, p in xs])
+        add_point_data!(s, "bowl", [p[1]^2 + p[2]^2 for p in xs])
+        add_point_data!(s, "wave", [cos(0.4step) * p[1] + sin(0.4step) * p[2] for p in xs])
+        return s
+    end
+    sq = math_square()
+    em = error_metric(sq, "bowl", 100)
+    @test isapprox(em.complexity, 100; rtol=1e-8) && size(point_data(em.mesh, "metric")) == (3, 25)
+    vc = vortex_criteria(sq, "turn"; criteria=["q", "wall_shear"])
+    @test vc.num_wall_facets == 16 && isapprox(vc.wall_area, 8) && length(vc.wall_force) == 3
+    @test_throws MeshioError vortex_criteria(sq, "turn"; criteria=["swirl"])
+    vt = vector_field_topology(sq, "saddle")
+    @test vt.num_saddles == 1 && vt.num_separatrices == 4
+    hh = helmholtz_hodge(sq, "saddle")
+    @test isapprox(hh.energy_exact, hh.energy)
+    dec = dec_operators(sq)
+    @test dec.dim == 2 && 25 - size(dec.edges, 2) + size(dec.faces, 2) == 1
+    @test isapprox(sum(dec.star0), 4) && isempty(dec.star3)
+    @test_throws MeshioError dec_operators(sq; star="round")
+    mi = mortar_interface(sq, sq; return_quadrature=true)
+    @test isapprox(mi.overlap_area, 4) && mi.num_uncovered == 0 && mi.quadrature !== nothing
+    @test mortar_interface(sq, sq).quadrature === nothing
+    mktempdir() do dir
+        for k in 0:8
+            write_mesh(joinpath(dir, "wave_$k.vtu"), math_square(k))
+        end
+        seq = Sequence(joinpath(dir, "wave_*.vtu"))
+        pod = sequence_pod(seq, "wave")
+        @test pod.num_modes == 2 && !pod.randomized
+        dmd = sequence_dmd(seq, "wave"; time_step=1)
+        @test dmd.rank == 2 && dmd.residual < 1e-10
+        @test_throws MeshioError sequence_dmd(seq, "missing")
+        close(seq)
+    end
     ee = laplacian_eigenmodes(cube; num_modes=4)
     @test ee.converged && ee.num_degenerate == 0
     close(ee.mesh)

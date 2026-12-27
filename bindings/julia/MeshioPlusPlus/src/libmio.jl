@@ -2454,6 +2454,175 @@ struct _CSobolevReport
 end
 
 """Mirror of C `mio_metric_opts`."""
+# BEGIN math on meshes
+struct _CErrorMetricOpts
+    array::Ptr{UInt8}
+    target_vertices::Cdouble
+    norm::Cdouble
+    hmin::Cdouble
+    hmax::Cdouble
+    gradation::Cdouble
+    output::Ptr{UInt8}
+    overwrite::Int32
+    pad::Int32
+    reserved::NTuple{6,Int64}
+end
+struct _CErrorMetricReport
+    complexity::Cdouble
+    max_anisotropy::Cdouble
+    num_graded::Int64
+    num_unrecovered::Int64
+    reserved::NTuple{6,Int64}
+end
+struct _CVortexCriteriaOpts
+    velocity::Ptr{UInt8}
+    criteria::Ptr{Ptr{UInt8}}
+    num_criteria::Int64
+    method::Ptr{UInt8}
+    location::Ptr{UInt8}
+    viscosity::Cdouble
+    wall_regions::Ptr{Ptr{UInt8}}
+    num_wall_regions::Int64
+    wall_facets::Int32
+    overwrite::Int32
+    reserved::NTuple{6,Int64}
+end
+struct _CVortexCriteriaReport
+    num_skipped::Int64
+    num_fallback::Int64
+    num_wall_facets::Int64
+    num_wall_skipped::Int64
+    wall_area::Cdouble
+    wall_force::NTuple{3,Cdouble}
+    reserved::NTuple{6,Int64}
+end
+struct _CVectorFieldTopologyOpts
+    array::Ptr{UInt8}
+    tolerance::Cdouble
+    max_iterations::Int64
+    merge_tolerance::Cdouble
+    center_tolerance::Cdouble
+    offset::Cdouble
+    max_length::Cdouble
+    max_steps::Int64
+    separatrices::Int32
+    pad::Int32
+    reserved::NTuple{6,Int64}
+end
+struct _CVectorFieldTopologyReport
+    num_attracting_nodes::Int64
+    num_repelling_nodes::Int64
+    num_attracting_foci::Int64
+    num_repelling_foci::Int64
+    num_saddles::Int64
+    num_centers::Int64
+    num_degenerate::Int64
+    num_separatrices::Int64
+    num_connected::Int64
+    num_skipped::Int64
+    reserved::NTuple{6,Int64}
+end
+struct _CHelmholtzHodgeOpts
+    array::Ptr{UInt8}
+    location::Ptr{UInt8}
+    star::Ptr{UInt8}
+    tolerance::Cdouble
+    overwrite::Int32
+    pad::Int32
+    reserved::NTuple{6,Int64}
+end
+struct _CHelmholtzHodgeReport
+    energy::Cdouble
+    energy_exact::Cdouble
+    energy_coexact::Cdouble
+    energy_harmonic::Cdouble
+    num_edges::Int64
+    num_clamped::Int64
+    reserved::NTuple{6,Int64}
+end
+struct _CSequencePodOpts
+    field::Ptr{UInt8}
+    location::Ptr{UInt8}
+    num_modes::Int64
+    method::Ptr{UInt8}
+    oversampling::Int64
+    power_iterations::Int64
+    seed::Int64
+    max_snapshots::Int64
+    subtract_mean::Int32
+    mass_weighted::Int32
+    reserved::NTuple{6,Int64}
+end
+struct _CSequencePodReport
+    num_steps::Int64
+    num_modes::Int64
+    num_reads::Int64
+    total_energy::Cdouble
+    captured_energy::Cdouble
+    randomized::Int32
+    pad::Int32
+    reserved::NTuple{6,Int64}
+end
+struct _CSequenceDmdOpts
+    field::Ptr{UInt8}
+    location::Ptr{UInt8}
+    rank::Int64
+    tolerance::Cdouble
+    delays::Int64
+    sparsity::Cdouble
+    time_step::Cdouble
+    method::Ptr{UInt8}
+    oversampling::Int64
+    power_iterations::Int64
+    seed::Int64
+    max_snapshots::Int64
+    max_directions::Int64
+    subtract_mean::Int32
+    mass_weighted::Int32
+    reserved::NTuple{6,Int64}
+end
+struct _CSequenceDmdReport
+    num_steps::Int64
+    rank::Int64
+    num_modes::Int64
+    num_reads::Int64
+    time_step::Cdouble
+    residual::Cdouble
+    reserved::NTuple{6,Int64}
+end
+struct _CMortarInterfaceOpts
+    slave_region::Ptr{UInt8}
+    master_region::Ptr{UInt8}
+    basis::Ptr{UInt8}
+    max_gap::Cdouble
+    normal_angle::Cdouble
+    order::Int64
+    return_quadrature::Int32
+    pad::Int32
+    reserved::NTuple{6,Int64}
+end
+struct _CMortarInterfaceReport
+    num_slave_facets::Int64
+    num_master_facets::Int64
+    num_pairs::Int64
+    num_quadrature::Int64
+    num_partial::Int64
+    num_uncovered::Int64
+    num_lumped::Int64
+    slave_area::Cdouble
+    master_area::Cdouble
+    overlap_area::Cdouble
+    gap::Cdouble
+    max_gap::Cdouble
+    reserved::NTuple{6,Int64}
+end
+struct _CDecOperatorsOpts
+    star::Ptr{UInt8}
+    positive::Int32
+    pad::Int32
+    reserved::NTuple{6,Int64}
+end
+# END math on meshes
 struct _CMetricOpts
     arrays::Ptr{Cstring}
     num_arrays::Int64
@@ -3589,6 +3758,38 @@ function _check_abi_layout()
         error("meshio++: mio_shrinkwrap_opts layout mismatch ($(sizeof(_CShrinkwrapOpts)) bytes)")
     sizeof(_CShrinkwrapReport) == 136 ||
         error("meshio++: mio_shrinkwrap_report layout mismatch ($(sizeof(_CShrinkwrapReport)) bytes)")
+    # BEGIN math on meshes
+    sizeof(_CErrorMetricOpts) == 112 ||
+        error("meshio++: mio_error_metric_opts layout mismatch ($(sizeof(_CErrorMetricOpts)) bytes)")
+    sizeof(_CErrorMetricReport) == 80 ||
+        error("meshio++: mio_error_metric_report layout mismatch ($(sizeof(_CErrorMetricReport)) bytes)")
+    sizeof(_CVortexCriteriaOpts) == 120 ||
+        error("meshio++: mio_vortex_criteria_opts layout mismatch ($(sizeof(_CVortexCriteriaOpts)) bytes)")
+    sizeof(_CVortexCriteriaReport) == 112 ||
+        error("meshio++: mio_vortex_criteria_report layout mismatch ($(sizeof(_CVortexCriteriaReport)) bytes)")
+    sizeof(_CVectorFieldTopologyOpts) == 120 ||
+        error("meshio++: mio_vector_field_topology_opts layout mismatch ($(sizeof(_CVectorFieldTopologyOpts)) bytes)")
+    sizeof(_CVectorFieldTopologyReport) == 128 ||
+        error("meshio++: mio_vector_field_topology_report layout mismatch ($(sizeof(_CVectorFieldTopologyReport)) bytes)")
+    sizeof(_CHelmholtzHodgeOpts) == 88 ||
+        error("meshio++: mio_helmholtz_hodge_opts layout mismatch ($(sizeof(_CHelmholtzHodgeOpts)) bytes)")
+    sizeof(_CHelmholtzHodgeReport) == 96 ||
+        error("meshio++: mio_helmholtz_hodge_report layout mismatch ($(sizeof(_CHelmholtzHodgeReport)) bytes)")
+    sizeof(_CSequencePodOpts) == 120 ||
+        error("meshio++: mio_sequence_pod_opts layout mismatch ($(sizeof(_CSequencePodOpts)) bytes)")
+    sizeof(_CSequencePodReport) == 96 ||
+        error("meshio++: mio_sequence_pod_report layout mismatch ($(sizeof(_CSequencePodReport)) bytes)")
+    sizeof(_CSequenceDmdOpts) == 160 ||
+        error("meshio++: mio_sequence_dmd_opts layout mismatch ($(sizeof(_CSequenceDmdOpts)) bytes)")
+    sizeof(_CSequenceDmdReport) == 96 ||
+        error("meshio++: mio_sequence_dmd_report layout mismatch ($(sizeof(_CSequenceDmdReport)) bytes)")
+    sizeof(_CMortarInterfaceOpts) == 104 ||
+        error("meshio++: mio_mortar_interface_opts layout mismatch ($(sizeof(_CMortarInterfaceOpts)) bytes)")
+    sizeof(_CMortarInterfaceReport) == 144 ||
+        error("meshio++: mio_mortar_interface_report layout mismatch ($(sizeof(_CMortarInterfaceReport)) bytes)")
+    sizeof(_CDecOperatorsOpts) == 64 ||
+        error("meshio++: mio_dec_operators_opts layout mismatch ($(sizeof(_CDecOperatorsOpts)) bytes)")
+    # END math on meshes
     sizeof(_CMetricOpts) == 104 ||
         error("meshio++: mio_metric_opts layout mismatch ($(sizeof(_CMetricOpts)) bytes)")
     sizeof(_CMetricReport) == 64 ||

@@ -28,7 +28,9 @@ pub use io::{
 };
 pub use mesh::{ArrayRef, CellBlockInfo, Mesh, Region};
 pub use provenance::ProvenanceScope;
-pub use series::{ExodusSeriesWriter, Sequence, XdmfSeriesWriter};
+pub use series::{
+    ExodusSeriesWriter, Sequence, SequenceDmdOptions, SequencePodOptions, XdmfSeriesWriter,
+};
 pub use surface_query::{ClosestPointsResult, RayCastResult, SurfaceQuery};
 
 use std::ffi::CStr;

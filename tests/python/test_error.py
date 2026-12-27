@@ -302,3 +302,69 @@ def test_python_twin_raises_on_quadratic_3d_type():
     m.point_data["f"] = m.points[:, 0]
     with pytest.raises(NotImplementedError):
         _estimate_error_py(m, "f", "none", 0.0, None, None, False)
+
+
+def _irregular_box(n=4):
+    mesh = mp.convert_cells(mp.box(dims=(n, n, n)), mode="simplexify")
+    p = mesh.points.copy()
+    inner = np.all((p > 1e-9) & (p < 1 - 1e-9), axis=1)
+    rng = np.random.default_rng(7)
+    p[inner] += rng.uniform(-0.2, 0.2, (inner.sum(), 3)) / n
+    return mp.Mesh(p, mesh.cells)
+
+
+def test_spr_recovers_a_quadratic_field_exactly():
+    """roadmap 15.10: x^2 - 2xy + 3z^2 on an irregular mesh. The indicator is
+    then the true error of the piecewise-linear gradient."""
+    from meshioplusplus._patch_recovery import recover_gradient
+
+    mesh = _irregular_box()
+    x, y, z = mesh.points.T
+    u = x**2 - 2 * x * y + 3 * z**2
+    exact = np.column_stack([2 * x - 2 * y, -2 * x, 6 * z])
+    grad, linear, failed = recover_gradient(mesh, u, 3)
+    np.testing.assert_allclose(np.asarray(grad).reshape(-1, 3), exact, atol=1e-11)
+    assert linear == 0 and failed == 0
+
+    mesh.point_data["u"] = u
+    out, report = mp.estimate_error(mesh, "u", method="spr", return_report=True)
+    # The exact gradient is linear, so int_K |g - g_h|^2 needs the corners alone.
+    tets = mesh.cells[0].data
+    p, w = mesh.points[tets], u[tets]
+    edges = p[:, 1:] - p[:, :1]
+    raw = np.linalg.solve(edges, (w[:, 1:] - w[:, :1])[..., None])[..., 0]
+    volume = np.abs(np.linalg.det(edges)) / 6
+    d = exact[tets] - raw[:, None, :]
+    squares = (d.sum(axis=1) ** 2).sum(axis=1) + (d**2).sum(axis=(1, 2))
+    np.testing.assert_allclose(
+        out.cell_data["error:spr"][0], np.sqrt(volume * squares / 20), rtol=1e-9
+    )
+    _, zz = mp.estimate_error(mesh, "u", return_report=True)
+    truth = np.sqrt((volume * squares / 20).sum())
+    assert report["global_error"] == pytest.approx(truth)
+    assert abs(zz["global_error"] - truth) > 0.05 * truth
+
+
+def test_spr_matches_its_twin():
+    from meshioplusplus._error import _estimate_error_py
+
+    mesh = _irregular_box(3)
+    mesh.point_data["u"] = np.sin(4 * mesh.points[:, 0]) * mesh.points[:, 1]
+    core, rc = mp.estimate_error(
+        mesh,
+        "u",
+        method="spr",
+        marking="dorfler",
+        marking_value=0.5,
+        return_report=True,
+    )
+    twin, _, _, num_marked = _estimate_error_py(
+        mesh, "u", "dorfler", 0.5, None, None, False, method="spr"
+    )
+    np.testing.assert_allclose(
+        core.cell_data["error:spr"][0], twin.cell_data["error:spr"][0], rtol=1e-8
+    )
+    np.testing.assert_array_equal(
+        core.cell_data["error:marked"][0], twin.cell_data["error:marked"][0]
+    )
+    assert rc["num_marked"] == num_marked

@@ -176,6 +176,12 @@
 #include "meshioplusplus/operations/deform.hpp"
 #include "meshioplusplus/operations/evaluate_cells.hpp"
 #include "meshioplusplus/operations/critical_points.hpp"
+#include "meshioplusplus/operations/dec_operators.hpp"
+#include "meshioplusplus/operations/error_metric.hpp"
+#include "meshioplusplus/operations/modal_decomposition.hpp"
+#include "meshioplusplus/operations/mortar_interface.hpp"
+#include "meshioplusplus/operations/vector_field_topology.hpp"
+#include "meshioplusplus/operations/vortex_criteria.hpp"
 #include "meshioplusplus/operations/morph.hpp"
 #include "meshioplusplus/operations/untangle.hpp"
 #include "meshioplusplus/operations/metric.hpp"
@@ -9034,6 +9040,376 @@ val intrinsic_delaunay_js(const val& rMeshObj, const val& rOptions) {
     });
 }
 
+// BEGIN math on meshes
+namespace {
+
+/// A string, or an array of them.
+std::vector<std::string> wasm_math_names(const val& rNames) {
+    if (rNames.isUndefined() || rNames.isNull())
+        return {};
+    if (rNames.isString())
+        return {rNames.as<std::string>()};
+    return emscripten::vecFromJSArray<std::string>(rNames);
+}
+
+/// An array of meshes as the steps of a sequence, `times` one per step.
+meshioplusplus::SnapshotSource wasm_math_snapshots(const val& rMeshes, const val& rOptions) {
+    meshioplusplus::SnapshotSource out;
+    out.mNumSteps = rMeshes["length"].as<std::size_t>();
+    if (!rOptions.isUndefined() && !rOptions.isNull() && rOptions.hasOwnProperty("times"))
+        out.mTimes = emscripten::convertJSArrayToNumberVector<double>(rOptions["times"]);
+    out.mVisit = [rMeshes](std::size_t Index,
+                           const std::function<void(const meshioplusplus::Mesh&)>& rUse) {
+        rUse(val_to_mesh(rMeshes[Index]));
+    };
+    return out;
+}
+
+val wasm_math_ids(const std::vector<std::int64_t>& rIds) {
+    const std::vector<std::int32_t> ids(rIds.begin(), rIds.end());
+    return val::global("Int32Array").new_(emscripten::typed_memory_view(ids.size(), ids.data()));
+}
+
+val wasm_math_values(const std::vector<double>& rValues) {
+    return val::global("Float64Array")
+        .new_(emscripten::typed_memory_view(rValues.size(), rValues.data()));
+}
+
+}  // namespace
+
+/// Size a mesh from a field's recovered Hessian. See doc/error_metric.md.
+val error_metric_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::ErrorMetricOptions options;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            if (rOptions.hasOwnProperty("array"))
+                options.mArrayName = rOptions["array"].as<std::string>();
+            if (rOptions.hasOwnProperty("targetVertices"))
+                options.mTargetVertices = rOptions["targetVertices"].as<double>();
+            if (rOptions.hasOwnProperty("norm"))
+                options.mNorm = rOptions["norm"].as<double>();
+            if (rOptions.hasOwnProperty("hmin"))
+                options.mHmin = rOptions["hmin"].as<double>();
+            if (rOptions.hasOwnProperty("hmax"))
+                options.mHmax = rOptions["hmax"].as<double>();
+            if (rOptions.hasOwnProperty("gradation"))
+                options.mGradation = rOptions["gradation"].as<double>();
+            if (rOptions.hasOwnProperty("output"))
+                options.mOutput = rOptions["output"].as<std::string>();
+            if (rOptions.hasOwnProperty("overwrite"))
+                options.mOverwrite = rOptions["overwrite"].as<bool>();
+        }
+        const meshioplusplus::ErrorMetricResult r =
+            meshioplusplus::error_metric(val_to_mesh(rMeshObj), options);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("complexity", r.mComplexity);
+        out.set("maxAnisotropy", r.mMaxAnisotropy);
+        out.set("numGraded", static_cast<double>(r.mNumGraded));
+        out.set("numUnrecovered", static_cast<double>(r.mNumUnrecovered));
+        return out;
+    });
+}
+
+/// Vortex criteria and wall shear stress. See doc/vortex_criteria.md.
+val vortex_criteria_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::VortexCriteriaOptions options;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            if (rOptions.hasOwnProperty("velocity"))
+                options.mVelocityField = rOptions["velocity"].as<std::string>();
+            if (rOptions.hasOwnProperty("criteria")) {
+                options.mCriteria = 0;
+                for (const std::string& name : wasm_math_names(rOptions["criteria"]))
+                    options.mCriteria |= meshioplusplus::vortex_criterion_from_name(name);
+            }
+            if (rOptions.hasOwnProperty("method"))
+                options.mGradientMethod =
+                    meshioplusplus::gradient_method_from_name(rOptions["method"].as<std::string>());
+            if (rOptions.hasOwnProperty("location"))
+                options.mLocation =
+                    meshioplusplus::data_location_from_name(rOptions["location"].as<std::string>());
+            if (rOptions.hasOwnProperty("viscosity"))
+                options.mDynamicViscosity = rOptions["viscosity"].as<double>();
+            if (rOptions.hasOwnProperty("wallRegions"))
+                options.mWallRegions = wasm_math_names(rOptions["wallRegions"]);
+            if (rOptions.hasOwnProperty("wallFacets"))
+                options.mWallFacets = rOptions["wallFacets"].as<bool>();
+            if (rOptions.hasOwnProperty("overwrite"))
+                options.mOverwrite = rOptions["overwrite"].as<bool>();
+        }
+        const meshioplusplus::VortexCriteriaResult r =
+            meshioplusplus::vortex_criteria(val_to_mesh(rMeshObj), options);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("numSkipped", static_cast<double>(r.mNumSkipped));
+        out.set("numFallback", static_cast<double>(r.mNumFallback));
+        out.set("numWallFacets", static_cast<double>(r.mNumWallFacets));
+        out.set("numWallSkipped", static_cast<double>(r.mNumWallSkipped));
+        out.set("wallArea", r.mWallArea);
+        val wallForce = val::array();
+        for (const double v : r.mWallForce)
+            wallForce.call<void>("push", v);
+        out.set("wallForce", wallForce);
+        return out;
+    });
+}
+
+/// Critical points and separatrices of a vector field. See doc/vector_field_topology.md.
+val vector_field_topology_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::VectorFieldTopologyOptions options;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            if (rOptions.hasOwnProperty("array"))
+                options.mArray = rOptions["array"].as<std::string>();
+            if (rOptions.hasOwnProperty("tolerance"))
+                options.mTolerance = rOptions["tolerance"].as<double>();
+            if (rOptions.hasOwnProperty("maxIterations"))
+                options.mMaxIterations = static_cast<decltype(options.mMaxIterations)>(
+                    rOptions["maxIterations"].as<double>());
+            if (rOptions.hasOwnProperty("mergeTolerance"))
+                options.mMergeTolerance = rOptions["mergeTolerance"].as<double>();
+            if (rOptions.hasOwnProperty("centerTolerance"))
+                options.mCenterTolerance = rOptions["centerTolerance"].as<double>();
+            if (rOptions.hasOwnProperty("offset"))
+                options.mOffset = rOptions["offset"].as<double>();
+            if (rOptions.hasOwnProperty("maxLength"))
+                options.mMaxLength = rOptions["maxLength"].as<double>();
+            if (rOptions.hasOwnProperty("maxSteps"))
+                options.mMaxSteps =
+                    static_cast<decltype(options.mMaxSteps)>(rOptions["maxSteps"].as<double>());
+            if (rOptions.hasOwnProperty("separatrices"))
+                options.mTraceSeparatrices = rOptions["separatrices"].as<bool>();
+        }
+        const meshioplusplus::VectorFieldTopologyResult r =
+            meshioplusplus::vector_field_topology(val_to_mesh(rMeshObj), options);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("numAttractingNodes", static_cast<double>(r.mNumAttractingNodes));
+        out.set("numRepellingNodes", static_cast<double>(r.mNumRepellingNodes));
+        out.set("numAttractingFoci", static_cast<double>(r.mNumAttractingFoci));
+        out.set("numRepellingFoci", static_cast<double>(r.mNumRepellingFoci));
+        out.set("numSaddles", static_cast<double>(r.mNumSaddles));
+        out.set("numCenters", static_cast<double>(r.mNumCenters));
+        out.set("numDegenerate", static_cast<double>(r.mNumDegenerate));
+        out.set("numSeparatrices", static_cast<double>(r.mNumSeparatrices));
+        out.set("numConnected", static_cast<double>(r.mNumConnected));
+        out.set("numSkipped", static_cast<double>(r.mNumSkipped));
+        return out;
+    });
+}
+
+/// Helmholtz-Hodge decomposition. See doc/dec_operators.md.
+val helmholtz_hodge_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::HelmholtzHodgeOptions options;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            if (rOptions.hasOwnProperty("array"))
+                options.mArray = rOptions["array"].as<std::string>();
+            if (rOptions.hasOwnProperty("location"))
+                options.mLocation =
+                    meshioplusplus::data_location_from_name(rOptions["location"].as<std::string>());
+            if (rOptions.hasOwnProperty("star"))
+                options.mStar =
+                    meshioplusplus::dec_star_from_name(rOptions["star"].as<std::string>());
+            if (rOptions.hasOwnProperty("tolerance"))
+                options.mTolerance = rOptions["tolerance"].as<double>();
+            if (rOptions.hasOwnProperty("overwrite"))
+                options.mOverwrite = rOptions["overwrite"].as<bool>();
+        }
+        const meshioplusplus::HelmholtzHodgeResult r =
+            meshioplusplus::helmholtz_hodge(val_to_mesh(rMeshObj), options);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("energy", r.mEnergy);
+        out.set("energyExact", r.mEnergyExact);
+        out.set("energyCoexact", r.mEnergyCoexact);
+        out.set("energyHarmonic", r.mEnergyHarmonic);
+        out.set("numEdges", static_cast<double>(r.mNumEdges));
+        out.set("numClamped", static_cast<double>(r.mNumClamped));
+        return out;
+    });
+}
+
+/// Proper orthogonal decomposition of a sequence. See doc/modal_decomposition.md.
+val sequence_pod_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::SequencePodOptions options;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            if (rOptions.hasOwnProperty("field"))
+                options.mField = rOptions["field"].as<std::string>();
+            if (rOptions.hasOwnProperty("location"))
+                options.mLocation =
+                    meshioplusplus::data_location_from_name(rOptions["location"].as<std::string>());
+            if (rOptions.hasOwnProperty("numModes"))
+                options.mNumModes =
+                    static_cast<decltype(options.mNumModes)>(rOptions["numModes"].as<double>());
+            if (rOptions.hasOwnProperty("method"))
+                options.mMethod =
+                    meshioplusplus::pod_method_from_name(rOptions["method"].as<std::string>());
+            if (rOptions.hasOwnProperty("oversampling"))
+                options.mOversampling = static_cast<decltype(options.mOversampling)>(
+                    rOptions["oversampling"].as<double>());
+            if (rOptions.hasOwnProperty("powerIterations"))
+                options.mPowerIterations = static_cast<decltype(options.mPowerIterations)>(
+                    rOptions["powerIterations"].as<double>());
+            if (rOptions.hasOwnProperty("seed"))
+                options.mSeed = static_cast<decltype(options.mSeed)>(rOptions["seed"].as<double>());
+            if (rOptions.hasOwnProperty("maxSnapshots"))
+                options.mMaxSnapshots = static_cast<decltype(options.mMaxSnapshots)>(
+                    rOptions["maxSnapshots"].as<double>());
+            if (rOptions.hasOwnProperty("subtractMean"))
+                options.mSubtractMean = rOptions["subtractMean"].as<bool>();
+            if (rOptions.hasOwnProperty("massWeighted"))
+                options.mMassWeighted = rOptions["massWeighted"].as<bool>();
+        }
+        const meshioplusplus::SequencePodResult r =
+            meshioplusplus::sequence_pod(wasm_math_snapshots(rMeshObj, rOptions), options);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("numSteps", static_cast<double>(r.mNumSteps));
+        out.set("numModes", static_cast<double>(r.mNumModes));
+        out.set("numReads", static_cast<double>(r.mNumReads));
+        out.set("totalEnergy", r.mTotalEnergy);
+        out.set("capturedEnergy", r.mCapturedEnergy);
+        out.set("method", std::string(meshioplusplus::pod_method_name(r.mMethod)));
+        return out;
+    });
+}
+
+/// Dynamic mode decomposition of a sequence. See doc/modal_decomposition.md.
+val sequence_dmd_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::SequenceDmdOptions options;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            if (rOptions.hasOwnProperty("field"))
+                options.mField = rOptions["field"].as<std::string>();
+            if (rOptions.hasOwnProperty("location"))
+                options.mLocation =
+                    meshioplusplus::data_location_from_name(rOptions["location"].as<std::string>());
+            if (rOptions.hasOwnProperty("rank"))
+                options.mRank = static_cast<decltype(options.mRank)>(rOptions["rank"].as<double>());
+            if (rOptions.hasOwnProperty("tolerance"))
+                options.mTolerance = rOptions["tolerance"].as<double>();
+            if (rOptions.hasOwnProperty("delays"))
+                options.mDelays =
+                    static_cast<decltype(options.mDelays)>(rOptions["delays"].as<double>());
+            if (rOptions.hasOwnProperty("sparsity"))
+                options.mSparsity = rOptions["sparsity"].as<double>();
+            if (rOptions.hasOwnProperty("timeStep"))
+                options.mTimeStep = rOptions["timeStep"].as<double>();
+            if (rOptions.hasOwnProperty("method"))
+                options.mMethod =
+                    meshioplusplus::pod_method_from_name(rOptions["method"].as<std::string>());
+            if (rOptions.hasOwnProperty("oversampling"))
+                options.mOversampling = static_cast<decltype(options.mOversampling)>(
+                    rOptions["oversampling"].as<double>());
+            if (rOptions.hasOwnProperty("powerIterations"))
+                options.mPowerIterations = static_cast<decltype(options.mPowerIterations)>(
+                    rOptions["powerIterations"].as<double>());
+            if (rOptions.hasOwnProperty("seed"))
+                options.mSeed = static_cast<decltype(options.mSeed)>(rOptions["seed"].as<double>());
+            if (rOptions.hasOwnProperty("maxSnapshots"))
+                options.mMaxSnapshots = static_cast<decltype(options.mMaxSnapshots)>(
+                    rOptions["maxSnapshots"].as<double>());
+            if (rOptions.hasOwnProperty("maxDirections"))
+                options.mMaxDirections = static_cast<decltype(options.mMaxDirections)>(
+                    rOptions["maxDirections"].as<double>());
+            if (rOptions.hasOwnProperty("subtractMean"))
+                options.mSubtractMean = rOptions["subtractMean"].as<bool>();
+            if (rOptions.hasOwnProperty("massWeighted"))
+                options.mMassWeighted = rOptions["massWeighted"].as<bool>();
+        }
+        const meshioplusplus::SequenceDmdResult r =
+            meshioplusplus::sequence_dmd(wasm_math_snapshots(rMeshObj, rOptions), options);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("numSteps", static_cast<double>(r.mNumSteps));
+        out.set("rank", static_cast<double>(r.mRank));
+        out.set("numModes", static_cast<double>(r.mNumModes));
+        out.set("numReads", static_cast<double>(r.mNumReads));
+        out.set("timeStep", r.mTimeStep);
+        out.set("residual", r.mResidual);
+        return out;
+    });
+}
+
+/// The mortar matrices between two non-matching surfaces. See doc/mortar_interface.md.
+val mortar_interface_js(const val& rSlave, const val& rMaster, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::MortarInterfaceOptions options;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            if (rOptions.hasOwnProperty("slaveRegion"))
+                options.mSlaveRegion = rOptions["slaveRegion"].as<std::string>();
+            if (rOptions.hasOwnProperty("masterRegion"))
+                options.mMasterRegion = rOptions["masterRegion"].as<std::string>();
+            if (rOptions.hasOwnProperty("basis"))
+                options.mBasis =
+                    meshioplusplus::mortar_basis_from_name(rOptions["basis"].as<std::string>());
+            if (rOptions.hasOwnProperty("maxGap"))
+                options.mMaxGap = rOptions["maxGap"].as<double>();
+            if (rOptions.hasOwnProperty("normalAngle"))
+                options.mNormalAngle = rOptions["normalAngle"].as<double>();
+            if (rOptions.hasOwnProperty("order"))
+                options.mOrder =
+                    static_cast<decltype(options.mOrder)>(rOptions["order"].as<double>());
+            if (rOptions.hasOwnProperty("returnQuadrature"))
+                options.mReturnQuadrature = rOptions["returnQuadrature"].as<bool>();
+        }
+        const meshioplusplus::MortarInterfaceResult r =
+            meshioplusplus::mortar_interface(val_to_mesh(rSlave), val_to_mesh(rMaster), options);
+        val out = val::object();
+        out.set("d", sparse_op_to_val(r.mD));
+        out.set("m", sparse_op_to_val(r.mM));
+        out.set("p", sparse_op_to_val(r.mP));
+        out.set("quadrature", options.mReturnQuadrature ? mesh_to_val(r.mQuadrature) : val::null());
+        out.set("numSlaveFacets", static_cast<double>(r.mNumSlaveFacets));
+        out.set("numMasterFacets", static_cast<double>(r.mNumMasterFacets));
+        out.set("numPairs", static_cast<double>(r.mNumPairs));
+        out.set("numQuadrature", static_cast<double>(r.mNumQuadrature));
+        out.set("numPartial", static_cast<double>(r.mNumPartial));
+        out.set("numUncovered", static_cast<double>(r.mNumUncovered));
+        out.set("numLumped", static_cast<double>(r.mNumLumped));
+        out.set("slaveArea", r.mSlaveArea);
+        out.set("masterArea", r.mMasterArea);
+        out.set("overlapArea", r.mOverlapArea);
+        out.set("gap", r.mGap);
+        out.set("maxGap", r.mMaxGap);
+        return out;
+    });
+}
+
+/// The exterior derivatives and Hodge stars of a mesh. See doc/dec_operators.md.
+val dec_operators_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::DecOperatorsOptions options;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            if (rOptions.hasOwnProperty("star"))
+                options.mStar =
+                    meshioplusplus::dec_star_from_name(rOptions["star"].as<std::string>());
+            if (rOptions.hasOwnProperty("positive"))
+                options.mPositive = rOptions["positive"].as<bool>();
+        }
+        const meshioplusplus::DecOperatorsResult r =
+            meshioplusplus::dec_operators(val_to_mesh(rMeshObj), options);
+        val out = val::object();
+        out.set("dim", r.mDim);
+        out.set("edges", wasm_math_ids(r.mEdges));
+        out.set("faces", wasm_math_ids(r.mFaces));
+        out.set("d0", sparse_op_to_val(r.mD0));
+        out.set("d1", sparse_op_to_val(r.mD1));
+        out.set("d2", sparse_op_to_val(r.mD2));
+        out.set("star0", wasm_math_values(r.mStar0));
+        out.set("star1", wasm_math_values(r.mStar1));
+        out.set("star2", wasm_math_values(r.mStar2));
+        out.set("star3", wasm_math_values(r.mStar3));
+        out.set("numClamped", static_cast<double>(r.mNumClamped));
+        out.set("numDegenerate", static_cast<double>(r.mNumDegenerate));
+        return out;
+    });
+}
+// END math on meshes
+
 val smooth_field_js(const val& rMeshObj, const val& rOptions) {
     return with_js_errors([&]() -> val {
         meshioplusplus::SmoothFieldOptions options;
@@ -13123,6 +13499,14 @@ EMSCRIPTEN_BINDINGS(meshioplusplus_wasm) {
     emscripten::function("parameterize", &parameterize_js);
     emscripten::function("convertCoordinates", &convert_coordinates_js);
     emscripten::function("prepareMetric", &prepare_metric_js);
+    emscripten::function("errorMetric", &error_metric_js);
+    emscripten::function("vortexCriteria", &vortex_criteria_js);
+    emscripten::function("vectorFieldTopology", &vector_field_topology_js);
+    emscripten::function("helmholtzHodge", &helmholtz_hodge_js);
+    emscripten::function("sequencePod", &sequence_pod_js);
+    emscripten::function("sequenceDmd", &sequence_dmd_js);
+    emscripten::function("mortarInterface", &mortar_interface_js);
+    emscripten::function("decOperators", &dec_operators_js);
     emscripten::function("untangle", &untangle_js);
     emscripten::function("morph", &morph_js);
     emscripten::function("laplacianEigenmodes", &laplacian_eigenmodes_js);

@@ -102,6 +102,16 @@ module meshioplusplus
     public :: mio_cut_level_set, mio_cut_quadrature, mio_cut_report, mio_has_cutcells
     public :: mio_cut_backend_name
     public :: mio_mesh_operator, mio_smooth_field, mio_streamlines
+    ! BEGIN math on meshes: public
+    public :: mio_mortar_interface, mio_dec_operators
+    public :: mio_error_metric_report
+    public :: mio_vortex_criteria_report
+    public :: mio_vector_field_topology_report
+    public :: mio_helmholtz_hodge_report
+    public :: mio_sequence_pod_report
+    public :: mio_sequence_dmd_report
+    public :: mio_mortar_interface_report
+    ! END math on meshes: public
     public :: mio_intrinsic_delaunay, mio_intrinsic_delaunay_report
     public :: mio_transfer_operator, mio_attach_fvm_quality
     public :: mio_has_mmg, mio_has_mmg_elas, mio_mmg_index_bits
@@ -2013,6 +2023,231 @@ module meshioplusplus
         integer(c_int64_t) :: reserved(4) = 0
     end type
 
+    ! BEGIN math on meshes: types
+    !> Interop mirror of C `mio_error_metric_opts`. Field order/types are ABI.
+    type, bind(c) :: mio_error_metric_opts_t
+        type(c_ptr) :: array = c_null_ptr
+        real(c_double) :: target_vertices = 0.0_c_double
+        real(c_double) :: norm = 2.0_c_double
+        real(c_double) :: hmin = 0.0_c_double
+        real(c_double) :: hmax = 0.0_c_double
+        real(c_double) :: gradation = 0.0_c_double
+        type(c_ptr) :: output = c_null_ptr
+        integer(c_int32_t) :: overwrite = 0
+        integer(c_int32_t) :: pad = 0
+        integer(c_int64_t) :: reserved(6) = 0
+    end type mio_error_metric_opts_t
+
+    !> What `error_metric` found; the C `mio_error_metric_report`. Field order/types are
+    !> ABI.
+    type, bind(c) :: mio_error_metric_report
+        real(c_double) :: complexity = 0  !< integral of sqrt(det M), about the vertices a mesher makes
+        real(c_double) :: max_anisotropy = 0  !< the greatest ratio of two sizes at one point
+        integer(c_int64_t) :: num_graded = 0  !< points the gradation changed
+        integer(c_int64_t) :: num_unrecovered = 0  !< points without a recovered Hessian
+        integer(c_int64_t) :: reserved(6) = 0
+    end type mio_error_metric_report
+
+    !> Interop mirror of C `mio_vortex_criteria_opts`. Field order/types are ABI.
+    type, bind(c) :: mio_vortex_criteria_opts_t
+        type(c_ptr) :: velocity = c_null_ptr
+        type(c_ptr) :: criteria = c_null_ptr
+        integer(c_int64_t) :: num_criteria = 0
+        type(c_ptr) :: method = c_null_ptr
+        type(c_ptr) :: location = c_null_ptr
+        real(c_double) :: viscosity = 1.0_c_double
+        type(c_ptr) :: wall_regions = c_null_ptr
+        integer(c_int64_t) :: num_wall_regions = 0
+        integer(c_int32_t) :: wall_facets = 0
+        integer(c_int32_t) :: overwrite = 0
+        integer(c_int64_t) :: reserved(6) = 0
+    end type mio_vortex_criteria_opts_t
+
+    !> What `vortex_criteria` found; the C `mio_vortex_criteria_report`. Field order/types are
+    !> ABI.
+    type, bind(c) :: mio_vortex_criteria_report
+        integer(c_int64_t) :: num_skipped = 0  !< cells without a gradient (NaN)
+        integer(c_int64_t) :: num_fallback = 0  !< cells where least squares fell back
+        integer(c_int64_t) :: num_wall_facets = 0  !< wall facets with a stress
+        integer(c_int64_t) :: num_wall_skipped = 0  !< wall facets without one
+        real(c_double) :: wall_area = 0  !< the area of the wall facets
+        real(c_double) :: wall_force(3) = 0  !< the integral of the wall shear stress
+        integer(c_int64_t) :: reserved(6) = 0
+    end type mio_vortex_criteria_report
+
+    !> Interop mirror of C `mio_vector_field_topology_opts`. Field order/types are ABI.
+    type, bind(c) :: mio_vector_field_topology_opts_t
+        type(c_ptr) :: array = c_null_ptr
+        real(c_double) :: tolerance = 1e-10_c_double
+        integer(c_int64_t) :: max_iterations = 50
+        real(c_double) :: merge_tolerance = 1e-06_c_double
+        real(c_double) :: center_tolerance = 0.01_c_double
+        real(c_double) :: offset = 0.001_c_double
+        real(c_double) :: max_length = 2.0_c_double
+        integer(c_int64_t) :: max_steps = 0
+        integer(c_int32_t) :: separatrices = 1
+        integer(c_int32_t) :: pad = 0
+        integer(c_int64_t) :: reserved(6) = 0
+    end type mio_vector_field_topology_opts_t
+
+    !> What `vector_field_topology` found; the C `mio_vector_field_topology_report`. Field order/types are
+    !> ABI.
+    type, bind(c) :: mio_vector_field_topology_report
+        integer(c_int64_t) :: num_attracting_nodes = 0  !< attracting nodes
+        integer(c_int64_t) :: num_repelling_nodes = 0  !< repelling nodes
+        integer(c_int64_t) :: num_attracting_foci = 0  !< attracting foci
+        integer(c_int64_t) :: num_repelling_foci = 0  !< repelling foci
+        integer(c_int64_t) :: num_saddles = 0  !< saddles
+        integer(c_int64_t) :: num_centers = 0  !< centers
+        integer(c_int64_t) :: num_degenerate = 0  !< points with a zero eigenvalue
+        integer(c_int64_t) :: num_separatrices = 0  !< lines traced
+        integer(c_int64_t) :: num_connected = 0  !< lines that end in another critical point
+        integer(c_int64_t) :: num_skipped = 0  !< cells of a type that cannot be searched
+        integer(c_int64_t) :: reserved(6) = 0
+    end type mio_vector_field_topology_report
+
+    !> Interop mirror of C `mio_helmholtz_hodge_opts`. Field order/types are ABI.
+    type, bind(c) :: mio_helmholtz_hodge_opts_t
+        type(c_ptr) :: array = c_null_ptr
+        type(c_ptr) :: location = c_null_ptr
+        type(c_ptr) :: star = c_null_ptr
+        real(c_double) :: tolerance = 1e-13_c_double
+        integer(c_int32_t) :: overwrite = 0
+        integer(c_int32_t) :: pad = 0
+        integer(c_int64_t) :: reserved(6) = 0
+    end type mio_helmholtz_hodge_opts_t
+
+    !> What `helmholtz_hodge` found; the C `mio_helmholtz_hodge_report`. Field order/types are
+    !> ABI.
+    type, bind(c) :: mio_helmholtz_hodge_report
+        real(c_double) :: energy = 0  !< the squared norm of the field
+        real(c_double) :: energy_exact = 0  !< of its gradient part
+        real(c_double) :: energy_coexact = 0  !< of its curl part
+        real(c_double) :: energy_harmonic = 0  !< of the rest
+        integer(c_int64_t) :: num_edges = 0  !< edges of the mesh
+        integer(c_int64_t) :: num_clamped = 0  !< star entries raised to keep the star positive
+        integer(c_int64_t) :: reserved(6) = 0
+    end type mio_helmholtz_hodge_report
+
+    !> Interop mirror of C `mio_sequence_pod_opts`. Field order/types are ABI.
+    type, bind(c) :: mio_sequence_pod_opts_t
+        type(c_ptr) :: field = c_null_ptr
+        type(c_ptr) :: location = c_null_ptr
+        integer(c_int64_t) :: num_modes = 10
+        type(c_ptr) :: method = c_null_ptr
+        integer(c_int64_t) :: oversampling = 10
+        integer(c_int64_t) :: power_iterations = 1
+        integer(c_int64_t) :: seed = 0
+        integer(c_int64_t) :: max_snapshots = 64
+        integer(c_int32_t) :: subtract_mean = 1
+        integer(c_int32_t) :: mass_weighted = 1
+        integer(c_int64_t) :: reserved(6) = 0
+    end type mio_sequence_pod_opts_t
+
+    !> What `sequence_pod` found; the C `mio_sequence_pod_report`. Field order/types are
+    !> ABI.
+    type, bind(c) :: mio_sequence_pod_report
+        integer(c_int64_t) :: num_steps = 0  !< steps of the sequence
+        integer(c_int64_t) :: num_modes = 0  !< modes returned
+        integer(c_int64_t) :: num_reads = 0  !< steps read, repeats included
+        real(c_double) :: total_energy = 0  !< the squared norm of all steps
+        real(c_double) :: captured_energy = 0  !< the share of it the modes hold
+        integer(c_int32_t) :: randomized = 0  !< whether the sketch was used
+        integer(c_int32_t) :: pad = 0
+        integer(c_int64_t) :: reserved(6) = 0
+    end type mio_sequence_pod_report
+
+    !> Interop mirror of C `mio_sequence_dmd_opts`. Field order/types are ABI.
+    type, bind(c) :: mio_sequence_dmd_opts_t
+        type(c_ptr) :: field = c_null_ptr
+        type(c_ptr) :: location = c_null_ptr
+        integer(c_int64_t) :: rank = 0
+        real(c_double) :: tolerance = 1e-10_c_double
+        integer(c_int64_t) :: delays = 1
+        real(c_double) :: sparsity = 0.0_c_double
+        real(c_double) :: time_step = 0.0_c_double
+        type(c_ptr) :: method = c_null_ptr
+        integer(c_int64_t) :: oversampling = 10
+        integer(c_int64_t) :: power_iterations = 1
+        integer(c_int64_t) :: seed = 0
+        integer(c_int64_t) :: max_snapshots = 64
+        integer(c_int64_t) :: max_directions = 64
+        integer(c_int32_t) :: subtract_mean = 0
+        integer(c_int32_t) :: mass_weighted = 1
+        integer(c_int64_t) :: reserved(6) = 0
+    end type mio_sequence_dmd_opts_t
+
+    !> What `sequence_dmd` found; the C `mio_sequence_dmd_report`. Field order/types are
+    !> ABI.
+    type, bind(c) :: mio_sequence_dmd_report
+        integer(c_int64_t) :: num_steps = 0  !< steps of the sequence
+        integer(c_int64_t) :: rank = 0  !< the rank of the linear map
+        integer(c_int64_t) :: num_modes = 0  !< modes kept
+        integer(c_int64_t) :: num_reads = 0  !< steps read, repeats included
+        real(c_double) :: time_step = 0  !< the spacing of the steps
+        real(c_double) :: residual = 0  !< the relative error of the reconstruction
+        integer(c_int64_t) :: reserved(6) = 0
+    end type mio_sequence_dmd_report
+
+    !> Interop mirror of C `mio_mortar_interface_opts`. Field order/types are ABI.
+    type, bind(c) :: mio_mortar_interface_opts_t
+        type(c_ptr) :: slave_region = c_null_ptr
+        type(c_ptr) :: master_region = c_null_ptr
+        type(c_ptr) :: basis = c_null_ptr
+        real(c_double) :: max_gap = 0.0_c_double
+        real(c_double) :: normal_angle = 45.0_c_double
+        integer(c_int64_t) :: order = 0
+        integer(c_int32_t) :: return_quadrature = 0
+        integer(c_int32_t) :: pad = 0
+        integer(c_int64_t) :: reserved(6) = 0
+    end type mio_mortar_interface_opts_t
+
+    !> What `mortar_interface` found; the C `mio_mortar_interface_report`. Field order/types are
+    !> ABI.
+    type, bind(c) :: mio_mortar_interface_report
+        integer(c_int64_t) :: num_slave_facets = 0  !< facets of the slave surface
+        integer(c_int64_t) :: num_master_facets = 0  !< facets of the master surface
+        integer(c_int64_t) :: num_pairs = 0  !< pairs of facets that overlap
+        integer(c_int64_t) :: num_quadrature = 0  !< quadrature points on them
+        integer(c_int64_t) :: num_partial = 0  !< slave facets covered less than their area
+        integer(c_int64_t) :: num_uncovered = 0  !< slave points no overlap reaches
+        integer(c_int64_t) :: num_lumped = 0  !< facets that fell back to lumped functions
+        real(c_double) :: slave_area = 0  !< the area of the slave surface
+        real(c_double) :: master_area = 0  !< the area of the master surface
+        real(c_double) :: overlap_area = 0  !< the area of the overlaps
+        real(c_double) :: gap = 0  !< the greatest distance found
+        real(c_double) :: max_gap = 0  !< the limit it was held to
+        integer(c_int64_t) :: reserved(6) = 0
+    end type mio_mortar_interface_report
+
+    !> Interop mirror of C `mio_dec_operators_opts`. Field order/types are ABI.
+    type, bind(c) :: mio_dec_operators_opts_t
+        type(c_ptr) :: star = c_null_ptr
+        integer(c_int32_t) :: positive = 0
+        integer(c_int32_t) :: pad = 0
+        integer(c_int64_t) :: reserved(6) = 0
+    end type mio_dec_operators_opts_t
+
+    !> A sparse matrix in compressed rows, with 0-based indices.
+    type, public :: mio_csr
+        integer(int64) :: nrows = 0, ncols = 0
+        integer(int64), allocatable :: indptr(:), indices(:)
+        real(real64), allocatable :: values(:)
+    end type mio_csr
+
+    !> The exterior calculus of a mesh (`mio_dec_operators`): the points (0-based)
+    !> of each edge and face, the incidence matrices and the diagonals of the
+    !> Hodge stars. `d2` and `star3` are empty on triangles.
+    type, public :: mio_dec
+        integer :: dim = 0
+        integer(int64) :: num_clamped = 0    !< star entries `positive` raised
+        integer(int64) :: num_degenerate = 0 !< cells without a measure
+        integer(int64), allocatable :: edges(:, :), faces(:, :)
+        type(mio_csr) :: d0, d1, d2
+        real(real64), allocatable :: star0(:), star1(:), star2(:), star3(:)
+    end type mio_dec
+    ! END math on meshes: types
+
     !> Interop mirror of C `mio_metric_opts`. Field order/types are ABI.
     type, bind(c) :: mio_metric_opts_t
         type(c_ptr) :: arrays = c_null_ptr
@@ -3522,6 +3757,12 @@ module meshioplusplus
         procedure :: morph => mesh_morph
         procedure :: untangle => mesh_untangle
         procedure :: prepare_metric => mesh_prepare_metric
+    ! BEGIN math on meshes: bound
+        procedure :: error_metric => mesh_error_metric
+        procedure :: vortex_criteria => mesh_vortex_criteria
+        procedure :: vector_field_topology => mesh_vector_field_topology
+        procedure :: helmholtz_hodge => mesh_helmholtz_hodge
+    ! END math on meshes: bound
         procedure :: convex_hull => mesh_convex_hull
         procedure :: delaunay_2d => mesh_delaunay_2d
         procedure :: delaunay_3d => mesh_delaunay_3d
@@ -3782,6 +4023,10 @@ module meshioplusplus
         procedure :: read_step => sequence_read_step
         procedure :: to_timeseries => sequence_to_timeseries
         procedure :: resample => sequence_resample
+    ! BEGIN math on meshes: seqbound
+        procedure :: pod => sequence_pod
+        procedure :: dmd => sequence_dmd
+    ! END math on meshes: seqbound
     end type mio_sequence
 
     !> A reusable surface query (roadmap 9.3.2): the triangle soup and
@@ -5403,6 +5648,131 @@ module meshioplusplus
             type(mio_shrinkwrap_report_t), intent(out) :: report
             type(c_ptr) :: r
         end function
+
+    ! BEGIN math on meshes: iface
+        function c_mio_error_metric(h, opts, report) &
+                bind(c, name="mio_error_metric") result(r)
+            import :: c_ptr, mio_error_metric_opts_t, mio_error_metric_report
+            type(c_ptr), value :: h
+            type(mio_error_metric_opts_t), intent(in) :: opts
+            type(mio_error_metric_report), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_vortex_criteria(h, opts, report) &
+                bind(c, name="mio_vortex_criteria") result(r)
+            import :: c_ptr, mio_vortex_criteria_opts_t, mio_vortex_criteria_report
+            type(c_ptr), value :: h
+            type(mio_vortex_criteria_opts_t), intent(in) :: opts
+            type(mio_vortex_criteria_report), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_vector_field_topology(h, opts, report) &
+                bind(c, name="mio_vector_field_topology") result(r)
+            import :: c_ptr, mio_vector_field_topology_opts_t, mio_vector_field_topology_report
+            type(c_ptr), value :: h
+            type(mio_vector_field_topology_opts_t), intent(in) :: opts
+            type(mio_vector_field_topology_report), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_helmholtz_hodge(h, opts, report) &
+                bind(c, name="mio_helmholtz_hodge") result(r)
+            import :: c_ptr, mio_helmholtz_hodge_opts_t, mio_helmholtz_hodge_report
+            type(c_ptr), value :: h
+            type(mio_helmholtz_hodge_opts_t), intent(in) :: opts
+            type(mio_helmholtz_hodge_report), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_sequence_pod(h, opts, report) &
+                bind(c, name="mio_sequence_pod") result(r)
+            import :: c_ptr, mio_sequence_pod_opts_t, mio_sequence_pod_report
+            type(c_ptr), value :: h
+            type(mio_sequence_pod_opts_t), intent(in) :: opts
+            type(mio_sequence_pod_report), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_sequence_dmd(h, opts, report) &
+                bind(c, name="mio_sequence_dmd") result(r)
+            import :: c_ptr, mio_sequence_dmd_opts_t, mio_sequence_dmd_report
+            type(c_ptr), value :: h
+            type(mio_sequence_dmd_opts_t), intent(in) :: opts
+            type(mio_sequence_dmd_report), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_mortar_interface(slave, master, opts, d, m, p, quadrature, report) &
+                bind(c, name="mio_mortar_interface") result(st)
+            import :: c_ptr, c_int, mio_mortar_interface_opts_t, mio_mortar_interface_report
+            type(c_ptr), value :: slave, master
+            type(mio_mortar_interface_opts_t), intent(in) :: opts
+            type(c_ptr), intent(out) :: d, m, p, quadrature
+            type(mio_mortar_interface_report), intent(out) :: report
+            integer(c_int) :: st
+        end function
+
+        function c_mio_dec_operators(h, opts) bind(c, name="mio_dec_operators") result(r)
+            import :: c_ptr, mio_dec_operators_opts_t
+            type(c_ptr), value :: h
+            type(mio_dec_operators_opts_t), intent(in) :: opts
+            type(c_ptr) :: r
+        end function
+
+        subroutine c_mio_dec_free(dec) bind(c, name="mio_dec_free")
+            import :: c_ptr
+            type(c_ptr), value :: dec
+        end subroutine
+
+        function c_mio_dec_dim(dec) bind(c, name="mio_dec_dim") result(r)
+            import :: c_ptr, c_int64_t
+            type(c_ptr), value :: dec
+            integer(c_int64_t) :: r
+        end function
+
+        function c_mio_dec_num_clamped(dec) bind(c, name="mio_dec_num_clamped") result(r)
+            import :: c_ptr, c_int64_t
+            type(c_ptr), value :: dec
+            integer(c_int64_t) :: r
+        end function
+
+        function c_mio_dec_num_degenerate(dec) bind(c, name="mio_dec_num_degenerate") result(r)
+            import :: c_ptr, c_int64_t
+            type(c_ptr), value :: dec
+            integer(c_int64_t) :: r
+        end function
+
+        function c_mio_dec_edges(dec, count) bind(c, name="mio_dec_edges") result(r)
+            import :: c_ptr, c_int64_t
+            type(c_ptr), value :: dec
+            integer(c_int64_t), intent(out) :: count
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_dec_faces(dec, count) bind(c, name="mio_dec_faces") result(r)
+            import :: c_ptr, c_int64_t
+            type(c_ptr), value :: dec
+            integer(c_int64_t), intent(out) :: count
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_dec_derivative(dec, degree) bind(c, name="mio_dec_derivative") result(r)
+            import :: c_ptr, c_int32_t
+            type(c_ptr), value :: dec
+            integer(c_int32_t), value :: degree
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_dec_star(dec, degree, count) bind(c, name="mio_dec_star") result(r)
+            import :: c_ptr, c_int32_t, c_int64_t
+            type(c_ptr), value :: dec
+            integer(c_int32_t), value :: degree
+            integer(c_int64_t), intent(out) :: count
+            type(c_ptr) :: r
+        end function
+    ! END math on meshes: iface
 
         function c_mio_prepare_metric(h, opts, report) bind(c, name="mio_prepare_metric") &
                 result(r)
@@ -11766,7 +12136,9 @@ contains
     !> A composition of `gradient` (Green-Gauss, cell location) with the
     !> measure-weighted point<->cell averaging round trip: the indicator is
     !> `sqrt(|measure| * sum((recovered - raw)^2))` per cell, attached as
-    !> `output` (default "error:zz"). `marking` is "none" (default), "absolute",
+    !> `output` (default "error:zz"). `method` "spr" recovers the gradient from a
+    !> quadratic fitted to the field over each point's patch of cells instead
+    !> (default output "error:spr"). `marking` is "none" (default), "absolute",
     !> "fraction", or "dorfler"; when not "none" a second Int64 0/1 array
     !> `marked` (default "error:marked") is attached too, so `refine`'s own
     !> `where` selector needs no change at all -- the intended use is
@@ -14707,6 +15079,413 @@ contains
             boundary_edges_after = int(report%quality_after%boundary_edges, int64)
         call clear_status(stat, errmsg)
     end function
+
+    ! BEGIN math on meshes: impl
+    !> Recover the Hessian of a point field patch by patch and turn it into the anisotropic
+    !> metric that spends `target_vertices` where the interpolation error is, ready for
+    !> `adapt`. Options as in the C API; see doc/error_metric.md.
+    function mesh_error_metric(self, array, target_vertices, norm, hmin, hmax, gradation, &
+        output, overwrite, report, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        character(*), intent(in) :: array
+        real(real64), intent(in) :: target_vertices
+        character(*), intent(in), optional :: output
+        real(real64), intent(in), optional :: norm, hmin, hmax, gradation
+        logical, intent(in), optional :: overwrite
+        type(mio_error_metric_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_error_metric_opts_t) :: opts
+        type(mio_error_metric_report) :: rep
+        character(kind=c_char, len=:), allocatable, target :: array_c, output_c
+
+        array_c = c_str(array)
+        opts%array = c_loc(array_c(1:1))
+        opts%target_vertices = real(target_vertices, c_double)
+        if (present(norm)) opts%norm = real(norm, c_double)
+        if (present(hmin)) opts%hmin = real(hmin, c_double)
+        if (present(hmax)) opts%hmax = real(hmax, c_double)
+        if (present(gradation)) opts%gradation = real(gradation, c_double)
+        if (present(output)) then
+            output_c = c_str(output)
+            opts%output = c_loc(output_c(1:1))
+        end if
+        if (present(overwrite)) opts%overwrite = merge(1_c_int32_t, 0_c_int32_t, overwrite)
+        out%handle = c_mio_error_metric(self%handle, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('error_metric', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Compute Q, lambda2, Delta, enstrophy, normalized helicity and the wall shear stress
+    !> of a velocity field from one gradient per cell, into `vortex:*` arrays. Options as in
+    !> the C API; see doc/vortex_criteria.md.
+    function mesh_vortex_criteria(self, velocity, criteria, method, location, viscosity, &
+        wall_regions, wall_facets, overwrite, report, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        character(*), intent(in) :: velocity
+        character(*), intent(in), optional :: method, location
+        real(real64), intent(in), optional :: viscosity
+        logical, intent(in), optional :: wall_facets, overwrite
+        character(*), intent(in), optional :: criteria(:)
+        character(*), intent(in), optional :: wall_regions(:)
+        type(mio_vortex_criteria_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_vortex_criteria_opts_t) :: opts
+        type(mio_vortex_criteria_report) :: rep
+        character(kind=c_char, len=:), allocatable, target :: velocity_c, method_c, location_c
+        character(kind=c_char), allocatable, target :: criteria_c(:, :)
+        type(c_ptr), allocatable, target :: criteria_p(:)
+        character(kind=c_char), allocatable, target :: wall_regions_c(:, :)
+        type(c_ptr), allocatable, target :: wall_regions_p(:)
+
+        velocity_c = c_str(velocity)
+        opts%velocity = c_loc(velocity_c(1:1))
+        if (present(criteria)) &
+            call c_str_array(criteria, criteria_c, criteria_p, opts%criteria, opts%num_criteria)
+        if (present(method)) then
+            method_c = c_str(method)
+            opts%method = c_loc(method_c(1:1))
+        end if
+        if (present(location)) then
+            location_c = c_str(location)
+            opts%location = c_loc(location_c(1:1))
+        end if
+        if (present(viscosity)) opts%viscosity = real(viscosity, c_double)
+        if (present(wall_regions)) &
+            call c_str_array(wall_regions, wall_regions_c, wall_regions_p, opts%wall_regions, opts%num_wall_regions)
+        if (present(wall_facets)) opts%wall_facets = merge(1_c_int32_t, 0_c_int32_t, wall_facets)
+        if (present(overwrite)) opts%overwrite = merge(1_c_int32_t, 0_c_int32_t, overwrite)
+        out%handle = c_mio_vortex_criteria(self%handle, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('vortex_criteria', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Find the zeroes of a vector field, classify each by the eigenvalues of its Jacobian
+    !> and trace the separatrices of the saddles, as a mesh of vertices and lines. Options
+    !> as in the C API; see doc/vector_field_topology.md.
+    function mesh_vector_field_topology(self, array, tolerance, max_iterations, &
+        merge_tolerance, center_tolerance, offset, max_length, max_steps, separatrices, &
+        report, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        character(*), intent(in) :: array
+        real(real64), intent(in), optional :: tolerance, merge_tolerance, center_tolerance, &
+            offset, max_length
+        integer(int64), intent(in), optional :: max_iterations, max_steps
+        logical, intent(in), optional :: separatrices
+        type(mio_vector_field_topology_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_vector_field_topology_opts_t) :: opts
+        type(mio_vector_field_topology_report) :: rep
+        character(kind=c_char, len=:), allocatable, target :: array_c
+
+        array_c = c_str(array)
+        opts%array = c_loc(array_c(1:1))
+        if (present(tolerance)) opts%tolerance = real(tolerance, c_double)
+        if (present(max_iterations)) opts%max_iterations = int(max_iterations, c_int64_t)
+        if (present(merge_tolerance)) opts%merge_tolerance = real(merge_tolerance, c_double)
+        if (present(center_tolerance)) opts%center_tolerance = real(center_tolerance, c_double)
+        if (present(offset)) opts%offset = real(offset, c_double)
+        if (present(max_length)) opts%max_length = real(max_length, c_double)
+        if (present(max_steps)) opts%max_steps = int(max_steps, c_int64_t)
+        if (present(separatrices)) opts%separatrices = merge(1_c_int32_t, 0_c_int32_t, separatrices)
+        out%handle = c_mio_vector_field_topology(self%handle, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('vector_field_topology', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Split a vector field on triangles or tetrahedra into a gradient, a curl and a
+    !> harmonic part, orthogonal to each other, with the potential and the stream function.
+    !> Options as in the C API; see doc/dec_operators.md.
+    function mesh_helmholtz_hodge(self, array, location, star, tolerance, overwrite, report, &
+        stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        character(*), intent(in) :: array
+        character(*), intent(in), optional :: location, star
+        real(real64), intent(in), optional :: tolerance
+        logical, intent(in), optional :: overwrite
+        type(mio_helmholtz_hodge_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_helmholtz_hodge_opts_t) :: opts
+        type(mio_helmholtz_hodge_report) :: rep
+        character(kind=c_char, len=:), allocatable, target :: array_c, location_c, star_c
+
+        array_c = c_str(array)
+        opts%array = c_loc(array_c(1:1))
+        if (present(location)) then
+            location_c = c_str(location)
+            opts%location = c_loc(location_c(1:1))
+        end if
+        if (present(star)) then
+            star_c = c_str(star)
+            opts%star = c_loc(star_c(1:1))
+        end if
+        if (present(tolerance)) opts%tolerance = real(tolerance, c_double)
+        if (present(overwrite)) opts%overwrite = merge(1_c_int32_t, 0_c_int32_t, overwrite)
+        out%handle = c_mio_helmholtz_hodge(self%handle, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('helmholtz_hodge', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> The mass-orthonormal modes that hold the most energy of a field over time, out of
+    !> core. Options as in the C API; see doc/modal_decomposition.md.
+    function sequence_pod(self, field, location, num_modes, method, oversampling, &
+        power_iterations, seed, max_snapshots, subtract_mean, mass_weighted, report, stat, &
+        errmsg) result(out)
+        class(mio_sequence), intent(in) :: self
+        character(*), intent(in) :: field
+        character(*), intent(in), optional :: location, method
+        integer(int64), intent(in), optional :: num_modes, oversampling, power_iterations, &
+            seed, max_snapshots
+        logical, intent(in), optional :: subtract_mean, mass_weighted
+        type(mio_sequence_pod_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_sequence_pod_opts_t) :: opts
+        type(mio_sequence_pod_report) :: rep
+        character(kind=c_char, len=:), allocatable, target :: field_c, location_c, method_c
+
+        if (.not. c_associated(self%handle)) then
+            call handle_failure('sequence_pod', 'sequence handle is not open', stat, errmsg)
+            return
+        end if
+        field_c = c_str(field)
+        opts%field = c_loc(field_c(1:1))
+        if (present(location)) then
+            location_c = c_str(location)
+            opts%location = c_loc(location_c(1:1))
+        end if
+        if (present(num_modes)) opts%num_modes = int(num_modes, c_int64_t)
+        if (present(method)) then
+            method_c = c_str(method)
+            opts%method = c_loc(method_c(1:1))
+        end if
+        if (present(oversampling)) opts%oversampling = int(oversampling, c_int64_t)
+        if (present(power_iterations)) opts%power_iterations = int(power_iterations, c_int64_t)
+        if (present(seed)) opts%seed = int(seed, c_int64_t)
+        if (present(max_snapshots)) opts%max_snapshots = int(max_snapshots, c_int64_t)
+        if (present(subtract_mean)) opts%subtract_mean = merge(1_c_int32_t, 0_c_int32_t, subtract_mean)
+        if (present(mass_weighted)) opts%mass_weighted = merge(1_c_int32_t, 0_c_int32_t, mass_weighted)
+        out%handle = c_mio_sequence_pod(self%handle, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('sequence_pod', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> The modes of a field over time that grow, decay or oscillate at one rate each, with
+    !> their rates, frequencies and amplitudes. Options as in the C API; see
+    !> doc/modal_decomposition.md.
+    function sequence_dmd(self, field, location, rank, tolerance, delays, sparsity, &
+        time_step, method, oversampling, power_iterations, seed, max_snapshots, &
+        max_directions, subtract_mean, mass_weighted, report, stat, errmsg) result(out)
+        class(mio_sequence), intent(in) :: self
+        character(*), intent(in) :: field
+        character(*), intent(in), optional :: location, method
+        real(real64), intent(in), optional :: tolerance, sparsity, time_step
+        integer(int64), intent(in), optional :: rank, delays, oversampling, power_iterations, &
+            seed, max_snapshots, max_directions
+        logical, intent(in), optional :: subtract_mean, mass_weighted
+        type(mio_sequence_dmd_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_sequence_dmd_opts_t) :: opts
+        type(mio_sequence_dmd_report) :: rep
+        character(kind=c_char, len=:), allocatable, target :: field_c, location_c, method_c
+
+        if (.not. c_associated(self%handle)) then
+            call handle_failure('sequence_dmd', 'sequence handle is not open', stat, errmsg)
+            return
+        end if
+        field_c = c_str(field)
+        opts%field = c_loc(field_c(1:1))
+        if (present(location)) then
+            location_c = c_str(location)
+            opts%location = c_loc(location_c(1:1))
+        end if
+        if (present(rank)) opts%rank = int(rank, c_int64_t)
+        if (present(tolerance)) opts%tolerance = real(tolerance, c_double)
+        if (present(delays)) opts%delays = int(delays, c_int64_t)
+        if (present(sparsity)) opts%sparsity = real(sparsity, c_double)
+        if (present(time_step)) opts%time_step = real(time_step, c_double)
+        if (present(method)) then
+            method_c = c_str(method)
+            opts%method = c_loc(method_c(1:1))
+        end if
+        if (present(oversampling)) opts%oversampling = int(oversampling, c_int64_t)
+        if (present(power_iterations)) opts%power_iterations = int(power_iterations, c_int64_t)
+        if (present(seed)) opts%seed = int(seed, c_int64_t)
+        if (present(max_snapshots)) opts%max_snapshots = int(max_snapshots, c_int64_t)
+        if (present(max_directions)) opts%max_directions = int(max_directions, c_int64_t)
+        if (present(subtract_mean)) opts%subtract_mean = merge(1_c_int32_t, 0_c_int32_t, subtract_mean)
+        if (present(mass_weighted)) opts%mass_weighted = merge(1_c_int32_t, 0_c_int32_t, mass_weighted)
+        out%handle = c_mio_sequence_dmd(self%handle, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('sequence_dmd', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> The mortar matrices that carry a point field from the surface of `master` to
+    !> the non-matching one of `slave`: `d` (slave x master points), `m` (slave x
+    !> slave) and, with the dual basis, the projection `p = m^-1 d`. `quadrature`
+    !> receives the quadrature points. See doc/mortar_interface.md.
+    subroutine mio_mortar_interface(slave, master, d, m, p, slave_region, master_region, &
+        basis, max_gap, normal_angle, order, quadrature, report, stat, errmsg)
+        type(mio_mesh), intent(in) :: slave, master
+        type(mio_csr), intent(out) :: d, m, p
+        character(*), intent(in), optional :: slave_region, master_region, basis
+        real(real64), intent(in), optional :: max_gap, normal_angle
+        integer(int64), intent(in), optional :: order
+        type(mio_mesh), intent(out), optional :: quadrature
+        type(mio_mortar_interface_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mortar_interface_opts_t) :: opts
+        type(mio_mortar_interface_report) :: rep
+        type(c_ptr) :: op_d, op_m, op_p, cloud
+        character(kind=c_char, len=:), allocatable, target :: slave_region_c, &
+            master_region_c, basis_c
+
+        if (present(slave_region)) then
+            slave_region_c = c_str(slave_region)
+            opts%slave_region = c_loc(slave_region_c(1:1))
+        end if
+        if (present(master_region)) then
+            master_region_c = c_str(master_region)
+            opts%master_region = c_loc(master_region_c(1:1))
+        end if
+        if (present(basis)) then
+            basis_c = c_str(basis)
+            opts%basis = c_loc(basis_c(1:1))
+        end if
+        if (present(max_gap)) opts%max_gap = real(max_gap, c_double)
+        if (present(normal_angle)) opts%normal_angle = real(normal_angle, c_double)
+        if (present(order)) opts%order = int(order, c_int64_t)
+        if (present(quadrature)) opts%return_quadrature = 1
+        if (c_mio_mortar_interface(slave%handle, master%handle, opts, op_d, op_m, op_p, cloud, &
+                                   rep) /= 0) then
+            call handle_failure('mortar_interface', mio_error_message(), stat, errmsg)
+            return
+        end if
+        call unpack_csr(op_d, d, stat, errmsg)
+        call unpack_csr(op_m, m, stat, errmsg)
+        call unpack_csr(op_p, p, stat, errmsg)
+        if (present(quadrature)) quadrature%handle = cloud
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end subroutine
+
+    subroutine unpack_csr(op, matrix, stat, errmsg)
+        type(c_ptr), intent(in) :: op
+        type(mio_csr), intent(out) :: matrix
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        call unpack_sparse_op(op, matrix%nrows, matrix%ncols, matrix%indptr, matrix%indices, &
+                              matrix%values, stat, errmsg)
+    end subroutine
+
+    !> The incidence matrices and Hodge stars of a mesh of triangles or tetrahedra.
+    !> `star` is 'cotan' (default), 'circumcentric' or 'barycentric'; `positive`
+    !> raises star entries that are not. See doc/dec_operators.md.
+    function mio_dec_operators(mesh, star, positive, stat, errmsg) result(out)
+        type(mio_mesh), intent(in) :: mesh
+        character(*), intent(in), optional :: star
+        logical, intent(in), optional :: positive
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_dec) :: out
+        type(mio_dec_operators_opts_t) :: opts
+        character(kind=c_char, len=:), allocatable, target :: star_c
+        type(c_ptr) :: dec
+
+        if (present(star)) then
+            star_c = c_str(star)
+            opts%star = c_loc(star_c(1:1))
+        end if
+        if (present(positive)) opts%positive = merge(1_c_int32_t, 0_c_int32_t, positive)
+        dec = c_mio_dec_operators(mesh%handle, opts)
+        if (.not. c_associated(dec)) then
+            call handle_failure('dec_operators', mio_error_message(), stat, errmsg)
+            return
+        end if
+        out%dim = int(c_mio_dec_dim(dec))
+        out%num_clamped = int(c_mio_dec_num_clamped(dec), int64)
+        out%num_degenerate = int(c_mio_dec_num_degenerate(dec), int64)
+        call unpack_csr(c_mio_dec_derivative(dec, 0_c_int32_t), out%d0, stat, errmsg)
+        call unpack_csr(c_mio_dec_derivative(dec, 1_c_int32_t), out%d1, stat, errmsg)
+        call unpack_csr(c_mio_dec_derivative(dec, 2_c_int32_t), out%d2, stat, errmsg)
+        call rows(.true., 2, out%edges)
+        call rows(.false., 3, out%faces)
+        call diagonal(0, out%star0)
+        call diagonal(1, out%star1)
+        call diagonal(2, out%star2)
+        call diagonal(3, out%star3)
+        call c_mio_dec_free(dec)
+        call clear_status(stat, errmsg)
+    contains
+        subroutine rows(edges, width, ids)
+            logical, intent(in) :: edges
+            integer, intent(in) :: width
+            integer(int64), allocatable, intent(out) :: ids(:, :)
+            integer(c_int64_t) :: n
+            integer(c_int64_t), pointer :: view(:, :)
+            type(c_ptr) :: at
+            if (edges) then
+                at = c_mio_dec_edges(dec, n)
+            else
+                at = c_mio_dec_faces(dec, n)
+            end if
+            allocate (ids(width, n))
+            if (n > 0) then
+                call c_f_pointer(at, view, [width, int(n)])
+                ids = view
+            end if
+        end subroutine
+
+        subroutine diagonal(degree, values)
+            integer, intent(in) :: degree
+            real(real64), allocatable, intent(out) :: values(:)
+            integer(c_int64_t) :: n
+            real(c_double), pointer :: view(:)
+            type(c_ptr) :: at
+            at = c_mio_dec_star(dec, int(degree, c_int32_t), n)
+            allocate (values(n))
+            if (n > 0) then
+                call c_f_pointer(at, view, [int(n)])
+                values = view
+            end if
+        end subroutine
+    end function
+    ! END math on meshes: impl
 
     !> The metric toolbox: intersect the metric fields `arrays`, normalise to
     !> `target_vertices`, clamp to [hmin, hmax] and grade, into point data
