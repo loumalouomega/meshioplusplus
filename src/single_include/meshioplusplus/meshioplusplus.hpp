@@ -310425,8 +310425,11 @@ void err_spr_indicator(const Mesh& rMesh, const ErrorOptions& rOptions,
             type == CellType::Line || type == CellType::Triangle || type == CellType::Tetra;
         const detail::QuadratureRule rule = detail::quadrature_rule(type, simplex ? 2 : 4);
         parallel_for(ncells, [&](std::size_t c) {
-            std::vector<Vec3> x(nv);
-            std::vector<std::size_t> node(nv);
+            static thread_local std::vector<Vec3> x, grad;
+            static thread_local std::vector<std::size_t> node;
+            static thread_local std::vector<double> shape;
+            x.resize(nv);
+            node.resize(nv);
             for (std::size_t i = 0; i < nv; ++i) {
                 const std::int64_t id = conn[c * npc + i];
                 if (id < 0 || static_cast<std::size_t>(id) >= npoints)
@@ -310434,8 +310437,6 @@ void err_spr_indicator(const Mesh& rMesh, const ErrorOptions& rOptions,
                 node[i] = static_cast<std::size_t>(id);
                 x[i] = detail::read_point(points, pdim, id);
             }
-            std::vector<double> shape;
-            std::vector<Vec3> grad;
             double sum = 0.0;
             for (std::size_t q = 0; q < rule.mPoints.size(); ++q) {
                 double jac = 0.0;
@@ -338024,6 +338025,7 @@ MortarInterfaceResult mortar_interface(const Mesh& rSlave, const Mesh& rMaster,
             candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
 
             static thread_local std::vector<Vec3> polygon, clipped;
+            static thread_local std::vector<MortarPoint> points;
             for (const std::int64_t id : candidates) {
                 const MortarFacet& b = master.mFacets[static_cast<std::size_t>(id)];
                 const double facing = detail::vec3_dot(a.mNormal, b.mNormal);
@@ -338044,7 +338046,7 @@ MortarInterfaceResult mortar_interface(const Mesh& rSlave, const Mesh& rMaster,
                 if (polygon.size() < 3)
                     continue;
                 const detail::QuadratureRule& rule = a.mSize == 3 && b.mSize == 3 ? coarse : fine;
-                std::vector<MortarPoint> points;
+                points.clear();
                 double area = 0.0, reach = 0.0;
                 bool good = true;
                 for (std::size_t t = 1; good && t + 1 < polygon.size(); ++t) {

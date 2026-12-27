@@ -219,6 +219,15 @@ blend,10368,870118
 estimate_error,10368,83879078
 error_size,10368,16072895
 metric,10368,85171503
+estimate_error_spr,10368,535378928
+error_metric,10368,253876993
+vortex_criteria,10368,286581123
+vector_field_topology,10368,212335757
+dec_operators,10368,177224044
+helmholtz_hodge,10368,3914123057
+mortar_interface,10368,212101652
+sequence_pod,10368,117751737
+sequence_dmd,10368,117030551
 iga_sample,10368,6045866
 iga_closest_point,10368,148058452
 iga_remove_knots,10368,3391376

@@ -382,6 +382,7 @@ MortarInterfaceResult mortar_interface(const Mesh& rSlave, const Mesh& rMaster,
             candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
 
             static thread_local std::vector<Vec3> polygon, clipped;
+            static thread_local std::vector<MortarPoint> points;
             for (const std::int64_t id : candidates) {
                 const MortarFacet& b = master.mFacets[static_cast<std::size_t>(id)];
                 const double facing = detail::vec3_dot(a.mNormal, b.mNormal);
@@ -402,7 +403,7 @@ MortarInterfaceResult mortar_interface(const Mesh& rSlave, const Mesh& rMaster,
                 if (polygon.size() < 3)
                     continue;
                 const detail::QuadratureRule& rule = a.mSize == 3 && b.mSize == 3 ? coarse : fine;
-                std::vector<MortarPoint> points;
+                points.clear();
                 double area = 0.0, reach = 0.0;
                 bool good = true;
                 for (std::size_t t = 1; good && t + 1 < polygon.size(); ++t) {
