@@ -335459,12 +335459,13 @@ void octree_mesh_stuffed_lattice(OctreeMeshSetup& rS, const OctreeMeshOptions& r
                                  " warps were refused to keep the tetrahedra positive");
     if (rO.mSkinGrading == OctreeMeshSkinGrading::Uniform && (levels > 1 || rO.mKeepOutside)) {
         const auto flat = stuff_repair_bound(
-            mesh.mPoints, on_interface, mesh.mPinned, mesh.mTets, [&](const Vec3& rP, Vec3& rOut) {
+            mesh.mPoints, on_interface, mesh.mPinned, mesh.mTets,
+            [&](const Vec3& rP, Vec3& rNearest) {
                 ClosestPointHit hit;
                 if (!query_closest_point_within(
                         rS.mQuery, rP, 0.25 * rS.mFrame.mMinSize * rS.mFrame.mMinSize, hit))
                     return false;
-                rOut = hit.mPoint;
+                rNearest = hit.mPoint;
                 return true;
             });
         if (flat[0] > 0)
