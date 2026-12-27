@@ -1572,6 +1572,7 @@ mio_adapt_volume <- function(mesh, hmin = 0, hmax = 0, hgrad = 1.3, hausd = 0,
 #' @param preserve_features keep ridges and corners.
 #' @param max_iterations split / collapse / swap / smooth cycles.
 #' @param collapse,split,swap,smooth run each pass.
+#' @param avoid_intersections refuse an edit whose triangles would meet others.
 #' @return a named list with `mesh` and every counter of the report
 #'   (`num_triangles_before`, `num_triangles_after`, ..., `min_angle_after`,
 #'   `num_below_min_angle`, `max_deviation`, `hausd`, `area_after`).
@@ -1582,14 +1583,16 @@ mio_adapt_surface <- function(mesh, hmin = 0, hmax = 0, hgrad = 1.3, hausd = 0,
                               corner_angle = 30, max_normal_deviation = 30,
                               preserve_boundary = FALSE, preserve_features = TRUE,
                               max_iterations = 10L, collapse = TRUE, split = TRUE,
-                              swap = TRUE, smooth = TRUE) {
+                              swap = TRUE, smooth = TRUE,
+                              avoid_intersections = FALSE) {
   .Call(
     R_mio_adapt_surface, mesh, as.numeric(hmin), as.numeric(hmax), as.numeric(hgrad),
     as.numeric(hausd), as.numeric(min_angle), as.numeric(feature_angle),
     as.numeric(corner_angle), as.numeric(max_normal_deviation),
     if (is.null(size_array)) "" else as.character(size_array), as.character(sizing),
     as.integer(max_iterations), isTRUE(hausd_relative), isTRUE(preserve_boundary),
-    isTRUE(preserve_features), isTRUE(collapse), isTRUE(split), isTRUE(swap), isTRUE(smooth)
+    isTRUE(preserve_features), isTRUE(collapse), isTRUE(split), isTRUE(swap), isTRUE(smooth),
+    isTRUE(avoid_intersections)
   )
 }
 
@@ -3727,12 +3730,13 @@ mio_sobolev_deform <- function(mesh, array, length_scale, fixed_points_array = "
 #' extracted internally) as well as a closed surface.
 #'
 #' Exactly one of `resolution`/`cell_size` must be given, sizing a
-#' body-centered cubic (BCC) lattice. `method = "cut"` (the default) warps the
-#' lattice and cuts it, where `warp_fraction` trades a chance of non-manifold
-#' boundary edges (`num_non_manifold_edges`) for better boundary tetrahedra.
-#' `method = "stuffing"` fills the cut cells from the paper's stencils, so every
-#' dihedral angle lies between 10.7 and 164.8 degrees and the boundary is closed
-#' and manifold. See `doc/remesh_volume.md`.
+#' body-centered cubic (BCC) lattice. `method = "stuffing"` (the default) fills
+#' the cut cells from the paper's stencils, so every dihedral angle lies between
+#' 10.7 and 164.8 degrees and the boundary is closed and manifold.
+#' `method = "cut"` (the default before v24.0.0) warps the lattice and cuts it,
+#' where `warp_fraction` trades a chance of non-manifold boundary edges
+#' (`num_non_manifold_edges`) for better boundary tetrahedra. See
+#' `doc/remesh_volume.md`.
 #'
 #' Attribution: implemented from the PUBLISHED DESCRIPTION of Labelle &
 #' Shewchuk, "Isosurface Stuffing" (SIGGRAPH 2007) only -- neither the
@@ -3763,7 +3767,7 @@ mio_sobolev_deform <- function(mesh, array, length_scale, fixed_points_array = "
 #' @param grid_cell_size Ignored: it sized the search grid that a
 #'   bounding-volume hierarchy replaced. Kept so existing calls still work.
 #' @param max_winding_work Refuse a `"winding-number"` query above this cost.
-#' @param method `"cut"` or `"stuffing"`.
+#' @param method `"stuffing"` (default) or `"cut"`.
 #' @return A list of `mesh`, `num_tets`, `num_vertices_warped`,
 #'   `num_tets_rejected`, `num_non_manifold_edges`, `input_quality` (the
 #'   verdict for the INPUT surface, not the output), `num_warp_refused`,
@@ -3774,7 +3778,7 @@ mio_remesh_volume <- function(mesh, resolution = NULL, cell_size = 0, bounds = N
                               max_tets = 20000000, warp_fraction = 0.35,
                               sign = "pseudonormal", watertight_check = "warn",
                               surface_region = "", grid_cell_size = 0,
-                              max_winding_work = 2e9, method = "cut") {
+                              max_winding_work = 2e9, method = "stuffing") {
   signs <- c(unsigned = 0L, pseudonormal = 1L, `winding-number` = 2L)
   checks <- c(off = 0L, warn = 1L, error = 2L)
   if (!sign %in% names(signs)) stop("unknown sign '", sign, "'")
@@ -3920,17 +3924,26 @@ mio_agglomerate <- function(mesh, target_group_size = 8, merge_coplanar_faces = 
 #'   dual cells as cell data.
 #' @param record_vertex_ids Attach the `dual:vertex` cell-data array (0-based
 #'   vertex ids).
+#' @param dual `"median"` (default) or `"voronoi"`: the vertices' Voronoi cells,
+#'   clipped by the skin and the interfaces, whose shared faces are orthogonal
+#'   to the line of their vertices.
+#' @param collapse_edges For the Voronoi dual: collapse the edges shorter than
+#'   this share of the tetrahedra's median edge, in `[0, 0.5]` (default 0).
 #' @param record_parent_ids Attach the `convert:parent_cell` cell-data array.
 #' @return `mio_tet_to_poly()`: a list with `mesh`, `vertex_map` (1-based, one
-#'   entry per output cell), `num_new_points`, `num_boundary_faces` and
-#'   `num_split_vertices`. `mio_poly_to_tet()`: a list with `mesh`,
-#'   `point_map`, `cell_maps`, `num_exact_tets` and `num_fanned_cells`.
+#'   entry per output cell), `num_new_points`, `num_boundary_faces`,
+#'   `num_split_vertices` and, about the Voronoi dual, `num_parts`,
+#'   `num_non_convex`, `num_collapsed_edges` and `max_tilt_deg`.
+#'   `mio_poly_to_tet()`: a list with `mesh`, `point_map`, `cell_maps`,
+#'   `num_exact_tets` and `num_fanned_cells`.
 #' @export
 mio_tet_to_poly <- function(mesh, feature_angle = 1, point_data_to_cell_data = FALSE,
-                            record_vertex_ids = FALSE) {
+                            record_vertex_ids = FALSE, dual = "median",
+                            collapse_edges = 0) {
   .Call(
     R_mio_tet_to_poly, mesh, as.numeric(feature_angle),
-    isTRUE(point_data_to_cell_data), isTRUE(record_vertex_ids)
+    isTRUE(point_data_to_cell_data), isTRUE(record_vertex_ids),
+    as.character(dual), as.numeric(collapse_edges)
   )
 }
 
@@ -5228,19 +5241,24 @@ mio_metric_from_hessian <- function(mesh, hessian, error = 1e-2, hmin = 1e-3, hm
 #'   backend, the boundary and the points kept.
 #' @param strict_boundary `TRUE` refuses a result whose boundary triangles had
 #'   to be divided.
+#' @param resolve_intersections `TRUE` mends a surface that crosses itself first
+#'   ([mio_resolve_self_intersections()]), rather than refuse it.
 #' @return A list: `mesh`, `num_tetrahedra`, `num_points`, `num_new_points`,
 #'   `num_regions`, `num_boundary_triangles`, `boundary_preserved`,
 #'   `hausdorff_to_surface`, `min_dihedral_deg`, `max_dihedral_deg`, `volume`,
-#'   `backend`, `num_boundary_points_added` and `boundary_subdivided`.
+#'   `backend`, `num_boundary_points_added`, `boundary_subdivided`,
+#'   `surface_changed`, `num_intersections_resolved`, `surface_deviation`,
+#'   `num_flat_tetrahedra` (a dihedral angle under 1 degree) and
+#'   `num_forced_flat_tetrahedra` (of those, the ones the surface forces).
 #' @export
 mio_tetrahedralize <- function(mesh, backend = "auto", max_size = 0, max_volume = 0,
                                grading = 0.3, optimize_steps = 3, max_cells = 5e7,
                                face_array = "cad:face", post_optimize = FALSE,
-                               strict_boundary = FALSE) {
+                               strict_boundary = FALSE, resolve_intersections = FALSE) {
   .Call(R_mio_tetrahedralize, mesh, as.character(backend), as.numeric(max_size),
         as.numeric(max_volume), as.numeric(grading), as.integer(optimize_steps),
         as.numeric(max_cells), as.character(face_array), as.logical(post_optimize),
-        as.logical(strict_boundary))
+        as.logical(strict_boundary), as.logical(resolve_intersections))
 }
 
 #' Move a mesh's points back onto its CAD model

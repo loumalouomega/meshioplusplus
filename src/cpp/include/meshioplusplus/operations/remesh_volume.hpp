@@ -70,7 +70,7 @@
  *    surface (0), by its signed distance.
  * 3. **Warp, then cut**, by the method:
  *
- *  - `RemeshVolumeMethod::Stuffing` is Labelle and Shewchuk's:
+ *  - `RemeshVolumeMethod::Stuffing` (the default) is Labelle and Shewchuk's:
  *    the lattice's tetrahedra are the BCC ones (60 and 90 degrees); a cut
  *    point nearer a vertex than a fixed fraction of its edge (0.24799 on a
  *    long edge, 0.40173 on a short one) draws the vertex onto the surface,
@@ -81,7 +81,7 @@
  *    is left outside. Every dihedral angle then lies in [10.7, 164.8]
  *    degrees, and the boundary is a closed surface. The stencils are
  *    `octree_mesh`'s (`detail/isosurface_stuffing.hpp`).
- *  - `RemeshVolumeMethod::Cut` (the default) is this operation's construction
+ *  - `RemeshVolumeMethod::Cut` is this operation's construction
  *    up to v22.0.0, with its output: a 12-tetrahedra-per-cell
  *    lattice (45, 60, 90 and 120 degrees), vertices within `mWarpFraction` of
  *    a cell of the surface moved onto it while keeping their inside or outside
@@ -139,10 +139,11 @@ namespace meshioplusplus {
 
 /// How `remesh_volume` fits the lattice to the surface.
 enum class RemeshVolumeMethod {
-    /// The warp and cut of v22.0.0 and before, unchanged (the default).
+    /// The warp and cut of v22.0.0 and before, unchanged (the default before
+    /// v24.0.0).
     Cut = 0,
     /// Isosurface stuffing (Labelle and Shewchuk 2007): dihedral angles in
-    /// [10.7, 164.8] degrees and a manifold boundary.
+    /// [10.7, 164.8] degrees and a manifold boundary (the default).
     Stuffing = 1,
 };
 
@@ -201,9 +202,9 @@ struct RemeshVolumeOptions {
 
 /// The result of `remesh_volume`: the generated tet mesh and what was found.
 struct RemeshVolumeResult {
-    Mesh mMesh;                ///< The output mesh, a single `tetra` block.
-    SurfaceQuality mQuality;   ///< The surface verdict (see `surface_watertight_check`).
-    std::int64_t mNumTets = 0;         ///< Tets emitted.
+    Mesh mMesh;                           ///< The output mesh, a single `tetra` block.
+    SurfaceQuality mQuality;              ///< The surface verdict (see `surface_watertight_check`).
+    std::int64_t mNumTets = 0;            ///< Tets emitted.
     std::int64_t mNumVerticesWarped = 0;  ///< Lattice vertices moved onto the surface.
     /// Tetrahedra left out: cut pieces with no volume (`Cut`), or tetrahedra
     /// whose four vertices all moved onto the surface and whose angles miss the
@@ -224,6 +225,9 @@ struct RemeshVolumeResult {
 };
 
 /**
+ * @note A shell that lies inside the solid and faces outwards bounds nothing: it
+ * is left out, with a warning. One that faces inwards is a cavity.
+ *
  * @brief Retetrahedralize @p rMesh at a caller-chosen resolution by isosurface
  *        stuffing.
  * @param rMesh a volume mesh (its boundary is extracted via `extract_surface`)
@@ -243,7 +247,7 @@ struct RemeshVolumeResult {
 MESHIOPLUSPLUS_API RemeshVolumeResult remesh_volume(const Mesh& rMesh,
                                                     const RemeshVolumeOptions& rOptions = {});
 
-/// The same, by @p Method; the overload above is `RemeshVolumeMethod::Cut`.
+/// The same, by @p Method; the overload above is `RemeshVolumeMethod::Stuffing`.
 MESHIOPLUSPLUS_API RemeshVolumeResult remesh_volume(const Mesh& rMesh,
                                                     const RemeshVolumeOptions& rOptions,
                                                     RemeshVolumeMethod Method);

@@ -1,6 +1,6 @@
-# Voronoi polyhedra: plan
+# Voronoi polyhedra: design
 
-A design pass, with no code behind it: how meshio++ could turn a tetrahedral mesh, or a closed surface, into Voronoi polyhedra. It compares clipping Voronoi cells at the skin (Yan, Wang, Lévy and Liu 2013) with placing seeds so that nothing has to be clipped (VoroCrust, Abdelkader et al. 2020), and ends with a recommendation.
+How meshio++ turns a tetrahedral mesh into Voronoi polyhedra, and why this way: the design behind [`tet_to_poly(dual="voronoi")`](./tet_poly.md), written before the code; [what was built](#what-was-built) says where they differ. It compares clipping Voronoi cells at the skin (Yan, Wang, Lévy and Liu 2013) with placing seeds so that nothing has to be clipped (VoroCrust, Abdelkader et al. 2020), and ends with a recommendation.
 
 ## Why the median dual is not enough
 
@@ -66,10 +66,22 @@ Clip, with the seeds from a conforming tetrahedral mesh: `tet_to_poly(mesh, dual
 
 Done when `check_conformity` is clean, the volume equals the tetrahedra's to rounding, and every face without a collapse is orthogonal to its centres' line to rounding, on the shapes of the [meshing comparison](./notebooks.md). VoroCrust stays out: it would add a surface sampler with its own guarantees and could not keep the skin.
 
+## What was built
+
+The four steps of the recommendation, in the core-private `detail/voronoi_clip.*`:
+
+- **The vertices are symbols.** Each is an input vertex, a bisector on an edge of the skin, a Voronoi edge through a triangle of the skin, or a Voronoi vertex, and is made once from what defines it. That is what keeps the result conforming, rather than a search by coordinates.
+- **The decisions are exact and have no ties.** The predicates are polynomials of the coordinates, evaluated in doubles with an error bound and then in expansions. Where one is zero, the seeds' heights are raised by the infinitesimals `delaunay_3d` breaks its ties with, so all the decisions belong to one diagram in general position. A circumcentre exactly on the skin, as every box has, is no case of its own.
+- **Each region is clipped by its own boundary**, so the cells of two regions meet on the interface between them.
+- **What the perturbation held apart is merged afterwards**, and faces left without an area are dropped.
+- **Cells are left non-convex at concave creases** and counted, not cut along the bisector.
+
+The seeds are the mesh's own vertices: a mesh from `octree_mesh` or `remesh_volume` with stuffing brings the lattice the table above favours, and no lattice is made here.
+
 ## Sources
 
 - D.-M. Yan, W. Wang, B. Lévy and Y. Liu, *Efficient computation of clipped Voronoi diagram for mesh generation*, Computer-Aided Design 45(4), 843–852, 2013. doi:10.1016/j.cad.2011.09.004.
 - A. Abdelkader et al., *VoroCrust: Voronoi Meshing Without Clipping*, ACM Transactions on Graphics 39(3), article 23, 2020. [arXiv:1902.08767](https://arxiv.org/abs/1902.08767).
 - D. Sieger, P. Alliez and M. Botsch, *Optimizing Voronoi Diagrams for Polygonal Finite Element Computations*, 19th International Meshing Roundtable, 335–350, 2010.
 
-The two first papers' abstracts and bibliographic records were checked while writing this page, not their full text, which could not be opened from the build environment. What is said of VoroCrust's order of balls and of Yan et al.'s walk along the surface should be read again in the papers before any of it is implemented.
+VoroCrust was read in full before the clipping was finished, and what this page says of it holds: its balls cover corners, then creases, then smooth patches, it keeps every sharp feature but remeshes the surface between them, and it makes the same point about clipping, that a cell clipped at a sharp feature need not be convex. It names short edges as its own main limitation too. The other two are cited from their abstracts and bibliographic records. The walk from cell to cell along the skin was worked out from the description above, not from the text of Yan et al.

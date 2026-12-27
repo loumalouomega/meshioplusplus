@@ -19,6 +19,7 @@
 // The native tetrahedral mesher; see the header.
 
 // Project includes (private, not installed)
+#include "geometry_utils.hpp"
 #include "tet_native.hpp"
 #include "fem_kernels.hpp"
 
@@ -38,6 +39,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/operations/find_intersections.hpp"
 #include "meshioplusplus/operations/optimize_volume.hpp"
+#include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/progress.hpp"
 
 namespace meshioplusplus::detail {
@@ -310,6 +312,74 @@ void tet_native_check(const std::vector<Vec3>& rPoints,
 }
 
 }  // namespace
+
+template <class TComponent>
+std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>& rPoints,
+                                         const std::vector<std::array<std::int64_t, 4>>& rTets,
+                                         const std::vector<TComponent>& rComponent) {
+    // The edges in the order of `TetDihedralAnglesDeg`.
+    static constexpr std::size_t edges[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
+    const auto angles = [&](std::size_t T) {
+        const auto at = [&](std::size_t K) {
+            return rPoints[static_cast<std::size_t>(rTets[T][K])];
+        };
+        return GeometryUtils::TetDihedralAnglesDeg(at(0), at(1), at(2), at(3));
+    };
+    const auto key = [&](std::size_t T, std::size_t E) {
+        const auto [a, b] = std::minmax(rTets[T][edges[E][0]], rTets[T][edges[E][1]]);
+        return std::array<std::int64_t, 3>{static_cast<std::int64_t>(rComponent[T]), a, b};
+    };
+    std::vector<std::uint8_t> out(rTets.size(), 0);
+    parallel_for(rTets.size(), [&](std::size_t T) {
+        const auto a = angles(T);
+        out[T] = *std::min_element(a.begin(), a.end()) < kTetFlatDeg;
+    });
+    // The component's whole angle at every sharp edge of a flat tetrahedron.
+    std::map<std::array<std::int64_t, 3>, double> whole;
+    std::vector<std::uint8_t> ends(rPoints.size(), 0);
+    for (std::size_t t = 0; t < rTets.size(); ++t) {
+        if (out[t] == 0)
+            continue;
+        const auto a = angles(t);
+        for (std::size_t e = 0; e < 6; ++e)
+            if (a[e] < kTetFlatDeg) {
+                const auto k = key(t, e);
+                whole.emplace(k, 0.0);
+                ends[static_cast<std::size_t>(k[1])] = ends[static_cast<std::size_t>(k[2])] = 1;
+            }
+    }
+    if (whole.empty())
+        return out;
+    for (std::size_t t = 0; t < rTets.size(); ++t) {
+        int n = 0;
+        for (const std::int64_t v : rTets[t])
+            n += ends[static_cast<std::size_t>(v)];
+        if (n < 2)
+            continue;
+        const auto a = angles(t);
+        for (std::size_t e = 0; e < 6; ++e) {
+            const auto it = whole.find(key(t, e));
+            if (it != whole.end())
+                it->second += a[e];
+        }
+    }
+    for (std::size_t t = 0; t < rTets.size(); ++t) {
+        if (out[t] == 0)
+            continue;
+        const auto a = angles(t);
+        for (std::size_t e = 0; e < 6; ++e)
+            if (a[e] < kTetFlatDeg && whole.at(key(t, e)) < kTetFlatDeg)
+                out[t] = 2;
+    }
+    return out;
+}
+
+template std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>&,
+                                                  const std::vector<std::array<std::int64_t, 4>>&,
+                                                  const std::vector<std::int32_t>&);
+template std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>&,
+                                                  const std::vector<std::array<std::int64_t, 4>>&,
+                                                  const std::vector<std::int64_t>&);
 
 void tet_native_keep_edge_points(bool Keep) {
     tet_native_keep = Keep;

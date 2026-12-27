@@ -921,6 +921,7 @@ OP_TABLE = {
         "Split",
         "Swap",
         "Smooth",
+        "AvoidIntersections",
         "MaterialArrays",
     ),
     "Isosurface": (
@@ -1122,6 +1123,8 @@ OP_TABLE = {
         "FeatureAngle",
         "PointDataToCellData",
         "RecordVertexIds",
+        "Dual",
+        "CollapseEdges",
     ),
     "PolyToTet": ("RecordParentIds",),
     "Crop": (
@@ -1303,6 +1306,7 @@ OP_TABLE = {
         "MaxCells",
         "FaceArray",
         "StrictBoundary",
+        "ResolveIntersections",
     ),
     "RemeshQuads": (
         "TargetFaces",
@@ -2035,7 +2039,7 @@ KEY_DEFAULTS = {
         ("WarpFraction", "number", 0.35),
         ("Sign", "text", "pseudonormal"),
         ("WatertightCheck", "text", "warn"),
-        ("Method", "text", "cut"),
+        ("Method", "text", "stuffing"),
     ),
     "OptimizeVolume": (
         ("MaxIterations", "number", 10.0),
@@ -2094,6 +2098,7 @@ KEY_DEFAULTS = {
         ("Split", "flag", True),
         ("Swap", "flag", True),
         ("Smooth", "flag", True),
+        ("AvoidIntersections", "flag", False),
     ),
     "Isosurface": (
         ("Array", "text", ""),
@@ -2255,6 +2260,8 @@ KEY_DEFAULTS = {
         ("FeatureAngle", "number", 1.0),
         ("PointDataToCellData", "flag", False),
         ("RecordVertexIds", "flag", False),
+        ("Dual", "text", "median"),
+        ("CollapseEdges", "number", 0.0),
     ),
     "PolyToTet": (("RecordParentIds", "flag", False),),
     "Crop": (

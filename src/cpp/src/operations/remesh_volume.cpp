@@ -44,6 +44,8 @@
 
 // Project includes (private, not installed)
 #include "../detail/bcc_octree_tets.hpp"
+#include "../detail/bounding_box_utils.hpp"
+#include "../detail/buried_shells.hpp"
 #include "../detail/geometry_utils.hpp"
 #include "../detail/hash_utils.hpp"
 #include "../detail/isosurface_stuffing.hpp"
@@ -881,6 +883,21 @@ RvolCells rvol_stuff(const detail::LatticeSpec& rSpec, const detail::TriangleSou
     return out;
 }
 
+// Take out the shells that lie inside the solid. @return the triangles dropped.
+std::size_t rvol_drop_buried_shells(detail::TriangleSoup& rSoup) {
+    detail::BuriedShellsSpec spec;
+    spec.mWindingSign = detail::soup_winding_sign(rSoup);
+    spec.mDiagonal = detail::BoundingBoxUtils::Diagonal(
+        detail::BoundingBoxUtils::FromPointsOrEmpty(rSoup.mCorners));
+    const std::vector<std::uint8_t> drop =
+        detail::buried_triangles(rSoup, rSoup.mVertices, rSoup.mPoints.size(), nullptr, spec);
+    if (drop.empty())
+        return 0;
+    const std::size_t before = rSoup.NumTriangles();
+    detail::soup_drop_triangles(rSoup, drop);
+    return before - rSoup.NumTriangles();
+}
+
 // The least and the greatest dihedral angle, in degrees.
 void rvol_dihedral_range(const RvolCells& rCells, RemeshVolumeResult& rResult) {
     const std::size_t nt = rCells.mTets.size();
@@ -916,7 +933,7 @@ RemeshVolumeMethod remesh_volume_method_from_name(const std::string& rName) {
 }
 
 RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& rOptions) {
-    return remesh_volume(rMesh, rOptions, RemeshVolumeMethod::Cut);
+    return remesh_volume(rMesh, rOptions, RemeshVolumeMethod::Stuffing);
 }
 
 RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& rOptions,
@@ -939,7 +956,7 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
     const Mesh surface_owner = is_volume ? extract_surface(rMesh) : Mesh{};
     const Mesh& surface = is_volume ? surface_owner : rMesh;
 
-    const detail::TriangleSoup soup =
+    detail::TriangleSoup soup =
         detail::build_triangle_soup(surface, rOptions.mDistance.mSurfaceRegion);
 
     detail::LatticeRequest req;
@@ -970,7 +987,7 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
     detail::warn_regions_dropped(rMesh, "remesh_volume");
 
     RemeshVolumeResult result;
-    const detail::SurfaceEdgeRuns edge_runs = detail::surface_edge_runs(soup);
+    detail::SurfaceEdgeRuns edge_runs = detail::surface_edge_runs(soup);
     result.mQuality =
         detail::soup_quality(soup, detail::build_surface_edges_from_runs(soup, edge_runs));
     if (rOptions.mDistance.mWatertightCheck == SdfWatertightCheck::Error &&
@@ -987,6 +1004,17 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
         log::warn(
             "remesh_volume: the surface is not watertight; signs may be unreliable "
             "near the defect");
+
+    // A shell inside the solid that faces outwards bounds nothing, but the nearest
+    // triangle would be its own up to half way to the outer shell, and leave a gap.
+    const std::size_t num_dropped = rvol_drop_buried_shells(soup);
+    if (num_dropped > 0) {
+        edge_runs = detail::surface_edge_runs(soup);
+        result.mWarnings.push_back(std::to_string(num_dropped) +
+                                   " triangles of the surface lie inside the solid and bound "
+                                   "nothing: they are left out");
+        log::warn("{}{}", kRvolPrefix, result.mWarnings.back());
+    }
 
     const detail::DistanceQuery query =
         detail::build_distance_query_from_runs(soup, rOptions.mDistance, edge_runs);

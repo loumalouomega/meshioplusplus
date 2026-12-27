@@ -18,7 +18,7 @@ Both CLIs expose it as a verb:
 
 ```bash
 meshioplusplus remesh-volume part.vtu out.vtu --cell-size 0.5
-meshioplusplus remesh-volume part.vtu out.vtu --resolution 64,64,64 --method stuffing
+meshioplusplus remesh-volume part.vtu out.vtu --resolution 64,64,64 --method cut
 ```
 
 ## Why a lattice, not Delaunay / CVD / ODT remeshing
@@ -33,9 +33,9 @@ Implemented from the **published description only** of Labelle & Shewchuk, "Isos
 
 ## The two methods
 
-`method="cut"` (the default) is what this operation has always done, bit for bit. `method="stuffing"` is Labelle and Shewchuk's construction, stencils included. Prefer it for a new model: `cut` can leave non-manifold edges on the boundary and moves it off the surface. It is opt-in so that existing calls keep their mesh.
+`method="stuffing"` (the default since v24.0.0) is Labelle and Shewchuk's construction, stencils included. `method="cut"` is what this operation did up to then, bit for bit: it can leave non-manifold edges on the boundary and moves it off the surface. Ask for it by name to keep an existing mesh, or to use `warp_fraction`.
 
-| | `stuffing` | `cut` (default) |
+| | `stuffing` (default) | `cut` |
 | --- | --- | --- |
 | lattice tetrahedra | the BCC ones, 60° and 90° | 12 per cell, 45°, 60°, 90° and 120° |
 | boundary | closed and manifold; every vertex on the input surface | hole-free, but some edges non-manifold when `warp_fraction > 0` |
@@ -47,7 +47,7 @@ Implemented from the **published description only** of Labelle & Shewchuk, "Isos
 The steps of `stuffing`; `cut` differs in the lattice and in steps 3 and 4, as the table above says.
 
 1. **Lattice.** A body-centered cubic lattice — two interleaved simple cubic lattices, the second offset by half a cell on every axis — over the (padded) bounding box, sized with the vocabulary [`compute_sdf`](/sdf) uses (`resolution` / `cell_size` / `bounds` / `padding` / `padding_relative`). A per-axis `resolution` that would resolve to non-cubic cells is refused by name.
-2. **Sign.** Every lattice vertex is inside, outside or on the surface, by its signed distance. The default sign comes from the nearest triangle, so a shell inside another one must face inwards, which makes it a cavity. One that faces outwards leaves an empty gap between the two, half way to the outer shell; [`tetrahedralize`](/tetrahedralize) meshes such regions together.
+2. **Sign.** Every lattice vertex is inside, outside or on the surface, by its signed distance. The default sign comes from the nearest triangle, so a shell inside another one must face inwards, which makes it a cavity. One that faces outwards has the solid on both sides and bounds nothing: it is left out, with a warning, and the volume is that of the outer shell. [`tetrahedralize`](/tetrahedralize) meshes such regions apart and together.
 3. **Warp.** A cut point nearer a vertex than a fixed fraction of its edge (0.24799 on a long edge, 0.40173 on a short one) draws the vertex onto the surface. The vertex is then *on* the surface, so its edges are no longer cut. This is the step `cut` gets wrong: it moves the vertex but keeps its inside or outside label, then cuts the edge again at the moved position, and two different faces can land on the same edge.
 4. **Fill.** Each tetrahedron is filled by the stencil of its counts of inside, on-surface and outside vertices, the diagonals of quadrilateral faces chosen by the parity rule so that neighbours agree. The stencils are the ones [`octree_mesh`](/octree_mesh) uses. A tetrahedron with all four vertices on the surface keeps no lattice shape; one whose angles miss the bound is left out.
 

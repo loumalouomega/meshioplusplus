@@ -108,7 +108,7 @@ See [Formats](/formats) for the current table and each format page for what it c
 
 ### Making a polyhedral mesh
 
-[`tet_to_poly`](/tet_poly) turns a tetrahedral mesh into its median dual, one polyhedron per vertex, the tet-to-poly conversion CFD meshers perform; [`agglomerate`](/agglomerate) merges groups of cells into larger polyhedra and [`subdivide`](/subdivide) splits each cell into one polyhedron per face. [`poly_to_tet`](/tet_poly) goes back to tetrahedra.
+[`tet_to_poly`](/tet_poly) turns a tetrahedral mesh into its median or Voronoi dual, one polyhedron per vertex, the tet-to-poly conversion CFD meshers perform; [`agglomerate`](/agglomerate) merges groups of cells into larger polyhedra and [`subdivide`](/subdivide) splits each cell into one polyhedron per face. [`poly_to_tet`](/tet_poly) goes back to tetrahedra.
 
 ### Why `quality` reports so little
 

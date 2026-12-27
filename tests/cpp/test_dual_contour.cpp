@@ -458,9 +458,9 @@ TEST(IsosurfaceDual, SmoothSurfacesAreClosedWellShapedAndOutward) {
             ASSERT_EQ(s.PointData(name).As<double>()[i], 0.0);
         const double under = dc_share_under(p, t, 20.0);
         RecordProperty("under20_" + name, std::to_string(under));
+        EXPECT_EQ(find_intersections(s).mNumPairs, 0) << name;
         if (name != "cube") {
             EXPECT_LT(under, 0.05) << name;
-            EXPECT_EQ(find_intersections(s).mNumPairs, 0) << name;
         }
     }
 }
@@ -528,6 +528,139 @@ TEST(IsosurfaceDual, AGivenGradientSharpensTheCreases) {
     RecordProperty("given", std::to_string(given));
     RecordProperty("fitted", std::to_string(fitted));
     EXPECT_LT(given, fitted);
+}
+
+// Both ends of a cut edge say which plane its crossing lies on, so the turned
+// cube comes out as it is: the linear crossing missed it by up to 0.017.
+TEST(IsosurfaceDual, TheGradientPlacesTheCrossingsAtACrease) {
+    Mesh grid = dc_grid({49, 49, 49}, {-1, -1, -1}, 1.0 / 24.0);
+    dc_add(grid, "cube", dc_cube);
+    dc_add(grid, "sphere", dc_sphere);
+    const auto points = dc_points(grid);
+    NDArray n(DType::Float64, {points.size(), std::size_t{3}});
+    NDArray r(DType::Float64, {points.size(), std::size_t{3}});
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const Vec3 g = dc_cube_normal(points[i]);
+        std::copy(g.begin(), g.end(), n.As<double>() + 3 * i);
+        const Vec3 h = detail::vec3_normalize(points[i]);
+        std::copy(h.begin(), h.end(), r.As<double>() + 3 * i);
+    }
+    grid.AddPointData("n", std::move(n));
+    grid.AddPointData("r", std::move(r));
+    const auto worst = [&](const char* pName, const char* pGradient, const auto& rField) {
+        IsosurfaceOptions o;
+        o.mArrayName = pName;
+        o.mIsovalues = {0.0};
+        IsosurfaceReport report;
+        const Mesh s = isosurface(grid, o, IsosurfaceMethod::Dual, pGradient, report);
+        EXPECT_EQ(dc_defect(dc_faces(s)), "") << pName;
+        EXPECT_EQ(find_intersections(s).mNumPairs, 0) << pName;
+        EXPECT_EQ(report.mNumCrossingFaces, 0) << pName;
+        double far = 0.0;
+        for (const Vec3& p : dc_points(s))
+            far = std::max(far, std::fabs(rField(p)));
+        return far;
+    };
+    const double cube = worst("cube", "n", dc_cube);
+    RecordProperty("cube", std::to_string(cube));
+    EXPECT_LT(cube, 1e-3);
+    // A field that is smooth keeps its linear crossings.
+    EXPECT_LT(worst("sphere", "r", dc_sphere), 9e-4);
+}
+
+// A crease that zigzags between cells has vertices next to each other in the
+// wrong order: they stay on it. Drawn back to the mean of their crossings at
+// once, they left it on 11 of these 12 cubes; on the 3 left the grid misses the
+// tip of a corner.
+TEST(IsosurfaceDual, VerticesOfAFoldedCreaseStayOnIt) {
+    std::mt19937_64 g(5);
+    const auto pick = [&] { return static_cast<double>(g() % 20001) / 10000.0 - 1.0; };
+    int off = 0;
+    constexpr int trials = 12;
+    for (int trial = 0; trial < trials; ++trial) {
+        std::array<Vec3, 3> axes{};
+        std::array<double, 6> r{};
+        for (double& x : r)
+            x = pick();
+        axes[0] = detail::vec3_normalize({r[0], r[1], r[2]});
+        axes[1] = detail::vec3_normalize(detail::vec3_cross({r[3], r[4], r[5]}, axes[0]));
+        axes[2] = detail::vec3_cross(axes[0], axes[1]);
+        const auto cube = [&](const Vec3& rX, Vec3& rN) {
+            double m = -1.0;
+            for (const Vec3& a : axes)
+                if (const double s = detail::vec3_dot(a, rX); std::fabs(s) > m) {
+                    m = std::fabs(s);
+                    rN = detail::vec3_scale(a, s < 0.0 ? -1.0 : 1.0);
+                }
+            return m - 0.5;
+        };
+        Mesh grid = dc_grid({33, 33, 33}, {-1, -1, -1}, 1.0 / 16.0);
+        const auto points = dc_points(grid);
+        NDArray f(DType::Float64, {points.size()});
+        NDArray n(DType::Float64, {points.size(), std::size_t{3}});
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            Vec3 normal{};
+            f.As<double>()[i] = cube(points[i], normal);
+            std::copy(normal.begin(), normal.end(), n.As<double>() + 3 * i);
+        }
+        grid.AddPointData("f", std::move(f));
+        grid.AddPointData("n", std::move(n));
+        IsosurfaceOptions o;
+        o.mArrayName = "f";
+        o.mIsovalues = {0.0};
+        IsosurfaceReport report;
+        const Mesh s = isosurface(grid, o, IsosurfaceMethod::Dual, "n", report);
+        EXPECT_EQ(dc_defect(dc_faces(s)), "") << trial;
+        EXPECT_EQ(find_intersections(s).mNumPairs, 0) << trial;
+        double far = 0.0;
+        for (const Vec3& p : dc_points(s)) {
+            Vec3 normal{};
+            far = std::max(far, std::fabs(cube(p, normal)));
+        }
+        off += far > 1e-9 ? 1 : 0;
+    }
+    RecordProperty("off", std::to_string(off));
+    EXPECT_LE(off, 3);
+}
+
+// Needles thinner than a cell fold the faces around them; the vertices go back
+// toward their crossings until no face passes through another.
+TEST(IsosurfaceDual, FacesThatCrossArePulledApart) {
+    std::mt19937_64 g(11);
+    std::int64_t pulled = 0, before = 0;
+    for (int trial = 0; trial < 40; ++trial) {
+        Mesh grid = dc_grid({9, 9, 9}, {-1, -1, -1}, 0.25);
+        const auto points = dc_points(grid);
+        NDArray f(DType::Float64, {points.size()});
+        NDArray n(DType::Float64, {points.size(), std::size_t{3}});
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            const bool inner = std::fabs(points[i][0]) < 0.9 && std::fabs(points[i][1]) < 0.9 &&
+                               std::fabs(points[i][2]) < 0.9;
+            f.As<double>()[i] = inner ? static_cast<double>(g() % 100) / 50.0 - 0.7 : 1.0;
+            for (std::size_t k = 0; k < 3; ++k)
+                n.As<double>()[3 * i + k] = static_cast<double>(g() % 200) / 100.0 - 1.0;
+        }
+        std::vector<double> v(f.As<double>(), f.As<double>() + points.size());
+        std::vector<Vec3> normals(points.size());
+        for (std::size_t i = 0; i < points.size(); ++i)
+            for (std::size_t k = 0; k < 3; ++k)
+                normals[i][k] = n.As<double>()[3 * i + k];
+        grid.AddPointData("f", std::move(f));
+        grid.AddPointData("n", std::move(n));
+        IsosurfaceOptions o;
+        o.mArrayName = "f";
+        o.mIsovalues = {0.0};
+        IsosurfaceReport report;
+        const Mesh s = isosurface(grid, o, IsosurfaceMethod::Dual, "n", report);
+        EXPECT_EQ(dc_defect(dc_faces(s)), "") << trial;
+        const FindIntersectionsResult found = find_intersections(s);
+        EXPECT_EQ(found.mNumPairs == 0, report.mNumCrossingFaces == 0) << trial;
+        pulled += report.mNumVerticesPulled;
+        before += found.mNumPairs;
+    }
+    RecordProperty("pulled", std::to_string(pulled));
+    RecordProperty("left", std::to_string(before));
+    EXPECT_GT(pulled, 0);
 }
 
 TEST(IsosurfaceDual, OpensOnlyAtTheBoundary) {

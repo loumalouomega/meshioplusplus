@@ -45,6 +45,7 @@
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/ndarray.hpp"
 #include "meshioplusplus/operations/octree.hpp"
+#include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/region.hpp"
 
 namespace meshioplusplus {
@@ -590,6 +591,9 @@ struct OctmhFitInput {
     const FeatureGraph* pGraph;                                // null: no feature snap
     const OctmhShells* pShells = nullptr;                      // cleaving: the shells
     const std::vector<OctmhInterface>* pInterfaces = nullptr;  // cleaving: the interfaces
+    // The last repair: release feature nodes, and insert sheets, below a fifth.
+    bool mLast = false;
+    const std::vector<std::int32_t>* pMaterial = nullptr;  // per hexahedron (cleaving)
 };
 
 // A fitted mesh's positions, features and quality.
@@ -604,6 +608,10 @@ struct OctmhFit {
     std::int64_t mReleased = 0;      // feature nodes released to untangle
     std::int64_t mShortChains = 0;   // chains shorter than a cell, not snapped
     std::int64_t mShortCorners = 0;  // corners only such chains end at
+    // With sheets, the hexahedra after them, and per hexahedron added the one of
+    // the grid whose data it takes.
+    std::vector<std::array<std::int64_t, 8>> mHexes;
+    std::vector<std::int64_t> mAddedOn;
 };
 
 // Where the line through @p rX along the unit @p rDir first meets the skin
@@ -736,6 +744,196 @@ Vec3 octmh_tether(const std::vector<Vec3>& rSkin, const std::vector<std::int64_t
 // within `kOctmhTether` sizes of their chain or corner) and the mesh is
 // untangled again for a fifth of the sweeps.
 constexpr double kOctmhRepairBelow = 0.05;
+
+// Insert a closed sheet around the hexahedra that no fit brings to a fifth: a
+// corner is flat where the grid gives its node too few free neighbours, and a
+// sheet around the cells there adds some, without touching the boundary's faces.
+// Each poor hexahedron (the poorest first) tries the sheets around itself, its
+// face neighbours, the hexahedra around each of its nodes and those around all
+// of them; each is untangled on the hexahedra within two rings, and the one with
+// the highest least corner there is kept when that beats what was there. A
+// sheet stays in one material (@p pMaterial), so interfaces keep their faces.
+void octmh_sheets(OctmhFit& rFit, std::vector<HexNodeMode>& rMode, const HexProjector& rProject,
+                  std::int64_t Iterations, const std::vector<std::int32_t>* pMaterial) {
+    // Sheets are for a few poor hexahedra; a grid with many is the wrong grid.
+    constexpr std::ptrdiff_t most = 32;
+    HexMesh mesh;
+    mesh.mPoints = std::move(rFit.mPoints);
+    mesh.mHexes = std::move(rFit.mHexes);
+    const auto grid = static_cast<std::int64_t>(mesh.mHexes.size());
+    std::vector<std::vector<std::int64_t>> around(mesh.mPoints.size());
+    for (std::size_t h = 0; h < mesh.mHexes.size(); ++h)
+        for (std::int64_t v : mesh.mHexes[h])
+            around[static_cast<std::size_t>(v)].push_back(static_cast<std::int64_t>(h));
+    std::vector<double> quality(mesh.mHexes.size());
+    std::vector<std::uint8_t> tried(mesh.mHexes.size(), 0);
+    for (std::size_t h = 0; h < quality.size(); ++h)
+        quality[h] = hex_min_scaled_jacobian(mesh.mPoints, mesh.mHexes[h]);
+    const auto poor = std::count_if(quality.begin(), quality.end(),
+                                    [](double Q) { return Q < kOctmhFallbackBelow; });
+    for (std::ptrdiff_t round = 0; poor <= most && round < most; ++round) {
+        std::int64_t worst = -1;
+        for (std::size_t h = 0; h < quality.size(); ++h)
+            if (!tried[h] && quality[h] < kOctmhFallbackBelow &&
+                (worst < 0 || quality[h] < quality[static_cast<std::size_t>(worst)]))
+                worst = static_cast<std::int64_t>(h);
+        if (worst < 0)
+            break;
+        tried[static_cast<std::size_t>(worst)] = 1;
+        // The hexahedra around it: itself, then ring by ring.
+        std::vector<std::int64_t> region{worst};
+        std::size_t rings[3] = {1, 0, 0};
+        const auto grow = [&](std::vector<std::int64_t>& rSet) {
+            std::vector<std::int64_t> more;
+            for (std::int64_t h : rSet)
+                for (std::int64_t v : mesh.mHexes[static_cast<std::size_t>(h)])
+                    for (std::int64_t g : around[static_cast<std::size_t>(v)])
+                        if (std::find(rSet.begin(), rSet.end(), g) == rSet.end())
+                            more.push_back(g);
+            std::sort(more.begin(), more.end());
+            more.erase(std::unique(more.begin(), more.end()), more.end());
+            rSet.insert(rSet.end(), more.begin(), more.end());
+        };
+        grow(region);
+        rings[1] = region.size();
+        grow(region);
+        rings[2] = region.size();
+        grow(region);
+        // The region as a mesh of its own, on local numbers.
+        std::vector<std::int64_t> nodes;
+        for (std::int64_t h : region)
+            for (std::int64_t v : mesh.mHexes[static_cast<std::size_t>(h)])
+                nodes.push_back(v);
+        std::sort(nodes.begin(), nodes.end());
+        nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
+        HexMesh local;
+        for (std::int64_t v : nodes)
+            local.mPoints.push_back(mesh.mPoints[static_cast<std::size_t>(v)]);
+        double before = 1.0;
+        for (std::int64_t h : region) {
+            std::array<std::int64_t, 8> hex{};
+            for (std::size_t c = 0; c < 8; ++c)
+                hex[c] = std::lower_bound(nodes.begin(), nodes.end(),
+                                          mesh.mHexes[static_cast<std::size_t>(h)][c]) -
+                         nodes.begin();
+            local.mHexes.push_back(hex);
+            before = std::min(before, quality[static_cast<std::size_t>(h)]);
+        }
+        std::vector<HexNodeMode> mode(nodes.size());
+        for (std::size_t n = 0; n < nodes.size(); ++n) {
+            const auto v = static_cast<std::size_t>(nodes[n]);
+            mode[n] = rMode[v];
+            for (std::int64_t h : around[v])
+                if (std::find(region.begin(),
+                              region.begin() + static_cast<std::ptrdiff_t>(rings[2]),
+                              h) == region.begin() + static_cast<std::ptrdiff_t>(rings[2]))
+                    mode[n] = HexNodeMode::Fixed;
+        }
+        // The sets to put a sheet around, in the poor hexahedron's material.
+        const auto material = [&](std::int64_t H) {
+            if (pMaterial == nullptr)
+                return std::int32_t{0};
+            return (*pMaterial)[static_cast<std::size_t>(
+                H < grid ? H : rFit.mAddedOn[static_cast<std::size_t>(H - grid)])];
+        };
+        std::vector<std::uint8_t> allowed(region.size(), 0);
+        for (std::size_t h = 0; h < rings[2]; ++h)
+            allowed[h] = material(region[h]) == material(worst);
+        const std::vector<double> score(region.size(), 0.0);
+        std::vector<std::vector<std::uint8_t>> sets;
+        const auto add_set = [&](const auto& rTake) {
+            std::vector<std::uint8_t> in(region.size(), 0);
+            for (std::size_t h = 0; h < rings[1]; ++h)
+                in[h] = allowed[h] != 0 && rTake(local.mHexes[h]) ? 1 : 0;
+            hex_make_manifold(local, in, score, &allowed);
+            hex_shrink_manifold(local, in, score);
+            if (in[0] != 0 && std::find(sets.begin(), sets.end(), in) == sets.end())
+                sets.push_back(std::move(in));
+        };
+        const std::array<std::int64_t, 8> self = local.mHexes[0];
+        const auto shared = [&](const std::array<std::int64_t, 8>& rHex) {
+            return std::count_if(rHex.begin(), rHex.end(), [&](std::int64_t V) {
+                return std::find(self.begin(), self.end(), V) != self.end();
+            });
+        };
+        for (const std::ptrdiff_t least : {8, 4, 2, 1})
+            add_set([&](const auto& rHex) { return shared(rHex) >= least; });
+        for (const std::int64_t v : self)
+            add_set([&](const auto& rHex) {
+                return std::find(rHex.begin(), rHex.end(), v) != rHex.end();
+            });
+        HexUntangleOptions uo;
+        uo.mIterations = Iterations;
+        uo.mRobust = true;
+        const HexProjector project = [&](std::size_t Node, const Vec3& rP) {
+            return rProject(static_cast<std::size_t>(nodes[Node]), rP);
+        };
+        if (sets.empty())
+            continue;
+        std::vector<HexMesh> made(sets.size());
+        std::vector<std::vector<std::int64_t>> on(sets.size());
+        std::vector<double> least(sets.size(), -1.0);
+        parallel_for(
+            sets.size(),
+            [&](std::size_t s) {
+                made[s] = local;
+                on[s] = hex_insert_sheet(made[s], sets[s], 0.3);
+                std::vector<HexNodeMode> m = mode;
+                m.resize(made[s].mPoints.size(), HexNodeMode::Free);
+                hex_untangle(made[s].mPoints, made[s].mHexes, m, project, uo);
+                least[s] = 1.0;
+                for (const auto& hex : made[s].mHexes)
+                    least[s] = std::min(least[s], hex_min_scaled_jacobian(made[s].mPoints, hex));
+            },
+            1);
+        const auto best =
+            static_cast<std::size_t>(std::max_element(least.begin(), least.end()) - least.begin());
+        log::debug("{}sheet around hexahedron {}: smallest corner {} from {} (set {} of {})",
+                   kOctreeMeshPrefix, worst, least[best], before, best, sets.size());
+        if (!(least[best] > before + 1e-6))
+            continue;
+        // Back to the mesh's numbers.
+        const HexMesh& made_best = made[best];
+        for (std::size_t n = nodes.size(); n < made_best.mPoints.size(); ++n) {
+            nodes.push_back(static_cast<std::int64_t>(mesh.mPoints.size()));
+            mesh.mPoints.push_back(made_best.mPoints[n]);
+            rMode.push_back(HexNodeMode::Free);
+        }
+        for (std::size_t n = 0; n < nodes.size(); ++n)
+            mesh.mPoints[static_cast<std::size_t>(nodes[n])] = made_best.mPoints[n];
+        for (const auto a : on[best]) {
+            const std::int64_t from = region[static_cast<std::size_t>(a)];
+            rFit.mAddedOn.push_back(
+                from < grid ? from : rFit.mAddedOn[static_cast<std::size_t>(from - grid)]);
+            region.push_back(static_cast<std::int64_t>(mesh.mHexes.size()));
+            mesh.mHexes.emplace_back();
+        }
+        for (std::size_t h = 0; h < region.size(); ++h)
+            for (std::size_t c = 0; c < 8; ++c)
+                mesh.mHexes[static_cast<std::size_t>(region[h])][c] =
+                    nodes[static_cast<std::size_t>(made_best.mHexes[h][c])];
+        around.resize(mesh.mPoints.size());
+        std::sort(region.begin(), region.end());
+        for (const std::int64_t v : nodes) {
+            std::vector<std::int64_t>& r_at = around[static_cast<std::size_t>(v)];
+            std::erase_if(r_at, [&](std::int64_t H) {
+                return std::binary_search(region.begin(), region.end(), H);
+            });
+        }
+        quality.resize(mesh.mHexes.size());
+        tried.resize(mesh.mHexes.size(), 0);
+        for (const std::int64_t h : region) {
+            const auto& hex = mesh.mHexes[static_cast<std::size_t>(h)];
+            for (const std::int64_t v : hex)
+                around[static_cast<std::size_t>(v)].push_back(h);
+            quality[static_cast<std::size_t>(h)] = hex_min_scaled_jacobian(mesh.mPoints, hex);
+        }
+    }
+    rFit.mFeature.resize(mesh.mPoints.size(), 0);
+    rFit.mWorst = *std::min_element(quality.begin(), quality.end());
+    rFit.mPoints = std::move(mesh.mPoints);
+    rFit.mHexes = std::move(mesh.mHexes);
+}
 
 // Place the boundary on the skin, snap the features and untangle.
 OctmhFit octmh_fit(const OctmhFitInput& rIn, OctmhPlacement Placement) {
@@ -1009,14 +1207,15 @@ OctmhFit octmh_fit(const OctmhFitInput& rIn, OctmhPlacement Placement) {
     out.mMoves = ur.mMoves;
     for (const auto& hex : rIn.rMesh.mHexes)
         out.mWorst = std::min(out.mWorst, hex_min_scaled_jacobian(pts, hex));
+    const double release = rIn.mLast ? kOctmhFallbackBelow : kOctmhRepairBelow;
     // The repair: a feature node pinned where the boundary cannot follow its
     // feature (a crease shorter or tighter than a cell, as a scan has) can
     // hold a corner flat or inverted. Release the feature nodes of the poorest
     // hexahedra, tethered to their feature, and untangle again.
-    if (robust && !jobs.empty() && ro.mUntangleIterations >= 5 && out.mWorst < kOctmhRepairBelow) {
+    if (robust && !jobs.empty() && ro.mUntangleIterations >= 5 && out.mWorst < release) {
         std::vector<std::size_t> freeing;
         for (const auto& hex : rIn.rMesh.mHexes)
-            if (hex_min_scaled_jacobian(pts, hex) < kOctmhRepairBelow)
+            if (hex_min_scaled_jacobian(pts, hex) < release)
                 for (std::int64_t n : hex)
                     if (out.mFeature[static_cast<std::size_t>(n)])
                         freeing.push_back(static_cast<std::size_t>(n));
@@ -1041,6 +1240,10 @@ OctmhFit octmh_fit(const OctmhFitInput& rIn, OctmhPlacement Placement) {
             log::debug("{}repair: {} feature nodes released, smallest corner {}", kOctreeMeshPrefix,
                        freeing.size(), out.mWorst);
         }
+    }
+    if (rIn.mLast && out.mWorst < kOctmhFallbackBelow) {
+        out.mHexes = rIn.rMesh.mHexes;
+        octmh_sheets(out, mode, project, uo.mIterations, rIn.pMaterial);
     }
     log::debug("{}{} fit: smallest corner scaled Jacobian {} after {} sweeps", kOctreeMeshPrefix,
                robust ? "robust" : "body-fitted", out.mWorst, ur.mSweeps);
@@ -1146,9 +1349,11 @@ void octmh_bad_corners(const std::vector<Vec3>& rPoints,
 // One mesh of the hexahedral output, on the octree of @p rS or a uniform grid
 // shifted by @p rShift half cells. @return its smallest corner scaled
 // Jacobian; the @p First compares the robust fit with the body-fitted one.
-// @p rBad gets the corners of every hexahedron below a fifth.
+// @p rBad gets the corners of every hexahedron below a fifth. @p Last also
+// releases the feature nodes and inserts sheets around those hexahedra.
 double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMeshResult& rR,
-                     const std::array<int, 3>& rShift, bool First, std::vector<Vec3>& rBad) {
+                     const std::array<int, 3>& rShift, bool First, std::vector<Vec3>& rBad,
+                     bool Last = false) {
     rBad.clear();
     octree_mesh_report_tree(rS.mOctree.mTree, rR);
     HexMesh hm;
@@ -1251,7 +1456,7 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
             }
         }
     }
-    const HexBoundary boundary = rO.mPillow ? hex_boundary(hm) : grid_boundary;
+    HexBoundary boundary = rO.mPillow ? hex_boundary(hm) : grid_boundary;
     // The features of shell @p Shell (0: every feature).
     auto features_of = [&](std::int32_t Shell) -> std::optional<FeatureGraph> {
         if (!rO.mPreserveFeatures || rS.mFeatures.empty())
@@ -1324,7 +1529,9 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
                            boundary.mQuads,
                            graph ? &*graph : nullptr,
                            levels > 1 ? &shells : nullptr,
-                           levels > 1 ? &interfaces : nullptr};
+                           levels > 1 ? &interfaces : nullptr,
+                           Last,
+                           material.empty() ? nullptr : &material};
     const char* p_env = std::getenv("MESHIOPLUSPLUS_OCTREE_MESH_HEX_FIT");
     const std::string forced = p_env != nullptr ? std::string(p_env) : std::string();
     OctmhFit fit;
@@ -1353,6 +1560,17 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
         }
     }
     hm.mPoints = std::move(fit.mPoints);
+    if (!fit.mAddedOn.empty()) {
+        hm.mHexes = std::move(fit.mHexes);
+        for (const std::int64_t h : fit.mAddedOn) {
+            const auto on = static_cast<std::size_t>(h);
+            cell_level.push_back(std::int64_t{cell_level[on]});
+            is_pillow.push_back(1);
+            if (!material.empty())
+                material.push_back(std::int32_t{material[on]});
+        }
+        boundary = hex_boundary(hm);
+    }
     const std::vector<std::uint8_t>& feature = fit.mFeature;
     const bool any_features =
         graph || std::any_of(interfaces.begin(), interfaces.end(),
@@ -1521,6 +1739,19 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
     return worst;
 }
 
+// Rebuild the octree on a frame moved down by half a finest cell along the axes
+// of @p rShift, with a root cell more along them so that it covers the same box.
+void octmh_shift(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, const OctreeFrame& rFrame,
+                 const std::array<int, 3>& rShift, std::int32_t SurfaceLevel) {
+    rS.mFrame = rFrame;
+    for (std::size_t k = 0; k < 3; ++k)
+        if (rShift[k] != 0) {
+            rS.mFrame.mOrigin[k] -= 0.5 * rFrame.mMinSize;
+            ++rS.mFrame.mRoots[k];
+        }
+    octree_mesh_build_tree(rS, rO, SurfaceLevel);
+}
+
 // Split the leaves that hold a point of @p rBad, and their neighbours; the
 // tree gets one more level when the finest of them asks for it.
 // @return false when the tree cannot take it (`max_cells`, the key range).
@@ -1615,16 +1846,30 @@ OctreeMeshResult octmh_unmeshed(const OctreeMeshResult& rR) {
 // Mesh, and mesh again while a hexahedron stays below a fifth: a bad corner
 // that no fit repairs is held by the connectivity, which only another grid
 // changes. A uniform grid is shifted by half a cell, along z, y, x, then two
-// axes and all three; a graded one is refined around the bad hexahedra. The
-// first mesh that reaches a fifth is kept, or else the best, the earlier on a
-// tie. @return the attempts after the first.
+// axes and all three; a graded one is refined around the bad hexahedra, but
+// with nested shells it is shifted first: where a shell lies on a lattice plane,
+// or its corner cells reach the next one's, the cells inside it are a ragged set
+// that no refinement near them mends. The first mesh that reaches a fifth is
+// kept, or else the best, the earlier on a tie; where none does, the last repair
+// (`octmh_attempt`) runs on the first grid and then on the best.
+// @return the attempts after the first, without those of the last repair.
 std::int64_t octmh_retry(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
                          const OctreeMeshResult& rBefore, OctreeMeshResult& rR,
                          std::vector<Vec3>& rBad) {
     constexpr std::array<std::array<int, 3>, 7> shifts{
         {{0, 0, 1}, {0, 1, 0}, {1, 0, 0}, {0, 1, 1}, {1, 0, 1}, {1, 1, 0}, {1, 1, 1}}};
     const bool graded = rO.mHexGrading == OctreeMeshHexGrading::Graded;
+    // A grid of an attempt, to come back to.
+    struct Grid {
+        OctreeFrame mFrame;
+        LinearOctree mTree;
+        std::array<int, 3> mShift{0, 0, 0};
+    };
+    const Grid first{rS.mFrame, rS.mOctree.mTree, {0, 0, 0}};
+    Grid kept = first;
+    std::int64_t kept_at = 0;
     double best = octmh_attempt(rS, rO, rR, {0, 0, 0}, true, rBad);
+    const bool shells = rR.mMesh.HasCellData(kOctreeMeshMaterialName);
     // The test hook that forces a fit asks for that fit of the first grid.
     if (std::getenv("MESHIOPLUSPLUS_OCTREE_MESH_HEX_FIT") != nullptr)
         return 0;
@@ -1632,21 +1877,51 @@ std::int64_t octmh_retry(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
     std::int64_t tried = 0;
     while (best < kOctmhFallbackBelow && tried < rO.mHexRetries &&
            (graded || tried < static_cast<std::int64_t>(shifts.size()))) {
-        if (graded && !octmh_refine(rS, rO, rBad))
+        const bool shift = graded && shells && tried < static_cast<std::int64_t>(shifts.size());
+        if (shift)
+            octmh_shift(rS, rO, first.mFrame, shifts[static_cast<std::size_t>(tried)],
+                        static_cast<std::int32_t>(rBefore.mSurfaceLevel));
+        else if (graded && !octmh_refine(rS, rO, rBad))
             break;
         OctreeMeshResult again = octmh_unmeshed(rBefore);
         again.mMaxLevel = rS.mFrame.mMaxLevel;
         again.mMinSize = rS.mFrame.mMinSize;
-        const double worst = octmh_attempt(
-            rS, rO, again,
-            graded ? std::array<int, 3>{0, 0, 0} : shifts[static_cast<std::size_t>(tried)], false,
-            rBad);
+        again.mOrigin = rS.mFrame.mOrigin;
+        again.mRootCells = rS.mFrame.mRoots;
+        const std::array<int, 3> half =
+            graded ? std::array<int, 3>{0, 0, 0} : shifts[static_cast<std::size_t>(tried)];
+        const double worst = octmh_attempt(rS, rO, again, half, false, rBad);
         ++tried;
         log::debug(
             "{}attempt {}: smallest corner scaled Jacobian {} (best so far {}), {} hexahedra, {} "
             "below a fifth",
             kOctreeMeshPrefix, tried + 1, worst, best, again.mNumInside, rBad.size() / 8);
         // Among meshes with a corner at or below 0, the fewest bad hexahedra.
+        if (best > 0.0 ? worst > best : worst > 0.0 || rBad.size() < fewest) {
+            best = worst;
+            fewest = rBad.size();
+            rR = std::move(again);
+            kept = {rS.mFrame, rS.mOctree.mTree, half};
+            kept_at = tried;
+        }
+    }
+    // Where no grid did: the first one again, then the best, with the feature
+    // nodes of the poor hexahedra released and sheets around what is left.
+    for (const Grid* p_grid : {&first, static_cast<const Grid*>(&kept)}) {
+        if (best >= kOctmhFallbackBelow || rO.mHexRetries == 0)
+            break;
+        if (p_grid == &kept && kept_at == 0)
+            break;
+        rS.mFrame = p_grid->mFrame;
+        rS.mOctree.mTree = p_grid->mTree;
+        OctreeMeshResult again = octmh_unmeshed(rBefore);
+        again.mMaxLevel = rS.mFrame.mMaxLevel;
+        again.mMinSize = rS.mFrame.mMinSize;
+        again.mOrigin = rS.mFrame.mOrigin;
+        again.mRootCells = rS.mFrame.mRoots;
+        const double worst = octmh_attempt(rS, rO, again, p_grid->mShift, false, rBad, true);
+        log::debug("{}last repair: smallest corner scaled Jacobian {} (best so far {})",
+                   kOctreeMeshPrefix, worst, best);
         if (best > 0.0 ? worst > best : worst > 0.0 || rBad.size() < fewest) {
             best = worst;
             fewest = rBad.size();

@@ -49,6 +49,7 @@
 #include "meshioplusplus/operations/tessellate.hpp"
 #include "../detail/dual_contour.hpp"
 #include "../detail/reference_element.hpp"
+#include "meshioplusplus/log.hpp"
 #include "meshioplusplus/parallel.hpp"
 
 namespace meshioplusplus {
@@ -457,21 +458,30 @@ IsoDualInput iso_dual_prepare(const Mesh& rMesh, const std::string& rArray,
 // One contour, laid out as marching_cut lays out a section: triangle and quad
 // blocks, the point data interpolated, the cell data of the parents. Without a
 // face there is no block.
-Mesh iso_dual_cut(const Mesh& rMesh, const IsoDualInput& rIn, double Isovalue, bool RecordParents) {
+Mesh iso_dual_cut(const Mesh& rMesh, const IsoDualInput& rIn, double Isovalue, bool RecordParents,
+                  IsosurfaceReport& rReport) {
     std::vector<double> value(rIn.mField.size());
     parallel_for(value.size(), [&](std::size_t i) { value[i] = rIn.mField[i] - Isovalue; });
     const detail::DualContour contour = detail::dual_contour(rIn.mFaces, value);
-    const std::vector<Vec3> at = detail::dual_contour_at_crossings(contour, value, rIn.mPoints);
-    const std::vector<Vec3> normals =
-        rIn.mGradient.empty()
-            ? detail::dual_contour_gradients(contour, rIn.mFaces, rIn.mPoints, value)
-            : detail::dual_contour_at_crossings(contour, value, rIn.mGradient);
-    std::vector<Vec3> points =
-        detail::dual_contour_place(contour, at, normals, kIsoDualRank,
-                                   [&](std::int64_t Cell, const Vec3& rFrom, const Vec3& rTo) {
-                                       return iso_dual_clamp(rIn, Cell, rFrom, rTo);
-                                   });
-    const detail::DualContourFaces faces = detail::dual_contour_faces(contour, points);
+    detail::DualContourHermite cut;
+    if (rIn.mGradient.empty()) {
+        cut.mAt = detail::dual_contour_at_crossings(contour, value, rIn.mPoints);
+        cut.mNormals = detail::dual_contour_gradients(contour, rIn.mFaces, rIn.mPoints, value);
+    } else {
+        cut = detail::dual_contour_hermite(contour, value, rIn.mPoints, rIn.mGradient);
+    }
+    std::vector<Vec3> creases;
+    std::vector<Vec3> points = detail::dual_contour_place(
+        contour, cut.mAt, cut.mNormals, kIsoDualRank,
+        [&](std::int64_t Cell, const Vec3& rFrom, const Vec3& rTo) {
+            return iso_dual_clamp(rIn, Cell, rFrom, rTo);
+        },
+        !rIn.mGradient.empty(), rIn.mGradient.empty() ? nullptr : &creases);
+    detail::DualContourUncrossed uncrossed;
+    const detail::DualContourFaces faces =
+        detail::dual_contour_uncross(contour, cut.mAt, points, uncrossed, creases);
+    rReport.mNumVerticesPulled += uncrossed.mNumPulled;
+    rReport.mNumCrossingFaces += uncrossed.mNumCrossingFaces;
     // A vertex no polygon uses lies in a boundary cell: not part of the surface.
     std::vector<std::int64_t> id(points.size(), -1);
     for (const auto& f : faces.mFaces)
@@ -620,6 +630,13 @@ Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions) {
 
 Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions, IsosurfaceMethod Method,
                 const std::string& rGradient) {
+    IsosurfaceReport report;
+    return isosurface(rMesh, rOptions, Method, rGradient, report);
+}
+
+Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions, IsosurfaceMethod Method,
+                const std::string& rGradient, IsosurfaceReport& rReport) {
+    rReport = IsosurfaceReport{};
     if (Method == IsosurfaceMethod::Tetra && !rGradient.empty())
         throw std::invalid_argument(
             "meshio++: isosurface: a gradient needs method 'dual'; 'tetra' does not use it");
@@ -679,7 +696,8 @@ Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions, Isosurface
         std::vector<IsoContour> contours;
         Mesh empty_like;
         for (std::size_t k = 0; k < isovalues.size(); ++k) {
-            Mesh section = iso_dual_cut(rMesh, input, isovalues[k], rOptions.mRecordParentIds);
+            Mesh section =
+                iso_dual_cut(rMesh, input, isovalues[k], rOptions.mRecordParentIds, rReport);
             if (section.NumCellBlocks() != 0)
                 contours.push_back(
                     IsoContour{std::move(section), isovalues[k], static_cast<std::int64_t>(k)});
@@ -687,6 +705,11 @@ Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions, Isosurface
                 empty_like = std::move(section);
         }
         detail::warn_regions_dropped(rMesh, "isosurface");
+        if (rReport.mNumCrossingFaces != 0)
+            log::warn(
+                "meshio++: isosurface: {} faces still pass through others; a finer mesh resolves "
+                "them",
+                rReport.mNumCrossingFaces);
         if (contours.empty())
             return empty_like;
         const NDArray& a = rMesh.PointData(rOptions.mArrayName);

@@ -2602,7 +2602,7 @@ def tool_isosurface(
 ):
     """Contour a point_data scalar at one or more isovalues."""
     mesh = _load(input_path, input_format)
-    out = isosurface(
+    out, report = isosurface(
         mesh,
         array,
         isovalues,
@@ -2610,8 +2610,9 @@ def tool_isosurface(
         record_parent_ids=record_parent_ids,
         method=method,
         gradient=gradient,
+        return_report=True,
     )
-    return _result(_store(out, output_path, output_format), out)
+    return _result(_store(out, output_path, output_format), out, **report)
 
 
 def tool_grid(
@@ -6455,8 +6456,10 @@ def tool_tet_to_poly(
     feature_angle=1.0,
     point_data_to_cell_data=False,
     record_vertex_ids=False,
+    dual="median",
+    collapse_edges=0.0,
 ):
-    """Convert a tetrahedral mesh into its polyhedral (median) dual."""
+    """Convert a tetrahedral mesh into its polyhedral (median or Voronoi) dual."""
     mesh = _load(input_path, input_format)
     out, report = tet_to_poly(
         mesh,
@@ -6464,6 +6467,8 @@ def tool_tet_to_poly(
         point_data_to_cell_data=point_data_to_cell_data,
         record_vertex_ids=record_vertex_ids,
         return_report=True,
+        dual=dual,
+        collapse_edges=collapse_edges,
     )
     return _result(
         _store(out, output_path, output_format),
@@ -6471,6 +6476,10 @@ def tool_tet_to_poly(
         num_new_points=report["num_new_points"],
         num_boundary_faces=report["num_boundary_faces"],
         num_split_vertices=report["num_split_vertices"],
+        num_parts=report["num_parts"],
+        num_non_convex=report["num_non_convex"],
+        num_collapsed_edges=report["num_collapsed_edges"],
+        max_tilt_deg=report["max_tilt_deg"],
     )
 
 
@@ -6864,7 +6873,7 @@ def tool_remesh_volume(
     max_tets=20000000,
     warp_fraction=0.35,
     watertight_check="warn",
-    method="cut",
+    method="stuffing",
 ):
     """Retetrahedralize a volume mesh (or closed surface) at a chosen
     resolution by isosurface stuffing -- the volumetric sibling of `remesh`.
@@ -6923,6 +6932,7 @@ def tool_adapt_surface(
     split=True,
     swap=True,
     smooth=True,
+    avoid_intersections=False,
 ):
     """Remesh a surface to a graded size field (collapse, split, swap, smooth)
     while staying within hausd of it, keeping corners, ridges, materials,
@@ -7418,6 +7428,7 @@ def tool_tetrahedralize(
     face_array="cad:face",
     post_optimize=False,
     strict_boundary=False,
+    resolve_intersections=False,
 ):
     """Fill a closed triangle surface with tetrahedra: its triangles kept
     (Netgen, or the built-in native backend, which splits a triangle where it
@@ -7425,14 +7436,17 @@ def tool_tetrahedralize(
     Netgen when built in). Returns num_tetrahedra, num_points, num_new_points,
     num_regions, num_boundary_triangles, boundary_preserved,
     hausdorff_to_surface, min_dihedral_deg, max_dihedral_deg, volume,
-    backend, num_boundary_points_added, boundary_subdivided and warnings alongside the mesh summary, netgen_available
+    backend, num_boundary_points_added, boundary_subdivided, surface_changed,
+    num_intersections_resolved, surface_deviation, num_flat_tetrahedra,
+    num_forced_flat_tetrahedra and warnings alongside the mesh summary, netgen_available
     (whether the Netgen backend is installed: the meshioplusplus-netgen
     package) and backends_available (every name backend takes besides auto:
     native, octree, netgen, and the installed tetgen and gmsh programs, run as
     separate processes with the surface kept, and ftetwild, the installed
     fTetWild program, which fits the boundary within its envelope).
     post_optimize runs optimize_volume on each region afterwards, the boundary
-    and the points kept."""
+    and the points kept. resolve_intersections mends a surface that crosses
+    itself first, rather than refuse it."""
     mesh = _load(input_path, input_format)
     out, report = tetrahedralize(
         mesh,
@@ -7445,6 +7459,7 @@ def tool_tetrahedralize(
         face_array=face_array,
         post_optimize=post_optimize,
         strict_boundary=strict_boundary,
+        resolve_intersections=resolve_intersections,
         return_report=True,
     )
     return _result(

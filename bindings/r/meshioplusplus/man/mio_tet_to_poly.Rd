@@ -9,7 +9,9 @@ mio_tet_to_poly(
   mesh,
   feature_angle = 1,
   point_data_to_cell_data = FALSE,
-  record_vertex_ids = FALSE
+  record_vertex_ids = FALSE,
+  dual = "median",
+  collapse_edges = 0
 )
 
 mio_poly_to_tet(mesh, record_parent_ids = FALSE)
@@ -26,13 +28,22 @@ dual cells as cell data.}
 \item{record_vertex_ids}{Attach the \code{dual:vertex} cell-data array (0-based
 vertex ids).}
 
+\item{dual}{\code{"median"} (default) or \code{"voronoi"}: the vertices' Voronoi cells,
+clipped by the skin and the interfaces, whose shared faces are orthogonal
+to the line of their vertices.}
+
+\item{collapse_edges}{For the Voronoi dual: collapse the edges shorter than
+this share of the tetrahedra's median edge, in \verb{[0, 0.5]} (default 0).}
+
 \item{record_parent_ids}{Attach the \code{convert:parent_cell} cell-data array.}
 }
 \value{
 \code{mio_tet_to_poly()}: a list with \code{mesh}, \code{vertex_map} (1-based, one
-entry per output cell), \code{num_new_points}, \code{num_boundary_faces} and
-\code{num_split_vertices}. \code{mio_poly_to_tet()}: a list with \code{mesh},
-\code{point_map}, \code{cell_maps}, \code{num_exact_tets} and \code{num_fanned_cells}.
+entry per output cell), \code{num_new_points}, \code{num_boundary_faces},
+\code{num_split_vertices} and, about the Voronoi dual, \code{num_parts},
+\code{num_non_convex}, \code{num_collapsed_edges} and \code{max_tilt_deg}.
+\code{mio_poly_to_tet()}: a list with \code{mesh}, \code{point_map}, \code{cell_maps},
+\code{num_exact_tets} and \code{num_fanned_cells}.
 }
 \description{
 \code{mio_tet_to_poly()} converts a tetrahedral mesh into its polyhedral (median)

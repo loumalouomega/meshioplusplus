@@ -82,7 +82,7 @@ What the numbers say:
 
 ## What it does not do
 
-- Surfaces that cross or touch themselves are refused, not resolved.
+- Surfaces that cross or touch themselves are refused unless `resolve_intersections` is given, which meshes another surface.
 - A fan of several hundred needle triangles can take more points than the limits allow, which is refused by name after a minute or two.
 - `optimize_volume` cannot repair a tetrahedron whose four corners are on the surface when the surface's own triangles make it flat.
 

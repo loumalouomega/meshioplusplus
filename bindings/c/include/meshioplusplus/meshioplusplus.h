@@ -2604,6 +2604,15 @@ MIO_API mio_status mio_agglomerate_result_cell_map(const mio_agglomerate_result*
 /** Free an agglomerate result (and the mesh it still owns). */
 MIO_API void mio_agglomerate_result_free(mio_agglomerate_result* result);
 
+/** Which dual mio_tet_to_poly() builds. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef enum mio_tet_to_poly_dual {
+    /** Through the centroids of the faces and tetrahedra (the default). */
+    MIO_TET_TO_POLY_MEDIAN = 0,
+    /** The vertices' Voronoi cells, clipped by the skin and the interfaces. */
+    MIO_TET_TO_POLY_VORONOI = 1
+} mio_tet_to_poly_dual;
+
 /**
  * Options for mio_tet_to_poly (see doc/tet_poly.md). Same ABI rules as every
  * option struct: fields are only appended, replacing `reserved`. Initialize
@@ -2614,7 +2623,12 @@ typedef struct mio_tet_to_poly_opts {
     double feature_angle;            /**< degrees in [0, 180); default 1 */
     int32_t point_data_to_cell_data; /**< nonzero copies point_data onto the dual cells */
     int32_t record_vertex_ids;       /**< nonzero attaches the dual:vertex cell_data array */
-    int64_t reserved[6];             /**< must be zero; room for additive growth */
+    /** MIO_TET_TO_POLY_VORONOI only: collapse the edges shorter than this share
+     *  of the tetrahedra's median edge; in [0, 0.5], 0 (the default) for none. */
+    double collapse_edges;
+    int32_t dual;         /**< a mio_tet_to_poly_dual value; default MIO_TET_TO_POLY_MEDIAN */
+    int32_t reserved_i32; /**< must be zero */
+    int64_t reserved[4];  /**< must be zero; room for additive growth */
 } mio_tet_to_poly_opts;
 
 /** Initialize tet_to_poly options: 1-degree feature angle, no extra data. */
@@ -2628,7 +2642,9 @@ MIO_API void mio_tet_to_poly_opts_init(mio_tet_to_poly_opts* opts);
  * feature_angle degrees. A vertex on an interface between tetra blocks gets
  * one cell per block. Each tetra block becomes a `polyhedron` block, each
  * triangle block a `polygon` block of its dual boundary faces; any other
- * block is dropped. The input points keep their indices.
+ * block is dropped. The input points keep their indices. With
+ * `dual = MIO_TET_TO_POLY_VORONOI` the cells are the vertices' Voronoi cells
+ * instead, whose shared faces are orthogonal to the line of their vertices.
  * @param opts NULL means every mio_tet_to_poly_opts_init() default.
  * @return a result handle (free with mio_tet_to_poly_result_free), or NULL on
  *         failure -- a volume block that is not linear tetra, no tetrahedra,
@@ -2671,6 +2687,20 @@ MIO_API mio_status mio_tet_to_poly_result_counts(const mio_tet_to_poly_result* r
                                                  int64_t* num_new_points,
                                                  int64_t* num_boundary_faces,
                                                  int64_t* num_split_vertices);
+
+/**
+ * What mio_tet_to_poly() reports of the Voronoi dual; all zero for the median
+ * dual. Any out-param may be NULL.
+ * @param num_parts           cells beyond the first of one vertex in one block.
+ * @param num_non_convex      cells the skin leaves with a re-entrant corner.
+ * @param num_collapsed_edges edges `collapse_edges` collapsed.
+ * @param max_tilt_deg        the largest angle, in degrees, between a shared
+ *                            face's normal and the line of its two vertices.
+ */
+MIO_API mio_status mio_tet_to_poly_result_voronoi(const mio_tet_to_poly_result* result,
+                                                  int64_t* num_parts, int64_t* num_non_convex,
+                                                  int64_t* num_collapsed_edges,
+                                                  double* max_tilt_deg);
 
 /** Free a tet_to_poly result (and the mesh it still owns). */
 MIO_API void mio_tet_to_poly_result_free(mio_tet_to_poly_result* result);
@@ -4214,9 +4244,10 @@ MIO_API mio_mesh* mio_compute_sdf(const mio_mesh* surface, const mio_compute_sdf
 /** mio_remesh_volume_opts.method. */
 // NOLINTNEXTLINE(modernize-use-using): a C header
 typedef enum mio_remesh_volume_method {
-    /** The warp and cut of v22.0.0 and before, unchanged (the default). */
+    /** The warp and cut of v22.0.0 and before, unchanged (the default before v24.0.0). */
     MIO_REMESH_VOLUME_CUT = 0,
-    /** Isosurface stuffing: dihedral angles in [10.7, 164.8] degrees, a manifold boundary. */
+    /** Isosurface stuffing: dihedral angles in [10.7, 164.8] degrees, a manifold boundary
+     *  (the default that mio_remesh_volume_opts_init() sets). */
     MIO_REMESH_VOLUME_STUFFING = 1
 } mio_remesh_volume_method;
 
@@ -4262,7 +4293,7 @@ typedef struct mio_remesh_volume_opts {
      *  under STUFFING): fraction of a cell within which a lattice vertex may be
      *  warped onto the surface; 0 disables warping. */
     double warp_fraction;
-    int32_t method; /**< a mio_remesh_volume_method (CUT) */
+    int32_t method; /**< a mio_remesh_volume_method (STUFFING) */
     int32_t reserved32;
     int64_t reserved[5]; /**< must be zero; room for additive growth */
     /** Sign, region restriction and watertight-check policy for every
@@ -4585,7 +4616,7 @@ typedef struct mio_adapt_surface_opts {
     int32_t split;                      /**< nonzero (default): run the split pass */
     int32_t swap;                       /**< nonzero (default): run the flip pass */
     int32_t smooth;                     /**< nonzero (default): run the smoothing pass */
-    int32_t reserved32;                 /**< must be zero */
+    int32_t avoid_intersections;        /**< nonzero: refuse edits that make faces meet */
     int64_t reserved[8];                /**< must be zero; room for additive growth */
 } mio_adapt_surface_opts;
 
@@ -4630,7 +4661,8 @@ typedef struct mio_adapt_surface_report {
     double hausd;
     double area_before;
     double area_after;
-    int64_t reserved[9]; /**< zero */
+    int64_t num_rejected_by_intersection; /**< edits avoid_intersections refused */
+    int64_t reserved[8];                  /**< zero */
 } mio_adapt_surface_report;
 
 /**
@@ -9225,10 +9257,15 @@ typedef struct mio_tetrahedralize_opts {
     /** Non-zero: fail when points had to be added on the surface, rather than
      *  report it (init: 0; was reserved, new in v23.0.0). */
     int32_t strict_boundary;
-    int64_t reserved[2];
+    /** Non-zero: mend a surface that crosses itself first (as
+     *  mio_resolve_self_intersections does), rather than refuse it (init: 0;
+     *  was reserved, new in v24.0.0). */
+    int32_t resolve_intersections;
+    int32_t reserved_i32;
+    int64_t reserved[1];
 } mio_tetrahedralize_opts;
 
-/** What mio_tetrahedralize did. 128 bytes, with a reserved tail. */
+/** What mio_tetrahedralize did. 128 bytes. */
 typedef struct mio_tetrahedralize_report {
     int64_t num_tetrahedra;
     int64_t num_points;     /**< every point of the result */
@@ -9249,8 +9286,12 @@ typedef struct mio_tetrahedralize_report {
      *  cut in pieces; the surface itself is where it was. */
     int64_t num_boundary_points_added;
     int32_t boundary_subdivided; /**< nonzero when there are any */
-    int32_t reserved32;
-    int64_t reserved[3];
+    /** Pairs of triangles that crossed; nonzero when resolve_intersections
+     *  changed the surface (this and the rest were reserved, new in v24.0.0). */
+    int32_t num_intersections_resolved;
+    double surface_deviation;           /**< of the surface meshed from the one given */
+    int64_t num_flat_tetrahedra;        /**< with a dihedral angle under 1 degree */
+    int64_t num_forced_flat_tetrahedra; /**< of those, the ones the surface forces */
 } mio_tetrahedralize_report;
 
 MIO_API void mio_tetrahedralize_opts_init(mio_tetrahedralize_opts* opts);

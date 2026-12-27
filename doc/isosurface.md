@@ -92,14 +92,16 @@ shell = meshioplusplus.isosurface(vol, "f", 0.0, method="dual")
 shell = meshioplusplus.isosurface(vol, "f", 0.0, method="dual", gradient="grad_f")
 ```
 
-- **The vertex** is the least-squares meeting point of the planes at the cell's crossings, so three of them meeting at a corner put it there. Directions the planes leave undecided keep the crossings' mean (a truncated eigenvalue solve), and the vertex never leaves its cell. A cell the surface passes twice gets a vertex per piece (Nielson 2004), which keeps the result manifold.
+- **The vertex** is the least-squares meeting point of the planes at the cell's crossings, so three of them meeting at a corner put it there. Directions the planes leave undecided keep the crossings' mean (a truncated eigenvalue solve), and the vertex stays in its cell. With `gradient`, a vertex on a crease goes along the crease to the part its cell holds, or just outside where the crease only cuts through an edge of the cell. A cell the surface passes twice gets a vertex per piece (Nielson 2004), which keeps the result manifold.
 - **The faces** are `quad`s where four cells meet around the edge and `triangle`s elsewhere.
 - **The planes' normals** are the field's gradient: a 3-component `point_data` array named by `gradient`, or one fitted to the field when it is not given. The fit rounds a crease by about a cell.
 - **It ends inside the mesh's boundary**, in the middle of the boundary cells: an edge on the boundary has no ring of cells round it. Pad the grid if the surface must reach further.
 - **Refused by name:** meshes without volume cells, high-order cells, a face shared by three cells, and `gradient` with `method="tetra"`.
-- Faces are not checked against each other: where one cell holds a corner sharper than its own size they can pass through each other. [`find_intersections`](/find_intersections) tells. Compiled core only.
+- **Creases of the field.** With `gradient`, the gradients at the two ends of an edge tell whether a crease lies between them. Where they do, the crossing is the zero of the end's plane it lies on, not of the line between the two values, and its normal is that end's gradient.
+- **Faces that pass through each other** can come out where one cell holds a corner sharper than its own size. They are looked for, and undone: a `quad` folded over its diagonal starts at its next corner, so it is cut along the other one, and otherwise the vertices are pulled back towards the mean of their crossings, in rounds, until none is left or nothing more helps. `return_report=True` (`--json` on the CLIs) gives `num_vertices_pulled` and `num_crossing_faces`, the faces that still cross; a warning names them when there are any. The C, Fortran, Julia, R, Octave, Rust and WASM bindings return the mesh alone, with the warning.
+- Compiled core only.
 
-Two fields on an n × n × n grid, a sphere's distance and a turned cube's max-norm; *off* is the largest distance of a vertex from the true surface, and the cube's gradient was supplied in the last row of each pair:
+Two fields on a grid of n × n × n cells, a sphere's distance and a turned cube's max-norm; *off* is the largest distance of a vertex from the true surface, and the cube's gradient was supplied in the last row of each pair:
 
 | field, n | method | faces | least angle | faces with an angle < 20° | off (max) | off (mean) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -107,13 +109,13 @@ Two fields on an n × n × n grid, a sphere's distance and a turned cube's max-n
 | sphere, 48 | dual | 6 510 | 52.1° | 0% | 8.9e-4 | |
 | sphere, 96 | tetra | 117 456 | 0.5° | 9.2% | 2.7e-4 | |
 | sphere, 96 | dual | 25 686 | 50.5° | 0% | 2.5e-4 | |
-| cube, 48 | tetra | 19 832 | 1.9° | 8.8% | 0.024 | 3.5e-4 |
-| cube, 48 | dual | 4 190 | 1.5° | 1.0% | 0.017 | 6.7e-4 |
-| cube, 48 | dual, `gradient` | 4 190 | 14.5° | 0.05% | 0.017 | 2.7e-4 |
+| cube, 48 | tetra | 23 076 | 2.5° | 10.3% | 0.019 | 2.2e-4 |
+| cube, 48 | dual | 5 018 | 6.0° | 1.3% | 0.013 | 4.4e-4 |
+| cube, 48 | dual, `gradient` | 5 018 | 13.0° | 0.08% | 2.2e-16 | 2.0e-17 |
 
 ![A torus joined to a ball as a level set: 7,680 triangles by marching tetrahedra, 2,528 by dual contouring, and the least angles of both](/images/generators_isosurface_dual.png)
 
-The corners of the cube are not reached exactly, even with the gradient: the *crossings* come from interpolating the field linearly along each edge, and a max-norm field is not linear across a crease. Sharp geometry is better served by [`octree_mesh`](/octree_mesh), which has the surface itself.
+With its gradient the cube comes out to rounding, corners included. That holds as long as the grid sees them: of 12 cubes turned at random on 32 cells, three are off by 0.004 to 0.023, where the tip of a corner lies between the grid's points and no edge cuts it. Without a gradient the creases stay rounded. Sharp geometry that exists as a surface is better served by [`octree_mesh`](/octree_mesh), which has the surface itself.
 
 ## Degeneracy rule — plateaus
 

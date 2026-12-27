@@ -81,12 +81,16 @@ _REPORT_INTS = (
     "num_regions",
     "num_boundary_triangles",
     "num_boundary_points_added",
+    "num_intersections_resolved",
+    "num_flat_tetrahedra",
+    "num_forced_flat_tetrahedra",
 )
 _REPORT_FLOATS = (
     "hausdorff_to_surface",
     "min_dihedral_deg",
     "max_dihedral_deg",
     "volume",
+    "surface_deviation",
 )
 
 
@@ -110,6 +114,7 @@ def tetrahedralize(
     face_array: str = "cad:face",
     post_optimize: bool = False,
     strict_boundary: bool = False,
+    resolve_intersections: bool = False,
     return_report: bool = False,
 ):
     """Fill the closed triangle surface ``mesh`` with tetrahedra.
@@ -146,6 +151,12 @@ def tetrahedralize(
         and the worst tetrahedra improve.
     :param strict_boundary: fail when points had to be added on the surface
         (``backend="native"``), rather than report it.
+    :param resolve_intersections: mend a surface that crosses itself first
+        (:func:`resolve_self_intersections`), rather than refuse it. The
+        surface meshed is then the mended one: the report has
+        ``surface_changed`` and how far it is from the one given,
+        ``surface_deviation``. A surface that does not cross itself is not
+        touched.
     :param return_report: also return the report.
     :returns: the mesh (a ``tetra`` block and a ``triangle`` block: with
         Netgen the input's points first and unchanged and the surface's
@@ -155,7 +166,12 @@ def tetrahedralize(
         ``num_new_points``, ``num_regions``, ``num_boundary_triangles``,
         ``boundary_preserved``, ``hausdorff_to_surface``,
         ``min_dihedral_deg``, ``max_dihedral_deg``, ``volume``, ``backend``,
-        ``num_boundary_points_added``, ``boundary_subdivided`` and ``warnings`` (each also emitted as a :class:`RuntimeWarning`).
+        ``num_boundary_points_added``, ``boundary_subdivided``,
+        ``surface_changed``, ``num_intersections_resolved``,
+        ``surface_deviation``, ``num_flat_tetrahedra`` (a dihedral angle under
+        1 degree), ``num_forced_flat_tetrahedra`` (of those, the ones the
+        surface's own angles force) and ``warnings`` (each also emitted as a
+        :class:`RuntimeWarning`).
     :raises ValueError: for an option out of range, a surface that has no
         triangle, another cell type, or is open, non-manifold, misoriented or
         degenerate, or a result past ``max_cells``.
@@ -185,6 +201,8 @@ def tetrahedralize(
         raise ValueError(f"{_PREFIX}post_optimize must be True or False")
     if not isinstance(strict_boundary, bool):
         raise ValueError(f"{_PREFIX}strict_boundary must be True or False")
+    if not isinstance(resolve_intersections, bool):
+        raise ValueError(f"{_PREFIX}resolve_intersections must be True or False")
     _core = _core_or_raise("tetrahedralize")
     res = _core.tetrahedralize(
         mesh,
@@ -197,6 +215,7 @@ def tetrahedralize(
         face_array=str(face_array),
         post_optimize=post_optimize,
         strict_boundary=strict_boundary,
+        resolve_intersections=resolve_intersections,
     )
     out = res["mesh"]
     found = [str(w) for w in res["warnings"]]
@@ -207,6 +226,7 @@ def tetrahedralize(
     report = {k: int(res[k]) for k in _REPORT_INTS}
     report["boundary_preserved"] = bool(res["boundary_preserved"])
     report["boundary_subdivided"] = bool(res["boundary_subdivided"])
+    report["surface_changed"] = bool(res["surface_changed"])
     report.update({k: float(res[k]) for k in _REPORT_FLOATS})
     report["backend"] = str(res["backend"])
     report["warnings"] = found

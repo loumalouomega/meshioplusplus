@@ -449,6 +449,18 @@ test_that("tet_to_poly builds the dual and poly_to_tet decomposes it", {
   expect_equal(b$num_fanned_cells, 5)
   mio_release(b$mesh)
   mio_release(d$mesh)
+
+  # The Voronoi cells of a box: one per vertex, their faces square to the edges.
+  tets <- mio_box(dims = c(2, 2, 2), cell_type = "tetra")
+  on.exit(mio_release(tets), add = TRUE)
+  v <- mio_tet_to_poly(tets, dual = "voronoi")
+  on.exit(mio_release(v$mesh), add = TRUE)
+  expect_equal(mio_num_cells(v$mesh), 27)
+  expect_equal(v$num_parts, 0)
+  expect_equal(v$num_non_convex, 0)
+  expect_equal(v$num_collapsed_edges, 0)
+  expect_lt(v$max_tilt_deg, 1e-6)
+  expect_error(mio_tet_to_poly(tets, dual = "delaunay"), "voronoi")
 })
 
 test_that("agglomerate polyhedrally coarsens with a flat cell map", {
@@ -739,6 +751,16 @@ test_that("adapt_surface stays within its bound", {
   expect_lte(a$max_deviation, a$hausd)
   expect_gt(a$min_angle_after, a$min_angle_before)
   expect_error(mio_adapt_surface(ball, sizing = "best"), "sizing")
+  expect_equal(a$num_rejected_by_intersection, 0)
+  k <- mio_adapt_surface(ball, hausd = 0.01, avoid_intersections = TRUE)
+  on.exit(mio_release(k$mesh), add = TRUE)
+  expect_lte(k$max_deviation, k$hausd)
+  # Nothing crosses: nothing to resolve, and the surface is meshed as given.
+  t <- mio_tetrahedralize(ball, backend = "native", resolve_intersections = TRUE)
+  on.exit(mio_release(t$mesh), add = TRUE)
+  expect_equal(t$num_intersections_resolved, 0)
+  expect_equal(t$surface_deviation, 0)
+  expect_lte(t$num_forced_flat_tetrahedra, t$num_flat_tetrahedra)
 })
 
 test_that("decimate_volume collapses tets and reports its maps", {
@@ -1520,7 +1542,7 @@ test_that("remesh_volume retetrahedralizes by isosurface stuffing", {
   expect_gte(r$num_non_manifold_edges, 0)
   expect_true(r$input_quality$watertight)
 
-  s <- mio_remesh_volume(cube, cell_size = 0.4, watertight_check = "off", method = "stuffing")
+  s <- mio_remesh_volume(cube, cell_size = 0.4, watertight_check = "off")
   on.exit(mio_release(s$mesh), add = TRUE)
   expect_equal(s$num_non_manifold_edges, 0)
   expect_gt(s$min_dihedral, 10.7)

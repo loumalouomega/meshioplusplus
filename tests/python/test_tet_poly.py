@@ -203,3 +203,37 @@ def test_no_core_raises(monkeypatch):
         tet_to_poly(None)
     with pytest.raises(NotImplementedError, match="C\\+\\+-core only"):
         poly_to_tet(None)
+
+
+@needs_core
+@pytest.mark.parametrize("cells", ["box", "ball"])
+def test_voronoi_cells_fill_the_tetrahedra_and_are_orthogonal(cells):
+    mesh = _box(3)
+    if cells == "ball":
+        skin = meshioplusplus.icosa_sphere(1.0, 2)
+        mesh = meshioplusplus.tetrahedralize(skin, backend="native", max_size=0.4)
+    out, report = tet_to_poly(mesh, dual="voronoi", feature_angle=0, return_report=True)
+    assert out.cells[0].type == "polyhedron"
+    used = np.unique(mesh.get_cells_type("tetra"))
+    assert len(out.cells[0].data) == len(used) + report["num_parts"]
+    assert _volume(out) == pytest.approx(_volume(mesh), rel=1e-9)
+    assert report["max_tilt_deg"] < 1e-4
+    assert report["num_collapsed_edges"] == 0
+    _, checks = meshioplusplus.check_conformity(out, return_report=True)
+    assert checks["conforming"]
+
+
+@needs_core
+def test_voronoi_options_and_refusals():
+    skin = meshioplusplus.icosa_sphere(1.0, 2)
+    mesh = meshioplusplus.tetrahedralize(skin, backend="native", max_size=0.4)
+    _, report = tet_to_poly(
+        mesh, dual="voronoi", collapse_edges=0.05, return_report=True
+    )
+    assert report["num_collapsed_edges"] > 0 and report["max_tilt_deg"] > 0.0
+    with pytest.raises(ValueError, match="dual"):
+        tet_to_poly(mesh, dual="delaunay")
+    with pytest.raises(ValueError, match="collapse_edges"):
+        tet_to_poly(mesh, collapse_edges=0.1)
+    with pytest.raises(ValueError, match="collapse_edges"):
+        tet_to_poly(mesh, dual="voronoi", collapse_edges=0.9)

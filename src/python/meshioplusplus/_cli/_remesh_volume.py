@@ -53,10 +53,10 @@ def add_args(parser):
     parser.add_argument(
         "--method",
         type=str,
-        default="cut",
+        default="stuffing",
         choices=["cut", "stuffing"],
-        help="cut (default): the output of v22.0.0 and before; "
-        "stuffing: dihedral angles bounded and a manifold boundary",
+        help="stuffing (default): dihedral angles bounded and a manifold boundary; "
+        "cut: the default before v24.0.0",
     )
     parser.add_argument(
         "--sign",

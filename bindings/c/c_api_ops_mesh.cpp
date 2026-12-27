@@ -625,14 +625,16 @@ static_assert(offsetof(mio_tetrahedralize_opts, backend) == 40, "mio_tetrahedral
 static_assert(offsetof(mio_tetrahedralize_opts, provider) == 48, "mio_tetrahedralize_opts layout");
 static_assert(offsetof(mio_tetrahedralize_opts, post_optimize) == 56,
               "mio_tetrahedralize_opts layout");
-static_assert(offsetof(mio_tetrahedralize_opts, reserved) == 64, "mio_tetrahedralize_opts layout");
+static_assert(offsetof(mio_tetrahedralize_opts, resolve_intersections) == 64 &&
+                  offsetof(mio_tetrahedralize_opts, reserved) == 72,
+              "mio_tetrahedralize_opts layout");
 static_assert(sizeof(mio_tetrahedralize_report) == 128, "mio_tetrahedralize_report layout");
 static_assert(offsetof(mio_tetrahedralize_report, boundary_preserved) == 72,
               "mio_tetrahedralize_report layout");
 static_assert(offsetof(mio_tetrahedralize_report, backend_name) == 80,
               "mio_tetrahedralize_report layout");
 static_assert(offsetof(mio_tetrahedralize_report, num_boundary_points_added) == 88 &&
-                  offsetof(mio_tetrahedralize_report, reserved) == 104,
+                  offsetof(mio_tetrahedralize_report, surface_deviation) == 104,
               "mio_tetrahedralize_report layout");
 static_assert(static_cast<int>(meshioplusplus::TetrahedralizeBackend::Netgen) ==
                       MIO_TETRAHEDRALIZE_BACKEND_NETGEN &&
@@ -713,6 +715,7 @@ mio_mesh* mio_tetrahedralize(const mio_mesh* mesh, const mio_tetrahedralize_opts
         o.mMaxCells = r_in.max_cells;
         o.mPostOptimize = r_in.post_optimize != 0;
         o.mStrictBoundary = r_in.strict_boundary != 0;
+        o.mResolveIntersections = r_in.resolve_intersections != 0;
         if (r_in.face_array)
             o.mFaceArray = r_in.face_array;
         if (r_in.backend == MIO_TETRAHEDRALIZE_BACKEND_NAMED && r_in.provider)
@@ -732,6 +735,11 @@ mio_mesh* mio_tetrahedralize(const mio_mesh* mesh, const mio_tetrahedralize_opts
             report->boundary_preserved = r.mBoundaryPreserved ? 1 : 0;
             report->boundary_subdivided = r.mBoundarySubdivided ? 1 : 0;
             report->num_boundary_points_added = r.mNumBoundaryPointsAdded;
+            report->num_intersections_resolved = static_cast<int32_t>(
+                std::min<std::int64_t>(r.mNumIntersectionsResolved, INT32_MAX));
+            report->surface_deviation = r.mSurfaceDeviation;
+            report->num_flat_tetrahedra = r.mNumFlatTetrahedra;
+            report->num_forced_flat_tetrahedra = r.mNumForcedFlatTetrahedra;
             // The enum names the built-in backends; any other mesher is NAMED,
             // its name in backend_name.
             report->backend = r.mBackend == "octree"   ? MIO_TETRAHEDRALIZE_BACKEND_OCTREE

@@ -20,9 +20,11 @@
 
 // System includes
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -38,6 +40,7 @@
 #include "meshioplusplus/parallel.hpp"
 
 // Project includes (private, not installed)
+#include "../detail/surface_distance_internal.hpp"
 #include "../detail/hausdorff_samples.hpp"
 #include "../detail/math_utils.hpp"
 #include "../detail/surface_edge_runs.hpp"
@@ -195,6 +198,45 @@ std::vector<double> HausdorffSampler::Distances(const Mesh& rOther) const {
 std::vector<double> hausdorff_sample_distances(const Mesh& rA, const Mesh& rB,
                                                std::int64_t FaceSamples) {
     return HausdorffSampler(rB, FaceSamples, FaceSamples).Distances(rA);
+}
+
+namespace {
+
+// The largest distance of @p rSamples to @p rSoup, at least @p Floor.
+double hd_max(const TriangleSoup& rSoup, const std::vector<Vec3>& rSamples, double Floor) {
+    const DistanceQuery query = hd_query(rSoup, 0.0);
+    const std::vector<std::int32_t> one(rSoup.NumTriangles(), 0);
+    constexpr std::size_t block = 1024;
+    std::vector<double> worst((rSamples.size() + block - 1) / block, Floor);
+    std::atomic<double> shared{Floor};
+    parallel_for(
+        worst.size(),
+        [&](std::size_t b) {
+            double far = std::max(Floor, shared.load(std::memory_order_relaxed));
+            std::int64_t near = -1;
+            for (std::size_t i = b * block; i < std::min((b + 1) * block, rSamples.size()); ++i) {
+                if (any_triangle_within_filtered(query, rSamples[i], far * (1.0 - 0x1p-40),
+                                                 one.data(), 0, &near))
+                    continue;
+                ClosestPointHit hit;
+                query_closest_point_within(query, rSamples[i],
+                                           std::numeric_limits<double>::infinity(), hit);
+                far = std::max(far, hit.mDistance);
+            }
+            worst[b] = far;
+            double seen = shared.load(std::memory_order_relaxed);
+            while (seen < far && !shared.compare_exchange_weak(seen, far)) {
+            }
+        },
+        1);
+    return worst.empty() ? Floor : *std::max_element(worst.begin(), worst.end());
+}
+
+}  // namespace
+
+double hausdorff_max_distance(const Mesh& rA, const Mesh& rB, std::int64_t FaceSamples) {
+    const TriangleSoup sa = hd_soup(rA, "", "A"), sb = hd_soup(rB, "", "B");
+    return hd_max(sa, hd_samples(sb, FaceSamples), hd_max(sb, hd_samples(sa, FaceSamples), 0.0));
 }
 
 double coverage_quantile(std::vector<double> Values, double Coverage) {

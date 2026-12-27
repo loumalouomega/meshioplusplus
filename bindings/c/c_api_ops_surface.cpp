@@ -543,7 +543,7 @@ static_assert(sizeof(mio_adapt_surface_opts) == 208 &&
               "mio_adapt_surface_opts layout changed");
 static_assert(sizeof(mio_adapt_surface_report) == 352 &&
                   offsetof(mio_adapt_surface_report, min_angle_before) == 184 &&
-                  offsetof(mio_adapt_surface_report, reserved) == 280,
+                  offsetof(mio_adapt_surface_report, reserved) == 288,
               "mio_adapt_surface_report layout changed");
 static_assert(static_cast<int>(meshioplusplus::AdaptSurfaceSizing::Input) ==
                   MIO_ADAPT_SURFACE_SIZING_INPUT,
@@ -603,6 +603,7 @@ mio_mesh* mio_adapt_surface(const mio_mesh* mesh, const mio_adapt_surface_opts* 
         options.mEnableSplit = o.split != 0;
         options.mEnableSwap = o.swap != 0;
         options.mEnableSmooth = o.smooth != 0;
+        options.mAvoidIntersections = o.avoid_intersections != 0;
         meshioplusplus::AdaptSurfaceResult r = meshioplusplus::adapt_surface(mesh->mMesh, options);
         if (report) {
             *report = mio_adapt_surface_report{};
@@ -640,6 +641,7 @@ mio_mesh* mio_adapt_surface(const mio_mesh* mesh, const mio_adapt_surface_opts* 
             report->hausd = r.mHausd;
             report->area_before = r.mAreaBefore;
             report->area_after = r.mAreaAfter;
+            report->num_rejected_by_intersection = r.mNumRejectedByIntersection;
             report->num_warnings = static_cast<std::int64_t>(r.mWarnings.size());
         }
         return new mio_mesh{std::move(r.mMesh)};

@@ -38,6 +38,7 @@
 #include "meshioplusplus/detail/geometry.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/operations/adapt_surface.hpp"
+#include "meshioplusplus/operations/find_intersections.hpp"
 #include "meshioplusplus/operations/primitives.hpp"
 #include "meshioplusplus/operations/surface.hpp"
 
@@ -596,4 +597,43 @@ TEST(SurfaceEnvelope, BoundsBothWaysPatchByPatch) {
     for (const Vec3& q : p)
         xyz.insert(xyz.end(), {q[0], q[1], 0.03});
     EXPECT_NEAR(e.Deviation(xyz, {{0, 1, 4}, {0, 4, 3}, {1, 2, 5}, {1, 5, 4}}), 0.03, 1e-15);
+}
+
+// Two wavy sheets of different triangles, closer than hausd: each may move by
+// hausd, so nothing but the option keeps them from passing through each other.
+TEST(AdaptSurface, SheetsCloserThanTheBoundStayApart) {
+    constexpr double gap = 0.02;
+    std::vector<std::vector<double>> p;
+    std::vector<std::vector<std::int64_t>> t;
+    for (int sheet = 0; sheet < 2; ++sheet) {
+        const int n = sheet == 0 ? 24 : 31;
+        const auto base = static_cast<std::int64_t>(p.size());
+        for (int j = 0; j <= n; ++j)
+            for (int i = 0; i <= n; ++i) {
+                const double x = static_cast<double>(i) / n, y = static_cast<double>(j) / n;
+                p.push_back({x, y, 0.05 * std::sin(9.0 * x) * std::cos(8.0 * y) + gap * sheet});
+            }
+        for (int j = 0; j < n; ++j)
+            for (int i = 0; i < n; ++i) {
+                const std::int64_t a = base + j * (n + 1) + i, d = a + n + 1;
+                t.push_back({a, a + 1, d + 1});
+                t.push_back({a, d + 1, d});
+            }
+    }
+    const Mesh sheets = mt::make_mesh(p, "triangle", t);
+    ASSERT_TRUE(find_intersections(sheets).mClean);
+    AdaptSurfaceOptions o;
+    o.mHausd = 3.0 * gap;
+    const AdaptSurfaceResult free = adapt_surface(sheets, o);
+    EXPECT_EQ(free.mNumRejectedByIntersection, 0);
+    EXPECT_GT(find_intersections(free.mMesh).mNumPairs, 0);
+    o.mAvoidIntersections = true;
+    const AdaptSurfaceResult apart = adapt_surface(sheets, o);
+    EXPECT_TRUE(find_intersections(apart.mMesh).mClean);
+    EXPECT_GT(apart.mNumRejectedByIntersection, 0);
+    EXPECT_LT(apart.mNumTrianglesAfter, apart.mNumTrianglesBefore);
+    EXPECT_LE(apart.mMaxDeviation, 3.0 * gap);
+    // One hausd apart they stay so too.
+    o.mHausd = gap;
+    EXPECT_TRUE(find_intersections(adapt_surface(sheets, o).mMesh).mClean);
 }

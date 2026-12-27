@@ -126,6 +126,11 @@ struct TetrahedralizeOptions {
     /// `Native` only: refuse (by `std::runtime_error`) a surface whose
     /// triangles would have to be split, instead of reporting it (ABI 51).
     bool mStrictBoundary = false;
+    /// Mend a surface that crosses itself first
+    /// (`resolve_self_intersections`), instead of refusing it; the result then
+    /// keeps the surface that comes out, and says so in `mSurfaceChanged` (ABI
+    /// 52). A surface that does not cross itself is not touched.
+    bool mResolveIntersections = false;
 };
 
 struct TetrahedralizeResult {
@@ -152,6 +157,19 @@ struct TetrahedralizeResult {
     bool mBoundarySubdivided = false;
     /// The number of points added on the surface's edges (ABI 51).
     std::int64_t mNumBoundaryPointsAdded = 0;
+    // The rest is ABI 52.
+    /// `mResolveIntersections` changed the surface: `mBoundaryPreserved` and
+    /// `mHausdorffToSurface` then speak of the surface it made.
+    bool mSurfaceChanged = false;
+    /// Pairs of triangles that crossed before it.
+    std::int64_t mNumIntersectionsResolved = 0;
+    /// The largest distance between the surface given and the one meshed.
+    double mSurfaceDeviation = 0.0;
+    /// Tetrahedra with a dihedral angle under 1 degree, and those of them that
+    /// the surface forces: at one of their edges its own triangles, or the
+    /// interface's, meet at less than that.
+    std::int64_t mNumFlatTetrahedra = 0;
+    std::int64_t mNumForcedFlatTetrahedra = 0;
 };
 
 /// Whether the Netgen backend is built in (the octree backend always is).

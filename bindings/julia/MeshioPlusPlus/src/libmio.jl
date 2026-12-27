@@ -802,7 +802,7 @@ struct _CAdaptSurfaceOpts
     split::Int32
     swap::Int32
     smooth::Int32
-    reserved32::Int32
+    avoid_intersections::Int32
     reserved::NTuple{8,Int64}
 end
 
@@ -843,7 +843,8 @@ struct _CAdaptSurfaceReport
     hausd::Cdouble
     area_before::Cdouble
     area_after::Cdouble
-    reserved::NTuple{9,Int64}
+    num_rejected_by_intersection::Int64
+    reserved::NTuple{8,Int64}
 end
 
 """Mirror of C `mio_delaunay_2d_opts` (ABI 51, 72 bytes). Build through
@@ -1626,7 +1627,9 @@ struct _CTetrahedralizeOpts
     provider::Ptr{UInt8}  # backend 3 (a named mesher): its name (was reserved)
     post_optimize::Int32  # non-zero: optimize_volume on each region afterwards (was reserved)
     strict_boundary::Int32  # non-zero: refuse divided boundary triangles (was reserved)
-    reserved::NTuple{2,Int64}
+    resolve_intersections::Int32  # non-zero: mend a surface that crosses itself (was reserved)
+    reserved_i32::Int32
+    reserved::NTuple{1,Int64}
 end
 
 """Mirror of C `mio_remesh_quads_opts` (80 bytes; roadmap 7.7.3)."""
@@ -1804,8 +1807,10 @@ struct _CTetrahedralizeReport
     backend_name::Ptr{UInt8}  # the backend that ran, a static C string (was reserved)
     num_boundary_points_added::Int64
     boundary_subdivided::Int32
-    reserved32::Int32
-    reserved::NTuple{3,Int64}
+    num_intersections_resolved::Int32
+    surface_deviation::Cdouble
+    num_flat_tetrahedra::Int64
+    num_forced_flat_tetrahedra::Int64
 end
 
 """Mirror of C `mio_mesh_cad_surface_report`."""
@@ -2319,7 +2324,10 @@ struct _CTetToPolyOpts
     feature_angle::Cdouble
     point_data_to_cell_data::Int32
     record_vertex_ids::Int32
-    reserved::NTuple{6,Int64}
+    collapse_edges::Cdouble
+    dual::Int32
+    reserved_i32::Int32
+    reserved::NTuple{4,Int64}
 end
 
 """Mirror of C `mio_resample_opts` (v16.25.0)."""

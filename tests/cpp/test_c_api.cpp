@@ -1883,9 +1883,9 @@ TEST(CApi, IgaRefinesAndEvaluatesTheNurbsModel) {
     EXPECT_EQ(mio_iga_evaluation_array(a, MIO_IGA_FIELD, 0, &pa, nullptr, nullptr, nullptr),
               MIO_ERR_INVALID_ARG);
     // derivatives = 2 adds the symmetric second-derivative block (N, 2, 2, 2).
-    EXPECT_EQ(mio_iga_evaluation_array(a, MIO_IGA_SECOND_DERIVATIVES, 0, &pa, nullptr, nullptr,
-                                       nullptr),
-              MIO_ERR_INVALID_ARG);  // not requested at derivatives = 1
+    EXPECT_EQ(
+        mio_iga_evaluation_array(a, MIO_IGA_SECOND_DERIVATIVES, 0, &pa, nullptr, nullptr, nullptr),
+        MIO_ERR_INVALID_ARG);  // not requested at derivatives = 1
     mio_iga_evaluation* c = mio_iga_evaluate(info, 0, uv, 2, 2, 16);
     ASSERT_NE(c, nullptr) << mio_last_error();
     ASSERT_EQ(mio_iga_evaluation_array(c, MIO_IGA_SECOND_DERIVATIVES, 0, &pa, &dtype, &ndim, shape),
@@ -1989,19 +1989,22 @@ TEST(CApi, IgaRefinesAndEvaluatesTheNurbsModel) {
         mio_mesh_free(cells_r);
         const double absent = 0.5;
         ro.knots = &absent;
-        EXPECT_EQ(mio_iga_remove_knots(refined, &ro, nullptr, 0, nullptr, nullptr, nullptr, nullptr),
-                  nullptr);
+        EXPECT_EQ(
+            mio_iga_remove_knots(refined, &ro, nullptr, 0, nullptr, nullptr, nullptr, nullptr),
+            nullptr);
         ro.num_knots = 0;
         ro.direction = 5;
-        EXPECT_EQ(mio_iga_remove_knots(refined, &ro, nullptr, 0, nullptr, nullptr, nullptr, nullptr),
-                  nullptr);
+        EXPECT_EQ(
+            mio_iga_remove_knots(refined, &ro, nullptr, 0, nullptr, nullptr, nullptr, nullptr),
+            nullptr);
         ro.direction = 0;
         ro.tolerance = -1.0;
-        EXPECT_EQ(mio_iga_remove_knots(refined, &ro, nullptr, 0, nullptr, nullptr, nullptr, nullptr),
-                  nullptr);
-        EXPECT_EQ(mio_iga_remove_knots(nullptr, nullptr, nullptr, 0, nullptr, nullptr, nullptr,
-                                       nullptr),
-                  nullptr);
+        EXPECT_EQ(
+            mio_iga_remove_knots(refined, &ro, nullptr, 0, nullptr, nullptr, nullptr, nullptr),
+            nullptr);
+        EXPECT_EQ(
+            mio_iga_remove_knots(nullptr, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr),
+            nullptr);
     }
     // Bezier extraction: the annulus has unequal degrees (refused by name); a
     // bi-quadratic square gives one Bezier cell of nine points.
@@ -2590,8 +2593,9 @@ TEST(CApi, Tetrahedralize) {
         EXPECT_EQ(report.num_new_points, report.num_points);
         ASSERT_NE(report.backend_name, nullptr);
         EXPECT_STREQ(report.backend_name, "octree");
-        for (int64_t k : report.reserved)
-            EXPECT_EQ(k, 0);
+        EXPECT_EQ(report.num_intersections_resolved, 0);
+        EXPECT_EQ(report.surface_deviation, 0.0);
+        EXPECT_LE(report.num_forced_flat_tetrahedra, report.num_flat_tetrahedra);
         EXPECT_GE(block_of(out, "triangle"), 0);
         mio_mesh_free(out);
     }
@@ -2668,8 +2672,9 @@ TEST(CApi, Tetrahedralize) {
         EXPECT_LT(report.max_dihedral_deg, 180.0);
         EXPECT_EQ(report.num_points, mio_mesh_num_points(out));
         EXPECT_EQ(report.num_points - report.num_new_points, mio_mesh_num_points(m));
-        for (int64_t k : report.reserved)
-            EXPECT_EQ(k, 0);
+        EXPECT_EQ(report.num_intersections_resolved, 0);
+        EXPECT_EQ(report.surface_deviation, 0.0);
+        EXPECT_LE(report.num_forced_flat_tetrahedra, report.num_flat_tetrahedra);
         EXPECT_GE(block_of(out, "tetra"), 0);
         EXPECT_GE(block_of(out, "triangle"), 0);
         mio_mesh_free(out);
@@ -3389,6 +3394,23 @@ TEST(CApi, TetToPolyAndPolyToTetThroughTheAbi) {
     EXPECT_GT(num_new, 0);
     EXPECT_GT(num_boundary, 0);
     EXPECT_EQ(num_split, 0);
+    // The Voronoi cells of the same vertices, with their own counters.
+    opts.dual = MIO_TET_TO_POLY_VORONOI;
+    opts.collapse_edges = 0.1;
+    mio_tet_to_poly_result* cells = mio_tet_to_poly(m, &opts);
+    ASSERT_NE(cells, nullptr) << mio_last_error();
+    std::int64_t parts = -1, not_convex = -1, collapsed = -1;
+    double tilt = -1.0;
+    ASSERT_EQ(mio_tet_to_poly_result_voronoi(cells, &parts, &not_convex, &collapsed, &tilt),
+              MIO_OK);
+    EXPECT_GE(parts, 0);
+    EXPECT_GE(not_convex, 0);
+    EXPECT_GE(collapsed, 0);
+    EXPECT_GE(tilt, 0.0);
+    EXPECT_EQ(block_type(mio_tet_to_poly_result_mesh(cells), 0), "polyhedron");
+    mio_tet_to_poly_result_free(cells);
+    opts.dual = 7;
+    EXPECT_EQ(mio_tet_to_poly(m, &opts), nullptr);
 
     std::int64_t exact = -1, fanned = -1;
     mio_convert_cells_result* back = mio_poly_to_tet(out, 0, &exact, &fanned);
@@ -4624,8 +4646,8 @@ TEST(CApi, RemeshVolumeOptsInitDefaultsAndRemeshVolume) {
     // mio_sdf_opts_init's own defaults are honoured for the embedded distance
     // options -- the mio_compute_sdf_opts nesting precedent.
     EXPECT_EQ(opts.distance.sign, MIO_SDF_PSEUDONORMAL);
-    // A caller compiled against v22.0.0 left the field zero: it is the old output.
-    EXPECT_EQ(opts.method, MIO_REMESH_VOLUME_CUT);
+    // The old output stays 0, what a caller that zeroes the struct itself asks for.
+    EXPECT_EQ(opts.method, MIO_REMESH_VOLUME_STUFFING);
     EXPECT_EQ(MIO_REMESH_VOLUME_CUT, 0);
     opts.cell_size = 0.4;
     opts.distance.watertight_check = MIO_SDF_WATERTIGHT_OFF;
@@ -4644,7 +4666,7 @@ TEST(CApi, RemeshVolumeOptsInitDefaultsAndRemeshVolume) {
     EXPECT_LT(report.max_dihedral, 165.0);
     mio_mesh_free(out);
 
-    // The default method, warped not at all.
+    // The cut, warped not at all.
     opts.method = MIO_REMESH_VOLUME_CUT;
     opts.warp_fraction = 0.0;
     out = mio_remesh_volume_ex(octa, &opts, &report);
@@ -9829,9 +9851,10 @@ mio_mesh* build_tubes() {
         for (int64_t k = 0; k < n; ++k) {
             const int64_t a = 4 * n * t + k, a1 = 4 * n * t + (k + 1) % n;
             const int64_t b = a + n, b1 = a1 + n, c = b + n, c1 = b1 + n, d = c + n, d1 = c1 + n;
-            for (const std::array<int64_t, 4>& q :
-                 {std::array<int64_t, 4>{b, b1, d1, d}, {a, c, c1, a1}, {c, d, d1, c1},
-                  {a, a1, b1, b}})
+            for (const std::array<int64_t, 4>& q : {std::array<int64_t, 4>{b, b1, d1, d},
+                                                    {a, c, c1, a1},
+                                                    {c, d, d1, c1},
+                                                    {a, a1, b1, b}})
                 quads.insert(quads.end(), q.begin(), q.end());
         }
     }
@@ -10040,7 +10063,9 @@ TEST(CApi, MassPropertiesOptionsAndErrors) {
 namespace {
 
 // Two unit hexahedra stacked along z, reused from the mass tests' builder.
-mio_mesh* build_locate_mesh() { return build_mass_mesh(); }
+mio_mesh* build_locate_mesh() {
+    return build_mass_mesh();
+}
 
 }  // namespace
 
@@ -10424,8 +10449,7 @@ TEST(CApi, Wave1CancelRaysFilterSubsample) {
 
     // 2. All-hits ray casting through two parallel triangles (9.3.1)
     const double tri_pts[18] = {
-        0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0,
-        0.0, 0.0, 3.0, 2.0, 0.0, 3.0, 0.0, 2.0, 3.0,
+        0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 3.0, 2.0, 0.0, 3.0, 0.0, 2.0, 3.0,
     };
     const int64_t tri_conn[6] = {0, 1, 2, 3, 4, 5};
     mio_mesh* tris = mio_mesh_create();
@@ -10454,10 +10478,7 @@ TEST(CApi, Wave1CancelRaysFilterSubsample) {
 
     // 3. Filter points with VoxelMode::Average (9.9.1) + subsample_points (9.9.2)
     const double cpts[12] = {
-        0.0, 0.0, 0.0,
-        0.2, 0.0, 0.0,
-        5.0, 0.0, 0.0,
-        5.4, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 5.0, 0.0, 0.0, 5.4, 0.0, 0.0,
     };
     mio_mesh* cloud = mio_mesh_create();
     ASSERT_EQ(mio_mesh_set_points(cloud, MIO_FLOAT64, 4, 3, cpts), MIO_OK);
@@ -10504,10 +10525,10 @@ TEST(CApi, Tier9SurfaceQueryAndUnits) {
                                   sphere.Points().As<double>()),
               MIO_OK);
     const meshioplusplus::NDArray& tri = sphere.Cells(0).Conn();
-    ASSERT_EQ(
-        mio_mesh_add_cell_block(mesh, "triangle", static_cast<int64_t>(sphere.Cells(0).NumCells()),
-                                3, tri.Dtype() == meshioplusplus::DType::Int32 ? MIO_INT32 : MIO_INT64, tri.Data()),
-        MIO_OK);
+    ASSERT_EQ(mio_mesh_add_cell_block(
+                  mesh, "triangle", static_cast<int64_t>(sphere.Cells(0).NumCells()), 3,
+                  tri.Dtype() == meshioplusplus::DType::Int32 ? MIO_INT32 : MIO_INT64, tri.Data()),
+              MIO_OK);
     mio_surface_query* q = mio_surface_query_create(mesh, nullptr);
     ASSERT_NE(q, nullptr);
     EXPECT_EQ(mio_surface_query_num_triangles(q), static_cast<int64_t>(sphere.Cells(0).NumCells()));

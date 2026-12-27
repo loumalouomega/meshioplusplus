@@ -1219,6 +1219,7 @@ program test_fortran_api
     ! -- tet_to_poly / poly_to_tet: the median dual and back ----------------
     block
         type(mio_mesh) :: dual, back
+        real(real64) :: tilt
         integer :: st
         integer(int64) :: nnew, nbnd, nsplit, nexact, nfanned
 
@@ -1237,6 +1238,14 @@ program test_fortran_api
         call check(back%cell_block_type(1) == 'tetra', 'poly_to_tet produced tetra')
         call check(nexact == 0_int64 .and. nfanned == 5_int64, 'poly_to_tet fanned every cell')
         call back%free()
+        call dual%free()
+
+        ! The Voronoi cells: one per vertex, their faces square to the edges.
+        dual = m%tet_to_poly(stat=st, dual='voronoi', num_parts=nnew, &
+                             num_collapsed_edges=nbnd, max_tilt_deg=tilt)
+        call check(st == 0, 'tet_to_poly made the Voronoi dual')
+        call check(dual%cell_block_num_cells(1) - nnew == 5_int64 .and. nbnd == 0_int64 .and. &
+                   tilt < 1.0e-6_real64, 'tet_to_poly reports on the Voronoi dual')
         call dual%free()
     end block
 
@@ -1723,6 +1732,13 @@ program test_fortran_api
                        trep%num_tetrahedra > 0 .and. trep%boundary_subdivided == 0, &
                        'tetrahedralize keeps the octahedron with the native backend')
             if (tst == 0) call tet_out%free()
+            ! Nothing crosses: nothing to resolve.
+            tet_out = mio_tetrahedralize(octa, backend='native', report=trep, stat=tst, &
+                                         errmsg=tmsg, resolve_intersections=.true.)
+            call check(tst == 0 .and. trep%num_intersections_resolved == 0 .and. &
+                       trep%surface_deviation == 0.0_real64, &
+                       'tetrahedralize has no intersections to resolve')
+            if (tst == 0) call tet_out%free()
         end block
 
         ! -- cut_level_set (doc/cut.md): the octahedron's skin cut at z = 0.25,
@@ -1871,7 +1887,7 @@ program test_fortran_api
 
             rv_out = octa%remesh_volume(cell_size=0.4_real64, watertight_check='off', &
                                         num_non_manifold_edges=nonmanifold, stat=rv_st, &
-                                        method='stuffing', min_dihedral=least)
+                                        min_dihedral=least)
             call check(rv_st == 0, 'remesh_volume by stuffing succeeded')
             call check(nonmanifold == 0_int64, 'stuffing leaves a manifold boundary')
             call check(least > 10.7_real64, 'stuffing keeps its angle bound')

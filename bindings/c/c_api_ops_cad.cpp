@@ -1086,6 +1086,9 @@ mio_tet_to_poly_result* mio_tet_to_poly(const mio_mesh* mesh, const mio_tet_to_p
             options.mFeatureAngleDeg = opts->feature_angle;
             options.mPointDataToCellData = opts->point_data_to_cell_data != 0;
             options.mRecordVertexIds = opts->record_vertex_ids != 0;
+            options.mDual = capi_checked_enum<meshioplusplus::TetToPolyDual>(
+                opts->dual, MIO_TET_TO_POLY_VORONOI, "tet_to_poly", "dual");
+            options.mCollapseEdges = opts->collapse_edges;
         }
         meshioplusplus::TetToPolyResult r = meshioplusplus::tet_to_poly(mesh->mMesh, options);
         auto* out = new mio_tet_to_poly_result{};
@@ -1094,6 +1097,10 @@ mio_tet_to_poly_result* mio_tet_to_poly(const mio_mesh* mesh, const mio_tet_to_p
         out->mNumNewPoints = r.mNumNewPoints;
         out->mNumBoundaryFaces = r.mNumBoundaryFaces;
         out->mNumSplitVertices = r.mNumSplitVertices;
+        out->mNumParts = r.mNumParts;
+        out->mNumNonConvex = r.mNumNonConvex;
+        out->mNumCollapsedEdges = r.mNumCollapsedEdges;
+        out->mMaxTiltDeg = r.mMaxTiltDeg;
         return out;
     });
 }
@@ -1132,6 +1139,23 @@ mio_status mio_tet_to_poly_result_counts(const mio_tet_to_poly_result* result,
             *num_boundary_faces = result->mNumBoundaryFaces;
         if (num_split_vertices)
             *num_split_vertices = result->mNumSplitVertices;
+        return MIO_OK;
+    });
+}
+
+mio_status mio_tet_to_poly_result_voronoi(const mio_tet_to_poly_result* result, int64_t* num_parts,
+                                          int64_t* num_non_convex, int64_t* num_collapsed_edges,
+                                          double* max_tilt_deg) {
+    return guarded([&]() -> mio_status {
+        capi_require_arg(result, "result");
+        if (num_parts)
+            *num_parts = result->mNumParts;
+        if (num_non_convex)
+            *num_non_convex = result->mNumNonConvex;
+        if (num_collapsed_edges)
+            *num_collapsed_edges = result->mNumCollapsedEdges;
+        if (max_tilt_deg)
+            *max_tilt_deg = result->mMaxTiltDeg;
         return MIO_OK;
     });
 }

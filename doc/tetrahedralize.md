@@ -53,9 +53,9 @@ report["num_boundary_points_added"]  # the points that cut them
 ```
 
 - Some surfaces cannot be filled without extra points on their edges (the Schönhardt prism is the classic one). Such points are moved inside afterwards. When one has to stay, the boundary still covers the surface exactly, but the triangles around it are split: `boundary_preserved` is then false, `boundary_subdivided` true, and a warning says so. `strict_boundary=True` fails instead. Pieces keep their triangle's `face_array` value and side regions.
-- A surface whose triangles cross, or with a point lying on another triangle, is refused naming the triangles. [`resolve_self_intersections`](./resolve_self_intersections.md) or [`wrap`](./wrap.md) mends one; `backend="octree"` and `"ftetwild"` do not need it.
+- A surface whose triangles cross, or with a point lying on another triangle, is refused naming the triangles. `resolve_intersections=True` runs [`resolve_self_intersections`](./resolve_self_intersections.md) on it first and meshes what comes out: the report then has `surface_changed`, `num_intersections_resolved` (the pairs) and `surface_deviation`, how far the new surface is from the one given. New triangles carry no `face_array` value (-1). It mends folds and local crossings, not bodies that overlap in earnest: where pairs are left, the call is refused and says how many. It works with every backend, and a surface that does not cross itself is left alone. [`wrap`](./wrap.md) mends worse ones; `backend="octree"` and `"ftetwild"` need neither.
 - `max_size`, `max_volume` and `grading` steer the points inside; `optimize_steps=0` leaves the tetrahedra as the lattice gives them.
-- Angles are only as good as the skin lets them be: next to needle triangles there are flat tetrahedra, since no triangle is changed. The report's dihedral range shows it.
+- Angles are only as good as the skin lets them be. Tetrahedra still flat (a dihedral angle under 1 degree) after the optimisation are counted: `num_flat_tetrahedra`, and `num_forced_flat_tetrahedra` for those at an edge where the surface's own triangles meet at less than a degree, which every mesh of that surface has.
 
 ## Octree: the skin fitted
 
@@ -180,8 +180,9 @@ The figures are the notebook's matplotlib fallback, since the machine that execu
 | `post_optimize` | after the backend, `optimize_volume` (worst-element objective) on each region, the boundary and its points pinned (`false`) |
 | `face_array` | the cell data naming each triangle's CAD face (`cad:face`) |
 | `strict_boundary` | fail when points had to be added on the surface (native), rather than report it (`false`) |
+| `resolve_intersections` | mend a surface that crosses itself first, rather than refuse it (`false`) |
 
-The report has `num_tetrahedra`, `num_points` (every point), `num_new_points` (of those, not the input's: every point with the octree and fTetWild backends), `num_regions`, `num_boundary_triangles`, `boundary_preserved`, `hausdorff_to_surface`, `min_dihedral_deg` and `max_dihedral_deg`, `volume` (the tetrahedra's total), `backend` (the one that ran), `num_boundary_points_added` and `boundary_subdivided` (native) and `warnings`.
+The report has `num_tetrahedra`, `num_points` (every point), `num_new_points` (of those, not the input's: every point with the octree and fTetWild backends), `num_regions`, `num_boundary_triangles`, `boundary_preserved`, `hausdorff_to_surface`, `min_dihedral_deg` and `max_dihedral_deg`, `volume` (the tetrahedra's total), `backend` (the one that ran), `num_boundary_points_added` and `boundary_subdivided` (native), `surface_changed`, `num_intersections_resolved` and `surface_deviation` (`resolve_intersections`), `num_flat_tetrahedra` and `num_forced_flat_tetrahedra`, and `warnings`.
 
 ## Other backends
 
@@ -193,16 +194,16 @@ A native constrained tetrahedralisation was a non-goal until the [`native`](#nat
 
 | surface | entry |
 |---|---|
-| Python | `meshioplusplus.tetrahedralize(mesh, *, backend="auto", max_size=0.0, max_volume=0.0, grading=0.3, optimize_steps=3, max_cells=50_000_000, face_array="cad:face", post_optimize=False, strict_boundary=False, return_report=False)`; `has_netgen()`, `tetrahedralize_backends()`; no numpy twin |
+| Python | `meshioplusplus.tetrahedralize(mesh, *, backend="auto", max_size=0.0, max_volume=0.0, grading=0.3, optimize_steps=3, max_cells=50_000_000, face_array="cad:face", post_optimize=False, strict_boundary=False, resolve_intersections=False, return_report=False)`; `has_netgen()`, `tetrahedralize_backends()`; no numpy twin |
 | C++ | `tetrahedralize(const Mesh&, const TetrahedralizeOptions&)` → `TetrahedralizeResult`, `tetrahedralize_has_netgen()`, `tetrahedralize_backends()` (`operations/tetrahedralize.hpp`); `add_tet_mesher`, `tet_mesher(name)`, `tet_mesher_names()` (`providers.hpp`) |
 | C | `mio_tetrahedralize(mesh, &opts, &report)` with `mio_tetrahedralize_opts` (through `mio_tetrahedralize_opts_init`; `MIO_TETRAHEDRALIZE_BACKEND_NAMED` with `provider`) and `mio_tetrahedralize_report` (`backend_name`); `mio_has_netgen()`, `mio_tet_mesher_count()`, `mio_tet_mesher_name(i)` |
 | Fortran | `mio_tetrahedralize(...)`, `mio_tet_mesher_count()`, `mio_tet_mesher_name(i)`, `mio_tetrahedralize_backend_name(report)`, see [Fortran](./fortran.md) |
 | Julia | `tetrahedralize(mesh; backend, max_size, max_volume, grading, optimize_steps, max_cells, face_array)`, `tetrahedralize_backends()` |
 | R | `mio_tetrahedralize(mesh, ...)`, `mio_tetrahedralize_backends()` |
 | WASM | `tetrahedralize(mesh, {backend, maxSize, maxVolume, grading, optimizeSteps, maxCells, faceArray})`: Netgen in the full artifact (`hasNetgen()` is `true`), the octree backend in the lean one, where `backend: "netgen"` throws naming the full artifact; no external mesher |
-| CLI | `tetrahedralize INFILE OUTFILE [--max-size H] [--max-volume V] [--grading G] [--optimize-steps N] [--max-cells N] [--face-array NAME] [--backend NAME] [--post-optimize] [--strict-boundary] [--json]`, both CLIs; `meshioplusplus --version` lists the backends |
+| CLI | `tetrahedralize INFILE OUTFILE [--max-size H] [--max-volume V] [--grading G] [--optimize-steps N] [--max-cells N] [--face-array NAME] [--backend NAME] [--post-optimize] [--strict-boundary] [--resolve-intersections] [--json]`, both CLIs; `meshioplusplus --version` lists the backends |
 | MCP | `tetrahedralize(input_path, output_path, ...)`, reporting `netgen_available` and `backends_available` |
-| Pipeline | `Tetrahedralize` with `Backend`, `MaxSize`, `MaxVolume`, `Grading`, `OptimizeSteps`, `MaxCells`, `FaceArray`, `PostOptimize`, `StrictBoundary` |
+| Pipeline | `Tetrahedralize` with `Backend`, `MaxSize`, `MaxVolume`, `Grading`, `OptimizeSteps`, `MaxCells`, `FaceArray`, `PostOptimize`, `StrictBoundary`, `ResolveIntersections` |
 
 ## References
 

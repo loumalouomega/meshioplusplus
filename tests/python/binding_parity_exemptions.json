@@ -882,6 +882,7 @@
     "mio_tet_to_poly_result_mesh",
     "mio_tet_to_poly_result_take_mesh",
     "mio_tet_to_poly_result_vertex_map",
+    "mio_tet_to_poly_result_voronoi",
     "mio_tetra_sphere",
     "mio_tetrahedralize",
     "mio_tetrahedralize_opts_init",

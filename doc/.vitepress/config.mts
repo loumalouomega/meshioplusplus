@@ -385,7 +385,7 @@ export default defineConfig({
           { text: "Mesh generation from CAD: plan", link: "/mesh_cad_plan" },
           { text: "Boundary layers: plan", link: "/boundary_layer_plan" },
           { text: "Native tetrahedra that keep the skin: plan", link: "/tetrahedralize_native_plan" },
-          { text: "Voronoi polyhedra: plan", link: "/voronoi_plan" },
+          { text: "Voronoi polyhedra: design", link: "/voronoi_plan" },
           { text: "Split Python packages: plan", link: "/python_packages_plan" },
           { text: "Freeform fit CAD: plan", link: "/fit_cad_freeform_plan" },
         ],

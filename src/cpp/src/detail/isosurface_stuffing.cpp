@@ -424,5 +424,93 @@ std::vector<std::size_t> stuff_flat_on_surface(
     return left_out;
 }
 
+namespace {
+
+// How far inside the paper's bound the worst dihedral angle lies, in degrees.
+double isostuff_margin(const std::vector<Vec3>& rPoints, const std::array<std::int64_t, 4>& rT) {
+    std::array<Vec3, 4> p{};
+    for (std::size_t c = 0; c < 4; ++c)
+        p[c] = rPoints[static_cast<std::size_t>(rT[c])];
+    if (!(tet_volume(p[0], p[1], p[2], p[3]) > 0.0))
+        return -180.0;
+    const auto angles = GeometryUtils::TetDihedralAnglesDeg(p[0], p[1], p[2], p[3]);
+    const auto [lo, hi] = std::minmax_element(angles.begin(), angles.end());
+    return std::min(*lo - kStuffLeastDihedral, kStuffGreatestDihedral - *hi);
+}
+
+}  // namespace
+
+std::array<std::int64_t, 2> stuff_repair_bound(
+    std::vector<Vec3>& rPoints, const std::vector<std::uint8_t>& rOn,
+    const std::vector<std::uint8_t>& rPinned, const std::vector<std::array<std::int64_t, 4>>& rTets,
+    const StuffProject& rProject) {
+    constexpr double enough = 0.01;  // degrees inside the bound
+    std::vector<std::size_t> flat;
+    for (std::size_t t = 0; t < rTets.size(); ++t)
+        if (std::any_of(rTets[t].begin(), rTets[t].end(),
+                        [&](std::int64_t V) { return rOn[static_cast<std::size_t>(V)] != 0; }) &&
+            !(isostuff_margin(rPoints, rTets[t]) >= 0.0))
+            flat.push_back(t);
+    const auto found = static_cast<std::int64_t>(flat.size());
+    if (flat.empty())
+        return {0, 0};
+    std::vector<std::int64_t> start, at;
+    vertex_cell_csr(rTets, rPoints.size(), start, at);
+    const auto star = [&](std::size_t V) {
+        double worst = enough;
+        for (std::int64_t q = start[V]; q < start[V + 1]; ++q) {
+            const std::int64_t t = at[static_cast<std::size_t>(q)];
+            worst = std::min(worst, isostuff_margin(rPoints, rTets[static_cast<std::size_t>(t)]));
+        }
+        return worst;
+    };
+    for (int round = 0; round < 64 && !flat.empty(); ++round) {
+        bool moved = false;
+        std::vector<std::size_t> next;
+        for (const std::size_t t : flat) {
+            double size = 0.0;
+            for (std::size_t k = 1; k < 4; ++k)
+                size = std::max(
+                    size, vec3_norm(vec3_sub(rPoints[static_cast<std::size_t>(rTets[t][k])],
+                                             rPoints[static_cast<std::size_t>(rTets[t][0])])));
+            for (const std::int64_t id : rTets[t]) {
+                const auto v = static_cast<std::size_t>(id);
+                if (rOn[v] == 0 && rPinned[v] != 0)
+                    continue;
+                const Vec3 from = rPoints[v];
+                double best = star(v);
+                Vec3 to = from;
+                for (const double step : {0.1, 0.05, 0.02, 0.01, 0.005})
+                    for (int k = 0; k < 27; ++k) {
+                        const int i = k % 3 - 1, j = (k / 3) % 3 - 1, l = k / 9 - 1;
+                        const Vec3 way{static_cast<double>(i), static_cast<double>(j),
+                                       static_cast<double>(l)};
+                        const Vec3 q = vec3_add(from, vec3_scale(vec3_normalize(way), step * size));
+                        if (rOn[v] == 0)
+                            rPoints[v] = q;
+                        else if (!rProject(q, rPoints[v]))
+                            continue;
+                        if (const double m = star(v); m > best + 1e-6) {
+                            best = m;
+                            to = rPoints[v];
+                        }
+                    }
+                rPoints[v] = to;
+                moved = moved || to != from;
+                for (std::int64_t q = start[v]; q < start[v + 1]; ++q)
+                    next.push_back(static_cast<std::size_t>(at[static_cast<std::size_t>(q)]));
+            }
+        }
+        std::sort(next.begin(), next.end());
+        next.erase(std::unique(next.begin(), next.end()), next.end());
+        std::erase_if(next,
+                      [&](std::size_t T) { return isostuff_margin(rPoints, rTets[T]) >= 0.0; });
+        flat = std::move(next);
+        if (!moved)
+            break;
+    }
+    return {found, static_cast<std::int64_t>(flat.size())};
+}
+
 }  // namespace detail
 }  // namespace meshioplusplus

@@ -1159,6 +1159,7 @@ static mxArray *O_mio_tetrahedralize(const mxArray **a) {
     opts.face_array = mio_o_string(a[7], "face_array");
     opts.post_optimize = mio_o_bool(a[8], "post_optimize") ? 1 : 0;
     opts.strict_boundary = mio_o_bool(a[9], "strict_boundary") ? 1 : 0;
+    opts.resolve_intersections = mio_o_bool(a[10], "resolve_intersections") ? 1 : 0;
     mio_tetrahedralize_report report;
     mio_mesh *out = mio_tetrahedralize(mio_o_mesh(a[0]), &opts, &report);
     if (out == NULL) mio_o_fail("tetrahedralize");
@@ -1175,7 +1176,12 @@ static mxArray *O_mio_tetrahedralize(const mxArray **a) {
                            "volume",
                            "backend",
                            "num_boundary_points_added",
-                           "boundary_subdivided"};
+                           "boundary_subdivided",
+                           "surface_changed",
+                           "num_intersections_resolved",
+                           "surface_deviation",
+                           "num_flat_tetrahedra",
+                           "num_forced_flat_tetrahedra"};
     mxArray* v[] = {mio_o_wrap_mesh(out),
                     mio_o_scalar((double)report.num_tetrahedra),
                     mio_o_scalar((double)report.num_points),
@@ -1191,8 +1197,13 @@ static mxArray *O_mio_tetrahedralize(const mxArray **a) {
                               : report.backend == MIO_TETRAHEDRALIZE_BACKEND_NETGEN ? "netgen"
                                                                                     : "octree"),
                     mio_o_scalar((double)report.num_boundary_points_added),
-                    mio_o_logical(report.boundary_subdivided != 0)};
-    return mio_o_struct(14, names, v);
+                    mio_o_logical(report.boundary_subdivided != 0),
+                    mio_o_logical(report.num_intersections_resolved != 0),
+                    mio_o_scalar((double)report.num_intersections_resolved),
+                    mio_o_scalar(report.surface_deviation),
+                    mio_o_scalar((double)report.num_flat_tetrahedra),
+                    mio_o_scalar((double)report.num_forced_flat_tetrahedra)};
+    return mio_o_struct(19, names, v);
 }
 
 static mxArray *O_mio_undo_green(const mxArray **a) {
@@ -1554,12 +1565,23 @@ static mxArray *O_mio_tet_to_poly(const mxArray **a) {
     opts.feature_angle = mio_o_double(a[1], "feature_angle");
     opts.point_data_to_cell_data = mio_o_bool(a[2], "point_data_to_cell_data");
     opts.record_vertex_ids = mio_o_bool(a[3], "record_vertex_ids");
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): it is, by a function of mex.h's types
+    const char* dual = mio_o_string(a[4], "dual");
+    if (strcmp(dual, "voronoi") == 0)
+        opts.dual = MIO_TET_TO_POLY_VORONOI;
+    else if (strcmp(dual, "median") != 0)
+        mio_o_error("tet_to_poly",
+                    // NOLINTNEXTLINE(modernize-raw-string-literal): a C source
+                    "meshio++: tet_to_poly: dual must be \"median\" or \"voronoi\"");
+    opts.collapse_edges = mio_o_double(a[5], "collapse_edges");
     mio_tet_to_poly_result *r = mio_tet_to_poly(mio_o_mesh(a[0]), &opts);
     if (r == NULL) mio_o_fail("tet_to_poly");
     const void *d = NULL;
     mio_dtype dt;
-    int64_t len = 0, nnew = 0, nbnd = 0, nsplit = 0;
+    int64_t len = 0, nnew = 0, nbnd = 0, nsplit = 0, nparts = 0, nbent = 0, ncollapsed = 0;
+    double tilt = 0.0;
     if (mio_tet_to_poly_result_vertex_map(r, &d, &dt, &len) != MIO_OK ||
+        mio_tet_to_poly_result_voronoi(r, &nparts, &nbent, &ncollapsed, &tilt) != MIO_OK ||
         mio_tet_to_poly_result_counts(r, &nnew, &nbnd, &nsplit) != MIO_OK) {
         mio_tet_to_poly_result_free(r);
         mio_o_fail("tet_to_poly vertex_map");
@@ -1568,11 +1590,25 @@ static mxArray *O_mio_tet_to_poly(const mxArray **a) {
     mio_mesh *out = mio_tet_to_poly_result_take_mesh(r);
     mio_tet_to_poly_result_free(r);
     if (out == NULL) mio_o_fail("tet_to_poly take_mesh");
-    const char *names[] = {"mesh", "vertex_map", "num_new_points", "num_boundary_faces",
-                           "num_split_vertices"};
-    mxArray *values[] = {mio_o_wrap_mesh(out), vm, mio_o_scalar((double)nnew),
-                         mio_o_scalar((double)nbnd), mio_o_scalar((double)nsplit)};
-    return mio_o_struct(5, names, values);
+    const char* names[] = {"mesh",
+                           "vertex_map",
+                           "num_new_points",
+                           "num_boundary_faces",
+                           "num_split_vertices",
+                           "num_parts",
+                           "num_non_convex",
+                           "num_collapsed_edges",
+                           "max_tilt_deg"};
+    mxArray* values[] = {mio_o_wrap_mesh(out),
+                         vm,
+                         mio_o_scalar((double)nnew),
+                         mio_o_scalar((double)nbnd),
+                         mio_o_scalar((double)nsplit),
+                         mio_o_scalar((double)nparts),
+                         mio_o_scalar((double)nbent),
+                         mio_o_scalar((double)ncollapsed),
+                         mio_o_scalar(tilt)};
+    return mio_o_struct(9, names, values);
 }
 
 /* poly_to_tet returns a convert_cells result, so its maps read the same way. */
@@ -1910,7 +1946,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_mesh_domain, 11),
     MIO_O_ENTRY(mio_move, 11),
     MIO_O_ENTRY(mio_metric_from_hessian, 6),
-    MIO_O_ENTRY(mio_tetrahedralize, 10),
+    MIO_O_ENTRY(mio_tetrahedralize, 11),
     MIO_O_ENTRY(mio_undo_green, 2),
     MIO_O_ENTRY(mio_undo_green_fine, 1),
     MIO_O_ENTRY(mio_meshes_equal, 5),
@@ -1923,7 +1959,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_agglomerate, 5),
     MIO_O_ENTRY(mio_blend_steps, 4),
     MIO_O_ENTRY(mio_convert_cells, 5),
-    MIO_O_ENTRY(mio_tet_to_poly, 4),
+    MIO_O_ENTRY(mio_tet_to_poly, 6),
     MIO_O_ENTRY(mio_poly_to_tet, 2),
     MIO_O_ENTRY(mio_refine, 12),
     MIO_O_ENTRY(mio_tessellate, 5),

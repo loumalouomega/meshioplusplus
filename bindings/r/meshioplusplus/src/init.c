@@ -109,7 +109,7 @@ extern SEXP R_mio_adapt_volume(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, S
                                SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 // NOLINTNEXTLINE(readability-identifier-naming): a C source
 extern SEXP R_mio_adapt_surface(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
-                                SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+                                SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_crop_bbox(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_crop_plane(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_crop_predicate(SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -222,7 +222,7 @@ extern SEXP R_mio_graph_partitioner_names(void);
 extern SEXP R_mio_boundary_layer(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                                  SEXP);
 // NOLINTNEXTLINE(readability-identifier-naming): a C source
-extern SEXP R_mio_tetrahedralize(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_tetrahedralize(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_has_netgen(void);
 extern SEXP R_mio_tetrahedralize_backends(void);
 extern SEXP R_mio_remesh_quads(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -277,7 +277,8 @@ extern SEXP R_mio_split(SEXP, SEXP, SEXP);
 extern SEXP R_mio_convert_cells(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_subdivide(SEXP, SEXP);
 extern SEXP R_mio_agglomerate(SEXP, SEXP, SEXP, SEXP, SEXP);
-extern SEXP R_mio_tet_to_poly(SEXP, SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): R's `.Call` name
+extern SEXP R_mio_tet_to_poly(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_poly_to_tet(SEXP, SEXP);
 extern SEXP R_mio_blend_steps(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_refine(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -453,7 +454,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_smooth, 10),
                                               CALLDEF(R_mio_optimize_volume, 11),
                                               CALLDEF(R_mio_adapt_volume, 20),
-                                              CALLDEF(R_mio_adapt_surface, 19),
+                                              CALLDEF(R_mio_adapt_surface, 20),
                                               CALLDEF(R_mio_crop_bbox, 5),
                                               CALLDEF(R_mio_crop_plane, 5),
                                               CALLDEF(R_mio_crop_predicate, 5),
@@ -543,7 +544,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_has_boolean_provider, 0),
                                               CALLDEF(R_mio_graph_partitioner_names, 0),
                                               CALLDEF(R_mio_boundary_layer, 11),
-                                              CALLDEF(R_mio_tetrahedralize, 10),
+                                              CALLDEF(R_mio_tetrahedralize, 11),
                                               CALLDEF(R_mio_has_netgen, 0),
                                               CALLDEF(R_mio_tetrahedralize_backends, 0),
                                               CALLDEF(R_mio_remesh_quads, 9),
@@ -590,7 +591,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_convert_cells, 5),
                                               CALLDEF(R_mio_subdivide, 2),
                                               CALLDEF(R_mio_agglomerate, 5),
-                                              CALLDEF(R_mio_tet_to_poly, 4),
+                                              CALLDEF(R_mio_tet_to_poly, 6),
                                               CALLDEF(R_mio_poly_to_tet, 2),
                                               CALLDEF(R_mio_blend_steps, 4),
                                               CALLDEF(R_mio_refine, 12),

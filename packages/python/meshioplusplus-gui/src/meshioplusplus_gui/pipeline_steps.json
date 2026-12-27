@@ -4819,8 +4819,8 @@
         {
           "name": "Method",
           "kind": "text",
-          "default": "cut",
-          "description": "\"cut\" (the output of v22.0.0 and before; WarpFraction is for it alone) or \"stuffing\" (dihedral angles in [10.7, 164.8] degrees, a manifold boundary)."
+          "default": "stuffing",
+          "description": "\"stuffing\" (dihedral angles in [10.7, 164.8] degrees, a manifold boundary) or \"cut\" (the default before v24.0.0; WarpFraction is for it alone)."
         }
       ],
       "description": "Tetrahedra of a chosen size inside a volume mesh or closed surface, by isosurface stuffing (remesh_volume); counters NumTets, NumVerticesWarped, NumTetsRejected, NumNonManifoldEdges, NumWarpRefused, MinDihedral, MaxDihedral",
@@ -5175,11 +5175,17 @@
           "description": "Run the smoothing pass."
         },
         {
+          "name": "AvoidIntersections",
+          "kind": "flag",
+          "default": false,
+          "description": "Refuse edits whose triangles would meet others."
+        },
+        {
           "name": "MaterialArrays",
           "description": "Integer cell_data names whose interfaces are kept; the known material names when absent."
         }
       ],
-      "description": "Size-field surface remeshing within a distance of the input (adapt_surface); counters NumTrianglesBefore, NumTrianglesAfter, NumPointsBefore, NumPointsAfter, NumCollapsed, NumSplit, NumSwapped, NumSmoothed, MinAngleBefore, MinAngleAfter, NumBelowMinAngle, MaxDeviation, Iterations",
+      "description": "Size-field surface remeshing within a distance of the input (adapt_surface); counters NumTrianglesBefore, NumTrianglesAfter, NumPointsBefore, NumPointsAfter, NumCollapsed, NumSplit, NumSwapped, NumSmoothed, NumRejectedByIntersection, MinAngleBefore, MinAngleAfter, NumBelowMinAngle, MaxDeviation, Iterations",
       "examples": [
         {
           "Op": "AdaptSurface",
@@ -6329,9 +6335,21 @@
           "kind": "flag",
           "default": false,
           "description": "Record Vertex Ids parameter."
+        },
+        {
+          "name": "Dual",
+          "kind": "text",
+          "default": "median",
+          "description": "\"median\", or \"voronoi\": the vertices' Voronoi cells clipped by the skin and the interfaces."
+        },
+        {
+          "name": "CollapseEdges",
+          "kind": "number",
+          "default": 0.0,
+          "description": "Voronoi only: collapse the edges shorter than this share of the tetrahedra's median edge, in [0, 0.5]."
         }
       ],
-      "description": "the median dual of a tetrahedral mesh, one polyhedron per vertex (see tetrahedral \u21c4 polyhedral); reports NumNewPoints, NumBoundaryFaces and NumSplitVertices",
+      "description": "the median (or, with `Dual` `voronoi`, the clipped Voronoi) dual of a tetrahedral mesh, one polyhedron per vertex (see tetrahedral \u21c4 polyhedral); reports NumNewPoints, NumBoundaryFaces, NumSplitVertices, NumParts, NumNonConvex, NumCollapsedEdges and MaxTiltDeg",
       "examples": [
         {
           "Op": "TetToPoly",
@@ -7314,9 +7332,13 @@
         {
           "name": "StrictBoundary",
           "description": "Fail when points had to be added on the surface, rather than report it."
+        },
+        {
+          "name": "ResolveIntersections",
+          "description": "Mend a surface that crosses itself first, rather than refuse it."
         }
       ],
-      "description": "\"netgen\" \\| \"octree\", or a mesher's name such as \"tetgen\" or \"gmsh\"), MaxSize (0: none), MaxVolume (0: none), Grading (0.3), OptimizeSteps (3), MaxCells (50000000), FaceArray (\"cad:face\"), PostOptimize (false: optimize_volume on each region afterwards, the boundary and the points kept) | fills the closed triangle surface with tetrahedra, its triangles kept through Netgen or its boundary fitted through the native octree backend (tetrahedralize); the mesh becomes the tetrahedra and the surface. Counters NumTetrahedra, NumPoints, NumNewPoints, NumRegions, NumBoundaryTriangles, BoundaryPreserved (1 or 0), BoundarySubdivided (1 or 0), NumBoundaryPointsAdded, HausdorffToSurface, MinDihedralDeg, MaxDihedralDeg, Volume; the operation's warnings join the run's, prefixed Tetrahedralize:. Backend \"auto\" takes Netgen when the build has it (-DMESHIOPLUSPLUS_WITH_NETGEN=ON) and \"octree\" otherwise; \"netgen\" without it fails naming the flag",
+      "description": "\"netgen\" \\| \"octree\", or a mesher's name such as \"tetgen\" or \"gmsh\"), MaxSize (0: none), MaxVolume (0: none), Grading (0.3), OptimizeSteps (3), MaxCells (50000000), FaceArray (\"cad:face\"), PostOptimize (false: optimize_volume on each region afterwards, the boundary and the points kept) | fills the closed triangle surface with tetrahedra, its triangles kept through Netgen or its boundary fitted through the native octree backend (tetrahedralize); the mesh becomes the tetrahedra and the surface. Counters NumTetrahedra, NumPoints, NumNewPoints, NumRegions, NumBoundaryTriangles, BoundaryPreserved (1 or 0), BoundarySubdivided (1 or 0), NumBoundaryPointsAdded, SurfaceChanged (1 or 0), NumIntersectionsResolved, SurfaceDeviation, NumFlatTetrahedra, NumForcedFlatTetrahedra, HausdorffToSurface, MinDihedralDeg, MaxDihedralDeg, Volume; the operation's warnings join the run's, prefixed Tetrahedralize:. Backend \"auto\" takes Netgen when the build has it (-DMESHIOPLUSPLUS_WITH_NETGEN=ON) and \"octree\" otherwise; \"netgen\" without it fails naming the flag",
       "examples": [
         {
           "Op": "Tetrahedralize",

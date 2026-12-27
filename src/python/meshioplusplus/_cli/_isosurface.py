@@ -1,6 +1,7 @@
 from .._helpers import read, write
 from .._isosurface import isosurface
 from ._common import add_io_args
+from ._json import emit_json
 
 
 def add_args(parser):
@@ -44,6 +45,7 @@ def add_args(parser):
         help="--method dual only: 3-component point_data array holding the field's "
         "gradient (default: fitted)",
     )
+    parser.add_argument("--json", action="store_true", help="emit a summary as JSON")
 
 
 def isosurface_cmd(args):
@@ -53,7 +55,7 @@ def isosurface_cmd(args):
     if not values:
         raise ValueError("isosurface: --values expects at least one isovalue")
 
-    out = isosurface(
+    out, report = isosurface(
         mesh,
         args.array,
         values,
@@ -61,7 +63,10 @@ def isosurface_cmd(args):
         record_parent_ids=args.record_parent_ids,
         method=args.method,
         gradient=args.gradient,
+        return_report=True,
     )
 
     write(args.outfile, out, file_format=args.output_format)
+    if args.json:
+        emit_json({"cells_out": sum(len(c) for c in out.cells), **report})
     return 0

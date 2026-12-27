@@ -115,6 +115,30 @@ std::vector<Vec3> dual_contour_at_crossings(const DualContour& rContour,
                                             const std::vector<double>& rValues,
                                             const std::vector<Vec3>& rNodal);
 
+/// Where the edges cross the surface, and the field's gradient there.
+struct DualContourHermite {
+    std::vector<Vec3> mAt;
+    std::vector<Vec3> mNormals;
+};
+
+/**
+ * @brief The crossings from the values *and* the gradients at both ends of
+ * each edge (Hermite data), where `dual_contour_at_crossings` takes the field
+ * to be linear.
+ *
+ * Between two ends whose gradients turn by more than 30 degrees the field is
+ * taken to have a crease: its two tangent planes meet inside the edge, the
+ * zero lies on one of them, and the crossing and the normal are that plane's.
+ * Elsewhere, and where the planes contradict the values, the crossing is the
+ * linear one, with the gradients' interpolation as the normal: on a curved
+ * surface its error and that of the least-squares vertex have opposite signs,
+ * so a better crossing would give a worse vertex.
+ */
+DualContourHermite dual_contour_hermite(const DualContour& rContour,
+                                        const std::vector<double>& rValues,
+                                        const std::vector<Vec3>& rPoints,
+                                        const std::vector<Vec3>& rGradients);
+
 /**
  * @brief The field's gradient at every crossing, from the values alone: at
  * each end the least-squares fit over the edges of the complex that meet
@@ -132,15 +156,18 @@ using DualContourClamp = std::function<Vec3(std::int64_t Cell, const Vec3&, cons
 /**
  * @brief Place the vertices: each at the least-squares meeting point of the
  * planes through its crossings (`quadric_minimise` from the mean of the
- * crossings), held in its cell by @p rClamp.
+ * crossings), held in its cell by @p rClamp. With @p Slide, a vertex on a
+ * crease whose point leaves the cell goes along the crease back into it.
  * @param rNormals the direction of the field's gradient at each crossing, of
  *        any length; a zero vector contributes no plane.
  * @param Rank as for `quadric_minimise`: what counts as a crease.
+ * @param pCrease receives each vertex's crease (unit), zero for one on none.
  */
 std::vector<Vec3> dual_contour_place(const DualContour& rContour,
                                      const std::vector<Vec3>& rCrossings,
                                      const std::vector<Vec3>& rNormals, double Rank,
-                                     const DualContourClamp& rClamp);
+                                     const DualContourClamp& rClamp, bool Slide = false,
+                                     std::vector<Vec3>* pCrease = nullptr);
 
 /// Replace every polygon that is neither a triangle nor a quadrilateral by
 /// triangles: the fan with the best least angle, or, where one of its
@@ -155,5 +182,33 @@ struct DualContourFaces {
     std::vector<std::int64_t> mCentreOf;
 };
 DualContourFaces dual_contour_faces(const DualContour& rContour, std::vector<Vec3>& rPoints);
+
+/// What `dual_contour_uncross` did.
+struct DualContourUncrossed {
+    std::int64_t mNumPulled = 0;         ///< vertices drawn back
+    std::int64_t mNumCrossingFaces = 0;  ///< faces that still pass through others
+};
+
+/**
+ * @brief Take back the vertices of faces that pass through each other.
+ *
+ * A vertex held inside its cell can still fold the faces around it when the
+ * cell holds a corner sharper than itself. The vertices of every face that
+ * meets another away from a shared corner go half way to the mean of their
+ * crossings, then half of the rest, and at the fourth time all the way, until
+ * no face crosses another or no vertex is left to move. The faces are tested
+ * exactly, as `find_intersections` tests them, a quadrilateral cut from its
+ * first corner; one that folds over its diagonal is cut along the other first,
+ * its corners turned by one.
+ *
+ * With @p rCrease (`dual_contour_place`'s), a vertex on a crease goes to the
+ * point of the crease nearest to its crossings first, which leaves it on the
+ * crease; it does not count as drawn back. @p rPoints holds the vertices of @p rContour on input
+ * and those of the faces on output; where nothing crosses the result is `dual_contour_faces`' own.
+ */
+DualContourFaces dual_contour_uncross(const DualContour& rContour,
+                                      const std::vector<Vec3>& rCrossings,
+                                      std::vector<Vec3>& rPoints, DualContourUncrossed& rReport,
+                                      const std::vector<Vec3>& rCrease = {});
 
 }  // namespace meshioplusplus::detail

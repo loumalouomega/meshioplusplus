@@ -108,6 +108,12 @@ void octree_mesh_warn(OctreeMeshResult& rResult, const std::string& rMessage);
 /// those across faces for weakly balanced graded hexahedra.
 OctreeAdjacency octree_mesh_adjacency(const OctreeMeshOptions& rOptions);
 
+/// Build the setup's octree over its frame: refined by the size field (and to
+/// @p SurfaceLevel at the skin when that is not negative), the leaves the skin
+/// cuts dilated by the grading layers, and balanced.
+void octree_mesh_build_tree(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions,
+                            std::int32_t SurfaceLevel);
+
 /// Flood the winding numbers of a closed skin through the leaves of the
 /// setup's octree it does not cut; a skin that is not closed, a winding
 /// threshold within 0.1 of an integer, or `MESHIOPLUSPLUS_OCTREE_MESH_FLOOD=0`

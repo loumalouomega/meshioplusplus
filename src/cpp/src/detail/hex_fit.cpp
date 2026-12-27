@@ -475,6 +475,59 @@ std::vector<std::int64_t> hex_pillow(HexMesh& rMesh, const HexBoundary& rBoundar
     return copy;
 }
 
+std::vector<std::int64_t> hex_insert_sheet(HexMesh& rMesh, const std::vector<std::uint8_t>& rInside,
+                                           double Depth) {
+    HexMesh set;
+    std::vector<std::int64_t> of;
+    for (std::size_t h = 0; h < rMesh.mHexes.size(); ++h)
+        if (rInside[h]) {
+            of.push_back(static_cast<std::int64_t>(h));
+            set.mHexes.push_back(rMesh.mHexes[h]);
+        }
+    set.mPoints = rMesh.mPoints;
+    const HexBoundary boundary = hex_boundary(set);
+    const std::size_t np = rMesh.mPoints.size();
+    std::vector<std::int64_t> copy(np, -1);
+    for (const auto& q : boundary.mQuads)
+        for (std::int64_t v : q)
+            copy[static_cast<std::size_t>(v)] = 0;
+    // The mean centre of the set's hexahedra around each of them.
+    std::vector<Vec3> sum(np, Vec3{0.0, 0.0, 0.0});
+    std::vector<double> count(np, 0.0);
+    for (const auto& hex : set.mHexes) {
+        Vec3 c{0.0, 0.0, 0.0};
+        for (std::int64_t v : hex)
+            c = vec3_add(c, vec3_scale(rMesh.mPoints[static_cast<std::size_t>(v)], 0.125));
+        for (std::int64_t v : hex) {
+            sum[static_cast<std::size_t>(v)] = vec3_add(sum[static_cast<std::size_t>(v)], c);
+            count[static_cast<std::size_t>(v)] += 1.0;
+        }
+    }
+    for (std::size_t p = 0; p < np; ++p)
+        if (copy[p] == 0) {
+            copy[p] = static_cast<std::int64_t>(rMesh.mPoints.size());
+            const Vec3 at = rMesh.mPoints[p];
+            rMesh.mPoints.push_back(
+                vec3_add(at, vec3_scale(vec3_sub(vec3_scale(sum[p], 1.0 / count[p]), at), Depth)));
+        }
+    for (std::int64_t h : of)
+        for (std::int64_t& v : rMesh.mHexes[static_cast<std::size_t>(h)])
+            if (copy[static_cast<std::size_t>(v)] >= 0)
+                v = copy[static_cast<std::size_t>(v)];
+    std::vector<std::int64_t> added;
+    added.reserve(boundary.mQuads.size());
+    for (std::size_t f = 0; f < boundary.mQuads.size(); ++f) {
+        std::array<std::int64_t, 8> h{};
+        for (std::size_t c = 0; c < 4; ++c) {
+            h[c] = copy[static_cast<std::size_t>(boundary.mQuads[f][c])];
+            h[c + 4] = boundary.mQuads[f][c];
+        }
+        rMesh.mHexes.push_back(h);
+        added.push_back(of[static_cast<std::size_t>(boundary.mSides[f][0])]);
+    }
+    return added;
+}
+
 double hex_min_scaled_jacobian(const std::vector<Vec3>& rPoints,
                                const std::array<std::int64_t, 8>& rHex) {
     double lo = 1.0;

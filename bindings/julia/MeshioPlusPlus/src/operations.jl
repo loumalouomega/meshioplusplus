@@ -361,12 +361,13 @@ end
     adapt_surface(m; hmin, hmax, hgrad, hausd, hausd_relative, size_array, sizing,
                   min_angle, feature_angle, corner_angle, max_normal_deviation,
                   preserve_boundary, preserve_features, max_iterations, collapse,
-                  split, swap, smooth)
+                  split, swap, smooth, avoid_intersections)
 
 Remesh a surface (triangles, quadrilaterals or polygons in, triangles out) to a
 graded size field while staying within `hausd` of it: collapse, split, swap and
 smooth, keeping corners, ridges, materials, regions and the rim. `sizing` is
-`"geometry"` (the default) or `"input"`. Every keyword defaults to
+`"geometry"` (the default) or `"input"`. `avoid_intersections=true` also refuses
+an edit whose triangles would meet others. Every keyword defaults to
 `mio_adapt_surface_opts_init`'s value. Returns `(; mesh, num_triangles_before,
 num_triangles_after, ...)` with every field of the C report (see
 `doc/adapt_surface.md`).
@@ -376,7 +377,8 @@ function adapt_surface(m::Mesh; hmin=nothing, hmax=nothing, hgrad=nothing, hausd
                        min_angle=nothing, feature_angle=nothing, corner_angle=nothing,
                        max_normal_deviation=nothing, preserve_boundary=nothing,
                        preserve_features=nothing, max_iterations=nothing, collapse=nothing,
-                       split=nothing, swap=nothing, smooth=nothing)
+                       split=nothing, swap=nothing, smooth=nothing,
+                       avoid_intersections=nothing)
     opts = Ref{_CAdaptSurfaceOpts}()
     ccall(_sym(:mio_adapt_surface_opts_init), Cvoid, (Ref{_CAdaptSurfaceOpts},), opts)
     for (k, v) in pairs((; hmin, hmax, hgrad, hausd, min_angle, feature_angle, corner_angle,
@@ -384,7 +386,7 @@ function adapt_surface(m::Mesh; hmin=nothing, hmax=nothing, hgrad=nothing, hausd
         v === nothing || _setopt!(opts, k, v)
     end
     for (k, v) in pairs((; hausd_relative, preserve_boundary, preserve_features, collapse,
-                         split, swap, smooth))
+                         split, swap, smooth, avoid_intersections))
         v === nothing || _setopt!(opts, k, Bool(v) ? Int32(1) : Int32(0))
     end
     sizing === nothing ||
@@ -1747,7 +1749,7 @@ const _REMESH_VOLUME_METHODS = Dict("cut" => Int32(0), "stuffing" => Int32(1))
     remesh_volume(mesh; resolution=nothing, cell_size=nothing, bounds=nothing,
                   padding=0.0, padding_relative=0.1, max_cells=20_000_000,
                   max_tets=20_000_000, warp_fraction=0.35, sign=:pseudonormal,
-                  watertight_check=:warn, method="cut")
+                  watertight_check=:warn, method="stuffing")
         -> (; mesh, num_tets, num_vertices_warped, num_tets_rejected,
              num_non_manifold_edges, input_quality, num_warp_refused,
              min_dihedral, max_dihedral)
@@ -1761,12 +1763,12 @@ connectivity, `point_data`/`cell_data`/named regions dropped, `field_data`
 carried.
 
 Exactly one of `resolution`/`cell_size` must be given, sizing a
-body-centered cubic (BCC) lattice. `method="cut"` (the default) warps the
-lattice and cuts it, where `warp_fraction` (`0.35`, used by this method only)
-trades a chance of non-manifold boundary edges for better boundary tetrahedra.
-`method="stuffing"` fills the cut cells from the paper's stencils, so every
-dihedral angle lies between 10.7 and 164.8 degrees and the boundary is closed
-and manifold.
+body-centered cubic (BCC) lattice. `method="stuffing"` (the default) fills
+the cut cells from the paper's stencils, so every dihedral angle lies between
+10.7 and 164.8 degrees and the boundary is closed and manifold.
+`method="cut"` (the default before v24.0.0) warps the lattice and cuts it,
+where `warp_fraction` (`0.35`, used by this method only) trades a chance of
+non-manifold boundary edges for better boundary tetrahedra.
 See `doc/remesh_volume.md`.
 
 Attribution: implemented from the PUBLISHED DESCRIPTION of Labelle &
@@ -1780,7 +1782,7 @@ function remesh_volume(m::Mesh; resolution=nothing, cell_size=nothing, bounds=no
                        warp_fraction::Real=0.35, sign=:pseudonormal, weight=:angle,
                        watertight_check=:warn, surface_region::AbstractString="",
                        grid_cell_size::Real=0.0, max_winding_work::Real=2.0e9,
-                       method="cut")
+                       method="stuffing")
     method_c = _code(_REMESH_VOLUME_METHODS, method, "method")
     res = resolution === nothing ? Int64[] : Int64[Int64(v) for v in resolution]
     (resolution === nothing || length(res) == 3) ||
@@ -2628,11 +2630,14 @@ end
 """
     tetrahedralize(mesh; backend="auto", max_size=0.0, max_volume=0.0, grading=0.3,
                    optimize_steps=3, max_cells=50_000_000, face_array="cad:face",
-                   post_optimize=false, strict_boundary=false)
+                   post_optimize=false, strict_boundary=false,
+                   resolve_intersections=false)
         -> (; mesh, num_tetrahedra, num_points, num_new_points, num_regions,
               num_boundary_triangles, boundary_preserved, hausdorff_to_surface,
               min_dihedral_deg, max_dihedral_deg, volume, backend,
-              num_boundary_points_added, boundary_subdivided)
+              num_boundary_points_added, boundary_subdivided, surface_changed,
+              num_intersections_resolved, surface_deviation, num_flat_tetrahedra,
+              num_forced_flat_tetrahedra)
 
 Fill a closed, manifold, consistently oriented triangle surface with tetrahedra
 (roadmap 6.7): through Netgen its triangles and points are kept exactly, through
@@ -2649,12 +2654,15 @@ the cell data `tetrahedralize:region`. `backend` is `"auto"` (Netgen when
 surface kept without Netgen), or another name of
 [`tetrahedralize_backends`](@ref): `"tetgen"` and `"gmsh"` run those installed
 programs as separate processes, the surface kept (checked).
+`resolve_intersections` mends a surface that crosses itself first
+([`resolve_self_intersections`](@ref)) and reports `surface_changed`.
 See `doc/tetrahedralize.md`.
 """
 function tetrahedralize(mesh::Mesh; backend::AbstractString="auto", max_size::Real=0.0,
                         max_volume::Real=0.0, grading::Real=0.3, optimize_steps::Integer=3,
                         max_cells::Integer=50_000_000, face_array::AbstractString="cad:face",
-                        post_optimize::Bool=false, strict_boundary::Bool=false)
+                        post_optimize::Bool=false, strict_boundary::Bool=false,
+                        resolve_intersections::Bool=false)
     isempty(backend) &&
         throw(ArgumentError("meshio++: tetrahedralize: backend must be \"auto\", \"netgen\", \"octree\", \"native\" or a mesher's name"))
     # Any other name is a named mesher (3); the library refuses an unknown one,
@@ -2671,7 +2679,8 @@ function tetrahedralize(mesh::Mesh; backend::AbstractString="auto", max_size::Re
                                     Int64(max_cells), pointer(fname), backend_c,
                                     Int32(optimize_steps),
                                     backend_c == 3 ? pointer(pname) : Ptr{UInt8}(C_NULL),
-                                    Int32(post_optimize), Int32(strict_boundary), (0, 0))
+                                    Int32(post_optimize), Int32(strict_boundary),
+                                    Int32(resolve_intersections), Int32(0), (0,))
         ccall(_sym(:mio_tetrahedralize), Ptr{Cvoid},
               (Ptr{Cvoid}, Ref{_CTetrahedralizeOpts}, Ref{_CTetrahedralizeReport}),
               _handle(mesh), Ref(opts), report)
@@ -2688,7 +2697,12 @@ function tetrahedralize(mesh::Mesh; backend::AbstractString="auto", max_size::Re
      backend=r.backend_name == C_NULL ? (r.backend == 1 ? "netgen" : "octree") :
              unsafe_string(r.backend_name),
      num_boundary_points_added=Int(r.num_boundary_points_added),
-     boundary_subdivided=r.boundary_subdivided != 0)
+     boundary_subdivided=r.boundary_subdivided != 0,
+     surface_changed=r.num_intersections_resolved != 0,
+     num_intersections_resolved=Int(r.num_intersections_resolved),
+     surface_deviation=Float64(r.surface_deviation),
+     num_flat_tetrahedra=Int(r.num_flat_tetrahedra),
+     num_forced_flat_tetrahedra=Int(r.num_forced_flat_tetrahedra))
 end
 
 """
@@ -3154,10 +3168,13 @@ function agglomerate(m::Mesh; target_group_size::Integer=8, merge_coplanar_faces
     end
 end
 
+const _TET_TO_POLY_DUALS = Dict("median" => 0, "voronoi" => 1)
+
 """
     tet_to_poly(mesh; feature_angle=1.0, point_data_to_cell_data=false,
-                record_vertex_ids=false) -> (; mesh, vertex_map, num_new_points,
-                                              num_boundary_faces, num_split_vertices)
+                record_vertex_ids=false, dual="median", collapse_edges=0.0) ->
+        (; mesh, vertex_map, num_new_points, num_boundary_faces, num_split_vertices,
+         num_parts, num_non_convex, num_collapsed_edges, max_tilt_deg)
 
 Convert a tetrahedral mesh into its polyhedral (median) dual: one polyhedron
 per vertex, bounded by the ring of tetrahedron and triangle centroids around
@@ -3168,13 +3185,22 @@ between tetra blocks gets one cell per block. Each tetra block becomes a
 polyhedron block and each triangle block a polygon block; any other block is
 dropped. The input points keep their indices.
 
+`dual="voronoi"` builds the vertices' Voronoi cells instead, clipped by the skin
+and the interfaces: their shared faces are orthogonal to the line of their
+vertices. `collapse_edges` (in `[0, 0.5]`) then collapses the edges shorter than
+that share of the tetrahedra's median edge; the last four fields report on this
+dual and are zero for the median one.
+
 `vertex_map` is a single flat 1-based array: output global cell → the input
 vertex it was built around. See `doc/tet_poly.md`.
 """
 function tet_to_poly(m::Mesh; feature_angle::Real=1.0, point_data_to_cell_data::Bool=false,
-                     record_vertex_ids::Bool=false)
+                     record_vertex_ids::Bool=false, dual::AbstractString="median",
+                     collapse_edges::Real=0.0)
     opts = _CTetToPolyOpts(Float64(feature_angle), Int32(point_data_to_cell_data),
-                           Int32(record_vertex_ids), ntuple(_ -> Int64(0), 6))
+                           Int32(record_vertex_ids), Float64(collapse_edges),
+                           Int32(_code(_TET_TO_POLY_DUALS, dual, "dual")), Int32(0),
+                           ntuple(_ -> Int64(0), 4))
     result = _check_ptr(ccall(_sym(:mio_tet_to_poly), Ptr{Cvoid},
                               (Ptr{Cvoid}, Ref{_CTetToPolyOpts}), _handle(m), Ref(opts)))
     try
@@ -3182,10 +3208,17 @@ function tet_to_poly(m::Mesh; feature_angle::Real=1.0, point_data_to_cell_data::
         nnew, nbnd, nsplit = Ref{Int64}(0), Ref{Int64}(0), Ref{Int64}(0)
         _check(ccall(_sym(:mio_tet_to_poly_result_counts), Cint,
                      (Ptr{Cvoid}, Ptr{Int64}, Ptr{Int64}, Ptr{Int64}), result, nnew, nbnd, nsplit))
+        nparts, nbent, ncollapsed = Ref{Int64}(0), Ref{Int64}(0), Ref{Int64}(0)
+        tilt = Ref{Cdouble}(0.0)
+        _check(ccall(_sym(:mio_tet_to_poly_result_voronoi), Cint,
+                     (Ptr{Cvoid}, Ptr{Int64}, Ptr{Int64}, Ptr{Int64}, Ptr{Cdouble}), result,
+                     nparts, nbent, ncollapsed, tilt))
         out = Mesh(_check_ptr(ccall(_sym(:mio_tet_to_poly_result_take_mesh), Ptr{Cvoid},
                                     (Ptr{Cvoid},), result)))
         (mesh=out, vertex_map=vm, num_new_points=Int(nnew[]),
-         num_boundary_faces=Int(nbnd[]), num_split_vertices=Int(nsplit[]))
+         num_boundary_faces=Int(nbnd[]), num_split_vertices=Int(nsplit[]),
+         num_parts=Int(nparts[]), num_non_convex=Int(nbent[]),
+         num_collapsed_edges=Int(ncollapsed[]), max_tilt_deg=tilt[])
     finally
         ccall(_sym(:mio_tet_to_poly_result_free), Cvoid, (Ptr{Cvoid},), result)
     end

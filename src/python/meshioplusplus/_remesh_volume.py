@@ -19,8 +19,8 @@ implementation (Stellar, non-commercial) nor TetGen (AGPL-3.0, also by
 Shewchuk) is read or vendored here -- the same clean-room posture
 ``doc/remesh.md`` documents for its ACVD attribution. See
 ``doc/remesh_volume.md`` for the algorithm and the measurements. The default,
-``method="cut"``, is this project's own cut of a denser lattice, without that
-paper's angle bound; ``method="stuffing"`` has it.
+``method="stuffing"``, is the paper's construction with its angle bound;
+``method="cut"`` is this project's own cut of a denser lattice, without it.
 
 **This operation is C++-core only, with no numpy fallback at all** -- like
 :func:`remesh`/:func:`subdivide`/:func:`agglomerate`/:func:`decimate_volume`.
@@ -64,7 +64,7 @@ def remesh_volume(
     grid_cell_size=0.0,
     max_winding_work=2.0e9,
     return_report=False,
-    method="cut",
+    method="stuffing",
 ):
     """Retetrahedralize ``mesh`` at a caller-chosen resolution.
 
@@ -89,7 +89,7 @@ def remesh_volume(
         lattice the surface excludes). Unlike ``max_cells``, this has no
         "lifts the limit" value -- the check is unconditional.
     :param warp_fraction: ``method="cut"`` only (another value than the default
-        is refused under ``"stuffing"``, whose thresholds are fixed): the
+        is refused under ``"stuffing"``, the default, whose thresholds are fixed): the
         fraction of a cell within which a lattice vertex may be warped onto the
         surface. ``0`` disables warping (a plain, unwarped cut -- watertight
         and correctly oriented, but with arbitrarily bad boundary dihedral
@@ -106,10 +106,10 @@ def remesh_volume(
         ``num_non_manifold_edges`` and ``min_dihedral``/``max_dihedral`` of the
         output, ``num_warp_refused``, ``warnings``: what misses the method's
         promise, such as a part thinner than the cells).
-    :param method: ``"cut"`` (the default: the output of v22.0.0 and before) or
-        ``"stuffing"`` (every dihedral angle in [10.7, 164.8] degrees and a
-        manifold boundary, where the surface's parts lie further apart than the
-        cells).
+    :param method: ``"stuffing"`` (the default since v24.0.0: every dihedral
+        angle in [10.7, 164.8] degrees and a manifold boundary, where the
+        surface's parts lie further apart than the cells) or ``"cut"`` (the
+        default before, with its output).
     :returns: the output tet mesh, or ``(mesh, report)`` if ``return_report``.
     :raises ValueError: when neither or both of ``resolution``/``cell_size``
         are set, on a non-positive resolution/cell size, on a negative

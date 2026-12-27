@@ -281,7 +281,13 @@ TetInsertedVertex tcv_weights(const TcvMesh& rM, const std::vector<double>& rXyz
 // The branch-and-bound search over one cavity, on local vertex numbers.
 class TcvSearch {
 public:
-    TcvSearch(const std::vector<double>& rXyz, double Eps) : mrXyz(rXyz), mEps(Eps) {}
+    TcvSearch(const std::vector<double>& rXyz, double Eps) : mrXyz(rXyz), mEps(Eps) {
+        // Once, rather than as they grow.
+        mFront.reserve(3 * kTcvMaxVerts);
+        mFrontKey.reserve(3 * kTcvMaxVerts);
+        mMasks.reserve(3 * kTcvMaxVerts);
+        mSides.reserve(3 * kTcvMaxVerts);
+    }
 
     // The best triangulation of the cavity `rCavity` of `rM` with a least angle
     // above `Bound`; false when there is none within `MaxNodes`.
@@ -302,8 +308,13 @@ public:
         mSign.assign(n * n * n * n, kUnknown);
         mState.assign(n * n * n, 0);
         mSlot.assign(n * n * n, -1);
+        mSideSlot.assign(n * n * n, -1);
+        mSides.clear();
         mAngles.clear();
+        mMasks.clear();
+        mInside.clear();
         mFront.clear();
+        mFrontKey.clear();
         mOnFront.assign(n, 0);
         mUsed.assign(n, 0);
         mMade.clear();
@@ -333,6 +344,7 @@ public:
 private:
     using Face = std::array<std::uint8_t, 3>;
     static constexpr std::int8_t kUnknown = 2;
+    static constexpr std::uint32_t kNotAsked = ~std::uint32_t{0};
 
     std::size_t Key(const Face& rF) const {
         // The rotation that starts at the smallest corner: the same for every
@@ -349,28 +361,35 @@ private:
         return s;
     }
     void Push(const Face& rF) {
+        const std::size_t k = Key(rF);
         mFront.push_back(rF);
-        mState[Key(rF)] = 1;
+        mFrontKey.push_back(k);
+        mState[k] = 1;
         for (const std::uint8_t v : rF)
             ++mOnFront[v];
     }
     void Pop(const Face& rF) {
         const std::size_t k = Key(rF);
         for (std::size_t i = mFront.size(); i-- > 0;)
-            if (Key(mFront[i]) == k) {
+            if (mFrontKey[i] == k) {
                 mFront[i] = mFront.back();
+                mFrontKey[i] = mFrontKey.back();
                 mFront.pop_back();
+                mFrontKey.pop_back();
                 break;
             }
         mState[k] = 0;
         for (const std::uint8_t v : rF)
             --mOnFront[v];
     }
-    // The least angle of the tetrahedron on the face `rF` at each vertex.
-    const double* Angles(const Face& rF) {
-        std::int32_t& slot = mSlot[Key(rF)];
+    // Where `mAngles` has the face of key `K`, with the least angle of the
+    // tetrahedron on it at each vertex.
+    std::size_t SlotOf(const Face& rF, std::size_t K) {
+        std::int32_t& slot = mSlot[K];
         if (slot < 0) {
             slot = static_cast<std::int32_t>(mAngles.size());
+            mMasks.emplace_back(std::numeric_limits<double>::infinity(), 0U);
+            mInside.insert(mInside.end(), mN, kNotAsked);
             for (std::size_t v = 0; v < mN; ++v) {
                 double q = -1.0;
                 if (v != rF[0] && v != rF[1] && v != rF[2] &&
@@ -380,30 +399,85 @@ private:
                 mAngles.push_back(q);
             }
         }
-        return mAngles.data() + slot;
+        return static_cast<std::size_t>(slot);
     }
-    // The segment (P, Q) passes through the inside of the triangle `rF`.
-    bool Pierces(std::size_t P, std::size_t Q, const Face& rF) {
-        if (Sign(rF[0], rF[1], rF[2], P) * Sign(rF[0], rF[1], rF[2], Q) >= 0)
+    // The vertices that make a tetrahedron above the bound on the face, which
+    // moves only when a triangulation is found.
+    std::uint32_t MaskOf(std::size_t Slot) {
+        auto& [bound, mask] = mMasks[Slot / mN];
+        if (bound != mBound) {
+            bound = mBound;
+            mask = 0;
+            for (std::size_t v = 0; v < mN; ++v)
+                if (mAngles[Slot + v] > mBound)
+                    mask |= std::uint32_t{1} << v;
+        }
+        return mask;
+    }
+    // The vertices inside the tetrahedron on `rF` at `V`.
+    std::uint32_t InsideOf(const Face& rF, std::size_t V) {
+        const std::size_t slot = SlotOf(rF, Key(rF)) + V;
+        if (mInside[slot] == kNotAsked) {
+            std::uint32_t in = 0;
+            for (std::size_t w = 0; w < mN; ++w)
+                if (w != V && w != rF[0] && w != rF[1] && w != rF[2] &&
+                    Sign(rF[0], rF[1], V, w) < 0 && Sign(rF[1], rF[2], V, w) < 0 &&
+                    Sign(rF[2], rF[0], V, w) < 0 && Sign(rF[0], rF[1], rF[2], w) > 0)
+                    in |= std::uint32_t{1} << w;
+            mInside[slot] = in;
+        }
+        return mInside[slot];
+    }
+    // The vertices a tetrahedron may still use.
+    std::uint32_t Open() const {
+        std::uint32_t open = 0;
+        for (std::size_t v = 0; v < mN; ++v)
+            if (mOnFront[v] || !mUsed[v])
+                open |= std::uint32_t{1} << v;
+        return open;
+    }
+    // The vertices above and below the plane of the face of key `K`.
+    const std::array<std::uint32_t, 2>& SidesOf(const Face& rF, std::size_t K) {
+        std::int32_t& slot = mSideSlot[K];
+        if (slot < 0) {
+            slot = static_cast<std::int32_t>(mSides.size());
+            std::array<std::uint32_t, 2> sides{0, 0};
+            for (std::size_t v = 0; v < mN; ++v)
+                if (const std::int8_t s = Sign(rF[0], rF[1], rF[2], v); s != 0)
+                    sides[s > 0 ? 0 : 1] |= std::uint32_t{1} << v;
+            mSides.push_back(sides);
+        }
+        return mSides[static_cast<std::size_t>(slot)];
+    }
+    // The segment (P, Q) passes through the inside of the triangle `rF`, which
+    // has the vertices `rSides` above and below it.
+    bool Pierces(std::size_t P, std::size_t Q, const Face& rF,
+                 const std::array<std::uint32_t, 2>& rSides) {
+        const std::uint32_t p = std::uint32_t{1} << P, q = std::uint32_t{1} << Q;
+        if (!((rSides[0] & p) != 0 && (rSides[1] & q) != 0) &&
+            !((rSides[1] & p) != 0 && (rSides[0] & q) != 0))
             return false;
         const std::int8_t s = Sign(P, Q, rF[0], rF[1]);
         return s != 0 && s == Sign(P, Q, rF[1], rF[2]) && s == Sign(P, Q, rF[2], rF[0]);
     }
     // The tetrahedron on `rF` at `V` runs into the front: it can lead nowhere.
     bool Blocked(const Face& rF, std::size_t V) {
-        for (std::size_t w = 0; w < mN; ++w)
-            if ((mOnFront[w] || !mUsed[w]) && w != V && w != rF[0] && w != rF[1] && w != rF[2] &&
-                Sign(rF[0], rF[1], V, w) < 0 && Sign(rF[1], rF[2], V, w) < 0 &&
-                Sign(rF[2], rF[0], V, w) < 0 && Sign(rF[0], rF[1], rF[2], w) > 0)
-                return true;
+        if ((InsideOf(rF, V) & Open()) != 0)
+            return true;
         for (std::size_t e = 0; e < 3; ++e) {
             const std::uint8_t a = rF[e], b = rF[(e + 1) % 3];
             const Face side{b, a, static_cast<std::uint8_t>(V)};
-            for (const Face& f : mFront) {
-                if (Pierces(a, V, f))
+            const std::array<std::uint32_t, 2> across = SidesOf(side, Key(side));
+            for (std::size_t i = 0; i < mFront.size(); ++i) {
+                const Face& f = mFront[i];
+                if (Pierces(a, V, f, SidesOf(f, mFrontKey[i])))
                     return true;
+                const std::uint32_t at =
+                    std::uint32_t{1} << f[0] | std::uint32_t{1} << f[1] | std::uint32_t{1} << f[2];
+                if ((at & across[0]) == 0 || (at & across[1]) == 0)
+                    continue;
                 for (std::size_t k = 0; k < 3; ++k)
-                    if (f[k] < f[(k + 1) % 3] && Pierces(f[k], f[(k + 1) % 3], side))
+                    if (f[k] < f[(k + 1) % 3] && Pierces(f[k], f[(k + 1) % 3], side, across))
                         return true;
             }
         }
@@ -426,32 +500,25 @@ private:
         if (mNodes-- <= 0)
             return;
         // The face with the fewest vertices to choose from.
-        std::uint32_t open = 0;
-        for (std::size_t v = 0; v < mN; ++v)
-            if (mOnFront[v] || !mUsed[v])
-                open |= std::uint32_t{1} << v;
+        const std::uint32_t open = Open();
         std::size_t pick = 0;
         std::uint32_t choice = 0;
         int fewest = std::numeric_limits<int>::max();
         for (std::size_t i = 0; i < mFront.size() && fewest > 0; ++i) {
-            const double* angles = Angles(mFront[i]);
-            std::uint32_t mask = 0;
-            for (std::size_t v = 0; v < mN; ++v)
-                if (angles[v] > mBound)
-                    mask |= std::uint32_t{1} << v;
-            mask &= open;
+            const std::uint32_t mask = MaskOf(SlotOf(mFront[i], mFrontKey[i])) & open;
             const int c = std::popcount(mask);
-            if (c < fewest || (c == fewest && Key(mFront[i]) < Key(mFront[pick]))) {
+            if (c < fewest || (c == fewest && mFrontKey[i] < mFrontKey[pick])) {
                 fewest = c;
                 pick = i;
                 choice = mask;
             }
         }
         const Face face = mFront[pick];
+        const std::size_t slot = SlotOf(face, mFrontKey[pick]);
         std::vector<std::pair<double, std::size_t>> order;
         for (std::size_t v = 0; v < mN; ++v)
             if (choice >> v & 1U)
-                order.emplace_back(-Angles(face)[v], v);
+                order.emplace_back(-mAngles[slot + v], v);
         std::sort(order.begin(), order.end());
         for (const auto& [neg_q, v] : order) {
             if (-neg_q <= mBound || mNodes <= 0)
@@ -498,9 +565,13 @@ private:
     std::vector<Vec3> mPoints;
     std::vector<std::int8_t> mSign;
     std::vector<std::uint8_t> mState;
-    std::vector<std::int32_t> mSlot;
+    std::vector<std::int32_t> mSlot, mSideSlot;
+    std::vector<std::array<std::uint32_t, 2>> mSides;
     std::vector<double> mAngles;
+    std::vector<std::pair<double, std::uint32_t>> mMasks;  // per face asked for: `MaskOf`'s bound
+    std::vector<std::uint32_t> mInside;
     std::vector<Face> mFront;
+    std::vector<std::size_t> mFrontKey;
     std::vector<std::int32_t> mOnFront, mUsed;
     std::vector<std::pair<double, std::array<std::uint8_t, 4>>> mMade;
     std::int64_t mNodes = 0;

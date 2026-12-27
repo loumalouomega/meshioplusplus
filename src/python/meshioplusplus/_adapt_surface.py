@@ -42,6 +42,7 @@ _REPORT_INTS = (
     "num_rejected_by_class",
     "num_rejected_by_hausdorff",
     "num_rejected_by_normal",
+    "num_rejected_by_intersection",
     "num_below_min_angle",
     "num_below_at_sharp_corners",
     "num_corners",
@@ -90,6 +91,7 @@ def adapt_surface(
     swap=True,
     smooth=True,
     return_report=False,
+    avoid_intersections=False,
 ):
     """Remesh a surface towards a graded isotropic size field, within a distance.
 
@@ -136,6 +138,11 @@ def adapt_surface(
         ``max_deviation`` (the symmetric distance to the input),
         ``hmin``/``hmax``/``hausd`` used, the areas, the classification counts,
         ``iterations``, ``timings`` and ``warnings``.
+    :param avoid_intersections: also refuse an edit whose new triangles meet
+        others, away from a shared corner, that the ones they replace do not
+        (the exact test of :func:`find_intersections`), counted in
+        ``num_rejected_by_intersection``. A surface that does not cross itself
+        then never comes to, however close its sheets are to one another.
     :returns: the remeshed surface, or ``(mesh, report)``.
     :raises ValueError: on a cell that is no surface, no faces, a non-finite
         point or a bad option.
@@ -180,6 +187,7 @@ def adapt_surface(
         split=bool(split),
         swap=bool(swap),
         smooth=bool(smooth),
+        avoid_intersections=bool(avoid_intersections),
     )
     out = res["mesh"]
     if not return_report:

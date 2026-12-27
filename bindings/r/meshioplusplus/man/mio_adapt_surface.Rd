@@ -23,7 +23,8 @@ mio_adapt_surface(
   collapse = TRUE,
   split = TRUE,
   swap = TRUE,
-  smooth = TRUE
+  smooth = TRUE,
+  avoid_intersections = FALSE
 )
 }
 \arguments{
@@ -55,6 +56,8 @@ keeps the input's resolution.}
 \item{max_iterations}{split / collapse / swap / smooth cycles.}
 
 \item{collapse, split, swap, smooth}{run each pass.}
+
+\item{avoid_intersections}{refuse an edit whose triangles would meet others.}
 }
 \value{
 a named list with `mesh` and every counter of the report

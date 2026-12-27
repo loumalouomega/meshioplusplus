@@ -1024,7 +1024,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mDistance.mWatertightCheck =
             sdf_watertight_check_from_name(pipe_text(rStep, "WatertightCheck", "warn"));
         const RemeshVolumeMethod how =
-            remesh_volume_method_from_name(pipe_text(rStep, "Method", "cut"));
+            remesh_volume_method_from_name(pipe_text(rStep, "Method", "stuffing"));
         RemeshVolumeResult rv = remesh_volume(mesh, opts, how);
         pipe_push_step(rReport, rStep,
                        {{"NumTets", static_cast<double>(rv.mNumTets)},
@@ -1145,22 +1145,25 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mEnableSplit = pipe_flag(rStep, "Split", true);
         opts.mEnableSwap = pipe_flag(rStep, "Swap", true);
         opts.mEnableSmooth = pipe_flag(rStep, "Smooth", true);
+        opts.mAvoidIntersections = pipe_flag(rStep, "AvoidIntersections", false);
         opts.mMaterialArrays = pipe_svec(rStep, "MaterialArrays");
         AdaptSurfaceResult as = adapt_surface(mesh, opts);
-        pipe_push_step(rReport, rStep,
-                       {{"NumTrianglesBefore", static_cast<double>(as.mNumTrianglesBefore)},
-                        {"NumTrianglesAfter", static_cast<double>(as.mNumTrianglesAfter)},
-                        {"NumPointsBefore", static_cast<double>(as.mNumPointsBefore)},
-                        {"NumPointsAfter", static_cast<double>(as.mNumPointsAfter)},
-                        {"NumCollapsed", static_cast<double>(as.mNumCollapsed)},
-                        {"NumSplit", static_cast<double>(as.mNumSplit)},
-                        {"NumSwapped", static_cast<double>(as.mNumSwapped)},
-                        {"NumSmoothed", static_cast<double>(as.mNumSmoothed)},
-                        {"MinAngleBefore", as.mMinAngleBefore},
-                        {"MinAngleAfter", as.mMinAngleAfter},
-                        {"NumBelowMinAngle", static_cast<double>(as.mNumBelowMinAngle)},
-                        {"MaxDeviation", as.mMaxDeviation},
-                        {"Iterations", static_cast<double>(as.mIterations)}});
+        pipe_push_step(
+            rReport, rStep,
+            {{"NumTrianglesBefore", static_cast<double>(as.mNumTrianglesBefore)},
+             {"NumTrianglesAfter", static_cast<double>(as.mNumTrianglesAfter)},
+             {"NumPointsBefore", static_cast<double>(as.mNumPointsBefore)},
+             {"NumPointsAfter", static_cast<double>(as.mNumPointsAfter)},
+             {"NumCollapsed", static_cast<double>(as.mNumCollapsed)},
+             {"NumSplit", static_cast<double>(as.mNumSplit)},
+             {"NumSwapped", static_cast<double>(as.mNumSwapped)},
+             {"NumSmoothed", static_cast<double>(as.mNumSmoothed)},
+             {"NumRejectedByIntersection", static_cast<double>(as.mNumRejectedByIntersection)},
+             {"MinAngleBefore", as.mMinAngleBefore},
+             {"MinAngleAfter", as.mMinAngleAfter},
+             {"NumBelowMinAngle", static_cast<double>(as.mNumBelowMinAngle)},
+             {"MaxDeviation", as.mMaxDeviation},
+             {"Iterations", static_cast<double>(as.mIterations)}});
         for (const std::string& w : as.mWarnings)
             rReport.mWarnings.push_back("adapt_surface: " + w);
         return std::move(as.mMesh);
@@ -1646,11 +1649,17 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mFeatureAngleDeg = pipe_number(rStep, "FeatureAngle", 1.0);
         opts.mPointDataToCellData = pipe_flag(rStep, "PointDataToCellData", false);
         opts.mRecordVertexIds = pipe_flag(rStep, "RecordVertexIds", false);
+        opts.mDual = tet_to_poly_dual_from_name(pipe_text(rStep, "Dual", "median"));
+        opts.mCollapseEdges = pipe_number(rStep, "CollapseEdges", 0.0);
         auto result = tet_to_poly(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"NumNewPoints", static_cast<double>(result.mNumNewPoints)},
                         {"NumBoundaryFaces", static_cast<double>(result.mNumBoundaryFaces)},
-                        {"NumSplitVertices", static_cast<double>(result.mNumSplitVertices)}});
+                        {"NumSplitVertices", static_cast<double>(result.mNumSplitVertices)},
+                        {"NumParts", static_cast<double>(result.mNumParts)},
+                        {"NumNonConvex", static_cast<double>(result.mNumNonConvex)},
+                        {"NumCollapsedEdges", static_cast<double>(result.mNumCollapsedEdges)},
+                        {"MaxTiltDeg", result.mMaxTiltDeg}});
         return std::move(result.mMesh);
     }
     if (op == "PolyToTet") {

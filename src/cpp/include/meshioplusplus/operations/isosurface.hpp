@@ -80,6 +80,7 @@
  */
 
 // System includes
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -154,13 +155,14 @@ MESHIOPLUSPLUS_API Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& r
  *   where three do, and `triangle`s fanned over larger rings. They form a
  *   manifold for any field and any conforming mesh, open only along the mesh's
  *   boundary, where the surface ends in the middle of the boundary cells: an
- *   edge on the boundary has no ring of cells. The faces are not checked for
- *   intersections; where a cell holds a corner sharper than its size they can
- *   pass through each other.
+ *   edge on the boundary has no ring of cells. Where a cell holds a
+ *   corner sharper than its size, faces could pass through each other: their
+ *   vertices are drawn back toward the mean of their crossings until none does.
  * - A vertex lies at the least-squares meeting point of the planes at its
  *   cell's crossings, held inside the cell. The planes take their normals from
  *   @p rGradient, a 3-component `point_data` array holding the field's
- *   gradient, interpolated along the edges; when it is empty the gradient is
+ *   gradient, which also places the crossings (at a crease, on the plane of the
+ *   end they belong to); when it is empty the gradient is
  *   fitted to the field at the nodes, which rounds a crease of the field by
  *   about a cell.
  * - `point_data` is interpolated inside the cell, exactly for a linear field.
@@ -171,5 +173,17 @@ MESHIOPLUSPLUS_API Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& r
  */
 MESHIOPLUSPLUS_API Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions,
                                    IsosurfaceMethod Method, const std::string& rGradient = {});
+
+/// What `isosurface` did with `IsosurfaceMethod::Dual`, summed over the
+/// isovalues; zero for `Tetra`.
+struct IsosurfaceReport {
+    std::int64_t mNumVerticesPulled = 0;  ///< drawn back so that no two faces cross
+    std::int64_t mNumCrossingFaces = 0;   ///< faces that pass through others all the same
+};
+
+/// The same, with a report.
+MESHIOPLUSPLUS_API Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions,
+                                   IsosurfaceMethod Method, const std::string& rGradient,
+                                   IsosurfaceReport& rReport);
 
 }  // namespace meshioplusplus

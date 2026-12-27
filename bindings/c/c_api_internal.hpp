@@ -321,6 +321,10 @@ struct mio_tet_to_poly_result {
     int64_t mNumNewPoints = 0;
     int64_t mNumBoundaryFaces = 0;
     int64_t mNumSplitVertices = 0;
+    int64_t mNumParts = 0;
+    int64_t mNumNonConvex = 0;
+    int64_t mNumCollapsedEdges = 0;
+    double mMaxTiltDeg = 0.0;
 };
 
 struct mio_refine_result {

@@ -57,6 +57,7 @@ Every edit is checked before it is made; the report counts the refusals by the f
 | Quality | a triangle's least angle would fall below 20 degrees and below what was there | `num_rejected_by_quality` |
 | Normal | a triangle would face against the input under it, or turn by more than `max_normal_deviation` (30 degrees) from both the triangle it replaces and the input | `num_rejected_by_normal` |
 | Hausdorff | a new triangle would lie farther than `0.9 hausd` from its patch of the input, or a piece of the input it covered would no longer be that close to it | `num_rejected_by_hausdorff` |
+| Intersection (`avoid_intersections`, off by default) | a new triangle would meet one it shares no vertex with, or cross one it does | `num_rejected_by_intersection` |
 
 ## What is a ridge
 
@@ -71,7 +72,7 @@ Floating-point `point_data` is interpolated from the input, integer `point_data`
 - The output is within `hausd` of the input and the input within `hausd` of the output. The guard samples the triangles, so `max_deviation` measures the result, and a miss is named in `warnings`.
 - No edit makes a closed or manifold input open or non-manifold.
 - Below `min_angle`, the report separates the triangles at a corner of the input that is itself sharper (`num_below_at_sharp_corners`), which no remesher can mend without moving the corner, from the rest, which `warnings` counts.
-- `hausd` bounds the distance to the input, not self-intersection: two sheets closer together than twice `hausd` may touch. [`find_intersections`](find_intersections.md) finds that.
+- `hausd` bounds the distance to the input, not self-intersection: two sheets closer together than twice `hausd` may touch. [`find_intersections`](find_intersections.md) finds that, and `avoid_intersections=True` keeps it from happening: an edit whose triangles would pass through others is refused and counted in `num_rejected_by_intersection`. The test is exact. It keeps apart what is apart: faces that cross in the input still do.
 - Every pass is serial in a fixed order: the output is byte-identical across mesh backends, parallel backends and thread counts.
 - C++-core only, with no numpy fallback, as for `adapt_volume`.
 
@@ -114,7 +115,7 @@ Floating-point `point_data` is interpolated from the input, integer `point_data`
 - The least angle is at or above `min_angle` on the closed forms and on the box; on the two spheres Mmg's is 2 to 3 degrees higher, everywhere else `adapt_surface`'s is. The triangle count of `adapt_surface` is 0.23 to 0.84 times Mmg's, except on the torus (1.16 times), where Mmg is over the bound.
 - The bunny, a scan with 112 402 triangles of which some have no area, ends at 20.7 degrees: 14 of 37 136 triangles are below 30, and none below 20. They lie between folds closer to each other than the target size, where neither end may move; `warnings` counts them. With `feature_angle=60` the noise is no feature any more and none is left (least angle 30.1 degrees); a smaller `hausd` makes it worse, since more of the noise counts (3.4 degrees at 5e-4).
 - The fandisk's two triangles below 30 degrees are at corners of the part that are sharper than that.
-- It costs 1 to 12 times Mmg's time (23 s against 2 s on the bunny): the two-sided envelope is asked about every edit. `remesh` at the same number of points is faster and not bounded.
+- It costs 1 to 12 times Mmg's time in the table, which was measured before the envelope learnt to reject an edit by a bound on its distance. The bunny takes 28% of that time since, with the same result: 14.3 s became 4.0 s on one machine with four threads. `remesh` at the same number of points is faster and not bounded.
 
 ![A cylinder of needle triangles and the Stanford bunny, before and after adapt_surface, coloured by least angle](/images/generators_adapt_surface.png)
 
