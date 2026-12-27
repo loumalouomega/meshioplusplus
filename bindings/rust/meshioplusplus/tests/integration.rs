@@ -300,14 +300,12 @@ fn math_on_meshes() {
 
 #[test]
 fn sequence_modes() {
-    let paths: Vec<_> = (0..9)
-        .map(|k| {
-            let path = tmp_path(&format!("wave_{k}.vtu"));
-            write(&path, &math_square(k), None).unwrap();
-            path
-        })
-        .collect();
-    let seq = Sequence::open_list(&paths).unwrap();
+    for k in 0..9 {
+        let path = tmp_path(&format!("wave_{k}.vtu"));
+        write(&path, &math_square(k), None).unwrap();
+    }
+    let pattern = tmp_path("wave_*.vtu");
+    let seq = Sequence::open(pattern.to_str().unwrap()).unwrap();
     let pod = SequencePodOptions {
         field: "wave",
         ..Default::default()

@@ -2007,10 +2007,10 @@ test_that("feature edges, Hausdorff, region edits and periodic pairs", {
     tris <- rbind(cbind(corners, corners + 1, corners + 6),
                   cbind(corners, corners + 6, corners + 5))
     s <- mio_mesh()
-    mio_set_points(s, cbind(g$x, g$y, 0))
-    mio_add_cell_block(s, "triangle", tris)
-    mio_add_point_data(s, "turn", cbind(-g$y, g$x))
-    mio_add_point_data(s, "saddle", cbind(g$x, -g$y))
+    mio_set_points(s, rbind(g$x, g$y, 0))
+    mio_add_cell_block(s, "triangle", t(tris))
+    mio_add_point_data(s, "turn", rbind(-g$y, g$x))
+    mio_add_point_data(s, "saddle", rbind(g$x, -g$y))
     mio_add_point_data(s, "bowl", g$x^2 + g$y^2)
     mio_add_point_data(s, "wave", cos(0.4 * step) * g$x + sin(0.4 * step) * g$y)
     s

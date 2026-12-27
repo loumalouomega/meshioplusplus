@@ -2480,7 +2480,7 @@ end
     @test mortar_interface(sq, sq).quadrature === nothing
     mktempdir() do dir
         for k in 0:8
-            write_mesh(joinpath(dir, "wave_$k.vtu"), math_square(k))
+            mio.write(math_square(k), joinpath(dir, "wave_$k.vtu"))
         end
         seq = Sequence(joinpath(dir, "wave_*.vtu"))
         pod = sequence_pod(seq, "wave")

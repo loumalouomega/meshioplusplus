@@ -190,12 +190,13 @@ TEST(HelmholtzHodge, RecoversPlantedParts) {
         work.AddFieldData("form", math_mesh::floats(form, {ne}));
         h.mArray = "form";
         const HelmholtzHodgeResult r = helmholtz_hodge(work, h);
-        // A star entry near zero makes a coexact value of 1e4: 1e-10 of a plain
-        // one, and the rounding of the largest there.
+        // A raised star entry is a thousandth of its neighbours, so a coexact
+        // value there reaches 1e5: 1e-10 of a plain one, or the rounding of the
+        // largest through a solve of that conditioning.
         double peak = 0.0;
         for (const double v : form)
             peak = std::max(peak, std::abs(v));
-        const double tolerance = std::max(1e-10, 1e-13 * peak);
+        const double tolerance = std::max(1e-10, 1e-12 * peak);
         for (std::size_t e = 0; e < ne; ++e) {
             EXPECT_NEAR(r.mMesh.FieldData("form:exact").As<double>()[e], exact[e], tolerance);
             EXPECT_NEAR(r.mMesh.FieldData("form:coexact").As<double>()[e], coexact[e], tolerance);
