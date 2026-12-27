@@ -22,7 +22,6 @@ Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a m
 | [15. Math on meshes](#math-on-meshes) | Vortex diagnostics, POD/DMD, SPR, mortar, DEC | [15_math_on_meshes.md](./roadmap_details/15_math_on_meshes.md) |
 | [16. Curved, hex & swept](#curved-hex-swept) | Curved untangling, sweeping, quad/hex cleanup | [16_curved_hex_swept.md](./roadmap_details/16_curved_hex_swept.md) |
 | [17. Intrinsic & deformation](#intrinsic-reconstruction-deformation) | Reconstruction, ARAP, SLIM | [17_intrinsic_reconstruction_deformation.md](./roadmap_details/17_intrinsic_reconstruction_deformation.md) |
-| [20. Native GUI](#desktop-review) | Desktop engineering review & workflows | [20_desktop_gui.md](./roadmap_details/20_desktop_gui.md) |
 | [23. Mesh generation](#mesh-generation) | The limits of the native tetrahedra | [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md) |
 
 ## How this file works
@@ -1114,22 +1113,6 @@ Full context, code anchors, and probes: [17_intrinsic_reconstruction_deformation
 
 ---
 
-## 20. Native GUI and desktop engineering review {#desktop-review}
-
-Full context, code anchors, and probes: [20_desktop_gui.md](./roadmap_details/20_desktop_gui.md).
-
-The review, CAD, mesh, physics, solver, analysis and scale workflows of this section ship in the [desktop GUI](./gui.md#engineering-workflows). What is left needs a release credential.
-
-### 20.46 Native desktop installers, code signing, and update channels **S** {#gui-native-installers-and-signing}
-
-- **State today.** `.github/workflows/cli.yml` signs and notarizes when the signing secrets exist, publishes `.zsync` update data, and `tools/gen_gui_manifests.py` writes winget and Homebrew cask manifests for each tag. None of it has run with real certificates.
-- **Steps.**
-  - **20.46.1** Provide the macOS and Windows signing secrets and verify the signed artifacts on each platform.
-  - **20.46.2** Submit the generated manifests to winget and a Homebrew tap.
-- **Done when.** Downloaded `.dmg` opens on macOS without Gatekeeper quarantine warnings, Windows SmartScreen recognizes the signed `.exe`, and `brew install --cask` / `winget install` resolve the tagged release. ([Details →](./roadmap_details/20_desktop_gui.md#gui-native-installers-and-signing))
-
----
-
 ## Non-goals and decisions taken {#non-goals-and-decisions-taken}
 
 Decisions already taken (and their reopen conditions) live in [Non-goals and decisions taken](./roadmap_details/non_goals.md) so this page stays focused on open work.
@@ -1154,16 +1137,12 @@ Open work only; what shipped is in `CHANGELOG.md`.
 12. **Intrinsic geometry, reconstruction, and deformation ([§17](#intrinsic-reconstruction-deformation))** — `deform_arap` and `deform_cage` reusing `CsrLdlt` (17.3) first, then SLIM flip-free UV parameterization with parallel chart solves (17.4), and adaptive-octree Screened Poisson + interpolatory Ball-Pivoting surface reconstruction (17.2).
 13. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
 14. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
-15. **[Native GUI and desktop engineering review](#desktop-review)** — signed installers (20.46).
 
 ### Dependency overview
 
 An arrow means the item on the right needs the one on the left. Numbers are this file's.
 
 ```
-20.10 picking ──► 20.12 sketch planes ──► 20.13 constraints ──► 20.14 feature dependencies
-20.19 sizing + 20.21 layers ──► 20.23 acceptance cycles on a channel
-20.24 problem schema ──► 20.30 deck inspection ──► 20.31 run graph ──► 20.32 design studies
 2.2.3 Ansys DPF Server ──► 1.1.2 decode both-sparse .rst records
 2.3.8.1 Elmer/MFEM on merge_by_global_id ──► 2.3.8.2 Nemesis writer     2.3.7.1 VTKHDF structured write ──► 2.3.7.5 temporal composites
 7.1 clean reliability and security ratings ──► 7.4 required gates     3.17.3 compile-time trace ──► 3.24 monolith splits
@@ -1171,7 +1150,7 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 4.20 Arrow C Data Interface ──► 4.21 native multiscale ML graph builder     2.3.9.8 glTF wheels + 5.13 wasm64 ──► 4.22 viewer 3D Tiles LOD
 5.53 shared flip kernels ──► 5.35 remaining serial tet passes     5.48.3 bounded skin queries ──► 5.50.3 hex projector     5.51.5 collapse stamps ──► 5.55 dirty-region schedule     5.30..5.53 alloc & peak-RSS cleanups ──► re-recorded allocs_S.csv / instructions_S.csv
 4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.9 native server in WASM ──► a Cloudflare Worker (4.18.7)
-4.3 DOLFINx ──► 4.16 solver adapters                      3.34 release smoke matrix ──► 20.46 signed desktop installers
+4.3 DOLFINx ──► 4.16 solver adapters
 15.12 DEC Hodge star ──► 15.7 vortex_criteria / 15.9 vector_field_topology     16.3 sweep_hex ──► 16.4 pillow_hex boundary sheets
 16.1 untangle_curved ──► curved mesh_cad_surface & curved boundary_layer
 13.6.2 frame stability and versions ──► 13.4's frame tests, 13.5     13.2 payload ──► 13.3.1 to_manim ──► 13.3.2 helpers ──► 13.4 ──► 13.5.1 pilot ──► 13.5.2 to 13.5.12     13.6.4 measurements ──► 13.2.5 max_faces, 13.3.6
@@ -1195,7 +1174,6 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Curved, hex and swept meshes | 16.1 to 16.4 | `untangle_curved` eliminates inverted curved elements on the CAD corpus (`order=2`); `sweep_path`, `loft`, `sweep_hex` and `pillow_hex` produce positive-Jacobian volume blocks |
 | Intrinsic geometry and deformation | 17.2 to 17.4 | Screened Poisson, BPA, `deform_arap`/`deform_cage` and SLIM UV parameterization pass parity and injectivity gates. |
 | Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |
-| Desktop engineering review | 20.46 | Signed desktop installers. |
 | Reach and outreach | 4.1, 4.16, 4.24, 4.25, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 
 ### Specification index
