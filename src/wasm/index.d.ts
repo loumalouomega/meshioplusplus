@@ -6773,6 +6773,11 @@ export interface LoadOptions {
   variant?: 'auto' | 'mt' | 'seq';
   full?: boolean;
   fullGlue?: string | URL;
+  /** Load the 64-bit artifact: a heap of up to 16 GB, lean and sequential.
+   *  Needs a runtime with Memory64 (Node 24, Chrome 133, Firefox 134). */
+  memory64?: boolean;
+  /** Where the 64-bit artifact's glue module lives, for a bundled app. */
+  memory64Glue?: string | URL;
 }
 
 /** The options of {@link MeshioPlusPlusModule.fitCad}; every key is optional. */

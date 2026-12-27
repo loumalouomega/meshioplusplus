@@ -9,7 +9,7 @@
 //
 // Usage: node tests/wasm/bench.mjs [--cells-a-side 55] [--repeats 3]
 //        (after `build/configure-wasm.sh --build` has populated src/wasm/dist)
-// MESHIOPLUSPLUS_WASM_VARIANT=seq|mt picks the artifact (default seq: the
+// MESHIOPLUSPLUS_WASM_VARIANT=seq|mt|64 picks the artifact (default seq: the
 // copies are the same in both, and the threaded one only adds start-up).
 
 import { loadMeshioPlusPlus } from '../../src/wasm/src/index.mjs';
@@ -23,7 +23,7 @@ const n = arg('--cells-a-side', 55);
 const repeats = arg('--repeats', 3);
 const variant = process.env.MESHIOPLUSPLUS_WASM_VARIANT ?? 'seq';
 
-const m = await loadMeshioPlusPlus({}, { variant });
+const m = await loadMeshioPlusPlus({}, variant === '64' ? { memory64: true } : { variant });
 const mesh = kuhnCube(n);
 const nTets = mesh.cells[0].data.length / 4;
 const path = '/bench.vtk';
@@ -48,3 +48,13 @@ console.log(`# ${variant}: ${nTets} tetrahedra, ${mesh.points.length / 3} points
 console.log('step,ms');
 console.log(`writeMesh (JS object -> core -> .vtk),${writeMs.toFixed(1)}`);
 console.log(`readMesh (.vtk -> core -> JS object),${readMs.toFixed(1)}`);
+
+// Three operations on the same mesh, to time the core's own loops: the 64-bit
+// artifact pays for wider pointers there and not in the copies above.
+for (const [name, fn] of [
+    ['extractSurface', () => m.extractSurface(mesh)],
+    ['attachQuality', () => m.attachQuality(mesh)],
+    ['smooth', () => m.smooth(mesh, 'laplacian', 5)],
+]) {
+    console.log(`${name},${best(fn).toFixed(1)}`);
+}

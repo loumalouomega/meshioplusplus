@@ -42,6 +42,20 @@ See [doc/wasm.md](https://loumalouomega.github.io/meshioplusplus/wasm) for the m
 object shape, the full list of supported formats, and format-selection rules
 for ambiguous extensions (`.msh`, `.inp`).
 
+## Past 4 GB: `memory64`
+
+The heap of the default artifact stops at 4 GB, about 25 to 35 million
+tetrahedra. `{ memory64: true }` loads a 64-bit build of the same lean library
+whose heap grows to 16 GB. It needs Node 24, Chrome 133 or Firefox 134 (no
+Safari yet), runs on one thread, and is up to a quarter slower:
+
+```js
+const meshio = await loadMeshioPlusPlus({}, { memory64: true });
+```
+
+A bundled app copies `dist/meshioplusplus_wasm_64.{mjs,wasm}` and passes
+`{ memory64: true, memory64Glue: url }`.
+
 ## The full build: STEP, IGES, fitCad, zstd, lz4, bzip2, KaHIP
 
 The default artifact is lean and MIT. A second, larger artifact links

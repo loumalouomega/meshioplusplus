@@ -9,7 +9,11 @@
 // so it is not part of smoke.mjs.
 //
 // Usage: node tests/wasm/memory.mjs [--cells-a-side 150]
-//        MESHIOPLUSPLUS_WASM_VARIANT=seq|mt (default seq)
+//        MESHIOPLUSPLUS_WASM_VARIANT=seq|mt|64 (default seq)
+//
+// `64` is the 64-bit artifact (roadmap 5.13.2) and needs Node 24. Its heap
+// grows past 4 GB, so a cube the 32-bit one refuses, 190 cells a side and up,
+// round-trips on it.
 
 import assert from 'node:assert/strict';
 import { loadMeshioPlusPlus } from '../../src/wasm/src/index.mjs';
@@ -19,7 +23,7 @@ const i = process.argv.indexOf('--cells-a-side');
 const n = i >= 0 ? Number(process.argv[i + 1]) : 150;
 const variant = process.env.MESHIOPLUSPLUS_WASM_VARIANT ?? 'seq';
 
-const m = await loadMeshioPlusPlus({}, { variant });
+const m = await loadMeshioPlusPlus({}, variant === '64' ? { memory64: true } : { variant });
 const mesh = kuhnCube(n);
 const tets = mesh.cells[0].data.length / 4;
 console.log(`${variant}: ${tets} tetrahedra`);
@@ -27,4 +31,5 @@ m.writeMesh('/memory.vtk', mesh, 'vtk', { encoding: 'binary' });
 const back = m.readMesh('/memory.vtk', 'vtk');
 assert.equal(back.cells[0].data.length, mesh.cells[0].data.length);
 assert.equal(back.points.length, mesh.points.length);
-console.log('ok - a mesh needing more than 2 GB of heap round-trips');
+const heap = process.memoryUsage().rss / 2 ** 30;
+console.log(`ok - a mesh needing more than 2 GB of heap round-trips (${heap.toFixed(1)} GB resident)`);

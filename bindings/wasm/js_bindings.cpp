@@ -267,7 +267,30 @@
 
 using emscripten::val;
 
+// A size crosses to JS and back as a Number, never as a `std::size_t`: a 64-bit
+// build (`-m64`) would pass that one as a BigInt, which no typed-array
+// constructor, `for` loop or existing caller takes. `js_num` and `js_size` are
+// the two directions; a binding that forgets them fails to compile, in the
+// 32-bit build as well.
+template <>
+struct emscripten::internal::TypeID<std::size_t> {
+    template <class T = std::size_t>
+    static constexpr TYPEID get() {
+        static_assert(!std::is_same_v<T, std::size_t>,
+                      "a std::size_t crosses the JS boundary: use js_num() or js_size()");
+        return nullptr;
+    }
+};
+
 namespace {
+
+double js_num(std::size_t Value) {
+    return static_cast<double>(Value);
+}
+
+std::size_t js_size(const val& rValue) {
+    return static_cast<std::size_t>(rValue.as<double>());
+}
 
 using meshioplusplus::DType;
 using meshioplusplus::Mesh;
@@ -281,13 +304,13 @@ using meshioplusplus::NDArray;
 // ---------------------------------------------------------------------
 
 val float64_array_from(const double* pData, std::size_t n) {
-    val arr = val::global("Float64Array").new_(n);
+    val arr = val::global("Float64Array").new_(js_num(n));
     arr.call<void>("set", val(emscripten::typed_memory_view(n, pData)));
     return arr;
 }
 
 val int32_array_from(const std::int32_t* pData, std::size_t n) {
-    val arr = val::global("Int32Array").new_(n);
+    val arr = val::global("Int32Array").new_(js_num(n));
     arr.call<void>("set", val(emscripten::typed_memory_view(n, pData)));
     return arr;
 }
@@ -373,7 +396,7 @@ const char* js_typed_array_ctor(DType dt) {
 // rather than upcasting to double (roadmap §1 "WASM parity": dtype carry).
 val ndarray_to_typed_array(const NDArray& rA) {
     return meshioplusplus::detail::dispatch_dtype(rA.Dtype(), [&]<class T>() -> val {
-        val arr = val::global(js_typed_array_ctor(rA.Dtype())).new_(rA.Size());
+        val arr = val::global(js_typed_array_ctor(rA.Dtype())).new_(js_num(rA.Size()));
         arr.call<void>("set", val(emscripten::typed_memory_view(rA.Size(), rA.As<T>())));
         return arr;
     });
@@ -628,7 +651,7 @@ bool js_bulk_from(const val& rArr, T* pDst, std::size_t n) {
 /// The typed array `rArr` of exactly `n` elements into `pDst`, or false.
 template <class T>
 bool js_try_bulk_copy(const val& rArr, T* pDst, std::size_t n) {
-    if (!js_is_typed_array(rArr) || rArr["length"].as<std::size_t>() != n)
+    if (!js_is_typed_array(rArr) || js_size(rArr["length"]) != n)
         return false;
     const std::string ctor = rArr["constructor"]["name"].as<std::string>();
     if (ctor == "Float64Array")
@@ -665,7 +688,7 @@ void js_fill_from(const val& rJsArr, T* pDst, std::size_t n) {
 
 /// A JS array-like of numbers as a vector of int64.
 std::vector<std::int64_t> js_int64_vector(const val& rJsArr) {
-    std::vector<std::int64_t> out(rJsArr["length"].as<std::size_t>());
+    std::vector<std::int64_t> out(js_size(rJsArr["length"]));
     js_fill_from(rJsArr, out.data(), out.size());
     return out;
 }
@@ -779,8 +802,9 @@ meshioplusplus::PropertyValue val_to_property_value(const val& rJv) {
     pv.mIsTable = rJv.hasOwnProperty("isTable") && rJv["isTable"].as<bool>();
     pv.mText = rJv.hasOwnProperty("text") ? rJv["text"].as<std::string>() : std::string();
     val arr = rJv["values"];
-    const std::size_t len =
-        (arr.isUndefined() || arr.isNull()) ? 0 : arr["length"].as<std::size_t>();
+    std::size_t len = 0;
+    if (!arr.isUndefined() && !arr.isNull())
+        len = js_size(arr["length"]);
     if (len > 0) {
         const std::size_t cols = js_components_of(
             rJv.hasOwnProperty("components") ? rJv["components"] : val::undefined(), pv.mKey);
@@ -811,8 +835,8 @@ meshioplusplus::PropertyValue val_to_property_value(const val& rJv) {
 Mesh val_to_mesh(const val& rObj) {
     Mesh mesh;
     val points_val = rObj["points"];
-    auto dim = rObj["dim"].as<std::size_t>();
-    auto npts_len = points_val["length"].as<std::size_t>();
+    auto dim = js_size(rObj["dim"]);
+    auto npts_len = js_size(points_val["length"]);
     if (dim == 0 || npts_len % dim != 0)
         throw meshioplusplus::WriteError("meshio++ (wasm): points length is not a multiple of dim");
     mesh.AssignPoints(float64_ndarray_from_val(points_val, {npts_len / dim, dim}));
@@ -873,8 +897,8 @@ Mesh val_to_mesh(const val& rObj) {
             }
             mesh.AddPolygonBlock(type, std::move(nodes), std::move(rows));
         } else {
-            auto nodes_per_cell = block["nodesPerCell"].as<std::size_t>();
-            auto data_len = data_val["length"].as<std::size_t>();
+            auto nodes_per_cell = js_size(block["nodesPerCell"]);
+            auto data_len = js_size(data_val["length"]);
             if (nodes_per_cell == 0 || data_len % nodes_per_cell != 0)
                 throw meshioplusplus::WriteError("meshio++ (wasm): cell block '" + type +
                                                  "' data length is not a multiple of nodesPerCell");
@@ -893,7 +917,7 @@ Mesh val_to_mesh(const val& rObj) {
                                                                  : val::undefined();
         for (const std::string& name : js_object_keys(pd)) {
             val arr = pd[name];
-            const std::size_t len = arr["length"].as<std::size_t>();
+            const std::size_t len = js_size(arr["length"]);
             mesh.AddPointData(name, ndarray_from_js_array(
                                         arr, dtype_of_js_array(arr, name),
                                         js_data_shape(len, js_components_of(comps, name), name)));
@@ -924,7 +948,7 @@ Mesh val_to_mesh(const val& rObj) {
                     throw meshioplusplus::WriteError(
                         "meshio++ (wasm): cell_data array '" + name +
                         "' has blocks of different JS typed-array classes");
-                const std::size_t len = arr["length"].as<std::size_t>();
+                const std::size_t len = js_size(arr["length"]);
                 blocks.push_back(ndarray_from_js_array(arr, dtype, js_data_shape(len, k, name)));
             }
             mesh.AddCellData(name, std::move(blocks));
@@ -936,7 +960,7 @@ Mesh val_to_mesh(const val& rObj) {
                                                                  : val::undefined();
         for (const std::string& name : js_object_keys(fd)) {
             val arr = fd[name];
-            const std::size_t len = arr["length"].as<std::size_t>();
+            const std::size_t len = js_size(arr["length"]);
             mesh.AddFieldData(name, ndarray_from_js_array(
                                         arr, dtype_of_js_array(arr, name),
                                         js_data_shape(len, js_components_of(comps, name), name)));
@@ -956,7 +980,7 @@ Mesh val_to_mesh(const val& rObj) {
             region.mTag =
                 jr.hasOwnProperty("tag") ? static_cast<std::int64_t>(jr["tag"].as<double>()) : -1;
             val ent = jr["entries"];
-            const auto n = ent["length"].as<std::size_t>();
+            const auto n = js_size(ent["length"]);
             std::vector<std::size_t> shape;
             if (region.mKind == meshioplusplus::RegionKind::Side)
                 shape = {n / 2, 2};
@@ -1566,7 +1590,7 @@ NDArray nurbs_js_doubles(const val& rArr, std::size_t Cols, const char* pWhat) {
     if (rArr.isUndefined() || rArr.isNull())
         throw meshioplusplus::WriteError(std::string("MFEM NURBS info: '") + pWhat +
                                          "' is missing");
-    const auto n = rArr["length"].as<std::size_t>();
+    const auto n = js_size(rArr["length"]);
     if (Cols == 0 || n % Cols)
         throw meshioplusplus::WriteError(std::string("MFEM NURBS info: '") + pWhat +
                                          "' does not hold whole rows");
@@ -1574,7 +1598,7 @@ NDArray nurbs_js_doubles(const val& rArr, std::size_t Cols, const char* pWhat) {
                             : NDArray::Uninit(DType::Float64, {n / Cols, Cols});
     const val number = val::global("Number");
     for (std::size_t i = 0; i < n; ++i)
-        out.As<double>()[i] = number(rArr[i]).as<double>();
+        out.As<double>()[i] = number(rArr[js_num(i)]).as<double>();
     return out;
 }
 
@@ -1583,7 +1607,7 @@ NDArray nurbs_js_ints(const val& rArr, std::size_t Cols, const char* pWhat) {
     if (rArr.isUndefined() || rArr.isNull())
         throw meshioplusplus::WriteError(std::string("MFEM NURBS info: '") + pWhat +
                                          "' is missing");
-    const auto n = rArr["length"].as<std::size_t>();
+    const auto n = js_size(rArr["length"]);
     if (Cols == 0 || n % Cols)
         throw meshioplusplus::WriteError(std::string("MFEM NURBS info: '") + pWhat +
                                          "' does not hold whole rows");
@@ -1591,8 +1615,8 @@ NDArray nurbs_js_ints(const val& rArr, std::size_t Cols, const char* pWhat) {
                             : NDArray::Uninit(DType::Int64, {n / Cols, Cols});
     const val number = val::global("Number");
     for (std::size_t i = 0; i < n; ++i) {
-        const auto type = rArr[i].typeOf().as<std::string>();
-        const double v = number(rArr[i]).as<double>();
+        const auto type = rArr[js_num(i)].typeOf().as<std::string>();
+        const double v = number(rArr[js_num(i)]).as<double>();
         if ((type != "number" && type != "bigint") || !std::isfinite(v) || std::floor(v) != v ||
             std::abs(v) > 9007199254740991.0)
             throw meshioplusplus::WriteError(std::string("MFEM NURBS info: '") + pWhat +
@@ -1957,7 +1981,8 @@ val exodus_info_to_val(const meshioplusplus::ExodusInfo& rInfo) {
     out.set("infoRecords", string_vec_to_val(rInfo.mInfoRecords));
     val qa = val::array();
     for (std::size_t k = 0; k < rInfo.mQaRecords.size(); ++k)
-        qa.set(k, string_vec_to_val({rInfo.mQaRecords[k].begin(), rInfo.mQaRecords[k].end()}));
+        qa.set(js_num(k),
+               string_vec_to_val({rInfo.mQaRecords[k].begin(), rInfo.mQaRecords[k].end()}));
     out.set("qaRecords", qa);
     return out;
 }
@@ -2209,7 +2234,7 @@ template <class T>
 val js_array_of(const std::vector<T>& rItems) {
     val out = val::array();
     for (std::size_t i = 0; i < rItems.size(); ++i)
-        out.set(i, rItems[i]);
+        out.set(js_num(i), rItems[i]);
     return out;
 }
 
@@ -2278,14 +2303,14 @@ void med_write_multi_js(const std::string& rPath, const val& rMeshes, const val&
     with_js_errors([&]() {
 #ifdef MESHIOPLUSPLUS_HAS_HDF5
         const auto names = emscripten::vecFromJSArray<std::string>(rNames);
-        const auto count = rMeshes["length"].as<std::size_t>();
+        const auto count = js_size(rMeshes["length"]);
         if (count != names.size())
             throw std::invalid_argument("MED: one name per mesh required");
         std::vector<Mesh> meshes;
         std::vector<meshioplusplus::MedInfo> infos;
         meshes.reserve(count);
         for (std::size_t i = 0; i < count; ++i) {
-            val input = rMeshes[i];
+            val input = rMeshes[js_num(i)];
             meshes.push_back(val_to_mesh(input));
             val side = input["info"];
             infos.push_back(side.isNull() || side.isUndefined() ? meshioplusplus::MedInfo{}
@@ -2417,7 +2442,7 @@ val read_metadata_js(const std::string& rPath, const std::string& rFormat) {
             entry.set("numCells", static_cast<double>(meta.mCellBlocks[i].mNumCells));
             entry.set("nodesPerCell", static_cast<double>(meta.mCellBlocks[i].mNodesPerCell));
             entry.set("ragged", meta.mCellBlocks[i].mRagged);
-            blocks.set(i, entry);
+            blocks.set(js_num(i), entry);
         }
 
         val out = val::object();
@@ -2445,7 +2470,7 @@ val read_metadata_js(const std::string& rPath, const std::string& rFormat) {
             entry.set("dim", r.mDim);
             entry.set("tag", static_cast<double>(r.mTag));
             entry.set("numEntries", static_cast<double>(r.mNumEntries));
-            regions.set(i, entry);
+            regions.set(js_num(i), entry);
         }
         out.set("regions", regions);
         if (meta.mHasBBox) {
@@ -3010,8 +3035,8 @@ val display_typed_array(const std::vector<const NDArray*>& rParts) {
                     for (std::size_t i = 0; i < p_part->Size(); ++i)
                         tmp.push_back(static_cast<Narrow>(src[i]));
                 }
-                val arr =
-                    val::global(std::is_signed_v<T> ? "Int32Array" : "Uint32Array").new_(total);
+                val arr = val::global(std::is_signed_v<T> ? "Int32Array" : "Uint32Array")
+                              .new_(js_num(total));
                 arr.call<void>("set", val(emscripten::typed_memory_view(tmp.size(), tmp.data())));
                 return arr;
             }
@@ -3024,12 +3049,12 @@ val display_typed_array(const std::vector<const NDArray*>& rParts) {
             }
             return float64_array_from(tmp.data(), tmp.size());
         } else {
-            val arr = val::global(js_typed_array_ctor(dt)).new_(total);
+            val arr = val::global(js_typed_array_ctor(dt)).new_(js_num(total));
             std::size_t offset = 0;
             for (const NDArray* p_part : rParts) {
                 arr.call<void>("set",
                                val(emscripten::typed_memory_view(p_part->Size(), p_part->As<T>())),
-                               offset);
+                               js_num(offset));
                 offset += p_part->Size();
             }
             return arr;
@@ -3124,7 +3149,7 @@ val surface_to_buffers(const Mesh& rSurface) {
             for (std::size_t c = 0; c < dim && c < 3; ++c)
                 xyz[r * 3 + c] = static_cast<Out>(src[r * dim + c]);
         val arr = val::global(std::is_same_v<Out, float> ? "Float32Array" : "Float64Array")
-                      .new_(xyz.size());
+                      .new_(js_num(xyz.size()));
         arr.call<void>("set", val(emscripten::typed_memory_view(xyz.size(), xyz.data())));
         return arr;
     });
@@ -3158,7 +3183,7 @@ val surface_to_buffers(const Mesh& rSurface) {
 
     const auto uint32_cells = [&](int Section) {
         const std::vector<std::uint32_t>& rCells = cells[Section];
-        val arr = val::global("Uint32Array").new_(rCells.size());
+        val arr = val::global("Uint32Array").new_(js_num(rCells.size()));
         arr.call<void>("set", val(emscripten::typed_memory_view(rCells.size(), rCells.data())));
         return arr;
     };
@@ -7240,7 +7265,7 @@ std::array<std::int32_t, 3> iga_js_triple(const val& rOptions, const char* pKey,
         out.fill(iga_js_int(rOptions, pKey, Default));
         return out;
     }
-    const auto n = v["length"].as<std::size_t>();
+    const auto n = js_size(v["length"]);
     if (n < 1 || n > 3)
         throw std::invalid_argument(std::string("meshio++: iga: '") + pKey +
                                     "' must be a number or one to three numbers");
@@ -7357,7 +7382,7 @@ val iga_remove_knots_js(const val& rInfo, const val& rOptions) {
         std::vector<double> knots;
         if (!rOptions.isUndefined() && !rOptions.isNull() && rOptions.hasOwnProperty("knots")) {
             const val k = rOptions["knots"];
-            const auto n = k["length"].as<std::size_t>();
+            const auto n = js_size(k["length"]);
             for (std::size_t i = 0; i < n; ++i)
                 knots.push_back(k[static_cast<unsigned>(i)].as<double>());
         }
@@ -8144,7 +8169,7 @@ val render_js(const val& rMeshObj, const val& rOpts) {
         val out = val::object();
         out.set("width", f.mWidth);
         out.set("height", f.mHeight);
-        val rgba = val::global("Uint8ClampedArray").new_(f.mRgba.size());
+        val rgba = val::global("Uint8ClampedArray").new_(js_num(f.mRgba.size()));
         rgba.call<void>("set", val(emscripten::typed_memory_view(f.mRgba.size(), f.mRgba.data())));
         out.set("rgba", rgba);
         std::vector<double> ids(f.mCellIds.begin(), f.mCellIds.end());
@@ -8179,7 +8204,7 @@ val render_png_js(const val& rMeshObj, const val& rOpts, int compress) {
         const meshioplusplus::Frame f =
             meshioplusplus::render(val_to_mesh(rMeshObj), js_render_options(rOpts));
         const std::string png = meshioplusplus::encode_png(f, compress);
-        val arr = val::global("Uint8Array").new_(png.size());
+        val arr = val::global("Uint8Array").new_(js_num(png.size()));
         arr.call<void>("set", val(emscripten::typed_memory_view(
                                   png.size(), reinterpret_cast<const std::uint8_t*>(png.data()))));
         return arr;
@@ -8420,15 +8445,15 @@ meshioplusplus::RegionSelector js_region_selector(const val& rSel) {
 val edit_regions_js(const val& rMeshObj, const val& rEdits) {
     return with_js_errors([&]() -> val {
         std::vector<meshioplusplus::RegionEdit> edits;
-        const std::size_t n = rEdits["length"].as<std::size_t>();
+        const std::size_t n = js_size(rEdits["length"]);
         for (std::size_t i = 0; i < n; ++i) {
-            const val e = rEdits[i];
+            const val e = rEdits[js_num(i)];
             meshioplusplus::RegionEdit edit;
             edit.mOp = meshioplusplus::region_op_from_name(e["op"].as<std::string>());
             const val inputs = e["inputs"];
-            const std::size_t ni = inputs["length"].as<std::size_t>();
+            const std::size_t ni = js_size(inputs["length"]);
             for (std::size_t k = 0; k < ni; ++k)
-                edit.mInputs.push_back(js_region_selector(inputs[k]));
+                edit.mInputs.push_back(js_region_selector(inputs[js_num(k)]));
             const val output = e["output"];
             if (!output.isUndefined() && !output.isNull())
                 edit.mOutputName = output.as<std::string>();
@@ -8452,10 +8477,10 @@ val region_adjacency_js(const val& rMeshObj, const val& rRegions) {
     return with_js_errors([&]() -> val {
         std::vector<meshioplusplus::RegionSelector> selectors;
         if (!rRegions.isUndefined() && !rRegions.isNull()) {
-            const std::size_t n = rRegions["length"].as<std::size_t>();
+            const std::size_t n = js_size(rRegions["length"]);
             selectors.reserve(n);
             for (std::size_t i = 0; i < n; ++i)
-                selectors.push_back(js_region_selector(rRegions[i]));
+                selectors.push_back(js_region_selector(rRegions[js_num(i)]));
         }
         return mesh_to_val(meshioplusplus::region_adjacency(val_to_mesh(rMeshObj), selectors));
     });
@@ -9045,10 +9070,10 @@ val streamlines_js(const val& rMeshObj, const val& rOptions) {
                 options.mSeeds = static_cast<std::int64_t>(rOptions["seeds"].as<double>());
             if (rOptions.hasOwnProperty("seedPoints")) {
                 val arr = rOptions["seedPoints"];
-                const std::size_t n = arr["length"].as<std::size_t>();
+                const std::size_t n = js_size(arr["length"]);
                 options.mSeedPoints.resize(n);
                 for (std::size_t i = 0; i < n; ++i)
-                    options.mSeedPoints[i] = arr[i].as<double>();
+                    options.mSeedPoints[i] = arr[js_num(i)].as<double>();
             }
             if (rOptions.hasOwnProperty("direction"))
                 options.mDirection =
@@ -9245,10 +9270,10 @@ val geodesic_voronoi_js(const val& rMeshObj, const val& rOptions) {
         if (!rOptions.isUndefined() && !rOptions.isNull()) {
             if (rOptions.hasOwnProperty("sources")) {
                 val arr = rOptions["sources"];
-                const std::size_t n = arr["length"].as<std::size_t>();
+                const std::size_t n = js_size(arr["length"]);
                 options.mSources.resize(n);
                 for (std::size_t i = 0; i < n; ++i)
-                    options.mSources[i] = static_cast<std::int64_t>(arr[i].as<double>());
+                    options.mSources[i] = static_cast<std::int64_t>(arr[js_num(i)].as<double>());
             }
             if (rOptions.hasOwnProperty("attachCellLabels"))
                 options.mAttachCellLabels = rOptions["attachCellLabels"].as<bool>();
@@ -9269,19 +9294,19 @@ val deform_ffd_js(const val& rMeshObj, const val& rOptions) {
             if (rOptions.hasOwnProperty("gridDims")) {
                 val arr = rOptions["gridDims"];
                 for (std::size_t k = 0; k < 3; ++k)
-                    options.mGridDims[k] = static_cast<std::int64_t>(arr[k].as<double>());
+                    options.mGridDims[k] = static_cast<std::int64_t>(arr[js_num(k)].as<double>());
             }
             if (rOptions.hasOwnProperty("degrees")) {
                 val arr = rOptions["degrees"];
                 for (std::size_t k = 0; k < 3; ++k)
-                    options.mDegrees[k] = static_cast<std::int64_t>(arr[k].as<double>());
+                    options.mDegrees[k] = static_cast<std::int64_t>(arr[js_num(k)].as<double>());
             }
             if (rOptions.hasOwnProperty("displacements")) {
                 val arr = rOptions["displacements"];
-                const std::size_t n = arr["length"].as<std::size_t>();
+                const std::size_t n = js_size(arr["length"]);
                 options.mDisplacements.resize(n);
                 for (std::size_t i = 0; i < n; ++i)
-                    options.mDisplacements[i] = arr[i].as<double>();
+                    options.mDisplacements[i] = arr[js_num(i)].as<double>();
             }
             if (rOptions.hasOwnProperty("region"))
                 options.mRegion = rOptions["region"].as<std::string>();
@@ -9301,17 +9326,17 @@ val deform_rbf_js(const val& rMeshObj, const val& rOptions) {
         if (!rOptions.isUndefined() && !rOptions.isNull()) {
             if (rOptions.hasOwnProperty("controlPoints")) {
                 val arr = rOptions["controlPoints"];
-                const std::size_t n = arr["length"].as<std::size_t>();
+                const std::size_t n = js_size(arr["length"]);
                 options.mControlPoints.resize(n);
                 for (std::size_t i = 0; i < n; ++i)
-                    options.mControlPoints[i] = arr[i].as<double>();
+                    options.mControlPoints[i] = arr[js_num(i)].as<double>();
             }
             if (rOptions.hasOwnProperty("displacements")) {
                 val arr = rOptions["displacements"];
-                const std::size_t n = arr["length"].as<std::size_t>();
+                const std::size_t n = js_size(arr["length"]);
                 options.mDisplacements.resize(n);
                 for (std::size_t i = 0; i < n; ++i)
-                    options.mDisplacements[i] = arr[i].as<double>();
+                    options.mDisplacements[i] = arr[js_num(i)].as<double>();
             }
             if (rOptions.hasOwnProperty("kernel"))
                 options.mKernel =
@@ -11730,7 +11755,7 @@ val bake_texture_js(const val& rMeshObj, const val& rOptions) {
             meshioplusplus::bake_texture(val_to_mesh(rMeshObj), o);
         val out = val::object();
         out.set("mesh", mesh_to_val(r.mMesh));
-        val img = val::global("Uint8ClampedArray").new_(static_cast<std::size_t>(r.mImage.Size()));
+        val img = val::global("Uint8ClampedArray").new_(js_num(r.mImage.Size()));
         if (r.mImage.Size() > 0) {
             img.call<void>("set", val(emscripten::typed_memory_view(r.mImage.Size(),
                                                                     r.mImage.As<std::uint8_t>())));
@@ -12650,7 +12675,8 @@ void xdmf_series_write_data_arrays_js(int handle, double time, const val& rPoint
                     if (!nc.isUndefined() && !nc.isNull())
                         a.mNumComponents = static_cast<std::size_t>(nc.as<double>());
                 }
-                a.mValues = emscripten::convertJSArrayToNumberVector<double>(rSrc[name]);
+                a.mValues.resize(js_size(rSrc[name]["length"]));
+                js_fill_from(rSrc[name], a.mValues.data(), a.mValues.size());
                 out.push_back(std::move(a));
             }
             return out;
@@ -12878,7 +12904,7 @@ val read_provenance_js(std::string path) {
         auto found = meshioplusplus::detail::read_provenance_lines(path);
         val lines = val::array();
         for (std::size_t i = 0; i < found.mLines.size(); ++i)
-            lines.set(i, found.mLines[i]);
+            lines.set(js_num(i), found.mLines[i]);
         val out = val::object();
         out.set("lines", lines);
         out.set("recognised", found.mRecognised);
