@@ -122,6 +122,89 @@ class SolverCommands:
             groups,
         )
 
+    def recovery_difference(
+        self, field: str, material: str | None = None, document=None
+    ) -> dict:
+        """Map where the superconvergent patch recovery of an integration-point
+        cell field departs from the nodal average.
+
+        Stores ``<field>:patch`` (the recovered field), ``<field>:average`` and
+        ``<field>:difference`` (their largest gap over the materials meeting at
+        a node) as point data, and ``<field>:unsupported`` as cell data, 1 on
+        the cells whose element family has no patch recovery, in one undoable
+        edit."""
+        import copy
+
+        doc = self._require(document)
+        mesh = doc.mesh
+        if field not in mesh.cell_data:
+            raise KeyError(f"no cell field {field!r}")
+        n = len(mesh.points)
+        blocks, groups, unsupported, families = [], [], [], set()
+        for i, block in enumerate(mesh.cells):
+            samples = np.asarray(mesh.cell_data[field][i])
+            good = si.patch_supported(block.type, samples)
+            unsupported.append(np.full(len(block.data), 0 if good else 1, np.int64))
+            if not good:
+                families.add(block.type)
+                continue
+            blocks.append((block.type, block.data, samples))
+            names = None if material is None else mesh.cell_data[material][i]
+            groups += (
+                [0] * len(block.data) if names is None else np.ravel(names).tolist()
+            )
+        if not blocks:
+            raise ValueError(
+                "patch recovery needs triangles with 3 samples or quads with 4; "
+                f"found {', '.join(sorted(families))}"
+            )
+        points = np.zeros((n, 3))
+        points[:, : mesh.points.shape[1]] = mesh.points
+        patch = si.patch_recovery(points, blocks, groups)
+        average = {g: np.zeros(n) for g in patch}
+        count = {g: np.zeros(n) for g in patch}
+        start = 0
+        for _, conn, samples in blocks:
+            mine = groups[start : start + len(conn)]
+            start += len(conn)
+            nodal = si.compare_methods(conn, samples, n, mine)
+            for item_node, items in nodal["contributions"].items():
+                for c in items:
+                    average[c["material"]][item_node] += c["value"]
+                    count[c["material"]][item_node] += 1
+        with np.errstate(invalid="ignore", divide="ignore"):
+            average = {g: v / count[g] for g, v in average.items()}
+        used = np.sum([np.isfinite(v) for v in patch.values()], axis=0)
+        total = {
+            key: np.where(
+                used > 0,
+                np.sum([np.nan_to_num(v) for v in part.values()], axis=0)
+                / np.maximum(used, 1),
+                np.nan,
+            )
+            for key, part in (("patch", patch), ("average", average))
+        }
+        gap = np.where(
+            used > 0,
+            np.max(
+                [np.nan_to_num(np.abs(patch[g] - average[g])) for g in patch], axis=0
+            ),
+            np.nan,
+        )
+        out = copy.deepcopy(mesh)
+        out.point_data[f"{field}:patch"] = total["patch"]
+        out.point_data[f"{field}:average"] = total["average"]
+        out.point_data[f"{field}:difference"] = gap
+        out.cell_data[f"{field}:unsupported"] = unsupported
+        self._replace(doc, out, label="map recovery difference")
+        return dict(
+            nodes=int((used > 0).sum()),
+            max_difference=float(np.nanmax(gap)),
+            node_of_max=int(np.nanargmax(gap)),
+            unsupported_cells=int(sum(int(u.sum()) for u in unsupported)),
+            unsupported_types=sorted(families),
+        )
+
     def stress_node(self, field: str, node: int, material=None, document=None) -> dict:
         return si.inspect_node(self.stress_methods(field, material, document), node)
 

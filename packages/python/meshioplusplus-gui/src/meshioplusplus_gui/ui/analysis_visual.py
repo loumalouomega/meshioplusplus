@@ -650,6 +650,12 @@ class StressDock(ToolDock):
         self.panes = self.table(
             self.layout_, "Methods", ("Cell", "Raw", "Element", "Extrapolated", "Nodal")
         )
+        self.difference_button = self.button(
+            self.layout_, "Map patch recovery against the average", self.difference
+        )
+        self.unsupported_button = self.button(
+            self.layout_, "Show cells without patch recovery", self.unsupported
+        )
         self.button(self.layout_, "Inspect node", self.inspect)
         self.button(self.layout_, "Through thickness at selection", self.thickness)
         self.chart = Plot("Through thickness", 160)
@@ -703,6 +709,47 @@ class StressDock(ToolDock):
                 f"method: {out['method']}; selected {self.method.currentText()}"
             )
         return out
+
+    def difference(self):
+        """Recover the samples by patches, and colour the model by the distance
+        from the nodal average."""
+
+        def build():
+            name = self.field.text()
+            out = self.session.recovery_difference(name, self.material.text() or None)
+            self.session.set_view(color_by=f"point:{name}:difference", cmap="viridis")
+            return out
+
+        out = self.attempt("map the recovery difference", build)
+        if out is not None:
+            text = (
+                f"{out['nodes']} nodes recovered; largest difference "
+                f"{out['max_difference']:.4g} at node {out['node_of_max']}"
+            )
+            if out["unsupported_cells"]:
+                text += (
+                    f"; {out['unsupported_cells']} cell(s) without patch recovery "
+                    f"({', '.join(out['unsupported_types'])})"
+                )
+            self.status.setText(text)
+        return out
+
+    def unsupported(self):
+        """Select the cells the patch recovery had to leave out."""
+
+        def build():
+            data = self.session.document().mesh.cell_data
+            name = f"{self.field.text()}:unsupported"
+            if name not in data:
+                raise ValueError("map the recovery difference first")
+            cells = np.flatnonzero(np.concatenate(data[name])).tolist()
+            self.session.select_cells(cells)
+            return cells
+
+        cells = self.attempt("select unsupported cells", build)
+        if cells is not None:
+            self.status.setText(f"Selected {len(cells)} cell(s) without patch recovery")
+        return cells
 
     def inspect(self):
         out = self.attempt(

@@ -696,3 +696,22 @@ See [`doc/voxelize.md`](voxelize.md) and [`doc/sdf.md`](sdf.md).
 ## Subdivision, units, CRS, booleans and the surface query
 
 `subdivideSurface(mesh, {scheme, levels, creaseAngle, ...})`, `setFieldUnit`, `fieldUnit`, `convertUnits(mesh, {system, strict})`, `meshCrs`, `setMeshCrs`, `convertCoordinates(mesh, {system: "crs", targetCrs})`, `meshBoolean(a, b, {op, backend})`, `hasBooleanProvider()` (false in the default artifact, which links no boolean provider), `graphPartitionerNames()`, `undoGreenFine(fine)`, and `createSurfaceQuery(mesh, region)` returning `{numTriangles, castRays, closestPoints, free}`. `refine` takes `{undoGreenFirst, closure: "mixed_green"}`, `partition` a trailing `connectedParts`, `convertCells` trailing `order` and `full`. The default artifact links neither PROJ nor Manifold, so `convertCoordinates` with `targetCrs` and `meshBoolean` throw naming the missing provider. See [smooth subdivision](/subdivide_surface), [units and CRS](/units), [surface booleans](/mesh_boolean) and [the surface query](/ray_queries#surface-query).
+
+## Math on meshes
+
+The operations of [metric from an error](/error_metric), [vortex criteria](/vortex_criteria), [vector field topology](/vector_field_topology), [exterior calculus](/dec_operators), [mortar interfaces](/mortar_interface) and [modal decomposition](/modal_decomposition); each page has the options, the report and the arrays written. `estimate_error` takes the method `spr` ([patch recovery](/error#patch-recovery-spr)).
+
+Options are an object with the camel-case names of the pages, and each returns the report's fields beside its result.
+
+| Function | Returns |
+| --- | --- |
+| `errorMetric(mesh, { array, targetVertices })` | `{ mesh, ... }` |
+| `vortexCriteria(mesh, { velocity })` | `{ mesh, ... }` |
+| `vectorFieldTopology(mesh, { array })` | `{ mesh, ... }` |
+| `helmholtzHodge(mesh, { array })` | `{ mesh, ... }` |
+| `sequencePod(meshes, { field })` | `{ mesh, ... }` |
+| `sequenceDmd(meshes, { field })` | `{ mesh, ... }` |
+| `mortarInterface(slave, master, { ... })` | `{ p, d, m, quadrature, ... }` |
+| `decOperators(mesh, { star, positive })` | `{ dim, edges, faces, d0, d1, d2, star0, ..., star3, numClamped, numDegenerate }` |
+
+The sequence functions take an array of meshes in memory, with `times` in the options. Matrices are `{ rows, cols, indptr, indices, values }`, 0-based.

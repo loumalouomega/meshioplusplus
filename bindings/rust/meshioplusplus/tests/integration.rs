@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use meshioplusplus::{
     convert, format_readable, format_writable, ops, read, read_ex, sniff_format, sys, version,
-    version_at_least, write, write_ex, BlockWriterBuilder, Mesh, ReadMetadata, ReadOptions, Sequence, SequenceDmdOptions, SequencePodOptions, SurfaceQuery,
-    WriteOptions, XdmfSeriesWriter,
+    version_at_least, write, write_ex, BlockWriterBuilder, Mesh, ReadMetadata, ReadOptions,
+    Sequence, SequenceDmdOptions, SequencePodOptions, SurfaceQuery, WriteOptions, XdmfSeriesWriter,
 };
 
 fn tmp_path(name: &str) -> PathBuf {
