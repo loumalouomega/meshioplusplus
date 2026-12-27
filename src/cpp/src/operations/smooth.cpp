@@ -55,6 +55,7 @@
 #include "../detail/facet_slots.hpp"
 #include "../detail/fem_kernels.hpp"
 #include "../detail/slot_runs.hpp"
+#include "../detail/vertex_cell_csr.hpp"
 
 namespace meshioplusplus {
 
@@ -1020,31 +1021,6 @@ SmoothMethod smooth_method_from_name(const std::string& rName) {
                                 "' (expected 'laplacian', 'taubin' or 'odt')");
 }
 
-// The measurable-cell table smooth_build_cell_table builds for a mesh made of
-// one tetra block with these rows, without building the mesh: every tet with
-// in-range corners, in order, measured by detail::tet_volume6.
-SmoothCellTable smooth_cell_table_from_tets(const std::vector<std::array<std::int64_t, 4>>& rTets,
-                                            std::size_t n) {
-    SmoothCellTable t;
-    t.mCornerOffset.reserve(rTets.size() + 1);
-    t.mCornerNodes.reserve(rTets.size() * 4);
-    t.mCornerOffset.push_back(0);
-    for (const auto& tet : rTets) {
-        bool ok = true;
-        for (std::int64_t id : tet)
-            ok = ok && id >= 0 && static_cast<std::size_t>(id) < n;
-        if (!ok)
-            continue;
-        t.mCornerNodes.insert(t.mCornerNodes.end(), tet.begin(), tet.end());
-        t.mMeasure.push_back(SmoothMeasure::Tet);
-        t.mFaceTable.push_back(-1);
-        t.mPolyStart.push_back(-1);
-        t.mPolyNumFaces.push_back(0);
-        t.mCornerOffset.push_back(static_cast<std::int64_t>(t.mCornerNodes.size()));
-    }
-    return t;
-}
-
 // Phase 2 of smooth(): the pin mask (boundary | feature | unknown | caller),
 // shared with the ODT relocation context optimize_volume keeps across sweeps.
 // `rXyz` is the flat coordinate buffer (the feature pass needs facet normals).
@@ -1091,35 +1067,39 @@ std::vector<std::uint8_t> smooth_pin_mask(const Mesh& rMesh, const SmoothOptions
     return frozen;
 }
 
-// Phase 4 of smooth(): `params.mNumPasses` Jacobi passes over the flat
-// buffer `rPrev` (the result is left in it), returning how many node moves
-// the inversion guard rejected. `pCsr` is the edge adjacency the
-// Laplacian/Taubin target needs; ODT reads `rIncidence` instead and passes
-// null. Shared with optimize_volume's per-sweep ODT pass.
-std::int64_t smooth_run_passes(const SmoothParams& params, const detail::NodeAdjacency* pCsr,
+// Folds one pass's rejected moves (serial, out of disjoint per-node slots --
+// never a reduction inside the parallel region).
+std::int64_t smooth_count_skipped(const std::vector<std::uint8_t>& rSkipped) {
+    std::int64_t count = 0;
+    for (const std::uint8_t s : rSkipped)
+        count += s;
+    return count;
+}
+
+void smooth_warn_skipped(std::int64_t NumSkipped) {
+    if (NumSkipped > 0)
+        log::warn(
+            "smooth: the inversion guard rejected {} node moves; those nodes held still to "
+            "keep every incident cell correctly oriented",
+            NumSkipped);
+}
+
+// Phase 4 of smooth() for Laplacian and Taubin: `params.mNumPasses` Jacobi
+// passes over the flat buffer `prev` (the result is left in it), returning how
+// many node moves the inversion guard rejected. `rCsr` is the edge adjacency
+// the target is averaged over.
+std::int64_t smooth_run_passes(const SmoothParams& params, const detail::NodeAdjacency& rCsr,
                                const std::vector<std::uint8_t>& frozen, bool guard,
                                const SmoothCellTable& cells, const SmoothCsr& incidence,
                                std::vector<double>& prev, std::size_t n) {
-    const bool is_odt = params.mMethod == SmoothMethod::Odt;
-    // Degenerate-tet / degenerate-circumsphere threshold, matching
-    // quality.cpp's own `eps = 1e-14` for the analogous cofactor solve.
-    constexpr double kOdtEps = 1e-14;
     std::vector<double> cur(prev.size(), 0.0);
     std::vector<std::uint8_t> skipped(n, 0);
     std::int64_t num_skipped = 0;
-    // Per-cell values that depend on `prev` alone, so are the same for every
-    // free node of the cell within a pass (roadmap 5.5.1): the guard's
-    // before-move measure, and ODT's circumcenter and volume of each tet.
-    // Computed once per cell per pass with the same arithmetic the per-node
-    // loop used, so the result is bit-identical.
+    // The guard's before-move measure depends on `prev` alone, so it is the
+    // same for every free node of the cell within a pass (roadmap 5.5.1):
+    // computed once per cell per pass.
     const std::size_t ncells = cells.mMeasure.size();
     std::vector<Vec3> before(guard ? ncells : 0);
-    struct OdtTet {
-        Vec3 mCenter;
-        double mVolume;
-        bool mValid;
-    };
-    std::vector<OdtTet> odt(is_odt ? ncells : 0);
     for (int pass = 0; pass < params.mNumPasses; ++pass) {
         // Taubin alternates the shrinking (+lambda) and un-shrinking (mu) pass.
         const double factor = (!params.mTaubin || (pass % 2 == 0)) ? params.mLambda : params.mMu;
@@ -1127,98 +1107,35 @@ std::int64_t smooth_run_passes(const SmoothParams& params, const detail::NodeAdj
         if (guard)
             parallel_for(ncells,
                          [&](std::size_t c) { before[c] = smooth_cell_measure(c, cells, prev); });
-        if (is_odt)
-            parallel_for(ncells, [&](std::size_t c) {
-                const std::int64_t cb = cells.mCornerOffset[c];
-                const SmoothCornerReader at{
-                    &prev, &cells.mCornerNodes[static_cast<std::size_t>(cb)], -1, nullptr};
-                const Vec3 p0 = at(0), p1 = at(1), p2 = at(2), p3 = at(3);
-                OdtTet& tet = odt[c];
-                tet.mValid = smooth_tet_circumcenter(p0, p1, p2, p3, kOdtEps, tet.mCenter);
-                if (!tet.mValid)
-                    return;  // degenerate tet: no circumsphere, no contribution
-                const Vec3 coords[4] = {p0, p1, p2, p3};
-                tet.mVolume = std::fabs(detail::cell_volume_from_corners(coords, CellType::Tetra));
-                tet.mValid = !(tet.mVolume < kOdtEps);  // the old `continue` test, NaN included
-            });
 
         std::fill(skipped.begin(), skipped.end(), 0);
         parallel_for(n, [&](std::size_t i) {
             const std::size_t o = i * 3;
-
-            if (frozen[i]) {
+            const std::int64_t b = rCsr.mXadj[i];
+            const std::int64_t e = rCsr.mXadj[i + 1];
+            if (frozen[i] || b == e) {  // held still, or no neighbour to follow
                 cur[o] = prev[o];
                 cur[o + 1] = prev[o + 1];
                 cur[o + 2] = prev[o + 2];
                 return;
             }
-
-            // The move target: an edge-neighbour mean for Laplacian/Taubin,
-            // the volume-weighted circumcenter average of incident tets for
-            // Odt. `has_target` is each method's own "isolated node" case
-            // (no edge neighbours; no tet contributed a valid circumcenter),
-            // which both leave the node exactly where it was.
-            Vec3 target = {0.0, 0.0, 0.0};
-            bool has_target = false;
-            if (is_odt) {
-                const std::int64_t ib = incidence.mXadj[i];
-                const std::int64_t ie = incidence.mXadj[i + 1];
-                // Accumulated over incident tets in ascending cell index
-                // (the incidence rows are built by ascending cell, per
-                // smooth_build_incidence), which pins the FP order the same
-                // way the edge-mean branch pins ascending neighbour id.
-                double sum_v = 0.0;
-                Vec3 sum_wc = {0.0, 0.0, 0.0};
-                for (std::int64_t k = ib; k < ie; ++k) {
-                    const OdtTet& tet =
-                        odt[static_cast<std::size_t>(incidence.mAdj[static_cast<std::size_t>(k)])];
-                    if (!tet.mValid)
-                        continue;  // degenerate tet or circumsphere: no contribution
-                    const double vol = tet.mVolume;
-                    const Vec3& cc = tet.mCenter;
-                    sum_v += vol;
-                    sum_wc[0] += vol * cc[0];
-                    sum_wc[1] += vol * cc[1];
-                    sum_wc[2] += vol * cc[2];
-                }
-                has_target = sum_v > kOdtEps;
-                if (has_target) {
-                    const double inv = 1.0 / sum_v;
-                    target = {sum_wc[0] * inv, sum_wc[1] * inv, sum_wc[2] * inv};
-                }
-            } else {
-                const std::int64_t b = pCsr->mXadj[i];
-                const std::int64_t e = pCsr->mXadj[i + 1];
-                has_target = b != e;
-                if (has_target) {
-                    // Summed in ascending neighbour id (the adjacency rows are
-                    // sorted), which is what pins the FP accumulation order
-                    // across backends and thread counts.
-                    Vec3 sum = {0.0, 0.0, 0.0};
-                    for (std::int64_t k = b; k < e; ++k) {
-                        const std::size_t p =
-                            static_cast<std::size_t>(pCsr->mAdj[static_cast<std::size_t>(k)]) * 3;
-                        sum[0] += prev[p];
-                        sum[1] += prev[p + 1];
-                        sum[2] += prev[p + 2];
-                    }
-                    const double inv = 1.0 / static_cast<double>(e - b);
-                    target = {sum[0] * inv, sum[1] * inv, sum[2] * inv};
-                }
+            // Summed in ascending neighbour id (the adjacency rows are
+            // sorted), which is what pins the FP accumulation order
+            // across backends and thread counts.
+            Vec3 sum = {0.0, 0.0, 0.0};
+            for (std::int64_t k = b; k < e; ++k) {
+                const std::size_t p =
+                    static_cast<std::size_t>(rCsr.mAdj[static_cast<std::size_t>(k)]) * 3;
+                sum[0] += prev[p];
+                sum[1] += prev[p + 1];
+                sum[2] += prev[p + 2];
             }
+            const double inv = 1.0 / static_cast<double>(e - b);
+            const Vec3 target = {sum[0] * inv, sum[1] * inv, sum[2] * inv};
 
-            if (!has_target) {
-                cur[o] = prev[o];
-                cur[o + 1] = prev[o + 1];
-                cur[o + 2] = prev[o + 2];
-                return;
-            }
-
-            // For a 2D Laplacian/Taubin mesh every z is exactly +0.0, so this
-            // reduces to 0.0 + factor * (0.0 - 0.0) and the z column stays
-            // bit-exactly +0.0 through arbitrarily many passes -- no masking
-            // needed. Odt is tet-only, so dim == 3 always and this note does
-            // not apply there.
+            // For a 2D mesh every z is exactly +0.0, so this reduces to
+            // 0.0 + factor * (0.0 - 0.0) and the z column stays bit-exactly
+            // +0.0 through arbitrarily many passes -- no masking needed.
             const Vec3 cand = {
                 prev[o] + factor * (target[0] - prev[o]),
                 prev[o + 1] + factor * (target[1] - prev[o + 1]),
@@ -1245,20 +1162,127 @@ std::int64_t smooth_run_passes(const SmoothParams& params, const detail::NodeAdj
             cur[o + 1] = cand[1];
             cur[o + 2] = cand[2];
         });
-
-        // Serial fold out of disjoint per-node slots -- never a reduction inside
-        // the parallel region (surface.cpp's phase-split philosophy).
-        for (std::size_t i = 0; i < n; ++i)
-            num_skipped += skipped[i];
+        num_skipped += smooth_count_skipped(skipped);
         prev.swap(cur);
     }
-    if (guard && num_skipped > 0)
-        log::warn(
-            "smooth: the inversion guard rejected {} node moves; those nodes held still to "
-            "keep every incident cell correctly oriented",
-            num_skipped);
-
+    smooth_warn_skipped(num_skipped);
     return num_skipped;
+}
+
+// Phase 4 of smooth() for ODT, over a flat tetra list: the target of a node is
+// the volume-weighted average of its tets' circumcenters. `rStart`/`rAt` are
+// the tets around each node (`vertex_cell_csr`). Shared with the relocation of
+// optimize_volume, adapt_volume and the octree optimiser.
+std::int64_t smooth_run_odt(const SmoothParams& params, const std::vector<std::uint8_t>& frozen,
+                            bool guard, const std::vector<std::array<std::int64_t, 4>>& rTets,
+                            const std::vector<std::int64_t>& rStart,
+                            const std::vector<std::int64_t>& rAt, std::vector<double>& prev) {
+    // Degenerate-tet / degenerate-circumsphere threshold, matching
+    // quality.cpp's own `eps = 1e-14` for the analogous cofactor solve.
+    constexpr double kOdtEps = 1e-14;
+    const std::size_t n = prev.size() / 3;
+    std::vector<double> cur(prev.size(), 0.0);
+    std::vector<std::uint8_t> skipped(n, 0);
+    std::int64_t num_skipped = 0;
+    // What depends on `prev` alone, once per tet per pass (roadmap 5.5.1): the
+    // circumcenter, the volume, and the guard's before-move orientation.
+    struct OdtTet {
+        Vec3 mCenter;
+        double mVolume;
+        bool mValid;
+        bool mGuarded;
+    };
+    std::vector<OdtTet> odt(rTets.size());
+    const auto at = [&](std::int64_t v) -> Vec3 {
+        const std::size_t o = static_cast<std::size_t>(v) * 3;
+        return {prev[o], prev[o + 1], prev[o + 2]};
+    };
+    for (int pass = 0; pass < params.mNumPasses; ++pass) {
+        const double factor = params.mLambda;
+        parallel_for(rTets.size(), [&](std::size_t c) {
+            const Vec3 p[4] = {at(rTets[c][0]), at(rTets[c][1]), at(rTets[c][2]), at(rTets[c][3])};
+            OdtTet& tet = odt[c];
+            // A tet already inverted or degenerate imposes no constraint.
+            tet.mGuarded = guard && !(detail::tet_volume6(p[0], p[1], p[2], p[3]) <= 0.0);
+            tet.mValid = smooth_tet_circumcenter(p[0], p[1], p[2], p[3], kOdtEps, tet.mCenter);
+            if (!tet.mValid)
+                return;  // degenerate tet: no circumsphere, no contribution
+            tet.mVolume = std::fabs(detail::cell_volume_from_corners(p, CellType::Tetra));
+            tet.mValid = !(tet.mVolume < kOdtEps);  // the old `continue` test, NaN included
+        });
+
+        std::fill(skipped.begin(), skipped.end(), 0);
+        parallel_for(n, [&](std::size_t i) {
+            const std::size_t o = i * 3;
+            cur[o] = prev[o];
+            cur[o + 1] = prev[o + 1];
+            cur[o + 2] = prev[o + 2];
+            if (frozen[i])
+                return;
+            const std::int64_t ib = rStart[i];
+            const std::int64_t ie = rStart[i + 1];
+            // Accumulated over incident tets in ascending cell index, which
+            // pins the FP order the same way the edge-mean pass pins
+            // ascending neighbour id.
+            double sum_v = 0.0;
+            Vec3 sum_wc = {0.0, 0.0, 0.0};
+            for (std::int64_t k = ib; k < ie; ++k) {
+                const OdtTet& tet = odt[static_cast<std::size_t>(rAt[static_cast<std::size_t>(k)])];
+                if (!tet.mValid)
+                    continue;  // degenerate tet or circumsphere: no contribution
+                sum_v += tet.mVolume;
+                sum_wc[0] += tet.mVolume * tet.mCenter[0];
+                sum_wc[1] += tet.mVolume * tet.mCenter[1];
+                sum_wc[2] += tet.mVolume * tet.mCenter[2];
+            }
+            if (!(sum_v > kOdtEps))
+                return;  // no tet gave a target: the node stays exactly put
+            const double inv = 1.0 / sum_v;
+            const Vec3 target = {sum_wc[0] * inv, sum_wc[1] * inv, sum_wc[2] * inv};
+            const Vec3 cand = {
+                prev[o] + factor * (target[0] - prev[o]),
+                prev[o + 1] + factor * (target[1] - prev[o + 1]),
+                prev[o + 2] + factor * (target[2] - prev[o + 2]),
+            };
+            for (std::int64_t k = ib; k < ie && guard; ++k) {
+                const auto c = static_cast<std::size_t>(rAt[static_cast<std::size_t>(k)]);
+                if (!odt[c].mGuarded)
+                    continue;
+                Vec3 p[4];
+                for (std::size_t j = 0; j < 4; ++j)
+                    p[j] = static_cast<std::size_t>(rTets[c][j]) == i ? cand : at(rTets[c][j]);
+                if (detail::tet_volume6(p[0], p[1], p[2], p[3]) <= 0.0) {
+                    skipped[i] = 1;
+                    return;
+                }
+            }
+            cur[o] = cand[0];
+            cur[o + 1] = cand[1];
+            cur[o + 2] = cand[2];
+        });
+        num_skipped += smooth_count_skipped(skipped);
+        prev.swap(cur);
+    }
+    smooth_warn_skipped(num_skipped);
+    return num_skipped;
+}
+
+// The tets of an all-tetra mesh (`smooth_check_odt_blocks`) with every corner
+// in range, in mesh order.
+std::vector<std::array<std::int64_t, 4>> smooth_read_tets(const Mesh& rMesh, std::size_t n) {
+    std::vector<std::array<std::int64_t, 4>> tets;
+    for (const auto cb : rMesh.CellRange()) {
+        const detail::Int64View conn(cb.Conn());
+        for (std::size_t c = 0; c < cb.NumCells(); ++c) {
+            const std::array<std::int64_t, 4> t{conn[c * 4], conn[c * 4 + 1], conn[c * 4 + 2],
+                                                conn[c * 4 + 3]};
+            if (std::all_of(t.begin(), t.end(), [&](std::int64_t v) {
+                    return v >= 0 && static_cast<std::size_t>(v) < n;
+                }))
+                tets.push_back(t);
+        }
+    }
+    return tets;
 }
 
 SmoothResult smooth(const Mesh& rMesh, const SmoothOptions& rOptions) {
@@ -1288,27 +1312,28 @@ SmoothResult smooth(const Mesh& rMesh, const SmoothOptions& rOptions) {
     // --- phase 2: the pin mask (boundary | feature | unknown | caller) ---
     const std::vector<std::uint8_t> frozen = smooth_pin_mask(rMesh, rOptions, n, prev);
 
-    // --- phase 3: the inversion guard's tables ---
-    // Also built, unconditionally, when method == Odt: under Odt's tet-only
-    // scope this table is exactly the tet corner list, so its node -> cell
-    // incidence serves double duty -- ODT's own target computation (phase 4)
-    // AND the inversion guard, with no second CSR anywhere. This is the
-    // reason ODT was scoped tet-only rather than left general: a general
-    // vertex -> incident-cell structure already existed here for the guard,
-    // and restricting the scope is what let it be reused rather than
-    // duplicated (e.g. via detail/cell_adjacency.hpp's differently-keyed
-    // node incidence, which this file has no other use for).
-    SmoothCellTable cells;
-    SmoothCsr incidence;
-    const bool guard = rOptions.mGuardInversion;
-    if (guard || is_odt) {
-        cells = smooth_build_cell_table(rMesh, n, dim == 2);
-        incidence = smooth_build_incidence(cells, n);
+    // --- phases 3 and 4: the guard's tables, then the Jacobi iteration ---
+    // Under Odt's tet-only scope the tets around each node serve both the
+    // target and the guard; the other methods' guard measures every cell type
+    // through its own table.
+    std::int64_t num_skipped = 0;
+    if (is_odt) {
+        const std::vector<std::array<std::int64_t, 4>> tets = smooth_read_tets(rMesh, n);
+        std::vector<std::int64_t> start;
+        std::vector<std::int64_t> at;
+        detail::vertex_cell_csr(tets, n, start, at);
+        num_skipped =
+            smooth_run_odt(params, frozen, rOptions.mGuardInversion, tets, start, at, prev);
+    } else {
+        SmoothCellTable cells;
+        SmoothCsr incidence;
+        if (rOptions.mGuardInversion) {
+            cells = smooth_build_cell_table(rMesh, n, dim == 2);
+            incidence = smooth_build_incidence(cells, n);
+        }
+        num_skipped = smooth_run_passes(params, csr, frozen, rOptions.mGuardInversion, cells,
+                                        incidence, prev, n);
     }
-
-    // --- phase 4: the Jacobi iteration ---
-    const std::int64_t num_skipped = smooth_run_passes(params, is_odt ? nullptr : &csr, frozen,
-                                                       guard, cells, incidence, prev, n);
 
     // --- phase 5: summary, measured against the input ---
     SmoothResult result;
@@ -1370,16 +1395,23 @@ std::vector<std::uint8_t> smooth_odt_pin_mask(const Mesh& rTetMesh, const Smooth
 std::int64_t smooth_odt_pass(std::vector<double>& rXyz,
                              const std::vector<std::array<std::int64_t, 4>>& rTets,
                              const std::vector<std::uint8_t>& rPinned,
-                             const SmoothOptions& rOptions) {
+                             const SmoothOptions& rOptions, const std::vector<std::int64_t>& rStart,
+                             const std::vector<std::int64_t>& rAt) {
     SmoothOptions one = rOptions;
     one.mMethod = SmoothMethod::Odt;
     one.mIterations = 1;
     const SmoothParams params = smooth_resolve_params(one);
-    const std::size_t n = rXyz.size() / 3;
-    const SmoothCellTable cells = smooth_cell_table_from_tets(rTets, n);
-    const SmoothCsr incidence = smooth_build_incidence(cells, n);
-    return smooth_run_passes(params, nullptr, rPinned, rOptions.mGuardInversion, cells, incidence,
-                             rXyz, n);
+    return smooth_run_odt(params, rPinned, rOptions.mGuardInversion, rTets, rStart, rAt, rXyz);
+}
+
+std::int64_t smooth_odt_pass(std::vector<double>& rXyz,
+                             const std::vector<std::array<std::int64_t, 4>>& rTets,
+                             const std::vector<std::uint8_t>& rPinned,
+                             const SmoothOptions& rOptions) {
+    std::vector<std::int64_t> start;
+    std::vector<std::int64_t> at;
+    vertex_cell_csr(rTets, rXyz.size() / 3, start, at);
+    return smooth_odt_pass(rXyz, rTets, rPinned, rOptions, start, at);
 }
 
 }  // namespace detail

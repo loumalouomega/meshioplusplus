@@ -72,20 +72,34 @@ CellClasses read_cell_classes(const Mesh& rMesh, const std::vector<std::string>&
         }
     }
 
-    // Cell-region memberships.
-    std::vector<std::vector<std::int32_t>> regions_of(total);
-    for (std::size_t r = 0; r < rMesh.NumRegions(); ++r) {
-        const Region& reg = rMesh.Region(r);
-        if (reg.mKind != RegionKind::Cell)
-            continue;
-        const std::int64_t* e = reg.Entries();
-        for (std::size_t i = 0; i < reg.NumEntries(); ++i)
-            if (e[i] >= 0 && static_cast<std::size_t>(e[i]) < total)
-                regions_of[static_cast<std::size_t>(e[i])].push_back(static_cast<std::int32_t>(r));
+    // Cell-region memberships: the regions of global cell g, ascending, are
+    // `regions[region_start[g] .. region_start[g + 1])`.
+    std::vector<std::size_t> region_start(total + 1, 0);
+    const auto each_membership = [&](auto&& rFn) {
+        for (std::size_t r = 0; r < rMesh.NumRegions(); ++r) {
+            const Region& reg = rMesh.Region(r);
+            if (reg.mKind != RegionKind::Cell)
+                continue;
+            const std::int64_t* e = reg.Entries();
+            for (std::size_t i = 0; i < reg.NumEntries(); ++i)
+                if (e[i] >= 0 && static_cast<std::size_t>(e[i]) < total)
+                    rFn(static_cast<std::size_t>(e[i]), static_cast<std::int32_t>(r));
+        }
+    };
+    each_membership([&](std::size_t g, std::int32_t) { ++region_start[g + 1]; });
+    for (std::size_t g = 0; g < total; ++g)
+        region_start[g + 1] += region_start[g];
+    std::vector<std::int32_t> regions(region_start[total]);
+    {
+        std::vector<std::size_t> fill(region_start.begin(), region_start.end() - 1);
+        each_membership([&](std::size_t g, std::int32_t r) { regions[fill[g]++] = r; });
     }
 
     out.mClassOfCell.assign(total, 0);
     std::map<std::vector<std::int64_t>, std::int32_t> ids;
+    std::vector<std::int64_t> key;   // the class of a cell: block, regions, -1, materials
+    std::vector<std::int64_t> last;  // the previous cell's: neighbours mostly share it
+    std::int32_t last_id = -1;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const std::size_t nc = rMesh.Cells(b).NumCells();
         std::vector<const NDArray*> mats;
@@ -94,34 +108,40 @@ CellClasses read_cell_classes(const Mesh& rMesh, const std::vector<std::string>&
             mats.push_back(&rMesh.CellData(name, b));
         for (std::size_t c = 0; c < nc; ++c) {
             const std::size_t g = static_cast<std::size_t>(bases[b]) + c;
-            std::vector<std::int64_t> key{static_cast<std::int64_t>(b)};
-            for (const std::int32_t r : regions_of[g])
-                key.push_back(r);
+            const auto r0 = regions.begin() + static_cast<std::ptrdiff_t>(region_start[g]);
+            const auto r1 = regions.begin() + static_cast<std::ptrdiff_t>(region_start[g + 1]);
+            key.assign(1, static_cast<std::int64_t>(b));
+            key.insert(key.end(), r0, r1);
             key.push_back(-1);
-            std::vector<std::int64_t> values;
-            values.reserve(mats.size());
+            const std::size_t first_value = key.size();
             for (const NDArray* a : mats)
-                values.push_back(read_int(*a, c));
-            key.insert(key.end(), values.begin(), values.end());
+                key.push_back(read_int(*a, c));
+            if (last_id >= 0 && key == last) {
+                out.mClassOfCell[g] = last_id;
+                continue;
+            }
             const auto it = ids.find(key);
             if (it != ids.end()) {
-                out.mClassOfCell[g] = it->second;
+                out.mClassOfCell[g] = last_id = it->second;
+                last.swap(key);
                 continue;
             }
             const std::int32_t id = static_cast<std::int32_t>(out.mClasses.size());
             ids.emplace(key, id);
             CellClass cls;
             cls.mBlock = b;
-            cls.mRegions = regions_of[g];
-            cls.mMaterials = values;
+            cls.mRegions.assign(r0, r1);
+            cls.mMaterials.assign(key.begin() + static_cast<std::ptrdiff_t>(first_value),
+                                  key.end());
             cls.mRepresentative = static_cast<std::int64_t>(c);
             cls.mLabel = "block " + std::to_string(b);
             for (const std::int32_t r : cls.mRegions)
                 cls.mLabel += " " + rMesh.Region(static_cast<std::size_t>(r)).mName;
-            for (std::size_t m = 0; m < values.size(); ++m)
-                cls.mLabel += " " + out.mMaterialNames[m] + "=" + std::to_string(values[m]);
+            for (std::size_t m = 0; m < cls.mMaterials.size(); ++m)
+                cls.mLabel += " " + out.mMaterialNames[m] + "=" + std::to_string(cls.mMaterials[m]);
             out.mClasses.push_back(std::move(cls));
-            out.mClassOfCell[g] = id;
+            out.mClassOfCell[g] = last_id = id;
+            last.swap(key);
         }
     }
     return out;

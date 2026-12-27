@@ -55,6 +55,7 @@
 
 // Project includes
 #include "linear_octree.hpp"
+#include "ordered_blocks.hpp"
 #include "tri_bvh.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 #include "meshioplusplus/detail/surface_distance.hpp"
@@ -165,8 +166,10 @@ struct AdaptiveOctree {
     LinearOctree mTree;
     /// Per leaf, 1 when a primitive overlaps it.
     std::vector<std::uint8_t> mCut;
-    /// Per leaf, the indices of the primitives that overlap it.
-    std::vector<std::vector<std::int32_t>> mCand;
+    /// Per leaf, the primitives that overlap it: a slice of `mPool`, which only
+    /// grows, so a leaf kept by a refinement keeps its slice.
+    std::vector<PoolSlice> mCand;
+    std::vector<std::int32_t> mPool;
 };
 
 /**
@@ -183,8 +186,7 @@ AdaptiveOctree octree_adaptive_build(const OctreeFrame& rFrame,
 /// came from), recompute the candidates and the cut flags of the new leaves.
 void octree_adaptive_refresh(AdaptiveOctree& rOctree, const OctreeFrame& rFrame,
                              const std::vector<SizedPrim>& rPrims,
-                             const std::vector<std::int64_t>& rOrigin,
-                             std::vector<std::vector<std::int32_t>> OldCand);
+                             const std::vector<std::int64_t>& rOrigin);
 
 /// Whether primitive @p rPrim overlaps the closed box of a leaf.
 bool octree_prim_hits(const OctreeFrame& rFrame, const SizedPrim& rPrim,

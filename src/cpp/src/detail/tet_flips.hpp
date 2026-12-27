@@ -147,25 +147,49 @@ inline std::array<std::int64_t, 3> tet_flip_face_ordered(const TetFlipTet& t, in
     return f;
 }
 
+// --- the quality cache (roadmap 5.53.1) ----------------------------------------
+// The flip passes and the relocations of the worst-cell schedule all measure
+// tets with `tet_flip_worst_q`, a pure function of the coordinates of four
+// points. A caller that runs several of them on one tet vector passes the same
+// `TetFlipQ`: entry t is the quality of tet t, NaN when it is not known. A pass
+// compacts it with the tets it compacts (a new tet's entry is NaN), and a pass
+// that moves points forgets the tets around them.
+using TetFlipQ = std::vector<double>;
+
+// Sizes `rQ` for `rTets` and computes the entries that are not known.
+void tet_flip_fill_q(const std::vector<double>& rXyz, const std::vector<TetFlipTet>& rTets,
+                     double eps_vol6, TetFlipQ& rQ);
+
+// Ends a flip pass: the surviving tets in ascending order, then the new ones,
+// with `pQ` (when given, one entry per tet of `rTets`) following them.
+void tet_flip_compact(std::vector<TetFlipTet>& rTets, const std::vector<std::uint8_t>& rAlive,
+                      const std::vector<TetFlipTet>& rNew, TetFlipQ* pQ);
+
+// The vertices of the tets whose quality is below `SkipAbove` (all of them when
+// it is infinite): a face or edge none of whose tets is below it has a vertex
+// without the mark only if no such tet holds it, so a pass whose moves need
+// one bad tet tabulates only the faces and edges with every vertex marked.
+std::vector<std::uint8_t> tet_flip_bad_vertices(std::size_t N, const std::vector<TetFlipTet>& rTets,
+                                                const TetFlipQ& rQ, double SkipAbove);
+
 // --- 2-3 sub-pass ------------------------------------------------------------
 // Every interior triangular face shared by two tets is a candidate: replace the
 // two tets with three around the segment joining their apexes, iff the segment
 // lies inside the (convex) union -- a pure signed-volume test -- and the worst
 // of the three new tets is strictly better than the worst of the two old ones.
+// `pQ` is the quality cache; `rQuality` must then be `tet_flip_worst_q`.
 template <class TQuality>
 std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>& rTets,
                               double min_improve, double eps_vol6, TQuality&& rQuality,
-                              double SkipAbove = std::numeric_limits<double>::infinity()) {
+                              double SkipAbove = std::numeric_limits<double>::infinity(),
+                              TetFlipQ* pQ = nullptr) {
     const std::size_t nt = rTets.size();
     std::vector<std::uint8_t> alive(nt, 1);
 
     // Every (face key, slot) of every tet, slot = 4 t + local face, sorted (a
     // total order, so parallel_sort gives one sequence on every backend):
-    // equal faces form runs in slot order -- the order the former hash map
-    // saw them in -- so a run gives each face's count and its first two
-    // (tet, apex) occurrences, with no hashing. Counts are kept modulo 256
-    // and the two recorded occurrences are the last ones at each residue,
-    // exactly as the former `std::uint8_t` counter left them.
+    // equal faces form runs in slot order, so a run gives each face's count
+    // and its tets with no hashing.
     if (static_cast<std::uint64_t>(rXyz.size() / 3) >= (std::uint64_t{1} << 32) ||
         static_cast<std::uint64_t>(nt) * 4 >= (std::uint64_t{1} << 32))
         throw std::invalid_argument("tet_flip_pass_23: at most 2^32 points and 2^30 tets");
@@ -173,45 +197,58 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
         std::array<std::uint32_t, 3> mKey;
         std::uint32_t mSlot;
     };
-    struct FaceRun {
-        std::uint8_t mCount = 0;
-        std::array<std::pair<std::size_t, std::int64_t>, 2> mEntries{};
-    };
-    std::vector<FaceRec> recs(nt * 4);
+    // With a quality cache the qualities are known up front, and only a face
+    // with a tet below `SkipAbove` can win: the others are not tabulated.
+    std::vector<std::uint8_t> bad;
+    if (pQ != nullptr) {
+        tet_flip_fill_q(rXyz, rTets, eps_vol6, *pQ);
+        bad = tet_flip_bad_vertices(rXyz.size() / 3, rTets, *pQ, SkipAbove);
+    }
+    std::vector<FaceRec> recs;
+    recs.reserve(pQ != nullptr ? 0 : nt * 4);
     for (std::size_t t = 0; t < nt; ++t)
         for (int lf = 0; lf < 4; ++lf) {
             const auto fo = tet_flip_face_ordered(rTets[t], lf);
+            if (pQ != nullptr &&
+                !(bad[static_cast<std::size_t>(fo[0])] && bad[static_cast<std::size_t>(fo[1])] &&
+                  bad[static_cast<std::size_t>(fo[2])]))
+                continue;
             const auto key = tet_flip_face_key(fo[0], fo[1], fo[2]);
-            recs[t * 4 + static_cast<std::size_t>(lf)] = {
-                {static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1]),
-                 static_cast<std::uint32_t>(key[2])},
-                static_cast<std::uint32_t>(t * 4 + static_cast<std::size_t>(lf))};
+            recs.push_back({{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1]),
+                             static_cast<std::uint32_t>(key[2])},
+                            static_cast<std::uint32_t>(t * 4 + static_cast<std::size_t>(lf))});
         }
     parallel_sort(recs.begin(), recs.end(), [](const FaceRec& a, const FaceRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mSlot < b.mSlot;
     });
-    std::vector<FaceRun> runs;
-    std::vector<std::uint32_t> run_of(nt * 4);
+    // The slot across each face that two tets share; the slot itself for a
+    // boundary, non-manifold or untabulated face. The count of a face's slots
+    // is kept modulo 256, as the former `std::uint8_t` counter kept it.
+    std::vector<std::uint32_t> across(nt * 4);
+    parallel_for(across.size(), [&](std::size_t s) { across[s] = static_cast<std::uint32_t>(s); });
     for (std::size_t i = 0; i < recs.size();) {
-        std::size_t j = i;
-        FaceRun run;
-        for (; j < recs.size() && recs[j].mKey == recs[i].mKey; ++j) {
-            const std::size_t slot = recs[j].mSlot;
-            if (run.mCount < 2)
-                run.mEntries[run.mCount] = {slot / 4, rTets[slot / 4][slot % 4]};
-            ++run.mCount;
-            run_of[slot] = static_cast<std::uint32_t>(runs.size());
-        }
-        runs.push_back(run);
+        std::size_t j = i + 1;
+        while (j < recs.size() && recs[j].mKey == recs[i].mKey)
+            ++j;
+        if (((j - i) & 255U) == 2U)
+            for (std::size_t r = i; r < j; ++r)
+                across[recs[r].mSlot] = recs[r].mSlot / 4 == recs[j - 2].mSlot / 4
+                                            ? recs[j - 1].mSlot
+                                            : recs[j - 2].mSlot;
         i = j;
     }
+    std::vector<FaceRec>().swap(recs);
 
     // The quality of an original tet is a pure function of the (unchanged)
     // coordinates; it is computed (in `parallel_for`, `rQuality` must be safe
     // to call concurrently) only for the tets of a face that passes the
     // geometric tests below, as the serial pass always did -- most faces
     // fail them, and a quality is the expensive part.
-    std::vector<double> tet_q(nt, std::numeric_limits<double>::quiet_NaN());
+    // A quality cache holds them all already.
+    std::vector<double> own_q;
+    if (pQ == nullptr)
+        own_q.assign(nt, std::numeric_limits<double>::quiet_NaN());
+    std::vector<double>& tet_q = pQ != nullptr ? *pQ : own_q;
 
     // The flip across the face of slot (t, lf), judged as if every tet were
     // alive: the other tet `rU`, and the three new tets when it wins. It reads
@@ -221,15 +258,14 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
     // what the serial one did.
     const auto shape = [&](std::size_t t, int lf, std::size_t& rU, TetFlipTet& rA, TetFlipTet& rB,
                            TetFlipTet& rC) {
-        const FaceRun& run = runs[run_of[t * 4 + static_cast<std::size_t>(lf)]];
-        if (run.mCount != 2)
-            return false;  // boundary or non-manifold face
-        const auto& pair = run.mEntries;
-        const std::size_t u = pair[0].first == t ? pair[1].first : pair[0].first;
-        const std::int64_t e = pair[0].first == t ? pair[1].second : pair[0].second;
+        const std::size_t other = across[t * 4 + static_cast<std::size_t>(lf)];
+        const std::size_t u = other / 4;
         rU = u;
-        if (u == t || u < t)
-            return false;  // process each interior face once, from the lower-id tet
+        if (u <= t)
+            return false;  // no such face, or it is processed from its lower-id tet
+        if (pQ != nullptr && std::min((*pQ)[t], (*pQ)[u]) >= SkipAbove)
+            return false;  // both tets already good enough: not a worst cell
+        const std::int64_t e = rTets[u][other % 4];
         const auto fo = tet_flip_face_ordered(rTets[t], lf);
         const std::int64_t d = rTets[t][static_cast<std::size_t>(lf)];
 
@@ -288,12 +324,10 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
             for (int lf = 0; lf < 4; ++lf)
                 if (wins[t * 4 + static_cast<std::size_t>(lf)]) {
                     need[t] = 1;
-                    const FaceRun& run = runs[run_of[t * 4 + static_cast<std::size_t>(lf)]];
-                    need[run.mEntries[0].first == t ? run.mEntries[1].first
-                                                    : run.mEntries[0].first] = 1;
+                    need[across[t * 4 + static_cast<std::size_t>(lf)] / 4] = 1;
                 }
         parallel_for(nt, [&](std::size_t x) {
-            if (need[x])
+            if (need[x] && std::isnan(tet_q[x]))
                 tet_q[x] = rQuality(rTets[x]);
         });
         parallel_for(nt, [&](std::size_t t) {
@@ -345,15 +379,7 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
         }
     }
 
-    // compact: surviving originals (ascending) then this pass's new tets
-    std::vector<TetFlipTet> out;
-    out.reserve(nt + new_tets.size());
-    for (std::size_t t = 0; t < nt; ++t)
-        if (alive[t])
-            out.push_back(rTets[t]);
-    for (const TetFlipTet& t : new_tets)
-        out.push_back(t);
-    rTets.swap(out);
+    tet_flip_compact(rTets, alive, new_tets, pQ);
     return applied;
 }
 
@@ -371,24 +397,24 @@ struct TetFlipStar {
 
 TetFlipStar tet_flip_star(std::size_t N, const std::vector<TetFlipTet>& rTets);
 
-double tet_flip_star_min(const std::vector<double>& rXyz, const std::vector<TetFlipTet>& rTets,
-                         const TetFlipStar& rStar, std::size_t V, double eps_vol6);
-
+// `pQ`, here and in the passes below, is the optional quality cache.
 std::int64_t tet_flip_guarded_odt(std::vector<double>& rXyz, const std::vector<TetFlipTet>& rTets,
                                   const std::vector<std::uint8_t>& rPinned,
-                                  const SmoothOptions& rOdt, double eps_vol6);
+                                  const SmoothOptions& rOdt, double eps_vol6,
+                                  TetFlipQ* pQ = nullptr);
 
 std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<TetFlipTet>& rTets,
                                         double min_improve, double eps_vol6, int max_ring,
-                                        double SkipAbove, std::int64_t& rNum32);
+                                        double SkipAbove, std::int64_t& rNum32,
+                                        TetFlipQ* pQ = nullptr);
 
 std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<TetFlipTet>& rTets,
                                       double min_improve, double eps_vol6, int max_ring,
-                                      double SkipAbove);
+                                      double SkipAbove, TetFlipQ* pQ = nullptr);
 
 std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<TetFlipTet>& rTets,
                                    const std::vector<std::uint8_t>& rFixed, double eps_vol6,
-                                   double Threshold);
+                                   double Threshold, TetFlipQ* pQ = nullptr);
 
 // The same climb for the one vertex V.
 bool tet_flip_smooth_one(std::vector<double>& rXyz, const std::vector<TetFlipTet>& rTets,

@@ -507,14 +507,12 @@ void octree_mesh_build_tree(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rO
         std::vector<std::int64_t> origin;
         linear_octree_dilate(rSetup.mOctree.mTree, rSetup.mOctree.mCut, rings, rOptions.mMaxCells,
                              &origin);
-        octree_adaptive_refresh(rSetup.mOctree, rSetup.mFrame, rSetup.mField.mPrims, origin,
-                                std::move(rSetup.mOctree.mCand));
+        octree_adaptive_refresh(rSetup.mOctree, rSetup.mFrame, rSetup.mField.mPrims, origin);
     }
     std::vector<std::int64_t> origin;
     linear_octree_balance(rSetup.mOctree.mTree, octree_mesh_adjacency(rOptions), rOptions.mMaxCells,
                           &origin);
-    octree_adaptive_refresh(rSetup.mOctree, rSetup.mFrame, rSetup.mField.mPrims, origin,
-                            std::move(rSetup.mOctree.mCand));
+    octree_adaptive_refresh(rSetup.mOctree, rSetup.mFrame, rSetup.mField.mPrims, origin);
 }
 
 void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions) {

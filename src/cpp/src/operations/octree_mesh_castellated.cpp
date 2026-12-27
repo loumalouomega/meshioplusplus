@@ -113,7 +113,7 @@ void octree_mesh_castellated(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
         std::vector<std::int64_t> origin(tree.Size());
         for (std::size_t i = 0; i < tree.Size(); ++i)
             origin[i] = split_origin[static_cast<std::size_t>(balance_origin[i])];
-        octree_adaptive_refresh(oct, rS.mFrame, rS.mField.mPrims, origin, std::move(oct.mCand));
+        octree_adaptive_refresh(oct, rS.mFrame, rS.mField.mPrims, origin);
         std::vector<std::uint8_t> next(tree.Size(), 0);
         std::vector<std::size_t> changed;
         for (std::size_t i = 0; i < tree.Size(); ++i) {
