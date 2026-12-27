@@ -30,6 +30,7 @@ import numpy as np
 
 import meshioplusplus as mio
 
+from .native_log import capture_warnings
 from .commands_acceptance import AcceptanceCommands
 from .commands_assembly import AssemblyCommands
 from .commands_blocks import BlockCommands
@@ -307,6 +308,10 @@ class Session(
         self.progress = (-1.0, "")
         #: The last non-mesh result of :meth:`apply` (a report, a number).
         self.last_result = None
+        #: The library warnings of the last command run through :meth:`_run`.
+        self.last_warnings: list = []
+        #: The operation that produced :attr:`last_result`, when known.
+        self.last_operation = ""
         #: Study metadata and Tier 18 state (all Qt/VTK-free).
         self.project_id: Optional[str] = None
         self.plugin_settings: dict[str, dict] = {}
@@ -626,12 +631,18 @@ class Session(
         self._cancel.reset()
         self.progress = (-1.0, getattr(func, "__name__", ""))
         self._emit("progress", None)
+        self.last_operation = getattr(func, "__name__", "")
+        caught: list = []
         try:
-            with mio.progress_context(self._on_progress, self._cancel):
-                return func(*args, **kwargs)
+            with capture_warnings() as caught:
+                with mio.progress_context(self._on_progress, self._cancel):
+                    return func(*args, **kwargs)
         finally:
             self.progress = (1.0, "")
             self._emit("progress", None)
+            self.last_warnings = caught
+            if caught:
+                self._emit("warnings", None)
 
     def _on_progress(self, fraction, stage):
         self.progress = (float(fraction), str(stage))

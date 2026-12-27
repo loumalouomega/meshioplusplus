@@ -139,6 +139,9 @@ class OperationDialog(QDialog):
         new_row = QFormLayout()
         new_row.addRow("Result as new document", self.as_new)
         right.addLayout(new_row)
+        self.report = QCheckBox("Show the operation's report")
+        self.report.setChecked(True)
+        right.addWidget(self.report)
 
         body = QHBoxLayout()
         body.addLayout(left, 1)
@@ -171,6 +174,7 @@ class OperationDialog(QDialog):
             return
         spec = self.specs[name]
         self.summary.setText(f"<b>{name}</b> -- {spec.summary}")
+        self.report.setEnabled(spec.has_report)
         self.form = ParamForm(spec.params)
         self.form_area.addWidget(_scroll(self.form))
 
@@ -186,6 +190,8 @@ class OperationDialog(QDialog):
         args = [values.pop(p.name) for p in spec.params if p.required]
         if self.as_new.text().strip():
             values["as_new"] = self.as_new.text().strip()
+        if spec.has_report and self.report.isChecked():
+            values["return_report"] = True
         return call_text("session", "apply", spec.name, *args, **values)
 
     def accept(self) -> None:

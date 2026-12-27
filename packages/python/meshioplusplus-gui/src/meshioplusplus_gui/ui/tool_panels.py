@@ -300,6 +300,11 @@ TOOLS = {
         ),
     },
     "Results and plots": {
+        "report": (
+            "table",
+            "copy_button",
+            "Read the report and warnings of the last operation",
+        ),
         "analysis": ("analysis", "run_signal", ""),
         "events": (
             "events",

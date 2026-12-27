@@ -277,6 +277,7 @@ class MainWindow(QMainWindow):
         from .recovery_dock import RecoveryDock
         from .restart_dock import RestartDock
         from .review_dock import ReviewDock
+        from .report_dock import ReportDock
         from .run_monitor_dock import RunMonitorDock
         from .section_dock import SectionDock
         from .selection_dock import SelectionSetsDock
@@ -618,6 +619,12 @@ class MainWindow(QMainWindow):
         self.large_model_view_dock.hide()
         self.large_model_view_dock.visibilityChanged.connect(
             lambda v: v and self.large_model_view_dock.refresh()
+        )
+        self.report_dock = ReportDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.report_dock)
+        self.report_dock.hide()
+        self.report_dock.visibilityChanged.connect(
+            lambda v: v and self.report_dock.refresh()
         )
         self.review_dock = ReviewDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.review_dock)
@@ -1424,6 +1431,7 @@ class MainWindow(QMainWindow):
             ("material curve", self.curve_dock),
             ("surface preparation", self.idealisation_dock),
             ("review", self.review_dock),
+            ("report", self.report_dock),
             ("large model view", self.large_model_view_dock),
             ("vortex views", self.flow_view_dock),
             ("integration points", self.stress_inspect_dock),
@@ -2970,6 +2978,19 @@ class MainWindow(QMainWindow):
                 text = text[:_RESULT_ECHO] + " ..."
             self.console_dock.show()
             self.console.echo(f"-> {text}")
+            if isinstance(self.session.last_result, dict):
+                self.report_dock.show_report(
+                    self.session.last_operation, self.session.last_result
+                )
+                self.report_dock.show()
+                self.report_dock.raise_()
+            return
+        if event == "warnings":
+            found = self.session.last_warnings
+            self.report_dock.show_warnings(found)
+            for text in found:
+                self.console.echo(f"warning: {text}")
+            self.messages.post(f"{len(found)} library warning(s): {found[0]}")
             return
         if event == "selection":
             self.calculator_dock.refresh_sets()
