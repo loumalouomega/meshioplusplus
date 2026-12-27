@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use meshioplusplus::{
     convert, format_readable, format_writable, ops, read, read_ex, sniff_format, sys, version,
-    version_at_least, write, write_ex, BlockWriterBuilder, Mesh, ReadMetadata, ReadOptions,
-    Sequence, SequenceDmdOptions, SequencePodOptions, SurfaceQuery, WriteOptions, XdmfSeriesWriter,
+    version_at_least, write_ex, BlockWriterBuilder, Mesh, ReadMetadata, ReadOptions, SurfaceQuery,
+    WriteOptions, XdmfSeriesWriter,
 };
 
 fn tmp_path(name: &str) -> PathBuf {
@@ -213,113 +213,6 @@ fn intrinsic_delaunay_flips_the_long_edge_of_a_kite() {
     assert_eq!(op, laplacian);
     assert_ne!(ops::mesh_operator(&kite, kind, false).unwrap(), laplacian);
     assert!(ops::intrinsic_delaunay(&kite, -1).is_err());
-}
-
-/// The square [-1, 1]^2 as 32 triangles.
-fn math_square(step: usize) -> Mesh {
-    let xy: Vec<(f64, f64)> = (0..25)
-        .map(|k| (0.5 * (k % 5) as f64 - 1.0, 0.5 * (k / 5) as f64 - 1.0))
-        .collect();
-    let mut m = Mesh::new().unwrap();
-    let points: Vec<f64> = xy.iter().flat_map(|&(x, y)| [x, y, 0.0]).collect();
-    m.set_points_f64(&points, 3).unwrap();
-    let mut tris: Vec<i64> = Vec::new();
-    for j in 0..4 {
-        for i in 0..4 {
-            let a = 5 * j + i;
-            tris.extend([a, a + 1, a + 6, a, a + 6, a + 5]);
-        }
-    }
-    m.add_cell_block_i64("triangle", &tris, 3).unwrap();
-    let turn: Vec<f64> = xy.iter().flat_map(|&(x, y)| [-y, x]).collect();
-    let saddle: Vec<f64> = xy.iter().flat_map(|&(x, y)| [x, -y]).collect();
-    let bowl: Vec<f64> = xy.iter().map(|&(x, y)| x * x + y * y).collect();
-    let (s, c) = (0.4 * step as f64).sin_cos();
-    let wave: Vec<f64> = xy.iter().map(|&(x, y)| c * x + s * y).collect();
-    m.add_point_data_f64("turn", &turn, &[25, 2]).unwrap();
-    m.add_point_data_f64("saddle", &saddle, &[25, 2]).unwrap();
-    m.add_point_data_f64("bowl", &bowl, &[25]).unwrap();
-    m.add_point_data_f64("wave", &wave, &[25]).unwrap();
-    m
-}
-
-#[test]
-fn math_on_meshes() {
-    let m = math_square(0);
-    let metric = ops::ErrorMetricOptions {
-        array: "bowl",
-        target_vertices: 100.0,
-        ..Default::default()
-    };
-    let (_, r) = ops::error_metric(&m, &metric).unwrap();
-    assert!((r.complexity - 100.0).abs() < 1e-6);
-
-    let vortex = ops::VortexCriteriaOptions {
-        velocity: "turn",
-        criteria: &["q", "wall_shear"],
-        ..Default::default()
-    };
-    let (_, r) = ops::vortex_criteria(&m, &vortex).unwrap();
-    assert_eq!(r.num_wall_facets, 16);
-    assert!((r.wall_area - 8.0).abs() < 1e-12);
-    let bad = ops::VortexCriteriaOptions {
-        criteria: &["swirl"],
-        ..vortex
-    };
-    assert!(ops::vortex_criteria(&m, &bad).is_err());
-
-    let topology = ops::VectorFieldTopologyOptions {
-        array: "saddle",
-        ..Default::default()
-    };
-    let (_, r) = ops::vector_field_topology(&m, &topology).unwrap();
-    assert_eq!((r.num_saddles, r.num_separatrices), (1, 4));
-
-    let hodge = ops::HelmholtzHodgeOptions {
-        array: "saddle",
-        ..Default::default()
-    };
-    let (_, r) = ops::helmholtz_hodge(&m, &hodge).unwrap();
-    assert!((r.energy_exact - r.energy).abs() < 1e-10);
-
-    let dec = ops::dec_operators(&m, "cotan", false).unwrap();
-    assert_eq!(dec.dim, 2);
-    assert_eq!(25 + dec.faces.len(), 1 + dec.edges.len());
-    assert!((dec.stars[0].iter().sum::<f64>() - 4.0).abs() < 1e-12);
-    assert_eq!(dec.derivatives[0].values.len(), 2 * dec.edges.len());
-    assert!(ops::dec_operators(&m, "round", false).is_err());
-
-    let options = ops::MortarInterfaceOptions {
-        return_quadrature: true,
-        ..Default::default()
-    };
-    let mortar = ops::mortar_interface(&m, &m, &options).unwrap();
-    assert!((mortar.report.overlap_area - 4.0).abs() < 1e-12);
-    assert!(mortar.quadrature.is_some());
-}
-
-#[test]
-fn sequence_modes() {
-    for k in 0..9 {
-        let path = tmp_path(&format!("wave_{k}.vtu"));
-        write(&path, &math_square(k), None).unwrap();
-    }
-    let pattern = tmp_path("wave_*.vtu");
-    let seq = Sequence::open(pattern.to_str().unwrap()).unwrap();
-    let pod = SequencePodOptions {
-        field: "wave",
-        ..Default::default()
-    };
-    let (_, r) = seq.pod(&pod).unwrap();
-    assert_eq!((r.num_modes, r.randomized), (2, 0));
-    let dmd = SequenceDmdOptions {
-        field: "wave",
-        time_step: 1.0,
-        ..Default::default()
-    };
-    let (_, r) = seq.dmd(&dmd).unwrap();
-    assert_eq!(r.rank, 2);
-    assert!(r.residual < 1e-10);
 }
 
 #[test]

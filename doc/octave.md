@@ -223,18 +223,3 @@ A new R entry point gets its Octave counterpart in the same change:
 ## Intrinsic Delaunay
 
 `mio.intrinsic_delaunay(mesh)` returns the cotangent Laplacian and lumped mass of a triangle surface over its [intrinsic Delaunay triangulation](./intrinsic_delaunay.md), with the flip report; `'max_flips'` caps the flips. `mio.mesh_operator`, `mio.geodesic_distance` and `mio.laplacian_eigenmodes` take `'intrinsic_delaunay', true`.
-
-## Math on meshes
-
-The operations of [metric from an error](/error_metric), [vortex criteria](/vortex_criteria), [vector field topology](/vector_field_topology), [exterior calculus](/dec_operators), [mortar interfaces](/mortar_interface) and [modal decomposition](/modal_decomposition); each page has the options, the report and the arrays written. `estimate_error` takes the method `spr` ([patch recovery](/error#patch-recovery-spr)).
-
-Options are name and value pairs, and each call returns a struct.
-
-- `mio.error_metric(mesh, array, target_vertices)` — size a mesh from a field's recovered Hessian.
-- `mio.vortex_criteria(mesh, velocity)` — vortex criteria and wall shear stress.
-- `mio.vector_field_topology(mesh, array)` — critical points and separatrices of a vector field.
-- `mio.helmholtz_hodge(mesh, array)` — helmholtz-Hodge decomposition.
-- `mio.sequence_pod(seq, field)` — proper orthogonal decomposition of a sequence.
-- `mio.sequence_dmd(seq, field)` — dynamic mode decomposition of a sequence.
-- `mio.mortar_interface(slave, master)` — mortar matrices between two non-matching surfaces.
-- `mio.dec_operators(mesh)` — the exterior derivatives and Hodge stars, `edges` and `faces` 1-based.

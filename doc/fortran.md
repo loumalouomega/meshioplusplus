@@ -272,20 +272,3 @@ See [sequences](sequences.md) for the ordering rule, the time-value precedence a
 ## Subdivision, units, CRS, booleans and the surface query
 
 `mesh%subdivide_surface(scheme=MIO_SUBDIVIDE_LOOP, levels=, crease_angle=, ...)`, `mesh%set_field_unit(array, unit)`, `mesh%field_unit(array, unit8)` (a logical), `mesh%convert_units(system=, strict=)`, `mesh%crs()`, `mesh%set_crs(crs)`, `mesh%convert_coordinates_crs(target)`, `mio_has_crs_provider()`, `mio_mesh_boolean(a, b, op=MIO_BOOLEAN_UNION, backend=)`, `mio_has_boolean_provider()`, `mio_undo_green_fine(fine)`, and `type(mio_surface_query)` (`create(mesh, region=)`, `cast_rays`, `closest_points`, `num_triangles`, `free`; indices 1-based). `mesh%refine` gains `undo_green_first` and the `"mixed_green"` closure, `mesh%partition` `connected_parts`, and `mesh%convert_cells` `order` and `full`. See [smooth subdivision](/subdivide_surface), [units and CRS](/units), [surface booleans](/mesh_boolean) and [the surface query](/ray_queries#surface-query).
-
-## Math on meshes
-
-The operations of [metric from an error](/error_metric), [vortex criteria](/vortex_criteria), [vector field topology](/vector_field_topology), [exterior calculus](/dec_operators), [mortar interfaces](/mortar_interface) and [modal decomposition](/modal_decomposition); each page has the options, the report and the arrays written. `estimate_error` takes the method `spr` ([patch recovery](/error#patch-recovery-spr)).
-
-| Call | |
-| --- | --- |
-| `out = m%error_metric(array, target_vertices [, options, report, stat, errmsg])` | Size a mesh from a field's recovered Hessian |
-| `out = m%vortex_criteria(velocity [, options, report, stat, errmsg])` | Vortex criteria and wall shear stress |
-| `out = m%vector_field_topology(array [, options, report, stat, errmsg])` | Critical points and separatrices of a vector field |
-| `out = m%helmholtz_hodge(array [, options, report, stat, errmsg])` | Helmholtz-Hodge decomposition |
-| `out = seq%pod(field [, options, report, stat, errmsg])` | Proper orthogonal decomposition of a sequence |
-| `out = seq%dmd(field [, options, report, stat, errmsg])` | Dynamic mode decomposition of a sequence |
-| `call mio_mortar_interface(slave, master, d, m, p [, options, quadrature, report, stat, errmsg])` | Mortar matrices between two non-matching surfaces |
-| `dec = mio_dec_operators(m [, star, positive, stat, errmsg])` | Exterior derivatives and Hodge stars |
-
-The options are optional arguments named as on the pages, and the reports are `type(mio_<op>_report)`. The matrices are `type(mio_csr)` with 1-based `indptr` and `indices`; `type(mio_dec)` holds `dim`, `edges(2, :)`, `faces(3, :)` (1-based), `d0`, `d1`, `d2` and `star0` to `star3`.

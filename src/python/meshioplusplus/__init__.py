@@ -156,7 +156,6 @@ if TYPE_CHECKING:
     from ._data_manage import data_drop, data_keep, data_manage, data_rename
     from ._data_statistics import data_statistics
     from ._dataset import DatasetEntry, DatasetManifest
-    from ._dec_operators import dec_operators, helmholtz_hodge
     from ._decimate import decimate
     from ._decimate_volume import decimate_volume
     from ._deform import deform_ffd, deform_rbf
@@ -166,7 +165,6 @@ if TYPE_CHECKING:
     from ._diff import diff, meshes_equal
     from ._eigenmodes import laplacian_eigenmodes
     from ._error import estimate_error
-    from ._error_metric import error_metric
     from ._error_size import error_size
     from ._extrude import extrude, revolve
     from ._feature_edges import feature_edges
@@ -275,9 +273,7 @@ if TYPE_CHECKING:
         metric_from_hessian,
         move,
     )
-    from ._modal_decomposition import sequence_dmd, sequence_pod
     from ._morph import morph
-    from ._mortar_interface import mortar_interface
     from ._normals import compute_normals
     from ._octree import octree
     from ._octree_mesh import octree_mesh
@@ -417,9 +413,7 @@ if TYPE_CHECKING:
         set_mesh_crs,
     )
     from ._untangle import untangle
-    from ._vector_field_topology import vector_field_topology
     from ._viewer import has_viewer, screenshot, view
-    from ._vortex_criteria import vortex_criteria
     from ._voxelize import voxelize
     from ._wrap import wrap
 
@@ -483,14 +477,6 @@ _LAZY_ATTRS = {
     "evaluate_cells": "_high_order",
     "change_basis": "_high_order",
     "critical_points": "_high_order",
-    "dec_operators": "_dec_operators",
-    "helmholtz_hodge": "_dec_operators",
-    "error_metric": "_error_metric",
-    "sequence_pod": "_modal_decomposition",
-    "sequence_dmd": "_modal_decomposition",
-    "mortar_interface": "_mortar_interface",
-    "vector_field_topology": "_vector_field_topology",
-    "vortex_criteria": "_vortex_criteria",
     "sequence_statistics": "_sequence_stats",
     "sequence_derivative": "_sequence_stats",
     "parameterize": "_parameterize",
@@ -1028,14 +1014,6 @@ __all__ = [
     "evaluate_cells",
     "change_basis",
     "critical_points",
-    "dec_operators",
-    "helmholtz_hodge",
-    "error_metric",
-    "sequence_pod",
-    "sequence_dmd",
-    "mortar_interface",
-    "vector_field_topology",
-    "vortex_criteria",
     "sequence_statistics",
     "sequence_derivative",
     "parameterize",

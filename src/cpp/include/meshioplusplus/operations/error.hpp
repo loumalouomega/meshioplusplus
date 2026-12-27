@@ -23,8 +23,8 @@
  * differentiates a field and selective `refine`'s `--where` already consumes
  * any scalar `cell_data` predicate; this is what produces one.
  *
- * `estimate_error`'s default method, `Zz`, is the Zienkiewicz-Zhu estimator with
- * an averaging recovery: differentiate the field once per cell (`gradient`,
+ * `estimate_error` implements the Zienkiewicz-Zhu (ZZ) superconvergent-patch
+ * recovery estimator: differentiate the field once per cell (`gradient`,
  * Green-Gauss, `Cell` location), recover a smoothed nodal gradient by
  * averaging onto the points and back onto the cells
  * (`cell_data_to_point_data`/`point_data_to_cell_data`, `Measure`-weighted),
@@ -48,21 +48,6 @@
  * already uses for the recovery weighting, so the two agree by construction.
  * `mGlobalError` is `sqrt(sum_K eta_K^2)` over the evaluable cells — the
  * estimated global error in that same norm.
- *
- * ### The patch-recovery method (`Spr`)
- *
- * `Spr` recovers the nodal gradient from a quadratic fitted by least squares to
- * the field over the patch of cells around each point (O. C. Zienkiewicz and
- * J. Z. Zhu, "The superconvergent patch recovery and a posteriori error
- * estimates", IJNME 33, 1992, in the polynomial-preserving form of Z. Zhang and
- * A. Naga, 2005: an irregular simplex has no superconvergent point to sample
- * the gradient at, so the fit is one degree higher and made on the nodal
- * values). It is exact for a quadratic field on any mesh and at the boundary,
- * where averaging is only first order. The indicator is the integral
- * `eta_K = sqrt(int_K |G - grad u_h|^2)`, `G` the linear interpolant of the
- * recovered nodal gradients, by quadrature (exact on simplices; a ragged cell
- * takes the mean over its nodes). Every cell is read at its corners. A patch
- * too poor for a quadratic takes a linear fit, with a logged warning.
  *
  * ### Marking
  *
@@ -140,10 +125,10 @@
 
 namespace meshioplusplus {
 
-/// Which gradient the estimate compares a cell's own with.
+/// Which error-estimator family to use. Only `Zz` exists today; the enum
+/// leaves room for a jump/Kelly estimator without an ABI-breaking rename.
 enum class ErrorMethod {
-    Zz,   ///< Recovered by averaging onto the points and back (Zienkiewicz-Zhu 1987).
-    Spr,  ///< Recovered by a polynomial fit over each point's patch of cells.
+    Zz,  ///< Zienkiewicz-Zhu superconvergent-patch gradient recovery.
 };
 
 /// How the continuous indicator is turned into a boolean `error:marked` array.
@@ -157,7 +142,6 @@ enum class ErrorMarking {
 
 /// Default output array names.
 inline constexpr const char* kErrorZzName = "error:zz";
-inline constexpr const char* kErrorSprName = "error:spr";
 inline constexpr const char* kErrorMarkedName = "error:marked";
 
 /// Options for `estimate_error`.
@@ -165,7 +149,7 @@ struct ErrorOptions {
     /// Name of the `point_data` array to estimate the recovered-gradient
     /// error of. Required.
     std::string mArrayName;
-    /// Which estimator to use.
+    /// Which estimator family to use. Only `Zz` exists today.
     ErrorMethod mMethod = ErrorMethod::Zz;
     /// How to turn the indicator into `error:marked`. `None` skips marking.
     ErrorMarking mMarking = ErrorMarking::None;
@@ -173,7 +157,7 @@ struct ErrorOptions {
     /// indicator threshold for `Absolute`; a fraction in (0, 1] of cells for
     /// `Fraction`; the Dörfler bulk fraction theta in (0, 1] for `Dorfler`.
     double mMarkingValue = 0.0;
-    /// Indicator output name; empty selects `error:zz` or, for `Spr`, `error:spr`.
+    /// Indicator output name; empty selects `error:zz`.
     std::string mOutputName;
     /// Marking output name; empty selects `error:marked`. Ignored when
     /// `mMarking == None`.
@@ -216,7 +200,7 @@ MESHIOPLUSPLUS_API ErrorResult estimate_error(const Mesh& rMesh, const ErrorOpti
 
 /**
  * @brief Parses an estimator-method name.
- * @param rName `zz` (or empty) or `spr`.
+ * @param rName `zz` (or empty).
  * @return the matching `ErrorMethod`.
  * @throws std::invalid_argument on an unknown name.
  */

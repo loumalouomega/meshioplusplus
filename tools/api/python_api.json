@@ -5086,32 +5086,6 @@
     ]
    }
   },
-  "dec_operators": {
-   "kind": "function",
-   "signature": {
-    "parameters": [
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "mesh"
-     },
-     {
-      "default": "'cotan'",
-      "kind": "KEYWORD_ONLY",
-      "name": "star"
-     },
-     {
-      "default": "False",
-      "kind": "KEYWORD_ONLY",
-      "name": "positive"
-     },
-     {
-      "default": "None",
-      "kind": "KEYWORD_ONLY",
-      "name": "sparse"
-     }
-    ]
-   }
-  },
   "decimate": {
    "kind": "function",
    "signature": {
@@ -5877,60 +5851,6 @@
   },
   "ensight": {
    "kind": "module"
-  },
-  "error_metric": {
-   "kind": "function",
-   "signature": {
-    "parameters": [
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "mesh"
-     },
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "array"
-     },
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "target_vertices"
-     },
-     {
-      "default": "2.0",
-      "kind": "KEYWORD_ONLY",
-      "name": "norm"
-     },
-     {
-      "default": "0.0",
-      "kind": "KEYWORD_ONLY",
-      "name": "hmin"
-     },
-     {
-      "default": "0.0",
-      "kind": "KEYWORD_ONLY",
-      "name": "hmax"
-     },
-     {
-      "default": "0.0",
-      "kind": "KEYWORD_ONLY",
-      "name": "gradation"
-     },
-     {
-      "default": "'metric'",
-      "kind": "KEYWORD_ONLY",
-      "name": "output"
-     },
-     {
-      "default": "False",
-      "kind": "KEYWORD_ONLY",
-      "name": "overwrite"
-     },
-     {
-      "default": "False",
-      "kind": "KEYWORD_ONLY",
-      "name": "return_report"
-     }
-    ]
-   }
   },
   "error_size": {
    "kind": "function",
@@ -7817,46 +7737,6 @@
     ]
    }
   },
-  "helmholtz_hodge": {
-   "kind": "function",
-   "signature": {
-    "parameters": [
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "mesh"
-     },
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "array"
-     },
-     {
-      "default": "'point'",
-      "kind": "KEYWORD_ONLY",
-      "name": "location"
-     },
-     {
-      "default": "'cotan'",
-      "kind": "KEYWORD_ONLY",
-      "name": "star"
-     },
-     {
-      "default": "1e-13",
-      "kind": "KEYWORD_ONLY",
-      "name": "tolerance"
-     },
-     {
-      "default": "False",
-      "kind": "KEYWORD_ONLY",
-      "name": "overwrite"
-     },
-     {
-      "default": "False",
-      "kind": "KEYWORD_ONLY",
-      "name": "return_report"
-     }
-    ]
-   }
-  },
   "hessian": {
    "kind": "function",
    "signature": {
@@ -9248,61 +9128,6 @@
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "return_report"
-     }
-    ]
-   }
-  },
-  "mortar_interface": {
-   "kind": "function",
-   "signature": {
-    "parameters": [
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "slave"
-     },
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "master"
-     },
-     {
-      "default": "None",
-      "kind": "KEYWORD_ONLY",
-      "name": "slave_region"
-     },
-     {
-      "default": "None",
-      "kind": "KEYWORD_ONLY",
-      "name": "master_region"
-     },
-     {
-      "default": "'dual'",
-      "kind": "KEYWORD_ONLY",
-      "name": "basis"
-     },
-     {
-      "default": "0.0",
-      "kind": "KEYWORD_ONLY",
-      "name": "max_gap"
-     },
-     {
-      "default": "45.0",
-      "kind": "KEYWORD_ONLY",
-      "name": "normal_angle"
-     },
-     {
-      "default": "0",
-      "kind": "KEYWORD_ONLY",
-      "name": "order"
-     },
-     {
-      "default": "False",
-      "kind": "KEYWORD_ONLY",
-      "name": "return_quadrature"
-     },
-     {
-      "default": "None",
-      "kind": "KEYWORD_ONLY",
-      "name": "sparse"
      }
     ]
    }
@@ -12431,116 +12256,6 @@
     ]
    }
   },
-  "sequence_dmd": {
-   "kind": "function",
-   "signature": {
-    "parameters": [
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "source"
-     },
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "field"
-     },
-     {
-      "default": "'point'",
-      "kind": "KEYWORD_ONLY",
-      "name": "location"
-     },
-     {
-      "default": "0",
-      "kind": "KEYWORD_ONLY",
-      "name": "rank"
-     },
-     {
-      "default": "1e-10",
-      "kind": "KEYWORD_ONLY",
-      "name": "tolerance"
-     },
-     {
-      "default": "1",
-      "kind": "KEYWORD_ONLY",
-      "name": "delays"
-     },
-     {
-      "default": "0.0",
-      "kind": "KEYWORD_ONLY",
-      "name": "sparsity"
-     },
-     {
-      "default": "0.0",
-      "kind": "KEYWORD_ONLY",
-      "name": "time_step"
-     },
-     {
-      "default": "False",
-      "kind": "KEYWORD_ONLY",
-      "name": "subtract_mean"
-     },
-     {
-      "default": "True",
-      "kind": "KEYWORD_ONLY",
-      "name": "mass_weighted"
-     },
-     {
-      "default": "'auto'",
-      "kind": "KEYWORD_ONLY",
-      "name": "method"
-     },
-     {
-      "default": "10",
-      "kind": "KEYWORD_ONLY",
-      "name": "oversampling"
-     },
-     {
-      "default": "1",
-      "kind": "KEYWORD_ONLY",
-      "name": "power_iterations"
-     },
-     {
-      "default": "0",
-      "kind": "KEYWORD_ONLY",
-      "name": "seed"
-     },
-     {
-      "default": "64",
-      "kind": "KEYWORD_ONLY",
-      "name": "max_snapshots"
-     },
-     {
-      "default": "64",
-      "kind": "KEYWORD_ONLY",
-      "name": "max_directions"
-     },
-     {
-      "default": "None",
-      "kind": "KEYWORD_ONLY",
-      "name": "file_format"
-     },
-     {
-      "default": "None",
-      "kind": "KEYWORD_ONLY",
-      "name": "times"
-     },
-     {
-      "default": "'auto'",
-      "kind": "KEYWORD_ONLY",
-      "name": "time_from"
-     },
-     {
-      "default": "False",
-      "kind": "KEYWORD_ONLY",
-      "name": "sort"
-     },
-     {
-      "default": "False",
-      "kind": "KEYWORD_ONLY",
-      "name": "return_report"
-     }
-    ]
-   }
-  },
   "sequence_entries": {
    "kind": "function",
    "signature": {
@@ -12568,91 +12283,6 @@
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "sort"
-     }
-    ]
-   }
-  },
-  "sequence_pod": {
-   "kind": "function",
-   "signature": {
-    "parameters": [
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "source"
-     },
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "field"
-     },
-     {
-      "default": "'point'",
-      "kind": "KEYWORD_ONLY",
-      "name": "location"
-     },
-     {
-      "default": "10",
-      "kind": "KEYWORD_ONLY",
-      "name": "num_modes"
-     },
-     {
-      "default": "True",
-      "kind": "KEYWORD_ONLY",
-      "name": "subtract_mean"
-     },
-     {
-      "default": "True",
-      "kind": "KEYWORD_ONLY",
-      "name": "mass_weighted"
-     },
-     {
-      "default": "'auto'",
-      "kind": "KEYWORD_ONLY",
-      "name": "method"
-     },
-     {
-      "default": "10",
-      "kind": "KEYWORD_ONLY",
-      "name": "oversampling"
-     },
-     {
-      "default": "1",
-      "kind": "KEYWORD_ONLY",
-      "name": "power_iterations"
-     },
-     {
-      "default": "0",
-      "kind": "KEYWORD_ONLY",
-      "name": "seed"
-     },
-     {
-      "default": "64",
-      "kind": "KEYWORD_ONLY",
-      "name": "max_snapshots"
-     },
-     {
-      "default": "None",
-      "kind": "KEYWORD_ONLY",
-      "name": "file_format"
-     },
-     {
-      "default": "None",
-      "kind": "KEYWORD_ONLY",
-      "name": "times"
-     },
-     {
-      "default": "'auto'",
-      "kind": "KEYWORD_ONLY",
-      "name": "time_from"
-     },
-     {
-      "default": "False",
-      "kind": "KEYWORD_ONLY",
-      "name": "sort"
-     },
-     {
-      "default": "False",
-      "kind": "KEYWORD_ONLY",
-      "name": "return_report"
      }
     ]
    }
@@ -14837,66 +14467,6 @@
     ]
    }
   },
-  "vector_field_topology": {
-   "kind": "function",
-   "signature": {
-    "parameters": [
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "mesh"
-     },
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "array"
-     },
-     {
-      "default": "True",
-      "kind": "KEYWORD_ONLY",
-      "name": "separatrices"
-     },
-     {
-      "default": "1e-10",
-      "kind": "KEYWORD_ONLY",
-      "name": "tolerance"
-     },
-     {
-      "default": "50",
-      "kind": "KEYWORD_ONLY",
-      "name": "max_iterations"
-     },
-     {
-      "default": "1e-06",
-      "kind": "KEYWORD_ONLY",
-      "name": "merge_tolerance"
-     },
-     {
-      "default": "0.01",
-      "kind": "KEYWORD_ONLY",
-      "name": "center_tolerance"
-     },
-     {
-      "default": "0.001",
-      "kind": "KEYWORD_ONLY",
-      "name": "offset"
-     },
-     {
-      "default": "2.0",
-      "kind": "KEYWORD_ONLY",
-      "name": "max_length"
-     },
-     {
-      "default": "0",
-      "kind": "KEYWORD_ONLY",
-      "name": "max_steps"
-     },
-     {
-      "default": "False",
-      "kind": "KEYWORD_ONLY",
-      "name": "return_report"
-     }
-    ]
-   }
-  },
   "view": {
    "kind": "function",
    "signature": {
@@ -14933,61 +14503,6 @@
      {
       "kind": "VAR_KEYWORD",
       "name": "backend_options"
-     }
-    ]
-   }
-  },
-  "vortex_criteria": {
-   "kind": "function",
-   "signature": {
-    "parameters": [
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "mesh"
-     },
-     {
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "velocity"
-     },
-     {
-      "default": "None",
-      "kind": "POSITIONAL_OR_KEYWORD",
-      "name": "criteria"
-     },
-     {
-      "default": "'green-gauss'",
-      "kind": "KEYWORD_ONLY",
-      "name": "method"
-     },
-     {
-      "default": "'cell'",
-      "kind": "KEYWORD_ONLY",
-      "name": "location"
-     },
-     {
-      "default": "1.0",
-      "kind": "KEYWORD_ONLY",
-      "name": "viscosity"
-     },
-     {
-      "default": "None",
-      "kind": "KEYWORD_ONLY",
-      "name": "wall_regions"
-     },
-     {
-      "default": "False",
-      "kind": "KEYWORD_ONLY",
-      "name": "wall_facets"
-     },
-     {
-      "default": "False",
-      "kind": "KEYWORD_ONLY",
-      "name": "overwrite"
-     },
-     {
-      "default": "False",
-      "kind": "KEYWORD_ONLY",
-      "name": "return_report"
      }
     ]
    }

@@ -332,19 +332,6 @@ write_snapshot("part.png", mesh)                       # .png .txt .ansi .html .
 - `auto_align(m; angle_tolerance=10.0, subdivisions=3, region="", rotate_vector_data=false) -> (; mesh, matrix, mode, primary, secondary, share, face_share, axis_share, opening_area)` — see [auto-align](/registration#auto-align-from-the-scan-alone).
 - `adjacency(mesh; kind="node") -> (; indptr, indices)` — the node (`"node"`), FEM-sparsity (`"clique"`) or facet-sharing cell (`"cell"`) graph in CSR form, both arrays **1-based** (a `SparseMatrixCSC`'s `colptr`/`rowval` layout); `write_graph(path, mesh; kind="node", format=nothing) -> (; num_vertices, num_edges, max_degree)` writes it as a METIS `.graph` or Scotch `.grf` file. See [adjacency graphs](/adjacency).
 
-## Math on meshes
-
-The operations of [metric from an error](/error_metric), [vortex criteria](/vortex_criteria), [vector field topology](/vector_field_topology), [exterior calculus](/dec_operators), [mortar interfaces](/mortar_interface) and [modal decomposition](/modal_decomposition); each page has the options, the report and the arrays written. `estimate_error` takes the method `spr` ([patch recovery](/error#patch-recovery-spr)).
-
-- `error_metric(mesh, array, target_vertices; norm=2.0, hmin=0.0, hmax=0.0, gradation=0.0, output="metric", overwrite=false)` — size a mesh from a field's recovered Hessian: a named tuple of `mesh` and the report.
-- `vortex_criteria(mesh, velocity; criteria=String[], method="green-gauss", location="cell", viscosity=1.0, wall_regions=String[], wall_facets=false, overwrite=false)` — vortex criteria and wall shear stress: a named tuple of `mesh` and the report.
-- `vector_field_topology(mesh, array; tolerance=1e-10, max_iterations=50, merge_tolerance=1e-06, center_tolerance=0.01, offset=0.001, max_length=2.0, max_steps=0, separatrices=true)` — critical points and separatrices of a vector field: a named tuple of `mesh` and the report.
-- `helmholtz_hodge(mesh, array; location="point", star="cotan", tolerance=1e-13, overwrite=false)` — helmholtz-Hodge decomposition: a named tuple of `mesh` and the report.
-- `sequence_pod(seq, field; location="point", num_modes=10, method="auto", oversampling=10, power_iterations=1, seed=0, max_snapshots=64, subtract_mean=true, mass_weighted=true)` — proper orthogonal decomposition of a sequence: a named tuple of `mesh` and the report.
-- `sequence_dmd(seq, field; location="point", rank=0, tolerance=1e-10, delays=1, sparsity=0.0, time_step=0.0, method="auto", oversampling=10, power_iterations=1, seed=0, max_snapshots=64, max_directions=64, subtract_mean=false, mass_weighted=true)` — dynamic mode decomposition of a sequence: a named tuple of `mesh` and the report.
-- `mortar_interface(slave, master; slave_region="", master_region="", basis="dual", max_gap=0.0, normal_angle=45.0, order=0, return_quadrature=false)` — mortar matrices between two non-matching surfaces: a named tuple of `p`, `d`, `m`, `quadrature` and the report.
-- `dec_operators(mesh; star="cotan", positive=false)` — a named tuple of `dim`, `edges` and `faces` (one column each, **1-based**), `d0`, `d1`, `d2` as `mesh_operator` returns its matrices, `star0` to `star3`, `num_clamped` and `num_degenerate`.
-
 ## v10.9.0 additions
 
 - `hessian(mesh, array; method=:green_gauss, location=:cell, output="", overwrite=false) -> (; mesh, num_skipped, num_fallback)` — the Hessian (second derivative) of a **scalar point-data** field, [`gradient`](@ref)'s companion one order further. A composition of TWO `gradient` calls, not a new numerical kernel: the field is differentiated once (point location), then that `(n, 3)` gradient is differentiated again with the default `:gradient` operator, producing `(n, 9)` — the flattened row-major 3x3 Hessian, `H[i,j]` at index `i*3+j`. `method` is forwarded to BOTH internal passes. See [`doc/hessian.md`](hessian.md).

@@ -193,12 +193,6 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/deform.hpp"
 #include "meshioplusplus/operations/evaluate_cells.hpp"
 #include "meshioplusplus/operations/critical_points.hpp"
-#include "meshioplusplus/operations/dec_operators.hpp"
-#include "meshioplusplus/operations/error_metric.hpp"
-#include "meshioplusplus/operations/modal_decomposition.hpp"
-#include "meshioplusplus/operations/mortar_interface.hpp"
-#include "meshioplusplus/operations/vector_field_topology.hpp"
-#include "meshioplusplus/operations/vortex_criteria.hpp"
 #include "meshioplusplus/operations/transfer_operator.hpp"
 #include "meshioplusplus/operations/spectral_descriptors.hpp"
 #include "meshioplusplus/operations/merge_partitions.hpp"
@@ -1052,16 +1046,6 @@ MIO_ABI_LAYOUT(meshioplusplus::SpectralDescriptorsOptions, 96, 8);
 // merge_partitions (roadmap 10.4); the result holds a Mesh, whose size is the
 // backend's (pinned below), so only the options are pinned.
 MIO_ABI_LAYOUT(meshioplusplus::MergePartitionsOptions, 1, 1);
-// Math on meshes (roadmap 15.7 to 15.12); the results hold a Mesh or arrays.
-MIO_ABI_LAYOUT(meshioplusplus::DecOperatorsOptions, 8, 4);
-MIO_ABI_LAYOUT(meshioplusplus::HelmholtzHodgeOptions, 56, 8);
-MIO_ABI_LAYOUT(meshioplusplus::ErrorMetricOptions, 112, 8);
-MIO_ABI_LAYOUT(meshioplusplus::SequencePodOptions, 72, 8);
-MIO_ABI_LAYOUT(meshioplusplus::SequenceDmdOptions, 104, 8);
-MIO_ABI_LAYOUT(meshioplusplus::MortarInterfaceOptions, 96, 8);
-MIO_ABI_LAYOUT(meshioplusplus::VectorFieldTopologyOptions, 96, 8);
-MIO_ABI_LAYOUT(meshioplusplus::VortexCriteriaOptions, 88, 8);
-MIO_ABI_LAYOUT(meshioplusplus::SnapshotSource, 64, 8);
 
 // --- The mesh itself, which IS the backend ----------------------------------
 // Each backend gets its own line because Mesh is a different type per backend;

@@ -46,10 +46,6 @@
 #include "meshioplusplus/operations/agglomerate.hpp"
 #include "meshioplusplus/operations/clean.hpp"
 #include "meshioplusplus/operations/convert_cells.hpp"
-#include "meshioplusplus/operations/dec_operators.hpp"
-#include "meshioplusplus/operations/error_metric.hpp"
-#include "meshioplusplus/operations/vector_field_topology.hpp"
-#include "meshioplusplus/operations/vortex_criteria.hpp"
 #include "meshioplusplus/operations/render.hpp"
 #include "meshioplusplus/operations/curvature.hpp"
 #include "meshioplusplus/operations/feature_edges.hpp"
@@ -546,97 +542,6 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
                         {"NumGraded", static_cast<double>(pr.mNumGraded)}});
         return std::move(pr.mMesh);
     }
-    // Math on meshes.
-    if (op == "ErrorMetric") {
-        ErrorMetricOptions opts;
-        opts.mArrayName = pipe_text(rStep, "Array", "");
-        opts.mTargetVertices = pipe_number(rStep, "TargetVertices", 0.0);
-        opts.mNorm = pipe_number(rStep, "Norm", 2.0);
-        opts.mHmin = pipe_number(rStep, "Hmin", 0.0);
-        opts.mHmax = pipe_number(rStep, "Hmax", 0.0);
-        opts.mGradation = pipe_number(rStep, "Gradation", 0.0);
-        opts.mOutput = pipe_text(rStep, "Output", "metric");
-        opts.mOverwrite = pipe_flag(rStep, "Overwrite", false);
-        ErrorMetricResult r = error_metric(mesh, opts);
-        pipe_push_step(rReport, rStep,
-                       {{"Complexity", r.mComplexity},
-                        {"MaxAnisotropy", r.mMaxAnisotropy},
-                        {"NumGraded", static_cast<double>(r.mNumGraded)},
-                        {"NumUnrecovered", static_cast<double>(r.mNumUnrecovered)}});
-        return std::move(r.mMesh);
-    }
-    if (op == "VortexCriteria") {
-        VortexCriteriaOptions opts;
-        opts.mVelocityField = pipe_text(rStep, "Velocity", "");
-        if (const auto names = pipe_svec(rStep, "Criteria"); !names.empty()) {
-            opts.mCriteria = 0;
-            for (const std::string& r_name : names)
-                opts.mCriteria |= vortex_criterion_from_name(r_name);
-        }
-        opts.mGradientMethod = gradient_method_from_name(pipe_text(rStep, "Method", "green-gauss"));
-        opts.mLocation = data_location_from_name(pipe_text(rStep, "Location", "cell"));
-        opts.mDynamicViscosity = pipe_number(rStep, "Viscosity", 1.0);
-        opts.mWallRegions = pipe_svec(rStep, "WallRegions");
-        opts.mWallFacets = pipe_flag(rStep, "WallFacets", false);
-        opts.mOverwrite = pipe_flag(rStep, "Overwrite", false);
-        VortexCriteriaResult r = vortex_criteria(mesh, opts);
-        pipe_push_step(rReport, rStep,
-                       {{"NumSkipped", static_cast<double>(r.mNumSkipped)},
-                        {"NumFallback", static_cast<double>(r.mNumFallback)},
-                        {"NumWallFacets", static_cast<double>(r.mNumWallFacets)},
-                        {"NumWallSkipped", static_cast<double>(r.mNumWallSkipped)},
-                        {"WallArea", r.mWallArea}});
-        return std::move(r.mMesh);
-    }
-    if (op == "VectorFieldTopology") {
-        VectorFieldTopologyOptions opts;
-        opts.mArray = pipe_text(rStep, "Array", "");
-        opts.mTolerance = pipe_number(rStep, "Tolerance", 1e-10);
-        const double max_iterations = pipe_number(rStep, "MaxIterations", 50.0);
-        opts.mMaxIterations = static_cast<decltype(opts.mMaxIterations)>(max_iterations);
-        if (static_cast<double>(opts.mMaxIterations) != max_iterations)
-            throw std::invalid_argument(pipe_err(rStep, "'MaxIterations' must be an integer"));
-        opts.mMergeTolerance = pipe_number(rStep, "MergeTolerance", 1e-06);
-        opts.mCenterTolerance = pipe_number(rStep, "CenterTolerance", 0.01);
-        opts.mOffset = pipe_number(rStep, "Offset", 0.001);
-        opts.mMaxLength = pipe_number(rStep, "MaxLength", 2.0);
-        const double max_steps = pipe_number(rStep, "MaxSteps", 0.0);
-        opts.mMaxSteps = static_cast<decltype(opts.mMaxSteps)>(max_steps);
-        if (static_cast<double>(opts.mMaxSteps) != max_steps)
-            throw std::invalid_argument(pipe_err(rStep, "'MaxSteps' must be an integer"));
-        opts.mTraceSeparatrices = pipe_flag(rStep, "Separatrices", true);
-        VectorFieldTopologyResult r = vector_field_topology(mesh, opts);
-        pipe_push_step(rReport, rStep,
-                       {{"NumAttractingNodes", static_cast<double>(r.mNumAttractingNodes)},
-                        {"NumRepellingNodes", static_cast<double>(r.mNumRepellingNodes)},
-                        {"NumAttractingFoci", static_cast<double>(r.mNumAttractingFoci)},
-                        {"NumRepellingFoci", static_cast<double>(r.mNumRepellingFoci)},
-                        {"NumSaddles", static_cast<double>(r.mNumSaddles)},
-                        {"NumCenters", static_cast<double>(r.mNumCenters)},
-                        {"NumDegenerate", static_cast<double>(r.mNumDegenerate)},
-                        {"NumSeparatrices", static_cast<double>(r.mNumSeparatrices)},
-                        {"NumConnected", static_cast<double>(r.mNumConnected)},
-                        {"NumSkipped", static_cast<double>(r.mNumSkipped)}});
-        return std::move(r.mMesh);
-    }
-    if (op == "HelmholtzHodge") {
-        HelmholtzHodgeOptions opts;
-        opts.mArray = pipe_text(rStep, "Array", "");
-        opts.mLocation = data_location_from_name(pipe_text(rStep, "Location", "point"));
-        opts.mStar = dec_star_from_name(pipe_text(rStep, "Star", "cotan"));
-        opts.mTolerance = pipe_number(rStep, "Tolerance", 1e-13);
-        opts.mOverwrite = pipe_flag(rStep, "Overwrite", false);
-        HelmholtzHodgeResult r = helmholtz_hodge(mesh, opts);
-        pipe_push_step(rReport, rStep,
-                       {{"Energy", r.mEnergy},
-                        {"EnergyExact", r.mEnergyExact},
-                        {"EnergyCoexact", r.mEnergyCoexact},
-                        {"EnergyHarmonic", r.mEnergyHarmonic},
-                        {"NumEdges", static_cast<double>(r.mNumEdges)},
-                        {"NumClamped", static_cast<double>(r.mNumClamped)}});
-        return std::move(r.mMesh);
-    }
-    // End of math on meshes.
     if (op == "Untangle") {
         UntangleOptions opts;
         opts.mFixBoundary = pipe_flag(rStep, "FixBoundary", true);

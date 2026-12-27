@@ -195,7 +195,6 @@ export default defineConfig({
               { text: "Smoothing (Laplacian / Taubin / ODT)", link: "/smooth" },
               { text: "MMG backend (adapt, level sets, move)", link: "/mmg" },
               { text: "Metric toolbox", link: "/metric" },
-              { text: "Metric from an error", link: "/error_metric" },
             ],
           },
           {
@@ -209,11 +208,6 @@ export default defineConfig({
               { text: "Error estimation", link: "/error" },
               { text: "Sizes from an error estimate", link: "/error_size" },
               { text: "Field integration", link: "/field_integration" },
-              { text: "Vortex criteria and wall shear", link: "/vortex_criteria" },
-              { text: "Vector field topology", link: "/vector_field_topology" },
-              { text: "Exterior calculus and Hodge decomposition", link: "/dec_operators" },
-              { text: "Mortar interfaces", link: "/mortar_interface" },
-              { text: "Modal decomposition (POD, DMD)", link: "/modal_decomposition" },
             ],
           },
           {
@@ -380,6 +374,7 @@ export default defineConfig({
               { text: "12. Provenance & remote", link: "/roadmap_details/12_provenance_remote" },
               { text: "13. Manim", link: "/roadmap_details/13_manim" },
               { text: "14. Paper", link: "/roadmap_details/14_paper" },
+              { text: "15. Math on meshes", link: "/roadmap_details/15_math_on_meshes" },
               { text: "16. Curved, hex & swept", link: "/roadmap_details/16_curved_hex_swept" },
               { text: "17. Intrinsic & deformation", link: "/roadmap_details/17_intrinsic_reconstruction_deformation" },
               { text: "23. Mesh generation", link: "/roadmap_details/23_mesh_generation" },

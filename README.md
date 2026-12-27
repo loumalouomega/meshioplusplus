@@ -231,11 +231,6 @@ meshioplusplus sdf        skin.stl field.vti --resolution 128,128,128  # signed 
 meshioplusplus data gradient in.vtu out.vtu --array T           # grad / div / curl of a field
 meshioplusplus data hessian  in.vtu out.vtu --array T           # second derivative, gradient's companion
 meshioplusplus data estimate-error in.vtu out.vtu --array T --marking dorfler --marking-value 0.6  # ZZ error indicator + marking
-meshioplusplus error-metric flow.vtu sized.vtu --array T --target-vertices 20000   # anisotropic metric for adapt
-meshioplusplus vortex-criteria flow.vtu vortices.vtu --velocity U                  # Q, lambda2, Delta, ...
-meshioplusplus vector-field-topology flow.vtu skeleton.vtu --array U               # critical points, separatrices
-meshioplusplus helmholtz-hodge skin.vtu parts.vtu --array U                        # gradient + curl + harmonic
-meshioplusplus dmd 'out_*.vtu' modes.vtu --field U --rank 8                        # modes with one frequency each
 meshioplusplus data integrate in.vtu --array density            # total / mean, per region
 
 meshioplusplus data info  mesh.vtu                           # summarize data arrays
@@ -1102,18 +1097,6 @@ adapted = meshioplusplus.refine(curv, where="curv > 3.0")       # refine where c
 
 #### Error estimation (Zienkiewicz-Zhu recovery + marking)
 
-**`meshioplusplus.error_metric(mesh, "T", 20000)`** turns a field's recovered Hessian into the anisotropic metric that spends that many vertices where the interpolation error is, ready for `adapt`; `estimate_error(method="spr")` uses the same patch recovery, exact for quadratic fields. See `doc/error_metric.md`.
-
-**`meshioplusplus.vortex_criteria(mesh, "U")`** adds Q, λ₂, Δ, enstrophy and normalized helicity from one gradient per cell, and on request the wall shear stress with its integral force. **`vector_field_topology(mesh, "U")`** returns the critical points of a vector field, classified by their Jacobian, with the separatrices of its saddles. **`helmholtz_hodge(mesh, "U")`** splits a field into gradient, curl and harmonic parts with the discrete exterior calculus that `dec_operators` returns as sparse matrices. See `doc/vortex_criteria.md`, `doc/vector_field_topology.md` and `doc/dec_operators.md`.
-
-**`meshioplusplus.sequence_pod("out_*.vtu", "U")`** and **`sequence_dmd`** decompose a transient result into energy-ordered modes and into modes with one frequency and growth rate each, reading a few steps at a time. **`mortar_interface(slave, master)`** builds the coupling matrices of two surface meshes that do not match. See `doc/modal_decomposition.md` and `doc/mortar_interface.md`.
-
-```python
-out, report = meshioplusplus.vortex_criteria(mesh, "U", criteria=["q", "wall_shear"], return_report=True)
-skeleton = meshioplusplus.vector_field_topology(mesh, "U")
-modes = meshioplusplus.sequence_dmd("out_*.vtu", "U", rank=8)
-```
-
 **`meshioplusplus.estimate_error`** estimates the per-cell recovered-gradient error of a `point_data` field, and can mark cells for refinement — the piece that closes the adaptive loop: `gradient` differentiates and selective `refine`'s `--where` consumes any scalar `cell_data` predicate; this produces one, so estimate → mark → refine is three verbs and no new numerical code. It is a **composition**, not a new kernel: `gradient` (Green-Gauss, cell location) → the measure-weighted point↔cell averaging round trip recovers a smoothed gradient, and `eta_K = sqrt(|measure| · sum((recovered − raw)²))` per cell is the standard ZZ indicator. `marking` turns it into a boolean `error:marked` array: `"absolute"` (threshold), `"fraction"` (top N by indicator), or `"dorfler"` (the smallest indicator-descending prefix covering a bulk fraction of the total — the usual AMR criterion). Cells that cannot be evaluated read NaN in the indicator and 0 (never NaN) in the marking array, counted and excluded from the global error. See `doc/error.md`.
 
 ```python
@@ -1523,7 +1506,7 @@ pip install "meshioplusplus[mcp]"     # the mcp SDK needs Python >= 3.10
 claude mcp add meshioplusplus -- meshioplusplus-mcp
 ```
 
-Then ask the agent to convert, inspect, slice, partition, … and it drives the 263 tools itself. Tools are file-path based (optionally sandboxed with `--root DIR`), parsed inputs are cached between calls and re-read when a file changes, and every report is strict JSON. `meshioplusplus-mcp --http` (`pip install "meshioplusplus[dashboard]"`) serves the same tools over HTTP — MCP over streamable HTTP for agents, plus the JSON API the browser [dataset dashboard](https://loumalouomega.github.io/meshioplusplus/dashboard.html) uses as its local companion process. See [the MCP docs](https://loumalouomega.github.io/meshioplusplus/mcp.html) for the tool table and client setup.
+Then ask the agent to convert, inspect, slice, partition, … and it drives the 255 tools itself. Tools are file-path based (optionally sandboxed with `--root DIR`), parsed inputs are cached between calls and re-read when a file changes, and every report is strict JSON. `meshioplusplus-mcp --http` (`pip install "meshioplusplus[dashboard]"`) serves the same tools over HTTP — MCP over streamable HTTP for agents, plus the JSON API the browser [dataset dashboard](https://loumalouomega.github.io/meshioplusplus/dashboard.html) uses as its local companion process. See [the MCP docs](https://loumalouomega.github.io/meshioplusplus/mcp.html) for the tool table and client setup.
 
 </details>
 

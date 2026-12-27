@@ -54,7 +54,6 @@
 #include "../detail/fem_kernels.hpp"
 #include "../detail/transfer_names.hpp"
 #include "../detail/geometry_utils.hpp"
-#include "../detail/polygon_clip.hpp"
 
 namespace meshioplusplus {
 
@@ -148,6 +147,58 @@ std::array<detail::Vec3, 4> cons_oriented_tet(const detail::Vec3 v[4]) {
     return {v[0], v[1], v[2], v[3]};
 }
 
+// Sutherland-Hodgman clip of a (planar or non-planar-but-convex) vertex ring
+// against the half-space {p : dot(p - planePoint, planeNormal) <= 0}, i.e.
+// "inside" is the non-positive side. Every newly interpolated (on-plane)
+// vertex is additionally appended to *pNewPts when it is not null -- the
+// mechanism the 3D tetra-tetra clip uses to collect the chord bounding its
+// new capping face. Works unmodified for the 2D triangle-triangle clip too
+// (called with pNewPts == nullptr there, since a planar 2D clip needs no
+// capping step).
+//
+// The ring `pPoly[0, n)` is clipped into `rOut` (cleared first, never aliasing
+// the input), so a caller reuses its buffers across clips.
+void cons_clip_ring(const detail::Vec3* pPoly, std::size_t n, const detail::Vec3& rPlanePoint,
+                    const detail::Vec3& rPlaneNormal, std::vector<detail::Vec3>& rOut,
+                    std::vector<detail::Vec3>* pNewPts, double EpsSide = 0.0) {
+    rOut.clear();
+    if (n == 0)
+        return;
+    const detail::Vec3* rPoly = pPoly;
+    std::vector<detail::Vec3>& out = rOut;
+    auto s = [&](const detail::Vec3& p) {
+        return detail::vec3_dot(detail::vec3_sub(p, rPlanePoint), rPlaneNormal);
+    };
+    // A vertex within EpsSide of the plane is ON it, and on-plane counts as
+    // inside. The 3D clip's capping step classifies with the same tolerance;
+    // a vertex that is on the plane up to rounding (a coordinate like 1/3)
+    // but clipped here as outside left a sliver with no cap over it.
+    for (std::size_t i = 0; i < n; ++i) {
+        const detail::Vec3& cur = rPoly[i];
+        const detail::Vec3& prev = rPoly[(i + n - 1) % n];
+        const double s_cur = s(cur);
+        const double s_prev = s(prev);
+        const bool cur_in = s_cur <= EpsSide;
+        const bool prev_in = s_prev <= EpsSide;
+        if (cur_in != prev_in) {
+            // The inside end of the crossing edge: when it lies on the plane
+            // it IS the crossing point (interpolating would overshoot it).
+            const detail::Vec3& in_end = cur_in ? cur : prev;
+            const double s_in = cur_in ? s_cur : s_prev;
+            const detail::Vec3 ip =
+                std::abs(s_in) <= EpsSide
+                    ? in_end
+                    : detail::vec3_add(prev, detail::vec3_scale(detail::vec3_sub(cur, prev),
+                                                                s_prev / (s_prev - s_cur)));
+            out.push_back(ip);
+            if (pNewPts != nullptr)
+                pNewPts->push_back(ip);
+        }
+        if (cur_in)
+            out.push_back(cur);
+    }
+}
+
 // Exact overlap area of two triangles, in the xy-plane (z ignored) -- the
 // same planar assumption interpolate.cpp's Barycentric triangle path already
 // documents. Both inputs are first made CCW so the source triangle's three
@@ -174,7 +225,7 @@ double cons_clip_triangle_triangle_area(const detail::Vec3 tgtIn[3], const detai
         // Left of a->b (CCW inside) written as a plane test: s <= 0 iff
         // cross_z(b - a, p - a) >= 0.
         const detail::Vec3 normal{b[1] - a[1], a[0] - b[0], 0.0};
-        detail::clip_ring(poly.data(), poly.size(), a, normal, clipped, nullptr);
+        cons_clip_ring(poly.data(), poly.size(), a, normal, clipped, nullptr);
         poly.swap(clipped);
     }
     if (poly.size() < 3)
@@ -324,7 +375,7 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
         chord.clear();
         for (const auto& t : tris) {
             new_pts.clear();
-            detail::clip_ring(t.data(), 3, p0, normal, ring, &new_pts, eps_side);
+            cons_clip_ring(t.data(), 3, p0, normal, ring, &new_pts, eps_side);
             for (const detail::Vec3& p : new_pts)
                 chord.push_back(p);
             for (std::size_t i = 1; i + 1 < ring.size(); ++i)

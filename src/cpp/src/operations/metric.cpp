@@ -34,9 +34,6 @@
 #include "meshioplusplus/detail/node_adjacency.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 
-// Project includes (private, not installed)
-#include "../detail/lumped_measures.hpp"
-
 namespace meshioplusplus {
 
 namespace {
@@ -250,12 +247,16 @@ PrepareMetricResult prepare_metric(const Mesh& rMesh, const PrepareMetricOptions
     // The dimension the measures are taken in: the metric's, or, for a 3-D
     // metric on a planar mesh (2-D points, or every z equal) with no volume
     // cell, the plane's (the metric's x-y block measures it).
+    const auto dim_of = [](const Mesh::CellView& rCb) {
+        return rCb.IsRagged() ? (rCb.IsPolyhedron() ? 3 : 2)
+                              : cell_type_dimension(cell_type_from_name(rCb.Type()));
+    };
     int deff = d;
     {
         bool has_d = false, has_2 = false;
         for (const auto cb : rMesh.CellRange()) {
-            has_d = has_d || detail::block_dimension(cb) == d;
-            has_2 = has_2 || detail::block_dimension(cb) == 2;
+            has_d = has_d || dim_of(cb) == d;
+            has_2 = has_2 || dim_of(cb) == 2;
         }
         bool planar = rMesh.PointDim() < 3;
         if (!planar && n > 0) {
@@ -268,7 +269,23 @@ PrepareMetricResult prepare_metric(const Mesh& rMesh, const PrepareMetricOptions
             deff = 2;
     }
     // The lumped point measures of the cells of that dimension.
-    const std::vector<double> weight = detail::lumped_point_measures(rMesh, deff);
+    std::vector<double> weight(n, 0.0);
+    for (const auto cb : rMesh.CellRange()) {
+        const int cd = dim_of(cb);
+        if (cd != deff)
+            continue;
+        std::vector<std::int64_t> ids;
+        for (std::size_t c = 0; c < cb.NumCells(); ++c) {
+            const double meas = detail::cell_measure(rMesh.Points(), rMesh.PointDim(), cb, c);
+            if (!std::isfinite(meas))
+                continue;
+            detail::cell_node_ids(cb, c, n, ids);
+            std::sort(ids.begin(), ids.end());
+            ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+            for (const std::int64_t v : ids)
+                weight[static_cast<std::size_t>(v)] += meas / static_cast<double>(ids.size());
+        }
+    }
     const auto complexity = [&]() {
         double c = 0.0;
         for (std::size_t i = 0; i < n; ++i)

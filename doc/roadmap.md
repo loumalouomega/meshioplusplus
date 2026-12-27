@@ -19,6 +19,7 @@ Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a m
 | [12. Provenance & datasets](#provenance-remote) | Remote datasets and provenance | [12_provenance_remote.md](./roadmap_details/12_provenance_remote.md) |
 | [13. Manim animations](#manim) | Educational scenes and CI | [13_manim.md](./roadmap_details/13_manim.md) |
 | [14. The paper](#paper) | JOSS/preprint experiments and figures | [14_paper.md](./roadmap_details/14_paper.md) |
+| [15. Math on meshes](#math-on-meshes) | Vortex diagnostics, POD/DMD, SPR, mortar, DEC | [15_math_on_meshes.md](./roadmap_details/15_math_on_meshes.md) |
 | [16. Curved, hex & swept](#curved-hex-swept) | Curved untangling, sweeping, quad/hex cleanup | [16_curved_hex_swept.md](./roadmap_details/16_curved_hex_swept.md) |
 | [17. Intrinsic & deformation](#intrinsic-reconstruction-deformation) | Reconstruction, ARAP, SLIM | [17_intrinsic_reconstruction_deformation.md](./roadmap_details/17_intrinsic_reconstruction_deformation.md) |
 | [23. Mesh generation](#mesh-generation) | The limits of the native tetrahedra | [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md) |
@@ -808,6 +809,72 @@ Full context, code anchors, and probes: [14_paper.md](./roadmap_details/14_paper
 
 ---
 
+## 15. Math on meshes {#math-on-meshes}
+
+Full context, code anchors, and probes: [15_math_on_meshes.md](./roadmap_details/15_math_on_meshes.md).
+
+### 15.4 Streamlines (optional) **S, optional**
+
+- **State today.** The public `streamlines` operation ships ([streamlines](./streamlines.md); changelog entry of v21.0.0) with `StreamlineIntegrator::RK4` and `RK45`, `StreamlineDirection` and `StreamlineStop` over `detail/streamlines.hpp`.
+- **Steps.**
+  - **15.4.3 `render` and the public tracer share one header already.** `operations/render.cpp` (line 1578) calls `detail::trace_streamlines` from `detail/streamlines.hpp`, which traces by arc length with fixed-step RK4 from seeds ranked on a golden-ratio sequence, while the public `streamlines` operation (`operations/streamlines.cpp`, line 97) calls `detail::trace_streamlines_timed` of the same header, which integrates in time and offers Dormand–Prince 5(4) (`mAdaptive`).
+  - **15.4.1 Decide.** Recommended: close 15.4.3 into *Considered, not queued* with the reason above, since nothing user-visible changes.
+  - **15.4.2 If unified: re-record.** Re-record the `render_streamlines_320x192` golden and `benchmark/instructions_S.csv` with the reason in `CHANGELOG.md`, and run the determinism check of…
+- **Done when.** Either the item is closed into *Considered, not queued*, or `grep -n trace_streamlines src/cpp/src/operations/render.cpp` finds only the timed entry point and `tools/bench_ops.sh … --hash`… ([Details →](./roadmap_details/15_math_on_meshes.md#154-streamlines-optional))
+
+### 15.7 Vortex and coherent-structure diagnostics (`vortex_criteria`) **S–M** {#vortex-criteria}
+
+- **State today.** `GradientOperator` in `operations/gradient.hpp` has `VorticityMagnitude`, `QCriterion`, `Lambda2`, `StrainRate`, `Helicity`, `Divergence`, `Curl` and the 9-component Jacobian, each written under a `k*Suffix` constant (`:q_criterion`, `:lambda2`, `:helicity`, `:vorticity_magnitude`); `src/cpp/src/detail/field_recovery.hpp` exposes the clone-free array entry point `gradient_array`, and `detail/sym3_eigen.hpp` the closed-form eigenvalues of a symmetric 3 × 3 tensor.
+- **Steps.**
+  - **15.7.1 Core kernel and bitmask options.** `include/meshioplusplus/operations/vortex_criteria.hpp`: `VortexCriterion` bitmask (`Q` and `Lambda2` delegating to the shipped `gradient` kernels, plus `Delta`, `Enstrophy`, `NormalizedHelicity`, `WallShear`), `VortexCriteriaOptions` (`mVelocityField`, `mCriteria`, `mGradientMethod`, `mDynamicViscosity = 1.0`, `mWallRegions`), returning the input mesh cloned once (`detail::clone_mesh`) with requested arrays added (`vortex:q`, `vortex:lambda2`, `vortex:delta`, `vortex:helicity`, `vortex:enstrophy`, and on wall facets/nodes `vortex:wall_shear` and `vortex:tau_w`).
+  - **15.7.2 Wall shear stress on `Side` regions.** For each facet `(cell, local_facet)` in `mWallRegions` (or every exterior boundary facet when empty and `WallShear` is requested), compute unit…
+  - **15.7.3 Surfaces and parity.** Land across all language surfaces, CLIs, pipeline (`tools/pipeline_steps.json`), and MCP by [checklist O](#landing-checklists), with a numpy twin…
+- **Done when.** On an analytical Burgers vortex and Poiseuille channel flow, `vortex:q`, `vortex:lambda2 < 0` core radius, and integrated `vortex:wall_shear` match exact analytical formulas to O(h²) and… ([Details →](./roadmap_details/15_math_on_meshes.md#vortex-criteria))
+
+### 15.8 Streaming Proper Orthogonal Decomposition (`sequence_pod`) and Dynamic Mode Decomposition (`sequence_dmd`) **M** {#pod-dmd}
+
+- **State today.** `operations/sequence.hpp` (`TimeSeries`, `SeqSink`, `sequence_statistics`) streams one step at a time with selective array reads (`ReadOptions::mArrays`), and `operations/mesh_operator.hpp` builds the lumped or consistent mass matrix M on surfaces and tetrahedral volumes (`detail/tet_fem.hpp`).
+- **Steps.**
+  - **15.8.1 Mass-weighted method-of-snapshots and streaming randomized POD.** `include/meshioplusplus/operations/modal_decomposition.hpp`: `SequencePodOptions` (`mField`, `mNumModes = 10`, `mSubtractMean = true`, `mMassWeighted = true`, `mMethod = Auto|Snapshots|Randomized`, `mOversampling = 10`, `mSeed = 0`).
+  - **15.8.2 Exact and randomized Dynamic Mode Decomposition (`sequence_dmd`).** From consecutive snapshot pairs (X, X') accumulated in the r-dimensional POD subspace (`Ã = U_r^T M^(1/2) X' V_r Σ_r^(-1)`, Tu et al. 2014; randomized…
+  - **15.8.3 Surfaces and tests.** Expose on Python, C, Fortran, Julia, R, Octave, Rust, WASM, both CLIs (`meshioplusplus pod`, `meshioplusplus dmd`), and MCP by [checklist…
+- **Done when.** On a synthetic 200-step travelling+decaying cylinder-wake benchmark `u(x, t) = u_0(x) + e^(-σ_1 t)cos(ω_1 t)f_1(x) + e^(-σ_2 t)sin(ω_1 t)f_2(x)`, `sequence_pod` recovers ⟨ φᵢ, Mφⱼ ⟩ = δᵢⱼ… ([Details →](./roadmap_details/15_math_on_meshes.md#pod-dmd))
+
+### 15.9 Vector-field critical points and topological skeleton (`vector_field_topology`) **M** {#vector-field-topology}
+
+- **State today.** `critical_points.hpp` finds ∇ f = 0 of a scalar field; `streamlines.hpp` integrates integral curves from caller-supplied seeds.
+- **Steps.**
+  - **15.9.1 Zero location in linear and curved cells.** On each 2-D triangle/quad (in-tangent-plane components) or 3-D volume cell, filter candidate cells whose nodal vector components span zero on every axis…
+  - **15.9.2 Unsymmetric Jacobian classification and separatrices.** Evaluate J = ∂ v / ∂ x at each zero, solve the cubic/quadratic characteristic polynomial + real Schur / eigenvector basis, and classify into `AttractingNode`, `RepellingNode`, `AttractingFocus`, `RepellingFocus`, `Saddle` (1D/2D unstable manifold), or `Center`.
+- **Done when.** On a 3-D ABC flow and a 2-D double-gyre field, every analytical stagnation point is found once (even when placed exactly on a shared face or vertex), classified identically across backends… ([Details →](./roadmap_details/15_math_on_meshes.md#vector-field-topology))
+
+### 15.10 Superconvergent Patch Recovery (`ErrorMethod::Spr`) and anisotropic Hessian-metric adaptation **S–M** {#spr-anisotropic-error}
+
+- **State today.** `ErrorMethod` (`include/meshioplusplus/operations/error.hpp`) has one enumerator, `Zz`, the Zienkiewicz–Zhu indicator over a gradient recovered by area/volume averaging (`estimate_error`…
+- **Steps.**
+  - **15.10.1 `ErrorMethod::Spr`.** Append `Spr` to `ErrorMethod` (check enum underlying width and ABI policy: if `ErrorMethod` is an unfixed `enum class`, adding an enumerator without layout change is reviewed under [ABI policy](./abi.md), or exposed via a new `spr_recover` / extended options struct if Tier A applies).
+  - **15.10.2 Anisotropic metric generation (`error_metric`).** Combine recovered Hessian H (`hessian` or derivative of the SPR polynomial patch) into the Lᵖ-optimal continuous mesh metric…
+  - **15.10.3 Desktop difference map.** Offer the estimator's recovered field beside the integration-point methods in the GUI, map the differences and mark unsupported element families.
+- **Done when.** On an irregular perturbed-node P1 mesh with a quadratic field u(x, y, z) = x² - 2xy + 3z², `ErrorMethod::Spr` recovers the exact linear gradient to machine precision (< 10⁻¹², whereas `Zz`… ([Details →](./roadmap_details/15_math_on_meshes.md#spr-anisotropic-error))
+
+### 15.11 Non-conforming mortar interface quadrature and sparse coupling operator (`mortar_interface`) **M** {#mortar-interface}
+
+- **State today.** `find_interface` (`operations/interfaces.hpp`) pairs conforming or proximity facets across two `Cell` regions, and `transfer_operator` (`operations/transfer_operator.hpp`) builds nodal point-location prolongation/restriction CSR matrices (`TransferOperatorResult`), which are not L²-conservative across non-nested curved or mismatched interfaces.
+- **Steps.**
+  - **15.11.1 Shared polygon clipper and tangent-plane projection.** Extract `cons_clip_ring` into `detail/polygon_clip.hpp` (verifying `conservative_interpolate` keeps its exact `instructions_S.csv` count and `bench_ops --hash` digest).
+  - **15.11.2 Dual and standard mortar CSR matrices.** Assemble `D_sm[i, j] = ∑_q w_q ψ_i^(s)(ξ_s) φ_j^(m)(ξ_m)` and slave mass `M_ss[i, k] = ∑_q w_q ψ_i^(s) φ_k^(s)` using Wohlmuth (2000) biorthogonal dual Lagrange multiplier basis `ψ_i^(s)` on P1 triangles/quads so Mₛₛ is strictly diagonal and Pₘₒᵣₜₐᵣ = Mₛₛ⁻¹Dₛₘ stays sparse CSR with row sums equal to 1 on fully covered slave nodes.
+- **Done when.** Across a 37°-rotated sliding cylindrical/annular interface between mismatched coarse hex and fine tet skins, Pₘₒᵣₜₐᵣ reproduces constant and linear fields to 10⁻¹³, preserves the surface… ([Details →](./roadmap_details/15_math_on_meshes.md#mortar-interface))
+
+### 15.12 Discrete exterior calculus (DEC) Hodge star and curl/div operators **M** {#dec-hodge-star}
+
+- **State today.** `mesh_operator` already builds cotangent Laplacians and mass matrices on triangle and tet meshes, while exterior derivatives (`d0`, `d1`, `d2`) and diagonal/circumcentric Hodge star operators (`*0`, `*1`, `*2`) are not exposed as reusable sparse CSR matrices.
+- **Steps.**
+  - **15.12.1 Simplicial incidence and Hodge star matrices.** Expose `d0`, `d1`, `d2` coboundary matrices and barycentric/circumcentric Hodge stars in `operations/dec_operators.hpp` (reusing `detail/fem_kernels.hpp` and `CsrMatrix`).
+  - **15.12.2 Discrete curl, divergence, and Helmholtz–Hodge decomposition.** Build divergence-free / curl-free projection on triangle and tet meshes using `CsrLdlt`, feeding `15.7` vortex diagnostics and `15.9` topology.
+- **Done when.** `d1 * d0 == 0` and `d2 * d1 == 0` identically on closed/open simplicial meshes, and Helmholtz–Hodge decomposition recovers exact harmonic/curl/grad components on an analytical torus field within 1e-6. ([Details →](./roadmap_details/15_math_on_meshes.md#dec-hodge-star))
+
+---
+
 ## 16. Curved, hex-dominant, and swept mesh processing {#curved-hex-swept}
 
 Full context, code anchors, and probes: [16_curved_hex_swept.md](./roadmap_details/16_curved_hex_swept.md).
@@ -898,10 +965,11 @@ Open work only; what shipped is in `CHANGELOG.md`.
 7. **Bindings, physics-ML, and front ends** — Zero-copy Arrow C Data Interface (4.20) first, because it serves Python, C, C++, R, Julia and Rust at once and feeds the native multi-scale physics-ML graph builder (4.21); then interop phase 2 (4.3), solver adapters (4.16), the Jupyter widget (4.12), out-of-core 3D Tiles viewer LOD streaming (4.22, paired with 2.3.9.8), IDE pipeline schema registration (4.25), and the PyVista round-trip matrix (4.24).
 8. **The chatbot (4.4) and the embeddable MCP server (4.9)** — the schema generator (4.4.2) first, since both need it; then 4.9's design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
 9. **SonarCloud findings ([§7](#sonarcloud-findings)) and reader limits ([§12](#provenance-remote))** — confirm the 45 fixes and the coverage path on the next `master` scan (7.1, 7.2), make the quality and duplication gates required (7.4), add the viewer's embedded-page rebuild check (7.3), and complete the per-reader resource-limit table and decompression-ratio guards (12.4); the checksummed remote read cache (12.5) after them.
-10. **Curved, hex-dominant, and swept mesh processing ([§16](#curved-hex-swept))** — 3-D rail sweeping with parallel-transport frames and multi-section lofting (16.2) and quad cleanup / hex sheet pillowing (16.4) need no ABI design pass beyond Checklist O; `untangle_curved` over Bernstein–Bézier Jacobian bounds (16.1, unblocking curved `mesh_cad_surface` elements and curved `boundary_layer`) and topological `sweep_hex` / Cooper submapping (16.3) start with their design passes.
-11. **Intrinsic geometry, reconstruction, and deformation ([§17](#intrinsic-reconstruction-deformation))** — `deform_arap` and `deform_cage` reusing `CsrLdlt` (17.3) first, then SLIM flip-free UV parameterization with parallel chart solves (17.4), and adaptive-octree Screened Poisson + interpolatory Ball-Pivoting surface reconstruction (17.2).
-12. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
-13. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
+10. **Math on meshes ([§15](#math-on-meshes))** — the three missing pieces of `vortex_criteria` (15.7: Δ, enstrophy and wall shear on `Side` regions; Q and λ₂ already ship in `gradient`) and `ErrorMethod::Spr` with Hessian-metric adaptation (15.10) first (smallest surface, immediate CFD/FEM payoff); then streaming `sequence_pod` / `sequence_dmd` over `TimeSeries` (15.8), `vector_field_topology` over `streamlines` (15.9), non-conforming `mortar_interface` CSR coupling operators (15.11), and DEC Hodge star / Helmholtz–Hodge operators (15.12).
+11. **Curved, hex-dominant, and swept mesh processing ([§16](#curved-hex-swept))** — 3-D rail sweeping with parallel-transport frames and multi-section lofting (16.2) and quad cleanup / hex sheet pillowing (16.4) need no ABI design pass beyond Checklist O; `untangle_curved` over Bernstein–Bézier Jacobian bounds (16.1, unblocking curved `mesh_cad_surface` elements and curved `boundary_layer`) and topological `sweep_hex` / Cooper submapping (16.3) start with their design passes.
+12. **Intrinsic geometry, reconstruction, and deformation ([§17](#intrinsic-reconstruction-deformation))** — `deform_arap` and `deform_cage` reusing `CsrLdlt` (17.3) first, then SLIM flip-free UV parameterization with parallel chart solves (17.4), and adaptive-octree Screened Poisson + interpolatory Ball-Pivoting surface reconstruction (17.2).
+13. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
+14. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
 
 ### Dependency overview
 
@@ -915,7 +983,7 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 4.20 Arrow C Data Interface ──► 4.21 native multiscale ML graph builder     2.3.9.8 glTF wheels ──► 4.22 viewer 3D Tiles LOD
 4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.9 native server in WASM ──► a Cloudflare Worker (4.18.7)
 4.3 DOLFINx ──► 4.16 solver adapters
-16.3 sweep_hex ──► 16.4 pillow_hex boundary sheets
+15.12 DEC Hodge star ──► 15.7 vortex_criteria / 15.9 vector_field_topology     16.3 sweep_hex ──► 16.4 pillow_hex boundary sheets
 16.1 untangle_curved ──► curved mesh_cad_surface & curved boundary_layer
 13.6.2 frame stability and versions ──► 13.4's frame tests, 13.5     13.2 payload ──► 13.3.1 to_manim ──► 13.3.2 helpers ──► 13.4 ──► 13.5.1 pilot ──► 13.5.2 to 13.5.12     13.6.4 measurements ──► 13.2.5 max_faces, 13.3.6
 14.1 decisions ──► everything in §14     14.2.1 claims ──► 14.4 experiments ──► 14.5 figures and numbers ──► 14.7
@@ -934,6 +1002,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
 | Large data and physics-ML | 2.3.7.5, 4.20, 4.21, 4.22, 12.4, 12.5 | Arrow C Data zero-copy verified; `multiscale_graph` feeds PyG/DLPack zero-copy; all readers pass decompression-bomb caps |
+| Math and reduced-order analysis | 15.7 to 15.12 | `vortex_criteria`, streaming `sequence_pod`/`sequence_dmd`, `vector_field_topology`, `ErrorMethod::Spr`, `mortar_interface` and DEC operators match analytical/VTK references |
 | Curved, hex and swept meshes | 16.1 to 16.4 | `untangle_curved` eliminates inverted curved elements on the CAD corpus (`order=2`); `sweep_path`, `loft`, `sweep_hex` and `pillow_hex` produce positive-Jacobian volume blocks |
 | Intrinsic geometry and deformation | 17.2 to 17.4 | Screened Poisson, BPA, `deform_arap`/`deform_cage` and SLIM UV parameterization pass parity and injectivity gates. |
 | Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |

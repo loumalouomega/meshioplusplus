@@ -26,7 +26,6 @@ function tests = test_ops_core()
         'cast_rays and locate_points query a surface and a volume', @t_rays_locate
         'filter_points removes an outlier and maps the points', @t_filter_points
         'geodesic distance, atlas, morph, untangle and metric', @t_geodesic_etc
-        'math on meshes', @t_math_on_meshes
         'eigenmodes, registration and point normals', @t_spectral_registration
         'reconstruct_surface closes a sampled sphere', @t_reconstruct
         'hulls, Delaunay and coordinate conversion', @t_hull_coords
@@ -726,56 +725,6 @@ function t_geodesic_etc()
     pm = mio.prepare_metric(t, {'met'}, 'output', 'M');
     assert(any(strcmp(mio.point_data_names(pm.mesh), 'M')));
     assert(isfield(pm, 'complexity_after') && pm.num_graded >= 0);
-end
-
-function s = math_square(step)
-    % The square [-1, 1]^2 as 32 triangles.
-    [x, y] = meshgrid(-1:0.5:1);
-    x = reshape(x', [], 1);
-    y = reshape(y', [], 1);
-    [i, j] = meshgrid(1:4, 5 * (0:3));
-    a = i(:) + j(:);
-    s = mio.mesh();
-    mio.set_points(s, [x, y, 0 * x]);
-    mio.add_cell_block(s, 'triangle', [a, a + 1, a + 6; a, a + 6, a + 5]);
-    mio.add_point_data(s, 'turn', [-y, x]);
-    mio.add_point_data(s, 'saddle', [x, -y]);
-    mio.add_point_data(s, 'bowl', x.^2 + y.^2);
-    mio.add_point_data(s, 'wave', cos(0.4 * step) * x + sin(0.4 * step) * y);
-end
-
-function t_math_on_meshes()
-    sq = math_square(0);
-    em = mio.error_metric(sq, 'bowl', 100);
-    expect_equal(em.complexity, 100, 1e-6);
-    vc = mio.vortex_criteria(sq, 'turn', 'criteria', {'q', 'wall_shear'});
-    expect_equal(vc.num_wall_facets, 16);
-    expect_equal(vc.wall_area, 8, 1e-12);
-    expect_error(@() mio.vortex_criteria(sq, 'turn', 'criteria', {'swirl'}));
-    vt = mio.vector_field_topology(sq, 'saddle');
-    expect_equal([vt.num_saddles, vt.num_separatrices], [1 4]);
-    hh = mio.helmholtz_hodge(sq, 'saddle');
-    expect_equal(hh.energy_exact, hh.energy, 1e-10);
-    dec = mio.dec_operators(sq);
-    expect_equal(dec.dim, 2);
-    expect_equal(25 - size(dec.edges, 1) + size(dec.faces, 1), 1);
-    expect_equal(sum(dec.star0), 4, 1e-12);
-    expect_error(@() mio.dec_operators(sq, 'star', 'round'));
-    mi = mio.mortar_interface(sq, sq);
-    expect_equal(mi.overlap_area, 4, 1e-12);
-    assert(isempty(mi.quadrature));
-    folder = tempname();
-    mkdir(folder);
-    for k = 0:8
-        mio.write(math_square(k), fullfile(folder, sprintf('wave_%d.vtu', k)));
-    end
-    waves = mio.sequence(fullfile(folder, 'wave_*.vtu'));
-    pod = mio.sequence_pod(waves, 'wave');
-    expect_equal(pod.num_modes, 2);
-    dmd = mio.sequence_dmd(waves, 'wave', 'time_step', 1);
-    expect_equal(dmd.rank, 2);
-    assert(dmd.residual < 1e-10);
-    expect_error(@() mio.sequence_dmd(waves, 'missing'));
 end
 
 function t_spectral_registration()

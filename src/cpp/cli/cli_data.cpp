@@ -705,8 +705,7 @@ int cmd_data_estimate_error(const std::vector<std::string>& rArgs) {
 
     meshioplusplus::ErrorResult r = meshioplusplus::estimate_error(mesh, opts);
     if (!has_flag(p, "quiet")) {
-        const std::string name =
-            opts.mOutputName.empty() ? "error:" + opt_value(p, "method", "zz") : opts.mOutputName;
+        const std::string name = opts.mOutputName.empty() ? "error:zz" : opts.mOutputName;
         std::cout << "wrote cell_data '" << name << "' (" << opt_value(p, "method", "zz") << ")\n";
         std::cout << "  global error:             " << r.mGlobalError << "\n";
         std::cout << "  cells skipped (NaN):      " << r.mNumSkipped << "\n";
@@ -885,7 +884,7 @@ void print_data_usage(std::ostream& rOut) {
             "(--array NAME), gradient's companion one order further\n"
             "  integrate   Cell-measure-weighted total/mean of a cell_data field, "
             "whole mesh and per named Cell region (--array NAME, repeatable)\n"
-            "  estimate-error  Recovery-based error indicator (--array NAME "
+            "  estimate-error  ZZ recovery-based error indicator (--array NAME "
             "--marking none|absolute|fraction|dorfler)\n"
             "  error-size  Per-point size field from a per-cell error indicator "
             "(--target-error E [--array error:zz] [--order P] [--min-size H] "
