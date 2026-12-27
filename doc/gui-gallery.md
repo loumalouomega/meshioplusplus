@@ -1,6 +1,6 @@
 # Desktop workflow gallery
 
-Use this companion to the [desktop guide](./gui.md) to find tools by task. Open a panel from **Window** or use **Find command**. The numbered groups follow [Tier 21](./roadmap.md#native-gui). Each screenshot shows an available control or example result. Some roadmap groups also describe future work.
+Use this companion to the [desktop guide](./gui.md) to find tools by task. Open a panel from **Window** or use **Find command**. The numbered groups follow roadmap tier 21. Each screenshot shows an available control or example result. Some roadmap groups also describe future work.
 
 The transient example follows a synthetic moving heat source over 12 frames. The solver examples use sample input and recorded messages. The calculators under **Window → Workflows and learning → Workflow tools** use their own inputs, independently of the active model. Select an image to inspect the controls at full resolution.
 
