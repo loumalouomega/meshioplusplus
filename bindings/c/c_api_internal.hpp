@@ -109,7 +109,13 @@
 #include "meshioplusplus/operations/surface_query.hpp"
 #include "meshioplusplus/detail/crs.hpp"
 #include "meshioplusplus/operations/critical_points.hpp"
+#include "meshioplusplus/operations/dec_operators.hpp"
 #include "meshioplusplus/operations/deform.hpp"
+#include "meshioplusplus/operations/error_metric.hpp"
+#include "meshioplusplus/operations/modal_decomposition.hpp"
+#include "meshioplusplus/operations/mortar_interface.hpp"
+#include "meshioplusplus/operations/vector_field_topology.hpp"
+#include "meshioplusplus/operations/vortex_criteria.hpp"
 #include "meshioplusplus/operations/denoise_surface.hpp"
 #include "meshioplusplus/operations/evaluate_cells.hpp"
 #include "meshioplusplus/operations/fvm_quality.hpp"
@@ -303,6 +309,10 @@ struct mio_sequence {
     std::vector<meshioplusplus::SequenceEntry> mEntries;
     std::string mFormat;
     meshioplusplus::ReadOptions mOptions;
+};
+
+struct mio_sparse_operator {
+    meshioplusplus::MeshOperatorResult mRes;
 };
 
 struct mio_split_result {

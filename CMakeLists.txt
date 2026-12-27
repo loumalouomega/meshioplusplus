@@ -2314,6 +2314,7 @@ if(MESHIOPLUSPLUS_BUILD_C_API)
     bindings/c/c_api_ops_field.cpp
     bindings/c/c_api_io.cpp
     bindings/c/c_api_ops_geo.cpp
+    bindings/c/c_api_ops_math.cpp
     bindings/c/c_api_ops_mesh.cpp
     bindings/c/c_api_ops_render.cpp
     bindings/c/c_api_ops_repair.cpp)
