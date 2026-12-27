@@ -1721,16 +1721,29 @@ What was serial at four threads (stage timers, tier L) was the ODT rollback of `
 - The rollback and the boundary smoothing are wavefronts (`detail/visit_levels.hpp`): a vertex waits for the earlier vertices whose points it reads, so the levels in order give the serial sweep. The rollback also stopped recomputing qualities nobody asks for.
 - The collapse queue still commits one edge after another, shortest first. The next 128 candidates are judged together, since nine in ten are refused, and a verdict is judged again when a collapse made since touched a vertex it read.
 
+- The queues start from edges read off the vertices' stars in ascending order, in parallel, where a list of six edges per tetrahedron was sorted twice an iteration; the flip passes gather their records by block, and the multi-face pass looks for joined apexes in parallel.
+
 Seconds, OPENMP on a 4-core container, "before" being the parent commit:
 
 | Row | Tier | Before ×1 | Before ×4 | After ×1 | After ×4 | Scaling |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `optimize_volume` | M | 11.68 | 6.11 | 8.44 | 2.89 | 2.9 |
-| `optimize_volume` | L | | | 43.4 | 15.2 | 2.9 |
-| `adapt_volume` | M | 8.05 | 6.12 | 6.22 | 2.75 | 2.3 |
-| `adapt_volume` | L | | 7.49 | 8.17 | 3.36 | 2.4 |
+| `optimize_volume` | M | 11.68 | 6.11 | 9.07 | 2.68 | 3.4 |
+| `optimize_volume` | L | | | 47.8 | 15.6 | 3.1 |
+| `adapt_volume` | M | 8.05 | 6.12 | 5.88 | 2.22 | 2.6 |
+| `adapt_volume` | L | | 7.49 | 7.67 | 2.93 | 2.6 |
 
-Judging ahead costs one thread 5% more instructions in `adapt_volume` (7.10 to 7.45 G), the verdicts thrown away. Still serial: the commits, the split queue (0.27 s at tier L) and the sorts of the edge list. No 8-core machine was at hand; the [roadmap](./roadmap.md#perf-parallel-tet-sweeps) keeps that measurement.
+The container is shared, and a repeated round differs by up to 20%.
+
+**Eight threads, simulated.** No 8-core machine was at hand. Instead a build of the harness ran every `parallel_for` on one thread, timed each chunk of OpenMP's dynamic schedule and gave it to the first free of P workers; the time on P threads is then the serial part plus the longest worker of every loop. What the model leaves out is the start of a loop (1.2 µs measured on four threads, 12,000 to 26,000 loops a row, so under 0.1 s) and the memory bandwidth the threads share. On four threads it can be checked against the clock:
+
+| Row | Tier | Serial part | Model ×4 | Measured ×4 | Model ×8 | Scaling ×8 (model) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `optimize_volume` | M | 0.65 | 2.87 | 2.68 | 1.79 | 5.1 |
+| `optimize_volume` | L | 4.2 | 15.6 | 15.6 | 9.8 | 4.8 |
+| `adapt_volume` | M | 0.80 | 2.22 | 2.22 | 1.60 | 3.8 |
+| `adapt_volume` | L | 0.82 | 2.98 | 2.93 | 1.85 | 4.2 |
+
+The model puts both rows above 3.5 times one thread on eight; it is not a measurement, which the [roadmap](./roadmap.md#perf-parallel-tet-sweeps) keeps. The digests of both rows at tiers M and L, and of every row at tier S, are the same with 1, 4 and 8 threads on OPENMP, THREADS and TBB (eight threads on the four cores). Still serial: the commits, the split queue, the levels of the wavefronts and the vertex to tetrahedron tables.
 
 The envelope test of `adapt_volume` (roadmap 5.51) went from 12.6 G instructions, 33% of the row, to 2.0 G, 14% of a much smaller one: it stops at the first triangle inside the bound and asks each repeated sample once.
 

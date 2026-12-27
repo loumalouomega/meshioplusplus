@@ -17,7 +17,7 @@
 //
 // The core's flat containers and block loop against the standard containers they
 // stand in for: FlatRows, IdHashTable, InlineArray, the arena containers,
-// tet_facet_mates and run_ordered_blocks.
+// tet_facet_mates, run_ordered_blocks and gather_ordered.
 
 // System includes
 #include <algorithm>
@@ -218,6 +218,12 @@ TEST(OrderedBlocks, JoinIntoTheSerialSequence) {
             for (std::size_t k = 0; k < i % 3; ++k)
                 want.push_back(i);
         EXPECT_EQ(got, want) << n;
+        const auto gathered = d::gather_ordered<std::size_t>(
+            n, 64, [](std::size_t I, std::vector<std::size_t>& rItems) {
+                for (std::size_t k = 0; k < I % 3; ++k)
+                    rItems.push_back(I);
+            });
+        EXPECT_EQ(gathered, want) << n;
     }
 }
 

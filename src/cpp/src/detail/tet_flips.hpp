@@ -51,6 +51,7 @@
 
 // Project includes (private, not installed)
 #include "fem_kernels.hpp"
+#include "ordered_blocks.hpp"
 #include "predicates.hpp"
 
 namespace meshioplusplus {
@@ -165,6 +166,9 @@ void tet_flip_fill_q(const std::vector<double>& rXyz, const std::vector<TetFlipT
 void tet_flip_compact(std::vector<TetFlipTet>& rTets, const std::vector<std::uint8_t>& rAlive,
                       const std::vector<TetFlipTet>& rNew, TetFlipQ* pQ);
 
+/// Tets to a block of the passes' record lists (`gather_ordered`).
+inline constexpr std::size_t kTetFlipGatherBlock = 4096;
+
 // The vertices of the tets whose quality is below `SkipAbove` (all of them when
 // it is infinite): a face or edge none of whose tets is below it has a vertex
 // without the mark only if no such tet holds it, so a pass whose moves need
@@ -204,20 +208,32 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
         tet_flip_fill_q(rXyz, rTets, eps_vol6, *pQ);
         bad = tet_flip_bad_vertices(rXyz.size() / 3, rTets, *pQ, SkipAbove);
     }
+    const auto record = [&](std::size_t t, int lf) {
+        const auto fo = tet_flip_face_ordered(rTets[t], lf);
+        const auto key = tet_flip_face_key(fo[0], fo[1], fo[2]);
+        return FaceRec{{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1]),
+                        static_cast<std::uint32_t>(key[2])},
+                       static_cast<std::uint32_t>(t * 4 + static_cast<std::size_t>(lf))};
+    };
     std::vector<FaceRec> recs;
-    recs.reserve(pQ != nullptr ? 0 : nt * 4);
-    for (std::size_t t = 0; t < nt; ++t)
-        for (int lf = 0; lf < 4; ++lf) {
-            const auto fo = tet_flip_face_ordered(rTets[t], lf);
-            if (pQ != nullptr &&
-                !(bad[static_cast<std::size_t>(fo[0])] && bad[static_cast<std::size_t>(fo[1])] &&
-                  bad[static_cast<std::size_t>(fo[2])]))
-                continue;
-            const auto key = tet_flip_face_key(fo[0], fo[1], fo[2]);
-            recs.push_back({{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1]),
-                             static_cast<std::uint32_t>(key[2])},
-                            static_cast<std::uint32_t>(t * 4 + static_cast<std::size_t>(lf))});
-        }
+    if (pQ == nullptr) {
+        recs.resize(nt * 4);
+        parallel_for(nt, [&](std::size_t t) {
+            for (int lf = 0; lf < 4; ++lf)
+                recs[t * 4 + static_cast<std::size_t>(lf)] = record(t, lf);
+        });
+    } else {
+        recs = gather_ordered<FaceRec>(nt, kTetFlipGatherBlock,
+                                       [&](std::size_t t, std::vector<FaceRec>& rItems) {
+                                           for (int lf = 0; lf < 4; ++lf) {
+                                               const auto fo = tet_flip_face_ordered(rTets[t], lf);
+                                               if (bad[static_cast<std::size_t>(fo[0])] &&
+                                                   bad[static_cast<std::size_t>(fo[1])] &&
+                                                   bad[static_cast<std::size_t>(fo[2])])
+                                                   rItems.push_back(record(t, lf));
+                                           }
+                                       });
+    }
     parallel_sort(recs.begin(), recs.end(), [](const FaceRec& a, const FaceRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mSlot < b.mSlot;
     });
@@ -319,17 +335,19 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
                 wins[t * 4 + static_cast<std::size_t>(lf)] =
                     static_cast<std::uint8_t>(shape(t, lf, u, a, b, c));
         });
-        std::vector<std::uint8_t> need(nt, 0);
-        for (std::size_t t = 0; t < nt; ++t)
-            for (int lf = 0; lf < 4; ++lf)
-                if (wins[t * 4 + static_cast<std::size_t>(lf)]) {
-                    need[t] = 1;
-                    need[across[t * 4 + static_cast<std::size_t>(lf)] / 4] = 1;
-                }
-        parallel_for(nt, [&](std::size_t x) {
-            if (need[x] && std::isnan(tet_q[x]))
-                tet_q[x] = rQuality(rTets[x]);
-        });
+        if (pQ == nullptr) {
+            std::vector<std::uint8_t> need(nt, 0);
+            for (std::size_t t = 0; t < nt; ++t)
+                for (int lf = 0; lf < 4; ++lf)
+                    if (wins[t * 4 + static_cast<std::size_t>(lf)]) {
+                        need[t] = 1;
+                        need[across[t * 4 + static_cast<std::size_t>(lf)] / 4] = 1;
+                    }
+            parallel_for(nt, [&](std::size_t x) {
+                if (need[x] && std::isnan(tet_q[x]))
+                    tet_q[x] = rQuality(rTets[x]);
+            });
+        }
         parallel_for(nt, [&](std::size_t t) {
             std::size_t u = 0;
             TetFlipTet a{}, b{}, c{};

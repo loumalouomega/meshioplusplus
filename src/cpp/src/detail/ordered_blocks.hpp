@@ -67,6 +67,45 @@ std::size_t run_ordered_blocks(std::size_t n, std::size_t Size, std::vector<TBlo
     return count;
 }
 
+/**
+ * @brief What `rFn(i, rItems)` appends for every `i` of `[0, n)`, in index
+ * order, `Size` indices to a block: the list a serial loop of `push_back`
+ * builds. The serial backend, and a single block, append to it directly.
+ */
+template <class TItem, class TFn>
+std::vector<TItem> gather_ordered(std::size_t n, std::size_t Size, TFn&& rFn) {
+    std::vector<TItem> out;
+#if defined(MESHIOPLUSPLUS_PARALLEL_SEQ)
+    const bool direct = true;
+#else
+    const bool direct = n <= Size;
+#endif
+    if (direct) {
+        for (std::size_t i = 0; i < n; ++i)
+            rFn(i, out);
+        return out;
+    }
+    struct Block {
+        std::vector<TItem> mItems;
+        void Clear() { mItems.clear(); }
+    };
+    std::vector<Block> blocks;
+    const std::size_t count = run_ordered_blocks(
+        n, Size, blocks, [&](std::size_t i, Block& rBlock) { rFn(i, rBlock.mItems); });
+    std::vector<std::size_t> start(count + 1, 0);
+    for (std::size_t b = 0; b < count; ++b)
+        start[b + 1] = start[b] + blocks[b].mItems.size();
+    out.resize(start[count]);
+    parallel_for(
+        count,
+        [&](std::size_t b) {
+            std::copy(blocks[b].mItems.begin(), blocks[b].mItems.end(),
+                      out.begin() + static_cast<std::ptrdiff_t>(start[b]));
+        },
+        1);
+    return out;
+}
+
 /// One octree leaf's primitives: a slice of an append-only pool of indices, so
 /// a leaf that is not split keeps its slice and only new leaves add to the pool.
 struct PoolSlice {

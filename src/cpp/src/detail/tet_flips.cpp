@@ -18,6 +18,7 @@
 // System includes
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -584,17 +585,19 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
     // Only an edge with a tet below `SkipAbove` can win.
     const std::vector<std::uint8_t> bad =
         tet_flip_bad_vertices(rXyz.size() / 3, rTets, tet_q, SkipAbove);
-    std::vector<EdgeRec> recs;
-    for (std::size_t t = 0; t < nt; ++t)
-        for (auto& ev : kEdges) {
-            const auto key = tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
-                                               rTets[t][static_cast<std::size_t>(ev[1])]);
-            if (!bad[static_cast<std::size_t>(key[0])] || !bad[static_cast<std::size_t>(key[1])])
-                continue;
-            recs.push_back(
-                {{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1])},
-                 static_cast<std::uint32_t>(t)});
-        }
+    std::vector<EdgeRec> recs = gather_ordered<EdgeRec>(
+        nt, kTetFlipGatherBlock, [&](std::size_t t, std::vector<EdgeRec>& rItems) {
+            for (auto& ev : kEdges) {
+                const auto key = tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
+                                                   rTets[t][static_cast<std::size_t>(ev[1])]);
+                if (!bad[static_cast<std::size_t>(key[0])] ||
+                    !bad[static_cast<std::size_t>(key[1])])
+                    continue;
+                rItems.push_back(
+                    {{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1])},
+                     static_cast<std::uint32_t>(t)});
+            }
+        });
     parallel_sort(recs.begin(), recs.end(), [](const EdgeRec& a, const EdgeRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
     });
@@ -730,9 +733,8 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
                                                 static_cast<std::uint32_t>(key[1])};
         };
         std::vector<std::array<std::uint32_t, 2>> pairs(cands.size());
-        for (std::size_t c = 0; c < cands.size(); ++c)
-            pairs[c] = pair_of(cands[c]);
-        std::sort(pairs.begin(), pairs.end());
+        parallel_for(cands.size(), [&](std::size_t c) { pairs[c] = pair_of(cands[c]); });
+        parallel_sort(pairs.begin(), pairs.end());
         pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
         // The pairs of each lower vertex.
         const std::size_t n = rXyz.size() / 3;
@@ -741,19 +743,29 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
             ++first[p[0] + std::size_t{1}];
         for (std::size_t v = 0; v < n; ++v)
             first[v + 1] += first[v];
-        std::vector<std::uint8_t> joined(pairs.size(), 0);
-        for (const TetFlipTet& t : rTets)
+        // Atomics as in octree_mesh.cpp: several tets may hold one pair.
+        std::vector<std::atomic<std::uint8_t>> joined(pairs.size());
+        parallel_for(nt, [&](std::size_t ti) {
+            const TetFlipTet& t = rTets[ti];
             for (std::size_t i = 0; i < 4; ++i) {
                 const auto v = static_cast<std::size_t>(t[i]);
                 for (std::uint32_t p = first[v]; p < first[v + 1]; ++p)
                     for (const std::int64_t w : t)
                         if (w == static_cast<std::int64_t>(pairs[p][1]))
-                            joined[p] = 1;
+                            joined[p].store(1, std::memory_order_relaxed);
             }
-        std::erase_if(cands, [&](const Cand& rC) {
-            const auto it = std::lower_bound(pairs.begin(), pairs.end(), pair_of(rC));
-            return joined[static_cast<std::size_t>(it - pairs.begin())] != 0;
         });
+        std::vector<std::uint8_t> open(cands.size());
+        parallel_for(cands.size(), [&](std::size_t c) {
+            const auto it = std::lower_bound(pairs.begin(), pairs.end(), pair_of(cands[c]));
+            open[c] = joined[static_cast<std::size_t>(it - pairs.begin())].load(
+                          std::memory_order_relaxed) == 0;
+        });
+        std::size_t kept = 0;
+        for (std::size_t c = 0; c < cands.size(); ++c)
+            if (open[c])
+                cands[kept++] = cands[c];
+        cands.resize(kept);
     }
     // The apex across the face (x, y, apex) from the tet `from`, or -1.
     const auto across = [&](std::int64_t x, std::int64_t y, std::int64_t a,

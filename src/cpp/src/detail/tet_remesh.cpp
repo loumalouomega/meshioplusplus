@@ -27,6 +27,7 @@
 
 // Project includes
 #include "tet_remesh.hpp"
+#include "meshioplusplus/parallel.hpp"
 
 // Project includes (private, not installed)
 #include "predicates.hpp"
@@ -151,17 +152,17 @@ void TetRemeshStore::Build(std::vector<double> Xyz, std::vector<TetCorners> Tets
         TriKey mKey;
         std::int64_t mTet;
     };
-    std::vector<FaceRec> recs;
-    recs.reserve(mTets.size() * 4);
-    for (std::size_t t = 0; t < mTets.size(); ++t)
-        for (int k = 0; k < 4; ++k) {
+    std::vector<FaceRec> recs(mTets.size() * 4);
+    parallel_for(mTets.size(), [&](std::size_t t) {
+        for (std::size_t k = 0; k < 4; ++k) {
             const auto& f = kTetrmOppositeFace[k];
-            recs.push_back({tri_key(mTets[t][static_cast<std::size_t>(f[0])],
-                                    mTets[t][static_cast<std::size_t>(f[1])],
-                                    mTets[t][static_cast<std::size_t>(f[2])]),
-                            static_cast<std::int64_t>(t)});
+            recs[4 * t + k] = {tri_key(mTets[t][static_cast<std::size_t>(f[0])],
+                                       mTets[t][static_cast<std::size_t>(f[1])],
+                                       mTets[t][static_cast<std::size_t>(f[2])]),
+                               static_cast<std::int64_t>(t)};
         }
-    std::sort(recs.begin(), recs.end(), [](const FaceRec& rA, const FaceRec& rB) {
+    });
+    parallel_sort(recs.begin(), recs.end(), [](const FaceRec& rA, const FaceRec& rB) {
         return rA.mKey != rB.mKey ? rA.mKey < rB.mKey : rA.mTet < rB.mTet;
     });
     mBoundary.clear();

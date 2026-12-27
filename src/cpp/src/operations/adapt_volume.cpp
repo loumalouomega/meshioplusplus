@@ -75,6 +75,7 @@
 #include "../detail/decimate_shared.hpp"
 #include "../detail/edge_queue.hpp"
 #include "../detail/fem_kernels.hpp"
+#include "../detail/ordered_blocks.hpp"
 #include "../detail/size_field_utils.hpp"
 #include "../detail/surface_envelope.hpp"
 #include "../detail/tet_cavity.hpp"
@@ -212,8 +213,15 @@ private:
                                           mStore.mSize[static_cast<std::size_t>(A)],
                                           mStore.mSize[static_cast<std::size_t>(B)]);
     }
-    /// Every edge of an alive tetrahedron, sorted, as (lo, hi).
-    std::vector<std::array<std::int64_t, 2>> AliveEdges() const;
+    /**
+     * @brief What `Take(lo, hi, rItems)` appends for every edge of an alive
+     * tetrahedron, in ascending (lo, hi) order: read off the vertices' stars in
+     * `parallel_for`, with no list of edges to sort.
+     */
+    template <class ItemT, class TakeT>
+    std::vector<ItemT> GatherEdges(TakeT Take) const;
+    /// The queue's entry for the edge (@p Lo, @p Hi) as its ends stand.
+    detail::EdgeQueueItem QueueItem(std::int64_t Lo, std::int64_t Hi, double Key) const;
     void PushEdge(detail::EdgeQueue& rQueue, std::int64_t A, std::int64_t B, double Key) const;
 
     // collapse
@@ -590,18 +598,11 @@ void AdvRemesher::BuildSizes() {
         }
 
     // Grade over the tetrahedra's edges, then clamp.
-    std::vector<std::array<std::int64_t, 2>> edges;
-    edges.reserve(mStore.NumTets() * 6);
-    for (std::size_t t = 0; t < mStore.NumTets(); ++t) {
-        const TetCorners& c = mStore.mTets[t];
-        for (int i = 0; i < 4; ++i)
-            for (int j = i + 1; j < 4; ++j)
-                edges.push_back(
-                    {std::min(c[static_cast<std::size_t>(i)], c[static_cast<std::size_t>(j)]),
-                     std::max(c[static_cast<std::size_t>(i)], c[static_cast<std::size_t>(j)])});
-    }
-    std::sort(edges.begin(), edges.end());
-    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+    using Edge = std::array<std::int64_t, 2>;
+    const std::vector<Edge> edges =
+        GatherEdges<Edge>([](std::int64_t Lo, std::int64_t Hi, std::vector<Edge>& rItems) {
+            rItems.push_back({Lo, Hi});
+        });
     SizeFieldUtils::Grade(mStore.mXyz, edges, mrOptions.mHgrad, seed);
     for (double& h : seed)
         h = std::clamp(h, hmin, hmax);
@@ -691,29 +692,33 @@ void AdvRemesher::CountReject(AdvReject Why) {
     }
 }
 
-std::vector<std::array<std::int64_t, 2>> AdvRemesher::AliveEdges() const {
-    std::vector<std::array<std::int64_t, 2>> edges;
-    edges.reserve(static_cast<std::size_t>(mStore.NumAliveTets()) * 6);
-    for (std::size_t t = 0; t < mStore.NumTets(); ++t) {
-        if (!mStore.mTetAlive[t])
-            continue;
-        const TetCorners& c = mStore.mTets[t];
-        for (int i = 0; i < 4; ++i)
-            for (int j = i + 1; j < 4; ++j)
-                edges.push_back(
-                    {std::min(c[static_cast<std::size_t>(i)], c[static_cast<std::size_t>(j)]),
-                     std::max(c[static_cast<std::size_t>(i)], c[static_cast<std::size_t>(j)])});
-    }
-    std::sort(edges.begin(), edges.end());
-    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
-    return edges;
+template <class ItemT, class TakeT>
+std::vector<ItemT> AdvRemesher::GatherEdges(TakeT Take) const {
+    constexpr std::size_t block_size = 1024;
+    return detail::gather_ordered<ItemT>(
+        mStore.NumVertices(), block_size, [&](std::size_t v, std::vector<ItemT>& rItems) {
+            static thread_local std::vector<std::int64_t> above;
+            above.clear();
+            const std::int64_t lo = static_cast<std::int64_t>(v);
+            for (const std::int64_t t : mStore.mVertexTets[v])
+                for (const std::int64_t c : mStore.mTets[static_cast<std::size_t>(t)])
+                    if (c > lo)
+                        above.push_back(c);
+            std::sort(above.begin(), above.end());
+            above.erase(std::unique(above.begin(), above.end()), above.end());
+            for (const std::int64_t hi : above)
+                Take(lo, hi, rItems);
+        });
+}
+
+detail::EdgeQueueItem AdvRemesher::QueueItem(std::int64_t Lo, std::int64_t Hi, double Key) const {
+    return {Key, Lo, Hi, mVersion[static_cast<std::size_t>(Lo)],
+            mVersion[static_cast<std::size_t>(Hi)]};
 }
 
 void AdvRemesher::PushEdge(detail::EdgeQueue& rQueue, std::int64_t A, std::int64_t B,
                            double Key) const {
-    const std::int64_t lo = std::min(A, B), hi = std::max(A, B);
-    rQueue.push({Key, lo, hi, mVersion[static_cast<std::size_t>(lo)],
-                 mVersion[static_cast<std::size_t>(hi)]});
+    rQueue.push(QueueItem(std::min(A, B), std::max(A, B), Key));
 }
 
 // --- collapse ------------------------------------------------------------------
@@ -923,16 +928,13 @@ constexpr std::size_t kAdvJudgeGrain = 8;
 // neighbours, so it stands unless one of those vertices is in the star of an
 // end of a collapse made since.
 std::int64_t AdvRemesher::CollapsePass() {
-    detail::EdgeQueue queue;
-    {
-        const auto edges = AliveEdges();
-        std::vector<double> len(edges.size());
-        parallel_for(edges.size(),
-                     [&](std::size_t i) { len[i] = EdgeLength(edges[i][0], edges[i][1]); });
-        for (std::size_t i = 0; i < edges.size(); ++i)
-            if (len[i] < detail::kEdgeShort)
-                PushEdge(queue, edges[i][0], edges[i][1], len[i]);
-    }
+    detail::EdgeQueue queue(std::greater<>(), GatherEdges<detail::EdgeQueueItem>(
+                                                  [&](std::int64_t Lo, std::int64_t Hi,
+                                                      std::vector<detail::EdgeQueueItem>& rItems) {
+                                                      const double l = EdgeLength(Lo, Hi);
+                                                      if (l < detail::kEdgeShort)
+                                                          rItems.push_back(QueueItem(Lo, Hi, l));
+                                                  }));
     FillQualities();
     const auto stale = [&](const detail::EdgeQueueItem& rE) {
         const std::size_t a = static_cast<std::size_t>(rE.mA), b = static_cast<std::size_t>(rE.mB);
@@ -1224,16 +1226,14 @@ void AdvRemesher::CommitSplit(std::int64_t A, std::int64_t B, const Vec3& rP, do
 }
 
 std::int64_t AdvRemesher::SplitPass() {
-    detail::EdgeQueue queue;  // keyed by the negative length: longest first
-    {
-        const auto edges = AliveEdges();
-        std::vector<double> len(edges.size());
-        parallel_for(edges.size(),
-                     [&](std::size_t i) { len[i] = EdgeLength(edges[i][0], edges[i][1]); });
-        for (std::size_t i = 0; i < edges.size(); ++i)
-            if (len[i] > detail::kEdgeLong)
-                PushEdge(queue, edges[i][0], edges[i][1], -len[i]);
-    }
+    // keyed by the negative length: longest first
+    detail::EdgeQueue queue(std::greater<>(), GatherEdges<detail::EdgeQueueItem>(
+                                                  [&](std::int64_t Lo, std::int64_t Hi,
+                                                      std::vector<detail::EdgeQueueItem>& rItems) {
+                                                      const double l = EdgeLength(Lo, Hi);
+                                                      if (l > detail::kEdgeLong)
+                                                          rItems.push_back(QueueItem(Lo, Hi, -l));
+                                                  }));
     // a bound on the work of one pass, against a size field far below the mesh
     const std::int64_t budget = 4 * mStore.NumAliveTets() + 1024;
     std::int64_t applied = 0;

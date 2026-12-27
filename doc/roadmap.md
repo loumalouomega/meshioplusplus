@@ -615,10 +615,10 @@ Full context, code anchors, and probes: [05_performance.md](./roadmap_details/05
 
 ### 5.35 Volume adaptation on more than four cores **S** {#perf-parallel-tet-sweeps}
 
-- **State today.** `optimize_volume` and `adapt_volume` run every sweep but the commits, the split queue and the sorts in parallel, with the serial result. On a 4-core container (`OPENMP`) one to four threads is 2.9 times faster for `optimize_volume` and 2.3 to 2.4 times for `adapt_volume` at tiers M and L ([benchmarks](./benchmarks.md#volume-threads)).
+- **State today.** `optimize_volume` and `adapt_volume` run every sweep but the commits, the split queue and the wavefronts' levels in parallel, with the serial result; the digests agree at 1, 4 and 8 threads. On a 4-core container (`OPENMP`) four threads are 3.1 to 3.4 times faster than one for `optimize_volume` and 2.6 times for `adapt_volume` at tiers M and L. A simulation of eight workers from the measured chunks, which reproduces the four-thread times within 7%, gives 4.8 to 5.1 and 3.8 to 4.2 ([benchmarks](./benchmarks.md#volume-threads)).
 - **Steps.**
-  - **5.35.5 Measure on 8 threads.** On one 8-core machine, the median of five warm runs of both rows with `OPENMP` and `THREADS` at 1, 4 and 8 threads, tiers M and L, with `--hash`; the octree rows and the THREADS wheel ([its table](./benchmarks.md#a-threads-backend-for-the-linux-wheels)) in the same session. If either row falls short, the stage to look at next is the serial commit of the flip passes and `adapt_volume`'s split queue.
-- **Done when.** Both rows are recorded at 8 threads, at 3.5 times one thread or more or with the stage that holds them named, and the digests at 1, 4 and 8 threads agree. ([Details →](./roadmap_details/05_performance.md#perf-parallel-tet-sweeps))
+  - **5.35.5 Measure on 8 threads.** On one 8-core machine, the median of five warm runs of both rows with `OPENMP` and `THREADS` at 1, 4 and 8 threads, tiers M and L; the octree rows and the THREADS wheel ([its table](./benchmarks.md#a-threads-backend-for-the-linux-wheels)) in the same session. No code is known to be missing: if either row falls short of the simulation, memory bandwidth is the first suspect.
+- **Done when.** Both rows are recorded at 8 threads, at 3.5 times one thread or more or with the stage that holds them named. ([Details →](./roadmap_details/05_performance.md#perf-parallel-tet-sweeps))
 
 ---
 
@@ -999,7 +999,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | --- | --- | --- |
 | Format depth and new domains | 1.1.2, 1.2, 1.3, 2.3.1 to 2.3.11, 2.4.9 to 2.4.12 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files; `.vtpc`, `.grdecl`/`.egrid`, AMReX and STEP AP242 tessellated round-trip in both engines |
 | Quality and soundness gates | 3.5, 3.26, 3.27, 3.28, 3.34, 7.1, 7.2, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); metamorphic suite green across all operations; tier S digests equal across `MESHIO`, `NATIVE` and `KRATOS`; full release smoke matrix green |
-| Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` recorded at 1, 4 and 8 threads with identical digests |
+| Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
 | Large data and physics-ML | 2.3.7.5, 4.20, 4.21, 4.22, 12.4, 12.5 | Arrow C Data zero-copy verified; `multiscale_graph` feeds PyG/DLPack zero-copy; all readers pass decompression-bomb caps |
 | Math and reduced-order analysis | 15.7 to 15.12 | `vortex_criteria`, streaming `sequence_pod`/`sequence_dmd`, `vector_field_topology`, `ErrorMethod::Spr`, `mortar_interface` and DEC operators match analytical/VTK references |

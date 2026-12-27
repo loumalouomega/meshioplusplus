@@ -64127,6 +64127,45 @@ std::size_t run_ordered_blocks(std::size_t n, std::size_t Size, std::vector<TBlo
     return count;
 }
 
+/**
+ * @brief What `rFn(i, rItems)` appends for every `i` of `[0, n)`, in index
+ * order, `Size` indices to a block: the list a serial loop of `push_back`
+ * builds. The serial backend, and a single block, append to it directly.
+ */
+template <class TItem, class TFn>
+std::vector<TItem> gather_ordered(std::size_t n, std::size_t Size, TFn&& rFn) {
+    std::vector<TItem> out;
+#if defined(MESHIOPLUSPLUS_PARALLEL_SEQ)
+    const bool direct = true;
+#else
+    const bool direct = n <= Size;
+#endif
+    if (direct) {
+        for (std::size_t i = 0; i < n; ++i)
+            rFn(i, out);
+        return out;
+    }
+    struct Block {
+        std::vector<TItem> mItems;
+        void Clear() { mItems.clear(); }
+    };
+    std::vector<Block> blocks;
+    const std::size_t count = run_ordered_blocks(
+        n, Size, blocks, [&](std::size_t i, Block& rBlock) { rFn(i, rBlock.mItems); });
+    std::vector<std::size_t> start(count + 1, 0);
+    for (std::size_t b = 0; b < count; ++b)
+        start[b + 1] = start[b] + blocks[b].mItems.size();
+    out.resize(start[count]);
+    parallel_for(
+        count,
+        [&](std::size_t b) {
+            std::copy(blocks[b].mItems.begin(), blocks[b].mItems.end(),
+                      out.begin() + static_cast<std::ptrdiff_t>(start[b]));
+        },
+        1);
+    return out;
+}
+
 /// One octree leaf's primitives: a slice of an append-only pool of indices, so
 /// a leaf that is not split keeps its slice and only new leaves add to the pool.
 struct PoolSlice {
@@ -74145,6 +74184,9 @@ void tet_flip_fill_q(const std::vector<double>& rXyz, const std::vector<TetFlipT
 void tet_flip_compact(std::vector<TetFlipTet>& rTets, const std::vector<std::uint8_t>& rAlive,
                       const std::vector<TetFlipTet>& rNew, TetFlipQ* pQ);
 
+/// Tets to a block of the passes' record lists (`gather_ordered`).
+inline constexpr std::size_t kTetFlipGatherBlock = 4096;
+
 // The vertices of the tets whose quality is below `SkipAbove` (all of them when
 // it is infinite): a face or edge none of whose tets is below it has a vertex
 // without the mark only if no such tet holds it, so a pass whose moves need
@@ -74184,20 +74226,32 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
         tet_flip_fill_q(rXyz, rTets, eps_vol6, *pQ);
         bad = tet_flip_bad_vertices(rXyz.size() / 3, rTets, *pQ, SkipAbove);
     }
+    const auto record = [&](std::size_t t, int lf) {
+        const auto fo = tet_flip_face_ordered(rTets[t], lf);
+        const auto key = tet_flip_face_key(fo[0], fo[1], fo[2]);
+        return FaceRec{{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1]),
+                        static_cast<std::uint32_t>(key[2])},
+                       static_cast<std::uint32_t>(t * 4 + static_cast<std::size_t>(lf))};
+    };
     std::vector<FaceRec> recs;
-    recs.reserve(pQ != nullptr ? 0 : nt * 4);
-    for (std::size_t t = 0; t < nt; ++t)
-        for (int lf = 0; lf < 4; ++lf) {
-            const auto fo = tet_flip_face_ordered(rTets[t], lf);
-            if (pQ != nullptr &&
-                !(bad[static_cast<std::size_t>(fo[0])] && bad[static_cast<std::size_t>(fo[1])] &&
-                  bad[static_cast<std::size_t>(fo[2])]))
-                continue;
-            const auto key = tet_flip_face_key(fo[0], fo[1], fo[2]);
-            recs.push_back({{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1]),
-                             static_cast<std::uint32_t>(key[2])},
-                            static_cast<std::uint32_t>(t * 4 + static_cast<std::size_t>(lf))});
-        }
+    if (pQ == nullptr) {
+        recs.resize(nt * 4);
+        parallel_for(nt, [&](std::size_t t) {
+            for (int lf = 0; lf < 4; ++lf)
+                recs[t * 4 + static_cast<std::size_t>(lf)] = record(t, lf);
+        });
+    } else {
+        recs = gather_ordered<FaceRec>(nt, kTetFlipGatherBlock,
+                                       [&](std::size_t t, std::vector<FaceRec>& rItems) {
+                                           for (int lf = 0; lf < 4; ++lf) {
+                                               const auto fo = tet_flip_face_ordered(rTets[t], lf);
+                                               if (bad[static_cast<std::size_t>(fo[0])] &&
+                                                   bad[static_cast<std::size_t>(fo[1])] &&
+                                                   bad[static_cast<std::size_t>(fo[2])])
+                                                   rItems.push_back(record(t, lf));
+                                           }
+                                       });
+    }
     parallel_sort(recs.begin(), recs.end(), [](const FaceRec& a, const FaceRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mSlot < b.mSlot;
     });
@@ -74299,17 +74353,19 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
                 wins[t * 4 + static_cast<std::size_t>(lf)] =
                     static_cast<std::uint8_t>(shape(t, lf, u, a, b, c));
         });
-        std::vector<std::uint8_t> need(nt, 0);
-        for (std::size_t t = 0; t < nt; ++t)
-            for (int lf = 0; lf < 4; ++lf)
-                if (wins[t * 4 + static_cast<std::size_t>(lf)]) {
-                    need[t] = 1;
-                    need[across[t * 4 + static_cast<std::size_t>(lf)] / 4] = 1;
-                }
-        parallel_for(nt, [&](std::size_t x) {
-            if (need[x] && std::isnan(tet_q[x]))
-                tet_q[x] = rQuality(rTets[x]);
-        });
+        if (pQ == nullptr) {
+            std::vector<std::uint8_t> need(nt, 0);
+            for (std::size_t t = 0; t < nt; ++t)
+                for (int lf = 0; lf < 4; ++lf)
+                    if (wins[t * 4 + static_cast<std::size_t>(lf)]) {
+                        need[t] = 1;
+                        need[across[t * 4 + static_cast<std::size_t>(lf)] / 4] = 1;
+                    }
+            parallel_for(nt, [&](std::size_t x) {
+                if (need[x] && std::isnan(tet_q[x]))
+                    tet_q[x] = rQuality(rTets[x]);
+            });
+        }
         parallel_for(nt, [&](std::size_t t) {
             std::size_t u = 0;
             TetFlipTet a{}, b{}, c{};
@@ -153429,6 +153485,7 @@ std::int64_t count_tet_overlaps(const std::vector<Vec3>& rPoints,
 // ===== begin src/cpp/src/detail/tet_flips.cpp =====
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -153989,17 +154046,19 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
     // Only an edge with a tet below `SkipAbove` can win.
     const std::vector<std::uint8_t> bad =
         tet_flip_bad_vertices(rXyz.size() / 3, rTets, tet_q, SkipAbove);
-    std::vector<EdgeRec> recs;
-    for (std::size_t t = 0; t < nt; ++t)
-        for (auto& ev : kEdges) {
-            const auto key = tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
-                                               rTets[t][static_cast<std::size_t>(ev[1])]);
-            if (!bad[static_cast<std::size_t>(key[0])] || !bad[static_cast<std::size_t>(key[1])])
-                continue;
-            recs.push_back(
-                {{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1])},
-                 static_cast<std::uint32_t>(t)});
-        }
+    std::vector<EdgeRec> recs = gather_ordered<EdgeRec>(
+        nt, kTetFlipGatherBlock, [&](std::size_t t, std::vector<EdgeRec>& rItems) {
+            for (auto& ev : kEdges) {
+                const auto key = tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
+                                                   rTets[t][static_cast<std::size_t>(ev[1])]);
+                if (!bad[static_cast<std::size_t>(key[0])] ||
+                    !bad[static_cast<std::size_t>(key[1])])
+                    continue;
+                rItems.push_back(
+                    {{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1])},
+                     static_cast<std::uint32_t>(t)});
+            }
+        });
     parallel_sort(recs.begin(), recs.end(), [](const EdgeRec& a, const EdgeRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
     });
@@ -154135,9 +154194,8 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
                                                 static_cast<std::uint32_t>(key[1])};
         };
         std::vector<std::array<std::uint32_t, 2>> pairs(cands.size());
-        for (std::size_t c = 0; c < cands.size(); ++c)
-            pairs[c] = pair_of(cands[c]);
-        std::sort(pairs.begin(), pairs.end());
+        parallel_for(cands.size(), [&](std::size_t c) { pairs[c] = pair_of(cands[c]); });
+        parallel_sort(pairs.begin(), pairs.end());
         pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
         // The pairs of each lower vertex.
         const std::size_t n = rXyz.size() / 3;
@@ -154146,19 +154204,29 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
             ++first[p[0] + std::size_t{1}];
         for (std::size_t v = 0; v < n; ++v)
             first[v + 1] += first[v];
-        std::vector<std::uint8_t> joined(pairs.size(), 0);
-        for (const TetFlipTet& t : rTets)
+        // Atomics as in octree_mesh.cpp: several tets may hold one pair.
+        std::vector<std::atomic<std::uint8_t>> joined(pairs.size());
+        parallel_for(nt, [&](std::size_t ti) {
+            const TetFlipTet& t = rTets[ti];
             for (std::size_t i = 0; i < 4; ++i) {
                 const auto v = static_cast<std::size_t>(t[i]);
                 for (std::uint32_t p = first[v]; p < first[v + 1]; ++p)
                     for (const std::int64_t w : t)
                         if (w == static_cast<std::int64_t>(pairs[p][1]))
-                            joined[p] = 1;
+                            joined[p].store(1, std::memory_order_relaxed);
             }
-        std::erase_if(cands, [&](const Cand& rC) {
-            const auto it = std::lower_bound(pairs.begin(), pairs.end(), pair_of(rC));
-            return joined[static_cast<std::size_t>(it - pairs.begin())] != 0;
         });
+        std::vector<std::uint8_t> open(cands.size());
+        parallel_for(cands.size(), [&](std::size_t c) {
+            const auto it = std::lower_bound(pairs.begin(), pairs.end(), pair_of(cands[c]));
+            open[c] = joined[static_cast<std::size_t>(it - pairs.begin())].load(
+                          std::memory_order_relaxed) == 0;
+        });
+        std::size_t kept = 0;
+        for (std::size_t c = 0; c < cands.size(); ++c)
+            if (open[c])
+                cands[kept++] = cands[c];
+        cands.resize(kept);
     }
     // The apex across the face (x, y, apex) from the tet `from`, or -1.
     const auto across = [&](std::int64_t x, std::int64_t y, std::int64_t a,
@@ -158571,17 +158639,17 @@ void TetRemeshStore::Build(std::vector<double> Xyz, std::vector<TetCorners> Tets
         TriKey mKey;
         std::int64_t mTet;
     };
-    std::vector<FaceRec> recs;
-    recs.reserve(mTets.size() * 4);
-    for (std::size_t t = 0; t < mTets.size(); ++t)
-        for (int k = 0; k < 4; ++k) {
+    std::vector<FaceRec> recs(mTets.size() * 4);
+    parallel_for(mTets.size(), [&](std::size_t t) {
+        for (std::size_t k = 0; k < 4; ++k) {
             const auto& f = kTetrmOppositeFace[k];
-            recs.push_back({tri_key(mTets[t][static_cast<std::size_t>(f[0])],
-                                    mTets[t][static_cast<std::size_t>(f[1])],
-                                    mTets[t][static_cast<std::size_t>(f[2])]),
-                            static_cast<std::int64_t>(t)});
+            recs[4 * t + k] = {tri_key(mTets[t][static_cast<std::size_t>(f[0])],
+                                       mTets[t][static_cast<std::size_t>(f[1])],
+                                       mTets[t][static_cast<std::size_t>(f[2])]),
+                               static_cast<std::int64_t>(t)};
         }
-    std::sort(recs.begin(), recs.end(), [](const FaceRec& rA, const FaceRec& rB) {
+    });
+    parallel_sort(recs.begin(), recs.end(), [](const FaceRec& rA, const FaceRec& rB) {
         return rA.mKey != rB.mKey ? rA.mKey < rB.mKey : rA.mTet < rB.mTet;
     });
     mBoundary.clear();
@@ -288667,8 +288735,15 @@ private:
                                           mStore.mSize[static_cast<std::size_t>(A)],
                                           mStore.mSize[static_cast<std::size_t>(B)]);
     }
-    /// Every edge of an alive tetrahedron, sorted, as (lo, hi).
-    std::vector<std::array<std::int64_t, 2>> AliveEdges() const;
+    /**
+     * @brief What `Take(lo, hi, rItems)` appends for every edge of an alive
+     * tetrahedron, in ascending (lo, hi) order: read off the vertices' stars in
+     * `parallel_for`, with no list of edges to sort.
+     */
+    template <class ItemT, class TakeT>
+    std::vector<ItemT> GatherEdges(TakeT Take) const;
+    /// The queue's entry for the edge (@p Lo, @p Hi) as its ends stand.
+    detail::EdgeQueueItem QueueItem(std::int64_t Lo, std::int64_t Hi, double Key) const;
     void PushEdge(detail::EdgeQueue& rQueue, std::int64_t A, std::int64_t B, double Key) const;
 
     // collapse
@@ -289045,18 +289120,11 @@ void AdvRemesher::BuildSizes() {
         }
 
     // Grade over the tetrahedra's edges, then clamp.
-    std::vector<std::array<std::int64_t, 2>> edges;
-    edges.reserve(mStore.NumTets() * 6);
-    for (std::size_t t = 0; t < mStore.NumTets(); ++t) {
-        const TetCorners& c = mStore.mTets[t];
-        for (int i = 0; i < 4; ++i)
-            for (int j = i + 1; j < 4; ++j)
-                edges.push_back(
-                    {std::min(c[static_cast<std::size_t>(i)], c[static_cast<std::size_t>(j)]),
-                     std::max(c[static_cast<std::size_t>(i)], c[static_cast<std::size_t>(j)])});
-    }
-    std::sort(edges.begin(), edges.end());
-    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+    using Edge = std::array<std::int64_t, 2>;
+    const std::vector<Edge> edges =
+        GatherEdges<Edge>([](std::int64_t Lo, std::int64_t Hi, std::vector<Edge>& rItems) {
+            rItems.push_back({Lo, Hi});
+        });
     SizeFieldUtils::Grade(mStore.mXyz, edges, mrOptions.mHgrad, seed);
     for (double& h : seed)
         h = std::clamp(h, hmin, hmax);
@@ -289146,29 +289214,33 @@ void AdvRemesher::CountReject(AdvReject Why) {
     }
 }
 
-std::vector<std::array<std::int64_t, 2>> AdvRemesher::AliveEdges() const {
-    std::vector<std::array<std::int64_t, 2>> edges;
-    edges.reserve(static_cast<std::size_t>(mStore.NumAliveTets()) * 6);
-    for (std::size_t t = 0; t < mStore.NumTets(); ++t) {
-        if (!mStore.mTetAlive[t])
-            continue;
-        const TetCorners& c = mStore.mTets[t];
-        for (int i = 0; i < 4; ++i)
-            for (int j = i + 1; j < 4; ++j)
-                edges.push_back(
-                    {std::min(c[static_cast<std::size_t>(i)], c[static_cast<std::size_t>(j)]),
-                     std::max(c[static_cast<std::size_t>(i)], c[static_cast<std::size_t>(j)])});
-    }
-    std::sort(edges.begin(), edges.end());
-    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
-    return edges;
+template <class ItemT, class TakeT>
+std::vector<ItemT> AdvRemesher::GatherEdges(TakeT Take) const {
+    constexpr std::size_t block_size = 1024;
+    return detail::gather_ordered<ItemT>(
+        mStore.NumVertices(), block_size, [&](std::size_t v, std::vector<ItemT>& rItems) {
+            static thread_local std::vector<std::int64_t> above;
+            above.clear();
+            const std::int64_t lo = static_cast<std::int64_t>(v);
+            for (const std::int64_t t : mStore.mVertexTets[v])
+                for (const std::int64_t c : mStore.mTets[static_cast<std::size_t>(t)])
+                    if (c > lo)
+                        above.push_back(c);
+            std::sort(above.begin(), above.end());
+            above.erase(std::unique(above.begin(), above.end()), above.end());
+            for (const std::int64_t hi : above)
+                Take(lo, hi, rItems);
+        });
+}
+
+detail::EdgeQueueItem AdvRemesher::QueueItem(std::int64_t Lo, std::int64_t Hi, double Key) const {
+    return {Key, Lo, Hi, mVersion[static_cast<std::size_t>(Lo)],
+            mVersion[static_cast<std::size_t>(Hi)]};
 }
 
 void AdvRemesher::PushEdge(detail::EdgeQueue& rQueue, std::int64_t A, std::int64_t B,
                            double Key) const {
-    const std::int64_t lo = std::min(A, B), hi = std::max(A, B);
-    rQueue.push({Key, lo, hi, mVersion[static_cast<std::size_t>(lo)],
-                 mVersion[static_cast<std::size_t>(hi)]});
+    rQueue.push(QueueItem(std::min(A, B), std::max(A, B), Key));
 }
 
 // --- collapse ------------------------------------------------------------------
@@ -289378,16 +289450,13 @@ constexpr std::size_t kAdvJudgeGrain = 8;
 // neighbours, so it stands unless one of those vertices is in the star of an
 // end of a collapse made since.
 std::int64_t AdvRemesher::CollapsePass() {
-    detail::EdgeQueue queue;
-    {
-        const auto edges = AliveEdges();
-        std::vector<double> len(edges.size());
-        parallel_for(edges.size(),
-                     [&](std::size_t i) { len[i] = EdgeLength(edges[i][0], edges[i][1]); });
-        for (std::size_t i = 0; i < edges.size(); ++i)
-            if (len[i] < detail::kEdgeShort)
-                PushEdge(queue, edges[i][0], edges[i][1], len[i]);
-    }
+    detail::EdgeQueue queue(std::greater<>(), GatherEdges<detail::EdgeQueueItem>(
+                                                  [&](std::int64_t Lo, std::int64_t Hi,
+                                                      std::vector<detail::EdgeQueueItem>& rItems) {
+                                                      const double l = EdgeLength(Lo, Hi);
+                                                      if (l < detail::kEdgeShort)
+                                                          rItems.push_back(QueueItem(Lo, Hi, l));
+                                                  }));
     FillQualities();
     const auto stale = [&](const detail::EdgeQueueItem& rE) {
         const std::size_t a = static_cast<std::size_t>(rE.mA), b = static_cast<std::size_t>(rE.mB);
@@ -289679,16 +289748,14 @@ void AdvRemesher::CommitSplit(std::int64_t A, std::int64_t B, const Vec3& rP, do
 }
 
 std::int64_t AdvRemesher::SplitPass() {
-    detail::EdgeQueue queue;  // keyed by the negative length: longest first
-    {
-        const auto edges = AliveEdges();
-        std::vector<double> len(edges.size());
-        parallel_for(edges.size(),
-                     [&](std::size_t i) { len[i] = EdgeLength(edges[i][0], edges[i][1]); });
-        for (std::size_t i = 0; i < edges.size(); ++i)
-            if (len[i] > detail::kEdgeLong)
-                PushEdge(queue, edges[i][0], edges[i][1], -len[i]);
-    }
+    // keyed by the negative length: longest first
+    detail::EdgeQueue queue(std::greater<>(), GatherEdges<detail::EdgeQueueItem>(
+                                                  [&](std::int64_t Lo, std::int64_t Hi,
+                                                      std::vector<detail::EdgeQueueItem>& rItems) {
+                                                      const double l = EdgeLength(Lo, Hi);
+                                                      if (l > detail::kEdgeLong)
+                                                          rItems.push_back(QueueItem(Lo, Hi, -l));
+                                                  }));
     // a bound on the work of one pass, against a size field far below the mesh
     const std::int64_t budget = 4 * mStore.NumAliveTets() + 1024;
     std::int64_t applied = 0;
