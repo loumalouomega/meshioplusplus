@@ -27,6 +27,8 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Added:** desktop GUI [engineering workflows](doc/gui.md#engineering-workflows) (roadmap 20): CAD revision review, boundary coverage and layered result scenes; sketching, constraints, solid history, simplification, assemblies, fluid domains and drawing sheets; sizing, block editing, layer inspection, patch repair and acceptance cycles; problem forms, material, section, load, connection and thermal docks; deck audit, stage orchestration, design exploration, derived fields, stress inspection and large-model loading.
 - **Added:** Netgen boundary layers on CAD models in the desktop GUI (`netgen-layers` extra), with wall, exclude and symmetry faces, truncated or reduced growth and either side of the surface.
 - **Added:** `tools/gen_gui_manifests.py` writes winget and Homebrew cask manifests, and the release workflow signs the GUI packages when signing secrets exist and publishes `.zsync` update data.
+- **Added:** the desktop GUI shows [operation reports, library warnings, diagnose and repair, and recognised holes](doc/gui.md#reports-repairs-holes): a report dock with JSON export, a Diagnostics tab that previews and applies the repair operations, and a dock of holes and patterns.
+- **Fixed:** the desktop GUI could not draw a mesh with polyhedral cells, such as an OpenFOAM case or the output of `tet_to_poly`.
 - **Fixed:** replaying a recorded workflow no longer skips a cached step that writes a file.
 
 ## v23.1.0 (2026-12-26)

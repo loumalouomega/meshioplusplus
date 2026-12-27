@@ -518,7 +518,7 @@ def test_window_forms_pick_time_and_plot(qtbot, tmp_path):
     dialog.form.set_value("method", "laplacian")
     assert (
         dialog.build_command()
-        == "session.apply('smooth', method='laplacian', iterations=2)"
+        == "session.apply('smooth', method='laplacian', iterations=2, return_report=True)"
     )
     dialog.form.set_value("iterations", "two")
     with pytest.raises(ValueError, match="iterations"):

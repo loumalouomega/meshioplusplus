@@ -823,7 +823,7 @@ Use the ribbon, **Window** menu or **Find command** (`Ctrl+Shift+P`) to access t
 
 - **Multi-viewport split canvas (`ui/viewport_grid.py`):** **Home → Split** cycles between 1-, 2- and 4-pane layouts backed by `ViewportLayout`. Every pane is a VTK view of its own; its *Show* box limits it to one document (new panes start on the open documents in order) without changing that document's visibility. With *Link cameras*, turning, panning or zooming any pane moves the others; with *Link time*, stepping the active series moves the series shown in other panes to the step nearest in physical time.
 - **Clip Plane dock (`ui/viewport_grid.py`):** **Home → Clip** opens a non-mutating display clip plane controller with origin/normal spinboxes, X/Y/Z presets, invert, crinkle (whole-cell) mode, and a 3D plane gizmo in `Scene` that leaves the source mesh untouched.
-- **Quality & Diagnostics inspector (`ui/quality_dock.py`):** **Inspect → Inspector** runs `review_quality` against built-in acceptance profiles, displays an interactive histogram (click a bin to highlight those cells in the viewport) and sortable failure table (double-click to focus), and runs `diagnose_mesh` with one-click stitch-repair preview and undoable apply.
+- **Quality & Diagnostics inspector (`ui/quality_dock.py`):** **Inspect → Inspector** runs `review_quality` against built-in acceptance profiles, displays an interactive histogram (click a bin to highlight those cells in the viewport) and sortable failure table (double-click to focus), and diagnoses and repairs the mesh with the library's operations ([reports, repairs and holes](#reports-repairs-holes)).
 - **Measurements dock (`ui/measurement_dock.py`):** **Inspect → Measure** computes anchored point-to-point distances, 3-point angles and radii, and mass/section properties, draws 3D leader-line and caption overlays in `Scene`, and exports dimensions to CSV.
 - **Calculator & Entity Table (`ui/calculator_dock.py`):** **Results → Calc** evaluates typed field expressions (`evaluate_formula`), attaches and colours the derived field undoably with min/max/mean reductions, and shares a panel with the [entity data table](#entity-data-table).
 - **Solver Runs monitor (`ui/run_monitor_dock.py`):** **Results → Runs** connects to `LocalRunManager` to track job status, cancel running jobs, inspect stdout/stderr logs and segmented convergence tables, and load completed VTU result frames into the session.
@@ -891,6 +891,18 @@ Each dock opens from the tool search or its ribbon group, and its actions call `
 | Large model view | Estimate before opening, geometry-first loading, detail that follows the camera and a benchmark table. |
 
 **Netgen boundary layers.** With `pip install 'meshioplusplus-gui[cad,netgen-layers]'`, the Layer inspection dock meshes a CAD model with [Netgen](https://ngsolve.org/) (LGPL, run in a separate process) and grows prism layers on its wall faces. Excluded faces get none, symmetry faces take the neighbouring layers, the collision setting truncates or reduces growth, and the Grow setting picks the side. Netgen has no per-node growth directions, and Mmg grows no layers. In Python: `session.netgen_layers(0.02, 3, {0: "exclude", 2: "symmetry"}, strategy="truncate")`, with faces numbered as in the CAD selection.
+
+### Operation reports, warnings, repairs and holes {#reports-repairs-holes}
+
+**Operation reports.** The operation dialog has a **Show the operation's report** check box. It adds `return_report=True` to the logged `session.apply` line, and the **Operation report** dock lists every field of the report, with copy and save as JSON. Any other command that returns a report, such as `diagnose`, opens the same dock. A pipeline export leaves `return_report` out.
+
+**Library warnings.** What the library writes as a warning while an operation runs, such as the named regions [`tet_to_poly`](./tet_poly.md) drops, appears at the top of the report dock and in the console. The desktop captures the process's standard error for the duration of the operation and writes it back afterwards; a windowed Windows program without a standard error captures nothing.
+
+**Diagnose and repair.** The **Diagnostics** tab of **Quality & Diagnostics** runs [`diagnose`](./diagnose.md) and lists each defect with its count and the operations that mend it; clicking a row marks the offending cells, edges or points. Choose a [repair operation](./repair.md) or the ladder, set its options and **Preview** the defects before and after on a copy. **Apply** runs it as one logged, undoable command.
+
+**Recognised holes.** The **Recognised holes** dock runs [`recognize_holes`](./recognize_holes.md) (`session.recognise_holes()`, which segments and fits a mesh first), lists the holes and their patterns, outlines the selected ones on the model and saves the report. **Edit as CAD pattern** opens the drilled plate as an editable [CAD feature](#cad-modeling).
+
+Meshes with polyhedral cells are drawn by their boundary faces.
 
 `Session.open_progressively(path)` yields the document with geometry only, then with its fields. A [recorded workflow](#replay-an-offline-tutorial) skips unchanged steps from its cache, never skips a step that writes a file, and exports to a headless script that can assert result digests.
 
