@@ -105,9 +105,9 @@ inline void sample(Mesh& rMesh, const std::string& rName, std::size_t Nc,
         const std::vector<double> v = rField(point(rMesh, i));
         values.insert(values.end(), v.begin(), v.end());
     }
-    rMesh.AddPointData(rName, floats(values, Nc == 1 ? std::vector<std::size_t>{rMesh.NumPoints()}
-                                                     : std::vector<std::size_t>{rMesh.NumPoints(),
-                                                                                Nc}));
+    rMesh.AddPointData(rName,
+                       floats(values, Nc == 1 ? std::vector<std::size_t>{rMesh.NumPoints()}
+                                              : std::vector<std::size_t>{rMesh.NumPoints(), Nc}));
 }
 
 inline std::vector<double> multiply(const MeshOperatorResult& rA, const std::vector<double>& rX) {
@@ -119,8 +119,7 @@ inline std::vector<double> multiply(const MeshOperatorResult& rA, const std::vec
     return y;
 }
 
-inline std::vector<double> transposed(const MeshOperatorResult& rA,
-                                      const std::vector<double>& rX) {
+inline std::vector<double> transposed(const MeshOperatorResult& rA, const std::vector<double>& rX) {
     std::vector<double> y(static_cast<std::size_t>(rA.mCols), 0.0);
     for (std::size_t r = 0; r < static_cast<std::size_t>(rA.mRows); ++r)
         for (std::int64_t k = rA.mIndptr[r]; k < rA.mIndptr[r + 1]; ++k)

@@ -185,9 +185,10 @@ void err_spr_indicator(const Mesh& rMesh, const ErrorOptions& rOptions,
                                     "the mesh has no cells of dimension 1 or more");
     const detail::PatchRecovery rec = detail::recover_patches(rMesh, field, false);
     if (rec.mNumLinear > 0)
-        log::warn("estimate_error: {} point(s) had too few neighbours for the quadratic patch "
-                  "fit and took a linear one",
-                  rec.mNumLinear);
+        log::warn(
+            "estimate_error: {} point(s) had too few neighbours for the quadratic patch "
+            "fit and took a linear one",
+            rec.mNumLinear);
     const detail::DoubleView values(field);
     const NDArray& points = rMesh.Points();
     const std::size_t pdim = rMesh.PointDim();
@@ -243,8 +244,8 @@ void err_spr_indicator(const Mesh& rMesh, const ErrorOptions& rOptions,
         const auto nv = static_cast<std::size_t>(corners);
         const std::size_t npc = cb.NodesPerCell();
         const detail::Int64View conn(cb.Conn());
-        const bool simplex = type == CellType::Line || type == CellType::Triangle ||
-                             type == CellType::Tetra;
+        const bool simplex =
+            type == CellType::Line || type == CellType::Triangle || type == CellType::Tetra;
         const detail::QuadratureRule rule = detail::quadrature_rule(type, simplex ? 2 : 4);
         parallel_for(ncells, [&](std::size_t c) {
             std::vector<Vec3> x(nv);

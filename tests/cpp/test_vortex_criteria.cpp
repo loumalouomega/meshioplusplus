@@ -49,9 +49,8 @@ TEST(VortexCriteria, RigidRotationWithAxialFlow) {
     // u = (-w y, w x, c): Omega alone. Q = w^2, lambda2 = -w^2, |curl| = 2 w.
     const double w = 1.5, c = 0.7;
     Mesh m = channel();
-    sample(m, "u", 3, [&](const Point& rP) {
-        return std::vector<double>{-w * rP[1], w * rP[0], c};
-    });
+    sample(m, "u", 3,
+           [&](const Point& rP) { return std::vector<double>{-w * rP[1], w * rP[0], c}; });
     VortexCriteriaOptions o;
     o.mVelocityField = "u";
     const VortexCriteriaResult r = vortex_criteria(m, o);
@@ -60,8 +59,8 @@ TEST(VortexCriteria, RigidRotationWithAxialFlow) {
     for (std::size_t i = 0; i < n; ++i) {
         EXPECT_NEAR(r.mMesh.CellData(kVortexQName, 0).As<double>()[i], w * w, 1e-12);
         EXPECT_NEAR(r.mMesh.CellData(kVortexLambda2Name, 0).As<double>()[i], -w * w, 1e-12);
-        EXPECT_NEAR(r.mMesh.CellData(kVortexDeltaName, 0).As<double>()[i],
-                    std::pow(w * w / 3.0, 3), 1e-12);
+        EXPECT_NEAR(r.mMesh.CellData(kVortexDeltaName, 0).As<double>()[i], std::pow(w * w / 3.0, 3),
+                    1e-12);
         EXPECT_NEAR(r.mMesh.CellData(kVortexEnstrophyName, 0).As<double>()[i], 2.0 * w * w, 1e-12);
         const double h = r.mMesh.CellData(kVortexHelicityName, 0).As<double>()[i];
         EXPECT_GT(h, 0.0);
@@ -136,9 +135,8 @@ TEST(VortexCriteria, PoiseuilleWallShearIsExact) {
 
 TEST(VortexCriteria, PlanarFlowHasEdgeWalls) {
     Mesh m = jiggled(rectangle({{6, 6}}, {{2.0, 1.0}}, {{0.0, 0.0, 0.0}}, "triangle"), 0.03);
-    sample(m, "u", 2, [](const Point& rP) {
-        return std::vector<double>{rP[1] * (1.0 - rP[1]), 0.0};
-    });
+    sample(m, "u", 2,
+           [](const Point& rP) { return std::vector<double>{rP[1] * (1.0 - rP[1]), 0.0}; });
     VortexCriteriaOptions o;
     o.mVelocityField = "u";
     o.mCriteria = vortex_criterion_from_name("all");

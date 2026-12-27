@@ -118,8 +118,8 @@ MortarSurface mortar_surface(const Mesh& rMesh, const std::string& rRegion, cons
                 const std::size_t k = cb.NodesPerCell();
                 nodes.resize(k);
                 for (std::size_t i = 0; i < k; ++i)
-                    nodes[i] = detail::read_int(
-                        cb.Conn(), static_cast<std::size_t>(Global - base) * k + i);
+                    nodes[i] = detail::read_int(cb.Conn(),
+                                                static_cast<std::size_t>(Global - base) * k + i);
                 mortar_add_facet(rMesh, cell_type_from_name(cb.Type()), nodes, Global, out);
                 return;
             }
@@ -345,8 +345,7 @@ MortarInterfaceResult mortar_interface(const Mesh& rSlave, const Mesh& rMaster,
     for (std::size_t m = 0; m < master.mFacets.size(); ++m) {
         Vec3 lo, hi;
         box(master.mFacets[m], max_gap, lo, hi);
-        grid.InsertBox(grid.KeyOf(lo.data()), grid.KeyOf(hi.data()),
-                       static_cast<std::int64_t>(m));
+        grid.InsertBox(grid.KeyOf(lo.data()), grid.KeyOf(hi.data()), static_cast<std::int64_t>(m));
     }
     const detail::QuadratureRule coarse =
         detail::quadrature_triangle(rOptions.mOrder > 0 ? rOptions.mOrder : 2);
@@ -414,8 +413,9 @@ MortarInterfaceResult mortar_interface(const Mesh& rSlave, const Mesh& rMaster,
                         continue;
                     for (std::size_t q = 0; q < rule.mWeights.size(); ++q) {
                         const Vec3 at = detail::vec3_add(
-                            polygon[0], detail::vec3_add(detail::vec3_scale(u, rule.mPoints[q][0]),
-                                                         detail::vec3_scale(v, rule.mPoints[q][1])));
+                            polygon[0],
+                            detail::vec3_add(detail::vec3_scale(u, rule.mPoints[q][0]),
+                                             detail::vec3_scale(v, rule.mPoints[q][1])));
                         MortarPoint point;
                         point.mWeight = rule.mWeights[q] * twice;
                         point.mMaster = static_cast<std::size_t>(id);
@@ -423,11 +423,10 @@ MortarInterfaceResult mortar_interface(const Mesh& rSlave, const Mesh& rMaster,
                             a.mCentre, detail::vec3_add(detail::vec3_scale(e1, at[0]),
                                                         detail::vec3_scale(e2, at[1])));
                         // Along the slave's normal, to the plane of the master.
-                        point.mGap = detail::vec3_dot(detail::vec3_sub(b.mCentre, point.mPos),
-                                                      b.mNormal) /
-                                     facing;
-                        good = good &&
-                               mortar_locate(ring, a.mSize, at, point.mXiSlave.data()) &&
+                        point.mGap =
+                            detail::vec3_dot(detail::vec3_sub(b.mCentre, point.mPos), b.mNormal) /
+                            facing;
+                        good = good && mortar_locate(ring, a.mSize, at, point.mXiSlave.data()) &&
                                mortar_locate(shadow, b.mSize, at, point.mXiMaster.data());
                         reach = std::max(reach, std::abs(point.mGap));
                         area += point.mWeight;
@@ -529,8 +528,8 @@ MortarInterfaceResult mortar_interface(const Mesh& rSlave, const Mesh& rMaster,
             diagonal[row] += local.mM[i * a.mSize + i];
             for (std::size_t j = 0; j < a.mSize; ++j)
                 if (rOptions.mBasis == MortarBasis::Standard || i == j)
-                    m.push_back({row, static_cast<std::size_t>(a.mNodes[j]),
-                                 local.mM[i * a.mSize + j]});
+                    m.push_back(
+                        {row, static_cast<std::size_t>(a.mNodes[j]), local.mM[i * a.mSize + j]});
             for (std::size_t c = 0; c < local.mColumns.size(); ++c)
                 d.push_back({row, static_cast<std::size_t>(local.mColumns[c]), local.mD[c][i]});
         }

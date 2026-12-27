@@ -117,8 +117,8 @@ struct DecOperatorsResult {
  * @throws std::invalid_argument on another cell type (lines and vertices beside
  *         triangles are ignored), no cell, or every cell degenerate.
  */
-MESHIOPLUSPLUS_API DecOperatorsResult
-dec_operators(const Mesh& rMesh, const DecOperatorsOptions& rOptions = {});
+MESHIOPLUSPLUS_API DecOperatorsResult dec_operators(const Mesh& rMesh,
+                                                    const DecOperatorsOptions& rOptions = {});
 
 /// Suffixes of the arrays `helmholtz_hodge` adds, after the field's name.
 inline constexpr const char* kHodgeExactSuffix = ":exact";

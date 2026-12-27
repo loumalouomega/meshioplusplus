@@ -705,9 +705,8 @@ int cmd_data_estimate_error(const std::vector<std::string>& rArgs) {
 
     meshioplusplus::ErrorResult r = meshioplusplus::estimate_error(mesh, opts);
     if (!has_flag(p, "quiet")) {
-        const std::string name = opts.mOutputName.empty()
-                                     ? "error:" + opt_value(p, "method", "zz")
-                                     : opts.mOutputName;
+        const std::string name =
+            opts.mOutputName.empty() ? "error:" + opt_value(p, "method", "zz") : opts.mOutputName;
         std::cout << "wrote cell_data '" << name << "' (" << opt_value(p, "method", "zz") << ")\n";
         std::cout << "  global error:             " << r.mGlobalError << "\n";
         std::cout << "  cells skipped (NaN):      " << r.mNumSkipped << "\n";

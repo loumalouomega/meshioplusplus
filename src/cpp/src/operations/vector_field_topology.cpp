@@ -277,11 +277,11 @@ VftPoint vft_classify(const VftZero& rZero, int Dim, double CenterTolerance, dou
     else if (positive > 0 && negative > 0)
         out.mType = VectorFieldPointType::Saddle;
     else if (positive > 0)
-        out.mType = pair ? VectorFieldPointType::RepellingFocus
-                         : VectorFieldPointType::RepellingNode;
+        out.mType =
+            pair ? VectorFieldPointType::RepellingFocus : VectorFieldPointType::RepellingNode;
     else
-        out.mType = pair ? VectorFieldPointType::AttractingFocus
-                         : VectorFieldPointType::AttractingNode;
+        out.mType =
+            pair ? VectorFieldPointType::AttractingFocus : VectorFieldPointType::AttractingNode;
     if (out.mType != VectorFieldPointType::Saddle)
         return out;
     for (const std::size_t i : order) {
@@ -338,8 +338,9 @@ VectorFieldTopologyResult vector_field_topology(const Mesh& rMesh,
     if (!(rOptions.mTolerance > 0.0) || !(rOptions.mMergeTolerance > 0.0) ||
         !(rOptions.mCenterTolerance >= 0.0) || !(rOptions.mOffset > 0.0) ||
         !(rOptions.mMaxLength > 0.0) || rOptions.mMaxIterations < 1 || rOptions.mMaxSteps < 0)
-        throw std::invalid_argument(prefix + "the tolerances, the offset, the length and the "
-                                             "iterations must be positive");
+        throw std::invalid_argument(prefix +
+                                    "the tolerances, the offset, the length and the "
+                                    "iterations must be positive");
     const int dim = detail::mesh_cell_dimension(rMesh);
     if (dim < 2)
         throw std::invalid_argument(prefix + "the mesh has no 2-D or 3-D cells");
@@ -362,8 +363,8 @@ VectorFieldTopologyResult vector_field_topology(const Mesh& rMesh,
             lo[c] = i == 0 ? xyz[c] : std::min(lo[c], xyz[i * 3 + c]);
             hi[c] = i == 0 ? xyz[c] : std::max(hi[c], xyz[i * 3 + c]);
         }
-        fastest = std::max(fastest,
-                           detail::vec3_norm({vec[i * 3], vec[i * 3 + 1], vec[i * 3 + 2]}));
+        fastest =
+            std::max(fastest, detail::vec3_norm({vec[i * 3], vec[i * 3 + 1], vec[i * 3 + 2]}));
     }
     const double diagonal = detail::vec3_norm({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
     // Rounding noise on a point or a wall where the field is zero would read as
@@ -444,7 +445,8 @@ VectorFieldTopologyResult vector_field_topology(const Mesh& rMesh,
                 std::array<double, 9> own{}, smooth{};
                 for (std::size_t i = 0; i < k; ++i) {
                     const std::size_t u = static_cast<std::size_t>(conn[c * k + i]);
-                    zero.mPos = detail::vec3_add(zero.mPos, detail::vec3_scale(points[i], value[i]));
+                    zero.mPos =
+                        detail::vec3_add(zero.mPos, detail::vec3_scale(points[i], value[i]));
                     for (std::size_t r = 0; r < 3; ++r)
                         for (std::size_t s = 0; s < 3; ++s) {
                             own[r * 3 + s] += vec[u * 3 + r] * slope[i][s];

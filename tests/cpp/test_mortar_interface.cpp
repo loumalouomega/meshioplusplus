@@ -79,8 +79,8 @@ double linear(const Point& rP) {
 TEST(MortarInterface, MismatchedSquaresAreExact) {
     // Quads against triangles over the same square, neither a refinement.
     const Mesh slave = rectangle({{5, 4}}, {{2.0, 1.0}}, {{0.0, 0.0, 0.0}}, "quad");
-    const Mesh master = math_mesh::jiggled(
-        rectangle({{7, 6}}, {{2.0, 1.0}}, {{0.0, 0.0, 0.0}}, "triangle"), 0.03);
+    const Mesh master =
+        math_mesh::jiggled(rectangle({{7, 6}}, {{2.0, 1.0}}, {{0.0, 0.0, 0.0}}, "triangle"), 0.03);
     MortarInterfaceOptions o;
     o.mReturnQuadrature = true;
     const MortarInterfaceResult r = mortar_interface(slave, master, o);
@@ -138,8 +138,8 @@ TEST(MortarInterface, RotatedAnnularFacesOfTwoSolids) {
     const std::vector<double> ones(master.NumPoints(), 1.0);
     for (const double v : multiply(r.mP, ones))
         EXPECT_NEAR(v, 1.0, 1e-13);
-    const std::vector<double> flat = multiply(
-        r.mP, values(master, [](const Point& rP) { return 3.0 * rP[0] - rP[1]; }));
+    const std::vector<double> flat =
+        multiply(r.mP, values(master, [](const Point& rP) { return 3.0 * rP[0] - rP[1]; }));
     const std::vector<double> want =
         values(slave, [](const Point& rP) { return 3.0 * rP[0] - rP[1]; });
     for (std::size_t i = 0; i < want.size(); ++i)

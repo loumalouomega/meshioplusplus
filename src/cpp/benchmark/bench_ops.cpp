@@ -3198,7 +3198,7 @@ int main(int argc, char** argv) {
         });
         // The cube with an array of cells of rotation and strain, its phase off
         // the lattice, so that the zeros fall inside elements.
-        const BenchLazyMesh with_flow([&] {
+        const BenchLazyMesh with_cells_of_flow([&] {
             Mesh m = bench_ops_moved(volume, [](std::size_t, double*) {});
             const std::size_t np = m.NumPoints();
             const double* p = m.Points().As<double>();
@@ -3219,14 +3219,14 @@ int main(int argc, char** argv) {
             o.mVelocityField = "flow";
             o.mCriteria = mio::kVortexVolumeCriteria |
                           static_cast<std::uint32_t>(mio::VortexCriterion::WallShear);
-            auto r = mio::vortex_criteria(with_flow, o);
+            auto r = mio::vortex_criteria(with_cells_of_flow, o);
             of(pD, r.mMesh);
             f64(pD, r.mWallForce[0]);
         });
         row("vector_field_topology", [&](MeshDigest* pD) {
             mio::VectorFieldTopologyOptions o;
             o.mArray = "flow";
-            auto r = mio::vector_field_topology(with_flow, o);
+            auto r = mio::vector_field_topology(with_cells_of_flow, o);
             of(pD, r.mMesh);
             i64(pD, r.mNumSaddles);
             i64(pD, r.mNumSeparatrices);
@@ -3251,7 +3251,7 @@ int main(int argc, char** argv) {
         row("helmholtz_hodge", [&](MeshDigest* pD) {
             mio::HelmholtzHodgeOptions o;
             o.mArray = "flow";
-            auto r = mio::helmholtz_hodge(with_flow, o);
+            auto r = mio::helmholtz_hodge(with_cells_of_flow, o);
             of(pD, r.mMesh);
             f64(pD, r.mEnergyHarmonic);
         });

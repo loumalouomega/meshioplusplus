@@ -165,9 +165,8 @@ TEST(VectorFieldTopology, AbcFlowStagnationPoints) {
 
 TEST(VectorFieldTopology, NoSlipWallsAreNotCriticalPoints) {
     Mesh m = box({{4, 4, 4}}, {{1.0, 1.0, 1.0}}, {{0.0, 0.0, 0.0}}, "tetra");
-    sample(m, "v", 3, [](const Point& rP) {
-        return std::vector<double>{rP[2] * (1.0 - rP[2]), 0.0, 0.0};
-    });
+    sample(m, "v", 3,
+           [](const Point& rP) { return std::vector<double>{rP[2] * (1.0 - rP[2]), 0.0, 0.0}; });
     EXPECT_EQ(run(m).mMesh.NumPoints(), 0u);
 }
 

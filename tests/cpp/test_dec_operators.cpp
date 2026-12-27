@@ -48,8 +48,7 @@ std::vector<Mesh> complexes() {
     std::vector<Mesh> out;
     out.push_back(torus(1.0, 0.4, 24, 12, {{0.0, 0.0, 0.0}}, "triangle"));
     out.push_back(annulus(0.4, 1.0, 20, 4, 2.0 * M_PI, {{0.0, 0.0, 0.0}}, "triangle"));
-    out.push_back(
-        jiggled(box({{4, 4, 4}}, {{1.0, 1.0, 1.0}}, {{0.0, 0.0, 0.0}}, "tetra"), 0.05));
+    out.push_back(jiggled(box({{4, 4, 4}}, {{1.0, 1.0, 1.0}}, {{0.0, 0.0, 0.0}}, "tetra"), 0.05));
     return out;
 }
 
@@ -59,7 +58,8 @@ double worst_product(const MeshOperatorResult& rA, const MeshOperatorResult& rB)
     for (std::size_t r = 0; r < static_cast<std::size_t>(rA.mRows); ++r) {
         std::map<std::int64_t, double> row;
         for (std::int64_t k = rA.mIndptr[r]; k < rA.mIndptr[r + 1]; ++k) {
-            const std::size_t j = static_cast<std::size_t>(rA.mIndices[static_cast<std::size_t>(k)]);
+            const std::size_t j =
+                static_cast<std::size_t>(rA.mIndices[static_cast<std::size_t>(k)]);
             for (std::int64_t l = rB.mIndptr[j]; l < rB.mIndptr[j + 1]; ++l)
                 row[rB.mIndices[static_cast<std::size_t>(l)]] +=
                     rA.mValues[static_cast<std::size_t>(k)] *

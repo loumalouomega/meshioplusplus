@@ -103,10 +103,9 @@ std::vector<std::pair<std::int64_t, std::int64_t>> vtx_wall_facets(
         for (const std::string& name : rRegions) {
             const std::size_t at = rMesh.FindRegion(name, RegionKind::Side);
             if (at == Mesh::npos)
-                throw std::invalid_argument(std::string(kVtxPrefix) + "no side region named '" +
-                                            name + "'" +
-                                            (rMesh.HasRegion(name) ? " (walls are Side regions)"
-                                                                   : ""));
+                throw std::invalid_argument(
+                    std::string(kVtxPrefix) + "no side region named '" + name + "'" +
+                    (rMesh.HasRegion(name) ? " (walls are Side regions)" : ""));
             const auto& region = rMesh.Region(at);
             const std::int64_t* e = region.Entries();
             for (std::size_t i = 0; i < region.NumEntries(); ++i)
@@ -201,8 +200,7 @@ VortexCriteriaResult vortex_criteria(const Mesh& rMesh, const VortexCriteriaOpti
         const std::size_t nc = data_num_components(rMesh.PointData(gopt.mArrayName));
         if (nc != 2 && nc != 3)
             throw std::invalid_argument(prefix + "'" + gopt.mArrayName + "' has " +
-                                        std::to_string(nc) +
-                                        " components; a velocity has 2 or 3");
+                                        std::to_string(nc) + " components; a velocity has 2 or 3");
     }
     if (!rOptions.mOverwrite) {
         const auto check = [&](const char* pName, bool Point) {
@@ -254,8 +252,7 @@ VortexCriteriaResult vortex_criteria(const Mesh& rMesh, const VortexCriteriaOpti
                 NDArray out(DType::Float64, {ncells});
                 double* po = out.As<double>();
                 const double* pg = grad.mBlocks[b].As<double>();
-                const double* pu =
-                    cell_velocity.empty() ? nullptr : cell_velocity[b].As<double>();
+                const double* pu = cell_velocity.empty() ? nullptr : cell_velocity[b].As<double>();
                 parallel_for_bw(ncells, [&](std::size_t c) {
                     const double* g = pg + c * nc * 3;
                     static constexpr double kZero[3] = {0.0, 0.0, 0.0};
@@ -302,10 +299,10 @@ VortexCriteriaResult vortex_criteria(const Mesh& rMesh, const VortexCriteriaOpti
         CellType type = CellType::Custom;
         for (const auto& [cell, local] : facets) {
             if (detail::facet_nodes(rMesh, cell, local, type, nodes)) {
-                const std::size_t k = type == CellType::Polygon
-                                          ? nodes.size()
-                                          : static_cast<std::size_t>(std::max(
-                                                0, detail::cell_corner_count(type)));
+                const std::size_t k =
+                    type == CellType::Polygon
+                        ? nodes.size()
+                        : static_cast<std::size_t>(std::max(0, detail::cell_corner_count(type)));
                 corners_flat.insert(corners_flat.end(), nodes.begin(),
                                     nodes.begin() + static_cast<std::ptrdiff_t>(k));
             }
@@ -321,8 +318,7 @@ VortexCriteriaResult vortex_criteria(const Mesh& rMesh, const VortexCriteriaOpti
         double g[9] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
         for (std::size_t i = 0; i < k; ++i) {
             mid = detail::vec3_add(mid, detail::read_point(points, pdim, ids[i]));
-            const double* row =
-                nodal.mGradient.data() + static_cast<std::size_t>(ids[i]) * nc * 3;
+            const double* row = nodal.mGradient.data() + static_cast<std::size_t>(ids[i]) * nc * 3;
             for (std::size_t j = 0; j < nc * 3; ++j)
                 g[j] += row[j] / static_cast<double>(k);
         }
@@ -359,8 +355,8 @@ VortexCriteriaResult vortex_criteria(const Mesh& rMesh, const VortexCriteriaOpti
         for (std::size_t i = 0; i < 3; ++i)
             for (std::size_t j = 0; j < 3; ++j)
                 tn[i] += rOptions.mDynamicViscosity * (g[i * 3 + j] + g[j * 3 + i]) * normal[j];
-        const Vec3 tau = detail::vec3_sub(
-            tn, detail::vec3_scale(normal, detail::vec3_dot(tn, normal)));
+        const Vec3 tau =
+            detail::vec3_sub(tn, detail::vec3_scale(normal, detail::vec3_dot(tn, normal)));
         facet_area[f] = area;
         for (std::size_t i = 0; i < 3; ++i)
             facet_tau[f * 3 + i] = tau[i];
@@ -418,11 +414,10 @@ VortexCriteriaResult vortex_criteria(const Mesh& rMesh, const VortexCriteriaOpti
         std::fill(sb.As<double>(), sb.As<double>() + ncells * 3, nan);
         std::fill(tb.As<double>(), tb.As<double>() + ncells, nan);
         if (b >= rMesh.NumCellBlocks()) {
-            const std::int64_t* owner =
-                walls.mMesh.CellData(kSideOfName, b).As<std::int64_t>();
+            const std::int64_t* owner = walls.mMesh.CellData(kSideOfName, b).As<std::int64_t>();
             for (std::size_t c = 0; c < ncells; ++c) {
-                const auto at = std::lower_bound(
-                    facets.begin(), facets.end(), std::make_pair(owner[2 * c], owner[2 * c + 1]));
+                const auto at = std::lower_bound(facets.begin(), facets.end(),
+                                                 std::make_pair(owner[2 * c], owner[2 * c + 1]));
                 const double* tau = facet_tau.data() + (at - facets.begin()) * 3;
                 std::copy(tau, tau + 3, sb.As<double>() + c * 3);
                 tb.As<double>()[c] = detail::vec3_norm({tau[0], tau[1], tau[2]});

@@ -58,7 +58,8 @@ SnapshotSource wake_source(const Mesh& rMesh, std::size_t Steps, int* pLive = nu
         source.mTimes.push_back(kDt * static_cast<double>(j));
     source.mVisit = [&rMesh, pLive](std::size_t j, const std::function<void(const Mesh&)>& rUse) {
         Mesh step = jiggled(rMesh, 0.0);
-        sample(step, "u", 2, [&](const Point& rP) { return wake(rP, kDt * static_cast<double>(j)); });
+        sample(step, "u", 2,
+               [&](const Point& rP) { return wake(rP, kDt * static_cast<double>(j)); });
         if (pLive != nullptr)
             ++*pLive;
         rUse(step);
@@ -76,8 +77,7 @@ void check_pod(const Mesh& rMesh, const SequencePodResult& rPod, std::size_t Ste
     const std::size_t k = static_cast<std::size_t>(rPod.mNumModes), n = rMesh.NumPoints();
     std::vector<const double*> modes;
     for (std::size_t i = 0; i < k; ++i)
-        modes.push_back(
-            rPod.mMesh.PointData(kPodModePrefix + std::to_string(i)).As<double>());
+        modes.push_back(rPod.mMesh.PointData(kPodModePrefix + std::to_string(i)).As<double>());
     for (std::size_t i = 0; i < k; ++i)
         for (std::size_t j = 0; j <= i; ++j) {
             double dot = 0.0;
@@ -224,9 +224,8 @@ TEST(SequenceDmd, ModesRebuildTheFieldAndPairsAreAdjacent) {
             std::complex<double> v = 0.0;
             for (std::size_t j = 0; j < k; ++j) {
                 const std::string name = kDmdModePrefix + std::to_string(j);
-                const std::complex<double> phi{
-                    r.mMesh.PointData(name + "_real").As<double>()[p],
-                    r.mMesh.PointData(name + "_imag").As<double>()[p]};
+                const std::complex<double> phi{r.mMesh.PointData(name + "_real").As<double>()[p],
+                                               r.mMesh.PointData(name + "_imag").As<double>()[p]};
                 v += b[j] * phi *
                      std::pow(std::complex<double>{re[j], im[j]}, static_cast<double>(step));
             }

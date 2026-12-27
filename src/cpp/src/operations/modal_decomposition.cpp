@@ -191,9 +191,9 @@ private:
                 }
         }
         if (!std::any_of(mWeights.begin(), mWeights.end(), [](double w) { return w > 0.0; }))
-            throw std::invalid_argument(
-                mPrefix + "the mesh has no cell with a measure to weigh by (pass "
-                          "mass_weighted=false for the Euclidean product)");
+            throw std::invalid_argument(mPrefix +
+                                        "the mesh has no cell with a measure to weigh by (pass "
+                                        "mass_weighted=false for the Euclidean product)");
     }
 
     /// Checks @p rMesh against the first step and copies its values.
@@ -380,8 +380,8 @@ MdBasis md_basis(MdSnapshots& rSnapshots, const MdBasisOptions& rOptions,
                         const std::size_t i = t / nb, j = t % nb;
                         if (b == a && j < i)
                             return;
-                        const double v = md_dot(tile.data() + i * len, right.data() + j * len,
-                                                weight, nc);
+                        const double v =
+                            md_dot(tile.data() + i * len, right.data() + j * len, weight, nc);
                         gram[(a + i) * m + b + j] = v;
                         gram[(b + j) * m + a + i] = v;
                     },
@@ -466,8 +466,7 @@ MdBasis md_basis(MdSnapshots& rSnapshots, const MdBasisOptions& rOptions,
         rSnapshots.Load(a, b, basis.mMean, tile);
         md_project(tile, b - a, q, r, len, weight, nc, small.data() + a * r);
         for (std::size_t j = 0; j < b - a; ++j)
-            basis.mTotalEnergy +=
-                md_dot(tile.data() + j * len, tile.data() + j * len, weight, nc);
+            basis.mTotalEnergy += md_dot(tile.data() + j * len, tile.data() + j * len, weight, nc);
     }
     std::vector<double> right;
     detail::jacobi_svd(small, m, r, basis.mSingular, right);
@@ -715,8 +714,9 @@ SequencePodResult sequence_pod(const SequenceInput& rInput, const SequencePodOpt
 SequenceDmdResult sequence_dmd(const SnapshotSource& rSource, const SequenceDmdOptions& rOptions) {
     const std::string prefix = "meshio++: sequence_dmd: ";
     if (rOptions.mRank < 0 || rOptions.mMaxDirections < 1)
-        throw std::invalid_argument(prefix + "rank must not be negative and max_directions "
-                                             "must be positive");
+        throw std::invalid_argument(prefix +
+                                    "rank must not be negative and max_directions "
+                                    "must be positive");
     if (rOptions.mDelays < 1)
         throw std::invalid_argument(prefix + "delays must be at least 1");
     if (!(rOptions.mTolerance >= 0.0) || !(rOptions.mTolerance < 1.0))
@@ -750,8 +750,8 @@ SequenceDmdResult sequence_dmd(const SnapshotSource& rSource, const SequenceDmdO
     MdSnapshots snapshots(rSource, rOptions.mField, rOptions.mLocation, rOptions.mMassWeighted,
                           rOptions.mMaxSnapshots, prefix.c_str());
     MdBasisOptions bo;
-    bo.mDirections = static_cast<std::size_t>(rOptions.mRank > 0 ? rOptions.mRank
-                                                                 : rOptions.mMaxDirections);
+    bo.mDirections =
+        static_cast<std::size_t>(rOptions.mRank > 0 ? rOptions.mRank : rOptions.mMaxDirections);
     bo.mSubtractMean = rOptions.mSubtractMean;
     bo.mMethod = rOptions.mMethod;
     bo.mOversampling = rOptions.mOversampling;
@@ -888,9 +888,8 @@ SequenceDmdResult sequence_dmd(const SnapshotSource& rSource, const SequenceDmdO
     std::vector<std::size_t> order;
     for (const std::size_t i : active)
         if (i == 0 || owner[i] != owner[i - 1]) {
-            pairs[owner[i]].mAmplitude = pairs[owner[i]].mConjugate
-                                             ? amplitude[i]
-                                             : MdComplex{amplitude[i].real(), 0.0};
+            pairs[owner[i]].mAmplitude =
+                pairs[owner[i]].mConjugate ? amplitude[i] : MdComplex{amplitude[i].real(), 0.0};
             order.push_back(owner[i]);
         }
 

@@ -113,8 +113,8 @@ DecComplex dec_complex(const Mesh& rMesh, const std::string& rOp) {
                 1.0 / (t.mDoubleArea * t.mDoubleArea));
             for (std::size_t i = 0; i < 3; ++i) {
                 cell.mNodes[i] = t.mNodes[i];
-                cell.mGrad[i] = detail::vec3_cross(
-                    normal, detail::vec3_sub(p[(i + 2) % 3], p[(i + 1) % 3]));
+                cell.mGrad[i] =
+                    detail::vec3_cross(normal, detail::vec3_sub(p[(i + 2) % 3], p[(i + 1) % 3]));
             }
             cell.mCot = t.mCot;
             cell.mMeasure = 0.5 * t.mDoubleArea;
@@ -138,8 +138,7 @@ DecComplex dec_complex(const Mesh& rMesh, const std::string& rOp) {
     for (const auto& nodes : out.mAll) {
         for (std::size_t a = 0; a < k; ++a)
             for (std::size_t b = a + 1; b < k; ++b)
-                out.mEdges.push_back(
-                    {std::min(nodes[a], nodes[b]), std::max(nodes[a], nodes[b])});
+                out.mEdges.push_back({std::min(nodes[a], nodes[b]), std::max(nodes[a], nodes[b])});
         if (out.mDim == 2) {
             out.mFaces.push_back({nodes[0], nodes[1], nodes[2]});
             continue;
@@ -243,9 +242,9 @@ DecStars dec_barycentric(const DecComplex& rComplex) {
                         const Vec3 face = detail::vec3_scale(
                             detail::vec3_add(detail::vec3_add(pa, pb), point(cell.mNodes[c])),
                             1.0 / 3.0);
-                        dual += 0.5 * detail::vec3_norm(detail::vec3_cross(
-                                          detail::vec3_sub(face, mid),
-                                          detail::vec3_sub(centre, mid)));
+                        dual +=
+                            0.5 * detail::vec3_norm(detail::vec3_cross(
+                                      detail::vec3_sub(face, mid), detail::vec3_sub(centre, mid)));
                     }
                 }
                 out.mStar[1][rComplex.Edge(cell.mNodes[a], cell.mNodes[b])] += dual / length;
@@ -286,8 +285,7 @@ DecStars dec_circumcentric(const DecComplex& rComplex, const DecStars& rBarycent
     const auto rise = [](const Vec3& rA, const Vec3& rB, const Vec3& rC) {
         const Vec3 u = detail::vec3_sub(rA, rC), v = detail::vec3_sub(rB, rC);
         const double length = detail::vec3_norm(detail::vec3_sub(rB, rA));
-        return 0.5 * length * detail::vec3_dot(u, v) /
-               detail::vec3_norm(detail::vec3_cross(u, v));
+        return 0.5 * length * detail::vec3_dot(u, v) / detail::vec3_norm(detail::vec3_cross(u, v));
     };
     for (const DecCell& cell : rComplex.mCells) {
         for (std::size_t c = 0; c < 3 && d == 2; ++c) {
@@ -306,8 +304,9 @@ DecStars dec_circumcentric(const DecComplex& rComplex, const DecStars& rBarycent
         const Vec3 e2 = detail::vec3_sub(point(cell.mNodes[2]), p0);
         const Vec3 e3 = detail::vec3_sub(point(cell.mNodes[3]), p0);
         const Vec3 sum = detail::vec3_add(
-            detail::vec3_add(detail::vec3_scale(detail::vec3_cross(e2, e3), detail::vec3_dot(e1, e1)),
-                             detail::vec3_scale(detail::vec3_cross(e3, e1), detail::vec3_dot(e2, e2))),
+            detail::vec3_add(
+                detail::vec3_scale(detail::vec3_cross(e2, e3), detail::vec3_dot(e1, e1)),
+                detail::vec3_scale(detail::vec3_cross(e3, e1), detail::vec3_dot(e2, e2))),
             detail::vec3_scale(detail::vec3_cross(e1, e2), detail::vec3_dot(e3, e3)));
         const Vec3 centre =
             detail::vec3_add(p0, detail::vec3_scale(sum, 0.5 / detail::triple_product(e1, e2, e3)));
@@ -321,9 +320,9 @@ DecStars dec_circumcentric(const DecComplex& rComplex, const DecStars& rBarycent
             const double height =
                 detail::vec3_dot(detail::vec3_sub(centre, point(face[0])), inward);
             const Vec3 p[3] = {point(face[0]), point(face[1]), point(face[2])};
-            const double area = 0.5 * detail::vec3_norm(detail::vec3_cross(
-                                          detail::vec3_sub(p[1], p[0]),
-                                          detail::vec3_sub(p[2], p[0])));
+            const double area =
+                0.5 * detail::vec3_norm(detail::vec3_cross(detail::vec3_sub(p[1], p[0]),
+                                                           detail::vec3_sub(p[2], p[0])));
             out.mStar[2][rComplex.Face(face)] += height / area;
             for (std::size_t c = 0; c < 3; ++c) {
                 const std::size_t a = (c + 1) % 3, b = (c + 2) % 3;
@@ -568,8 +567,8 @@ HelmholtzHodgeResult helmholtz_hodge(const Mesh& rMesh, const HelmholtzHodgeOpti
                     wrong_shape();
                 const detail::DoubleView view(values);
                 for (std::size_t c = 0; c < cb.NumCells(); ++c)
-                    cell_values.push_back({view[c * nc], view[c * nc + 1],
-                                           nc == 3 ? view[c * nc + 2] : 0.0});
+                    cell_values.push_back(
+                        {view[c * nc], view[c * nc + 1], nc == 3 ? view[c * nc + 2] : 0.0});
             }
             std::vector<double> weight(ne, 0.0);
             for (const DecCell& cell : complex.mCells)
@@ -704,8 +703,8 @@ HelmholtzHodgeResult helmholtz_hodge(const Mesh& rMesh, const HelmholtzHodgeOpti
         std::size_t at = 0;
         for (const auto cb : rMesh.CellRange()) {
             const std::size_t n = cb.NumCells();
-            NDArray block(DType::Float64, Nc == 1 ? std::vector<std::size_t>{n}
-                                                  : std::vector<std::size_t>{n, Nc});
+            NDArray block(DType::Float64,
+                          Nc == 1 ? std::vector<std::size_t>{n} : std::vector<std::size_t>{n, Nc});
             double* p = block.As<double>();
             if (!cb.IsRagged() && n > 0 && cell_type_from_name(cb.Type()) == type) {
                 std::copy(rValues.data() + at * Nc, rValues.data() + (at + n) * Nc, p);

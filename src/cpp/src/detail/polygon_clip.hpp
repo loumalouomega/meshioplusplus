@@ -48,16 +48,14 @@ namespace meshioplusplus::detail {
 // The ring `pPoly[0, n)` is clipped into `rOut` (cleared first, never aliasing
 // the input), so a caller reuses its buffers across clips.
 inline void clip_ring(const Vec3* pPoly, std::size_t n, const Vec3& rPlanePoint,
-                    const Vec3& rPlaneNormal, std::vector<Vec3>& rOut,
-                    std::vector<Vec3>* pNewPts, double EpsSide = 0.0) {
+                      const Vec3& rPlaneNormal, std::vector<Vec3>& rOut, std::vector<Vec3>* pNewPts,
+                      double EpsSide = 0.0) {
     rOut.clear();
     if (n == 0)
         return;
     const Vec3* rPoly = pPoly;
     std::vector<Vec3>& out = rOut;
-    auto s = [&](const Vec3& p) {
-        return vec3_dot(vec3_sub(p, rPlanePoint), rPlaneNormal);
-    };
+    auto s = [&](const Vec3& p) { return vec3_dot(vec3_sub(p, rPlanePoint), rPlaneNormal); };
     // A vertex within EpsSide of the plane is ON it, and on-plane counts as
     // inside. The 3D clip's capping step classifies with the same tolerance;
     // a vertex that is on the plane up to rounding (a coordinate like 1/3)
@@ -77,8 +75,7 @@ inline void clip_ring(const Vec3* pPoly, std::size_t n, const Vec3& rPlanePoint,
             const Vec3 ip =
                 std::abs(s_in) <= EpsSide
                     ? in_end
-                    : vec3_add(prev, vec3_scale(vec3_sub(cur, prev),
-                                                                s_prev / (s_prev - s_cur)));
+                    : vec3_add(prev, vec3_scale(vec3_sub(cur, prev), s_prev / (s_prev - s_cur)));
             out.push_back(ip);
             if (pNewPts != nullptr)
                 pNewPts->push_back(ip);
