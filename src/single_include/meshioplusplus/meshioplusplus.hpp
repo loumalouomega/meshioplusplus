@@ -337168,9 +337168,9 @@ SequenceDmdResult sequence_dmd(const SnapshotSource& rSource, const SequenceDmdO
     std::vector<std::size_t> active(all_mu.size());
     std::iota(active.begin(), active.end(), std::size_t{0});
     if (rOptions.mSparsity > 0.0 && !active.empty()) {
-        std::vector<bool> keep(pairs.size(), false);
+        std::vector<std::uint8_t> keep(pairs.size(), 0);
         for (const std::size_t i : md_sparse_support(normal, rOptions.mSparsity))
-            keep[owner[i]] = true;
+            keep[owner[i]] = 1;
         active.clear();
         for (std::size_t i = 0; i < all_mu.size(); ++i)
             if (keep[owner[i]])
@@ -338152,7 +338152,7 @@ MortarInterfaceResult mortar_interface(const Mesh& rSlave, const Mesh& rMaster,
     const std::size_t rows = rSlave.NumPoints(), cols = rMaster.NumPoints();
     std::vector<detail::SparseTriplet> d, m;
     std::vector<double> diagonal(rows, 0.0);
-    std::vector<bool> on_surface(rows, false), reached(rows, false);
+    std::vector<std::uint8_t> on_surface(rows, 0), reached(rows, 0);
     for (std::size_t s = 0; s < ns; ++s) {
         const MortarFacet& a = slave.mFacets[s];
         const MortarLocal& local = locals[s];
@@ -338164,10 +338164,10 @@ MortarInterfaceResult mortar_interface(const Mesh& rSlave, const Mesh& rMaster,
         out.mNumPartial += local.mCovered < (1.0 - 1e-6) * a.mArea ? 1 : 0;
         for (std::size_t i = 0; i < a.mSize; ++i) {
             const std::size_t row = static_cast<std::size_t>(a.mNodes[i]);
-            on_surface[row] = true;
+            on_surface[row] = 1;
             if (local.mPoints.empty())
                 continue;
-            reached[row] = true;
+            reached[row] = 1;
             diagonal[row] += local.mM[i * a.mSize + i];
             for (std::size_t j = 0; j < a.mSize; ++j)
                 if (rOptions.mBasis == MortarBasis::Standard || i == j)

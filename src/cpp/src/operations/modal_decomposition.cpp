@@ -876,9 +876,9 @@ SequenceDmdResult sequence_dmd(const SnapshotSource& rSource, const SequenceDmdO
     std::vector<std::size_t> active(all_mu.size());
     std::iota(active.begin(), active.end(), std::size_t{0});
     if (rOptions.mSparsity > 0.0 && !active.empty()) {
-        std::vector<bool> keep(pairs.size(), false);
+        std::vector<std::uint8_t> keep(pairs.size(), 0);
         for (const std::size_t i : md_sparse_support(normal, rOptions.mSparsity))
-            keep[owner[i]] = true;
+            keep[owner[i]] = 1;
         active.clear();
         for (std::size_t i = 0; i < all_mu.size(); ++i)
             if (keep[owner[i]])
