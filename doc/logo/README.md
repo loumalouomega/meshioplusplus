@@ -4,6 +4,22 @@ The current logo is built with **TikZ**: the **Stanford Bunny** mesh, read and r
 
 **Attribution**: the bunny mesh is ["Stanford Bunny -- Digitized!"](https://www.thingiverse.com/thing:88208) by MakerBot, licensed under the [Creative Commons - Attribution](https://creativecommons.org/licenses/by/3.0/) license (committed as `example/data/Bunny.stl`).
 
+## Powered by meshio++ badge
+
+Use this badge in projects that rely on meshio++. Choose the [static SVG](powered-by-meshioplusplus.svg), [high-resolution PNG](powered-by-meshioplusplus.png), or [animated GIF](powered-by-meshioplusplus.gif).
+
+<img src="./powered-by-meshioplusplus.svg" alt="Powered by meshio++" width="240">
+
+Paste this HTML into your GitHub README. For the animated version, change `.svg` to `.gif`.
+
+```html
+<a href="https://github.com/loumalouomega/meshioplusplus">
+  <img src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/logo/powered-by-meshioplusplus.svg" alt="Powered by meshio++" width="240">
+</a>
+```
+
+The badge adapts the bunny credited above and adds tessellated flames. These standalone assets are separate from the main logo build.
+
 ## Regenerate
 
 ```sh
