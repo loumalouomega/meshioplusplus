@@ -18,6 +18,8 @@ mesh = meshioplusplus.read("model.mphbin")
 meshioplusplus.mphbin.write("out.mphbin", mesh)
 ```
 
+To read a binary mesh from a ZIP archive, pass the file-like object returned by `ZipFile.open` to `meshioplusplus.mphbin.read`. The Python reader loads the member into memory. For Mesh versions before 4 it checks the record boundaries and entity indices in blocks. File paths still use the native reader when available.
+
 ## Encoding
 
 - Integers are little-endian int32 and doubles little-endian float64.

@@ -265,7 +265,7 @@ mesh = meshioplusplus.read(
 # mesh.vtk.read() is also possible
 ```
 
-to read a mesh. To write, do
+to read a mesh. For a binary stream such as a [COMSOL mesh](doc/formats/mphbin.md) inside a ZIP archive, pass the open member and specify `file_format="mphbin"`. To write, do
 
 ```python
 import meshioplusplus
