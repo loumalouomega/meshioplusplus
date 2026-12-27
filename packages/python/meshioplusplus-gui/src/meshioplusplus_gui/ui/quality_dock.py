@@ -19,10 +19,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..diagnostics import DiagnosticsReport, diagnose_mesh, preview_stitch_repair
 from ..quality import BUILTIN_PROFILES, QualityReview, review_quality
 from ..render import Scene
 from ..session import Session
+from .diagnose_tab import DiagnoseTab
 
 
 class QualityDiagnosticsDock(QDockWidget):
@@ -36,6 +36,7 @@ class QualityDiagnosticsDock(QDockWidget):
         scene: Optional[Scene] = None,
         on_render: Optional[Callable[[], None]] = None,
         parent: Optional[QWidget] = None,
+        run_command: Optional[Callable] = None,
     ):
         super().__init__("Quality & Diagnostics", parent)
         self.setObjectName("qualityDiagnosticsDock")
@@ -43,12 +44,14 @@ class QualityDiagnosticsDock(QDockWidget):
         self.scene = scene
         self._on_render = on_render
         self.last_review: Optional[QualityReview] = None
-        self.last_diagnostics: Optional[DiagnosticsReport] = None
-        self._preview_mesh = None
 
         tabs = QTabWidget(self)
         tabs.addTab(self._build_quality_tab(), "Quality")
-        tabs.addTab(self._build_diagnostics_tab(), "Diagnostics")
+        self.diagnose_tab = DiagnoseTab(
+            session, scene, on_render, run_command=run_command
+        )
+        self.apply_repair_btn = self.diagnose_tab.apply_btn
+        tabs.addTab(self.diagnose_tab, "Diagnostics")
         self.setWidget(tabs)
 
     # -- Quality tab ----------------------------------------------------------
@@ -197,83 +200,11 @@ class QualityDiagnosticsDock(QDockWidget):
                 self._on_render()
 
     # -- Diagnostics tab ------------------------------------------------------
-    def _build_diagnostics_tab(self) -> QWidget:
-        page = QWidget(self)
-        layout = QVBoxLayout(page)
+    def run_diagnostics(self) -> Optional[dict]:
+        return self.diagnose_tab.run_diagnostics()
 
-        row = QHBoxLayout()
-        self.diag_btn = QPushButton("Diagnose")
-        self.diag_btn.clicked.connect(self.run_diagnostics)
-        self.preview_repair_btn = QPushButton("Preview Stitch Repair")
-        self.preview_repair_btn.clicked.connect(self.preview_repair)
-        self.apply_repair_btn = QPushButton("Apply Repair")
-        self.apply_repair_btn.setEnabled(False)
-        self.apply_repair_btn.clicked.connect(self.apply_repair)
-        row.addWidget(self.diag_btn)
-        row.addWidget(self.preview_repair_btn)
-        row.addWidget(self.apply_repair_btn)
-        layout.addLayout(row)
-
-        self.diag_summary = QLabel("Run Diagnose to inspect topology and defects.")
-        self.diag_summary.setWordWrap(True)
-        layout.addWidget(self.diag_summary)
-
-        self.diag_table = QTableWidget(0, 4)
-        self.diag_table.setHorizontalHeaderLabels(
-            ["Kind", "Severity", "Count", "Message"]
-        )
-        self.diag_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeToContents
-        )
-        self.diag_table.horizontalHeader().setStretchLastSection(True)
-        layout.addWidget(self.diag_table, 1)
-        return page
-
-    def run_diagnostics(self) -> Optional[DiagnosticsReport]:
-        doc = self.session.document()
-        if doc is None:
-            self.diag_summary.setText("No active document.")
-            return None
-        report = diagnose_mesh(doc.mesh)
-        self.last_diagnostics = report
-        self._preview_mesh = None
-        self.apply_repair_btn.setEnabled(False)
-
-        self.diag_summary.setText(
-            f"{doc.name}: {len(report.findings)} finding group(s), "
-            f"{len(report.boundary_loops)} boundary loop(s), "
-            f"area={report.surface_area:.4g}"
-        )
-        self.diag_table.setRowCount(0)
-        for f in report.findings:
-            r = self.diag_table.rowCount()
-            self.diag_table.insertRow(r)
-            self.diag_table.setItem(r, 0, QTableWidgetItem(f.kind))
-            self.diag_table.setItem(r, 1, QTableWidgetItem(f.severity))
-            self.diag_table.setItem(r, 2, QTableWidgetItem(str(f.count)))
-            self.diag_table.setItem(r, 3, QTableWidgetItem(f.message))
-        return report
-
-    def preview_repair(self, tolerance: float = 1e-6) -> Optional[dict]:
-        doc = self.session.document()
-        if doc is None:
-            return None
-        result = preview_stitch_repair(doc.mesh, tolerance=tolerance)
-        self._preview_mesh = result["mesh"]
-        self.apply_repair_btn.setEnabled(self._preview_mesh is not None)
-        self.diag_summary.setText(
-            f"Stitch preview ready: {result['before_loops']} -> "
-            f"{result['after_loops']} boundary loop(s), "
-            f"area {result['before_area']:.4g} -> {result['after_area']:.4g}."
-        )
-        return result
+    def preview_repair(self) -> Optional[list]:
+        return self.diagnose_tab.preview_repair()
 
     def apply_repair(self) -> bool:
-        doc = self.session.document()
-        if doc is None or self._preview_mesh is None:
-            return False
-        self.session._replace(doc, self._preview_mesh)
-        self._preview_mesh = None
-        self.apply_repair_btn.setEnabled(False)
-        self.run_diagnostics()
-        return True
+        return self.diagnose_tab.apply_repair()

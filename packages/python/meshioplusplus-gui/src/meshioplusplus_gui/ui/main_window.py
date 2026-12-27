@@ -400,7 +400,11 @@ class MainWindow(QMainWindow):
         self.clip_dock.hide()
 
         self.quality_dock = QualityDiagnosticsDock(
-            self.session, self.scene, on_render=self._render_canvas, parent=self
+            self.session,
+            self.scene,
+            on_render=self._render_canvas,
+            parent=self,
+            run_command=lambda code, then=None: self.run_command(code, then=then),
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.quality_dock)
         self.quality_dock.hide()

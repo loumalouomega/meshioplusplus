@@ -78,11 +78,13 @@ def test_quality_and_diagnostics_dock(qtbot):
     assert not scene._cell_highlight_actor.GetVisibility()
 
     report = dock.run_diagnostics()
-    assert report is not None
-    preview = dock.preview_repair()
-    assert preview is not None
+    assert report is not None and report["volume"]
+    dock.diagnose_tab.operation.setCurrentText("clean")
+    assert not dock.apply_repair_btn.isEnabled()
+    assert dock.preview_repair() is not None
     assert dock.apply_repair_btn.isEnabled()
     assert dock.apply_repair() is True
+    assert session.log[-1] == "session.apply('clean', return_report=True)"
 
 
 def test_measurement_dock_and_scene_overlays(qtbot, tmp_path):
