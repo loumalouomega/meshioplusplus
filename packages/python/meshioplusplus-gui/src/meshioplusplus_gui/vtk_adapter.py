@@ -25,8 +25,8 @@ from vtkmodules.vtkCommonCore import vtkIdTypeArray, vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkUnstructuredGrid
 
 import meshioplusplus as mio
-from meshioplusplus._skin import _CELL_FACES
 from meshioplusplus._ragged import csr_of
+from meshioplusplus._skin import _CELL_FACES
 from meshioplusplus._vtk_common import meshio_to_vtk_order, meshio_to_vtk_type
 
 _ID = (

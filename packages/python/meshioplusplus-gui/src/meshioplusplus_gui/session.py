@@ -30,7 +30,6 @@ import numpy as np
 
 import meshioplusplus as mio
 
-from .native_log import capture_warnings
 from .commands_acceptance import AcceptanceCommands
 from .commands_assembly import AssemblyCommands
 from .commands_blocks import BlockCommands
@@ -45,6 +44,7 @@ from .commands_sheet import SheetCommands
 from .commands_sizes import SizeCommands
 from .commands_sketch import SketchCommands
 from .commands_solver import SolverCommands
+from .native_log import capture_warnings
 
 #: Header written at the top of a saved macro, so it also runs as a script.
 _MACRO_HEADER = (

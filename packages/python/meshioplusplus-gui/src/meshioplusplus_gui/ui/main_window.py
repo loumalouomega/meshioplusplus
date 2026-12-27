@@ -275,9 +275,9 @@ class MainWindow(QMainWindow):
         from .project_recovery_dock import ProjectRecoveryDock
         from .quality_dock import QualityDiagnosticsDock
         from .recovery_dock import RecoveryDock
+        from .report_dock import ReportDock
         from .restart_dock import RestartDock
         from .review_dock import ReviewDock
-        from .report_dock import ReportDock
         from .run_monitor_dock import RunMonitorDock
         from .section_dock import SectionDock
         from .selection_dock import SelectionSetsDock

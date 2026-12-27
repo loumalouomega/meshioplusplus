@@ -4,12 +4,12 @@ import json
 
 import numpy as np
 import pytest
-
-import meshioplusplus as mio
 from meshioplusplus_gui import native_log
 from meshioplusplus_gui.operations import op_spec, pipeline_document
 from meshioplusplus_gui.report_rows import report_rows, write_report
 from meshioplusplus_gui.session import Session
+
+import meshioplusplus as mio
 
 
 def _box():
@@ -74,10 +74,9 @@ def test_report_request_is_logged_and_exports_to_a_pipeline():
 def test_dialog_and_report_dock(tmp_path):
     pytest.importorskip("PySide6")
     pytest.importorskip("vtk")
-    from PySide6.QtWidgets import QApplication
-
     from meshioplusplus_gui.ui.main_window import MainWindow
     from meshioplusplus_gui.ui.op_dialog import OperationDialog
+    from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication([])
     dialog = OperationDialog(initial="clean")
