@@ -47,6 +47,11 @@ def section(layout, title, *, toggle=None):
 # Each entry shares its action with command search and quick access.
 TOOLS = {
     "Geometry": {
+        "holes": (
+            "probe",
+            "recognise_button",
+            "Find the drilled holes and their patterns",
+        ),
         "drawing sheet": (
             "frame",
             "start_button",

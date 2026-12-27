@@ -1093,6 +1093,17 @@ class Session(
         self._replace(doc, mesh, label=tool, operation="cad_feature", params=feature)
         return doc
 
+    def recognise_holes(self, tolerance=0.0, document=None) -> dict:
+        """The drilled holes and patterns of a document, as the report of
+        :func:`meshioplusplus.recognize_holes`; a mesh not yet fitted is
+        segmented and fitted first. The document does not change."""
+        from . import hole_patterns
+
+        doc = self._require(document)
+        _, report = self._run(hole_patterns.recognise, doc.mesh, tolerance)
+        self.last_result = report
+        return report
+
     def recover_hole_pattern(
         self, pattern=None, *, model=None, tolerance=0.0, document=None, name=None
     ):

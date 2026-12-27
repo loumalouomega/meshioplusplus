@@ -312,3 +312,71 @@ def recognise(mesh, tolerance=0.0):
         mesh = mio.fit_primitives(mesh)
     _, report = mio.recognize_holes(mesh, tolerance=tolerance, return_report=True)
     return mesh, report
+
+
+def hole_rows(report):
+    """``(number, kind, diameter, depth, axis, pattern, reason)`` per hole."""
+    rows = []
+    for i, hole in enumerate(report["holes"]):
+        pattern = hole["pattern"]
+        rows.append(
+            (
+                i + 1,
+                hole["kind"],
+                hole["diameter"],
+                hole["depth"],
+                ", ".join(f"{v:.3g}" for v in (np.round(hole["axis"], 9) + 0.0)),
+                "" if pattern is None or pattern < 0 else pattern + 1,
+                hole["reason"],
+            )
+        )
+    return rows
+
+
+def pattern_rows(report):
+    """``(number, model, holes, diameter, spacing)`` per recognised pattern."""
+    rows = []
+    for i, p in enumerate(report["patterns"]):
+        spacing = []
+        if p["grid"]:
+            grid = p["grid"]
+            spacing.append(
+                "grid {} x {}, pitch {:.5g} x {:.5g}".format(
+                    *grid["count"], *grid["pitch"]
+                )
+            )
+        if p["circle"]:
+            circle = p["circle"]
+            spacing.append(
+                f"{circle['count']} on a circle of radius {circle['radius']:.5g}"
+            )
+        rows.append(
+            (i + 1, p["model"], len(p["members"]), p["diameter"], "; ".join(spacing))
+        )
+    return rows
+
+
+def outline(report, members, segments=32):
+    """``(points, segments)`` drawing the holes ``members``: a rim circle at
+    each end and the axis between them."""
+    points, lines = [], []
+    angle = 2 * np.pi * np.arange(segments) / segments
+    for i in members:
+        hole = report["holes"][i]
+        axis = np.asarray(hole["axis"], float)
+        axis = axis / np.linalg.norm(axis)
+        side = np.cross(axis, np.eye(3)[int(np.argmin(np.abs(axis)))])
+        side /= np.linalg.norm(side)
+        other = np.cross(axis, side)
+        ring = (hole["diameter"] / 2) * (
+            np.outer(np.cos(angle), side) + np.outer(np.sin(angle), other)
+        )
+        start = np.asarray(hole["centre"], float)
+        end = start + hole["depth"] * axis
+        for centre in (start, end):
+            first = len(points)
+            points.extend(centre + ring)
+            lines += [(first + k, first + (k + 1) % segments) for k in range(segments)]
+        points.extend((start, end))
+        lines.append((len(points) - 2, len(points) - 1))
+    return np.array(points).reshape(-1, 3), np.array(lines).reshape(-1, 2)

@@ -248,6 +248,7 @@ class MainWindow(QMainWindow):
         from .feature_dock import FeatureDock
         from .field_dock import FieldDock
         from .gallery_dock import GalleryDock
+        from .holes_dock import HolesDock
         from .idealisation_dock import IdealisationDock
         from .job_graph_dock import JobGraphDock
         from .layer_check_dock import LayerCheckDock
@@ -629,6 +630,12 @@ class MainWindow(QMainWindow):
         self.report_dock.hide()
         self.report_dock.visibilityChanged.connect(
             lambda v: v and self.report_dock.refresh()
+        )
+        self.holes_dock = HolesDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.holes_dock)
+        self.holes_dock.hide()
+        self.holes_dock.visibilityChanged.connect(
+            lambda v: v and self.holes_dock.refresh()
         )
         self.review_dock = ReviewDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.review_dock)
@@ -1435,6 +1442,7 @@ class MainWindow(QMainWindow):
             ("material curve", self.curve_dock),
             ("surface preparation", self.idealisation_dock),
             ("review", self.review_dock),
+            ("holes", self.holes_dock),
             ("report", self.report_dock),
             ("large model view", self.large_model_view_dock),
             ("vortex views", self.flow_view_dock),
