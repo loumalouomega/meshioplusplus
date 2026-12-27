@@ -52,64 +52,58 @@ namespace {
 
 constexpr const char* kSdfPrefix = "meshio++: sdf: ";
 
-// The query points a mesh contributes, as a flat Float64 (n, 3) array: its own
-// points, or its cell centroids.
-std::vector<detail::Vec3> sdfop_query_points(const Mesh& rMesh, SdfLocation Location) {
-    std::vector<detail::Vec3> out;
+// The centres of `Count` cells of a block from `Begin` on: the corner average,
+// accumulated in connectivity order so the numpy twin can reproduce it without a
+// summation-order argument.
+void sdfop_centres(const Mesh& rMesh, const Mesh::CellView& rBlock, std::size_t Begin,
+                   std::size_t Count, detail::Vec3* pOut) {
     const std::size_t dim = rMesh.PointDim();
-    if (Location == SdfLocation::Corner) {
-        const std::size_t n = rMesh.NumPoints();
-        out.resize(n);
-        const NDArray& points = rMesh.Points();
-        parallel_for_bw(n, [&](std::size_t p) {
-            out[p] = detail::read_point(points, dim, static_cast<std::int64_t>(p));
-        });
-        return out;
-    }
-
-    // Cell centres: the corner average, accumulated in connectivity order so the
-    // numpy twin can reproduce it without a summation-order argument.
     const NDArray& points = rMesh.Points();
-    for (const auto cb : rMesh.CellRange()) {
-        const std::size_t ncells = cb.NumCells();
-        const std::size_t base = out.size();
-        out.resize(base + ncells);
-        if (cb.IsRagged()) {
-            for (std::size_t c = 0; c < ncells; ++c) {
-                detail::Vec3 sum{0.0, 0.0, 0.0};
-                std::size_t count = 0;
-                if (cb.IsPolyhedron()) {
-                    for (std::size_t f = 0; f < cb.NumFaces(c); ++f) {
-                        const auto face = cb.Face(c, f);
-                        for (std::size_t i = 0; i < face.second; ++i) {
-                            sum = detail::vec3_add(sum,
-                                                   detail::read_point(points, dim, face.first[i]));
-                            ++count;
-                        }
-                    }
-                } else {
-                    const std::size_t n = cb.RowSize(c);
-                    const std::int64_t* row = cb.Row(c);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        sum = detail::vec3_add(sum, detail::read_point(points, dim, row[i]));
+    if (rBlock.IsRagged()) {
+        for (std::size_t at = 0; at < Count; ++at) {
+            const std::size_t c = Begin + at;
+            detail::Vec3 sum{0.0, 0.0, 0.0};
+            std::size_t count = 0;
+            if (rBlock.IsPolyhedron()) {
+                for (std::size_t f = 0; f < rBlock.NumFaces(c); ++f) {
+                    const auto face = rBlock.Face(c, f);
+                    for (std::size_t i = 0; i < face.second; ++i) {
+                        sum = detail::vec3_add(sum, detail::read_point(points, dim, face.first[i]));
                         ++count;
                     }
                 }
-                out[base + c] =
-                    count == 0 ? sum : detail::vec3_scale(sum, 1.0 / static_cast<double>(count));
+            } else {
+                const std::size_t n = rBlock.RowSize(c);
+                const std::int64_t* row = rBlock.Row(c);
+                for (std::size_t i = 0; i < n; ++i) {
+                    sum = detail::vec3_add(sum, detail::read_point(points, dim, row[i]));
+                    ++count;
+                }
             }
-            continue;
+            pOut[at] = count == 0 ? sum : detail::vec3_scale(sum, 1.0 / static_cast<double>(count));
         }
-        const NDArray& conn = cb.Conn();
-        const std::size_t npc = cb.NodesPerCell();
-        const double inv = npc == 0 ? 0.0 : 1.0 / static_cast<double>(npc);
-        parallel_for_bw(ncells, [&](std::size_t c) {
-            detail::Vec3 sum{0.0, 0.0, 0.0};
-            for (std::size_t i = 0; i < npc; ++i)
-                sum = detail::vec3_add(
-                    sum, detail::read_point(points, dim, detail::read_int(conn, c * npc + i)));
-            out[base + c] = detail::vec3_scale(sum, inv);
-        });
+        return;
+    }
+    const NDArray& conn = rBlock.Conn();
+    const std::size_t npc = rBlock.NodesPerCell();
+    const double inv = npc == 0 ? 0.0 : 1.0 / static_cast<double>(npc);
+    parallel_for_bw(Count, [&](std::size_t at) {
+        detail::Vec3 sum{0.0, 0.0, 0.0};
+        for (std::size_t i = 0; i < npc; ++i)
+            sum = detail::vec3_add(
+                sum,
+                detail::read_point(points, dim, detail::read_int(conn, (Begin + at) * npc + i)));
+        pOut[at] = detail::vec3_scale(sum, inv);
+    });
+}
+
+// Every cell's centre, block-major.
+std::vector<detail::Vec3> sdfop_all_centres(const Mesh& rMesh) {
+    std::vector<detail::Vec3> out;
+    for (const auto cb : rMesh.CellRange()) {
+        const std::size_t base = out.size();
+        out.resize(base + cb.NumCells());
+        sdfop_centres(rMesh, cb, 0, cb.NumCells(), out.data() + base);
     }
     return out;
 }
@@ -337,14 +331,30 @@ SurfaceDistanceResult sdfop_distance_inplace(Mesh&& rQueryMesh, const Mesh& rSur
         pc = closest.As<std::int64_t>();
     }
 
+    // A chunk of query points at a time, so the scratch does not grow with n.
     constexpr std::size_t chunk_size = 4096;
+    std::vector<detail::Vec3> q_chunk(std::min(n, chunk_size));
+    std::vector<detail::DistanceHit> h_chunk(std::min(n, chunk_size));
+    const auto store = [&](std::size_t Base, std::size_t Len) {
+        detail::query_distances_range(query, q_chunk.data(), Len, rOptions, h_chunk.data());
+        for (std::size_t p = 0; p < Len; ++p) {
+            const detail::DistanceHit& h = h_chunk[p];
+            pd[Base + p] = h.mSignedDistance;
+            if (pb) {
+                pb[Base + p] = h.mInBand ? 1 : 0;
+                result.mNumBanded += h.mInBand ? 0 : 1;
+            }
+            if (pi)
+                pi[Base + p] = h.mSignedDistance < 0.0 ? 1 : 0;
+            if (pc)
+                pc[Base + p] = h.mSourceCell;
+        }
+    };
     if (rOptions.mLocation == SdfLocation::Corner) {
         const NDArray& points = result.mMesh.Points();
         const detail::DoubleView points_v(points);
         const std::size_t dim = result.mMesh.PointDim();
         const std::size_t kd = dim < 3 ? dim : 3;
-        std::vector<detail::Vec3> q_chunk(std::min(n, chunk_size));
-        std::vector<detail::DistanceHit> h_chunk(std::min(n, chunk_size));
         for (std::size_t base = 0; base < n; base += chunk_size) {
             const std::size_t len = std::min(chunk_size, n - base);
             for (std::size_t p = 0; p < len; ++p) {
@@ -354,41 +364,17 @@ SurfaceDistanceResult sdfop_distance_inplace(Mesh&& rQueryMesh, const Mesh& rSur
                     pt[d] = points_v[off + d];
                 q_chunk[p] = pt;
             }
-            detail::query_distances_range(query, q_chunk.data(), len, rOptions, h_chunk.data());
-            for (std::size_t p = 0; p < len; ++p) {
-                const detail::DistanceHit& h = h_chunk[p];
-                pd[base + p] = h.mSignedDistance;
-                if (pb) {
-                    pb[base + p] = h.mInBand ? 1 : 0;
-                    result.mNumBanded += h.mInBand ? 0 : 1;
-                }
-                if (pi)
-                    pi[base + p] = h.mSignedDistance < 0.0 ? 1 : 0;
-                if (pc)
-                    pc[base + p] = h.mSourceCell;
-            }
+            store(base, len);
         }
     } else {
-        const std::vector<detail::Vec3> queries =
-            sdfop_query_points(result.mMesh, rOptions.mLocation);
-        std::vector<detail::DistanceHit> h_chunk(std::min(n, chunk_size));
-        for (std::size_t base = 0; base < n; base += chunk_size) {
-            const std::size_t len = std::min(chunk_size, n - base);
-            detail::query_distances_range(query, queries.data() + base, len, rOptions,
-                                          h_chunk.data());
-            for (std::size_t p = 0; p < len; ++p) {
-                const detail::DistanceHit& h = h_chunk[p];
-                pd[base + p] = h.mSignedDistance;
-                if (pb) {
-                    pb[base + p] = h.mInBand ? 1 : 0;
-                    result.mNumBanded += h.mInBand ? 0 : 1;
-                }
-                if (pi)
-                    pi[base + p] = h.mSignedDistance < 0.0 ? 1 : 0;
-                if (pc)
-                    pc[base + p] = h.mSourceCell;
+        std::size_t base = 0;
+        for (const auto cb : result.mMesh.CellRange())
+            for (std::size_t begin = 0; begin < cb.NumCells(); begin += chunk_size) {
+                const std::size_t len = std::min(chunk_size, cb.NumCells() - begin);
+                sdfop_centres(result.mMesh, cb, begin, len, q_chunk.data());
+                store(base, len);
+                base += len;
             }
-        }
     }
 
     if (rOptions.mLocation == SdfLocation::Corner) {
@@ -501,7 +487,7 @@ SdfResult compute_sdf(const Mesh& rSurface, const SdfOptions& rOptions) {
             // is the point: a selection carried over from the previous pass would
             // name cells of a mesh that no longer exists, since these are global
             // block-major indices into whatever `refine` last returned.
-            const std::vector<detail::Vec3> centres = sdfop_query_points(mesh, SdfLocation::Center);
+            const std::vector<detail::Vec3> centres = sdfop_all_centres(mesh);
             const std::vector<double> diag = sdfop_cell_diagonals(mesh);
             const std::vector<detail::DistanceHit> hits =
                 detail::query_distances(query, centres, sel_opts);

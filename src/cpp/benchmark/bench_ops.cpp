@@ -79,6 +79,7 @@
 #include "meshioplusplus/registry.hpp"
 #include "meshioplusplus/write_options.hpp"
 #include "meshioplusplus/formats/ansys_rst.hpp"
+#include "meshioplusplus/formats/ensight.hpp"
 #include "meshioplusplus/formats/gltf.hpp"
 #include "meshioplusplus/formats/gmsh.hpp"
 #include "meshioplusplus/formats/lsdyna_d3plot.hpp"
@@ -563,6 +564,76 @@ Mesh bench_ops_torn(const Mesh& rSurface, bool Apart) {
         }
     }
     return bench_ops_flat_mesh(Apart ? own : pts, "triangle", conn, 3);
+}
+
+/// A closed plate with `N x N` pyramids on its top: hundreds of creases and a
+/// corner at every apex and foot, as a scan of a machined part has.
+Mesh bench_ops_creased_skin(std::int64_t N) {
+    const double h = 1.0 / static_cast<double>(N);
+    std::vector<double> pts;
+    std::vector<std::int64_t> tris;
+    const auto point = [&](double X, double Y, double Z) {
+        pts.insert(pts.end(), {X, Y, Z});
+        return static_cast<std::int64_t>(pts.size() / 3) - 1;
+    };
+    const auto quad = [&](std::int64_t A, std::int64_t B, std::int64_t C, std::int64_t D) {
+        tris.insert(tris.end(), {A, B, C, A, C, D});
+    };
+    const std::int64_t side = N + 1;
+    for (int level = 0; level < 2; ++level)
+        for (std::int64_t j = 0; j < side; ++j)
+            for (std::int64_t i = 0; i < side; ++i)
+                point(static_cast<double>(i) * h, static_cast<double>(j) * h, 0.25 * level);
+    const auto id = [&](std::int64_t I, std::int64_t J, std::int64_t Level) {
+        return Level * side * side + J * side + I;
+    };
+    for (std::int64_t j = 0; j < N; ++j)
+        for (std::int64_t i = 0; i < N; ++i) {
+            quad(id(i, j, 0), id(i, j + 1, 0), id(i + 1, j + 1, 0), id(i + 1, j, 0));
+            const std::int64_t top = point((static_cast<double>(i) + 0.5) * h,
+                                           (static_cast<double>(j) + 0.5) * h, 0.25 + 0.5 * h);
+            const std::int64_t ring[4] = {id(i, j, 1), id(i + 1, j, 1), id(i + 1, j + 1, 1),
+                                          id(i, j + 1, 1)};
+            for (int k = 0; k < 4; ++k)
+                tris.insert(tris.end(), {ring[k], ring[(k + 1) % 4], top});
+        }
+    for (std::int64_t i = 0; i < N; ++i) {
+        quad(id(i, 0, 0), id(i + 1, 0, 0), id(i + 1, 0, 1), id(i, 0, 1));
+        quad(id(i + 1, N, 0), id(i, N, 0), id(i, N, 1), id(i + 1, N, 1));
+        quad(id(0, i + 1, 0), id(0, i, 0), id(0, i, 1), id(0, i + 1, 1));
+        quad(id(N, i, 0), id(N, i + 1, 0), id(N, i + 1, 1), id(N, i, 1));
+    }
+    return bench_ops_flat_mesh(pts, "triangle", tris, 3);
+}
+
+/// `N` cubed boxes turned off the lattice axes, each by its own angles: where an
+/// edge runs skew to the lattice, chain nodes are left apart by a notch that
+/// `octree_mesh` fills.
+Mesh bench_ops_skew_boxes(std::int64_t N) {
+    static constexpr int kQuads[6][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4},
+                                         {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}};
+    std::vector<double> pts;
+    std::vector<std::int64_t> tris;
+    for (std::int64_t b = 0; b < N * N * N; ++b) {
+        const double u = 0.6121 + 0.05 * static_cast<double>(b % 7),
+                     v = 0.7236 + 0.03 * static_cast<double>(b % 5);
+        const double cu = std::cos(u), su = std::sin(u), cv = std::cos(v), sv = std::sin(v);
+        const auto first = static_cast<std::int64_t>(pts.size() / 3);
+        for (int c = 0; c < 8; ++c) {
+            const double x = (c & 1) ? 0.33 : -0.33, y = (c & 2) ? 0.24 : -0.24,
+                         z = (c & 4) ? 0.17 : -0.17;
+            const double yr = cv * y - sv * z, zr = sv * y + cv * z;
+            const double at[3] = {cu * x - su * yr, su * x + cu * yr, zr};
+            const std::int64_t cell[3] = {b % N, (b / N) % N, b / (N * N)};
+            for (int k = 0; k < 3; ++k)
+                pts.push_back((static_cast<double>(cell[k]) + 0.5 + at[k]) /
+                              static_cast<double>(N));
+        }
+        for (const auto& q : kQuads)
+            for (const int k : {0, 1, 2, 0, 2, 3})
+                tris.push_back(first + q[k]);
+    }
+    return bench_ops_flat_mesh(pts, "triangle", tris, 3);
 }
 
 /// @p rMesh, its first two nodes swapped in every other tetrahedron.
@@ -1197,8 +1268,9 @@ int main(int argc, char** argv) {
                                   const Mesh& rSource) {
             if (!wanted(pOp))
                 return;
+            // Per row: the gates run several rows at once.
             const std::filesystem::path dir = std::filesystem::temp_directory_path() /
-                                              (std::string("meshioplusplus_bench_read_") + pFormat);
+                                              (std::string("meshioplusplus_bench_") + pOp);
             std::filesystem::create_directories(dir);
             const std::string path = (dir / (std::string("mesh") + pExt)).string();
             try {
@@ -1213,6 +1285,19 @@ int main(int argc, char** argv) {
         };
         read_row("read_ragged_ensight", "ensight", ".case", ragged);
         read_row("read_ragged_tecplot", "tecplot", ".dat", ragged);
+        // The ASCII readers that parse their numbers in parallel (roadmap 5.38).
+        read_row("read_tecplot", "tecplot", ".dat", with_field);
+        if (wanted("read_ensight_ascii")) {
+            const std::filesystem::path dir =
+                std::filesystem::temp_directory_path() / "meshioplusplus_bench_read_ensight_ascii";
+            std::filesystem::create_directories(dir);
+            const std::string path = (dir / "mesh.case").string();
+            mio::write_ensight(path, with_field, /*binary=*/false);
+            row("read_ensight_ascii", [&](MeshDigest* pD) {
+                of(pD, mio::registry_read(path, "ensight", mio::ReadOptions{}));
+            });
+            std::filesystem::remove_all(dir);
+        }
         // The registry's STL writer is ASCII, so this times the ASCII reader
         // over a triangle surface (roadmap §3.1.1.1).
         read_row("read_stl", "stl", ".stl", surface);
@@ -1873,6 +1958,20 @@ int main(int argc, char** argv) {
             o.mMinSize = octree_step;
             o.mMaxSize = 8.0 * octree_step;
             of(pD, mio::octree_mesh(surface, o).mMesh);
+        });
+        // The repair passes the cube exercises none of (roadmap 5.49): a skin
+        // of hundreds of creases, and one whose chains leave notches to fill.
+        row("octree_mesh_tet_creased", [&](MeshDigest* pD) {
+            mio::OctreeMeshOptions o;
+            o.mMinSize = 0.5 * octree_step;
+            o.mMaxSize = 8.0 * octree_step;
+            of(pD, mio::octree_mesh(bench_ops_creased_skin(n / 2), o).mMesh);
+        });
+        row("octree_mesh_tet_gaps", [&](MeshDigest* pD) {
+            mio::OctreeMeshOptions o;
+            o.mMinSize = 0.5 * octree_step;
+            o.mMaxSize = 4.0 * octree_step;
+            of(pD, mio::octree_mesh(bench_ops_skew_boxes(2), o).mMesh);
         });
         // adapt_volume on those tetrahedra (a loose gradation, so it coarsens).
         const BenchLazyMesh octree_tets([&] {

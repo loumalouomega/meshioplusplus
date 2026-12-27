@@ -32,6 +32,7 @@
 #include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 #include "quad_recombine.hpp"
+#include "flat_rows.hpp"
 #include "weighted_matching.hpp"
 #include "geometry_utils.hpp"
 
@@ -108,7 +109,7 @@ using QrEdge = MatchingEdge;
 /// lifted onto it (all-quad, roadmap 6.8). A side without a midpoint leaves
 /// the quad as it is.
 bool qr_splits_well(const double* pX, const std::array<std::int64_t, 4>& rQ,
-                    const std::map<std::pair<std::int64_t, std::int64_t>, std::int64_t>& rMid,
+                    const ArenaMap<std::pair<std::int64_t, std::int64_t>, std::int64_t>& rMid,
                     double MinQuality) {
     std::array<Vec3, 4> mid{};
     Vec3 centre{0.0, 0.0, 0.0};
@@ -137,8 +138,7 @@ constexpr int kQrBandRings = 4;
 
 // The matching of the induced subgraph on `rIds` (ascending local ids),
 // written into `rMate`; edges leaving it are ignored.
-void qr_match_subset(const std::vector<std::int64_t>& rIds,
-                     const std::vector<std::vector<std::size_t>>& rIncident,
+void qr_match_subset(const std::vector<std::int64_t>& rIds, const FlatRows<std::size_t>& rIncident,
                      const std::vector<QrEdge>& rEdges, std::vector<std::int64_t>& rMate) {
     std::unordered_map<std::int64_t, std::int64_t> sub;
     for (std::size_t i = 0; i < rIds.size(); ++i)
@@ -169,11 +169,13 @@ void qr_match_subset(const std::vector<std::int64_t>& rIds,
 std::vector<std::int64_t> qr_patched_matching(std::int64_t N, const std::vector<QrEdge>& rEdges) {
     if (N <= kQrPatch)
         return max_weight_matching(N, rEdges, true);
-    std::vector<std::vector<std::size_t>> incident(static_cast<std::size_t>(N));
-    for (std::size_t k = 0; k < rEdges.size(); ++k) {
-        incident[static_cast<std::size_t>(rEdges[k].mA)].push_back(k);
-        incident[static_cast<std::size_t>(rEdges[k].mB)].push_back(k);
-    }
+    FlatRows<std::size_t> incident;
+    incident.Build(static_cast<std::size_t>(N), [&](const auto& rPut) {
+        for (std::size_t k = 0; k < rEdges.size(); ++k) {
+            rPut(static_cast<std::size_t>(rEdges[k].mA), k);
+            rPut(static_cast<std::size_t>(rEdges[k].mB), k);
+        }
+    });
     const auto other = [&](std::size_t K, std::int64_t V) {
         return rEdges[K].mA == V ? rEdges[K].mB : rEdges[K].mA;
     };
@@ -238,11 +240,12 @@ QuadRecombineResult quad_recombine(
     const std::vector<std::array<std::int64_t, 3>>& rTris, const std::vector<std::int64_t>& rGroup,
     const double* pX, double MinQuality, QuadPairing Pairing,
     const std::vector<std::array<std::int64_t, 3>>* pSideCurve,
-    const std::set<std::pair<std::int64_t, std::int64_t>>* pFixed,
-    const std::map<std::pair<std::int64_t, std::int64_t>, std::int64_t>* pMidpoint) {
+    const ArenaSet<std::pair<std::int64_t, std::int64_t>>* pFixed,
+    const ArenaMap<std::pair<std::int64_t, std::int64_t>, std::int64_t>* pMidpoint) {
     QuadRecombineResult out;
     // Each directed edge's triangle; an interior edge has both directions.
-    std::map<std::pair<std::int64_t, std::int64_t>, std::size_t> of_edge;
+    ScopedArena arena;
+    ArenaMap<std::pair<std::int64_t, std::int64_t>, std::size_t> of_edge(arena);
     for (std::size_t t = 0; t < rTris.size(); ++t)
         for (std::size_t k = 0; k < 3; ++k)
             of_edge.emplace(std::make_pair(rTris[t][k], rTris[t][(k + 1) % 3]), t);
@@ -327,7 +330,7 @@ QuadRecombineResult quad_recombine(
             local[t] = static_cast<std::int64_t>(r_t.size());
             r_t.push_back(t);
         }
-        std::set<std::pair<std::size_t, std::size_t>> seen;
+        ArenaSet<std::pair<std::size_t, std::size_t>> seen(arena);
         for (std::size_t i = 0; i < cand.size(); ++i)
             if (seen.emplace(cand[i].mT1, cand[i].mT2).second)
                 cands_of[group_index.at(rGroup[cand[i].mT1])].push_back(i);

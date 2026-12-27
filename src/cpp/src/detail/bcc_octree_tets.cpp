@@ -47,13 +47,18 @@ std::uint64_t bcco_key(const BccoPoint& rP) {
     return linoct_key(rP[0], rP[1], rP[2]);
 }
 
-// One tetrahedron before numbering: its vertices' doubled coordinates and the
-// types of its non-corner vertices.
+// One tetrahedron before numbering: its vertices' keys, the types of all four
+// (two bits each) and its shape. The leaves' tetrahedra are held all at once, so
+// a record is 40 bytes rather than the 112 of the coordinates themselves.
 struct BccoTet {
-    BccoPoint mV[4];
-    BccVertexType mType[4];
-    std::uint8_t mShape = 0;
-    std::int64_t mLeaf = 0;
+    std::array<std::uint64_t, 4> mKey;
+    std::uint32_t mLeaf;
+    std::uint8_t mTypes;
+    std::uint8_t mShape;
+
+    std::uint8_t Type(std::size_t K) const {
+        return static_cast<std::uint8_t>((mTypes >> (2 * K)) & 3);
+    }
 };
 
 // The exact orientation of four integer points: the sign of
@@ -81,23 +86,17 @@ int bcco_orientation(const BccoPoint* pV) {
 void bcco_emit(std::vector<BccoTet>& rOut, const BccoPoint& rP0, BccVertexType T0,
                const BccoPoint& rP1, BccVertexType T1, const BccoPoint& rA, const BccoPoint& rB,
                std::uint8_t Shape) {
-    BccoTet t;
-    t.mV[0] = rP0;
-    t.mV[1] = rP1;
-    t.mV[2] = rA;
-    t.mV[3] = rB;
-    t.mType[0] = T0;
-    t.mType[1] = T1;
-    t.mType[2] = BccVertexType::Corner;
-    t.mType[3] = BccVertexType::Corner;
-    t.mShape = Shape;
-    const int o = bcco_orientation(t.mV);
+    const BccoPoint v[4] = {rP0, rP1, rA, rB};
+    const int o = bcco_orientation(v);
     if (o == 0)
         throw std::logic_error("meshio++: bcc_octree_lattice: a degenerate tetrahedron");
-    if (o < 0) {
-        std::swap(t.mV[2], t.mV[3]);
-        std::swap(t.mType[2], t.mType[3]);
-    }
+    // The last two vertices are corners (type 0) either way round.
+    const std::uint64_t a = bcco_key(rA), b = bcco_key(rB);
+    BccoTet t{};
+    t.mKey = {bcco_key(rP0), bcco_key(rP1), o < 0 ? b : a, o < 0 ? a : b};
+    t.mTypes =
+        static_cast<std::uint8_t>(static_cast<unsigned>(T0) | static_cast<unsigned>(T1) << 2);
+    t.mShape = Shape;
     rOut.push_back(t);
 }
 
@@ -251,7 +250,7 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
                     }
             }
             for (std::size_t ti = leaf_start; ti < out.size(); ++ti)
-                out[ti].mLeaf = static_cast<std::int64_t>(i);
+                out[ti].mLeaf = static_cast<std::uint32_t>(i);
         }
     });
 
@@ -284,10 +283,8 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
         cuniq.resize(nt_c * 4);
         for (std::size_t t = 0; t < nt_c; ++t) {
             for (std::size_t k = 0; k < 4; ++k) {
-                const std::uint64_t key = bcco_key(chunk[t].mV[k]);
-                const auto type = static_cast<std::uint8_t>(chunk[t].mType[k]);
-                ckeys[t * 4 + k] = key;
-                cuniq[t * 4 + k] = {key, type};
+                ckeys[t * 4 + k] = chunk[t].mKey[k];
+                cuniq[t * 4 + k] = {chunk[t].mKey[k], chunk[t].Type(k)};
             }
             out.mShape[at + t] = chunk[t].mShape;
             out.mLeaf[at + t] = chunk[t].mLeaf;

@@ -32,11 +32,13 @@
 
 // Project includes
 #include "../detail/fem_kernels.hpp"
+#include "../detail/hausdorff_samples.hpp"
 #include "../detail/tri_bvh.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/detail/surface_distance.hpp"
 #include "meshioplusplus/log.hpp"
+#include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/providers.hpp"
 #include "meshioplusplus/operations/hausdorff.hpp"
 #include "meshioplusplus/operations/octree_mesh.hpp"
@@ -48,6 +50,7 @@
 #include "meshioplusplus/region.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 #include "../detail/edge_use_table.hpp"
+#include "../detail/tet_facets.hpp"
 #include "../detail/tet_native.hpp"
 #include "../detail/union_find.hpp"
 #include "../detail/bounding_box_utils.hpp"
@@ -233,21 +236,7 @@ void tet_fitted_boundary(const std::vector<Vec3>& rPoints,
     // The boundary: the facets one tetrahedron has, outward, in the order
     // of their tetrahedra; of the two that share an interface, the deeper
     // region's (the lower region's at the same depth).
-    static constexpr int side_corners[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
-    // Per facet the regions of its one or two tetrahedra (-1: none).
-    std::map<std::array<std::int64_t, 3>, std::array<std::int64_t, 2>> uses;
-    for (std::size_t t = 0; t < tets.size(); ++t)
-        for (const auto& r_k : side_corners) {
-            const auto& r_t = tets[t];
-            std::array<std::int64_t, 3> k{r_t[static_cast<std::size_t>(r_k[0])],
-                                          r_t[static_cast<std::size_t>(r_k[1])],
-                                          r_t[static_cast<std::size_t>(r_k[2])]};
-            std::sort(k.begin(), k.end());
-            const auto [it, fresh] =
-                uses.emplace(k, std::array<std::int64_t, 2>{rTetRegion[t], -1});
-            if (!fresh)
-                it->second[1] = rTetRegion[t];
-        }
+    const std::vector<std::int64_t> mates = detail::tet_facet_mates(tets, points.size());
     const auto deeper = [&](std::int64_t A, std::int64_t B) {
         const std::int64_t a = rDepth[static_cast<std::size_t>(A)];
         const std::int64_t b = rDepth[static_cast<std::size_t>(B)];
@@ -256,14 +245,11 @@ void tet_fitted_boundary(const std::vector<Vec3>& rPoints,
     for (std::size_t t = 0; t < tets.size(); ++t)
         for (int f = 0; f < 4; ++f) {
             const auto& r_t = tets[t];
-            std::array<std::int64_t, 3> v{r_t[static_cast<std::size_t>(side_corners[f][0])],
-                                          r_t[static_cast<std::size_t>(side_corners[f][1])],
-                                          r_t[static_cast<std::size_t>(side_corners[f][2])]};
-            std::array<std::int64_t, 3> k = v;
-            std::sort(k.begin(), k.end());
-            const auto& r_sides = uses.at(k);
-            if (r_sides[1] >= 0) {
-                const std::int64_t other = r_sides[0] == rTetRegion[t] ? r_sides[1] : r_sides[0];
+            const auto& r_c = detail::kTetFacetCorners[static_cast<std::size_t>(f)];
+            std::array<std::int64_t, 3> v{r_t[r_c[0]], r_t[r_c[1]], r_t[r_c[2]]};
+            const std::int64_t mate = mates[4 * t + static_cast<std::size_t>(f)];
+            if (mate >= 0) {
+                const std::int64_t other = rTetRegion[static_cast<std::size_t>(mate / 4)];
                 if (other == rTetRegion[t] || !deeper(rTetRegion[t], other))
                     continue;
             }
@@ -311,10 +297,8 @@ double tet_boundary_hausdorff(const std::vector<Vec3>& rPoints,
                               const std::vector<std::array<std::int64_t, 3>>& rTris) {
     if (rBnd.empty())
         return 0.0;
-    HausdorffOptions ho;
-    ho.mFaceSamples = 1;
-    return hausdorff_distance(tet_triangle_mesh(rPoints, rBnd), tet_triangle_mesh(rX, rTris), ho)
-        .mDistance;
+    return detail::hausdorff_max_distance(tet_triangle_mesh(rPoints, rBnd),
+                                          tet_triangle_mesh(rX, rTris), /*FaceSamples=*/1);
 }
 
 /// One region's or one nest's surface as a mesh of its own points, ascending.
@@ -1208,29 +1192,42 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
         // Each surface triangle's tetrahedron facet, the one outside it
         // first found (a shell between two regions is a facet of both; the
         // lower region's is taken).
-        static constexpr int kFacet[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
-        std::map<std::array<std::int64_t, 3>, std::pair<std::int64_t, std::int64_t>> facet_of;
-        for (std::size_t t = 0; t < tets.size(); ++t)
-            for (int f = 0; f < 4; ++f) {
-                std::array<std::int64_t, 3> k{tets[t][static_cast<std::size_t>(kFacet[f][0])],
-                                              tets[t][static_cast<std::size_t>(kFacet[f][1])],
-                                              tets[t][static_cast<std::size_t>(kFacet[f][2])]};
-                std::sort(k.begin(), k.end());
-                facet_of.emplace(
-                    k, std::make_pair(static_cast<std::int64_t>(t), static_cast<std::int64_t>(f)));
-            }
+        std::vector<std::uint8_t> on_bnd(points.size(), 0);
+        std::vector<std::array<std::int64_t, 3>> keys(nb);
+        for (std::size_t t = 0; t < nb; ++t) {
+            keys[t] = bnd[t];
+            std::sort(keys[t].begin(), keys[t].end());
+            for (const std::int64_t v : keys[t])
+                on_bnd[static_cast<std::size_t>(v)] = 1;
+        }
+        std::vector<std::array<std::int64_t, 3>> sorted = keys;
+        parallel_sort(sorted.begin(), sorted.end());
+        std::vector<std::int64_t> facet_of(nb, -1);  // per sorted key
+        const auto index_of = [&](const std::array<std::int64_t, 3>& rKey) {
+            const auto it = std::lower_bound(sorted.begin(), sorted.end(), rKey);
+            return it != sorted.end() && *it == rKey
+                       ? static_cast<std::int64_t>(it - sorted.begin())
+                       : std::int64_t{-1};
+        };
+        for (std::size_t s = 0; s < 4 * tets.size(); ++s) {
+            const auto k = detail::tet_facet_key(tets, s);
+            if (!on_bnd[static_cast<std::size_t>(k[0])] ||
+                !on_bnd[static_cast<std::size_t>(k[1])] || !on_bnd[static_cast<std::size_t>(k[2])])
+                continue;
+            const std::int64_t at = index_of(k);
+            if (at >= 0 && facet_of[static_cast<std::size_t>(at)] < 0)
+                facet_of[static_cast<std::size_t>(at)] = static_cast<std::int64_t>(s);
+        }
         std::map<std::int64_t, std::vector<std::int64_t>> sides;
         for (std::size_t t = 0; t < nb; ++t) {
             if (bnd_face[t] < 0)
                 continue;
-            std::array<std::int64_t, 3> k = bnd[t];
-            std::sort(k.begin(), k.end());
-            const auto it = facet_of.find(k);
-            if (it == facet_of.end())
+            const std::int64_t s = facet_of[static_cast<std::size_t>(index_of(keys[t]))];
+            if (s < 0)
                 continue;
             auto& r_s = sides[bnd_face[t]];
-            r_s.push_back(it->second.first);
-            r_s.push_back(it->second.second);
+            r_s.push_back(s / 4);
+            r_s.push_back(s % 4);
         }
         for (const auto& [face, r_e] : sides) {
             NDArray e = NDArray::Uninit(DType::Int64, {r_e.size() / 2, std::size_t{2}});

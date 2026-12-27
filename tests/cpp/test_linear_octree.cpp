@@ -222,6 +222,38 @@ TEST(LinearOctree, NeighboursEqualABruteForce) {
     }
 }
 
+// The stencil walks the same leaves in the same order, without a vector.
+TEST(LinearOctree, StencilVisitsTheNeighboursInOrder) {
+    const std::array<std::array<std::int64_t, 3>, 3> forests{
+        {{{2, 2, 1}}, {{1, 1, 1}}, {{3, 1, 2}}}};
+    std::uint32_t seed = 7u;
+    for (const auto& roots : forests) {
+        const LinearOctree t = lo_random_tree(roots, 4, seed++, 4, 3);
+        const mio::detail::LinearOctreeStencil stencil(t);
+        for (std::size_t i = 0; i < t.Size(); ++i) {
+            const auto cube = stencil.Around(i);
+            for (const auto& d : mio::detail::linear_octree_directions(OctreeAdjacency::Full)) {
+                const auto want = mio::detail::linear_octree_neighbours(t, i, d[0], d[1], d[2]);
+                std::vector<std::int64_t> got;
+                EXPECT_FALSE(stencil.Any(cube, d[0], d[1], d[2], [&](std::size_t j) {
+                    got.push_back(static_cast<std::int64_t>(j));
+                    return false;
+                }));
+                ASSERT_EQ(got, want) << "leaf " << i << " dir " << d[0] << d[1] << d[2];
+                // It stops at the first leaf that holds.
+                std::size_t calls = 0;
+                EXPECT_EQ(stencil.Any(cube, d[0], d[1], d[2],
+                                      [&](std::size_t) {
+                                          ++calls;
+                                          return true;
+                                      }),
+                          !want.empty());
+                EXPECT_EQ(calls, want.empty() ? 0u : 1u);
+            }
+        }
+    }
+}
+
 TEST(LinearOctree, DilateRequiresTheRingsAtTheSeedLevel) {
     LinearOctree t = mio::detail::linear_octree_roots({{1, 1, 1}}, 4);
     // Refine the leaf at the origin down to level 4.

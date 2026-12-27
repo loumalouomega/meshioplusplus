@@ -315,6 +315,7 @@ RndGeometry rnd_gather(const Mesh& rMesh, Mesh& rSkin, bool& rHasSkin) {
                     parents.push_back(detail::read_int(arr, i));
             }
         std::int64_t skin_base = 0;
+        std::vector<std::int64_t> ring;
         for (const auto cb : rSkin.CellRange()) {
             const std::size_t n = cb.NumCells();
             for (std::size_t r = 0; r < n; ++r) {
@@ -327,7 +328,7 @@ RndGeometry rnd_gather(const Mesh& rMesh, Mesh& rSkin, bool& rHasSkin) {
                 } else {
                     const NDArray& conn = cb.Conn();
                     const std::size_t cols = conn.Size() / n;
-                    std::vector<std::int64_t> ring(cols);
+                    ring.resize(cols);
                     for (std::size_t k = 0; k < cols; ++k)
                         ring[k] = detail::read_int(conn, r * cols + k);
                     rnd_push(g.mSkinFaces, ring.data(), cols, cell, id);
@@ -1033,7 +1034,8 @@ struct RndClipCorner {
 // Sutherland-Hodgman against one plane. The new corners lie where an edge
 // meets the plane, with the position and the normal interpolated along it.
 void rnd_clip_polygon(const RndPlane& rPlane, std::vector<RndClipCorner>& rPoly) {
-    std::vector<RndClipCorner> out;
+    static thread_local std::vector<RndClipCorner> out;
+    out.clear();
     const std::size_t n = rPoly.size();
     for (std::size_t i = 0; i < n; ++i) {
         const RndClipCorner& a = rPoly[i];
@@ -1925,6 +1927,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             }
             return id;
         };
+        std::vector<RndClipCorner> poly;  // the polygon being cut
         for (std::size_t f = 0; f < rPrep.mNumFaces; ++f) {
             const std::int64_t lo = rPrep.mFStart[f];
             const std::int64_t n = rPrep.mFStart[f + 1] - lo;
@@ -1941,7 +1944,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             if (inside) {
                 clipped.mFNodes.insert(clipped.mFNodes.end(), ring, ring + n);
             } else {
-                std::vector<RndClipCorner> poly;
+                poly.clear();
                 for (std::int64_t k = 0; k < n; ++k) {
                     RndClipCorner corner;
                     const std::size_t v = static_cast<std::size_t>(ring[k]);
@@ -2029,7 +2032,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
                         const std::size_t n = cb.NumCells();
                         const std::size_t cols = n == 0 ? 0 : conn.Size() / n;
                         for (std::size_t r = 0; r < n; ++r) {
-                            std::vector<RndClipCorner> poly;
+                            poly.clear();
                             for (std::size_t k = 0; k < cols; ++k) {
                                 const std::size_t v =
                                     static_cast<std::size_t>(detail::read_int(conn, r * cols + k));

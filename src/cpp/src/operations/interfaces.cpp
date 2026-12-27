@@ -13,6 +13,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include <span>
 #include <vector>
 
 // Project includes
@@ -35,6 +36,7 @@
 #include "meshioplusplus/parallel.hpp"
 
 #include "../detail/bucket_build.hpp"
+#include "../detail/inline_array.hpp"
 #include "../detail/slot_runs.hpp"
 #include "../detail/ndarray_utils.hpp"
 #include "../detail/math_utils.hpp"
@@ -45,14 +47,17 @@ namespace {
 
 constexpr const char* kRaPrefix = "meshio++: region_adjacency: ";
 
+// A facet's nodes: a polygon of more than four is the only one on the heap.
+using RaNodes = detail::InlineArray<std::int64_t, 4>;
+
 struct RaFacet {
-    std::vector<std::int64_t> mNodes;
+    RaNodes mNodes;
     std::int64_t mCell = -1;
     std::int64_t mFacet = -1;
 };
 
 struct RaOutputFacet {
-    std::vector<std::int64_t> mNodes;
+    RaNodes mNodes;
     std::int64_t mRegionA = -1;
     std::int64_t mRegionB = -1;
     std::int64_t mCellA = -1;
@@ -99,15 +104,24 @@ struct RaRecords {
     std::vector<std::int64_t> mNodes;  ///< each facet's nodes as its cell winds them
     std::vector<std::int64_t> mStart{0};
     std::vector<std::int64_t> mCell;
-    std::vector<std::int64_t> mFacet;
-    std::vector<detail::FacetKey> mKeys;  ///< the sorted node set
+    std::vector<std::int32_t> mFacet;
 
     std::size_t Size() const { return mCell.size(); }
-    RaFacet Facet(std::size_t Rec) const {
-        return RaFacet{std::vector<std::int64_t>(mNodes.begin() + mStart[Rec],
-                                                 mNodes.begin() + mStart[Rec + 1]),
-                       mCell[Rec], mFacet[Rec]};
+    /// Room for this many more, exact when the mesh has one block.
+    void Reserve(std::size_t NumFacets, std::size_t NumNodes) {
+        const auto grow = [](auto& rV, std::size_t N) {
+            if (rV.size() + N > rV.capacity())
+                rV.reserve(std::max(rV.size() + N, 2 * rV.capacity()));
+        };
+        grow(mNodes, NumNodes);
+        grow(mStart, NumFacets);
+        grow(mCell, NumFacets);
+        grow(mFacet, NumFacets);
     }
+    std::span<const std::int64_t> Nodes(std::size_t Rec) const {
+        return {mNodes.data() + mStart[Rec], mNodes.data() + mStart[Rec + 1]};
+    }
+    RaFacet Facet(std::size_t Rec) const { return RaFacet{Nodes(Rec), mCell[Rec], mFacet[Rec]}; }
 };
 
 void ra_add_facet(RaRecords& rRecords, const std::int64_t* pNodes, std::size_t N, std::int64_t Cell,
@@ -117,28 +131,33 @@ void ra_add_facet(RaRecords& rRecords, const std::int64_t* pNodes, std::size_t N
     for (std::size_t k = 0; k < N; ++k)
         if (pNodes[k] < 0 || static_cast<std::size_t>(pNodes[k]) >= NumPoints)
             return;
-    detail::FacetKey key(pNodes, N);
+    const detail::FacetKey key(pNodes, N);
     if (std::adjacent_find(key.Data(), key.Data() + key.Size()) != key.Data() + key.Size())
         return;
     rRecords.mNodes.insert(rRecords.mNodes.end(), pNodes, pNodes + N);
     rRecords.mStart.push_back(static_cast<std::int64_t>(rRecords.mNodes.size()));
     rRecords.mCell.push_back(Cell);
-    rRecords.mFacet.push_back(Facet);
-    rRecords.mKeys.push_back(std::move(key));
+    rRecords.mFacet.push_back(static_cast<std::int32_t>(Facet));
 }
 
 // The records grouped by node set: each run's records ascend, so they are in
 // the order the map used to hold them.
 detail::SlotRuns ra_group(const Mesh& rMesh, const RaRecords& rRecords) {
-    return detail::group_facet_slots(
-        rRecords.mKeys, [](const detail::FacetKey& rK) -> const detail::FacetKey& { return rK; },
-        rMesh.NumPoints());
+    return detail::group_facets(
+        rRecords.Size(), rMesh.NumPoints(),
+        [&](std::size_t Rec) { return rRecords.Nodes(Rec).size(); },
+        [&](std::size_t Rec, std::int64_t* pOut) {
+            const std::span<const std::int64_t> nodes = rRecords.Nodes(Rec);
+            std::copy(nodes.begin(), nodes.end(), pOut);
+        });
 }
 
 /// `std::vector` ordering of two sorted node sets, which the map was keyed on.
-bool ra_key_less(const detail::FacetKey& rA, const detail::FacetKey& rB) {
-    return std::lexicographical_compare(rA.Data(), rA.Data() + rA.Size(), rB.Data(),
-                                        rB.Data() + rB.Size());
+bool ra_key_less(std::span<const std::int64_t> NodesA, std::span<const std::int64_t> NodesB) {
+    const detail::FacetKey a(NodesA.data(), NodesA.size());
+    const detail::FacetKey b(NodesB.data(), NodesB.size());
+    return std::lexicographical_compare(a.Data(), a.Data() + a.Size(), b.Data(),
+                                        b.Data() + b.Size());
 }
 
 // `rMemberStart` is the CSR offset array of each cell's region memberships;
@@ -154,6 +173,20 @@ void ra_collect_facets(const Mesh& rMesh, const std::vector<std::int64_t>& rMemb
         const bool ragged_polygon = cb.IsRagged() && !cb.IsPolyhedron();
         const CellType type = ragged_polygon ? CellType::Polygon : cell_type_from_name(type_name);
         const int dim = cell_type_dimension(type);
+        if (!cb.IsRagged() && (dim == 3 || dim == 2)) {
+            std::size_t members = 0;
+            for (std::size_t c = static_cast<std::size_t>(base), e = c + num_cells; c < e; ++c)
+                members += rMemberStart[c] != rMemberStart[c + 1] ? 1 : 0;
+            std::size_t facets = 0, nodes = 0;
+            if (dim == 3)
+                for (const detail::CellFaceDef& r_def : detail::cell_faces(type)) {
+                    ++facets;
+                    nodes += r_def.mNumCorners;
+                }
+            else
+                nodes = 2 * (facets = detail::cell_edges(type).size());
+            rFacets.Reserve(members * facets, members * nodes);
+        }
 
         for (std::size_t row = 0; row < num_cells; ++row) {
             const std::int64_t global_cell = base + static_cast<std::int64_t>(row);
@@ -242,8 +275,7 @@ bool ra_same_facet_geometry(const Mesh& rMeshA, const RaFacet& rFacetA, const Me
     return true;
 }
 
-double ra_measure(const NDArray& rPoints, std::size_t Dim,
-                  const std::vector<std::int64_t>& rNodes) {
+double ra_measure(const NDArray& rPoints, std::size_t Dim, std::span<const std::int64_t> rNodes) {
     if (rNodes.size() == 2) {
         const auto a = ra_point(rPoints, Dim, rNodes[0]);
         const auto b = ra_point(rPoints, Dim, rNodes[1]);
@@ -351,7 +383,7 @@ detail::Vec3 ra_normalize(const detail::Vec3& rV) {
     return norm > 0.0 ? detail::vec3_scale(rV, 1.0 / norm) : detail::Vec3{{0.0, 0.0, 0.0}};
 }
 
-detail::Vec3 ra_facet_normal(const Mesh& rMesh, const std::vector<std::int64_t>& rNodes) {
+detail::Vec3 ra_facet_normal(const Mesh& rMesh, std::span<const std::int64_t> rNodes) {
     if (rNodes.size() < 2)
         return {{0.0, 0.0, 0.0}};
     if (rNodes.size() == 2) {
@@ -378,7 +410,7 @@ struct IfProjection {
     detail::Vec3 mNormal{{0.0, 0.0, 0.0}};
     std::int64_t mCell = -1;
     std::int64_t mFacet = -1;
-    std::vector<std::int64_t> mNodes;
+    RaNodes mNodes;
     bool mFound = false;
 };
 
@@ -609,7 +641,7 @@ Region if_side_region(const std::string& rName,
 }
 
 struct IfOutputFacet {
-    std::vector<std::int64_t> mNodes;
+    RaNodes mNodes;
     std::int64_t mCell = -1;
     std::int64_t mFacet = -1;
     std::int64_t mPartnerCell = -1;
@@ -872,7 +904,7 @@ Mesh region_adjacency(const Mesh& rMesh, const std::vector<RegionSelector>& rReg
             return rX.mRegionA < rY.mRegionA;
         if (rX.mRegionB != rY.mRegionB)
             return rX.mRegionB < rY.mRegionB;
-        return ra_key_less(facets.mKeys[runs.Head(rX.mRun)], facets.mKeys[runs.Head(rY.mRun)]);
+        return ra_key_less(facets.Nodes(runs.Head(rX.mRun)), facets.Nodes(runs.Head(rY.mRun)));
     });
     const auto distinct = [](std::vector<std::int64_t>& rCells) {
         std::sort(rCells.begin(), rCells.end());
@@ -1266,7 +1298,7 @@ std::vector<RaFacet> if_contact_facets(const Mesh& rMesh, const std::vector<char
                 continue;
             std::vector<std::int64_t> corners = if_self_cell_corners(cb, c);
             if (!corners.empty())
-                facets.push_back({std::move(corners), global, 0});
+                facets.push_back({std::span<const std::int64_t>(corners), global, 0});
             boundary_mask[static_cast<std::size_t>(global)] = 0;
         }
     }

@@ -96,6 +96,124 @@ struct LinearOctree {
     }
     /// The leaf that holds the finest cell `(X, Y, Z)`; -1 outside the forest.
     std::int64_t Locate(std::int64_t X, std::int64_t Y, std::int64_t Z) const;
+    /// The leaf that holds the finest cell of a Morton key; -1 when none does.
+    std::int64_t LocateKey(std::uint64_t Key) const;
+};
+
+/**
+ * @brief The cubes beside an aligned cube of a tree, found on Morton keys: an
+ * axis' bits step by the cube's span without decoding a coordinate, and the
+ * search for a neighbour starts from the cube's own leaf, near which most of
+ * them lie. Make one `LinearOctreeStencil` per tree and one `Cube` per leaf.
+ */
+class LinearOctreeStencil {
+public:
+    struct Cube {
+        std::size_t mLeaf;
+        std::int32_t mLevel;
+        std::uint64_t mVolume;
+        // Per axis and direction (-1, 0, 1) the key bits, and whether the
+        // cube there lies in the forest.
+        std::uint64_t mPart[3][3];
+        bool mInside[3][3];
+
+        bool Inside(int Dx, int Dy, int Dz) const {
+            return mInside[0][Dx + 1] && mInside[1][Dy + 1] && mInside[2][Dz + 1];
+        }
+        std::uint64_t Key(int Dx, int Dy, int Dz) const {
+            return mPart[0][Dx + 1] | mPart[1][Dy + 1] | mPart[2][Dz + 1];
+        }
+    };
+
+    explicit LinearOctreeStencil(const LinearOctree& rTree);
+
+    /// The cubes around the aligned cube at `Key` whose edge cubed is `Volume`.
+    Cube Around(std::uint64_t Key, std::uint64_t Volume) const {
+        Cube c{};
+        c.mVolume = Volume;
+        for (int k = 0; k < 3; ++k) {
+            const std::uint64_t mask = kAxisBits << k, step = Volume << k, at = Key & mask;
+            c.mPart[k][0] = (at - step) & mask;
+            c.mPart[k][1] = at;
+            c.mPart[k][2] = ((at | ~mask) + step) & mask;
+            c.mInside[k][0] = at != 0;
+            c.mInside[k][1] = true;
+            c.mInside[k][2] = (at | (mask & (step - 1))) != mTop[k];
+        }
+        return c;
+    }
+    /// The cubes around leaf `I`.
+    Cube Around(std::size_t I) const {
+        const auto s = static_cast<std::uint64_t>(mpTree->Span(I));
+        Cube c = Around(mpTree->mKey[I], s * s * s);
+        c.mLeaf = I;
+        c.mLevel = mpTree->mLevel[I];
+        return c;
+    }
+
+    /**
+     * @brief Whether `rPred(leaf)` holds for a neighbour of the leaf `rCube`
+     * was made for, in the direction `{Dx, Dy, Dz}`: the leaves of
+     * `linear_octree_neighbours`, in key order, up to the first that does.
+     */
+    template <class TPred>
+    bool Any(const Cube& rCube, int Dx, int Dy, int Dz, TPred&& rPred) const {
+        if (!rCube.Inside(Dx, Dy, Dz))
+            return false;
+        const std::uint64_t key = rCube.Key(Dx, Dy, Dz);
+        std::size_t j = Near(key, rCube.mLeaf);
+        if (mpTree->mLevel[j] <= rCube.mLevel)
+            return rPred(j);
+        // The same-size cube on that side is subdivided: the leaves inside it
+        // that touch the leaf's face, edge or corner. Per axis, a leaf touches
+        // the near side when its key bits inside the cube are all 0 (the cube
+        // lies up the axis) or all 1 down to its own size (it lies below).
+        const int d[3] = {Dx, Dy, Dz};
+        std::uint64_t zero = 0, one = 0;
+        for (int k = 0; k < 3; ++k) {
+            zero |= d[k] > 0 ? kAxisBits << k : 0;
+            one |= d[k] < 0 ? kAxisBits << k : 0;
+        }
+        for (; j < mpTree->mKey.size() && mpTree->mKey[j] - key < rCube.mVolume; ++j) {
+            const std::uint64_t in = mpTree->mKey[j] - key;
+            const auto s = static_cast<std::uint64_t>(mpTree->Span(j));
+            const std::uint64_t upper = (rCube.mVolume - 1) & ~(s * s * s - 1);
+            if ((in & zero) == 0 && (~in & one & upper) == 0 && rPred(j))
+                return true;
+        }
+        return false;
+    }
+
+private:
+    static constexpr std::uint64_t kAxisBits = 0x1249249249249249ULL;
+
+    // The last leaf whose key is not above `Key`, searched outwards from `From`.
+    std::size_t Near(std::uint64_t Key, std::size_t From) const {
+        const std::uint64_t* p_key = mpTree->mKey.data();
+        std::size_t lo = 0, hi = 0, step = 1;  // p_key[lo] <= Key < p_key[hi]
+        if (p_key[From] <= Key) {
+            lo = From;
+            for (hi = lo + 1; hi < mpTree->mKey.size() && p_key[hi] <= Key; hi = lo + step) {
+                lo = hi;
+                step *= 4;
+            }
+            hi = hi < mpTree->mKey.size() ? hi : mpTree->mKey.size();
+        } else {
+            hi = From;
+            for (lo = hi - 1; p_key[lo] > Key; lo = hi > step ? hi - step : 0) {
+                hi = lo;
+                step *= 4;
+            }
+        }
+        while (hi - lo > 1) {
+            const std::size_t mid = lo + (hi - lo) / 2;
+            (p_key[mid] <= Key ? lo : hi) = mid;
+        }
+        return lo;
+    }
+
+    const LinearOctree* mpTree;
+    std::uint64_t mTop[3] = {0, 0, 0};  // per axis the key bits of the forest's last cell
 };
 
 /// The forest's roots, every one a leaf at level 0. Throws when an axis has no

@@ -54,6 +54,7 @@
 #include <vector>
 
 // Project includes
+#include "../detail/arena_allocator.hpp"
 #include "../detail/cdt2d.hpp"
 #include "../detail/union_find.hpp"
 #include "../detail/math_utils.hpp"
@@ -94,18 +95,22 @@ std::vector<std::size_t> mcad_chain(const BrepLoop& rLoop);
 
 class McadGrid {
 public:
-    explicit McadGrid(double Cell) : mCell(Cell) {}
+    explicit McadGrid(double Cell) : mCell(Cell), mPoints(mArena), mSegments(mArena) {}
     using Key = std::array<std::int64_t, 3>;
     Key KeyOf(const Vec3& rP) const {
         return {static_cast<std::int64_t>(std::floor(rP[0] / mCell)),
                 static_cast<std::int64_t>(std::floor(rP[1] / mCell)),
                 static_cast<std::int64_t>(std::floor(rP[2] / mCell))};
     }
-    void AddPoint(const Vec3& rP) { mPoints[KeyOf(rP)].push_back(rP); }
+    void AddPoint(const Vec3& rP) { Link(mPoints, KeyOf(rP), mPointAt, rP); }
     void AddSegment(const Vec3& rA, const Vec3& rB) {
         const Vec3 m{0.5 * (rA[0] + rB[0]), 0.5 * (rA[1] + rB[1]), 0.5 * (rA[2] + rB[2])};
-        mSegments[KeyOf(m)].push_back({rA, rB});
+        Link(mSegments, KeyOf(m), mSegmentAt, {rA, rB});
         mLongest = std::max(mLongest, detail::vec3_norm(detail::vec3_sub(rA, rB)));
+    }
+    void Reserve(std::size_t NumPoints, std::size_t NumSegments) {
+        mPointAt.reserve(NumPoints);
+        mSegmentAt.reserve(NumSegments);
     }
     /// Whether a point lies within `Rp` of a point or `Rs` of a segment.
     bool Near(const Vec3& rP, double Rp, double Rs) const {
@@ -120,9 +125,12 @@ public:
                     const auto it = mPoints.find({k[0] + i, k[1] + j, k[2] + l});
                     if (it == mPoints.end())
                         continue;
-                    for (const Vec3& r_q : it->second)
-                        if (detail::vec3_norm(detail::vec3_sub(r_q, rP)) < Rp)
+                    for (std::int64_t q = it->second; q >= 0;) {
+                        const auto& r_q = mPointAt[static_cast<std::size_t>(q)];
+                        if (detail::vec3_norm(detail::vec3_sub(r_q.mItem, rP)) < Rp)
                             return true;
+                        q = r_q.mNext;
+                    }
                 }
         // A segment within Rs has its midpoint within Rs + half its length.
         const std::int64_t rs = reach(Rs + 0.5 * mLongest);
@@ -132,9 +140,12 @@ public:
                     const auto it = mSegments.find({k[0] + i, k[1] + j, k[2] + l});
                     if (it == mSegments.end())
                         continue;
-                    for (const auto& r_s : it->second)
-                        if (mcad_segment_distance(rP, r_s[0], r_s[1]) < Rs)
+                    for (std::int64_t q = it->second; q >= 0;) {
+                        const auto& r_s = mSegmentAt[static_cast<std::size_t>(q)];
+                        if (mcad_segment_distance(rP, r_s.mItem[0], r_s.mItem[1]) < Rs)
                             return true;
+                        q = r_s.mNext;
+                    }
                 }
         return false;
     }
@@ -150,10 +161,27 @@ private:
             return static_cast<std::size_t>(h);
         }
     };
+    // A cell's items are a list through one array, the latest first (`Near`
+    // asks only whether one is near, so their order does not matter).
+    template <class T>
+    struct Linked {
+        T mItem;
+        std::int64_t mNext;
+    };
+    using Heads = detail::ArenaUnorderedMap<Key, std::int64_t, KeyHash>;
+    template <class T>
+    static void Link(Heads& rHeads, const Key& rK, std::vector<Linked<T>>& rAt, const T& rItem) {
+        const auto [it, fresh] = rHeads.emplace(rK, -1);
+        rAt.push_back({rItem, it->second});
+        it->second = static_cast<std::int64_t>(rAt.size()) - 1;
+    }
+
     double mCell;
     double mLongest = 0.0;
-    std::unordered_map<Key, std::vector<Vec3>, KeyHash> mPoints;
-    std::unordered_map<Key, std::vector<std::array<Vec3, 2>>, KeyHash> mSegments;
+    detail::ScopedArena mArena;
+    Heads mPoints, mSegments;
+    std::vector<Linked<Vec3>> mPointAt;
+    std::vector<Linked<std::array<Vec3, 2>>> mSegmentAt;
 };
 
 struct McadUse {

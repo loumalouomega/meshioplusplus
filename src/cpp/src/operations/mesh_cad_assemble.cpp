@@ -313,6 +313,7 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
             for (std::size_t i = 0; i < r_f.mHighOrder.size(); ++i)
                 for (std::size_t k = 0; k < 3; ++k)
                     px[3 * (static_cast<std::size_t>(high_base[f]) + i) + k] = r_f.mHighOrder[i][k];
+        face_cells[f].reserve(face_cells[f].size() + r_f.mTriangles.size());
         for (std::size_t t = 0; t < r_f.mTriangles.size(); ++t) {
             auto tri = r_f.mTriangles[t];
             for (std::int64_t& r_v : tri)
@@ -480,11 +481,13 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
     std::vector<std::size_t> quad_geo;  ///< the face whose surface holds it
     std::vector<std::array<std::int64_t, 12>> quad_hi;
     std::vector<Vec3> quad_normal;
-    std::map<std::pair<std::int64_t, std::int64_t>, std::array<std::int64_t, 2>> sub_edge;
+    detail::ScopedArena arena;
+    detail::ArenaMap<std::pair<std::int64_t, std::int64_t>, std::array<std::int64_t, 2>> sub_edge(
+        arena);
     std::vector<Vec3> centres;
     // The points made inside a face for curved quads, with their face and
     // parameters: untangling moves them there.
-    std::map<std::int64_t, std::pair<std::size_t, Vec2>> made_uv;
+    detail::ArenaMap<std::int64_t, std::pair<std::size_t, Vec2>> made_uv(arena);
     const auto sub_nodes_of = [&](std::int64_t A, std::int64_t B) {
         const auto key = std::minmax(A, B);
         std::array<std::int64_t, 2> n = sub_edge.at({key.first, key.second});
@@ -510,7 +513,7 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
         // The model's edges (a seam among them, whose two sides a face's
         // triangles share): no pair merges across one, since its line cells
         // would cross the quad. A merged pair's shared edges are inside it.
-        std::set<std::pair<std::int64_t, std::int64_t>> model_edges;
+        detail::ArenaSet<std::pair<std::int64_t, std::int64_t>> model_edges(arena);
         for (std::size_t e = 0; e < edges.size(); ++e) {
             const McadEdge& r_e = edges[e];
             if (r_e.mFail != MeshCadFaceStatus::Ok || dropped_edge[e])
@@ -521,7 +524,7 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                     model_edges.insert(std::minmax(r_ids[k], r_ids[k + 1]));
         }
         // All-quad: each coarse edge's midpoint, through which pairs split.
-        std::map<std::pair<std::int64_t, std::int64_t>, std::int64_t> mid_of;
+        detail::ArenaMap<std::pair<std::int64_t, std::int64_t>, std::int64_t> mid_of(arena);
         if (all_quads && curved.size() == tris.size())
             for (const auto& r_el : curved)
                 for (std::size_t k = 0; k < 3; ++k)
@@ -626,7 +629,7 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
         // quad16 (6.8.3): the sub-edges placed by their parameters, and per
         // quad whether its inside was and the starts its cell's chart had,
         // so a quad the parameters fold is placed again by projection.
-        std::set<std::pair<std::int64_t, std::int64_t>> param_edges;
+        detail::ArenaSet<std::pair<std::int64_t, std::int64_t>> param_edges(arena);
         std::vector<char> quad_param;
         std::vector<std::vector<Vec2>> quad_starts;
         // Inside face F's knot box: a chart continued past a seam or a pole

@@ -184,22 +184,36 @@ std::int64_t bl_front_crossings(const detail::LayerSweepResult& rSweep, std::vec
             };
             // Inside the cell: on no face's far side from its centroid (the
             // cells are valid, so nearly convex).
+            // The faces are tried from the one that last kept a point out: it
+            // mostly keeps the next one out too.
+            const std::vector<Tri>& r_faces = faces_of(kind);
+            std::array<double, 12> s_mid{};
+            bool have_mid = false;
+            std::size_t first_face = 0;
             const auto inside = [&](const double* pP) {
-                for (const Tri& r_f : faces_of(kind)) {
-                    const double* a = pt(r_c.mNodes[static_cast<std::size_t>(r_f[0])]);
-                    const double* b = pt(r_c.mNodes[static_cast<std::size_t>(r_f[1])]);
-                    const double* c = pt(r_c.mNodes[static_cast<std::size_t>(r_f[2])]);
-                    const double s_mid = detail::orient3d(a, b, c, mid.data());
-                    const double s_p = detail::orient3d(a, b, c, pP);
-                    if ((s_mid > 0.0 && s_p < 0.0) || (s_mid < 0.0 && s_p > 0.0))
+                const auto side = [&](std::size_t F, const double* pX) {
+                    const Tri& r_f = r_faces[F];
+                    return detail::orient3d(pt(r_c.mNodes[static_cast<std::size_t>(r_f[0])]),
+                                            pt(r_c.mNodes[static_cast<std::size_t>(r_f[1])]),
+                                            pt(r_c.mNodes[static_cast<std::size_t>(r_f[2])]), pX);
+                };
+                if (!have_mid)
+                    for (std::size_t f = 0; f < r_faces.size(); ++f)
+                        s_mid[f] = side(f, mid.data());
+                have_mid = true;
+                for (std::size_t n = 0; n < r_faces.size(); ++n) {
+                    const std::size_t f = (first_face + n) % r_faces.size();
+                    const double s_p = side(f, pP);
+                    if ((s_mid[f] > 0.0 && s_p < 0.0) || (s_mid[f] < 0.0 && s_p > 0.0)) {
+                        first_face = f;
                         return false;
+                    }
                 }
                 return true;
             };
             // Each face's box: a triangle whose box is strictly apart from a
             // face's cannot meet it, and tri_tri_intersect is exact, so the
             // test below skips only pairs it would have answered false.
-            const std::vector<Tri>& r_faces = faces_of(kind);
             std::array<Vec3, 12> face_lo{};
             std::array<Vec3, 12> face_hi{};
             for (std::size_t f = 0; f < r_faces.size(); ++f)
@@ -536,6 +550,15 @@ BoundaryLayerResult boundary_layer(const Mesh& rSurface, const BoundaryLayerOpti
         {"triangle", &sweep.mCapTriangles, 3, 1},  {"quad", &sweep.mCapQuads, 4, 1}};
     std::vector<const Block*> written;
     std::vector<std::int64_t> wall_ids, cap_ids, cell_ids;
+    const auto ids_of = [&](int Role) -> std::vector<std::int64_t>& {
+        return Role == 3 ? cell_ids : Role == 0 ? wall_ids : cap_ids;
+    };
+    for (const int role : {3, 0, 1}) {
+        std::size_t count = 0;
+        for (const Block& r_b : blocks)
+            count += r_b.mRole == role ? r_b.pCells->size() : 0;
+        ids_of(role).reserve(count);
+    }
     std::int64_t global = 0;
     for (const Block& r_b : blocks) {
         if (r_b.pCells->empty())
@@ -545,7 +568,7 @@ BoundaryLayerResult boundary_layer(const Mesh& rSurface, const BoundaryLayerOpti
         for (std::size_t c = 0; c < r_b.pCells->size(); ++c) {
             for (std::size_t k = 0; k < r_b.mNodes; ++k)
                 pc[r_b.mNodes * c + k] = (*r_b.pCells)[c].mNodes[k];
-            (r_b.mRole == 3 ? cell_ids : r_b.mRole == 0 ? wall_ids : cap_ids).push_back(global++);
+            ids_of(r_b.mRole).push_back(global++);
         }
         r_m.AddCellBlock(r_b.pType, std::move(conn));
         written.push_back(&r_b);
@@ -619,10 +642,11 @@ BoundaryLayerResult boundary_layer(const Mesh& rSurface, const BoundaryLayerOpti
             face_of_global[static_cast<std::size_t>(block_start[source[f][0]]) + source[f][1]] =
                 static_cast<std::int64_t>(f);
         std::size_t dropped = 0;
+        std::vector<std::int64_t> entries;
         for (std::size_t i = 0; i < rSurface.NumRegions(); ++i) {
             const Region& r_r = rSurface.Region(i);
             const NDArray& r_e = r_r.mEntries;
-            std::vector<std::int64_t> entries;
+            entries.clear();
             if (r_r.mKind == RegionKind::Cell) {
                 std::vector<char> in_region(nf, 0);
                 for (std::size_t k = 0; k < r_r.NumEntries(); ++k) {

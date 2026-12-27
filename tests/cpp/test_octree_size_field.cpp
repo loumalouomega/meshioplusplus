@@ -132,6 +132,6 @@ TEST(OctreeSizeField, AddingACriterionOnlyRefines) {
     }
     // Cut flags are exactly the leaves with candidates.
     for (std::size_t i = 0; i < b.mTree.Size(); ++i)
-        EXPECT_EQ(b.mCut[i] != 0, !b.mCand[i].empty());
+        EXPECT_EQ(b.mCut[i] != 0, b.mCand[i].mCount != 0);
     EXPECT_THROW(det::octree_adaptive_build(frame, both.mPrims, -1, 100), std::invalid_argument);
 }

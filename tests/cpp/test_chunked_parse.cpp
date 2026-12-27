@@ -23,6 +23,7 @@
 // System includes
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -36,6 +37,7 @@
 // Project includes
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/exceptions.hpp"
+#include "meshioplusplus/formats/ensight.hpp"
 #include "meshioplusplus/formats/gmsh.hpp"
 #include "meshioplusplus/formats/medit.hpp"
 #include "meshioplusplus/formats/stl.hpp"
@@ -423,5 +425,125 @@ TEST(ChunkedParse, AsciiStlEqualsItsSerialSelf) {
         CpThreads guard(threads);
         EXPECT_THROW(mio::read_stl(path), mio::ReadError) << threads;
     }
+    std::filesystem::remove(path);
+}
+
+namespace {
+
+// `rPath`'s text with its first `rFrom` after the middle replaced.
+void cp_damage(const std::string& rPath, const std::string& rFrom, const std::string& rTo) {
+    std::string text = cp_slurp(rPath);
+    const std::size_t at = text.find(rFrom, text.size() / 2);
+    ASSERT_NE(at, std::string::npos) << rPath;
+    text.replace(at, rFrom.size(), rTo);
+    cp_spit(rPath, text);
+}
+
+// What `rRead` throws, at one thread and at four: the same message.
+template <class Read>
+std::string cp_error_at_one_and_four(const std::string& rPath, Read&& rRead) {
+    std::string what[2];
+    for (int k = 0; k < 2; ++k) {
+        CpThreads guard(k == 0 ? 1 : 4);
+        try {
+            rRead(rPath);
+        } catch (const std::exception& rErr) {
+            what[k] = rErr.what();
+        }
+    }
+    EXPECT_FALSE(what[0].empty()) << rPath;
+    EXPECT_EQ(what[0], what[1]) << rPath;
+    return what[0];
+}
+
+}  // namespace
+
+// Tecplot's data is cut at its lines: commas, comments and blank lines inside a
+// zone, a second zone after it, and a value only the lenient parse takes.
+TEST(ChunkedParse, TecplotEqualsItsSerialSelf) {
+    const std::string path = mt::temp_path(".dat");
+    const auto read = [](const std::string& rPath) {
+        return mio::registry_read(rPath, "tecplot", mio::ReadOptions{});
+    };
+    mio::registry_writers().at("tecplot")(path, cp_big_mesh(40000));
+    cp_same_at_one_and_four(path, read);
+    cp_damage(path, "\n", "\n# a comment\n\n   \n");
+    std::string text = cp_slurp(path);
+    const std::size_t blank = text.find(' ', text.size() / 4);
+    text.replace(blank, 1, " , ");
+    const std::string twice = text + text.substr(text.find("ZONE"));
+    cp_spit(path, twice);
+    const mio::Mesh m = cp_same_at_one_and_four(path, read);
+    EXPECT_EQ(m.NumCellBlocks(), 2u);
+    // The first line at fault is the one named, whichever thread met it.
+    text = cp_slurp(path);
+    text.replace(text.rfind("39998 39999 40000"), 5, "99998");
+    text.replace(text.rfind("39990 39991 39992"), 5, "88888");
+    cp_spit(path, text);
+    EXPECT_NE(cp_error_at_one_and_four(path, read).find("88888"), std::string::npos);
+    std::filesystem::remove(path);
+}
+
+// Ids and coordinates in parallel, and the serial prefix parse for two numbers
+// run together as `%12.5e` prints a negative one.
+TEST(ChunkedParse, EnsightAsciiEqualsItsSerialSelf) {
+    const std::string path = mt::temp_path(".case");
+    const std::string geo = path.substr(0, path.size() - 5) + ".geo";
+    const auto read = [](const std::string& rPath) {
+        return mio::registry_read(rPath, "ensight", mio::ReadOptions{});
+    };
+    mio::write_ensight(path, cp_big_mesh(40000), /*binary=*/false);
+    const mio::Mesh plain = cp_same_at_one_and_four(path, read);
+    std::string text = cp_slurp(geo);
+    const std::size_t glue = text.find("\n-", text.find("coordinates") + 200000);
+    ASSERT_NE(glue, std::string::npos);
+    text.erase(glue, 1);
+    cp_spit(geo, text);
+    const mio::Mesh glued = cp_same_at_one_and_four(path, read);
+    EXPECT_EQ(cp_digest(glued), cp_digest(plain));
+    text.replace(text.rfind("40000"), 5, "90000");
+    cp_spit(geo, text);
+    EXPECT_NE(cp_error_at_one_and_four(path, read).find("out of range"), std::string::npos);
+    for (const auto& r_entry :
+         std::filesystem::directory_iterator(std::filesystem::path(path).parent_path()))
+        if (r_entry.path().stem() == std::filesystem::path(path).stem())
+            std::filesystem::remove(r_entry.path());
+}
+
+// Whole lines of an OBJ file, its groups, materials and mixed faces reaching
+// across the chunks they are read in.
+TEST(ChunkedParse, ObjEqualsItsSerialSelf) {
+    const std::string path = mt::temp_path(".obj");
+    std::string text = "# two sheets\nmtllib none.mtl\n";
+    const std::size_t n = 30000;
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::string x = std::to_string(0.5 * static_cast<double>(i % 211));
+        text += "v " + x + " " + std::to_string(i / 211) + " -0.25 1.0\n";
+        text += "vt " + x + " 0.5\nvn 0 0 1\n";
+    }
+    for (std::size_t i = 0; i + 3 < n; ++i) {
+        const auto corner = [&](std::size_t Id) {
+            const std::string s = std::to_string(Id + 1);
+            return " " + s + "/" + s + "/" + s;
+        };
+        if (i == 9000 || i == 21000)
+            text += "g part\n";
+        if (i % 7000 == 0)
+            text += "usemtl m" + std::to_string(i / 14000) + "\n";
+        text += "f" + corner(i) + corner(i + 1) + corner(i + 2);
+        text += i >= 12000 && i < 20000 ? corner(i + 3) + "\n" : "\n";
+    }
+    text += "g empty\n";
+    cp_spit(path, text);
+    const auto read = [](const std::string& rPath) {
+        return mio::registry_read(rPath, "obj", mio::ReadOptions{});
+    };
+    const mio::Mesh m = cp_same_at_one_and_four(path, read);
+    EXPECT_EQ(m.NumPoints(), n);
+    // triangles, the group's triangles, quads, triangles, the last group's.
+    EXPECT_EQ(m.NumCellBlocks(), 5u);
+    EXPECT_EQ(m.NumRegions(), 3u);  // one per material
+    cp_damage(path, "\nf ", "\nf x");
+    cp_error_at_one_and_four(path, read);
     std::filesystem::remove(path);
 }

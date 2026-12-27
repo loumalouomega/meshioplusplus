@@ -18,6 +18,7 @@
 
 // System includes
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cctype>
 #include <cstdint>
@@ -48,12 +49,14 @@
 #include "meshioplusplus/detail/parse_guard.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/log.hpp"
+#include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/region.hpp"
 #include "meshioplusplus/detail/fast_number.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 
 // Project includes (private, not installed)
 #include "../detail/row_writer.hpp"
+#include "../detail/chunked_parse.hpp"
 #include "../detail/open_source.hpp"
 #include "../detail/text_cursor.hpp"
 #include "../detail/typed_view.hpp"
@@ -107,6 +110,80 @@ std::size_t tecplot_count_tokens(std::string_view Line) {
         in_token = !sep;
     }
     return count;
+}
+
+// Lines handled as one block, and blocks per wave, by the parallel token loops.
+constexpr std::size_t kTecplotLineBlock = 256;
+
+/// The first line past the `Want` tokens that start at line `Li` (whole lines;
+/// the last line when they run out). In parallel by waves of line blocks, so a
+/// zone reads no further than one wave past its end.
+std::size_t tecplot_skip_tokens(const std::vector<std::string_view>& rLines, std::size_t Li,
+                                std::size_t Want) {
+    std::size_t got = 0;
+    if (detail::chunked_parse_worthwhile(Want)) {
+        std::vector<std::size_t> count(16 * detail::parallel_workers());
+        while (Li < rLines.size()) {
+            parallel_for(
+                count.size(),
+                [&](std::size_t b) {
+                    std::size_t n = 0;
+                    for (std::size_t l = std::min(rLines.size(), Li + b * kTecplotLineBlock),
+                                     e = std::min(rLines.size(), l + kTecplotLineBlock);
+                         l < e; ++l)
+                        n += tecplot_count_tokens(rLines[l]);
+                    count[b] = n;
+                },
+                1);
+            std::size_t b = 0;
+            for (; b < count.size() && got + count[b] < Want; ++b)
+                got += count[b];
+            Li = std::min(rLines.size(), Li + b * kTecplotLineBlock);
+            if (b < count.size())
+                break;  // the block the zone ends in, or the end of the file
+        }
+    }
+    for (; got < Want && Li < rLines.size(); ++Li)
+        got += tecplot_count_tokens(rLines[Li]);
+    return Li;
+}
+
+/// `rParse(token)` of every token from line `rLi` on, whole lines at a time until
+/// `rOut` holds `Want` or the lines run out; `rLi` is left past the last one read.
+template <class T, class TParse>
+void tecplot_parse_tokens(const std::vector<std::string_view>& rLines, std::size_t& rLi,
+                          std::size_t Want, TParse&& rParse, std::vector<T>& rOut) {
+    std::vector<std::string_view> toks;  // reused
+    if (detail::chunked_parse_worthwhile(Want)) {
+        std::vector<std::vector<T>> block(16 * detail::parallel_workers());
+        while (rLi < rLines.size()) {
+            parallel_for(
+                block.size(),
+                [&](std::size_t b) {
+                    static thread_local std::vector<std::string_view> line_toks;
+                    block[b].clear();
+                    for (std::size_t l = std::min(rLines.size(), rLi + b * kTecplotLineBlock),
+                                     e = std::min(rLines.size(), l + kTecplotLineBlock);
+                         l < e; ++l) {
+                        tecplot_tokens_view(rLines[l], line_toks);
+                        for (const std::string_view t : line_toks)
+                            block[b].push_back(rParse(t));
+                    }
+                },
+                1);
+            std::size_t b = 0;
+            for (; b < block.size() && rOut.size() + block[b].size() < Want; ++b)
+                rOut.insert(rOut.end(), block[b].begin(), block[b].end());
+            rLi = std::min(rLines.size(), rLi + b * kTecplotLineBlock);
+            if (b < block.size())
+                break;  // the block the zone ends in, or the end of the file
+        }
+    }
+    for (; rOut.size() < Want && rLi < rLines.size(); ++rLi) {
+        tecplot_tokens_view(rLines[rLi], toks);
+        for (const std::string_view t : toks)
+            rOut.push_back(rParse(t));
+    }
 }
 
 bool is_float_token(const std::string& rS) {
@@ -756,18 +833,11 @@ std::vector<TecplotZone> tecplot_scan_zones(const std::vector<std::string_view>&
         }
 
         const std::size_t want = tecplot_ascii_token_count(z, rVariables.size());
-        std::size_t li = z.mDataStart, got = 0;
-        while (got < want && li < rLines.size()) {
-            got += tecplot_count_tokens(rLines[li]);
-            ++li;
-        }
+        std::size_t li = tecplot_skip_tokens(rLines, z.mDataStart, want);
         if (!z.mOrdered && z.mConnShareZone < 0) {
             if (z.IsPoly()) {
                 // The face map is a token stream, not one line per anything.
-                const std::size_t face_tokens = tecplot_ascii_face_map_tokens(z);
-                std::size_t seen = 0;
-                while (seen < face_tokens && li < rLines.size())
-                    seen += tecplot_count_tokens(rLines[li++]);
+                li = tecplot_skip_tokens(rLines, li, tecplot_ascii_face_map_tokens(z));
             } else {
                 li += z.mNumCells;  // one connectivity line per cell -- none if shared
             }
@@ -798,13 +868,7 @@ public:
         // reservation, the loop below stops at the end of the lines anyway.
         flat.reserve(std::min<std::size_t>(want, 1u << 20));
         std::size_t li = z.mDataStart;
-        std::vector<std::string_view> toks;  // reused
-        while (flat.size() < want && li < mrLines.size()) {
-            tecplot_tokens_view(mrLines[li], toks);
-            for (const std::string_view t : toks)
-                flat.push_back(detail::parse_double_prefix(t));
-            ++li;
-        }
+        tecplot_parse_tokens(mrLines, li, want, detail::parse_double_prefix, flat);
         if (flat.size() < want)
             throw ReadError("Tecplot: zone " + std::to_string(ZoneIdx + 1) +
                             " has fewer values than its header announces");
@@ -833,11 +897,7 @@ public:
             const std::size_t want_ints = tecplot_ascii_face_map_tokens(z);
             std::vector<std::int64_t> ints;
             ints.reserve(std::min<std::size_t>(want_ints, 1u << 20));
-            while (ints.size() < want_ints && li < mrLines.size()) {
-                tecplot_tokens_view(mrLines[li++], toks);
-                for (const std::string_view t : toks)
-                    ints.push_back(detail::strtoll_token(t));
-            }
+            tecplot_parse_tokens(mrLines, li, want_ints, detail::strtoll_token, ints);
             if (ints.size() < want_ints)
                 throw ReadError("Tecplot: zone " + std::to_string(ZoneIdx + 1) +
                                 " face map is truncated");
@@ -859,6 +919,27 @@ public:
         const std::size_t nn = tecplot_nodes_per_cell(tecplot_zone_meshio_type(z));
         rConn = NDArray(DType::Int64, {z.mNumCells, nn});
         std::int64_t* cp = rConn.As<std::int64_t>();
+        if (nn > 0 && detail::chunked_parse_worthwhile(z.mNumCells * nn) &&
+            z.mNumCells <= mrLines.size() - li) {
+            // One line per cell. A line the loop below would refuse stops this
+            // one, and that loop then names the first of them.
+            std::atomic<bool> refused{false};
+            parallel_for(z.mNumCells, [&](std::size_t c) {
+                static thread_local std::vector<std::string_view> line_toks;
+                tecplot_tokens_view(mrLines[li + c], line_toks);
+                bool ok = line_toks.size() >= nn;
+                for (std::size_t j = 0; ok && j < nn; ++j) {
+                    const std::int64_t id = detail::strtoll_token(line_toks[j]);
+                    ok = id >= 1 && id <= static_cast<std::int64_t>(z.mNumNodes);
+                    cp[c * nn + j] = ok ? id - 1 : 0;
+                }
+                if (!ok)
+                    refused.store(true);
+            });
+            if (!refused.load())
+                return;
+        }
+        std::vector<std::string_view> toks;  // reused
         for (std::size_t c = 0; c < z.mNumCells; ++c) {
             if (li >= mrLines.size())
                 throw ReadError("Tecplot: zone " + std::to_string(ZoneIdx + 1) +
@@ -1846,12 +1927,13 @@ void tecplot_xyz_indices(const std::vector<std::string>& rVariables, int& rXi, i
 /// Returns the step's point count.
 std::size_t tecplot_point_layout(const std::vector<std::size_t>& rZoneIdxs,
                                  const std::vector<TecplotZone>& rZones, int Xi,
-                                 std::vector<std::size_t>& rOffset, std::vector<bool>& rOwns) {
+                                 std::vector<std::size_t>& rOffset,
+                                 std::vector<std::uint8_t>& rOwns) {
     std::map<std::size_t, std::size_t> idx_to_pos;
     for (std::size_t k = 0; k < rZoneIdxs.size(); ++k)
         idx_to_pos.emplace(rZoneIdxs[k], k);
     rOffset.assign(rZoneIdxs.size(), 0);
-    rOwns.assign(rZoneIdxs.size(), true);
+    rOwns.assign(rZoneIdxs.size(), 1);
     std::size_t total = 0;
     for (std::size_t k = 0; k < rZoneIdxs.size(); ++k) {
         const std::size_t origin =
@@ -1859,7 +1941,7 @@ std::size_t tecplot_point_layout(const std::vector<std::size_t>& rZoneIdxs,
         const auto it = idx_to_pos.find(origin);
         if (origin != rZoneIdxs[k] && it != idx_to_pos.end() && it->second < k) {
             rOffset[k] = rOffset[it->second];
-            rOwns[k] = false;
+            rOwns[k] = 0;
         } else {
             rOffset[k] = total;
             total += rZones[rZoneIdxs[k]].mNumNodes;
@@ -1901,7 +1983,7 @@ Mesh tecplot_build_step_mesh(const std::vector<std::size_t>& rZoneIdxs,
     }
 
     std::vector<std::size_t> point_offset;
-    std::vector<bool> owns_points;
+    std::vector<std::uint8_t> owns_points;
     const std::size_t total_points =
         tecplot_point_layout(rZoneIdxs, rZones, xi, point_offset, owns_points);
 
@@ -2089,15 +2171,36 @@ void tecplot_open(const std::string& rPath, const ReadOptions& rOptions, Tecplot
         // (detail/text_cursor.hpp).
         rFile.mText = std::make_unique<detail::FileSource>(
             detail::open_source(rPath, "Could not open file: " + rPath));
-        for (std::string_view l : detail::split_lines(rFile.mText->View())) {
-            const std::size_t b = l.find_first_not_of(" \t\r\n");
-            if (b == std::string_view::npos)
-                continue;
-            const std::size_t e = l.find_last_not_of(" \t\r\n");
-            const std::string_view st = l.substr(b, e - b + 1);
-            if (st[0] == '#')
-                continue;
-            rFile.mLines.push_back(st);
+        const auto strip = [](std::string_view Text, std::vector<std::string_view>& rLines) {
+            for (std::string_view l : detail::split_lines(Text)) {
+                const std::size_t b = l.find_first_not_of(" \t\r\n");
+                if (b == std::string_view::npos)
+                    continue;
+                const std::size_t e = l.find_last_not_of(" \t\r\n");
+                const std::string_view st = l.substr(b, e - b + 1);
+                if (st[0] == '#')
+                    continue;
+                rLines.push_back(st);
+            }
+        };
+        const std::string_view text = rFile.mText->View();
+        if (text.size() >= detail::chunked_lines_min_bytes && detail::parallel_workers() > 1) {
+            const std::vector<std::size_t> cuts = detail::chunk_lines(text, 0, text.size());
+            std::vector<std::vector<std::string_view>> chunk(cuts.size() - 1);
+            parallel_for(
+                chunk.size(),
+                [&](std::size_t c) {
+                    strip(text.substr(cuts[c], cuts[c + 1] - cuts[c]), chunk[c]);
+                },
+                1);
+            std::size_t lines = 0;
+            for (const auto& r_chunk : chunk)
+                lines += r_chunk.size();
+            rFile.mLines.reserve(lines);
+            for (const auto& r_chunk : chunk)
+                rFile.mLines.insert(rFile.mLines.end(), r_chunk.begin(), r_chunk.end());
+        } else {
+            strip(text, rFile.mLines);
         }
         rFile.mZones = tecplot_scan_zones(rFile.mLines, rFile.mVariables);
         tecplot_check_declared_counts(rFile.mZones, rFile.mText->View().size());
@@ -2374,7 +2477,7 @@ MeshMetadata read_tecplot_metadata(const std::string& rPath, const ReadOptions& 
     int xi = -1, yi = -1, zi = -1;
     tecplot_xyz_indices(file.mVariables, xi, yi, zi);
     std::vector<std::size_t> offset;
-    std::vector<bool> owns;
+    std::vector<std::uint8_t> owns;
     meta.mNumPoints = tecplot_point_layout(first_step, file.mZones, xi, offset, owns);
     TecplotDecoder decoder(file.mZones, file.mVariables.size(), *file.mSource);
     for (std::size_t idx : first_step) {

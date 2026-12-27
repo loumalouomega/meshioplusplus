@@ -501,7 +501,7 @@ bool smooth_cell_flips(std::size_t Cell, const SmoothCellTable& rTable,
         case SmoothMeasure::Tet:
             if (rBefore[0] <= 0.0)
                 return false;  // already inverted/degenerate: no constraint
-            return detail::tet_volume6(after(0), after(1), after(2), after(3)) <= 0.0;
+            return detail::tet_volume6_inlined(after(0), after(1), after(2), after(3)) <= 0.0;
         case SmoothMeasure::PolyFan: {
             const double v0 = rBefore[0];
             if (v0 == 0.0)
@@ -1179,7 +1179,7 @@ std::int64_t smooth_run_odt(const SmoothParams& params, const std::vector<std::u
                             const std::vector<std::int64_t>& rAt, std::vector<double>& prev) {
     // Degenerate-tet / degenerate-circumsphere threshold, matching
     // quality.cpp's own `eps = 1e-14` for the analogous cofactor solve.
-    constexpr double kOdtEps = 1e-14;
+    constexpr double odt_eps = 1e-14;
     const std::size_t n = prev.size() / 3;
     std::vector<double> cur(prev.size(), 0.0);
     std::vector<std::uint8_t> skipped(n, 0);
@@ -1204,11 +1204,11 @@ std::int64_t smooth_run_odt(const SmoothParams& params, const std::vector<std::u
             OdtTet& tet = odt[c];
             // A tet already inverted or degenerate imposes no constraint.
             tet.mGuarded = guard && !(detail::tet_volume6(p[0], p[1], p[2], p[3]) <= 0.0);
-            tet.mValid = smooth_tet_circumcenter(p[0], p[1], p[2], p[3], kOdtEps, tet.mCenter);
+            tet.mValid = smooth_tet_circumcenter(p[0], p[1], p[2], p[3], odt_eps, tet.mCenter);
             if (!tet.mValid)
                 return;  // degenerate tet: no circumsphere, no contribution
             tet.mVolume = std::fabs(detail::cell_volume_from_corners(p, CellType::Tetra));
-            tet.mValid = !(tet.mVolume < kOdtEps);  // the old `continue` test, NaN included
+            tet.mValid = !(tet.mVolume < odt_eps);  // the old `continue` test, NaN included
         });
 
         std::fill(skipped.begin(), skipped.end(), 0);
@@ -1235,7 +1235,7 @@ std::int64_t smooth_run_odt(const SmoothParams& params, const std::vector<std::u
                 sum_wc[1] += tet.mVolume * tet.mCenter[1];
                 sum_wc[2] += tet.mVolume * tet.mCenter[2];
             }
-            if (!(sum_v > kOdtEps))
+            if (!(sum_v > odt_eps))
                 return;  // no tet gave a target: the node stays exactly put
             const double inv = 1.0 / sum_v;
             const Vec3 target = {sum_wc[0] * inv, sum_wc[1] * inv, sum_wc[2] * inv};

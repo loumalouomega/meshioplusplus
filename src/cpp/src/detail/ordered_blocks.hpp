@@ -39,8 +39,7 @@
 // Project includes
 #include "meshioplusplus/parallel.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Calls `rFn(i, rBlock)` for every `i` of `[0, n)`, `Size` consecutive
@@ -75,5 +74,4 @@ struct PoolSlice {
     std::size_t mCount = 0;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

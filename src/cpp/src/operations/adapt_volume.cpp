@@ -48,6 +48,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -81,6 +82,7 @@
 #include "../detail/tet_remesh.hpp"
 #include "../detail/tet_scope.hpp"
 #include "../detail/typed_view.hpp"
+#include "../detail/visit_levels.hpp"
 
 namespace meshioplusplus {
 
@@ -128,6 +130,25 @@ enum class AdvReject : std::uint8_t {
     Normal,
 };
 
+// What one candidate's judgement works in, reused across the candidates of a
+// thread.
+struct AdvScratch {
+    std::vector<std::int64_t> mShared, mRingA, mRingB, mTetsA, mNb, mAround, mCommon, mLinkV;
+    std::vector<std::uint64_t> mEdgesA, mEdgesB, mLinkE, mEdgeCommon;
+    std::vector<TriKey> mTriA, mTriB, mFaces, mRcAround, mRcFaces;
+    std::vector<std::int64_t> mBcRingA, mBcRingB, mBcCommon, mBcOpposite;
+    std::vector<double> mChainParams;
+    std::vector<std::array<Vec3, 3>> mRcKeep, mOldFaces, mNewFaces;
+    std::vector<std::int32_t> mNewPatches;
+};
+
+// The outcome of judging a collapse candidate (a, b) from either end.
+struct AdvCollapse {
+    AdvReject mWhy = AdvReject::NotEdge;
+    std::int64_t mRemoved = 0;
+    std::int64_t mKept = 0;
+};
+
 /**
  * The remesher: the store, the size field, the classes and tags, the data
  * carried per vertex, and one method per pass.
@@ -141,7 +162,7 @@ public:
     void Prepare();
     void Run();
     /// The guard refusing the collapse A -> B (test hook).
-    AdvReject ProbeCollapse(std::int64_t A, std::int64_t B) { return TryCollapse(A, B); }
+    AdvReject ProbeCollapse(std::int64_t A, std::int64_t B) { return TryCollapse(A, B, mScratch); }
 
 private:
     const Mesh& mrMesh;
@@ -170,22 +191,11 @@ private:
     bool mCheck = false;  ///< MESHIOPLUSPLUS_ADAPT_VOLUME_CHECK: verify after each pass
     std::vector<TetCorners> mFlatKeys;  ///< input tetrahedra that were already flat, sorted
 
-    // scratch, reused across candidates
-    std::vector<std::int64_t> mScratchShared, mScratchRingA, mScratchRingB, mScratchTetsA;
-    std::vector<TriKey> mRcAround, mRcFaces;
-    std::vector<std::array<Vec3, 3>> mRcKeep, mScratchOldFaces;
-    std::vector<std::int64_t> mScratchNb, mScratchAround;
-    std::vector<double> mScratchChainParams;
-    std::vector<std::int64_t> mScratchCommon, mScratchLinkV;
-    std::vector<std::uint64_t> mScratchEdgesA, mScratchEdgesB, mScratchLinkE, mScratchEdgeCommon;
-    std::vector<TriKey> mScratchTriA, mScratchTriB, mScratchFaces;
-    std::vector<std::int64_t> mBcRingA, mBcRingB, mBcCommon, mBcOpposite;
-    std::vector<std::array<Vec3, 3>> mNewFaces;
-    std::vector<std::int32_t> mNewPatches;
+    AdvScratch mScratch;  ///< of the serial loops; a parallel one has its own per thread
 
     /// Per tetrahedron, its `TetQuality`; NaN where it is not known. Reset by
     /// every edit of the tetrahedron or of a corner's position.
-    mutable std::vector<double> mTetQ;
+    std::vector<double> mTetQ;
 
     void Setup();
     void ReadTags(const std::vector<std::int32_t>& rClassOfCell,
@@ -207,8 +217,11 @@ private:
     void PushEdge(detail::EdgeQueue& rQueue, std::int64_t A, std::int64_t B, double Key) const;
 
     // collapse
-    AdvReject LinkCondition(std::int64_t A, std::int64_t B);
-    AdvReject TryCollapse(std::int64_t A, std::int64_t B, bool* pLinkPassed = nullptr);
+    AdvReject LinkCondition(std::int64_t A, std::int64_t B, AdvScratch& rS) const;
+    AdvReject TryCollapse(std::int64_t A, std::int64_t B, AdvScratch& rS,
+                          bool* pLinkPassed = nullptr) const;
+    /// The edge (a, b) collapsed onto its more constrained end, else the other.
+    AdvCollapse JudgeCollapse(std::int64_t A, std::int64_t B, AdvScratch& rS) const;
     void CommitCollapse(std::int64_t A, std::int64_t B);
     std::int64_t CollapsePass();
 
@@ -216,8 +229,9 @@ private:
     /// A new vertex on the edge (a, b) at fraction @p T, carrying interpolated data.
     std::int64_t NewVertex(std::int64_t A, std::int64_t B, double T, const Vec3& rP,
                            TetVertexKind Kind, std::int32_t Feature, double ChainParam);
-    /// The boundary faces through the edge (a, b) (the shared tets in mScratchShared).
-    void EdgeBoundaryFaces(std::int64_t A, std::int64_t B, std::vector<TriKey>& rOut) const;
+    /// The boundary faces through the edge (a, b), given its tetrahedra @p rShared.
+    void EdgeBoundaryFaces(std::int64_t A, std::int64_t B, const std::vector<std::int64_t>& rShared,
+                           std::vector<TriKey>& rOut) const;
     AdvReject TrySplit(std::int64_t A, std::int64_t B, Vec3& rP, double& rT);
     void CommitSplit(std::int64_t A, std::int64_t B, const Vec3& rP, double T);
     std::int64_t SplitPass();
@@ -249,15 +263,18 @@ private:
     bool ReverseCovered(const std::vector<std::array<Vec3, 3>>& rOld,
                         const std::vector<std::array<Vec3, 3>>& rNew,
                         const std::vector<std::int64_t>& rAround,
-                        const std::vector<TriKey>& rReplaced);
+                        const std::vector<TriKey>& rReplaced, AdvScratch& rS) const;
     /// The current geometry of the boundary faces @p rKeys.
     /// Appended to @p rOut.
     void FaceGeometry(const std::vector<TriKey>& rKeys,
                       std::vector<std::array<Vec3, 3>>& rOut) const;
     bool MovedFaces(std::int64_t V, std::int64_t Onto, const Vec3& rP,
-                    std::vector<std::array<Vec3, 3>>& rNew, std::vector<std::int32_t>& rPatches);
-    AdvReject BoundaryCollapse(std::int64_t A, std::int64_t B);
+                    std::vector<std::array<Vec3, 3>>& rNew, std::vector<std::int32_t>& rPatches,
+                    AdvScratch& rS) const;
+    AdvReject BoundaryCollapse(std::int64_t A, std::int64_t B, AdvScratch& rS) const;
     void CommitBoundaryCollapse(std::int64_t A, std::int64_t B);
+    /// Whether the boundary vertex V moved.
+    bool SmoothBoundaryVertex(std::int64_t V, AdvScratch& rS);
     std::int64_t BoundarySmoothPass();
     /// The star of V stays positive with V at rP and its least quality is at least @p Floor.
     bool StarValid(std::int64_t V, const Vec3& rP, double Floor) const;
@@ -293,14 +310,30 @@ public:
         return Quality(mStore.Point(rT[0]), mStore.Point(rT[1]), mStore.Point(rT[2]),
                        mStore.Point(rT[3]));
     }
-    /// The quality of tetrahedron @p T, computed once between edits of it.
-    double CachedQuality(std::int64_t T) const {
+    /// The quality of tetrahedron @p T: the one kept in mTetQ, else computed.
+    double KnownQuality(std::int64_t T) const {
         const std::size_t t = static_cast<std::size_t>(T);
-        if (t >= mTetQ.size())
+        if (t < mTetQ.size() && !std::isnan(mTetQ[t]))
+            return mTetQ[t];
+        return TetQuality(mStore.mTets[t]);
+    }
+    /// Compute and keep the quality of every alive tetrahedron that has none.
+    void FillQualities() {
+        mTetQ.resize(mStore.NumTets(), std::numeric_limits<double>::quiet_NaN());
+        parallel_for(mTetQ.size(), [&](std::size_t t) {
+            if (mStore.mTetAlive[t] && std::isnan(mTetQ[t]))
+                mTetQ[t] = TetQuality(mStore.mTets[t]);
+        });
+    }
+    /// The same for the star of @p V only.
+    void FillStarQualities(std::int64_t V) {
+        if (mTetQ.size() < mStore.NumTets())
             mTetQ.resize(mStore.NumTets(), std::numeric_limits<double>::quiet_NaN());
-        if (std::isnan(mTetQ[t]))
-            mTetQ[t] = TetQuality(mStore.mTets[t]);
-        return mTetQ[t];
+        for (const std::int64_t t : mStore.mVertexTets[static_cast<std::size_t>(V)]) {
+            double& r_q = mTetQ[static_cast<std::size_t>(t)];
+            if (std::isnan(r_q))
+                r_q = TetQuality(mStore.mTets[static_cast<std::size_t>(t)]);
+        }
     }
     /// Forget the quality of every tetrahedron of the star of @p V.
     void ForgetStarQuality(std::int64_t V) {
@@ -689,30 +722,29 @@ void AdvRemesher::PushEdge(detail::EdgeQueue& rQueue, std::int64_t A, std::int64
 // vertices, edges and triangles common to the links of a and b are exactly
 // those of the link of ab. A triangle common to both links would leave two
 // tetrahedra on the same four vertices (the duplicate-tet check).
-AdvReject AdvRemesher::LinkCondition(std::int64_t A, std::int64_t B) {
-    const auto& shared = mScratchShared;
+AdvReject AdvRemesher::LinkCondition(std::int64_t A, std::int64_t B, AdvScratch& rS) const {
+    const auto& shared = rS.mShared;
     // vertices
-    mStore.VertexRing(A, mScratchRingA);
-    mStore.VertexRing(B, mScratchRingB);
-    mScratchCommon.clear();
-    std::set_intersection(mScratchRingA.begin(), mScratchRingA.end(), mScratchRingB.begin(),
-                          mScratchRingB.end(), std::back_inserter(mScratchCommon));
-    mScratchLinkV.clear();
-    mScratchLinkE.clear();
+    mStore.VertexRing(A, rS.mRingA);
+    mStore.VertexRing(B, rS.mRingB);
+    rS.mCommon.clear();
+    std::set_intersection(rS.mRingA.begin(), rS.mRingA.end(), rS.mRingB.begin(), rS.mRingB.end(),
+                          std::back_inserter(rS.mCommon));
+    rS.mLinkV.clear();
+    rS.mLinkE.clear();
     for (const std::int64_t t : shared) {
         std::int64_t o[2];
         int k = 0;
         for (const std::int64_t c : mStore.mTets[static_cast<std::size_t>(t)])
             if (c != A && c != B)
                 o[k++] = c;
-        mScratchLinkV.push_back(o[0]);
-        mScratchLinkV.push_back(o[1]);
-        mScratchLinkE.push_back(detail::edge_key64(o[0], o[1]));
+        rS.mLinkV.push_back(o[0]);
+        rS.mLinkV.push_back(o[1]);
+        rS.mLinkE.push_back(detail::edge_key64(o[0], o[1]));
     }
-    std::sort(mScratchLinkV.begin(), mScratchLinkV.end());
-    mScratchLinkV.erase(std::unique(mScratchLinkV.begin(), mScratchLinkV.end()),
-                        mScratchLinkV.end());
-    if (mScratchCommon != mScratchLinkV)
+    std::sort(rS.mLinkV.begin(), rS.mLinkV.end());
+    rS.mLinkV.erase(std::unique(rS.mLinkV.begin(), rS.mLinkV.end()), rS.mLinkV.end());
+    if (rS.mCommon != rS.mLinkV)
         return AdvReject::Link;
     // edges and triangles of the links
     auto link_of = [&](std::int64_t V, std::int64_t Other, std::vector<std::uint64_t>& rEdges,
@@ -739,21 +771,21 @@ AdvReject AdvRemesher::LinkCondition(std::int64_t A, std::int64_t B) {
         rEdges.erase(std::unique(rEdges.begin(), rEdges.end()), rEdges.end());
         std::sort(rTris.begin(), rTris.end());
     };
-    link_of(A, B, mScratchEdgesA, mScratchTriA);
-    link_of(B, A, mScratchEdgesB, mScratchTriB);
-    mScratchEdgeCommon.clear();
-    std::set_intersection(mScratchEdgesA.begin(), mScratchEdgesA.end(), mScratchEdgesB.begin(),
-                          mScratchEdgesB.end(), std::back_inserter(mScratchEdgeCommon));
-    std::sort(mScratchLinkE.begin(), mScratchLinkE.end());
-    for (const std::uint64_t e : mScratchEdgeCommon)
-        if (!std::binary_search(mScratchLinkE.begin(), mScratchLinkE.end(), e))
+    link_of(A, B, rS.mEdgesA, rS.mTriA);
+    link_of(B, A, rS.mEdgesB, rS.mTriB);
+    rS.mEdgeCommon.clear();
+    std::set_intersection(rS.mEdgesA.begin(), rS.mEdgesA.end(), rS.mEdgesB.begin(),
+                          rS.mEdgesB.end(), std::back_inserter(rS.mEdgeCommon));
+    std::sort(rS.mLinkE.begin(), rS.mLinkE.end());
+    for (const std::uint64_t e : rS.mEdgeCommon)
+        if (!std::binary_search(rS.mLinkE.begin(), rS.mLinkE.end(), e))
             return AdvReject::Link;
     // a triangle opposite a and opposite b: the collapse would duplicate a tetrahedron
     std::size_t i = 0, j = 0;
-    while (i < mScratchTriA.size() && j < mScratchTriB.size()) {
-        if (mScratchTriA[i] == mScratchTriB[j])
+    while (i < rS.mTriA.size() && j < rS.mTriB.size()) {
+        if (rS.mTriA[i] == rS.mTriB[j])
             return AdvReject::Link;
-        if (mScratchTriA[i] < mScratchTriB[j])
+        if (rS.mTriA[i] < rS.mTriB[j])
             ++i;
         else
             ++j;
@@ -763,39 +795,40 @@ AdvReject AdvRemesher::LinkCondition(std::int64_t A, std::int64_t B) {
 
 // Precondition, simulated edit and postconditions of the half-edge collapse
 // a -> b (a removed, its tetrahedra moved onto b); nothing is changed.
-AdvReject AdvRemesher::TryCollapse(std::int64_t A, std::int64_t B, bool* pLinkPassed) {
+AdvReject AdvRemesher::TryCollapse(std::int64_t A, std::int64_t B, AdvScratch& rS,
+                                   bool* pLinkPassed) const {
     const std::size_t a = static_cast<std::size_t>(A);
     const TetVertexKind ka = mStore.Kind(A);
     if (mStore.mFrozen[a] || ka == TetVertexKind::Corner)
         return AdvReject::Class;
     const bool have_link = pLinkPassed != nullptr && *pLinkPassed;
     if (!have_link) {
-        mStore.SharedTets(A, B, mScratchShared);
-        if (mScratchShared.empty())
+        mStore.SharedTets(A, B, rS.mShared);
+        if (rS.mShared.empty())
             return AdvReject::NotEdge;
     }
     // a surface vertex moves along an edge of its patch, a ridge vertex along its chain
     if (ka == TetVertexKind::Surface) {
-        EdgeBoundaryFaces(A, B, mScratchFaces);
-        if (mScratchFaces.size() != 2)
+        EdgeBoundaryFaces(A, B, rS.mShared, rS.mFaces);
+        if (rS.mFaces.size() != 2)
             return AdvReject::Class;
-        for (const TriKey& k : mScratchFaces)
+        for (const TriKey& k : rS.mFaces)
             if (mStore.mBoundary.at(k).mPatch != mStore.mFeature[a])
                 return AdvReject::Class;
     } else if (ka == TetVertexKind::Ridge && mStore.RidgeChain(A, B) != mStore.mFeature[a]) {
         return AdvReject::Class;
     }
     if (!have_link) {
-        if (const AdvReject r = LinkCondition(A, B); r != AdvReject::None)
+        if (const AdvReject r = LinkCondition(A, B, rS); r != AdvReject::None)
             return r;
         if (pLinkPassed != nullptr)
             *pLinkPassed = true;
     }
     // the tetrahedra that move, and their orientation (exact)
-    mScratchTetsA.clear();
+    rS.mTetsA.clear();
     for (const std::int64_t t : mStore.mVertexTets[a])
-        if (!std::binary_search(mScratchShared.begin(), mScratchShared.end(), t))
-            mScratchTetsA.push_back(t);
+        if (!std::binary_search(rS.mShared.begin(), rS.mShared.end(), t))
+            rS.mTetsA.push_back(t);
     const auto moved_corners = [&](std::int64_t T) {
         const TetCorners& c = mStore.mTets[static_cast<std::size_t>(T)];
         std::array<Vec3, 4> q{};
@@ -803,15 +836,15 @@ AdvReject AdvRemesher::TryCollapse(std::int64_t A, std::int64_t B, bool* pLinkPa
             q[k] = mStore.Point(c[k] == A ? B : c[k]);
         return q;
     };
-    for (const std::int64_t t : mScratchTetsA) {
+    for (const std::int64_t t : rS.mTetsA) {
         const auto [p0, p1, p2, p3] = moved_corners(t);
         if (detail::tet_volume6(p0, p1, p2, p3) <= mEpsVol6 ||
             !TetRemeshStore::Positive(p0, p1, p2, p3))
             return AdvReject::Inversion;
     }
     // no new edge longer than the split threshold
-    for (const std::int64_t x : mScratchRingA) {
-        if (x == B || std::binary_search(mScratchRingB.begin(), mScratchRingB.end(), x))
+    for (const std::int64_t x : rS.mRingA) {
+        if (x == B || std::binary_search(rS.mRingB.begin(), rS.mRingB.end(), x))
             continue;
         if (EdgeLength(B, x) > detail::kEdgeLong)
             return AdvReject::Length;
@@ -819,7 +852,7 @@ AdvReject AdvRemesher::TryCollapse(std::int64_t A, std::int64_t B, bool* pLinkPa
     // The star's worst tetrahedron before the edit is asked for only once a
     // moved one falls below the floor: above it nothing is refused.
     double old_min = std::numeric_limits<double>::quiet_NaN();
-    for (const std::int64_t t : mScratchTetsA) {
+    for (const std::int64_t t : rS.mTetsA) {
         const auto [p0, p1, p2, p3] = moved_corners(t);
         const double q = QualityUnchecked(p0, p1, p2, p3);
         if (!(q < mQualityMin))
@@ -830,7 +863,7 @@ AdvReject AdvRemesher::TryCollapse(std::int64_t A, std::int64_t B, bool* pLinkPa
             return AdvReject::Quality;
     }
     if (ka != TetVertexKind::Interior)
-        return BoundaryCollapse(A, B);
+        return BoundaryCollapse(A, B, rS);
     return AdvReject::None;
 }
 
@@ -838,8 +871,8 @@ void AdvRemesher::CommitCollapse(std::int64_t A, std::int64_t B) {
     const std::size_t a = static_cast<std::size_t>(A);
     if (mStore.Kind(A) != TetVertexKind::Interior)
         CommitBoundaryCollapse(A, B);
-    mStore.SharedTets(A, B, mScratchShared);
-    for (const std::int64_t t : mScratchShared)
+    mStore.SharedTets(A, B, mScratch.mShared);
+    for (const std::int64_t t : mScratch.mShared)
         mStore.KillTet(t);
     auto& la = mStore.mVertexTets[a];
     auto& lb = mStore.mVertexTets[static_cast<std::size_t>(B)];
@@ -850,10 +883,10 @@ void AdvRemesher::CommitCollapse(std::int64_t A, std::int64_t B) {
                 v = B;
     if (!la.empty()) {
         // Both la and lb are strictly sorted and disjoint after KillTet.
-        mScratchTetsA.clear();
-        mScratchTetsA.reserve(lb.size() + la.size());
-        std::merge(lb.begin(), lb.end(), la.begin(), la.end(), std::back_inserter(mScratchTetsA));
-        lb.swap(mScratchTetsA);
+        mScratch.mTetsA.clear();
+        mScratch.mTetsA.reserve(lb.size() + la.size());
+        std::merge(lb.begin(), lb.end(), la.begin(), la.end(), std::back_inserter(mScratch.mTetsA));
+        lb.swap(mScratch.mTetsA);
     }
     la.clear();
     mStore.mVertexAlive[a] = 0;
@@ -861,6 +894,34 @@ void AdvRemesher::CommitCollapse(std::int64_t A, std::int64_t B) {
     ++mVersion[static_cast<std::size_t>(B)];
 }
 
+AdvCollapse AdvRemesher::JudgeCollapse(std::int64_t A, std::int64_t B, AdvScratch& rS) const {
+    // remove the less constrained end first (the lower kind survives), then the other
+    std::int64_t first = B, second = A;
+    if (mStore.mKind[static_cast<std::size_t>(A)] > mStore.mKind[static_cast<std::size_t>(B)])
+        std::swap(first, second);
+    bool link_passed = false;
+    const AdvReject why = TryCollapse(first, second, rS, &link_passed);
+    if (why != AdvReject::None && why != AdvReject::NotEdge &&
+        !(why == AdvReject::Link && !link_passed)) {
+        if (link_passed)
+            rS.mRingA.swap(rS.mRingB);
+        if (TryCollapse(second, first, rS, &link_passed) == AdvReject::None)
+            return {AdvReject::None, second, first};
+    }
+    return {why, first, second};
+}
+
+/// Collapse candidates judged together, and how many one task judges.
+constexpr std::size_t kAdvJudgeAhead = 128;
+constexpr std::size_t kAdvJudgeGrain = 8;
+
+// The shortest edge first, one after another, each against what the collapses
+// before it left. Nine candidates in ten are refused, so the next
+// `kAdvJudgeAhead` of them are judged together in `parallel_for` and the
+// verdicts used in the serial order: a judgement reads the tetrahedra and the
+// boundary faces around the two ends and the boundary faces around their
+// neighbours, so it stands unless one of those vertices is in the star of an
+// end of a collapse made since.
 std::int64_t AdvRemesher::CollapsePass() {
     detail::EdgeQueue queue;
     {
@@ -872,46 +933,84 @@ std::int64_t AdvRemesher::CollapsePass() {
             if (len[i] < detail::kEdgeShort)
                 PushEdge(queue, edges[i][0], edges[i][1], len[i]);
     }
+    FillQualities();
+    const auto stale = [&](const detail::EdgeQueueItem& rE) {
+        const std::size_t a = static_cast<std::size_t>(rE.mA), b = static_cast<std::size_t>(rE.mB);
+        return !mStore.mVertexAlive[a] || !mStore.mVertexAlive[b] || mVersion[a] != rE.mVersionA ||
+               mVersion[b] != rE.mVersionB;
+    };
+    const auto for_star_corners = [&](std::int64_t V, auto Fn) {
+        for (const std::int64_t t : mStore.mVertexTets[static_cast<std::size_t>(V)])
+            for (const std::int64_t c : mStore.mTets[static_cast<std::size_t>(t)])
+                Fn(static_cast<std::size_t>(c));
+    };
+    std::vector<std::int64_t> edited(mStore.NumVertices(), 0);  // the last collapse around it
+    std::vector<detail::EdgeQueueItem> ahead;
+    std::vector<AdvCollapse> verdicts;
+    std::size_t next = 0;
+    std::int64_t judged_at = 0;  // the collapses made when `ahead` was judged
     std::int64_t applied = 0;
     std::vector<std::int64_t> ring;
-    while (!queue.empty()) {
-        const detail::EdgeQueueItem e = queue.top();
-        queue.pop();
-        const std::size_t ea = static_cast<std::size_t>(e.mA), eb = static_cast<std::size_t>(e.mB);
-        if (!mStore.mVertexAlive[ea] || !mStore.mVertexAlive[eb] || mVersion[ea] != e.mVersionA ||
-            mVersion[eb] != e.mVersionB)
-            continue;  // stale
-        // remove the less constrained end first (the lower kind survives), then the other
-        std::int64_t first = e.mB, second = e.mA;
-        if (mStore.mKind[ea] > mStore.mKind[eb])
-            std::swap(first, second);
-        bool link_passed = false;
-        AdvReject why = TryCollapse(first, second, &link_passed);
-        std::int64_t removed = first, kept = second;
-        if (why != AdvReject::None && why != AdvReject::NotEdge &&
-            !(why == AdvReject::Link && !link_passed)) {
-            if (link_passed)
-                mScratchRingA.swap(mScratchRingB);
-            const AdvReject other = TryCollapse(second, first, &link_passed);
-            if (other == AdvReject::None) {
-                why = other;
-                removed = second;
-                kept = first;
+    while (true) {
+        if (next == ahead.size()) {
+            ahead.clear();
+            next = 0;
+            while (!queue.empty() && ahead.size() < kAdvJudgeAhead) {
+                if (!stale(queue.top()))
+                    ahead.push_back(queue.top());
+                queue.pop();
             }
+            if (ahead.empty())
+                break;
+            judged_at = applied;
+            verdicts.resize(ahead.size());
+            parallel_for(
+                ahead.size(),
+                [&](std::size_t i) {
+                    static thread_local AdvScratch scratch;
+                    verdicts[i] = JudgeCollapse(ahead[i].mA, ahead[i].mB, scratch);
+                },
+                kAdvJudgeGrain);
         }
-        if (why == AdvReject::NotEdge)
+        AdvCollapse c;
+        if (!queue.empty() && ahead[next] > queue.top()) {
+            // an edge that a collapse of this block made short
+            const detail::EdgeQueueItem e = queue.top();
+            queue.pop();
+            if (stale(e))
+                continue;
+            c = JudgeCollapse(e.mA, e.mB, mScratch);
+        } else {
+            const detail::EdgeQueueItem& r_e = ahead[next];
+            c = verdicts[next++];
+            if (stale(r_e))
+                continue;
+            std::int64_t last = judged_at;
+            if (applied > judged_at) {
+                const auto latest = [&](std::size_t V) { last = std::max(last, edited[V]); };
+                for_star_corners(r_e.mA, latest);
+                for_star_corners(r_e.mB, latest);
+            }
+            if (last > judged_at)
+                c = JudgeCollapse(r_e.mA, r_e.mB, mScratch);
+        }
+        if (c.mWhy == AdvReject::NotEdge)
             continue;
-        if (why != AdvReject::None) {
-            CountReject(why);
+        if (c.mWhy != AdvReject::None) {
+            CountReject(c.mWhy);
             continue;
         }
-        CommitCollapse(removed, kept);
         ++applied;
-        mStore.VertexRing(kept, ring);
+        const auto mark = [&](std::size_t V) { edited[V] = applied; };
+        for_star_corners(c.mRemoved, mark);
+        for_star_corners(c.mKept, mark);
+        CommitCollapse(c.mRemoved, c.mKept);
+        FillStarQualities(c.mKept);
+        mStore.VertexRing(c.mKept, ring);
         for (const std::int64_t x : ring) {
-            const double l = EdgeLength(kept, x);
+            const double l = EdgeLength(c.mKept, x);
             if (l < detail::kEdgeShort)
-                PushEdge(queue, kept, x, l);
+                PushEdge(queue, c.mKept, x, l);
         }
     }
     return applied;
@@ -943,11 +1042,12 @@ std::int64_t AdvRemesher::NewVertex(std::int64_t A, std::int64_t B, double T, co
 }
 
 void AdvRemesher::EdgeBoundaryFaces(std::int64_t A, std::int64_t B,
+                                    const std::vector<std::int64_t>& rShared,
                                     std::vector<TriKey>& rOut) const {
     rOut.clear();
     if (mStore.mBoundary.empty())
         return;
-    for (const std::int64_t t : mScratchShared)
+    for (const std::int64_t t : rShared)
         for (const std::int64_t x : mStore.mTets[static_cast<std::size_t>(t)]) {
             if (x == A || x == B)
                 continue;
@@ -962,11 +1062,11 @@ void AdvRemesher::EdgeBoundaryFaces(std::int64_t A, std::int64_t B,
 // Precondition, simulated edit and postconditions of splitting the edge (a, b)
 // at its metric midpoint: every child positive and no worse than the floor.
 AdvReject AdvRemesher::TrySplit(std::int64_t A, std::int64_t B, Vec3& rP, double& rT) {
-    mStore.SharedTets(A, B, mScratchShared);
-    if (mScratchShared.empty())
+    mStore.SharedTets(A, B, mScratch.mShared);
+    if (mScratch.mShared.empty())
         return AdvReject::NotEdge;
-    EdgeBoundaryFaces(A, B, mScratchFaces);
-    if (!mScratchFaces.empty() && mrOptions.mPreserveBoundary)
+    EdgeBoundaryFaces(A, B, mScratch.mShared, mScratch.mFaces);
+    if (!mScratch.mFaces.empty() && mrOptions.mPreserveBoundary)
         return AdvReject::Class;
     const std::size_t a = static_cast<std::size_t>(A), b = static_cast<std::size_t>(B);
     rT = SizeFieldUtils::MidpointParameter(mStore.mSize[a], mStore.mSize[b]);
@@ -981,7 +1081,7 @@ AdvReject AdvRemesher::TrySplit(std::int64_t A, std::int64_t B, Vec3& rP, double
                 q[k] = c[k] == Replaced ? rQ : mStore.Point(c[k]);
             return q;
         };
-        for (const std::int64_t t : mScratchShared)
+        for (const std::int64_t t : mScratch.mShared)
             for (const std::int64_t replaced : {B, A}) {
                 const auto [q0, q1, q2, q3] = child(t, replaced);
                 if (detail::tet_volume6(q0, q1, q2, q3) <= mEpsVol6 ||
@@ -990,7 +1090,7 @@ AdvReject AdvRemesher::TrySplit(std::int64_t A, std::int64_t B, Vec3& rP, double
             }
         // As in TryCollapse: the worst parent matters only below the floor.
         double old_min = std::numeric_limits<double>::quiet_NaN();
-        for (const std::int64_t t : mScratchShared)
+        for (const std::int64_t t : mScratch.mShared)
             for (const std::int64_t replaced : {B, A}) {
                 const auto [q0, q1, q2, q3] = child(t, replaced);
                 const double q = QualityUnchecked(q0, q1, q2, q3);
@@ -998,8 +1098,8 @@ AdvReject AdvRemesher::TrySplit(std::int64_t A, std::int64_t B, Vec3& rP, double
                     continue;
                 if (std::isnan(old_min)) {
                     old_min = std::numeric_limits<double>::infinity();
-                    for (const std::int64_t s : mScratchShared)
-                        old_min = std::min(old_min, CachedQuality(s));
+                    for (const std::int64_t s : mScratch.mShared)
+                        old_min = std::min(old_min, KnownQuality(s));
                 }
                 if (q < old_min)
                     return AdvReject::Quality;
@@ -1008,7 +1108,7 @@ AdvReject AdvRemesher::TrySplit(std::int64_t A, std::int64_t B, Vec3& rP, double
     };
     // a boundary edge: its midpoint on the chain, or projected onto its patch,
     // when the children, the normals and the envelope allow; else the midpoint
-    if (!mScratchFaces.empty()) {
+    if (!mScratch.mFaces.empty()) {
         Vec3 proj{0.0, 0.0, 0.0};
         bool have = false;
         const std::int32_t chain = mStore.RidgeChain(A, B);
@@ -1018,19 +1118,19 @@ AdvReject AdvRemesher::TrySplit(std::int64_t A, std::int64_t B, Vec3& rP, double
             proj = mStore.mChains[static_cast<std::size_t>(chain)].Eval(sa + (sb - sa) * rT);
             have = true;
         } else {
-            const std::int32_t patch = mStore.mBoundary.at(mScratchFaces.front()).mPatch;
+            const std::int32_t patch = mStore.mBoundary.at(mScratch.mFaces.front()).mPatch;
             bool one_patch = true;
-            for (const TriKey& k : mScratchFaces)
+            for (const TriKey& k : mScratch.mFaces)
                 one_patch = one_patch && mStore.mBoundary.at(k).mPatch == patch;
             have = one_patch && mReference.Project(mid, patch, proj);
         }
         if (have && children(proj) == AdvReject::None) {
-            std::vector<std::array<Vec3, 3>>& faces = mNewFaces;
-            std::vector<std::int32_t>& patches = mNewPatches;
+            std::vector<std::array<Vec3, 3>>& faces = mScratch.mNewFaces;
+            std::vector<std::int32_t>& patches = mScratch.mNewPatches;
             faces.clear();
             patches.clear();
             bool ok = true;
-            for (const TriKey& k : mScratchFaces) {
+            for (const TriKey& k : mScratch.mFaces) {
                 const auto o = mStore.OrientedFace(k);
                 std::array<Vec3, 3> old{};
                 for (std::size_t i = 0; i < 3; ++i)
@@ -1050,16 +1150,16 @@ AdvReject AdvRemesher::TrySplit(std::int64_t A, std::int64_t B, Vec3& rP, double
                     patches.push_back(mStore.mBoundary.at(k).mPatch);
                 }
             }
-            std::vector<std::int64_t>& around = mScratchAround;
+            std::vector<std::int64_t>& around = mScratch.mAround;
             around.assign({A, B});
-            for (const TriKey& k : mScratchFaces)
+            for (const TriKey& k : mScratch.mFaces)
                 around.insert(around.end(), k.begin(), k.end());
             std::sort(around.begin(), around.end());
             around.erase(std::unique(around.begin(), around.end()), around.end());
-            mScratchOldFaces.clear();
-            FaceGeometry(mScratchFaces, mScratchOldFaces);
+            mScratch.mOldFaces.clear();
+            FaceGeometry(mScratch.mFaces, mScratch.mOldFaces);
             if (ok && mReference.Contains(faces, patches) &&
-                ReverseCovered(mScratchOldFaces, faces, around, mScratchFaces)) {
+                ReverseCovered(mScratch.mOldFaces, faces, around, mScratch.mFaces, mScratch)) {
                 rP = proj;
                 return AdvReject::None;
             }
@@ -1070,8 +1170,8 @@ AdvReject AdvRemesher::TrySplit(std::int64_t A, std::int64_t B, Vec3& rP, double
 }
 
 void AdvRemesher::CommitSplit(std::int64_t A, std::int64_t B, const Vec3& rP, double T) {
-    mStore.SharedTets(A, B, mScratchShared);
-    EdgeBoundaryFaces(A, B, mScratchFaces);
+    mStore.SharedTets(A, B, mScratch.mShared);
+    EdgeBoundaryFaces(A, B, mScratch.mShared, mScratch.mFaces);
     const std::size_t a = static_cast<std::size_t>(A), b = static_cast<std::size_t>(B);
     TetVertexKind kind = TetVertexKind::Interior;
     std::int32_t feature = -1;
@@ -1083,14 +1183,14 @@ void AdvRemesher::CommitSplit(std::int64_t A, std::int64_t B, const Vec3& rP, do
         const double sa = mStore.ChainParam(A, chain, mStore.ChainParam(B, chain, 0.0));
         const double sb = mStore.ChainParam(B, chain, sa);
         param = sa + (sb - sa) * T;
-    } else if (!mScratchFaces.empty()) {
+    } else if (!mScratch.mFaces.empty()) {
         kind = TetVertexKind::Surface;
-        feature = mStore.mBoundary.at(mScratchFaces.front()).mPatch;
+        feature = mStore.mBoundary.at(mScratch.mFaces.front()).mPatch;
     }
     const std::int64_t m = NewVertex(A, B, T, rP, kind, feature, param);
     // the new vertex's star: two children per split tetrahedron
-    mStore.mVertexTets[static_cast<std::size_t>(m)].reserve(2 * mScratchShared.size());
-    for (const std::int64_t t : mScratchShared) {
+    mStore.mVertexTets[static_cast<std::size_t>(m)].reserve(2 * mScratch.mShared.size());
+    for (const std::int64_t t : mScratch.mShared) {
         const TetCorners c = mStore.mTets[static_cast<std::size_t>(t)];
         const std::int32_t cls = mStore.mClass[static_cast<std::size_t>(t)];
         TetCorners lo = c, hi = c;
@@ -1104,7 +1204,7 @@ void AdvRemesher::CommitSplit(std::int64_t A, std::int64_t B, const Vec3& rP, do
         mStore.AddTet(lo, cls);
         mStore.AddTet(hi, cls);
     }
-    for (const TriKey& k : mScratchFaces) {
+    for (const TriKey& k : mScratch.mFaces) {
         const detail::TetBoundaryFace face = mStore.mBoundary.at(k);
         std::int64_t x = k[0];
         for (const std::int64_t v : k)
@@ -1340,13 +1440,13 @@ void AdvRemesher::FaceGeometry(const std::vector<TriKey>& rKeys,
 bool AdvRemesher::ReverseCovered(const std::vector<std::array<Vec3, 3>>& rOld,
                                  const std::vector<std::array<Vec3, 3>>& rNew,
                                  const std::vector<std::int64_t>& rAround,
-                                 const std::vector<TriKey>& rReplaced) {
+                                 const std::vector<TriKey>& rReplaced, AdvScratch& rS) const {
     if (mReference.Empty() || rOld.empty())
         return true;
     // the unchanged faces around: boundary faces of the vertices around, minus
     // the ones the edit replaces
-    std::vector<TriKey>& around = mRcAround;
-    std::vector<TriKey>& faces = mRcFaces;
+    std::vector<TriKey>& around = rS.mRcAround;
+    std::vector<TriKey>& faces = rS.mRcFaces;
     around.clear();
     for (const std::int64_t v : rAround) {
         mStore.BoundaryFacesOf(v, faces);
@@ -1356,7 +1456,7 @@ bool AdvRemesher::ReverseCovered(const std::vector<std::array<Vec3, 3>>& rOld,
     }
     std::sort(around.begin(), around.end());
     around.erase(std::unique(around.begin(), around.end()), around.end());
-    std::vector<std::array<Vec3, 3>>& keep = mRcKeep;
+    std::vector<std::array<Vec3, 3>>& keep = rS.mRcKeep;
     keep.assign(rNew.begin(), rNew.end());
     FaceGeometry(around, keep);
     return mReference.Covers(rOld, keep);
@@ -1364,11 +1464,11 @@ bool AdvRemesher::ReverseCovered(const std::vector<std::array<Vec3, 3>>& rOld,
 
 bool AdvRemesher::MovedFaces(std::int64_t V, std::int64_t Onto, const Vec3& rP,
                              std::vector<std::array<Vec3, 3>>& rNew,
-                             std::vector<std::int32_t>& rPatches) {
+                             std::vector<std::int32_t>& rPatches, AdvScratch& rS) const {
     rNew.clear();
     rPatches.clear();
-    mStore.BoundaryFacesOf(V, mScratchTriA);
-    for (const TriKey& k : mScratchTriA) {
+    mStore.BoundaryFacesOf(V, rS.mTriA);
+    for (const TriKey& k : rS.mTriA) {
         if (Onto >= 0 && (k[0] == Onto || k[1] == Onto || k[2] == Onto))
             continue;  // vanishes with the collapse
         const auto o = mStore.OrientedFace(k);
@@ -1396,9 +1496,9 @@ bool AdvRemesher::MovedFaces(std::int64_t V, std::int64_t Onto, const Vec3& rP,
 // link condition (the vertices sharing a boundary face with both a and b are
 // exactly the far corners of the boundary faces through ab, and no two
 // boundary faces become one), the normals, and the envelope both ways.
-AdvReject AdvRemesher::BoundaryCollapse(std::int64_t A, std::int64_t B) {
-    mStore.BoundaryFacesOf(A, mScratchTriA);
-    mStore.BoundaryFacesOf(B, mScratchTriB);
+AdvReject AdvRemesher::BoundaryCollapse(std::int64_t A, std::int64_t B, AdvScratch& rS) const {
+    mStore.BoundaryFacesOf(A, rS.mTriA);
+    mStore.BoundaryFacesOf(B, rS.mTriB);
     auto ring = [](const std::vector<TriKey>& rFaces, std::int64_t V,
                    std::vector<std::int64_t>& r) {
         r.clear();
@@ -1409,14 +1509,14 @@ AdvReject AdvRemesher::BoundaryCollapse(std::int64_t A, std::int64_t B) {
         std::sort(r.begin(), r.end());
         r.erase(std::unique(r.begin(), r.end()), r.end());
     };
-    std::vector<std::int64_t>&ra = mBcRingA, &rb = mBcRingB;
-    ring(mScratchTriA, A, ra);
-    ring(mScratchTriB, B, rb);
-    std::vector<std::int64_t>&common = mBcCommon, &opposite = mBcOpposite;
+    std::vector<std::int64_t>&ra = rS.mBcRingA, &rb = rS.mBcRingB;
+    ring(rS.mTriA, A, ra);
+    ring(rS.mTriB, B, rb);
+    std::vector<std::int64_t>&common = rS.mBcCommon, &opposite = rS.mBcOpposite;
     common.clear();
     opposite.clear();
     std::set_intersection(ra.begin(), ra.end(), rb.begin(), rb.end(), std::back_inserter(common));
-    for (const TriKey& k : mScratchTriA)
+    for (const TriKey& k : rS.mTriA)
         if (k[0] == B || k[1] == B || k[2] == B)
             for (const std::int64_t x : k)
                 if (x != A && x != B)
@@ -1427,7 +1527,7 @@ AdvReject AdvRemesher::BoundaryCollapse(std::int64_t A, std::int64_t B) {
     common.erase(std::remove(common.begin(), common.end(), B), common.end());
     if (common != opposite)
         return AdvReject::Link;
-    for (const TriKey& k : mScratchTriA) {
+    for (const TriKey& k : rS.mTriA) {
         if (k[0] == B || k[1] == B || k[2] == B)
             continue;
         std::int64_t o[2];
@@ -1438,23 +1538,23 @@ AdvReject AdvRemesher::BoundaryCollapse(std::int64_t A, std::int64_t B) {
         if (mStore.mBoundary.count(detail::tri_key(B, o[0], o[1])))
             return AdvReject::Link;
     }
-    std::vector<std::array<Vec3, 3>>& faces = mNewFaces;
-    std::vector<std::int32_t>& patches = mNewPatches;
-    if (!MovedFaces(A, B, mStore.Point(B), faces, patches))
+    std::vector<std::array<Vec3, 3>>& faces = rS.mNewFaces;
+    std::vector<std::int32_t>& patches = rS.mNewPatches;
+    if (!MovedFaces(A, B, mStore.Point(B), faces, patches, rS))
         return AdvReject::Normal;
     if (!mReference.Contains(faces, patches))
         return AdvReject::Hausdorff;
     // the other way: the reference the old faces covered stays covered
-    mStore.BoundaryFacesOf(A, mScratchTriA);
-    mScratchOldFaces.clear();
-    FaceGeometry(mScratchTriA, mScratchOldFaces);
-    if (!ReverseCovered(mScratchOldFaces, faces, ra, mScratchTriA))
+    mStore.BoundaryFacesOf(A, rS.mTriA);
+    rS.mOldFaces.clear();
+    FaceGeometry(rS.mTriA, rS.mOldFaces);
+    if (!ReverseCovered(rS.mOldFaces, faces, ra, rS.mTriA, rS))
         return AdvReject::Hausdorff;
     return AdvReject::None;
 }
 
 void AdvRemesher::CommitBoundaryCollapse(std::int64_t A, std::int64_t B) {
-    std::vector<TriKey>& faces = mScratchFaces;
+    std::vector<TriKey>& faces = mScratch.mFaces;
     mStore.BoundaryFacesOf(A, faces);
     for (const TriKey& k : faces) {
         const detail::TetBoundaryFace face = mStore.mBoundary.at(k);
@@ -1468,7 +1568,7 @@ void AdvRemesher::CommitBoundaryCollapse(std::int64_t A, std::int64_t B) {
                 o[i++] = x;
         mStore.AddBoundaryFace(detail::tri_key(B, o[0], o[1]), face);
     }
-    std::vector<std::int64_t>& ring = mBcCommon;
+    std::vector<std::int64_t>& ring = mScratch.mBcCommon;
     mStore.VertexRing(A, ring);
     for (const std::int64_t x : ring) {
         const std::int32_t chain = mStore.RidgeChain(A, x);
@@ -1483,7 +1583,7 @@ void AdvRemesher::CommitBoundaryCollapse(std::int64_t A, std::int64_t B) {
 double AdvRemesher::StarMinQuality(std::int64_t V) const {
     double m = std::numeric_limits<double>::infinity();
     for (const std::int64_t t : mStore.mVertexTets[static_cast<std::size_t>(V)])
-        m = std::min(m, CachedQuality(t));
+        m = std::min(m, KnownQuality(t));
     return m;
 }
 
@@ -1510,92 +1610,120 @@ bool AdvRemesher::StarValid(std::int64_t V, const Vec3& rP, double Floor) const 
 // along the chain. A move is kept when the star's least quality does not
 // drop, every normal turns by at most the bound and the faces stay within
 // hausd of their patch.
-std::int64_t AdvRemesher::BoundarySmoothPass() {
-    std::int64_t moved = 0;
-    std::vector<TriKey>& faces = mScratchFaces;
-    std::vector<std::array<Vec3, 3>>& new_faces = mNewFaces;
-    std::vector<std::int32_t>& patches = mNewPatches;
-    std::vector<std::int64_t>& ring = mScratchRingA;
-    for (std::size_t v = 0; v < mStore.NumVertices(); ++v) {
-        const std::int64_t V = static_cast<std::int64_t>(v);
-        const TetVertexKind kind = mStore.Kind(V);
-        if (!mStore.mVertexAlive[v] || mStore.mFrozen[v] ||
-            (kind != TetVertexKind::Surface && kind != TetVertexKind::Ridge))
-            continue;
-        const Vec3 p0 = mStore.Point(V);
-        Vec3 target{0.0, 0.0, 0.0};
-        double param = mStore.mChainParam[v];
-        if (kind == TetVertexKind::Surface) {
-            mStore.BoundaryFacesOf(V, faces);
-            Vec3 normal{0.0, 0.0, 0.0}, mean{0.0, 0.0, 0.0};
-            std::vector<std::int64_t>& nb = mScratchNb;
-            nb.clear();
-            for (const TriKey& k : faces) {
-                const auto o = mStore.OrientedFace(k);
-                normal = detail::vec3_add(
-                    normal,
-                    detail::vec3_cross(detail::vec3_sub(mStore.Point(o[1]), mStore.Point(o[0])),
-                                       detail::vec3_sub(mStore.Point(o[2]), mStore.Point(o[0]))));
-                for (const std::int64_t x : k)
-                    if (x != V)
-                        nb.push_back(x);
-            }
-            std::sort(nb.begin(), nb.end());
-            nb.erase(std::unique(nb.begin(), nb.end()), nb.end());
-            if (nb.empty())
-                continue;
-            for (const std::int64_t x : nb)
-                mean = detail::vec3_add(mean, mStore.Point(x));
-            mean = detail::vec3_scale(mean, 1.0 / static_cast<double>(nb.size()));
-            const Vec3 n = detail::vec3_normalize(normal);
-            Vec3 d = detail::vec3_scale(detail::vec3_sub(mean, p0), 0.5);
-            d = detail::vec3_sub(d, detail::vec3_scale(n, detail::vec3_dot(d, n)));
-            if (!mReference.Project(detail::vec3_add(p0, d), mStore.mFeature[v], target))
-                continue;
-        } else {
-            const std::int32_t chain = mStore.mFeature[v];
-            mStore.VertexRing(V, ring);
-            std::vector<double>& s = mScratchChainParams;
-            s.clear();
-            for (const std::int64_t x : ring)
-                if (mStore.RidgeChain(V, x) == chain)
-                    s.push_back(mStore.ChainParam(x, chain, param));
-            if (s.size() != 2)
-                continue;
-            param = param + 0.5 * (0.5 * (s[0] + s[1]) - param);
-            target = mStore.mChains[static_cast<std::size_t>(chain)].Eval(param);
-        }
-        if (detail::vec3_norm_sq(detail::vec3_sub(target, p0)) <= 0.0)
-            continue;
-        if (!StarValid(V, target, StarMinQuality(V)))
-            continue;
-        if (!MovedFaces(V, -1, target, new_faces, patches) ||
-            !mReference.Contains(new_faces, patches))
-            continue;
+bool AdvRemesher::SmoothBoundaryVertex(std::int64_t V, AdvScratch& rS) {
+    const std::size_t v = static_cast<std::size_t>(V);
+    std::vector<TriKey>& faces = rS.mFaces;
+    std::vector<std::array<Vec3, 3>>& new_faces = rS.mNewFaces;
+    std::vector<std::int32_t>& patches = rS.mNewPatches;
+    std::vector<std::int64_t>& ring = rS.mRingA;
+    const TetVertexKind kind = mStore.Kind(V);
+    const Vec3 p0 = mStore.Point(V);
+    Vec3 target{0.0, 0.0, 0.0};
+    double param = mStore.mChainParam[v];
+    if (kind == TetVertexKind::Surface) {
         mStore.BoundaryFacesOf(V, faces);
-        std::vector<std::int64_t>& around = mScratchAround;
-        around.clear();
-        for (const TriKey& k : faces)
-            around.insert(around.end(), k.begin(), k.end());
-        std::sort(around.begin(), around.end());
-        around.erase(std::unique(around.begin(), around.end()), around.end());
-        mScratchOldFaces.clear();
-        mScratchOldFaces.reserve(faces.size());
+        Vec3 normal{0.0, 0.0, 0.0}, mean{0.0, 0.0, 0.0};
+        std::vector<std::int64_t>& nb = rS.mNb;
+        nb.clear();
         for (const TriKey& k : faces) {
             const auto o = mStore.OrientedFace(k);
-            mScratchOldFaces.push_back(
-                {mStore.Point(o[0]), mStore.Point(o[1]), mStore.Point(o[2])});
+            normal = detail::vec3_add(
+                normal,
+                detail::vec3_cross(detail::vec3_sub(mStore.Point(o[1]), mStore.Point(o[0])),
+                                   detail::vec3_sub(mStore.Point(o[2]), mStore.Point(o[0]))));
+            for (const std::int64_t x : k)
+                if (x != V)
+                    nb.push_back(x);
         }
-        if (!ReverseCovered(mScratchOldFaces, new_faces, around, faces))
-            continue;
-        mStore.SetPoint(V, target);
-        ForgetStarQuality(V);
-        if (kind == TetVertexKind::Ridge)
-            mStore.mChainParam[v] = param;
-        ++mVersion[v];
-        ++moved;
+        std::sort(nb.begin(), nb.end());
+        nb.erase(std::unique(nb.begin(), nb.end()), nb.end());
+        if (nb.empty())
+            return false;
+        for (const std::int64_t x : nb)
+            mean = detail::vec3_add(mean, mStore.Point(x));
+        mean = detail::vec3_scale(mean, 1.0 / static_cast<double>(nb.size()));
+        const Vec3 n = detail::vec3_normalize(normal);
+        Vec3 d = detail::vec3_scale(detail::vec3_sub(mean, p0), 0.5);
+        d = detail::vec3_sub(d, detail::vec3_scale(n, detail::vec3_dot(d, n)));
+        if (!mReference.Project(detail::vec3_add(p0, d), mStore.mFeature[v], target))
+            return false;
+    } else {
+        const std::int32_t chain = mStore.mFeature[v];
+        mStore.VertexRing(V, ring);
+        std::vector<double>& s = rS.mChainParams;
+        s.clear();
+        for (const std::int64_t x : ring)
+            if (mStore.RidgeChain(V, x) == chain)
+                s.push_back(mStore.ChainParam(x, chain, param));
+        if (s.size() != 2)
+            return false;
+        param = param + 0.5 * (0.5 * (s[0] + s[1]) - param);
+        target = mStore.mChains[static_cast<std::size_t>(chain)].Eval(param);
     }
-    return moved;
+    if (detail::vec3_norm_sq(detail::vec3_sub(target, p0)) <= 0.0)
+        return false;
+    FillStarQualities(V);
+    if (!StarValid(V, target, StarMinQuality(V)))
+        return false;
+    if (!MovedFaces(V, -1, target, new_faces, patches, rS) ||
+        !mReference.Contains(new_faces, patches))
+        return false;
+    mStore.BoundaryFacesOf(V, faces);
+    std::vector<std::int64_t>& around = rS.mAround;
+    around.clear();
+    for (const TriKey& k : faces)
+        around.insert(around.end(), k.begin(), k.end());
+    std::sort(around.begin(), around.end());
+    around.erase(std::unique(around.begin(), around.end()), around.end());
+    rS.mOldFaces.clear();
+    rS.mOldFaces.reserve(faces.size());
+    for (const TriKey& k : faces) {
+        const auto o = mStore.OrientedFace(k);
+        rS.mOldFaces.push_back({mStore.Point(o[0]), mStore.Point(o[1]), mStore.Point(o[2])});
+    }
+    if (!ReverseCovered(rS.mOldFaces, new_faces, around, faces, rS))
+        return false;
+    mStore.SetPoint(V, target);
+    ForgetStarQuality(V);
+    if (kind == TetVertexKind::Ridge)
+        mStore.mChainParam[v] = param;
+    ++mVersion[v];
+    return true;
+}
+
+// The vertices one after another, each against where the ones before it went,
+// run as a wavefront: a vertex reads the points of its star and of the boundary
+// faces around its boundary neighbours, and writes its own point, chain
+// parameter and version, and the qualities of its star.
+std::int64_t AdvRemesher::BoundarySmoothPass() {
+    std::vector<std::size_t> visits;
+    for (std::size_t v = 0; v < mStore.NumVertices(); ++v) {
+        const TetVertexKind kind = mStore.Kind(static_cast<std::int64_t>(v));
+        if (mStore.mVertexAlive[v] && !mStore.mFrozen[v] &&
+            (kind == TetVertexKind::Surface || kind == TetVertexKind::Ridge))
+            visits.push_back(v);
+    }
+    const detail::VisitLevels levels = detail::visit_levels(
+        mStore.NumVertices(), visits, [](std::size_t V) { return V; },
+        [&](std::size_t V, auto Conflict) {
+            for (const std::int64_t t : mStore.mVertexTets[V])
+                for (const std::int64_t c : mStore.mTets[static_cast<std::size_t>(t)])
+                    Conflict(c);
+            for (const TriKey& near : mStore.mVertexBoundary[V])
+                for (const std::int64_t x : near)
+                    for (const TriKey& k : mStore.mVertexBoundary[static_cast<std::size_t>(x)])
+                        for (const std::int64_t w : k)
+                            Conflict(w);
+        });
+    mTetQ.resize(mStore.NumTets(), std::numeric_limits<double>::quiet_NaN());
+    std::vector<std::uint8_t> moved(visits.size(), 0);
+    levels.ForEach(
+        [&](std::size_t i, std::size_t v) {
+            static thread_local AdvScratch scratch;
+            moved[i] = SmoothBoundaryVertex(static_cast<std::int64_t>(v), scratch) ? 1 : 0;
+        },
+        1);
+    return std::accumulate(moved.begin(), moved.end(), std::int64_t{0});
 }
 
 double AdvRemesher::BoundaryDeviation() const {

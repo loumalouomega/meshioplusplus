@@ -81,7 +81,7 @@ Tet-only, so simpler than the general 3D case: a tet's *other* incident cells ar
 
 - the **vertex-link condition** — the exact set of nodes adjacent to both endpoints (via their own incident tets) must equal the "opposite corners" of every shared tet — pure integer set equality, no floating point;
 - the **duplicate-tet guard** — no surviving tet incident to one endpoint alone may share its "opposite triangle" with a surviving tet incident to the other endpoint alone (which would otherwise produce two tets with identical corners);
-- **tet-inversion rejection** (`smooth`'s "do no harm") — a surviving tet whose signed volume is non-zero must not change sign under the candidate placement; an already-degenerate tet imposes no constraint.
+- **tet-inversion rejection** (`smooth`'s "do no harm") — a surviving tet whose signed volume is non-zero must not change sign under the candidate placement, nor become exactly flat; an already-degenerate tet imposes no constraint. The sign is exact since v24.0.0: a rounded volume let a few exactly flat tetrahedra through on structured meshes.
 
 **Boundary-touching collapses additionally run `decimate`'s own** ring/shared-face link condition and normal-flip check, over the mesh's own outer skin — so the boundary surface cannot tear, pinch or fold independently of the interior guards above.
 

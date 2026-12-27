@@ -163,17 +163,23 @@ std::array<std::int64_t, 3> linoct_decode(std::uint64_t Key) {
              static_cast<std::int64_t>(linoct_compact(Key >> 2))}};
 }
 
-std::int64_t LinearOctree::Locate(std::int64_t X, std::int64_t Y, std::int64_t Z) const {
-    if (!Contains(X, Y, Z) || mKey.empty())
-        return -1;
-    const std::uint64_t key = linoct_key(X, Y, Z);
-    auto it = std::upper_bound(mKey.begin(), mKey.end(), key);
+std::int64_t LinearOctree::LocateKey(std::uint64_t Key) const {
+    const auto it = std::upper_bound(mKey.begin(), mKey.end(), Key);
     if (it == mKey.begin())
         return -1;
     const auto i = static_cast<std::size_t>(it - mKey.begin()) - 1;
-    if (key - mKey[i] >= linoct_volume(Span(i)))
+    if (Key - mKey[i] >= linoct_volume(Span(i)))
         return -1;  // a gap: the leaves do not tile the forest
     return static_cast<std::int64_t>(i);
+}
+
+std::int64_t LinearOctree::Locate(std::int64_t X, std::int64_t Y, std::int64_t Z) const {
+    return Contains(X, Y, Z) ? LocateKey(linoct_key(X, Y, Z)) : -1;
+}
+
+LinearOctreeStencil::LinearOctreeStencil(const LinearOctree& rTree) : mpTree(&rTree) {
+    for (std::size_t k = 0; k < 3; ++k)
+        mTop[k] = sfc_part1by2(static_cast<std::uint64_t>(rTree.Extent(k) - 1)) << k;
 }
 
 LinearOctree linear_octree_roots(const std::array<std::int64_t, 3>& rRoots, std::int32_t MaxLevel) {
@@ -261,8 +267,7 @@ void linear_octree_require(LinearOctree& rTree, std::vector<LinoctOctant> Requir
     // Keep the octants a coarser leaf holds, with that leaf.
     std::vector<std::int64_t> holder(Required.size());
     parallel_for(Required.size(), [&](std::size_t r) {
-        const auto lo = linoct_decode(Required[r].first);
-        const std::int64_t j = rTree.Locate(lo[0], lo[1], lo[2]);
+        const std::int64_t j = rTree.LocateKey(Required[r].first);
         holder[r] =
             (j >= 0 && rTree.mLevel[static_cast<std::size_t>(j)] < Required[r].second) ? j : -1;
     });
@@ -318,7 +323,9 @@ std::vector<std::array<int, 3>> linear_octree_directions(OctreeAdjacency Kind) {
 
 void linear_octree_balance(LinearOctree& rTree, OctreeAdjacency Kind, std::int64_t MaxLeaves,
                            std::vector<std::int64_t>* pOrigin) {
-    const auto dirs = linear_octree_directions(Kind);
+    // The axes a neighbour of `Kind` may differ in.
+    const int most = Kind == OctreeAdjacency::Face ? 1 : (Kind == OctreeAdjacency::Edge ? 2 : 3);
+    const LinearOctreeStencil stencil(rTree);
     std::vector<std::int64_t> total;
     if (pOrigin) {
         total.resize(rTree.Size());
@@ -337,16 +344,22 @@ void linear_octree_balance(LinearOctree& rTree, OctreeAdjacency Kind, std::int64
             }
         if (parents.empty())
             continue;
-        const std::int64_t ps = linoct_span(rTree.mMaxLevel, l - 1);
-        const std::size_t nd = dirs.size();
-        std::vector<LinoctOctant> req(parents.size() * nd, {0, -1});
+        // A parent's neighbour octants exist when their own parents are split:
+        // one octant of each of those (at most seven, not 26) is required.
+        std::vector<LinoctOctant> req(parents.size() * 7, {0, -1});
         parallel_for(parents.size(), [&](std::size_t p) {
-            const auto lo = linoct_decode(parents[p]);
-            for (std::size_t d = 0; d < nd; ++d) {
-                const std::int64_t x = lo[0] + dirs[d][0] * ps, y = lo[1] + dirs[d][1] * ps,
-                                   z = lo[2] + dirs[d][2] * ps;
-                if (rTree.Contains(x, y, z))
-                    req[p * nd + d] = {linoct_key(x, y, z), l - 1};
+            const std::uint64_t up_vol = 8 * parent_vol, in = parents[p] % up_vol;
+            const LinearOctreeStencil::Cube c = stencil.Around(parents[p] - in, up_vol);
+            int side[3];  // the side of its parent this octant is on
+            for (int k = 0; k < 3; ++k)
+                side[k] = ((in / parent_vol) >> k & 1) != 0 ? 1 : -1;
+            for (int t = 1; t < 8; ++t) {
+                if ((t & 1) + (t >> 1 & 1) + (t >> 2) > most)
+                    continue;
+                const int d[3] = {(t & 1) ? side[0] : 0, (t & 2) ? side[1] : 0,
+                                  (t & 4) ? side[2] : 0};
+                if (c.Inside(d[0], d[1], d[2]))
+                    req[p * 7 + static_cast<std::size_t>(t - 1)] = {c.Key(d[0], d[1], d[2]), l - 1};
             }
         });
         req.erase(std::remove_if(req.begin(), req.end(),
@@ -365,65 +378,49 @@ void linear_octree_dilate(LinearOctree& rTree, const std::vector<std::uint8_t>& 
                           std::int32_t Rings, std::int64_t MaxLeaves,
                           std::vector<std::int64_t>* pOrigin) {
     const std::size_t n = rTree.Size();
-#ifdef MESHIOPLUSPLUS_PARALLEL_SEQ
-    std::vector<LinoctOctant> req;
-    for (std::size_t i = 0; i < n; ++i) {
-        if (!rSeed[i])
-            continue;
-        const auto lo = rTree.Lo(i);
-        const std::int64_t s = rTree.Span(i);
-        for (std::int32_t c = -Rings; c <= Rings; ++c)
-            for (std::int32_t b = -Rings; b <= Rings; ++b)
-                for (std::int32_t a = -Rings; a <= Rings; ++a) {
-                    const std::int64_t x = lo[0] + a * s, y = lo[1] + b * s, z = lo[2] + c * s;
-                    if ((a || b || c) && rTree.Contains(x, y, z))
-                        req.emplace_back(linoct_key(x, y, z), rTree.mLevel[i]);
-                }
-    }
-    linear_octree_require(rTree, std::move(req), MaxLeaves, pOrigin);
-#else
-    std::vector<std::size_t> seeds;
-    for (std::size_t i = 0; i < n; ++i)
-        if (rSeed[i])
-            seeds.push_back(i);
-    if (seeds.empty()) {
-        linear_octree_require(rTree, {}, MaxLeaves, pOrigin);
-        return;
-    }
-    std::vector<std::size_t> counts(seeds.size(), 0);
-    std::vector<std::size_t> offsets(seeds.size(), 0);
-    parallel_for(seeds.size(), [&](std::size_t si) {
-        const std::size_t i = seeds[si];
-        const auto lo = rTree.Lo(i);
-        const std::int64_t s = rTree.Span(i);
-        std::size_t cnt = 0;
-        for (std::int32_t c = -Rings; c <= Rings; ++c)
-            for (std::int32_t b = -Rings; b <= Rings; ++b)
-                for (std::int32_t a = -Rings; a <= Rings; ++a) {
-                    const std::int64_t x = lo[0] + a * s, y = lo[1] + b * s, z = lo[2] + c * s;
-                    if ((a || b || c) && rTree.Contains(x, y, z))
-                        ++cnt;
-                }
-        counts[si] = cnt;
-    });
+    // An octant of the seed's level exists when its parent is split: one octant
+    // of each parent is required, and siblings share those when `Rings` is
+    // even. A root needs nothing.
+    struct Reach {
+        std::array<std::int64_t, 3> mLo, mHi;  // the parents, `mHi` included
+        std::size_t mCount;
+    };
+    auto reach = [&](std::size_t I) {
+        Reach r{};
+        if (!rSeed[I] || rTree.mLevel[I] == 0)
+            return r;
+        const std::uint64_t up_vol = 8 * linoct_volume(rTree.Span(I));
+        if (Rings % 2 == 0 && I > 0 && rSeed[I - 1] && rTree.mLevel[I - 1] == rTree.mLevel[I] &&
+            rTree.mKey[I - 1] / up_vol == rTree.mKey[I] / up_vol)
+            return r;
+        const auto lo = rTree.Lo(I);
+        const int shift = rTree.mMaxLevel - rTree.mLevel[I];
+        r.mCount = 1;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::int64_t at = lo[k] >> shift;
+            r.mLo[k] = std::max<std::int64_t>(0, (at - Rings) >> 1);
+            r.mHi[k] = std::min((rTree.Extent(k) >> (shift + 1)) - 1, (at + Rings) >> 1);
+            r.mCount *= static_cast<std::size_t>(r.mHi[k] - r.mLo[k] + 1);
+        }
+        return r;
+    };
+    std::vector<std::size_t> offsets(n, 0);
+    parallel_for(n, [&](std::size_t i) { offsets[i] = reach(i).mCount; });
     const std::size_t total =
-        parallel_exclusive_scan(counts.data(), seeds.size(), offsets.data(), std::size_t{0});
+        parallel_exclusive_scan(offsets.data(), n, offsets.data(), std::size_t{0});
     std::vector<LinoctOctant> req(total);
-    parallel_for(seeds.size(), [&](std::size_t si) {
-        const std::size_t i = seeds[si];
-        const auto lo = rTree.Lo(i);
-        const std::int64_t s = rTree.Span(i);
-        std::size_t w = offsets[si];
-        for (std::int32_t c = -Rings; c <= Rings; ++c)
-            for (std::int32_t b = -Rings; b <= Rings; ++b)
-                for (std::int32_t a = -Rings; a <= Rings; ++a) {
-                    const std::int64_t x = lo[0] + a * s, y = lo[1] + b * s, z = lo[2] + c * s;
-                    if ((a || b || c) && rTree.Contains(x, y, z))
-                        req[w++] = {linoct_key(x, y, z), rTree.mLevel[i]};
-                }
+    parallel_for(n, [&](std::size_t i) {
+        const Reach r = reach(i);
+        if (r.mCount == 0)
+            return;
+        const int shift = rTree.mMaxLevel - rTree.mLevel[i] + 1;
+        std::size_t w = offsets[i];
+        for (std::int64_t z = r.mLo[2]; z <= r.mHi[2]; ++z)
+            for (std::int64_t y = r.mLo[1]; y <= r.mHi[1]; ++y)
+                for (std::int64_t x = r.mLo[0]; x <= r.mHi[0]; ++x)
+                    req[w++] = {linoct_key(x, y, z) << (3 * shift), rTree.mLevel[i]};
     });
     linear_octree_require(rTree, std::move(req), MaxLeaves, pOrigin);
-#endif
 }
 
 namespace {
@@ -436,17 +433,14 @@ std::vector<std::uint8_t> linoct_unpaired(const LinearOctree& rTree) {
             mark[i] = 1;
             return;
         }
-        const auto lo = rTree.Lo(i);
-        const std::int64_t s = rTree.Span(i);
-        std::array<std::int64_t, 3> parent{};
-        for (std::size_t k = 0; k < 3; ++k)
-            parent[k] = lo[k] - lo[k] % (2 * s);
-        for (std::int64_t c = 0; c < 8 && !mark[i]; ++c) {
-            const std::int64_t j =
-                rTree.Locate(parent[0] + (c & 1) * s, parent[1] + ((c >> 1) & 1) * s,
-                             parent[2] + ((c >> 2) & 1) * s);
-            mark[i] = j >= 0 && rTree.mLevel[static_cast<std::size_t>(j)] > rTree.mLevel[i];
-        }
+        // Its octet is all leaves when its eight keys are eight leaves in a row
+        // (the tree tiles the parent, so none of the eight cubes is empty).
+        const std::uint64_t vol = linoct_volume(rTree.Span(i));
+        const auto at = static_cast<std::size_t>(rTree.mKey[i] / vol % 8);
+        const std::uint64_t parent = rTree.mKey[i] - at * vol;
+        mark[i] = !(i >= at && i - at + 7 < rTree.Size() && rTree.mKey[i - at] == parent &&
+                    rTree.mKey[i - at + 7] == parent + 7 * vol &&
+                    rTree.mLevel[i - at + 7] == rTree.mLevel[i]);
     });
     return mark;
 }
@@ -491,41 +485,11 @@ bool linear_octree_is_paired(const LinearOctree& rTree, std::string* pWhy) {
 void linear_octree_neighbours_into(const LinearOctree& rTree, std::size_t Leaf, int Dx, int Dy,
                                    int Dz, std::vector<std::int64_t>& out) {
     out.clear();
-    const auto lo = rTree.Lo(Leaf);
-    const std::int64_t s = rTree.Span(Leaf);
-    const int d[3] = {Dx, Dy, Dz};
-    std::int64_t b[3];
-    for (std::size_t k = 0; k < 3; ++k)
-        b[k] = lo[k] + d[k] * s;
-    if (!rTree.Contains(b[0], b[1], b[2]))
-        return;
-    const std::int64_t j = rTree.Locate(b[0], b[1], b[2]);
-    if (j < 0)
-        return;
-    if (rTree.mLevel[static_cast<std::size_t>(j)] <= rTree.mLevel[Leaf]) {
-        out.push_back(j);
-        return;
-    }
-    // The same-size box on that side is subdivided: keep the leaves inside it
-    // that touch the leaf's face, edge or corner.
-    const std::uint64_t first = linoct_key(b[0], b[1], b[2]);
-    const std::uint64_t last = first + linoct_volume(s);
-    auto it = std::lower_bound(rTree.mKey.begin(), rTree.mKey.end(), first);
-    for (; it != rTree.mKey.end() && *it < last; ++it) {
-        const auto i = static_cast<std::size_t>(it - rTree.mKey.begin());
-        const auto q = rTree.Lo(i);
-        const std::int64_t qs = rTree.Span(i);
-        bool touches = true;
-        for (std::size_t k = 0; k < 3 && touches; ++k) {
-            if (d[k] > 0)
-                touches = q[k] == b[k];
-            else if (d[k] < 0)
-                touches = q[k] + qs == b[k] + s;
-        }
-        if (touches)
-            out.push_back(static_cast<std::int64_t>(i));
-    }
-    return;
+    const LinearOctreeStencil stencil(rTree);
+    stencil.Any(stencil.Around(Leaf), Dx, Dy, Dz, [&](std::size_t J) {
+        out.push_back(static_cast<std::int64_t>(J));
+        return false;
+    });
 }
 
 std::vector<std::int64_t> linear_octree_neighbours(const LinearOctree& rTree, std::size_t Leaf,
@@ -573,15 +537,18 @@ bool linear_octree_check(const LinearOctree& rTree, const OctreeAdjacency* pKind
     if (!pKind)
         return true;
     const auto dirs = linear_octree_directions(*pKind);
-    std::vector<std::int64_t> nb;
-    for (std::size_t i = 0; i < rTree.Size(); ++i)
-        for (const auto& d : dirs) {
-            linear_octree_neighbours_into(rTree, i, d[0], d[1], d[2], nb);
-            for (std::int64_t j : nb)
-                if (rTree.mLevel[static_cast<std::size_t>(j)] > rTree.mLevel[i] + 1)
-                    return fail("leaves " + std::to_string(i) + " and " + std::to_string(j) +
-                                " are more than one level apart");
-        }
+    const LinearOctreeStencil stencil(rTree);
+    for (std::size_t i = 0; i < rTree.Size(); ++i) {
+        const LinearOctreeStencil::Cube cube = stencil.Around(i);
+        std::size_t bad = 0;
+        for (const auto& d : dirs)
+            if (stencil.Any(cube, d[0], d[1], d[2], [&](std::size_t J) {
+                    bad = J;
+                    return rTree.mLevel[J] > rTree.mLevel[i] + 1;
+                }))
+                return fail("leaves " + std::to_string(i) + " and " + std::to_string(bad) +
+                            " are more than one level apart");
+    }
     return true;
 }
 

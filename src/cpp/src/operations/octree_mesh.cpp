@@ -334,6 +334,7 @@ std::vector<std::uint8_t> octm_blocked(const detail::OctreeMeshSetup& rS,
             struct Cube {
                 std::int64_t mX, mY, mZ;
                 std::int64_t mSpan;
+                std::uint64_t mKey;
                 std::size_t mBegin, mEnd;
             };
             thread_local std::vector<Cube> stack;
@@ -356,7 +357,7 @@ std::vector<std::uint8_t> octm_blocked(const detail::OctreeMeshSetup& rS,
                             std::lower_bound(rTree.mKey.begin(), rTree.mKey.end(), k0);
                         const auto e_it = std::lower_bound(b_it, rTree.mKey.end(), k1);
                         if (b_it != e_it)
-                            stack.push_back({x, y, z, root_span,
+                            stack.push_back({x, y, z, root_span, k0,
                                              static_cast<std::size_t>(b_it - rTree.mKey.begin()),
                                              static_cast<std::size_t>(e_it - rTree.mKey.begin())});
                     }
@@ -391,7 +392,7 @@ std::vector<std::uint8_t> octm_blocked(const detail::OctreeMeshSetup& rS,
                     if (cx + hs - 1 < lo[0] || cx > hi[0] || cy + hs - 1 < lo[1] || cy > hi[1] ||
                         cz + hs - 1 < lo[2] || cz > hi[2])
                         continue;
-                    const std::uint64_t ck0 = linoct_key(cx, cy, cz);
+                    const std::uint64_t ck0 = cube.mKey + static_cast<std::uint64_t>(oct) * hvol;
                     const std::uint64_t ck1 = ck0 + hvol;
                     const auto b_it = std::lower_bound(
                         rTree.mKey.begin() + static_cast<std::ptrdiff_t>(cube.mBegin),
@@ -399,7 +400,7 @@ std::vector<std::uint8_t> octm_blocked(const detail::OctreeMeshSetup& rS,
                     const auto e_it = std::lower_bound(
                         b_it, rTree.mKey.begin() + static_cast<std::ptrdiff_t>(cube.mEnd), ck1);
                     if (b_it != e_it)
-                        stack.push_back({cx, cy, cz, hs,
+                        stack.push_back({cx, cy, cz, hs, ck0,
                                          static_cast<std::size_t>(b_it - rTree.mKey.begin()),
                                          static_cast<std::size_t>(e_it - rTree.mKey.begin())});
                 }
@@ -535,21 +536,16 @@ void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOption
     // Deep leaves: neither they nor any of their 26 neighbours is cut, and
     // none of those neighbours lies outside the forest.
     const std::vector<std::array<int, 3>> around = linear_octree_directions(OctreeAdjacency::Full);
+    const LinearOctreeStencil stencil(tree);
     std::vector<std::uint8_t> deep(n, 0);
     parallel_for(n, [&](std::size_t i) {
         if (cut[i])
             return;
-        thread_local std::vector<std::int64_t> nb;
-        const auto lo = tree.Lo(i);
-        const std::int64_t s = tree.Span(i);
-        for (const auto& d : around) {
-            if (!tree.Contains(lo[0] + d[0] * s, lo[1] + d[1] * s, lo[2] + d[2] * s))
+        const LinearOctreeStencil::Cube cube = stencil.Around(i);
+        for (const auto& d : around)
+            if (!cube.Inside(d[0], d[1], d[2]) ||
+                stencil.Any(cube, d[0], d[1], d[2], [&](std::size_t J) { return cut[J] != 0; }))
                 return;
-            linear_octree_neighbours_into(tree, i, d[0], d[1], d[2], nb);
-            for (std::int64_t j : nb)
-                if (cut[static_cast<std::size_t>(j)])
-                    return;
-        }
         deep[i] = 1;
     });
 
@@ -560,21 +556,20 @@ void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOption
     for (std::size_t i = 0; i < n; ++i)
         parent[i] = i;
     const int up[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    std::vector<std::int64_t> up_nb;
     for (std::size_t i = 0; i < n; ++i) {
         if (cut[i])
             continue;
-        for (const auto& d : up) {
-            linear_octree_neighbours_into(tree, i, d[0], d[1], d[2], up_nb);
-            for (std::int64_t j : up_nb) {
-                if (cut[static_cast<std::size_t>(j)])
-                    continue;
+        const LinearOctreeStencil::Cube cube = stencil.Around(i);
+        for (const auto& d : up)
+            stencil.Any(cube, d[0], d[1], d[2], [&](std::size_t J) {
+                if (cut[J] != 0)
+                    return false;
                 const std::size_t a = octm_root(parent, i);
-                const std::size_t b = octm_root(parent, static_cast<std::size_t>(j));
+                const std::size_t b = octm_root(parent, J);
                 if (a != b)
                     parent[std::max(a, b)] = std::min(a, b);
-            }
-        }
+                return false;
+            });
     }
 
     // Each region's winding number, from up to three of its deep leaves (the
@@ -582,16 +577,20 @@ void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOption
     std::vector<std::size_t> root(n, 0);
     for (std::size_t i = 0; i < n; ++i)
         root[i] = octm_root(parent, i);
-    std::vector<std::vector<std::size_t>> probes(n);
+    std::vector<std::uint8_t> num_probes(n, 0);
+    std::vector<std::array<std::size_t, 2>> probes;  // {region, leaf}
     for (std::size_t i = 0; i < n; ++i)
-        if (deep[i] && probes[root[i]].size() < 3)
-            probes[root[i]].push_back(i);
-    std::vector<std::size_t> regions, probe_leaf;
-    for (std::size_t r = 0; r < n; ++r)
-        if (!probes[r].empty()) {
-            regions.push_back(r);
-            probe_leaf.insert(probe_leaf.end(), probes[r].begin(), probes[r].end());
+        if (deep[i] && num_probes[root[i]] < 3) {
+            ++num_probes[root[i]];
+            probes.push_back({root[i], i});
         }
+    std::sort(probes.begin(), probes.end());
+    std::vector<std::size_t> regions, probe_leaf;
+    for (const auto& r_p : probes) {
+        if (regions.empty() || regions.back() != r_p[0])
+            regions.push_back(r_p[0]);
+        probe_leaf.push_back(r_p[1]);
+    }
     if (regions.empty())
         return;
     const std::vector<Vec3> centres = octree_mesh_leaf_centres(rSetup.mFrame, tree);
@@ -606,7 +605,7 @@ void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOption
     for (std::size_t r : regions) {
         std::int32_t v = OctreeMeshFlood::kUnknown;
         bool agree = true;
-        for (std::size_t q = 0; q < probes[r].size(); ++q, ++k) {
+        for (std::size_t q = 0; q < num_probes[r]; ++q, ++k) {
             const double x = rSetup.mWindingSign * w[k];
             const double rounded = std::round(x);
             if (!(std::abs(x - rounded) < 0.1) || std::abs(rounded) > 1e6)
