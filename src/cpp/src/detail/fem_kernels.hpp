@@ -267,6 +267,24 @@ struct TetApexDihedrals {
     }
 };
 
+/// The largest of six, with no branch on which it is.
+MIO_ALWAYS_INLINE double tet_largest(const double (&rX)[6]) {
+    return std::max(std::max(std::max(rX[0], rX[1]), std::max(rX[2], rX[3])),
+                    std::max(rX[4], rX[5]));
+}
+
+/// `tet_min_dihedral` once `TetApexDihedrals` gave @p rSquares, @p Most the largest.
+MIO_ALWAYS_INLINE double tet_min_dihedral_of(const Vec3& rA, const Vec3& rB, const Vec3& rC,
+                                             const Vec3& rD, const double (&rSquares)[6],
+                                             double Most) {
+    const Vec3 p[4] = {rA, rB, rC, rD};
+    double least = 180.0;
+    for (std::size_t k = 0; k < 6; ++k)
+        if (rSquares[k] > Most - 4.0 * TetApexDihedrals::kOff)
+            least = std::min(least, std::acos(tet_dihedral_cosine(p, k)) * kTetRadToDeg);
+    return least;
+}
+
 /**
  * @brief The least dihedral angle of the tetrahedron (A, B, C, D), in degrees,
  * whatever its orientation; 0 for a degenerate one.
@@ -283,17 +301,8 @@ struct TetApexDihedrals {
  */
 inline double tet_min_dihedral(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) {
     double cs[6];
-    if (TetApexDihedrals({rB, rC, rD}, 0).Squares(rA, cs)) {
-        const Vec3 p[4] = {rA, rB, rC, rD};
-        double most = cs[0];
-        for (std::size_t k = 1; k < 6; ++k)
-            most = std::max(most, cs[k]);
-        double least = 180.0;
-        for (std::size_t k = 0; k < 6; ++k)
-            if (cs[k] > most - 4.0 * TetApexDihedrals::kOff)
-                least = std::min(least, std::acos(tet_dihedral_cosine(p, k)) * kTetRadToDeg);
-        return least;
-    }
+    if (TetApexDihedrals({rB, rC, rD}, 0).Squares(rA, cs))
+        return tet_min_dihedral_of(rA, rB, rC, rD, cs, tet_largest(cs));
     if (!tet_dihedral_cosines(rA, rB, rC, rD, cs))
         return 0.0;
     double least = 180.0;
@@ -307,6 +316,50 @@ inline double tet_min_dihedral(const Vec3& rA, const Vec3& rB, const Vec3& rC, c
             least = std::min(least, std::acos(c) * kTetRadToDeg);
     return least;
 }
+
+/**
+ * @brief An angle, in degrees, that `tet_min_dihedral` of many tetrahedra is
+ * compared with: which side of it one lies on is mostly told by the squares of
+ * its cosines, with no square root nor arc cosine.
+ */
+class TetDihedralBar {
+public:
+    /// `Deg` in [0, 90]; with another one nothing is told ahead.
+    explicit TetDihedralBar(double Deg) : mDeg(Deg) {
+        if (Deg >= 0.0 && Deg <= 90.0) {
+            const double c = std::cos(Deg / kTetRadToDeg);
+            mAbove = c * c - kMargin;
+            mBelow = c * c + kMargin;
+        }
+    }
+
+    /// Whether the tetrahedron's least angle is at least the bar.
+    bool Reached(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) const {
+        double cs[6];
+        if (!TetApexDihedrals({rB, rC, rD}, 0).Squares(rA, cs))
+            return tet_min_dihedral(rA, rB, rC, rD) >= mDeg;
+        const double most = tet_largest(cs);
+        return most < mAbove ||
+               (!(most > mBelow) && tet_min_dihedral_of(rA, rB, rC, rD, cs, most) >= mDeg);
+    }
+
+    /// `tet_min_dihedral` when that is above the bar, else a number that is not.
+    double Over(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) const {
+        double cs[6];
+        if (!TetApexDihedrals({rB, rC, rD}, 0).Squares(rA, cs))
+            return tet_min_dihedral(rA, rB, rC, rD);
+        const double most = tet_largest(cs);
+        return most > mBelow ? mDeg : tet_min_dihedral_of(rA, rB, rC, rD, cs, most);
+    }
+
+private:
+    // Far over what `Squares` is off by, and far under any difference that matters.
+    static constexpr double kMargin = 1e-8;
+
+    double mDeg;
+    double mAbove = -std::numeric_limits<double>::infinity();
+    double mBelow = std::numeric_limits<double>::infinity();
+};
 
 /**
  * @brief The least and the largest dihedral angle of (A, B, C, D), in degrees,

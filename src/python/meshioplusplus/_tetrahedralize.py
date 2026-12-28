@@ -170,7 +170,7 @@ def tetrahedralize(
         ``surface_changed``, ``num_intersections_resolved``,
         ``surface_deviation``, ``num_flat_tetrahedra`` (a dihedral angle under
         1 degree), ``num_forced_flat_tetrahedra`` (of those, the ones the
-        surface's own angles force) and ``warnings`` (each also emitted as a
+        surface provably forces) and ``warnings`` (each also emitted as a
         :class:`RuntimeWarning`).
     :raises ValueError: for an option out of range, a surface that has no
         triangle, another cell type, or is open, non-manifold, misoriented or

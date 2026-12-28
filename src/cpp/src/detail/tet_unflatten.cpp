@@ -30,7 +30,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <numbers>
 #include <utility>
 #include <vector>
 
@@ -117,9 +116,10 @@ private:
     static double Cost(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) {
         if (!(orient3d(rA.data(), rB.data(), rC.data(), rD.data()) < 0.0))
             return kTufTurned;
-        const double angle = tet_min_dihedral(rA, rB, rC, rD);
-        if (angle >= kTufFineDeg)
+        static const TetDihedralBar fine(kTufFineDeg);
+        if (fine.Reached(rA, rB, rC, rD))
             return 0.0;
+        const double angle = tet_min_dihedral(rA, rB, rC, rD);
         const double depth = std::log(kTufFineDeg / std::max(angle, 1e-30));
         return std::min(depth, kTufMost) + (angle < kTetFlatDeg ? kTufFlat : 0.0);
     }
@@ -467,6 +467,8 @@ private:
         Vec3 at = from;
         double step = 0.25 * reach;
         while (least > 0.0 && step > 1e-4 * reach) {
+            // NOLINTNEXTLINE(modernize-use-std-numbers): about 1 / sqrt(3), not Euler's constant
+            const double diagonal = 0.577 * step;
             bool moved = false;
             for (int way = 0; way < 14 && !moved; ++way) {
                 Vec3 to = at;
@@ -474,7 +476,7 @@ private:
                     to[At(way / 2)] += way % 2 == 0 ? step : -step;
                 else
                     for (int k = 0; k < 3; ++k)
-                        to[At(k)] += ((way - 6) >> k & 1) == 0 ? 0.577 * step : -0.577 * step;
+                        to[At(k)] += ((way - 6) >> k & 1) == 0 ? diagonal : -diagonal;
                 if (const double here = Around(V, to, least); here < least) {
                     least = here;
                     at = to;

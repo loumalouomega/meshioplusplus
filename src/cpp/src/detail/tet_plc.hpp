@@ -246,6 +246,15 @@ private:
     std::vector<std::int32_t> mWall;   // 4 per cell: the triangle on the facet, or kNone
     std::vector<std::int32_t> mComponentOf;
     std::vector<Cell> mFreeSlots;
+    // Scratch of `Replace` and `InsertVertex`, which one at a time runs.
+    std::vector<std::pair<Tri, std::int32_t>> mFacets;
+    std::vector<std::uint32_t> mFacetAt;
+    std::vector<std::uint8_t> mFacetMet;
+    struct Insertion {
+        std::vector<Cell> mCore, mRefused, mHole;
+        std::vector<Tet> mMade;
+    };
+    Insertion mInsert;
     std::vector<std::int64_t> mTouched;  // of a point: mNumReplaced when a cell of it was made
     std::vector<Cell> mVertexCell;
     std::vector<std::uint32_t> mStamp;

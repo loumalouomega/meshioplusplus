@@ -576,6 +576,7 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
         if (!found && (split || left > kTetNativeHopeless)) {
             // One more attempt like this one gives no mesh either. But other cells,
             // around other points inside, may not be turned over.
+            // NOLINTNEXTLINE(bugprone-use-after-move): `found` is set where it is moved
             r_cells = made.Take();
             if (tet_untangle(r_cells, used.size()) == 0) {
                 plc = std::move(made);

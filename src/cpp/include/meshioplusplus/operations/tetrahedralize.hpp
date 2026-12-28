@@ -166,8 +166,9 @@ struct TetrahedralizeResult {
     /// The largest distance between the surface given and the one meshed.
     double mSurfaceDeviation = 0.0;
     /// Tetrahedra with a dihedral angle under 1 degree, and those of them that
-    /// the surface forces: at one of their edges its own triangles, or the
-    /// interface's, meet at less than that.
+    /// the surface provably forces: its own triangles, or the interface's, meet
+    /// at one of their edges at less than that, or leave no room above one of
+    /// them for a tetrahedron that is not flat.
     std::int64_t mNumFlatTetrahedra = 0;
     std::int64_t mNumForcedFlatTetrahedra = 0;
 };

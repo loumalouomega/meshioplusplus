@@ -23,6 +23,7 @@
 
 // System includes
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <iterator>
 #include <limits>
@@ -346,24 +347,20 @@ int TetPlc::Orient(Vertex A, Vertex B, Vertex C, Vertex D) const {
     // The rounded points first: each coordinate is within an ulp of the exact
     // one, so a difference is within `e` of its own, and a determinant that is
     // larger than what that can change has the exact sign.
-    double m[3][3];
-    Vec3 most{}, size{};
-    const Vertex row[3] = {A, B, C};
-    for (std::size_t k = 0; k < 3; ++k) {
-        size[k] = std::fabs(At(D)[k]);
-        for (std::size_t i = 0; i < 3; ++i) {
-            m[i][k] = At(row[i])[k] - At(D)[k];
-            most[k] = std::max(most[k], std::fabs(m[i][k]));
-            size[k] = std::max(size[k], std::fabs(At(row[i])[k]));
-        }
-    }
-    const double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) +
-                       m[0][1] * (m[1][2] * m[2][0] - m[1][0] * m[2][2]) +
-                       m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    const double *a = At(A), *b = At(B), *c = At(C), *d = At(D);
+    const double ax = a[0] - d[0], ay = a[1] - d[1], az = a[2] - d[2];
+    const double bx = b[0] - d[0], by = b[1] - d[1], bz = b[2] - d[2];
+    const double cx = c[0] - d[0], cy = c[1] - d[1], cz = c[2] - d[2];
+    const double det =
+        ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+    // Sums, which are not less than the largest and need no comparisons.
+    const auto sum = [](double X, double Y, double Z) {
+        return std::fabs(X) + std::fabs(Y) + std::fabs(Z);
+    };
+    const double mx = sum(ax, bx, cx), my = sum(ay, by, cy), mz = sum(az, bz, cz);
+    const double sx = std::fabs(d[0]) + mx, sy = std::fabs(d[1]) + my, sz = std::fabs(d[2]) + mz;
     constexpr double ulp = std::numeric_limits<double>::epsilon();
-    if (std::fabs(det) > 128.0 * ulp *
-                             (size[0] * most[1] * most[2] + most[0] * size[1] * most[2] +
-                              most[0] * most[1] * size[2]))
+    if (std::fabs(det) > 128.0 * ulp * (sx * my * mz + mx * sy * mz + mx * my * sz))
         return plc_sign(det);
     if (ThreeInLine({A, B, C, D}) || OnePlane(A, B, C, D))
         return 0;
@@ -517,8 +514,8 @@ TetPlc::Tri TetPlc::Facet(Cell C, int K) const {
 }
 
 TetPlc::Tri TetPlc::Key(Tri T) {
-    std::sort(T.begin(), T.end());
-    return T;
+    const auto [a, b] = std::minmax(T[0], T[1]);
+    return {std::min(a, T[2]), std::max(a, std::min(b, T[2])), std::max(b, T[2])};
 }
 
 std::uint64_t TetPlc::EdgeKey(Vertex A, Vertex B) {
@@ -535,7 +532,8 @@ void TetPlc::Kill(Cell C) {
 void TetPlc::Replace(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew,
                      std::int32_t Component, const Walls* pWalls) {
     ++mNumReplaced;
-    std::vector<std::pair<Tri, std::int32_t>> facets;
+    auto& facets = mFacets;
+    facets.clear();
     ++mRound;
     for (const Cell c : rOld)
         mStamp[static_cast<std::size_t>(c)] = mRound;
@@ -578,24 +576,37 @@ void TetPlc::Replace(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew
         }
         mLast = c;
     }
-    std::sort(facets.begin(), facets.end());
-    for (std::size_t i = 0; i < facets.size();) {
-        if (i + 1 < facets.size() && facets[i].first == facets[i + 1].first) {
-            const auto a = static_cast<std::size_t>(facets[i].second);
-            const auto b = static_cast<std::size_t>(facets[i + 1].second);
-            mLinks[a] = facets[i + 1].second;
-            mLinks[b] = facets[i].second;
-            // A wall on the rim of the hole stays; the cell outside knows it.
-            mWall[a] = mWall[b] = std::max(mWall[a], mWall[b]);
-            i += 2;
+    // The two sides of each facet, by hashing: a table at most half full.
+    const int bits = std::bit_width(2 * facets.size());
+    const std::size_t mask = (std::size_t{1} << bits) - 1;
+    mFacetAt.assign(mask + 1, 0);
+    mFacetMet.assign(facets.size(), 0);
+    for (std::size_t i = 0; i < facets.size(); ++i) {
+        const Tri& k = facets[i].first;
+        std::uint64_t mixed = ((std::uint64_t{static_cast<std::uint32_t>(k[0])} << 32) |
+                               static_cast<std::uint32_t>(k[1])) *
+                              0x9E3779B97F4A7C15ull;
+        mixed = (mixed ^ (mixed >> 32) ^ static_cast<std::uint32_t>(k[2])) * 0xD6E8FEB86659FD93ull;
+        std::size_t h = static_cast<std::size_t>(mixed >> (64 - bits));
+        while (mFacetAt[h] != 0 &&
+               (mFacetMet[mFacetAt[h] - 1] != 0 || facets[mFacetAt[h] - 1].first != k))
+            h = (h + 1) & mask;
+        if (mFacetAt[h] == 0) {
+            mFacetAt[h] = static_cast<std::uint32_t>(i + 1);
             continue;
         }
-        const auto it = pWalls ? pWalls->find(facets[i].first) : Walls::const_iterator{};
-        if (!pWalls || it == pWalls->end())
-            throw std::logic_error("tet_plc: a facet of the filling meets nothing");
-        mWall[static_cast<std::size_t>(facets[i].second)] = it->second;
-        ++i;
+        const std::size_t other = mFacetAt[h] - 1;
+        mFacetMet[i] = mFacetMet[other] = 1;
+        const auto a = static_cast<std::size_t>(facets[other].second);
+        const auto b = static_cast<std::size_t>(facets[i].second);
+        mLinks[a] = facets[i].second;
+        mLinks[b] = facets[other].second;
+        // A wall on the rim of the hole stays; the cell outside knows it.
+        mWall[a] = mWall[b] = std::max(mWall[a], mWall[b]);
     }
+    for (std::size_t i = 0; i < facets.size(); ++i)
+        if (mFacetMet[i] == 0 && (!pWalls || pWalls->count(facets[i].first) == 0))
+            throw std::logic_error("tet_plc: a facet of the filling meets nothing");
     if (pWalls)
         for (const auto& [key, slot] : facets)
             if (const auto it = pWalls->find(key); it != pWalls->end())
@@ -615,7 +626,9 @@ void TetPlc::Swap(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew) {
 std::vector<TetPlc::Cell> TetPlc::Star(Vertex A) const {
     ++mStarRound;
     mStarStamp.resize(mCells.size(), 0);
-    std::vector<Cell> out{mVertexCell[static_cast<std::size_t>(A)]};
+    std::vector<Cell> out;
+    out.reserve(64);
+    out.push_back(mVertexCell[static_cast<std::size_t>(A)]);
     mStarStamp[static_cast<std::size_t>(out[0])] = mStarRound;
     for (std::size_t i = 0; i < out.size(); ++i)
         for (int k = 0; k < 4; ++k) {
@@ -931,7 +944,8 @@ std::vector<double> TetPlc::Crossings(Vertex A, Vertex B) {
 
 bool TetPlc::InsertVertex(Vertex P, Cell Seed, double Clearance) {
     // The cells P lies in or on: the hole whatever the spheres say.
-    std::vector<Cell> core{Seed};
+    std::vector<Cell>& core = mInsert.mCore;
+    core.assign(1, Seed);
     for (std::size_t i = 0; i < core.size(); ++i) {
         if (GhostSlot(core[i]) >= 0)
             continue;
@@ -947,9 +961,10 @@ bool TetPlc::InsertVertex(Vertex P, Cell Seed, double Clearance) {
             core.push_back(n);
         }
     }
-    std::vector<Cell> refused;
-    std::vector<Cell> hole;
-    std::vector<Tet> made;
+    std::vector<Cell>& refused = mInsert.mRefused;
+    std::vector<Cell>& hole = mInsert.mHole;
+    std::vector<Tet>& made = mInsert.mMade;
+    refused.clear();
     std::vector<std::uint64_t> rim;
     while (true) {
         hole = core;
@@ -2838,14 +2853,28 @@ double TetPlc::PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& 
         }
         int found = 0;
         double step = reach;
+        // The way depends on which faces are near alone, and those get fewer: what
+        // is left of `normal` and `height`.
+        std::size_t near = normal.size() + 1;
+        Vec3 d{};
         for (int i = 0; i < 52 && found < 4; ++i) {
-            Vec3 d = rInward;
-            for (int k = 0; k < 200; ++k) {
+            std::size_t kept = 0;
+            for (std::size_t j = 0; j < normal.size(); ++j)
+                if (height[j] < 2.0 * step) {
+                    normal[kept] = normal[j];
+                    height[kept++] = height[j];
+                }
+            normal.resize(kept);
+            height.resize(kept);
+            const bool same = kept == near;
+            near = kept;
+            if (!same)
+                d = rInward;
+            for (int k = 0; k < 200 && !same; ++k) {
                 std::size_t worst = normal.size();
                 double least = std::numeric_limits<double>::max();
                 for (std::size_t j = 0; j < normal.size(); ++j)
-                    if (const double w = vec3_dot(normal[j], d);
-                        height[j] < 2.0 * step && w < least) {
+                    if (const double w = vec3_dot(normal[j], d); w < least) {
                         least = w;
                         worst = j;
                     }

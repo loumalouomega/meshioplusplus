@@ -290,6 +290,26 @@ TEST(GeometryUtils, TetApexDihedralsVouchForTheCosinesAndTheVolume) {
     EXPECT_GT(above, 10000);
 }
 
+// Told by squares or not, an angle is on the side of the bar that it is on.
+TEST(GeometryUtils, TetDihedralBarAgreesWithTheAngle) {
+    namespace d = meshioplusplus::detail;
+    std::mt19937_64 rng(1523);
+    std::uniform_real_distribution<double> u(-1.0, 1.0);
+    for (int trial = 0; trial < 20000; ++trial) {
+        const double flat = trial % 2 == 0 ? 1.0 : std::pow(10.0, -(trial / 2) % 12);
+        const auto pt = [&] { return Vec3{u(rng), u(rng), flat * u(rng)}; };
+        const Vec3 p[4] = {pt(), pt(), pt(), pt()};
+        const double angle = d::tet_min_dihedral(p[0], p[1], p[2], p[3]);
+        for (const double deg : {-1.0, 0.0, 2.0, 30.0, 90.0, 120.0, angle,
+                                 std::nextafter(angle, 180.0), angle * (1.0 - 1e-9)}) {
+            const d::TetDihedralBar bar(deg);
+            EXPECT_EQ(bar.Reached(p[0], p[1], p[2], p[3]), angle >= deg);
+            const double over = bar.Over(p[0], p[1], p[2], p[3]);
+            EXPECT_TRUE(angle > deg ? over == angle : !(over > deg));
+        }
+    }
+}
+
 TEST(GeometryUtils, TriangleWeights) {
     const Vec3 a{0, 0, 0}, b{2, 0, 0}, c{0, 2, 0};
     using W = std::array<double, 3>;

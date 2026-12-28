@@ -399,6 +399,16 @@ std::int64_t tet_flip_guarded_odt(std::vector<double>& rXyz, const std::vector<T
 
 namespace {
 
+// `tet_flip_worst_q` when that is above the bar, else a number that is not.
+double tet_flip_worst_q_over(const std::vector<double>& rXyz, const TetFlipTet& t, double eps_vol6,
+                             const detail::TetDihedralBar& rBar) {
+    const Vec3 a = tet_flip_point(rXyz, t[0]), b = tet_flip_point(rXyz, t[1]),
+               c = tet_flip_point(rXyz, t[2]), d = tet_flip_point(rXyz, t[3]);
+    if (detail::tet_volume6(a, b, c, d) <= eps_vol6)
+        return -1.0;
+    return rBar.Over(a, b, c, d);
+}
+
 // One edge's scratch for `tet_flip_edge_removal_eval`; capacity is kept
 // across the edges one thread evaluates.
 struct TetFlipEdgeScratch {
@@ -498,12 +508,13 @@ bool tet_flip_edge_removal_eval(const std::vector<double>& rXyz,
     // A triangulation counts only when all of it is above `bar`, so a part at
     // or below it is as good as none, and what cannot beat `b` is not measured.
     const double bar = q_old + min_improve;
+    const detail::TetDihedralBar mark(bar);
     const auto tri_q = [&](int i, int j, int l, double Beat) {
         const TetFlipTet a{ring[static_cast<std::size_t>(i)], ring[static_cast<std::size_t>(j)],
                            ring[static_cast<std::size_t>(l)], uu};
         const TetFlipTet b{ring[static_cast<std::size_t>(i)], ring[static_cast<std::size_t>(l)],
                            ring[static_cast<std::size_t>(j)], vv};
-        const double qa = tet_flip_worst_q(rXyz, a, eps_vol6);
+        const double qa = tet_flip_worst_q_over(rXyz, a, eps_vol6, mark);
         if (qa < 0.0 || !(qa > bar) || !(qa > Beat))
             return none;
         const double qb = tet_flip_worst_q(rXyz, b, eps_vol6);
@@ -914,8 +925,10 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
             }
         if (std::fabs(new_sum - old_sum) > 1e-9 * old_sum + eps_vol6)
             return false;
+        const double bar = q_old + min_improve;
+        const detail::TetDihedralBar mark(bar);
         return std::all_of(rS.mMade.begin(), rS.mMade.end(), [&](const TetFlipTet& rT) {
-            return tet_flip_worst_q(rXyz, rT, eps_vol6) > q_old + min_improve;
+            return tet_flip_worst_q_over(rXyz, rT, eps_vol6, mark) > bar;
         });
     };
 
@@ -1102,7 +1115,7 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
         }
     };
     const auto f_at = [&](const Vec3& x, const Bar& rBar, double* pSq) {
-        const double Floor = rBar.mFloor, c_floor = rBar.mCos, sq_floor = rBar.mSquare;
+        const double floor = rBar.mFloor, c_floor = rBar.mCos, sq_floor = rBar.mSquare;
         double m = 180.0;
         double c_most = -2.0;
         // The cosines whose acos may be the least, taken at the end; one that may
@@ -1119,7 +1132,7 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
                 const double most = std::max({sq[0], sq[1], sq[2], sq[3], sq[4], sq[5]});
                 if (most > sq_floor) {
                     std::swap(probe[0], probe[k]);
-                    return Floor;
+                    return floor;
                 }
                 const double least = std::max(most, c_most > 0.0 ? c_most * c_most : 0.0);
                 ask = 0;
@@ -1146,7 +1159,7 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
                     // An angle below Floor (or a degenerate face pair, a 0
                     // angle): the probe is rejected here, as it was.
                     std::swap(probe[0], probe[k]);
-                    return Floor;
+                    return floor;
                 }
                 degenerate = degenerate || c > 1.0;
             }
@@ -1166,7 +1179,7 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
                     c_most = std::max(c_most, c);
                 }
             }
-            if (m <= Floor) {
+            if (m <= floor) {
                 std::swap(probe[0], probe[k]);
                 return m;
             }
@@ -1281,8 +1294,8 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
             break;  // stationary: no direction raises every active angle
         bool stepped = false;
         const Bar bar(fx + 1e-9);
-        for (int k = 0; k < 14; ++k) {
-            const double alpha = 0.2 * shortest * std::ldexp(1.0, -k);
+        double alpha = 0.2 * shortest;
+        for (int k = 0; k < 14; ++k, alpha *= 0.5) {
             const Vec3 y{x[0] + alpha * g[0] / gn, x[1] + alpha * g[1] / gn,
                          x[2] + alpha * g[2] / gn};
             const double fy = f_at(y, bar, trial.data());

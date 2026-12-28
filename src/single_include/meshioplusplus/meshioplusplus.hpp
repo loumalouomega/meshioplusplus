@@ -49352,8 +49352,9 @@ struct TetrahedralizeResult {
     /// The largest distance between the surface given and the one meshed.
     double mSurfaceDeviation = 0.0;
     /// Tetrahedra with a dihedral angle under 1 degree, and those of them that
-    /// the surface forces: at one of their edges its own triangles, or the
-    /// interface's, meet at less than that.
+    /// the surface provably forces: its own triangles, or the interface's, meet
+    /// at one of their edges at less than that, or leave no room above one of
+    /// them for a tetrahedron that is not flat.
     std::int64_t mNumFlatTetrahedra = 0;
     std::int64_t mNumForcedFlatTetrahedra = 0;
 };
@@ -64457,6 +64458,24 @@ struct TetApexDihedrals {
     }
 };
 
+/// The largest of six, with no branch on which it is.
+MIO_ALWAYS_INLINE double tet_largest(const double (&rX)[6]) {
+    return std::max(std::max(std::max(rX[0], rX[1]), std::max(rX[2], rX[3])),
+                    std::max(rX[4], rX[5]));
+}
+
+/// `tet_min_dihedral` once `TetApexDihedrals` gave @p rSquares, @p Most the largest.
+MIO_ALWAYS_INLINE double tet_min_dihedral_of(const Vec3& rA, const Vec3& rB, const Vec3& rC,
+                                             const Vec3& rD, const double (&rSquares)[6],
+                                             double Most) {
+    const Vec3 p[4] = {rA, rB, rC, rD};
+    double least = 180.0;
+    for (std::size_t k = 0; k < 6; ++k)
+        if (rSquares[k] > Most - 4.0 * TetApexDihedrals::kOff)
+            least = std::min(least, std::acos(tet_dihedral_cosine(p, k)) * kTetRadToDeg);
+    return least;
+}
+
 /**
  * @brief The least dihedral angle of the tetrahedron (A, B, C, D), in degrees,
  * whatever its orientation; 0 for a degenerate one.
@@ -64473,17 +64492,8 @@ struct TetApexDihedrals {
  */
 inline double tet_min_dihedral(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) {
     double cs[6];
-    if (TetApexDihedrals({rB, rC, rD}, 0).Squares(rA, cs)) {
-        const Vec3 p[4] = {rA, rB, rC, rD};
-        double most = cs[0];
-        for (std::size_t k = 1; k < 6; ++k)
-            most = std::max(most, cs[k]);
-        double least = 180.0;
-        for (std::size_t k = 0; k < 6; ++k)
-            if (cs[k] > most - 4.0 * TetApexDihedrals::kOff)
-                least = std::min(least, std::acos(tet_dihedral_cosine(p, k)) * kTetRadToDeg);
-        return least;
-    }
+    if (TetApexDihedrals({rB, rC, rD}, 0).Squares(rA, cs))
+        return tet_min_dihedral_of(rA, rB, rC, rD, cs, tet_largest(cs));
     if (!tet_dihedral_cosines(rA, rB, rC, rD, cs))
         return 0.0;
     double least = 180.0;
@@ -64497,6 +64507,50 @@ inline double tet_min_dihedral(const Vec3& rA, const Vec3& rB, const Vec3& rC, c
             least = std::min(least, std::acos(c) * kTetRadToDeg);
     return least;
 }
+
+/**
+ * @brief An angle, in degrees, that `tet_min_dihedral` of many tetrahedra is
+ * compared with: which side of it one lies on is mostly told by the squares of
+ * its cosines, with no square root nor arc cosine.
+ */
+class TetDihedralBar {
+public:
+    /// `Deg` in [0, 90]; with another one nothing is told ahead.
+    explicit TetDihedralBar(double Deg) : mDeg(Deg) {
+        if (Deg >= 0.0 && Deg <= 90.0) {
+            const double c = std::cos(Deg / kTetRadToDeg);
+            mAbove = c * c - kMargin;
+            mBelow = c * c + kMargin;
+        }
+    }
+
+    /// Whether the tetrahedron's least angle is at least the bar.
+    bool Reached(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) const {
+        double cs[6];
+        if (!TetApexDihedrals({rB, rC, rD}, 0).Squares(rA, cs))
+            return tet_min_dihedral(rA, rB, rC, rD) >= mDeg;
+        const double most = tet_largest(cs);
+        return most < mAbove ||
+               (!(most > mBelow) && tet_min_dihedral_of(rA, rB, rC, rD, cs, most) >= mDeg);
+    }
+
+    /// `tet_min_dihedral` when that is above the bar, else a number that is not.
+    double Over(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) const {
+        double cs[6];
+        if (!TetApexDihedrals({rB, rC, rD}, 0).Squares(rA, cs))
+            return tet_min_dihedral(rA, rB, rC, rD);
+        const double most = tet_largest(cs);
+        return most > mBelow ? mDeg : tet_min_dihedral_of(rA, rB, rC, rD, cs, most);
+    }
+
+private:
+    // Far over what `Squares` is off by, and far under any difference that matters.
+    static constexpr double kMargin = 1e-8;
+
+    double mDeg;
+    double mAbove = -std::numeric_limits<double>::infinity();
+    double mBelow = std::numeric_limits<double>::infinity();
+};
 
 /**
  * @brief The least and the largest dihedral angle of (A, B, C, D), in degrees,
@@ -78220,6 +78274,15 @@ private:
     std::vector<std::int32_t> mWall;   // 4 per cell: the triangle on the facet, or kNone
     std::vector<std::int32_t> mComponentOf;
     std::vector<Cell> mFreeSlots;
+    // Scratch of `Replace` and `InsertVertex`, which one at a time runs.
+    std::vector<std::pair<Tri, std::int32_t>> mFacets;
+    std::vector<std::uint32_t> mFacetAt;
+    std::vector<std::uint8_t> mFacetMet;
+    struct Insertion {
+        std::vector<Cell> mCore, mRefused, mHole;
+        std::vector<Tet> mMade;
+    };
+    Insertion mInsert;
     std::vector<std::int64_t> mTouched;  // of a point: mNumReplaced when a cell of it was made
     std::vector<Cell> mVertexCell;
     std::vector<std::uint32_t> mStamp;
@@ -162012,6 +162075,16 @@ std::int64_t tet_flip_guarded_odt(std::vector<double>& rXyz, const std::vector<T
 
 namespace {
 
+// `tet_flip_worst_q` when that is above the bar, else a number that is not.
+double tet_flip_worst_q_over(const std::vector<double>& rXyz, const TetFlipTet& t, double eps_vol6,
+                             const detail::TetDihedralBar& rBar) {
+    const Vec3 a = tet_flip_point(rXyz, t[0]), b = tet_flip_point(rXyz, t[1]),
+               c = tet_flip_point(rXyz, t[2]), d = tet_flip_point(rXyz, t[3]);
+    if (detail::tet_volume6(a, b, c, d) <= eps_vol6)
+        return -1.0;
+    return rBar.Over(a, b, c, d);
+}
+
 // One edge's scratch for `tet_flip_edge_removal_eval`; capacity is kept
 // across the edges one thread evaluates.
 struct TetFlipEdgeScratch {
@@ -162111,12 +162184,13 @@ bool tet_flip_edge_removal_eval(const std::vector<double>& rXyz,
     // A triangulation counts only when all of it is above `bar`, so a part at
     // or below it is as good as none, and what cannot beat `b` is not measured.
     const double bar = q_old + min_improve;
+    const detail::TetDihedralBar mark(bar);
     const auto tri_q = [&](int i, int j, int l, double Beat) {
         const TetFlipTet a{ring[static_cast<std::size_t>(i)], ring[static_cast<std::size_t>(j)],
                            ring[static_cast<std::size_t>(l)], uu};
         const TetFlipTet b{ring[static_cast<std::size_t>(i)], ring[static_cast<std::size_t>(l)],
                            ring[static_cast<std::size_t>(j)], vv};
-        const double qa = tet_flip_worst_q(rXyz, a, eps_vol6);
+        const double qa = tet_flip_worst_q_over(rXyz, a, eps_vol6, mark);
         if (qa < 0.0 || !(qa > bar) || !(qa > Beat))
             return none;
         const double qb = tet_flip_worst_q(rXyz, b, eps_vol6);
@@ -162527,8 +162601,10 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
             }
         if (std::fabs(new_sum - old_sum) > 1e-9 * old_sum + eps_vol6)
             return false;
+        const double bar = q_old + min_improve;
+        const detail::TetDihedralBar mark(bar);
         return std::all_of(rS.mMade.begin(), rS.mMade.end(), [&](const TetFlipTet& rT) {
-            return tet_flip_worst_q(rXyz, rT, eps_vol6) > q_old + min_improve;
+            return tet_flip_worst_q_over(rXyz, rT, eps_vol6, mark) > bar;
         });
     };
 
@@ -162715,7 +162791,7 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
         }
     };
     const auto f_at = [&](const Vec3& x, const Bar& rBar, double* pSq) {
-        const double Floor = rBar.mFloor, c_floor = rBar.mCos, sq_floor = rBar.mSquare;
+        const double floor = rBar.mFloor, c_floor = rBar.mCos, sq_floor = rBar.mSquare;
         double m = 180.0;
         double c_most = -2.0;
         // The cosines whose acos may be the least, taken at the end; one that may
@@ -162732,7 +162808,7 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
                 const double most = std::max({sq[0], sq[1], sq[2], sq[3], sq[4], sq[5]});
                 if (most > sq_floor) {
                     std::swap(probe[0], probe[k]);
-                    return Floor;
+                    return floor;
                 }
                 const double least = std::max(most, c_most > 0.0 ? c_most * c_most : 0.0);
                 ask = 0;
@@ -162759,7 +162835,7 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
                     // An angle below Floor (or a degenerate face pair, a 0
                     // angle): the probe is rejected here, as it was.
                     std::swap(probe[0], probe[k]);
-                    return Floor;
+                    return floor;
                 }
                 degenerate = degenerate || c > 1.0;
             }
@@ -162779,7 +162855,7 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
                     c_most = std::max(c_most, c);
                 }
             }
-            if (m <= Floor) {
+            if (m <= floor) {
                 std::swap(probe[0], probe[k]);
                 return m;
             }
@@ -162894,8 +162970,8 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
             break;  // stationary: no direction raises every active angle
         bool stepped = false;
         const Bar bar(fx + 1e-9);
-        for (int k = 0; k < 14; ++k) {
-            const double alpha = 0.2 * shortest * std::ldexp(1.0, -k);
+        double alpha = 0.2 * shortest;
+        for (int k = 0; k < 14; ++k, alpha *= 0.5) {
             const Vec3 y{x[0] + alpha * g[0] / gn, x[1] + alpha * g[1] / gn,
                          x[2] + alpha * g[2] / gn};
             const double fy = f_at(y, bar, trial.data());
@@ -163552,6 +163628,7 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
         if (!found && (split || left > kTetNativeHopeless)) {
             // One more attempt like this one gives no mesh either. But other cells,
             // around other points inside, may not be turned over.
+            // NOLINTNEXTLINE(bugprone-use-after-move): `found` is set where it is moved
             r_cells = made.Take();
             if (tet_untangle(r_cells, used.size()) == 0) {
                 plc = std::move(made);
@@ -163610,6 +163687,7 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
 
 // System includes
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <iterator>
 #include <limits>
@@ -163928,24 +164006,20 @@ int TetPlc::Orient(Vertex A, Vertex B, Vertex C, Vertex D) const {
     // The rounded points first: each coordinate is within an ulp of the exact
     // one, so a difference is within `e` of its own, and a determinant that is
     // larger than what that can change has the exact sign.
-    double m[3][3];
-    Vec3 most{}, size{};
-    const Vertex row[3] = {A, B, C};
-    for (std::size_t k = 0; k < 3; ++k) {
-        size[k] = std::fabs(At(D)[k]);
-        for (std::size_t i = 0; i < 3; ++i) {
-            m[i][k] = At(row[i])[k] - At(D)[k];
-            most[k] = std::max(most[k], std::fabs(m[i][k]));
-            size[k] = std::max(size[k], std::fabs(At(row[i])[k]));
-        }
-    }
-    const double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) +
-                       m[0][1] * (m[1][2] * m[2][0] - m[1][0] * m[2][2]) +
-                       m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    const double *a = At(A), *b = At(B), *c = At(C), *d = At(D);
+    const double ax = a[0] - d[0], ay = a[1] - d[1], az = a[2] - d[2];
+    const double bx = b[0] - d[0], by = b[1] - d[1], bz = b[2] - d[2];
+    const double cx = c[0] - d[0], cy = c[1] - d[1], cz = c[2] - d[2];
+    const double det =
+        ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+    // Sums, which are not less than the largest and need no comparisons.
+    const auto sum = [](double X, double Y, double Z) {
+        return std::fabs(X) + std::fabs(Y) + std::fabs(Z);
+    };
+    const double mx = sum(ax, bx, cx), my = sum(ay, by, cy), mz = sum(az, bz, cz);
+    const double sx = std::fabs(d[0]) + mx, sy = std::fabs(d[1]) + my, sz = std::fabs(d[2]) + mz;
     constexpr double ulp = std::numeric_limits<double>::epsilon();
-    if (std::fabs(det) > 128.0 * ulp *
-                             (size[0] * most[1] * most[2] + most[0] * size[1] * most[2] +
-                              most[0] * most[1] * size[2]))
+    if (std::fabs(det) > 128.0 * ulp * (sx * my * mz + mx * sy * mz + mx * my * sz))
         return plc_sign(det);
     if (ThreeInLine({A, B, C, D}) || OnePlane(A, B, C, D))
         return 0;
@@ -164099,8 +164173,8 @@ TetPlc::Tri TetPlc::Facet(Cell C, int K) const {
 }
 
 TetPlc::Tri TetPlc::Key(Tri T) {
-    std::sort(T.begin(), T.end());
-    return T;
+    const auto [a, b] = std::minmax(T[0], T[1]);
+    return {std::min(a, T[2]), std::max(a, std::min(b, T[2])), std::max(b, T[2])};
 }
 
 std::uint64_t TetPlc::EdgeKey(Vertex A, Vertex B) {
@@ -164117,7 +164191,8 @@ void TetPlc::Kill(Cell C) {
 void TetPlc::Replace(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew,
                      std::int32_t Component, const Walls* pWalls) {
     ++mNumReplaced;
-    std::vector<std::pair<Tri, std::int32_t>> facets;
+    auto& facets = mFacets;
+    facets.clear();
     ++mRound;
     for (const Cell c : rOld)
         mStamp[static_cast<std::size_t>(c)] = mRound;
@@ -164160,24 +164235,37 @@ void TetPlc::Replace(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew
         }
         mLast = c;
     }
-    std::sort(facets.begin(), facets.end());
-    for (std::size_t i = 0; i < facets.size();) {
-        if (i + 1 < facets.size() && facets[i].first == facets[i + 1].first) {
-            const auto a = static_cast<std::size_t>(facets[i].second);
-            const auto b = static_cast<std::size_t>(facets[i + 1].second);
-            mLinks[a] = facets[i + 1].second;
-            mLinks[b] = facets[i].second;
-            // A wall on the rim of the hole stays; the cell outside knows it.
-            mWall[a] = mWall[b] = std::max(mWall[a], mWall[b]);
-            i += 2;
+    // The two sides of each facet, by hashing: a table at most half full.
+    const int bits = std::bit_width(2 * facets.size());
+    const std::size_t mask = (std::size_t{1} << bits) - 1;
+    mFacetAt.assign(mask + 1, 0);
+    mFacetMet.assign(facets.size(), 0);
+    for (std::size_t i = 0; i < facets.size(); ++i) {
+        const Tri& k = facets[i].first;
+        std::uint64_t mixed = ((std::uint64_t{static_cast<std::uint32_t>(k[0])} << 32) |
+                               static_cast<std::uint32_t>(k[1])) *
+                              0x9E3779B97F4A7C15ull;
+        mixed = (mixed ^ (mixed >> 32) ^ static_cast<std::uint32_t>(k[2])) * 0xD6E8FEB86659FD93ull;
+        std::size_t h = static_cast<std::size_t>(mixed >> (64 - bits));
+        while (mFacetAt[h] != 0 &&
+               (mFacetMet[mFacetAt[h] - 1] != 0 || facets[mFacetAt[h] - 1].first != k))
+            h = (h + 1) & mask;
+        if (mFacetAt[h] == 0) {
+            mFacetAt[h] = static_cast<std::uint32_t>(i + 1);
             continue;
         }
-        const auto it = pWalls ? pWalls->find(facets[i].first) : Walls::const_iterator{};
-        if (!pWalls || it == pWalls->end())
-            throw std::logic_error("tet_plc: a facet of the filling meets nothing");
-        mWall[static_cast<std::size_t>(facets[i].second)] = it->second;
-        ++i;
+        const std::size_t other = mFacetAt[h] - 1;
+        mFacetMet[i] = mFacetMet[other] = 1;
+        const auto a = static_cast<std::size_t>(facets[other].second);
+        const auto b = static_cast<std::size_t>(facets[i].second);
+        mLinks[a] = facets[i].second;
+        mLinks[b] = facets[other].second;
+        // A wall on the rim of the hole stays; the cell outside knows it.
+        mWall[a] = mWall[b] = std::max(mWall[a], mWall[b]);
     }
+    for (std::size_t i = 0; i < facets.size(); ++i)
+        if (mFacetMet[i] == 0 && (!pWalls || pWalls->count(facets[i].first) == 0))
+            throw std::logic_error("tet_plc: a facet of the filling meets nothing");
     if (pWalls)
         for (const auto& [key, slot] : facets)
             if (const auto it = pWalls->find(key); it != pWalls->end())
@@ -164197,7 +164285,9 @@ void TetPlc::Swap(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew) {
 std::vector<TetPlc::Cell> TetPlc::Star(Vertex A) const {
     ++mStarRound;
     mStarStamp.resize(mCells.size(), 0);
-    std::vector<Cell> out{mVertexCell[static_cast<std::size_t>(A)]};
+    std::vector<Cell> out;
+    out.reserve(64);
+    out.push_back(mVertexCell[static_cast<std::size_t>(A)]);
     mStarStamp[static_cast<std::size_t>(out[0])] = mStarRound;
     for (std::size_t i = 0; i < out.size(); ++i)
         for (int k = 0; k < 4; ++k) {
@@ -164513,7 +164603,8 @@ std::vector<double> TetPlc::Crossings(Vertex A, Vertex B) {
 
 bool TetPlc::InsertVertex(Vertex P, Cell Seed, double Clearance) {
     // The cells P lies in or on: the hole whatever the spheres say.
-    std::vector<Cell> core{Seed};
+    std::vector<Cell>& core = mInsert.mCore;
+    core.assign(1, Seed);
     for (std::size_t i = 0; i < core.size(); ++i) {
         if (GhostSlot(core[i]) >= 0)
             continue;
@@ -164529,9 +164620,10 @@ bool TetPlc::InsertVertex(Vertex P, Cell Seed, double Clearance) {
             core.push_back(n);
         }
     }
-    std::vector<Cell> refused;
-    std::vector<Cell> hole;
-    std::vector<Tet> made;
+    std::vector<Cell>& refused = mInsert.mRefused;
+    std::vector<Cell>& hole = mInsert.mHole;
+    std::vector<Tet>& made = mInsert.mMade;
+    refused.clear();
     std::vector<std::uint64_t> rim;
     while (true) {
         hole = core;
@@ -166420,14 +166512,28 @@ double TetPlc::PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& 
         }
         int found = 0;
         double step = reach;
+        // The way depends on which faces are near alone, and those get fewer: what
+        // is left of `normal` and `height`.
+        std::size_t near = normal.size() + 1;
+        Vec3 d{};
         for (int i = 0; i < 52 && found < 4; ++i) {
-            Vec3 d = rInward;
-            for (int k = 0; k < 200; ++k) {
+            std::size_t kept = 0;
+            for (std::size_t j = 0; j < normal.size(); ++j)
+                if (height[j] < 2.0 * step) {
+                    normal[kept] = normal[j];
+                    height[kept++] = height[j];
+                }
+            normal.resize(kept);
+            height.resize(kept);
+            const bool same = kept == near;
+            near = kept;
+            if (!same)
+                d = rInward;
+            for (int k = 0; k < 200 && !same; ++k) {
                 std::size_t worst = normal.size();
                 double least = std::numeric_limits<double>::max();
                 for (std::size_t j = 0; j < normal.size(); ++j)
-                    if (const double w = vec3_dot(normal[j], d);
-                        height[j] < 2.0 * step && w < least) {
+                    if (const double w = vec3_dot(normal[j], d); w < least) {
                         least = w;
                         worst = j;
                     }
@@ -167497,7 +167603,6 @@ void require_tet_only_blocks(const Mesh& rMesh, const char* pPrefix) {
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <numbers>
 #include <utility>
 #include <vector>
 
@@ -167584,9 +167689,10 @@ private:
     static double Cost(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) {
         if (!(orient3d(rA.data(), rB.data(), rC.data(), rD.data()) < 0.0))
             return kTufTurned;
-        const double angle = tet_min_dihedral(rA, rB, rC, rD);
-        if (angle >= kTufFineDeg)
+        static const TetDihedralBar fine(kTufFineDeg);
+        if (fine.Reached(rA, rB, rC, rD))
             return 0.0;
+        const double angle = tet_min_dihedral(rA, rB, rC, rD);
         const double depth = std::log(kTufFineDeg / std::max(angle, 1e-30));
         return std::min(depth, kTufMost) + (angle < kTetFlatDeg ? kTufFlat : 0.0);
     }
@@ -167934,6 +168040,8 @@ private:
         Vec3 at = from;
         double step = 0.25 * reach;
         while (least > 0.0 && step > 1e-4 * reach) {
+            // NOLINTNEXTLINE(modernize-use-std-numbers): about 1 / sqrt(3), not Euler's constant
+            const double diagonal = 0.577 * step;
             bool moved = false;
             for (int way = 0; way < 14 && !moved; ++way) {
                 Vec3 to = at;
@@ -167941,7 +168049,7 @@ private:
                     to[At(way / 2)] += way % 2 == 0 ? step : -step;
                 else
                     for (int k = 0; k < 3; ++k)
-                        to[At(k)] += ((way - 6) >> k & 1) == 0 ? 0.577 * step : -0.577 * step;
+                        to[At(k)] += ((way - 6) >> k & 1) == 0 ? diagonal : -diagonal;
                 if (const double here = Around(V, to, least); here < least) {
                     least = here;
                     at = to;
