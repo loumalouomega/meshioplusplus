@@ -282,6 +282,41 @@ SlotRuns group_slots(const std::vector<Key>& rKeys, std::size_t NumBuckets, Buck
         [&](std::uint64_t x, std::uint64_t y) { return bucket(x) == bucket(y); });
 }
 
+/**
+ * @brief Sort the records of @p rRecords by @p less, a **total** order that
+ * compares `bucket_of(record)`, in `[0, NumBuckets)`, first: what `parallel_sort`
+ * gives, in linear time. For records that carry their key and more, where
+ * `group_slots` sorts the numbers of the slots.
+ */
+template <class TRecord, class BucketOf, class Less>
+void sort_by_bucket(std::vector<TRecord>& rRecords, std::size_t NumBuckets, BucketOf bucket_of,
+                    Less less) {
+    const std::size_t n = rRecords.size();
+    // With few of them in each bucket the buckets are the longer list.
+    if (n < 64 || 4 * n < NumBuckets) {
+        parallel_sort(rRecords.begin(), rRecords.end(), less);
+        return;
+    }
+    std::vector<std::uint64_t> start, order;
+    slot_runs_impl::counting_sort(
+        n, NumBuckets,
+        [&](std::size_t i) { return static_cast<std::size_t>(bucket_of(rRecords[i])); }, order,
+        start);
+    std::vector<TRecord> sorted(n);
+    parallel_for(
+        NumBuckets,
+        [&](std::size_t b) {
+            const auto first = sorted.begin() + static_cast<std::ptrdiff_t>(start[b]);
+            const auto last = sorted.begin() + static_cast<std::ptrdiff_t>(start[b + 1]);
+            for (std::uint64_t i = start[b]; i < start[b + 1]; ++i)
+                sorted[i] = rRecords[order[i]];
+            if (last - first > 1)
+                std::sort(first, last, less);
+        },
+        256);
+    rRecords.swap(sorted);
+}
+
 /// First-seen numbering of a slot buffer's keys (`number_first_seen`).
 struct FirstSeen {
     std::vector<std::int64_t> mIdOfSlot;  ///< per slot: its key's id

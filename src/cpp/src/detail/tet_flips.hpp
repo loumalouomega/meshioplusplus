@@ -53,6 +53,7 @@
 #include "fem_kernels.hpp"
 #include "ordered_blocks.hpp"
 #include "predicates.hpp"
+#include "slot_runs.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -191,7 +192,7 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
     std::vector<std::uint8_t> alive(nt, 1);
 
     // Every (face key, slot) of every tet, slot = 4 t + local face, sorted (a
-    // total order, so parallel_sort gives one sequence on every backend):
+    // total order, so there is one sequence on every backend):
     // equal faces form runs in slot order, so a run gives each face's count
     // and its tets with no hashing.
     if (static_cast<std::uint64_t>(rXyz.size() / 3) >= (std::uint64_t{1} << 32) ||
@@ -234,9 +235,11 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
                                            }
                                        });
     }
-    parallel_sort(recs.begin(), recs.end(), [](const FaceRec& a, const FaceRec& b) {
-        return a.mKey != b.mKey ? a.mKey < b.mKey : a.mSlot < b.mSlot;
-    });
+    sort_by_bucket(
+        recs, rXyz.size() / 3, [](const FaceRec& rR) { return rR.mKey[0]; },
+        [](const FaceRec& a, const FaceRec& b) {
+            return a.mKey != b.mKey ? a.mKey < b.mKey : a.mSlot < b.mSlot;
+        });
     // The slot across each face that two tets share; the slot itself for a
     // boundary, non-manifold or untabulated face. The count of a face's slots
     // is kept modulo 256, as the former `std::uint8_t` counter kept it.
@@ -318,8 +321,8 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
         const double q_old = std::min(tet_q[t], tet_q[u]);
         if (q_old >= SkipAbove)
             return false;  // both tets already good enough: not a worst cell
-        const double q_new = std::min({rQuality(rA), rQuality(rB), rQuality(rC)});
-        return q_new > q_old + min_improve;
+        const double bar = q_old + min_improve;
+        return rQuality(rA) > bar && rQuality(rB) > bar && rQuality(rC) > bar;
     };
     // On a threaded backend: pass 1 finds the faces that pass the geometric
     // tests, pass 2 computes the quality of their tets, pass 3 keeps the faces

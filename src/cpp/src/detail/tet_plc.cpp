@@ -1668,8 +1668,23 @@ void TetPlc::RecoverEdges() {
         }
     // Long needles side by side can go on cutting one another.
     const std::size_t limit = 20000 + (mFlips ? 2 * mLost.size() : 10 * mSegments.size());
+    // That shows long before: each round over the pieces that are missing should
+    // leave fewer of them. In all the models of the plan's gate that are meshed
+    // it does, with under a hundred left after eight rounds.
+    std::vector<std::size_t> missing;
+    std::size_t round_end = 0;
     // NOLINTNEXTLINE(modernize-loop-convert): a split adds to the list
     for (std::size_t i = 0; i < mLost.size(); ++i) {
+        if (i == round_end) {
+            round_end = mLost.size();
+            missing.push_back(round_end - i);
+            const std::size_t n = missing.size();
+            if (mFlips && n > kStallRounds && missing.back() >= kStallMissing &&
+                missing.back() >= missing[n - 1 - kStallRounds])
+                plc_refuse("the surface's edges cut one another as fast as points recover them: " +
+                           std::to_string(missing.back()) + " are missing after " +
+                           std::to_string(mCounts.mEdgePoints) + " points");
+        }
         const auto [a, b] = mLost[i];
         const auto it = mSegmentOf.find(EdgeKey(a, b));
         if (it == mSegmentOf.end())
@@ -2759,17 +2774,37 @@ double TetPlc::PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& 
     double best = -1.0;
     Vec3 where{};
     const Vec3& r_p = mPoints[static_cast<std::size_t>(P)];
+    // The face that ruled the last step out goes first: it mostly does so again.
+    // Neither answer depends on the order.
+    std::size_t against = 0, low = 0;
     const auto attempt = [&](const Vec3& rWay, double Step) {
         Place(P, vec3_add(s, vec3_scale(rWay, Step)));
-        if (std::any_of(rFaces.begin(), rFaces.end(),
-                        [&](const Tri& rF) { return Orient(rF[0], rF[1], rF[2], P) <= 0; }))
+        const auto behind = [&](std::size_t I) {
+            return Orient(rFaces[I][0], rFaces[I][1], rFaces[I][2], P) <= 0;
+        };
+        if (behind(against))
             return false;
+        for (std::size_t i = 0; i < rFaces.size(); ++i)
+            if (i != against && behind(i)) {
+                against = i;
+                return false;
+            }
         double least = 180.0;
+        const auto count = [&](std::size_t I) {
+            const double angle =
+                tet_min_dihedral(mPoints[static_cast<std::size_t>(rFaces[I][0])],
+                                 mPoints[static_cast<std::size_t>(rFaces[I][1])],
+                                 mPoints[static_cast<std::size_t>(rFaces[I][2])], r_p);
+            if (angle < least) {
+                least = angle;
+                low = I;
+            }
+        };
+        const std::size_t before = low;
+        count(before);
         for (std::size_t i = 0; i < rFaces.size() && least > best; ++i)
-            least = std::min(
-                least, tet_min_dihedral(mPoints[static_cast<std::size_t>(rFaces[i][0])],
-                                        mPoints[static_cast<std::size_t>(rFaces[i][1])],
-                                        mPoints[static_cast<std::size_t>(rFaces[i][2])], r_p));
+            if (i != before)
+                count(i);
         if (least > best) {
             best = least;
             where = r_p;

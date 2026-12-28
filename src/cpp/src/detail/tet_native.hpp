@@ -71,14 +71,24 @@ constexpr double kTetFlatDeg = 1.0;
 
 /**
  * @brief Of each tetrahedron: 0, or 1 when it is flat, or 2 when it is and the
- * boundary of its component forces it: at one of its edges the whole
- * component's angle is under `kTetFlatDeg`, so that whatever tetrahedra fill
- * it there have one under it too.
+ * surface forces it, so that whatever tetrahedra fill the component have one
+ * under `kTetFlatDeg` there too. Two things show that:
+ *
+ *  - at one of its edges the whole component's angle is under it;
+ *  - it is on a triangle of the surface with another part of the surface just
+ *    behind. A tetrahedron on a triangle whose dihedral angles there are all `a`
+ *    or more holds the low pyramid on it whose sides rise at `a`: a point of that
+ *    is seen from each edge at no more than `a`. So if the surface runs through
+ *    the pyramid's inside, there is no such tetrahedron. The pyramid's top is
+ *    over the triangle's incentre, as high as its inradius times `tan(a)`.
+ *
+ * @param rSurface the surface's triangles, on both sides of which that is asked.
  */
 template <class TComponent>
 std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>& rPoints,
                                          const std::vector<std::array<std::int64_t, 4>>& rTets,
-                                         const std::vector<TComponent>& rComponent);
+                                         const std::vector<TComponent>& rComponent,
+                                         const std::vector<std::array<std::int64_t, 3>>& rSurface);
 
 /// Tests only: leave the points put on the surface's edges where they are, so
 /// that a result with split triangles can be had. Not thread-safe.

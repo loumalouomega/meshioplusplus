@@ -315,6 +315,10 @@ private:
     std::vector<std::int32_t> mStuck;
     std::vector<std::int32_t> mOutOfReach;  // triangles whose hole could not be filled
     static constexpr std::int64_t kMaxAttempts = 8;
+    // Recovering edges is given up when this many pieces are missing still and no
+    // fewer than so many rounds before.
+    static constexpr std::size_t kStallMissing = 200;
+    static constexpr std::size_t kStallRounds = 4;
     static constexpr std::size_t kMaxTrianglePoints = 1000;
     void ReadTriangles(const std::vector<std::array<std::int64_t, 3>>& rTriangles);
     void RecoverEdges();

@@ -22,6 +22,11 @@
 #include "geometry_utils.hpp"
 #include "tet_native.hpp"
 #include "fem_kernels.hpp"
+#include "polygon_clip.hpp"
+#include "predicates.hpp"
+#include "tet_facets.hpp"
+#include "tet_unflatten.hpp"
+#include "tri_pairs.hpp"
 
 // System includes
 #include <algorithm>
@@ -55,7 +60,7 @@ constexpr double kTetNativeClearance = 0.6;
 constexpr int kTetNativeAttempts = 8;
 constexpr int kTetNativeUnfound = 3;
 // Of the 300 models of the plan's gate, those with more points left than this and
-// no mesh never came to one; the others had 44 at most.
+// no mesh never came to one with flips; the others had 44 at most.
 constexpr std::int64_t kTetNativeHopeless = 100;
 
 // The sweeps of `optimize_volume` in a step: the slivers between the lattice
@@ -311,12 +316,129 @@ void tet_native_check(const std::vector<Vec3>& rPoints,
             " cross");
 }
 
+// The low pyramid that a tetrahedron on `rA rB rC`, wound to show its front to
+// it, holds when its angles there are `kTetFlatDeg` or more (the header has why):
+// the top, and whether a triangle runs through its inside. A little lower than it
+// could be, and only what is well inside counts, so that rounding claims nothing.
+struct TetNativePyramid {
+    std::array<Vec3, 3> mBase;
+    Vec3 mTop{};
+    std::array<Vec3, 4> mOut{};  // the unit normals of the sides, then of the base
+    double mMargin = 0.0;
+
+    TetNativePyramid(const Vec3& rA, const Vec3& rB, const Vec3& rC) : mBase{rA, rB, rC}, mTop(rA) {
+        const Vec3 normal = vec3_cross(vec3_sub(rB, rA), vec3_sub(rC, rA));
+        const double twice = std::sqrt(vec3_dot(normal, normal));
+        std::array<double, 3> side{};
+        double around = 0.0, size = 0.0;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const Vec3 e = vec3_sub(mBase[(k + 2) % 3], mBase[(k + 1) % 3]);
+            around += side[k] = std::sqrt(vec3_dot(e, e));
+            for (const double x : mBase[k])
+                size = std::max(size, std::fabs(x));
+        }
+        if (!(twice > 0.0))
+            return;
+        constexpr double less = 0.99;
+        const double height =
+            twice / around * std::tan(less * kTetFlatDeg * std::numbers::pi / 180.0);
+        for (std::size_t c = 0; c < 3; ++c)
+            mTop[c] = (side[0] * rA[c] + side[1] * rB[c] + side[2] * rC[c]) / around +
+                      height / twice * normal[c];
+        const auto outward = [&](const Vec3& rP, const Vec3& rQ, const Vec3& rR) {
+            const Vec3 n = vec3_cross(vec3_sub(rQ, rP), vec3_sub(rR, rP));
+            const double length = std::sqrt(vec3_dot(n, n));
+            return length > 0.0 ? vec3_scale(n, 1.0 / length) : n;
+        };
+        for (std::size_t k = 0; k < 3; ++k)
+            mOut[k] = outward(mBase[k], mBase[(k + 1) % 3], mTop);
+        mOut[3] = vec3_scale(normal, -1.0 / twice);
+        mMargin = 0.01 * height;
+        if (mMargin < 1e-13 * size)
+            mMargin = 0.0;  // too low to say anything
+    }
+
+    bool RunThroughBy(const Vec3& rA, const Vec3& rB, const Vec3& rC) const {
+        if (!(mMargin > 0.0))
+            return false;
+        std::vector<Vec3> now{rA, rB, rC}, next;
+        for (std::size_t k = 0; k < 4 && !now.empty(); ++k) {
+            const Vec3 at = vec3_sub(mBase[k % 3], vec3_scale(mOut[k], mMargin));
+            clip_ring(now.data(), now.size(), at, mOut[k], next, nullptr);
+            now.swap(next);
+        }
+        return !now.empty();
+    }
+};
+
+// Marks 2 the flat tetrahedra on a triangle of the surface with the surface in
+// the low pyramid on it.
+void tet_native_low_pyramids(const std::vector<Vec3>& rPoints,
+                             const std::vector<TetNativeCell>& rTets,
+                             const std::vector<std::array<std::int64_t, 3>>& rSurface,
+                             std::vector<std::uint8_t>& rFlat) {
+    const auto at = [&](std::int64_t V) -> const Vec3& {
+        return rPoints[static_cast<std::size_t>(V)];
+    };
+    std::vector<std::array<std::int64_t, 3>> known = rSurface;
+    for (auto& r_t : known)
+        std::sort(r_t.begin(), r_t.end());
+    std::sort(known.begin(), known.end());
+    std::vector<std::size_t> cells;
+    std::vector<TetNativePyramid> pyramids;
+    TriangleSoup boxes;
+    for (std::size_t t = 0; t < rTets.size(); ++t) {
+        if (rFlat[t] != 1)
+            continue;
+        for (std::size_t s = 4 * t; s < 4 * t + 4; ++s) {
+            const std::array<std::int64_t, 3> key = tet_facet_key(rTets, s);
+            if (!std::binary_search(known.begin(), known.end(), key))
+                continue;
+            const Vec3 &a = at(key[0]), &b = at(key[1]), &c = at(key[2]);
+            // `orient3d` is positive behind the triangle.
+            const bool behind =
+                orient3d(a.data(), b.data(), c.data(), at(rTets[t][s % 4]).data()) > 0.0;
+            pyramids.emplace_back(a, behind ? c : b, behind ? b : c);
+            cells.push_back(t);
+            Vec3 lo = a, hi = a;
+            for (const Vec3& r_p : {b, c, pyramids.back().mTop})
+                for (std::size_t k = 0; k < 3; ++k) {
+                    lo[k] = std::min(lo[k], r_p[k]);
+                    hi[k] = std::max(hi[k], r_p[k]);
+                }
+            boxes.mCorners.insert(boxes.mCorners.end(), {lo, hi, hi});  // a triangle with its box
+            boxes.mSourceCell.push_back(static_cast<std::int64_t>(t));
+        }
+    }
+    if (cells.empty())
+        return;
+    TriangleSoup soup;
+    for (const auto& r_t : rSurface) {
+        soup.mCorners.insert(soup.mCorners.end(), {at(r_t[0]), at(r_t[1]), at(r_t[2])});
+        soup.mSourceCell.push_back(static_cast<std::int64_t>(soup.mSourceCell.size()));
+    }
+    std::vector<std::uint8_t> blocked(cells.size(), 0);
+    soup_box_pairs(boxes, &soup, [&](std::size_t I, const std::vector<std::int64_t>& rJs) {
+        for (const std::int64_t j : rJs) {
+            const auto& r_t = rSurface[static_cast<std::size_t>(j)];
+            if (pyramids[I].RunThroughBy(at(r_t[0]), at(r_t[1]), at(r_t[2]))) {
+                blocked[I] = 1;
+                return;
+            }
+        }
+    });
+    for (std::size_t i = 0; i < cells.size(); ++i)
+        if (blocked[i] != 0)
+            rFlat[cells[i]] = 2;
+}
+
 }  // namespace
 
 template <class TComponent>
 std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>& rPoints,
                                          const std::vector<std::array<std::int64_t, 4>>& rTets,
-                                         const std::vector<TComponent>& rComponent) {
+                                         const std::vector<TComponent>& rComponent,
+                                         const std::vector<std::array<std::int64_t, 3>>& rSurface) {
     // The edges in the order of `TetDihedralAnglesDeg`.
     static constexpr std::size_t edges[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
     const auto angles = [&](std::size_t T) {
@@ -371,15 +493,18 @@ std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>& rPoints,
             if (a[e] < kTetFlatDeg && whole.at(key(t, e)) < kTetFlatDeg)
                 out[t] = 2;
     }
+    tet_native_low_pyramids(rPoints, rTets, rSurface, out);
     return out;
 }
 
 template std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>&,
                                                   const std::vector<std::array<std::int64_t, 4>>&,
-                                                  const std::vector<std::int32_t>&);
+                                                  const std::vector<std::int32_t>&,
+                                                  const std::vector<std::array<std::int64_t, 3>>&);
 template std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>&,
                                                   const std::vector<std::array<std::int64_t, 4>>&,
-                                                  const std::vector<std::int64_t>&);
+                                                  const std::vector<std::int64_t>&,
+                                                  const std::vector<std::array<std::int64_t, 3>>&);
 
 void tet_native_keep_edge_points(bool Keep) {
     tet_native_keep = Keep;
@@ -417,7 +542,8 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
     // without the lattice, which always leaves room but takes many points.
     TetPlc plc;
     std::vector<std::int32_t> stuck;
-    bool found = false;
+    bool found = false, untangled = false;
+    TetPlc::Result& r_cells = out.mCells;
     for (int attempt = 0; attempt < kTetNativeAttempts; ++attempt) {
         const bool split = !found && attempt == kTetNativeUnfound;
         TetPlc made;
@@ -447,21 +573,35 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
         }
         if (found && (left == 0 || tet_native_keep))
             break;
-        if (!found && (split || left > kTetNativeHopeless))
-            throw std::runtime_error(trouble);
+        if (!found && (split || left > kTetNativeHopeless)) {
+            // One more attempt like this one gives no mesh either. But other cells,
+            // around other points inside, may not be turned over.
+            r_cells = made.Take();
+            if (tet_untangle(r_cells, used.size()) == 0) {
+                plc = std::move(made);
+                untangled = true;
+                break;
+            }
+            if (split)
+                throw std::runtime_error(trouble);
+            attempt = kTetNativeUnfound - 1;  // by splitting edges, next
+            continue;
+        }
         if (split)
             break;
     }
     out.mCounts = plc.GetCounts();
-    TetPlc::Result& r_cells = out.mCells;
-    r_cells = plc.Take();
+    if (!untangled)
+        r_cells = plc.Take();
     if (rOptions.mMaxCells > 0 &&
         static_cast<std::int64_t>(r_cells.mTets.size()) > rOptions.mMaxCells)
         throw std::length_error("the mesh would have more than " +
                                 std::to_string(rOptions.mMaxCells) + " tetrahedra (max_cells)");
     progress_checkpoint(0.7, "tetrahedralize:optimize");
-    if (rOptions.mOptimizeSteps > 0)
+    if (rOptions.mOptimizeSteps > 0) {
         tet_native_optimize(r_cells, rOptions.mOptimizeSteps);
+        tet_unflatten(r_cells, used.size());
+    }
 
     for (std::size_t t = 0; t < triangles.size(); ++t)
         out.mSides.push_back(plc.Sides(t));

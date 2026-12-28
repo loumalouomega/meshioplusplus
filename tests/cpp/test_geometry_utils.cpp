@@ -244,6 +244,52 @@ TEST(GeometryUtils, TetDihedralAngleDegAndCosinesMatchTheSixAngleKernelsBitForBi
     }
 }
 
+// What `TetApexDihedrals` tells without a square root holds of the numbers it
+// stands for, on tetrahedra from round to nearly flat, whatever the apex's reach.
+TEST(GeometryUtils, TetApexDihedralsVouchForTheCosinesAndTheVolume) {
+    namespace d = meshioplusplus::detail;
+    std::mt19937_64 rng(2315);
+    std::uniform_real_distribution<double> u(-1.0, 1.0);
+    const auto pt = [&](double Scale) {
+        return Vec3{Scale * u(rng), Scale * u(rng), Scale * u(rng)};
+    };
+    int vouched = 0, above = 0;
+    for (int trial = 0; trial < 40000; ++trial) {
+        const std::size_t apex = static_cast<std::size_t>(trial) % 4;
+        std::array<Vec3, 3> facet{pt(1.0), pt(1.0), pt(1.0)};
+        const double off = std::pow(10.0, -(trial / 4) % 16);
+        Vec3 x = pt(1.0);
+        if (trial % 3 == 0)  // near the facet's plane, in any direction in it
+            x = d::vec3_add(
+                facet[0],
+                d::vec3_add(d::vec3_scale(d::vec3_sub(facet[1], facet[0]), u(rng)), pt(off)));
+        else if (trial % 3 == 1)  // near a corner of it
+            x = d::vec3_add(facet[static_cast<std::size_t>(trial) % 7 % 3], pt(off));
+        else  // far away
+            x = pt(1.0 / off);
+        Vec3 p[4];
+        for (std::size_t c = 0, k = 0; c < 4; ++c)
+            p[c] = c == apex ? x : facet[k++];
+        const d::TetApexDihedrals kept(facet, apex);
+        double sq[6];
+        if (kept.Squares(x, sq)) {
+            ++vouched;
+            for (std::size_t e = 0; e < 6; ++e) {
+                const double c = d::tet_dihedral_cosine(p, e);
+                EXPECT_NEAR(sq[e], c * std::fabs(c), d::TetApexDihedrals::kOff);
+            }
+        }
+        const double v = d::tet_volume6(p[0], p[1], p[2], p[3]);
+        for (const double least : {0.0, v, std::nextafter(v, 1e300), 0.5 * v}) {
+            const bool sure = kept.VolumeAbove(x, least);
+            above += sure;
+            EXPECT_TRUE(!sure || v > least);
+        }
+    }
+    EXPECT_GT(vouched, 10000);
+    EXPECT_GT(above, 10000);
+}
+
 TEST(GeometryUtils, TriangleWeights) {
     const Vec3 a{0, 0, 0}, b{2, 0, 0}, c{0, 2, 0};
     using W = std::array<double, 3>;

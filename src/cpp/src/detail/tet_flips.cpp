@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -33,6 +34,7 @@
 // Project includes (private, not installed)
 #include "../operations/smooth_odt.hpp"
 #include "fem_kernels.hpp"
+#include "slot_runs.hpp"
 #include "vertex_cell_csr.hpp"
 #include "visit_levels.hpp"
 
@@ -90,7 +92,7 @@ std::int64_t tet_flip_pass_32(std::vector<double>& rXyz, std::vector<TetFlipTet>
     const std::size_t nt = rTets.size();
     std::vector<std::uint8_t> alive(nt, 1);
 
-    // Every (edge key, tet) sorted (a total order: parallel_sort gives one
+    // Every (edge key, tet) sorted (a total order: `sort_by_bucket` gives one
     // sequence on every backend): each run is one edge's tets in ascending
     // tet order -- what the former hash map's per-edge vector held -- and the
     // runs come in ascending key order, the order that map's keys were
@@ -113,9 +115,11 @@ std::int64_t tet_flip_pass_32(std::vector<double>& rXyz, std::vector<TetFlipTet>
                 {{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1])},
                  static_cast<std::uint32_t>(t)});
         }
-    parallel_sort(recs.begin(), recs.end(), [](const EdgeRec& a, const EdgeRec& b) {
-        return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
-    });
+    detail::sort_by_bucket(
+        recs, rXyz.size() / 3, [](const EdgeRec& rR) { return rR.mKey[0]; },
+        [](const EdgeRec& a, const EdgeRec& b) {
+            return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
+        });
 
     std::vector<TetFlipTet> new_tets;
     std::int64_t applied = 0;
@@ -494,13 +498,13 @@ bool tet_flip_edge_removal_eval(const std::vector<double>& rXyz,
     // A triangulation counts only when all of it is above `bar`, so a part at
     // or below it is as good as none, and what cannot beat `b` is not measured.
     const double bar = q_old + min_improve;
-    const auto tri_q = [&](int i, int j, int l) {
+    const auto tri_q = [&](int i, int j, int l, double Beat) {
         const TetFlipTet a{ring[static_cast<std::size_t>(i)], ring[static_cast<std::size_t>(j)],
                            ring[static_cast<std::size_t>(l)], uu};
         const TetFlipTet b{ring[static_cast<std::size_t>(i)], ring[static_cast<std::size_t>(l)],
                            ring[static_cast<std::size_t>(j)], vv};
         const double qa = tet_flip_worst_q(rXyz, a, eps_vol6);
-        if (qa < 0.0 || !(qa > bar))
+        if (qa < 0.0 || !(qa > bar) || !(qa > Beat))
             return none;
         const double qb = tet_flip_worst_q(rXyz, b, eps_vol6);
         return qb < 0.0 ? none : std::min(qa, qb);
@@ -516,7 +520,7 @@ bool tet_flip_edge_removal_eval(const std::vector<double>& rXyz,
                              best[static_cast<std::size_t>(j) * kk + static_cast<std::size_t>(l)]);
                 if (!(sides > b) || !(sides > bar))
                     continue;
-                const double q = std::min(sides, tri_q(i, j, l));
+                const double q = std::min(sides, tri_q(i, j, l, b));
                 if (q > b) {
                     b = q;
                     arg = j;
@@ -598,9 +602,11 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
                      static_cast<std::uint32_t>(t)});
             }
         });
-    parallel_sort(recs.begin(), recs.end(), [](const EdgeRec& a, const EdgeRec& b) {
-        return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
-    });
+    detail::sort_by_bucket(
+        recs, rXyz.size() / 3, [](const EdgeRec& rR) { return rR.mKey[0]; },
+        [](const EdgeRec& a, const EdgeRec& b) {
+            return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
+        });
 
     // The edges (runs of equal keys), then each one's verdict.
     std::vector<std::size_t> run_start;
@@ -705,9 +711,11 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
                     static_cast<std::uint32_t>(slot)};
             }
         });
-        parallel_sort(recs.begin(), recs.end(), [](const FaceRec& a, const FaceRec& b) {
-            return a.mKey != b.mKey ? a.mKey < b.mKey : a.mSlot < b.mSlot;
-        });
+        detail::sort_by_bucket(
+            recs, rXyz.size() / 3, [](const FaceRec& rR) { return rR.mKey[0]; },
+            [](const FaceRec& a, const FaceRec& b) {
+                return a.mKey != b.mKey ? a.mKey < b.mKey : a.mSlot < b.mSlot;
+            });
         for (std::size_t i = 0; i < recs.size();) {
             std::size_t j = i + 1;
             while (j < recs.size() && recs[j].mKey == recs[i].mKey)
@@ -986,10 +994,12 @@ namespace {
 // the vertices a thread smooths, so a sweep allocates once per thread.
 struct TetFlipSmoothScratch {
     std::vector<TetFlipTet> mLocal;
+    std::vector<detail::TetApexDihedrals> mFacet;
     std::vector<std::size_t> mProbe;
     std::vector<double> mBase;
     std::vector<double> mTrial;
     std::vector<std::array<double, 3>> mAct;
+    std::vector<double> mNear;
 };
 
 // Degrees per radian as `GeometryUtils::TetDihedralAnglesDeg` spells it (the
@@ -1010,17 +1020,28 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
                             TetFlipSmoothScratch& rS) {
     const auto v64 = static_cast<std::int64_t>(v);
     std::vector<TetFlipTet>& local = rS.mLocal;
+    std::vector<detail::TetApexDihedrals>& facet = rS.mFacet;
     std::vector<std::size_t>& probe = rS.mProbe;
     std::vector<double>& base = rS.mBase;
     std::vector<double>& trial = rS.mTrial;
     std::vector<std::array<double, 3>>& act = rS.mAct;
+    std::vector<double>& near = rS.mNear;
     // The star's tets with v as corner 0, so a move of v moves corner 0.
     local.clear();
+    facet.clear();
     double shortest = std::numeric_limits<double>::infinity();
     for (std::int64_t k = rStar.mStart[v]; k < rStar.mStart[v + 1]; ++k) {
         const TetFlipTet& t =
             rTets[static_cast<std::size_t>(rStar.mTets[static_cast<std::size_t>(k)])];
         local.push_back(t);
+        std::array<Vec3, 3> others{};
+        std::size_t corner = 0, i = 0;
+        for (std::size_t c = 0; c < 4; ++c)
+            if (t[c] == v64)
+                corner = c;
+            else
+                others[i++] = tet_flip_point(rXyz, t[c]);
+        facet.emplace_back(others, corner);
         for (std::int64_t w : t)
             if (w != v64) {
                 const Vec3 d = detail::vec3_sub(tet_flip_point(rXyz, w), tet_flip_point(rXyz, v64));
@@ -1047,31 +1068,78 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
     // the same tet. A cosine above `Floor`'s by `kTetFlipCosMargin` is an
     // angle below `Floor` with no acos taken.
     //
-    // A walk that reaches the end has every cosine of the star at x, and
-    // writes them to `pCos` (by `local` index): an accepted probe's are the
-    // next iteration's active-set cosines, which are therefore never computed
-    // twice (the same pure function of the same coordinates).
+    // Most cosines need not be known that well: `TetApexDihedrals::Squares`
+    // tells to `kOff` which of them can be the largest or pass `Floor`'s, and
+    // only those are taken as `tet_dihedral_cosine` rounds them. A walk that
+    // reaches the end writes the squares of the star at x to `pSq` (by `local`
+    // index): an accepted probe's tell which angles can be in the next
+    // iteration's active set. An infinite one tells nothing.
     probe.resize(local.size());
     for (std::size_t i = 0; i < probe.size(); ++i)
         probe[i] = i;
-    const auto f_at = [&](const Vec3& x, double Floor, double* pCos) {
-        const bool floored = Floor >= 0.0 && Floor <= 180.0;
-        const double c_floor = floored ? std::cos(Floor / kTetRadToDeg) + kTetFlipCosMargin
-                                       : std::numeric_limits<double>::infinity();
+    constexpr double off = detail::TetApexDihedrals::kOff;
+    const auto corners = [&](std::size_t I, const Vec3& rAt, Vec3(&rP)[4]) {
+        const TetFlipTet& t = local[I];
+        for (std::size_t c = 0, k = 0; c < 4; ++c)
+            rP[c] = t[c] == v64 ? rAt : facet[I].mP[k++];
+    };
+    // `Floor`, and what a cosine and a square have to pass to be below it.
+    struct Bar {
+        double mFloor;
+        double mCos = std::numeric_limits<double>::infinity();
+        double mNear = -std::numeric_limits<double>::infinity();  // below: surely above `Floor`
+        double mSquare = std::numeric_limits<double>::infinity();
+        explicit Bar(double Floor) : mFloor(Floor) {
+            if (Floor >= 0.0 && Floor <= 180.0) {
+                const double c = std::cos(Floor / kTetRadToDeg);
+                mCos = c + kTetFlipCosMargin;
+                mNear = c - kTetFlipCosMargin;
+                if (mCos > 0.0)
+                    mSquare = (mCos + off) * (mCos + off);
+            } else if (Floor < 0.0) {
+                mNear = 2.0;
+            }
+        }
+    };
+    const auto f_at = [&](const Vec3& x, const Bar& rBar, double* pSq) {
+        const double Floor = rBar.mFloor, c_floor = rBar.mCos, sq_floor = rBar.mSquare;
         double m = 180.0;
         double c_most = -2.0;
+        // The cosines whose acos may be the least, taken at the end; one that may
+        // stop the walk is taken there.
+        near.clear();
         for (std::size_t k = 0; k < probe.size(); ++k) {
-            const TetFlipTet& t = local[probe[k]];
+            const std::size_t i = probe[k];
+            double* sq = pSq + 6 * i;
+            // The angles that can be the least: of a tetrahedron, one is under
+            // 71 degrees, so their cosines are over 0.3.
+            unsigned ask = 63;
+            const bool wide = facet[i].Squares(x, sq);
+            if (wide) {
+                const double most = std::max({sq[0], sq[1], sq[2], sq[3], sq[4], sq[5]});
+                if (most > sq_floor) {
+                    std::swap(probe[0], probe[k]);
+                    return Floor;
+                }
+                const double least = std::max(most, c_most > 0.0 ? c_most * c_most : 0.0);
+                ask = 0;
+                for (std::size_t e = 0; e < 6; ++e)
+                    ask |= sq[e] > least - 4.0 * off ? 1U << e : 0U;
+            } else {
+                std::fill(sq, sq + 6, std::numeric_limits<double>::infinity());
+            }
+            const bool positive = wide && facet[i].VolumeAbove(x, eps_vol6);
+            if (positive && ask == 0)
+                continue;
             Vec3 p[4];
-            for (int c = 0; c < 4; ++c)
-                p[c] = t[static_cast<std::size_t>(c)] == v64
-                           ? x
-                           : tet_flip_point(rXyz, t[static_cast<std::size_t>(c)]);
-            if (detail::tet_volume6(p[0], p[1], p[2], p[3]) <= eps_vol6)
+            corners(i, x, p);
+            if (!positive && detail::tet_volume6_inlined(p[0], p[1], p[2], p[3]) <= eps_vol6)
                 return -1.0;
-            double* cs = pCos + 6 * probe[k];
+            double cs[6];
             bool degenerate = false;
             for (std::size_t e = 0; e < 6; ++e) {
+                if ((ask >> e & 1U) == 0)
+                    continue;
                 const double c = detail::tet_dihedral_cosine(p, e);
                 cs[e] = c;
                 if (c > c_floor) {
@@ -1086,10 +1154,15 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
                 m = std::min(m, 0.0);  // tet_min_dihedral's 0
             } else {
                 for (std::size_t e = 0; e < 6; ++e) {
+                    if ((ask >> e & 1U) == 0)
+                        continue;
                     const double c = cs[e];
                     if (!(c > c_most - kTetAcosSkip))
                         continue;
-                    m = std::min(m, std::acos(c) * kTetRadToDeg);
+                    if (c < rBar.mNear)
+                        near.push_back(c);
+                    else
+                        m = std::min(m, std::acos(c) * kTetRadToDeg);
                     c_most = std::max(c_most, c);
                 }
             }
@@ -1098,13 +1171,16 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
                 return m;
             }
         }
+        for (const double c : near)
+            if (c > c_most - kTetAcosSkip)
+                m = std::min(m, std::acos(c) * kTetRadToDeg);
         return m;
     };
     Vec3 x = tet_flip_point(rXyz, v64);
     const Vec3 x0 = x;
     base.resize(6 * local.size());
     trial.resize(6 * local.size());
-    double fx = f_at(x, -std::numeric_limits<double>::infinity(), base.data());
+    double fx = f_at(x, Bar(-std::numeric_limits<double>::infinity()), base.data());
     if (fx < 0.0 || !std::isfinite(shortest) || !(shortest > 0.0))
         return false;
     const double h = 1e-6 * shortest;
@@ -1130,6 +1206,10 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
             }
             return std::acos(c) * kTetFlipGuRadToDeg > top;
         };
+        const double sq_top =
+            cos_ok && c_top > 2.0 * kTetFlipCosMargin
+                ? (c_top - 2.0 * kTetFlipCosMargin) * (c_top - 2.0 * kTetFlipCosMargin)
+                : -std::numeric_limits<double>::infinity();
         act.clear();
         // Per tet, the central differences of each active angle; `act` keeps
         // ascending angle order, and each difference is the same pure function
@@ -1137,22 +1217,26 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
         // `TetDihedralAnglesDeg`, bit for bit).
         for (std::size_t ti = 0; ti < local.size(); ++ti) {
             unsigned active = 0;
-            for (std::size_t j = 0; j < 6; ++j)
-                if (!inactive(base[6 * ti + j]))
+            Vec3 at[4];
+            bool known = false;
+            for (std::size_t j = 0; j < 6; ++j) {
+                if (base[6 * ti + j] < sq_top)
+                    continue;
+                if (!known)
+                    corners(ti, x, at);
+                known = true;
+                if (!inactive(detail::tet_dihedral_cosine(at, j)))
                     active |= 1U << j;
+            }
             if (active == 0)
                 continue;
-            const TetFlipTet& t = local[ti];
             Vec3 pp[3][4], pm[3][4];
             for (int d = 0; d < 3; ++d) {
                 Vec3 xp = x, xm = x;
                 xp[static_cast<std::size_t>(d)] += h;
                 xm[static_cast<std::size_t>(d)] -= h;
-                for (int c = 0; c < 4; ++c) {
-                    const std::int64_t w = t[static_cast<std::size_t>(c)];
-                    pp[d][c] = w == v64 ? xp : tet_flip_point(rXyz, w);
-                    pm[d][c] = w == v64 ? xm : tet_flip_point(rXyz, w);
-                }
+                corners(ti, xp, pp[d]);
+                corners(ti, xm, pm[d]);
             }
             for (std::size_t j = 0; j < 6; ++j) {
                 if ((active & (1U << j)) == 0)
@@ -1196,15 +1280,16 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
         if (!(gn > 0.0) || !std::isfinite(gn))
             break;  // stationary: no direction raises every active angle
         bool stepped = false;
+        const Bar bar(fx + 1e-9);
         for (int k = 0; k < 14; ++k) {
             const double alpha = 0.2 * shortest * std::ldexp(1.0, -k);
             const Vec3 y{x[0] + alpha * g[0] / gn, x[1] + alpha * g[1] / gn,
                          x[2] + alpha * g[2] / gn};
-            const double fy = f_at(y, fx + 1e-9, trial.data());
+            const double fy = f_at(y, bar, trial.data());
             if (fy > fx + 1e-9) {
                 x = y;
                 fx = fy;
-                base.swap(trial);  // the walk reached the end: every cosine at y
+                base.swap(trial);  // the walk reached the end: every square at y
                 stepped = true;
                 break;
             }
@@ -1292,7 +1377,8 @@ std::vector<std::uint8_t> tet_flip_boundary_mask(std::size_t N,
             const auto fo = tet_flip_face_ordered(t, lf);
             faces.push_back(tet_flip_face_key(fo[0], fo[1], fo[2]));
         }
-    parallel_sort(faces.begin(), faces.end());
+    detail::sort_by_bucket(
+        faces, N, [](const std::array<std::int64_t, 3>& rF) { return rF[0]; }, std::less<>());
     std::vector<std::uint8_t> on(N, 0);
     for (std::size_t i = 0; i < faces.size();) {
         std::size_t j = i + 1;

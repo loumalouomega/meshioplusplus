@@ -25,7 +25,8 @@ SHA-256 hashes, never the files. Subcommands:
     none, so every crash fails).
 ``summary``
     a Markdown summary of a run: the share meshed, the share with the
-    boundary kept, the dihedral extremes and the time, per backend.
+    boundary kept, the dihedral extremes, the time, and what the refused
+    models were refused for, per backend.
 
 Only the standard library, NumPy and meshioplusplus are used.
 """
@@ -379,6 +380,28 @@ def ratchet(results, hung, known, ids):
     return new, fixed
 
 
+# What a refusal says and the cause it counts under, most telling first. What
+# names none of them is a limit of the mesher's own.
+CAUSES = (
+    ("max_cells", "more tetrahedra than max_cells"),
+    ("must be closed", "a surface that is not closed, manifold and oriented"),
+    (" cross", "a surface that crosses itself"),
+    ("lies on the edge between triangles", "a surface that crosses itself"),
+)
+OWN_LIMIT = "the mesher's own limits"
+
+
+def refusals(rows):
+    """The ids of the refused models by the cause their error names."""
+    out = {}
+    for r in rows:
+        if r["status"] == "refused":
+            error = r.get("error", "")
+            cause = next((c for text, c in CAUSES if text in error), OWN_LIMIT)
+            out.setdefault(cause, []).append(r["id"])
+    return out
+
+
 def render(doc):
     """The Markdown summary of a run."""
     rows = [r for r in doc["models"] if r["status"] != "unavailable"]
@@ -444,6 +467,18 @@ def render(doc):
     for r in rows:
         by[r["status"]] = by.get(r["status"], 0) + 1
     lines += ["", "Status: " + ", ".join(f"{k} {v}" for k, v in sorted(by.items()))]
+    causes = refusals(rows)
+    if causes:
+        # The few that the mesher itself stops at are named.
+        lines += [
+            "",
+            "Refused for: "
+            + "; ".join(
+                f"{cause} {len(ids)}"
+                + (f" ({', '.join(map(str, ids))})" if len(ids) <= 10 else "")
+                for cause, ids in sorted(causes.items())
+            ),
+        ]
     if "new_failures" in doc:
         lines += [
             "",
