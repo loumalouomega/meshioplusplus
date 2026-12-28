@@ -66,4 +66,4 @@ See the [CLI reference](/cli#meshioplusplus-streamlines); both CLIs print the sa
 
 ## Other languages
 
-The C++ API is `streamlines(mesh, StreamlinesOptions)` in `operations/streamlines.hpp` (`StreamlinesResult` returns the mesh, the counts and the per-line seed ids and end reasons). It is **not yet in the flat bindings** (C, Fortran, Julia, R, Octave, WebAssembly): see the [roadmap](/roadmap#math-on-meshes).
+The C++ API is `streamlines(mesh, StreamlinesOptions)` in `operations/streamlines.hpp` (`StreamlinesResult` returns the mesh, the counts and the per-line seed ids and end reasons). It is in every flat binding too (`mio_streamlines` in C).

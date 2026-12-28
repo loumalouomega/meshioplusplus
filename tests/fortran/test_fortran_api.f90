@@ -2528,6 +2528,7 @@ program test_fortran_api
     call check_render(prefix)
     call check_repair_shrinkwrap_sobolev()
     call check_mdpa_side_channel(prefix)
+    call check_math_on_meshes(prefix)
 
     if (fails /= 0) then
         write (error_unit, '(a,i0,a)') 'test_fortran_api: ', fails, ' check(s) FAILED'
@@ -4291,6 +4292,110 @@ contains
         call check(.not. info%is_valid(), 'side channel invalid after free')
         call dm2%free()
         call dm%free()
+    end subroutine
+
+    !> The square [-1, 1]^2 as 32 triangles.
+    subroutine math_square(m, step)
+        type(mio_mesh), intent(out) :: m
+        integer, intent(in) :: step
+        real(real64) :: pts(3, 25), turn(2, 25), saddle(2, 25), bowl(25), wave(25), x, y
+        integer(int64) :: tris(3, 32)
+        integer :: ix, iy, k, a
+        k = 0
+        do iy = 0, 4
+            do ix = 0, 4
+                k = k + 1
+                x = 0.5_real64 * ix - 1.0_real64
+                y = 0.5_real64 * iy - 1.0_real64
+                pts(:, k) = [x, y, 0.0_real64]
+                turn(:, k) = [-y, x]
+                saddle(:, k) = [x, -y]
+                bowl(k) = x * x + y * y
+                wave(k) = cos(0.4_real64 * step) * x + sin(0.4_real64 * step) * y
+            end do
+        end do
+        k = 0
+        do iy = 0, 3
+            do ix = 0, 3
+                a = 5 * iy + ix + 1
+                tris(:, k + 1) = [a, a + 1, a + 6]
+                tris(:, k + 2) = [a, a + 6, a + 5]
+                k = k + 2
+            end do
+        end do
+        call m%create()
+        call m%set_points(pts)
+        call m%add_cell_block('triangle', tris)
+        call m%add_point_data('turn', turn)
+        call m%add_point_data('saddle', saddle)
+        call m%add_point_data('bowl', bowl)
+        call m%add_point_data('wave', wave)
+    end subroutine
+
+    !> Roadmap 15: metrics, vortex criteria, topology, Hodge, mortar, POD and DMD.
+    subroutine check_math_on_meshes(prefix)
+        character(*), intent(in) :: prefix
+        type(mio_mesh) :: m, r
+        type(mio_sequence) :: waves
+        type(mio_dec) :: dec
+        type(mio_csr) :: d, mass, p
+        type(mio_error_metric_report) :: em
+        type(mio_vortex_criteria_report) :: vc
+        type(mio_vector_field_topology_report) :: vt
+        type(mio_helmholtz_hodge_report) :: hh
+        type(mio_mortar_interface_report) :: mi
+        type(mio_sequence_pod_report) :: pod
+        type(mio_sequence_dmd_report) :: dmd
+        character(1) :: digit
+        integer :: k, ierr
+
+        call math_square(m, 0)
+        r = m%error_metric('bowl', 100.0_real64, report=em, stat=ierr)
+        call check(ierr == 0 .and. abs(em%complexity - 100.0_real64) < 1.0e-6_real64, 'error_metric')
+        call r%free()
+        r = m%vortex_criteria('turn', criteria=[character(10) :: 'q', 'wall_shear'], &
+                              report=vc, stat=ierr)
+        call check(ierr == 0 .and. vc%num_wall_facets == 16, 'vortex_criteria')
+        call check(abs(vc%wall_area - 8.0_real64) < 1.0e-12_real64, 'the wall is the perimeter')
+        call r%free()
+        r = m%vortex_criteria('turn', criteria=['swirl'], stat=ierr)
+        call check(ierr /= 0, 'vortex_criteria refuses an unknown criterion')
+        r = m%vector_field_topology('saddle', report=vt, stat=ierr)
+        call check(ierr == 0 .and. vt%num_saddles == 1 .and. vt%num_separatrices == 4, &
+                   'vector_field_topology')
+        call r%free()
+        r = m%helmholtz_hodge('saddle', report=hh, stat=ierr)
+        call check(ierr == 0 .and. abs(hh%energy_exact - hh%energy) < 1.0e-10_real64, &
+                   'helmholtz_hodge')
+        call r%free()
+        dec = mio_dec_operators(m, stat=ierr)
+        call check(ierr == 0 .and. dec%dim == 2, 'dec_operators')
+        call check(25 - size(dec%edges, 2) + size(dec%faces, 2) == 1, 'Euler characteristic')
+        call check(abs(sum(dec%star0) - 4.0_real64) < 1.0e-12_real64, 'star0 sums to the area')
+        dec = mio_dec_operators(m, star='round', stat=ierr)
+        call check(ierr /= 0, 'dec_operators refuses an unknown star')
+        call mio_mortar_interface(m, m, d, mass, p, quadrature=r, report=mi, stat=ierr)
+        call check(ierr == 0 .and. abs(mi%overlap_area - 4.0_real64) < 1.0e-12_real64, &
+                   'mortar_interface')
+        call check(r%num_points() == mi%num_quadrature, 'the mortar quadrature')
+        call r%free()
+        call m%free()
+
+        do k = 0, 8
+            call math_square(m, k)
+            write (digit, '(i1)') k
+            call m%write(prefix//'_wave_'//digit//'.vtu')
+            call m%free()
+        end do
+        call waves%open(prefix//'_wave_*.vtu', stat=ierr)
+        call check(ierr == 0, 'the wave sequence opens')
+        r = waves%pod('wave', report=pod, stat=ierr)
+        call check(ierr == 0 .and. pod%num_modes == 2 .and. pod%randomized == 0, 'sequence pod')
+        call r%free()
+        r = waves%dmd('wave', time_step=1.0_real64, report=dmd, stat=ierr)
+        call check(ierr == 0 .and. dmd%rank == 2 .and. dmd%residual < 1.0e-10_real64, 'sequence dmd')
+        call r%free()
+        call waves%free()
     end subroutine
 
     subroutine check(ok, what)

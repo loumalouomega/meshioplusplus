@@ -253,6 +253,15 @@ def files(tmp_path_factory):
     m3 = m2[:, [2, 1, 0]].copy()
     sq.point_data["a"] = m2
     sq.point_data["b"] = m3
+    # vector and scalar fields for the mesh-math verbs, and a transient of them
+    x, y = 2 * sq.points[:, 0] - 1, 2 * sq.points[:, 1] - 1
+    sq.point_data["u"] = np.column_stack([x, -y])
+    sq.point_data["q"] = x**2 + 2 * y**2
+    paths["waves"] = str(d / "wave_*.vtu")
+    for step in range(6):
+        wave = np.cos(0.4 * step) * x + np.sin(0.4 * step) * y
+        snapshot = mio.Mesh(sq.points, sq.cells, point_data={"w": wave})
+        mio.write(d / f"wave_{step}.vtu", snapshot)
     paths["metrics"] = str(d / "metrics.vtu")
     mio.write(paths["metrics"], sq)
     mio.write(paths["tangled"], mio.Mesh(tangled, cube.cells))
@@ -1041,6 +1050,83 @@ WRITING = [
             "0.5",
             "--gradation",
             "1.5",
+            "--json",
+        ],
+    ),
+    (
+        "error-metric",
+        lambda f, out: [
+            "error-metric",
+            f["metrics"],
+            out + ".vtu",
+            "--array",
+            "q",
+            "--target-vertices",
+            "200",
+            "--gradation",
+            "1.5",
+            "--json",
+        ],
+    ),
+    (
+        "vortex-criteria",
+        lambda f, out: [
+            "vortex-criteria",
+            f["metrics"],
+            out + ".vtu",
+            "--velocity",
+            "u",
+            "--criteria",
+            "q,wall_shear",
+            "--wall-facets",
+            "--json",
+        ],
+    ),
+    (
+        "vector-field-topology",
+        lambda f, out: [
+            "vector-field-topology",
+            f["metrics"],
+            out + ".vtu",
+            "--array",
+            "u",
+            "--json",
+        ],
+    ),
+    (
+        "helmholtz-hodge",
+        lambda f, out: [
+            "helmholtz-hodge",
+            f["metrics"],
+            out + ".vtu",
+            "--array",
+            "u",
+            "--json",
+        ],
+    ),
+    (
+        "pod",
+        lambda f, out: [
+            "pod",
+            f["waves"],
+            out + ".vtu",
+            "--field",
+            "w",
+            "--num-modes",
+            "4",
+            "--json",
+        ],
+    ),
+    (
+        "dmd",
+        lambda f, out: [
+            "dmd",
+            f["waves"],
+            out + ".vtu",
+            "--field",
+            "w",
+            "--time-step",
+            "0.5",
             "--json",
         ],
     ),

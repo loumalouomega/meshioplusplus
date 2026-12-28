@@ -1272,6 +1272,57 @@ inline bool reference_element_info(CellType Type, std::size_t NumNodes,
     }
 }
 
+/// Whether `rXi` is in the `[0, 1]` reference cell, within `Eps`.
+inline bool reference_contains(const ReferenceElementInfo& rInfo, const std::array<double, 3>& rXi,
+                               double Eps = 1e-6) {
+    const double u = rXi[0], v = rXi[1], w = rXi[2];
+    if (u < -Eps || u > 1.0 + Eps)
+        return false;
+    if (rInfo.mDim >= 2 && (v < -Eps || v > 1.0 + Eps))
+        return false;
+    if (rInfo.mDim >= 3 && (w < -Eps || w > 1.0 + Eps))
+        return false;
+    if (rInfo.mIsPyramid)
+        return u + w <= 1.0 + Eps && v + w <= 1.0 + Eps;
+    if (rInfo.mShape == lagrange::Shape::Triangle || rInfo.mShape == lagrange::Shape::Wedge) {
+        if (u + v > 1.0 + Eps)
+            return false;
+    } else if (rInfo.mShape == lagrange::Shape::Tetra) {
+        if (u + v + w > 1.0 + Eps)
+            return false;
+    }
+    return true;
+}
+
+/// Start points for a search inside the reference cell: the centres of an
+/// `N`-per-axis grid (at least 2) that are in it.
+inline std::vector<std::array<double, 3>> reference_seeds(const ReferenceElementInfo& rInfo,
+                                                          int N) {
+    std::vector<std::array<double, 3>> out;
+    const int n = std::max(N, 2);
+    auto coord = [n](int i) { return (static_cast<double>(i) + 0.5) / static_cast<double>(n); };
+    if (rInfo.mDim == 1) {
+        for (int i = 0; i < n; ++i)
+            out.push_back({coord(i), 0.0, 0.0});
+    } else if (rInfo.mDim == 2) {
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j) {
+                const std::array<double, 3> xi{coord(i), coord(j), 0.0};
+                if (reference_contains(rInfo, xi, 0.0))
+                    out.push_back(xi);
+            }
+    } else {
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j)
+                for (int k = 0; k < n; ++k) {
+                    const std::array<double, 3> xi{coord(i), coord(j), coord(k)};
+                    if (reference_contains(rInfo, xi, 0.0))
+                        out.push_back(xi);
+                }
+    }
+    return out;
+}
+
 /**
  * @brief Evaluate shape functions `rVal` and reference derivatives `rGrad` at
  * `[0, 1]` reference point `rXi` for any supported cell type.

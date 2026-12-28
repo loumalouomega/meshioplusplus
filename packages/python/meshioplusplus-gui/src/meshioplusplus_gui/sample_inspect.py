@@ -92,6 +92,72 @@ def compare_methods(cells, sample_values, n_points: int, material=None) -> dict:
     )
 
 
+#: Samples per cell of the element families :func:`patch_recovery` supports.
+PATCH_SAMPLES = {"triangle": 3, "quad": 4}
+
+
+def patch_supported(kind: str, values) -> bool:
+    """Whether a block's samples can enter a superconvergent patch."""
+    return np.ndim(values) == 2 and np.shape(values)[1] == PATCH_SAMPLES.get(kind)
+
+
+def _patch_value(x, values, node, bilinear: bool) -> float:
+    """The least-squares (bi)linear polynomial of a patch, at its node."""
+    rel = x - node
+    h = float(np.sqrt((rel**2).sum(axis=1).max())) or 1.0
+    # A patch of a surface lies in the plane of its two leading directions.
+    axes = np.linalg.svd(rel - rel.mean(axis=0), full_matrices=False)[2][:2]
+    s, t = (rel / h) @ axes.T[:, 0], (rel / h) @ axes.T[:, 1]
+    columns = [np.ones(len(rel)), s, t] + ([s * t] if bilinear else [])
+    return float(np.linalg.lstsq(np.column_stack(columns), values, rcond=None)[0][0])
+
+
+def patch_recovery(points, blocks, material=None) -> dict:
+    """Superconvergent patch recovery of integration-point samples.
+
+    ``blocks`` lists ``(kind, connectivity, samples)``. Around each node a
+    polynomial is fitted by least squares to the samples of the cells that
+    share it (Zienkiewicz and Zhu 1992) and evaluated at the node, one material
+    at a time; a patch of fewer than two cells takes the next ring of its
+    material. Returns the nodal field per material, exact for a linear field.
+    Raises ``ValueError`` for a block :func:`patch_supported` refuses."""
+    points = np.asarray(points, float)
+    rows, positions, values, quads = [], [], [], []
+    for kind, conn, samples in blocks:
+        samples = np.asarray(samples, float)
+        if not patch_supported(kind, samples):
+            raise ValueError(f"patch recovery does not support {kind} samples")
+        width = samples.shape[1]
+        located = quadrature_points(points, conn, kind)
+        where = np.array([p["position"] for p in located]).reshape(-1, width, 3)
+        rows += [np.asarray(row) for row in conn]
+        positions += list(where)
+        values += list(samples)
+        quads += [kind == "quad"] * len(samples)
+    material = [0] * len(rows) if material is None else list(material)
+    around: dict = {}
+    for e, row in enumerate(rows):
+        for n in row:
+            around.setdefault((material[e], int(n)), set()).add(e)
+    out = {g: np.full(len(points), np.nan) for g in sorted(set(material))}
+    for (g, n), cells in around.items():
+        for _ in range(3):
+            if len(cells) >= 2:
+                break
+            grown = {c for e in cells for k in rows[e] for c in around[(g, int(k))]}
+            if grown == cells:
+                break
+            cells = grown
+        chosen = sorted(cells)
+        out[g][n] = _patch_value(
+            np.concatenate([positions[e] for e in chosen]),
+            np.concatenate([values[e] for e in chosen]),
+            points[n],
+            any(quads[e] for e in chosen) and len(chosen) >= 2,
+        )
+    return out
+
+
 def inspect_node(result, node: int) -> dict:
     """Who contributes at a node, and what averaging across materials would
     hide."""

@@ -90,6 +90,17 @@ extern SEXP R_mio_transfer_operator(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_attach_fvm_quality(SEXP);
 extern SEXP R_mio_morph(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_untangle(SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTBEGIN(readability-identifier-naming): R_mio_* table naming
+extern SEXP R_mio_error_metric(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_vortex_criteria(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_vector_field_topology(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_helmholtz_hodge(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_sequence_pod(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_sequence_dmd(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
+                               SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_mortar_interface(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_dec_operators(SEXP, SEXP, SEXP);
+// NOLINTEND(readability-identifier-naming)
 extern SEXP R_mio_prepare_metric(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_write_graph(SEXP, SEXP, SEXP, SEXP);
 
@@ -443,6 +454,14 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_attach_fvm_quality, 1),
                                               CALLDEF(R_mio_morph, 7),
                                               CALLDEF(R_mio_untangle, 5),
+                                              CALLDEF(R_mio_error_metric, 9),
+                                              CALLDEF(R_mio_vortex_criteria, 9),
+                                              CALLDEF(R_mio_vector_field_topology, 10),
+                                              CALLDEF(R_mio_helmholtz_hodge, 6),
+                                              CALLDEF(R_mio_sequence_pod, 11),
+                                              CALLDEF(R_mio_sequence_dmd, 16),
+                                              CALLDEF(R_mio_mortar_interface, 9),
+                                              CALLDEF(R_mio_dec_operators, 3),
                                               CALLDEF(R_mio_prepare_metric, 8),
                                               CALLDEF(R_mio_write_graph, 4),
                                               CALLDEF(R_mio_extract_surface, 2),

@@ -1316,6 +1316,24 @@ At tier S every new row finishes in under 0.8 s on SEQ, and every one in under 2
 
 Two of them look heavy for their work. `check_conformity` only checks a green-closed refinement for hanging nodes, yet costs 27 times the `refine` row (36 M). `data_integrate` integrates one three-component cell field over 10,368 tetrahedra at about 10 k instructions a cell. Neither has been profiled.
 
+### Rows for the math on meshes
+
+Nine rows cover the operations of the former roadmap section 15, on the same cube of 10,368 tetrahedra at tier S. Their digests agree on SEQ, OpenMP, TBB and the THREADS pool, on one and on four threads.
+
+| Row | Input | Instructions (tier S) |
+| --- | --- | ---: |
+| `estimate_error_spr` | the smooth field of `estimate_error`, the indicator from the recovered patches | 535 M |
+| `error_metric` | the same field, a complexity of as many vertices as the cube has | 254 M |
+| `vortex_criteria` | the five volume criteria and the wall shear of an array of cells of rotation and strain | 287 M |
+| `vector_field_topology` | the same flow: its zeros and their separatrices | 212 M |
+| `dec_operators` | the cube: three incidence matrices and the circumcentric stars | 177 M |
+| `helmholtz_hodge` | the same flow | 3,914 M |
+| `mortar_interface` | two unit squares of 4n and 3n divisions, cut along opposite diagonals | 212 M |
+| `sequence_pod` | forty snapshots of two travelling waves held in memory, four modes | 118 M |
+| `sequence_dmd` | the same snapshots | 117 M |
+
+`helmholtz_hodge` is the most expensive row of the table: it solves for a potential on the points and one on the faces, and the face system is the larger and the denser of the two. It gains nothing from four threads. The two sequence rows count the building of each snapshot, which is part of what they visit.
+
 ## Every format
 
 `benchmark/bench.py` also times a write and a read of **every** format meshio++ both writes and reads back, each fed the largest input its [conformance declaration](./conformance.md) says it keeps: the synthetic tetrahedral cube for volume formats, its surface for surface formats (STL, OBJ, PLY, …), its points for point clouds.

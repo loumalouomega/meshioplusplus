@@ -6049,6 +6049,67 @@ step('prepareMetric refuses a missing field', () => {
     assert.throws(() => m.prepareMetric(cubeSurface, { arrays: ['missing'] }));
 });
 
+step('math on meshes: the square [-1, 1]^2 as 32 triangles', () => {
+    const square = (time = 0) => {
+        const points = [];
+        const turn = [];
+        const saddle = [];
+        const bowl = [];
+        const wave = [];
+        const tris = [];
+        for (let j = 0; j < 5; j++) {
+            for (let i = 0; i < 5; i++) {
+                const [x, y] = [0.5 * i - 1, 0.5 * j - 1];
+                points.push(x, y, 0);
+                turn.push(-y, x);
+                saddle.push(x, -y);
+                bowl.push(x * x + y * y);
+                wave.push(Math.cos(0.4 * time) * x + Math.sin(0.4 * time) * y);
+                const a = 5 * j + i;
+                if (i < 4 && j < 4) tris.push(a, a + 1, a + 6, a, a + 6, a + 5);
+            }
+        }
+        return {
+            points: Float64Array.from(points),
+            dim: 3,
+            cells: [{ type: 'triangle', data: Int32Array.from(tris), nodesPerCell: 3 }],
+            point_data: {
+                turn: Float64Array.from(turn),
+                saddle: Float64Array.from(saddle),
+                bowl: Float64Array.from(bowl),
+                wave: Float64Array.from(wave),
+            },
+            point_data_components: { turn: 2, saddle: 2 },
+        };
+    };
+    const mesh = square();
+    const metric = m.errorMetric(mesh, { array: 'bowl', targetVertices: 100 });
+    assert.ok(Math.abs(metric.complexity - 100) < 1e-6);
+    const vortex = m.vortexCriteria(mesh, { velocity: 'turn', criteria: ['q', 'wall_shear'] });
+    assert.equal(vortex.numWallFacets, 16);
+    assert.ok(Math.abs(vortex.wallArea - 8) < 1e-12);
+    assert.throws(() => m.vortexCriteria(mesh, { velocity: 'turn', criteria: 'swirl' }));
+    const topology = m.vectorFieldTopology(mesh, { array: 'saddle' });
+    assert.equal(topology.numSaddles, 1);
+    assert.equal(topology.numSeparatrices, 4);
+    const hodge = m.helmholtzHodge(mesh, { array: 'saddle' });
+    assert.ok(Math.abs(hodge.energyExact - hodge.energy) < 1e-10);
+    const dec = m.decOperators(mesh);
+    assert.equal(dec.dim, 2);
+    assert.equal(25 - dec.edges.length / 2 + dec.faces.length / 3, 1);
+    assert.ok(Math.abs(dec.star0.reduce((a, b) => a + b) - 4) < 1e-12);
+    const mortar = m.mortarInterface(mesh, mesh, { returnQuadrature: true });
+    assert.ok(Math.abs(mortar.overlapArea - 4) < 1e-12);
+    assert.ok(mortar.quadrature !== null);
+    const steps = Array.from({ length: 9 }, (_, k) => square(k));
+    const pod = m.sequencePod(steps, { field: 'wave' });
+    assert.equal(pod.numModes, 2);
+    assert.equal(pod.method, 'snapshots');
+    const dmd = m.sequenceDmd(steps, { field: 'wave' });
+    assert.equal(dmd.rank, 2);
+    assert.ok(dmd.residual < 1e-10);
+});
+
 step('untangle refuses a surface', () => {
     assert.throws(() => m.untangle(cubeSurface));
 });

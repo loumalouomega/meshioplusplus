@@ -382,10 +382,7 @@ void sps_nd_order(const SparseCsr& rA, std::vector<std::size_t>& rPerm,
         const std::uint32_t vtag = next_vis();
         bfs.clear();
         std::vector<std::size_t> nbrs;
-        for (std::size_t start_u : rComp) {
-            if (vis_tag[start_u] == vtag)
-                continue;
-            const std::size_t s = vis_tag[seed] != vtag ? seed : start_u;
+        const auto order_from = [&](std::size_t s) {
             const std::size_t comp_beg = bfs.size();
             vis_tag[s] = vtag;
             bfs.push_back(s);
@@ -407,7 +404,15 @@ void sps_nd_order(const SparseCsr& rA, std::vector<std::size_t>& rPerm,
             }
             for (std::size_t idx = bfs.size(); idx-- > comp_beg;)
                 rPerm.push_back(bfs[idx]);
-        }
+        };
+        for (std::size_t start_u : rComp)
+            if (vis_tag[start_u] != vtag)
+                order_from(vis_tag[seed] != vtag ? seed : start_u);
+        // The first start gave its turn to the seed: a node of its own
+        // component that nothing else reached is still to come.
+        for (std::size_t start_u : rComp)
+            if (vis_tag[start_u] != vtag)
+                order_from(start_u);
     };
 
     const auto recurse = [&](auto&& rSelf, std::vector<std::size_t> rNodes, int Depth) -> void {

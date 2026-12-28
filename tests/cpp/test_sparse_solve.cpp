@@ -385,3 +385,42 @@ TEST(SparseSolve, LdltScalesTo100kSurfaceGrid) {
     ldlt.Solve(b.data(), x.data());
     EXPECT_LT(norm(residual(a, x, b)) / norm(b), 1e-11);
 }
+
+TEST(SparseSolve, LdltOrdersEveryRowOfAClosedSurface) {
+    // The dual graph of a triangulated torus dissects into leaves of loose
+    // nodes; one dropped from the ordering left the factor with a hole.
+    for (const std::size_t nu : {17, 40, 60}) {
+        for (const std::size_t nv : {11, 30}) {
+            const std::size_t n = 2 * nu * nv;
+            const auto lower = [&](std::size_t i, std::size_t j) {
+                return 2 * ((i % nu) * nv + j % nv);
+            };
+            std::vector<SparseTriplet> entries;
+            const auto join = [&](std::size_t a, std::size_t b) {
+                entries.push_back({a, a, 1.0});
+                entries.push_back({b, b, 1.0});
+                entries.push_back({a, b, -1.0});
+                entries.push_back({b, a, -1.0});
+            };
+            for (std::size_t i = 0; i < nu; ++i)
+                for (std::size_t j = 0; j < nv; ++j) {
+                    const std::size_t t = lower(i, j);
+                    join(t, t + 1);
+                    join(t, lower(i + 1, j) + 1);
+                    join(t + 1, lower(i, j + 1));
+                }
+            for (std::size_t i = 0; i < n; ++i)
+                entries.push_back({i, i, 0.01});
+            const SparseCsr a = csr_from_triplets(n, n, std::move(entries));
+            CsrLdlt factor;
+            ASSERT_TRUE(factor.Factor(a));
+            std::vector<double> want(n), b(n), x(n);
+            for (std::size_t i = 0; i < n; ++i)
+                want[i] = std::sin(0.7 * static_cast<double>(i));
+            csr_multiply(a, want.data(), b.data());
+            factor.Solve(b.data(), x.data());
+            for (std::size_t i = 0; i < n; ++i)
+                ASSERT_NEAR(x[i], want[i], 1e-9) << nu << " x " << nv << ", row " << i;
+        }
+    }
+}

@@ -2399,6 +2399,72 @@ def test_prepare_metric_tool(tmp_path):
     np.testing.assert_allclose(back.point_data["metric"][:, 0], 500.0)
 
 
+def _math_square(step=0):
+    sq = meshioplusplus.convert_cells(
+        meshioplusplus.rectangle((4, 4), (2.0, 2.0), (-1.0, -1.0, 0.0)),
+        mode="simplexify",
+    )
+    x, y = sq.points[:, 0], sq.points[:, 1]
+    sq.point_data["turn"] = np.column_stack([-y, x])
+    sq.point_data["saddle"] = np.column_stack([x, -y])
+    sq.point_data["bowl"] = x**2 + y**2
+    sq.point_data["wave"] = np.cos(0.4 * step) * x + np.sin(0.4 * step) * y
+    return sq
+
+
+def test_math_on_meshes_tools(tmp_path):
+    """Roadmap 15.7 to 15.12, one call each on the square [-1, 1]^2."""
+    src, dst = str(tmp_path / "in.vtu"), str(tmp_path / "out.vtu")
+    meshioplusplus.write(src, _math_square())
+
+    out = _dump(_tools.tool_error_metric(src, dst, "bowl", 100))
+    assert out["complexity"] == pytest.approx(100.0)
+    assert "metric" in meshioplusplus.read(dst).point_data
+
+    out = _dump(
+        _tools.tool_vortex_criteria(src, dst, "turn", criteria=["q", "wall_shear"])
+    )
+    assert out["num_wall_facets"] == 16
+    assert out["wall_area"] == pytest.approx(8.0)
+
+    out = _dump(_tools.tool_vector_field_topology(src, dst, "saddle"))
+    assert (out["num_saddles"], out["num_separatrices"]) == (1, 4)
+
+    out = _dump(_tools.tool_helmholtz_hodge(src, dst, "saddle"))
+    assert out["energy_exact"] == pytest.approx(out["energy"])
+
+    out = _dump(_tools.tool_dec_operators(src, str(tmp_path / "dec.npz")))
+    assert out["dim"] == 2
+    with np.load(out["output"]) as dec:
+        assert dec["star0"].sum() == pytest.approx(4.0)
+
+    out = _dump(
+        _tools.tool_mortar_interface(
+            src,
+            src,
+            str(tmp_path / "mortar.npz"),
+            quadrature_path=str(tmp_path / "cloud.vtu"),
+        )
+    )
+    assert out["overlap_area"] == pytest.approx(4.0)
+    assert out["shapes"]["p"] == [25, 25]
+    cloud = meshioplusplus.read(out["quadrature_path"])
+    assert len(cloud.points) == out["num_quadrature"]
+
+
+def test_sequence_mode_tools(tmp_path):
+    for k in range(9):
+        meshioplusplus.write(tmp_path / f"wave_{k}.vtu", _math_square(k))
+    pattern, dst = str(tmp_path / "wave_*.vtu"), str(tmp_path / "modes.vtu")
+    out = _dump(_tools.tool_sequence_pod(dst, "wave", input_pattern=pattern))
+    assert (out["num_steps"], out["num_modes"]) == (9, 2)
+    out = _dump(
+        _tools.tool_sequence_dmd(dst, "wave", input_pattern=pattern, time_step=1.0)
+    )
+    assert out["rank"] == 2 and out["residual"] < 1e-10
+    assert "dmd:frequencies" in meshioplusplus.read(dst).field_data
+
+
 def test_untangle_tool(tmp_path):
     tets = meshioplusplus.convert_cells(
         meshioplusplus.box(dims=(4, 4, 4)), mode="simplexify"
