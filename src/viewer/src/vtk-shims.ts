@@ -14,6 +14,7 @@
  * `src/` and checked in CI; `as unknown as <explicit shape>` is what that ban
  * pushes you towards, and it still describes what is being called.
  */
+import type vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
 import type vtkAxesActor from '@kitware/vtk.js/Rendering/Core/AxesActor';
 
 import type { Vector3 } from './types';
@@ -49,4 +50,12 @@ export interface AxesConfig {
  */
 export function setAxesConfig(axes: vtkAxesActor, config: AxesConfig): void {
     (axes as unknown as { setConfig(c: AxesConfig): void }).setConfig(config);
+}
+
+/**
+ * `Prop3D.d.ts` takes gl-matrix's `mat4`, which it types as single precision;
+ * the prop itself keeps (and needs) double precision.
+ */
+export function setUserMatrix(actor: vtkActor, matrix: Float64Array): void {
+    (actor as unknown as { setUserMatrix(m: Float64Array): boolean }).setUserMatrix(matrix);
 }

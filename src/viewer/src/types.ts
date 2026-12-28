@@ -53,6 +53,8 @@ export interface PickInfo {
     parentCell: number | null;
     cellValues: PickValue[];
     pointValues: PickValue[];
+    /** The tile the cell is in, when a tileset is shown; `cellId` then counts within it. */
+    tile?: { name: string; simplified: boolean };
 }
 
 /** The selection tool's state, for the test hook. */
@@ -127,6 +129,33 @@ export interface AnalysisState {
     histogram: { array: string | null; counts: number[] };
 }
 
+/** A streamed tileset's state (roadmap 4.22), for the test hook. */
+export interface TilesState {
+    /** Tiles and levels of the tileset. */
+    total: number;
+    levels: number;
+    /** Tiles on screen, and their files. */
+    drawn: number;
+    drawnTiles: string[];
+    /** Level of the finest tile on screen; -1 when nothing is drawn. */
+    deepest: number;
+    /** Tiles held in memory, and an estimate of their JavaScript and GPU bytes. */
+    resident: number;
+    bytes: number;
+    budget: number;
+    /** Tiles the view still wants. */
+    pending: number;
+    /** Nothing is loading and the view needs nothing more. */
+    settled: boolean;
+    /** Tile requests since the tileset was opened. */
+    fetches: number;
+    failed: number;
+    points: number;
+    triangles: number;
+    /** From opening the tileset to its first tile on screen. */
+    overviewMs: number | null;
+}
+
 export type ViewerStatus = 'booting' | 'idle' | 'loading' | 'ready' | 'error';
 
 /**
@@ -147,4 +176,6 @@ export interface ViewerState {
     view: ViewState;
     analysis: AnalysisState;
     features: MeasuringState;
+    /** Null unless a 3D Tiles tileset is open. */
+    tiles: TilesState | null;
 }

@@ -214,7 +214,7 @@ input[type='range']:focus {
     padding: 5px 9px;
 }
 
-#info {
+:is(#info, #tiles-info) {
     margin: 0;
     display: grid;
     grid-template-columns: auto 1fr;
@@ -222,11 +222,11 @@ input[type='range']:focus {
     font-size: var(--ui-fs-md);
 }
 
-#info dt {
+:is(#info, #tiles-info) dt {
     color: var(--ds-description-fg);
 }
 
-#info dd {
+:is(#info, #tiles-info) dd {
     margin: 0;
     overflow-wrap: anywhere;
 }

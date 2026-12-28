@@ -55,6 +55,7 @@ export class Picker {
 
     /** Whether this mesh is small enough to inspect. */
     canPick(): boolean {
+        if (this.renderer.tileScene) return true;
         const data = this.renderer.data;
         return !!data && data.getNumberOfCells() <= MAX_PICKABLE_CELLS;
     }
@@ -72,6 +73,7 @@ export class Picker {
      * @param height canvas height in CSS pixels, for the y flip
      */
     pickAt(x: number, y: number, height: number): PickInfo | null {
+        if (this.renderer.tileScene) return this.pickTile(x, height - y);
         const polydata = this.renderer.data;
         if (!polydata || !this.canPick()) return null;
 
@@ -108,6 +110,25 @@ export class Picker {
         };
     }
 
+    /** As {@link pickAt}, on whichever tile is drawn there. */
+    private pickTile(x: number, y: number): PickInfo | null {
+        // The outline of the last pick would otherwise be hit first.
+        this.highlightActor.setVisibility(false);
+        this.picker.pick([x, y, 0], this.renderer.scene);
+        const actor = this.picker.getActors()[0];
+        const local = this.picker.getMapperPosition();
+        const found =
+            actor && !this.hitIsClipped()
+                ? this.renderer.tileScene?.describePick(actor, this.picker.getCellId(), [local[0], local[1], local[2]])
+                : null;
+        if (!found) {
+            this.clear();
+            return null;
+        }
+        this.outline(Float64Array.from(found.corners.flat()));
+        return found.info;
+    }
+
     /**
      * The surface cell under a canvas position, without inspecting it or
      * drawing the inspect highlight. Used by the selection tool.
@@ -137,9 +158,14 @@ export class Picker {
             points[i * 3 + 2] = source[id * 3 + 2];
         });
 
-        const cell = new Uint32Array(pointIds.length + 1);
-        cell[0] = pointIds.length;
-        for (let i = 0; i < pointIds.length; i++) cell[i + 1] = i;
+        this.outline(points);
+    }
+
+    private outline(points: Float64Array): void {
+        const n = points.length / 3;
+        const cell = new Uint32Array(n + 1);
+        cell[0] = n;
+        for (let i = 0; i < n; i++) cell[i + 1] = i;
 
         const outline = vtkPolyData.newInstance();
         outline.getPoints().setData(points, 3);

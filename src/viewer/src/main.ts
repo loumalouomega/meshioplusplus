@@ -8,7 +8,8 @@
  * Three payload sources, tried in order:
  *   1. an embedded base64 VTP in `#vtp-payload`, written by
  *      `meshioplusplus.view(backend="browser")`;
- *   2. a `?url=` query parameter, for shareable links;
+ *   2. a `?url=` (a mesh) or `?tileset=` (a 3D Tiles `tileset.json`) query
+ *      parameter, for shareable links;
  *   3. the file picker / drag-and-drop, which needs the WASM worker.
  *
  * Under `__VIEWER_EMBEDDED__` only (1) is compiled in, so Rollup drops the
@@ -40,6 +41,8 @@ import { GroupsController } from './features/groups';
 import { Visibility } from './app/visibility';
 import type { RegionsResult } from './worker/protocol';
 import { SCENE_THEMES } from './ui/theme';
+import type { TilesController } from './features/tiles';
+import type { TileSource } from './tiles/tileset';
 import { opsPreserveCellIds } from './worker/opsIds';
 import type { ArrayEntry, PickInfo, ScalarRange, Vector3, ViewerStatus } from './types';
 import type { SurfaceBuffers } from '@meshioplusplus/wasm';
@@ -57,6 +60,8 @@ let arrays: ArrayEntry[] = [];
 /** True when the open file has no volume cells and no vertex or line blocks. */
 let surfaceOnlyPolygons = false;
 let currentFile: File | null = null;
+/** The 3D Tiles mode; loaded when first used, never in the embedded page. */
+let tiles: TilesController | null = null;
 
 /**
  * The Playwright hook. Deliberately a documented part of the app: asserting on
@@ -95,6 +100,7 @@ window.__viewerState = {
         relation: null,
         view: null,
     },
+    tiles: null,
 };
 
 function setStatus(status: ViewerStatus, message = ''): void {
@@ -129,6 +135,7 @@ function show3d(
     keepSelection = false,
     idsPreserved = true
 ): void {
+    tiles?.close();
     const info = source instanceof ArrayBuffer ? renderer.load(source) : renderer.loadSurface(source);
     arrays = info.arrays;
 
@@ -259,6 +266,7 @@ function applyColorBy(key: string): void {
         return;
     }
     groups.clearColoring();
+    if (tiles?.applyCategories(key)) return;
     const range: ScalarRange | null = renderer.setColorBy(key);
     const entry = arrays.find((a) => colorKey(a) === key);
     if (!range || !entry) {
@@ -452,7 +460,8 @@ function renderPick(info: PickInfo | null): void {
     };
 
     heading('Cell');
-    add('Surface cell', String(info.cellId));
+    if (info.tile) add(info.tile.simplified ? 'Simplified tile' : 'Full-detail tile', info.tile.name);
+    add(info.tile ? 'Triangle of the tile' : 'Surface cell', String(info.cellId));
     add('Type', info.cellType);
     if (info.parentCell !== null) {
         // After an operation the id names a cell of the operated mesh, not of
@@ -552,6 +561,13 @@ registerAction({
     run: () => $<HTMLInputElement>('file').click(),
 });
 registerAction({
+    id: 'file.tiles',
+    label: 'Open a 3D Tiles folder',
+    group: 'File',
+    enabled: WEB_ONLY,
+    run: () => $<HTMLInputElement>('tiles-folder').click(),
+});
+registerAction({
     id: 'file.screenshot',
     label: 'Save a PNG screenshot',
     shortcut: 'P',
@@ -630,7 +646,7 @@ document.addEventListener('keydown', (e) => {
     // Typing in a field, a select or a dialog is never a shortcut.
     if (target?.closest('input, select, textarea, dialog, [contenteditable="true"]')) return;
     const action = findByShortcut(e);
-    if (!action) return;
+    if (!action || (tiles?.active && !tiles.allows(action.id))) return;
     e.preventDefault();
     action.run();
 });
@@ -741,6 +757,11 @@ async function boot(): Promise<void> {
         return;
     }
 
+    // Before the worker: a tileset needs no WebAssembly, so its overview need not wait for it.
+    const openTiles = wireTiles();
+    const tilesetUrl = new URLSearchParams(location.search).get('tileset');
+    const firstTiles = tilesetUrl ? openTiles((m) => m.urlSource(tilesetUrl, location.href)) : null;
+
     const { applyOps: apply, convertTo, fitFeature, getRegions, init, openFile } = await import(
         './worker/client'
     );
@@ -763,6 +784,10 @@ async function boot(): Promise<void> {
     };
 
     async function open(file: File): Promise<void> {
+        if (file.name === 'tileset.json') {
+            setStatus('error', 'a tileset is a folder: use File → Open 3D Tiles folder…');
+            return;
+        }
         currentFile = file;
         measuring.reset();
         setStatus('loading', `reading ${file.name}…`);
@@ -824,7 +849,7 @@ async function boot(): Promise<void> {
             .catch((e: Error) => setStatus('error', e.message));
     });
 
-    setStatus('loading', 'starting meshio++…');
+    if (!firstTiles) setStatus('loading', 'starting meshio++…');
     try {
         const { formats } = await init();
         const writers = formats.writers ?? [];
@@ -835,14 +860,16 @@ async function boot(): Promise<void> {
                 writers.includes('vtu') ? 'vtu' : writers[0]
             );
         }
-        setStatus('idle');
+        if (!firstTiles) setStatus('idle');
     } catch (e) {
+        // A tileset is shown without the worker; only opening a mesh file needs it.
+        if (firstTiles) return;
         setStatus('error', `could not start meshio++: ${(e as Error).message}`);
         return;
     }
 
     const url = new URLSearchParams(location.search).get('url');
-    if (url) {
+    if (url && !firstTiles) {
         try {
             const response = await fetch(url);
             if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
@@ -853,7 +880,70 @@ async function boot(): Promise<void> {
         }
     }
 
-    wireSamples(open);
+    wireSamples(open, openTiles);
+}
+
+type TileModules = typeof import('./tiles/tileset');
+
+/** Load the 3D Tiles code on first use and open what `from` names. */
+function wireTiles(): (from: (m: TileModules) => TileSource) => Promise<void> {
+    const openTiles = async (from: (m: TileModules) => TileSource): Promise<void> => {
+        const [{ initTiles }, tilesetModule] = await Promise.all([import('./features/tiles'), import('./tiles/tileset')]);
+        tiles ??= initTiles({
+            renderer,
+            legend,
+            palette: () => SCENE_THEMES[theme.resolved].palette,
+            setStatus,
+            onOpen: clearSurface,
+            onReady: (name, fields) => {
+                arrays = fields;
+                Object.assign(window.__viewerState, { name, arrays: arrays.map((a) => a.label) });
+                fillColorBy(SOLID_COLOR);
+                show($('color-section'));
+                view.attachSurface();
+                setStatusBar({ file: name, points: 0, cells: 0, selected: 0 });
+            },
+            onState: (state) => {
+                window.__viewerState.tiles = state;
+                if (state) Object.assign(window.__viewerState, { numPoints: state.points, numCells: state.triangles });
+            },
+        });
+        let source: TileSource;
+        try {
+            source = from(tilesetModule);
+        } catch (e) {
+            setStatus('error', (e as Error).message);
+            return;
+        }
+        await tiles.open(source);
+    };
+    const input = $<HTMLInputElement>('tiles-folder');
+    input.addEventListener('change', () => {
+        const files = [...(input.files ?? [])];
+        input.value = '';
+        if (files.length) void openTiles((m) => m.folderSource(files));
+    });
+    return openTiles;
+}
+
+/** Forget the mesh on screen and every panel that described it. */
+function clearSurface(): void {
+    currentFile = null;
+    arrays = [];
+    surfaceOnlyPolygons = false;
+    renderer.showTiles(null);
+    legend.hide();
+    setInspecting(false);
+    view.setMeasuring(false);
+    visibility.reset();
+    selection.setTool('off');
+    selection.attachSurface(false);
+    groups.attachSurface(0, false, false);
+    analysis.attachSurface();
+    measuring.reset();
+    measuring.setActive(false);
+    opsPanel.setAvailable(false);
+    for (const id of ['convert-section', 'features-section', 'groups-section', 'stats-section']) show($(id), false);
 }
 
 function wireFileInput(open: (file: File) => void): void {
@@ -898,9 +988,13 @@ const SAMPLES = [
     { file: 'block.vtu', label: 'Block (volume)' },
     { file: 'wave.vtp', label: 'Wave (point data)' },
     { file: 'zones.msh', label: 'Zones (regions)' },
+    { file: 'terrain/tileset.json', label: 'Terrain (3D Tiles)' },
 ];
 
-function wireSamples(open: (file: File) => Promise<void>): void {
+function wireSamples(
+    open: (file: File) => Promise<void>,
+    openTiles: (from: (m: TileModules) => TileSource) => Promise<void>
+): void {
     $('samples').replaceChildren(
         ...SAMPLES.map((sample) => {
             const button = document.createElement('button');
@@ -908,6 +1002,11 @@ function wireSamples(open: (file: File) => Promise<void>): void {
             button.className = 'sample';
             button.textContent = sample.label;
             button.addEventListener('click', async () => {
+                if (sample.file.endsWith('tileset.json')) {
+                    const url = `${import.meta.env.BASE_URL}samples/${sample.file}`;
+                    await openTiles((m) => m.urlSource(url, location.href));
+                    return;
+                }
                 setStatus('loading', `loading ${sample.label}…`);
                 const response = await fetch(
                     `${import.meta.env.BASE_URL}samples/${sample.file}`

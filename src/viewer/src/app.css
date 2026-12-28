@@ -907,3 +907,8 @@ body.viewer #sel-front {
     overflow: hidden;
     text-overflow: ellipsis;
 }
+
+/* A streamed tileset: the tools that need the whole surface in memory are off. */
+body.tiles-mode :is(#tool-select, #tool-table, #tool-fit, #view-warp) {
+  display: none;
+}
