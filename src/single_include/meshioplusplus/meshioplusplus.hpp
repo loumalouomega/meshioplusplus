@@ -281892,7 +281892,7 @@ private:
     const detail::BlockShell& mrShell;
     XdmfPlanStore mStore;
     bool mHdf;
-    int mGzip;
+    [[maybe_unused]] int mGzip;  ///< read only when built with HDF5
     pugi::xml_document mDoc;
     std::size_t mItem = 0;                ///< the array being written, into the plan
     std::unique_ptr<std::ofstream> mBin;  ///< the open `.bin` file
