@@ -97,6 +97,8 @@ export class TileLayer implements TileScene {
     private disposed = false;
     private fetches = 0;
     private overviewMs: number | null = null;
+    /** Tiles the last choice asked for. */
+    private pending = 0;
     /** The ranges tiles are uploaded with, by their placement. */
     private readonly ranges = new Map<string, Ranges>();
     private readonly openedAt = performance.now();
@@ -227,6 +229,8 @@ export class TileLayer implements TileScene {
             this.frame = 0;
             this.update();
         });
+        // The choice on screen is out of date from here on, not from the next frame.
+        this.publish(this.pending);
     }
 
     private update(): void {
@@ -491,6 +495,7 @@ export class TileLayer implements TileScene {
     // --- report ------------------------------------------------------------------- //
 
     private publish(pending: number): void {
+        this.pending = pending;
         let points = 0;
         let triangles = 0;
         for (const id of this.drawn) {
