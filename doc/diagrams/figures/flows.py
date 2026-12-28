@@ -1076,7 +1076,6 @@ def roadmap_map():
                 ("nanobind · hosted MCP", "M"),
                 ("Arrow C Data Interface", "M"),
                 ("multiscale ML graph", "M"),
-                ("3D Tiles (design first)", "L"),
                 ("pipeline JSON Schema", "S"),
                 ("PyVista · meshio round trip", "M"),
             ],

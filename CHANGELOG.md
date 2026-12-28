@@ -59,6 +59,8 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Added:** the desktop GUI shows [operation reports, library warnings, diagnose and repair, and recognised holes](doc/gui.md#reports-repairs-holes): a report dock with JSON export, a Diagnostics tab that previews and applies the repair operations, and a dock of holes and patterns.
 - **Fixed:** the desktop GUI could not draw a mesh with polyhedral cells, such as an OpenFOAM case or the output of `tet_to_poly`.
 - **Fixed:** replaying a recorded workflow no longer skips a cached step that writes a file.
+- **Added:** [`tile`](doc/tile.md) writes a surface, or a volume's skin, as an OGC 3D Tiles 1.1 directory: a level-of-detail pyramid of `.glb` tiles that meet without cracks and carry fields and regions as numbers. It is in Python, C++, C, Fortran, Julia, R, Octave, Rust, WebAssembly, MCP and both command lines, and CI validates it with `3d-tiles-validator` (roadmap 4.22).
+- **Added:** the browser viewer [streams 3D Tiles](doc/viewer.md#large-surfaces-3d-tiles) from a folder or a URL within a fixed memory budget, so a surface of tens of millions of triangles opens at its overview and sharpens as you approach (roadmap 4.22).
 
 ## v23.1.1 (2026-12-27)
 

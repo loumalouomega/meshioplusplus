@@ -2938,6 +2938,16 @@ jobs:
           MESHIOPLUSPLUS_REQUIRE_GLTF_VALIDATOR: "1"
         run: python -m pytest tests/python/test_gltf.py -v
 
+      # A 10^6-triangle pyramid, and small ones with every feature (roadmap 4.22).
+      - name: Install the 3D Tiles validator
+        run: npm install --prefix "$RUNNER_TEMP/tiles-validator" 3d-tiles-validator@0.6.1
+
+      - name: 3D Tiles tests, validator required
+        env:
+          MESHIOPLUSPLUS_TILES_VALIDATOR: ${{ runner.temp }}/tiles-validator
+          MESHIOPLUSPLUS_REQUIRE_TILES_VALIDATOR: "1"
+        run: python -m pytest tests/python/test_tile.py -v
+
   # --------------------------------------------------------------------------
   # CalculiX .frd output against ccx2paraview, an independent open reader of
   # the ASCII layout (roadmap 3.2). The tests skip when the packages are

@@ -184,7 +184,7 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awai
 
 #### 2.3.9 Smaller losses, one fix each **S–M**
 
-- **2.3.9.8 glTF extensions and compression in release wheels.** Draco (`KHR_draco_mesh_compression`), meshopt (`EXT_meshopt_compression`), `EXT_mesh_features`, and `EXT_structural_metadata` are read by both engines (`MESHIOPLUSPLUS_WITH_DRACO`, `MESHIOPLUSPLUS_WITH_MESHOPT`; `DracoPy` and `meshoptimizer` for the Python twin; [glTF](./formats/gltf.md#reading)). Remaining: the decoders in the release wheels, meshopt writing, and reading the successor `KHR_meshopt_compression`. **S–M**
+- **2.3.9.8 glTF extensions and compression in release wheels.** Draco (`KHR_draco_mesh_compression`), meshopt (`EXT_meshopt_compression`), `EXT_mesh_features`, and `EXT_structural_metadata` are read by both engines (`MESHIOPLUSPLUS_WITH_DRACO`, `MESHIOPLUSPLUS_WITH_MESHOPT`; `DracoPy` and `meshoptimizer` for the Python twin; [glTF](./formats/gltf.md#reading)). Remaining: the decoders in the release wheels, meshopt writing (the tiles of [`tile`](./tile.md) want it), and reading the successor `KHR_meshopt_compression`. **S–M**
 
 Full context and probes: [Details →](./roadmap_details/02_format_reach.md#239-smaller-losses-one-fix-each).
 
@@ -579,16 +579,6 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
   - **4.21.2 Zero-copy PyG / PhysicsNeMo / Arrow / DLPack handoff.** Expose `to_multiscale_pyg(mesh, levels=3, ...)` in `_ml.py` (wrapping the native `NDArray` buffers via DLPack / `torch.from_dlpack` with zero copies on…
 - **Done when.** Building a 4-level hierarchy on a 250k-node mixed aerodynamic surface+volume mesh completes in < 80 ms in C++ (`BiStrideBfs`, > 25× faster than Python NetworkX/SciPy preprocessing)… ([Details →](./roadmap_details/04_ecosystem_reach.md#multiscale-ml-graph))
 
-### 4.22 Out-of-core hierarchical LOD and OGC 3D Tiles (`3DTILES_content_gltf`) streaming in the browser viewer **M–L, design pass first** {#viewer-3d-tiles}
-
-- **State today.** `formats/gltf.cpp` writes `.glb` with embedded fields/textures (`2.4.8`) and reads `EXT_meshopt_compression` / `EXT_structural_metadata` (`2.3.9.8`); `operations/octree.hpp` partitions…
-- **Steps.**
-  - **4.22.1 Design pass.** Write `doc/viewer_3d_tiles_plan.md` (it does not exist yet) taking the decisions above; the code favours octree leaves of at most 65,536 triangles…
-  - **4.22.2 The `tile` operation.** `operations/tile.hpp` by [checklist O](#landing-checklists), writing `tileset.json` and one `.glb` per tile.
-  - **4.22.3 The viewer loader.** A traversal in `src/viewer/` that fetches tiles by screen-space error and keeps the resident set under a budget, with a Playwright test in `tests/viewer/`.
-  - **4.22.4 Validate.** Run `3d-tiles-validator` on the output of a 10⁶-triangle surface in CI.
-- **Done when.** `meshioplusplus tile` converts a 2 × 10⁷-triangle surface into a 3D Tiles 1.1 directory that passes `3d-tiles-validator`† and renders first-frame overview in `src/viewer/` in < 400 ms while… ([Details →](./roadmap_details/04_ecosystem_reach.md#viewer-3d-tiles))
-
 ### 4.24 A round-trip matrix for PyVista and upstream meshio **S–M** {#interop-roundtrip-matrix}
 
 - **State today.** `_interop.py` has `to_pyvista`/`from_pyvista`, `to_trimesh`/`from_trimesh` and the table bridges; `grep -n "import meshio" tests/python/*.py` finds no use of upstream meshio.
@@ -822,7 +812,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 4. **Quality and tooling ([§3](#quality-of-implementation))** — the two P1 items first, both for the next release: the wheel guard against the libstdc++ crash (3.34.3), and the Python floor (3.15.5). Then the C99 `meshioplusplus.h` filter and Clang-Tidy baseline paydown (3.5), structural decomposition of the remaining monoliths (`_core.cpp` and `js_bindings.cpp` in 3.17.3; `nastran_h5.cpp` in 3.24), C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), musllinux static-dep validation (3.15.2), cross-ISA float parity (3.27), the metamorphic property suite (3.26), per-file SPDX headers in an ABI-reviewed release (3.14.7), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), mesh-backend digest classification (3.28), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
 6. **Split Python packages on Windows ([4.7](#ecosystem-reach)) and the CLI plugins (4.8)** — weigh the C-ABI plugin contract (4.19) alongside the static-runtime measurement (4.8.1.2), since a C99 plugin boundary resolves both the static Linux CLI and the Windows `/MT` CLI (4.7.2) in one design; the MSVC library recipe (4.7.1) is independent.
-7. **Bindings, physics-ML, and front ends** — Zero-copy Arrow C Data Interface (4.20) first, because it serves Python, C, C++, R, Julia and Rust at once and feeds the native multi-scale physics-ML graph builder (4.21); then interop phase 2 (4.3), solver adapters (4.16), the Jupyter widget (4.12), out-of-core 3D Tiles viewer LOD streaming (4.22, paired with 2.3.9.8), IDE pipeline schema registration (4.25), and the PyVista round-trip matrix (4.24).
+7. **Bindings, physics-ML, and front ends** — Zero-copy Arrow C Data Interface (4.20) first, because it serves Python, C, C++, R, Julia and Rust at once and feeds the native multi-scale physics-ML graph builder (4.21); then interop phase 2 (4.3), solver adapters (4.16), the Jupyter widget (4.12), IDE pipeline schema registration (4.25), and the PyVista round-trip matrix (4.24).
 8. **The chatbot (4.4) and the embeddable MCP server (4.9)** — the schema generator (4.4.2) first, since both need it; then 4.9's design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
 9. **SonarCloud findings ([§7](#sonarcloud-findings)) and reader limits ([§12](#provenance-remote))** — confirm the 45 fixes and the coverage path on the next `master` scan (7.1, 7.2), make the quality and duplication gates required (7.4), add the viewer's embedded-page rebuild check (7.3), and complete the per-reader resource-limit table and decompression-ratio guards (12.4); the checksummed remote read cache (12.5) after them.
 10. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
@@ -837,7 +827,7 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 2.3.8.1 Elmer/MFEM on merge_by_global_id ──► 2.3.8.2 Nemesis writer     2.3.7.1 VTKHDF structured write ──► 2.3.7.5 temporal composites
 7.1 clean reliability and security ratings ──► 7.4 required gates     3.17.3 compile-time trace ──► 3.24 monolith splits
 4.19 C-ABI plugin contract ──► 4.7.2 Windows static-CLI plugins, 4.8.1, 4.8.2
-4.20 Arrow C Data Interface ──► 4.21 native multiscale ML graph builder     2.3.9.8 glTF wheels ──► 4.22 viewer 3D Tiles LOD
+4.20 Arrow C Data Interface ──► 4.21 native multiscale ML graph builder
 4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.9 native server in WASM ──► a Cloudflare Worker (4.18.7)
 4.3 DOLFINx ──► 4.16 solver adapters
 13.6.2 frame stability and versions ──► 13.4's frame tests, 13.5     13.2 payload ──► 13.3.1 to_manim ──► 13.3.2 helpers ──► 13.4 ──► 13.5.1 pilot ──► 13.5.2 to 13.5.12     13.6.4 measurements ──► 13.2.5 max_faces, 13.3.6
@@ -856,7 +846,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Quality and soundness gates | 3.5, 3.26, 3.27, 3.28, 3.34, 7.1, 7.2, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); metamorphic suite green across all operations; tier S digests equal across `MESHIO`, `NATIVE` and `KRATOS`; full release smoke matrix green |
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
-| Large data and physics-ML | 2.3.7.5, 4.20, 4.21, 4.22, 12.4, 12.5 | Arrow C Data zero-copy verified; `multiscale_graph` feeds PyG/DLPack zero-copy; all readers pass decompression-bomb caps |
+| Large data and physics-ML | 2.3.7.5, 4.20, 4.21, 12.4, 12.5 | Arrow C Data zero-copy verified; `multiscale_graph` feeds PyG/DLPack zero-copy; all readers pass decompression-bomb caps |
 | Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |
 | Reach and outreach | 4.1, 4.16, 4.24, 4.25, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 

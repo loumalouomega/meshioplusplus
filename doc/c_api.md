@@ -349,6 +349,12 @@ Each is `mio_mesh* mio_<op>(mesh, const mio_<op>_opts*, mio_<op>_report*)` with 
 
 `mio_untangle_curved_opts.frozen` is an array of one byte per point (`num_frozen` of them), nonzero to keep it.
 
+## 3D Tiles
+
+`tile` writes a surface, or a volume's skin, as an [OGC 3D Tiles](/tile) directory: a level-of-detail pyramid that viewers stream. It returns a report, not a mesh.
+
+`mio_tile(mesh, directory, opts, report)` takes a `mio_tile_opts` (96 bytes; start from `mio_tile_opts_init`), whose `arrays` is a borrowed array of `num_arrays` names, or null for all, and whose `up_axis` is 0, 1 or 2 for z, y or x. It fills a `mio_tile_report` (112 bytes, may be null), and `mio_tile_warnings` reads the warnings of the call, one per line.
+
 ## Reconstruction, deformation and UV methods
 
 [As-rigid-as-possible deformation](/deform_arap), [cage deformation](/deform_cage), the screened Poisson and ball-pivoting methods of [surface reconstruction](/reconstruct_surface) and the `slim` and `skyline` options of [UV parameterization](/parameterize); each page has the options and the report.

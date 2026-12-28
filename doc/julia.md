@@ -361,6 +361,12 @@ The operations of [curved cells](/untangle_curved), [sweeps along a rail and lof
 
 A rail is a mesh of lines or a `3 x n` matrix, one column per point, `sections` a vector of meshes, and `frozen` one entry per point.
 
+## 3D Tiles
+
+`tile` writes a surface, or a volume's skin, as an [OGC 3D Tiles](/tile) directory: a level-of-detail pyramid that viewers stream. It returns a report, not a mesh.
+
+- `tile(mesh, directory; max_triangles=65536, max_depth=20, feature_angle=30.0, scale=1.0, up_axis="z", fields=true, normals=true, arrays=String[], overwrite=false)` — a named tuple of the report and `warnings`.
+
 ## v10.9.0 additions
 
 - `hessian(mesh, array; method=:green_gauss, location=:cell, output="", overwrite=false) -> (; mesh, num_skipped, num_fallback)` — the Hessian (second derivative) of a **scalar point-data** field, [`gradient`](@ref)'s companion one order further. A composition of TWO `gradient` calls, not a new numerical kernel: the field is differentiated once (point location), then that `(n, 3)` gradient is differentiated again with the default `:gradient` operator, producing `(n, 9)` — the flattened row-major 3x3 Hessian, `H[i,j]` at index `i*3+j`. `method` is forwarded to BOTH internal passes. See [`doc/hessian.md`](hessian.md).

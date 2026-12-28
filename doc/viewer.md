@@ -166,6 +166,22 @@ The **Groups** section lists the file's **named regions** (gmsh physical groups,
 
 Groups feed the operations: **Refine** can be limited to a region, a saved group or the current selection, and **Convert** can write your saved groups into the file as cell regions (for formats that carry them, with no operations applied).
 
+### Large surfaces: 3D Tiles
+
+A surface of tens of millions of triangles is too much for a browser tab as one file. [`tile`](./tile.md) turns it into a directory of small tiles, coarse and fine, and the viewer then loads only those the view needs:
+
+```sh
+meshioplusplus tile terrain.ply terrain_tiles/
+```
+
+*File → Open 3D Tiles folder…* opens the directory from your machine; nothing is uploaded. `…/viewer/?tileset=<url of tileset.json>` opens one from a web server, which has to allow other origins (`Access-Control-Allow-Origin`) unless it serves the viewer too. *Terrain (3D Tiles)* among the samples is a small one. None of this waits for WebAssembly, so the overview comes first.
+
+A coarse tile is replaced by finer ones as you approach, where its error would show. **Detail** in the *Streaming* section sets how much may show, in pixels, and the section reports how many tiles and triangles are drawn and the memory they take. That stays under about 256 MB: tiles used least recently go first, and a view that needs more gets coarser tiles.
+
+Colouring by any field or by region, colour range, clipping, edges, opacity, the views, inspecting and measuring work on the tiles, without fetching them again. Tools that need the whole surface (operations, selection, groups, statistics, the table, fitting, conversion) are off until you open a mesh file. A pick reports the tile and its error, because a coarse tile's triangles are not the file's cells.
+
+Tilesets from other tools open too if their content is binary glTF with explicit tiles. Implicit tiling, region volumes, Draco and meshopt compression and the older `.b3dm` content are refused by name.
+
 ### Viewing tools
 
 The **View** section collects the camera and display tools: the standard views (`1`–`6`, `0` for the isometric corner), perspective or orthographic projection (`O`), named **camera bookmarks** that persist in the browser plus *Copy camera* and *Paste camera* as JSON for sharing, **lighting** (ambient, diffuse, specular, back-face culling), a **deformed shape** that moves the points by any 2- or 3-component point array (100 % moves the largest displacement by a tenth of the mesh size, so it is visible whatever the field's units), a **clip plane** along X, Y or Z that hides one side of the surface for display (the *Section* operation is the real cut), and **Measure** (`M`), which reports the distance and the per-axis difference between two clicked points, optionally snapped to the nearest vertex. Clicking never picks through a clipped-away surface.
