@@ -24,6 +24,8 @@ The last three are made only when they strictly lower `sum (v - v*)^2` over the 
 
 **What is held.** The boundary, creases sharper than `feature_angle`, edges between cells of different cell regions, edges named by a side region or by a `line` cell, edges next to cells that are not quads, and the points of point regions stay as they are.
 
+![A quad grid with doublets before and after clean_quads](/images/curved_clean_quads_doublets.png)
+
 ## Options
 
 | option | default | |

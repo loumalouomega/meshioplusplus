@@ -76,6 +76,8 @@ The nodes are coloured so that no two of a colour share a cell, and each colour 
 | `max_displacement` | the farthest a point moved |
 | `warnings` | what the call has to say, as text |
 
+![Quadratic triangles with 44 folded before and none after untangle_curved](/images/curved_untangle_curved_bar.png)
+
 ## Where else it runs
 
 - [`mesh_cad_surface`](./mesh_cad.md) with `order` 2 or 3 and `untangle` moves the nodes of folded elements over their CAD face by the same barrier, and meshes smaller where that does not do.

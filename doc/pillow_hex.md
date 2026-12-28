@@ -22,6 +22,8 @@ Every skin point moves in by `thickness` of the shortest edge there, along the d
 
 A skin that meets itself along an edge has no sheet. A cell region is grown by the hexahedra around the edge (`num_added`), and a whole mesh or a side region is refused.
 
+![A quarter of a cylinder before and after a sheet of hexahedra is put under its wall](/images/curved_pillow_hex_cylinder.png)
+
 ## Options
 
 | option | default | |
