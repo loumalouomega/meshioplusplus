@@ -72,6 +72,8 @@ Between two flat rings cut differently, `p` reproduces a linear field to 1e-15 a
 | 48 / 120 | 1.8e-15 | 1.2e-3 |
 | 96 / 240 | 2.0e-15 | 3.0e-4 |
 
+![A field carried between two cylinders that do not match](/images/math_mortar.png)
+
 The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/106_math_on_meshes.ipynb) draws it.
 
 ## Everywhere else

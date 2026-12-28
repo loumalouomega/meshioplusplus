@@ -70,6 +70,8 @@ Every criterion is exact for a linear velocity on any mesh, and the wall shear f
 | 32 | 0.0236 |
 | 64 | 0.0060 |
 
+![Q isosurface and stagnation points of an ABC flow](/images/math_vortex.png)
+
 The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/106_math_on_meshes.ipynb) draws it.
 
 ## Everywhere else

@@ -16,7 +16,7 @@ One command, two kinds of output:
 * **Raster** (``doc/public/viewer/*.png``) -- ``screenshot()``, i.e. the
   Polyscope ``[viewer]`` extra, for the shaded 3D views a flat vector
   projection cannot convey.
-* **Notebook figures** (``doc/public/images/{repair,generators}_*.png``) -- the
+* **Notebook figures** (``doc/public/images/{repair,generators,math}_*.png``) -- the
   figures of the executed repair and mesh generator notebooks, cropped and made
   small. Execute the notebooks
   first; this only copies what they hold. Needs Pillow.
@@ -405,6 +405,16 @@ NOTEBOOK_FIGURES = {
         "generators_strategies_dihedral.png",
         "generators_strategies_seconds.png",
         None,  # the Voronoi cells
+    ),
+    "106_math_on_meshes.ipynb": (
+        "math_vortex.png",
+        "math_topology.png",
+        "math_pod.png",
+        "math_spr_convergence.png",
+        "math_metric_ellipses.png",
+        "math_mortar.png",
+        "math_hodge_exact.png",
+        "math_hodge_harmonic.png",
     ),
 }
 
