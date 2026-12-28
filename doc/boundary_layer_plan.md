@@ -25,7 +25,6 @@ The well-known open-source boundary-layer meshers are GPL (cfMesh, snappyHexMesh
 - The volume behind the last layer, conforming to it: roadmap 6.7.
 - Layer-against-layer intersection, and growing fewer layers rather than collapsing a point.
 - Normals smoothed over the surface for very coarse meshes (Garimella and Shephard smooth them by Laplacian passes; the most normal normal is computed point by point).
-- Curved (`triangle6`, `quad9`) surfaces.
 
 ## References
 

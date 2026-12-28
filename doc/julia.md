@@ -345,6 +345,20 @@ The operations of [metric from an error](/error_metric), [vortex criteria](/vort
 - `mortar_interface(slave, master; slave_region="", master_region="", basis="dual", max_gap=0.0, normal_angle=45.0, order=0, return_quadrature=false)` — mortar matrices between two non-matching surfaces: a named tuple of `p`, `d`, `m`, `quadrature` and the report.
 - `dec_operators(mesh; star="cotan", positive=false)` — a named tuple of `dim`, `edges` and `faces` (one column each, **1-based**), `d0`, `d1`, `d2` as `mesh_operator` returns its matrices, `star0` to `star3`, `num_clamped` and `num_degenerate`.
 
+## Curved cells, sweeps and clean-up
+
+The operations of [curved cells](/untangle_curved), [sweeps along a rail and lofts](/sweep_path), [swept hexahedra](/sweep_hex), [quad clean-up](/clean_quads) and [pillowing](/pillow_hex); each page has the options, the report and the arrays written.
+
+- `check_curved_jacobian(mesh; attach=true, tighten=false, max_parts=4096)` — prove that curved cells are valid everywhere: a named tuple of `mesh` and the report.
+- `untangle_curved(mesh; fix_boundary=true, frozen=nothing, move_corners=true, target=0.1, max_iterations=100, rings=1)` — untangle curved cells until they are proved valid: a named tuple of `mesh` and the report.
+- `sweep_path(mesh, rail; smooth_rail=false, subdivisions=0, scale_start=1.0, scale_end=1.0, twist=0.0, closed=false, cap_ends=true, up=(0.0, 0.0, 0.0), in_place=false, allow_folded=false, record_layers=false, max_cells=20000000)` — sweep a surface or a curve along a curved rail: a named tuple of `mesh` and the report.
+- `loft(sections; subdivisions_per_span=4, interpolation="catmull-rom", closed=false, cap_ends=true, allow_folded=false, record_layers=false, max_cells=20000000)` — join matching sections into a volume: a named tuple of `mesh` and the report.
+- `sweep_hex(mesh; source="source", target="target", wall="", copy_target=false, untangle=true, record_layers=false, max_cells=20000000)` — fill a sweepable solid with hexahedra and wedges: a named tuple of `mesh` and the report.
+- `clean_quads(mesh; doublets=true, flat_corners=true, valence=true, feature_angle=30.0, flat_corner_angle=165.0, min_quality=0.2, max_iterations=20)` — mend the connectivity of a quad surface: a named tuple of `mesh` and the report.
+- `pillow_hex(mesh; region="", thickness=0.3, iterations=3, rings=4, hold_interfaces=true, record_layer=false)` — insert a sheet of hexahedra under a skin: a named tuple of `mesh` and the report.
+
+A rail is a mesh of lines or a `3 x n` matrix, one column per point, `sections` a vector of meshes, and `frozen` one entry per point.
+
 ## v10.9.0 additions
 
 - `hessian(mesh, array; method=:green_gauss, location=:cell, output="", overwrite=false) -> (; mesh, num_skipped, num_fallback)` — the Hessian (second derivative) of a **scalar point-data** field, [`gradient`](@ref)'s companion one order further. A composition of TWO `gradient` calls, not a new numerical kernel: the field is differentiated once (point location), then that `(n, 3)` gradient is differentiated again with the default `:gradient` operator, producing `(n, 9)` — the flattened row-major 3x3 Hessian, `H[i,j]` at index `i*3+j`. `method` is forwarded to BOTH internal passes. See [`doc/hessian.md`](hessian.md).

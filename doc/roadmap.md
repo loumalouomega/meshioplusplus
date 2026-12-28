@@ -19,7 +19,6 @@ Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a m
 | [12. Provenance & datasets](#provenance-remote) | Remote datasets and provenance | [12_provenance_remote.md](./roadmap_details/12_provenance_remote.md) |
 | [13. Manim animations](#manim) | Educational scenes and CI | [13_manim.md](./roadmap_details/13_manim.md) |
 | [14. The paper](#paper) | JOSS/preprint experiments and figures | [14_paper.md](./roadmap_details/14_paper.md) |
-| [16. Curved, hex & swept](#curved-hex-swept) | Curved untangling, sweeping, quad/hex cleanup | [16_curved_hex_swept.md](./roadmap_details/16_curved_hex_swept.md) |
 | [17. Intrinsic & deformation](#intrinsic-reconstruction-deformation) | Reconstruction, ARAP, SLIM | [17_intrinsic_reconstruction_deformation.md](./roadmap_details/17_intrinsic_reconstruction_deformation.md) |
 | [23. Mesh generation](#mesh-generation) | The limits of the native tetrahedra | [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md) |
 
@@ -808,47 +807,6 @@ Full context, code anchors, and probes: [14_paper.md](./roadmap_details/14_paper
 
 ---
 
-## 16. Curved, hex-dominant, and swept mesh processing {#curved-hex-swept}
-
-Full context, code anchors, and probes: [16_curved_hex_swept.md](./roadmap_details/16_curved_hex_swept.md).
-
-### 16.1 High-order curved element untangling and Jacobian positivity optimization (`untangle_curved`) **L, design pass first** {#untangle-curved}
-
-- **State today.** `operations/untangle.hpp` supports linear `tetra` and `hexahedron` only (coloured parallel Gauss–Seidel log-barrier optimization since 5.26).
-- **Steps.**
-  - *Cell scope for v1*: `triangle6`, `quad8`/`quad9`, `tetra10`, `hexahedron20`/`hexahedron27`, `wedge15`/`wedge18`, plus arbitrary-order…
-  - **16.1.1 Continuous Jacobian certifier (`check_curved_jacobian`).** Core-private `detail/bernstein_jacobian.{hpp,cpp}` + public inspection option in `compute_quality` / `untangle_curved` reporting exact certified `[min_bernstein_J, min_sampled_J]` and the count of elements with uncertified or negative J(ξ).
-  - **16.1.2 Coloured parallel high-order untangler (`untangle_curved`).** Optimize high-order edge, face, and interior nodes first (cheapest, local to 1–2 elements or small edge rings), then jointly with interior vertices in deterministic graph-coloured `parallel_for` sweeps until minᵢ Bᵢ > 0 on every element or `mMaxIterations` is reached.
-  - **16.1.3 Wire into `mesh_cad_surface --order >= 2` and curved `boundary_layer`.** Replace straight fallback demotions where `untangle_curved` certifies Bₘᵢₙ > 0, and allow `boundary_layer` to emit `wedge15`/`18` and `hexahedron20`/`27` directly from quadratic skins.
-- **Done when.** `untangle_curved` untangles synthetically folded `tetra10` and `hexahedron27` benchmarks to certified Bₘᵢₙ > 0 across all backends (`bench_ops --hash` identical), reduces straightened… ([Details →](./roadmap_details/16_curved_hex_swept.md#untangle-curved))
-
-### 16.2 3-D rail sweeping with parallel-transport frames and multi-section lofting (`sweep_path`, `loft`) **M** {#sweep-path-loft}
-
-- **State today.** `include/meshioplusplus/operations/extrude.hpp` provides `extrude` and `revolve` only (`vertex` → `line`, `line` → `quad`, `triangle` → `wedge`, `quad` → `hexahedron`, `polygon` → `polyhedron`, preserving `Side` and `Cell` regions onto `bottom`, `top`, and lateral walls).
-- **Steps.**
-  - **16.2.1 `sweep_path` with twist-free Bishop frames.** `SweepPathOptions` (`mRailPoints` or a second 1-D `line` rail `Mesh`, `mSmoothRailBspline = false`, `mSubdivisions = 0`, `mScaleStart = 1.0`, `mScaleEnd = 1.0`, `mTwistDeg = 0.0`, `mClosed = false`, `mCapEnds = true`).
-  - **16.2.2 `loft` across K ≥ 2 compatible cross-section meshes.** `LoftOptions` (`mSubdivisionsPerSpan = 4`, `mInterpolation = Linear|CubicCatmullRom|ClampedBspline`, `mClosed = false`, `mCapEnds = true`).
-- **Done when.** Sweeping a multi-region disk (`triangle` core + `quad` boundary-layer ring) along a 3-D trefoil knot (`mClosed = true`) and S-bend with inflection points produces a watertight conformal… ([Details →](./roadmap_details/16_curved_hex_swept.md#sweep-path-loft))
-
-### 16.3 Topological source-to-target swept hexahedral and prismatic meshing (`sweep_hex`) **M–L, design pass first** {#sweep-hex}
-
-- **State today.** `mesh_cad_surface` (`operations/mesh_cad.hpp`) already produces quad/tri surface skins with structured quad transfinite patches on 4-sided CAD faces, `parameterize` (`operations/parameterize.hpp`) flattens topological discs to (u, v), and `untangle` (`operations/untangle.hpp`) untangles linear hexahedra.
-- **Steps.**
-  - *Input contract*: a closed 2-D surface skin `Mesh` with named regions `mSourceRegion` and `mTargetRegion` (the remaining faces forming the structured linking…
-  - **16.3.1 Topological wall-layer walker and loop correspondence.** Trace the L quad rings from `source` boundary loops (outer + inner holes for multiply connected cross-sections) to `target` boundary loops using `EdgeUseTable` (`detail/edge_use_table.hpp`), refusing non-sweepable side walls with a clear diagnostic naming the offending non-quad or irregular wall vertex.
-  - **16.3.2 Multiply connected harmonic/TFI layer solver and volume assembly.** Solve the 2-D harmonic coordinates of `source` interior vertices on [0, 1]² (with inner holes mapped by harmonic boundary values), evaluate interior layer positions by 3-D transfinite blending between `source`, `target`, and the L wall rings, assemble `hexahedron` (from `quad`) and `wedge` (from `triangle`) blocks preserving outer surface regions as `RegionKind::Side`, and run `untangle` if any cell has scaled Jacobian ≤ 0.
-- **Done when.** A curved, tapered, twisted structural C-channel with two bolt holes (`quad`+`triangle` source cap, curved non-parallel target cap, L = 12 quad wall layers) meshes into conformal… ([Details →](./roadmap_details/16_curved_hex_swept.md#sweep-hex))
-
-### 16.4 Quad and hex topological cleanup and boundary sheet pillowing (`clean_quads`, `pillow_hex`) **M** {#quad-cleanup-pillowing}
-
-- **State today.** `octree_mesh` (`src/cpp/src/operations/octree_mesh_hex.cpp`) has an internal dual-hex buffer layer specialized to octree grids, and `detail/quad_layout.hpp` is `fit_cad`'s private patch-network builder.
-- **Steps.**
-  - **16.4.1 `clean_quads`.** Iterative deterministic local moves on `quad` blocks (keeping `feature_edges` creases and region boundaries locked): doublet collapse (two quads sharing…
-  - **16.4.2 `pillow_hex`.** Given a `hexahedron` mesh and a target `Cell` region (default: all hexes) or boundary `Side` region, shrink the selected hex set topological boundary…
-- **Done when.** Running `pillow_hex` on a raw voxelized/castellated hex cylinder (`octree_mesh_castellated`) eliminates 100% of multi-boundary-face corner hexes and raises the minimum hex scaled Jacobian… ([Details →](./roadmap_details/16_curved_hex_swept.md#quad-cleanup-pillowing))
-
----
-
 ## 17. Intrinsic geometry, surface reconstruction, and deformation {#intrinsic-reconstruction-deformation}
 
 Full context, code anchors, and probes: [17_intrinsic_reconstruction_deformation.md](./roadmap_details/17_intrinsic_reconstruction_deformation.md).
@@ -898,10 +856,9 @@ Open work only; what shipped is in `CHANGELOG.md`.
 7. **Bindings, physics-ML, and front ends** — Zero-copy Arrow C Data Interface (4.20) first, because it serves Python, C, C++, R, Julia and Rust at once and feeds the native multi-scale physics-ML graph builder (4.21); then interop phase 2 (4.3), solver adapters (4.16), the Jupyter widget (4.12), out-of-core 3D Tiles viewer LOD streaming (4.22, paired with 2.3.9.8), IDE pipeline schema registration (4.25), and the PyVista round-trip matrix (4.24).
 8. **The chatbot (4.4) and the embeddable MCP server (4.9)** — the schema generator (4.4.2) first, since both need it; then 4.9's design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
 9. **SonarCloud findings ([§7](#sonarcloud-findings)) and reader limits ([§12](#provenance-remote))** — confirm the 45 fixes and the coverage path on the next `master` scan (7.1, 7.2), make the quality and duplication gates required (7.4), add the viewer's embedded-page rebuild check (7.3), and complete the per-reader resource-limit table and decompression-ratio guards (12.4); the checksummed remote read cache (12.5) after them.
-10. **Curved, hex-dominant, and swept mesh processing ([§16](#curved-hex-swept))** — 3-D rail sweeping with parallel-transport frames and multi-section lofting (16.2) and quad cleanup / hex sheet pillowing (16.4) need no ABI design pass beyond Checklist O; `untangle_curved` over Bernstein–Bézier Jacobian bounds (16.1, unblocking curved `mesh_cad_surface` elements and curved `boundary_layer`) and topological `sweep_hex` / Cooper submapping (16.3) start with their design passes.
-11. **Intrinsic geometry, reconstruction, and deformation ([§17](#intrinsic-reconstruction-deformation))** — `deform_arap` and `deform_cage` reusing `CsrLdlt` (17.3) first, then SLIM flip-free UV parameterization with parallel chart solves (17.4), and adaptive-octree Screened Poisson + interpolatory Ball-Pivoting surface reconstruction (17.2).
-12. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
-13. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
+10. **Intrinsic geometry, reconstruction, and deformation ([§17](#intrinsic-reconstruction-deformation))** — `deform_arap` and `deform_cage` reusing `CsrLdlt` (17.3) first, then SLIM flip-free UV parameterization with parallel chart solves (17.4), and adaptive-octree Screened Poisson + interpolatory Ball-Pivoting surface reconstruction (17.2).
+11. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
+12. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
 
 ### Dependency overview
 
@@ -915,8 +872,6 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 4.20 Arrow C Data Interface ──► 4.21 native multiscale ML graph builder     2.3.9.8 glTF wheels ──► 4.22 viewer 3D Tiles LOD
 4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.9 native server in WASM ──► a Cloudflare Worker (4.18.7)
 4.3 DOLFINx ──► 4.16 solver adapters
-16.3 sweep_hex ──► 16.4 pillow_hex boundary sheets
-16.1 untangle_curved ──► curved mesh_cad_surface & curved boundary_layer
 13.6.2 frame stability and versions ──► 13.4's frame tests, 13.5     13.2 payload ──► 13.3.1 to_manim ──► 13.3.2 helpers ──► 13.4 ──► 13.5.1 pilot ──► 13.5.2 to 13.5.12     13.6.4 measurements ──► 13.2.5 max_faces, 13.3.6
 14.1 decisions ──► everything in §14     14.2.1 claims ──► 14.4 experiments ──► 14.5 figures and numbers ──► 14.7
 4.1.8 container image ──► 14.4.5 (the reviewer's container)
@@ -934,7 +889,6 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
 | Large data and physics-ML | 2.3.7.5, 4.20, 4.21, 4.22, 12.4, 12.5 | Arrow C Data zero-copy verified; `multiscale_graph` feeds PyG/DLPack zero-copy; all readers pass decompression-bomb caps |
-| Curved, hex and swept meshes | 16.1 to 16.4 | `untangle_curved` eliminates inverted curved elements on the CAD corpus (`order=2`); `sweep_path`, `loft`, `sweep_hex` and `pillow_hex` produce positive-Jacobian volume blocks |
 | Intrinsic geometry and deformation | 17.2 to 17.4 | Screened Poisson, BPA, `deform_arap`/`deform_cage` and SLIM UV parameterization pass parity and injectivity gates. |
 | Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |
 | Reach and outreach | 4.1, 4.16, 4.24, 4.25, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |

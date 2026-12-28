@@ -170,6 +170,11 @@
 #include "meshioplusplus/operations/tensor_invariants.hpp"
 #include "meshioplusplus/operations/tessellate.hpp"
 #include "meshioplusplus/operations/untangle.hpp"
+#include "meshioplusplus/operations/untangle_curved.hpp"
+#include "meshioplusplus/operations/clean_quads.hpp"
+#include "meshioplusplus/operations/pillow_hex.hpp"
+#include "meshioplusplus/operations/sweep_hex.hpp"
+#include "meshioplusplus/operations/sweep_path.hpp"
 #include "meshioplusplus/operations/fit_cad.hpp"
 #include "meshioplusplus/operations/fit_primitives.hpp"
 #include "meshioplusplus/operations/segment.hpp"
@@ -2881,6 +2886,123 @@ int main(int argc, char** argv) {
                 pD->U64(static_cast<std::uint64_t>(r.mNumInvertedAfter));
                 pD->U64(static_cast<std::uint64_t>(r.mMoves));
             }
+        });
+        // Curved cells, sweeps and clean-up (roadmap 16). The quadratic cube
+        // with every 25th inner point thrown 0.4 of a step along a diagonal.
+        const BenchLazyMesh curved_folds([&] {
+            return bench_ops_moved(quadratic, [&](std::size_t i, double* pP) {
+                if (i % 25 != 7)
+                    return;
+                for (int d = 0; d < 3; ++d)
+                    if (pP[d] <= 0.0 || pP[d] >= 1.0)
+                        return;
+                for (int d = 0; d < 3; ++d)
+                    pP[d] += (d == 1 ? -0.4 : 0.4) * h;
+            });
+        });
+        row("check_curved_jacobian", [&](MeshDigest* pD) {
+            auto r = mio::check_curved_jacobian(curved_folds);
+            of(pD, r.mMesh);
+            i64(pD, r.mNumInvalid);
+        });
+        row("untangle_curved", [&](MeshDigest* pD) {
+            auto r = mio::untangle_curved(curved_folds);
+            of(pD, r.mMesh);
+            i64(pD, r.mNumInvalidAfter);
+        });
+        // A square carried round a trefoil wide enough for it.
+        const auto side = static_cast<std::int64_t>(n);
+        row("sweep_path", [&](MeshDigest* pD) {
+            mio::SweepPathOptions o;
+            const std::size_t stations = 8 * n;
+            for (std::size_t i = 0; i < stations; ++i) {
+                const double t =
+                    2.0 * std::acos(-1.0) * static_cast<double>(i) / static_cast<double>(stations);
+                o.mRailPoints.push_back({4.0 * (std::sin(t) + 2.0 * std::sin(2.0 * t)),
+                                         4.0 * (std::cos(t) - 2.0 * std::cos(2.0 * t)),
+                                         -4.0 * std::sin(3.0 * t)});
+            }
+            o.mClosed = true;
+            auto r = mio::sweep_path(mio::rectangle({side, side}), o);
+            of(pD, r.mSweep.mMesh);
+            f64(pD, r.mHolonomyDeg);
+        });
+        row("loft", [&](MeshDigest* pD) {
+            std::vector<Mesh> sections;
+            for (int k = 0; k < 4; ++k)
+                sections.push_back(
+                    bench_ops_moved(mio::rectangle({side, side}), [&](std::size_t, double* pP) {
+                        const double scale = 1.0 + 0.3 * (k % 2);
+                        pP[0] = scale * pP[0] + 0.2 * k * k;
+                        pP[1] *= scale;
+                        pP[2] = k;
+                    }));
+            mio::LoftOptions o;
+            o.mSubdivisionsPerSpan = static_cast<std::int32_t>(n);
+            of(pD,
+               mio::loft({&sections[0], &sections[1], &sections[2], &sections[3]}, o).mSweep.mMesh);
+        });
+        // The skin of a block of hexahedra with its bottom and top named and
+        // the block bent.
+        const BenchLazyMesh caps([&] {
+            const Mesh skin = mio::extract_surface(mio::box({side, side, side}));
+            const double* p = skin.Points().As<double>();
+            const std::int64_t* c = skin.Cells(0).Conn().As<std::int64_t>();
+            std::array<std::vector<std::int64_t>, 2> ids;
+            for (std::size_t f = 0; f < skin.Cells(0).NumCells(); ++f)
+                for (std::size_t k = 0; k < 2; ++k) {
+                    bool all = true;
+                    for (std::size_t i = 0; i < 4; ++i)
+                        all = all && p[3 * c[4 * f + i] + 2] == static_cast<double>(k);
+                    if (all)
+                        ids[k].push_back(static_cast<std::int64_t>(f));
+                }
+            Mesh m = bench_ops_moved(skin, [](std::size_t, double* pP) {
+                const double z = pP[2];
+                pP[0] += z * z;
+                pP[2] = 3.0 * z + 0.3 * z * pP[0] * pP[1];
+            });
+            const std::array<const char*, 2> names{"source", "target"};
+            for (std::size_t k = 0; k < 2; ++k) {
+                NDArray e = NDArray::Uninit(DType::Int64, {ids[k].size()});
+                std::memcpy(e.Data(), ids[k].data(), e.Nbytes());
+                m.AddRegion({names[k], mio::RegionKind::Cell, std::move(e)});
+            }
+            return m;
+        });
+        row("sweep_hex", [&](MeshDigest* pD) { of(pD, mio::sweep_hex(caps).mMesh); });
+        // A square of quads, every 7th split into a doublet.
+        const BenchLazyMesh doublets([&] {
+            const Mesh grid = mio::rectangle({4 * side, 4 * side});
+            const double* p = grid.Points().As<double>();
+            std::vector<double> pts(p, p + 3 * grid.NumPoints());
+            const std::int64_t* c = grid.Cells(0).Conn().As<std::int64_t>();
+            std::vector<std::int64_t> conn;
+            for (std::size_t q = 0; q < grid.Cells(0).NumCells(); ++q) {
+                const std::int64_t* v = c + 4 * q;
+                if (q % 7 != 3) {
+                    conn.insert(conn.end(), v, v + 4);
+                    continue;
+                }
+                const auto m = static_cast<std::int64_t>(pts.size() / 3);
+                for (int d = 0; d < 3; ++d)
+                    pts.push_back(0.5 * (p[3 * v[0] + d] + p[3 * v[2] + d]));
+                conn.insert(conn.end(), {v[0], v[1], v[2], m, v[0], m, v[2], v[3]});
+            }
+            return bench_ops_flat_mesh(pts, "quad", conn, 4);
+        });
+        row("clean_quads", [&](MeshDigest* pD) {
+            auto r = mio::clean_quads(doublets);
+            of(pD, r.mMesh);
+            i64(pD, r.mNumDoublets);
+        });
+        row("pillow_hex",
+            [&](MeshDigest* pD) { of(pD, mio::pillow_hex(mio::box({side, side, side})).mMesh); });
+        // Quadratic layers from the quadratic cube's skin.
+        row("boundary_layer_curved", [&](MeshDigest* pD) {
+            mio::BoundaryLayerOptions o;
+            o.mFirstHeight = 0.05 * h;
+            of(pD, mio::boundary_layer(mio::extract_surface(quadratic), o).mMesh);
         });
         row("check_tetrahedra", [&](MeshDigest* pD) {
             auto r = mio::check_tetrahedra(tangled);

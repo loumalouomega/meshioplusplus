@@ -316,6 +316,20 @@ The operations of [metric from an error](/error_metric), [vortex criteria](/vort
 - `mio_mortar_interface(slave, master, slave_region = "", master_region = "", basis = "dual", max_gap = 0, normal_angle = 45, order = 0, return_quadrature = FALSE)` — mortar matrices between two non-matching surfaces: a list of `p`, `d`, `m`, `quadrature` and the report.
 - `mio_dec_operators(mesh, star = "cotan", positive = FALSE)` — a list of `dim`, `edges` and `faces` (one row each, **1-based**), `d0`, `d1`, `d2` as `mio_mesh_operator` returns its matrices, `star0` to `star3`, `num_clamped` and `num_degenerate`.
 
+## Curved cells, sweeps and clean-up
+
+The operations of [curved cells](/untangle_curved), [sweeps along a rail and lofts](/sweep_path), [swept hexahedra](/sweep_hex), [quad clean-up](/clean_quads) and [pillowing](/pillow_hex); each page has the options, the report and the arrays written.
+
+- `mio_check_curved_jacobian(mesh, attach = TRUE, tighten = FALSE, max_parts = 4096)` — prove that curved cells are valid everywhere: a list of `mesh` and the report.
+- `mio_untangle_curved(mesh, fix_boundary = TRUE, frozen = NULL, move_corners = TRUE, target = 0.1, max_iterations = 100, rings = 1)` — untangle curved cells until they are proved valid: a list of `mesh` and the report.
+- `mio_sweep_path(mesh, rail, smooth_rail = FALSE, subdivisions = 0, scale_start = 1, scale_end = 1, twist = 0, closed = FALSE, cap_ends = TRUE, up = c(0, 0, 0), in_place = FALSE, allow_folded = FALSE, record_layers = FALSE, max_cells = 20000000)` — sweep a surface or a curve along a curved rail: a list of `mesh` and the report.
+- `mio_loft(sections, subdivisions_per_span = 4, interpolation = "catmull-rom", closed = FALSE, cap_ends = TRUE, allow_folded = FALSE, record_layers = FALSE, max_cells = 20000000)` — join matching sections into a volume: a list of `mesh` and the report.
+- `mio_sweep_hex(mesh, source = "source", target = "target", wall = "", copy_target = FALSE, untangle = TRUE, record_layers = FALSE, max_cells = 20000000)` — fill a sweepable solid with hexahedra and wedges: a list of `mesh` and the report.
+- `mio_clean_quads(mesh, doublets = TRUE, flat_corners = TRUE, valence = TRUE, feature_angle = 30, flat_corner_angle = 165, min_quality = 0.2, max_iterations = 20)` — mend the connectivity of a quad surface: a list of `mesh` and the report.
+- `mio_pillow_hex(mesh, region = "", thickness = 0.3, iterations = 3, rings = 4, hold_interfaces = TRUE, record_layer = FALSE)` — insert a sheet of hexahedra under a skin: a list of `mesh` and the report.
+
+A rail is a mesh of lines or a `3 x n` matrix, one column per point, `sections` a list of meshes, and `frozen` one entry per point.
+
 ## v10.9.0 additions
 
 - `mio_hessian(mesh, array, method = "green-gauss", location = "cell", output = "", overwrite = FALSE)` — the Hessian (second derivative) of a **scalar point-data** field, `mio_gradient()`'s companion one order further. A composition of TWO `mio_gradient()` calls, not a new numerical kernel: the field is differentiated once (point location), then that `(n, 3)` gradient is differentiated again with the default `"gradient"` operator, producing `(n, 9)` — the flattened row-major 3x3 Hessian, `H[i,j]` at index `i*3+j`. `method` is forwarded to BOTH internal passes. Returns a list of `mesh`, `num_skipped` and `num_fallback`. See [`doc/hessian.md`](hessian.md).

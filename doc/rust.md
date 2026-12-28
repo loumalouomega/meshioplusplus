@@ -114,3 +114,17 @@ cargo run --manifest-path bindings/rust/Cargo.toml --example basic
 The operations of [metric from an error](/error_metric), [vortex criteria](/vortex_criteria), [vector field topology](/vector_field_topology), [exterior calculus](/dec_operators), [mortar interfaces](/mortar_interface) and [modal decomposition](/modal_decomposition); each page has the options, the report and the arrays written. `estimate_error` takes the method `spr` ([patch recovery](/error#patch-recovery-spr)).
 
 Options are structs with a `Default`: `ops::vortex_criteria(&mesh, &ops::VortexCriteriaOptions { velocity: "U", ..Default::default() })?` returns the mesh and the report. `ops::error_metric`, `ops::vector_field_topology`, `ops::helmholtz_hodge`, `ops::mortar_interface` follow it, `Sequence::pod` and `Sequence::dmd` take `SequencePodOptions` and `SequenceDmdOptions`, and `ops::dec_operators(&mesh, "cotan", false)?` returns `DecOperators` (`edges`, `faces`, `derivatives`, `stars`).
+
+## Curved cells, sweeps and clean-up
+
+The operations of [curved cells](/untangle_curved), [sweeps along a rail and lofts](/sweep_path), [swept hexahedra](/sweep_hex), [quad clean-up](/clean_quads) and [pillowing](/pillow_hex); each page has the options, the report and the arrays written.
+
+Options are structs with a `Default`, and each call returns the mesh, the report and the warnings:
+
+```rust
+let (solid, report, warnings) = ops::sweep_hex(&skin, &ops::SweepHexOptions { record_layers: true, ..Default::default() })?;
+let (pipe, _, _) = ops::sweep_path(&profile, &ops::SweepPathOptions { rail: Some(&rail), closed: true, ..Default::default() })?;
+let (duct, _, _) = ops::loft(&[&a, &b], &ops::LoftOptions::default())?;
+```
+
+`ops::check_curved_jacobian`, `ops::untangle_curved` (`frozen: &[bool]`, one entry per point), `ops::clean_quads` and `ops::pillow_hex` follow the first. A rail that is not a mesh goes in `rail_points`, three numbers a point.

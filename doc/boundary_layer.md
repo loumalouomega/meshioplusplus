@@ -20,6 +20,16 @@ print(report["num_wedges"], report["min_scaled_jacobian"], report["num_shrunk"])
 4. **Fronts.** Once every cell is valid, each cell is tested against the surface's faces and the last layer's (`front_check`, on by default), the advancing-layer front test of Pirzadeh (1996) done in volume: a face that crosses one of the cell's faces, by the exact triangle–triangle kernel of `detail/tri_tri` (Shewchuk's `orient3d` and `orient2d` decide every case, in the spirit of Guigue and Devillers 2003), or lies inside the cell, meets it, over a bounding-volume hierarchy. A face whose column shares a surface point with the cell is its neighbour and is not tested. The points of a cell that meets a face, and of a last-layer face it meets, give way as a folding cell's do, and the layers are judged again. A ray misses what lies between its point's neighbours; the front test does not: under a lid of a third of its width hung 0.5 above it, a plate's corners' rays miss the lid and its layers would reach 1.0, through the lid; with the test they stop at 0.25. On the cube and the sphere it finds nothing, so the meshes are the test-off ones byte for byte.
 5. **Smoothed normals.** `normal_smooth_iterations` Laplacian passes (Jacobi, so the order does not matter) move each direction toward its neighbours' mean, a move kept only while every face around the point still sees it at more than half the least cosine its most normal normal had; the stretch then follows the new least cosine. Off by default.
 
+## Curved surfaces
+
+A surface of `triangle6`, `quad8` or `quad9` faces grows quadratic layers: `wedge15` and `hexahedron20` cells, or `wedge18` and `hexahedron27` beside `quad9`. The layers grow from the corners as they do from a linear surface. Then each copy of a surface edge takes its middle node where the surface's own lies, moved with the edge's ends, so every layer has the shape of the wall; the edges along the growth stay straight, and the wall's nodes are the surface's. The cells are checked by [`check_curved_jacobian`](./untangle_curved.md) over their whole volume, and where one is folded the middle nodes off the wall and off the surface's open edges are moved by `untangle_curved`. All faces must be linear or all quadratic, and `quad8` and `quad9` do not mix. `min_scaled_jacobian` then also covers the curved cells' proved bound.
+
+```python
+skin = mp.mesh_cad_surface(model, 0.5, order=2, untangle=True)
+layers = mp.boundary_layer(skin, 0.01, num_layers=6)
+print(mp.check_curved_jacobian(layers, return_report=True)[1]["num_invalid"])  # 0
+```
+
 ## Output
 
 The cells come first (`wedge`, `hexahedron`, `pyramid`, `tetra`, the blocks that are not empty), then the surface (the *wall*) and the last layer (the *cap*) as `triangle` and `quad` faces, split like their columns. The faces of the wall and the cap are oriented with their normals along the growth. The cell data `boundary_layer:layer` holds each cell's layer (1 to `num_layers`), 0 for the wall and `num_layers + 1` for the cap, and the Cell regions `boundary_layer:cells`, `boundary_layer:wall` and `boundary_layer:cap` name them. Every cell data array of the surface's faces (`cad:face` among them) is carried to the cells and faces grown from them, its point data to every copy of a point, a Cell region of the surface to everything grown from its faces and a Point region to every copy of its points; side regions are dropped with a warning.
@@ -66,7 +76,7 @@ The report has `num_cells`, `num_wedges`, `num_hexahedra`, `num_pyramids`, `num_
 
 - Layers give way where they would collide (the ray, then the front test), by halving or by dropping layers, not by bending around what they meet.
 - The inside test of the front check takes each valid cell as convex, which a prism whose side faces twist is only nearly; a face that touches a cell is counted as meeting it.
-- Linear cells only, by decision: a curved surface is linearized first. Layers of curved cells (`wedge15`, `hexahedron20`) need their validity proved, by a Bézier bound on a prism's or a hexahedron's Jacobian that the core does not have ([decisions](/roadmap#non-goals-and-decisions-taken)).
+- Quadratic layers around a wall bent more sharply than its layers can follow are written with a warning when `untangle_curved` cannot prove them valid; a finer surface or thinner layers mend that. Quadratic pyramids, where a point's layers collapsed, are not checked.
 
 ## References
 

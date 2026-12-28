@@ -167,6 +167,13 @@ Every verb that prints a report takes `--json`: `info` (with or without `--fast`
 | `dmd` | `output`, `num_steps`, `rank`, `num_modes`, `num_reads`, `time_step`, `residual` |
 | `mortar-interface` | `output`, `num_slave_facets`, `num_master_facets`, `num_pairs`, `num_quadrature`, `num_partial`, `num_uncovered`, `num_lumped`, `slave_area`, `master_area`, `overlap_area`, `gap`, `max_gap` |
 | `dec-operators` | `output`, `dim`, `num_edges`, `num_faces`, `num_clamped`, `num_degenerate` |
+| `check-curved-jacobian` | `output`, `num_checked`, `num_valid`, `num_invalid`, `num_undecided`, `num_skipped`, `worst_cell`, `min_bound`, `min_sampled`, `min_scaled`, `warnings` |
+| `untangle-curved` | `output`, `num_checked`, `num_skipped`, `num_invalid_before`, `num_invalid_after`, `num_moved`, `iterations`, `min_scaled_before`, `min_scaled_after`, `max_displacement`, `warnings` |
+| `sweep-path` | `output`, `num_layers`, `num_cells`, `num_hexahedra`, `num_wedges`, `num_quads`, `num_cap_triangles`, `num_flipped`, `num_folded`, `length`, `holonomy`, `min_scaled_jacobian`, `warnings` |
+| `loft` | `output`, `num_layers`, `num_cells`, `num_hexahedra`, `num_wedges`, `num_quads`, `num_cap_triangles`, `num_flipped`, `num_folded`, `length`, `min_scaled_jacobian`, `warnings` |
+| `sweep-hex` | `output`, `num_layers`, `num_loops`, `num_hexahedra`, `num_wedges`, `num_new_points`, `num_inverted_placed`, `num_inverted`, `min_scaled_jacobian`, `target_copied`, `warnings` |
+| `clean-quads` | `output`, `num_doublets`, `num_flat_corners`, `num_collapsed`, `num_opened`, `num_swapped`, `num_doublets_left`, `num_irregular_before`, `num_irregular_after`, `defect_before`, `defect_after`, `iterations`, `min_quality_before`, `min_quality_after`, `warnings` |
+| `pillow-hex` | `output`, `num_pillows`, `num_new_points`, `num_added`, `num_multi_face_before`, `num_multi_face_after`, `min_scaled_jacobian_before`, `min_scaled_jacobian_after`, `warnings` |
 | `parameterize` | `output`, `num_charts`, `num_flipped`, `stretch`, `packing_efficiency`, `num_seam_points` |
 | `eigenmodes` | `output`, `eigenvalues`, `iterations`, `max_residual`, `converged`, `num_degenerate` |
 | `morph` | `output`, `num_constrained`, `num_free`, `num_inverted`, `iterations`, `max_displacement`, `converged` |
@@ -3984,6 +3991,176 @@ meshioplusplus mirror INFILE OUTFILE [options]
 meshioplusplus extrude profile.vtu slab.vtu --direction=0,0,-0.5 --num-layers 6 --ratio 1.2
 meshioplusplus revolve section.vtu body.vtu --angle 90 --num-layers 8
 meshioplusplus mirror half.vtu whole.vtu --normal=1,0,0 --keep-original
+```
+
+## `check-curved-jacobian`
+
+Bound the Jacobian determinant of every cell of orders 1 to 4 by its Bernstein coefficients, splitting the cell until its sign is proved, and attach the cell data `curved:bound`, `curved:sampled`, `curved:scaled` and `curved:status` (see [curved cells](/untangle_curved)). Both CLIs.
+
+```
+meshioplusplus check-curved-jacobian INFILE OUTFILE [options]
+```
+
+| Option | Description |
+|--------|-------------|
+| `--no-attach` | do not attach the four `curved:*` arrays |
+| `--tighten` | close the gap between the two bounds of valid cells to a hundredth, instead of stopping at the proof |
+| `--max-parts N` | parts a cell may be split into before it is left undecided (4096) |
+| `--json` / `-q/--quiet` | the report as JSON / no summary |
+| `-i/--input-format` / `-o/--output-format` | force the input / output format |
+
+```sh
+meshioplusplus check-curved-jacobian part_p2.vtu checked.vtu --tighten --json
+```
+
+## `untangle-curved`
+
+Move the nodes on the edges and faces and inside curved cells, then the inner corners, by a moving log barrier until every cell's Jacobian determinant is proved positive (see [curved cells](/untangle_curved)). Both CLIs.
+
+```
+meshioplusplus untangle-curved INFILE OUTFILE [options]
+```
+
+| Option | Description |
+|--------|-------------|
+| `--no-fix-boundary` | move the points on the mesh's boundary too |
+| `--frozen NAME` | point data whose nonzero entries keep their point |
+| `--no-move-corners` | never move a corner |
+| `--target X` | the least Bernstein coefficient to reach, as a part of the straight cell's determinant; in [0, 1) (0.1) |
+| `--max-iterations N` | sweeps at most for each of the two rounds (100) |
+| `--rings N` | rings of cells around one short of the target whose nodes move (1) |
+| `--json` / `-q/--quiet` | the report as JSON / no summary |
+| `-i/--input-format` / `-o/--output-format` | force the input / output format |
+
+```sh
+meshioplusplus untangle-curved part_p2.vtu valid.vtu --target 0.2
+```
+
+## `sweep-path`
+
+Carry a profile of triangles and quads (or of lines) along a rail in frames that do not twist, into wedges and hexahedra (or quads) (see [sweeping along a rail](/sweep_path)). Both CLIs.
+
+```
+meshioplusplus sweep-path INFILE OUTFILE [options]
+```
+
+| Option | Description |
+|--------|-------------|
+| `--rail FILE` | a mesh with one chain of lines (this or `--points`) |
+| `--points "x,y,z;..."` | the rail's points (use the `=` form when the first is negative) |
+| `--smooth-rail` | run the cubic spline through the rail's points instead of the polyline |
+| `--subdivisions N` | levels added inside every rail segment (0) |
+| `--scale-start X` | the profile's scale at the rail's start (1) |
+| `--scale-end X` | the profile's scale at the rail's end (1) |
+| `--twist X` | the profile's turn about the rail from start to end, in degrees (0) |
+| `--closed` | join the rail's end to its start |
+| `--no-cap-ends` | leave the ends of a swept closed loop of lines open |
+| `--up=x,y,z` | the direction the profile's x axis starts out nearest to; zero picks an axis (0,0,0) |
+| `--in-place` | the profile already stands at the rail's first point |
+| `--allow-folded` | return folded cells, counted, instead of refusing them |
+| `--record-layers` | attach `sweep_path:layer` cell data |
+| `--max-cells N` | refuse more profile cells times layers; 0 or less has no limit (20000000) |
+| `--json` / `-q/--quiet` | the report as JSON / no summary |
+| `-i/--input-format` / `-o/--output-format` | force the input / output format |
+
+```sh
+meshioplusplus sweep-path profile.vtu pipe.vtu --rail axis.vtk --smooth-rail
+meshioplusplus sweep-path profile.vtu bend.vtu --points '0,0,0;0,0,1;0,1,2' --subdivisions 4
+```
+
+## `loft`
+
+Join two or more sections of the same connectivity, node by node, into wedges and hexahedra (or quads from curves) (see [sweeping along a rail](/sweep_path)). Both CLIs.
+
+```
+meshioplusplus loft IN1 IN2 [IN3 ...] OUTFILE [options]
+```
+
+| Option | Description |
+|--------|-------------|
+| `--subdivisions-per-span N` | layers between two consecutive sections (4) |
+| `--interpolation NAME` | the curve through each node's places: "linear", "catmull-rom" or "bspline" (catmull-rom) |
+| `--closed` | join the last section to the first |
+| `--no-cap-ends` | leave the ends of a swept closed loop of lines open |
+| `--allow-folded` | return folded cells, counted, instead of refusing them |
+| `--record-layers` | attach `loft:layer` cell data |
+| `--max-cells N` | refuse more section cells times layers; 0 or less has no limit (20000000) |
+| `--json` / `-q/--quiet` | the report as JSON / no summary |
+| `-i/--input-format` / `-o/--output-format` | force the input / output format |
+
+```sh
+meshioplusplus loft root.vtu mid.vtu tip.vtu blade.vtu --subdivisions-per-span 8
+```
+
+## `sweep-hex`
+
+Sweep the cells of the source cap to the target cap inside a skin whose wall is layers of quads (see [swept hexahedra](/sweep_hex)). Both CLIs.
+
+```
+meshioplusplus sweep-hex INFILE OUTFILE [options]
+```
+
+| Option | Description |
+|--------|-------------|
+| `--source NAME` | the cell region of the source cap (source) |
+| `--target NAME` | the cell region of the target cap; empty when the target is open (target) |
+| `--wall NAME` | the cell region of the wall; empty takes every other surface cell (none) |
+| `--copy-target` | put the source's cells on the target even where its own match |
+| `--no-untangle` | leave the inner points where they were placed |
+| `--record-layers` | attach `sweep_hex:layer` cell data |
+| `--max-cells N` | refuse more cells than this; 0 or less has no limit (20000000) |
+| `--json` / `-q/--quiet` | the report as JSON / no summary |
+| `-i/--input-format` / `-o/--output-format` | force the input / output format |
+
+```sh
+meshioplusplus sweep-hex skin.inp solid.vtu --source inlet --target outlet
+```
+
+## `clean-quads`
+
+Remove doublets and flat boundary corners and lower the irregular points of a quad surface by local moves, with creases, borders and regions held (see [quad clean-up](/clean_quads)). Both CLIs.
+
+```
+meshioplusplus clean-quads INFILE OUTFILE [options]
+```
+
+| Option | Description |
+|--------|-------------|
+| `--no-doublets` | keep doublets |
+| `--no-flat-corners` | keep quads with a flat boundary corner |
+| `--no-valence` | no collapse, opening or swap |
+| `--feature-angle X` | the dihedral angle, in degrees, above which an edge is a crease (30) |
+| `--flat-corner-angle X` | a boundary corner of at least this many degrees is flat (165) |
+| `--min-quality X` | the least corner scaled Jacobian a move may leave, or the worst there before; in [0, 1) (0.2) |
+| `--max-iterations N` | passes at most (20) |
+| `--json` / `-q/--quiet` | the report as JSON / no summary |
+| `-i/--input-format` / `-o/--output-format` | force the input / output format |
+
+```sh
+meshioplusplus clean-quads quads.vtu cleaned.vtu --feature-angle 40
+```
+
+## `pillow-hex`
+
+Double the points of the skin of a set of hexahedra, shrink the set away from it and fill the gap with one hexahedron per face, then optimise around the sheet (see [pillowing](/pillow_hex)). Both CLIs.
+
+```
+meshioplusplus pillow-hex INFILE OUTFILE [options]
+```
+
+| Option | Description |
+|--------|-------------|
+| `--region NAME` | a cell or side region to pillow; empty for the whole skin (none) |
+| `--thickness X` | the sheet's thickness over the shortest edge at a point; in (0, 0.5) (0.3) |
+| `--iterations N` | rounds of optimisation; 0 leaves the points where they were put (3) |
+| `--rings N` | edges from the sheet the optimisation reaches (4) |
+| `--no-hold-interfaces` | move the points between cell regions and blocks too |
+| `--record-layer` | attach `pillow:layer` cell data |
+| `--json` / `-q/--quiet` | the report as JSON / no summary |
+| `-i/--input-format` / `-o/--output-format` | force the input / output format |
+
+```sh
+meshioplusplus pillow-hex hexes.vtu mended.vtu --region wall
 ```
 
 ## `remesh-quads`

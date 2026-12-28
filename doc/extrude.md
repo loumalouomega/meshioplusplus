@@ -73,6 +73,7 @@ The report has `num_cells`, `num_hexahedra`, `num_wedges`, `num_pyramids`, `num_
 
 ## Limitations
 
+- The sweep is straight or about one axis; [`sweep_path`](./sweep_path.md) follows a curved rail, [`loft`](./sweep_path.md#loft) joins sections, and [`sweep_hex`](./sweep_hex.md) fills the skin between two caps.
 - Linear profiles only: a quadratic profile is linearized first, and the swept cells are linear (`wedge15` and `hexahedron20` sweeps would need the curved validity bound [`boundary_layer`](./boundary_layer.md#limitations) also lacks).
 - `revolve` places the levels' points on circles, but the cells between them are straight-sided: a coarse turn is a polygonal solid, not a curved one.
 - A curve's side cannot be told apart in a profile on both sides of the axis, so only a face profile is refused for a turn of more than 180 degrees through itself.

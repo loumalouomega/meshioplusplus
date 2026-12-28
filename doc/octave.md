@@ -238,3 +238,19 @@ Options are name and value pairs, and each call returns a struct.
 - `mio.sequence_dmd(seq, field)` — dynamic mode decomposition of a sequence.
 - `mio.mortar_interface(slave, master)` — mortar matrices between two non-matching surfaces.
 - `mio.dec_operators(mesh)` — the exterior derivatives and Hodge stars, `edges` and `faces` 1-based.
+
+## Curved cells, sweeps and clean-up
+
+The operations of [curved cells](/untangle_curved), [sweeps along a rail and lofts](/sweep_path), [swept hexahedra](/sweep_hex), [quad clean-up](/clean_quads) and [pillowing](/pillow_hex); each page has the options, the report and the arrays written.
+
+Options are name and value pairs, and each call returns a struct of `mesh` and the report.
+
+- `mio.check_curved_jacobian(mesh)` — prove that curved cells are valid everywhere.
+- `mio.untangle_curved(mesh)` — untangle curved cells until they are proved valid.
+- `mio.sweep_path(mesh, rail)` — sweep a surface or a curve along a curved rail.
+- `mio.loft(sections)` — join matching sections into a volume.
+- `mio.sweep_hex(mesh)` — fill a sweepable solid with hexahedra and wedges.
+- `mio.clean_quads(mesh)` — mend the connectivity of a quad surface.
+- `mio.pillow_hex(mesh)` — insert a sheet of hexahedra under a skin.
+
+A rail is a mesh of lines or a matrix with one row per point, `sections` a cell array of meshes, and `frozen` one entry per point.

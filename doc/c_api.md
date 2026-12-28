@@ -330,3 +330,21 @@ Each is `mio_mesh* mio_<op>(mesh, const mio_<op>_opts*, mio_<op>_report*)` with 
 | `mio_mortar_interface` | 104, 144 |
 
 `mio_sequence_pod` and `mio_sequence_dmd` take a `mio_sequence*`. `mio_mortar_interface(slave, master, opts, &d, &m, &p, &quadrature, &report)` returns a status and three `mio_sparse_operator*` to free. `mio_dec_operators(mesh, opts)` (`mio_dec_operators_opts`, 64 bytes) returns a `mio_dec*`: `mio_dec_edges`, `mio_dec_faces` and `mio_dec_star` borrow from it, `mio_dec_derivative` returns a `mio_sparse_operator*` of its own, and `mio_dec_free` ends it.
+
+## Curved cells, sweeps and clean-up
+
+The operations of [curved cells](/untangle_curved), [sweeps along a rail and lofts](/sweep_path), [swept hexahedra](/sweep_hex), [quad clean-up](/clean_quads) and [pillowing](/pillow_hex); each page has the options, the report and the arrays written.
+
+Each is `mio_mesh* mio_<op>(mesh, const mio_<op>_opts*, mio_<op>_report*)` with a `mio_<op>_opts_init`; strings and lists are borrowed for the call, and `reserved` must stay zero. `mio_sweep_path` takes the rail, a mesh of lines, after the profile (or null, with `rail_points` in the options), and `mio_loft(sections, num_sections, opts, report)` an array of meshes. The report counts the warnings of the call and `mio_<op>_warnings` reads them, one per line.
+
+| Function | Options, report (bytes) |
+| --- | --- |
+| `mio_check_curved_jacobian` | 48, 112 |
+| `mio_untangle_curved` | 80, 112 |
+| `mio_sweep_path` | 136, 128 |
+| `mio_loft` | 72, 120 |
+| `mio_sweep_hex` | 80, 112 |
+| `mio_clean_quads` | 80, 144 |
+| `mio_pillow_hex` | 72, 96 |
+
+`mio_untangle_curved_opts.frozen` is an array of one byte per point (`num_frozen` of them), nonzero to keep it.

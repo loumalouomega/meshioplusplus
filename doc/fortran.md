@@ -289,3 +289,19 @@ The operations of [metric from an error](/error_metric), [vortex criteria](/vort
 | `dec = mio_dec_operators(m [, star, positive, stat, errmsg])` | Exterior derivatives and Hodge stars |
 
 The options are optional arguments named as on the pages, and the reports are `type(mio_<op>_report)`. The matrices are `type(mio_csr)` with 1-based `indptr` and `indices`; `type(mio_dec)` holds `dim`, `edges(2, :)`, `faces(3, :)` (1-based), `d0`, `d1`, `d2` and `star0` to `star3`.
+
+## Curved cells, sweeps and clean-up
+
+The operations of [curved cells](/untangle_curved), [sweeps along a rail and lofts](/sweep_path), [swept hexahedra](/sweep_hex), [quad clean-up](/clean_quads) and [pillowing](/pillow_hex); each page has the options, the report and the arrays written.
+
+| Call | |
+| --- | --- |
+| `out = m%check_curved_jacobian([options, report, stat, errmsg])` | Prove that curved cells are valid everywhere |
+| `out = m%untangle_curved([options, report, stat, errmsg])` | Untangle curved cells until they are proved valid |
+| `out = m%sweep_path([rail, rail_points, options, report, stat, errmsg])` | Sweep a surface or a curve along a curved rail |
+| `out = mio_loft(sections [, options, report, stat, errmsg])` | Join matching sections into a volume |
+| `out = m%sweep_hex([options, report, stat, errmsg])` | Fill a sweepable solid with hexahedra and wedges |
+| `out = m%clean_quads([options, report, stat, errmsg])` | Mend the connectivity of a quad surface |
+| `out = m%pillow_hex([options, report, stat, errmsg])` | Insert a sheet of hexahedra under a skin |
+
+The options are optional arguments named as on the pages, and the reports are `type(mio_<op>_report)`. A rail is a mesh of lines or `rail_points(3, n)`; `frozen` is a logical array with one entry per point.

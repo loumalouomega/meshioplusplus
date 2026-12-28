@@ -649,7 +649,7 @@ WRITING = [
             f["grid"],
             out + ".vtu",
             "--points",
-            "0,0,0;0,0,1;0,1,2",
+            "0,0,0;0,0,4;0,2,8",
             "--subdivisions",
             "2",
             "--json",
@@ -669,26 +669,32 @@ WRITING = [
     ),
     (
         "clean_quads",
-        lambda f, out: [
-            "clean-quads", f["grid"], out + ".vtu", "--json"
-        ],
+        lambda f, out: ["clean-quads", f["grid"], out + ".vtu", "--json"],
     ),
     (
         "pillow_hex",
         lambda f, out: [
-            "pillow-hex", f["hexes"], out + ".vtu", "--iterations", "1", "--json"
+            "pillow-hex",
+            f["hexes"],
+            out + ".vtu",
+            "--iterations",
+            "1",
+            "--json",
         ],
     ),
     (
         "check_curved_jacobian",
-        lambda f, out: [
-            "check-curved-jacobian", f["tets"], out + ".vtu", "--json"
-        ],
+        lambda f, out: ["check-curved-jacobian", f["tets"], out + ".vtu", "--json"],
     ),
     (
         "untangle_curved",
         lambda f, out: [
-            "untangle-curved", f["tets"], out + ".vtu", "--rings", "2", "--json"
+            "untangle-curved",
+            f["tets"],
+            out + ".vtu",
+            "--rings",
+            "2",
+            "--json",
         ],
     ),
     (
