@@ -10577,7 +10577,9 @@ TEST(CApi, Tier9SurfaceQueryAndUnits) {
 TEST(CApi, BlockWriterWritesTheWholeMeshWritersFile) {
     const double xyz[15] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1};
     const int32_t conn[8] = {0, 1, 2, 3, 1, 2, 3, 4};
-    const float temperature[5] = {1, 2, 3, 4, 5};
+    // Float64 and int64 throughout: the other mesh backends widen what they store,
+    // and the two files can only match if both writers are given the same types.
+    const double temperature[5] = {1, 2, 3, 4, 5};
     const double flux[6] = {1, 2, 3, 4, 5, 6};
     const int64_t inlet[2] = {0, 4};
     const int64_t three[1] = {3}, one[1] = {1}, five[1] = {5}, two_three[2] = {2, 3};
@@ -10586,7 +10588,7 @@ TEST(CApi, BlockWriterWritesTheWholeMeshWritersFile) {
     mio_mesh* m = mio_mesh_create();
     ASSERT_EQ(mio_mesh_set_points(m, MIO_FLOAT64, 5, 3, xyz), MIO_OK);
     ASSERT_EQ(mio_mesh_add_cell_block(m, "tetra", 2, 4, MIO_INT32, conn), MIO_OK);
-    ASSERT_EQ(mio_mesh_add_point_data(m, "T", MIO_FLOAT32, 1, five, temperature), MIO_OK);
+    ASSERT_EQ(mio_mesh_add_point_data(m, "T", MIO_FLOAT64, 1, five, temperature), MIO_OK);
     ASSERT_EQ(mio_mesh_append_cell_data(m, "flux", MIO_FLOAT64, 2, two_three, flux), MIO_OK);
     ASSERT_EQ(mio_mesh_add_region(m, "inlet", MIO_REGION_POINT, 0, 7, inlet, 2), MIO_OK);
     ASSERT_EQ(mio_mesh_add_field_data(m, "when", MIO_FLOAT64, 1, one, &when), MIO_OK);
@@ -10604,7 +10606,7 @@ TEST(CApi, BlockWriterWritesTheWholeMeshWritersFile) {
         mio_block_writer* w = mio_block_writer_create(sliced.c_str(), nullptr, 5, 3, MIO_FLOAT64);
         EXPECT_EQ(mio_block_writer_write_points(w, 5, xyz), MIO_ERR_INVALID_ARG);
         EXPECT_EQ(mio_block_writer_add_cell_block(w, "tetra", 2, MIO_INT64), MIO_OK);
-        EXPECT_EQ(mio_block_writer_add_point_data(w, "T", MIO_FLOAT32, 0, nullptr), MIO_OK);
+        EXPECT_EQ(mio_block_writer_add_point_data(w, "T", MIO_FLOAT64, 0, nullptr), MIO_OK);
         EXPECT_EQ(mio_block_writer_add_cell_data(w, "flux", MIO_FLOAT64, 1, three), MIO_OK);
         EXPECT_EQ(mio_block_writer_add_region(w, "inlet", MIO_REGION_POINT, 0, 7, inlet, 2),
                   MIO_OK);
