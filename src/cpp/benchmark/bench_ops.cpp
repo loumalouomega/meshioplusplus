@@ -2888,10 +2888,10 @@ int main(int argc, char** argv) {
             }
         });
         // Curved cells, sweeps and clean-up (roadmap 16). The quadratic cube
-        // with every 25th inner point thrown 0.4 of a step along a diagonal.
+        // with every 200th inner point thrown 0.4 of a step along a diagonal.
         const BenchLazyMesh curved_folds([&] {
             return bench_ops_moved(quadratic, [&](std::size_t i, double* pP) {
-                if (i % 25 != 7)
+                if (i % 200 != 7)
                     return;
                 for (int d = 0; d < 3; ++d)
                     if (pP[d] <= 0.0 || pP[d] >= 1.0)
