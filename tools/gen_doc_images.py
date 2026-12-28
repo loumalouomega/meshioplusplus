@@ -416,6 +416,14 @@ NOTEBOOK_FIGURES = {
         "math_hodge_exact.png",
         "math_hodge_harmonic.png",
     ),
+    "107_curved_swept_meshes.ipynb": (
+        "curved_sweep_trefoil.png",
+        "curved_loft_duct.png",
+        "curved_sweep_hex_channel.png",
+        "curved_clean_quads_doublets.png",
+        "curved_pillow_hex_cylinder.png",
+        "curved_untangle_curved_bar.png",
+    ),
 }
 
 

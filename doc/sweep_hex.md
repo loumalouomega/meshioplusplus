@@ -19,6 +19,8 @@ print(report["num_layers"], report["min_scaled_jacobian"])
 
 The scheme is the Cooper one (T. D. Blacker, 5th International Meshing Roundtable, 1996; M. L. Staten, S. A. Canann and S. J. Owen, *Eng. Comput.* 15, 1999).
 
+![A channel with two holes filled with hexahedra from its skin, nine of twelve layers shown](/images/curved_sweep_hex_channel.png)
+
 ## Options
 
 | option | default | |

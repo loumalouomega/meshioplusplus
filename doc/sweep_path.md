@@ -38,6 +38,8 @@ The rail is an `n x 3` array of points, or a mesh with one chain of `line` cells
 | `record_layers` | `False` | attach `sweep_path:layer` cell data |
 | `max_cells` | `20000000` | refuse more profile cells times layers; 0 or less has no limit |
 
+![A pipe of wedges and hexahedra swept along a trefoil, coloured by layer](/images/curved_sweep_trefoil.png)
+
 ## `loft`
 
 Point `i` of every section is the same material point, and the cells must be the same. Each point runs along a curve through its places: straight lines (`linear`), a Catmull-Rom curve (`catmull-rom`, C1) or a cubic spline (`bspline`, C2). The curve's parameter is the sections' mean distance apart. Sections that are single closed loops of lines need only as many points: the start and the sense of each loop are turned to lie nearest the loop before it. Floating-point point data that every section has is interpolated along with the points; other data comes from the first section.
@@ -51,6 +53,8 @@ Point `i` of every section is the same material point, and the cells must be the
 | `allow_folded` | `False` | return folded cells, counted, instead of refusing them |
 | `record_layers` | `False` | attach `loft:layer` cell data |
 | `max_cells` | `20000000` | refuse more section cells times layers; 0 or less has no limit |
+
+![A loft through four sections, from a square to a circle along a bend](/images/curved_loft_duct.png)
 
 ## Output
 
