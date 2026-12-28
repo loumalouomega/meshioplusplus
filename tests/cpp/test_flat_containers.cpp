@@ -270,8 +270,9 @@ TEST(VisitLevels, AWavefrontGivesTheSerialSweep) {
             level[levels.mItems[i]] = l;
     for (const std::int64_t v : visits)
         for (const std::int64_t w : near[static_cast<std::size_t>(v)])
-            if (w != v)
+            if (w != v) {
                 EXPECT_NE(level[static_cast<std::size_t>(v)], level[static_cast<std::size_t>(w)]);
+            }
     const auto none = d::visit_levels(
         n, std::vector<std::int64_t>{}, [](std::int64_t V) { return V; }, [](std::size_t, auto) {});
     EXPECT_EQ(none.NumLevels(), 0U);

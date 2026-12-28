@@ -64436,9 +64436,9 @@ private:
     DType mDtype = DType::Float64;
     std::vector<hsize_t> mDims;
     std::size_t mRowBytes = 0;
-    hsize_t mChunkRows = 0;  ///< 0: not chunked
-    int mGzip = -1;
-    hsize_t mRow = 0;  ///< rows in the dataset
+    hsize_t mChunkRows = 0;           ///< 0: not chunked
+    [[maybe_unused]] int mGzip = -1;  ///< read only with parallel deflate
+    hsize_t mRow = 0;                 ///< rows in the dataset
     std::vector<std::byte> mPending;
 };
 
@@ -115063,7 +115063,7 @@ std::vector<std::size_t> fm_block_offsets(std::size_t NumSlots, TIs&& rIs) {
         [&](std::size_t b) {
             for (std::size_t s = b * kFmSlotBlock, e = std::min(NumSlots, s + kFmSlotBlock); s < e;
                  ++s)
-                at[b] += rIs(s) ? 1 : 0;
+                at[b] += rIs(s) ? 1u : 0u;
         },
         1);
     std::size_t sum = 0;
@@ -119690,7 +119690,10 @@ void RowStream::Append(const void* pRows, std::size_t NumRows) {
     const std::size_t chunk = static_cast<std::size_t>(mChunkRows);
     if (!mPending.empty()) {
         const std::size_t take = std::min(NumRows, chunk - mPending.size() / mRowBytes);
-        mPending.insert(mPending.end(), src, src + take * mRowBytes);
+        // resize + memcpy: GCC 13 at -O3 reports a false -Wstringop-overflow on insert.
+        const std::size_t have = mPending.size();
+        mPending.resize(have + take * mRowBytes);
+        std::memcpy(mPending.data() + have, src, take * mRowBytes);
         src += take * mRowBytes;
         NumRows -= take;
         if (mPending.size() < chunk * mRowBytes)
@@ -168221,7 +168224,8 @@ NDArray concat_cell_data(const Mesh& rMesh, const std::string& rName) {
     std::size_t off = 0;
     for (std::size_t b = 0; b < nblocks; ++b) {
         const NDArray& blk = rMesh.CellData(rName, b);
-        std::memcpy(out.Data() + off, blk.Data(), blk.Nbytes());
+        if (blk.Nbytes() != 0)  // an empty block holds no pointer
+            std::memcpy(out.Data() + off, blk.Data(), blk.Nbytes());
         off += blk.Nbytes();
     }
     return out;
@@ -168248,8 +168252,9 @@ std::vector<NDArray> split_raw_cell_data(const NDArray& rRaw,
             bshape[0] = bs;
         NDArray b = NDArray::Uninit(rRaw.Dtype(), bshape);  // filled by the memcpy below
         std::size_t elems = bs * ncols;
-        std::memcpy(b.Data(), rRaw.Data() + off * ncols * dtype_size(rRaw.Dtype()),
-                    elems * dtype_size(rRaw.Dtype()));
+        if (elems != 0)
+            std::memcpy(b.Data(), rRaw.Data() + off * ncols * dtype_size(rRaw.Dtype()),
+                        elems * dtype_size(rRaw.Dtype()));
         off += bs;
         blocks.push_back(std::move(b));
     }
@@ -191593,7 +191598,8 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
                                       : std::vector<std::size_t>{total});
             std::size_t off = 0;
             for (const auto& b : kv.second) {
-                std::memcpy(all.Data() + off, b.second.Data(), b.second.Nbytes());
+                if (b.second.Nbytes() != 0)
+                    std::memcpy(all.Data() + off, b.second.Data(), b.second.Nbytes());
                 off += b.second.Nbytes();
             }
             // split
@@ -191603,7 +191609,8 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             for (std::size_t s : sizes) {
                 NDArray blk(dt, ncomp > 1 ? std::vector<std::size_t>{s, ncomp}
                                           : std::vector<std::size_t>{s});
-                std::memcpy(blk.Data(), all.Data() + pos * row_bytes, s * row_bytes);
+                if (s * row_bytes != 0)
+                    std::memcpy(blk.Data(), all.Data() + pos * row_bytes, s * row_bytes);
                 pos += s;
                 out_blocks.push_back(std::move(blk));
             }
@@ -278978,7 +278985,9 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
                 run.mK = cols(cb.Conn());
                 run.mType = *vtk_type;
                 run.mOrder = detail::vtk_order_for_write(cb.Type());
-                run.mpConn = std::make_unique<detail::Int64View>(cb.Conn());
+                // A declared array (`BlockWriter`) has no values to read or convert.
+                if (!detail::is_declared_only(cb.Conn()))
+                    run.mpConn = std::make_unique<detail::Int64View>(cb.Conn());
                 cell_base += run.mNumCells;
                 conn_base += run.mNumCells * run.mK;
                 runs.push_back(std::move(run));
@@ -279409,7 +279418,10 @@ private:
             // Whole blocks go straight from the slice; what cuts one waits.
             if (!mPending.empty()) {
                 const std::size_t take = std::min(N, detail::kVtuBlockBytes - mPending.size());
-                mPending.insert(mPending.end(), pData, pData + take);
+                // resize + memcpy: GCC 13 at -O3 reports a false -Wstringop-overflow on insert.
+                const std::size_t have = mPending.size();
+                mPending.resize(have + take);
+                std::memcpy(mPending.data() + have, pData, take);
                 pData += take;
                 N -= take;
                 if (mPending.size() < detail::kVtuBlockBytes)
@@ -283793,7 +283805,7 @@ private:
     const detail::BlockShell& mrShell;
     XdmfPlanStore mStore;
     bool mHdf;
-    int mGzip;
+    [[maybe_unused]] int mGzip;  ///< read only when built with HDF5
     pugi::xml_document mDoc;
     std::size_t mItem = 0;                ///< the array being written, into the plan
     std::unique_ptr<std::ofstream> mBin;  ///< the open `.bin` file
@@ -322186,7 +322198,7 @@ void ra_collect_facets(const Mesh& rMesh, const std::vector<std::int64_t>& rMemb
         if (!cb.IsRagged() && (dim == 3 || dim == 2)) {
             std::size_t members = 0;
             for (std::size_t c = static_cast<std::size_t>(base), e = c + num_cells; c < e; ++c)
-                members += rMemberStart[c] != rMemberStart[c + 1] ? 1 : 0;
+                members += rMemberStart[c] != rMemberStart[c + 1] ? 1u : 0u;
             std::size_t facets = 0, nodes = 0;
             if (dim == 3)
                 for (const detail::CellFaceDef& r_def : detail::cell_faces(type)) {
@@ -368627,7 +368639,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
                         fill = detail::cdt2d_triangulate_polygon(loops, 0.0);
                     if (!loops.empty() && fill.mStatus == detail::Cdt2dStatus::Ok) {
                         for (const detail::Cdt2d::Tri& tri : fill.mTriangles) {
-                            std::vector<RndClipCorner> poly;
+                            poly.clear();
                             for (std::int64_t corner : tri) {
                                 const detail::Cdt2d::Vec2& uv =
                                     fill.mPoints[static_cast<std::size_t>(corner)];

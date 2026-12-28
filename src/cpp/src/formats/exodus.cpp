@@ -1274,7 +1274,8 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
                                       : std::vector<std::size_t>{total});
             std::size_t off = 0;
             for (const auto& b : kv.second) {
-                std::memcpy(all.Data() + off, b.second.Data(), b.second.Nbytes());
+                if (b.second.Nbytes() != 0)
+                    std::memcpy(all.Data() + off, b.second.Data(), b.second.Nbytes());
                 off += b.second.Nbytes();
             }
             // split
@@ -1284,7 +1285,8 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             for (std::size_t s : sizes) {
                 NDArray blk(dt, ncomp > 1 ? std::vector<std::size_t>{s, ncomp}
                                           : std::vector<std::size_t>{s});
-                std::memcpy(blk.Data(), all.Data() + pos * row_bytes, s * row_bytes);
+                if (s * row_bytes != 0)
+                    std::memcpy(blk.Data(), all.Data() + pos * row_bytes, s * row_bytes);
                 pos += s;
                 out_blocks.push_back(std::move(blk));
             }

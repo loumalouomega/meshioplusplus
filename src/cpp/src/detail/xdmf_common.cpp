@@ -145,7 +145,8 @@ NDArray concat_cell_data(const Mesh& rMesh, const std::string& rName) {
     std::size_t off = 0;
     for (std::size_t b = 0; b < nblocks; ++b) {
         const NDArray& blk = rMesh.CellData(rName, b);
-        std::memcpy(out.Data() + off, blk.Data(), blk.Nbytes());
+        if (blk.Nbytes() != 0)  // an empty block holds no pointer
+            std::memcpy(out.Data() + off, blk.Data(), blk.Nbytes());
         off += blk.Nbytes();
     }
     return out;
@@ -172,8 +173,9 @@ std::vector<NDArray> split_raw_cell_data(const NDArray& rRaw,
             bshape[0] = bs;
         NDArray b = NDArray::Uninit(rRaw.Dtype(), bshape);  // filled by the memcpy below
         std::size_t elems = bs * ncols;
-        std::memcpy(b.Data(), rRaw.Data() + off * ncols * dtype_size(rRaw.Dtype()),
-                    elems * dtype_size(rRaw.Dtype()));
+        if (elems != 0)
+            std::memcpy(b.Data(), rRaw.Data() + off * ncols * dtype_size(rRaw.Dtype()),
+                        elems * dtype_size(rRaw.Dtype()));
         off += bs;
         blocks.push_back(std::move(b));
     }
