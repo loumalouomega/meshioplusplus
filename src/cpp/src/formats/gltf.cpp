@@ -40,7 +40,6 @@
 #include "meshioplusplus/formats/gltf.hpp"
 #include "../detail/text_utils.hpp"
 #include "gltf_common.hpp"
-#include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/detail/cell_index.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/colormap.hpp"
@@ -51,7 +50,6 @@
 #include "meshioplusplus/detail/provenance.hpp"
 #include "meshioplusplus/detail/surface_distance.hpp"
 #include "meshioplusplus/detail/surface_normals.hpp"
-#include "meshioplusplus/detail/ragged_csr.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/log.hpp"
@@ -59,9 +57,6 @@
 #include "../detail/hex_color.hpp"
 #include "../detail/typed_view.hpp"
 #include "meshioplusplus/ndarray.hpp"
-#include "meshioplusplus/operations/surface.hpp"
-#include "meshioplusplus/region.hpp"
-#include "meshioplusplus/skin.hpp"
 
 namespace meshioplusplus {
 namespace {

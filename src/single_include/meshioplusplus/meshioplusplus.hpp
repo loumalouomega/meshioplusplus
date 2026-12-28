@@ -400430,7 +400430,6 @@ ThicknessResult thickness(const Mesh& rMesh, const Mesh& rTarget,
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>

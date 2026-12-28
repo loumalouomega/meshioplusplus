@@ -30,7 +30,6 @@
 #include "../detail/little_endian.hpp"
 #include "../detail/typed_view.hpp"
 #include "meshioplusplus/cell_type.hpp"
-#include "meshioplusplus/detail/cell_index.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/provenance.hpp"
 #include "meshioplusplus/detail/ragged_csr.hpp"
