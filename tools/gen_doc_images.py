@@ -424,6 +424,14 @@ NOTEBOOK_FIGURES = {
         "curved_pillow_hex_cylinder.png",
         "curved_untangle_curved_bar.png",
     ),
+    "108_reconstruct_deform_uv.ipynb": (
+        "recon_methods.png",
+        "recon_density.png",
+        "deform_bar.png",
+        "deform_cage.png",
+        "deform_uv_head.png",
+        "deform_uv_atlases.png",
+    ),
 }
 
 

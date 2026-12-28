@@ -24,6 +24,8 @@ Three methods make the surface:
 | [`screened_poisson`](#screened-poisson) | always closed | new, dense where the scan is | noisy or uneven scans, and solids with holes in the scan |
 | [`ball_pivoting`](#ball-pivoting) | open where the scan is | the samples themselves, bit for bit | metrology: clean scans whose points must not move |
 
+![A noisy scan with nothing underneath, reconstructed by tangent planes, screened Poisson and ball pivoting](/images/recon_methods.png)
+
 The next three sections are the default method's.
 
 ## The field
@@ -72,6 +74,8 @@ The surface is **closed** whatever the scan. The point data `reconstruct:density
 out = mp.reconstruct_surface(scan, method="screened_poisson", depth=10)
 backed = out.point_data["reconstruct:density"] > 0.1 * np.median(out.point_data["reconstruct:density"])
 ```
+
+![The sample density of the Poisson surface, and the surface trimmed where it is low](/images/recon_density.png)
 
 `k`, `cell_size` and `resolution` are not used, apart from `k` for the patch a sample stands for; `max_cells` caps the leaves. The report adds `depth`, `num_leaves` and `iso_value`, and `cell_size` is the finest leaf's.
 

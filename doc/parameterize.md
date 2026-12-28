@@ -26,6 +26,10 @@ A conformal map keeps angles and pays in area: on a body with ears or a deep poc
 
 On a ball with two long ears `lscm` leaves 50 charts and `slim` one, with no flipped triangle, a stretch of 1.42 and a distortion of 1.76, where the conformal map of the same single chart has 23.9; it takes about a second. On charts that are nearly flat both give the same answer, and `lscm` is the faster.
 
+![A head with two long ears](/images/deform_uv_head.png)
+
+![Its atlas by lscm, which cuts it into charts, and by slim, which keeps it whole](/images/deform_uv_atlases.png)
+
 The report's `distortion`, whatever the method, is the area-weighted mean of that energy over 4: 1 for a map that keeps lengths.
 
 ## A fuller square: `pack_method="skyline"`

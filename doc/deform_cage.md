@@ -27,6 +27,8 @@ Mean value coordinates suit a stretch or a shear, and a mesh that sticks out of 
 
 An affine map of the cage comes back on the mesh to about 1e-14 of its size, on polyhedra as on points. With a cage that does not move, the mesh is returned bit for bit.
 
+![A torus carried by a twisted cage, by mean value and by Green coordinates](/images/deform_cage.png)
+
 ## The cage
 
 The cage is every `triangle` block of its mesh. It must be closed, with every edge shared by two triangles that run along it in opposite directions; one wound inward is taken as wound outward. It need not be convex. Its twin must have as many points and the same triangles. An open or badly wound cage, one with other cells, and a non-finite coordinate are refused by name; [`repair`](./repair.md) closes a surface, and [`wrap`](./wrap.md) followed by [`decimate`](./decimate.md) makes a cage from a part.

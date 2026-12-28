@@ -41,6 +41,8 @@ A bar of tetrahedra, eight times as long as it is thick, bent by 90° with its e
 | `deform_arap` | within 0.7% | within 0.5% | 0 |
 | `morph` (linear) | 71% of the original | | |
 
+![A bar bent by 90 degrees: deform_arap keeps its section, morph does not](/images/deform_bar.png)
+
 The matrix is factored once whatever the number of steps, so the steps are cheap. A volume's factor grows faster than its points do: the surface alone is the cheaper target, and [`deform_cage`](./deform_cage.md) or [`morph`](./morph.md) can carry the inside.
 
 The report has `num_nodes_moved`, `max_displacement`, `num_inverted` (volume cells with a negative volume), `num_handles`, `num_fixed`, `num_free`, `iterations`, `converged` and `energy`, the mean of `|F − R|²` over the area or volume: 0 for a rigid motion.
