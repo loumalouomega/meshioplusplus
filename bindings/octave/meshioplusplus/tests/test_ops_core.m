@@ -456,9 +456,9 @@ function t_feature_segment()
     tiles_dir = tempname();
     tl = mio.tile(m, tiles_dir, 'max_triangles', 4, 'up_axis', 'y');
     expect_equal(tl.num_triangles, 12);
-    expect_true(tl.num_tiles > 1);
-    expect_true(isempty(tl.warnings));
-    expect_true(exist(fullfile(tiles_dir, 'tileset.json'), 'file') == 2);
+    assert(tl.num_tiles > 1);
+    assert(isempty(tl.warnings));
+    assert(exist(fullfile(tiles_dir, 'tileset.json'), 'file') == 2);
     expect_error(@() mio.tile(m, tiles_dir), 'overwrite');
     tl = mio.tile(m, tiles_dir, 'overwrite', true);
     expect_equal(tl.num_tiles, 1);
