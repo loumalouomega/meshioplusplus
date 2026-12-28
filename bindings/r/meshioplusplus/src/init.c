@@ -65,7 +65,9 @@ extern SEXP R_mio_match_periodic_nodes(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_adjacency(SEXP, SEXP);
 // NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_geodesic_distance(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-extern SEXP R_mio_parameterize(SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_parameterize(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_deform_arap(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_deform_cage(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_convert_coordinates(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_convex_hull(SEXP, SEXP);
 // NOLINTNEXTLINE(readability-identifier-naming): a C source
@@ -73,7 +75,8 @@ extern SEXP R_mio_delaunay_2d(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 // NOLINTNEXTLINE(readability-identifier-naming): a C source
 extern SEXP R_mio_delaunay_3d(SEXP, SEXP);
 extern SEXP R_mio_estimate_normals(SEXP, SEXP, SEXP, SEXP, SEXP);
-extern SEXP R_mio_reconstruct_surface(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_reconstruct_surface(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
+                                      SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_register_rigid(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                                  SEXP, SEXP);
 extern SEXP R_mio_register_landmarks(SEXP, SEXP, SEXP);
@@ -442,13 +445,15 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_match_periodic_nodes, 6),
                                               CALLDEF(R_mio_adjacency, 2),
                                               CALLDEF(R_mio_geodesic_distance, 7),
-                                              CALLDEF(R_mio_parameterize, 4),
+                                              CALLDEF(R_mio_parameterize, 7),
+                                              CALLDEF(R_mio_deform_arap, 9),
+                                              CALLDEF(R_mio_deform_cage, 4),
                                               CALLDEF(R_mio_convert_coordinates, 8),
                                               CALLDEF(R_mio_convex_hull, 2),
                                               CALLDEF(R_mio_delaunay_2d, 6),
                                               CALLDEF(R_mio_delaunay_3d, 2),
                                               CALLDEF(R_mio_estimate_normals, 5),
-                                              CALLDEF(R_mio_reconstruct_surface, 9),
+                                              CALLDEF(R_mio_reconstruct_surface, 14),
                                               CALLDEF(R_mio_register_rigid, 12),
                                               CALLDEF(R_mio_register_landmarks, 3),
                                               CALLDEF(R_mio_find_symmetry_plane, 6),

@@ -2,7 +2,8 @@
 
 ``parameterize`` cuts a surface into charts, flattens each without flipping a
 triangle (least-squares conformal maps, else mean-value coordinates, the
-kernels ``fit_cad`` uses), and shelf-packs them into the unit square. The
+kernels ``fit_cad`` uses, or scalable locally injective mappings), and packs
+them into the unit square. The
 result carries ``point_data["uv"]``, which the OBJ, glTF and USD writers turn
 into texture coordinates. See ``doc/parameterize.md``.
 
@@ -14,7 +15,19 @@ implementation would not agree to the last bit. This module raises when
 
 from __future__ import annotations
 
-__all__ = ["parameterize", "UV_NAME", "PARENT_POINT_NAME", "CHART_NAME"]
+__all__ = [
+    "parameterize",
+    "UV_NAME",
+    "PARENT_POINT_NAME",
+    "CHART_NAME",
+    "METHODS",
+    "PACK_METHODS",
+]
+
+#: The maps ``parameterize`` can use.
+METHODS = ("lscm", "slim")
+#: How ``parameterize`` can pack the charts.
+PACK_METHODS = ("shelf", "skyline")
 
 #: Point data: the texture coordinates, Float64 ``(n, 2)`` in ``[0, 1]``.
 #: Twins ``kUvName``.
@@ -33,6 +46,9 @@ def parameterize(
     padding: float = 0.02,
     max_depth: int = 8,
     max_stretch: float = 2.0,
+    method: str = "lscm",
+    slim_iterations: int = 20,
+    pack_method: str = "shelf",
     return_report: bool = False,
 ):
     """A UV atlas of a triangle surface.
@@ -65,14 +81,25 @@ def parameterize(
     :param max_stretch: a chart whose L2 stretch exceeds this (1 keeps
         lengths) is halved again while ``max_depth`` allows; ``float("inf")``
         keeps every chart that does not fold.
+    :param method: ``"lscm"`` (conformal: keeps angles, lets lengths go), or
+        ``"slim"`` (Rabinovich et al. 2017: minimises the symmetric Dirichlet
+        energy from a map without flips and never makes one, so a surface that
+        conformal maps cut into many charts often stays whole; slower).
+    :param slim_iterations: ``"slim"``'s steps a chart, at least 1.
+    :param pack_method: ``"shelf"`` (rows of boxes), or ``"skyline"`` (charts
+        by their outlines, turned and tried in several orders: a fuller
+        square, never a worse one).
     :param return_report: also return ``{"num_charts", "num_flipped",
-        "stretch", "packing_efficiency", "num_seam_points"}``: ``stretch`` is
-        Sander et al.'s area-weighted L2 stretch (1 for a map that keeps
-        lengths), ``packing_efficiency`` the fraction of the unit square the
-        triangles cover.
+        "stretch", "packing_efficiency", "num_seam_points", "distortion"}``:
+        ``stretch`` is Sander et al.'s area-weighted L2 stretch (1 for a map
+        that keeps lengths), ``packing_efficiency`` the fraction of the unit
+        square the triangles cover, ``distortion`` the area-weighted symmetric
+        Dirichlet energy over its least (1 for a map that keeps lengths,
+        infinite with a flipped triangle).
     :returns: the mesh with ``uv``, or ``(mesh, report)``.
     :raises ValueError: with an out-of-scope cell type, no triangle, or a
-        negative ``padding`` or ``max_depth``, or a ``max_stretch`` below 1.
+        negative ``padding`` or ``max_depth``, a ``max_stretch`` below 1,
+        ``slim_iterations`` below 1, or an unknown method.
     :raises NotImplementedError: when the compiled C++ core is unavailable.
     """
     try:
@@ -85,6 +112,14 @@ def parameterize(
             "pure-numpy fallback -- install a build with the compiled "
             "meshioplusplus._core extension"
         )
-    res = _core.parameterize(mesh, float(padding), int(max_depth), float(max_stretch))
+    res = _core.parameterize(
+        mesh,
+        float(padding),
+        int(max_depth),
+        float(max_stretch),
+        str(method),
+        int(slim_iterations),
+        str(pack_method),
+    )
     out = res.pop("mesh")
     return (out, res) if return_report else out

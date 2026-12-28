@@ -2,7 +2,7 @@
 (``doc/parameterize.md``)."""
 
 from .._helpers import read, write
-from .._parameterize import parameterize
+from .._parameterize import METHODS, PACK_METHODS, parameterize
 from ._common import add_io_args
 from ._json import emit_json
 
@@ -33,6 +33,24 @@ def add_args(parser):
         default=2.0,
         help="a chart stretched more is halved again (default 2; inf keeps it)",
     )
+    parser.add_argument(
+        "--method",
+        choices=METHODS,
+        default="lscm",
+        help="lscm (default, conformal) or slim (less stretch, fewer charts, slower)",
+    )
+    parser.add_argument(
+        "--slim-iterations",
+        type=int,
+        default=20,
+        help="slim's steps a chart (default 20)",
+    )
+    parser.add_argument(
+        "--pack-method",
+        choices=PACK_METHODS,
+        default="shelf",
+        help="shelf (default) or skyline (tighter)",
+    )
     parser.add_argument("--json", action="store_true", help="emit the report as JSON")
 
 
@@ -43,6 +61,9 @@ def parameterize_cmd(args):
         padding=args.padding,
         max_depth=args.max_depth,
         max_stretch=args.max_stretch,
+        method=args.method,
+        slim_iterations=args.slim_iterations,
+        pack_method=args.pack_method,
         return_report=True,
     )
     write(args.outfile, out, file_format=args.output_format)

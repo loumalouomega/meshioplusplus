@@ -659,6 +659,11 @@ OP_TABLE = {
         "EstimateNormals",
         "NormalsK",
         "MaxCells",
+        "Method",
+        "Depth",
+        "PointWeight",
+        "SamplesPerNode",
+        "Radii",
     ),
     "LaplacianEigenmodes": (
         "NumModes",
@@ -783,6 +788,23 @@ OP_TABLE = {
         "Tolerance",
         "MaxIterations",
     ),
+    # As-rigid-as-possible deformation (doc/deform_arap.md).
+    "DeformArap": (
+        "HandleArray",
+        "HandlePoints",
+        "HandlePositions",
+        "FixedRegion",
+        "FixedPoints",
+        "MaxIterations",
+        "Tolerance",
+        "SpokesAndRims",
+    ),
+    # Deformation by a cage, read from two files (doc/deform_cage.md).
+    "DeformCage": (
+        "Cage",
+        "CageDeformed",
+        "Coordinates",
+    ),
     "RegisterRigid": (
         "Target",
         "Method",
@@ -832,6 +854,9 @@ OP_TABLE = {
         "Padding",
         "MaxDepth",
         "MaxStretch",
+        "Method",
+        "SlimIterations",
+        "PackMethod",
     ),
     "EstimateError": (
         "Array",
@@ -2005,6 +2030,9 @@ KEY_DEFAULTS = {
         ("CellSize", "number", 0.0),
         ("MaxDistance", "number", 0.0),
         ("EstimateNormals", "flag", True),
+        ("Method", "text", "tangent_plane"),
+        ("PointWeight", "number", 4.0),
+        ("SamplesPerNode", "number", 1.5),
     ),
     "LaplacianEigenmodes": (
         ("NumModes", "number", 10.0),
@@ -2124,6 +2152,18 @@ KEY_DEFAULTS = {
         ("Tolerance", "number", 1e-10),
         ("MaxIterations", "number", 0.0),
     ),
+    "DeformArap": (
+        ("HandleArray", "text", ""),
+        ("FixedRegion", "text", ""),
+        ("MaxIterations", "number", 25.0),
+        ("Tolerance", "number", 1e-05),
+        ("SpokesAndRims", "flag", True),
+    ),
+    "DeformCage": (
+        ("Cage", "text", ""),
+        ("CageDeformed", "text", ""),
+        ("Coordinates", "text", "mean_value"),
+    ),
     "RegisterRigid": (
         ("Target", "text", ""),
         ("Method", "text", "point_to_point"),
@@ -2161,6 +2201,9 @@ KEY_DEFAULTS = {
         ("Padding", "number", 0.02),
         ("MaxDepth", "number", 8),
         ("MaxStretch", "number", 2.0),
+        ("Method", "text", "lscm"),
+        ("SlimIterations", "number", 20),
+        ("PackMethod", "text", "shelf"),
     ),
     "EstimateError": (
         ("Array", "text", ""),

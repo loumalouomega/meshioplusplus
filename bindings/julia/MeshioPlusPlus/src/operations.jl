@@ -6392,31 +6392,45 @@ function estimate_normals(m::Mesh; k::Integer=16, orientation::AbstractString="c
     (mesh=Mesh(r), num_degenerate=Int(nd[]), num_components=Int(nc[]))
 end
 
+const _RECONSTRUCT_METHODS = Dict(:tangent_plane => Int32(0), :screened_poisson => Int32(1),
+                                  :ball_pivoting => Int32(2))
+
 """
     reconstruct_surface(m; normals="normals", k=8, cell_size=0.0, resolution=0,
                         max_distance=0.0, estimate_normals=true, normals_k=16,
-                        max_cells=20_000_000)
+                        max_cells=20_000_000, method=:tangent_plane, depth=8,
+                        point_weight=4.0, samples_per_node=1.5, radii=Float64[])
         -> (; mesh, num_samples, spacing, cell_size, max_distance, num_lattice_points,
-              num_undefined, num_triangles, num_components, estimated_normals)
+              num_undefined, num_triangles, num_components, estimated_normals, depth,
+              num_leaves, iso_value, num_unused, largest_radius)
 
 A triangle surface through the mesh's points, an oriented point cloud: the zero
 level set of the signed distance to the samples' tangent planes (Hoppe et al.
 1992), cut by marching tetrahedra on a band of lattice cells about the samples.
 The normals are the `normals` point data, estimated when absent unless
-`estimate_normals=false`. See `doc/reconstruct_surface.md`.
+`estimate_normals=false`. `method=:screened_poisson` closes the surface (Kazhdan
+and Hoppe 2013) on an octree down to level `depth`; `method=:ball_pivoting` joins
+the samples themselves (Bernardini et al. 1999) by balls of the `radii`. See
+`doc/reconstruct_surface.md`.
 """
 function reconstruct_surface(m::Mesh; normals::AbstractString="normals", k::Integer=8,
                              cell_size::Real=0.0, resolution::Integer=0, max_distance::Real=0.0,
                              estimate_normals::Bool=true, normals_k::Integer=16,
-                             max_cells::Integer=20_000_000)
+                             max_cells::Integer=20_000_000, method::Symbol=:tangent_plane,
+                             depth::Integer=8, point_weight::Real=4.0,
+                             samples_per_node::Real=1.5, radii::AbstractVector{<:Real}=Float64[])
     rep = Ref{_CReconstructSurfaceReport}()
-    ptr = GC.@preserve normals begin
+    balls = Cdouble[Cdouble(r) for r in radii]
+    ptr = GC.@preserve normals balls begin
         opts = _CReconstructSurfaceOpts(Base.unsafe_convert(Cstring, normals), Int64(k),
                                         Float64(cell_size), Int64(resolution),
                                         Float64(max_distance),
-                                        estimate_normals ? Int32(1) : Int32(0), Int32(0),
-                                        Int64(normals_k), Int64(max_cells),
-                                        ntuple(_ -> Int64(0), 4))
+                                        estimate_normals ? Int32(1) : Int32(0),
+                                        _code(_RECONSTRUCT_METHODS, method, "method"),
+                                        Int64(normals_k), Int64(max_cells), Int32(depth),
+                                        Int32(length(balls)), Cdouble(point_weight),
+                                        Cdouble(samples_per_node),
+                                        isempty(balls) ? Ptr{Cdouble}(C_NULL) : pointer(balls))
         ccall(_sym(:mio_reconstruct_surface), Ptr{Cvoid},
               (Ptr{Cvoid}, Ref{_CReconstructSurfaceOpts}, Ref{_CReconstructSurfaceReport}),
               _handle(m), Ref(opts), rep)
@@ -6426,7 +6440,9 @@ function reconstruct_surface(m::Mesh; normals::AbstractString="normals", k::Inte
     (mesh=Mesh(r), num_samples=Int(h.num_samples), spacing=h.spacing, cell_size=h.cell_size,
      max_distance=h.max_distance, num_lattice_points=Int(h.num_lattice_points),
      num_undefined=Int(h.num_undefined), num_triangles=Int(h.num_triangles),
-     num_components=Int(h.num_components), estimated_normals=h.estimated_normals != 0)
+     num_components=Int(h.num_components), estimated_normals=h.estimated_normals != 0,
+     depth=Int(h.depth), num_leaves=Int(h.num_leaves), iso_value=h.iso_value,
+     num_unused=Int(h.num_unused), largest_radius=h.largest_radius)
 end
 
 """
@@ -6571,21 +6587,33 @@ function geodesic_distance(m::Mesh, sources::AbstractVector{<:Integer}=Int[];
 end
 geodesic_distance(m::Mesh, source::Integer; kwargs...) = geodesic_distance(m, [source]; kwargs...)
 
+const _PARAMETERIZE_METHODS = Dict(:lscm => Int32(0), :slim => Int32(1))
+const _PACK_METHODS = Dict(:shelf => Int32(0), :skyline => Int32(1))
+
 """
-    parameterize(m; padding=0.02, max_depth=8, max_stretch=2.0)
-        -> (; mesh, num_charts, num_flipped, stretch, packing_efficiency, num_seam_points)
+    parameterize(m; padding=0.02, max_depth=8, max_stretch=2.0, method=:lscm,
+                 slim_iterations=20, pack_method=:shelf)
+        -> (; mesh, num_charts, num_flipped, stretch, packing_efficiency, num_seam_points,
+              distortion)
 
 A UV atlas of a triangle surface: `mesh` carries the point data `uv` (two
 texture coordinates per point in the unit square), split at the seams
 (`parameterize:parent_point` names each point's input point, 0-based), and the
 cell data `parameterize:chart`. A chart that folds, or whose L2 stretch exceeds
-`max_stretch`, is halved up to `max_depth` times. See `doc/parameterize.md`.
+`max_stretch`, is halved up to `max_depth` times. `method=:slim` stretches less
+than `:lscm` and never flips a triangle; `pack_method=:skyline` fills the square
+better than `:shelf`. See `doc/parameterize.md`.
 """
 function parameterize(m::Mesh; padding::Real=0.02, max_depth::Integer=8,
-                      max_stretch::Real=2.0)
+                      max_stretch::Real=2.0, method::Symbol=:lscm,
+                      slim_iterations::Integer=20, pack_method::Symbol=:shelf)
+    slim_iterations >= 1 ||
+        throw(ArgumentError("meshio++: parameterize: slim_iterations must be at least 1"))
     report = Ref{_CParameterizeReport}()
     opts = _CParameterizeOpts(Float64(padding), Int64(max_depth), Float64(max_stretch),
-                              ntuple(_ -> Int64(0), 5))
+                              _code(_PARAMETERIZE_METHODS, method, "method"),
+                              _code(_PACK_METHODS, pack_method, "pack_method"),
+                              Int64(slim_iterations), ntuple(_ -> Int64(0), 3))
     ptr = ccall(_sym(:mio_parameterize), Ptr{Cvoid},
                 (Ptr{Cvoid}, Ref{_CParameterizeOpts}, Ptr{_CParameterizeReport}),
                 _handle(m), Ref(opts), report)
@@ -6593,7 +6621,7 @@ function parameterize(m::Mesh; padding::Real=0.02, max_depth::Integer=8,
     rep = report[]
     (mesh=Mesh(r), num_charts=Int(rep.num_charts), num_flipped=Int(rep.num_flipped),
      stretch=Float64(rep.stretch), packing_efficiency=Float64(rep.packing_efficiency),
-     num_seam_points=Int(rep.num_seam_points))
+     num_seam_points=Int(rep.num_seam_points), distortion=Float64(rep.distortion))
 end
 
 """
@@ -7045,6 +7073,82 @@ function deform_rbf(m::Mesh, control_points::AbstractVector{<:Real},
               _handle(m), Ref(opts), n_inv, max_d)
     end
     (mesh=Mesh(_check_ptr(ptr)), num_inverted=Int(n_inv[]), max_displacement=Float64(max_d[]))
+end
+
+"""
+    deform_arap(m, handle_points=Int[], handle_positions=zeros(0, 3); handle_array="",
+                fixed_region="", fixed_points=Int[], max_iterations=25, tolerance=1e-5,
+                spokes_and_rims=true)
+        -> (; mesh, num_nodes_moved, max_displacement, num_inverted, num_handles, num_fixed,
+              num_free, iterations, converged, energy)
+
+As-rigid-as-possible deformation (Sorkine and Alexa 2007): the points
+`handle_points` (1-based) go to the rows of the `m x 3` matrix
+`handle_positions`, and every finite row of the displacement point data
+`handle_array` moves its point too; the points of `fixed_region` and
+`fixed_points` stay, and the rest follows by turning rather than by shearing. See
+`doc/deform_arap.md`.
+"""
+function deform_arap(m::Mesh, handle_points::AbstractVector{<:Integer}=Int[],
+                     handle_positions::AbstractMatrix{<:Real}=zeros(0, 3);
+                     handle_array::AbstractString="", fixed_region::AbstractString="",
+                     fixed_points::AbstractVector{<:Integer}=Int[], max_iterations::Integer=25,
+                     tolerance::Real=1e-5, spokes_and_rims::Bool=true)
+    size(handle_positions) == (length(handle_points), 3) ||
+        throw(ArgumentError("meshio++: deform_arap: handle_positions must be a " *
+                            "$(length(handle_points)) x 3 matrix"))
+    handles = Int64[Int64(p) - 1 for p in handle_points]
+    to = Cdouble.(vec(permutedims(handle_positions)))
+    fixed = Int64[Int64(p) - 1 for p in fixed_points]
+    array_c = Vector{UInt8}(codeunits(String(handle_array) * "\0"))
+    region_c = Vector{UInt8}(codeunits(String(fixed_region) * "\0"))
+    report = Ref{_CDeformArapReport}()
+    ptr = GC.@preserve handles to fixed array_c region_c begin
+        opts = _CDeformArapOpts(Cstring(pointer(region_c)),
+                                isempty(fixed) ? Ptr{Int64}(C_NULL) : pointer(fixed),
+                                Int64(length(fixed)),
+                                isempty(handles) ? Ptr{Int64}(C_NULL) : pointer(handles),
+                                isempty(to) ? Ptr{Cdouble}(C_NULL) : pointer(to),
+                                Int64(length(handles)), Cstring(pointer(array_c)),
+                                Int64(max_iterations), Cdouble(tolerance),
+                                spokes_and_rims ? Int32(1) : Int32(0), Int32(0),
+                                ntuple(_ -> Int64(0), 4))
+        ccall(_sym(:mio_deform_arap), Ptr{Cvoid},
+              (Ptr{Cvoid}, Ref{_CDeformArapOpts}, Ptr{_CDeformArapReport}),
+              _handle(m), Ref(opts), report)
+    end
+    r = _check_ptr(ptr)
+    rep = report[]
+    (mesh=Mesh(r), num_nodes_moved=Int(rep.num_nodes_moved),
+     max_displacement=Float64(rep.max_displacement), num_inverted=Int(rep.num_inverted),
+     num_handles=Int(rep.num_handles), num_fixed=Int(rep.num_fixed), num_free=Int(rep.num_free),
+     iterations=Int(rep.iterations), converged=rep.converged != 0, energy=Float64(rep.energy))
+end
+
+const _CAGE_COORDINATES = Dict(:mean_value => Int32(0), :green => Int32(1))
+
+"""
+    deform_cage(m, cage, cage_deformed; coordinates=:mean_value)
+        -> (; mesh, num_nodes_moved, max_displacement, num_inverted, num_outside)
+
+`m` carried along from a closed triangle `cage` to its deformed twin:
+`:mean_value` coordinates (Ju et al. 2005) are defined everywhere and exact for
+an affine map, `:green` ones (Lipman et al. 2008) inside the cage only, turning
+shapes with it instead of shearing them. See `doc/deform_cage.md`.
+"""
+function deform_cage(m::Mesh, cage::Mesh, cage_deformed::Mesh; coordinates::Symbol=:mean_value)
+    opts = _CDeformCageOpts(_code(_CAGE_COORDINATES, coordinates, "coordinates"), Int32(0),
+                            ntuple(_ -> Int64(0), 3))
+    report = Ref{_CDeformCageReport}()
+    ptr = ccall(_sym(:mio_deform_cage), Ptr{Cvoid},
+                (Ptr{Cvoid}, Ptr{Cvoid}, Ptr{Cvoid}, Ref{_CDeformCageOpts},
+                 Ptr{_CDeformCageReport}),
+                _handle(m), _handle(cage), _handle(cage_deformed), Ref(opts), report)
+    r = _check_ptr(ptr)
+    rep = report[]
+    (mesh=Mesh(r), num_nodes_moved=Int(rep.num_nodes_moved),
+     max_displacement=Float64(rep.max_displacement), num_inverted=Int(rep.num_inverted),
+     num_outside=Int(rep.num_outside))
 end
 
 const _BASIS_TARGETS = Dict(:lagrange => Int32(0), :bezier => Int32(1))

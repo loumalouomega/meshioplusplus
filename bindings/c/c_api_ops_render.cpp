@@ -1322,6 +1322,10 @@ static_assert(sizeof(mio_skeleton_opts) == 80, "mio_skeleton_opts size changed")
 static_assert(sizeof(mio_shortest_path_opts) == 112, "mio_shortest_path_opts size changed");
 static_assert(sizeof(mio_deform_ffd_opts) == 144, "mio_deform_ffd_opts size changed");
 static_assert(sizeof(mio_deform_rbf_opts) == 88, "mio_deform_rbf_opts size changed");
+static_assert(sizeof(mio_deform_arap_opts) == 112, "mio_deform_arap_opts size changed");
+static_assert(sizeof(mio_deform_arap_report) == 104, "mio_deform_arap_report size changed");
+static_assert(sizeof(mio_deform_cage_opts) == 32, "mio_deform_cage_opts size changed");
+static_assert(sizeof(mio_deform_cage_report) == 64, "mio_deform_cage_report size changed");
 static_assert(sizeof(mio_critical_points_opts) == 72, "mio_critical_points_opts size changed");
 
 void mio_sparse_operator_free(mio_sparse_operator* op) {
@@ -1828,6 +1832,91 @@ mio_mesh* mio_deform_rbf(const mio_mesh* mesh, const mio_deform_rbf_opts* opts,
             *num_inverted = r.mNumInverted;
         if (max_displacement)
             *max_displacement = r.mMaxDisplacement;
+        return new mio_mesh{std::move(r.mMesh)};
+    });
+}
+
+void mio_deform_arap_opts_init(mio_deform_arap_opts* opts) {
+    if (!opts)
+        return;
+    *opts = mio_deform_arap_opts{};
+    const meshioplusplus::ArapOptions d;
+    opts->max_iterations = d.mMaxIterations;
+    opts->tolerance = d.mTolerance;
+    opts->spokes_and_rims = d.mSpokesAndRims ? 1 : 0;
+}
+
+mio_mesh* mio_deform_arap(const mio_mesh* mesh, const mio_deform_arap_opts* opts,
+                          mio_deform_arap_report* report) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        capi_require(mesh, "meshio++: deform_arap: mesh is NULL");
+        capi_require(opts, "meshio++: deform_arap: opts is NULL");
+        for (const int64_t word : opts->reserved)
+            if (word != 0 || opts->reserved_pad != 0)
+                throw std::invalid_argument("meshio++: deform_arap: reserved must be zero");
+        meshioplusplus::ArapOptions cpp;
+        if (opts->fixed_region)
+            cpp.mFixedRegion = opts->fixed_region;
+        if (opts->fixed_points && opts->num_fixed > 0)
+            cpp.mFixedPoints.assign(opts->fixed_points, opts->fixed_points + opts->num_fixed);
+        if (opts->num_handles > 0) {
+            capi_require(opts->handle_points, "meshio++: deform_arap: handle_points is NULL");
+            capi_require(opts->handle_positions, "meshio++: deform_arap: handle_positions is NULL");
+            cpp.mHandlePoints.assign(opts->handle_points, opts->handle_points + opts->num_handles);
+            cpp.mHandlePositions.assign(opts->handle_positions,
+                                        opts->handle_positions + 3 * opts->num_handles);
+        }
+        if (opts->handle_array)
+            cpp.mHandleArray = opts->handle_array;
+        cpp.mMaxIterations = opts->max_iterations;
+        cpp.mTolerance = opts->tolerance;
+        cpp.mSpokesAndRims = opts->spokes_and_rims != 0;
+        meshioplusplus::ArapResult r = meshioplusplus::deform_arap(mesh->mMesh, cpp);
+        if (report) {
+            *report = mio_deform_arap_report{};
+            report->num_nodes_moved = r.mNumNodesMoved;
+            report->max_displacement = r.mMaxDisplacement;
+            report->num_inverted = r.mNumInverted;
+            report->num_handles = r.mNumHandles;
+            report->num_fixed = r.mNumFixed;
+            report->num_free = r.mNumFree;
+            report->iterations = r.mIterations;
+            report->converged = r.mConverged ? 1 : 0;
+            report->energy = r.mEnergy;
+        }
+        return new mio_mesh{std::move(r.mMesh)};
+    });
+}
+
+void mio_deform_cage_opts_init(mio_deform_cage_opts* opts) {
+    if (opts)
+        *opts = mio_deform_cage_opts{};
+}
+
+mio_mesh* mio_deform_cage(const mio_mesh* mesh, const mio_mesh* cage, const mio_mesh* cage_deformed,
+                          const mio_deform_cage_opts* opts, mio_deform_cage_report* report) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        capi_require(mesh, "meshio++: deform_cage: mesh is NULL");
+        capi_require(cage, "meshio++: deform_cage: cage is NULL");
+        capi_require(cage_deformed, "meshio++: deform_cage: cage_deformed is NULL");
+        meshioplusplus::CageOptions cpp;
+        if (opts) {
+            for (const int64_t word : opts->reserved)
+                if (word != 0 || opts->reserved_pad != 0)
+                    throw std::invalid_argument("meshio++: deform_cage: reserved must be zero");
+            if (opts->coordinates < 0 || opts->coordinates > 1)
+                throw std::invalid_argument("meshio++: deform_cage: coordinates must be 0 or 1");
+            cpp.mCoordinates = static_cast<meshioplusplus::CageCoordinates>(opts->coordinates);
+        }
+        meshioplusplus::CageResult r =
+            meshioplusplus::deform_cage(mesh->mMesh, cage->mMesh, cage_deformed->mMesh, cpp);
+        if (report) {
+            *report = mio_deform_cage_report{};
+            report->num_nodes_moved = r.mNumNodesMoved;
+            report->max_displacement = r.mMaxDisplacement;
+            report->num_inverted = r.mNumInverted;
+            report->num_outside = r.mNumOutside;
+        }
         return new mio_mesh{std::move(r.mMesh)};
     });
 }

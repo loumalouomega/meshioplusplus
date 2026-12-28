@@ -4,7 +4,15 @@
 \alias{mio_parameterize}
 \title{A UV atlas of a triangle surface}
 \usage{
-mio_parameterize(mesh, padding = 0.02, max_depth = 8, max_stretch = 2)
+mio_parameterize(
+  mesh,
+  padding = 0.02,
+  max_depth = 8,
+  max_stretch = 2,
+  method = "lscm",
+  slim_iterations = 20,
+  pack_method = "shelf"
+)
 }
 \arguments{
 \item{mesh}{A \code{mio_mesh}.}
@@ -15,14 +23,22 @@ surface's area.}
 \item{max_depth}{How many times a piece that does not flatten may be halved.}
 
 \item{max_stretch}{A chart whose L2 stretch exceeds this is halved again.}
+
+\item{method}{\code{"lscm"}, or \code{"slim"}: less stretch, fewer charts, never a flip.}
+
+\item{slim_iterations}{The steps of \code{"slim"} a chart, at least 1.}
+
+\item{pack_method}{\code{"shelf"}, or \code{"skyline"} for a fuller square.}
 }
 \value{
 A list of \code{mesh} (with point data \code{uv}), \code{num_charts},
-\code{num_flipped}, \code{stretch}, \code{packing_efficiency} and \code{num_seam_points}.
+\code{num_flipped}, \code{stretch}, \code{packing_efficiency}, \code{num_seam_points} and
+\code{distortion}.
 }
 \description{
 Cuts the surface into charts, flattens each without flipping a triangle
-(least-squares conformal maps, else mean-value coordinates) and packs them
+(least-squares conformal maps, else mean-value coordinates; or, with
+\code{method = "slim"}, scalable locally injective mappings) and packs them
 into the unit square. The result is split at the seams: point data
 \code{parameterize:parent_point} names each point's input point (0-based) and
 cell data \code{parameterize:chart} each triangle's chart. The mesh's triangle

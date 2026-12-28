@@ -131,6 +131,8 @@ __all__: list[str] = [
     "decimate_bounded",
     "decimate_volume",
     "decompress",
+    "deform_arap",
+    "deform_cage",
     "deform_ffd",
     "deform_rbf",
     "delaunay_2d",
@@ -1721,6 +1723,25 @@ def decimate_volume(
     frozen: typing.Any = None,
 ) -> dict: ...
 def decompress(suffix: str, data: bytes) -> bytes: ...
+def deform_arap(
+    mesh: typing.Any,
+    handle_points: collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex] = [],
+    handle_positions: collections.abc.Sequence[
+        typing.SupportsFloat | typing.SupportsIndex
+    ] = [],
+    handle_array: str = "",
+    fixed_region: str = "",
+    fixed_points: collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex] = [],
+    max_iterations: typing.SupportsInt | typing.SupportsIndex = 25,
+    tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-05,
+    spokes_and_rims: bool = True,
+) -> dict: ...
+def deform_cage(
+    mesh: typing.Any,
+    cage: typing.Any,
+    cage_deformed: typing.Any,
+    coordinates: str = "mean_value",
+) -> dict: ...
 def deform_ffd(
     mesh: typing.Any,
     grid_dims: typing.Annotated[
@@ -3063,6 +3084,9 @@ def parameterize(
     padding: typing.SupportsFloat | typing.SupportsIndex = 0.02,
     max_depth: typing.SupportsInt | typing.SupportsIndex = 8,
     max_stretch: typing.SupportsFloat | typing.SupportsIndex = 2.0,
+    method: str = "lscm",
+    slim_iterations: typing.SupportsInt | typing.SupportsIndex = 20,
+    pack_method: str = "shelf",
 ) -> dict: ...
 def parse_quality_thresholds(spec: str) -> list: ...
 def partition(
@@ -3323,6 +3347,11 @@ def reconstruct_surface(
     estimate_normals: bool = True,
     normals_k: typing.SupportsInt | typing.SupportsIndex = 16,
     max_cells: typing.SupportsInt | typing.SupportsIndex = 20000000,
+    method: str = "tangent_plane",
+    depth: typing.SupportsInt | typing.SupportsIndex = 8,
+    point_weight: typing.SupportsFloat | typing.SupportsIndex = 4.0,
+    samples_per_node: typing.SupportsFloat | typing.SupportsIndex = 1.5,
+    radii: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex] = [],
 ) -> dict: ...
 def rectangle(
     dims: typing.Annotated[

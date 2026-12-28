@@ -2593,6 +2593,18 @@ def test_reconstruct_surface_tool(tmp_path):
     back = meshioplusplus.read(str(tmp_path / "s.vtu"))
     assert back.cells[0].type == "triangle"
     assert np.abs(np.linalg.norm(back.points, axis=1) - 1.0).max() < out["spacing"]
+    out = _dump(
+        _tools.tool_reconstruct_surface(
+            src, str(tmp_path / "p.vtu"), method="screened_poisson", depth=6
+        )
+    )
+    assert out["num_components"] == 1 and out["num_leaves"] > 0
+    out = _dump(
+        _tools.tool_reconstruct_surface(
+            src, str(tmp_path / "b.vtu"), method="ball_pivoting", radii=[0.12, 0.25]
+        )
+    )
+    assert out["radii"] == [0.12, 0.25] and out["num_unused"] == 0
 
 
 def test_convex_hull_and_delaunay_tools(tmp_path):
@@ -2654,6 +2666,50 @@ def test_parameterize_tool(tmp_path):
     assert back.point_data["uv"].shape == (len(back.points), 2)
     with pytest.raises(ValueError, match="max_stretch"):
         _tools.tool_parameterize(src, str(tmp_path / "e.obj"), max_stretch=0.5)
+    slim = _dump(
+        _tools.tool_parameterize(
+            src, str(tmp_path / "t.obj"), method="slim", pack_method="skyline"
+        )
+    )
+    assert slim["num_flipped"] == 0 and slim["distortion"] >= 1.0
+
+
+def test_deform_arap_and_cage_tools(tmp_path):
+    src = str(tmp_path / "s.vtu")
+    sphere = meshioplusplus.icosa_sphere(subdivisions=1)
+    meshioplusplus.write(src, sphere)
+    moved = str(tmp_path / "moved.vtu")
+    out = _dump(
+        _tools.tool_deform_arap(
+            src,
+            moved,
+            handle_points=[0, 1, 2],
+            handle_positions=(sphere.points[:3] + [1.0, 0.0, 0.0]).tolist(),
+            max_iterations=500,
+            tolerance=1e-8,
+        )
+    )
+    assert out["num_handles"] == 3 and out["converged"]
+    assert out["max_displacement"] == pytest.approx(1.0, abs=1e-4)
+    with pytest.raises(ValueError, match="handle"):
+        _tools.tool_deform_arap(src, str(tmp_path / "e.vtu"))
+
+    inner = str(tmp_path / "inner.vtu")
+    points = 0.5 * sphere.points
+    meshioplusplus.write(inner, meshioplusplus.Mesh(points, sphere.cells))
+    for coordinates in ("mean_value", "green"):
+        out = _dump(
+            _tools.tool_deform_cage(
+                inner,
+                src,
+                moved,
+                str(tmp_path / "carried.vtu"),
+                coordinates=coordinates,
+            )
+        )
+        assert out["num_nodes_moved"] == len(points) and out["num_outside"] == 0
+        back = meshioplusplus.read(str(tmp_path / "carried.vtu"))
+        np.testing.assert_allclose(back.points, points + [1.0, 0.0, 0.0], atol=1e-3)
 
 
 def test_graph_tool(tmp_path):

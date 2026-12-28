@@ -117,6 +117,8 @@
 #include "meshioplusplus/operations/fit_cad_loop.hpp"
 #include "meshioplusplus/operations/profile_solid.hpp"
 #include "meshioplusplus/operations/eigenmodes.hpp"
+#include "meshioplusplus/operations/deform_arap.hpp"
+#include "meshioplusplus/operations/deform_cage.hpp"
 #include "meshioplusplus/operations/morph.hpp"
 #include "meshioplusplus/operations/untangle.hpp"
 #include "meshioplusplus/operations/metric.hpp"
@@ -839,6 +841,46 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
                 "approximate");
         return std::move(mr.mMesh);
     }
+    if (op == "DeformArap") {
+        ArapOptions opts;
+        opts.mHandleArray = pipe_text(rStep, "HandleArray", "");
+        opts.mHandlePoints = pipe_ivec(rStep, "HandlePoints");
+        opts.mHandlePositions = pipe_dvec(rStep, "HandlePositions");
+        opts.mFixedRegion = pipe_text(rStep, "FixedRegion", "");
+        opts.mFixedPoints = pipe_ivec(rStep, "FixedPoints");
+        opts.mMaxIterations = pipe_integer<std::int64_t>(rStep, "MaxIterations",
+                                                         pipe_number(rStep, "MaxIterations", 25.0));
+        opts.mTolerance = pipe_number(rStep, "Tolerance", 1e-5);
+        opts.mSpokesAndRims = pipe_flag(rStep, "SpokesAndRims", true);
+        ArapResult ar = deform_arap(mesh, opts);
+        pipe_push_step(rReport, rStep,
+                       {{"NumHandles", static_cast<double>(ar.mNumHandles)},
+                        {"NumFixed", static_cast<double>(ar.mNumFixed)},
+                        {"NumFree", static_cast<double>(ar.mNumFree)},
+                        {"NumInverted", static_cast<double>(ar.mNumInverted)},
+                        {"MaxDisplacement", ar.mMaxDisplacement},
+                        {"Iterations", static_cast<double>(ar.mIterations)},
+                        {"Converged", ar.mConverged ? 1.0 : 0.0},
+                        {"Energy", ar.mEnergy}});
+        return std::move(ar.mMesh);
+    }
+    if (op == "DeformCage") {
+        const std::string cage = pipe_text(rStep, "Cage", "");
+        const std::string moved = pipe_text(rStep, "CageDeformed", "");
+        if (cage.empty() || moved.empty())
+            throw std::invalid_argument(
+                pipe_err(rStep, "needs 'Cage' and 'CageDeformed', the two meshes of the cage"));
+        CageOptions opts;
+        opts.mCoordinates =
+            cage_coordinates_from_name(pipe_text(rStep, "Coordinates", "mean_value"));
+        CageResult cr = deform_cage(mesh, pipe_read_extra(cage), pipe_read_extra(moved), opts);
+        pipe_push_step(rReport, rStep,
+                       {{"NumNodesMoved", static_cast<double>(cr.mNumNodesMoved)},
+                        {"NumInverted", static_cast<double>(cr.mNumInverted)},
+                        {"NumOutside", static_cast<double>(cr.mNumOutside)},
+                        {"MaxDisplacement", cr.mMaxDisplacement}});
+        return std::move(cr.mMesh);
+    }
     if (op == "LaplacianEigenmodes") {
         EigenmodeOptions opts;
         const double modes = pipe_number(rStep, "NumModes", 10.0);
@@ -1003,6 +1045,11 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mEstimateNormals = pipe_flag(rStep, "EstimateNormals", true);
         opts.mNormalsK = integer("NormalsK", opts.mNormalsK);
         opts.mMaxCells = integer("MaxCells", opts.mMaxCells);
+        opts.mMethod = reconstruct_method_from_name(pipe_text(rStep, "Method", "tangent_plane"));
+        opts.mDepth = integer("Depth", opts.mDepth);
+        opts.mPointWeight = pipe_number(rStep, "PointWeight", 4.0);
+        opts.mSamplesPerNode = pipe_number(rStep, "SamplesPerNode", 1.5);
+        opts.mRadii = pipe_dvec(rStep, "Radii");
         ReconstructSurfaceResult rr = reconstruct_surface(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"NumSamples", static_cast<double>(rr.mNumSamples)},
@@ -1013,7 +1060,11 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
                         {"NumUndefined", static_cast<double>(rr.mNumUndefined)},
                         {"NumTriangles", static_cast<double>(rr.mNumTriangles)},
                         {"NumComponents", static_cast<double>(rr.mNumComponents)},
-                        {"EstimatedNormals", rr.mEstimatedNormals ? 1.0 : 0.0}});
+                        {"EstimatedNormals", rr.mEstimatedNormals ? 1.0 : 0.0},
+                        {"Depth", static_cast<double>(rr.mDepth)},
+                        {"NumLeaves", static_cast<double>(rr.mNumLeaves)},
+                        {"IsoValue", rr.mIsoValue},
+                        {"NumUnused", static_cast<double>(rr.mNumUnused)}});
         return std::move(rr.mMesh);
     }
     if (op == "Delaunay2D") {
@@ -1096,12 +1147,17 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         opts.mPadding = pipe_number(rStep, "Padding", 0.02);
         opts.mMaxDepth = static_cast<std::int64_t>(pipe_number(rStep, "MaxDepth", 8));
         opts.mMaxStretch = pipe_number(rStep, "MaxStretch", 2.0);
+        opts.mMethod = parameterize_method_from_name(pipe_text(rStep, "Method", "lscm"));
+        opts.mSlimIterations = pipe_integer<std::int64_t>(
+            rStep, "SlimIterations", pipe_number(rStep, "SlimIterations", 20.0));
+        opts.mPackMethod = pack_method_from_name(pipe_text(rStep, "PackMethod", "shelf"));
         ParameterizeResult pr = parameterize(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"NumCharts", static_cast<double>(pr.mNumCharts)},
                         {"NumFlipped", static_cast<double>(pr.mNumFlipped)},
                         {"Stretch", pr.mStretch},
-                        {"PackingEfficiency", pr.mPackingEfficiency}});
+                        {"PackingEfficiency", pr.mPackingEfficiency},
+                        {"Distortion", pr.mDistortion}});
         return std::move(pr.mMesh);
     }
     if (op == "EstimateError") {

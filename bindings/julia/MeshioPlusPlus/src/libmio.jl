@@ -3283,10 +3283,14 @@ struct _CReconstructSurfaceOpts
     resolution::Int64
     max_distance::Cdouble
     estimate_normals::Int32
-    reserved_pad::Int32
+    method::Int32
     normals_k::Int64
     max_cells::Int64
-    reserved::NTuple{4,Int64}
+    depth::Int32
+    num_radii::Int32
+    point_weight::Cdouble
+    samples_per_node::Cdouble
+    radii::Ptr{Cdouble}
 end
 
 """Mirror of C `mio_reconstruct_surface_report`."""
@@ -3300,8 +3304,11 @@ struct _CReconstructSurfaceReport
     num_triangles::Int64
     num_components::Int64
     estimated_normals::Int32
-    reserved_pad::Int32
-    reserved::NTuple{4,Int64}
+    depth::Int32
+    num_leaves::Int64
+    num_unused::Int64
+    iso_value::Cdouble
+    largest_radius::Cdouble
 end
 
 """Mirror of C `mio_hull_report`."""
@@ -3361,7 +3368,10 @@ struct _CParameterizeOpts
     padding::Cdouble
     max_depth::Int64
     max_stretch::Cdouble
-    reserved::NTuple{5,Int64}
+    method::Int32
+    pack_method::Int32
+    slim_iterations::Int64
+    reserved::NTuple{3,Int64}
 end
 
 """Mirror of C `mio_parameterize_report`."""
@@ -3371,7 +3381,8 @@ struct _CParameterizeReport
     num_seam_points::Int64
     stretch::Cdouble
     packing_efficiency::Cdouble
-    reserved::NTuple{3,Int64}
+    distortion::Cdouble
+    reserved::NTuple{2,Int64}
 end
 
 """Mirror of C `mio_remesh_report`."""
@@ -3562,6 +3573,53 @@ struct _CDeformRbfOpts
     radius::Cdouble
     regularization::Cdouble
     region::Cstring
+    reserved::NTuple{4,Int64}
+end
+
+"""Mirror of C `mio_deform_arap_opts`."""
+struct _CDeformArapOpts
+    fixed_region::Cstring
+    fixed_points::Ptr{Int64}
+    num_fixed::Int64
+    handle_points::Ptr{Int64}
+    handle_positions::Ptr{Cdouble}
+    num_handles::Int64
+    handle_array::Cstring
+    max_iterations::Int64
+    tolerance::Cdouble
+    spokes_and_rims::Int32
+    reserved_pad::Int32
+    reserved::NTuple{4,Int64}
+end
+
+"""Mirror of C `mio_deform_arap_report`."""
+struct _CDeformArapReport
+    num_nodes_moved::Int64
+    max_displacement::Cdouble
+    num_inverted::Int64
+    num_handles::Int64
+    num_fixed::Int64
+    num_free::Int64
+    iterations::Int64
+    converged::Int32
+    reserved_pad::Int32
+    energy::Cdouble
+    reserved::NTuple{4,Int64}
+end
+
+"""Mirror of C `mio_deform_cage_opts`."""
+struct _CDeformCageOpts
+    coordinates::Int32
+    reserved_pad::Int32
+    reserved::NTuple{3,Int64}
+end
+
+"""Mirror of C `mio_deform_cage_report`."""
+struct _CDeformCageReport
+    num_nodes_moved::Int64
+    max_displacement::Cdouble
+    num_inverted::Int64
+    num_outside::Int64
     reserved::NTuple{4,Int64}
 end
 
@@ -4098,6 +4156,10 @@ function _check_abi_layout()
     sizeof(_CShortestPathOpts) == 112 || error("meshio++: mio_shortest_path_opts layout mismatch")
     sizeof(_CDeformFfdOpts) == 144 || error("meshio++: mio_deform_ffd_opts layout mismatch")
     sizeof(_CDeformRbfOpts) == 88 || error("meshio++: mio_deform_rbf_opts layout mismatch")
+    sizeof(_CDeformArapOpts) == 112 || error("meshio++: mio_deform_arap_opts layout mismatch")
+    sizeof(_CDeformArapReport) == 104 || error("meshio++: mio_deform_arap_report layout mismatch")
+    sizeof(_CDeformCageOpts) == 32 || error("meshio++: mio_deform_cage_opts layout mismatch")
+    sizeof(_CDeformCageReport) == 64 || error("meshio++: mio_deform_cage_report layout mismatch")
     sizeof(_CCriticalPointsOpts) == 72 || error("meshio++: mio_critical_points_opts layout mismatch")
     nothing
 end

@@ -1518,7 +1518,9 @@ mio_estimate_normals <- function(mesh, k = 16, orientation = "consistent",
 #' about the samples; `k = 1` is Hoppe's field exactly, larger `k` blends that
 #' many planes. A lattice node whose projection onto its nearest sample's
 #' plane lies farther than `max_distance` from that sample is undefined, which
-#' keeps an open scan open. See `doc/reconstruct_surface.md`.
+#' keeps an open scan open. `method = "screened_poisson"` closes the surface
+#' instead (Kazhdan and Hoppe 2013), and `"ball_pivoting"` joins the samples
+#' themselves (Bernardini et al. 1999). See `doc/reconstruct_surface.md`.
 #'
 #' @param mesh A `mio_mesh` (its points; cells are ignored).
 #' @param normals The normals' point data; estimated when absent unless
@@ -1532,19 +1534,33 @@ mio_estimate_normals <- function(mesh, k = 16, orientation = "consistent",
 #' @param estimate_normals Estimate missing normals (16 neighbours, consistent
 #'   orientation).
 #' @param normals_k Neighbours per normal fit, when estimated.
-#' @param max_cells The most lattice cells the band may hold.
+#' @param max_cells The most lattice cells the band, or leaves the octree, may
+#'   hold.
+#' @param method `"tangent_plane"`, `"screened_poisson"` or `"ball_pivoting"`.
+#' @param depth `"screened_poisson"`: the octree's finest level, 4 to 20.
+#' @param point_weight `"screened_poisson"`: the samples' own weight; 0 is the
+#'   unscreened method.
+#' @param samples_per_node `"screened_poisson"`: samples a leaf holds before it
+#'   splits.
+#' @param radii `"ball_pivoting"`: the balls' radii; 1.5, 3 and 6 spacings when
+#'   `NULL`.
 #' @return A list of `mesh`, `num_samples`, `spacing`, `cell_size`,
 #'   `max_distance`, `num_lattice_points`, `num_undefined`, `num_triangles`,
-#'   `num_components` and `estimated_normals`.
+#'   `num_components`, `estimated_normals`, `depth`, `num_leaves`, `iso_value`,
+#'   `num_unused` and `largest_radius`.
 #' @export
 mio_reconstruct_surface <- function(mesh, normals = "normals", k = 8, cell_size = 0,
                                     resolution = 0, max_distance = 0,
                                     estimate_normals = TRUE, normals_k = 16,
-                                    max_cells = 2e7) {
+                                    max_cells = 2e7, method = "tangent_plane",
+                                    depth = 8, point_weight = 4, samples_per_node = 1.5,
+                                    radii = NULL) {
   .Call(
     R_mio_reconstruct_surface, mesh, as.character(normals), as.numeric(k),
     as.numeric(cell_size), as.numeric(resolution), as.numeric(max_distance),
-    isTRUE(estimate_normals), as.numeric(normals_k), as.numeric(max_cells)
+    isTRUE(estimate_normals), as.numeric(normals_k), as.numeric(max_cells),
+    as.character(method), as.numeric(depth), as.numeric(point_weight),
+    as.numeric(samples_per_node), as.numeric(radii)
   )
 }
 
@@ -1666,7 +1682,8 @@ mio_geodesic_distance <- function(mesh, sources = integer(0), source_region = NU
 #' A UV atlas of a triangle surface
 #'
 #' Cuts the surface into charts, flattens each without flipping a triangle
-#' (least-squares conformal maps, else mean-value coordinates) and packs them
+#' (least-squares conformal maps, else mean-value coordinates; or, with
+#' `method = "slim"`, scalable locally injective mappings) and packs them
 #' into the unit square. The result is split at the seams: point data
 #' `parameterize:parent_point` names each point's input point (0-based) and
 #' cell data `parameterize:chart` each triangle's chart. The mesh's triangle
@@ -1678,14 +1695,74 @@ mio_geodesic_distance <- function(mesh, sources = integer(0), source_region = NU
 #'   surface's area.
 #' @param max_depth How many times a piece that does not flatten may be halved.
 #' @param max_stretch A chart whose L2 stretch exceeds this is halved again.
+#' @param method `"lscm"`, or `"slim"`: less stretch, fewer charts, never a flip.
+#' @param slim_iterations The steps of `"slim"` a chart, at least 1.
+#' @param pack_method `"shelf"`, or `"skyline"` for a fuller square.
 #' @return A list of `mesh` (with point data `uv`), `num_charts`,
-#'   `num_flipped`, `stretch`, `packing_efficiency` and `num_seam_points`.
+#'   `num_flipped`, `stretch`, `packing_efficiency`, `num_seam_points` and
+#'   `distortion`.
 #' @export
-mio_parameterize <- function(mesh, padding = 0.02, max_depth = 8, max_stretch = 2) {
+mio_parameterize <- function(mesh, padding = 0.02, max_depth = 8, max_stretch = 2,
+                             method = "lscm", slim_iterations = 20, pack_method = "shelf") {
   .Call(
     R_mio_parameterize, mesh, as.numeric(padding), as.numeric(max_depth),
-    as.numeric(max_stretch)
+    as.numeric(max_stretch), as.character(method), as.numeric(slim_iterations),
+    as.character(pack_method)
   )
+}
+
+#' As-rigid-as-possible deformation
+#'
+#' Moves some points and lets the rest follow by turning rather than by shearing
+#' (Sorkine and Alexa 2007; Chao et al. 2010), so a bent bar keeps its section.
+#' With a volume cell in the mesh its tetrahedra take part, otherwise its
+#' triangles. See `doc/deform_arap.md`.
+#'
+#' @param mesh A `mio_mesh`.
+#' @param handle_points The points to move, 1-based.
+#' @param handle_positions Where to: a matrix of three columns, a row per point.
+#' @param handle_array Point data of displacements: every point whose row is
+#'   finite is moved by it, a row with a NaN leaves its point free.
+#' @param fixed_region A point or cell region whose points stay.
+#' @param fixed_points Points that stay, 1-based.
+#' @param max_iterations Steps to take at most.
+#' @param tolerance Stop once no point moves by more than this times the
+#'   bounding box's diagonal in one step.
+#' @param spokes_and_rims Triangles: the consistent energy; `FALSE` takes the
+#'   2007 paper's.
+#' @return A list of `mesh`, `num_nodes_moved`, `max_displacement`,
+#'   `num_inverted`, `num_handles`, `num_fixed`, `num_free`, `iterations`,
+#'   `energy` and `converged`.
+#' @export
+mio_deform_arap <- function(mesh, handle_points = integer(0),
+                            handle_positions = matrix(0, 0, 3), handle_array = NULL,
+                            fixed_region = NULL, fixed_points = integer(0),
+                            max_iterations = 25, tolerance = 1e-5, spokes_and_rims = TRUE) {
+  .Call(
+    R_mio_deform_arap, mesh, as.numeric(handle_points), as.matrix(handle_positions),
+    if (is.null(handle_array)) NULL else as.character(handle_array),
+    if (is.null(fixed_region)) NULL else as.character(fixed_region),
+    as.numeric(fixed_points), as.numeric(max_iterations), as.numeric(tolerance),
+    isTRUE(spokes_and_rims)
+  )
+}
+
+#' Deformation by a cage
+#'
+#' Carries a mesh of any kind along from a closed triangle cage to its deformed
+#' twin, by mean value coordinates (Ju et al. 2005) or Green coordinates (Lipman
+#' et al. 2008). See `doc/deform_cage.md`.
+#'
+#' @param mesh A `mio_mesh`.
+#' @param cage A `mio_mesh`: a closed surface of triangles about `mesh`.
+#' @param cage_deformed The cage moved: the same points and triangles.
+#' @param coordinates `"mean_value"` (everywhere, exact for an affine map) or
+#'   `"green"` (inside the cage, turning shapes instead of shearing them).
+#' @return A list of `mesh`, `num_nodes_moved`, `max_displacement`,
+#'   `num_inverted` and `num_outside`.
+#' @export
+mio_deform_cage <- function(mesh, cage, cage_deformed, coordinates = "mean_value") {
+  .Call(R_mio_deform_cage, mesh, cage, cage_deformed, as.character(coordinates))
 }
 
 #' Mesh graphs in compressed-sparse-row form

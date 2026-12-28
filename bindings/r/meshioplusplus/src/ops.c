@@ -3545,7 +3545,8 @@ SEXP R_mio_estimate_normals(SEXP mesh, SEXP k, SEXP orientation, SEXP viewpoint,
 
 SEXP R_mio_reconstruct_surface(SEXP mesh, SEXP normals, SEXP k, SEXP cell_size,
                                SEXP resolution, SEXP max_distance, SEXP estimate_normals,
-                               SEXP normals_k, SEXP max_cells) {
+                               SEXP normals_k, SEXP max_cells, SEXP method, SEXP depth,
+                               SEXP point_weight, SEXP samples_per_node, SEXP radii) {
     mio_reconstruct_surface_opts opts;
     mio_reconstruct_surface_opts_init(&opts);
     opts.normals = mio_r_string(normals, "normals");
@@ -3556,6 +3557,21 @@ SEXP R_mio_reconstruct_surface(SEXP mesh, SEXP normals, SEXP k, SEXP cell_size,
     opts.estimate_normals = mio_r_bool(estimate_normals, "estimate_normals") ? 1 : 0;
     opts.normals_k = (int64_t)Rf_asReal(normals_k);
     opts.max_cells = (int64_t)Rf_asReal(max_cells);
+    const char *how = mio_r_string(method, "method");
+    if (strcmp(how, "screened_poisson") == 0) {
+        opts.method = 1;
+    } else if (strcmp(how, "ball_pivoting") == 0) {
+        opts.method = 2;
+    } else if (strcmp(how, "tangent_plane") != 0) {
+        Rf_error("meshio++: reconstruct_surface: unknown method '%s' (expected 'tangent_plane', "
+                 "'screened_poisson' or 'ball_pivoting')",
+                 how);
+    }
+    opts.depth = (int32_t)Rf_asReal(depth);
+    opts.point_weight = Rf_asReal(point_weight);
+    opts.samples_per_node = Rf_asReal(samples_per_node);
+    opts.radii = REAL(radii); /* as.numeric() in R, so a double vector */
+    opts.num_radii = (int32_t)Rf_xlength(radii);
     mio_reconstruct_surface_report rep;
     mio_mesh *out = mio_reconstruct_surface(mio_r_mesh(mesh), &opts, &rep);
     if (out == NULL) mio_r_fail("reconstruct_surface");
@@ -3564,12 +3580,16 @@ SEXP R_mio_reconstruct_surface(SEXP mesh, SEXP normals, SEXP k, SEXP cell_size,
     const char *keys[] = {"mesh",          "num_samples",        "spacing",
                           "cell_size",     "max_distance",       "num_lattice_points",
                           "num_undefined", "num_triangles",      "num_components",
-                          "estimated_normals"};
-    const SEXP values[] = {mo, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, i};
+                          "depth",         "num_leaves",         "iso_value",
+                          "num_unused",    "largest_radius",     "estimated_normals"};
+    const SEXP values[] = {mo,   NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+                           NULL, NULL, NULL, NULL, NULL, NULL, i};
     const double numbers[] = {(double)rep.num_samples, rep.spacing, rep.cell_size, rep.max_distance,
                               (double)rep.num_lattice_points, (double)rep.num_undefined,
-                              (double)rep.num_triangles, (double)rep.num_components};
-    SEXP res = mio_r_report_list(10, keys, values, numbers);
+                              (double)rep.num_triangles, (double)rep.num_components,
+                              (double)rep.depth, (double)rep.num_leaves, rep.iso_value,
+                              (double)rep.num_unused, rep.largest_radius};
+    SEXP res = mio_r_report_list(15, keys, values, numbers);
     UNPROTECT(2);
     return res;
 }
@@ -3728,23 +3748,122 @@ SEXP R_mio_geodesic_distance(SEXP mesh, SEXP sources, SEXP source_region, SEXP t
     return res;
 }
 
-SEXP R_mio_parameterize(SEXP mesh, SEXP padding, SEXP max_depth, SEXP max_stretch) {
+SEXP R_mio_parameterize(SEXP mesh, SEXP padding, SEXP max_depth, SEXP max_stretch, SEXP method,
+                        SEXP slim_iterations, SEXP pack_method) {
     mio_parameterize_opts opts;
     mio_parameterize_report report;
     mio_parameterize_opts_init(&opts);
     opts.padding = mio_r_double(padding, "padding");
     opts.max_depth = (int64_t)mio_r_double(max_depth, "max_depth");
     opts.max_stretch = mio_r_double(max_stretch, "max_stretch");
+    const char *how = mio_r_string(method, "method");
+    if (strcmp(how, "slim") == 0) {
+        opts.method = 1;
+    } else if (strcmp(how, "lscm") != 0) {
+        Rf_error("meshio++: parameterize: unknown method '%s' (expected 'lscm' or 'slim')", how);
+    }
+    opts.slim_iterations = (int64_t)mio_r_double(slim_iterations, "slim_iterations");
+    if (opts.slim_iterations < 1)
+        Rf_error("meshio++: parameterize: slim_iterations must be at least 1");
+    const char *pack = mio_r_string(pack_method, "pack_method");
+    if (strcmp(pack, "skyline") == 0) {
+        opts.pack_method = 1;
+    } else if (strcmp(pack, "shelf") != 0) {
+        Rf_error("meshio++: parameterize: unknown pack_method '%s' (expected 'shelf' or "
+                 "'skyline')",
+                 pack);
+    }
     mio_mesh* out = mio_parameterize(mio_r_mesh(mesh), &opts, &report);
     if (out == NULL)
         mio_r_fail("parameterize");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
     const char* names[] = {"mesh",    "num_charts",         "num_flipped",
-                           "stretch", "packing_efficiency", "num_seam_points"};
-    const SEXP values[] = {mo, NULL, NULL, NULL, NULL, NULL};
+                           "stretch", "packing_efficiency", "num_seam_points",
+                           "distortion"};
+    const SEXP values[] = {mo, NULL, NULL, NULL, NULL, NULL, NULL};
     const double numbers[] = {(double)report.num_charts, (double)report.num_flipped, report.stretch,
-                              report.packing_efficiency, (double)report.num_seam_points};
-    SEXP res = mio_r_report_list(6, names, values, numbers);
+                              report.packing_efficiency, (double)report.num_seam_points,
+                              report.distortion};
+    SEXP res = mio_r_report_list(7, names, values, numbers);
+    UNPROTECT(1);
+    return res;
+}
+
+/* 1-based point ids of an R numeric vector as 0-based int64s, NULL for none. */
+static const int64_t *arap_ids(SEXP ids, int64_t *n) {
+    *n = (int64_t)Rf_xlength(ids);
+    if (*n == 0) return NULL;
+    int64_t *out = (int64_t *)R_alloc((size_t)*n, sizeof(int64_t));
+    for (int64_t i = 0; i < *n; ++i) out[i] = (int64_t)REAL(ids)[i] - 1;
+    return out;
+}
+
+SEXP R_mio_deform_arap(SEXP mesh, SEXP handle_points, SEXP handle_positions, SEXP handle_array,
+                       SEXP fixed_region, SEXP fixed_points, SEXP max_iterations, SEXP tolerance,
+                       SEXP spokes_and_rims) {
+    mio_deform_arap_opts opts;
+    mio_deform_arap_report report;
+    mio_deform_arap_opts_init(&opts);
+    SEXP hp = PROTECT(Rf_coerceVector(handle_points, REALSXP));
+    SEXP to = PROTECT(Rf_coerceVector(handle_positions, REALSXP));
+    SEXP fp = PROTECT(Rf_coerceVector(fixed_points, REALSXP));
+    opts.handle_points = arap_ids(hp, &opts.num_handles);
+    opts.fixed_points = arap_ids(fp, &opts.num_fixed);
+    if ((int64_t)Rf_xlength(to) != 3 * opts.num_handles)
+        Rf_error("meshio++: deform_arap: `handle_positions` must have three columns and a row "
+                 "per handle point");
+    if (opts.num_handles > 0) {
+        double *where = (double *)R_alloc((size_t)(3 * opts.num_handles), sizeof(double));
+        for (int64_t i = 0; i < opts.num_handles; ++i)
+            for (int64_t k = 0; k < 3; ++k)
+                where[3 * i + k] = REAL(to)[k * opts.num_handles + i];
+        opts.handle_positions = where;
+    }
+    opts.handle_array = mio_r_opt_string(handle_array);
+    opts.fixed_region = mio_r_opt_string(fixed_region);
+    opts.max_iterations = (int64_t)mio_r_double(max_iterations, "max_iterations");
+    opts.tolerance = mio_r_double(tolerance, "tolerance");
+    opts.spokes_and_rims = mio_r_bool(spokes_and_rims, "spokes_and_rims") ? 1 : 0;
+    mio_mesh *out = mio_deform_arap(mio_r_mesh(mesh), &opts, &report);
+    UNPROTECT(3);
+    if (out == NULL) mio_r_fail("deform_arap");
+    SEXP mo = PROTECT(mio_r_wrap_mesh(out));
+    SEXP cv = PROTECT(Rf_ScalarLogical(report.converged != 0));
+    const char *names[] = {"mesh",      "num_nodes_moved", "max_displacement", "num_inverted",
+                           "num_handles", "num_fixed",     "num_free",         "iterations",
+                           "energy",    "converged"};
+    const SEXP values[] = {mo, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, cv};
+    const double numbers[] = {(double)report.num_nodes_moved, report.max_displacement,
+                              (double)report.num_inverted,    (double)report.num_handles,
+                              (double)report.num_fixed,       (double)report.num_free,
+                              (double)report.iterations,      report.energy};
+    SEXP res = mio_r_report_list(10, names, values, numbers);
+    UNPROTECT(2);
+    return res;
+}
+
+SEXP R_mio_deform_cage(SEXP mesh, SEXP cage, SEXP cage_deformed, SEXP coordinates) {
+    mio_deform_cage_opts opts;
+    mio_deform_cage_report report;
+    mio_deform_cage_opts_init(&opts);
+    const char *kind = mio_r_string(coordinates, "coordinates");
+    if (strcmp(kind, "green") == 0) {
+        opts.coordinates = 1;
+    } else if (strcmp(kind, "mean_value") != 0) {
+        Rf_error("meshio++: deform_cage: unknown coordinates '%s' (expected 'mean_value' or "
+                 "'green')",
+                 kind);
+    }
+    mio_mesh *out = mio_deform_cage(mio_r_mesh(mesh), mio_r_mesh(cage), mio_r_mesh(cage_deformed),
+                                    &opts, &report);
+    if (out == NULL) mio_r_fail("deform_cage");
+    SEXP mo = PROTECT(mio_r_wrap_mesh(out));
+    const char *names[] = {"mesh", "num_nodes_moved", "max_displacement", "num_inverted",
+                           "num_outside"};
+    const SEXP values[] = {mo, NULL, NULL, NULL, NULL};
+    const double numbers[] = {(double)report.num_nodes_moved, report.max_displacement,
+                              (double)report.num_inverted, (double)report.num_outside};
+    SEXP res = mio_r_report_list(5, names, values, numbers);
     UNPROTECT(1);
     return res;
 }

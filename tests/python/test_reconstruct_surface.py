@@ -98,6 +98,55 @@ def test_ply_scan_round_trip_and_unit(tmp_path):
     )
 
 
+def test_screened_poisson_closes_and_marks_what_it_invented():
+    pts = _cloud(4000)
+    out, report = mp.reconstruct_surface(
+        pts, normals=pts, method="screened_poisson", return_report=True
+    )
+    assert report["num_components"] == 1 and _open_edges(out) == 0
+    assert _volume(out) == pytest.approx(4 / 3 * np.pi, rel=0.01)  # outward
+    assert 4 <= report["depth"] <= 8 and report["num_leaves"] > 0
+    r = np.linalg.norm(out.points, axis=1)
+    assert np.abs(r - 1.0).max() < report["spacing"]
+    # Half the samples: still closed, with a low density where there were none.
+    half = pts[pts[:, 2] > -0.3]
+    out = mp.reconstruct_surface(half, normals=half, method="screened_poisson")
+    assert _open_edges(out) == 0
+    density = out.point_data["reconstruct:density"]
+    top = density[out.points[:, 2] > 0.2]
+    assert density.min() < 0.1 * np.median(top)
+
+
+def test_ball_pivoting_joins_the_samples():
+    pts = _cloud(3000)
+    out, report = mp.reconstruct_surface(
+        pts, normals=pts, method="ball_pivoting", return_report=True
+    )
+    np.testing.assert_array_equal(out.points, pts)
+    assert report["num_unused"] == 0 and report["num_components"] == 1
+    assert report["num_triangles"] == len(out.cells[0].data) <= 2 * 3000 - 4
+    assert _volume(out) == pytest.approx(4 / 3 * np.pi, rel=0.01)
+    # An open cap stays open.
+    cap = pts[pts[:, 2] > 0.0]
+    radius = 2.5 * report["spacing"]
+    out, report = mp.reconstruct_surface(
+        cap, normals=cap, method="ball_pivoting", radii=[radius], return_report=True
+    )
+    assert _open_edges(out) > 0 and report["radii"] == [radius]
+
+
+def test_refusals_of_the_methods():
+    pts = _cloud(200)
+    with pytest.raises(ValueError, match="poisson"):
+        mp.reconstruct_surface(pts, normals=pts, method="poisson")
+    with pytest.raises(ValueError, match="depth"):
+        mp.reconstruct_surface(pts, normals=pts, method="screened_poisson", depth=2)
+    with pytest.raises(ValueError, match="radi"):
+        mp.reconstruct_surface(
+            pts, normals=pts, method="ball_pivoting", radii=[0.2, -0.1]
+        )
+
+
 def test_refusals():
     pts = _cloud(200)
     with pytest.raises(ValueError, match="k must be at least 1"):
@@ -134,6 +183,15 @@ def test_pipeline_step_in_both_engines(tmp_path):
     py = mp.read(str(tmp_path / "py.vtu"))
     assert py.cells[0].type == "triangle"
     assert rep_py["steps"][0]["NumComponents"] == 1.0
+    for step in (
+        {"Method": "screened_poisson", "Depth": 5},
+        {"Method": "ball_pivoting", "Radii": [0.15, 0.4]},
+    ):
+        out = mp.apply_operations(
+            mp.read(str(src)), [{"Op": "ReconstructSurface", **step}]
+        )
+        out = out[0] if isinstance(out, tuple) else out
+        assert out.cells[0].type == "triangle"
     with pytest.raises(ValueError, match="K must be an integer"):
         mp.apply_operations(py, [{"Op": "ReconstructSurface", "K": 1.5}])
     if not getattr(_core, "__has_json__", False):

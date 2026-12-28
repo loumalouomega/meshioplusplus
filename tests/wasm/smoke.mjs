@@ -6197,6 +6197,13 @@ step('reconstructSurface of a sphere cloud', () => {
     assert.equal(r.mesh.cells[0].type, 'triangle');
     assert.throws(() => m.reconstructSurface(cloud, { k: 0 }));
     assert.throws(() => m.reconstructSurface(cloud, { estimateNormals: false }));
+    const closed = m.reconstructSurface(cloud, { method: 'screened_poisson', depth: 6 });
+    assert.ok(closed.depth > 0 && closed.depth <= 6 && closed.numLeaves > 0);
+    assert.ok('reconstruct:density' in closed.mesh.point_data);
+    const balls = m.reconstructSurface(cloud, { method: 'ball_pivoting' });
+    assert.equal(balls.radii.length, 3);
+    assert.deepEqual(Array.from(balls.mesh.points), Array.from(cloud.points));
+    assert.throws(() => m.reconstructSurface(cloud, { method: 'poisson' }));
 });
 
 step('convexHull and delaunay2d of the cube corners', () => {
@@ -6261,6 +6268,28 @@ step('parameterize a closed cube', () => {
     assert.ok(r.numSeamPoints > 0);
     assert.ok('uv' in r.mesh.point_data);
     assert.throws(() => m.parameterize(cubeSurface, { maxStretch: 0.5 }));
+    const slim = m.parameterize(cubeSurface, { method: 'slim', packMethod: 'skyline' });
+    assert.equal(slim.numFlipped, 0);
+    assert.ok(slim.distortion >= 1 - 1e-9);
+    assert.throws(() => m.parameterize(cubeSurface, { method: 'abf' }));
+});
+
+step('deformArap and deformCage move a cube', () => {
+    // Three corners pushed one along x: the rest follows whole.
+    const p = Array.from(cubeSurface.points);
+    const handlePoints = [0, 1, 3];
+    const handlePositions = handlePoints.flatMap((i) => [p[3 * i] + 1, p[3 * i + 1], p[3 * i + 2]]);
+    const r = m.deformArap(cubeSurface, { handlePoints, handlePositions, maxIterations: 200 });
+    assert.equal(r.numHandles, 3);
+    assert.equal(r.numNodesMoved, 8);
+    assert.ok(Math.abs(r.maxDisplacement - 1) < 1e-6 && r.energy < 1e-10);
+    assert.throws(() => m.deformArap(cubeSurface, {}));
+    for (const coordinates of ['mean_value', 'green']) {
+        const c = m.deformCage(cubeSurface, cubeSurface, r.mesh, { coordinates });
+        assert.equal(c.numNodesMoved, 8);
+        assert.equal(c.numOutside, 0);
+    }
+    assert.throws(() => m.deformCage(cubeSurface, cubeSurface, r.mesh, { coordinates: 'x' }));
 });
 
 step('adjacency and writeGraph', () => {

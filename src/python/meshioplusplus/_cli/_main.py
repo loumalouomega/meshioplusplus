@@ -316,6 +316,20 @@ _VERBS = (
         "Move the boundary by a displacement, carried into the mesh",
     ),
     _Verb(
+        "deform-arap",
+        "_deform",
+        "deform_arap_cmd",
+        "Move some points, the rest following as rigidly as it can",
+        add_args="add_arap_args",
+    ),
+    _Verb(
+        "deform-cage",
+        "_deform",
+        "deform_cage_cmd",
+        "Carry a mesh along from a cage to its deformed twin",
+        add_args="add_cage_args",
+    ),
+    _Verb(
         "eigenmodes",
         "_eigenmodes",
         "eigenmodes_cmd",

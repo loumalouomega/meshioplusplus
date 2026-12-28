@@ -713,6 +713,11 @@ int cmd_reconstruct(const std::vector<std::string>& rArgs) {
                                           {"no-estimate", {}, false},
                                           {"normals-k", {}, true},
                                           {"max-cells", {}, true},
+                                          {"method", {}, true},
+                                          {"depth", {}, true},
+                                          {"point-weight", {}, true},
+                                          {"samples-per-node", {}, true},
+                                          {"radii", {}, true},
                                           {"json", {}, false}}}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("reconstruct requires INFILE OUTFILE");
@@ -725,6 +730,13 @@ int cmd_reconstruct(const std::vector<std::string>& rArgs) {
     o.mEstimateNormals = !has_flag(p, "no-estimate");
     cli_opt_int64(p, "normals-k", o.mNormalsK);
     cli_opt_int64(p, "max-cells", o.mMaxCells);
+    if (has_opt(p, "method"))
+        o.mMethod = meshioplusplus::reconstruct_method_from_name(opt_value(p, "method"));
+    cli_opt_int64(p, "depth", o.mDepth);
+    cli_opt_double(p, "point-weight", o.mPointWeight);
+    cli_opt_double(p, "samples-per-node", o.mSamplesPerNode);
+    if (has_opt(p, "radii"))
+        o.mRadii = parse_doubles(opt_value(p, "radii"));
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
     meshioplusplus::ReconstructSurfaceResult r = meshioplusplus::reconstruct_surface(mesh, o);
     write_mesh_cli(p.positionals[1], r.mMesh, opt_value(p, "output-format"));
@@ -741,12 +753,19 @@ int cmd_reconstruct(const std::vector<std::string>& rArgs) {
         json.Field("num_triangles", r.mNumTriangles);
         json.Field("num_components", r.mNumComponents);
         json.Field("estimated_normals", r.mEstimatedNormals);
+        json.Field("depth", r.mDepth);
+        json.Field("num_leaves", r.mNumLeaves);
+        json.Field("iso_value", r.mIsoValue);
+        cli_numbers_json(json, "radii", r.mRadii);
+        json.Field("num_unused", r.mNumUnused);
         json.EndObject();
         return 0;
     }
     std::cout << r.mNumTriangles << " triangles in " << r.mNumComponents << " piece(s) through "
-              << r.mNumSamples << " samples" << (r.mEstimatedNormals ? " (normals estimated)" : "")
-              << "\n";
+              << r.mNumSamples << " samples" << (r.mEstimatedNormals ? " (normals estimated)" : "");
+    if (r.mNumUnused > 0)
+        std::cout << ", " << r.mNumUnused << " of them unused";
+    std::cout << "\n";
     return 0;
 }
 
@@ -1256,6 +1275,9 @@ int cmd_parameterize(const std::vector<std::string>& rArgs) {
                                          {{"padding", {}, true},
                                           {"max-depth", {}, true},
                                           {"max-stretch", {}, true},
+                                          {"method", {}, true},
+                                          {"slim-iterations", {}, true},
+                                          {"pack-method", {}, true},
                                           {"json", {}, false}}}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("parameterize requires INFILE OUTFILE");
@@ -1263,6 +1285,11 @@ int cmd_parameterize(const std::vector<std::string>& rArgs) {
     cli_opt_double(p, "padding", o.mPadding);
     cli_opt_int64(p, "max-depth", o.mMaxDepth);
     cli_opt_double(p, "max-stretch", o.mMaxStretch);
+    if (has_opt(p, "method"))
+        o.mMethod = meshioplusplus::parameterize_method_from_name(opt_value(p, "method"));
+    cli_opt_int64(p, "slim-iterations", o.mSlimIterations);
+    if (has_opt(p, "pack-method"))
+        o.mPackMethod = meshioplusplus::pack_method_from_name(opt_value(p, "pack-method"));
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
     meshioplusplus::ParameterizeResult r = meshioplusplus::parameterize(mesh, o);
     write_mesh_cli(p.positionals[1], r.mMesh, opt_value(p, "output-format"));
@@ -1275,6 +1302,7 @@ int cmd_parameterize(const std::vector<std::string>& rArgs) {
         json.Field("stretch", r.mStretch);
         json.Field("packing_efficiency", r.mPackingEfficiency);
         json.Field("num_seam_points", r.mNumSeamPoints);
+        json.Field("distortion", r.mDistortion);
         json.EndObject();
         return 0;
     }

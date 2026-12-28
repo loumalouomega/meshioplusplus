@@ -434,6 +434,54 @@ def _register_inspection(server: FastMCP) -> None:
         """Deform a mesh via RBF interpolation of sparse control-point displacements."""
 
     @server.tool()
+    @_forward(_tools.tool_deform_arap)
+    def deform_arap(
+        input_path: str,
+        output_path: str,
+        handle_points: Optional[List[int]] = None,
+        handle_positions: Optional[List[List[float]]] = None,
+        handle_array: str = "",
+        fixed_region: str = "",
+        fixed_points: Optional[List[int]] = None,
+        max_iterations: int = 25,
+        tolerance: float = 1e-5,
+        spokes_and_rims: bool = True,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """As-rigid-as-possible deformation (Sorkine and Alexa 2007): the handles
+        go where asked, the fixed points stay, and the rest follows by turning
+        rather than by shearing, so a bent bar keeps its section.
+
+        Handles are handle_points (0-based) with handle_positions ([x, y, z]
+        each), and every point whose row of the displacement point data
+        handle_array is finite. Triangles, and tetrahedra when the mesh has a
+        volume cell; quads and polygons need triangulating first. Stops when no
+        point moves by more than tolerance times the diagonal in a step.
+        Reports num_nodes_moved, max_displacement, num_inverted, num_handles,
+        num_fixed, num_free, iterations, converged and energy."""
+
+    @server.tool()
+    @_forward(_tools.tool_deform_cage)
+    def deform_cage(
+        input_path: str,
+        cage_path: str,
+        cage_deformed_path: str,
+        output_path: str,
+        coordinates: str = "mean_value",
+        input_format: Optional[str] = None,
+        cage_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """Carry a mesh of any kind along from a cage, a closed surface of
+        triangles about it, to the same triangles over moved points.
+
+        coordinates "mean_value" (Ju et al. 2005) work everywhere and carry an
+        affine map exactly; "green" (Lipman et al. 2008) turn shapes with the
+        cage instead of shearing them and need every point inside it. Reports
+        num_nodes_moved, max_displacement, num_inverted and num_outside."""
+
+    @server.tool()
     @_forward(_tools.tool_evaluate_cells)
     def evaluate_cells(
         input_path: str,
@@ -4571,6 +4619,11 @@ def _register_operations(server: FastMCP) -> None:
         max_cells: int = 20_000_000,
         input_format: Optional[str] = None,
         output_format: Optional[str] = None,
+        method: str = "tangent_plane",
+        depth: int = 8,
+        point_weight: float = 4.0,
+        samples_per_node: float = 1.5,
+        radii: Optional[List[float]] = None,
     ) -> dict:
         """A triangle surface through an oriented point cloud (a PLY, PCD or
         XYZ scan): the zero level set of the signed distance to the samples'
@@ -4581,9 +4634,20 @@ def _register_operations(server: FastMCP) -> None:
         (1 is Hoppe's field). cell_size 0 takes the extent over `resolution`
         when given, else the sample spacing; max_distance 0 trims at twice
         the larger of spacing and cell size, which keeps an open scan open.
+
+        method "screened_poisson" (Kazhdan and Hoppe 2013) closes the surface
+        instead, on an octree down to level depth (4 to 20) split where more
+        than samples_per_node samples fall, with point_weight pulling the field
+        to 0 at the samples; it writes the point data reconstruct:density, low
+        where the surface was invented. "ball_pivoting" (Bernardini et al. 1999)
+        makes triangles between the samples themselves with balls of the
+        ascending radii (1.5, 3 and 6 spacings when none), leaving holes a ball
+        falls through.
+
         Reports num_samples, spacing, cell_size, max_distance,
-        num_lattice_points, num_undefined, num_triangles, num_components and
-        estimated_normals."""
+        num_lattice_points, num_undefined, num_triangles, num_components,
+        estimated_normals, depth, num_leaves, iso_value, radii and
+        num_unused."""
 
     @server.tool()
     @_forward(_tools.tool_convex_hull)
@@ -4783,6 +4847,9 @@ def _register_operations(server: FastMCP) -> None:
         padding: float = 0.02,
         max_depth: int = 8,
         max_stretch: float = 2.0,
+        method: str = "lscm",
+        slim_iterations: int = 20,
+        pack_method: str = "shelf",
     ) -> dict:
         """A UV atlas of a triangle surface: point_data uv, two texture
         coordinates per point in the unit square, which the OBJ (vt), glTF
@@ -4799,8 +4866,12 @@ def _register_operations(server: FastMCP) -> None:
         its index); cell_data parameterize:chart gives each triangle's chart.
         The surface is the mesh's triangle blocks; a volume, quad, polygon or
         higher-order cell is refused naming the operation that makes triangles.
+        method "slim" (Rabinovich et al. 2017) flattens with less stretch, in
+        fewer charts, in at most slim_iterations steps a chart; pack_method
+        "skyline" fills the square better than "shelf".
         Reports num_charts, num_flipped, stretch (1 keeps lengths),
-        packing_efficiency and num_seam_points."""
+        packing_efficiency, num_seam_points and distortion (the mean symmetric
+        Dirichlet energy, 1 for an isometry)."""
 
     @server.tool()
     @_forward(_tools.tool_sobolev_deform)
