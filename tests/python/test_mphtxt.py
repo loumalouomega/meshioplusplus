@@ -8,8 +8,11 @@ and Wolfram's FEMAddOns (not redistributed here): both engines agree on every
 one and put every quadratic mid-edge node on its edge's midpoint.
 """
 
+import hashlib
 import io
+import os
 import pathlib
+import zipfile
 
 import numpy as np
 import pytest
@@ -294,3 +297,69 @@ def test_mphbin_is_not_given_a_provenance_slot(tmp_path):
     with _provenance.scope(_provenance.Mode.REQUIRED):
         with pytest.raises(meshioplusplus.WriteError):
             py_mphtxt.write_binary(str(path), helpers.tri_mesh)
+
+
+_EXTERNAL_MPHBIN = os.environ.get("MESHIOPLUSPLUS_COMSOL_MPHBIN")
+
+
+@pytest.mark.skipif(
+    not _EXTERNAL_MPHBIN,
+    reason=(
+        "set MESHIOPLUSPLUS_COMSOL_MPHBIN to sample.mphbin or sample.mph "
+        "from doi:10.17632/kyf7zswhm3.1"
+    ),
+)
+def test_external_comsol_mphbin(tmp_path):
+    src = pathlib.Path(_EXTERNAL_MPHBIN)
+    assert src.is_file(), f"missing COMSOL sample: {src}"
+    if src.suffix.lower() == ".mph":
+        with zipfile.ZipFile(src) as zf:
+            data = zf.read("mesh1.mphbin")
+        mphbin_path = tmp_path / "sample.mphbin"
+        mphbin_path.write_bytes(data)
+    else:
+        mphbin_path = src
+        data = mphbin_path.read_bytes()
+
+    assert len(data) == 25_352_200
+    assert (
+        hashlib.sha256(data).hexdigest()
+        == "5339556e4be2e97a833072bc5827dadacef9dc06688f599eefdc5c152a8f3077"
+    )
+
+    core_mesh = _core.mphbin_read(str(mphbin_path))
+    py_mesh = py_mphtxt.read_binary(str(mphbin_path))
+
+    assert core_mesh.points.shape == (484_808, 2)
+    assert np.array_equal(core_mesh.points, py_mesh.points)
+    assert [c.type for c in core_mesh.cells] == [c.type for c in py_mesh.cells]
+    for c_block, p_block in zip(core_mesh.cells, py_mesh.cells):
+        assert np.array_equal(c_block.data, p_block.data)
+    core_geom = core_mesh.cell_data["mphtxt:geom"]
+    py_geom = py_mesh.cell_data["mphtxt:geom"]
+    assert len(core_geom) == len(py_geom)
+    for cg, pg in zip(core_geom, py_geom):
+        assert np.array_equal(cg, pg)
+
+    by_type = {c.type: c.data for c in core_mesh.cells}
+    geom_by_type = {
+        c.type: g for c, g in zip(core_mesh.cells, core_mesh.cell_data["mphtxt:geom"])
+    }
+    assert len(by_type["vertex"]) == 8
+    assert len(by_type["line"]) == 104_060
+    assert len(by_type["triangle"]) == 865_552
+
+    tri_ids, tri_counts = np.unique(geom_by_type["triangle"], return_counts=True)
+    assert dict(zip(tri_ids.tolist(), tri_counts.tolist())) == {1: 545_478, 3: 320_074}
+
+    tris = by_type["triangle"]
+    tri_edges = np.concatenate(
+        [tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]], axis=0
+    )
+    tri_edges.sort(axis=1)
+    uniq_edges, edge_counts = np.unique(tri_edges, axis=0, return_counts=True)
+    boundary_edges = uniq_edges[edge_counts == 1]
+
+    line_edges = np.sort(by_type["line"], axis=1)
+    line_edges = line_edges[np.lexsort((line_edges[:, 1], line_edges[:, 0]))]
+    assert np.array_equal(line_edges, boundary_edges)
