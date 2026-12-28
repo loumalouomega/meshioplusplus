@@ -176,7 +176,7 @@ void ra_collect_facets(const Mesh& rMesh, const std::vector<std::int64_t>& rMemb
         if (!cb.IsRagged() && (dim == 3 || dim == 2)) {
             std::size_t members = 0;
             for (std::size_t c = static_cast<std::size_t>(base), e = c + num_cells; c < e; ++c)
-                members += rMemberStart[c] != rMemberStart[c + 1] ? 1 : 0;
+                members += rMemberStart[c] != rMemberStart[c + 1] ? 1u : 0u;
             std::size_t facets = 0, nodes = 0;
             if (dim == 3)
                 for (const detail::CellFaceDef& r_def : detail::cell_faces(type)) {

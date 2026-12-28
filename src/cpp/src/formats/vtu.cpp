@@ -324,7 +324,9 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
                 run.mK = cols(cb.Conn());
                 run.mType = *vtk_type;
                 run.mOrder = detail::vtk_order_for_write(cb.Type());
-                run.mpConn = std::make_unique<detail::Int64View>(cb.Conn());
+                // A declared array (`BlockWriter`) has no values to read or convert.
+                if (!detail::is_declared_only(cb.Conn()))
+                    run.mpConn = std::make_unique<detail::Int64View>(cb.Conn());
                 cell_base += run.mNumCells;
                 conn_base += run.mNumCells * run.mK;
                 runs.push_back(std::move(run));
@@ -755,7 +757,10 @@ private:
             // Whole blocks go straight from the slice; what cuts one waits.
             if (!mPending.empty()) {
                 const std::size_t take = std::min(N, detail::kVtuBlockBytes - mPending.size());
-                mPending.insert(mPending.end(), pData, pData + take);
+                // resize + memcpy: GCC 13 at -O3 reports a false -Wstringop-overflow on insert.
+                const std::size_t have = mPending.size();
+                mPending.resize(have + take);
+                std::memcpy(mPending.data() + have, pData, take);
                 pData += take;
                 N -= take;
                 if (mPending.size() < detail::kVtuBlockBytes)
