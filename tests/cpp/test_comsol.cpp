@@ -227,3 +227,79 @@ TEST(Comsol, ErrorPaths) {
         meshioplusplus::read_mphbin(cs_write_file(std::string("\0\0\0\0\1\0\0\0", 8), ".mphbin")),
         ReadError);
 }
+
+TEST(Comsol, LegacyBinaryParameters) {
+    auto append_i32 = [](std::string& rBuf, std::initializer_list<std::int32_t> Vals) {
+        for (std::int32_t v : Vals) {
+            const std::uint32_t u = static_cast<std::uint32_t>(v);
+            rBuf.push_back(static_cast<char>(u & 0xFFu));
+            rBuf.push_back(static_cast<char>((u >> 8) & 0xFFu));
+            rBuf.push_back(static_cast<char>((u >> 16) & 0xFFu));
+            rBuf.push_back(static_cast<char>((u >> 24) & 0xFFu));
+        }
+    };
+    auto append_f64 = [](std::string& rBuf, std::initializer_list<double> Vals) {
+        for (double d : Vals) {
+            std::uint64_t u = 0;
+            std::memcpy(&u, &d, sizeof(u));
+            for (int k = 0; k < 8; ++k)
+                rBuf.push_back(static_cast<char>((u >> (8 * k)) & 0xFFu));
+        }
+    };
+
+    for (int dims = 1; dims <= 3; ++dims) {
+        std::string prefix;
+        append_i32(prefix, {0, 1, 1, 1, 'm', 1, 3, 'o', 'b', 'j'});
+        append_i32(prefix, {0, 0, 1, 4, 'M', 'e', 's', 'h'});
+        append_i32(prefix, {2, 2, 3, 1});
+        append_f64(prefix, {0.0, 0.0, 1.0, 0.0, 1.0, 1.0});
+        append_i32(prefix, {1, 3, 'e', 'd', 'g'});
+        append_i32(prefix, {2, 2, 1, 2, 2, 3});
+        append_i32(prefix, {2, 2});
+        for (int d = 0; d < dims; ++d)
+            append_f64(prefix, {0.0, 1.0, 0.25, 0.75});
+
+        std::string tail;
+        append_i32(tail, {2, 7, 4, 1, 0, -1});  // signed up/down entries are allowed
+        const Mesh mesh = meshioplusplus::read_mphbin(cs_write_file(prefix + tail, ".mphbin"));
+        ASSERT_EQ(mesh.NumCellBlocks(), 1u);
+        EXPECT_EQ(cs_row(mesh, 0, 0), (std::vector<std::int64_t>{0, 1}));
+        EXPECT_EQ(cs_row(mesh, 0, 1), (std::vector<std::int64_t>{1, 2}));
+        EXPECT_EQ(cs_geom(mesh, 0), (std::vector<std::int64_t>{7, 4}));
+
+        std::string no_geom;
+        append_i32(no_geom, {0, 0});
+        const Mesh omitted =
+            meshioplusplus::read_mphbin(cs_write_file(prefix + no_geom, ".mphbin"));
+        EXPECT_EQ(cs_geom(omitted, 0), (std::vector<std::int64_t>{0, 0}));
+
+        std::vector<std::string> bad_tails;
+        bad_tails.push_back(tail.substr(0, tail.size() - 1));
+        for (auto vals : {std::initializer_list<std::int32_t>{2, 7},
+                          std::initializer_list<std::int32_t>{2, 7, -1, 0},
+                          std::initializer_list<std::int32_t>{0, -1}}) {
+            std::string b;
+            append_i32(b, vals);
+            bad_tails.push_back(std::move(b));
+        }
+        for (const std::string& bad : bad_tails)
+            EXPECT_THROW(meshioplusplus::read_mphbin(cs_write_file(prefix + bad, ".mphbin")),
+                         ReadError);
+    }
+
+    // Two blocks in version 2 to cover Last=false (NextIsName) after SkipInts.
+    std::string multi;
+    append_i32(multi, {0, 1, 1, 1, 'm', 1, 3, 'o', 'b', 'j'});
+    append_i32(multi, {0, 0, 1, 4, 'M', 'e', 's', 'h'});
+    append_i32(multi, {2, 2, 3, 1});
+    append_f64(multi, {0.0, 0.0, 1.0, 0.0, 1.0, 1.0});
+    append_i32(multi, {2});
+    append_i32(multi, {3, 'e', 'd', 'g', 2, 2, 1, 2, 2, 3, 2, 2});
+    append_f64(multi, {0.0, 1.0, 0.25, 0.75, 0.0, 1.0, 0.25, 0.75});
+    append_i32(multi, {2, 7, 4, 1, 0, -1});
+    append_i32(multi, {3, 'v', 't', 'x', 1, 1, 1, 0, 0, 1, 3, 0});
+    const Mesh multi_mesh = meshioplusplus::read_mphbin(cs_write_file(multi, ".mphbin"));
+    ASSERT_EQ(multi_mesh.NumCellBlocks(), 2u);
+    EXPECT_EQ(cs_geom(multi_mesh, 0), (std::vector<std::int64_t>{7, 4}));
+    EXPECT_EQ(cs_geom(multi_mesh, 1), (std::vector<std::int64_t>{3}));
+}
