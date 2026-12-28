@@ -312,3 +312,21 @@ Roadmap §9's last entry points, each following the conventions above (status re
 - `mio_mesh_boolean(a, b, MIO_BOOLEAN_UNION|DIFFERENCE|INTERSECTION, backend, &num_triangles)` and `mio_has_boolean_provider()` — [surface booleans](/mesh_boolean).
 - `mio_surface_query_create/_free/_num_triangles/_cast_rays/_closest_points` — the reusable [surface query](/ray_queries#surface-query).
 - `mio_undo_green_fine(fine, ...)` (the single-mesh undo), `mio_refine_opts.undo_green_first` (a former `reserved` slot) and `MIO_REFINE_CLOSURE_MIXED_GREEN`, `mio_partition_ex(..., connected_parts)` (and `method` naming any registered partitioner, `mio_graph_partitioner_names`), and `mio_convert_cells_ex(mesh, mode, record_parent_ids, order, full)`.
+
+## Math on meshes
+
+The operations of [metric from an error](/error_metric), [vortex criteria](/vortex_criteria), [vector field topology](/vector_field_topology), [exterior calculus](/dec_operators), [mortar interfaces](/mortar_interface) and [modal decomposition](/modal_decomposition); each page has the options, the report and the arrays written. `estimate_error` takes the method `spr` ([patch recovery](/error#patch-recovery-spr)).
+
+Each is `mio_mesh* mio_<op>(mesh, const mio_<op>_opts*, mio_<op>_report*)` with a `mio_<op>_opts_init`; strings and lists are borrowed for the call, enumerations are their names, and `reserved` must stay zero.
+
+| Function | Options, report (bytes) |
+| --- | --- |
+| `mio_error_metric` | 112, 80 |
+| `mio_vortex_criteria` | 120, 112 |
+| `mio_vector_field_topology` | 120, 128 |
+| `mio_helmholtz_hodge` | 88, 96 |
+| `mio_sequence_pod` | 120, 96 |
+| `mio_sequence_dmd` | 160, 96 |
+| `mio_mortar_interface` | 104, 144 |
+
+`mio_sequence_pod` and `mio_sequence_dmd` take a `mio_sequence*`. `mio_mortar_interface(slave, master, opts, &d, &m, &p, &quadrature, &report)` returns a status and three `mio_sparse_operator*` to free. `mio_dec_operators(mesh, opts)` (`mio_dec_operators_opts`, 64 bytes) returns a `mio_dec*`: `mio_dec_edges`, `mio_dec_faces` and `mio_dec_star` borrow from it, `mio_dec_derivative` returns a `mio_sparse_operator*` of its own, and `mio_dec_free` ends it.

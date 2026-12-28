@@ -27,6 +27,12 @@ needs no change at all -- the intended use is
 (threshold), ``"fraction"`` (the largest fraction of cells), ``"dorfler"`` (the
 smallest bulk-covering prefix, the Dörfler / bulk-chunk criterion).
 
+``method="spr"`` recovers the gradient differently (Zienkiewicz and Zhu 1992,
+Zhang and Naga 2005): a quadratic is fitted to the field over each point's patch
+of cells and differentiated there, which is exact for a quadratic field on any
+mesh, and ``eta_K`` integrates the difference from the cell's own gradient over
+the cell. Its reference (``_spr_blocks``) covers simplices.
+
 Cells that cannot be evaluated -- an unsupported/degenerate ``gradient`` cell, a
 recovery neighbourhood with no finite contribution, or an unmeasurable cell --
 read NaN in ``error:zz`` and 0 (never NaN) in ``error:marked``, and are excluded
@@ -47,25 +53,31 @@ or coverage, this reference does not attempt to replicate, the same precedent
 
 Public API:
 
-* :func:`estimate_error` -- the ZZ indicator plus marking.
+* :func:`estimate_error` -- the indicator plus marking.
 """
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
+from ._common import warn
 from ._data_average import (
     _DIM,
     _cell_measures,
+    _pad3,
     cell_data_to_point_data,
     point_data_to_cell_data,
 )
 from ._fallback import core_op_declined
 from ._gradient import gradient
+from ._patch_recovery import recover_gradient
 
 _PREFIX = "meshio++: estimate_error: "
 
-_METHOD_ALIASES = {"": "zz", "zz": "zz"}
+_METHOD_ALIASES = {"": "zz", "zz": "zz", "spr": "spr"}
+_DEFAULT_OUTPUT = {"zz": "error:zz", "spr": "error:spr"}
 _MARKING_ALIASES = {
     "": "none",
     "none": "none",
@@ -101,7 +113,7 @@ def _validate(
     ``_core`` is unavailable.
     """
     if method not in _METHOD_ALIASES:
-        raise ValueError(f"{_PREFIX}unknown method '{method}' (expected 'zz')")
+        raise ValueError(f"{_PREFIX}unknown method '{method}' (expected 'zz' or 'spr')")
     if marking not in _MARKING_ALIASES:
         raise ValueError(
             f"{_PREFIX}unknown marking policy '{marking}' "
@@ -132,7 +144,7 @@ def _validate(
             "'fraction'/'dorfler' marking policy"
         )
 
-    zz_name = output or "error:zz"
+    zz_name = output or _DEFAULT_OUTPUT[_METHOD_ALIASES[method]]
     mk_name = marked_name or "error:marked"
     if not overwrite:
         if zz_name in mesh.cell_data:
@@ -174,19 +186,13 @@ def _rank(values, indices):
     return [indices[i] for i in order], [values[i] for i in order]
 
 
-def _estimate_error_py(
-    mesh, array, marking, marking_value, output, marked_name, overwrite
-):
-    """Pure-numpy ZZ estimator + marking. See the module docstring for scope."""
+def _zz_blocks(mesh, array):
+    """The averaging-recovery indicator, one array per block."""
     if _twin_unsupported(mesh):
         raise NotImplementedError(
             "estimate_error: ragged/polygon/polyhedron blocks and quadratic 3D "
             "cell types are C++-core only"
         )
-
-    zz_name = output or "error:zz"
-    mk_name = marked_name or "error:marked"
-
     g = gradient(
         mesh,
         array,
@@ -202,9 +208,7 @@ def _estimate_error_py(
     )
     rec_name = _RAW_NAME + _REC_SUFFIX
 
-    global_zz = []
-    zz_blocks = []
-    skipped = 0
+    blocks = []
     for b, block in enumerate(mesh.cells):
         n = len(block)
         raw = np.asarray(rec.cell_data[_RAW_NAME][b], dtype=float).reshape(n, -1)
@@ -217,21 +221,86 @@ def _estimate_error_py(
             measure = np.full(n, np.nan)
         measure = np.abs(measure)
 
-        zz = np.where(finite & np.isfinite(measure), np.sqrt(measure * sumsq), np.nan)
-        skipped += int(np.count_nonzero(~np.isfinite(zz)))
-        zz_blocks.append(zz)
-        global_zz.append(zz)
+        blocks.append(
+            np.where(finite & np.isfinite(measure), np.sqrt(measure * sumsq), np.nan)
+        )
+    return blocks
 
-    flat = np.concatenate(global_zz) if global_zz else np.zeros(0)
+
+def _spr_blocks(mesh, array):
+    """The patch-recovery indicator, one array per block: the L2 norm over each
+    cell of the recovered gradient less the cell's own. On a simplex the
+    difference is linear, so its square integrates exactly from the corners."""
+    known = {"vertex": 0, **_DIM}
+    dims = [known.get(b.type, -1) if len(b) else -1 for b in mesh.cells]
+    dim = max(dims, default=-1)
+    for block, d in zip(mesh.cells, dims):
+        if len(block) and (isinstance(block.data, list) or d < 0):
+            raise NotImplementedError(
+                "estimate_error: spr on ragged or higher-order cells is C++-core only"
+            )
+        if d == dim and block.type not in ("line", "triangle", "tetra", "vertex"):
+            raise NotImplementedError(
+                "estimate_error: spr on cells that are not simplices is C++-core only"
+            )
+    if dim < 1:
+        raise ValueError(f"{_PREFIX}the mesh has no cells of dimension 1 or more")
+    points = _pad3(mesh.points)
+    field = np.asarray(mesh.point_data[array], dtype=float)
+    if field.shape[0] != len(points):
+        raise ValueError(f"{_PREFIX}'{array}' does not have one row per point")
+    field = field.reshape(len(points), -1)
+    nodal, linear, _ = recover_gradient(mesh, field, dim)
+    if linear:
+        warn(
+            f"estimate_error: {linear} point(s) had too few neighbours for the "
+            "quadratic patch fit and took a linear one"
+        )
+    blocks = []
+    for block, d in zip(mesh.cells, dims):
+        if d != dim:
+            blocks.append(np.full(len(block), np.nan))
+            continue
+        conn = np.asarray(block.data, dtype=np.int64)
+        x = points[conn]
+        edges = x[:, 1:] - x[:, :1]
+        # The cell's gradient in its own plane: E^T (E E^T)^-1 du.
+        gram = edges @ edges.transpose(0, 2, 1)
+        det = np.linalg.det(gram)
+        ok = det > 0.0
+        inverse = np.linalg.inv(np.where(ok[:, None, None], gram, np.eye(dim)))
+        du = field[conn[:, 1:]] - field[conn[:, :1]]
+        dual = inverse @ edges
+        own = np.einsum("cik,cij->ckj", du, dual)
+        diff = nodal[conn] - own[:, None, :, :]
+        # Only the part in the cell's plane is an error.
+        if dim < 3:
+            inplane = np.einsum("cvkj,cij->cvki", diff, edges)
+            diff = np.einsum("cvki,cij->cvkj", inplane, dual)
+        total = (diff**2).sum(axis=(1, 2, 3)) + (diff.sum(axis=1) ** 2).sum(axis=(1, 2))
+        measure = np.sqrt(np.where(ok, det, np.nan)) / math.factorial(dim)
+        blocks.append(np.sqrt(measure / ((dim + 1) * (dim + 2)) * total))
+    return blocks
+
+
+def _estimate_error_py(
+    mesh, array, marking, marking_value, output, marked_name, overwrite, method="zz"
+):
+    """Pure-numpy estimator + marking. See the module docstring for scope."""
+    zz_name = output or _DEFAULT_OUTPUT[method]
+    mk_name = marked_name or "error:marked"
+
+    blocks = _spr_blocks(mesh, array) if method == "spr" else _zz_blocks(mesh, array)
+    skipped = int(sum(np.count_nonzero(~np.isfinite(b)) for b in blocks))
+
+    flat = np.concatenate(blocks) if blocks else np.zeros(0)
     finite_mask = np.isfinite(flat)
     global_error = (
         float(np.sqrt(np.sum(flat[finite_mask] ** 2))) if finite_mask.any() else 0.0
     )
 
-    out = rec
-    out.cell_data.pop(_RAW_NAME, None)
-    out.cell_data.pop(rec_name, None)
-    out.cell_data[zz_name] = zz_blocks
+    out = mesh.copy()
+    out.cell_data[zz_name] = blocks
 
     marked_count = 0
     mk = _MARKING_ALIASES[marking]
@@ -285,14 +354,18 @@ def estimate_error(
 
     :param mesh: the source mesh (never modified).
     :param array: name of the ``point_data`` array to estimate the error of.
-    :param method: estimator family; only ``"zz"`` (default) exists today.
+    :param method: how the gradient a cell's own is compared with is recovered:
+        ``"zz"`` (default) averages the cells' gradients onto the points and
+        back, ``"spr"`` fits a quadratic to the field over each point's patch of
+        cells, which is exact for a quadratic field on any mesh.
     :param marking: ``"none"`` (default), ``"absolute"``, ``"fraction"``, or
         ``"dorfler"``.
     :param marking_value: meaning depends on ``marking``: ignored for
         ``"none"``; an absolute indicator threshold for ``"absolute"``; a
         fraction in ``(0, 1]`` of cells for ``"fraction"``; the Dörfler bulk
         fraction theta in ``(0, 1]`` for ``"dorfler"``.
-    :param output: indicator output name; ``None`` selects ``"error:zz"``.
+    :param output: indicator output name; ``None`` selects ``"error:zz"``
+        or ``"error:spr"``.
     :param marked_name: marking output name; ``None`` selects
         ``"error:marked"``. Ignored when ``marking == "none"``.
     :param overwrite: allow replacing an existing array of an output name.
@@ -343,6 +416,7 @@ def estimate_error(
             output,
             marked_name,
             overwrite,
+            _METHOD_ALIASES[method],
         )
         report = {
             "global_error": global_error,

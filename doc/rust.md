@@ -108,3 +108,9 @@ cargo test --manifest-path bindings/rust/Cargo.toml
 cargo test --manifest-path bindings/rust/Cargo.toml --features ndarray
 cargo run --manifest-path bindings/rust/Cargo.toml --example basic
 ```
+
+## Math on meshes
+
+The operations of [metric from an error](/error_metric), [vortex criteria](/vortex_criteria), [vector field topology](/vector_field_topology), [exterior calculus](/dec_operators), [mortar interfaces](/mortar_interface) and [modal decomposition](/modal_decomposition); each page has the options, the report and the arrays written. `estimate_error` takes the method `spr` ([patch recovery](/error#patch-recovery-spr)).
+
+Options are structs with a `Default`: `ops::vortex_criteria(&mesh, &ops::VortexCriteriaOptions { velocity: "U", ..Default::default() })?` returns the mesh and the report. `ops::error_metric`, `ops::vector_field_topology`, `ops::helmholtz_hodge`, `ops::mortar_interface` follow it, `Sequence::pod` and `Sequence::dmd` take `SequencePodOptions` and `SequenceDmdOptions`, and `ops::dec_operators(&mesh, "cotan", false)?` returns `DecOperators` (`edges`, `faces`, `derivatives`, `stars`).

@@ -29,6 +29,7 @@
  */
 
 // System includes
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -56,6 +57,16 @@ struct GradientArrayResult {
  * so internal callers need not fabricate a dummy key).
  */
 GradientArrayResult gradient_array(const Mesh& rMesh, const GradientOptions& rOptions);
+
+/**
+ * @brief One operator of `gradient` from a cell's gradient block, the arithmetic
+ * `gradient` itself runs.
+ * @param pGrad `NumComp * 3` values, `[component][derivative]`.
+ * @param pValue the cell's field value (`NumComp`), read by `Helicity` alone.
+ * @param pOut the operator's components.
+ */
+void apply_gradient_operator(GradientOperator Op, const double* pGrad, const double* pValue,
+                             std::size_t NumComp, double* pOut);
 
 /**
  * @brief Average one per-block cell-data array to points without cloning @p rMesh.

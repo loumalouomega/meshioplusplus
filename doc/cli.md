@@ -159,6 +159,14 @@ Every verb that prints a report takes `--json`: `info` (with or without `--fast`
 | `graph` | `output`, `kind`, `format`, `num_vertices`, `num_edges`, `max_degree` |
 | `streamlines` | `output`, `num_lines`, `num_points`, `num_seeds_outside`, `dim` |
 | `geodesic` | `output`, `num_sources`, `num_unreached`, `num_degenerate`, `max_distance`, `time_step`, `heat_iterations`, `poisson_iterations`, `converged` |
+| `error-metric` | `output`, `complexity`, `max_anisotropy`, `num_graded`, `num_unrecovered` |
+| `vortex-criteria` | `output`, `num_skipped`, `num_fallback`, `num_wall_facets`, `num_wall_skipped`, `wall_area`, `wall_force` |
+| `vector-field-topology` | `output`, `num_attracting_nodes`, `num_repelling_nodes`, `num_attracting_foci`, `num_repelling_foci`, `num_saddles`, `num_centers`, `num_degenerate`, `num_separatrices`, `num_connected`, `num_skipped` |
+| `helmholtz-hodge` | `output`, `energy`, `energy_exact`, `energy_coexact`, `energy_harmonic`, `num_edges`, `num_clamped` |
+| `pod` | `output`, `num_steps`, `num_modes`, `num_reads`, `total_energy`, `captured_energy`, `method` |
+| `dmd` | `output`, `num_steps`, `rank`, `num_modes`, `num_reads`, `time_step`, `residual` |
+| `mortar-interface` | `output`, `num_slave_facets`, `num_master_facets`, `num_pairs`, `num_quadrature`, `num_partial`, `num_uncovered`, `num_lumped`, `slave_area`, `master_area`, `overlap_area`, `gap`, `max_gap` |
+| `dec-operators` | `output`, `dim`, `num_edges`, `num_faces`, `num_clamped`, `num_degenerate` |
 | `parameterize` | `output`, `num_charts`, `num_flipped`, `stretch`, `packing_efficiency`, `num_seam_points` |
 | `eigenmodes` | `output`, `eigenvalues`, `iterations`, `max_residual`, `converged`, `num_degenerate` |
 | `morph` | `output`, `num_constrained`, `num_free`, `num_inverted`, `iterations`, `max_displacement`, `converged` |
@@ -2907,6 +2915,231 @@ The output carries `geodesic:distance` point data; a point in no triangle, or in
 ```sh
 meshioplusplus geodesic skin.stl dist.vtu --source 0
 meshioplusplus geodesic part.vtu dist.vtu --source-region inlet --time-factor 4 --json
+```
+
+---
+
+## meshioplusplus error-metric
+
+Recover the Hessian of a point field patch by patch and turn it into the anisotropic metric that spends `--target-vertices` where the interpolation error is, ready for `adapt` (see [metric from an error](/error_metric)).
+
+```
+meshioplusplus error-metric [options] INFILE OUTFILE
+```
+
+| Option | Description |
+|--------|-------------|
+| `--array NAME` | The one-component point field (required) |
+| `--target-vertices N` | The vertex count to aim at (required) |
+| `--norm X` | The L^p norm of the error (at least 1); 0 is infinity (default `2`) |
+| `--hmin X` | The smallest size asked; 0 open (default `0`) |
+| `--hmax X` | The largest; 0 is the mesh's diagonal (default `0`) |
+| `--gradation X` | The largest growth per unit length (> 1); 0 skips (default `0`) |
+| `--output NAME` | The metric's point-data name (default `metric`) |
+| `--overwrite` | Replace an existing array of that name |
+| `--json` | Emit the report: `output`, `complexity`, `max_anisotropy`, `num_graded`, `num_unrecovered` |
+| `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
+
+```sh
+meshioplusplus error-metric flow.vtu sized.vtu --array T --target-vertices 20000 --gradation 1.5
+```
+
+---
+
+## meshioplusplus vortex-criteria
+
+Compute Q, lambda2, Delta, enstrophy, normalized helicity and the wall shear stress of a velocity field from one gradient per cell, into `vortex:*` arrays (see [vortex criteria](/vortex_criteria)).
+
+```
+meshioplusplus vortex-criteria [options] INFILE OUTFILE
+```
+
+| Option | Description |
+|--------|-------------|
+| `--velocity NAME` | The 2- or 3-component point field (required) |
+| `--criteria A,B` | Of q, lambda2, delta, enstrophy, helicity, wall_shear, all; none is every one but wall_shear |
+| `--method NAME` | "green-gauss" or "least-squares" (default `green-gauss`) |
+| `--location NAME` | Where the criteria go: "cell" or "point" (default `cell`) |
+| `--viscosity X` | The dynamic viscosity of the wall shear (default `1`) |
+| `--wall-regions A,B` | The side regions that are walls; none is every outer facet |
+| `--wall-facets` | Also return the walls as cells, with their own stress |
+| `--overwrite` | Replace existing vortex:* arrays |
+| `--json` | Emit the report: `output`, `num_skipped`, `num_fallback`, `num_wall_facets`, `num_wall_skipped`, `wall_area`, `wall_force` |
+| `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
+
+```sh
+meshioplusplus vortex-criteria flow.vtu vortices.vtu --velocity U --criteria q,lambda2
+meshioplusplus vortex-criteria flow.vtu wall.vtu --velocity U --criteria wall_shear --viscosity 1.8e-5 --wall-facets --json
+```
+
+---
+
+## meshioplusplus vector-field-topology
+
+Find the zeroes of a vector field, classify each by the eigenvalues of its Jacobian and trace the separatrices of the saddles, as a mesh of vertices and lines (see [vector field topology](/vector_field_topology)).
+
+```
+meshioplusplus vector-field-topology [options] INFILE OUTFILE
+```
+
+| Option | Description |
+|--------|-------------|
+| `--array NAME` | The 2- or 3-component point field (required) |
+| `--tolerance X` | The relative residual Newton stops at (default `1e-10`) |
+| `--max-iterations N` | Newton steps at most (default `50`) |
+| `--merge-tolerance X` | Zeroes closer than this share of the diagonal are one (default `1e-06`) |
+| `--center-tolerance X` | The growth of a center, as a share of its rotation (default `0.01`) |
+| `--offset X` | Where lines start off a saddle, as a share of the diagonal (default `0.001`) |
+| `--max-length X` | The longest line, in diagonals (default `2`) |
+| `--max-steps N` | Steps per line; 0 is 20000 (default `0`) |
+| `--no-separatrices` | Leave the separatrices out |
+| `--json` | Emit the report: `output`, `num_attracting_nodes`, `num_repelling_nodes`, `num_attracting_foci`, `num_repelling_foci`, `num_saddles`, `num_centers`, `num_degenerate`, `num_separatrices`, `num_connected`, `num_skipped` |
+| `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
+
+```sh
+meshioplusplus vector-field-topology flow.vtu skeleton.vtu --array U --json
+```
+
+---
+
+## meshioplusplus helmholtz-hodge
+
+Split a vector field on triangles or tetrahedra into a gradient, a curl and a harmonic part, orthogonal to each other, with the potential and the stream function (see [exterior calculus](/dec_operators)).
+
+```
+meshioplusplus helmholtz-hodge [options] INFILE OUTFILE
+```
+
+| Option | Description |
+|--------|-------------|
+| `--array NAME` | The vector field, or an edge form (required) |
+| `--location NAME` | "point", "cell", or "field" for one value per edge (default `point`) |
+| `--star NAME` | "cotan", "circumcentric" or "barycentric" (default `cotan`) |
+| `--tolerance X` | The relative residual iterative solves stop at (default `1e-13`) |
+| `--overwrite` | Replace existing output arrays |
+| `--json` | Emit the report: `output`, `energy`, `energy_exact`, `energy_coexact`, `energy_harmonic`, `num_edges`, `num_clamped` |
+| `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
+
+```sh
+meshioplusplus helmholtz-hodge skin.vtu parts.vtu --array U --json
+```
+
+---
+
+## meshioplusplus dec-operators
+
+The exterior derivatives and Hodge stars of a triangle or tetrahedral mesh, as an `.npz` file (see [exterior calculus](/dec_operators)). Python CLI only.
+
+```
+meshioplusplus dec-operators [options] INFILE OUTFILE
+```
+
+| Option | Description |
+|--------|-------------|
+| `--star NAME` | "cotan" (default), "circumcentric" or "barycentric" |
+| `--positive` | Raise the star entries that are not positive |
+| `--json` | Emit the report: `output`, `dim`, `num_edges`, `num_faces`, `num_clamped`, `num_degenerate` |
+| `--input-format` (`-i`) | Force the input format |
+
+The file holds `d0_*`, `d1_*` and, for tetrahedra, `d2_*` (`indptr`, `indices`, `values`, `shape`), `edges`, `faces` and `star0` to `star3`.
+
+```sh
+meshioplusplus dec-operators skin.stl dec.npz --json
+```
+
+---
+
+## meshioplusplus mortar-interface
+
+The mortar matrices between two surfaces that do not match, as an `.npz` file (see [mortar interfaces](/mortar_interface)). Python CLI only.
+
+```
+meshioplusplus mortar-interface [options] SLAVE MASTER OUTFILE
+```
+
+| Option | Description |
+|--------|-------------|
+| `--slave-region NAME` | The slave surface's side or cell region; empty is all of it |
+| `--master-region NAME` | The same for the master |
+| `--basis NAME` | "dual" or "standard" (default `dual`) |
+| `--max-gap X` | The greatest distance between the surfaces; 0 is a tenth of the mean edge (default `0`) |
+| `--normal-angle X` | The greatest angle between facets, in degrees (default `45`) |
+| `--order N` | The degree of the quadrature; 0 picks it (default `0`) |
+| `--quadrature MESH` | Also write the quadrature points, as a mesh of vertices |
+| `--json` | Emit the report: `output`, `num_slave_facets`, `num_master_facets`, `num_pairs`, `num_quadrature`, `num_partial`, `num_uncovered`, `num_lumped`, `slave_area`, `master_area`, `overlap_area`, `gap`, `max_gap` |
+| `--input-format` (`-i`) | Force the input format |
+
+```sh
+meshioplusplus mortar-interface solid.stl fluid.stl mortar.npz --quadrature points.vtu --json
+```
+
+---
+
+## meshioplusplus pod
+
+The mass-orthonormal modes that hold the most energy of a field over time, out of core (see [modal decomposition](/modal_decomposition)).
+
+```
+meshioplusplus pod [options] PATTERN OUTFILE
+```
+
+| Option | Description |
+|--------|-------------|
+| `--field NAME` | The numeric array to decompose (required) |
+| `--location NAME` | "point" or "cell" (default `point`) |
+| `--num-modes N` | Modes to return at most (default `10`) |
+| `--method NAME` | "auto", "snapshots" or "randomized" (default `auto`) |
+| `--oversampling N` | Extra directions of the randomized sketch (default `10`) |
+| `--power-iterations N` | Passes that refine the sketch (default `1`) |
+| `--seed N` | Seed of the sketch (default `0`) |
+| `--max-snapshots N` | The most steps held in memory at once (default `64`) |
+| `--no-subtract-mean` | Decompose the field itself, not the fluctuation about its mean |
+| `--no-mass-weighted` | Do not weigh by the lumped mass |
+| `--input FILE` | A step to add, instead of `PATTERN`; repeatable |
+| `--time-from WHERE` | Where the times come from: `auto`, `file`, `filename` or `index` |
+| `--times T,T,...` | The times themselves |
+| `--json` | Emit the report: `output`, `num_steps`, `num_modes`, `num_reads`, `total_energy`, `captured_energy`, `method` |
+| `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
+
+```sh
+meshioplusplus pod "out_*.vtu" modes.vtu --field U --num-modes 8
+```
+
+---
+
+## meshioplusplus dmd
+
+The modes of a field over time that grow, decay or oscillate at one rate each, with their rates, frequencies and amplitudes (see [modal decomposition](/modal_decomposition)).
+
+```
+meshioplusplus dmd [options] PATTERN OUTFILE
+```
+
+| Option | Description |
+|--------|-------------|
+| `--field NAME` | The numeric array to decompose (required) |
+| `--location NAME` | "point" or "cell" (default `point`) |
+| `--rank N` | The rank of the linear map; 0 is every direction above `tolerance` (default `0`) |
+| `--tolerance X` | The smallest singular value kept, over the largest (default `1e-10`) |
+| `--delays N` | Consecutive steps stacked into one state (default `1`) |
+| `--sparsity X` | 0 keeps every mode, towards 1 fewer (default `0`) |
+| `--time-step X` | The spacing of the steps; 0 takes it from their times (default `0`) |
+| `--method NAME` | "auto", "snapshots" or "randomized" (default `auto`) |
+| `--oversampling N` | Extra directions of the randomized sketch (default `10`) |
+| `--power-iterations N` | Passes that refine the sketch (default `1`) |
+| `--seed N` | Seed of the sketch (default `0`) |
+| `--max-snapshots N` | The most steps held in memory at once (default `64`) |
+| `--max-directions N` | The largest subspace when `rank` is 0 (default `64`) |
+| `--subtract-mean` | Fit the fluctuation about the mean |
+| `--no-mass-weighted` | Do not weigh by the lumped mass |
+| `--input FILE` | A step to add, instead of `PATTERN`; repeatable |
+| `--time-from WHERE` | Where the times come from: `auto`, `file`, `filename` or `index` |
+| `--times T,T,...` | The times themselves |
+| `--json` | Emit the report: `output`, `num_steps`, `rank`, `num_modes`, `num_reads`, `time_step`, `residual` |
+| `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
+
+```sh
+meshioplusplus dmd "out_*.vtu" modes.vtu --field U --rank 8 --time-step 0.01 --json
 ```
 
 ---

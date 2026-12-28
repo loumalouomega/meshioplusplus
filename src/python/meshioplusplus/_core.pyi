@@ -13,6 +13,7 @@ import numpy.typing
 __all__: list[str] = [
     "AbaqusFilSeriesWriter",
     "AnsysRstSeriesWriter",
+    "BlockWriter",
     "CancelToken",
     "CgnsSeriesWriter",
     "EnsightSeriesWriter",
@@ -125,6 +126,7 @@ __all__: list[str] = [
     "data_integrate",
     "data_manage",
     "data_to_sets",
+    "dec_operators",
     "decimate",
     "decimate_bounded",
     "decimate_volume",
@@ -159,6 +161,7 @@ __all__: list[str] = [
     "encode_text",
     "ensight_read",
     "ensight_write",
+    "error_metric",
     "error_size",
     "estimate_error",
     "estimate_normals",
@@ -227,6 +230,7 @@ __all__: list[str] = [
     "has_crs_provider",
     "hausdorff_distance",
     "helix",
+    "helmholtz_hodge",
     "hessian",
     "hmf_read",
     "hmf_write",
@@ -314,6 +318,7 @@ __all__: list[str] = [
     "mirror",
     "moebius",
     "morph",
+    "mortar_interface",
     "move",
     "mphbin_read",
     "mphbin_write",
@@ -457,10 +462,12 @@ __all__: list[str] = [
     "selafin_time_values",
     "selafin_write",
     "select_region",
+    "sequence_dmd",
     "sequence_entries",
     "sequence_expand_pattern",
     "sequence_glob_match",
     "sequence_natural_less",
+    "sequence_pod",
     "sets_to_data",
     "shortest_path",
     "shrinkwrap",
@@ -529,6 +536,8 @@ __all__: list[str] = [
     "unv_read",
     "unv_write",
     "uv_sphere",
+    "vector_field_topology",
+    "vortex_criteria",
     "voxelize",
     "vti_read",
     "vti_write",
@@ -776,6 +785,55 @@ class RadiossAnimSeriesWriter:
     def write(
         self, time: typing.SupportsFloat | typing.SupportsIndex, mesh: typing.Any
     ) -> None: ...
+
+class BlockWriter:
+    def __init__(
+        self,
+        arg0: str,
+        arg1: str,
+        arg2: typing.SupportsInt | typing.SupportsIndex,
+        arg3: typing.SupportsInt | typing.SupportsIndex,
+        arg4: numpy.dtype[typing.Any],
+        arg5: collections.abc.Sequence[
+            tuple[
+                str, typing.SupportsInt | typing.SupportsIndex, numpy.dtype[typing.Any]
+            ]
+        ],
+        arg6: collections.abc.Sequence[
+            tuple[
+                str,
+                numpy.dtype[typing.Any],
+                collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex],
+            ]
+        ],
+        arg7: collections.abc.Sequence[
+            tuple[
+                str,
+                numpy.dtype[typing.Any],
+                collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex],
+            ]
+        ],
+        arg8: typing.Any,
+        arg9: dict,
+        arg10: str,
+        arg11: typing.SupportsInt | typing.SupportsIndex,
+        arg12: str,
+    ) -> None: ...
+    def abandon(self) -> None: ...
+    def finish(self) -> None: ...
+    def write_cell_data(
+        self,
+        arg0: str,
+        arg1: typing.SupportsInt | typing.SupportsIndex,
+        arg2: typing.Any,
+    ) -> None: ...
+    def write_cells(
+        self, arg0: typing.SupportsInt | typing.SupportsIndex, arg1: typing.Any
+    ) -> None: ...
+    def write_point_data(self, arg0: str, arg1: typing.Any) -> None: ...
+    def write_points(self, arg0: typing.Any) -> None: ...
+    @property
+    def finished(self) -> bool: ...
 
 class ExodusTimeSeriesWriter:
     def __enter__(self) -> typing.Any: ...
@@ -1607,6 +1665,9 @@ def data_manage(
     ignore_missing: bool = False,
 ) -> dict: ...
 def data_to_sets(mesh: typing.Any, location: str, key: str) -> typing.Any: ...
+def dec_operators(
+    mesh: typing.Any, star: str = "cotan", positive: bool = False
+) -> dict: ...
 def decimate(
     mesh: typing.Any,
     target_ratio: typing.SupportsFloat | typing.SupportsIndex = -1.0,
@@ -1816,6 +1877,17 @@ def ensight_read(
 def ensight_write(
     path: str, mesh: typing.Any, binary: bool = True, fortran: bool = False
 ) -> None: ...
+def error_metric(
+    mesh: typing.Any,
+    array: str,
+    target_vertices: typing.SupportsFloat | typing.SupportsIndex,
+    norm: typing.SupportsFloat | typing.SupportsIndex = 2.0,
+    hmin: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    hmax: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    gradation: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    output: str = "metric",
+    overwrite: bool = False,
+) -> dict: ...
 def error_size(
     mesh: typing.Any,
     error_array: str = "error:zz",
@@ -2277,6 +2349,14 @@ def helix(
     max_cells: typing.SupportsInt | typing.SupportsIndex = 20000000,
     complete: bool = False,
 ) -> typing.Any: ...
+def helmholtz_hodge(
+    mesh: typing.Any,
+    array: str,
+    location: str = "point",
+    star: str = "cotan",
+    tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-13,
+    overwrite: bool = False,
+) -> dict: ...
 def hessian(
     mesh: typing.Any,
     array: str,
@@ -2721,6 +2801,17 @@ def morph(
     allow_inverted: bool = False,
     tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-10,
     max_iterations: typing.SupportsInt | typing.SupportsIndex = 0,
+) -> dict: ...
+def mortar_interface(
+    slave: typing.Any,
+    master: typing.Any,
+    slave_region: str = "",
+    master_region: str = "",
+    basis: str = "dual",
+    max_gap: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    normal_angle: typing.SupportsFloat | typing.SupportsIndex = 45.0,
+    order: typing.SupportsInt | typing.SupportsIndex = 0,
+    return_quadrature: bool = False,
 ) -> dict: ...
 def move(
     mesh: typing.Any,
@@ -3520,6 +3611,25 @@ def select_region(
     feature_angle: typing.SupportsFloat | typing.SupportsIndex = 30.0,
     normal_tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0,
 ) -> dict: ...
+def sequence_dmd(
+    times: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex],
+    read: collections.abc.Callable,
+    field: str,
+    location: str = "point",
+    rank: typing.SupportsInt | typing.SupportsIndex = 0,
+    tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-10,
+    delays: typing.SupportsInt | typing.SupportsIndex = 1,
+    sparsity: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    time_step: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    method: str = "auto",
+    oversampling: typing.SupportsInt | typing.SupportsIndex = 10,
+    power_iterations: typing.SupportsInt | typing.SupportsIndex = 1,
+    seed: typing.SupportsInt | typing.SupportsIndex = 0,
+    max_snapshots: typing.SupportsInt | typing.SupportsIndex = 64,
+    max_directions: typing.SupportsInt | typing.SupportsIndex = 64,
+    subtract_mean: bool = False,
+    mass_weighted: bool = True,
+) -> dict: ...
 def sequence_entries(
     paths: collections.abc.Sequence[str] = [],
     pattern: str = "",
@@ -3535,6 +3645,20 @@ def sequence_expand_pattern(
 ) -> str: ...
 def sequence_glob_match(pattern: str, name: str) -> bool: ...
 def sequence_natural_less(a: str, b: str) -> bool: ...
+def sequence_pod(
+    times: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex],
+    read: collections.abc.Callable,
+    field: str,
+    location: str = "point",
+    num_modes: typing.SupportsInt | typing.SupportsIndex = 10,
+    method: str = "auto",
+    oversampling: typing.SupportsInt | typing.SupportsIndex = 10,
+    power_iterations: typing.SupportsInt | typing.SupportsIndex = 1,
+    seed: typing.SupportsInt | typing.SupportsIndex = 0,
+    max_snapshots: typing.SupportsInt | typing.SupportsIndex = 64,
+    subtract_mean: bool = True,
+    mass_weighted: bool = True,
+) -> dict: ...
 def sets_to_data(
     mesh: typing.Any,
     location: str,
@@ -3990,6 +4114,29 @@ def uv_sphere(
     max_cells: typing.SupportsInt | typing.SupportsIndex = 20000000,
     complete: bool = False,
 ) -> typing.Any: ...
+def vector_field_topology(
+    mesh: typing.Any,
+    array: str,
+    tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-10,
+    max_iterations: typing.SupportsInt | typing.SupportsIndex = 50,
+    merge_tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-06,
+    center_tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.01,
+    offset: typing.SupportsFloat | typing.SupportsIndex = 0.001,
+    max_length: typing.SupportsFloat | typing.SupportsIndex = 2.0,
+    max_steps: typing.SupportsInt | typing.SupportsIndex = 0,
+    separatrices: bool = True,
+) -> dict: ...
+def vortex_criteria(
+    mesh: typing.Any,
+    velocity: str,
+    criteria: collections.abc.Sequence[str] = [],
+    method: str = "green-gauss",
+    location: str = "cell",
+    viscosity: typing.SupportsFloat | typing.SupportsIndex = 1.0,
+    wall_regions: collections.abc.Sequence[str] = [],
+    wall_facets: bool = False,
+    overwrite: bool = False,
+) -> dict: ...
 def voxelize(
     mesh: typing.Any,
     resolution: typing.Any = None,
@@ -4153,4 +4300,4 @@ __has_zlib__: bool = True
 __has_zstd__: bool = False
 __mesh_backend__: str = "meshio"
 __parallel_backend__: str = "openmp"
-__version__: str = "23.0.0"
+__version__: str = "23.1.1"

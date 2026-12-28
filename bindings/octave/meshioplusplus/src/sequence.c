@@ -184,7 +184,76 @@ static mxArray *O_mio_sequence_pipeline_run_json(const mxArray **a) {
 
 /* --- table --------------------------------------------------------------- */
 
+// NOLINTBEGIN(misc-use-anonymous-namespace,readability-identifier-naming): a C source, O_mio_*
+static mxArray* O_mio_sequence_pod(const mxArray** a) {
+    mio_sequence_pod_opts opts;
+    mio_sequence_pod_opts_init(&opts);
+    opts.field = mio_o_string(a[1], "field");
+    opts.location = mio_o_string(a[2], "location");
+    opts.num_modes = (int64_t)mio_o_double(a[3], "num_modes");
+    opts.method = mio_o_string(a[4], "method");
+    opts.oversampling = (int64_t)mio_o_double(a[5], "oversampling");
+    opts.power_iterations = (int64_t)mio_o_double(a[6], "power_iterations");
+    opts.seed = (int64_t)mio_o_double(a[7], "seed");
+    opts.max_snapshots = (int64_t)mio_o_double(a[8], "max_snapshots");
+    opts.subtract_mean = mio_o_bool(a[9], "subtract_mean") ? 1 : 0;
+    opts.mass_weighted = mio_o_bool(a[10], "mass_weighted") ? 1 : 0;
+    mio_sequence_pod_report rep;
+    mio_mesh* out = mio_sequence_pod(oseq_of(a[0]), &opts, &rep);
+    if (out == NULL)
+        mio_o_fail("sequence_pod");
+
+    const char* keys[] = {"mesh",         "num_steps",       "num_modes", "num_reads",
+                          "total_energy", "captured_energy", "randomized"};
+    mxArray* values[] = {mio_o_wrap_mesh(out),
+                         mio_o_scalar((double)rep.num_steps),
+                         mio_o_scalar((double)rep.num_modes),
+                         mio_o_scalar((double)rep.num_reads),
+                         mio_o_scalar(rep.total_energy),
+                         mio_o_scalar(rep.captured_energy),
+                         mio_o_logical(rep.randomized != 0)};
+    return mio_o_struct(7, keys, values);
+}
+
+static mxArray* O_mio_sequence_dmd(const mxArray** a) {
+    mio_sequence_dmd_opts opts;
+    mio_sequence_dmd_opts_init(&opts);
+    opts.field = mio_o_string(a[1], "field");
+    opts.location = mio_o_string(a[2], "location");
+    opts.rank = (int64_t)mio_o_double(a[3], "rank");
+    opts.tolerance = mio_o_double(a[4], "tolerance");
+    opts.delays = (int64_t)mio_o_double(a[5], "delays");
+    opts.sparsity = mio_o_double(a[6], "sparsity");
+    opts.time_step = mio_o_double(a[7], "time_step");
+    opts.method = mio_o_string(a[8], "method");
+    opts.oversampling = (int64_t)mio_o_double(a[9], "oversampling");
+    opts.power_iterations = (int64_t)mio_o_double(a[10], "power_iterations");
+    opts.seed = (int64_t)mio_o_double(a[11], "seed");
+    opts.max_snapshots = (int64_t)mio_o_double(a[12], "max_snapshots");
+    opts.max_directions = (int64_t)mio_o_double(a[13], "max_directions");
+    opts.subtract_mean = mio_o_bool(a[14], "subtract_mean") ? 1 : 0;
+    opts.mass_weighted = mio_o_bool(a[15], "mass_weighted") ? 1 : 0;
+    mio_sequence_dmd_report rep;
+    mio_mesh* out = mio_sequence_dmd(oseq_of(a[0]), &opts, &rep);
+    if (out == NULL)
+        mio_o_fail("sequence_dmd");
+
+    const char* keys[] = {"mesh",      "num_steps", "rank",    "num_modes",
+                          "num_reads", "time_step", "residual"};
+    mxArray* values[] = {mio_o_wrap_mesh(out),
+                         mio_o_scalar((double)rep.num_steps),
+                         mio_o_scalar((double)rep.rank),
+                         mio_o_scalar((double)rep.num_modes),
+                         mio_o_scalar((double)rep.num_reads),
+                         mio_o_scalar(rep.time_step),
+                         mio_o_scalar(rep.residual)};
+    return mio_o_struct(7, keys, values);
+}
+// NOLINTEND(misc-use-anonymous-namespace,readability-identifier-naming)
+
 static const mio_o_entry kEntries[] = {
+    MIO_O_ENTRY(mio_sequence_pod, 11),
+    MIO_O_ENTRY(mio_sequence_dmd, 16),
     MIO_O_ENTRY(mio_sequence_open, 5),
     MIO_O_ENTRY(mio_sequence_open_list, 5),
     MIO_O_ENTRY(mio_sequence_count, 1),

@@ -1,4 +1,4 @@
-# Error estimation — Zienkiewicz-Zhu recovery + marking
+# Error estimation: gradient recovery and marking
 
 `estimate_error(mesh, array, marking=…)` estimates the per-cell recovered-gradient error of a `point_data` field, and can optionally mark cells for refinement. It is a mesh **operation**, not a file format, uses only standard C++/numpy, and runs under every mesh backend.
 
@@ -25,6 +25,8 @@ adapted = mp.refine(out, where="error:marked > 0.5")
 
 Like [`gradient`](/gradient), this consumes and produces data arrays but **reads** geometry (it composes `gradient` and the point↔cell averaging round trip), so it lives in the mesh-operations layer (`operations/error.hpp`), not in the `data_*` family. It is reachable as `meshioplusplus data estimate-error` in both CLIs for the same reason `gradient` is — that is where a user looks for it.
 
+![Estimated over true error of the zz and spr estimates as the mesh is refined](/images/math_spr_convergence.png)
+
 ## Composition, not a new kernel
 
 The indicator is the standard Zienkiewicz-Zhu (ZZ) superconvergent-patch recovery estimator, built entirely from operations that already ship:
@@ -36,6 +38,30 @@ The indicator is the standard Zienkiewicz-Zhu (ZZ) superconvergent-patch recover
 `global_error` is `sqrt(sum_K eta_K²)` over the evaluable cells — the estimated global error in that same norm.
 
 This is why the operation exists as composition rather than a bespoke computation: the recovery step *is* the existing averaging round trip, reused exactly as `gradient(location="point")` itself composes `cell_data_to_point_data`.
+
+## Patch recovery (`spr`)
+
+Averaging is exact for a linear field and loses an order at the boundary and on irregular meshes, where the indicator then measures the averaging as much as the field. `method="spr"` recovers the nodal gradient from a polynomial instead:
+
+1. Around each point, a quadratic is fitted by least squares to the field at the nodes of the patch of cells. A patch too poor for a quadratic grows by a ring of nodes at a time, and takes a linear fit when that never suffices, with a warning.
+2. The gradient `G` of the fit at the point is the recovered one. It is exact for a quadratic field on any mesh, up to the boundary.
+3. `eta_K = sqrt(∫_K |G − ∇u_h|²)`, with `G` interpolated linearly in the cell and the integral taken by quadrature. The indicator is stored as `error:spr`.
+
+The name is that of Zienkiewicz and Zhu's superconvergent patch recovery (1992), which fits the gradients at the superconvergent points of the cells. An irregular simplex has no such points, so the fit here is one degree higher and made on the nodal values, the polynomial-preserving form of Zhang and Naga (2005). [`error_metric`](./error_metric.md) takes the Hessian of the same fit, and the wall shear of [`vortex_criteria`](./vortex_criteria.md) its gradient.
+
+```python
+out = mp.estimate_error(mesh, "T", method="spr")   # cell_data["error:spr"]
+```
+
+On an irregular tetrahedral cube, over the true error of the piecewise-linear gradient (1 is a perfect estimate):
+
+| Cells per side | quadratic, `zz` | quadratic, `spr` | smooth, `zz` | smooth, `spr` |
+| --- | --- | --- | --- | --- |
+| 8 | 0.839 | 1 to 1e-15 | 0.920 | 1.043 |
+| 16 | 0.812 | 1 to 1e-15 | 0.881 | 1.009 |
+| 32 | 0.798 | 1 to 1e-14 | 0.862 | 1.002 |
+
+The quadratic is `x² − 2xy + 3z²`, the smooth field `sin 3x · cos 2y · e^z`. The averaged estimate settles 14 to 20% low; the fitted one tends to the true error.
 
 ## Marking
 
@@ -56,14 +82,14 @@ Ties in the `"fraction"`/`"dorfler"` descending ranking break on ascending globa
 
 A cell that cannot be evaluated — an unsupported/degenerate `gradient` cell, a recovery neighbourhood with no finite contribution, or a cell whose `measure_K` cannot be computed — reads:
 
-- `NaN` in `error:zz` (the continuous indicator array), and
+- `NaN` in `error:zz` or `error:spr` (the continuous indicator array), and
 - **`0`, never `NaN`**, in `error:marked` (a `NaN` there would make every `--where` comparison false anyway, but writing it as `0` is what keeps the array's own dtype meaningfully boolean).
 
 Such cells are counted in `num_skipped` and excluded from `global_error` and from every marking policy's cell count.
 
 ## Naming
 
-`error:zz` (Float64) is always attached; `error:marked` (Int64) only when marking is requested. Default names are fixed and can be overridden:
+`error:zz`, or `error:spr` with `method="spr"` (Float64), is always attached; `error:marked` (Int64) only when marking is requested. Default names are fixed and can be overridden:
 
 ```python
 out = mp.estimate_error(mesh, "T", output="my_indicator")
@@ -72,7 +98,7 @@ out = mp.estimate_error(
 )
 ```
 
-Unlike `gradient`'s deliberately unusual `<input>:<operator>` convention, these are fixed constants (`error:zz`, `error:marked`) following the repo's *usual* `prefix:name` scheme (`quality:*`, `partition:*`, `refine:*`) — the estimator has exactly one continuous output and one boolean output regardless of which field produced them, so there is nothing for the name to disambiguate.
+Unlike `gradient`'s deliberately unusual `<input>:<operator>` convention, these are fixed constants (`error:zz`, `error:spr`, `error:marked`) following the repo's *usual* `prefix:name` scheme (`quality:*`, `partition:*`, `refine:*`) — the estimator has exactly one continuous output and one boolean output regardless of which field produced them, so there is nothing for the name to disambiguate.
 
 ## Byte-identity and its limits
 
@@ -114,7 +140,7 @@ Re-running the loop on `adapted.vtu` (once a fresh solve has produced a new `T`)
 
 ```sh
 meshioplusplus data estimate-error IN OUT --array NAME \
-    [--method zz] \
+    [--method zz|spr] \
     [--marking none|absolute|fraction|dorfler] \
     [--marking-value V] \
     [--output NAME] [--marked NAME] [--overwrite] [--quiet]

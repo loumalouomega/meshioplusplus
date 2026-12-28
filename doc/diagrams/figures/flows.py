@@ -1150,18 +1150,6 @@ def roadmap_map():
             [(0, 1), (3, 4)],
         ),
         (
-            "§15 math on meshes",
-            [
-                ("render tracer: close or unify", "S"),
-                ("Δ · enstrophy · wall shear", "M"),
-                ("streaming POD · DMD series", "M"),
-                ("vector-field topology", "M"),
-                ("SPR + Hessian error metric", "M"),
-                ("non-conforming mortar CSR", "M"),
-            ],
-            [(0, 1)],
-        ),
-        (
             "§16 curved · hex · swept",
             [
                 ("3-D curved untangle (design first)", "L"),

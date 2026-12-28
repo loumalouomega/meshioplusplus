@@ -39,7 +39,10 @@
 #include "meshioplusplus/operations/error.hpp"
 #include "meshioplusplus/detail/cell_index.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
+#include "meshioplusplus/detail/geometry.hpp"
+#include "meshioplusplus/detail/node_adjacency.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
+#include "meshioplusplus/log.hpp"
 #include "meshioplusplus/operations/data_average.hpp"
 #include "meshioplusplus/operations/data_common.hpp"
 #include "meshioplusplus/operations/gradient.hpp"
@@ -47,6 +50,11 @@
 
 // Project includes (private, not installed)
 #include "../detail/field_recovery.hpp"
+#include "../detail/lumped_measures.hpp"
+#include "../detail/patch_recovery.hpp"
+#include "../detail/quadrature.hpp"
+#include "../detail/reference_element.hpp"
+#include "../detail/typed_view.hpp"
 
 namespace meshioplusplus {
 
@@ -74,13 +82,231 @@ bool err_greater(const ErrEntry& rA, const ErrEntry& rB) {
     return rA.mGlobal < rB.mGlobal;
 }
 
+/// The averaging-recovery indicator of every cell, into @p pGlobal.
+///
+/// The recovery operator IS the same averaging round trip as composing the
+/// public operations (gradient -> cell_to_point -> point_to_cell), driven
+/// through their core-private array-level helpers (roadmap 5.27), so the mesh
+/// is not cloned per stage and each cell's measure is computed once.
+void err_zz_indicator(const Mesh& rMesh, const ErrorOptions& rOptions,
+                      const std::vector<std::int64_t>& rBases, double* pGlobal) {
+    GradientOptions grad_opts;
+    grad_opts.mArrayName = rOptions.mArrayName;
+    grad_opts.mLocation = DataLocation::Cell;
+    grad_opts.mOutputName = kErrRawName;
+    grad_opts.mOverwrite = true;
+    const detail::GradientArrayResult raw = detail::gradient_array(rMesh, grad_opts);
+
+    DataAverageOptions to_point;
+    to_point.names = {kErrRawName};
+    to_point.weight = CellPointWeight::Measure;
+    to_point.overwrite = true;
+    std::vector<std::vector<double>> raw_measures;
+    const NDArray recovered_pt =
+        detail::cell_to_point_array(rMesh, raw.mBlocks, kErrRawName, to_point, &raw_measures);
+
+    DataAverageOptions to_cell;
+    to_cell.names = {kErrRawName};
+    to_cell.suffix = kErrRecSuffix;
+    to_cell.overwrite = true;
+    const std::vector<NDArray> rec_blocks =
+        detail::point_to_cell_array(rMesh, recovered_pt, kErrRawName, to_cell);
+
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const std::size_t ncells = rMesh.Cells(b).NumCells();
+        const NDArray& raw_arr = raw.mBlocks[b];
+        const double* praw = raw_arr.As<double>();
+        const double* prec = rec_blocks[b].As<double>();
+        const std::size_t comp = data_num_components(raw_arr);
+        const std::size_t base = static_cast<std::size_t>(rBases[b]);
+        const std::vector<double>* p_blk_measures =
+            b < raw_measures.size() ? &raw_measures[b] : nullptr;
+
+        parallel_for(ncells, [&](std::size_t c) {
+            bool finite_pair = true;
+            double sumsq = 0.0;
+            for (std::size_t k = 0; k < comp; ++k) {
+                const double rv = praw[c * comp + k];
+                const double gv = prec[c * comp + k];
+                if (!std::isfinite(rv) || !std::isfinite(gv)) {
+                    finite_pair = false;
+                    break;
+                }
+                const double d = gv - rv;
+                sumsq += d * d;
+            }
+            double zz = std::nan("");
+            if (finite_pair && p_blk_measures && c < p_blk_measures->size()) {
+                // Reuses the unclamped `detail::cell_measure` values computed
+                // during `cell_to_point_array`'s Measure weighting pass.
+                const double measure = std::fabs((*p_blk_measures)[c]);
+                if (std::isfinite(measure))
+                    zz = std::sqrt(measure * sumsq);
+            }
+            pGlobal[base + c] = std::isfinite(zz) ? zz : std::nan("");
+        });
+    }
+}
+
+/// The linear cell on a cell's corners, or `Custom` when it has none here.
+CellType err_corner_type(int Dim, int NumCorners) {
+    if (Dim == 1 && NumCorners == 2)
+        return CellType::Line;
+    if (Dim == 2 && NumCorners == 3)
+        return CellType::Triangle;
+    if (Dim == 2 && NumCorners == 4)
+        return CellType::Quad;
+    if (Dim == 3 && NumCorners == 4)
+        return CellType::Tetra;
+    if (Dim == 3 && NumCorners == 8)
+        return CellType::Hexahedron;
+    if (Dim == 3 && NumCorners == 6)
+        return CellType::Wedge;
+    if (Dim == 3 && NumCorners == 5)
+        return CellType::Pyramid;
+    return CellType::Custom;
+}
+
+/// The patch-recovery indicator of every cell, into @p pGlobal:
+/// `sqrt(int_K |G - grad u_h|^2)`, `G` the linear interpolant of the recovered
+/// nodal gradients and `u_h` the cell's own, both on its corners.
+void err_spr_indicator(const Mesh& rMesh, const ErrorOptions& rOptions,
+                       const std::vector<std::int64_t>& rBases, double* pGlobal) {
+    using detail::Vec3;
+    const NDArray& field = rMesh.PointData(rOptions.mArrayName);
+    const std::size_t nc = data_num_components(field);
+    const std::size_t npoints = rMesh.NumPoints();
+    if (nc == 0 || field.Size() != npoints * nc)
+        throw std::invalid_argument(std::string(kErrPrefix) + "'" + rOptions.mArrayName +
+                                    "' does not have one row per point");
+    const int mesh_dim = detail::mesh_cell_dimension(rMesh);
+    if (mesh_dim < 1)
+        throw std::invalid_argument(std::string(kErrPrefix) +
+                                    "the mesh has no cells of dimension 1 or more");
+    const detail::PatchRecovery rec = detail::recover_patches(rMesh, field, false);
+    if (rec.mNumLinear > 0)
+        log::warn(
+            "estimate_error: {} point(s) had too few neighbours for the quadratic patch "
+            "fit and took a linear one",
+            rec.mNumLinear);
+    const detail::DoubleView values(field);
+    const NDArray& points = rMesh.Points();
+    const std::size_t pdim = rMesh.PointDim();
+
+    // Ragged cells have no shape functions here: they take the cell's own
+    // Green-Gauss gradient and the mean over the nodes in place of the integral.
+    bool ragged = false;
+    for (const auto cb : rMesh.CellRange())
+        ragged = ragged || (cb.IsRagged() && cb.NumCells() > 0);
+    detail::GradientArrayResult raw;
+    if (ragged) {
+        GradientOptions grad_opts;
+        grad_opts.mArrayName = rOptions.mArrayName;
+        grad_opts.mOutputName = kErrRawName;
+        grad_opts.mOverwrite = true;
+        raw = detail::gradient_array(rMesh, grad_opts);
+    }
+
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const auto cb = rMesh.Cells(b);
+        const std::size_t ncells = cb.NumCells();
+        double* dst = pGlobal + static_cast<std::size_t>(rBases[b]);
+        std::fill(dst, dst + ncells, std::nan(""));
+        if (ncells == 0 || detail::block_dimension(cb) != mesh_dim)
+            continue;
+        if (cb.IsRagged()) {
+            const double* praw = raw.mBlocks[b].As<double>();
+            parallel_for(ncells, [&](std::size_t c) {
+                std::vector<std::int64_t> ids;
+                detail::cell_node_ids(cb, c, npoints, ids);
+                std::sort(ids.begin(), ids.end());
+                ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+                if (ids.empty())
+                    return;
+                double sum = 0.0;
+                for (const std::int64_t v : ids)
+                    for (std::size_t k = 0; k < nc * 3; ++k) {
+                        const double d = rec.mGradient[static_cast<std::size_t>(v) * nc * 3 + k] -
+                                         praw[c * nc * 3 + k];
+                        sum += d * d;
+                    }
+                const double measure = std::fabs(detail::cell_measure(points, pdim, cb, c));
+                const double eta = std::sqrt(measure * sum / static_cast<double>(ids.size()));
+                if (std::isfinite(eta))
+                    dst[c] = eta;
+            });
+            continue;
+        }
+        const int corners = detail::cell_corner_count(cell_type_from_name(cb.Type()));
+        const CellType type = err_corner_type(mesh_dim, corners);
+        if (type == CellType::Custom)
+            continue;
+        const auto nv = static_cast<std::size_t>(corners);
+        const std::size_t npc = cb.NodesPerCell();
+        const detail::Int64View conn(cb.Conn());
+        const bool simplex =
+            type == CellType::Line || type == CellType::Triangle || type == CellType::Tetra;
+        const detail::QuadratureRule rule = detail::quadrature_rule(type, simplex ? 2 : 4);
+        parallel_for(ncells, [&](std::size_t c) {
+            static thread_local std::vector<Vec3> x, grad;
+            static thread_local std::vector<std::size_t> node;
+            static thread_local std::vector<double> shape;
+            x.resize(nv);
+            node.resize(nv);
+            for (std::size_t i = 0; i < nv; ++i) {
+                const std::int64_t id = conn[c * npc + i];
+                if (id < 0 || static_cast<std::size_t>(id) >= npoints)
+                    return;
+                node[i] = static_cast<std::size_t>(id);
+                x[i] = detail::read_point(points, pdim, id);
+            }
+            double sum = 0.0;
+            for (std::size_t q = 0; q < rule.mPoints.size(); ++q) {
+                double jac = 0.0;
+                if (!detail::shape_eval_and_jacobian(type, x, rule.mPoints[q], shape, grad, jac))
+                    return;
+                double at = 0.0;
+                for (std::size_t k = 0; k < nc; ++k) {
+                    Vec3 own{0.0, 0.0, 0.0};
+                    Vec3 smooth{0.0, 0.0, 0.0};
+                    for (std::size_t i = 0; i < nv; ++i) {
+                        own = detail::vec3_add(
+                            own, detail::vec3_scale(grad[i], values[node[i] * nc + k]));
+                        const double* g = rec.mGradient.data() + (node[i] * nc + k) * 3;
+                        for (std::size_t j = 0; j < 3; ++j)
+                            smooth[j] += shape[i] * g[j];
+                    }
+                    Vec3 d = detail::vec3_sub(smooth, own);
+                    // On a curved surface the recovered gradient leaves the
+                    // cell's plane; only the tangential part is an error.
+                    if (mesh_dim == 2) {
+                        const Vec3 nrm = detail::vec3_normalize(detail::vec3_cross(
+                            detail::vec3_sub(x[1], x[0]), detail::vec3_sub(x[nv - 1], x[0])));
+                        d = detail::vec3_sub(d, detail::vec3_scale(nrm, detail::vec3_dot(d, nrm)));
+                    } else if (mesh_dim == 1) {
+                        const Vec3 t = detail::vec3_normalize(detail::vec3_sub(x[1], x[0]));
+                        d = detail::vec3_scale(t, detail::vec3_dot(d, t));
+                    }
+                    at += detail::vec3_norm_sq(d);
+                }
+                sum += rule.mWeights[q] * jac * at;
+            }
+            const double eta = std::sqrt(sum);
+            if (std::isfinite(eta))
+                dst[c] = eta;
+        });
+    }
+}
+
 }  // namespace
 
 ErrorMethod error_method_from_name(const std::string& rName) {
     if (rName == "zz" || rName.empty())
         return ErrorMethod::Zz;
+    if (rName == "spr")
+        return ErrorMethod::Spr;
     throw std::invalid_argument(std::string(kErrPrefix) + "unknown method '" + rName +
-                                "' (expected 'zz')");
+                                "' (expected 'zz' or 'spr')");
 }
 
 ErrorMarking error_marking_from_name(const std::string& rName) {
@@ -119,7 +345,11 @@ ErrorResult estimate_error(const Mesh& rMesh, const ErrorOptions& rOptions) {
                 "mMarkingValue must be in (0, 1] for the 'fraction'/'dorfler' marking policy");
     }
 
-    const std::string zz_name = rOptions.mOutputName.empty() ? kErrorZzName : rOptions.mOutputName;
+    if (rOptions.mMethod != ErrorMethod::Zz && rOptions.mMethod != ErrorMethod::Spr)
+        throw std::invalid_argument(std::string(kErrPrefix) + "unknown method");
+    const std::string default_name =
+        rOptions.mMethod == ErrorMethod::Spr ? kErrorSprName : kErrorZzName;
+    const std::string zz_name = rOptions.mOutputName.empty() ? default_name : rOptions.mOutputName;
     const std::string marked_name =
         rOptions.mMarkedName.empty() ? kErrorMarkedName : rOptions.mMarkedName;
     if (!rOptions.mOverwrite) {
@@ -133,100 +363,34 @@ ErrorResult estimate_error(const Mesh& rMesh, const ErrorOptions& rOptions) {
                                         "replace it)");
     }
 
-    // --- recovery: gradient -> cell_to_point -> point_to_cell (zero mesh clones) ---
-    // The recovery operator IS the same averaging round trip as composing the
-    // public operations, driven through their core-private array-level helpers
-    // (roadmap 5.27) so `rMesh` is cloned once (for `out`) and each cell's
-    // measure is computed once.
-    GradientOptions grad_opts;
-    grad_opts.mArrayName = rOptions.mArrayName;
-    grad_opts.mLocation = DataLocation::Cell;
-    grad_opts.mOutputName = kErrRawName;
-    grad_opts.mOverwrite = true;
-    const detail::GradientArrayResult raw = detail::gradient_array(rMesh, grad_opts);
-
     const std::size_t nblocks = rMesh.NumCellBlocks();
     Mesh out = detail::clone_mesh(rMesh);
     if (nblocks == 0)
         return ErrorResult{std::move(out), 0.0, 0, 0};
 
-    DataAverageOptions to_point;
-    to_point.names = {kErrRawName};
-    to_point.weight = CellPointWeight::Measure;
-    to_point.overwrite = true;
-    std::vector<std::vector<double>> raw_measures;
-    const NDArray recovered_pt =
-        detail::cell_to_point_array(rMesh, raw.mBlocks, kErrRawName, to_point, &raw_measures);
-
-    DataAverageOptions to_cell;
-    to_cell.names = {kErrRawName};
-    to_cell.suffix = kErrRecSuffix;
-    to_cell.overwrite = true;
-    const std::vector<NDArray> rec_blocks =
-        detail::point_to_cell_array(rMesh, recovered_pt, kErrRawName, to_cell);
-
-    // --- per-cell indicator ----------------------------------------------------
-    const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
-    const std::size_t total = static_cast<std::size_t>(detail::total_cells(bases));
-
     // A flat, block-major buffer of every cell's indicator (NaN where
     // unevaluable), used both as the per-block cell_data source and as the
     // input to the deterministic FiniteStats reduction below.
+    const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
+    const std::size_t total = static_cast<std::size_t>(detail::total_cells(bases));
     NDArray global_zz(DType::Float64, {total});
     double* p_global = global_zz.As<double>();
+    if (rOptions.mMethod == ErrorMethod::Spr)
+        err_spr_indicator(rMesh, rOptions, bases, p_global);
+    else
+        err_zz_indicator(rMesh, rOptions, bases, p_global);
 
     std::vector<NDArray> zz_blocks;
     zz_blocks.reserve(nblocks);
     std::int64_t skipped = 0;
-
     for (std::size_t b = 0; b < nblocks; ++b) {
-        const auto cb = rMesh.Cells(b);
-        const std::size_t ncells = cb.NumCells();
-        const NDArray& raw_arr = raw.mBlocks[b];
-        const NDArray& rec_arr = rec_blocks[b];
-        const double* praw = raw_arr.As<double>();
-        const double* prec = rec_arr.As<double>();
-        const std::size_t comp = data_num_components(raw_arr);
-        const std::size_t base = static_cast<std::size_t>(bases[b]);
-        const std::vector<double>* p_blk_measures =
-            b < raw_measures.size() ? &raw_measures[b] : nullptr;
-
+        const std::size_t ncells = rMesh.Cells(b).NumCells();
+        const double* src = p_global + static_cast<std::size_t>(bases[b]);
         NDArray dst(DType::Float64, {ncells});
-        double* pdst = dst.As<double>();
-        // Per-cell flags reduced serially afterwards -- data_average's "apply
-        // the policy serially" idiom, so mNumSkipped does not depend on
-        // scheduling.
-        std::vector<std::uint8_t> flag_skipped(ncells, 0);
-
-        parallel_for(ncells, [&](std::size_t c) {
-            bool finite_pair = true;
-            double sumsq = 0.0;
-            for (std::size_t k = 0; k < comp; ++k) {
-                const double rv = praw[c * comp + k];
-                const double gv = prec[c * comp + k];
-                if (!std::isfinite(rv) || !std::isfinite(gv)) {
-                    finite_pair = false;
-                    break;
-                }
-                const double d = gv - rv;
-                sumsq += d * d;
-            }
-            double zz = std::nan("");
-            if (finite_pair && p_blk_measures && c < p_blk_measures->size()) {
-                // Reuses the unclamped `detail::cell_measure` values computed
-                // during `cell_to_point_array`'s Measure weighting pass.
-                const double measure = std::fabs((*p_blk_measures)[c]);
-                if (std::isfinite(measure))
-                    zz = std::sqrt(measure * sumsq);
-            }
-            if (!std::isfinite(zz))
-                flag_skipped[c] = 1;
-            pdst[c] = zz;
-            p_global[base + c] = zz;
-        });
-
+        std::copy(src, src + ncells, dst.As<double>());
+        // Counted serially -- data_average's "apply the policy serially" idiom.
         for (std::size_t c = 0; c < ncells; ++c)
-            skipped += flag_skipped[c];
+            skipped += std::isfinite(src[c]) ? 0 : 1;
         zz_blocks.push_back(std::move(dst));
     }
 

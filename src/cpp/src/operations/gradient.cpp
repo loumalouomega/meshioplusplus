@@ -610,6 +610,11 @@ GradientMethod gradient_method_from_name(const std::string& rName) {
 
 namespace detail {
 
+void apply_gradient_operator(GradientOperator Op, const double* pGrad, const double* pValue,
+                             std::size_t NumComp, double* pOut) {
+    grad_apply_operator(Op, pGrad, pValue, NumComp, pOut);
+}
+
 GradientArrayResult gradient_array(const Mesh& rMesh, const GradientOptions& rOptions) {
     // --- validation, all before any work ------------------------------------
     detail::require_point_field(rMesh, rOptions.mArrayName, rOptions.mLocation, kGradPrefix);

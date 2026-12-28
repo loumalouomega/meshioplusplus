@@ -1302,10 +1302,6 @@ int mio_has_boolean_provider(void) {
 // Roadmap 9.11-9.15 & 15.2.2-15.6 C API implementations
 // ---------------------------------------------------------------------------
 
-struct mio_sparse_operator {
-    meshioplusplus::MeshOperatorResult mRes;
-};
-
 struct mio_streamlines_report {
     int64_t mNumLines = 0;
     int64_t mNumSeedsOutside = 0;

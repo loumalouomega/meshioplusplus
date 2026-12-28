@@ -45,51 +45,6 @@ namespace {
 
 using detail::Vec3;
 
-bool cp_in_ref_cell(const detail::ReferenceElementInfo& rInfo, const std::array<double, 3>& rXi,
-                    double Eps = 1e-6) {
-    const double u = rXi[0], v = rXi[1], w = rXi[2];
-    if (u < -Eps || u > 1.0 + Eps)
-        return false;
-    if (rInfo.mDim >= 2 && (v < -Eps || v > 1.0 + Eps))
-        return false;
-    if (rInfo.mDim >= 3 && (w < -Eps || w > 1.0 + Eps))
-        return false;
-    if (rInfo.mShape == lagrange::Shape::Triangle || rInfo.mShape == lagrange::Shape::Wedge) {
-        if (u + v > 1.0 + Eps)
-            return false;
-    } else if (rInfo.mShape == lagrange::Shape::Tetra) {
-        if (u + v + w > 1.0 + Eps)
-            return false;
-    }
-    return true;
-}
-
-std::vector<std::array<double, 3>> cp_seeds(const detail::ReferenceElementInfo& rInfo, int N) {
-    std::vector<std::array<double, 3>> out;
-    const int n = std::max(N, 2);
-    auto coord = [n](int i) { return (static_cast<double>(i) + 0.5) / static_cast<double>(n); };
-    if (rInfo.mDim == 1) {
-        for (int i = 0; i < n; ++i)
-            out.push_back({coord(i), 0.0, 0.0});
-    } else if (rInfo.mDim == 2) {
-        for (int i = 0; i < n; ++i)
-            for (int j = 0; j < n; ++j) {
-                const std::array<double, 3> xi{coord(i), coord(j), 0.0};
-                if (cp_in_ref_cell(rInfo, xi, 0.0))
-                    out.push_back(xi);
-            }
-    } else {
-        for (int i = 0; i < n; ++i)
-            for (int j = 0; j < n; ++j)
-                for (int k = 0; k < n; ++k) {
-                    const std::array<double, 3> xi{coord(i), coord(j), coord(k)};
-                    if (cp_in_ref_cell(rInfo, xi, 0.0))
-                        out.push_back(xi);
-                }
-    }
-    return out;
-}
-
 struct CpCandidate {
     Vec3 mPos;
     double mValue = 0.0;
@@ -136,7 +91,7 @@ CriticalPointsResult critical_points(const Mesh& rMesh, const CriticalPointsOpti
         const int n_sub = rOptions.mSeedSubdivisions > 0
                               ? static_cast<int>(rOptions.mSeedSubdivisions)
                               : std::max(info.mOrder + 1, 2);
-        const auto seeds = cp_seeds(info, n_sub);
+        const auto seeds = detail::reference_seeds(info, n_sub);
         const std::int64_t base = bases[b];
 
         std::vector<std::vector<CpCandidate>> per_cell(nc);
@@ -226,11 +181,11 @@ CriticalPointsResult critical_points(const Mesh& rMesh, const CriticalPointsOpti
                     const double scale = step_norm > 0.5 ? (0.5 / step_norm) : 1.0;
                     for (int i = 0; i < dim; ++i)
                         xi[static_cast<std::size_t>(i)] += scale * rhs[static_cast<std::size_t>(i)];
-                    if (!cp_in_ref_cell(info, xi, 0.25))
+                    if (!detail::reference_contains(info, xi, 0.25))
                         break;
                 }
 
-                if (!converged || !cp_in_ref_cell(info, xi, 1e-5))
+                if (!converged || !detail::reference_contains(info, xi, 1e-5))
                     continue;
 
                 // Evaluate physical position & classify by reference Hessian eigenvalues

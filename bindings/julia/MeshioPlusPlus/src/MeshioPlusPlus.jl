@@ -141,6 +141,8 @@ export repair, shrinkwrap, sobolev_deform, geodesic_distance, parameterize, conv
 export mesh_operator, intrinsic_delaunay, smooth_field, streamlines, transfer_operator, spectral_descriptors,
        attach_fvm_quality, denoise_surface, extract_skeleton, shortest_path, geodesic_voronoi,
        deform_ffd, deform_rbf, change_basis, critical_points
+export error_metric, vortex_criteria, vector_field_topology, helmholtz_hodge,
+       sequence_pod, sequence_dmd, mortar_interface, dec_operators
 export interpolate, conservative_interpolate, meshes_equal, stats, compute_bandwidth
 export reorder, convert_cells, subdivide, agglomerate, tet_to_poly, poly_to_tet, refine, undo_green, merge_partitions, decimate, decimate_volume, partition, partition_labels
 export boundary_layer

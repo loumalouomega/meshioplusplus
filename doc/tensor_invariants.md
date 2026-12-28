@@ -45,7 +45,7 @@ Each output is written as `prefix + name + "_" + output + suffix`:
 
 The four algebraic outputs are **opt-in**: a default call, and `outputs=None`, still writes only the first four, so existing results do not gain arrays. They read the tensor **as given**, like `hydrostatic` and `deviatoric` and unlike `mises` and `principal`: a 9-component input is not symmetrised, so the determinant of `[[1,2,3],[0,1,4],[5,6,0]]` is 1. A 6-component input is symmetric by construction and its `inverse` has six components, in the same order. There is no warning channel, so a singular row is `NaN` and nothing more; a nearly singular one is inverted as it stands, and conditioning is the caller's to check.
 
-Products of two arrays (`dot`, `cross`, `matmul`) are not offered: see the [roadmap](/roadmap#math-on-meshes).
+Products of two arrays (`dot`, `cross`, `matmul`) are not offered.
 
 A row with any non-finite input component produces `NaN` in every requested output for that row.
 

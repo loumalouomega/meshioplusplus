@@ -31774,6 +31774,251 @@ MESHIOPLUSPLUS_API Mesh data_to_sets(const Mesh& rMesh, DataLocation Location,
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/data_manage.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/mesh_operator.hpp =====
+/**
+ * @file operations/mesh_operator.hpp
+ * @brief The mesh's own finite-element operators exported as sparse matrices:
+ * the cotangent Laplacian, the lumped and the consistent mass, and the
+ * per-triangle gradient of a triangle surface (roadmap 15.2.1).
+ *
+ * The same P1 operators `geodesic_distance`, `laplacian_eigenmodes` and
+ * `sobolev_deform` solve with, returned as data so an application can build its
+ * own systems on them. Nothing is solved here and no physics is assembled.
+ *
+ * | Kind | Matrix | Shape |
+ * | --- | --- | --- |
+ * | `Laplacian` | `K_ij = ∫ ∇φ_i · ∇φ_j dA`, the cotangent stiffness: symmetric, positive
+ * semidefinite, rows summing to 0, the natural (Neumann) boundary | `n × n` | | `MassLumped` |
+ * `M_ii = Σ A_t / 3` over the triangles at `i`, diagonal | `n × n` | | `MassConsistent` | `M_ij = ∫
+ * φ_i φ_j dA`, `A_t / 12 (1 + δ_ij)` per triangle | `n × n` | | `Gradient` | row `3 t + k` is
+ * component `k` of the gradient of the P1 field on triangle `t`, so `G f` is the per-triangle
+ * gradient, laid out `(t, k)` | `3 T × n` |
+ *
+ * `n` is the point count and `T` the number of triangles of the mesh's
+ * `triangle` blocks in input order (the `Gradient` rows of a zero-area
+ * triangle are empty). The matrices are compressed rows with ascending,
+ * unique columns, built serially, so they are the same on every backend.
+ *
+ * **Scope.** The surface is the mesh's `triangle` blocks, as for
+ * `geodesic_distance`: a volume cell, a quad, a polygon or a higher-order
+ * surface cell is refused naming the operation that fixes it. Tetrahedra wait
+ * on the shared simplex kernels (roadmap 3.4.4).
+ */
+
+// System includes
+#include <cstdint>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// Which operator `mesh_operator` returns.
+enum class MeshOperatorKind : std::int32_t {
+    Laplacian = 0,
+    MassLumped = 1,
+    MassConsistent = 2,
+    Gradient = 3,
+};
+
+/// What `mesh_operator` builds.
+struct MeshOperatorOptions {
+    MeshOperatorKind mKind = MeshOperatorKind::Laplacian;
+    /// Assemble the Laplacian and the masses on the intrinsic Delaunay
+    /// triangulation of the surface (`operations/intrinsic_delaunay.hpp`):
+    /// interior edges get non-negative weights and no point moves. Refused with
+    /// `Gradient` and on tetrahedra.
+    bool mIntrinsicDelaunay = false;
+};
+
+/// A compressed-row sparse matrix.
+struct MeshOperatorResult {
+    std::int64_t mRows = 0;
+    std::int64_t mCols = 0;
+    /// `mRows + 1` row starts into `mIndices` and `mValues`.
+    std::vector<std::int64_t> mIndptr;
+    std::vector<std::int64_t> mIndices;
+    std::vector<double> mValues;
+    /// Zero-area triangles left out.
+    std::int64_t mNumDegenerate = 0;
+};
+
+/**
+ * @brief The operator of @p rOptions over the triangle surface of @p rMesh.
+ * @throws std::invalid_argument on a cell type outside the scope, a triangle
+ *         naming a point outside the mesh, no triangle or every triangle
+ *         degenerate.
+ */
+MESHIOPLUSPLUS_API MeshOperatorResult mesh_operator(const Mesh& rMesh,
+                                                    const MeshOperatorOptions& rOptions = {});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/mesh_operator.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/dec_operators.hpp =====
+/**
+ * @file operations/dec_operators.hpp
+ * @brief Discrete exterior calculus on a triangle or tetrahedral mesh: the
+ * incidence matrices that are its gradient, curl and divergence, the Hodge
+ * stars that carry its metric, and the Helmholtz-Hodge decomposition built from
+ * them (roadmap 15.12).
+ *
+ * A 0-form has a value per point, a 1-form per edge (the line integral along
+ * it), a 2-form per face (the flux through it), a 3-form per tetrahedron. The
+ * exterior derivatives are the signed incidences and know nothing of lengths:
+ *
+ * - `d0` (edges x points): the gradient, `value[hi] - value[lo]`;
+ * - `d1` (faces x edges): the curl, the circulation around each face;
+ * - `d2` (tetrahedra x faces): the divergence, the flux out of each cell.
+ *
+ * `d1 d0` and `d2 d1` are zero exactly, not to rounding.
+ *
+ * ### Orientation
+ *
+ * Edges run from their lower to their higher point index and are numbered in
+ * that lexicographic order. On a triangle mesh the faces are the triangles, in
+ * input order and with their own winding. On a tetrahedral mesh they are the
+ * distinct triangles in lexicographic order of their sorted points, wound in
+ * that order, and a tetrahedron's boundary is oriented by its node order.
+ *
+ * ### Hodge stars
+ *
+ * Each star is diagonal: the measure of the dual cell over that of the simplex.
+ *
+ * | `DecStar` | `*0` | `*1` | `*2` (tetrahedra) |
+ * | --- | --- | --- | --- |
+ * | `Cotan` | barycentric | the cotangent weights | barycentric |
+ * | `Circumcentric` | Voronoi | Voronoi | Voronoi |
+ * | `Barycentric` | barycentric | barycentric | barycentric |
+ *
+ * With `Cotan`, `d0^T *1 d0` is the cotangent Laplacian of `mesh_operator`. On
+ * triangles its `*1` is the circumcentric one; on tetrahedra the two differ,
+ * and only this one gives that Laplacian. Both are zero or negative where a
+ * simplex is obtuse; `mPositive` raises every entry to at least a
+ * thousandth of the barycentric one, which is always positive, at the price of
+ * that identity on those edges. The last star
+ * (`*2` on triangles, `*3` on tetrahedra) is one over the measure.
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// How the diagonal Hodge stars are built.
+enum class DecStar : std::int32_t { Cotan = 0, Circumcentric = 1, Barycentric = 2 };
+
+/// Parses `cotan`, `circumcentric` or `barycentric`; throws on anything else.
+MESHIOPLUSPLUS_API DecStar dec_star_from_name(const std::string& rName);
+
+/// Options for `dec_operators`.
+struct DecOperatorsOptions {
+    DecStar mStar = DecStar::Cotan;
+    /// Raise every star entry to at least a thousandth of the barycentric one.
+    bool mPositive = false;
+};
+
+/// The complex: its simplices, its incidence matrices and its stars.
+struct DecOperatorsResult {
+    /// 2 (triangles) or 3 (tetrahedra).
+    std::int32_t mDim = 0;
+    std::int64_t mNumPoints = 0;
+    /// `(lo, hi)` per edge.
+    std::vector<std::int64_t> mEdges;
+    /// Three points per face, in the face's own orientation.
+    std::vector<std::int64_t> mFaces;
+    MeshOperatorResult mD0;
+    MeshOperatorResult mD1;
+    /// Empty (0 x faces) on a triangle mesh.
+    MeshOperatorResult mD2;
+    /// The diagonals, by the degree of the form; `mStar3` is empty on triangles.
+    std::vector<double> mStar0;
+    std::vector<double> mStar1;
+    std::vector<double> mStar2;
+    std::vector<double> mStar3;
+    /// Star entries `mPositive` raised.
+    std::int64_t mNumClamped = 0;
+    /// Cells without a measure: in the incidences, but not in the stars.
+    std::int64_t mNumDegenerate = 0;
+};
+
+/**
+ * @brief The exterior derivatives and Hodge stars of a mesh of triangles, or
+ * of tetrahedra (see the file comment).
+ * @throws std::invalid_argument on another cell type (lines and vertices beside
+ *         triangles are ignored), no cell, or every cell degenerate.
+ */
+MESHIOPLUSPLUS_API DecOperatorsResult dec_operators(const Mesh& rMesh,
+                                                    const DecOperatorsOptions& rOptions = {});
+
+/// Suffixes of the arrays `helmholtz_hodge` adds, after the field's name.
+inline constexpr const char* kHodgeExactSuffix = ":exact";
+inline constexpr const char* kHodgeCoexactSuffix = ":coexact";
+inline constexpr const char* kHodgeHarmonicSuffix = ":harmonic";
+inline constexpr const char* kHodgePotentialSuffix = ":potential";
+inline constexpr const char* kHodgeStreamSuffix = ":stream";
+inline constexpr const char* kHodgeDivergenceSuffix = ":divergence";
+inline constexpr const char* kHodgeCurlSuffix = ":curl";
+
+/// Options for `helmholtz_hodge`.
+struct HelmholtzHodgeOptions {
+    /// The field. Required.
+    std::string mArray;
+    /// `Point` or `Cell`: a 2- or 3-component vector array, turned into a
+    /// 1-form by integrating along each edge (the mean of its two points, or of
+    /// the cells around it). `Field`: a 1-form itself, one value per edge in
+    /// the order of `dec_operators`.
+    DataLocation mLocation = DataLocation::Point;
+    DecStar mStar = DecStar::Cotan;
+    /// The relative residual the iterative solves stop at.
+    double mTolerance = 1e-13;
+    bool mOverwrite = false;
+};
+
+/// The three parts of the field, and how much of it each is.
+struct HelmholtzHodgeResult {
+    /**
+     * The mesh with, for a field `u`:
+     * - `cell_data` `u:exact`, `u:coexact`, `u:harmonic`: the parts as vectors
+     *   at the cells' centroids (their Whitney interpolation), and `u:curl`;
+     * - `point_data` `u:potential` (the gradient of which is the exact part,
+     *   zero at the lowest point of each piece) and `u:divergence`;
+     * - `cell_data` `u:stream` on triangles, the stream function of the
+     *   coexact part;
+     * - `field_data` `u:exact`, `u:coexact`, `u:harmonic`: the 1-forms, one
+     *   value per edge.
+     */
+    Mesh mMesh;
+    std::int64_t mNumEdges = 0;
+    /// Star entries raised to keep the star positive.
+    std::int64_t mNumClamped = 0;
+    /// The squared norms `omega^T *1 omega`; the parts add up to the total.
+    double mEnergy = 0.0;
+    double mEnergyExact = 0.0;
+    double mEnergyCoexact = 0.0;
+    double mEnergyHarmonic = 0.0;
+};
+
+/**
+ * @brief Splits a vector field into a gradient, a curl and what is neither:
+ * `omega = d0 alpha + *1^-1 d1^T beta + h`.
+ *
+ * The three are orthogonal in the inner product of `*1`, whose entries are made
+ * positive as `mPositive` does. `h` has neither divergence nor curl; it is zero
+ * on a mesh without holes or handles, and spans one direction per hole or two
+ * per handle otherwise. No condition is set on the boundary: the potential is
+ * free there, and the coexact part has no circulation along it to spare.
+ * @throws std::invalid_argument as `dec_operators`, and on a missing or wrongly
+ *         shaped array, an edge form of another length, or an existing output.
+ */
+MESHIOPLUSPLUS_API HelmholtzHodgeResult helmholtz_hodge(const Mesh& rMesh,
+                                                        const HelmholtzHodgeOptions& rOptions);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/dec_operators.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/decimate_volume.hpp =====
 /**
  * @file decimate_volume.hpp
@@ -33012,8 +33257,8 @@ MESHIOPLUSPLUS_API EigenmodeResult laplacian_eigenmodes(const Mesh& rMesh,
  * differentiates a field and selective `refine`'s `--where` already consumes
  * any scalar `cell_data` predicate; this is what produces one.
  *
- * `estimate_error` implements the Zienkiewicz-Zhu (ZZ) superconvergent-patch
- * recovery estimator: differentiate the field once per cell (`gradient`,
+ * `estimate_error`'s default method, `Zz`, is the Zienkiewicz-Zhu estimator with
+ * an averaging recovery: differentiate the field once per cell (`gradient`,
  * Green-Gauss, `Cell` location), recover a smoothed nodal gradient by
  * averaging onto the points and back onto the cells
  * (`cell_data_to_point_data`/`point_data_to_cell_data`, `Measure`-weighted),
@@ -33037,6 +33282,21 @@ MESHIOPLUSPLUS_API EigenmodeResult laplacian_eigenmodes(const Mesh& rMesh,
  * already uses for the recovery weighting, so the two agree by construction.
  * `mGlobalError` is `sqrt(sum_K eta_K^2)` over the evaluable cells — the
  * estimated global error in that same norm.
+ *
+ * ### The patch-recovery method (`Spr`)
+ *
+ * `Spr` recovers the nodal gradient from a quadratic fitted by least squares to
+ * the field over the patch of cells around each point (O. C. Zienkiewicz and
+ * J. Z. Zhu, "The superconvergent patch recovery and a posteriori error
+ * estimates", IJNME 33, 1992, in the polynomial-preserving form of Z. Zhang and
+ * A. Naga, 2005: an irregular simplex has no superconvergent point to sample
+ * the gradient at, so the fit is one degree higher and made on the nodal
+ * values). It is exact for a quadratic field on any mesh and at the boundary,
+ * where averaging is only first order. The indicator is the integral
+ * `eta_K = sqrt(int_K |G - grad u_h|^2)`, `G` the linear interpolant of the
+ * recovered nodal gradients, by quadrature (exact on simplices; a ragged cell
+ * takes the mean over its nodes). Every cell is read at its corners. A patch
+ * too poor for a quadratic takes a linear fit, with a logged warning.
  *
  * ### Marking
  *
@@ -33112,10 +33372,10 @@ MESHIOPLUSPLUS_API EigenmodeResult laplacian_eigenmodes(const Mesh& rMesh,
 
 namespace meshioplusplus {
 
-/// Which error-estimator family to use. Only `Zz` exists today; the enum
-/// leaves room for a jump/Kelly estimator without an ABI-breaking rename.
+/// Which gradient the estimate compares a cell's own with.
 enum class ErrorMethod {
-    Zz,  ///< Zienkiewicz-Zhu superconvergent-patch gradient recovery.
+    Zz,   ///< Recovered by averaging onto the points and back (Zienkiewicz-Zhu 1987).
+    Spr,  ///< Recovered by a polynomial fit over each point's patch of cells.
 };
 
 /// How the continuous indicator is turned into a boolean `error:marked` array.
@@ -33129,6 +33389,7 @@ enum class ErrorMarking {
 
 /// Default output array names.
 inline constexpr const char* kErrorZzName = "error:zz";
+inline constexpr const char* kErrorSprName = "error:spr";
 inline constexpr const char* kErrorMarkedName = "error:marked";
 
 /// Options for `estimate_error`.
@@ -33136,7 +33397,7 @@ struct ErrorOptions {
     /// Name of the `point_data` array to estimate the recovered-gradient
     /// error of. Required.
     std::string mArrayName;
-    /// Which estimator family to use. Only `Zz` exists today.
+    /// Which estimator to use.
     ErrorMethod mMethod = ErrorMethod::Zz;
     /// How to turn the indicator into `error:marked`. `None` skips marking.
     ErrorMarking mMarking = ErrorMarking::None;
@@ -33144,7 +33405,7 @@ struct ErrorOptions {
     /// indicator threshold for `Absolute`; a fraction in (0, 1] of cells for
     /// `Fraction`; the Dörfler bulk fraction theta in (0, 1] for `Dorfler`.
     double mMarkingValue = 0.0;
-    /// Indicator output name; empty selects `error:zz`.
+    /// Indicator output name; empty selects `error:zz` or, for `Spr`, `error:spr`.
     std::string mOutputName;
     /// Marking output name; empty selects `error:marked`. Ignored when
     /// `mMarking == None`.
@@ -33187,7 +33448,7 @@ MESHIOPLUSPLUS_API ErrorResult estimate_error(const Mesh& rMesh, const ErrorOpti
 
 /**
  * @brief Parses an estimator-method name.
- * @param rName `zz` (or empty).
+ * @param rName `zz` (or empty) or `spr`.
  * @return the matching `ErrorMethod`.
  * @throws std::invalid_argument on an unknown name.
  */
@@ -33204,6 +33465,89 @@ MESHIOPLUSPLUS_API ErrorMarking error_marking_from_name(const std::string& rName
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/error.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/error_metric.hpp =====
+/**
+ * @file operations/error_metric.hpp
+ * @brief The anisotropic metric that minimises the interpolation error of a
+ * field for a given vertex count (roadmap 15.10.2): `estimate_error`'s patch
+ * recovery turned into what `adapt` reads.
+ *
+ * Per point, the Hessian `H` of the field is recovered by the quadratic patch
+ * fit of `estimate_error`'s `spr` method (exact for a quadratic field, the
+ * boundary included) and its eigenvalues taken in absolute value. The metric is
+ * the continuous-mesh optimum of the L^p norm of the P1 interpolation error,
+ * A. Loseille and F. Alauzet, "Continuous mesh framework part I: well-posed
+ * continuous interpolation error", SIAM J. Numer. Anal. 49 (2011):
+ *
+ * `M = N^(2/d) (int det|H|^(p/(2p+d)))^(-2/d) det|H|^(-1/(2p+d)) |H|`,
+ *
+ * whose complexity is `N`. The normalisation, the clamping of the sizes and the
+ * gradation are `prepare_metric`'s, in that order; `hmax` defaults to the
+ * diagonal of the mesh's box, since a direction the field is linear in asks for
+ * no size at all. Several arrays, or the components of one, are not combined
+ * here: write one metric each and intersect them with `prepare_metric`.
+ *
+ * The result has six components (`m11 m21 m22 m31 m32 m33`) on a volume mesh
+ * or a surface in space and three (`m11 m21 m22`) on a planar mesh, the widths
+ * `adapt` takes. A point whose Hessian could not be recovered takes the
+ * coarsest size and is counted. Serial past the recovery, deterministic.
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// What `error_metric` builds.
+struct ErrorMetricOptions {
+    /// The one-component `point_data` field. Required.
+    std::string mArrayName;
+    /// The vertex count `N` to aim at. Required, positive.
+    double mTargetVertices = 0.0;
+    /// The norm `p` of the error (at least 1); 0 is infinity.
+    double mNorm = 2.0;
+    /// The smallest size asked; 0 leaves it open.
+    double mHmin = 0.0;
+    /// The largest size asked; 0 is the diagonal of the mesh's box.
+    double mHmax = 0.0;
+    /// The gradation `beta` (> 1) of `prepare_metric`; 0 skips it.
+    double mGradation = 0.0;
+    /// The `point_data` name of the result.
+    std::string mOutput = "metric";
+    /// Allow replacing an existing array of that name.
+    bool mOverwrite = false;
+};
+
+/// The metric, and what it asks for.
+struct ErrorMetricResult {
+    /// The mesh with `point_data[mOutput]`; everything else unchanged.
+    Mesh mMesh;
+    /// The complexity `int sqrt(det M)` of the result, about the vertex count a
+    /// mesher produces (the clamping and the gradation move it off the target).
+    double mComplexity = 0.0;
+    /// Points whose metric the gradation changed.
+    std::int64_t mNumGraded = 0;
+    /// Points with no recovered Hessian.
+    std::int64_t mNumUnrecovered = 0;
+    /// The greatest ratio between two sizes asked at one point.
+    double mMaxAnisotropy = 1.0;
+};
+
+/**
+ * @brief The L^p-optimal metric of a point field (see the file comment).
+ * @throws std::invalid_argument on a missing, `cell_data` or multi-component
+ *         array, a target that is not positive, a bad norm, size or gradation,
+ *         an existing output name, a mesh without 2-D or 3-D cells, or a field
+ *         whose Hessian is zero everywhere.
+ */
+MESHIOPLUSPLUS_API ErrorMetricResult error_metric(const Mesh& rMesh,
+                                                  const ErrorMetricOptions& rOptions);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/error_metric.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/error_size.hpp =====
 /**
  * @file error_size.hpp
@@ -37285,86 +37629,6 @@ MESHIOPLUSPLUS_API Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, co
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/interpolate.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/operations/mesh_operator.hpp =====
-/**
- * @file operations/mesh_operator.hpp
- * @brief The mesh's own finite-element operators exported as sparse matrices:
- * the cotangent Laplacian, the lumped and the consistent mass, and the
- * per-triangle gradient of a triangle surface (roadmap 15.2.1).
- *
- * The same P1 operators `geodesic_distance`, `laplacian_eigenmodes` and
- * `sobolev_deform` solve with, returned as data so an application can build its
- * own systems on them. Nothing is solved here and no physics is assembled.
- *
- * | Kind | Matrix | Shape |
- * | --- | --- | --- |
- * | `Laplacian` | `K_ij = ∫ ∇φ_i · ∇φ_j dA`, the cotangent stiffness: symmetric, positive
- * semidefinite, rows summing to 0, the natural (Neumann) boundary | `n × n` | | `MassLumped` |
- * `M_ii = Σ A_t / 3` over the triangles at `i`, diagonal | `n × n` | | `MassConsistent` | `M_ij = ∫
- * φ_i φ_j dA`, `A_t / 12 (1 + δ_ij)` per triangle | `n × n` | | `Gradient` | row `3 t + k` is
- * component `k` of the gradient of the P1 field on triangle `t`, so `G f` is the per-triangle
- * gradient, laid out `(t, k)` | `3 T × n` |
- *
- * `n` is the point count and `T` the number of triangles of the mesh's
- * `triangle` blocks in input order (the `Gradient` rows of a zero-area
- * triangle are empty). The matrices are compressed rows with ascending,
- * unique columns, built serially, so they are the same on every backend.
- *
- * **Scope.** The surface is the mesh's `triangle` blocks, as for
- * `geodesic_distance`: a volume cell, a quad, a polygon or a higher-order
- * surface cell is refused naming the operation that fixes it. Tetrahedra wait
- * on the shared simplex kernels (roadmap 3.4.4).
- */
-
-// System includes
-#include <cstdint>
-#include <vector>
-
-// Project includes
-
-namespace meshioplusplus {
-
-/// Which operator `mesh_operator` returns.
-enum class MeshOperatorKind : std::int32_t {
-    Laplacian = 0,
-    MassLumped = 1,
-    MassConsistent = 2,
-    Gradient = 3,
-};
-
-/// What `mesh_operator` builds.
-struct MeshOperatorOptions {
-    MeshOperatorKind mKind = MeshOperatorKind::Laplacian;
-    /// Assemble the Laplacian and the masses on the intrinsic Delaunay
-    /// triangulation of the surface (`operations/intrinsic_delaunay.hpp`):
-    /// interior edges get non-negative weights and no point moves. Refused with
-    /// `Gradient` and on tetrahedra.
-    bool mIntrinsicDelaunay = false;
-};
-
-/// A compressed-row sparse matrix.
-struct MeshOperatorResult {
-    std::int64_t mRows = 0;
-    std::int64_t mCols = 0;
-    /// `mRows + 1` row starts into `mIndices` and `mValues`.
-    std::vector<std::int64_t> mIndptr;
-    std::vector<std::int64_t> mIndices;
-    std::vector<double> mValues;
-    /// Zero-area triangles left out.
-    std::int64_t mNumDegenerate = 0;
-};
-
-/**
- * @brief The operator of @p rOptions over the triangle surface of @p rMesh.
- * @throws std::invalid_argument on a cell type outside the scope, a triangle
- *         naming a point outside the mesh, no triangle or every triangle
- *         degenerate.
- */
-MESHIOPLUSPLUS_API MeshOperatorResult mesh_operator(const Mesh& rMesh,
-                                                    const MeshOperatorOptions& rOptions = {});
-
-}  // namespace meshioplusplus
-// ===== end src/cpp/include/meshioplusplus/operations/mesh_operator.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/intrinsic_delaunay.hpp =====
 /**
  * @file operations/intrinsic_delaunay.hpp
@@ -39259,6 +39523,1037 @@ MESHIOPLUSPLUS_API Mesh metric_from_hessian(const Mesh& rMesh,
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/mmg.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/pipeline.hpp =====
+/**
+ * @file operations/pipeline.hpp
+ * @brief The declarative operation pipeline: read a mesh, apply a sequence of
+ * mesh/data operations, write the result -- described by a typed `Pipeline`
+ * value or, through the JSON front-end, by a `settings.json` document.
+ *
+ * The engine is split in two layers, and the split is load-bearing:
+ *
+ *  - The **typed layer** (`PipelineStep`, `apply_pipeline_step`,
+ *    `run_pipeline_steps`, `run_pipeline`, `validate_pipeline_step`) is
+ *    JSON-independent and always compiles. It is the single owner of the
+ *    step vocabulary -- the WASM `convertSurfaceOps` binding dispatches
+ *    through it, so the browser viewer's pipeline and a `settings.json`
+ *    cannot drift apart.
+ *  - The **JSON front-end** (`parse_pipeline_json`/`parse_pipeline_file` and
+ *    the `run_pipeline_json`/`run_pipeline_file` conveniences) parses the
+ *    settings document with the vendored nlohmann/json (a git submodule at
+ *    `src/cpp/third_party/json`, like Eigen). When the submodule is absent
+ *    or `-DMESHIOPLUSPLUS_WITH_JSON=OFF`, these entry points still exist and
+ *    throw naming the option -- never a link error, never a silent no-op
+ *    (the `partition_kahip_parts` contract). `pipeline_has_json()` reports
+ *    which build this is.
+ *
+ * **Vocabulary**: op names and parameter keys are PascalCase (`"Op":
+ * "ConvertCells"`, `"RemoveOrphans": true`); enum *values* keep the exact
+ * lowercase spellings the `*_from_name` helpers accept (`"simplexify"`,
+ * `"redgreen"`, `"cell"`). Refine's comparison key is `Compare`, never `Op` --
+ * `Op` is the step discriminant. Parsing is **strict**: an unknown op, an
+ * unknown key on a step, or an unknown top-level key is an error naming it,
+ * never silently ignored (the `registry_write_supports` rule).
+ *
+ * **Scope (v1)**: a single-mesh chain. Multi-input (`Merge`, `Interpolate`)
+ * and multi-output (`Split`) operations are rejected with an error naming the
+ * CLI verb to use instead; `Partition` as a step attaches the `partition:part`
+ * labels rather than splitting into pieces (exactly what the browser viewer's
+ * partition chip always did).
+ *
+ * No installed header names an nlohmann type -- the parser is confined to
+ * `pipeline.cpp` (the pugixml rule).
+ */
+
+// System includes
+#include <cstdint>
+#include <map>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/**
+ * @brief One parameter value on a pipeline step.
+ *
+ * The closed set of shapes a step parameter can take: scalars, and homogeneous
+ * arrays of them. Deliberately no nested object -- a step is flat, which is
+ * what keeps the vocabulary expressible from every binding (a JS object, a
+ * settings.json entry, a Python dict of plain values).
+ */
+using PipelineValue = std::variant<bool, std::int64_t, double, std::string, std::vector<double>,
+                                   std::vector<std::int64_t>, std::vector<std::string>>;
+
+/**
+ * @brief One operation in the chain: the PascalCase op name plus its
+ * parameters, keyed by PascalCase parameter name.
+ *
+ * `std::map` rather than `unordered_map` deliberately: validation errors and
+ * report echoes enumerate the keys, and that order is observable.
+ */
+struct PipelineStep {
+    std::string mOp;
+    std::map<std::string, PipelineValue> mParams;
+};
+
+/** @brief Where the pipeline reads from, and how (`Input` in settings.json). */
+struct PipelineInput {
+    std::string mPath;
+    /// Empty resolves from the extension, with the `sniff_format` fallback.
+    std::string mFormat;
+    ReadOptions mOptions;
+};
+
+/** @brief Where the pipeline writes to, and how (`Output` in settings.json). */
+struct PipelineOutput {
+    std::string mPath;
+    /// Empty resolves from the extension.
+    std::string mFormat;
+    /// Honoured through `registry_write_ex`: an option the format cannot
+    /// honour is an error, never silently ignored.
+    WriteOptions mOptions;
+};
+
+/** @brief A whole settings document: input, the operation chain, output. */
+struct Pipeline {
+    int mVersion = 1;
+    PipelineInput mInput;
+    std::vector<PipelineStep> mSteps;
+    PipelineOutput mOutput;
+};
+
+/**
+ * @brief What one executed step reports back: its op name and the counters the
+ * underlying operation returned (PascalCase keys, e.g. `PointsWelded`).
+ *
+ * Counters are doubles because every consumer of this shape (JS, JSON, Python)
+ * speaks doubles; the underlying `std::int64_t` counters are far below 2^53.
+ */
+struct PipelineStepReport {
+    std::string mOp;
+    std::vector<std::pair<std::string, double>> mCounters;
+};
+
+/** @brief The report of a whole run: one entry per step, plus warnings. */
+struct PipelineReport {
+    std::vector<PipelineStepReport> mSteps;
+    std::vector<std::string> mWarnings;
+};
+
+/** Serialize the shared {steps: [{op, ...counters}], warnings: [...]} report.
+ * Non-finite counters become JSON null. Requires the optional JSON support. */
+MESHIOPLUSPLUS_API std::string pipeline_report_json(const PipelineReport& rReport);
+
+/**
+ * @brief The step vocabulary itself: op name -> its parameter keys, in table
+ * order (aliases like `Section` included).
+ *
+ * Exposed so the pure-Python runner's transcribed table can be pinned against
+ * this one by a test (`_core.pipeline_op_table`, the `refine_mask_table` /
+ * `colormap_table` precedent) instead of drifting silently.
+ */
+MESHIOPLUSPLUS_API std::vector<std::pair<std::string, std::vector<std::string>>>
+pipeline_op_table();
+
+/** Version 2 vocabulary: v1 plus file-backed Merge/Interpolate/UndoGreen,
+ * terminal Split and partition-to-pieces. PipelineOutput::mPath may contain
+ * {key}/{part}; JSON Output.Pattern maps to it without changing installed layouts.
+ * Version 2 spatial fan-out is separate from transient sequence fan-out. */
+MESHIOPLUSPLUS_API std::vector<std::pair<std::string, std::vector<std::string>>>
+pipeline_v2_op_table();
+
+/**
+ * @brief Checks @p rStep against the step vocabulary.
+ *
+ * Strict: an unknown op throws listing the known ops; a key the op does not
+ * take throws naming the key and listing the op's keys. The excluded
+ * multi-mesh ops (`Merge`, `Interpolate`, `Split`, `Diff`) throw an error
+ * naming the CLI verb to use instead.
+ *
+ * @throws std::invalid_argument as above.
+ */
+MESHIOPLUSPLUS_API void validate_pipeline_step(const PipelineStep& rStep);
+
+/**
+ * @brief Applies one step to @p rMesh, appending its entry to @p rReport.
+ *
+ * The single owner of the step dispatch -- the WASM `convertSurfaceOps`
+ * binding and the JSON pipeline both go through here. Parameter defaults are
+ * the ones the browser viewer's pipeline always used (e.g. `Clean` welds only
+ * on request, `Decimate` with no criterion keeps half the faces).
+ *
+ * Takes the mesh by value (move it in): most ops return a new mesh anyway,
+ * and the KRATOS backend's `Mesh` is not copy-constructible.
+ *
+ * @throws std::invalid_argument on an unknown op or a mis-typed parameter,
+ *         plus whatever the underlying operation throws.
+ */
+MESHIOPLUSPLUS_API Mesh apply_pipeline_step(Mesh mesh, const PipelineStep& rStep,
+                                            PipelineReport& rReport);
+
+/**
+ * @brief Applies @p rSteps in order (validating each first), moving the mesh
+ * through the chain.
+ */
+MESHIOPLUSPLUS_API Mesh run_pipeline_steps(Mesh mesh, const std::vector<PipelineStep>& rSteps,
+                                           PipelineReport& rReport);
+
+/**
+ * @brief Runs a whole pipeline: `registry_read` the input, apply the steps,
+ * `registry_write_ex` the output.
+ *
+ * Every step is validated before the input is read, so a typo fails fast
+ * rather than after an expensive read.
+ */
+MESHIOPLUSPLUS_API PipelineReport run_pipeline(const Pipeline& rPipeline);
+
+/**
+ * @brief Parses a settings.json document (see the file comment for the
+ * schema).
+ * @throws std::runtime_error naming `-DMESHIOPLUSPLUS_WITH_JSON=ON` when the
+ *         parser is compiled out; std::invalid_argument on any schema error.
+ */
+MESHIOPLUSPLUS_API Pipeline parse_pipeline_json(const std::string& rText);
+
+/** @brief `parse_pipeline_json` over the contents of @p rPath. */
+MESHIOPLUSPLUS_API Pipeline parse_pipeline_file(const std::string& rPath);
+
+/** @brief `parse_pipeline_json` + `run_pipeline`. */
+MESHIOPLUSPLUS_API PipelineReport run_pipeline_json(const std::string& rText);
+
+/** @brief `parse_pipeline_file` + `run_pipeline`. */
+MESHIOPLUSPLUS_API PipelineReport run_pipeline_file(const std::string& rPath);
+
+/** @brief Whether this build carries the JSON front-end. */
+MESHIOPLUSPLUS_API bool pipeline_has_json() noexcept;
+
+// --------------------------------------------------------------------------
+// The Output/Input option spellings, owned here so every front-end (the JSON
+// parser, the WASM settings-object converter, the CLIs) accepts exactly the
+// same words. All always compiled (JSON-independent).
+// --------------------------------------------------------------------------
+
+/** @brief `""`/`"default"`/`"ascii"`/`"binary"`; anything else throws. */
+MESHIOPLUSPLUS_API WriteEncoding pipeline_encoding_from_name(const std::string& rName);
+
+/** @brief `"none"`/`"zlib"`/`"lz4"`/`"zstd"`; anything else (incl. empty) throws. */
+MESHIOPLUSPLUS_API detail::VtkCodec pipeline_codec_from_name(const std::string& rName);
+
+/** @brief `""`/`"auto"`/`"on"`/`"off"`; anything else throws. */
+MESHIOPLUSPLUS_API MmapMode pipeline_mmap_from_name(const std::string& rName);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/pipeline.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/sequence.hpp =====
+/**
+ * @file operations/sequence.hpp
+ * @brief Multi-file / transient datasets: treat a *set* of files (or the steps
+ * inside one multi-step file) as one ordered logical sequence.
+ *
+ * This is how transient solver output actually arrives -- `out_0000.vtu …
+ * out_0500.vtu` -- and how most of the 42 formats have to express time, since
+ * only a minority carry several steps natively.
+ *
+ * **It is a driver, not a new mesh operation.** Everything here reads and
+ * writes through the existing registry (`registry_read`, `registry_write_ex`)
+ * and runs operation chains through the existing typed pipeline layer
+ * (`run_pipeline_steps`). The typed layer stays the single owner of the step
+ * dispatch -- there is deliberately no second `if (op == ...)` chain in this
+ * file, so a sequence document and the browser viewer's `convertSurfaceOps`
+ * still cannot drift apart.
+ *
+ * Three shapes, distinguished by how many files the input expands to and
+ * whether the output path carries a `{step}`/`{index}` token:
+ *
+ *  - **FanOut** — one multi-step file -> `out_{step}.vtu`. The answer for every
+ *    format that cannot express time, which is most of them.
+ *  - **FanIn** — N single-step files -> one multi-step file (XDMF today).
+ *  - **Sequence** — N files -> N files, the operation chain applied per step.
+ *
+ * @section sequence_ordering Ordering
+ *
+ * A sequence has a defined order and it is **not lexicographic**: `out_10.vtu`
+ * must follow `out_9.vtu`. `sequence_natural_less` implements natural-numeric
+ * ordering; see its documentation for the exact rule, which is a documented
+ * contract and not an implementation detail.
+ *
+ * @section sequence_streaming The streaming invariant
+ *
+ * **At most one `Mesh` is alive at any point** inside `sequence_to_timeseries`,
+ * `timeseries_to_sequence` and `run_sequence_pipeline`, and `sequence_read_step`
+ * hands back exactly one. This is a contract, not an optimization -- the whole
+ * feature exists so that a 500-step dataset is traversable on a laptop. No
+ * implementation may buffer the sequence, including "just for sorting" or "just
+ * to compute the time range": `sequence_expand` returns the *plan* (paths, step
+ * indices and times), never meshes. `tests/cpp/test_sequence.cpp` pins this
+ * through the `BufferAllocator` hook, asserting the peak is O(1) in the step
+ * count rather than merely small.
+ *
+ * @section sequence_json The JSON front-end
+ *
+ * `parse_sequence_json`/`_file` and `run_sequence_json`/`_file` extend the
+ * `settings.json` schema with `Mode` and `Input.Pattern`/`Paths`/`Times`/
+ * `TimeFrom`. They live behind the same guard as the pipeline's own parser:
+ * with `-DMESHIOPLUSPLUS_WITH_JSON=OFF` they exist and throw naming the option,
+ * never a link error and never a silent no-op. No installed header names an
+ * nlohmann type -- the parser is confined to `pipeline.cpp` (the pugixml rule).
+ */
+
+// System includes
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/**
+ * @brief Where an entry's time value came from.
+ *
+ * Reported per entry rather than inferred by the caller: "this time is the
+ * integer index because the file said nothing" and "this time is 0.25 because
+ * the file said so" are different facts, and a user debugging a plot needs to
+ * know which they have.
+ */
+enum class SequenceTimeSource {
+    Explicit,  ///< From the caller's own list (`SequenceInput::mTimes`).
+    File,      ///< From the file: a step's time value, or `field_data["meshio:time"]`.
+    Filename,  ///< Parsed from the last digit run of the file's stem.
+    Index,     ///< Nothing said; the integer position in the sequence.
+};
+
+/// Which time source to use. `Auto` walks the documented precedence.
+enum class SequenceTimeFrom {
+    Auto,      ///< Explicit -> File -> Filename -> Index (the default).
+    File,      ///< Only the file; falls back to the index if it says nothing.
+    Filename,  ///< Only the filename; falls back to the index.
+    Index,     ///< Always the integer position.
+};
+
+/// Which of the three sequence shapes a run takes.
+enum class SequenceMode {
+    Auto,      ///< Infer from the expanded input and the output pattern (the default).
+    Sequence,  ///< N inputs -> N outputs.
+    FanIn,     ///< N inputs -> one multi-step output.
+    FanOut,    ///< One multi-step input -> N outputs.
+};
+
+/**
+ * @brief One logical step of a sequence: a file, plus which step *inside* it.
+ *
+ * `mStep` is always 0 for a single-step file, so a directory of `.vtu`s and one
+ * multi-step `.xdmf` produce the same shape and the drivers need no special
+ * case for either.
+ */
+struct SequenceEntry {
+    std::string mPath;
+    std::size_t mStep = 0;  ///< Step index within `mPath`; 0 for a single-step file.
+    double mTime = 0.0;
+    SequenceTimeSource mTimeSource = SequenceTimeSource::Index;
+};
+
+/**
+ * @brief Where a sequence reads from, and how (`Input` in settings.json).
+ *
+ * Exactly one of `mPaths` and `mPattern` is set; both empty, or both set, is an
+ * error naming the conflict.
+ */
+struct SequenceInput {
+    /// An explicit, ordered list. Not re-sorted unless `mSortExplicit`, because
+    /// a caller-supplied list is a stated order.
+    std::vector<std::string> mPaths;
+    /// A glob. See `sequence_glob_match` for the (deliberately narrow) pattern
+    /// language; the directory component is taken literally. Always sorted
+    /// natural-numerically, since a directory listing has no meaningful order.
+    std::string mPattern;
+    /// Empty resolves per file from the extension, with the `sniff_format`
+    /// fallback -- the same rule `run_pipeline` uses for its single input.
+    std::string mFormat;
+    ReadOptions mOptions;
+    /// Explicit per-entry times. When non-empty its size must equal the entry
+    /// count, or expansion throws naming both counts.
+    std::vector<double> mTimes;
+    SequenceTimeFrom mTimeFrom = SequenceTimeFrom::Auto;
+    /// Sort `mPaths` natural-numerically too. Ignored for `mPattern`, which is
+    /// always sorted.
+    bool mSortExplicit = false;
+};
+
+/** @brief Where a sequence writes to, and how (`Output` in settings.json). */
+struct SequenceOutput {
+    /// Either a literal path (one multi-step file) or a pattern carrying
+    /// `{step}` / `{index}` (one file per step). See `sequence_expand_pattern`.
+    std::string mPath;
+    /// Empty resolves from the extension.
+    std::string mFormat;
+    /// Honoured through `registry_write_ex`: an option the format cannot
+    /// honour is an error, never silently ignored.
+    WriteOptions mOptions;
+};
+
+/// How a resampled step is made from the source steps around its time.
+enum class ResampleMethod : std::uint8_t {
+    Linear = 0,    ///< Blend the two bracketing steps (`blend_steps`).
+    Nearest = 1,   ///< The closest source step (the earlier on a tie).
+    Previous = 2,  ///< The latest source step at or before the time (sample and hold).
+};
+
+/// What a target time outside the source range does.
+enum class ResampleExtrapolate : std::uint8_t {
+    Error = 0,  ///< Throw, naming the time and the range.
+    Clamp = 1,  ///< Take the first / last source step.
+};
+
+/**
+ * @brief Resample a sequence onto new times (`Resample` in settings.json).
+ *
+ * Aligns two solvers' timelines -- or a solver's and a surrogate's -- before a
+ * pairwise `diff` or a training pair. Each target time is made from the
+ * source steps around it (see `ResampleMethod`); the source steps must share a
+ * topology when they are blended. At most **two** source meshes are held at
+ * once, where the unresampled driver holds one.
+ */
+struct SequenceResample {
+    /// The target times, ascending or not; one output step each.
+    std::vector<double> mTimes;
+    /// When `mTimes` is empty: a sequence glob whose step times are the
+    /// targets (`sequence_times` of it) -- how two solvers' timelines are
+    /// aligned. Resolved when the pipeline runs.
+    std::string mTimesFrom;
+    ResampleMethod mMethod = ResampleMethod::Linear;
+    ResampleExtrapolate mExtrapolate = ResampleExtrapolate::Error;
+    /// Blend the point coordinates too (a moving mesh); see `BlendOptions`.
+    bool mBlendPoints = false;
+};
+
+/// One target time of a `resample_plan`: blend step `mLo` toward `mHi` by
+/// `mWeight` (`mLo == mHi` and weight 0 for a single step).
+struct ResampleSlot {
+    std::size_t mLo = 0;
+    std::size_t mHi = 0;
+    double mWeight = 0.0;
+};
+
+/**
+ * @brief Which source steps, blended by how much, make each target time.
+ *
+ * A pure unit. @p rSourceTimes must be strictly increasing (the order a
+ * sequence's steps are in); a target equal to a source time takes that step
+ * alone, whatever the method.
+ * @throws std::invalid_argument on non-increasing source times, an empty
+ *         source, or (with `Error`) a target outside the source range.
+ */
+MESHIOPLUSPLUS_API std::vector<ResampleSlot> resample_plan(const std::vector<double>& rSourceTimes,
+                                                           const std::vector<double>& rTargets,
+                                                           ResampleMethod Method,
+                                                           ResampleExtrapolate Extrapolate);
+
+/**
+ * @brief `Start, Start + Step, ...` up to `Stop` inclusive (within a relative
+ * `1e-9` of a step, so `0:1:0.1` ends at 1).
+ * @throws std::invalid_argument on a non-positive step, `Stop < Start`, or more
+ *         than ten million times.
+ */
+MESHIOPLUSPLUS_API std::vector<double> resample_times_range(double Start, double Stop, double Step);
+
+/// `linear`, `nearest` or `previous`; throws on anything else.
+MESHIOPLUSPLUS_API ResampleMethod resample_method_from_name(const std::string& rName);
+
+/**
+ * @brief The resolved time of every step of a sequence.
+ *
+ * `sequence_expand`'s times, except that a single-step file whose only time is
+ * inside it (`field_data["meshio:time"]`) is read to find it -- the value the
+ * streaming driver would find, known up front. That read is the cost of
+ * resampling such a sequence: every such file is read once more.
+ */
+MESHIOPLUSPLUS_API std::vector<double> sequence_times(const SequenceInput& rInput);
+
+/** @brief A whole sequence settings document. */
+struct SequencePipeline {
+    int mVersion = 1;
+    SequenceInput mInput;
+    /// Applied to **every** step, through `run_pipeline_steps`.
+    std::vector<PipelineStep> mSteps;
+    SequenceOutput mOutput;
+    /// `Auto` infers; anything else *asserts* the inference and errors naming
+    /// both on a mismatch (see `run_sequence_pipeline`).
+    SequenceMode mMode = SequenceMode::Auto;
+    /// Run the steps over several files at once. **A Python-driver feature**:
+    /// the C++ engine carries the request so a settings document round-trips,
+    /// validates it, and then runs serially with a warning -- every operation
+    /// already parallelizes internally, so a step-level parallel region nested
+    /// over them would oversubscribe on every backend.
+    bool mParallel = false;
+    /// Read step `i + 1` on a second thread while step `i` is processed and
+    /// written (`"Prefetch"` in a settings document; sequence and fan-out
+    /// modes and fan-in). Output, order and bytes are unchanged; the cost is a
+    /// second mesh alive. It sits in the padding after `mParallel`, so the
+    /// struct keeps its size and every other offset.
+    bool mPrefetch = false;
+    /// Worker count for `mParallel`; 0 means "as many as there are cores".
+    /// Ignored, with `mParallel`, by the C++ engine.
+    int mWorkers = 0;
+    /// Resample onto new times before the steps run (v16.25.0, ABI 19). With
+    /// it, the output is one file per *target* time (a pattern output) or one
+    /// series holding them (a single output of a format that carries time).
+    std::optional<SequenceResample> mResample;
+};
+
+/**
+ * @brief The `field_data` key carrying a single mesh's own time value.
+ *
+ * A length-1 Float64 array, generalizing the `exodus:time` convention the
+ * Exodus reader/writer already round-trips ("the one value this mesh is a
+ * snapshot at"). Colon-namespaced like `partition:part` and `iso:value`,
+ * because a bare `"time"` would collide with a solver's own field far too often.
+ *
+ * `timeseries_to_sequence` attaches it to every file it writes. **It only
+ * survives where the target format carries `field_data` at all**, which today
+ * means Exodus, Gmsh and MDPA -- VTU, VTK and most others carry none in either
+ * direction. So a fan-out to `out_{step}.vtu` followed by a fan-in recovers the
+ * step *index* from the filename, not the original time value, and
+ * `SequenceEntry::mTimeSource` reports `Filename` so a caller can see that.
+ * Supply `SequenceInput::mTimes` on the way back in to close the round trip on
+ * time for such a format; a fan-in to XDMF needs no help, since the series
+ * records its own step times.
+ */
+inline constexpr const char* kSequenceTimeKey = "meshio:time";
+
+// --------------------------------------------------------------------------
+// Pure units. No I/O, no registry, no mesh -- these are the pieces the whole
+// feature's correctness rests on, and they are testable in isolation.
+// --------------------------------------------------------------------------
+
+/**
+ * @brief Natural-numeric ordering, so `out_9.vtu` sorts before `out_10.vtu`.
+ *
+ * The rule, which is a documented contract:
+ *
+ *  1. Both strings are split into maximal runs of digits and maximal runs of
+ *     non-digits, and compared run by run.
+ *  2. Two non-digit runs compare byte by byte as `unsigned char` (plain `char`
+ *     signedness is implementation-defined, and would order the same UTF-8
+ *     paths differently on ARM than on x86).
+ *  3. Two digit runs compare *numerically*: leading zeros are stripped, a
+ *     shorter stripped run is less, and equal lengths compare
+ *     lexicographically. This is done on the digits themselves and never
+ *     through `stoull`, so a 40-digit hash-named file cannot overflow.
+ *  4. A digit run at the same position as a non-digit run sorts first.
+ *  5. If every run compares equal, the *unstripped* strings are compared
+ *     byte-wise, so `out_1` < `out_01` deterministically.
+ *  6. The whole path is compared, not the basename, so `a/out_9` < `a/out_10`
+ *     < `b/out_1`.
+ *
+ * Rule 5 is what makes this a **strict weak ordering**: without it `out_1` and
+ * `out_01` are mutually "not less" yet not equivalent, and `std::sort` would be
+ * undefined behaviour on a directory mixing padded and unpadded names.
+ * `tests/cpp/test_sequence.cpp` brute-forces the four axioms over a table that
+ * includes exactly that case.
+ */
+MESHIOPLUSPLUS_API bool sequence_natural_less(const std::string& rA, const std::string& rB);
+
+/**
+ * @brief Glob-match @p rName against @p rPattern.
+ *
+ * The meshio++ pattern language is exactly `*` (any run, possibly empty) and
+ * `?` (exactly one character) -- **no** `**`, no `[set]`, no brace expansion,
+ * and no special treatment of a leading dot. It is deliberately narrower than
+ * POSIX `glob(3)` and than Python's `glob`/`fnmatch`, so that the C++ matcher
+ * and its Python twin cannot accept different things; `[abc]` matches those
+ * three characters literally rather than as a set.
+ *
+ * Matching is iterative with backtracking (no recursion, no allocation), so a
+ * pathological `a*a*a*a*b` cannot blow the stack.
+ */
+MESHIOPLUSPLUS_API bool sequence_glob_match(const std::string& rPattern, const std::string& rName);
+
+/**
+ * @brief Expand `{step}` / `{index}` in an output pattern.
+ *
+ * `{index}` is the plain decimal index; `{step}` is that index zero-padded to
+ * `max(4, digits(Count - 1))` -- so a 12-step run writes `out_0000 …
+ * out_0011`, and a 20000-step run widens to `out_00000 …` rather than sorting
+ * wrongly in a directory listing.
+ *
+ * Substring replace-all, **not** `std::format`/`str.format` semantics: an
+ * unrelated `{` in the path is a literal here. This deliberately matches the
+ * native CLI's existing `replace_key`/`partition_replace_part` helpers, and
+ * deliberately differs from the Python CLI's `str.format`-based `{key}`/`{part}`
+ * expansion, which raises on a stray brace. The asymmetry is pre-existing;
+ * these tokens inherit it rather than introducing a third convention.
+ *
+ * @param rPattern the output pattern; must contain `{step}` or `{index}`.
+ * @param Index the 0-based position in the sequence.
+ * @param Count the total number of entries, used only for the padding width.
+ */
+MESHIOPLUSPLUS_API std::string sequence_expand_pattern(const std::string& rPattern,
+                                                       std::size_t Index, std::size_t Count);
+
+/** @brief Whether @p rPath contains a `{step}` or `{index}` token. */
+MESHIOPLUSPLUS_API bool sequence_pattern_has_token(const std::string& rPath);
+
+// --------------------------------------------------------------------------
+// Registry-derived capability queries.
+// --------------------------------------------------------------------------
+
+/**
+ * @brief Whether @p rFormat's reader can return more than one step at all.
+ *
+ * Consulted BEFORE `registry_read_metadata`, which for a format with no native
+ * metadata reader costs a full read -- so this is what keeps the step probe
+ * free for every format that cannot carry time. Same shape and same
+ * anti-drift discipline as `sequence_write_supports_time`: a small owned set,
+ * cross-checked by a gtest (`SequenceCapability.ReadSupportsTimeImpliesAMetadataReader`)
+ * asserting that every format this returns true for has an entry in
+ * `registry_metadata_readers()` -- a later format joining the `||` chain with
+ * no metadata reader behind it turns CI red naming itself, the read-side twin
+ * of `WriteSupportsTimeAgreesWithReality`.
+ */
+MESHIOPLUSPLUS_API bool seq_format_may_have_steps(const std::string& rFormat);
+
+/**
+ * @brief How many time steps @p rPath carries.
+ *
+ * Derived from the registry rather than a hardcoded per-format table:
+ * `registry_read_metadata(...).mTimeValues.size()`, clamped to at least 1 so
+ * that a single-step file is always a valid degenerate sequence. A format whose
+ * metadata reader does not fill `mTimeValues` therefore reports 1, which is the
+ * truthful answer for every format that cannot express time.
+ *
+ * Gated on `seq_format_may_have_steps` first, exactly as that function's own
+ * doc describes.
+ *
+ * Never throws for an unreadable file: an unreadable path reports 1 and the
+ * failure surfaces from the actual read, with its own diagnostics.
+ */
+MESHIOPLUSPLUS_API std::size_t sequence_num_steps(const std::string& rPath,
+                                                  const std::string& rFormat);
+
+/**
+ * @brief Whether @p rFormat's writer can emit a **multi-step** file.
+ *
+ * There is no file to probe on the write side, so unlike `sequence_num_steps`
+ * this is a predicate in the exact style of `registry_write_supports`: a small
+ * owned set, with @p rWhy filled with a message naming the format and the
+ * remedy on failure.
+ *
+ * The anti-drift mechanism is a test rather than the table: a gtest iterates
+ * `registry_writers()` and asserts this predicate agrees with whether a real
+ * two-step `sequence_to_timeseries` to that format actually succeeds, so a
+ * format that grows a series writer without updating the predicate turns CI red
+ * naming itself.
+ */
+MESHIOPLUSPLUS_API bool sequence_write_supports_time(const std::string& rFormat, std::string& rWhy);
+
+// --------------------------------------------------------------------------
+// The driver.
+// --------------------------------------------------------------------------
+
+/**
+ * @brief Expand an input to its ordered entry list, with each entry's time and
+ * the source that time came from.
+ *
+ * Reads no heavy data: at most one `registry_read_metadata` per file, and only
+ * when a time actually has to be derived from a multi-step file. A single-step
+ * file whose time would come from `field_data` is left provisionally on the
+ * filename or index source; the drivers upgrade it to `File` when the mesh they
+ * were going to read anyway turns out to carry `meshio:time`, so no file is
+ * ever read twice.
+ *
+ * Time-value precedence under `SequenceTimeFrom::Auto`:
+ *
+ *  1. **Explicit** — `SequenceInput::mTimes`.
+ *  2. **File** — a multi-step file's own step time, or a single-step file's
+ *     `field_data["meshio:time"]` (or a length-1 `field_data["exodus:time"]`).
+ *  3. **Filename** — the last maximal digit run in the stem, so
+ *     `run17/out_0042.vtu` gives 42.
+ *  4. **Index** — the integer position, recorded so the caller can see it was
+ *     a fallback.
+ *
+ * @throws ReadError if a pattern matches nothing (never a silently empty
+ *         sequence), or if a listed path does not exist.
+ * @throws std::invalid_argument if both/neither of `mPaths`/`mPattern` are set,
+ *         or `mTimes` has the wrong length (naming both counts).
+ */
+MESHIOPLUSPLUS_API std::vector<SequenceEntry> sequence_expand(const SequenceInput& rInput);
+
+/**
+ * @brief Read exactly one entry.
+ *
+ * This is the whole lazy read surface: a caller loops over the entries and
+ * never holds two meshes. See @ref sequence_streaming.
+ *
+ * @param rEntries the plan from `sequence_expand`.
+ * @param Index which entry to read.
+ * @param rFormat empty resolves per file, as `SequenceInput::mFormat` does.
+ * @param rOptions read options; the entry's own step index overrides
+ *        `ReadOptions::mTimeStep`, which is what makes fan-out work.
+ * @throws std::out_of_range if @p Index is past the end.
+ */
+MESHIOPLUSPLUS_API Mesh sequence_read_step(const std::vector<SequenceEntry>& rEntries,
+                                           std::size_t Index, const std::string& rFormat,
+                                           const ReadOptions& rOptions);
+
+/**
+ * @brief Fan-in: N entries -> one multi-step file, streaming.
+ *
+ * Reads step i, writes step i, releases it. At most one `Mesh` is alive.
+ *
+ * @throws WriteError naming the format when the target cannot hold a series
+ *         (see `sequence_write_supports_time`) -- never a silent truncation to
+ *         the first step.
+ */
+MESHIOPLUSPLUS_API void sequence_to_timeseries(const SequenceInput& rInput,
+                                               const SequenceOutput& rOutput);
+
+/**
+ * @brief Fan-out: one multi-step file -> `out_{step}.vtu`, streaming.
+ *
+ * Each written mesh carries `field_data["meshio:time"]`, so the round trip back
+ * through `sequence_to_timeseries` recovers the times as well as the geometry.
+ *
+ * @throws std::invalid_argument if `rOutput.mPath` carries no `{step}`/`{index}`.
+ */
+MESHIOPLUSPLUS_API void timeseries_to_sequence(const std::string& rInPath,
+                                               const std::string& rInFormat,
+                                               const ReadOptions& rOptions,
+                                               const SequenceOutput& rOutput);
+
+/**
+ * @brief Whether a document that used no sequence-only key must still be run by
+ * the sequence driver.
+ *
+ * True when the output is a `{step}`/`{index}` pattern, or when the input turns
+ * out to carry **several steps** — because writing the first one and calling it
+ * a conversion is exactly the silent truncation this layer exists to prevent.
+ * An explicit `ReadOptions::mTimeStep` **is** a deliberate single-step
+ * selection and opts out.
+ *
+ * The step probe is gated on the formats that can carry time at all, so it
+ * costs nothing for the 39 that cannot (`read_metadata` on a format with no
+ * native metadata reader is a full read). Shared by every front-end — the JSON
+ * one, the WASM settings converter, both CLIs and the Python twin — so they
+ * cannot disagree about which documents are transient.
+ */
+MESHIOPLUSPLUS_API bool sequence_input_needs_driver(const SequenceInput& rInput,
+                                                    const SequenceOutput& rOutput);
+
+/**
+ * @brief Resolve @p rPipeline's mode: infer it, then check a stated one agrees.
+ *
+ * The inference, from the expanded entry count and whether the output carries a
+ * token:
+ *
+ * | entries | output has `{step}`/`{index}` | mode |
+ * |---|---|---|
+ * | 1 | no | `Sequence` (degenerate; identical to a plain single-file run) |
+ * | >1 (one file, several steps) | yes | `FanOut` |
+ * | >1 (one file, several steps) | no | **error** — refuses to truncate |
+ * | >1 files | no | `FanIn` |
+ * | >1 files | yes | `Sequence` |
+ * | 1 | yes | `Sequence` with one entry |
+ *
+ * A non-`Auto` `mMode` never *changes* the run; it asserts the inference and
+ * throws naming both on a mismatch. That matters because the inference depends
+ * on how many files a glob happened to match: a pattern that matched exactly
+ * one file would otherwise quietly take the single-file path.
+ *
+ * @throws std::invalid_argument on a mismatch, or when a multi-step input is
+ *         aimed at a single-step output.
+ */
+MESHIOPLUSPLUS_API SequenceMode sequence_resolve_mode(const std::vector<SequenceEntry>& rEntries,
+                                                      const SequenceOutput& rOutput,
+                                                      SequenceMode Stated);
+
+/**
+ * @brief Run a whole sequence: expand, then per step read -> `run_pipeline_steps`
+ * -> write, streaming throughout.
+ *
+ * The operation chain is validated once, before anything is read. The report
+ * carries one entry per (step, op), each op's name suffixed with nothing --
+ * the step is identifiable by position, and a `Step` counter is attached to
+ * every entry so a 500-step run stays machine-readable.
+ */
+MESHIOPLUSPLUS_API PipelineReport run_sequence_pipeline(const SequencePipeline& rPipeline);
+
+/**
+ * @brief Parse a name into a `SequenceMode`: `"auto"`, `"sequence"`, `"fan-in"`
+ * or `"fan-out"`.
+ *
+ * Lowercase and hyphenated, following the repo-wide rule that settings *keys*
+ * are PascalCase but enum *values* keep their `*_from_name` spelling -- as in
+ * gradient's `"green-gauss"` and convert_cells' `"simplexify"`.
+ */
+MESHIOPLUSPLUS_API SequenceMode sequence_mode_from_name(const std::string& rName);
+
+/** @brief The canonical name of a `SequenceMode`, for errors and reports. */
+MESHIOPLUSPLUS_API const char* sequence_mode_name(SequenceMode Mode);
+
+/** @brief Parse a name into a `SequenceTimeFrom`: `"auto"`, `"file"`, `"filename"`, `"index"`. */
+MESHIOPLUSPLUS_API SequenceTimeFrom sequence_time_from_name(const std::string& rName);
+
+/** @brief The name of a `SequenceTimeSource`, for reports (`"explicit"`, ...). */
+MESHIOPLUSPLUS_API const char* sequence_time_source_name(SequenceTimeSource Source);
+
+// --------------------------------------------------------------------------
+// The JSON front-end. Same guard as the pipeline's own parser: these exist in
+// every build and throw naming -DMESHIOPLUSPLUS_WITH_JSON=ON when compiled out.
+// --------------------------------------------------------------------------
+
+/**
+ * @brief Parse a sequence settings document.
+ *
+ * The v9.11.0 schema plus `Mode`, `Parallel`, `Workers` at the top level and
+ * `Pattern`, `Paths`, `Times`, `TimeFrom` under `Input`. A document using none
+ * of them parses to a one-entry sequence and behaves exactly as
+ * `parse_pipeline_json` + `run_pipeline` always did.
+ *
+ * `Parallel`/`Workers` are accepted and validated here but are a **Python
+ * driver** feature: the C++ engine runs steps serially, because every operation
+ * already parallelizes internally and a step-level parallel region nested over
+ * them would oversubscribe. `run_sequence_pipeline` records a warning when a
+ * document asks for them.
+ *
+ * @throws std::runtime_error naming `-DMESHIOPLUSPLUS_WITH_JSON=ON` when the
+ *         parser is compiled out; std::invalid_argument on any schema error.
+ */
+MESHIOPLUSPLUS_API SequencePipeline parse_sequence_json(const std::string& rText);
+
+/** @brief `parse_sequence_json` over the contents of @p rPath. */
+MESHIOPLUSPLUS_API SequencePipeline parse_sequence_file(const std::string& rPath);
+
+/** @brief `parse_sequence_json` + `run_sequence_pipeline`. */
+MESHIOPLUSPLUS_API PipelineReport run_sequence_json(const std::string& rText);
+
+/** @brief `parse_sequence_file` + `run_sequence_pipeline`. */
+MESHIOPLUSPLUS_API PipelineReport run_sequence_file(const std::string& rPath);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/sequence.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/modal_decomposition.hpp =====
+/**
+ * @file operations/modal_decomposition.hpp
+ * @brief Streaming modal decompositions of a time series: Proper Orthogonal
+ * Decomposition (`sequence_pod`) and Dynamic Mode Decomposition
+ * (`sequence_dmd`) of one field over the steps of a sequence (roadmap 15.8).
+ *
+ * Both work in the inner product of the mesh, `<a, b> = sum_i m_i a_i . b_i`
+ * with `m_i` the lumped mass (each cell's measure shared equally among its
+ * nodes, or the cell's own measure for a cell field), so a mode does not depend
+ * on how finely a region is meshed. Every step must have the first step's
+ * points and cells.
+ *
+ * ### POD
+ *
+ * `u(x, t_j) = mean(x) + sum_k a_k(t_j) phi_k(x)`, with mass-orthonormal modes
+ * `phi_k` in descending order of the energy they hold. Two routes to the same
+ * answer:
+ *
+ * - `Snapshots` (Sirovich 1987) diagonalises the `M x M` matrix of the inner
+ *   products of the steps. It reads tiles of steps, two at a time, so a run
+ *   longer than `mMaxSnapshots` is read about `M / mMaxSnapshots` times over.
+ * - `Randomized` (Halko, Martinsson and Tropp 2011) sketches the range with
+ *   `mNumModes + mOversampling` seeded Gaussian combinations, refines them with
+ *   `mPowerIterations` more passes and projects: `2 + mPowerIterations` reads of
+ *   each step however long the run is.
+ *
+ * `Auto` takes the snapshots up to four times `mMaxSnapshots` steps, and the
+ * sketch past that. A run of at most `mMaxSnapshots` steps is read once and kept.
+ *
+ * ### DMD
+ *
+ * The linear map from each step to the next, `x_(j+1) = A x_j`, from its
+ * action on the POD subspace (exact DMD, Tu et al. 2014): `u(x, t) = sum_k b_k
+ * phi_k(x) mu_k^((t - t_0) / dt)`. The steps must be evenly spaced.
+ *
+ * A linear map can carry only as many oscillations as the snapshots have
+ * independent directions: a standing wave `cos(w t) f(x)` has one and needs two.
+ * `mDelays = d` stacks `d` consecutive steps into one state (time-delay
+ * embedding), which gives such a signal the directions it is missing.
+ *
+ * The modes have unit mass norm and are rotated so that every amplitude `b_k`
+ * is real and not negative; the amplitudes are the least-squares fit to every
+ * step, and `mSparsity` selects among them (Jovanovic, Schmid and Nichols 2014).
+ * A complex mode comes with its conjugate next to it, positive frequency first.
+ */
+
+// System includes
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+inline constexpr const char* kPodMeanName = "pod:mean";
+/// Followed by the mode's index: `pod:mode_0`, `pod:mode_1`, ...
+inline constexpr const char* kPodModePrefix = "pod:mode_";
+inline constexpr const char* kPodSingularValuesName = "pod:singular_values";
+inline constexpr const char* kPodEnergyName = "pod:energy_fraction";
+inline constexpr const char* kPodCoefficientsName = "pod:time_coefficients";
+inline constexpr const char* kPodTimesName = "pod:times";
+inline constexpr const char* kDmdMeanName = "dmd:mean";
+/// Followed by the mode's index and `_real` or `_imag`.
+inline constexpr const char* kDmdModePrefix = "dmd:mode_";
+inline constexpr const char* kDmdEigenvaluesName = "dmd:eigenvalues";
+inline constexpr const char* kDmdGrowthName = "dmd:growth_rates";
+inline constexpr const char* kDmdFrequenciesName = "dmd:frequencies";
+inline constexpr const char* kDmdAmplitudesName = "dmd:amplitudes";
+
+/**
+ * @brief The steps a decomposition reads, one at a time and possibly several
+ * times each. `snapshot_source` builds one from a sequence of files.
+ */
+struct SnapshotSource {
+    /// How many steps there are.
+    std::size_t mNumSteps = 0;
+    /// The time of each step; empty numbers them 0, 1, 2, ...
+    std::vector<double> mTimes;
+    /// Calls the function with step `Index`, which need not outlive the call.
+    std::function<void(std::size_t Index, const std::function<void(const Mesh&)>& rUse)> mVisit;
+};
+
+/// The source of a file sequence, reading only the array @p rField.
+MESHIOPLUSPLUS_API SnapshotSource snapshot_source(const SequenceInput& rInput,
+                                                  const std::string& rField);
+
+/// How the POD subspace is found.
+enum class PodMethod : std::uint8_t { Auto = 0, Snapshots = 1, Randomized = 2 };
+
+/// Options for `sequence_pod`.
+struct SequencePodOptions {
+    /// The numeric array to decompose. Required.
+    std::string mField;
+    /// Where it lives: `Point` or `Cell`.
+    DataLocation mLocation = DataLocation::Point;
+    /// Modes to return; fewer when the run has fewer independent directions.
+    int mNumModes = 10;
+    /// Decompose the fluctuation about the temporal mean.
+    bool mSubtractMean = true;
+    /// Weigh by the lumped mass; false is the plain Euclidean product.
+    bool mMassWeighted = true;
+    PodMethod mMethod = PodMethod::Auto;
+    /// Extra directions the sketch carries, and the passes that refine it.
+    int mOversampling = 10;
+    int mPowerIterations = 1;
+    /// Seed of the Gaussian sketch.
+    std::uint64_t mSeed = 0;
+    /// The most steps held in memory at once (at least 2).
+    int mMaxSnapshots = 64;
+};
+
+/// The modes and what they hold.
+struct SequencePodResult {
+    /// The first step's geometry with `pod:mean` and `pod:mode_<k>` at the
+    /// field's location, and in `field_data` the singular values (`K`), the
+    /// energy fractions (`K`), the time coefficients (`M x K`) and the times.
+    Mesh mMesh;
+    std::int64_t mNumSteps = 0;
+    std::int64_t mNumModes = 0;
+    /// The route taken (never `Auto`).
+    PodMethod mMethod = PodMethod::Snapshots;
+    /// Steps read, repeats included.
+    std::int64_t mNumReads = 0;
+    /// `sum_j |u_j - mean|^2`, and the share of it the modes hold.
+    double mTotalEnergy = 0.0;
+    double mCapturedEnergy = 0.0;
+};
+
+/// Options for `sequence_dmd`.
+struct SequenceDmdOptions {
+    /// The numeric array to decompose. Required.
+    std::string mField;
+    /// Where it lives: `Point` or `Cell`.
+    DataLocation mLocation = DataLocation::Point;
+    /// The rank of the linear map; 0 keeps every singular value above
+    /// `mTolerance` times the largest.
+    int mRank = 0;
+    double mTolerance = 1e-10;
+    /// Consecutive steps stacked into one state (at least 1).
+    int mDelays = 1;
+    /// Fit the fluctuation about the temporal mean, returned as `dmd:mean`.
+    bool mSubtractMean = false;
+    /// Weigh by the lumped mass; false is the plain Euclidean product.
+    bool mMassWeighted = true;
+    /// The l1 weight of the amplitudes, as a share of the one that removes
+    /// every mode: 0 keeps all of them, values towards 1 fewer.
+    double mSparsity = 0.0;
+    /// The spacing of the steps; 0 takes it from their times.
+    double mTimeStep = 0.0;
+    /// As in `SequencePodOptions`. `mMaxDirections` bounds the POD subspace
+    /// when `mRank` is 0.
+    PodMethod mMethod = PodMethod::Auto;
+    int mOversampling = 10;
+    int mPowerIterations = 1;
+    std::uint64_t mSeed = 0;
+    int mMaxSnapshots = 64;
+    int mMaxDirections = 64;
+};
+
+/// The dynamic modes.
+struct SequenceDmdResult {
+    /// The first step's geometry with `dmd:mode_<k>_real` and `_imag` at the
+    /// field's location, by descending amplitude, and in `field_data`
+    /// `dmd:eigenvalues_real` / `_imag` (`mu_k`), `dmd:growth_rates`
+    /// (`ln|mu_k| / dt`), `dmd:frequencies` (`arg(mu_k) / (2 pi dt)`) and
+    /// `dmd:amplitudes`, all of `K` values.
+    Mesh mMesh;
+    std::int64_t mNumSteps = 0;
+    /// The rank of the linear map, and the modes kept.
+    std::int64_t mRank = 0;
+    std::int64_t mNumModes = 0;
+    double mTimeStep = 0.0;
+    std::int64_t mNumReads = 0;
+    /// The relative error of the modes' reconstruction of every step within
+    /// the POD subspace.
+    double mResidual = 0.0;
+};
+
+/**
+ * @brief The POD of one field over a sequence (see the file comment).
+ * @throws std::invalid_argument on a missing or non-numeric field, fewer than
+ *         two steps, a step whose points, cells or array shape differ from the
+ *         first's, a value that is not finite, a field that never varies, or an
+ *         option out of range.
+ */
+MESHIOPLUSPLUS_API SequencePodResult sequence_pod(const SnapshotSource& rSource,
+                                                  const SequencePodOptions& rOptions);
+
+/// `sequence_pod` over files.
+MESHIOPLUSPLUS_API SequencePodResult sequence_pod(const SequenceInput& rInput,
+                                                  const SequencePodOptions& rOptions);
+
+/**
+ * @brief The DMD of one field over a sequence (see the file comment).
+ * @throws std::invalid_argument as `sequence_pod`, and when the steps are not
+ *         evenly spaced or there are fewer than `mDelays + 2` of them.
+ */
+MESHIOPLUSPLUS_API SequenceDmdResult sequence_dmd(const SnapshotSource& rSource,
+                                                  const SequenceDmdOptions& rOptions);
+
+/// `sequence_dmd` over files.
+MESHIOPLUSPLUS_API SequenceDmdResult sequence_dmd(const SequenceInput& rInput,
+                                                  const SequenceDmdOptions& rOptions);
+
+/// Parses `auto`, `snapshots` or `randomized`; throws on anything else.
+MESHIOPLUSPLUS_API PodMethod pod_method_from_name(const std::string& rName);
+
+/// The name `pod_method_from_name` parses.
+MESHIOPLUSPLUS_API const char* pod_method_name(PodMethod Method);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/modal_decomposition.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/morph.hpp =====
 /**
  * @file operations/morph.hpp
@@ -39355,6 +40650,135 @@ MESHIOPLUSPLUS_API MorphResult morph(const Mesh& rMesh, const MorphOptions& rOpt
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/morph.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/mortar_interface.hpp =====
+/**
+ * @file operations/mortar_interface.hpp
+ * @brief The mortar coupling of two surface meshes that do not match: the
+ * overlaps of their facets, a quadrature over each, and the sparse matrices
+ * that carry a field across without losing any of it (roadmap 15.11).
+ *
+ * For a field `u` given at the master's points, the mortar projection finds the
+ * slave values `P u` with
+ *
+ * `int psi_i (P u) dA = int psi_i u dA` for every slave point `i`,
+ *
+ * the integrals over the overlap of the two surfaces. With `N_j` the linear
+ * (bilinear on quads) shape functions of the master and `N_k` of the slave,
+ * that is `M P = D` with `D_ij = int psi_i N_j` and `M_ik = int psi_i N_k`.
+ *
+ * - `Dual` takes the multiplier functions `psi` biorthogonal to the slave's
+ *   (Wohlmuth 2000), built facet by facet over the part of it that is covered.
+ *   `M` is then diagonal and `P = M^-1 D` a sparse matrix.
+ * - `Standard` takes `psi_i = N_i`. `M` is the slave's consistent mass and `P`,
+ *   which would be dense, is left to a solve with it.
+ *
+ * ### Overlaps
+ *
+ * Each slave facet is taken in the plane through its centroid. The master
+ * facets that face it within `mNormalAngle` and lie within `mMaxGap` are
+ * projected onto that plane along its normal and clipped against it; the
+ * overlap polygon is fanned into triangles, each with a Dunavant rule.
+ *
+ * Between flat surfaces everything is exact: `P` reproduces linear fields and
+ * keeps the integral of any field. Between two tessellations of a curved
+ * surface the facets do not touch, so a linear field comes across with the
+ * error of the tessellation, `O(h^2)`; constants stay exact.
+ *
+ * ### Surfaces
+ *
+ * Each side is the facets of a region: a `Side` region, or a `Cell` region of
+ * 2-D cells. Without a name it is the mesh's 2-D cells or, when it has none,
+ * the outer facets of its volume cells. Only the corners of a facet of higher
+ * order are used. The rows and columns are the points of the whole meshes, so
+ * the matrices apply to `point_data` as it is; a point off the interface has an
+ * empty row or column.
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// The multiplier space.
+enum class MortarBasis : std::int32_t { Dual = 0, Standard = 1 };
+
+/// Parses `dual` or `standard`; throws on anything else.
+MESHIOPLUSPLUS_API MortarBasis mortar_basis_from_name(const std::string& rName);
+
+/// Point data of the quadrature cloud (`mReturnQuadrature`).
+inline constexpr const char* kMortarWeightName = "mortar:weight";
+inline constexpr const char* kMortarSlaveCellName = "mortar:slave_cell";
+inline constexpr const char* kMortarMasterCellName = "mortar:master_cell";
+inline constexpr const char* kMortarXiSlaveName = "mortar:xi_slave";
+inline constexpr const char* kMortarXiMasterName = "mortar:xi_master";
+inline constexpr const char* kMortarGapName = "mortar:gap";
+
+/// Options for `mortar_interface`.
+struct MortarInterfaceOptions {
+    /// The regions of the two surfaces; empty takes the whole of each.
+    std::string mSlaveRegion;
+    std::string mMasterRegion;
+    MortarBasis mBasis = MortarBasis::Dual;
+    /// The greatest distance between the surfaces, along the slave's normal; 0
+    /// is a tenth of the longer of the two mean edges.
+    double mMaxGap = 0.0;
+    /// The greatest angle between the facets' planes, in degrees.
+    double mNormalAngle = 45.0;
+    /// The degree the quadrature is exact to; 0 is 2 between triangles and 4
+    /// when a quad is involved.
+    int mOrder = 0;
+    /// Also return the quadrature points.
+    bool mReturnQuadrature = false;
+};
+
+/// The matrices, and how much of the slave surface they cover.
+struct MortarInterfaceResult {
+    /// `slave points x master points`, `int psi_i N_j`.
+    MeshOperatorResult mD;
+    /// `slave points x slave points`, `int psi_i N_k`; diagonal for `Dual`.
+    MeshOperatorResult mM;
+    /// `M^-1 D`, for `Dual`; without entries for `Standard`. A row of a covered
+    /// point sums to one.
+    MeshOperatorResult mP;
+    /// With `mReturnQuadrature`, one `vertex` cell per quadrature point, on the
+    /// slave's facets: the weight, the global cell on either side, the
+    /// reference coordinates in each facet (`[0, 1]`, from its own corners) and
+    /// the gap along the slave's normal, positive towards it.
+    Mesh mQuadrature;
+    std::int64_t mNumSlaveFacets = 0;
+    std::int64_t mNumMasterFacets = 0;
+    /// Pairs of facets that overlap, and the quadrature points on them.
+    std::int64_t mNumPairs = 0;
+    std::int64_t mNumQuadrature = 0;
+    double mSlaveArea = 0.0;
+    double mMasterArea = 0.0;
+    double mOverlapArea = 0.0;
+    /// Slave facets covered less than their area (to one part in 10^6).
+    std::int64_t mNumPartial = 0;
+    /// Points of the slave surface no overlap reaches: their rows are empty.
+    std::int64_t mNumUncovered = 0;
+    /// Facets so little covered that they have no dual basis of their own and
+    /// use the standard functions, lumped.
+    std::int64_t mNumLumped = 0;
+    /// The greatest distance found, and the limit it was held to.
+    double mGap = 0.0;
+    double mMaxGap = 0.0;
+};
+
+/**
+ * @brief The mortar matrices from the points of @p rMaster to those of
+ * @p rSlave (see the file comment).
+ * @throws std::invalid_argument on a region that does not exist or holds no
+ *         surface, a side without facets, or an option out of range.
+ */
+MESHIOPLUSPLUS_API MortarInterfaceResult mortar_interface(
+    const Mesh& rSlave, const Mesh& rMaster, const MortarInterfaceOptions& rOptions = {});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/mortar_interface.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/neighbors.hpp =====
 /**
  * @file operations/neighbors.hpp
@@ -40944,231 +42368,6 @@ MESHIOPLUSPLUS_API PeriodicPairs match_periodic_nodes(const Mesh& rMesh,
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/periodic.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/operations/pipeline.hpp =====
-/**
- * @file operations/pipeline.hpp
- * @brief The declarative operation pipeline: read a mesh, apply a sequence of
- * mesh/data operations, write the result -- described by a typed `Pipeline`
- * value or, through the JSON front-end, by a `settings.json` document.
- *
- * The engine is split in two layers, and the split is load-bearing:
- *
- *  - The **typed layer** (`PipelineStep`, `apply_pipeline_step`,
- *    `run_pipeline_steps`, `run_pipeline`, `validate_pipeline_step`) is
- *    JSON-independent and always compiles. It is the single owner of the
- *    step vocabulary -- the WASM `convertSurfaceOps` binding dispatches
- *    through it, so the browser viewer's pipeline and a `settings.json`
- *    cannot drift apart.
- *  - The **JSON front-end** (`parse_pipeline_json`/`parse_pipeline_file` and
- *    the `run_pipeline_json`/`run_pipeline_file` conveniences) parses the
- *    settings document with the vendored nlohmann/json (a git submodule at
- *    `src/cpp/third_party/json`, like Eigen). When the submodule is absent
- *    or `-DMESHIOPLUSPLUS_WITH_JSON=OFF`, these entry points still exist and
- *    throw naming the option -- never a link error, never a silent no-op
- *    (the `partition_kahip_parts` contract). `pipeline_has_json()` reports
- *    which build this is.
- *
- * **Vocabulary**: op names and parameter keys are PascalCase (`"Op":
- * "ConvertCells"`, `"RemoveOrphans": true`); enum *values* keep the exact
- * lowercase spellings the `*_from_name` helpers accept (`"simplexify"`,
- * `"redgreen"`, `"cell"`). Refine's comparison key is `Compare`, never `Op` --
- * `Op` is the step discriminant. Parsing is **strict**: an unknown op, an
- * unknown key on a step, or an unknown top-level key is an error naming it,
- * never silently ignored (the `registry_write_supports` rule).
- *
- * **Scope (v1)**: a single-mesh chain. Multi-input (`Merge`, `Interpolate`)
- * and multi-output (`Split`) operations are rejected with an error naming the
- * CLI verb to use instead; `Partition` as a step attaches the `partition:part`
- * labels rather than splitting into pieces (exactly what the browser viewer's
- * partition chip always did).
- *
- * No installed header names an nlohmann type -- the parser is confined to
- * `pipeline.cpp` (the pugixml rule).
- */
-
-// System includes
-#include <cstdint>
-#include <map>
-#include <string>
-#include <utility>
-#include <variant>
-#include <vector>
-
-// Project includes
-
-namespace meshioplusplus {
-
-/**
- * @brief One parameter value on a pipeline step.
- *
- * The closed set of shapes a step parameter can take: scalars, and homogeneous
- * arrays of them. Deliberately no nested object -- a step is flat, which is
- * what keeps the vocabulary expressible from every binding (a JS object, a
- * settings.json entry, a Python dict of plain values).
- */
-using PipelineValue = std::variant<bool, std::int64_t, double, std::string, std::vector<double>,
-                                   std::vector<std::int64_t>, std::vector<std::string>>;
-
-/**
- * @brief One operation in the chain: the PascalCase op name plus its
- * parameters, keyed by PascalCase parameter name.
- *
- * `std::map` rather than `unordered_map` deliberately: validation errors and
- * report echoes enumerate the keys, and that order is observable.
- */
-struct PipelineStep {
-    std::string mOp;
-    std::map<std::string, PipelineValue> mParams;
-};
-
-/** @brief Where the pipeline reads from, and how (`Input` in settings.json). */
-struct PipelineInput {
-    std::string mPath;
-    /// Empty resolves from the extension, with the `sniff_format` fallback.
-    std::string mFormat;
-    ReadOptions mOptions;
-};
-
-/** @brief Where the pipeline writes to, and how (`Output` in settings.json). */
-struct PipelineOutput {
-    std::string mPath;
-    /// Empty resolves from the extension.
-    std::string mFormat;
-    /// Honoured through `registry_write_ex`: an option the format cannot
-    /// honour is an error, never silently ignored.
-    WriteOptions mOptions;
-};
-
-/** @brief A whole settings document: input, the operation chain, output. */
-struct Pipeline {
-    int mVersion = 1;
-    PipelineInput mInput;
-    std::vector<PipelineStep> mSteps;
-    PipelineOutput mOutput;
-};
-
-/**
- * @brief What one executed step reports back: its op name and the counters the
- * underlying operation returned (PascalCase keys, e.g. `PointsWelded`).
- *
- * Counters are doubles because every consumer of this shape (JS, JSON, Python)
- * speaks doubles; the underlying `std::int64_t` counters are far below 2^53.
- */
-struct PipelineStepReport {
-    std::string mOp;
-    std::vector<std::pair<std::string, double>> mCounters;
-};
-
-/** @brief The report of a whole run: one entry per step, plus warnings. */
-struct PipelineReport {
-    std::vector<PipelineStepReport> mSteps;
-    std::vector<std::string> mWarnings;
-};
-
-/** Serialize the shared {steps: [{op, ...counters}], warnings: [...]} report.
- * Non-finite counters become JSON null. Requires the optional JSON support. */
-MESHIOPLUSPLUS_API std::string pipeline_report_json(const PipelineReport& rReport);
-
-/**
- * @brief The step vocabulary itself: op name -> its parameter keys, in table
- * order (aliases like `Section` included).
- *
- * Exposed so the pure-Python runner's transcribed table can be pinned against
- * this one by a test (`_core.pipeline_op_table`, the `refine_mask_table` /
- * `colormap_table` precedent) instead of drifting silently.
- */
-MESHIOPLUSPLUS_API std::vector<std::pair<std::string, std::vector<std::string>>>
-pipeline_op_table();
-
-/** Version 2 vocabulary: v1 plus file-backed Merge/Interpolate/UndoGreen,
- * terminal Split and partition-to-pieces. PipelineOutput::mPath may contain
- * {key}/{part}; JSON Output.Pattern maps to it without changing installed layouts.
- * Version 2 spatial fan-out is separate from transient sequence fan-out. */
-MESHIOPLUSPLUS_API std::vector<std::pair<std::string, std::vector<std::string>>>
-pipeline_v2_op_table();
-
-/**
- * @brief Checks @p rStep against the step vocabulary.
- *
- * Strict: an unknown op throws listing the known ops; a key the op does not
- * take throws naming the key and listing the op's keys. The excluded
- * multi-mesh ops (`Merge`, `Interpolate`, `Split`, `Diff`) throw an error
- * naming the CLI verb to use instead.
- *
- * @throws std::invalid_argument as above.
- */
-MESHIOPLUSPLUS_API void validate_pipeline_step(const PipelineStep& rStep);
-
-/**
- * @brief Applies one step to @p rMesh, appending its entry to @p rReport.
- *
- * The single owner of the step dispatch -- the WASM `convertSurfaceOps`
- * binding and the JSON pipeline both go through here. Parameter defaults are
- * the ones the browser viewer's pipeline always used (e.g. `Clean` welds only
- * on request, `Decimate` with no criterion keeps half the faces).
- *
- * Takes the mesh by value (move it in): most ops return a new mesh anyway,
- * and the KRATOS backend's `Mesh` is not copy-constructible.
- *
- * @throws std::invalid_argument on an unknown op or a mis-typed parameter,
- *         plus whatever the underlying operation throws.
- */
-MESHIOPLUSPLUS_API Mesh apply_pipeline_step(Mesh mesh, const PipelineStep& rStep,
-                                            PipelineReport& rReport);
-
-/**
- * @brief Applies @p rSteps in order (validating each first), moving the mesh
- * through the chain.
- */
-MESHIOPLUSPLUS_API Mesh run_pipeline_steps(Mesh mesh, const std::vector<PipelineStep>& rSteps,
-                                           PipelineReport& rReport);
-
-/**
- * @brief Runs a whole pipeline: `registry_read` the input, apply the steps,
- * `registry_write_ex` the output.
- *
- * Every step is validated before the input is read, so a typo fails fast
- * rather than after an expensive read.
- */
-MESHIOPLUSPLUS_API PipelineReport run_pipeline(const Pipeline& rPipeline);
-
-/**
- * @brief Parses a settings.json document (see the file comment for the
- * schema).
- * @throws std::runtime_error naming `-DMESHIOPLUSPLUS_WITH_JSON=ON` when the
- *         parser is compiled out; std::invalid_argument on any schema error.
- */
-MESHIOPLUSPLUS_API Pipeline parse_pipeline_json(const std::string& rText);
-
-/** @brief `parse_pipeline_json` over the contents of @p rPath. */
-MESHIOPLUSPLUS_API Pipeline parse_pipeline_file(const std::string& rPath);
-
-/** @brief `parse_pipeline_json` + `run_pipeline`. */
-MESHIOPLUSPLUS_API PipelineReport run_pipeline_json(const std::string& rText);
-
-/** @brief `parse_pipeline_file` + `run_pipeline`. */
-MESHIOPLUSPLUS_API PipelineReport run_pipeline_file(const std::string& rPath);
-
-/** @brief Whether this build carries the JSON front-end. */
-MESHIOPLUSPLUS_API bool pipeline_has_json() noexcept;
-
-// --------------------------------------------------------------------------
-// The Output/Input option spellings, owned here so every front-end (the JSON
-// parser, the WASM settings-object converter, the CLIs) accepts exactly the
-// same words. All always compiled (JSON-independent).
-// --------------------------------------------------------------------------
-
-/** @brief `""`/`"default"`/`"ascii"`/`"binary"`; anything else throws. */
-MESHIOPLUSPLUS_API WriteEncoding pipeline_encoding_from_name(const std::string& rName);
-
-/** @brief `"none"`/`"zlib"`/`"lz4"`/`"zstd"`; anything else (incl. empty) throws. */
-MESHIOPLUSPLUS_API detail::VtkCodec pipeline_codec_from_name(const std::string& rName);
-
-/** @brief `""`/`"auto"`/`"on"`/`"off"`; anything else throws. */
-MESHIOPLUSPLUS_API MmapMode pipeline_mmap_from_name(const std::string& rName);
-
-}  // namespace meshioplusplus
-// ===== end src/cpp/include/meshioplusplus/operations/pipeline.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/point_normals.hpp =====
 /**
  * @file operations/point_normals.hpp
@@ -44904,596 +46103,6 @@ MESHIOPLUSPLUS_API SelectResult select_region(const Mesh& rMesh, const SelectOpt
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/select.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/operations/sequence.hpp =====
-/**
- * @file operations/sequence.hpp
- * @brief Multi-file / transient datasets: treat a *set* of files (or the steps
- * inside one multi-step file) as one ordered logical sequence.
- *
- * This is how transient solver output actually arrives -- `out_0000.vtu …
- * out_0500.vtu` -- and how most of the 42 formats have to express time, since
- * only a minority carry several steps natively.
- *
- * **It is a driver, not a new mesh operation.** Everything here reads and
- * writes through the existing registry (`registry_read`, `registry_write_ex`)
- * and runs operation chains through the existing typed pipeline layer
- * (`run_pipeline_steps`). The typed layer stays the single owner of the step
- * dispatch -- there is deliberately no second `if (op == ...)` chain in this
- * file, so a sequence document and the browser viewer's `convertSurfaceOps`
- * still cannot drift apart.
- *
- * Three shapes, distinguished by how many files the input expands to and
- * whether the output path carries a `{step}`/`{index}` token:
- *
- *  - **FanOut** — one multi-step file -> `out_{step}.vtu`. The answer for every
- *    format that cannot express time, which is most of them.
- *  - **FanIn** — N single-step files -> one multi-step file (XDMF today).
- *  - **Sequence** — N files -> N files, the operation chain applied per step.
- *
- * @section sequence_ordering Ordering
- *
- * A sequence has a defined order and it is **not lexicographic**: `out_10.vtu`
- * must follow `out_9.vtu`. `sequence_natural_less` implements natural-numeric
- * ordering; see its documentation for the exact rule, which is a documented
- * contract and not an implementation detail.
- *
- * @section sequence_streaming The streaming invariant
- *
- * **At most one `Mesh` is alive at any point** inside `sequence_to_timeseries`,
- * `timeseries_to_sequence` and `run_sequence_pipeline`, and `sequence_read_step`
- * hands back exactly one. This is a contract, not an optimization -- the whole
- * feature exists so that a 500-step dataset is traversable on a laptop. No
- * implementation may buffer the sequence, including "just for sorting" or "just
- * to compute the time range": `sequence_expand` returns the *plan* (paths, step
- * indices and times), never meshes. `tests/cpp/test_sequence.cpp` pins this
- * through the `BufferAllocator` hook, asserting the peak is O(1) in the step
- * count rather than merely small.
- *
- * @section sequence_json The JSON front-end
- *
- * `parse_sequence_json`/`_file` and `run_sequence_json`/`_file` extend the
- * `settings.json` schema with `Mode` and `Input.Pattern`/`Paths`/`Times`/
- * `TimeFrom`. They live behind the same guard as the pipeline's own parser:
- * with `-DMESHIOPLUSPLUS_WITH_JSON=OFF` they exist and throw naming the option,
- * never a link error and never a silent no-op. No installed header names an
- * nlohmann type -- the parser is confined to `pipeline.cpp` (the pugixml rule).
- */
-
-// System includes
-#include <cstddef>
-#include <cstdint>
-#include <optional>
-#include <string>
-#include <vector>
-
-// Project includes
-
-namespace meshioplusplus {
-
-/**
- * @brief Where an entry's time value came from.
- *
- * Reported per entry rather than inferred by the caller: "this time is the
- * integer index because the file said nothing" and "this time is 0.25 because
- * the file said so" are different facts, and a user debugging a plot needs to
- * know which they have.
- */
-enum class SequenceTimeSource {
-    Explicit,  ///< From the caller's own list (`SequenceInput::mTimes`).
-    File,      ///< From the file: a step's time value, or `field_data["meshio:time"]`.
-    Filename,  ///< Parsed from the last digit run of the file's stem.
-    Index,     ///< Nothing said; the integer position in the sequence.
-};
-
-/// Which time source to use. `Auto` walks the documented precedence.
-enum class SequenceTimeFrom {
-    Auto,      ///< Explicit -> File -> Filename -> Index (the default).
-    File,      ///< Only the file; falls back to the index if it says nothing.
-    Filename,  ///< Only the filename; falls back to the index.
-    Index,     ///< Always the integer position.
-};
-
-/// Which of the three sequence shapes a run takes.
-enum class SequenceMode {
-    Auto,      ///< Infer from the expanded input and the output pattern (the default).
-    Sequence,  ///< N inputs -> N outputs.
-    FanIn,     ///< N inputs -> one multi-step output.
-    FanOut,    ///< One multi-step input -> N outputs.
-};
-
-/**
- * @brief One logical step of a sequence: a file, plus which step *inside* it.
- *
- * `mStep` is always 0 for a single-step file, so a directory of `.vtu`s and one
- * multi-step `.xdmf` produce the same shape and the drivers need no special
- * case for either.
- */
-struct SequenceEntry {
-    std::string mPath;
-    std::size_t mStep = 0;  ///< Step index within `mPath`; 0 for a single-step file.
-    double mTime = 0.0;
-    SequenceTimeSource mTimeSource = SequenceTimeSource::Index;
-};
-
-/**
- * @brief Where a sequence reads from, and how (`Input` in settings.json).
- *
- * Exactly one of `mPaths` and `mPattern` is set; both empty, or both set, is an
- * error naming the conflict.
- */
-struct SequenceInput {
-    /// An explicit, ordered list. Not re-sorted unless `mSortExplicit`, because
-    /// a caller-supplied list is a stated order.
-    std::vector<std::string> mPaths;
-    /// A glob. See `sequence_glob_match` for the (deliberately narrow) pattern
-    /// language; the directory component is taken literally. Always sorted
-    /// natural-numerically, since a directory listing has no meaningful order.
-    std::string mPattern;
-    /// Empty resolves per file from the extension, with the `sniff_format`
-    /// fallback -- the same rule `run_pipeline` uses for its single input.
-    std::string mFormat;
-    ReadOptions mOptions;
-    /// Explicit per-entry times. When non-empty its size must equal the entry
-    /// count, or expansion throws naming both counts.
-    std::vector<double> mTimes;
-    SequenceTimeFrom mTimeFrom = SequenceTimeFrom::Auto;
-    /// Sort `mPaths` natural-numerically too. Ignored for `mPattern`, which is
-    /// always sorted.
-    bool mSortExplicit = false;
-};
-
-/** @brief Where a sequence writes to, and how (`Output` in settings.json). */
-struct SequenceOutput {
-    /// Either a literal path (one multi-step file) or a pattern carrying
-    /// `{step}` / `{index}` (one file per step). See `sequence_expand_pattern`.
-    std::string mPath;
-    /// Empty resolves from the extension.
-    std::string mFormat;
-    /// Honoured through `registry_write_ex`: an option the format cannot
-    /// honour is an error, never silently ignored.
-    WriteOptions mOptions;
-};
-
-/// How a resampled step is made from the source steps around its time.
-enum class ResampleMethod : std::uint8_t {
-    Linear = 0,    ///< Blend the two bracketing steps (`blend_steps`).
-    Nearest = 1,   ///< The closest source step (the earlier on a tie).
-    Previous = 2,  ///< The latest source step at or before the time (sample and hold).
-};
-
-/// What a target time outside the source range does.
-enum class ResampleExtrapolate : std::uint8_t {
-    Error = 0,  ///< Throw, naming the time and the range.
-    Clamp = 1,  ///< Take the first / last source step.
-};
-
-/**
- * @brief Resample a sequence onto new times (`Resample` in settings.json).
- *
- * Aligns two solvers' timelines -- or a solver's and a surrogate's -- before a
- * pairwise `diff` or a training pair. Each target time is made from the
- * source steps around it (see `ResampleMethod`); the source steps must share a
- * topology when they are blended. At most **two** source meshes are held at
- * once, where the unresampled driver holds one.
- */
-struct SequenceResample {
-    /// The target times, ascending or not; one output step each.
-    std::vector<double> mTimes;
-    /// When `mTimes` is empty: a sequence glob whose step times are the
-    /// targets (`sequence_times` of it) -- how two solvers' timelines are
-    /// aligned. Resolved when the pipeline runs.
-    std::string mTimesFrom;
-    ResampleMethod mMethod = ResampleMethod::Linear;
-    ResampleExtrapolate mExtrapolate = ResampleExtrapolate::Error;
-    /// Blend the point coordinates too (a moving mesh); see `BlendOptions`.
-    bool mBlendPoints = false;
-};
-
-/// One target time of a `resample_plan`: blend step `mLo` toward `mHi` by
-/// `mWeight` (`mLo == mHi` and weight 0 for a single step).
-struct ResampleSlot {
-    std::size_t mLo = 0;
-    std::size_t mHi = 0;
-    double mWeight = 0.0;
-};
-
-/**
- * @brief Which source steps, blended by how much, make each target time.
- *
- * A pure unit. @p rSourceTimes must be strictly increasing (the order a
- * sequence's steps are in); a target equal to a source time takes that step
- * alone, whatever the method.
- * @throws std::invalid_argument on non-increasing source times, an empty
- *         source, or (with `Error`) a target outside the source range.
- */
-MESHIOPLUSPLUS_API std::vector<ResampleSlot> resample_plan(const std::vector<double>& rSourceTimes,
-                                                           const std::vector<double>& rTargets,
-                                                           ResampleMethod Method,
-                                                           ResampleExtrapolate Extrapolate);
-
-/**
- * @brief `Start, Start + Step, ...` up to `Stop` inclusive (within a relative
- * `1e-9` of a step, so `0:1:0.1` ends at 1).
- * @throws std::invalid_argument on a non-positive step, `Stop < Start`, or more
- *         than ten million times.
- */
-MESHIOPLUSPLUS_API std::vector<double> resample_times_range(double Start, double Stop, double Step);
-
-/// `linear`, `nearest` or `previous`; throws on anything else.
-MESHIOPLUSPLUS_API ResampleMethod resample_method_from_name(const std::string& rName);
-
-/**
- * @brief The resolved time of every step of a sequence.
- *
- * `sequence_expand`'s times, except that a single-step file whose only time is
- * inside it (`field_data["meshio:time"]`) is read to find it -- the value the
- * streaming driver would find, known up front. That read is the cost of
- * resampling such a sequence: every such file is read once more.
- */
-MESHIOPLUSPLUS_API std::vector<double> sequence_times(const SequenceInput& rInput);
-
-/** @brief A whole sequence settings document. */
-struct SequencePipeline {
-    int mVersion = 1;
-    SequenceInput mInput;
-    /// Applied to **every** step, through `run_pipeline_steps`.
-    std::vector<PipelineStep> mSteps;
-    SequenceOutput mOutput;
-    /// `Auto` infers; anything else *asserts* the inference and errors naming
-    /// both on a mismatch (see `run_sequence_pipeline`).
-    SequenceMode mMode = SequenceMode::Auto;
-    /// Run the steps over several files at once. **A Python-driver feature**:
-    /// the C++ engine carries the request so a settings document round-trips,
-    /// validates it, and then runs serially with a warning -- every operation
-    /// already parallelizes internally, so a step-level parallel region nested
-    /// over them would oversubscribe on every backend.
-    bool mParallel = false;
-    /// Read step `i + 1` on a second thread while step `i` is processed and
-    /// written (`"Prefetch"` in a settings document; sequence and fan-out
-    /// modes and fan-in). Output, order and bytes are unchanged; the cost is a
-    /// second mesh alive. It sits in the padding after `mParallel`, so the
-    /// struct keeps its size and every other offset.
-    bool mPrefetch = false;
-    /// Worker count for `mParallel`; 0 means "as many as there are cores".
-    /// Ignored, with `mParallel`, by the C++ engine.
-    int mWorkers = 0;
-    /// Resample onto new times before the steps run (v16.25.0, ABI 19). With
-    /// it, the output is one file per *target* time (a pattern output) or one
-    /// series holding them (a single output of a format that carries time).
-    std::optional<SequenceResample> mResample;
-};
-
-/**
- * @brief The `field_data` key carrying a single mesh's own time value.
- *
- * A length-1 Float64 array, generalizing the `exodus:time` convention the
- * Exodus reader/writer already round-trips ("the one value this mesh is a
- * snapshot at"). Colon-namespaced like `partition:part` and `iso:value`,
- * because a bare `"time"` would collide with a solver's own field far too often.
- *
- * `timeseries_to_sequence` attaches it to every file it writes. **It only
- * survives where the target format carries `field_data` at all**, which today
- * means Exodus, Gmsh and MDPA -- VTU, VTK and most others carry none in either
- * direction. So a fan-out to `out_{step}.vtu` followed by a fan-in recovers the
- * step *index* from the filename, not the original time value, and
- * `SequenceEntry::mTimeSource` reports `Filename` so a caller can see that.
- * Supply `SequenceInput::mTimes` on the way back in to close the round trip on
- * time for such a format; a fan-in to XDMF needs no help, since the series
- * records its own step times.
- */
-inline constexpr const char* kSequenceTimeKey = "meshio:time";
-
-// --------------------------------------------------------------------------
-// Pure units. No I/O, no registry, no mesh -- these are the pieces the whole
-// feature's correctness rests on, and they are testable in isolation.
-// --------------------------------------------------------------------------
-
-/**
- * @brief Natural-numeric ordering, so `out_9.vtu` sorts before `out_10.vtu`.
- *
- * The rule, which is a documented contract:
- *
- *  1. Both strings are split into maximal runs of digits and maximal runs of
- *     non-digits, and compared run by run.
- *  2. Two non-digit runs compare byte by byte as `unsigned char` (plain `char`
- *     signedness is implementation-defined, and would order the same UTF-8
- *     paths differently on ARM than on x86).
- *  3. Two digit runs compare *numerically*: leading zeros are stripped, a
- *     shorter stripped run is less, and equal lengths compare
- *     lexicographically. This is done on the digits themselves and never
- *     through `stoull`, so a 40-digit hash-named file cannot overflow.
- *  4. A digit run at the same position as a non-digit run sorts first.
- *  5. If every run compares equal, the *unstripped* strings are compared
- *     byte-wise, so `out_1` < `out_01` deterministically.
- *  6. The whole path is compared, not the basename, so `a/out_9` < `a/out_10`
- *     < `b/out_1`.
- *
- * Rule 5 is what makes this a **strict weak ordering**: without it `out_1` and
- * `out_01` are mutually "not less" yet not equivalent, and `std::sort` would be
- * undefined behaviour on a directory mixing padded and unpadded names.
- * `tests/cpp/test_sequence.cpp` brute-forces the four axioms over a table that
- * includes exactly that case.
- */
-MESHIOPLUSPLUS_API bool sequence_natural_less(const std::string& rA, const std::string& rB);
-
-/**
- * @brief Glob-match @p rName against @p rPattern.
- *
- * The meshio++ pattern language is exactly `*` (any run, possibly empty) and
- * `?` (exactly one character) -- **no** `**`, no `[set]`, no brace expansion,
- * and no special treatment of a leading dot. It is deliberately narrower than
- * POSIX `glob(3)` and than Python's `glob`/`fnmatch`, so that the C++ matcher
- * and its Python twin cannot accept different things; `[abc]` matches those
- * three characters literally rather than as a set.
- *
- * Matching is iterative with backtracking (no recursion, no allocation), so a
- * pathological `a*a*a*a*b` cannot blow the stack.
- */
-MESHIOPLUSPLUS_API bool sequence_glob_match(const std::string& rPattern, const std::string& rName);
-
-/**
- * @brief Expand `{step}` / `{index}` in an output pattern.
- *
- * `{index}` is the plain decimal index; `{step}` is that index zero-padded to
- * `max(4, digits(Count - 1))` -- so a 12-step run writes `out_0000 …
- * out_0011`, and a 20000-step run widens to `out_00000 …` rather than sorting
- * wrongly in a directory listing.
- *
- * Substring replace-all, **not** `std::format`/`str.format` semantics: an
- * unrelated `{` in the path is a literal here. This deliberately matches the
- * native CLI's existing `replace_key`/`partition_replace_part` helpers, and
- * deliberately differs from the Python CLI's `str.format`-based `{key}`/`{part}`
- * expansion, which raises on a stray brace. The asymmetry is pre-existing;
- * these tokens inherit it rather than introducing a third convention.
- *
- * @param rPattern the output pattern; must contain `{step}` or `{index}`.
- * @param Index the 0-based position in the sequence.
- * @param Count the total number of entries, used only for the padding width.
- */
-MESHIOPLUSPLUS_API std::string sequence_expand_pattern(const std::string& rPattern,
-                                                       std::size_t Index, std::size_t Count);
-
-/** @brief Whether @p rPath contains a `{step}` or `{index}` token. */
-MESHIOPLUSPLUS_API bool sequence_pattern_has_token(const std::string& rPath);
-
-// --------------------------------------------------------------------------
-// Registry-derived capability queries.
-// --------------------------------------------------------------------------
-
-/**
- * @brief Whether @p rFormat's reader can return more than one step at all.
- *
- * Consulted BEFORE `registry_read_metadata`, which for a format with no native
- * metadata reader costs a full read -- so this is what keeps the step probe
- * free for every format that cannot carry time. Same shape and same
- * anti-drift discipline as `sequence_write_supports_time`: a small owned set,
- * cross-checked by a gtest (`SequenceCapability.ReadSupportsTimeImpliesAMetadataReader`)
- * asserting that every format this returns true for has an entry in
- * `registry_metadata_readers()` -- a later format joining the `||` chain with
- * no metadata reader behind it turns CI red naming itself, the read-side twin
- * of `WriteSupportsTimeAgreesWithReality`.
- */
-MESHIOPLUSPLUS_API bool seq_format_may_have_steps(const std::string& rFormat);
-
-/**
- * @brief How many time steps @p rPath carries.
- *
- * Derived from the registry rather than a hardcoded per-format table:
- * `registry_read_metadata(...).mTimeValues.size()`, clamped to at least 1 so
- * that a single-step file is always a valid degenerate sequence. A format whose
- * metadata reader does not fill `mTimeValues` therefore reports 1, which is the
- * truthful answer for every format that cannot express time.
- *
- * Gated on `seq_format_may_have_steps` first, exactly as that function's own
- * doc describes.
- *
- * Never throws for an unreadable file: an unreadable path reports 1 and the
- * failure surfaces from the actual read, with its own diagnostics.
- */
-MESHIOPLUSPLUS_API std::size_t sequence_num_steps(const std::string& rPath,
-                                                  const std::string& rFormat);
-
-/**
- * @brief Whether @p rFormat's writer can emit a **multi-step** file.
- *
- * There is no file to probe on the write side, so unlike `sequence_num_steps`
- * this is a predicate in the exact style of `registry_write_supports`: a small
- * owned set, with @p rWhy filled with a message naming the format and the
- * remedy on failure.
- *
- * The anti-drift mechanism is a test rather than the table: a gtest iterates
- * `registry_writers()` and asserts this predicate agrees with whether a real
- * two-step `sequence_to_timeseries` to that format actually succeeds, so a
- * format that grows a series writer without updating the predicate turns CI red
- * naming itself.
- */
-MESHIOPLUSPLUS_API bool sequence_write_supports_time(const std::string& rFormat, std::string& rWhy);
-
-// --------------------------------------------------------------------------
-// The driver.
-// --------------------------------------------------------------------------
-
-/**
- * @brief Expand an input to its ordered entry list, with each entry's time and
- * the source that time came from.
- *
- * Reads no heavy data: at most one `registry_read_metadata` per file, and only
- * when a time actually has to be derived from a multi-step file. A single-step
- * file whose time would come from `field_data` is left provisionally on the
- * filename or index source; the drivers upgrade it to `File` when the mesh they
- * were going to read anyway turns out to carry `meshio:time`, so no file is
- * ever read twice.
- *
- * Time-value precedence under `SequenceTimeFrom::Auto`:
- *
- *  1. **Explicit** — `SequenceInput::mTimes`.
- *  2. **File** — a multi-step file's own step time, or a single-step file's
- *     `field_data["meshio:time"]` (or a length-1 `field_data["exodus:time"]`).
- *  3. **Filename** — the last maximal digit run in the stem, so
- *     `run17/out_0042.vtu` gives 42.
- *  4. **Index** — the integer position, recorded so the caller can see it was
- *     a fallback.
- *
- * @throws ReadError if a pattern matches nothing (never a silently empty
- *         sequence), or if a listed path does not exist.
- * @throws std::invalid_argument if both/neither of `mPaths`/`mPattern` are set,
- *         or `mTimes` has the wrong length (naming both counts).
- */
-MESHIOPLUSPLUS_API std::vector<SequenceEntry> sequence_expand(const SequenceInput& rInput);
-
-/**
- * @brief Read exactly one entry.
- *
- * This is the whole lazy read surface: a caller loops over the entries and
- * never holds two meshes. See @ref sequence_streaming.
- *
- * @param rEntries the plan from `sequence_expand`.
- * @param Index which entry to read.
- * @param rFormat empty resolves per file, as `SequenceInput::mFormat` does.
- * @param rOptions read options; the entry's own step index overrides
- *        `ReadOptions::mTimeStep`, which is what makes fan-out work.
- * @throws std::out_of_range if @p Index is past the end.
- */
-MESHIOPLUSPLUS_API Mesh sequence_read_step(const std::vector<SequenceEntry>& rEntries,
-                                           std::size_t Index, const std::string& rFormat,
-                                           const ReadOptions& rOptions);
-
-/**
- * @brief Fan-in: N entries -> one multi-step file, streaming.
- *
- * Reads step i, writes step i, releases it. At most one `Mesh` is alive.
- *
- * @throws WriteError naming the format when the target cannot hold a series
- *         (see `sequence_write_supports_time`) -- never a silent truncation to
- *         the first step.
- */
-MESHIOPLUSPLUS_API void sequence_to_timeseries(const SequenceInput& rInput,
-                                               const SequenceOutput& rOutput);
-
-/**
- * @brief Fan-out: one multi-step file -> `out_{step}.vtu`, streaming.
- *
- * Each written mesh carries `field_data["meshio:time"]`, so the round trip back
- * through `sequence_to_timeseries` recovers the times as well as the geometry.
- *
- * @throws std::invalid_argument if `rOutput.mPath` carries no `{step}`/`{index}`.
- */
-MESHIOPLUSPLUS_API void timeseries_to_sequence(const std::string& rInPath,
-                                               const std::string& rInFormat,
-                                               const ReadOptions& rOptions,
-                                               const SequenceOutput& rOutput);
-
-/**
- * @brief Whether a document that used no sequence-only key must still be run by
- * the sequence driver.
- *
- * True when the output is a `{step}`/`{index}` pattern, or when the input turns
- * out to carry **several steps** — because writing the first one and calling it
- * a conversion is exactly the silent truncation this layer exists to prevent.
- * An explicit `ReadOptions::mTimeStep` **is** a deliberate single-step
- * selection and opts out.
- *
- * The step probe is gated on the formats that can carry time at all, so it
- * costs nothing for the 39 that cannot (`read_metadata` on a format with no
- * native metadata reader is a full read). Shared by every front-end — the JSON
- * one, the WASM settings converter, both CLIs and the Python twin — so they
- * cannot disagree about which documents are transient.
- */
-MESHIOPLUSPLUS_API bool sequence_input_needs_driver(const SequenceInput& rInput,
-                                                    const SequenceOutput& rOutput);
-
-/**
- * @brief Resolve @p rPipeline's mode: infer it, then check a stated one agrees.
- *
- * The inference, from the expanded entry count and whether the output carries a
- * token:
- *
- * | entries | output has `{step}`/`{index}` | mode |
- * |---|---|---|
- * | 1 | no | `Sequence` (degenerate; identical to a plain single-file run) |
- * | >1 (one file, several steps) | yes | `FanOut` |
- * | >1 (one file, several steps) | no | **error** — refuses to truncate |
- * | >1 files | no | `FanIn` |
- * | >1 files | yes | `Sequence` |
- * | 1 | yes | `Sequence` with one entry |
- *
- * A non-`Auto` `mMode` never *changes* the run; it asserts the inference and
- * throws naming both on a mismatch. That matters because the inference depends
- * on how many files a glob happened to match: a pattern that matched exactly
- * one file would otherwise quietly take the single-file path.
- *
- * @throws std::invalid_argument on a mismatch, or when a multi-step input is
- *         aimed at a single-step output.
- */
-MESHIOPLUSPLUS_API SequenceMode sequence_resolve_mode(const std::vector<SequenceEntry>& rEntries,
-                                                      const SequenceOutput& rOutput,
-                                                      SequenceMode Stated);
-
-/**
- * @brief Run a whole sequence: expand, then per step read -> `run_pipeline_steps`
- * -> write, streaming throughout.
- *
- * The operation chain is validated once, before anything is read. The report
- * carries one entry per (step, op), each op's name suffixed with nothing --
- * the step is identifiable by position, and a `Step` counter is attached to
- * every entry so a 500-step run stays machine-readable.
- */
-MESHIOPLUSPLUS_API PipelineReport run_sequence_pipeline(const SequencePipeline& rPipeline);
-
-/**
- * @brief Parse a name into a `SequenceMode`: `"auto"`, `"sequence"`, `"fan-in"`
- * or `"fan-out"`.
- *
- * Lowercase and hyphenated, following the repo-wide rule that settings *keys*
- * are PascalCase but enum *values* keep their `*_from_name` spelling -- as in
- * gradient's `"green-gauss"` and convert_cells' `"simplexify"`.
- */
-MESHIOPLUSPLUS_API SequenceMode sequence_mode_from_name(const std::string& rName);
-
-/** @brief The canonical name of a `SequenceMode`, for errors and reports. */
-MESHIOPLUSPLUS_API const char* sequence_mode_name(SequenceMode Mode);
-
-/** @brief Parse a name into a `SequenceTimeFrom`: `"auto"`, `"file"`, `"filename"`, `"index"`. */
-MESHIOPLUSPLUS_API SequenceTimeFrom sequence_time_from_name(const std::string& rName);
-
-/** @brief The name of a `SequenceTimeSource`, for reports (`"explicit"`, ...). */
-MESHIOPLUSPLUS_API const char* sequence_time_source_name(SequenceTimeSource Source);
-
-// --------------------------------------------------------------------------
-// The JSON front-end. Same guard as the pipeline's own parser: these exist in
-// every build and throw naming -DMESHIOPLUSPLUS_WITH_JSON=ON when compiled out.
-// --------------------------------------------------------------------------
-
-/**
- * @brief Parse a sequence settings document.
- *
- * The v9.11.0 schema plus `Mode`, `Parallel`, `Workers` at the top level and
- * `Pattern`, `Paths`, `Times`, `TimeFrom` under `Input`. A document using none
- * of them parses to a one-entry sequence and behaves exactly as
- * `parse_pipeline_json` + `run_pipeline` always did.
- *
- * `Parallel`/`Workers` are accepted and validated here but are a **Python
- * driver** feature: the C++ engine runs steps serially, because every operation
- * already parallelizes internally and a step-level parallel region nested over
- * them would oversubscribe. `run_sequence_pipeline` records a warning when a
- * document asks for them.
- *
- * @throws std::runtime_error naming `-DMESHIOPLUSPLUS_WITH_JSON=ON` when the
- *         parser is compiled out; std::invalid_argument on any schema error.
- */
-MESHIOPLUSPLUS_API SequencePipeline parse_sequence_json(const std::string& rText);
-
-/** @brief `parse_sequence_json` over the contents of @p rPath. */
-MESHIOPLUSPLUS_API SequencePipeline parse_sequence_file(const std::string& rPath);
-
-/** @brief `parse_sequence_json` + `run_sequence_pipeline`. */
-MESHIOPLUSPLUS_API PipelineReport run_sequence_json(const std::string& rText);
-
-/** @brief `parse_sequence_file` + `run_sequence_pipeline`. */
-MESHIOPLUSPLUS_API PipelineReport run_sequence_file(const std::string& rPath);
-
-}  // namespace meshioplusplus
-// ===== end src/cpp/include/meshioplusplus/operations/sequence.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/shortest_path.hpp =====
 /**
  * @file operations/shortest_path.hpp
@@ -48509,6 +49118,275 @@ MESHIOPLUSPLUS_API UntangleResult untangle(const Mesh& rMesh, const UntangleOpti
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/untangle.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/vector_field_topology.hpp =====
+/**
+ * @file operations/vector_field_topology.hpp
+ * @brief The topological skeleton of a vector field: its critical points
+ * (where the vector vanishes), what the flow does around each, and the
+ * separatrices leaving the saddles (roadmap 15.9).
+ *
+ * The scalar counterpart is `critical_points`, whose field is a gradient; a
+ * general vector field also turns, so the matrix that classifies a point is not
+ * symmetric and its eigenvalues may be complex.
+ *
+ * ### Finding the zeroes
+ *
+ * On a triangle or a tetrahedron the interpolated field is linear and has at
+ * most one isolated zero, found by solving for its barycentric coordinates. On
+ * every other cell of `detail/reference_element.hpp` (quads, hexahedra, wedges,
+ * pyramids, the quadratic and the Lagrange and Bezier families) damped Newton
+ * iterations start from a grid of points inside it. A cell whose nodal (or, for
+ * a higher order, Bernstein) values of some component all have one sign is
+ * passed over. A cell on which the field vanishes along a line or everywhere,
+ * such as those on a no-slip wall, has no isolated zero and gives none. A zero
+ * on a shared facet, edge or vertex is found by each cell around it and
+ * returned once.
+ *
+ * On a mesh of 2-D cells the field is taken in the plane of each cell.
+ *
+ * ### Classifying
+ *
+ * From the eigenvalues of the Jacobian `J_ij = dv_i/dx_j`, recovered at the
+ * nodes by the quadratic patch fit of `estimate_error`'s `spr` and interpolated
+ * (a higher-order cell uses its own). See `VectorFieldPointType`.
+ *
+ * ### Separatrices
+ *
+ * From each saddle, along the eigenvector of each real eigenvalue whose sign no
+ * other has: `streamlines`' adaptive integrator starts a small step away on
+ * either side and runs forward where the point repels (`vf:direction` 1) or
+ * backward where it attracts (-1). In 3-D the other two eigenvalues span a
+ * surface, which is not traced. A line that comes within that step of another
+ * critical point ends in it.
+ *
+ * ### The result
+ *
+ * A mesh of one `vertex` cell per critical point, then `line` cells. The
+ * critical points come first; the lines start at their saddle's own point.
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// Point data: the `VectorFieldPointType`, -1 on the lines' own points.
+inline constexpr const char* kVectorFieldTypeName = "vf:type";
+/// Point data: the eigenvalues, one column per dimension; NaN on the lines.
+inline constexpr const char* kVectorFieldEigenRealName = "vf:eigenvalues_real";
+inline constexpr const char* kVectorFieldEigenImagName = "vf:eigenvalues_imag";
+/// Point data: the global index of the cell the zero is in; -1 on the lines.
+inline constexpr const char* kVectorFieldCellName = "vf:cell";
+/// Cell data: the critical point a line leaves, the one it ends in (-1 when it
+/// does not), and 1 (with the flow) or -1 (against it). -1, -1, 0 on vertices.
+inline constexpr const char* kVectorFieldSaddleName = "vf:saddle_id";
+inline constexpr const char* kVectorFieldEndName = "vf:end_id";
+inline constexpr const char* kVectorFieldDirectionName = "vf:direction";
+
+/// What the field does around a critical point.
+enum class VectorFieldPointType : std::int32_t {
+    AttractingNode = 0,   ///< Real eigenvalues, all negative.
+    RepellingNode = 1,    ///< Real eigenvalues, all positive.
+    AttractingFocus = 2,  ///< A complex pair, every real part negative.
+    RepellingFocus = 3,   ///< A complex pair, every real part positive.
+    Saddle = 4,           ///< Real parts of both signs.
+    Center = 5,           ///< A complex pair without growth.
+    Degenerate = 6,       ///< A zero eigenvalue: the linear part does not tell.
+};
+
+/// Options for `vector_field_topology`.
+struct VectorFieldTopologyOptions {
+    /// The 2- or 3-component `point_data` field. Required.
+    std::string mArray;
+    /// Newton stops at this residual, relative to the greatest vector.
+    double mTolerance = 1e-10;
+    std::int64_t mMaxIterations = 50;
+    /// Zeroes closer than this share of the diagonal are one.
+    double mMergeTolerance = 1e-6;
+    /// A complex pair is a center when its real part is at most this share of
+    /// its modulus.
+    double mCenterTolerance = 0.01;
+    bool mTraceSeparatrices = true;
+    /// Where the lines start off the saddle, as a share of the diagonal.
+    double mOffset = 1e-3;
+    /// The longest a line may be, as a multiple of the diagonal.
+    double mMaxLength = 2.0;
+    /// The step limit of a line; 0 is 20000.
+    std::int64_t mMaxSteps = 0;
+};
+
+/// The skeleton, and the count of each kind of point.
+struct VectorFieldTopologyResult {
+    Mesh mMesh;
+    std::int64_t mNumAttractingNodes = 0;
+    std::int64_t mNumRepellingNodes = 0;
+    std::int64_t mNumAttractingFoci = 0;
+    std::int64_t mNumRepellingFoci = 0;
+    std::int64_t mNumSaddles = 0;
+    std::int64_t mNumCenters = 0;
+    std::int64_t mNumDegenerate = 0;
+    /// Lines traced, and those that end in another critical point.
+    std::int64_t mNumSeparatrices = 0;
+    std::int64_t mNumConnected = 0;
+    /// Cells of a type that cannot be searched (polygons, polyhedra).
+    std::int64_t mNumSkipped = 0;
+};
+
+/**
+ * @brief Finds the critical points of a vector field and traces the
+ * separatrices of its saddles (see the file comment).
+ * @throws std::invalid_argument on a missing, `cell_data` or wrongly shaped
+ *         array, a value that is not finite, a mesh without 2-D or 3-D cells,
+ *         or an option out of range.
+ */
+MESHIOPLUSPLUS_API VectorFieldTopologyResult
+vector_field_topology(const Mesh& rMesh, const VectorFieldTopologyOptions& rOptions);
+
+/// `attracting_node`, `repelling_node`, `attracting_focus`, `repelling_focus`,
+/// `saddle`, `center` or `degenerate`.
+MESHIOPLUSPLUS_API const char* vector_field_point_type_name(VectorFieldPointType Type);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/vector_field_topology.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/vortex_criteria.hpp =====
+/**
+ * @file operations/vortex_criteria.hpp
+ * @brief Vortex-core criteria and wall shear stress of a velocity field, in one
+ * pass over one gradient (roadmap 15.7).
+ *
+ * `G = grad u` (`G_ij = du_i/dx_j`) is computed once per cell by `gradient`'s
+ * kernel (Green-Gauss or least squares) and split into `S = (G + G^T) / 2` and
+ * `Omega = (G - G^T) / 2`. Each criterion asked for is one array:
+ *
+ * | Criterion | Array | Value |
+ * | --- | --- | --- |
+ * | `Q` | `vortex:q` | `(|Omega|^2 - |S|^2) / 2` (Hunt, Wray and Moin 1988) |
+ * | `Lambda2` | `vortex:lambda2` | middle eigenvalue of `S^2 + Omega^2` (Jeong and Hussain 1995) |
+ * | `Delta` | `vortex:delta` | `(Q/3)^3 + (det G / 2)^2` (Chong, Perry and Cantwell 1990) |
+ * | `Enstrophy` | `vortex:enstrophy` | `|curl u|^2 / 2` |
+ * | `NormalizedHelicity` | `vortex:helicity` | `u . curl u / (|u| |curl u|)`, in [-1, 1] |
+ * | `WallShear` | `vortex:wall_shear`, `vortex:tau_w` | the stress vector and its length |
+ *
+ * `Q` and `Lambda2` are the values `gradient` writes, bit for bit. `Delta` is
+ * the form for an incompressible flow. The normalised helicity is 0 where the
+ * velocity or the vorticity is.
+ *
+ * ### Wall shear
+ *
+ * On each wall facet, with `n` the unit normal pointing into the fluid,
+ * `tau = 2 mu (S n - (n . S n) n)`: the tangential viscous traction the fluid
+ * exerts on the wall, `mu du_t/dn` over a no-slip wall. (`2 mu S` is the viscous
+ * stress; the factor 2 cancels the half in `S`.) The gradient there is not the
+ * cell's, which is off by its distance to the wall, but the nodal gradient of
+ * the quadratic patch fit `estimate_error`'s `spr` uses, averaged over the
+ * facet's corners: exact for a quadratic velocity profile.
+ *
+ * The walls are the `Side` regions named in `mWallRegions`, or every exterior
+ * facet when none is. The point arrays hold the area-weighted mean of the wall
+ * facets at each point and NaN off the walls. With `mWallFacets` the wall also
+ * comes back as facet blocks tagged with `meshio:side_of`, carrying the
+ * per-facet values under the same names in `cell_data` (NaN on every other
+ * block); they are the `Cell` region `vortex:wall`. In 2-D the facets are edges
+ * and the area a length.
+ *
+ * Cells `gradient` cannot differentiate read NaN and are counted. Everything
+ * else in the mesh passes through.
+ */
+
+// System includes
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// The criteria, as bits of `VortexCriteriaOptions::mCriteria`.
+enum class VortexCriterion : std::uint32_t {
+    Q = 1,
+    Lambda2 = 2,
+    Delta = 4,
+    Enstrophy = 8,
+    NormalizedHelicity = 16,
+    WallShear = 32,
+};
+
+/// Every criterion but the wall shear, the default.
+inline constexpr std::uint32_t kVortexVolumeCriteria = 31;
+
+inline constexpr const char* kVortexQName = "vortex:q";
+inline constexpr const char* kVortexLambda2Name = "vortex:lambda2";
+inline constexpr const char* kVortexDeltaName = "vortex:delta";
+inline constexpr const char* kVortexEnstrophyName = "vortex:enstrophy";
+inline constexpr const char* kVortexHelicityName = "vortex:helicity";
+inline constexpr const char* kVortexWallShearName = "vortex:wall_shear";
+inline constexpr const char* kVortexTauName = "vortex:tau_w";
+/// The `Cell` region of the facet blocks `mWallFacets` adds.
+inline constexpr const char* kVortexWallRegionName = "vortex:wall";
+
+/// Options for `vortex_criteria`.
+struct VortexCriteriaOptions {
+    /// The 2- or 3-component `point_data` velocity. Required.
+    std::string mVelocityField;
+    /// The criteria to compute, `VortexCriterion` bits.
+    std::uint32_t mCriteria = kVortexVolumeCriteria;
+    /// How the per-cell gradient is reconstructed.
+    GradientMethod mGradientMethod = GradientMethod::GreenGauss;
+    /// Where the criteria go: `Cell`, or `Point` as the mean over the cells at
+    /// each point, as in `gradient`. The wall shear is on the walls either way.
+    DataLocation mLocation = DataLocation::Cell;
+    /// The dynamic viscosity `mu`.
+    double mDynamicViscosity = 1.0;
+    /// The `Side` regions that are walls; empty takes every exterior facet.
+    std::vector<std::string> mWallRegions;
+    /// Also return the wall as facet blocks with per-facet values.
+    bool mWallFacets = false;
+    /// Allow replacing existing arrays of the output names.
+    bool mOverwrite = false;
+};
+
+/// The mesh with the criteria, and what the walls add up to.
+struct VortexCriteriaResult {
+    Mesh mMesh;
+    /// Cells without a gradient (NaN).
+    std::int64_t mNumSkipped = 0;
+    /// Cells where least squares fell back to Green-Gauss.
+    std::int64_t mNumFallback = 0;
+    /// Wall facets with a stress, and those left out (degenerate, or no
+    /// gradient at a corner).
+    std::int64_t mNumWallFacets = 0;
+    std::int64_t mNumWallSkipped = 0;
+    /// The area of the wall facets, and the integral of the stress over them:
+    /// the viscous friction force on the walls.
+    double mWallArea = 0.0;
+    std::array<double, 3> mWallForce{0.0, 0.0, 0.0};
+};
+
+/**
+ * @brief Computes the criteria of @p rOptions (see the file comment).
+ * @throws std::invalid_argument on a missing, `cell_data` or wrongly shaped
+ *         velocity, no criterion or an unknown bit, a negative viscosity, a
+ *         wall region that does not exist or is not a `Side` region, or an
+ *         output name that exists without `mOverwrite`.
+ */
+MESHIOPLUSPLUS_API VortexCriteriaResult vortex_criteria(const Mesh& rMesh,
+                                                        const VortexCriteriaOptions& rOptions);
+
+/**
+ * @brief Parses a criterion: `q`, `lambda2`, `delta`, `enstrophy`, `helicity`
+ * or `wall_shear` (`all` is every one).
+ * @return its bits.
+ * @throws std::invalid_argument on an unknown name.
+ */
+MESHIOPLUSPLUS_API std::uint32_t vortex_criterion_from_name(const std::string& rName);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/vortex_criteria.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/parallel.hpp =====
 /**
  * @file parallel.hpp
@@ -57897,6 +58775,67 @@ std::size_t decim_compact_points(const std::vector<std::uint8_t>& rAlive,
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/decimate_shared.hpp =====
+// ===== begin src/cpp/src/detail/dense_eigen.hpp =====
+/**
+ * @file detail/dense_eigen.hpp
+ * @brief The small dense decompositions of the modal and phase-portrait
+ * operations (doc/common_utilities.md): a symmetric eigensolver for a few
+ * thousand unknowns, a thin SVD that keeps small singular values accurate, the
+ * eigenpairs of a general real matrix, and a complex linear solve.
+ *
+ * A **core-private** header. Every routine is serial, with fixed iteration
+ * caps and no randomness, so a result is the same on every backend. Matrices
+ * are row-major.
+ */
+
+// System includes
+#include <complex>
+#include <cstddef>
+#include <vector>
+
+namespace meshioplusplus::detail {
+
+/**
+ * @brief The eigen-decomposition of a symmetric matrix by Householder
+ * tridiagonalisation and implicit QL (EISPACK `tred2` / `tql2`): O(n^3) with a
+ * small constant, where `jacobi_eigen_sym` sweeps are for a few unknowns.
+ * @param rA `N x N`, symmetric; replaced by the eigenvectors, as columns.
+ * @param rW the eigenvalues, ascending.
+ * @return false when an eigenvalue did not converge.
+ */
+bool sym_eigen_ql(std::vector<double>& rA, std::size_t N, std::vector<double>& rW);
+
+/**
+ * @brief The thin SVD `A = U diag(S) V^T` by one-sided Jacobi rotations
+ * (Hestenes 1958), which finds small singular values to a relative accuracy the
+ * eigenvalues of `A^T A` do not have.
+ * @param rA `Rows x Cols`, any shape with `Rows >= Cols`; replaced by `U`.
+ * @param rS `Cols` singular values, descending.
+ * @param rV `Cols x Cols`. A zero singular value has a zero column in `U`.
+ */
+void jacobi_svd(std::vector<double>& rA, std::size_t Rows, std::size_t Cols,
+                std::vector<double>& rS, std::vector<double>& rV);
+
+/**
+ * @brief The eigenvalues and right eigenvectors of a real square matrix, by
+ * Hessenberg reduction and the single-shift complex QR iteration.
+ * @param rVectors the eigenvectors as columns, of unit Euclidean length.
+ * @return false when an eigenvalue did not converge.
+ */
+bool real_eigen(const std::vector<double>& rA, std::size_t N,
+                std::vector<std::complex<double>>& rValues,
+                std::vector<std::complex<double>>& rVectors);
+
+/**
+ * @brief Solves `A x = b` for a complex matrix by LU with partial pivoting.
+ * @param rB the right-hand side on entry, the solution on exit.
+ * @return false when the matrix is singular.
+ */
+bool complex_solve(std::vector<std::complex<double>> A, std::size_t N,
+                   std::vector<std::complex<double>>& rB);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/dense_eigen.hpp =====
 // ===== begin src/cpp/src/detail/dense_lp.hpp =====
 /**
  * @file detail/dense_lp.hpp
@@ -61685,6 +62624,7 @@ inline void tet_p1_mass_consistent(double Volume, double rM[4][4]) {
  */
 
 // System includes
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -61708,6 +62648,16 @@ struct GradientArrayResult {
  * so internal callers need not fabricate a dummy key).
  */
 GradientArrayResult gradient_array(const Mesh& rMesh, const GradientOptions& rOptions);
+
+/**
+ * @brief One operator of `gradient` from a cell's gradient block, the arithmetic
+ * `gradient` itself runs.
+ * @param pGrad `NumComp * 3` values, `[component][derivative]`.
+ * @param pValue the cell's field value (`NumComp`), read by `Helicity` alone.
+ * @param pOut the operator's components.
+ */
+void apply_gradient_operator(GradientOperator Op, const double* pGrad, const double* pValue,
+                             std::size_t NumComp, double* pOut);
 
 /**
  * @brief Average one per-block cell-data array to points without cloning @p rMesh.
@@ -65806,6 +66756,57 @@ inline bool reference_element_info(CellType Type, std::size_t NumNodes,
     }
 }
 
+/// Whether `rXi` is in the `[0, 1]` reference cell, within `Eps`.
+inline bool reference_contains(const ReferenceElementInfo& rInfo, const std::array<double, 3>& rXi,
+                               double Eps = 1e-6) {
+    const double u = rXi[0], v = rXi[1], w = rXi[2];
+    if (u < -Eps || u > 1.0 + Eps)
+        return false;
+    if (rInfo.mDim >= 2 && (v < -Eps || v > 1.0 + Eps))
+        return false;
+    if (rInfo.mDim >= 3 && (w < -Eps || w > 1.0 + Eps))
+        return false;
+    if (rInfo.mIsPyramid)
+        return u + w <= 1.0 + Eps && v + w <= 1.0 + Eps;
+    if (rInfo.mShape == lagrange::Shape::Triangle || rInfo.mShape == lagrange::Shape::Wedge) {
+        if (u + v > 1.0 + Eps)
+            return false;
+    } else if (rInfo.mShape == lagrange::Shape::Tetra) {
+        if (u + v + w > 1.0 + Eps)
+            return false;
+    }
+    return true;
+}
+
+/// Start points for a search inside the reference cell: the centres of an
+/// `N`-per-axis grid (at least 2) that are in it.
+inline std::vector<std::array<double, 3>> reference_seeds(const ReferenceElementInfo& rInfo,
+                                                          int N) {
+    std::vector<std::array<double, 3>> out;
+    const int n = std::max(N, 2);
+    auto coord = [n](int i) { return (static_cast<double>(i) + 0.5) / static_cast<double>(n); };
+    if (rInfo.mDim == 1) {
+        for (int i = 0; i < n; ++i)
+            out.push_back({coord(i), 0.0, 0.0});
+    } else if (rInfo.mDim == 2) {
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j) {
+                const std::array<double, 3> xi{coord(i), coord(j), 0.0};
+                if (reference_contains(rInfo, xi, 0.0))
+                    out.push_back(xi);
+            }
+    } else {
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j)
+                for (int k = 0; k < n; ++k) {
+                    const std::array<double, 3> xi{coord(i), coord(j), coord(k)};
+                    if (reference_contains(rInfo, xi, 0.0))
+                        out.push_back(xi);
+                }
+    }
+    return out;
+}
+
 /**
  * @brief Evaluate shape functions `rVal` and reference derivatives `rGrad` at
  * `[0, 1]` reference point `rXi` for any supported cell type.
@@ -67698,6 +68699,69 @@ bool lsq_circle_geometric(const std::vector<double>& rX, const std::vector<doubl
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/lsq_fit.hpp =====
+// ===== begin src/cpp/src/detail/lumped_measures.hpp =====
+/**
+ * @file detail/lumped_measures.hpp
+ * @brief `lumped_point_measures`: each cell's measure shared equally among its
+ * nodes, the lumped mass of a mesh of any cell type (on simplices, the P1
+ * lumped mass `mesh_operator` returns). Shared by `prepare_metric`,
+ * `sequence_pod` and `sequence_dmd`.
+ *
+ * A **core-private** header (doc/common_utilities.md).
+ */
+
+// System includes
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// A block's topological dimension: 3 for polyhedra, 2 for ragged polygons.
+inline int block_dimension(const Mesh::CellView& rBlock) {
+    return rBlock.IsRagged() ? (rBlock.IsPolyhedron() ? 3 : 2)
+                             : cell_type_dimension(cell_type_from_name(rBlock.Type()));
+}
+
+/// The greatest `block_dimension` over the non-empty blocks, or -1.
+inline int mesh_cell_dimension(const Mesh& rMesh) {
+    int dim = -1;
+    for (const auto cb : rMesh.CellRange())
+        if (cb.NumCells() > 0)
+            dim = std::max(dim, block_dimension(cb));
+    return dim;
+}
+
+/// Per point, the measures of the @p Dim -dimensional cells at it, each split
+/// equally among the cell's distinct nodes. A cell without a finite measure
+/// gives nothing.
+inline std::vector<double> lumped_point_measures(const Mesh& rMesh, int Dim) {
+    const std::size_t n = rMesh.NumPoints();
+    std::vector<double> weight(n, 0.0);
+    std::vector<std::int64_t> ids;
+    for (const auto cb : rMesh.CellRange()) {
+        if (block_dimension(cb) != Dim)
+            continue;
+        for (std::size_t c = 0; c < cb.NumCells(); ++c) {
+            const double meas = cell_measure(rMesh.Points(), rMesh.PointDim(), cb, c);
+            if (!std::isfinite(meas))
+                continue;
+            cell_node_ids(cb, c, n, ids);
+            std::sort(ids.begin(), ids.end());
+            ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+            for (const std::int64_t v : ids)
+                weight[static_cast<std::size_t>(v)] += meas / static_cast<double>(ids.size());
+        }
+    }
+    return weight;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/lumped_measures.hpp =====
 // ===== begin src/cpp/src/detail/merge_by_global_id.hpp =====
 /**
  * @file detail/merge_by_global_id.hpp
@@ -69141,6 +70205,68 @@ inline void patch_output_write(
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/patch_output.hpp =====
+// ===== begin src/cpp/src/detail/patch_recovery.hpp =====
+/**
+ * @file detail/patch_recovery.hpp
+ * @brief The nodal gradient and Hessian of a point field, by a quadratic
+ * least-squares fit over the patch of cells around each point: the recovery of
+ * `estimate_error`'s `spr` method, `error_metric`, `vortex_criteria`'s wall
+ * shear and `vector_field_topology`'s Jacobians.
+ *
+ * Superconvergent patch recovery (Zienkiewicz and Zhu 1992) fits a polynomial
+ * to the gradients sampled at the cells' superconvergent points. A simplex of
+ * an irregular mesh has none (its centroid is one only on a regular star), so
+ * the fit is made on the nodal values with one degree more and differentiated,
+ * the polynomial-preserving form of Zhang and Naga ("A new finite element
+ * gradient recovery method: superconvergence property", SIAM J. Sci. Comput.
+ * 26, 2005). It is therefore exact for a quadratic field on any mesh, up to
+ * and including the boundary, where the averaging recovery is not.
+ *
+ * Each patch starts with the point and the nodes it shares a cell with, and
+ * grows by a ring of nodes until the quadratic is well posed, at most
+ * `kPatchMaxRings` times: a patch of bare full rank reproduces a quadratic too,
+ * but magnifies the rest of the field without bound. A patch that never is
+ * takes the quadratic if it has full rank at all, else the linear fit over all
+ * it has, and one without even that reads NaN. On a mesh of 2-D cells the
+ * fit is made in the least-squares plane of the patch, so the result is exact
+ * on a flat surface and its normal derivative is zero.
+ *
+ * A **core-private** header (doc/common_utilities.md). The numpy twin is
+ * `src/python/meshioplusplus/_patch_recovery.py`.
+ */
+
+// System includes
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// The most rings of nodes a patch takes.
+inline constexpr int kPatchMaxRings = 4;
+
+/// The recovered derivatives at every point.
+struct PatchRecovery {
+    std::size_t mComponents = 0;    ///< Components of the field.
+    int mDim = 0;                   ///< The mesh's cell dimension.
+    std::vector<double> mGradient;  ///< `n x nc x 3`, `[component][derivative]`.
+    std::vector<double> mHessian;   ///< `n x nc x 9`, row-major and symmetric; zero for
+                                    ///< a linear fit.
+    std::int64_t mNumLinear = 0;    ///< Points that fell back to the linear fit.
+    std::int64_t mNumFailed = 0;    ///< Points with no fit (NaN), isolated ones included.
+};
+
+/**
+ * @brief Recovers the gradient and the Hessian of @p rField at every point.
+ * @param rField a point array of the mesh, any number of components.
+ * @param WithHessian false leaves `mHessian` empty.
+ */
+PatchRecovery recover_patches(const Mesh& rMesh, const NDArray& rField, bool WithHessian);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/patch_recovery.hpp =====
 // ===== begin src/cpp/src/detail/planar_union.hpp =====
 /**
  * @file detail/planar_union.hpp
@@ -69936,6 +71062,75 @@ std::vector<PointPattern> find_point_patterns(const std::vector<PatternPoint>& r
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/point_patterns.hpp =====
+// ===== begin src/cpp/src/detail/polygon_clip.hpp =====
+/**
+ * @file detail/polygon_clip.hpp
+ * @brief The Sutherland-Hodgman half-space clip of a vertex ring, shared by
+ * `conservative_interpolate` (triangle and tetrahedron overlaps) and
+ * `mortar_interface` (facet pairs in a tangent plane).
+ *
+ * A **core-private** header (doc/common_utilities.md).
+ */
+
+// System includes
+#include <cmath>
+#include <cstddef>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+// Sutherland-Hodgman clip of a (planar or non-planar-but-convex) vertex ring
+// against the half-space {p : dot(p - planePoint, planeNormal) <= 0}, i.e.
+// "inside" is the non-positive side. Every newly interpolated (on-plane)
+// vertex is additionally appended to *pNewPts when it is not null -- the
+// mechanism the 3D tetra-tetra clip uses to collect the chord bounding its
+// new capping face. Works unmodified for the 2D triangle-triangle clip too
+// (called with pNewPts == nullptr there, since a planar 2D clip needs no
+// capping step).
+//
+// The ring `pPoly[0, n)` is clipped into `rOut` (cleared first, never aliasing
+// the input), so a caller reuses its buffers across clips.
+inline void clip_ring(const Vec3* pPoly, std::size_t n, const Vec3& rPlanePoint,
+                      const Vec3& rPlaneNormal, std::vector<Vec3>& rOut, std::vector<Vec3>* pNewPts,
+                      double EpsSide = 0.0) {
+    rOut.clear();
+    if (n == 0)
+        return;
+    std::vector<Vec3>& out = rOut;
+    auto s = [&](const Vec3& p) { return vec3_dot(vec3_sub(p, rPlanePoint), rPlaneNormal); };
+    // A vertex within EpsSide of the plane is ON it, and on-plane counts as
+    // inside. The 3D clip's capping step classifies with the same tolerance;
+    // a vertex that is on the plane up to rounding (a coordinate like 1/3)
+    // but clipped here as outside left a sliver with no cap over it.
+    for (std::size_t i = 0; i < n; ++i) {
+        const Vec3& cur = pPoly[i];
+        const Vec3& prev = pPoly[(i + n - 1) % n];
+        const double s_cur = s(cur);
+        const double s_prev = s(prev);
+        const bool cur_in = s_cur <= EpsSide;
+        const bool prev_in = s_prev <= EpsSide;
+        if (cur_in != prev_in) {
+            // The inside end of the crossing edge: when it lies on the plane
+            // it IS the crossing point (interpolating would overshoot it).
+            const Vec3& in_end = cur_in ? cur : prev;
+            const double s_in = cur_in ? s_cur : s_prev;
+            const Vec3 ip =
+                std::abs(s_in) <= EpsSide
+                    ? in_end
+                    : vec3_add(prev, vec3_scale(vec3_sub(cur, prev), s_prev / (s_prev - s_cur)));
+            out.push_back(ip);
+            if (pNewPts != nullptr)
+                pNewPts->push_back(ip);
+        }
+        if (cur_in)
+            out.push_back(cur);
+    }
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/polygon_clip.hpp =====
 // ===== begin src/cpp/src/detail/polyhedron_groups.hpp =====
 /**
  * @file detail/polyhedron_groups.hpp
@@ -82744,6 +83939,15 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
         {"Untangle", {"FixBoundary", "Rings", "Smooth", "MaxSweeps"}},
         {"PrepareMetric",
          {"Arrays", "Output", "TargetVertices", "Norm", "Hmin", "Hmax", "Gradation", "MaxSweeps"}},
+        {"ErrorMetric",
+         {"Array", "TargetVertices", "Norm", "Hmin", "Hmax", "Gradation", "Output", "Overwrite"}},
+        {"VortexCriteria",
+         {"Velocity", "Criteria", "Method", "Location", "Viscosity", "WallRegions", "WallFacets",
+          "Overwrite"}},
+        {"VectorFieldTopology",
+         {"Array", "Tolerance", "MaxIterations", "MergeTolerance", "CenterTolerance", "Offset",
+          "MaxLength", "MaxSteps", "Separatrices"}},
+        {"HelmholtzHodge", {"Array", "Location", "Star", "Tolerance", "Overwrite"}},
         {"Morph",
          {"Array", "FixBoundary", "ConstrainedArray", "Stiffening", "Steps", "AllowInverted",
           "Tolerance", "MaxIterations"}},
@@ -109283,6 +110487,473 @@ void skyline_solve(const SkylineMatrix& rLd, double* pB) {
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/dense_chol.cpp =====
+// ===== begin src/cpp/src/detail/dense_eigen.cpp =====
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numeric>
+#include <utility>
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+using Cplx = std::complex<double>;
+
+constexpr double kDenseEps = std::numeric_limits<double>::epsilon();
+
+/// `|re| + |im|`, the cheap modulus the convergence tests use.
+double de_abs1(const Cplx& rZ) {
+    return std::abs(rZ.real()) + std::abs(rZ.imag());
+}
+
+/// Householder reduction to tridiagonal form, with the transformation in `V`.
+void de_tridiagonalise(std::vector<double>& V, std::size_t n, std::vector<double>& d,
+                       std::vector<double>& e) {
+    for (std::size_t j = 0; j < n; ++j)
+        d[j] = V[(n - 1) * n + j];
+    for (std::size_t i = n - 1; i > 0; --i) {
+        double scale = 0.0;
+        double h = 0.0;
+        for (std::size_t k = 0; k < i; ++k)
+            scale += std::abs(d[k]);
+        if (scale == 0.0) {
+            e[i] = d[i - 1];
+            for (std::size_t j = 0; j < i; ++j) {
+                d[j] = V[(i - 1) * n + j];
+                V[i * n + j] = 0.0;
+                V[j * n + i] = 0.0;
+            }
+        } else {
+            for (std::size_t k = 0; k < i; ++k) {
+                d[k] /= scale;
+                h += d[k] * d[k];
+            }
+            double f = d[i - 1];
+            double g = f > 0.0 ? -std::sqrt(h) : std::sqrt(h);
+            e[i] = scale * g;
+            h -= f * g;
+            d[i - 1] = f - g;
+            for (std::size_t j = 0; j < i; ++j)
+                e[j] = 0.0;
+            for (std::size_t j = 0; j < i; ++j) {
+                f = d[j];
+                V[j * n + i] = f;
+                g = e[j] + V[j * n + j] * f;
+                for (std::size_t k = j + 1; k < i; ++k) {
+                    g += V[k * n + j] * d[k];
+                    e[k] += V[k * n + j] * f;
+                }
+                e[j] = g;
+            }
+            f = 0.0;
+            for (std::size_t j = 0; j < i; ++j) {
+                e[j] /= h;
+                f += e[j] * d[j];
+            }
+            const double hh = f / (h + h);
+            for (std::size_t j = 0; j < i; ++j)
+                e[j] -= hh * d[j];
+            for (std::size_t j = 0; j < i; ++j) {
+                f = d[j];
+                g = e[j];
+                for (std::size_t k = j; k < i; ++k)
+                    V[k * n + j] -= f * e[k] + g * d[k];
+                d[j] = V[(i - 1) * n + j];
+                V[i * n + j] = 0.0;
+            }
+        }
+        d[i] = h;
+    }
+    for (std::size_t i = 0; i + 1 < n; ++i) {
+        V[(n - 1) * n + i] = V[i * n + i];
+        V[i * n + i] = 1.0;
+        const double h = d[i + 1];
+        if (h != 0.0) {
+            for (std::size_t k = 0; k <= i; ++k)
+                d[k] = V[k * n + i + 1] / h;
+            for (std::size_t j = 0; j <= i; ++j) {
+                double g = 0.0;
+                for (std::size_t k = 0; k <= i; ++k)
+                    g += V[k * n + i + 1] * V[k * n + j];
+                for (std::size_t k = 0; k <= i; ++k)
+                    V[k * n + j] -= g * d[k];
+            }
+        }
+        for (std::size_t k = 0; k <= i; ++k)
+            V[k * n + i + 1] = 0.0;
+    }
+    for (std::size_t j = 0; j < n; ++j) {
+        d[j] = V[(n - 1) * n + j];
+        V[(n - 1) * n + j] = 0.0;
+    }
+    V[(n - 1) * n + n - 1] = 1.0;
+    e[0] = 0.0;
+}
+
+}  // namespace
+
+bool sym_eigen_ql(std::vector<double>& rA, std::size_t N, std::vector<double>& rW) {
+    const std::size_t n = N;
+    rW.assign(n, 0.0);
+    if (n == 0)
+        return true;
+    std::vector<double>& vecs = rA;
+    std::vector<double>& d = rW;
+    std::vector<double> e(n, 0.0);
+    de_tridiagonalise(vecs, n, d, e);
+
+    for (std::size_t i = 1; i < n; ++i)
+        e[i - 1] = e[i];
+    e[n - 1] = 0.0;
+    double f = 0.0;
+    double tst1 = 0.0;
+    for (std::size_t l = 0; l < n; ++l) {
+        tst1 = std::max(tst1, std::abs(d[l]) + std::abs(e[l]));
+        std::size_t m = l;
+        while (m < n - 1 && std::abs(e[m]) > kDenseEps * tst1)
+            ++m;
+        if (m > l) {
+            int iterations = 0;
+            do {
+                if (++iterations > 100)
+                    return false;
+                double g = d[l];
+                double p = (d[l + 1] - g) / (2.0 * e[l]);
+                double r = std::hypot(p, 1.0);
+                if (p < 0.0)
+                    r = -r;
+                d[l] = e[l] / (p + r);
+                d[l + 1] = e[l] * (p + r);
+                const double dl1 = d[l + 1];
+                double h = g - d[l];
+                for (std::size_t i = l + 2; i < n; ++i)
+                    d[i] -= h;
+                f += h;
+                p = d[m];
+                double c = 1.0, c2 = 1.0, c3 = 1.0;
+                const double el1 = e[l + 1];
+                double s = 0.0, s2 = 0.0;
+                for (std::size_t i = m; i-- > l;) {
+                    c3 = c2;
+                    c2 = c;
+                    s2 = s;
+                    g = c * e[i];
+                    h = c * p;
+                    r = std::hypot(p, e[i]);
+                    e[i + 1] = s * r;
+                    s = e[i] / r;
+                    c = p / r;
+                    p = c * d[i] - s * g;
+                    d[i + 1] = h + s * (c * g + s * d[i]);
+                    for (std::size_t k = 0; k < n; ++k) {
+                        double* row = vecs.data() + k * n;
+                        const double hk = row[i + 1];
+                        row[i + 1] = s * row[i] + c * hk;
+                        row[i] = c * row[i] - s * hk;
+                    }
+                }
+                p = -s * s2 * c3 * el1 * e[l] / dl1;
+                e[l] = s * p;
+                d[l] = c * p;
+            } while (std::abs(e[l]) > kDenseEps * tst1);
+        }
+        d[l] += f;
+        e[l] = 0.0;
+    }
+
+    // Ascending, ties by the order found.
+    std::vector<std::size_t> order(n);
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::stable_sort(order.begin(), order.end(),
+                     [&](std::size_t a, std::size_t b) { return d[a] < d[b]; });
+    std::vector<double> w(n);
+    std::vector<double> sorted(n * n);
+    for (std::size_t j = 0; j < n; ++j) {
+        w[j] = d[order[j]];
+        for (std::size_t k = 0; k < n; ++k)
+            sorted[k * n + j] = vecs[k * n + order[j]];
+    }
+    rW.swap(w);
+    rA.swap(sorted);
+    return true;
+}
+
+void jacobi_svd(std::vector<double>& rA, std::size_t Rows, std::size_t Cols,
+                std::vector<double>& rS, std::vector<double>& rV) {
+    const std::size_t m = Rows, n = Cols;
+    // Columns contiguous while rotating.
+    std::vector<double> a(m * n);
+    for (std::size_t i = 0; i < m; ++i)
+        for (std::size_t j = 0; j < n; ++j)
+            a[j * m + i] = rA[i * n + j];
+    std::vector<double> v(n * n, 0.0);
+    for (std::size_t j = 0; j < n; ++j)
+        v[j * n + j] = 1.0;
+    for (int sweep = 0; sweep < 60; ++sweep) {
+        bool rotated = false;
+        for (std::size_t p = 0; p + 1 < n; ++p)
+            for (std::size_t q = p + 1; q < n; ++q) {
+                double* ap = a.data() + p * m;
+                double* aq = a.data() + q * m;
+                double alpha = 0.0, beta = 0.0, gamma = 0.0;
+                for (std::size_t i = 0; i < m; ++i) {
+                    alpha += ap[i] * ap[i];
+                    beta += aq[i] * aq[i];
+                    gamma += ap[i] * aq[i];
+                }
+                if (gamma == 0.0 || std::abs(gamma) <= 1e-15 * std::sqrt(alpha * beta))
+                    continue;
+                rotated = true;
+                const double zeta = (beta - alpha) / (2.0 * gamma);
+                const double t =
+                    (zeta >= 0.0 ? 1.0 : -1.0) / (std::abs(zeta) + std::sqrt(1.0 + zeta * zeta));
+                const double c = 1.0 / std::sqrt(1.0 + t * t), s = c * t;
+                for (std::size_t i = 0; i < m; ++i) {
+                    const double x = ap[i], y = aq[i];
+                    ap[i] = c * x - s * y;
+                    aq[i] = s * x + c * y;
+                }
+                double* vp = v.data() + p * n;
+                double* vq = v.data() + q * n;
+                for (std::size_t i = 0; i < n; ++i) {
+                    const double x = vp[i], y = vq[i];
+                    vp[i] = c * x - s * y;
+                    vq[i] = s * x + c * y;
+                }
+            }
+        if (!rotated)
+            break;
+    }
+    std::vector<double> norm(n, 0.0);
+    for (std::size_t j = 0; j < n; ++j) {
+        double s = 0.0;
+        for (std::size_t i = 0; i < m; ++i)
+            s += a[j * m + i] * a[j * m + i];
+        norm[j] = std::sqrt(s);
+    }
+    std::vector<std::size_t> order(n);
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::stable_sort(order.begin(), order.end(),
+                     [&](std::size_t x, std::size_t y) { return norm[x] > norm[y]; });
+    rS.assign(n, 0.0);
+    rV.assign(n * n, 0.0);
+    for (std::size_t j = 0; j < n; ++j) {
+        const std::size_t o = order[j];
+        rS[j] = norm[o];
+        for (std::size_t i = 0; i < m; ++i)
+            rA[i * n + j] = norm[o] > 0.0 ? a[o * m + i] / norm[o] : 0.0;
+        for (std::size_t i = 0; i < n; ++i)
+            rV[i * n + j] = v[o * n + i];
+    }
+}
+
+bool real_eigen(const std::vector<double>& rA, std::size_t N, std::vector<Cplx>& rValues,
+                std::vector<Cplx>& rVectors) {
+    const std::size_t n = N;
+    rValues.assign(n, Cplx{});
+    rVectors.assign(n * n, Cplx{});
+    if (n == 0)
+        return true;
+    // Hessenberg form H = Q^T A Q by Householder reflections, Q accumulated.
+    std::vector<double> h(rA);
+    std::vector<double> q(n * n, 0.0);
+    for (std::size_t i = 0; i < n; ++i)
+        q[i * n + i] = 1.0;
+    std::vector<double> u(n);
+    for (std::size_t k = 0; k + 2 < n; ++k) {
+        double s = 0.0;
+        for (std::size_t i = k + 1; i < n; ++i)
+            s += h[i * n + k] * h[i * n + k];
+        const double alpha = h[(k + 1) * n + k] > 0.0 ? -std::sqrt(s) : std::sqrt(s);
+        if (alpha == 0.0)
+            continue;
+        std::fill(u.begin(), u.end(), 0.0);
+        for (std::size_t i = k + 1; i < n; ++i)
+            u[i] = h[i * n + k];
+        u[k + 1] -= alpha;
+        double uu = 0.0;
+        for (std::size_t i = k + 1; i < n; ++i)
+            uu += u[i] * u[i];
+        if (uu == 0.0)
+            continue;
+        for (std::size_t j = 0; j < n; ++j) {
+            double d = 0.0;
+            for (std::size_t i = k + 1; i < n; ++i)
+                d += u[i] * h[i * n + j];
+            d = 2.0 * d / uu;
+            for (std::size_t i = k + 1; i < n; ++i)
+                h[i * n + j] -= d * u[i];
+        }
+        const auto apply_right = [&](std::vector<double>& rM) {
+            for (std::size_t i = 0; i < n; ++i) {
+                double d = 0.0;
+                for (std::size_t j = k + 1; j < n; ++j)
+                    d += rM[i * n + j] * u[j];
+                d = 2.0 * d / uu;
+                for (std::size_t j = k + 1; j < n; ++j)
+                    rM[i * n + j] -= d * u[j];
+            }
+        };
+        apply_right(h);
+        apply_right(q);
+    }
+    std::vector<Cplx> t(n * n);
+    std::vector<Cplx> z(n * n);
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < n; ++j) {
+            t[i * n + j] = i > j + 1 ? 0.0 : h[i * n + j];
+            z[i * n + j] = q[i * n + j];
+        }
+    double norm = 0.0;
+    for (const Cplx& x : t)
+        norm = std::max(norm, de_abs1(x));
+    if (norm == 0.0) {
+        for (std::size_t i = 0; i < n; ++i)
+            rVectors[i * n + i] = 1.0;
+        return true;
+    }
+
+    // Shifted QR on the complex Hessenberg matrix, deflating from the bottom.
+    std::vector<double> cs(n);
+    std::vector<Cplx> sn(n);
+    std::size_t hi = n - 1;
+    int iterations = 0;
+    while (hi > 0) {
+        std::size_t lo = hi;
+        while (lo > 0) {
+            double scale = de_abs1(t[(lo - 1) * n + lo - 1]) + de_abs1(t[lo * n + lo]);
+            if (scale == 0.0)
+                scale = norm;
+            if (de_abs1(t[lo * n + lo - 1]) <= kDenseEps * scale) {
+                t[lo * n + lo - 1] = 0.0;
+                break;
+            }
+            --lo;
+        }
+        if (lo == hi) {
+            --hi;
+            iterations = 0;
+            continue;
+        }
+        if (++iterations > 300)
+            return false;
+        // Wilkinson's shift, an exceptional one every tenth step.
+        Cplx shift;
+        if (iterations % 10 == 0) {
+            shift = t[hi * n + hi] + std::abs(t[hi * n + hi - 1]);
+        } else {
+            const Cplx a = t[(hi - 1) * n + hi - 1], b = t[(hi - 1) * n + hi];
+            const Cplx c = t[hi * n + hi - 1], d = t[hi * n + hi];
+            const Cplx half = 0.5 * (a - d);
+            const Cplx root = std::sqrt(half * half + b * c);
+            const Cplx plus = half + root, minus = half - root;
+            const Cplx big = std::abs(plus) >= std::abs(minus) ? plus : minus;
+            shift = big == Cplx{} ? d : d - b * c / big;
+        }
+        for (std::size_t i = lo; i <= hi; ++i)
+            t[i * n + i] -= shift;
+        for (std::size_t k = lo; k < hi; ++k) {
+            const Cplx a = t[k * n + k], b = t[(k + 1) * n + k];
+            const double r = std::hypot(std::abs(a), std::abs(b));
+            if (r == 0.0) {
+                cs[k] = 1.0;
+                sn[k] = 0.0;
+                continue;
+            }
+            // [c, conj(s); -s, c] with a real c: rotate b away.
+            const double aa = std::abs(a);
+            const Cplx phase = aa == 0.0 ? Cplx{1.0, 0.0} : a / aa;
+            cs[k] = aa / r;
+            sn[k] = b * std::conj(phase) / r;
+            for (std::size_t j = k; j < n; ++j) {
+                const Cplx x = t[k * n + j], y = t[(k + 1) * n + j];
+                t[k * n + j] = cs[k] * x + std::conj(sn[k]) * y;
+                t[(k + 1) * n + j] = -sn[k] * x + cs[k] * y;
+            }
+            t[(k + 1) * n + k] = 0.0;
+        }
+        for (std::size_t k = lo; k < hi; ++k) {
+            const std::size_t last = std::min(k + 1, hi);
+            for (std::size_t i = 0; i <= last; ++i) {
+                const Cplx x = t[i * n + k], y = t[i * n + k + 1];
+                t[i * n + k] = cs[k] * x + sn[k] * y;
+                t[i * n + k + 1] = -std::conj(sn[k]) * x + cs[k] * y;
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                const Cplx x = z[i * n + k], y = z[i * n + k + 1];
+                z[i * n + k] = cs[k] * x + sn[k] * y;
+                z[i * n + k + 1] = -std::conj(sn[k]) * x + cs[k] * y;
+            }
+        }
+        for (std::size_t i = lo; i <= hi; ++i)
+            t[i * n + i] += shift;
+    }
+
+    // Back-substitution on the triangular factor, then back to A's basis.
+    std::vector<Cplx> x(n);
+    for (std::size_t k = 0; k < n; ++k) {
+        const Cplx lambda = t[k * n + k];
+        rValues[k] = lambda;
+        std::fill(x.begin(), x.end(), Cplx{});
+        x[k] = 1.0;
+        for (std::size_t i = k; i-- > 0;) {
+            Cplx s = -t[i * n + k];
+            for (std::size_t j = i + 1; j < k; ++j)
+                s -= t[i * n + j] * x[j];
+            Cplx d = t[i * n + i] - lambda;
+            if (de_abs1(d) < kDenseEps * norm)
+                d = kDenseEps * norm;
+            x[i] = s / d;
+        }
+        double length = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            Cplx s{};
+            for (std::size_t j = 0; j <= k; ++j)
+                s += z[i * n + j] * x[j];
+            rVectors[i * n + k] = s;
+            length += std::norm(s);
+        }
+        length = std::sqrt(length);
+        if (length > 0.0)
+            for (std::size_t i = 0; i < n; ++i)
+                rVectors[i * n + k] /= length;
+    }
+    return true;
+}
+
+bool complex_solve(std::vector<Cplx> A, std::size_t N, std::vector<Cplx>& rB) {
+    for (std::size_t k = 0; k < N; ++k) {
+        std::size_t pivot = k;
+        for (std::size_t i = k + 1; i < N; ++i)
+            if (std::abs(A[i * N + k]) > std::abs(A[pivot * N + k]))
+                pivot = i;
+        if (!(std::abs(A[pivot * N + k]) > 0.0))
+            return false;
+        if (pivot != k) {
+            for (std::size_t j = 0; j < N; ++j)
+                std::swap(A[k * N + j], A[pivot * N + j]);
+            std::swap(rB[k], rB[pivot]);
+        }
+        for (std::size_t i = k + 1; i < N; ++i) {
+            const Cplx f = A[i * N + k] / A[k * N + k];
+            for (std::size_t j = k; j < N; ++j)
+                A[i * N + j] -= f * A[k * N + j];
+            rB[i] -= f * rB[k];
+        }
+    }
+    for (std::size_t k = N; k-- > 0;) {
+        for (std::size_t j = k + 1; j < N; ++j)
+            rB[k] -= A[k * N + j] * rB[j];
+        rB[k] /= A[k * N + k];
+    }
+    return true;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/dense_eigen.cpp =====
 // ===== begin src/cpp/src/detail/dense_lp.cpp =====
 #include <algorithm>
 #include <cmath>
@@ -134606,6 +136277,243 @@ PatchNetwork patch_network_fit(const std::vector<PatchVec>& rPts,
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/patch_network.cpp =====
+// ===== begin src/cpp/src/detail/patch_recovery.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+/// A column of the fit whose remainder falls below this fraction of its own
+/// length is dependent on those before it.
+constexpr double kPatchRankTolerance = 1e-7;
+
+/// The remainder a patch must leave to be fitted before its last ring: a
+/// nearly dependent column is still exact for a quadratic, but multiplies
+/// whatever the field holds beyond one by the inverse of this.
+constexpr double kPatchPosedTolerance = 0.1;
+
+/// The buffers of one patch, reused across the points of a thread.
+struct PatchScratch {
+    std::vector<std::int64_t> mNodes;
+    std::vector<std::int64_t> mNext;
+    std::vector<double> mA;
+    std::vector<double> mB;
+};
+
+/// The monomials of a point in the patch's scaled frame: `1`, the coordinates,
+/// then (`Quadratic`) the products `x_i x_j`, `i <= j`.
+std::size_t patch_monomials(const double* pX, int Dim, bool Quadratic, double* pOut) {
+    std::size_t k = 0;
+    pOut[k++] = 1.0;
+    for (int i = 0; i < Dim; ++i)
+        pOut[k++] = pX[i];
+    if (Quadratic)
+        for (int i = 0; i < Dim; ++i)
+            for (int j = i; j < Dim; ++j)
+                pOut[k++] = pX[i] * pX[j];
+    return k;
+}
+
+/// Least squares by Householder QR: `rA` is `Rows x Cols`, `rB` `Rows x Rhs`;
+/// the solution is left in the first `Cols` rows of `rB`. False when a column's
+/// remainder is no more than @p Tolerance of its length.
+bool patch_least_squares(std::vector<double>& rA, std::vector<double>& rB, std::size_t Rows,
+                         std::size_t Cols, std::size_t Rhs, double Tolerance) {
+    if (Rows < Cols)
+        return false;
+    for (std::size_t k = 0; k < Cols; ++k) {
+        double whole = 0.0, below = 0.0;
+        for (std::size_t i = 0; i < Rows; ++i) {
+            const double v = rA[i * Cols + k] * rA[i * Cols + k];
+            whole += v;
+            if (i >= k)
+                below += v;
+        }
+        if (!(std::sqrt(below) > Tolerance * std::sqrt(whole)))
+            return false;
+        const double akk = rA[k * Cols + k];
+        const double alpha = akk > 0.0 ? -std::sqrt(below) : std::sqrt(below);
+        // v = x - alpha e_k, |v|^2 = 2 (below - alpha akk).
+        const double half = below - alpha * akk;
+        rA[k * Cols + k] = akk - alpha;
+        const auto reflect = [&](std::vector<double>& rM, std::size_t Width, std::size_t Col) {
+            double d = 0.0;
+            for (std::size_t i = k; i < Rows; ++i)
+                d += rA[i * Cols + k] * rM[i * Width + Col];
+            d /= half;
+            for (std::size_t i = k; i < Rows; ++i)
+                rM[i * Width + Col] -= d * rA[i * Cols + k];
+        };
+        for (std::size_t j = k + 1; j < Cols; ++j)
+            reflect(rA, Cols, j);
+        for (std::size_t j = 0; j < Rhs; ++j)
+            reflect(rB, Rhs, j);
+        rA[k * Cols + k] = alpha;
+    }
+    for (std::size_t j = 0; j < Rhs; ++j)
+        for (std::size_t k = Cols; k-- > 0;) {
+            double s = rB[k * Rhs + j];
+            for (std::size_t c = k + 1; c < Cols; ++c)
+                s -= rA[k * Cols + c] * rB[c * Rhs + j];
+            rB[k * Rhs + j] = s / rA[k * Cols + k];
+        }
+    return true;
+}
+
+}  // namespace
+
+PatchRecovery recover_patches(const Mesh& rMesh, const NDArray& rField, bool WithHessian) {
+    const std::size_t n = rMesh.NumPoints();
+    const std::size_t nc = data_num_components(rField);
+    PatchRecovery out;
+    out.mComponents = nc;
+    out.mDim = std::max(0, mesh_cell_dimension(rMesh));
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    out.mGradient.assign(n * nc * 3, nan);
+    if (WithHessian)
+        out.mHessian.assign(n * nc * 9, nan);
+    if (n == 0 || out.mDim == 0) {
+        out.mNumFailed = static_cast<std::int64_t>(n);
+        return out;
+    }
+    const int dim = out.mDim;
+    const NDArray& points = rMesh.Points();
+    const std::size_t pdim = rMesh.PointDim();
+    std::vector<Vec3> xyz(n);
+    for (std::size_t i = 0; i < n; ++i)
+        xyz[i] = read_point(points, pdim, static_cast<std::int64_t>(i));
+    const DoubleView field_view(rField);
+    const double* field = field_view.Data();
+    const NodeAdjacency adj = build_node_adjacency(rMesh, n, NodeAdjacencyKind::Clique);
+
+    // 0: quadratic, 1: linear, 2: none.
+    std::vector<std::uint8_t> state(n, 0);
+    parallel_for(
+        n,
+        [&](std::size_t v) {
+            static thread_local PatchScratch s;
+            s.mNodes.assign(1, static_cast<std::int64_t>(v));
+            const auto grow = [&]() {
+                s.mNext = s.mNodes;
+                for (const std::int64_t u : s.mNodes) {
+                    const auto at = static_cast<std::size_t>(u);
+                    s.mNext.insert(s.mNext.end(), adj.mAdj.begin() + adj.mXadj[at],
+                                   adj.mAdj.begin() + adj.mXadj[at + 1]);
+                }
+                std::sort(s.mNext.begin(), s.mNext.end());
+                s.mNext.erase(std::unique(s.mNext.begin(), s.mNext.end()), s.mNext.end());
+                const bool grown = s.mNext.size() > s.mNodes.size();
+                s.mNodes.swap(s.mNext);
+                return grown;
+            };
+
+            std::array<Vec3, 3> frame = {Vec3{1.0, 0.0, 0.0}, Vec3{0.0, 1.0, 0.0},
+                                         Vec3{0.0, 0.0, 1.0}};
+            double h = 0.0;
+            // The fit over the patch as it stands.
+            const auto fit = [&](bool Quadratic, double Tolerance) {
+                const std::size_t rows = s.mNodes.size();
+                h = 0.0;
+                for (const std::int64_t u : s.mNodes)
+                    h = std::max(h,
+                                 vec3_norm_sq(vec3_sub(xyz[static_cast<std::size_t>(u)], xyz[v])));
+                h = std::sqrt(h);
+                if (!(h > 0.0))
+                    return false;
+                if (dim < 3) {
+                    // The patch's least-squares line or plane: the leading
+                    // eigenvectors of its scatter about its mean.
+                    Vec3 mean{0.0, 0.0, 0.0};
+                    for (const std::int64_t u : s.mNodes)
+                        mean = vec3_add(mean, vec3_sub(xyz[static_cast<std::size_t>(u)], xyz[v]));
+                    mean = vec3_scale(mean, 1.0 / static_cast<double>(rows));
+                    double m[9] = {0.0};
+                    for (const std::int64_t u : s.mNodes) {
+                        const Vec3 e = vec3_scale(
+                            vec3_sub(vec3_sub(xyz[static_cast<std::size_t>(u)], xyz[v]), mean),
+                            1.0 / h);
+                        for (std::size_t i = 0; i < 3; ++i)
+                            for (std::size_t j = 0; j < 3; ++j)
+                                m[i * 3 + j] += e[i] * e[j];
+                    }
+                    double w[3], vec[9];
+                    lsq_sym3_eigen(m, w, vec);
+                    for (std::size_t k = 0; k < 3; ++k)
+                        frame[k] = {vec[(2 - k) * 3], vec[(2 - k) * 3 + 1], vec[(2 - k) * 3 + 2]};
+                }
+                const auto d = static_cast<std::size_t>(dim);
+                const std::size_t cols = Quadratic ? (d + 1) * (d + 2) / 2 : d + 1;
+                s.mA.resize(rows * cols);
+                s.mB.resize(rows * nc);
+                for (std::size_t r = 0; r < rows; ++r) {
+                    const auto u = static_cast<std::size_t>(s.mNodes[r]);
+                    const Vec3 e = vec3_sub(xyz[u], xyz[v]);
+                    double x[3];
+                    for (std::size_t k = 0; k < d; ++k)
+                        x[k] = vec3_dot(e, frame[k]) / h;
+                    patch_monomials(x, dim, Quadratic, s.mA.data() + r * cols);
+                    for (std::size_t c = 0; c < nc; ++c)
+                        s.mB[r * nc + c] = field[u * nc + c] - field[v * nc + c];
+                }
+                return patch_least_squares(s.mA, s.mB, rows, cols, nc, Tolerance);
+            };
+
+            bool quadratic = false;
+            for (int ring = 0; ring < kPatchMaxRings && !quadratic; ++ring) {
+                if (!grow())
+                    break;
+                quadratic = fit(true, kPatchPosedTolerance);
+            }
+            if (!quadratic)
+                quadratic = fit(true, kPatchRankTolerance);
+            if (!quadratic && !fit(false, kPatchRankTolerance)) {
+                state[v] = 2;
+                return;
+            }
+            state[v] = quadratic ? 0 : 1;
+            const auto d = static_cast<std::size_t>(dim);
+            for (std::size_t c = 0; c < nc; ++c) {
+                double* g = out.mGradient.data() + (v * nc + c) * 3;
+                g[0] = g[1] = g[2] = 0.0;
+                for (std::size_t k = 0; k < d; ++k)
+                    for (std::size_t i = 0; i < 3; ++i)
+                        g[i] += s.mB[(1 + k) * nc + c] / h * frame[k][i];
+                if (!WithHessian)
+                    continue;
+                double* hess = out.mHessian.data() + (v * nc + c) * 9;
+                std::fill(hess, hess + 9, 0.0);
+                if (!quadratic)
+                    continue;
+                std::size_t at = 1 + d;
+                for (std::size_t a = 0; a < d; ++a)
+                    for (std::size_t b = a; b < d; ++b, ++at) {
+                        // x_a x_b differentiates to 1 off the diagonal, 2 on it.
+                        const double q = s.mB[at * nc + c] / (h * h);
+                        for (std::size_t i = 0; i < 3; ++i)
+                            for (std::size_t j = 0; j < 3; ++j)
+                                hess[i * 3 + j] +=
+                                    q * (frame[a][i] * frame[b][j] + frame[b][i] * frame[a][j]);
+                    }
+            }
+        },
+        256);
+    for (const std::uint8_t f : state) {
+        out.mNumLinear += f == 1 ? 1 : 0;
+        out.mNumFailed += f == 2 ? 1 : 0;
+    }
+    return out;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/patch_recovery.cpp =====
 // ===== begin src/cpp/src/detail/planar_skin.cpp =====
 #include <algorithm>
 #include <cmath>
@@ -144632,10 +146540,7 @@ void sps_nd_order(const SparseCsr& rA, std::vector<std::size_t>& rPerm,
         const std::uint32_t vtag = next_vis();
         bfs.clear();
         std::vector<std::size_t> nbrs;
-        for (std::size_t start_u : rComp) {
-            if (vis_tag[start_u] == vtag)
-                continue;
-            const std::size_t s = vis_tag[seed] != vtag ? seed : start_u;
+        const auto order_from = [&](std::size_t s) {
             const std::size_t comp_beg = bfs.size();
             vis_tag[s] = vtag;
             bfs.push_back(s);
@@ -144657,7 +146562,15 @@ void sps_nd_order(const SparseCsr& rA, std::vector<std::size_t>& rPerm,
             }
             for (std::size_t idx = bfs.size(); idx-- > comp_beg;)
                 rPerm.push_back(bfs[idx]);
-        }
+        };
+        for (std::size_t start_u : rComp)
+            if (vis_tag[start_u] != vtag)
+                order_from(vis_tag[seed] != vtag ? seed : start_u);
+        // The first start gave its turn to the seed: a node of its own
+        // component that nothing else reached is still to come.
+        for (std::size_t start_u : rComp)
+            if (vis_tag[start_u] != vtag)
+                order_from(start_u);
     };
 
     const auto recurse = [&](auto&& rSelf, std::vector<std::size_t> rNodes, int Depth) -> void {
@@ -295590,58 +297503,6 @@ std::array<detail::Vec3, 4> cons_oriented_tet(const detail::Vec3 v[4]) {
     return {v[0], v[1], v[2], v[3]};
 }
 
-// Sutherland-Hodgman clip of a (planar or non-planar-but-convex) vertex ring
-// against the half-space {p : dot(p - planePoint, planeNormal) <= 0}, i.e.
-// "inside" is the non-positive side. Every newly interpolated (on-plane)
-// vertex is additionally appended to *pNewPts when it is not null -- the
-// mechanism the 3D tetra-tetra clip uses to collect the chord bounding its
-// new capping face. Works unmodified for the 2D triangle-triangle clip too
-// (called with pNewPts == nullptr there, since a planar 2D clip needs no
-// capping step).
-//
-// The ring `pPoly[0, n)` is clipped into `rOut` (cleared first, never aliasing
-// the input), so a caller reuses its buffers across clips.
-void cons_clip_ring(const detail::Vec3* pPoly, std::size_t n, const detail::Vec3& rPlanePoint,
-                    const detail::Vec3& rPlaneNormal, std::vector<detail::Vec3>& rOut,
-                    std::vector<detail::Vec3>* pNewPts, double EpsSide = 0.0) {
-    rOut.clear();
-    if (n == 0)
-        return;
-    const detail::Vec3* rPoly = pPoly;
-    std::vector<detail::Vec3>& out = rOut;
-    auto s = [&](const detail::Vec3& p) {
-        return detail::vec3_dot(detail::vec3_sub(p, rPlanePoint), rPlaneNormal);
-    };
-    // A vertex within EpsSide of the plane is ON it, and on-plane counts as
-    // inside. The 3D clip's capping step classifies with the same tolerance;
-    // a vertex that is on the plane up to rounding (a coordinate like 1/3)
-    // but clipped here as outside left a sliver with no cap over it.
-    for (std::size_t i = 0; i < n; ++i) {
-        const detail::Vec3& cur = rPoly[i];
-        const detail::Vec3& prev = rPoly[(i + n - 1) % n];
-        const double s_cur = s(cur);
-        const double s_prev = s(prev);
-        const bool cur_in = s_cur <= EpsSide;
-        const bool prev_in = s_prev <= EpsSide;
-        if (cur_in != prev_in) {
-            // The inside end of the crossing edge: when it lies on the plane
-            // it IS the crossing point (interpolating would overshoot it).
-            const detail::Vec3& in_end = cur_in ? cur : prev;
-            const double s_in = cur_in ? s_cur : s_prev;
-            const detail::Vec3 ip =
-                std::abs(s_in) <= EpsSide
-                    ? in_end
-                    : detail::vec3_add(prev, detail::vec3_scale(detail::vec3_sub(cur, prev),
-                                                                s_prev / (s_prev - s_cur)));
-            out.push_back(ip);
-            if (pNewPts != nullptr)
-                pNewPts->push_back(ip);
-        }
-        if (cur_in)
-            out.push_back(cur);
-    }
-}
-
 // Exact overlap area of two triangles, in the xy-plane (z ignored) -- the
 // same planar assumption interpolate.cpp's Barycentric triangle path already
 // documents. Both inputs are first made CCW so the source triangle's three
@@ -295668,7 +297529,7 @@ double cons_clip_triangle_triangle_area(const detail::Vec3 tgtIn[3], const detai
         // Left of a->b (CCW inside) written as a plane test: s <= 0 iff
         // cross_z(b - a, p - a) >= 0.
         const detail::Vec3 normal{b[1] - a[1], a[0] - b[0], 0.0};
-        cons_clip_ring(poly.data(), poly.size(), a, normal, clipped, nullptr);
+        detail::clip_ring(poly.data(), poly.size(), a, normal, clipped, nullptr);
         poly.swap(clipped);
     }
     if (poly.size() < 3)
@@ -295818,7 +297679,7 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
         chord.clear();
         for (const auto& t : tris) {
             new_pts.clear();
-            cons_clip_ring(t.data(), 3, p0, normal, ring, &new_pts, eps_side);
+            detail::clip_ring(t.data(), 3, p0, normal, ring, &new_pts, eps_side);
             for (const detail::Vec3& p : new_pts)
                 chord.push_back(p);
             for (std::size_t i = 1; i + 1 < ring.size(); ++i)
@@ -298179,51 +300040,6 @@ namespace {
 
 using detail::Vec3;
 
-bool cp_in_ref_cell(const detail::ReferenceElementInfo& rInfo, const std::array<double, 3>& rXi,
-                    double Eps = 1e-6) {
-    const double u = rXi[0], v = rXi[1], w = rXi[2];
-    if (u < -Eps || u > 1.0 + Eps)
-        return false;
-    if (rInfo.mDim >= 2 && (v < -Eps || v > 1.0 + Eps))
-        return false;
-    if (rInfo.mDim >= 3 && (w < -Eps || w > 1.0 + Eps))
-        return false;
-    if (rInfo.mShape == lagrange::Shape::Triangle || rInfo.mShape == lagrange::Shape::Wedge) {
-        if (u + v > 1.0 + Eps)
-            return false;
-    } else if (rInfo.mShape == lagrange::Shape::Tetra) {
-        if (u + v + w > 1.0 + Eps)
-            return false;
-    }
-    return true;
-}
-
-std::vector<std::array<double, 3>> cp_seeds(const detail::ReferenceElementInfo& rInfo, int N) {
-    std::vector<std::array<double, 3>> out;
-    const int n = std::max(N, 2);
-    auto coord = [n](int i) { return (static_cast<double>(i) + 0.5) / static_cast<double>(n); };
-    if (rInfo.mDim == 1) {
-        for (int i = 0; i < n; ++i)
-            out.push_back({coord(i), 0.0, 0.0});
-    } else if (rInfo.mDim == 2) {
-        for (int i = 0; i < n; ++i)
-            for (int j = 0; j < n; ++j) {
-                const std::array<double, 3> xi{coord(i), coord(j), 0.0};
-                if (cp_in_ref_cell(rInfo, xi, 0.0))
-                    out.push_back(xi);
-            }
-    } else {
-        for (int i = 0; i < n; ++i)
-            for (int j = 0; j < n; ++j)
-                for (int k = 0; k < n; ++k) {
-                    const std::array<double, 3> xi{coord(i), coord(j), coord(k)};
-                    if (cp_in_ref_cell(rInfo, xi, 0.0))
-                        out.push_back(xi);
-                }
-    }
-    return out;
-}
-
 struct CpCandidate {
     Vec3 mPos;
     double mValue = 0.0;
@@ -298270,7 +300086,7 @@ CriticalPointsResult critical_points(const Mesh& rMesh, const CriticalPointsOpti
         const int n_sub = rOptions.mSeedSubdivisions > 0
                               ? static_cast<int>(rOptions.mSeedSubdivisions)
                               : std::max(info.mOrder + 1, 2);
-        const auto seeds = cp_seeds(info, n_sub);
+        const auto seeds = detail::reference_seeds(info, n_sub);
         const std::int64_t base = bases[b];
 
         std::vector<std::vector<CpCandidate>> per_cell(nc);
@@ -298360,11 +300176,11 @@ CriticalPointsResult critical_points(const Mesh& rMesh, const CriticalPointsOpti
                     const double scale = step_norm > 0.5 ? (0.5 / step_norm) : 1.0;
                     for (int i = 0; i < dim; ++i)
                         xi[static_cast<std::size_t>(i)] += scale * rhs[static_cast<std::size_t>(i)];
-                    if (!cp_in_ref_cell(info, xi, 0.25))
+                    if (!detail::reference_contains(info, xi, 0.25))
                         break;
                 }
 
-                if (!converged || !cp_in_ref_cell(info, xi, 1e-5))
+                if (!converged || !detail::reference_contains(info, xi, 1e-5))
                     continue;
 
                 // Evaluate physical position & classify by reference Hessian eigenvalues
@@ -303180,6 +304996,718 @@ Mesh data_to_sets(const Mesh& rMesh, DataLocation Location, const std::string& r
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/data_manage.cpp =====
+// ===== begin src/cpp/src/operations/dec_operators.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <stdexcept>
+#include <utility>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus {
+
+namespace {
+
+using detail::SparseTriplet;
+using detail::Vec3;
+
+/// One cell with a measure: its nodes, its P1 gradients and that measure.
+struct DecCell {
+    std::array<std::int64_t, 4> mNodes{-1, -1, -1, -1};
+    std::array<Vec3, 4> mGrad{};
+    std::array<double, 3> mCot{};
+    double mMeasure = 0.0;
+    std::size_t mIndex = 0;  ///< Among the triangles (tetrahedra), in input order.
+};
+
+/// The mesh as a simplicial complex.
+struct DecComplex {
+    int mDim = 0;
+    std::vector<Vec3> mPoints;
+    std::vector<std::array<std::int64_t, 4>> mAll;  ///< Every cell, kept or not.
+    std::vector<DecCell> mCells;
+    std::vector<std::array<std::int64_t, 2>> mEdges;
+    std::vector<std::array<std::int64_t, 3>> mFaces;
+
+    std::size_t Edge(std::int64_t A, std::int64_t B) const {
+        const std::array<std::int64_t, 2> key{std::min(A, B), std::max(A, B)};
+        return static_cast<std::size_t>(std::lower_bound(mEdges.begin(), mEdges.end(), key) -
+                                        mEdges.begin());
+    }
+
+    std::size_t Face(std::array<std::int64_t, 3> Key) const {
+        std::sort(Key.begin(), Key.end());
+        return static_cast<std::size_t>(std::lower_bound(mFaces.begin(), mFaces.end(), Key) -
+                                        mFaces.begin());
+    }
+};
+
+template <class T>
+void dec_sort_unique(std::vector<T>& rValues) {
+    std::sort(rValues.begin(), rValues.end());
+    rValues.erase(std::unique(rValues.begin(), rValues.end()), rValues.end());
+}
+
+DecComplex dec_complex(const Mesh& rMesh, const std::string& rOp) {
+    DecComplex out;
+    if (detail::mesh_is_pure_tetra(rMesh)) {
+        out.mDim = 3;
+        const detail::TetFem fem = detail::build_tet_fem(rMesh, rOp);
+        out.mPoints = fem.mPoints;
+        for (const detail::TetFemCell& t : fem.mCells) {
+            DecCell cell;
+            cell.mNodes = t.mNodes;
+            cell.mGrad = t.mGrad;
+            cell.mMeasure = t.mVolume;
+            cell.mIndex = static_cast<std::size_t>(t.mIndex);
+            out.mCells.push_back(cell);
+        }
+    } else {
+        out.mDim = 2;
+        const detail::SurfaceFem fem = detail::build_surface_fem(rMesh, rOp);
+        out.mPoints = fem.mPoints;
+        for (const detail::SurfaceFemTriangle& t : fem.mTriangles) {
+            DecCell cell;
+            const Vec3 p[3] = {out.mPoints[static_cast<std::size_t>(t.mNodes[0])],
+                               out.mPoints[static_cast<std::size_t>(t.mNodes[1])],
+                               out.mPoints[static_cast<std::size_t>(t.mNodes[2])]};
+            const Vec3 normal = detail::vec3_scale(
+                detail::vec3_cross(detail::vec3_sub(p[1], p[0]), detail::vec3_sub(p[2], p[0])),
+                1.0 / (t.mDoubleArea * t.mDoubleArea));
+            for (std::size_t i = 0; i < 3; ++i) {
+                cell.mNodes[i] = t.mNodes[i];
+                cell.mGrad[i] =
+                    detail::vec3_cross(normal, detail::vec3_sub(p[(i + 2) % 3], p[(i + 1) % 3]));
+            }
+            cell.mCot = t.mCot;
+            cell.mMeasure = 0.5 * t.mDoubleArea;
+            cell.mIndex = static_cast<std::size_t>(t.mIndex);
+            out.mCells.push_back(cell);
+        }
+    }
+    const std::size_t k = static_cast<std::size_t>(out.mDim) + 1;
+    const CellType type = out.mDim == 3 ? CellType::Tetra : CellType::Triangle;
+    for (const auto cb : rMesh.CellRange()) {
+        if (cb.IsRagged() || cb.NumCells() == 0 || cell_type_from_name(cb.Type()) != type)
+            continue;
+        const detail::Int64View conn(cb.Conn());
+        for (std::size_t c = 0; c < cb.NumCells(); ++c) {
+            std::array<std::int64_t, 4> nodes{-1, -1, -1, -1};
+            for (std::size_t i = 0; i < k; ++i)
+                nodes[i] = conn[c * k + i];
+            out.mAll.push_back(nodes);
+        }
+    }
+    for (const auto& nodes : out.mAll) {
+        for (std::size_t a = 0; a < k; ++a)
+            for (std::size_t b = a + 1; b < k; ++b)
+                out.mEdges.push_back({std::min(nodes[a], nodes[b]), std::max(nodes[a], nodes[b])});
+        if (out.mDim == 2) {
+            out.mFaces.push_back({nodes[0], nodes[1], nodes[2]});
+            continue;
+        }
+        for (std::size_t skip = 0; skip < 4; ++skip) {
+            std::array<std::int64_t, 3> face{};
+            for (std::size_t i = 0, at = 0; i < 4; ++i)
+                if (i != skip)
+                    face[at++] = nodes[i];
+            std::sort(face.begin(), face.end());
+            out.mFaces.push_back(face);
+        }
+    }
+    dec_sort_unique(out.mEdges);
+    if (out.mDim == 3)
+        dec_sort_unique(out.mFaces);
+    return out;
+}
+
+std::vector<SparseTriplet> dec_d0(const DecComplex& rComplex) {
+    std::vector<SparseTriplet> out;
+    for (std::size_t e = 0; e < rComplex.mEdges.size(); ++e) {
+        out.push_back({e, static_cast<std::size_t>(rComplex.mEdges[e][0]), -1.0});
+        out.push_back({e, static_cast<std::size_t>(rComplex.mEdges[e][1]), 1.0});
+    }
+    return out;
+}
+
+std::vector<SparseTriplet> dec_d1(const DecComplex& rComplex) {
+    std::vector<SparseTriplet> out;
+    for (std::size_t f = 0; f < rComplex.mFaces.size(); ++f) {
+        const auto& face = rComplex.mFaces[f];
+        for (std::size_t i = 0; i < 3; ++i) {
+            const std::int64_t a = face[i], b = face[(i + 1) % 3];
+            out.push_back({f, rComplex.Edge(a, b), a < b ? 1.0 : -1.0});
+        }
+    }
+    return out;
+}
+
+std::vector<SparseTriplet> dec_d2(const DecComplex& rComplex) {
+    std::vector<SparseTriplet> out;
+    if (rComplex.mDim != 3)
+        return out;
+    for (std::size_t t = 0; t < rComplex.mAll.size(); ++t)
+        for (std::size_t skip = 0; skip < 4; ++skip) {
+            std::array<std::int64_t, 3> face{};
+            for (std::size_t i = 0, at = 0; i < 4; ++i)
+                if (i != skip)
+                    face[at++] = rComplex.mAll[t][i];
+            // The parity of the sort, times the alternating sign of the boundary.
+            double sign = skip % 2 == 0 ? 1.0 : -1.0;
+            for (std::size_t a = 0; a < 3; ++a)
+                for (std::size_t b = a + 1; b < 3; ++b)
+                    if (face[a] > face[b])
+                        sign = -sign;
+            out.push_back({t, rComplex.Face(face), sign});
+        }
+    return out;
+}
+
+/// The stars of one kind, by the degree of the form.
+struct DecStars {
+    std::vector<double> mStar[4];
+};
+
+/// The barycentric stars: each cell shared out through its centroids.
+DecStars dec_barycentric(const DecComplex& rComplex) {
+    DecStars out;
+    const std::size_t d = static_cast<std::size_t>(rComplex.mDim);
+    out.mStar[0].assign(rComplex.mPoints.size(), 0.0);
+    out.mStar[1].assign(rComplex.mEdges.size(), 0.0);
+    out.mStar[2].assign(rComplex.mFaces.size(), 0.0);
+    if (d == 3)
+        out.mStar[3].assign(rComplex.mAll.size(), 0.0);
+    const auto point = [&](std::int64_t Id) {
+        return rComplex.mPoints[static_cast<std::size_t>(Id)];
+    };
+    for (const DecCell& cell : rComplex.mCells) {
+        Vec3 centre{0.0, 0.0, 0.0};
+        for (std::size_t i = 0; i <= d; ++i) {
+            out.mStar[0][static_cast<std::size_t>(cell.mNodes[i])] +=
+                cell.mMeasure / static_cast<double>(d + 1);
+            centre = detail::vec3_add(centre, point(cell.mNodes[i]));
+        }
+        centre = detail::vec3_scale(centre, 1.0 / static_cast<double>(d + 1));
+        out.mStar[d][cell.mIndex] = 1.0 / cell.mMeasure;
+        for (std::size_t a = 0; a <= d; ++a)
+            for (std::size_t b = a + 1; b <= d; ++b) {
+                const Vec3 pa = point(cell.mNodes[a]), pb = point(cell.mNodes[b]);
+                const Vec3 mid = detail::vec3_scale(detail::vec3_add(pa, pb), 0.5);
+                const double length = detail::vec3_norm(detail::vec3_sub(pb, pa));
+                double dual = 0.0;
+                if (d == 2) {
+                    dual = detail::vec3_norm(detail::vec3_sub(centre, mid));
+                } else {
+                    // Two triangles, one on each side towards the faces at the edge.
+                    for (std::size_t c = 0; c < 4; ++c) {
+                        if (c == a || c == b)
+                            continue;
+                        const Vec3 face = detail::vec3_scale(
+                            detail::vec3_add(detail::vec3_add(pa, pb), point(cell.mNodes[c])),
+                            1.0 / 3.0);
+                        dual +=
+                            0.5 * detail::vec3_norm(detail::vec3_cross(
+                                      detail::vec3_sub(face, mid), detail::vec3_sub(centre, mid)));
+                    }
+                }
+                out.mStar[1][rComplex.Edge(cell.mNodes[a], cell.mNodes[b])] += dual / length;
+            }
+        if (d == 2)
+            continue;
+        for (std::size_t skip = 0; skip < 4; ++skip) {
+            std::array<std::int64_t, 3> face{};
+            for (std::size_t i = 0, at = 0; i < 4; ++i)
+                if (i != skip)
+                    face[at++] = cell.mNodes[i];
+            const Vec3 p0 = point(face[0]), p1 = point(face[1]), p2 = point(face[2]);
+            const Vec3 middle =
+                detail::vec3_scale(detail::vec3_add(detail::vec3_add(p0, p1), p2), 1.0 / 3.0);
+            const double area = 0.5 * detail::vec3_norm(detail::vec3_cross(
+                                          detail::vec3_sub(p1, p0), detail::vec3_sub(p2, p0)));
+            out.mStar[2][rComplex.Face(face)] +=
+                detail::vec3_norm(detail::vec3_sub(centre, middle)) / area;
+        }
+    }
+    return out;
+}
+
+/// The circumcentric stars, signed: each cell is cut into the right-angled
+/// pieces point - edge middle - face circumcentre - cell circumcentre.
+DecStars dec_circumcentric(const DecComplex& rComplex, const DecStars& rBarycentric) {
+    DecStars out;
+    const std::size_t d = static_cast<std::size_t>(rComplex.mDim);
+    out.mStar[0].assign(rComplex.mPoints.size(), 0.0);
+    out.mStar[1].assign(rComplex.mEdges.size(), 0.0);
+    out.mStar[2].assign(rComplex.mFaces.size(), 0.0);
+    out.mStar[d] = rBarycentric.mStar[d];
+    const auto point = [&](std::int64_t Id) {
+        return rComplex.mPoints[static_cast<std::size_t>(Id)];
+    };
+    // From the middle of `(A, B)`, the height of the circumcentre of the
+    // triangle towards its corner `C`: half the edge times the cotangent at C.
+    const auto rise = [](const Vec3& rA, const Vec3& rB, const Vec3& rC) {
+        const Vec3 u = detail::vec3_sub(rA, rC), v = detail::vec3_sub(rB, rC);
+        const double length = detail::vec3_norm(detail::vec3_sub(rB, rA));
+        return 0.5 * length * detail::vec3_dot(u, v) / detail::vec3_norm(detail::vec3_cross(u, v));
+    };
+    for (const DecCell& cell : rComplex.mCells) {
+        for (std::size_t c = 0; c < 3 && d == 2; ++c) {
+            const std::int64_t a = cell.mNodes[(c + 1) % 3], b = cell.mNodes[(c + 2) % 3];
+            const double length = detail::vec3_norm(detail::vec3_sub(point(b), point(a)));
+            const double h = 0.5 * length * cell.mCot[c];
+            out.mStar[1][rComplex.Edge(a, b)] += 0.5 * cell.mCot[c];
+            for (const std::int64_t v : {a, b})
+                out.mStar[0][static_cast<std::size_t>(v)] += 0.25 * length * h;
+        }
+        if (d == 2)
+            continue;
+        // The circumcentre, from the three bisecting planes of corner 0.
+        const Vec3 p0 = point(cell.mNodes[0]);
+        const Vec3 e1 = detail::vec3_sub(point(cell.mNodes[1]), p0);
+        const Vec3 e2 = detail::vec3_sub(point(cell.mNodes[2]), p0);
+        const Vec3 e3 = detail::vec3_sub(point(cell.mNodes[3]), p0);
+        const Vec3 sum = detail::vec3_add(
+            detail::vec3_add(
+                detail::vec3_scale(detail::vec3_cross(e2, e3), detail::vec3_dot(e1, e1)),
+                detail::vec3_scale(detail::vec3_cross(e3, e1), detail::vec3_dot(e2, e2))),
+            detail::vec3_scale(detail::vec3_cross(e1, e2), detail::vec3_dot(e3, e3)));
+        const Vec3 centre =
+            detail::vec3_add(p0, detail::vec3_scale(sum, 0.5 / detail::triple_product(e1, e2, e3)));
+        for (std::size_t skip = 0; skip < 4; ++skip) {
+            std::array<std::int64_t, 3> face{};
+            for (std::size_t i = 0, at = 0; i < 4; ++i)
+                if (i != skip)
+                    face[at++] = cell.mNodes[i];
+            // The gradient of the opposite corner points into the cell.
+            const Vec3 inward = detail::vec3_normalize(cell.mGrad[skip]);
+            const double height =
+                detail::vec3_dot(detail::vec3_sub(centre, point(face[0])), inward);
+            const Vec3 p[3] = {point(face[0]), point(face[1]), point(face[2])};
+            const double area =
+                0.5 * detail::vec3_norm(detail::vec3_cross(detail::vec3_sub(p[1], p[0]),
+                                                           detail::vec3_sub(p[2], p[0])));
+            out.mStar[2][rComplex.Face(face)] += height / area;
+            for (std::size_t c = 0; c < 3; ++c) {
+                const std::size_t a = (c + 1) % 3, b = (c + 2) % 3;
+                const double length = detail::vec3_norm(detail::vec3_sub(p[b], p[a]));
+                const double dual = 0.5 * rise(p[a], p[b], p[c]) * height;
+                out.mStar[1][rComplex.Edge(face[a], face[b])] += dual / length;
+                for (const std::int64_t v : {face[a], face[b]})
+                    out.mStar[0][static_cast<std::size_t>(v)] += dual * length / 6.0;
+            }
+        }
+    }
+    return out;
+}
+
+/// What `mPositive` raises a star entry to, as a share of the barycentric one. A
+/// right angle's weight is exactly zero and an obtuse one's negative: the whole
+/// barycentric value there would add a third to the energy of a structured
+/// grid, while this keeps it to 1e-3 and the solves well conditioned.
+constexpr double kDecStarFloor = 1e-3;
+
+DecStars dec_stars(const DecComplex& rComplex, DecStar Kind, bool Positive,
+                   std::int64_t& rNumClamped) {
+    const DecStars centroid = dec_barycentric(rComplex);
+    DecStars out = centroid;
+    if (Kind == DecStar::Circumcentric) {
+        out = dec_circumcentric(rComplex, centroid);
+    } else if (Kind == DecStar::Cotan) {
+        std::fill(out.mStar[1].begin(), out.mStar[1].end(), 0.0);
+        for (const DecCell& cell : rComplex.mCells) {
+            if (rComplex.mDim == 2) {
+                for (std::size_t c = 0; c < 3; ++c)
+                    out.mStar[1][rComplex.Edge(cell.mNodes[(c + 1) % 3],
+                                               cell.mNodes[(c + 2) % 3])] += 0.5 * cell.mCot[c];
+                continue;
+            }
+            for (std::size_t a = 0; a < 4; ++a)
+                for (std::size_t b = a + 1; b < 4; ++b)
+                    out.mStar[1][rComplex.Edge(cell.mNodes[a], cell.mNodes[b])] -=
+                        cell.mMeasure * detail::vec3_dot(cell.mGrad[a], cell.mGrad[b]);
+        }
+    }
+    rNumClamped = 0;
+    if (Positive)
+        for (std::size_t degree = 0; degree < 4; ++degree)
+            for (std::size_t i = 0; i < out.mStar[degree].size(); ++i) {
+                double& v = out.mStar[degree][i];
+                const double floor = kDecStarFloor * centroid.mStar[degree][i];
+                if (!(v >= floor) && floor > 0.0) {
+                    v = floor;
+                    ++rNumClamped;
+                }
+            }
+    return out;
+}
+
+/// Solves the semi-definite `rA x = b` with the unknowns of @p rPinned at zero
+/// (their rows are dropped): directly, or by conjugate gradients when the
+/// factor would not fit. One step of refinement takes off the rounding.
+std::vector<double> dec_solve_pinned(std::size_t N, const std::vector<SparseTriplet>& rTriplets,
+                                     const std::vector<bool>& rPinned, std::vector<double> B,
+                                     double Tolerance) {
+    std::vector<SparseTriplet> kept;
+    for (const SparseTriplet& t : rTriplets)
+        if (!rPinned[t.mRow] && !rPinned[t.mCol])
+            kept.push_back(t);
+    for (std::size_t i = 0; i < N; ++i)
+        if (rPinned[i]) {
+            kept.push_back({i, i, 1.0});
+            B[i] = 0.0;
+        }
+    const detail::SparseCsr a = detail::csr_from_triplets(N, N, std::move(kept));
+    std::vector<double> x(N, 0.0);
+    detail::CsrLdlt factor;
+    if (!factor.Factor(a)) {
+        detail::csr_ic0_pcg(a, B.data(), x.data(), Tolerance, 20 * N + 100);
+        return x;
+    }
+    factor.Solve(B.data(), x.data());
+    std::vector<double> r(N), dx(N);
+    detail::csr_multiply(a, x.data(), r.data());
+    for (std::size_t i = 0; i < N; ++i)
+        r[i] = B[i] - r[i];
+    factor.Solve(r.data(), dx.data());
+    for (std::size_t i = 0; i < N; ++i)
+        x[i] += dx[i];
+    return x;
+}
+
+/// The faces to pin so that `d1 *1^-1 d1^T` of a triangle mesh is regular: one
+/// per piece without boundary whose triangles can be wound consistently.
+std::vector<bool> dec_face_pins(const DecComplex& rComplex) {
+    const std::size_t nf = rComplex.mFaces.size();
+    std::vector<std::vector<std::pair<std::size_t, double>>> at_edge(rComplex.mEdges.size());
+    for (const SparseTriplet& t : dec_d1(rComplex))
+        at_edge[t.mCol].emplace_back(t.mRow, t.mValue);
+    std::vector<std::array<std::size_t, 3>> edges(nf);
+    for (std::size_t f = 0; f < nf; ++f)
+        for (std::size_t i = 0; i < 3; ++i)
+            edges[f][i] = rComplex.Edge(rComplex.mFaces[f][i], rComplex.mFaces[f][(i + 1) % 3]);
+    std::vector<bool> pinned(nf, false);
+    std::vector<double> sign(nf, 0.0);
+    for (std::size_t seed = 0; seed < nf; ++seed) {
+        if (sign[seed] != 0.0)
+            continue;
+        std::vector<std::size_t> piece{seed};
+        sign[seed] = 1.0;
+        for (std::size_t i = 0; i < piece.size(); ++i)
+            for (const std::size_t e : edges[piece[i]]) {
+                double own = 0.0;
+                for (const auto& [f, s] : at_edge[e])
+                    if (f == piece[i])
+                        own = s;
+                for (const auto& [f, s] : at_edge[e])
+                    if (sign[f] == 0.0) {
+                        sign[f] = -sign[piece[i]] * own * s;
+                        piece.push_back(f);
+                    }
+            }
+        // The signs are a null vector exactly when no edge is left with a sum.
+        bool closed = true;
+        for (const std::size_t f : piece)
+            for (const std::size_t e : edges[f]) {
+                double total = 0.0;
+                for (const auto& [g, s] : at_edge[e])
+                    total += sign[g] * s;
+                closed = closed && total == 0.0;
+            }
+        if (closed)
+            pinned[seed] = true;
+    }
+    return pinned;
+}
+
+}  // namespace
+
+DecStar dec_star_from_name(const std::string& rName) {
+    if (rName == "cotan" || rName == "cotangent" || rName.empty())
+        return DecStar::Cotan;
+    if (rName == "circumcentric")
+        return DecStar::Circumcentric;
+    if (rName == "barycentric")
+        return DecStar::Barycentric;
+    throw std::invalid_argument("meshio++: dec_operators: unknown star '" + rName +
+                                "' (expected 'cotan', 'circumcentric' or 'barycentric')");
+}
+
+DecOperatorsResult dec_operators(const Mesh& rMesh, const DecOperatorsOptions& rOptions) {
+    const DecComplex complex = dec_complex(rMesh, "dec_operators");
+    DecOperatorsResult out;
+    out.mDim = complex.mDim;
+    out.mNumPoints = static_cast<std::int64_t>(complex.mPoints.size());
+    out.mNumDegenerate = static_cast<std::int64_t>(complex.mAll.size() - complex.mCells.size());
+    for (const auto& e : complex.mEdges)
+        out.mEdges.insert(out.mEdges.end(), e.begin(), e.end());
+    for (const auto& f : complex.mFaces)
+        out.mFaces.insert(out.mFaces.end(), f.begin(), f.end());
+    const std::size_t ne = complex.mEdges.size(), nf = complex.mFaces.size();
+    out.mD0 = detail::operator_from_triplets(ne, complex.mPoints.size(), dec_d0(complex), 0);
+    out.mD1 = detail::operator_from_triplets(nf, ne, dec_d1(complex), 0);
+    out.mD2 = detail::operator_from_triplets(complex.mDim == 3 ? complex.mAll.size() : 0, nf,
+                                             dec_d2(complex), 0);
+    DecStars stars = dec_stars(complex, rOptions.mStar, rOptions.mPositive, out.mNumClamped);
+    out.mStar0 = std::move(stars.mStar[0]);
+    out.mStar1 = std::move(stars.mStar[1]);
+    out.mStar2 = std::move(stars.mStar[2]);
+    out.mStar3 = std::move(stars.mStar[3]);
+    return out;
+}
+
+HelmholtzHodgeResult helmholtz_hodge(const Mesh& rMesh, const HelmholtzHodgeOptions& rOptions) {
+    const std::string prefix = "meshio++: helmholtz_hodge: ";
+    const std::string& name = rOptions.mArray;
+    if (name.empty())
+        throw std::invalid_argument(prefix + "an array name is required");
+    const DataLocation location = rOptions.mLocation;
+    const bool found = location == DataLocation::Point  ? rMesh.HasPointData(name)
+                       : location == DataLocation::Cell ? rMesh.HasCellData(name)
+                                                        : rMesh.HasFieldData(name);
+    if (!found)
+        throw std::invalid_argument(prefix + data_unknown_key_message(rMesh, location, name));
+    if (!(rOptions.mTolerance > 0.0))
+        throw std::invalid_argument(prefix + "the tolerance must be positive");
+    const DecComplex complex = dec_complex(rMesh, "helmholtz_hodge");
+    const std::size_t np = complex.mPoints.size(), ne = complex.mEdges.size();
+    const std::size_t nf = complex.mFaces.size();
+    const std::size_t d = static_cast<std::size_t>(complex.mDim);
+    if (!rOptions.mOverwrite) {
+        const auto refuse = [&](const char* pSuffix, const char* pWhere) {
+            throw std::invalid_argument(prefix + "'" + name + pSuffix + "' already exists in " +
+                                        pWhere + " (pass overwrite=true to replace it)");
+        };
+        for (const char* suffix : {kHodgeExactSuffix, kHodgeCoexactSuffix, kHodgeHarmonicSuffix}) {
+            if (rMesh.HasCellData(name + suffix))
+                refuse(suffix, "cell_data");
+            if (rMesh.HasFieldData(name + suffix))
+                refuse(suffix, "field_data");
+        }
+        for (const char* suffix : {kHodgePotentialSuffix, kHodgeDivergenceSuffix})
+            if (rMesh.HasPointData(name + suffix))
+                refuse(suffix, "point_data");
+        if (rMesh.HasCellData(name + kHodgeCurlSuffix))
+            refuse(kHodgeCurlSuffix, "cell_data");
+        if (d == 2 && rMesh.HasCellData(name + kHodgeStreamSuffix))
+            refuse(kHodgeStreamSuffix, "cell_data");
+    }
+
+    // --- the field as a 1-form ----------------------------------------------
+    const CellType type = d == 3 ? CellType::Tetra : CellType::Triangle;
+    std::vector<double> omega(ne, 0.0);
+    const auto wrong_shape = [&] {
+        throw std::invalid_argument(prefix + "'" + name + "' must have 2 or 3 components");
+    };
+    if (location == DataLocation::Field) {
+        const NDArray& values = rMesh.FieldData(name);
+        if (values.Size() != ne)
+            throw std::invalid_argument(prefix + "the edge form '" + name + "' has " +
+                                        std::to_string(values.Size()) + " values, the mesh " +
+                                        std::to_string(ne) + " edges");
+        const detail::DoubleView view(values);
+        std::copy(view.Data(), view.Data() + ne, omega.begin());
+    } else {
+        std::vector<Vec3> at_edge(ne, Vec3{0.0, 0.0, 0.0});
+        if (location == DataLocation::Point) {
+            const NDArray& values = rMesh.PointData(name);
+            const std::size_t nc = data_num_components(values);
+            if ((nc != 2 && nc != 3) || values.Size() != np * nc)
+                wrong_shape();
+            const detail::DoubleView view(values);
+            for (std::size_t e = 0; e < ne; ++e)
+                for (const std::int64_t v : complex.mEdges[e])
+                    for (std::size_t c = 0; c < nc; ++c)
+                        at_edge[e][c] += 0.5 * view[static_cast<std::size_t>(v) * nc + c];
+        } else {
+            std::vector<Vec3> cell_values;
+            for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+                const auto cb = rMesh.Cells(b);
+                if (cb.IsRagged() || cb.NumCells() == 0 || cell_type_from_name(cb.Type()) != type)
+                    continue;
+                const NDArray& values = rMesh.CellData(name, b);
+                const std::size_t nc = data_num_components(values);
+                if ((nc != 2 && nc != 3) || values.Size() != cb.NumCells() * nc)
+                    wrong_shape();
+                const detail::DoubleView view(values);
+                for (std::size_t c = 0; c < cb.NumCells(); ++c)
+                    cell_values.push_back(
+                        {view[c * nc], view[c * nc + 1], nc == 3 ? view[c * nc + 2] : 0.0});
+            }
+            std::vector<double> weight(ne, 0.0);
+            for (const DecCell& cell : complex.mCells)
+                for (std::size_t a = 0; a <= d; ++a)
+                    for (std::size_t b = a + 1; b <= d; ++b) {
+                        const std::size_t e = complex.Edge(cell.mNodes[a], cell.mNodes[b]);
+                        weight[e] += cell.mMeasure;
+                        at_edge[e] = detail::vec3_add(
+                            at_edge[e],
+                            detail::vec3_scale(cell_values[cell.mIndex], cell.mMeasure));
+                    }
+            for (std::size_t e = 0; e < ne; ++e)
+                if (weight[e] > 0.0)
+                    at_edge[e] = detail::vec3_scale(at_edge[e], 1.0 / weight[e]);
+        }
+        for (std::size_t e = 0; e < ne; ++e)
+            omega[e] = detail::vec3_dot(
+                at_edge[e],
+                detail::vec3_sub(complex.mPoints[static_cast<std::size_t>(complex.mEdges[e][1])],
+                                 complex.mPoints[static_cast<std::size_t>(complex.mEdges[e][0])]));
+    }
+    if (!std::all_of(omega.begin(), omega.end(), [](double v) { return std::isfinite(v); }))
+        throw std::invalid_argument(prefix + "'" + name + "' has a value that is not finite");
+
+    HelmholtzHodgeResult result;
+    result.mNumEdges = static_cast<std::int64_t>(ne);
+    const DecStars stars = dec_stars(complex, rOptions.mStar, true, result.mNumClamped);
+    std::vector<double> star = stars.mStar[1];
+    // An edge of degenerate cells alone has no dual; it takes a neutral weight.
+    double top = 0.0;
+    for (const double v : star)
+        top = std::max(top, v);
+    for (double& v : star)
+        if (!(v > 0.0))
+            v = top;
+
+    // --- the exact part: d0^T * d0 alpha = d0^T * omega --------------------
+    std::vector<SparseTriplet> laplacian;
+    std::vector<double> flux(np, 0.0);
+    detail::UnionFind<std::int64_t> pieces(np);
+    for (std::size_t e = 0; e < ne; ++e) {
+        const std::size_t a = static_cast<std::size_t>(complex.mEdges[e][0]);
+        const std::size_t b = static_cast<std::size_t>(complex.mEdges[e][1]);
+        laplacian.push_back({a, a, star[e]});
+        laplacian.push_back({b, b, star[e]});
+        laplacian.push_back({a, b, -star[e]});
+        laplacian.push_back({b, a, -star[e]});
+        flux[a] -= star[e] * omega[e];
+        flux[b] += star[e] * omega[e];
+        pieces.Unite(complex.mEdges[e][0], complex.mEdges[e][1]);
+    }
+    std::vector<bool> pinned(np, false);
+    for (std::size_t i = 0; i < np; ++i)
+        pinned[i] = pieces.Find(static_cast<std::int64_t>(i)) == static_cast<std::int64_t>(i);
+    const std::vector<double> alpha =
+        dec_solve_pinned(np, laplacian, pinned, flux, rOptions.mTolerance);
+    std::vector<double> exact(ne), rest(ne);
+    for (std::size_t e = 0; e < ne; ++e) {
+        exact[e] = alpha[static_cast<std::size_t>(complex.mEdges[e][1])] -
+                   alpha[static_cast<std::size_t>(complex.mEdges[e][0])];
+        rest[e] = omega[e] - exact[e];
+    }
+
+    // --- the coexact part: d1 *^-1 d1^T beta = d1 omega ---------------------
+    const std::vector<SparseTriplet> d1 = dec_d1(complex);
+    std::vector<std::vector<std::pair<std::size_t, double>>> at_edge(ne);
+    std::vector<double> circulation(nf, 0.0);
+    for (const SparseTriplet& t : d1) {
+        at_edge[t.mCol].emplace_back(t.mRow, t.mValue);
+        circulation[t.mRow] += t.mValue * rest[t.mCol];
+    }
+    std::vector<SparseTriplet> dual;
+    for (std::size_t e = 0; e < ne; ++e)
+        for (const auto& [f, s] : at_edge[e])
+            for (const auto& [g, t] : at_edge[e])
+                dual.push_back({f, g, s * t / star[e]});
+    std::vector<double> beta(nf, 0.0);
+    if (d == 2) {
+        beta = dec_solve_pinned(nf, dual, dec_face_pins(complex), circulation, rOptions.mTolerance);
+    } else {
+        // The closed surfaces of faces make this singular but consistent, which
+        // conjugate gradients take as it is.
+        const detail::SparseCsr a = detail::csr_from_triplets(nf, nf, std::move(dual));
+        detail::csr_pcg(a, circulation.data(), beta.data(), rOptions.mTolerance, 20 * nf + 100);
+    }
+    std::vector<double> coexact(ne, 0.0), harmonic(ne);
+    for (std::size_t e = 0; e < ne; ++e) {
+        for (const auto& [f, s] : at_edge[e])
+            coexact[e] += s * beta[f];
+        coexact[e] /= star[e];
+        harmonic[e] = rest[e] - coexact[e];
+        result.mEnergy += star[e] * omega[e] * omega[e];
+        result.mEnergyExact += star[e] * exact[e] * exact[e];
+        result.mEnergyCoexact += star[e] * coexact[e] * coexact[e];
+        result.mEnergyHarmonic += star[e] * harmonic[e] * harmonic[e];
+    }
+
+    // --- back to the mesh ----------------------------------------------------
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    result.mMesh = detail::clone_mesh(rMesh);
+    const std::size_t ncells = complex.mAll.size();
+    std::vector<double> vectors[3], curl(ncells * 3, nan);
+    const std::vector<double>* parts[3] = {&exact, &coexact, &harmonic};
+    for (auto& v : vectors)
+        v.assign(ncells * 3, nan);
+    for (const DecCell& cell : complex.mCells) {
+        Vec3 sums[3] = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+        Vec3 turn{0.0, 0.0, 0.0};
+        const double share = 1.0 / static_cast<double>(d + 1);
+        for (std::size_t a = 0; a <= d; ++a)
+            for (std::size_t b = a + 1; b <= d; ++b) {
+                const bool forward = cell.mNodes[a] < cell.mNodes[b];
+                const Vec3& lo = cell.mGrad[forward ? a : b];
+                const Vec3& hi = cell.mGrad[forward ? b : a];
+                const std::size_t e = complex.Edge(cell.mNodes[a], cell.mNodes[b]);
+                // The Whitney form `l_lo grad l_hi - l_hi grad l_lo` at the centroid.
+                const Vec3 form = detail::vec3_scale(detail::vec3_sub(hi, lo), share);
+                for (std::size_t p = 0; p < 3; ++p)
+                    sums[p] = detail::vec3_add(sums[p], detail::vec3_scale(form, (*parts[p])[e]));
+                turn = detail::vec3_add(
+                    turn, detail::vec3_scale(detail::vec3_cross(lo, hi), 2.0 * omega[e]));
+            }
+        for (std::size_t c = 0; c < 3; ++c) {
+            for (std::size_t p = 0; p < 3; ++p)
+                vectors[p][cell.mIndex * 3 + c] = sums[p][c];
+            curl[cell.mIndex * 3 + c] = turn[c];
+        }
+    }
+    const auto store_cells = [&](const std::string& rName, const std::vector<double>& rValues,
+                                 std::size_t Nc) {
+        std::vector<NDArray> blocks;
+        std::size_t at = 0;
+        for (const auto cb : rMesh.CellRange()) {
+            const std::size_t n = cb.NumCells();
+            NDArray block(DType::Float64,
+                          Nc == 1 ? std::vector<std::size_t>{n} : std::vector<std::size_t>{n, Nc});
+            double* p = block.As<double>();
+            if (!cb.IsRagged() && n > 0 && cell_type_from_name(cb.Type()) == type) {
+                std::copy(rValues.data() + at * Nc, rValues.data() + (at + n) * Nc, p);
+                at += n;
+            } else {
+                std::fill(p, p + n * Nc, nan);
+            }
+            blocks.push_back(std::move(block));
+        }
+        result.mMesh.AddCellData(rName, std::move(blocks));
+    };
+    const auto one = [](const std::vector<double>& rValues) {
+        NDArray a(DType::Float64, {rValues.size()});
+        std::copy(rValues.begin(), rValues.end(), a.As<double>());
+        return a;
+    };
+    const char* suffixes[3] = {kHodgeExactSuffix, kHodgeCoexactSuffix, kHodgeHarmonicSuffix};
+    for (std::size_t p = 0; p < 3; ++p) {
+        store_cells(name + suffixes[p], vectors[p], 3);
+        result.mMesh.AddFieldData(name + suffixes[p], one(*parts[p]));
+    }
+    store_cells(name + kHodgeCurlSuffix, curl, 3);
+    if (d == 2)
+        store_cells(name + kHodgeStreamSuffix, beta, 1);
+    std::vector<double> divergence(np, nan);
+    for (std::size_t i = 0; i < np; ++i)
+        if (stars.mStar[0][i] > 0.0)
+            divergence[i] = -flux[i] / stars.mStar[0][i];
+    result.mMesh.AddPointData(name + kHodgePotentialSuffix, one(alpha));
+    result.mMesh.AddPointData(name + kHodgeDivergenceSuffix, one(divergence));
+    return result;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/dec_operators.cpp =====
 // ===== begin src/cpp/src/operations/decimate.cpp =====
 #include <algorithm>
 #include <array>
@@ -307778,13 +310306,231 @@ bool err_greater(const ErrEntry& rA, const ErrEntry& rB) {
     return rA.mGlobal < rB.mGlobal;
 }
 
+/// The averaging-recovery indicator of every cell, into @p pGlobal.
+///
+/// The recovery operator IS the same averaging round trip as composing the
+/// public operations (gradient -> cell_to_point -> point_to_cell), driven
+/// through their core-private array-level helpers (roadmap 5.27), so the mesh
+/// is not cloned per stage and each cell's measure is computed once.
+void err_zz_indicator(const Mesh& rMesh, const ErrorOptions& rOptions,
+                      const std::vector<std::int64_t>& rBases, double* pGlobal) {
+    GradientOptions grad_opts;
+    grad_opts.mArrayName = rOptions.mArrayName;
+    grad_opts.mLocation = DataLocation::Cell;
+    grad_opts.mOutputName = kErrRawName;
+    grad_opts.mOverwrite = true;
+    const detail::GradientArrayResult raw = detail::gradient_array(rMesh, grad_opts);
+
+    DataAverageOptions to_point;
+    to_point.names = {kErrRawName};
+    to_point.weight = CellPointWeight::Measure;
+    to_point.overwrite = true;
+    std::vector<std::vector<double>> raw_measures;
+    const NDArray recovered_pt =
+        detail::cell_to_point_array(rMesh, raw.mBlocks, kErrRawName, to_point, &raw_measures);
+
+    DataAverageOptions to_cell;
+    to_cell.names = {kErrRawName};
+    to_cell.suffix = kErrRecSuffix;
+    to_cell.overwrite = true;
+    const std::vector<NDArray> rec_blocks =
+        detail::point_to_cell_array(rMesh, recovered_pt, kErrRawName, to_cell);
+
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const std::size_t ncells = rMesh.Cells(b).NumCells();
+        const NDArray& raw_arr = raw.mBlocks[b];
+        const double* praw = raw_arr.As<double>();
+        const double* prec = rec_blocks[b].As<double>();
+        const std::size_t comp = data_num_components(raw_arr);
+        const std::size_t base = static_cast<std::size_t>(rBases[b]);
+        const std::vector<double>* p_blk_measures =
+            b < raw_measures.size() ? &raw_measures[b] : nullptr;
+
+        parallel_for(ncells, [&](std::size_t c) {
+            bool finite_pair = true;
+            double sumsq = 0.0;
+            for (std::size_t k = 0; k < comp; ++k) {
+                const double rv = praw[c * comp + k];
+                const double gv = prec[c * comp + k];
+                if (!std::isfinite(rv) || !std::isfinite(gv)) {
+                    finite_pair = false;
+                    break;
+                }
+                const double d = gv - rv;
+                sumsq += d * d;
+            }
+            double zz = std::nan("");
+            if (finite_pair && p_blk_measures && c < p_blk_measures->size()) {
+                // Reuses the unclamped `detail::cell_measure` values computed
+                // during `cell_to_point_array`'s Measure weighting pass.
+                const double measure = std::fabs((*p_blk_measures)[c]);
+                if (std::isfinite(measure))
+                    zz = std::sqrt(measure * sumsq);
+            }
+            pGlobal[base + c] = std::isfinite(zz) ? zz : std::nan("");
+        });
+    }
+}
+
+/// The linear cell on a cell's corners, or `Custom` when it has none here.
+CellType err_corner_type(int Dim, int NumCorners) {
+    if (Dim == 1 && NumCorners == 2)
+        return CellType::Line;
+    if (Dim == 2 && NumCorners == 3)
+        return CellType::Triangle;
+    if (Dim == 2 && NumCorners == 4)
+        return CellType::Quad;
+    if (Dim == 3 && NumCorners == 4)
+        return CellType::Tetra;
+    if (Dim == 3 && NumCorners == 8)
+        return CellType::Hexahedron;
+    if (Dim == 3 && NumCorners == 6)
+        return CellType::Wedge;
+    if (Dim == 3 && NumCorners == 5)
+        return CellType::Pyramid;
+    return CellType::Custom;
+}
+
+/// The patch-recovery indicator of every cell, into @p pGlobal:
+/// `sqrt(int_K |G - grad u_h|^2)`, `G` the linear interpolant of the recovered
+/// nodal gradients and `u_h` the cell's own, both on its corners.
+void err_spr_indicator(const Mesh& rMesh, const ErrorOptions& rOptions,
+                       const std::vector<std::int64_t>& rBases, double* pGlobal) {
+    using detail::Vec3;
+    const NDArray& field = rMesh.PointData(rOptions.mArrayName);
+    const std::size_t nc = data_num_components(field);
+    const std::size_t npoints = rMesh.NumPoints();
+    if (nc == 0 || field.Size() != npoints * nc)
+        throw std::invalid_argument(std::string(kErrPrefix) + "'" + rOptions.mArrayName +
+                                    "' does not have one row per point");
+    const int mesh_dim = detail::mesh_cell_dimension(rMesh);
+    if (mesh_dim < 1)
+        throw std::invalid_argument(std::string(kErrPrefix) +
+                                    "the mesh has no cells of dimension 1 or more");
+    const detail::PatchRecovery rec = detail::recover_patches(rMesh, field, false);
+    if (rec.mNumLinear > 0)
+        log::warn(
+            "estimate_error: {} point(s) had too few neighbours for the quadratic patch "
+            "fit and took a linear one",
+            rec.mNumLinear);
+    const detail::DoubleView values(field);
+    const NDArray& points = rMesh.Points();
+    const std::size_t pdim = rMesh.PointDim();
+
+    // Ragged cells have no shape functions here: they take the cell's own
+    // Green-Gauss gradient and the mean over the nodes in place of the integral.
+    bool ragged = false;
+    for (const auto cb : rMesh.CellRange())
+        ragged = ragged || (cb.IsRagged() && cb.NumCells() > 0);
+    detail::GradientArrayResult raw;
+    if (ragged) {
+        GradientOptions grad_opts;
+        grad_opts.mArrayName = rOptions.mArrayName;
+        grad_opts.mOutputName = kErrRawName;
+        grad_opts.mOverwrite = true;
+        raw = detail::gradient_array(rMesh, grad_opts);
+    }
+
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const auto cb = rMesh.Cells(b);
+        const std::size_t ncells = cb.NumCells();
+        double* dst = pGlobal + static_cast<std::size_t>(rBases[b]);
+        std::fill(dst, dst + ncells, std::nan(""));
+        if (ncells == 0 || detail::block_dimension(cb) != mesh_dim)
+            continue;
+        if (cb.IsRagged()) {
+            const double* praw = raw.mBlocks[b].As<double>();
+            parallel_for(ncells, [&](std::size_t c) {
+                std::vector<std::int64_t> ids;
+                detail::cell_node_ids(cb, c, npoints, ids);
+                std::sort(ids.begin(), ids.end());
+                ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+                if (ids.empty())
+                    return;
+                double sum = 0.0;
+                for (const std::int64_t v : ids)
+                    for (std::size_t k = 0; k < nc * 3; ++k) {
+                        const double d = rec.mGradient[static_cast<std::size_t>(v) * nc * 3 + k] -
+                                         praw[c * nc * 3 + k];
+                        sum += d * d;
+                    }
+                const double measure = std::fabs(detail::cell_measure(points, pdim, cb, c));
+                const double eta = std::sqrt(measure * sum / static_cast<double>(ids.size()));
+                if (std::isfinite(eta))
+                    dst[c] = eta;
+            });
+            continue;
+        }
+        const int corners = detail::cell_corner_count(cell_type_from_name(cb.Type()));
+        const CellType type = err_corner_type(mesh_dim, corners);
+        if (type == CellType::Custom)
+            continue;
+        const auto nv = static_cast<std::size_t>(corners);
+        const std::size_t npc = cb.NodesPerCell();
+        const detail::Int64View conn(cb.Conn());
+        const bool simplex =
+            type == CellType::Line || type == CellType::Triangle || type == CellType::Tetra;
+        const detail::QuadratureRule rule = detail::quadrature_rule(type, simplex ? 2 : 4);
+        parallel_for(ncells, [&](std::size_t c) {
+            static thread_local std::vector<Vec3> x, grad;
+            static thread_local std::vector<std::size_t> node;
+            static thread_local std::vector<double> shape;
+            x.resize(nv);
+            node.resize(nv);
+            for (std::size_t i = 0; i < nv; ++i) {
+                const std::int64_t id = conn[c * npc + i];
+                if (id < 0 || static_cast<std::size_t>(id) >= npoints)
+                    return;
+                node[i] = static_cast<std::size_t>(id);
+                x[i] = detail::read_point(points, pdim, id);
+            }
+            double sum = 0.0;
+            for (std::size_t q = 0; q < rule.mPoints.size(); ++q) {
+                double jac = 0.0;
+                if (!detail::shape_eval_and_jacobian(type, x, rule.mPoints[q], shape, grad, jac))
+                    return;
+                double at = 0.0;
+                for (std::size_t k = 0; k < nc; ++k) {
+                    Vec3 own{0.0, 0.0, 0.0};
+                    Vec3 smooth{0.0, 0.0, 0.0};
+                    for (std::size_t i = 0; i < nv; ++i) {
+                        own = detail::vec3_add(
+                            own, detail::vec3_scale(grad[i], values[node[i] * nc + k]));
+                        const double* g = rec.mGradient.data() + (node[i] * nc + k) * 3;
+                        for (std::size_t j = 0; j < 3; ++j)
+                            smooth[j] += shape[i] * g[j];
+                    }
+                    Vec3 d = detail::vec3_sub(smooth, own);
+                    // On a curved surface the recovered gradient leaves the
+                    // cell's plane; only the tangential part is an error.
+                    if (mesh_dim == 2) {
+                        const Vec3 nrm = detail::vec3_normalize(detail::vec3_cross(
+                            detail::vec3_sub(x[1], x[0]), detail::vec3_sub(x[nv - 1], x[0])));
+                        d = detail::vec3_sub(d, detail::vec3_scale(nrm, detail::vec3_dot(d, nrm)));
+                    } else if (mesh_dim == 1) {
+                        const Vec3 t = detail::vec3_normalize(detail::vec3_sub(x[1], x[0]));
+                        d = detail::vec3_scale(t, detail::vec3_dot(d, t));
+                    }
+                    at += detail::vec3_norm_sq(d);
+                }
+                sum += rule.mWeights[q] * jac * at;
+            }
+            const double eta = std::sqrt(sum);
+            if (std::isfinite(eta))
+                dst[c] = eta;
+        });
+    }
+}
+
 }  // namespace
 
 ErrorMethod error_method_from_name(const std::string& rName) {
     if (rName == "zz" || rName.empty())
         return ErrorMethod::Zz;
+    if (rName == "spr")
+        return ErrorMethod::Spr;
     throw std::invalid_argument(std::string(kErrPrefix) + "unknown method '" + rName +
-                                "' (expected 'zz')");
+                                "' (expected 'zz' or 'spr')");
 }
 
 ErrorMarking error_marking_from_name(const std::string& rName) {
@@ -307823,7 +310569,11 @@ ErrorResult estimate_error(const Mesh& rMesh, const ErrorOptions& rOptions) {
                 "mMarkingValue must be in (0, 1] for the 'fraction'/'dorfler' marking policy");
     }
 
-    const std::string zz_name = rOptions.mOutputName.empty() ? kErrorZzName : rOptions.mOutputName;
+    if (rOptions.mMethod != ErrorMethod::Zz && rOptions.mMethod != ErrorMethod::Spr)
+        throw std::invalid_argument(std::string(kErrPrefix) + "unknown method");
+    const std::string default_name =
+        rOptions.mMethod == ErrorMethod::Spr ? kErrorSprName : kErrorZzName;
+    const std::string zz_name = rOptions.mOutputName.empty() ? default_name : rOptions.mOutputName;
     const std::string marked_name =
         rOptions.mMarkedName.empty() ? kErrorMarkedName : rOptions.mMarkedName;
     if (!rOptions.mOverwrite) {
@@ -307837,100 +310587,34 @@ ErrorResult estimate_error(const Mesh& rMesh, const ErrorOptions& rOptions) {
                                         "replace it)");
     }
 
-    // --- recovery: gradient -> cell_to_point -> point_to_cell (zero mesh clones) ---
-    // The recovery operator IS the same averaging round trip as composing the
-    // public operations, driven through their core-private array-level helpers
-    // (roadmap 5.27) so `rMesh` is cloned once (for `out`) and each cell's
-    // measure is computed once.
-    GradientOptions grad_opts;
-    grad_opts.mArrayName = rOptions.mArrayName;
-    grad_opts.mLocation = DataLocation::Cell;
-    grad_opts.mOutputName = kErrRawName;
-    grad_opts.mOverwrite = true;
-    const detail::GradientArrayResult raw = detail::gradient_array(rMesh, grad_opts);
-
     const std::size_t nblocks = rMesh.NumCellBlocks();
     Mesh out = detail::clone_mesh(rMesh);
     if (nblocks == 0)
         return ErrorResult{std::move(out), 0.0, 0, 0};
 
-    DataAverageOptions to_point;
-    to_point.names = {kErrRawName};
-    to_point.weight = CellPointWeight::Measure;
-    to_point.overwrite = true;
-    std::vector<std::vector<double>> raw_measures;
-    const NDArray recovered_pt =
-        detail::cell_to_point_array(rMesh, raw.mBlocks, kErrRawName, to_point, &raw_measures);
-
-    DataAverageOptions to_cell;
-    to_cell.names = {kErrRawName};
-    to_cell.suffix = kErrRecSuffix;
-    to_cell.overwrite = true;
-    const std::vector<NDArray> rec_blocks =
-        detail::point_to_cell_array(rMesh, recovered_pt, kErrRawName, to_cell);
-
-    // --- per-cell indicator ----------------------------------------------------
-    const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
-    const std::size_t total = static_cast<std::size_t>(detail::total_cells(bases));
-
     // A flat, block-major buffer of every cell's indicator (NaN where
     // unevaluable), used both as the per-block cell_data source and as the
     // input to the deterministic FiniteStats reduction below.
+    const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
+    const std::size_t total = static_cast<std::size_t>(detail::total_cells(bases));
     NDArray global_zz(DType::Float64, {total});
     double* p_global = global_zz.As<double>();
+    if (rOptions.mMethod == ErrorMethod::Spr)
+        err_spr_indicator(rMesh, rOptions, bases, p_global);
+    else
+        err_zz_indicator(rMesh, rOptions, bases, p_global);
 
     std::vector<NDArray> zz_blocks;
     zz_blocks.reserve(nblocks);
     std::int64_t skipped = 0;
-
     for (std::size_t b = 0; b < nblocks; ++b) {
-        const auto cb = rMesh.Cells(b);
-        const std::size_t ncells = cb.NumCells();
-        const NDArray& raw_arr = raw.mBlocks[b];
-        const NDArray& rec_arr = rec_blocks[b];
-        const double* praw = raw_arr.As<double>();
-        const double* prec = rec_arr.As<double>();
-        const std::size_t comp = data_num_components(raw_arr);
-        const std::size_t base = static_cast<std::size_t>(bases[b]);
-        const std::vector<double>* p_blk_measures =
-            b < raw_measures.size() ? &raw_measures[b] : nullptr;
-
+        const std::size_t ncells = rMesh.Cells(b).NumCells();
+        const double* src = p_global + static_cast<std::size_t>(bases[b]);
         NDArray dst(DType::Float64, {ncells});
-        double* pdst = dst.As<double>();
-        // Per-cell flags reduced serially afterwards -- data_average's "apply
-        // the policy serially" idiom, so mNumSkipped does not depend on
-        // scheduling.
-        std::vector<std::uint8_t> flag_skipped(ncells, 0);
-
-        parallel_for(ncells, [&](std::size_t c) {
-            bool finite_pair = true;
-            double sumsq = 0.0;
-            for (std::size_t k = 0; k < comp; ++k) {
-                const double rv = praw[c * comp + k];
-                const double gv = prec[c * comp + k];
-                if (!std::isfinite(rv) || !std::isfinite(gv)) {
-                    finite_pair = false;
-                    break;
-                }
-                const double d = gv - rv;
-                sumsq += d * d;
-            }
-            double zz = std::nan("");
-            if (finite_pair && p_blk_measures && c < p_blk_measures->size()) {
-                // Reuses the unclamped `detail::cell_measure` values computed
-                // during `cell_to_point_array`'s Measure weighting pass.
-                const double measure = std::fabs((*p_blk_measures)[c]);
-                if (std::isfinite(measure))
-                    zz = std::sqrt(measure * sumsq);
-            }
-            if (!std::isfinite(zz))
-                flag_skipped[c] = 1;
-            pdst[c] = zz;
-            p_global[base + c] = zz;
-        });
-
+        std::copy(src, src + ncells, dst.As<double>());
+        // Counted serially -- data_average's "apply the policy serially" idiom.
         for (std::size_t c = 0; c < ncells; ++c)
-            skipped += flag_skipped[c];
+            skipped += std::isfinite(src[c]) ? 0 : 1;
         zz_blocks.push_back(std::move(dst));
     }
 
@@ -308007,6 +310691,162 @@ ErrorResult estimate_error(const Mesh& rMesh, const ErrorOptions& rOptions) {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/error.cpp =====
+// ===== begin src/cpp/src/operations/error_metric.cpp =====
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus {
+
+namespace {
+
+constexpr const char* kEmPrefix = "meshio++: error_metric: ";
+/// The private name the unnormalised metric goes to `prepare_metric` under.
+constexpr const char* kEmWorkName = "__error_metric_work__";
+
+}  // namespace
+
+ErrorMetricResult error_metric(const Mesh& rMesh, const ErrorMetricOptions& rOptions) {
+    const std::string prefix(kEmPrefix);
+    detail::require_point_field(rMesh, rOptions.mArrayName, DataLocation::Point, kEmPrefix);
+    const NDArray& field = rMesh.PointData(rOptions.mArrayName);
+    const std::size_t n = rMesh.NumPoints();
+    if (data_num_components(field) != 1 || field.Size() != n)
+        throw std::invalid_argument(prefix + "'" + rOptions.mArrayName +
+                                    "' must have one component; write one metric per component "
+                                    "and intersect them with prepare_metric");
+    if (!(rOptions.mTargetVertices > 0.0) || !std::isfinite(rOptions.mTargetVertices))
+        throw std::invalid_argument(prefix + "target_vertices must be positive");
+    if (rOptions.mOutput.empty())
+        throw std::invalid_argument(prefix + "the output name is empty");
+    if (!rOptions.mOverwrite && rMesh.HasPointData(rOptions.mOutput))
+        throw std::invalid_argument(prefix + "'" + rOptions.mOutput +
+                                    "' already exists in point_data (pass overwrite=true to "
+                                    "replace it)");
+    if (!(rOptions.mHmin >= 0.0) || !(rOptions.mHmax >= 0.0) ||
+        (rOptions.mHmin > 0.0 && rOptions.mHmax > 0.0 && rOptions.mHmin > rOptions.mHmax))
+        throw std::invalid_argument(prefix + "need 0 <= hmin <= hmax");
+    const int dim = detail::mesh_cell_dimension(rMesh);
+    if (dim < 2)
+        throw std::invalid_argument(prefix + "the mesh has no 2-D or 3-D cells");
+
+    const std::size_t pdim = rMesh.PointDim();
+    const NDArray& points = rMesh.Points();
+    double lo[3] = {0.0, 0.0, 0.0}, hi[3] = {0.0, 0.0, 0.0};
+    for (std::size_t i = 0; i < n; ++i) {
+        const detail::Vec3 p = detail::read_point(points, pdim, static_cast<std::int64_t>(i));
+        for (std::size_t k = 0; k < 3; ++k) {
+            lo[k] = i == 0 ? p[k] : std::min(lo[k], p[k]);
+            hi[k] = i == 0 ? p[k] : std::max(hi[k], p[k]);
+        }
+    }
+    const double diagonal = detail::vec3_norm({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
+    const bool planar = dim == 2 && !(hi[2] - lo[2] > 0.0);
+    const double hmax = rOptions.mHmax > 0.0 ? rOptions.mHmax : diagonal;
+
+    ErrorMetricResult result;
+    const detail::PatchRecovery rec = detail::recover_patches(rMesh, field, true);
+
+    // |H| per point. A direction without curvature keeps a floor relative to
+    // the greatest curvature of the field, so det|H| orders the points instead
+    // of vanishing on the many where one direction is flat.
+    std::vector<double> values(n * 3, 0.0);
+    std::vector<double> vectors(n * 9, 0.0);
+    double top = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double* hess = rec.mHessian.data() + i * 9;
+        const double sym[6] = {hess[0], hess[4], hess[8], hess[1], hess[5], hess[2]};
+        if (!std::all_of(sym, sym + 6, [](double v) { return std::isfinite(v); })) {
+            ++result.mNumUnrecovered;
+            continue;
+        }
+        detail::sym3_eigen(sym, values.data() + i * 3, vectors.data() + i * 9);
+        for (std::size_t k = 0; k < 3; ++k) {
+            values[i * 3 + k] = std::abs(values[i * 3 + k]);
+            top = std::max(top, values[i * 3 + k]);
+        }
+    }
+    // The fit's rounding is a curvature too: under 1e-9 of the field over the
+    // mesh's size there is nothing to see.
+    double largest = 0.0;
+    for (std::size_t i = 0; i < n; ++i)
+        largest = std::max(largest, std::abs(detail::read_double(field, i)));
+    if (!(top * diagonal * diagonal > 1e-9 * largest))
+        throw std::invalid_argument(prefix + "the Hessian of '" + rOptions.mArrayName +
+                                    "' is zero everywhere: a linear field asks for no metric");
+    const double floor = 1e-6 * top;
+    const std::size_t width = planar ? 3 : 6;
+    NDArray work(DType::Float64, {n, width});
+    double* pw = work.As<double>();
+    for (std::size_t i = 0; i < n; ++i) {
+        double m[9] = {floor, 0.0, 0.0, 0.0, floor, 0.0, 0.0, 0.0, floor};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const double extra = std::max(0.0, values[i * 3 + k] - floor);
+            const double* vecs = vectors.data() + i * 9;
+            for (std::size_t a = 0; a < 3; ++a)
+                for (std::size_t b = 0; b < 3; ++b)
+                    m[a * 3 + b] += extra * vecs[a * 3 + k] * vecs[b * 3 + k];
+        }
+        double* out = pw + i * width;
+        out[0] = m[0];
+        out[1] = m[1];
+        out[2] = m[4];
+        if (!planar) {
+            out[3] = m[2];
+            out[4] = m[5];
+            out[5] = m[8];
+        }
+    }
+
+    // `prepare_metric` works on the geometry alone, so it gets no other data.
+    Mesh bare = detail::clone_geometry(rMesh);
+    bare.AddPointData(kEmWorkName, std::move(work));
+    PrepareMetricOptions prepare;
+    prepare.mArrays = {kEmWorkName};
+    prepare.mOutput = kEmWorkName;
+    prepare.mTargetVertices = rOptions.mTargetVertices;
+    prepare.mNorm = rOptions.mNorm;
+    prepare.mHmin = rOptions.mHmin;
+    prepare.mHmax = hmax;
+    prepare.mGradation = rOptions.mGradation;
+    const PrepareMetricResult prepared = prepare_metric(bare, prepare);
+    result.mComplexity = prepared.mComplexityAfter;
+    result.mNumGraded = prepared.mNumGraded;
+
+    NDArray metric = detail::data_owned_copy(prepared.mMesh.PointData(kEmWorkName));
+    const double* pm = metric.As<double>();
+    for (std::size_t i = 0; i < n; ++i) {
+        const double* m = pm + i * width;
+        double ratio = 1.0;
+        if (planar) {
+            const double mean = 0.5 * (m[0] + m[2]);
+            const double r = std::hypot(0.5 * (m[0] - m[2]), m[1]);
+            ratio = (mean + r) / (mean - r);
+        } else {
+            const double sym[6] = {m[0], m[2], m[5], m[1], m[4], m[3]};
+            double w[3];
+            detail::sym3_principal(sym, w);
+            // A surface's normal direction has no size of its own.
+            std::sort(w, w + 3);
+            ratio = w[2] / (dim == 2 ? w[1] : w[0]);
+        }
+        if (std::isfinite(ratio))
+            result.mMaxAnisotropy = std::max(result.mMaxAnisotropy, std::sqrt(ratio));
+    }
+    result.mMesh = detail::clone_mesh(rMesh);
+    result.mMesh.AddPointData(rOptions.mOutput, std::move(metric));
+    return result;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/error_metric.cpp =====
 // ===== begin src/cpp/src/operations/error_size.cpp =====
 #include <algorithm>
 #include <cmath>
@@ -315931,6 +318771,11 @@ GradientMethod gradient_method_from_name(const std::string& rName) {
 }
 
 namespace detail {
+
+void apply_gradient_operator(GradientOperator Op, const double* pGrad, const double* pValue,
+                             std::size_t NumComp, double* pOut) {
+    grad_apply_operator(Op, pGrad, pValue, NumComp, pOut);
+}
 
 GradientArrayResult gradient_array(const Mesh& rMesh, const GradientOptions& rOptions) {
     // --- validation, all before any work ------------------------------------
@@ -332637,6 +335482,8 @@ MeshOperatorResult mesh_operator(const Mesh& rMesh, const MeshOperatorOptions& r
 
 // Project includes
 
+// Project includes (private, not installed)
+
 namespace meshioplusplus {
 
 namespace {
@@ -332850,16 +335697,12 @@ PrepareMetricResult prepare_metric(const Mesh& rMesh, const PrepareMetricOptions
     // The dimension the measures are taken in: the metric's, or, for a 3-D
     // metric on a planar mesh (2-D points, or every z equal) with no volume
     // cell, the plane's (the metric's x-y block measures it).
-    const auto dim_of = [](const Mesh::CellView& rCb) {
-        return rCb.IsRagged() ? (rCb.IsPolyhedron() ? 3 : 2)
-                              : cell_type_dimension(cell_type_from_name(rCb.Type()));
-    };
     int deff = d;
     {
         bool has_d = false, has_2 = false;
         for (const auto cb : rMesh.CellRange()) {
-            has_d = has_d || dim_of(cb) == d;
-            has_2 = has_2 || dim_of(cb) == 2;
+            has_d = has_d || detail::block_dimension(cb) == d;
+            has_2 = has_2 || detail::block_dimension(cb) == 2;
         }
         bool planar = rMesh.PointDim() < 3;
         if (!planar && n > 0) {
@@ -332872,23 +335715,7 @@ PrepareMetricResult prepare_metric(const Mesh& rMesh, const PrepareMetricOptions
             deff = 2;
     }
     // The lumped point measures of the cells of that dimension.
-    std::vector<double> weight(n, 0.0);
-    for (const auto cb : rMesh.CellRange()) {
-        const int cd = dim_of(cb);
-        if (cd != deff)
-            continue;
-        std::vector<std::int64_t> ids;
-        for (std::size_t c = 0; c < cb.NumCells(); ++c) {
-            const double meas = detail::cell_measure(rMesh.Points(), rMesh.PointDim(), cb, c);
-            if (!std::isfinite(meas))
-                continue;
-            detail::cell_node_ids(cb, c, n, ids);
-            std::sort(ids.begin(), ids.end());
-            ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
-            for (const std::int64_t v : ids)
-                weight[static_cast<std::size_t>(v)] += meas / static_cast<double>(ids.size());
-        }
-    }
+    const std::vector<double> weight = detail::lumped_point_measures(rMesh, deff);
     const auto complexity = [&]() {
         double c = 0.0;
         for (std::size_t i = 0; i < n; ++i)
@@ -333537,6 +336364,952 @@ AdaptResult move(const Mesh& rMesh, const MoveOptions& rOptions) {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/mmg.cpp =====
+// ===== begin src/cpp/src/operations/modal_decomposition.cpp =====
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstddef>
+#include <limits>
+#include <numbers>
+#include <numeric>
+#include <stdexcept>
+#include <utility>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus {
+
+namespace {
+
+using MdComplex = std::complex<double>;
+
+/// `sum_i w_i a_i b_i` over the rows, `Nc` components each.
+double md_dot(const double* pA, const double* pB, const std::vector<double>& rWeight,
+              std::size_t Nc) {
+    double sum = 0.0;
+    for (std::size_t i = 0; i < rWeight.size(); ++i) {
+        double row = 0.0;
+        for (std::size_t c = 0; c < Nc; ++c)
+            row += pA[i * Nc + c] * pB[i * Nc + c];
+        sum += rWeight[i] * row;
+    }
+    return sum;
+}
+
+/// The steps of the field as rows of a matrix, read on demand: at most
+/// `mBudget` at once, or once and for all when the run is no longer than that.
+class MdSnapshots {
+public:
+    MdSnapshots(const SnapshotSource& rSource, const std::string& rField, DataLocation Location,
+                bool MassWeighted, int Budget, const char* pPrefix)
+        : mrSource(rSource), mrField(rField), mLocation(Location), mPrefix(pPrefix) {
+        if (rField.empty())
+            throw std::invalid_argument(mPrefix + "an array name is required");
+        if (Location == DataLocation::Field)
+            throw std::invalid_argument(mPrefix + "the location must be 'point' or 'cell'");
+        if (Budget < 2)
+            throw std::invalid_argument(mPrefix + "max_snapshots must be at least 2");
+        if (rSource.mNumSteps < 2 || !rSource.mVisit)
+            throw std::invalid_argument(mPrefix + "the sequence needs at least 2 steps");
+        if (!rSource.mTimes.empty() && rSource.mTimes.size() != rSource.mNumSteps)
+            throw std::invalid_argument(mPrefix + "the times and the steps differ in number");
+        mBudget = static_cast<std::size_t>(Budget);
+        std::vector<double> first;
+        Read(0, [&](const Mesh& rMesh) {
+            const bool found = Location == DataLocation::Point ? rMesh.HasPointData(rField)
+                                                               : rMesh.HasCellData(rField);
+            if (!found)
+                throw std::invalid_argument(mPrefix +
+                                            data_unknown_key_message(rMesh, Location, rField));
+            mReference = detail::clone_geometry(rMesh);
+            for (const auto cb : rMesh.CellRange())
+                mBlockCells.push_back(cb.NumCells());
+            mNumPoints = rMesh.NumPoints();
+            if (Location == DataLocation::Point) {
+                mRows = mNumPoints;
+                mComponents = data_num_components(rMesh.PointData(rField));
+            } else {
+                mRows = std::accumulate(mBlockCells.begin(), mBlockCells.end(), std::size_t{0});
+                for (std::size_t b = 0; b < mBlockCells.size(); ++b)
+                    if (mBlockCells[b] > 0)
+                        mComponents = data_num_components(rMesh.CellData(rField, b));
+            }
+            if (mRows == 0 || mComponents == 0)
+                throw std::invalid_argument(mPrefix + "'" + rField + "' carries no values");
+            Weigh(rMesh, MassWeighted);
+            first.resize(Length());
+            Extract(rMesh, 0, first.data());
+        });
+        if (rSource.mNumSteps <= mBudget) {
+            mKept.resize(rSource.mNumSteps * Length());
+            std::copy(first.begin(), first.end(), mKept.begin());
+            for (std::size_t j = 1; j < rSource.mNumSteps; ++j)
+                Fetch(j, mKept.data() + j * Length());
+        }
+    }
+
+    std::size_t NumSteps() const { return mrSource.mNumSteps; }
+    std::size_t Components() const { return mComponents; }
+    std::size_t Length() const { return mRows * mComponents; }
+    std::size_t Budget() const { return mBudget; }
+    std::int64_t NumReads() const { return mNumReads; }
+    const std::vector<double>& Weights() const { return mWeights; }
+    Mesh& Reference() { return mReference; }
+
+    double Time(std::size_t Step) const {
+        return mrSource.mTimes.empty() ? static_cast<double>(Step) : mrSource.mTimes[Step];
+    }
+
+    /// Steps `[Begin, End)` less @p rMean (when it is not empty), into @p rOut.
+    void Load(std::size_t Begin, std::size_t End, const std::vector<double>& rMean,
+              std::vector<double>& rOut) {
+        const std::size_t len = Length();
+        rOut.resize((End - Begin) * len);
+        for (std::size_t j = Begin; j < End; ++j) {
+            double* row = rOut.data() + (j - Begin) * len;
+            if (!mKept.empty())
+                std::copy(mKept.data() + j * len, mKept.data() + (j + 1) * len, row);
+            else
+                Fetch(j, row);
+            for (std::size_t i = 0; i < rMean.size(); ++i)
+                row[i] -= rMean[i];
+        }
+    }
+
+    /// Adds one array of `Length()` values to @p rMesh at the field's location.
+    void Store(Mesh& rMesh, const std::string& rName, const double* pValues) const {
+        const auto shape = [&](std::size_t Rows) {
+            return mComponents == 1 ? std::vector<std::size_t>{Rows}
+                                    : std::vector<std::size_t>{Rows, mComponents};
+        };
+        if (mLocation == DataLocation::Point) {
+            NDArray out(DType::Float64, shape(mRows));
+            std::copy(pValues, pValues + Length(), out.As<double>());
+            rMesh.AddPointData(rName, std::move(out));
+            return;
+        }
+        std::vector<NDArray> blocks;
+        std::size_t at = 0;
+        for (const std::size_t n : mBlockCells) {
+            NDArray out(DType::Float64, shape(n));
+            std::copy(pValues + at, pValues + at + n * mComponents, out.As<double>());
+            at += n * mComponents;
+            blocks.push_back(std::move(out));
+        }
+        rMesh.AddCellData(rName, std::move(blocks));
+    }
+
+private:
+    void Read(std::size_t Step, const std::function<void(const Mesh&)>& rUse) {
+        ++mNumReads;
+        mrSource.mVisit(Step, rUse);
+    }
+
+    void Fetch(std::size_t Step, double* pOut) {
+        Read(Step, [&](const Mesh& rMesh) { Extract(rMesh, Step, pOut); });
+    }
+
+    void Weigh(const Mesh& rMesh, bool MassWeighted) {
+        mWeights.assign(mRows, 1.0);
+        if (!MassWeighted)
+            return;
+        const int dim = detail::mesh_cell_dimension(rMesh);
+        if (mLocation == DataLocation::Point) {
+            mWeights = detail::lumped_point_measures(rMesh, dim);
+        } else {
+            std::size_t at = 0;
+            for (const auto cb : rMesh.CellRange())
+                for (std::size_t c = 0; c < cb.NumCells(); ++c, ++at) {
+                    const double m =
+                        detail::block_dimension(cb) == dim
+                            ? detail::cell_measure(rMesh.Points(), rMesh.PointDim(), cb, c)
+                            : 0.0;
+                    mWeights[at] = std::isfinite(m) ? m : 0.0;
+                }
+        }
+        if (!std::any_of(mWeights.begin(), mWeights.end(), [](double w) { return w > 0.0; }))
+            throw std::invalid_argument(mPrefix +
+                                        "the mesh has no cell with a measure to weigh by (pass "
+                                        "mass_weighted=false for the Euclidean product)");
+    }
+
+    /// Checks @p rMesh against the first step and copies its values.
+    void Extract(const Mesh& rMesh, std::size_t Step, double* pOut) const {
+        const auto fail = [&](const std::string& rWhat) {
+            throw std::invalid_argument(mPrefix + "step " + std::to_string(Step) + " " + rWhat);
+        };
+        bool same = rMesh.NumPoints() == mNumPoints && rMesh.NumCellBlocks() == mBlockCells.size();
+        for (std::size_t b = 0; same && b < mBlockCells.size(); ++b)
+            same = rMesh.Cells(b).NumCells() == mBlockCells[b];
+        if (!same)
+            fail("has a different number of points or cells from the first step");
+        if (!(mLocation == DataLocation::Point ? rMesh.HasPointData(mrField)
+                                               : rMesh.HasCellData(mrField)))
+            fail("has no array '" + mrField + "'");
+        const auto copy = [&](const NDArray& rArray, std::size_t Rows, double* pTo) {
+            if (rArray.Size() != Rows * mComponents)
+                fail("has '" + mrField + "' in another shape than the first step");
+            const detail::DoubleView view(rArray);
+            for (std::size_t i = 0; i < Rows * mComponents; ++i) {
+                if (!std::isfinite(view[i]))
+                    fail("has a value of '" + mrField + "' that is not finite");
+                pTo[i] = view[i];
+            }
+        };
+        if (mLocation == DataLocation::Point) {
+            copy(rMesh.PointData(mrField), mRows, pOut);
+            return;
+        }
+        std::size_t at = 0;
+        for (std::size_t b = 0; b < mBlockCells.size(); ++b) {
+            if (mBlockCells[b] > 0)
+                copy(rMesh.CellData(mrField, b), mBlockCells[b], pOut + at);
+            at += mBlockCells[b] * mComponents;
+        }
+    }
+
+    const SnapshotSource& mrSource;
+    const std::string& mrField;
+    DataLocation mLocation;
+    std::string mPrefix;
+    std::size_t mBudget = 0;
+    std::size_t mNumPoints = 0;
+    std::size_t mRows = 0;
+    std::size_t mComponents = 0;
+    std::vector<std::size_t> mBlockCells;
+    std::vector<double> mWeights;
+    std::vector<double> mKept;
+    Mesh mReference;
+    std::int64_t mNumReads = 0;
+};
+
+/// What finds the subspace, shared by the two operations.
+struct MdBasisOptions {
+    std::size_t mDirections = 0;
+    bool mSubtractMean = false;
+    PodMethod mMethod = PodMethod::Auto;
+    int mOversampling = 0;
+    int mPowerIterations = 0;
+    std::uint64_t mSeed = 0;
+};
+
+/// The truncated SVD of the snapshot matrix in the mass inner product:
+/// `x_j - mean = sum_k mCoefficients[j, k] mode_k`.
+struct MdBasis {
+    std::vector<double> mMean;
+    std::size_t mSize = 0;
+    std::vector<double> mModes;         ///< `mSize` rows of `Length()`, orthonormal.
+    std::vector<double> mSingular;      ///< Descending.
+    std::vector<double> mCoefficients;  ///< `M x mSize`.
+    double mTotalEnergy = 0.0;
+    PodMethod mMethod = PodMethod::Snapshots;
+};
+
+/// Modified Gram-Schmidt, twice over, on the rows of @p rQ; a row left with
+/// nothing of its own is dropped. Returns the rows kept.
+std::size_t md_orthonormalize(std::vector<double>& rQ, std::size_t Count, std::size_t Length,
+                              const std::vector<double>& rWeight, std::size_t Nc) {
+    std::size_t kept = 0;
+    for (std::size_t k = 0; k < Count; ++k) {
+        double* row = rQ.data() + kept * Length;
+        if (kept != k)
+            std::copy(rQ.data() + k * Length, rQ.data() + (k + 1) * Length, row);
+        const double before = std::sqrt(md_dot(row, row, rWeight, Nc));
+        for (int pass = 0; pass < 2; ++pass)
+            for (std::size_t i = 0; i < kept; ++i) {
+                const double* other = rQ.data() + i * Length;
+                const double r = md_dot(row, other, rWeight, Nc);
+                for (std::size_t p = 0; p < Length; ++p)
+                    row[p] -= r * other[p];
+            }
+        const double after = std::sqrt(md_dot(row, row, rWeight, Nc));
+        if (!(after > 1e-13 * before) || !(after > 0.0))
+            continue;
+        for (std::size_t p = 0; p < Length; ++p)
+            row[p] /= after;
+        ++kept;
+    }
+    rQ.resize(kept * Length);
+    return kept;
+}
+
+/// `rOut(j, k) = <x_(Begin + j), q_k>` for the loaded steps.
+void md_project(const std::vector<double>& rTile, std::size_t Steps, const std::vector<double>& rQ,
+                std::size_t Count, std::size_t Length, const std::vector<double>& rWeight,
+                std::size_t Nc, double* pOut) {
+    parallel_for(
+        Steps * Count,
+        [&](std::size_t t) {
+            const std::size_t j = t / Count, k = t % Count;
+            pOut[t] = md_dot(rTile.data() + j * Length, rQ.data() + k * Length, rWeight, Nc);
+        },
+        1);
+}
+
+/// `rows of rTo += pC(j, k) x_j`, `Steps x Count` coefficients.
+void md_accumulate(const std::vector<double>& rTile, std::size_t Steps, const double* pC,
+                   std::size_t Count, std::size_t Length, std::vector<double>& rTo) {
+    parallel_for(
+        Count,
+        [&](std::size_t k) {
+            double* to = rTo.data() + k * Length;
+            for (std::size_t j = 0; j < Steps; ++j) {
+                const double c = pC[j * Count + k];
+                const double* x = rTile.data() + j * Length;
+                for (std::size_t p = 0; p < Length; ++p)
+                    to[p] += c * x[p];
+            }
+        },
+        1);
+}
+
+MdBasis md_basis(MdSnapshots& rSnapshots, const MdBasisOptions& rOptions,
+                 const std::string& rPrefix) {
+    const std::size_t m = rSnapshots.NumSteps();
+    const std::size_t len = rSnapshots.Length();
+    const std::size_t nc = rSnapshots.Components();
+    const std::vector<double>& weight = rSnapshots.Weights();
+    const std::size_t budget = rSnapshots.Budget();
+    if (rOptions.mOversampling < 0 || rOptions.mPowerIterations < 0)
+        throw std::invalid_argument(rPrefix +
+                                    "oversampling and power_iterations must not be negative");
+
+    MdBasis basis;
+    basis.mMethod = rOptions.mMethod;
+    if (basis.mMethod == PodMethod::Auto)
+        basis.mMethod = m <= 4 * budget ? PodMethod::Snapshots : PodMethod::Randomized;
+    const std::size_t count =
+        std::min({m, len, rOptions.mDirections + static_cast<std::size_t>(rOptions.mOversampling)});
+
+    std::vector<double> tile;
+    static const std::vector<double> no_mean;
+    std::vector<double> q(count * len, 0.0);
+    if (basis.mMethod == PodMethod::Snapshots) {
+        if (rOptions.mSubtractMean) {
+            basis.mMean.assign(len, 0.0);
+            for (std::size_t a = 0; a < m; a += budget) {
+                const std::size_t b = std::min(m, a + budget);
+                rSnapshots.Load(a, b, no_mean, tile);
+                for (std::size_t j = 0; j < b - a; ++j)
+                    for (std::size_t p = 0; p < len; ++p)
+                        basis.mMean[p] += tile[j * len + p];
+            }
+            for (double& v : basis.mMean)
+                v /= static_cast<double>(m);
+        }
+        // The Gram matrix by pairs of tiles: half the budget each, or one tile
+        // for the whole run when it fits.
+        const std::size_t step = m <= budget ? m : budget / 2;
+        std::vector<double> gram(m * m, 0.0);
+        std::vector<double> other;
+        for (std::size_t a = 0; a < m; a += step) {
+            const std::size_t a_end = std::min(m, a + step);
+            rSnapshots.Load(a, a_end, basis.mMean, tile);
+            for (std::size_t b = a; b < m; b += step) {
+                const std::size_t b_end = std::min(m, b + step);
+                if (b != a)
+                    rSnapshots.Load(b, b_end, basis.mMean, other);
+                const std::vector<double>& right = b == a ? tile : other;
+                const std::size_t na = a_end - a, nb = b_end - b;
+                parallel_for(
+                    na * nb,
+                    [&](std::size_t t) {
+                        const std::size_t i = t / nb, j = t % nb;
+                        if (b == a && j < i)
+                            return;
+                        const double v =
+                            md_dot(tile.data() + i * len, right.data() + j * len, weight, nc);
+                        gram[(a + i) * m + b + j] = v;
+                        gram[(b + j) * m + a + i] = v;
+                    },
+                    1);
+            }
+        }
+        std::vector<double> eigen;
+        if (!detail::sym_eigen_ql(gram, m, eigen))
+            throw std::runtime_error(rPrefix + "the snapshot eigenproblem did not converge");
+        // Directions under the rounding of the products are noise.
+        const double top = eigen.back();
+        if (!(top > 0.0))
+            throw std::invalid_argument(rPrefix + "the field does not vary over the sequence");
+        std::size_t kept = 0;
+        while (kept < count && eigen[m - 1 - kept] > 1e-15 * top)
+            ++kept;
+        std::vector<double> combine(m * kept);
+        for (std::size_t k = 0; k < kept; ++k)
+            for (std::size_t j = 0; j < m; ++j)
+                combine[j * kept + k] = gram[j * m + (m - 1 - k)] / std::sqrt(eigen[m - 1 - k]);
+        q.assign(kept * len, 0.0);
+        for (std::size_t a = 0; a < m; a += budget) {
+            const std::size_t b = std::min(m, a + budget);
+            rSnapshots.Load(a, b, basis.mMean, tile);
+            md_accumulate(tile, b - a, combine.data() + a * kept, kept, len, q);
+        }
+        basis.mSize = kept;
+    } else {
+        // The sketch and the mean in one pass: `sum_j (x_j - mean) g_j`.
+        detail::SplitMix64 random{rOptions.mSeed};
+        std::vector<double> gaussian(m * count);
+        for (double& sample : gaussian) {
+            const double u = 1.0 - random.NextUnit();
+            const double v = random.NextUnit();
+            sample = std::sqrt(-2.0 * std::log(u)) * std::cos(2.0 * std::numbers::pi * v);
+        }
+        if (rOptions.mSubtractMean)
+            basis.mMean.assign(len, 0.0);
+        for (std::size_t a = 0; a < m; a += budget) {
+            const std::size_t b = std::min(m, a + budget);
+            rSnapshots.Load(a, b, no_mean, tile);
+            md_accumulate(tile, b - a, gaussian.data() + a * count, count, len, q);
+            if (!basis.mMean.empty())
+                for (std::size_t j = 0; j < b - a; ++j)
+                    for (std::size_t p = 0; p < len; ++p)
+                        basis.mMean[p] += tile[j * len + p] / static_cast<double>(m);
+        }
+        if (!basis.mMean.empty())
+            for (std::size_t k = 0; k < count; ++k) {
+                double total = 0.0;
+                for (std::size_t j = 0; j < m; ++j)
+                    total += gaussian[j * count + k];
+                for (std::size_t p = 0; p < len; ++p)
+                    q[k * len + p] -= total * basis.mMean[p];
+            }
+        basis.mSize = md_orthonormalize(q, count, len, weight, nc);
+        std::vector<double> coefficients;
+        for (int it = 0; it < rOptions.mPowerIterations && basis.mSize > 0; ++it) {
+            std::vector<double> next(basis.mSize * len, 0.0);
+            for (std::size_t a = 0; a < m; a += budget) {
+                const std::size_t b = std::min(m, a + budget);
+                rSnapshots.Load(a, b, basis.mMean, tile);
+                coefficients.resize((b - a) * basis.mSize);
+                md_project(tile, b - a, q, basis.mSize, len, weight, nc, coefficients.data());
+                md_accumulate(tile, b - a, coefficients.data(), basis.mSize, len, next);
+            }
+            q = std::move(next);
+            basis.mSize = md_orthonormalize(q, basis.mSize, len, weight, nc);
+        }
+    }
+    if (basis.mMethod == PodMethod::Snapshots)
+        basis.mSize = md_orthonormalize(q, basis.mSize, len, weight, nc);
+    const std::size_t r = basis.mSize;
+    if (r == 0)
+        throw std::invalid_argument(rPrefix + "the field does not vary over the sequence");
+
+    // Project every step on the subspace, and rotate it to the singular
+    // directions of the small matrix that gives.
+    std::vector<double> small(m * r);
+    for (std::size_t a = 0; a < m; a += budget) {
+        const std::size_t b = std::min(m, a + budget);
+        rSnapshots.Load(a, b, basis.mMean, tile);
+        md_project(tile, b - a, q, r, len, weight, nc, small.data() + a * r);
+        for (std::size_t j = 0; j < b - a; ++j)
+            basis.mTotalEnergy += md_dot(tile.data() + j * len, tile.data() + j * len, weight, nc);
+    }
+    std::vector<double> right;
+    detail::jacobi_svd(small, m, r, basis.mSingular, right);
+    basis.mModes.assign(r * len, 0.0);
+    md_accumulate(q, r, right.data(), r, len, basis.mModes);
+    basis.mCoefficients.resize(m * r);
+    for (std::size_t j = 0; j < m; ++j)
+        for (std::size_t k = 0; k < r; ++k)
+            basis.mCoefficients[j * r + k] = small[j * r + k] * basis.mSingular[k];
+    // The sign: each mode's largest entry (the first of equals) is positive.
+    for (std::size_t k = 0; k < r; ++k) {
+        double* mode = basis.mModes.data() + k * len;
+        std::size_t at = 0;
+        for (std::size_t p = 1; p < len; ++p)
+            if (std::abs(mode[p]) > std::abs(mode[at]) * (1.0 + 1e-9))
+                at = p;
+        if (mode[at] < 0.0) {
+            for (std::size_t p = 0; p < len; ++p)
+                mode[p] = -mode[p];
+            for (std::size_t j = 0; j < m; ++j)
+                basis.mCoefficients[j * r + k] = -basis.mCoefficients[j * r + k];
+        }
+    }
+    return basis;
+}
+
+NDArray md_array(const std::vector<double>& rValues, std::vector<std::size_t> Shape) {
+    NDArray out(DType::Float64, std::move(Shape));
+    std::copy(rValues.begin(), rValues.end(), out.As<double>());
+    return out;
+}
+
+/// One eigenpair of the reduced map: a real one, or a complex one that stands
+/// for its conjugate too.
+struct MdPair {
+    MdComplex mMu;
+    std::vector<MdComplex> mReduced;  ///< In the `r` directions of the map.
+    std::vector<MdComplex> mSpatial;  ///< In the POD modes, unit length.
+    MdComplex mAmplitude;
+    bool mConjugate = false;
+};
+
+/// The least-squares amplitudes of @p rPairs over every column of `rG`
+/// (`r x N`), the conjugates counted; with @p Gamma the l1-regularised ones.
+/// `rP` and `rRhs` are the normal equations in the order of `rSlots`.
+struct MdNormal {
+    std::size_t mSize = 0;
+    std::vector<MdComplex> mP;
+    std::vector<MdComplex> mQ;
+};
+
+MdNormal md_normal_equations(const std::vector<std::vector<MdComplex>>& rW,
+                             const std::vector<MdComplex>& rMu, const std::vector<double>& rG,
+                             std::size_t R, std::size_t N) {
+    MdNormal out;
+    const std::size_t s = rMu.size();
+    out.mSize = s;
+    out.mP.assign(s * s, {0.0, 0.0});
+    out.mQ.assign(s, {0.0, 0.0});
+    for (std::size_t i = 0; i < s; ++i) {
+        for (std::size_t k = 0; k < s; ++k) {
+            MdComplex w{0.0, 0.0}, v{0.0, 0.0}, power{1.0, 0.0};
+            for (std::size_t a = 0; a < R; ++a)
+                w += std::conj(rW[i][a]) * rW[k][a];
+            const MdComplex ratio = std::conj(rMu[i]) * rMu[k];
+            for (std::size_t j = 0; j < N; ++j, power *= ratio)
+                v += power;
+            out.mP[i * s + k] = w * v;
+        }
+        MdComplex power{1.0, 0.0};
+        for (std::size_t j = 0; j < N; ++j, power *= rMu[i])
+            for (std::size_t a = 0; a < R; ++a)
+                out.mQ[i] += std::conj(rW[i][a] * power) * rG[a * N + j];
+    }
+    return out;
+}
+
+std::vector<MdComplex> md_solve(const MdNormal& rNormal, const std::vector<std::size_t>& rActive) {
+    const std::size_t s = rNormal.mSize, k = rActive.size();
+    std::vector<MdComplex> a(k * k), b(k);
+    for (std::size_t i = 0; i < k; ++i) {
+        b[i] = rNormal.mQ[rActive[i]];
+        for (std::size_t j = 0; j < k; ++j)
+            a[i * k + j] = rNormal.mP[rActive[i] * s + rActive[j]];
+    }
+    std::vector<MdComplex> out(s, {0.0, 0.0});
+    if (k == 0)
+        return out;
+    if (!detail::complex_solve(a, k, b)) {
+        // Two modes the steps cannot tell apart: the least regularisation.
+        double trace = 0.0;
+        for (std::size_t i = 0; i < k; ++i)
+            trace += a[i * k + i].real();
+        for (std::size_t i = 0; i < k; ++i) {
+            b[i] = rNormal.mQ[rActive[i]];
+            a[i * k + i] += 1e-12 * trace;
+        }
+        detail::complex_solve(a, k, b);
+    }
+    for (std::size_t i = 0; i < k; ++i)
+        out[rActive[i]] = b[i];
+    return out;
+}
+
+/// The modes the l1-regularised fit keeps, by ADMM on
+/// `b* P b - 2 Re(q* b) + gamma sum |b_i|` (Jovanovic et al. 2014).
+std::vector<std::size_t> md_sparse_support(const MdNormal& rNormal, double Share) {
+    const std::size_t s = rNormal.mSize;
+    double q_max = 0.0, trace = 0.0;
+    for (std::size_t i = 0; i < s; ++i) {
+        q_max = std::max(q_max, std::abs(rNormal.mQ[i]));
+        trace += rNormal.mP[i * s + i].real();
+    }
+    const double gamma = 2.0 * q_max * Share;
+    const double rho = 2.0 * trace / static_cast<double>(s);
+    std::vector<MdComplex> shifted = rNormal.mP;
+    for (std::size_t i = 0; i < s; ++i)
+        shifted[i * s + i] += 0.5 * rho;
+    // The inverse once, column by column.
+    std::vector<MdComplex> inverse(s * s);
+    for (std::size_t c = 0; c < s; ++c) {
+        std::vector<MdComplex> e(s, {0.0, 0.0});
+        e[c] = 1.0;
+        detail::complex_solve(shifted, s, e);
+        for (std::size_t i = 0; i < s; ++i)
+            inverse[i * s + c] = e[i];
+    }
+    std::vector<MdComplex> z(s, {0.0, 0.0}), u(s, {0.0, 0.0});
+    for (int it = 0; it < 10000; ++it) {
+        double change = 0.0, size = 0.0;
+        std::vector<MdComplex> b(s, {0.0, 0.0});
+        for (std::size_t i = 0; i < s; ++i)
+            for (std::size_t k = 0; k < s; ++k)
+                b[i] += inverse[i * s + k] * (rNormal.mQ[k] + 0.5 * rho * (z[k] - u[k]));
+        for (std::size_t i = 0; i < s; ++i) {
+            const MdComplex v = b[i] + u[i];
+            const double length = std::abs(v);
+            const MdComplex next =
+                length > gamma / rho ? v * (1.0 - gamma / rho / length) : MdComplex{0.0, 0.0};
+            change = std::max({change, std::abs(next - z[i]), std::abs(b[i] - next)});
+            size = std::max(size, std::abs(next));
+            z[i] = next;
+            u[i] = v - next;
+        }
+        if (change <= 1e-9 * std::max(size, q_max / trace))
+            break;
+    }
+    std::vector<std::size_t> active;
+    for (std::size_t i = 0; i < s; ++i)
+        if (std::abs(z[i]) > 0.0)
+            active.push_back(i);
+    return active;
+}
+
+}  // namespace
+
+PodMethod pod_method_from_name(const std::string& rName) {
+    if (rName == "auto" || rName.empty())
+        return PodMethod::Auto;
+    if (rName == "snapshots")
+        return PodMethod::Snapshots;
+    if (rName == "randomized")
+        return PodMethod::Randomized;
+    throw std::invalid_argument("meshio++: sequence_pod: unknown method '" + rName +
+                                "' (expected 'auto', 'snapshots' or 'randomized')");
+}
+
+const char* pod_method_name(PodMethod Method) {
+    switch (Method) {
+        case PodMethod::Snapshots:
+            return "snapshots";
+        case PodMethod::Randomized:
+            return "randomized";
+        default:
+            return "auto";
+    }
+}
+
+SnapshotSource snapshot_source(const SequenceInput& rInput, const std::string& rField) {
+    SequenceInput input = rInput;
+    input.mOptions.mDataArrays = std::vector<std::string>{rField};
+    SnapshotSource source;
+    const std::vector<SequenceEntry> entries = sequence_expand(input);
+    source.mNumSteps = entries.size();
+    source.mTimes = sequence_times(input);
+    source.mVisit = [entries, input](std::size_t Index,
+                                     const std::function<void(const Mesh&)>& rUse) {
+        rUse(sequence_read_step(entries, Index, input.mFormat, input.mOptions));
+    };
+    return source;
+}
+
+SequencePodResult sequence_pod(const SnapshotSource& rSource, const SequencePodOptions& rOptions) {
+    const std::string prefix = "meshio++: sequence_pod: ";
+    if (rOptions.mNumModes < 1)
+        throw std::invalid_argument(prefix + "num_modes must be at least 1");
+    MdSnapshots snapshots(rSource, rOptions.mField, rOptions.mLocation, rOptions.mMassWeighted,
+                          rOptions.mMaxSnapshots, prefix.c_str());
+    MdBasisOptions bo;
+    bo.mDirections = static_cast<std::size_t>(rOptions.mNumModes);
+    bo.mSubtractMean = rOptions.mSubtractMean;
+    bo.mMethod = rOptions.mMethod;
+    bo.mOversampling = rOptions.mOversampling;
+    bo.mPowerIterations = rOptions.mPowerIterations;
+    bo.mSeed = rOptions.mSeed;
+    const MdBasis basis = md_basis(snapshots, bo, prefix);
+
+    const std::size_t m = snapshots.NumSteps(), len = snapshots.Length(), r = basis.mSize;
+    std::size_t k = 0;
+    while (k < std::min(r, bo.mDirections) && basis.mSingular[k] > 1e-12 * basis.mSingular[0])
+        ++k;
+    SequencePodResult result;
+    result.mNumSteps = static_cast<std::int64_t>(m);
+    result.mNumModes = static_cast<std::int64_t>(k);
+    result.mMethod = basis.mMethod;
+    result.mNumReads = snapshots.NumReads();
+    result.mTotalEnergy = basis.mTotalEnergy;
+    Mesh out = std::move(snapshots.Reference());
+    if (!basis.mMean.empty())
+        snapshots.Store(out, kPodMeanName, basis.mMean.data());
+    std::vector<double> sigma(k), energy(k), coefficients(m * k), times(m);
+    for (std::size_t i = 0; i < k; ++i) {
+        snapshots.Store(out, kPodModePrefix + std::to_string(i), basis.mModes.data() + i * len);
+        sigma[i] = basis.mSingular[i];
+        energy[i] = basis.mTotalEnergy > 0.0 ? sigma[i] * sigma[i] / basis.mTotalEnergy : 0.0;
+        result.mCapturedEnergy += energy[i];
+    }
+    for (std::size_t j = 0; j < m; ++j) {
+        times[j] = snapshots.Time(j);
+        for (std::size_t i = 0; i < k; ++i)
+            coefficients[j * k + i] = basis.mCoefficients[j * r + i];
+    }
+    out.AddFieldData(kPodSingularValuesName, md_array(sigma, {k}));
+    out.AddFieldData(kPodEnergyName, md_array(energy, {k}));
+    out.AddFieldData(kPodCoefficientsName, md_array(coefficients, {m, k}));
+    out.AddFieldData(kPodTimesName, md_array(times, {m}));
+    result.mMesh = std::move(out);
+    return result;
+}
+
+SequencePodResult sequence_pod(const SequenceInput& rInput, const SequencePodOptions& rOptions) {
+    return sequence_pod(snapshot_source(rInput, rOptions.mField), rOptions);
+}
+
+SequenceDmdResult sequence_dmd(const SnapshotSource& rSource, const SequenceDmdOptions& rOptions) {
+    const std::string prefix = "meshio++: sequence_dmd: ";
+    if (rOptions.mRank < 0 || rOptions.mMaxDirections < 1)
+        throw std::invalid_argument(prefix +
+                                    "rank must not be negative and max_directions "
+                                    "must be positive");
+    if (rOptions.mDelays < 1)
+        throw std::invalid_argument(prefix + "delays must be at least 1");
+    if (!(rOptions.mTolerance >= 0.0) || !(rOptions.mTolerance < 1.0))
+        throw std::invalid_argument(prefix + "tolerance must be in [0, 1)");
+    if (!(rOptions.mSparsity >= 0.0) || !(rOptions.mSparsity < 1.0))
+        throw std::invalid_argument(prefix + "sparsity must be in [0, 1)");
+    if (!(rOptions.mTimeStep >= 0.0) || !std::isfinite(rOptions.mTimeStep))
+        throw std::invalid_argument(prefix + "time_step must not be negative");
+    const std::size_t m = rSource.mNumSteps;
+    const std::size_t d = static_cast<std::size_t>(rOptions.mDelays);
+    if (m < d + 2)
+        throw std::invalid_argument(prefix + "a DMD of " + std::to_string(d) +
+                                    " delay(s) needs at least " + std::to_string(d + 2) +
+                                    " steps, the sequence has " + std::to_string(m));
+    double dt = rOptions.mTimeStep;
+    if (!(dt > 0.0)) {
+        dt = 1.0;
+        if (rSource.mTimes.size() == m) {
+            dt = (rSource.mTimes.back() - rSource.mTimes.front()) / static_cast<double>(m - 1);
+            if (!(dt > 0.0))
+                throw std::invalid_argument(prefix + "the step times do not increase");
+            for (std::size_t j = 0; j < m; ++j)
+                if (std::abs(rSource.mTimes[j] - rSource.mTimes[0] - dt * static_cast<double>(j)) >
+                    1e-6 * dt + 1e-12 * std::abs(rSource.mTimes[j]))
+                    throw std::invalid_argument(
+                        prefix + "the steps are not evenly spaced (step " + std::to_string(j) +
+                        "); resample the sequence first, or pass time_step");
+        }
+    }
+
+    MdSnapshots snapshots(rSource, rOptions.mField, rOptions.mLocation, rOptions.mMassWeighted,
+                          rOptions.mMaxSnapshots, prefix.c_str());
+    MdBasisOptions bo;
+    bo.mDirections =
+        static_cast<std::size_t>(rOptions.mRank > 0 ? rOptions.mRank : rOptions.mMaxDirections);
+    bo.mSubtractMean = rOptions.mSubtractMean;
+    bo.mMethod = rOptions.mMethod;
+    bo.mOversampling = rOptions.mOversampling;
+    bo.mPowerIterations = rOptions.mPowerIterations;
+    bo.mSeed = rOptions.mSeed;
+    const MdBasis basis = md_basis(snapshots, bo, prefix);
+    const std::size_t len = snapshots.Length();
+    std::size_t p = 0;  // the POD directions above the rounding of the smallest
+    const double cut = std::max(rOptions.mTolerance, 1e-13);
+    while (p < basis.mSize && basis.mSingular[p] > cut * basis.mSingular[0])
+        ++p;
+
+    // The stacked states, one per row: `cols` transitions from X to Y.
+    const std::size_t rows = d * p, states = m - d + 1, cols = states - 1;
+    std::vector<double> z(states * rows);
+    for (std::size_t j = 0; j < states; ++j)
+        for (std::size_t s = 0; s < d; ++s)
+            for (std::size_t i = 0; i < p; ++i)
+                z[j * rows + s * p + i] = basis.mCoefficients[(j + s) * basis.mSize + i];
+    // X^T = left diag(sigma) right^T, on whichever side is the taller.
+    std::vector<double> time_vectors, sigma, state_vectors;
+    if (cols >= rows) {
+        time_vectors.assign(z.begin(), z.begin() + static_cast<std::ptrdiff_t>(cols * rows));
+        detail::jacobi_svd(time_vectors, cols, rows, sigma, state_vectors);
+    } else {
+        state_vectors.resize(rows * cols);
+        for (std::size_t j = 0; j < cols; ++j)
+            for (std::size_t i = 0; i < rows; ++i)
+                state_vectors[i * cols + j] = z[j * rows + i];
+        detail::jacobi_svd(state_vectors, rows, cols, sigma, time_vectors);
+    }
+    const std::size_t width = std::min(rows, cols);
+    std::size_t r = 0;
+    while (r < width && sigma[r] > cut * sigma[0] &&
+           (rOptions.mRank == 0 || r < static_cast<std::size_t>(rOptions.mRank)))
+        ++r;
+    if (r == 0)
+        throw std::invalid_argument(prefix + "the field is zero over the sequence");
+    // T = Y V sigma^-1 (`rows x r`), the map from the reduced state to the next.
+    std::vector<double> t(rows * r, 0.0), reduced(r * r, 0.0);
+    for (std::size_t j = 0; j < cols; ++j)
+        for (std::size_t i = 0; i < rows; ++i)
+            for (std::size_t k = 0; k < r; ++k)
+                t[i * r + k] += z[(j + 1) * rows + i] * time_vectors[j * width + k] / sigma[k];
+    for (std::size_t a = 0; a < r; ++a)
+        for (std::size_t i = 0; i < rows; ++i)
+            for (std::size_t k = 0; k < r; ++k)
+                reduced[a * r + k] += state_vectors[i * width + a] * t[i * r + k];
+    std::vector<MdComplex> mu, vectors;
+    if (!detail::real_eigen(reduced, r, mu, vectors))
+        throw std::runtime_error(prefix + "the reduced eigenproblem did not converge");
+
+    double largest = 0.0;
+    for (const MdComplex& v : mu)
+        largest = std::max(largest, std::abs(v));
+    std::vector<MdPair> pairs;
+    for (std::size_t e = 0; e < r; ++e) {
+        const double size = std::abs(mu[e]);
+        // A zero eigenvalue is a transient that is gone after one step.
+        if (!(size > 1e-12 * largest))
+            continue;
+        const bool real = std::abs(mu[e].imag()) <= 1e-12 * largest;
+        if (!real && mu[e].imag() < 0.0)
+            continue;
+        MdPair pair;
+        pair.mMu = real ? MdComplex{mu[e].real(), 0.0} : mu[e];
+        pair.mConjugate = !real;
+        pair.mReduced.resize(r);
+        for (std::size_t a = 0; a < r; ++a)
+            pair.mReduced[a] = vectors[a * r + e];
+        if (real) {
+            std::size_t at = 0;
+            for (std::size_t a = 1; a < r; ++a)
+                if (std::abs(pair.mReduced[a]) > std::abs(pair.mReduced[at]))
+                    at = a;
+            const MdComplex turn = std::conj(pair.mReduced[at]) / std::abs(pair.mReduced[at]);
+            for (MdComplex& v : pair.mReduced)
+                v = {(v * turn).real(), 0.0};
+        }
+        // The exact mode `Y V sigma^-1 w / mu`, its first step alone.
+        pair.mSpatial.assign(p, {0.0, 0.0});
+        double norm = 0.0;
+        for (std::size_t i = 0; i < p; ++i) {
+            for (std::size_t k = 0; k < r; ++k)
+                pair.mSpatial[i] += t[i * r + k] * pair.mReduced[k];
+            pair.mSpatial[i] /= pair.mMu;
+            norm += std::norm(pair.mSpatial[i]);
+        }
+        norm = std::sqrt(norm);
+        if (!(norm > 0.0))
+            continue;
+        for (MdComplex& v : pair.mSpatial)
+            v /= norm;
+        for (MdComplex& v : pair.mReduced)
+            v /= norm;
+        pairs.push_back(std::move(pair));
+    }
+
+    // The amplitudes, over every state in the directions of the map.
+    std::vector<double> g(r * states, 0.0);
+    for (std::size_t j = 0; j < states; ++j)
+        for (std::size_t i = 0; i < rows; ++i)
+            for (std::size_t a = 0; a < r; ++a)
+                g[a * states + j] += state_vectors[i * width + a] * z[j * rows + i];
+    std::vector<std::vector<MdComplex>> w;
+    std::vector<MdComplex> all_mu;
+    std::vector<std::size_t> owner;
+    for (std::size_t i = 0; i < pairs.size(); ++i) {
+        w.push_back(pairs[i].mReduced);
+        all_mu.push_back(pairs[i].mMu);
+        owner.push_back(i);
+        if (pairs[i].mConjugate) {
+            std::vector<MdComplex> other = pairs[i].mReduced;
+            for (MdComplex& v : other)
+                v = std::conj(v);
+            w.push_back(std::move(other));
+            all_mu.push_back(std::conj(pairs[i].mMu));
+            owner.push_back(i);
+        }
+    }
+    const MdNormal normal = md_normal_equations(w, all_mu, g, r, states);
+    std::vector<std::size_t> active(all_mu.size());
+    std::iota(active.begin(), active.end(), std::size_t{0});
+    if (rOptions.mSparsity > 0.0 && !active.empty()) {
+        std::vector<std::uint8_t> keep(pairs.size(), 0);
+        for (const std::size_t i : md_sparse_support(normal, rOptions.mSparsity))
+            keep[owner[i]] = 1;
+        active.clear();
+        for (std::size_t i = 0; i < all_mu.size(); ++i)
+            if (keep[owner[i]])
+                active.push_back(i);
+    }
+    const std::vector<MdComplex> amplitude = md_solve(normal, active);
+    std::vector<std::size_t> order;
+    for (const std::size_t i : active)
+        if (i == 0 || owner[i] != owner[i - 1]) {
+            pairs[owner[i]].mAmplitude =
+                pairs[owner[i]].mConjugate ? amplitude[i] : MdComplex{amplitude[i].real(), 0.0};
+            order.push_back(owner[i]);
+        }
+
+    double miss = 0.0, whole = 0.0;
+    for (std::size_t j = 0; j < states; ++j)
+        for (std::size_t a = 0; a < r; ++a) {
+            double model = 0.0;
+            for (const std::size_t i : order) {
+                const MdPair& pair = pairs[i];
+                const double term = (pair.mReduced[a] * pair.mAmplitude *
+                                     std::pow(pair.mMu, static_cast<double>(j)))
+                                        .real();
+                model += pair.mConjugate ? 2.0 * term : term;
+            }
+            miss += (g[a * states + j] - model) * (g[a * states + j] - model);
+            whole += g[a * states + j] * g[a * states + j];
+        }
+
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t A, std::size_t B) {
+        return std::abs(pairs[A].mAmplitude) > std::abs(pairs[B].mAmplitude);
+    });
+
+    SequenceDmdResult result;
+    result.mNumSteps = static_cast<std::int64_t>(m);
+    result.mRank = static_cast<std::int64_t>(r);
+    result.mTimeStep = dt;
+    result.mNumReads = snapshots.NumReads();
+    result.mResidual = whole > 0.0 ? std::sqrt(miss / whole) : 0.0;
+    Mesh out = std::move(snapshots.Reference());
+    if (!basis.mMean.empty())
+        snapshots.Store(out, kDmdMeanName, basis.mMean.data());
+    std::vector<double> mu_real, mu_imag, growth, frequency, amplitudes;
+    std::vector<double> field_real(len), field_imag(len);
+    const std::string real_suffix(detail::kComplexRealSuffix);
+    const std::string imag_suffix(detail::kComplexImagSuffix);
+    for (const std::size_t i : order) {
+        const MdPair& pair = pairs[i];
+        const double size = std::abs(pair.mAmplitude);
+        const MdComplex turn = size > 0.0 ? pair.mAmplitude / size : MdComplex{1.0, 0.0};
+        std::fill(field_real.begin(), field_real.end(), 0.0);
+        std::fill(field_imag.begin(), field_imag.end(), 0.0);
+        for (std::size_t k = 0; k < p; ++k) {
+            const MdComplex c = pair.mSpatial[k] * turn;
+            const double* mode = basis.mModes.data() + k * len;
+            for (std::size_t q = 0; q < len; ++q) {
+                field_real[q] += c.real() * mode[q];
+                field_imag[q] += c.imag() * mode[q];
+            }
+        }
+        for (int side = 0; side < (pair.mConjugate ? 2 : 1); ++side) {
+            const double sign = side == 0 ? 1.0 : -1.0;
+            if (side == 1)
+                for (double& v : field_imag)
+                    v = -v;
+            const std::string name = kDmdModePrefix + std::to_string(amplitudes.size());
+            snapshots.Store(out, name + real_suffix, field_real.data());
+            snapshots.Store(out, name + imag_suffix, field_imag.data());
+            mu_real.push_back(pair.mMu.real());
+            mu_imag.push_back(sign * pair.mMu.imag());
+            growth.push_back(std::log(std::abs(pair.mMu)) / dt);
+            frequency.push_back(sign * std::arg(pair.mMu) / (2.0 * std::numbers::pi * dt));
+            amplitudes.push_back(size);
+        }
+    }
+    const std::size_t k = amplitudes.size();
+    result.mNumModes = static_cast<std::int64_t>(k);
+    out.AddFieldData(kDmdEigenvaluesName + real_suffix, md_array(mu_real, {k}));
+    out.AddFieldData(kDmdEigenvaluesName + imag_suffix, md_array(mu_imag, {k}));
+    out.AddFieldData(kDmdGrowthName, md_array(growth, {k}));
+    out.AddFieldData(kDmdFrequenciesName, md_array(frequency, {k}));
+    out.AddFieldData(kDmdAmplitudesName, md_array(amplitudes, {k}));
+    result.mMesh = std::move(out);
+    return result;
+}
+
+SequenceDmdResult sequence_dmd(const SequenceInput& rInput, const SequenceDmdOptions& rOptions) {
+    return sequence_dmd(snapshot_source(rInput, rOptions.mField), rOptions);
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/modal_decomposition.cpp =====
 // ===== begin src/cpp/src/operations/morph.cpp =====
 #include <algorithm>
 #include <array>
@@ -333947,6 +337720,561 @@ MorphResult morph(const Mesh& rMesh, const MorphOptions& rOptions) {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/morph.cpp =====
+// ===== begin src/cpp/src/operations/mortar_interface.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <numbers>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus {
+
+namespace {
+
+using detail::Vec3;
+
+constexpr const char* kMtPrefix = "meshio++: mortar_interface: ";
+
+/// One facet: three or four corners, its plane, and the cell it is (of).
+struct MortarFacet {
+    std::array<std::int64_t, 4> mNodes{-1, -1, -1, -1};
+    std::array<Vec3, 4> mPoints{};
+    std::size_t mSize = 0;
+    std::int64_t mCell = -1;
+    Vec3 mCentre{0.0, 0.0, 0.0};
+    Vec3 mNormal{0.0, 0.0, 0.0};
+    double mArea = 0.0;
+};
+
+/// The facets of one side.
+struct MortarSurface {
+    std::vector<MortarFacet> mFacets;
+    double mArea = 0.0;
+    double mMeanEdge = 0.0;
+};
+
+void mortar_add_facet(const Mesh& rMesh, CellType Type, const std::vector<std::int64_t>& rNodes,
+                      std::int64_t Cell, MortarSurface& rOut) {
+    const int corners = detail::cell_corner_count(Type);
+    if (cell_type_dimension(Type) != 2 || (corners != 3 && corners != 4) ||
+        rNodes.size() < static_cast<std::size_t>(corners))
+        return;
+    MortarFacet facet;
+    facet.mSize = static_cast<std::size_t>(corners);
+    facet.mCell = Cell;
+    Vec3 area{0.0, 0.0, 0.0};
+    for (std::size_t i = 0; i < facet.mSize; ++i) {
+        facet.mNodes[i] = rNodes[i];
+        facet.mPoints[i] = detail::read_point(rMesh.Points(), rMesh.PointDim(), rNodes[i]);
+        facet.mCentre = detail::vec3_add(facet.mCentre, facet.mPoints[i]);
+    }
+    facet.mCentre = detail::vec3_scale(facet.mCentre, 1.0 / static_cast<double>(facet.mSize));
+    for (std::size_t i = 1; i + 1 < facet.mSize; ++i)
+        area = detail::vec3_add(
+            area, detail::vec3_cross(detail::vec3_sub(facet.mPoints[i], facet.mPoints[0]),
+                                     detail::vec3_sub(facet.mPoints[i + 1], facet.mPoints[0])));
+    facet.mArea = 0.5 * detail::vec3_norm(area);
+    facet.mNormal = detail::vec3_normalize(area);
+    double edge = 0.0;
+    for (std::size_t i = 0; i < facet.mSize; ++i)
+        edge += detail::vec3_norm(
+            detail::vec3_sub(facet.mPoints[(i + 1) % facet.mSize], facet.mPoints[i]));
+    if (!(facet.mArea > 1e-14 * edge * edge))
+        return;
+    rOut.mArea += facet.mArea;
+    rOut.mMeanEdge += edge / static_cast<double>(facet.mSize);
+    rOut.mFacets.push_back(facet);
+}
+
+MortarSurface mortar_surface(const Mesh& rMesh, const std::string& rRegion, const char* pSide) {
+    const std::string prefix = std::string(kMtPrefix) + "the " + pSide;
+    MortarSurface out;
+    CellType type = CellType::Custom;
+    std::vector<std::int64_t> nodes;
+    const auto add_cell = [&](std::int64_t Global) {
+        std::int64_t base = 0;
+        for (const auto cb : rMesh.CellRange()) {
+            const std::int64_t n = static_cast<std::int64_t>(cb.NumCells());
+            if (Global < base + n) {
+                if (cb.IsRagged())
+                    return;
+                const std::size_t k = cb.NodesPerCell();
+                nodes.resize(k);
+                for (std::size_t i = 0; i < k; ++i)
+                    nodes[i] = detail::read_int(cb.Conn(),
+                                                static_cast<std::size_t>(Global - base) * k + i);
+                mortar_add_facet(rMesh, cell_type_from_name(cb.Type()), nodes, Global, out);
+                return;
+            }
+            base += n;
+        }
+    };
+    if (!rRegion.empty()) {
+        std::size_t at = rMesh.FindRegion(rRegion, RegionKind::Side);
+        if (at != Mesh::npos) {
+            const auto& region = rMesh.Region(at);
+            const std::int64_t* e = region.Entries();
+            for (std::size_t i = 0; i < region.NumEntries(); ++i)
+                if (detail::facet_nodes(rMesh, e[2 * i], e[2 * i + 1], type, nodes))
+                    mortar_add_facet(rMesh, type, nodes, e[2 * i], out);
+        } else {
+            at = rMesh.FindRegion(rRegion, RegionKind::Cell);
+            if (at == Mesh::npos)
+                throw std::invalid_argument(prefix + " has no side or cell region named '" +
+                                            rRegion + "'");
+            const auto& region = rMesh.Region(at);
+            for (std::size_t i = 0; i < region.NumEntries(); ++i)
+                add_cell(region.Entries()[i]);
+        }
+    } else {
+        std::int64_t global = 0;
+        for (const auto cb : rMesh.CellRange())
+            for (std::size_t c = 0; c < cb.NumCells(); ++c, ++global)
+                if (detail::block_dimension(cb) == 2)
+                    add_cell(global);
+        if (out.mFacets.empty() && detail::mesh_cell_dimension(rMesh) == 3) {
+            const detail::FacetIndex index(rMesh);
+            global = 0;
+            for (const auto cb : rMesh.CellRange())
+                for (std::size_t c = 0; c < cb.NumCells(); ++c, ++global) {
+                    if (detail::block_dimension(cb) != 3)
+                        continue;
+                    for (std::int64_t f = 0; detail::facet_nodes(rMesh, global, f, type, nodes);
+                         ++f) {
+                        const int corners = detail::cell_corner_count(type);
+                        const detail::FacetHit* hit =
+                            corners < 3 || corners > 4
+                                ? nullptr
+                                : index.Find(nodes.data(), static_cast<std::size_t>(corners));
+                        if (hit != nullptr && hit->mCount == 1)
+                            mortar_add_facet(rMesh, type, nodes, global, out);
+                    }
+                }
+        }
+    }
+    if (out.mFacets.empty())
+        throw std::invalid_argument(
+            prefix + (rRegion.empty() ? " mesh has no triangle or quad surface"
+                                      : " region '" + rRegion + "' holds no triangle or quad"));
+    out.mMeanEdge /= static_cast<double>(out.mFacets.size());
+    return out;
+}
+
+/// The shape functions of a facet at reference `(U, V)`.
+void mortar_shape(std::size_t Size, double U, double V, double* pN) {
+    if (Size == 3) {
+        pN[0] = 1.0 - U - V;
+        pN[1] = U;
+        pN[2] = V;
+        return;
+    }
+    pN[0] = (1.0 - U) * (1.0 - V);
+    pN[1] = U * (1.0 - V);
+    pN[2] = U * V;
+    pN[3] = (1.0 - U) * V;
+}
+
+/// The reference coordinates of an in-plane point of a facet whose corners are
+/// @p pCorner in that plane: exact on a triangle or a parallelogram, a few
+/// Newton steps on another quad.
+bool mortar_locate(const Vec3* pCorner, std::size_t Size, const Vec3& rPoint, double* pXi) {
+    if (Size == 3) {
+        const Vec3 a = detail::vec3_sub(pCorner[1], pCorner[0]);
+        const Vec3 b = detail::vec3_sub(pCorner[2], pCorner[0]);
+        const Vec3 r = detail::vec3_sub(rPoint, pCorner[0]);
+        const double det = a[0] * b[1] - a[1] * b[0];
+        if (det == 0.0)
+            return false;
+        pXi[0] = (r[0] * b[1] - r[1] * b[0]) / det;
+        pXi[1] = (a[0] * r[1] - a[1] * r[0]) / det;
+        return true;
+    }
+    double u = 0.5, v = 0.5;
+    for (int it = 0; it < 30; ++it) {
+        double n[4];
+        mortar_shape(4, u, v, n);
+        const double du[4] = {v - 1.0, 1.0 - v, v, -v};
+        const double dv[4] = {u - 1.0, -u, u, 1.0 - u};
+        double f[2] = {-rPoint[0], -rPoint[1]}, j[4] = {0.0, 0.0, 0.0, 0.0};
+        for (std::size_t i = 0; i < 4; ++i)
+            for (std::size_t c = 0; c < 2; ++c) {
+                f[c] += n[i] * pCorner[i][c];
+                j[c * 2] += du[i] * pCorner[i][c];
+                j[c * 2 + 1] += dv[i] * pCorner[i][c];
+            }
+        const double det = j[0] * j[3] - j[1] * j[2];
+        if (det == 0.0)
+            return false;
+        const double su = (f[0] * j[3] - f[1] * j[1]) / det;
+        const double sv = (f[1] * j[0] - f[0] * j[2]) / det;
+        u -= su;
+        v -= sv;
+        if (std::abs(su) + std::abs(sv) <= 1e-15)
+            break;
+    }
+    pXi[0] = u;
+    pXi[1] = v;
+    return std::isfinite(u) && std::isfinite(v);
+}
+
+/// One quadrature point of one overlap.
+struct MortarPoint {
+    Vec3 mPos{0.0, 0.0, 0.0};
+    double mWeight = 0.0;
+    double mGap = 0.0;
+    std::array<double, 2> mXiSlave{};
+    std::array<double, 2> mXiMaster{};
+    std::size_t mMaster = 0;
+};
+
+/// What one slave facet contributes.
+struct MortarLocal {
+    std::vector<MortarPoint> mPoints;
+    std::vector<std::array<double, 4>> mD;  ///< Per master entry: a column of `D`.
+    std::vector<std::int64_t> mColumns;
+    std::array<double, 16> mM{};
+    std::int64_t mPairs = 0;
+    double mCovered = 0.0;
+    double mGap = 0.0;
+    bool mLumped = false;
+};
+
+/// Solves the `N`-square `A X = B` with `N` right-hand sides in place by
+/// Gauss-Jordan with partial pivoting; false when it is singular.
+bool mortar_invert(std::array<double, 16>& rA, std::size_t N, std::array<double, 16>& rInverse) {
+    double largest = 0.0;
+    for (std::size_t i = 0; i < N * N; ++i)
+        largest = std::max(largest, std::abs(rA[i]));
+    rInverse.fill(0.0);
+    for (std::size_t i = 0; i < N; ++i)
+        rInverse[i * N + i] = 1.0;
+    for (std::size_t c = 0; c < N; ++c) {
+        std::size_t pivot = c;
+        for (std::size_t r = c + 1; r < N; ++r)
+            if (std::abs(rA[r * N + c]) > std::abs(rA[pivot * N + c]))
+                pivot = r;
+        if (!(std::abs(rA[pivot * N + c]) > 1e-10 * largest))
+            return false;
+        for (std::size_t k = 0; k < N; ++k) {
+            std::swap(rA[c * N + k], rA[pivot * N + k]);
+            std::swap(rInverse[c * N + k], rInverse[pivot * N + k]);
+        }
+        const double inv = 1.0 / rA[c * N + c];
+        for (std::size_t k = 0; k < N; ++k) {
+            rA[c * N + k] *= inv;
+            rInverse[c * N + k] *= inv;
+        }
+        for (std::size_t r = 0; r < N; ++r) {
+            if (r == c)
+                continue;
+            const double factor = rA[r * N + c];
+            for (std::size_t k = 0; k < N; ++k) {
+                rA[r * N + k] -= factor * rA[c * N + k];
+                rInverse[r * N + k] -= factor * rInverse[c * N + k];
+            }
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+MortarBasis mortar_basis_from_name(const std::string& rName) {
+    if (rName == "dual" || rName.empty())
+        return MortarBasis::Dual;
+    if (rName == "standard")
+        return MortarBasis::Standard;
+    throw std::invalid_argument(std::string(kMtPrefix) + "unknown basis '" + rName +
+                                "' (expected 'dual' or 'standard')");
+}
+
+MortarInterfaceResult mortar_interface(const Mesh& rSlave, const Mesh& rMaster,
+                                       const MortarInterfaceOptions& rOptions) {
+    if (!(rOptions.mMaxGap >= 0.0) || !std::isfinite(rOptions.mMaxGap))
+        throw std::invalid_argument(std::string(kMtPrefix) + "max_gap must not be negative");
+    if (!(rOptions.mNormalAngle > 0.0) || !(rOptions.mNormalAngle < 90.0))
+        throw std::invalid_argument(std::string(kMtPrefix) +
+                                    "normal_angle must be between 0 and 90 degrees");
+    if (rOptions.mOrder < 0 || rOptions.mOrder > 20)
+        throw std::invalid_argument(std::string(kMtPrefix) + "order must be between 0 and 20");
+    const MortarSurface slave = mortar_surface(rSlave, rOptions.mSlaveRegion, "slave");
+    const MortarSurface master = mortar_surface(rMaster, rOptions.mMasterRegion, "master");
+    const double max_gap = rOptions.mMaxGap > 0.0
+                               ? rOptions.mMaxGap
+                               : 0.1 * std::max(slave.mMeanEdge, master.mMeanEdge);
+    const double cos_limit = std::cos(rOptions.mNormalAngle * std::numbers::pi / 180.0);
+
+    // The master's boxes, grown by the gap, in a bucket grid.
+    const auto box = [](const MortarFacet& rFacet, double Grow, Vec3& rLo, Vec3& rHi) {
+        rLo = rHi = rFacet.mPoints[0];
+        for (std::size_t i = 0; i < rFacet.mSize; ++i)
+            for (std::size_t c = 0; c < 3; ++c) {
+                rLo[c] = std::min(rLo[c], rFacet.mPoints[i][c]);
+                rHi[c] = std::max(rHi[c], rFacet.mPoints[i][c]);
+            }
+        for (std::size_t c = 0; c < 3; ++c) {
+            rLo[c] -= Grow;
+            rHi[c] += Grow;
+        }
+    };
+    double largest = 0.0;
+    for (const MortarFacet& facet : master.mFacets) {
+        Vec3 lo, hi;
+        box(facet, 0.0, lo, hi);
+        for (std::size_t c = 0; c < 3; ++c)
+            largest = std::max(largest, hi[c] - lo[c]);
+    }
+    detail::SpatialGrid grid(std::max({master.mMeanEdge, max_gap, largest / 16.0}));
+    for (std::size_t m = 0; m < master.mFacets.size(); ++m) {
+        Vec3 lo, hi;
+        box(master.mFacets[m], max_gap, lo, hi);
+        grid.InsertBox(grid.KeyOf(lo.data()), grid.KeyOf(hi.data()), static_cast<std::int64_t>(m));
+    }
+    const detail::QuadratureRule coarse =
+        detail::quadrature_triangle(rOptions.mOrder > 0 ? rOptions.mOrder : 2);
+    const detail::QuadratureRule fine =
+        detail::quadrature_triangle(rOptions.mOrder > 0 ? rOptions.mOrder : 4);
+
+    const std::size_t ns = slave.mFacets.size();
+    std::vector<MortarLocal> locals(ns);
+    parallel_for(
+        ns,
+        [&](std::size_t s) {
+            const MortarFacet& a = slave.mFacets[s];
+            MortarLocal& local = locals[s];
+            Vec3 e1, e2;
+            detail::lsq_frame(a.mNormal.data(), e1.data(), e2.data());
+            const auto flatten = [&](const Vec3& rPoint) {
+                const Vec3 r = detail::vec3_sub(rPoint, a.mCentre);
+                return Vec3{detail::vec3_dot(r, e1), detail::vec3_dot(r, e2), 0.0};
+            };
+            Vec3 ring[4];
+            for (std::size_t i = 0; i < a.mSize; ++i)
+                ring[i] = flatten(a.mPoints[i]);
+
+            Vec3 lo, hi;
+            box(a, 0.0, lo, hi);
+            static thread_local std::vector<std::int64_t> candidates;
+            candidates.clear();
+            detail::grid_for_each_in_box(
+                grid.KeyOf(lo.data()), grid.KeyOf(hi.data()), [&](const detail::GridKey& rKey) {
+                    if (const std::vector<std::int64_t>* ids = grid.Find(rKey))
+                        candidates.insert(candidates.end(), ids->begin(), ids->end());
+                });
+            std::sort(candidates.begin(), candidates.end());
+            candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+
+            static thread_local std::vector<Vec3> polygon, clipped;
+            static thread_local std::vector<MortarPoint> points;
+            for (const std::int64_t id : candidates) {
+                const MortarFacet& b = master.mFacets[static_cast<std::size_t>(id)];
+                const double facing = detail::vec3_dot(a.mNormal, b.mNormal);
+                if (std::abs(facing) < cos_limit)
+                    continue;
+                Vec3 shadow[4];
+                polygon.clear();
+                for (std::size_t i = 0; i < b.mSize; ++i) {
+                    shadow[i] = flatten(b.mPoints[i]);
+                    polygon.push_back(shadow[i]);
+                }
+                for (std::size_t i = 0; i < a.mSize && polygon.size() >= 3; ++i) {
+                    const Vec3 edge = detail::vec3_sub(ring[(i + 1) % a.mSize], ring[i]);
+                    detail::clip_ring(polygon.data(), polygon.size(), ring[i],
+                                      {edge[1], -edge[0], 0.0}, clipped, nullptr);
+                    polygon.swap(clipped);
+                }
+                if (polygon.size() < 3)
+                    continue;
+                const detail::QuadratureRule& rule = a.mSize == 3 && b.mSize == 3 ? coarse : fine;
+                points.clear();
+                double area = 0.0, reach = 0.0;
+                bool good = true;
+                for (std::size_t t = 1; good && t + 1 < polygon.size(); ++t) {
+                    const Vec3 u = detail::vec3_sub(polygon[t], polygon[0]);
+                    const Vec3 v = detail::vec3_sub(polygon[t + 1], polygon[0]);
+                    const double twice = std::abs(u[0] * v[1] - u[1] * v[0]);
+                    if (!(twice > 1e-14 * a.mArea))
+                        continue;
+                    for (std::size_t q = 0; q < rule.mWeights.size(); ++q) {
+                        const Vec3 at = detail::vec3_add(
+                            polygon[0],
+                            detail::vec3_add(detail::vec3_scale(u, rule.mPoints[q][0]),
+                                             detail::vec3_scale(v, rule.mPoints[q][1])));
+                        MortarPoint point;
+                        point.mWeight = rule.mWeights[q] * twice;
+                        point.mMaster = static_cast<std::size_t>(id);
+                        point.mPos = detail::vec3_add(
+                            a.mCentre, detail::vec3_add(detail::vec3_scale(e1, at[0]),
+                                                        detail::vec3_scale(e2, at[1])));
+                        // Along the slave's normal, to the plane of the master.
+                        point.mGap =
+                            detail::vec3_dot(detail::vec3_sub(b.mCentre, point.mPos), b.mNormal) /
+                            facing;
+                        good = good && mortar_locate(ring, a.mSize, at, point.mXiSlave.data()) &&
+                               mortar_locate(shadow, b.mSize, at, point.mXiMaster.data());
+                        reach = std::max(reach, std::abs(point.mGap));
+                        area += point.mWeight;
+                        points.push_back(point);
+                    }
+                }
+                if (!good || !(area > 1e-12 * a.mArea) || reach > max_gap)
+                    continue;
+                ++local.mPairs;
+                local.mCovered += area;
+                local.mGap = std::max(local.mGap, reach);
+                local.mPoints.insert(local.mPoints.end(), points.begin(), points.end());
+            }
+            if (local.mPoints.empty())
+                return;
+
+            // The multipliers `psi = A N`, the slave mass and the coupling.
+            const std::size_t k = a.mSize;
+            std::array<double, 16> mass{}, basis{};
+            std::array<double, 4> lumped{};
+            for (const MortarPoint& point : local.mPoints) {
+                double n[4];
+                mortar_shape(k, point.mXiSlave[0], point.mXiSlave[1], n);
+                for (std::size_t i = 0; i < k; ++i) {
+                    lumped[i] += point.mWeight * n[i];
+                    for (std::size_t j = 0; j < k; ++j)
+                        mass[i * k + j] += point.mWeight * n[i] * n[j];
+                }
+            }
+            for (std::size_t i = 0; i < k; ++i)
+                basis[i * k + i] = 1.0;
+            if (rOptions.mBasis == MortarBasis::Standard) {
+                local.mM = mass;
+            } else {
+                std::array<double, 16> inverse{};
+                if (mortar_invert(mass, k, inverse)) {
+                    for (std::size_t i = 0; i < k; ++i)
+                        for (std::size_t j = 0; j < k; ++j)
+                            basis[i * k + j] = lumped[i] * inverse[i * k + j];
+                } else {
+                    local.mLumped = true;
+                }
+                for (std::size_t i = 0; i < k; ++i)
+                    local.mM[i * k + i] = lumped[i];
+            }
+            std::size_t begin = 0;
+            while (begin < local.mPoints.size()) {
+                const std::size_t id = local.mPoints[begin].mMaster;
+                const MortarFacet& b = master.mFacets[id];
+                std::array<std::array<double, 4>, 4> columns{};
+                std::size_t end = begin;
+                for (; end < local.mPoints.size() && local.mPoints[end].mMaster == id; ++end) {
+                    const MortarPoint& point = local.mPoints[end];
+                    double n[4], m[4];
+                    mortar_shape(k, point.mXiSlave[0], point.mXiSlave[1], n);
+                    mortar_shape(b.mSize, point.mXiMaster[0], point.mXiMaster[1], m);
+                    for (std::size_t i = 0; i < k; ++i) {
+                        double psi = 0.0;
+                        for (std::size_t j = 0; j < k; ++j)
+                            psi += basis[i * k + j] * n[j];
+                        for (std::size_t j = 0; j < b.mSize; ++j)
+                            columns[j][i] += point.mWeight * psi * m[j];
+                    }
+                }
+                for (std::size_t j = 0; j < b.mSize; ++j) {
+                    local.mColumns.push_back(b.mNodes[j]);
+                    local.mD.push_back(columns[j]);
+                }
+                begin = end;
+            }
+        },
+        16);
+
+    MortarInterfaceResult out;
+    out.mNumSlaveFacets = static_cast<std::int64_t>(ns);
+    out.mNumMasterFacets = static_cast<std::int64_t>(master.mFacets.size());
+    out.mSlaveArea = slave.mArea;
+    out.mMasterArea = master.mArea;
+    out.mMaxGap = max_gap;
+    const std::size_t rows = rSlave.NumPoints(), cols = rMaster.NumPoints();
+    std::vector<detail::SparseTriplet> d, m;
+    std::vector<double> diagonal(rows, 0.0);
+    std::vector<std::uint8_t> on_surface(rows, 0), reached(rows, 0);
+    for (std::size_t s = 0; s < ns; ++s) {
+        const MortarFacet& a = slave.mFacets[s];
+        const MortarLocal& local = locals[s];
+        out.mNumPairs += local.mPairs;
+        out.mNumQuadrature += static_cast<std::int64_t>(local.mPoints.size());
+        out.mOverlapArea += local.mCovered;
+        out.mGap = std::max(out.mGap, local.mGap);
+        out.mNumLumped += local.mLumped ? 1 : 0;
+        out.mNumPartial += local.mCovered < (1.0 - 1e-6) * a.mArea ? 1 : 0;
+        for (std::size_t i = 0; i < a.mSize; ++i) {
+            const std::size_t row = static_cast<std::size_t>(a.mNodes[i]);
+            on_surface[row] = 1;
+            if (local.mPoints.empty())
+                continue;
+            reached[row] = 1;
+            diagonal[row] += local.mM[i * a.mSize + i];
+            for (std::size_t j = 0; j < a.mSize; ++j)
+                if (rOptions.mBasis == MortarBasis::Standard || i == j)
+                    m.push_back(
+                        {row, static_cast<std::size_t>(a.mNodes[j]), local.mM[i * a.mSize + j]});
+            for (std::size_t c = 0; c < local.mColumns.size(); ++c)
+                d.push_back({row, static_cast<std::size_t>(local.mColumns[c]), local.mD[c][i]});
+        }
+    }
+    for (std::size_t i = 0; i < rows; ++i)
+        out.mNumUncovered += on_surface[i] && !reached[i] ? 1 : 0;
+    out.mD = detail::operator_from_triplets(rows, cols, std::move(d), 0);
+    out.mM = detail::operator_from_triplets(rows, rows, std::move(m), 0);
+    if (rOptions.mBasis == MortarBasis::Dual) {
+        out.mP = out.mD;
+        for (std::size_t i = 0; i < rows; ++i)
+            for (std::int64_t e = out.mP.mIndptr[i]; e < out.mP.mIndptr[i + 1]; ++e)
+                out.mP.mValues[static_cast<std::size_t>(e)] /= diagonal[i];
+    } else {
+        out.mP = detail::operator_from_triplets(rows, cols, {}, 0);
+    }
+    if (!rOptions.mReturnQuadrature)
+        return out;
+
+    const std::size_t nq = static_cast<std::size_t>(out.mNumQuadrature);
+    NDArray points(DType::Float64, {nq, 3}), weight(DType::Float64, {nq});
+    NDArray gap(DType::Float64, {nq});
+    NDArray xi_slave(DType::Float64, {nq, 2}), xi_master(DType::Float64, {nq, 2});
+    NDArray slave_cell(DType::Int64, {nq}), master_cell(DType::Int64, {nq});
+    NDArray conn(DType::Int64, {nq, 1});
+    std::size_t q = 0;
+    for (std::size_t s = 0; s < ns; ++s)
+        for (const MortarPoint& point : locals[s].mPoints) {
+            std::copy(point.mPos.begin(), point.mPos.end(), points.As<double>() + 3 * q);
+            weight.As<double>()[q] = point.mWeight;
+            gap.As<double>()[q] = point.mGap;
+            for (std::size_t c = 0; c < 2; ++c) {
+                xi_slave.As<double>()[2 * q + c] = point.mXiSlave[c];
+                xi_master.As<double>()[2 * q + c] = point.mXiMaster[c];
+            }
+            slave_cell.As<std::int64_t>()[q] = slave.mFacets[s].mCell;
+            master_cell.As<std::int64_t>()[q] = master.mFacets[point.mMaster].mCell;
+            conn.As<std::int64_t>()[q] = static_cast<std::int64_t>(q);
+            ++q;
+        }
+    out.mQuadrature.AssignPoints(std::move(points));
+    if (nq > 0)
+        out.mQuadrature.AddCellBlock(cell_type_name(CellType::Vertex), std::move(conn));
+    out.mQuadrature.AddPointData(kMortarWeightName, std::move(weight));
+    out.mQuadrature.AddPointData(kMortarGapName, std::move(gap));
+    out.mQuadrature.AddPointData(kMortarXiSlaveName, std::move(xi_slave));
+    out.mQuadrature.AddPointData(kMortarXiMasterName, std::move(xi_master));
+    out.mQuadrature.AddPointData(kMortarSlaveCellName, std::move(slave_cell));
+    out.mQuadrature.AddPointData(kMortarMasterCellName, std::move(master_cell));
+    return out;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/mortar_interface.cpp =====
 // ===== begin src/cpp/src/operations/neighbors.cpp =====
 #include <algorithm>
 #include <array>
@@ -345954,6 +350282,97 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
                         {"NumGraded", static_cast<double>(pr.mNumGraded)}});
         return std::move(pr.mMesh);
     }
+    // Math on meshes.
+    if (op == "ErrorMetric") {
+        ErrorMetricOptions opts;
+        opts.mArrayName = pipe_text(rStep, "Array", "");
+        opts.mTargetVertices = pipe_number(rStep, "TargetVertices", 0.0);
+        opts.mNorm = pipe_number(rStep, "Norm", 2.0);
+        opts.mHmin = pipe_number(rStep, "Hmin", 0.0);
+        opts.mHmax = pipe_number(rStep, "Hmax", 0.0);
+        opts.mGradation = pipe_number(rStep, "Gradation", 0.0);
+        opts.mOutput = pipe_text(rStep, "Output", "metric");
+        opts.mOverwrite = pipe_flag(rStep, "Overwrite", false);
+        ErrorMetricResult r = error_metric(mesh, opts);
+        pipe_push_step(rReport, rStep,
+                       {{"Complexity", r.mComplexity},
+                        {"MaxAnisotropy", r.mMaxAnisotropy},
+                        {"NumGraded", static_cast<double>(r.mNumGraded)},
+                        {"NumUnrecovered", static_cast<double>(r.mNumUnrecovered)}});
+        return std::move(r.mMesh);
+    }
+    if (op == "VortexCriteria") {
+        VortexCriteriaOptions opts;
+        opts.mVelocityField = pipe_text(rStep, "Velocity", "");
+        if (const auto names = pipe_svec(rStep, "Criteria"); !names.empty()) {
+            opts.mCriteria = 0;
+            for (const std::string& r_name : names)
+                opts.mCriteria |= vortex_criterion_from_name(r_name);
+        }
+        opts.mGradientMethod = gradient_method_from_name(pipe_text(rStep, "Method", "green-gauss"));
+        opts.mLocation = data_location_from_name(pipe_text(rStep, "Location", "cell"));
+        opts.mDynamicViscosity = pipe_number(rStep, "Viscosity", 1.0);
+        opts.mWallRegions = pipe_svec(rStep, "WallRegions");
+        opts.mWallFacets = pipe_flag(rStep, "WallFacets", false);
+        opts.mOverwrite = pipe_flag(rStep, "Overwrite", false);
+        VortexCriteriaResult r = vortex_criteria(mesh, opts);
+        pipe_push_step(rReport, rStep,
+                       {{"NumSkipped", static_cast<double>(r.mNumSkipped)},
+                        {"NumFallback", static_cast<double>(r.mNumFallback)},
+                        {"NumWallFacets", static_cast<double>(r.mNumWallFacets)},
+                        {"NumWallSkipped", static_cast<double>(r.mNumWallSkipped)},
+                        {"WallArea", r.mWallArea}});
+        return std::move(r.mMesh);
+    }
+    if (op == "VectorFieldTopology") {
+        VectorFieldTopologyOptions opts;
+        opts.mArray = pipe_text(rStep, "Array", "");
+        opts.mTolerance = pipe_number(rStep, "Tolerance", 1e-10);
+        const double max_iterations = pipe_number(rStep, "MaxIterations", 50.0);
+        opts.mMaxIterations = static_cast<decltype(opts.mMaxIterations)>(max_iterations);
+        if (static_cast<double>(opts.mMaxIterations) != max_iterations)
+            throw std::invalid_argument(pipe_err(rStep, "'MaxIterations' must be an integer"));
+        opts.mMergeTolerance = pipe_number(rStep, "MergeTolerance", 1e-06);
+        opts.mCenterTolerance = pipe_number(rStep, "CenterTolerance", 0.01);
+        opts.mOffset = pipe_number(rStep, "Offset", 0.001);
+        opts.mMaxLength = pipe_number(rStep, "MaxLength", 2.0);
+        const double max_steps = pipe_number(rStep, "MaxSteps", 0.0);
+        opts.mMaxSteps = static_cast<decltype(opts.mMaxSteps)>(max_steps);
+        if (static_cast<double>(opts.mMaxSteps) != max_steps)
+            throw std::invalid_argument(pipe_err(rStep, "'MaxSteps' must be an integer"));
+        opts.mTraceSeparatrices = pipe_flag(rStep, "Separatrices", true);
+        VectorFieldTopologyResult r = vector_field_topology(mesh, opts);
+        pipe_push_step(rReport, rStep,
+                       {{"NumAttractingNodes", static_cast<double>(r.mNumAttractingNodes)},
+                        {"NumRepellingNodes", static_cast<double>(r.mNumRepellingNodes)},
+                        {"NumAttractingFoci", static_cast<double>(r.mNumAttractingFoci)},
+                        {"NumRepellingFoci", static_cast<double>(r.mNumRepellingFoci)},
+                        {"NumSaddles", static_cast<double>(r.mNumSaddles)},
+                        {"NumCenters", static_cast<double>(r.mNumCenters)},
+                        {"NumDegenerate", static_cast<double>(r.mNumDegenerate)},
+                        {"NumSeparatrices", static_cast<double>(r.mNumSeparatrices)},
+                        {"NumConnected", static_cast<double>(r.mNumConnected)},
+                        {"NumSkipped", static_cast<double>(r.mNumSkipped)}});
+        return std::move(r.mMesh);
+    }
+    if (op == "HelmholtzHodge") {
+        HelmholtzHodgeOptions opts;
+        opts.mArray = pipe_text(rStep, "Array", "");
+        opts.mLocation = data_location_from_name(pipe_text(rStep, "Location", "point"));
+        opts.mStar = dec_star_from_name(pipe_text(rStep, "Star", "cotan"));
+        opts.mTolerance = pipe_number(rStep, "Tolerance", 1e-13);
+        opts.mOverwrite = pipe_flag(rStep, "Overwrite", false);
+        HelmholtzHodgeResult r = helmholtz_hodge(mesh, opts);
+        pipe_push_step(rReport, rStep,
+                       {{"Energy", r.mEnergy},
+                        {"EnergyExact", r.mEnergyExact},
+                        {"EnergyCoexact", r.mEnergyCoexact},
+                        {"EnergyHarmonic", r.mEnergyHarmonic},
+                        {"NumEdges", static_cast<double>(r.mNumEdges)},
+                        {"NumClamped", static_cast<double>(r.mNumClamped)}});
+        return std::move(r.mMesh);
+    }
+    // End of math on meshes.
     if (op == "Untangle") {
         UntangleOptions opts;
         opts.mFixBoundary = pipe_flag(rStep, "FixBoundary", true);
@@ -385843,6 +390262,1027 @@ UntangleResult untangle(const Mesh& rMesh, const UntangleOptions& rOptions) {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/untangle.cpp =====
+// ===== begin src/cpp/src/operations/vector_field_topology.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <complex>
+#include <cstddef>
+#include <limits>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus {
+
+namespace {
+
+using detail::Vec3;
+using VftRef = std::array<double, 3>;
+
+constexpr const char* kVftPrefix = "meshio++: vector_field_topology: ";
+
+/// One zero: where, in which cell, and the Jacobian there (row-major 3 x 3)
+/// with the plane it is read in (2-D cells).
+struct VftZero {
+    Vec3 mPos{0.0, 0.0, 0.0};
+    std::int64_t mCell = -1;
+    std::array<double, 9> mJacobian{};
+    Vec3 mAxis[3] = {};
+};
+
+/// The in-plane frame of a 2-D cell from its corners, or the global axes.
+bool vft_frame(const std::vector<Vec3>& rPoints, std::size_t NumCorners, int Dim, Vec3* pAxis) {
+    pAxis[0] = {1.0, 0.0, 0.0};
+    pAxis[1] = {0.0, 1.0, 0.0};
+    pAxis[2] = {0.0, 0.0, 1.0};
+    if (Dim == 3)
+        return true;
+    Vec3 normal{0.0, 0.0, 0.0};
+    for (std::size_t i = 1; i + 1 < NumCorners; ++i)
+        normal = detail::vec3_add(normal,
+                                  detail::vec3_cross(detail::vec3_sub(rPoints[i], rPoints[0]),
+                                                     detail::vec3_sub(rPoints[i + 1], rPoints[0])));
+    normal = detail::vec3_normalize(normal);
+    if (!(detail::vec3_norm_sq(normal) > 0.0))
+        return false;
+    // A mesh in the xy plane keeps the global axes, so its numbers are its own.
+    if (normal[0] == 0.0 && normal[1] == 0.0)
+        return true;
+    pAxis[2] = normal;
+    detail::lsq_frame(normal.data(), pAxis[0].data(), pAxis[1].data());
+    return true;
+}
+
+/// Solves the `Dim`-square system with columns `pA[0..Dim)`, or returns false
+/// when it is singular next to the length of its columns.
+bool vft_solve(const Vec3* pA, const Vec3& rB, int Dim, double* pX) {
+    double scale = 1.0;
+    for (int j = 0; j < Dim; ++j)
+        scale *= detail::vec3_norm(pA[j]);
+    if (Dim == 2) {
+        const double det = pA[0][0] * pA[1][1] - pA[1][0] * pA[0][1];
+        if (!(std::abs(det) > 1e-12 * scale))
+            return false;
+        pX[0] = (rB[0] * pA[1][1] - pA[1][0] * rB[1]) / det;
+        pX[1] = (pA[0][0] * rB[1] - rB[0] * pA[0][1]) / det;
+        return true;
+    }
+    const double det = detail::triple_product(pA[0], pA[1], pA[2]);
+    if (!(std::abs(det) > 1e-12 * scale))
+        return false;
+    pX[0] = detail::triple_product(rB, pA[1], pA[2]) / det;
+    pX[1] = detail::triple_product(pA[0], rB, pA[2]) / det;
+    pX[2] = detail::triple_product(pA[0], pA[1], rB) / det;
+    return true;
+}
+
+/// Whether every component takes both signs (or a zero) over the values.
+bool vft_may_vanish(const std::vector<Vec3>& rValues, int Dim) {
+    for (int d = 0; d < Dim; ++d) {
+        bool low = false, high = false;
+        for (const Vec3& v : rValues) {
+            low = low || v[static_cast<std::size_t>(d)] <= 0.0;
+            high = high || v[static_cast<std::size_t>(d)] >= 0.0;
+        }
+        if (!low || !high)
+            return false;
+    }
+    return true;
+}
+
+/// What a block needs once: its element, its seeds, and the matrix that turns
+/// the nodal values into Bernstein ones, whose hull contains the field.
+struct VftBlock {
+    CellType mType = CellType::Custom;
+    detail::ReferenceElementInfo mInfo;
+    std::size_t mNumCorners = 0;
+    std::vector<VftRef> mSeeds;
+    std::vector<double> mToBezier;
+    bool mFilter = true;
+    bool mSimplex = false;
+};
+
+/// The reference points where the interpolated in-plane values vanish.
+void vft_cell_zeros(const VftBlock& rBlock, const std::vector<Vec3>& rLocal, double Tolerance,
+                    std::int64_t MaxIterations, std::vector<VftRef>& rOut) {
+    const std::size_t k = rLocal.size();
+    const int dim = rBlock.mInfo.mDim;
+    rOut.clear();
+    if (rBlock.mFilter) {
+        if (rBlock.mToBezier.empty()) {
+            if (!vft_may_vanish(rLocal, dim))
+                return;
+        } else {
+            std::vector<Vec3> control(k, Vec3{0.0, 0.0, 0.0});
+            for (std::size_t i = 0; i < k; ++i)
+                for (std::size_t j = 0; j < k; ++j)
+                    control[i] = detail::vec3_add(
+                        control[i], detail::vec3_scale(rLocal[j], rBlock.mToBezier[i * k + j]));
+            if (!vft_may_vanish(control, dim))
+                return;
+        }
+    }
+    if (rBlock.mSimplex) {
+        Vec3 columns[3];
+        for (int j = 0; j < dim; ++j)
+            columns[j] = detail::vec3_sub(rLocal[static_cast<std::size_t>(j) + 1], rLocal[0]);
+        VftRef xi{0.0, 0.0, 0.0};
+        if (vft_solve(columns, detail::vec3_scale(rLocal[0], -1.0), dim, xi.data()) &&
+            detail::reference_contains(rBlock.mInfo, xi, 1e-9))
+            rOut.push_back(xi);
+        return;
+    }
+    std::vector<double> value;
+    std::vector<VftRef> slope;
+    for (const VftRef& seed : rBlock.mSeeds) {
+        VftRef xi = seed;
+        bool found = false;
+        for (std::int64_t it = 0; it < MaxIterations; ++it) {
+            if (!detail::eval_reference_shape(rBlock.mType, k, xi, value, slope))
+                break;
+            Vec3 f{0.0, 0.0, 0.0};
+            Vec3 columns[3] = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+            for (std::size_t i = 0; i < k; ++i) {
+                f = detail::vec3_add(f, detail::vec3_scale(rLocal[i], value[i]));
+                for (int d = 0; d < dim; ++d)
+                    columns[d] = detail::vec3_add(
+                        columns[d],
+                        detail::vec3_scale(rLocal[i], slope[i][static_cast<std::size_t>(d)]));
+            }
+            double step[3] = {0.0, 0.0, 0.0};
+            // A singular matrix at the zero is a line of zeroes, not a point.
+            if (!vft_solve(columns, detail::vec3_scale(f, -1.0), dim, step))
+                break;
+            const double length = detail::vec3_norm({step[0], step[1], step[2]});
+            if (detail::vec3_norm(f) <= Tolerance && length <= 1e-7) {
+                found = true;
+                break;
+            }
+            const double damp = length > 0.5 ? 0.5 / length : 1.0;
+            for (std::size_t d = 0; d < static_cast<std::size_t>(dim); ++d)
+                xi[d] += damp * step[d];
+            if (!detail::reference_contains(rBlock.mInfo, xi, 0.25))
+                break;
+        }
+        if (!found || !detail::reference_contains(rBlock.mInfo, xi, 1e-9))
+            continue;
+        const bool known = std::any_of(rOut.begin(), rOut.end(), [&](const VftRef& rOther) {
+            return detail::vec3_norm(detail::vec3_sub(xi, rOther)) <= 1e-5;
+        });
+        if (!known)
+            rOut.push_back(xi);
+    }
+}
+
+/// One classified point: its type, eigenvalues and the directions to trace.
+struct VftPoint {
+    VectorFieldPointType mType = VectorFieldPointType::Degenerate;
+    std::vector<std::complex<double>> mEigen;
+    std::vector<std::pair<Vec3, int>> mDirections;
+};
+
+VftPoint vft_classify(const VftZero& rZero, int Dim, double CenterTolerance, double Smallest) {
+    const std::size_t d = static_cast<std::size_t>(Dim);
+    std::vector<double> local(d * d, 0.0);
+    for (std::size_t a = 0; a < d; ++a)
+        for (std::size_t b = 0; b < d; ++b)
+            for (std::size_t i = 0; i < 3; ++i)
+                for (std::size_t j = 0; j < 3; ++j)
+                    local[a * d + b] +=
+                        rZero.mAxis[a][i] * rZero.mJacobian[i * 3 + j] * rZero.mAxis[b][j];
+    VftPoint out;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    std::vector<std::complex<double>> values, vectors;
+    if (!std::all_of(local.begin(), local.end(), [](double v) { return std::isfinite(v); }) ||
+        !detail::real_eigen(local, d, values, vectors)) {
+        out.mEigen.assign(d, {nan, nan});
+        return out;
+    }
+    double scale = 0.0;
+    for (const auto& v : values)
+        scale = std::max(scale, std::abs(v));
+    // Descending real part, the positive imaginary part of a pair first.
+    std::vector<std::size_t> order(d);
+    for (std::size_t i = 0; i < d; ++i) {
+        order[i] = i;
+        if (std::abs(values[i].imag()) <= 1e-9 * scale)
+            values[i] = {values[i].real(), 0.0};
+    }
+    std::sort(order.begin(), order.end(), [&](std::size_t A, std::size_t B) {
+        const double gap = values[A].real() - values[B].real();
+        if (std::abs(gap) > 1e-9 * scale)
+            return gap > 0.0;
+        if (values[A].imag() != values[B].imag())
+            return values[A].imag() > values[B].imag();
+        return A < B;
+    });
+    for (const std::size_t i : order)
+        out.mEigen.push_back(values[i]);
+    if (!(scale > Smallest))
+        return out;
+
+    bool pair = false, center = false, zero = false;
+    int positive = 0, negative = 0;
+    for (const auto& v : out.mEigen) {
+        const bool turns = v.imag() != 0.0;
+        pair = pair || turns;
+        if (turns && std::abs(v.real()) <= CenterTolerance * std::abs(v))
+            center = true;
+        else if (!turns && std::abs(v.real()) <= 1e-6 * scale)
+            zero = true;
+        else if (v.real() > 0.0)
+            ++positive;
+        else
+            ++negative;
+    }
+    if (center)
+        out.mType = VectorFieldPointType::Center;
+    else if (zero)
+        out.mType = VectorFieldPointType::Degenerate;
+    else if (positive > 0 && negative > 0)
+        out.mType = VectorFieldPointType::Saddle;
+    else if (positive > 0)
+        out.mType =
+            pair ? VectorFieldPointType::RepellingFocus : VectorFieldPointType::RepellingNode;
+    else
+        out.mType =
+            pair ? VectorFieldPointType::AttractingFocus : VectorFieldPointType::AttractingNode;
+    if (out.mType != VectorFieldPointType::Saddle)
+        return out;
+    for (const std::size_t i : order) {
+        const int sign = values[i].real() > 0.0 ? 1 : -1;
+        if ((sign > 0 ? positive : negative) != 1)
+            continue;
+        // A lone eigenvalue is real; its vector may carry a common phase.
+        std::size_t at = 0;
+        for (std::size_t a = 1; a < d; ++a)
+            if (std::abs(vectors[a * d + i]) > std::abs(vectors[at * d + i]) * (1.0 + 1e-9))
+                at = a;
+        const std::complex<double> turn =
+            std::conj(vectors[at * d + i]) / std::abs(vectors[at * d + i]);
+        Vec3 direction{0.0, 0.0, 0.0};
+        for (std::size_t a = 0; a < d; ++a)
+            direction = detail::vec3_add(
+                direction, detail::vec3_scale(rZero.mAxis[a], (vectors[a * d + i] * turn).real()));
+        out.mDirections.emplace_back(detail::vec3_normalize(direction), sign);
+    }
+    return out;
+}
+
+}  // namespace
+
+const char* vector_field_point_type_name(VectorFieldPointType Type) {
+    switch (Type) {
+        case VectorFieldPointType::AttractingNode:
+            return "attracting_node";
+        case VectorFieldPointType::RepellingNode:
+            return "repelling_node";
+        case VectorFieldPointType::AttractingFocus:
+            return "attracting_focus";
+        case VectorFieldPointType::RepellingFocus:
+            return "repelling_focus";
+        case VectorFieldPointType::Saddle:
+            return "saddle";
+        case VectorFieldPointType::Center:
+            return "center";
+        default:
+            return "degenerate";
+    }
+}
+
+VectorFieldTopologyResult vector_field_topology(const Mesh& rMesh,
+                                                const VectorFieldTopologyOptions& rOptions) {
+    const std::string prefix(kVftPrefix);
+    detail::require_point_field(rMesh, rOptions.mArray, DataLocation::Point, kVftPrefix);
+    const NDArray& field = rMesh.PointData(rOptions.mArray);
+    const std::size_t n = rMesh.NumPoints();
+    const std::size_t nc = data_num_components(field);
+    if ((nc != 2 && nc != 3) || field.Size() != n * nc)
+        throw std::invalid_argument(prefix + "'" + rOptions.mArray +
+                                    "' must have 2 or 3 components");
+    if (!(rOptions.mTolerance > 0.0) || !(rOptions.mMergeTolerance > 0.0) ||
+        !(rOptions.mCenterTolerance >= 0.0) || !(rOptions.mOffset > 0.0) ||
+        !(rOptions.mMaxLength > 0.0) || rOptions.mMaxIterations < 1 || rOptions.mMaxSteps < 0)
+        throw std::invalid_argument(prefix +
+                                    "the tolerances, the offset, the length and the "
+                                    "iterations must be positive");
+    const int dim = detail::mesh_cell_dimension(rMesh);
+    if (dim < 2)
+        throw std::invalid_argument(prefix + "the mesh has no 2-D or 3-D cells");
+
+    const detail::DoubleView raw(field);
+    const detail::DoubleView coords(rMesh.Points());
+    const std::size_t pdim = rMesh.PointDim();
+    std::vector<double> xyz(n * 3, 0.0), vec(n * 3, 0.0);
+    double lo[3] = {0.0, 0.0, 0.0}, hi[3] = {0.0, 0.0, 0.0}, fastest = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t c = 0; c < std::min<std::size_t>(pdim, 3); ++c)
+            xyz[i * 3 + c] = coords[i * pdim + c];
+        for (std::size_t c = 0; c < nc; ++c) {
+            vec[i * 3 + c] = raw[i * nc + c];
+            if (!std::isfinite(vec[i * 3 + c]))
+                throw std::invalid_argument(prefix + "'" + rOptions.mArray +
+                                            "' has a value that is not finite");
+        }
+        for (std::size_t c = 0; c < 3; ++c) {
+            lo[c] = i == 0 ? xyz[c] : std::min(lo[c], xyz[i * 3 + c]);
+            hi[c] = i == 0 ? xyz[c] : std::max(hi[c], xyz[i * 3 + c]);
+        }
+        fastest =
+            std::max(fastest, detail::vec3_norm({vec[i * 3], vec[i * 3 + 1], vec[i * 3 + 2]}));
+    }
+    const double diagonal = detail::vec3_norm({hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]});
+    // Rounding noise on a point or a wall where the field is zero would read as
+    // an isolated zero of its own.
+    for (double& v : vec)
+        if (std::abs(v) <= 1e-13 * fastest)
+            v = 0.0;
+
+    VectorFieldTopologyResult result;
+    const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
+    std::vector<VftZero> zeros;
+    detail::PatchRecovery nodal;
+    if (fastest > 0.0) {
+        NDArray padded(DType::Float64, {n, 3});
+        std::copy(vec.begin(), vec.end(), padded.As<double>());
+        nodal = detail::recover_patches(rMesh, padded, false);
+    }
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const auto cb = rMesh.Cells(b);
+        const std::size_t ncells = cb.NumCells();
+        if (ncells == 0 || detail::block_dimension(cb) != dim || !(fastest > 0.0))
+            continue;
+        VftBlock block;
+        if (!cb.IsRagged())
+            block.mType = cell_type_from_name(cb.Type());
+        const std::size_t k = cb.IsRagged() ? 0 : cb.NodesPerCell();
+        if (cb.IsRagged() || !detail::reference_element_info(block.mType, k, block.mInfo)) {
+            result.mNumSkipped += static_cast<std::int64_t>(ncells);
+            continue;
+        }
+        const bool triangle = block.mInfo.mShape == lagrange::Shape::Triangle;
+        const bool tetra = block.mInfo.mShape == lagrange::Shape::Tetra;
+        block.mSimplex = block.mInfo.mOrder == 1 && (triangle || tetra);
+        block.mNumCorners = triangle ? 3 : 4;
+        block.mFilter = !block.mInfo.mIsSerendipity;
+        if (!block.mSimplex)
+            block.mSeeds = detail::reference_seeds(block.mInfo, block.mInfo.mOrder + 1);
+        if (block.mFilter && block.mInfo.mOrder > 1 && !block.mInfo.mIsBezier) {
+            // The tabulated hexahedron27 orders two edges its own way.
+            if (block.mType == CellType::Hexahedron27)
+                block.mFilter = false;
+            else
+                block.mToBezier =
+                    lagrange::lagrange_to_bezier_matrix(block.mInfo.mShape, block.mInfo.mOrder);
+        }
+        const detail::Int64View conn(cb.Conn());
+        const bool recovered = block.mInfo.mOrder == 1;
+        std::vector<std::vector<VftZero>> found(ncells);
+        parallel_for(ncells, [&](std::size_t c) {
+            static thread_local std::vector<Vec3> points, local;
+            static thread_local std::vector<VftRef> refs;
+            points.resize(k);
+            local.resize(k);
+            for (std::size_t i = 0; i < k; ++i) {
+                const std::size_t u = static_cast<std::size_t>(conn[c * k + i]);
+                points[i] = {xyz[u * 3], xyz[u * 3 + 1], xyz[u * 3 + 2]};
+            }
+            VftZero zero;
+            if (!vft_frame(points, block.mNumCorners, dim, zero.mAxis))
+                return;
+            for (std::size_t i = 0; i < k; ++i) {
+                const std::size_t u = static_cast<std::size_t>(conn[c * k + i]);
+                const Vec3 v{vec[u * 3], vec[u * 3 + 1], vec[u * 3 + 2]};
+                local[i] = {detail::vec3_dot(v, zero.mAxis[0]), detail::vec3_dot(v, zero.mAxis[1]),
+                            dim == 3 ? detail::vec3_dot(v, zero.mAxis[2]) : 0.0};
+            }
+            vft_cell_zeros(block, local, rOptions.mTolerance * fastest, rOptions.mMaxIterations,
+                           refs);
+            for (const VftRef& xi : refs) {
+                std::vector<double> value;
+                std::vector<Vec3> slope;
+                double measure = 0.0;
+                if (!detail::shape_eval_and_jacobian(block.mType, points, xi, value, slope,
+                                                     measure))
+                    continue;
+                zero.mPos = {0.0, 0.0, 0.0};
+                zero.mCell = bases[b] + static_cast<std::int64_t>(c);
+                std::array<double, 9> own{}, smooth{};
+                for (std::size_t i = 0; i < k; ++i) {
+                    const std::size_t u = static_cast<std::size_t>(conn[c * k + i]);
+                    zero.mPos =
+                        detail::vec3_add(zero.mPos, detail::vec3_scale(points[i], value[i]));
+                    for (std::size_t r = 0; r < 3; ++r)
+                        for (std::size_t s = 0; s < 3; ++s) {
+                            own[r * 3 + s] += vec[u * 3 + r] * slope[i][s];
+                            if (recovered)
+                                smooth[r * 3 + s] += value[i] * nodal.mGradient[u * 9 + r * 3 + s];
+                        }
+                }
+                const bool usable =
+                    recovered && std::all_of(smooth.begin(), smooth.end(),
+                                             [](double v) { return std::isfinite(v); });
+                zero.mJacobian = usable ? smooth : own;
+                found[c].push_back(zero);
+            }
+        });
+        for (std::vector<VftZero>& cell : found)
+            for (const VftZero& zero : cell)
+                zeros.push_back(zero);
+    }
+
+    // One of each, the lowest cell's.
+    const double merge = rOptions.mMergeTolerance * diagonal;
+    std::vector<VftZero> unique;
+    detail::SpatialGrid grid(std::max(merge, std::numeric_limits<double>::min()));
+    for (const VftZero& zero : zeros) {
+        const detail::GridKey key = grid.KeyOf(zero.mPos.data());
+        bool known = false;
+        detail::grid_for_each_in_box(
+            {key.x - 1, key.y - 1, key.z - 1}, {key.x + 1, key.y + 1, key.z + 1},
+            [&](const detail::GridKey& rKey) {
+                if (const std::vector<std::int64_t>* ids = grid.Find(rKey))
+                    for (const std::int64_t id : *ids)
+                        known = known ||
+                                detail::vec3_norm(detail::vec3_sub(
+                                    zero.mPos, unique[static_cast<std::size_t>(id)].mPos)) <= merge;
+            });
+        if (known)
+            continue;
+        grid.Insert(key, static_cast<std::int64_t>(unique.size()));
+        unique.push_back(zero);
+    }
+
+    const std::size_t count = unique.size();
+    std::vector<VftPoint> classes;
+    const double smallest = diagonal > 0.0 ? 1e-9 * fastest / diagonal : 0.0;
+    for (const VftZero& zero : unique) {
+        classes.push_back(vft_classify(zero, dim, rOptions.mCenterTolerance, smallest));
+        switch (classes.back().mType) {
+            case VectorFieldPointType::AttractingNode:
+                ++result.mNumAttractingNodes;
+                break;
+            case VectorFieldPointType::RepellingNode:
+                ++result.mNumRepellingNodes;
+                break;
+            case VectorFieldPointType::AttractingFocus:
+                ++result.mNumAttractingFoci;
+                break;
+            case VectorFieldPointType::RepellingFocus:
+                ++result.mNumRepellingFoci;
+                break;
+            case VectorFieldPointType::Saddle:
+                ++result.mNumSaddles;
+                break;
+            case VectorFieldPointType::Center:
+                ++result.mNumCenters;
+                break;
+            default:
+                ++result.mNumDegenerate;
+                break;
+        }
+    }
+
+    // --- separatrices --------------------------------------------------------
+    std::vector<double> out_xyz;
+    for (const VftZero& zero : unique)
+        out_xyz.insert(out_xyz.end(), zero.mPos.begin(), zero.mPos.end());
+    std::vector<std::int64_t> segments, segment_saddle, segment_end, segment_direction;
+    const double offset = rOptions.mOffset * diagonal;
+    for (const int sign : {1, -1}) {
+        if (!rOptions.mTraceSeparatrices)
+            break;
+        detail::StreamlineTraceOptions trace;
+        std::vector<std::size_t> owner;
+        for (std::size_t i = 0; i < count; ++i)
+            for (const auto& [direction, way] : classes[i].mDirections) {
+                if (way != sign)
+                    continue;
+                for (const double side : {1.0, -1.0}) {
+                    const Vec3 seed = detail::vec3_add(
+                        unique[i].mPos, detail::vec3_scale(direction, side * offset));
+                    trace.mSeedPoints.insert(trace.mSeedPoints.end(), seed.begin(), seed.end());
+                    owner.push_back(i);
+                }
+            }
+        if (owner.empty())
+            continue;
+        trace.mForward = sign > 0;
+        trace.mBackward = sign < 0;
+        trace.mAdaptive = true;
+        trace.mMaxLength = rOptions.mMaxLength;
+        trace.mMaxSteps = static_cast<std::size_t>(rOptions.mMaxSteps);
+        trace.mTerminalSpeed = 1e-6 * fastest;
+        const detail::StreamlineTraces traces =
+            detail::trace_streamlines_timed(rMesh, xyz.data(), vec.data(), trace);
+        for (const detail::StreamlineTrace& line : traces.mLines) {
+            const std::size_t from = owner[static_cast<std::size_t>(line.mSeedId)];
+            const std::size_t size = line.mTime.size();
+            std::vector<std::int64_t> chain{static_cast<std::int64_t>(from)};
+            std::int64_t end = -1;
+            for (std::size_t step = 0; step < size && end < 0; ++step) {
+                // The seed is the last point of a backward line.
+                const double* p = line.mXyz.data() + 3 * (sign > 0 ? step : size - 1 - step);
+                const Vec3 at{p[0], p[1], p[2]};
+                for (std::size_t i = 0; i < count; ++i)
+                    if (i != from &&
+                        detail::vec3_norm(detail::vec3_sub(at, unique[i].mPos)) <= offset) {
+                        end = static_cast<std::int64_t>(i);
+                        break;
+                    }
+                if (end >= 0) {
+                    chain.push_back(end);
+                } else {
+                    chain.push_back(static_cast<std::int64_t>(out_xyz.size() / 3));
+                    out_xyz.insert(out_xyz.end(), at.begin(), at.end());
+                }
+            }
+            ++result.mNumSeparatrices;
+            result.mNumConnected += end >= 0 ? 1 : 0;
+            for (std::size_t s = 0; s + 1 < chain.size(); ++s) {
+                segments.push_back(chain[s]);
+                segments.push_back(chain[s + 1]);
+                segment_saddle.push_back(static_cast<std::int64_t>(from));
+                segment_end.push_back(end);
+                segment_direction.push_back(sign);
+            }
+        }
+    }
+
+    // --- the skeleton --------------------------------------------------------
+    const std::size_t total = out_xyz.size() / 3;
+    const std::size_t width = static_cast<std::size_t>(dim);
+    NDArray points(DType::Float64, {total, 3});
+    std::copy(out_xyz.begin(), out_xyz.end(), points.As<double>());
+    NDArray type(DType::Int32, {total});
+    NDArray cell(DType::Int64, {total});
+    NDArray real(DType::Float64, {total, width}), imag(DType::Float64, {total, width});
+    std::fill(type.As<std::int32_t>(), type.As<std::int32_t>() + total, -1);
+    std::fill(cell.As<std::int64_t>(), cell.As<std::int64_t>() + total, std::int64_t{-1});
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    std::fill(real.As<double>(), real.As<double>() + total * width, nan);
+    std::fill(imag.As<double>(), imag.As<double>() + total * width, nan);
+    for (std::size_t i = 0; i < count; ++i) {
+        type.As<std::int32_t>()[i] = static_cast<std::int32_t>(classes[i].mType);
+        cell.As<std::int64_t>()[i] = unique[i].mCell;
+        for (std::size_t d = 0; d < width; ++d) {
+            real.As<double>()[i * width + d] = classes[i].mEigen[d].real();
+            imag.As<double>()[i * width + d] = classes[i].mEigen[d].imag();
+        }
+    }
+    Mesh out;
+    out.AssignPoints(std::move(points));
+    std::vector<NDArray> saddles, ends, directions;
+    const auto fill = [](std::size_t Count, std::int64_t Value) {
+        NDArray a(DType::Int64, {Count});
+        std::fill(a.As<std::int64_t>(), a.As<std::int64_t>() + Count, Value);
+        return a;
+    };
+    const auto copy = [](const std::vector<std::int64_t>& rValues) {
+        NDArray a(DType::Int64, {rValues.size()});
+        std::copy(rValues.begin(), rValues.end(), a.As<std::int64_t>());
+        return a;
+    };
+    if (count > 0) {
+        NDArray conn(DType::Int64, {count, 1});
+        for (std::size_t i = 0; i < count; ++i)
+            conn.As<std::int64_t>()[i] = static_cast<std::int64_t>(i);
+        out.AddCellBlock(cell_type_name(CellType::Vertex), std::move(conn));
+        saddles.push_back(fill(count, -1));
+        ends.push_back(fill(count, -1));
+        directions.push_back(fill(count, 0));
+    }
+    if (!segment_saddle.empty()) {
+        NDArray conn(DType::Int64, {segment_saddle.size(), 2});
+        std::copy(segments.begin(), segments.end(), conn.As<std::int64_t>());
+        out.AddCellBlock(cell_type_name(CellType::Line), std::move(conn));
+        saddles.push_back(copy(segment_saddle));
+        ends.push_back(copy(segment_end));
+        directions.push_back(copy(segment_direction));
+    }
+    out.AddPointData(kVectorFieldTypeName, std::move(type));
+    out.AddPointData(kVectorFieldCellName, std::move(cell));
+    out.AddPointData(kVectorFieldEigenRealName, std::move(real));
+    out.AddPointData(kVectorFieldEigenImagName, std::move(imag));
+    if (!saddles.empty()) {
+        out.AddCellData(kVectorFieldSaddleName, std::move(saddles));
+        out.AddCellData(kVectorFieldEndName, std::move(ends));
+        out.AddCellData(kVectorFieldDirectionName, std::move(directions));
+    }
+    result.mMesh = std::move(out);
+    return result;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/vector_field_topology.cpp =====
+// ===== begin src/cpp/src/operations/vortex_criteria.cpp =====
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <map>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus {
+
+namespace {
+
+using detail::Vec3;
+
+constexpr const char* kVtxPrefix = "meshio++: vortex_criteria: ";
+constexpr std::uint32_t kVtxAll = 63;
+
+bool vtx_has(std::uint32_t Bits, VortexCriterion Criterion) {
+    return (Bits & static_cast<std::uint32_t>(Criterion)) != 0;
+}
+
+/// One scalar criterion from a cell's gradient block and mean velocity.
+double vtx_criterion(VortexCriterion Criterion, const double* pGrad, const double* pValue,
+                     std::size_t NumComp) {
+    double out[3] = {0.0, 0.0, 0.0};
+    switch (Criterion) {
+        case VortexCriterion::Q:
+            detail::apply_gradient_operator(GradientOperator::QCriterion, pGrad, pValue, NumComp,
+                                            out);
+            return out[0];
+        case VortexCriterion::Lambda2:
+            detail::apply_gradient_operator(GradientOperator::Lambda2, pGrad, pValue, NumComp, out);
+            return out[0];
+        case VortexCriterion::Delta: {
+            detail::apply_gradient_operator(GradientOperator::QCriterion, pGrad, pValue, NumComp,
+                                            out);
+            const double third = out[0] / 3.0;
+            double det = 0.0;
+            if (NumComp == 3)
+                det = detail::det3({pGrad[0], pGrad[1], pGrad[2]}, {pGrad[3], pGrad[4], pGrad[5]},
+                                   {pGrad[6], pGrad[7], pGrad[8]});
+            return third * third * third + 0.25 * det * det;
+        }
+        case VortexCriterion::Enstrophy:
+            detail::apply_gradient_operator(GradientOperator::Curl, pGrad, pValue, NumComp, out);
+            return 0.5 * detail::vec3_norm_sq({out[0], out[1], out[2]});
+        default: {
+            detail::apply_gradient_operator(GradientOperator::Curl, pGrad, pValue, NumComp, out);
+            const Vec3 curl{out[0], out[1], out[2]};
+            const Vec3 u{pValue[0], pValue[1], NumComp == 3 ? pValue[2] : 0.0};
+            const double scale = detail::vec3_norm(u) * detail::vec3_norm(curl);
+            if (!(scale > 0.0))
+                return 0.0;
+            return std::clamp(detail::vec3_dot(u, curl) / scale, -1.0, 1.0);
+        }
+    }
+}
+
+/// The wall facets, `(global cell, local facet)`, sorted and distinct.
+std::vector<std::pair<std::int64_t, std::int64_t>> vtx_wall_facets(
+    const Mesh& rMesh, int Dim, const std::vector<std::string>& rRegions) {
+    std::vector<std::pair<std::int64_t, std::int64_t>> facets;
+    if (!rRegions.empty()) {
+        for (const std::string& name : rRegions) {
+            const std::size_t at = rMesh.FindRegion(name, RegionKind::Side);
+            if (at == Mesh::npos)
+                throw std::invalid_argument(
+                    std::string(kVtxPrefix) + "no side region named '" + name + "'" +
+                    (rMesh.HasRegion(name) ? " (walls are Side regions)" : ""));
+            const auto& region = rMesh.Region(at);
+            const std::int64_t* e = region.Entries();
+            for (std::size_t i = 0; i < region.NumEntries(); ++i)
+                facets.emplace_back(e[2 * i], e[2 * i + 1]);
+        }
+        std::sort(facets.begin(), facets.end());
+        facets.erase(std::unique(facets.begin(), facets.end()), facets.end());
+        return facets;
+    }
+    const detail::FacetIndex index(rMesh);
+    std::vector<std::int64_t> nodes;
+    CellType type = CellType::Custom;
+    std::int64_t global = 0;
+    // `FacetIndex` holds facets of up to four corners; a polyhedron's larger
+    // faces are matched here, a face met twice being an interior one.
+    std::map<std::vector<std::int64_t>, std::pair<std::int64_t, std::int64_t>> large;
+    for (const auto cb : rMesh.CellRange()) {
+        const bool volume = detail::block_dimension(cb) == Dim;
+        for (std::size_t c = 0; c < cb.NumCells(); ++c, ++global) {
+            if (!volume)
+                continue;
+            for (std::int64_t f = 0; detail::facet_nodes(rMesh, global, f, type, nodes); ++f) {
+                if (type == CellType::Polygon) {
+                    std::sort(nodes.begin(), nodes.end());
+                    const auto [at, inserted] = large.try_emplace(nodes, global, f);
+                    if (!inserted)
+                        at->second.first = -1;
+                    continue;
+                }
+                const int nc = detail::cell_corner_count(type);
+                const detail::FacetHit* hit =
+                    index.Find(nodes.data(), static_cast<std::size_t>(std::max(nc, 0)));
+                if (hit != nullptr && hit->mCount == 1)
+                    facets.emplace_back(global, f);
+            }
+        }
+    }
+    if (!large.empty()) {
+        for (const auto& [key, facet] : large)
+            if (facet.first >= 0)
+                facets.push_back(facet);
+        std::sort(facets.begin(), facets.end());
+    }
+    return facets;
+}
+
+}  // namespace
+
+std::uint32_t vortex_criterion_from_name(const std::string& rName) {
+    std::string n = rName;
+    std::replace(n.begin(), n.end(), '-', '_');
+    if (n == "q" || n == "q_criterion")
+        return static_cast<std::uint32_t>(VortexCriterion::Q);
+    if (n == "lambda2")
+        return static_cast<std::uint32_t>(VortexCriterion::Lambda2);
+    if (n == "delta")
+        return static_cast<std::uint32_t>(VortexCriterion::Delta);
+    if (n == "enstrophy")
+        return static_cast<std::uint32_t>(VortexCriterion::Enstrophy);
+    if (n == "helicity" || n == "normalized_helicity")
+        return static_cast<std::uint32_t>(VortexCriterion::NormalizedHelicity);
+    if (n == "wall_shear")
+        return static_cast<std::uint32_t>(VortexCriterion::WallShear);
+    if (n == "all")
+        return kVtxAll;
+    throw std::invalid_argument(std::string(kVtxPrefix) + "unknown criterion '" + rName +
+                                "' (expected 'q', 'lambda2', 'delta', 'enstrophy', 'helicity', "
+                                "'wall_shear' or 'all')");
+}
+
+VortexCriteriaResult vortex_criteria(const Mesh& rMesh, const VortexCriteriaOptions& rOptions) {
+    const std::string prefix(kVtxPrefix);
+    const std::uint32_t bits = rOptions.mCriteria;
+    if (bits == 0 || (bits & ~kVtxAll) != 0)
+        throw std::invalid_argument(prefix + "select at least one criterion");
+    if (!(rOptions.mDynamicViscosity >= 0.0) || !std::isfinite(rOptions.mDynamicViscosity))
+        throw std::invalid_argument(prefix + "the viscosity must not be negative");
+    const bool at_points = rOptions.mLocation == DataLocation::Point;
+    const bool wall = vtx_has(bits, VortexCriterion::WallShear);
+    static const std::pair<VortexCriterion, const char*> criteria_names[5] = {
+        {VortexCriterion::Q, kVortexQName},
+        {VortexCriterion::Lambda2, kVortexLambda2Name},
+        {VortexCriterion::Delta, kVortexDeltaName},
+        {VortexCriterion::Enstrophy, kVortexEnstrophyName},
+        {VortexCriterion::NormalizedHelicity, kVortexHelicityName}};
+
+    GradientOptions gopt;
+    gopt.mArrayName = rOptions.mVelocityField;
+    gopt.mMethod = rOptions.mGradientMethod;
+    gopt.mLocation = rOptions.mLocation;
+    if (rMesh.HasPointData(gopt.mArrayName)) {
+        const std::size_t nc = data_num_components(rMesh.PointData(gopt.mArrayName));
+        if (nc != 2 && nc != 3)
+            throw std::invalid_argument(prefix + "'" + gopt.mArrayName + "' has " +
+                                        std::to_string(nc) + " components; a velocity has 2 or 3");
+    }
+    if (!rOptions.mOverwrite) {
+        const auto check = [&](const char* pName, bool Point) {
+            if (Point ? rMesh.HasPointData(pName) : rMesh.HasCellData(pName))
+                throw std::invalid_argument(prefix + "'" + pName + "' already exists in " +
+                                            (Point ? "point_data" : "cell_data") +
+                                            " (pass overwrite=true to replace it)");
+        };
+        for (const auto& [criterion, name] : criteria_names)
+            if (vtx_has(bits, criterion))
+                check(name, at_points);
+        for (const char* name : {kVortexWallShearName, kVortexTauName}) {
+            if (wall)
+                check(name, true);
+            if (wall && rOptions.mWallFacets)
+                check(name, false);
+        }
+    }
+
+    // The one gradient: `[component][derivative]` rows per cell, block by block.
+    // It also validates the field, so nothing below reads an unchecked one.
+    detail::GradientArrayResult grad = detail::gradient_array(rMesh, gopt);
+    const NDArray& field = rMesh.PointData(rOptions.mVelocityField);
+    const std::size_t nc = data_num_components(field);
+    const std::size_t n = rMesh.NumPoints();
+    const detail::DoubleView velocity(field);
+
+    VortexCriteriaResult result;
+    result.mNumSkipped = grad.mNumSkipped;
+    result.mNumFallback = grad.mNumFallback;
+    result.mMesh = detail::clone_mesh(rMesh);
+
+    if ((bits & kVortexVolumeCriteria) != 0) {
+        DataAverageOptions mean;
+        mean.names = {rOptions.mVelocityField};
+        mean.overwrite = true;
+        std::vector<NDArray> cell_velocity;
+        if (vtx_has(bits, VortexCriterion::NormalizedHelicity))
+            cell_velocity =
+                detail::point_to_cell_array(rMesh, field, rOptions.mVelocityField, mean);
+        for (const auto& [criterion, name] : criteria_names) {
+            if (!vtx_has(bits, criterion))
+                continue;
+            const VortexCriterion which = criterion;
+            std::vector<NDArray> blocks;
+            blocks.reserve(grad.mBlocks.size());
+            for (std::size_t b = 0; b < grad.mBlocks.size(); ++b) {
+                const std::size_t ncells = rMesh.Cells(b).NumCells();
+                NDArray out(DType::Float64, {ncells});
+                double* po = out.As<double>();
+                const double* pg = grad.mBlocks[b].As<double>();
+                const double* pu = cell_velocity.empty() ? nullptr : cell_velocity[b].As<double>();
+                parallel_for_bw(ncells, [&](std::size_t c) {
+                    const double* g = pg + c * nc * 3;
+                    static constexpr double at_rest[3] = {0.0, 0.0, 0.0};
+                    po[c] = std::isfinite(g[0])
+                                ? vtx_criterion(which, g, pu != nullptr ? pu + c * nc : at_rest, nc)
+                                : std::numeric_limits<double>::quiet_NaN();
+                });
+                blocks.push_back(std::move(out));
+            }
+            if (at_points) {
+                DataAverageOptions avg;
+                avg.names = {name};
+                avg.weight = CellPointWeight::Uniform;
+                avg.overwrite = true;
+                result.mMesh.AddPointData(name,
+                                          detail::cell_to_point_array(rMesh, blocks, name, avg));
+            } else {
+                result.mMesh.AddCellData(name, std::move(blocks));
+            }
+        }
+    }
+    if (!wall)
+        return result;
+
+    // --- wall shear ----------------------------------------------------------
+    const int dim = detail::mesh_cell_dimension(rMesh);
+    if (dim < 2)
+        throw std::invalid_argument(prefix + "the wall shear needs 2-D or 3-D cells");
+    const auto facets = vtx_wall_facets(rMesh, dim, rOptions.mWallRegions);
+    const detail::PatchRecovery nodal = detail::recover_patches(rMesh, field, false);
+    const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
+    const std::vector<double> centroids =
+        detail::cell_centroids(rMesh, static_cast<std::size_t>(detail::total_cells(bases)));
+    const NDArray& points = rMesh.Points();
+    const std::size_t pdim = rMesh.PointDim();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+
+    std::vector<double> facet_tau(facets.size() * 3, nan);
+    std::vector<double> facet_area(facets.size(), 0.0);
+    std::vector<std::int64_t> corners_flat;
+    std::vector<std::size_t> corner_offsets(1, 0);
+    {
+        std::vector<std::int64_t> nodes;
+        CellType type = CellType::Custom;
+        for (const auto& [cell, local] : facets) {
+            if (detail::facet_nodes(rMesh, cell, local, type, nodes)) {
+                const std::size_t k =
+                    type == CellType::Polygon
+                        ? nodes.size()
+                        : static_cast<std::size_t>(std::max(0, detail::cell_corner_count(type)));
+                corners_flat.insert(corners_flat.end(), nodes.begin(),
+                                    nodes.begin() + static_cast<std::ptrdiff_t>(k));
+            }
+            corner_offsets.push_back(corners_flat.size());
+        }
+    }
+    parallel_for(facets.size(), [&](std::size_t f) {
+        const std::int64_t* ids = corners_flat.data() + corner_offsets[f];
+        const std::size_t k = corner_offsets[f + 1] - corner_offsets[f];
+        if (k < 2)
+            return;
+        Vec3 mid{0.0, 0.0, 0.0};
+        double g[9] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        for (std::size_t i = 0; i < k; ++i) {
+            mid = detail::vec3_add(mid, detail::read_point(points, pdim, ids[i]));
+            const double* row = nodal.mGradient.data() + static_cast<std::size_t>(ids[i]) * nc * 3;
+            for (std::size_t j = 0; j < nc * 3; ++j)
+                g[j] += row[j] / static_cast<double>(k);
+        }
+        mid = detail::vec3_scale(mid, 1.0 / static_cast<double>(k));
+        const std::size_t cell = static_cast<std::size_t>(facets[f].first);
+        const Vec3 inward = detail::vec3_sub(
+            {centroids[cell * 3], centroids[cell * 3 + 1], centroids[cell * 3 + 2]}, mid);
+        const Vec3 a = detail::read_point(points, pdim, ids[0]);
+        const Vec3 ab = detail::vec3_sub(detail::read_point(points, pdim, ids[1]), a);
+        Vec3 normal{0.0, 0.0, 0.0};
+        double area = 0.0;
+        if (k == 2) {
+            area = detail::vec3_norm(ab);
+            const Vec3 t = detail::vec3_normalize(ab);
+            normal = detail::vec3_normalize(
+                detail::vec3_sub(inward, detail::vec3_scale(t, detail::vec3_dot(inward, t))));
+        } else {
+            Vec3 av{0.0, 0.0, 0.0};
+            Vec3 prev = ab;
+            for (std::size_t i = 2; i < k; ++i) {
+                const Vec3 next = detail::vec3_sub(detail::read_point(points, pdim, ids[i]), a);
+                av = detail::vec3_add(av, detail::vec3_cross(prev, next));
+                prev = next;
+            }
+            area = 0.5 * detail::vec3_norm(av);
+            normal = detail::vec3_normalize(av);
+            if (detail::vec3_dot(normal, inward) < 0.0)
+                normal = detail::vec3_scale(normal, -1.0);
+        }
+        if (!(area > 0.0) || !(detail::vec3_norm_sq(normal) > 0.0) || !std::isfinite(g[0]))
+            return;
+        // 2 mu S n, less its normal part.
+        Vec3 tn{0.0, 0.0, 0.0};
+        for (std::size_t i = 0; i < 3; ++i)
+            for (std::size_t j = 0; j < 3; ++j)
+                tn[i] += rOptions.mDynamicViscosity * (g[i * 3 + j] + g[j * 3 + i]) * normal[j];
+        const Vec3 tau =
+            detail::vec3_sub(tn, detail::vec3_scale(normal, detail::vec3_dot(tn, normal)));
+        facet_area[f] = area;
+        for (std::size_t i = 0; i < 3; ++i)
+            facet_tau[f * 3 + i] = tau[i];
+    });
+
+    NDArray shear(DType::Float64, {n, 3});
+    NDArray tau_w(DType::Float64, {n});
+    double* ps = shear.As<double>();
+    double* pt = tau_w.As<double>();
+    std::fill(ps, ps + n * 3, 0.0);
+    std::vector<double> weight(n, 0.0);
+    for (std::size_t f = 0; f < facets.size(); ++f) {
+        if (!(facet_area[f] > 0.0)) {
+            ++result.mNumWallSkipped;
+            continue;
+        }
+        ++result.mNumWallFacets;
+        result.mWallArea += facet_area[f];
+        for (std::size_t i = 0; i < 3; ++i)
+            result.mWallForce[i] += facet_area[f] * facet_tau[f * 3 + i];
+        for (std::size_t c = corner_offsets[f]; c < corner_offsets[f + 1]; ++c) {
+            const std::size_t v = static_cast<std::size_t>(corners_flat[c]);
+            weight[v] += facet_area[f];
+            for (std::size_t i = 0; i < 3; ++i)
+                ps[v * 3 + i] += facet_area[f] * facet_tau[f * 3 + i];
+        }
+    }
+    for (std::size_t v = 0; v < n; ++v) {
+        for (std::size_t i = 0; i < 3; ++i)
+            ps[v * 3 + i] = weight[v] > 0.0 ? ps[v * 3 + i] / weight[v] : nan;
+        pt[v] = detail::vec3_norm({ps[v * 3], ps[v * 3 + 1], ps[v * 3 + 2]});
+    }
+    result.mMesh.AddPointData(kVortexWallShearName, std::move(shear));
+    result.mMesh.AddPointData(kVortexTauName, std::move(tau_w));
+    if (!rOptions.mWallFacets || facets.empty())
+        return result;
+
+    // The facets as cells: a temporary Side region through `sides_to_cells`,
+    // which pads every array and records each facet's owner.
+    NDArray entries(DType::Int64, {facets.size(), 2});
+    for (std::size_t f = 0; f < facets.size(); ++f) {
+        entries.As<std::int64_t>()[2 * f] = facets[f].first;
+        entries.As<std::int64_t>()[2 * f + 1] = facets[f].second;
+    }
+    result.mMesh.AddRegion(Region(kVortexWallRegionName, RegionKind::Side, std::move(entries)));
+    SidesToCellsResult walls = sides_to_cells(result.mMesh, {kVortexWallRegionName});
+    for (std::size_t p = 0; p < rMesh.NumPropertySets(); ++p)
+        walls.mMesh.AddPropertySet(rMesh.GetPropertySet(p));
+    walls.mMesh.RemoveRegion(walls.mMesh.FindRegion(kVortexWallRegionName, RegionKind::Side));
+    std::vector<NDArray> shear_blocks, tau_blocks;
+    for (std::size_t b = 0; b < walls.mMesh.NumCellBlocks(); ++b) {
+        const std::size_t ncells = walls.mMesh.Cells(b).NumCells();
+        NDArray sb(DType::Float64, {ncells, 3});
+        NDArray tb(DType::Float64, {ncells});
+        std::fill(sb.As<double>(), sb.As<double>() + ncells * 3, nan);
+        std::fill(tb.As<double>(), tb.As<double>() + ncells, nan);
+        if (b >= rMesh.NumCellBlocks()) {
+            const std::int64_t* owner = walls.mMesh.CellData(kSideOfName, b).As<std::int64_t>();
+            for (std::size_t c = 0; c < ncells; ++c) {
+                const auto at = std::lower_bound(facets.begin(), facets.end(),
+                                                 std::make_pair(owner[2 * c], owner[2 * c + 1]));
+                const double* tau = facet_tau.data() + (at - facets.begin()) * 3;
+                std::copy(tau, tau + 3, sb.As<double>() + c * 3);
+                tb.As<double>()[c] = detail::vec3_norm({tau[0], tau[1], tau[2]});
+            }
+        }
+        shear_blocks.push_back(std::move(sb));
+        tau_blocks.push_back(std::move(tb));
+    }
+    walls.mMesh.AddCellData(kVortexWallShearName, std::move(shear_blocks));
+    walls.mMesh.AddCellData(kVortexTauName, std::move(tau_blocks));
+    result.mMesh = std::move(walls.mMesh);
+    return result;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/vortex_criteria.cpp =====
 // ===== begin src/cpp/src/operations/voxelize.cpp =====
 #include <algorithm>
 #include <array>

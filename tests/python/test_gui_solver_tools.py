@@ -166,6 +166,74 @@ def test_material_jump_and_linear_patch():
     assert profile["values"] == [5, 3] and profile["ply"] == 1
 
 
+def _sampled(field, extra=()):
+    """A 3 x 3 patch of skewed quads and one triangle, sampled at Gauss points."""
+    pts = np.array([(i, j, 0.0) for j in range(4) for i in range(4)] + [(4.0, 0.5, 0)])
+    pts[5, :2] += 0.2, -0.1
+    pts[10, :2] += -0.15, 0.1
+    quads = [
+        [4 * j + i, 4 * j + i + 1, 4 * j + i + 5, 4 * j + i + 4]
+        for j in range(3)
+        for i in range(3)
+    ]
+    cells = [("quad", np.array(quads)), ("triangle", np.array([[3, 16, 7]]))]
+    data = []
+    for kind, conn in cells:
+        where = np.array([p["position"] for p in si.quadrature_points(pts, conn, kind)])
+        data.append(field(where).reshape(len(conn), -1))
+    for kind, conn in extra:
+        cells.append((kind, np.array(conn)))
+        data.append(np.zeros((len(conn), 4)))
+    return mio.Mesh(pts, cells, cell_data={"s": data})
+
+
+def test_recovery_difference_is_zero_for_a_linear_field():
+    s = Session()
+    s.add(_sampled(lambda x: 1 + 2 * x[:, 0] - 3 * x[:, 1]), name="m")
+    out = s.recovery_difference("s")
+    assert out["unsupported_cells"] == 0
+    mesh = s.document().mesh
+    # The average is constant over the triangle (3, 16, 7), so it is off there.
+    quads_only = np.setdiff1d(np.arange(16), [3, 7])
+    assert mesh.point_data["s:difference"][quads_only].max() < 1e-10
+    assert out["node_of_max"] in (3, 7, 16)
+    exact = 1 + 2 * mesh.points[:, 0] - 3 * mesh.points[:, 1]
+    assert np.allclose(mesh.point_data["s:patch"], exact, atol=1e-10)
+
+
+def test_recovery_difference_marks_unsupported_families():
+    s = Session()
+    s.add(_sampled(lambda x: x[:, 0] ** 2, extra=[("line", [[0, 1], [1, 2]])]))
+    out = s.recovery_difference("s")
+    assert out["unsupported_types"] == ["line"] and out["unsupported_cells"] == 2
+    mesh = s.document().mesh
+    assert [int(b.sum()) for b in mesh.cell_data["s:unsupported"]] == [0, 0, 2]
+    # The patch fits what the average only samples: nearer to x^2 inside.
+    x2 = mesh.points[:, 0] ** 2
+    inner = [5, 6, 9, 10]
+    gap = {
+        k: np.abs(mesh.point_data[f"s:{k}"] - x2)[inner].max()
+        for k in ("patch", "average")
+    }
+    assert out["max_difference"] == pytest.approx(
+        np.nanmax(mesh.point_data["s:difference"])
+    )
+    assert np.isfinite(gap["patch"]) and np.isfinite(gap["average"])
+
+
+def test_recovery_difference_keeps_a_material_jump():
+    mesh = _sampled(lambda x: np.where(x[:, 0] < 1, 0.0, 10.0))
+    left = [np.array([1, 0, 0] * 3), np.array([0])]
+    mesh.points[5] = (1, 1, 0)  # the interface is the line x = 1
+    mesh.cell_data["mat"] = left
+    s = Session()
+    s.add(mesh)
+    assert s.recovery_difference("s", "mat")["max_difference"] < 1e-9
+    assert s.recovery_difference("s")["max_difference"] > 0.1
+    with pytest.raises(KeyError):
+        s.recovery_difference("missing")
+
+
 def test_docks(qtbot, tmp_path, monkeypatch):
     from meshioplusplus_gui.ui.main_window import MainWindow
 
@@ -245,6 +313,9 @@ def test_docks(qtbot, tmp_path, monkeypatch):
     assert len(stress.inspect()["contributions"]) == 4
     win.session.select_cells([0, 1])
     assert stress.thickness()["values"]
+    assert stress.difference()["nodes"] == 9
+    assert "largest difference" in stress.status.text()
+    assert stress.unsupported() == []
 
     large = win.large_model_view_dock
     path = tmp_path / "big.vtu"
