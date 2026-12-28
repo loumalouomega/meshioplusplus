@@ -861,6 +861,23 @@ std::vector<SparseSolveReport> csr_ic0_pcg_block(const SparseCsr& rA, const CsrI
 
 bool CsrLdlt::Factor(const SparseCsr& rA, std::size_t MaxLNonzeros) {
     sps_check_square(rA, "CsrLdlt::Factor");
+    if (rA.mRows == 0) {
+        mPerm.clear();
+        mInvPerm.clear();
+    } else {
+        sps_nd_order(rA, mPerm, mInvPerm);
+    }
+    return FactorOrdered(rA, MaxLNonzeros);
+}
+
+bool CsrLdlt::Refactor(const SparseCsr& rA, std::size_t MaxLNonzeros) {
+    sps_check_square(rA, "CsrLdlt::Refactor");
+    if (mPerm.size() != rA.mRows)
+        return Factor(rA, MaxLNonzeros);
+    return FactorOrdered(rA, MaxLNonzeros);
+}
+
+bool CsrLdlt::FactorOrdered(const SparseCsr& rA, std::size_t MaxLNonzeros) {
     const std::size_t n = rA.mRows;
     mRows = n;
     mValid = false;
@@ -869,14 +886,10 @@ bool CsrLdlt::Factor(const SparseCsr& rA, std::size_t MaxLNonzeros) {
     mLx.clear();
     mDInv.clear();
     if (n == 0) {
-        mPerm.clear();
-        mInvPerm.clear();
         mLp.assign(1, 0);
         mValid = true;
         return true;
     }
-
-    sps_nd_order(rA, mPerm, mInvPerm);
 
     // Build upper triangle of P A P^T in column-compressed format (row <= col).
     std::vector<std::size_t> u_start(n + 1, 0);

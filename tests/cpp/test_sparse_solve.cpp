@@ -371,6 +371,34 @@ TEST(SparseSolve, LdltDirectBlockDisconnectedAndGuards) {
         EXPECT_EQ(x_block[c], x_single[c]);
 }
 
+TEST(SparseSolve, LdltRefactorsAMatrixOfTheSamePattern) {
+    SparseCsr a = laplacian(24);
+    CsrLdlt kept;
+    ASSERT_TRUE(kept.Refactor(a));  // nothing to reuse yet
+    // Other values, `D A D`, in the same places.
+    std::vector<double> d(a.mRows);
+    for (std::size_t i = 0; i < d.size(); ++i)
+        d[i] = 1.0 + 0.01 * static_cast<double>(i % 17);
+    for (std::size_t r = 0; r < a.mRows; ++r)
+        for (std::size_t k = a.mStart[r]; k < a.mStart[r + 1]; ++k)
+            a.mValue[k] *= d[r] * d[a.mCol[k]];
+    ASSERT_TRUE(kept.Refactor(a));
+    CsrLdlt fresh;
+    ASSERT_TRUE(fresh.Factor(a));
+    std::vector<double> b(a.mRows, 1.0), x(a.mRows), y(a.mRows);
+    kept.Solve(b.data(), x.data());
+    fresh.Solve(b.data(), y.data());
+    EXPECT_EQ(x, y);
+    EXPECT_LT(norm(residual(a, x, b)) / norm(b), 1e-12);
+    // A matrix of another size is ordered anew.
+    const SparseCsr small = laplacian(9);
+    ASSERT_TRUE(kept.Refactor(small));
+    x.assign(small.mRows, 0.0);
+    b.assign(small.mRows, 1.0);
+    kept.Solve(b.data(), x.data());
+    EXPECT_LT(norm(residual(small, x, b)) / norm(b), 1e-12);
+}
+
 TEST(SparseSolve, LdltScalesTo100kSurfaceGrid) {
     // 320 x 320 = 102,400 unknowns: Nested Dissection keeps fill O(n log n),
     // well below the 20M default fill budget, and solves to machine precision.

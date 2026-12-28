@@ -32419,6 +32419,189 @@ MESHIOPLUSPLUS_API DeformResult deform_rbf(const Mesh& rMesh, const RbfOptions& 
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/deform.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/deform_arap.hpp =====
+/**
+ * @file operations/deform_arap.hpp
+ * @brief As-rigid-as-possible deformation of a surface or a volume (O. Sorkine
+ * and M. Alexa, "As-rigid-as-possible surface modeling", SGP 2007; I. Chao,
+ * U. Pinkall, P. Sanan and P. Schroeder, "A simple geometric model for elastic
+ * deformations", ACM TOG 29(4), 2010).
+ *
+ * Some points are held (`mFixedRegion`, `mFixedPoints`), some are put where the
+ * caller says (the handles), and the rest of the mesh follows by turning rather
+ * than by shearing or shrinking: it minimises how far the deformation gradient
+ * of every triangle or tetrahedron is from a rotation, so a bent bar keeps its
+ * cross-section where `morph`, a linear solve, flattens it at the elbow.
+ *
+ * - **The cells.** With a volume cell in the mesh, its tetrahedra; otherwise its
+ *   triangles. Hexahedra, wedges, pyramids, quads and polygons are cut into
+ *   simplices as `convert_cells(mode="simplexify")` cuts them, for the energy
+ *   only. Higher-order cells and polyhedra are refused, naming the operation
+ *   that makes them linear.
+ * - **The energy.** Tetrahedra: `sum V_t |F_t - R_t|^2`. Triangles: the
+ *   cotangent-weighted edges of each vertex's triangles (*spokes and rims*,
+ *   consistent, so it converges under refinement and never goes below zero), or
+ *   of its own edges only with `mSpokesAndRims` off (the 2007 paper's).
+ * - **The solve.** Rotations and positions are solved for in turn. The matrix of
+ *   the positions never changes, so it is factored once. Positions start from
+ *   the harmonic extension of the handles' displacements; Anderson
+ *   acceleration, taken back whenever it would raise the energy, makes the
+ *   steps longer.
+ * - **What stands still.** A point no cell of the top dimension uses keeps its
+ *   place unless it is a handle, and so does a connected piece of the mesh with
+ *   neither a handle nor a fixed point.
+ *
+ * A handle that is also fixed is a handle. Points move; connectivity, data and
+ * regions pass through. The result is the same for any number of threads.
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// What `deform_arap` holds and moves.
+struct ArapOptions {
+    /// A Point or Cell region whose points stay where they are (empty: none).
+    std::string mFixedRegion;
+    /// Points that stay where they are, beside the region's.
+    std::vector<std::int64_t> mFixedPoints;
+    /// The points to move, and where to: `3 * M` coordinates, `x, y, z` of each.
+    std::vector<std::int64_t> mHandlePoints;
+    std::vector<double> mHandlePositions;
+    /// Point data of displacements, `(n, dim)` or `(n, 3)`: every point whose row
+    /// is finite is a handle, moved by it; a row with a NaN leaves its point free.
+    std::string mHandleArray;
+    /// Local and global steps to take at most.
+    std::int64_t mMaxIterations = 25;
+    /// Stop once no point moves by more than this times the bounding box's
+    /// diagonal in one step.
+    double mTolerance = 1e-5;
+    /// Triangles: the rigidity of a vertex covers the edges opposite to it too.
+    bool mSpokesAndRims = true;
+};
+
+/// What `deform_arap` did.
+struct ArapResult {
+    /// The deformed mesh.
+    Mesh mMesh;
+    /// Points that moved, and the farthest any did.
+    std::int64_t mNumNodesMoved = 0;
+    double mMaxDisplacement = 0.0;
+    /// Volume cells with a negative signed volume afterwards.
+    std::int64_t mNumInverted = 0;
+    /// Handles, points held (the fixed ones and those that stand still for want
+    /// of a constraint), and points solved for.
+    std::int64_t mNumHandles = 0;
+    std::int64_t mNumFixed = 0;
+    std::int64_t mNumFree = 0;
+    /// Steps taken, and whether the last one was within the tolerance.
+    std::int64_t mIterations = 0;
+    bool mConverged = false;
+    /// The mean over the area or volume of `|F - R|^2`, the squared distance of
+    /// the deformation gradient from a rotation: 0 for a rigid motion.
+    double mEnergy = 0.0;
+};
+
+/**
+ * @brief Move the handles and let the rest of @p rMesh follow as rigidly as it
+ *        can (see the file comment).
+ * @throws std::invalid_argument without a handle, on a point index outside the
+ *         mesh, a point given two positions, positions that are not `3 * M`
+ *         finite numbers, an unknown region or array, `mMaxIterations` below 1,
+ *         a negative tolerance, a third coordinate for a mesh in the plane, or a
+ *         mesh with no linear cell of dimension 2 or 3.
+ */
+MESHIOPLUSPLUS_API ArapResult deform_arap(const Mesh& rMesh, const ArapOptions& rOptions);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/deform_arap.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/deform_cage.hpp =====
+/**
+ * @file operations/deform_cage.hpp
+ * @brief Deformation by a cage: a coarse closed triangle surface around a mesh,
+ * whose moved vertices carry everything inside it along, in closed form.
+ *
+ * `deform_cage(mesh, cage, cage_deformed)` writes every point of `mesh` in
+ * coordinates of the undeformed cage and evaluates them on the deformed one, so
+ * the target may be of any kind: a surface, a volume, polyhedra, a point cloud.
+ * No system is solved; the cost is the points times the cage's triangles.
+ *
+ * - **Mean value coordinates** (T. Ju, S. Schaefer and J. Warren, "Mean value
+ *   coordinates for closed triangular meshes", SIGGRAPH 2005): defined
+ *   everywhere, inside the cage and out, continuous across it, linear on its
+ *   triangles, and exact for an affine map: a cage scaled, sheared or turned
+ *   does the same to the mesh, to rounding.
+ * - **Green coordinates** (Y. Lipman, D. Levin and D. Cohen-Or, "Green
+ *   coordinates", SIGGRAPH 2008): the cage's face normals take part too, scaled
+ *   by each face's stretch, so the deformation is close to conformal: shapes
+ *   turn with the cage instead of shearing, and the mesh does not follow the
+ *   cage exactly. Exact for a similarity. Defined inside the cage only: a point
+ *   outside it is refused.
+ *
+ * Both reproduce the mesh bit for bit when the cage does not move. The cage is
+ * every `triangle` block of its mesh, closed, each edge shared by two triangles
+ * that run along it in opposite directions; a cage wound inward is taken as
+ * wound outward. Its deformed twin must have the same points and triangles.
+ * Points move; connectivity, data and regions pass through. Every point is
+ * independent, so the result is the same for any number of threads.
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// The coordinates `deform_cage` writes the points in.
+enum class CageCoordinates : std::int32_t {
+    /// Mean value coordinates: everywhere, exact for affine maps.
+    MeanValue = 0,
+    /// Green coordinates: inside the cage, close to conformal.
+    Green = 1,
+};
+
+/// Parse `"mean_value"` or `"green"`.
+MESHIOPLUSPLUS_API CageCoordinates cage_coordinates_from_name(const std::string& rName);
+
+/// How `deform_cage` deforms.
+struct CageOptions {
+    CageCoordinates mCoordinates = CageCoordinates::MeanValue;
+};
+
+/// What `deform_cage` did.
+struct CageResult {
+    /// The deformed mesh.
+    Mesh mMesh;
+    /// Points that moved, and the farthest any did.
+    std::int64_t mNumNodesMoved = 0;
+    double mMaxDisplacement = 0.0;
+    /// Volume cells with a negative signed volume afterwards.
+    std::int64_t mNumInverted = 0;
+    /// Points outside the cage (mean value coordinates move them too).
+    std::int64_t mNumOutside = 0;
+};
+
+/**
+ * @brief Carry @p rMesh along from @p rCage to @p rCageDeformed (see the file
+ *        comment).
+ * @throws std::invalid_argument on points without three coordinates, a cage with
+ *         cells other than triangles, open, badly wound, flat or holding a
+ *         non-finite coordinate, a deformed cage with other points or triangles,
+ *         or, for Green coordinates, a point of the mesh outside the cage.
+ */
+MESHIOPLUSPLUS_API CageResult deform_cage(const Mesh& rMesh, const Mesh& rCage,
+                                          const Mesh& rCageDeformed,
+                                          const CageOptions& rOptions = {});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/deform_cage.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/denoise_surface.hpp =====
 /**
  * @file operations/denoise_surface.hpp
@@ -42076,15 +42259,20 @@ MESHIOPLUSPLUS_API OptimizeVolumeResult optimize_volume(const Mesh& rMesh,
  *    folds nothing but whose L2 stretch exceeds `mMaxStretch`. A piece still folding
  *    at the cap keeps its best map and counts its flipped triangles; one with
  *    no map at all becomes one chart per triangle.
- * 2. **Flattening.** Least-squares conformal maps (Lévy et al. 2002), else
- *    mean-value coordinates on a circle (Floater 2003), each accepted only with
- *    no flipped triangle. A chart is scaled so its area in the plane equals
- *    its area on the surface, so every chart has one texel density, mirrored
- *    if needed so its triangles keep their winding, and turned to its
- *    principal axes.
+ * 2. **Flattening.** By default least-squares conformal maps (Lévy et al. 2002),
+ *    else mean-value coordinates on a circle (Floater 2003), each accepted only
+ *    with no flipped triangle. With `ParameterizeMethod::Slim` the best such map,
+ *    or Tutte's, is only the start of a free-boundary descent of the symmetric
+ *    Dirichlet energy that never flips a triangle (Rabinovich et al. 2017): it
+ *    keeps in one chart what the conformal map folds. A chart is scaled so its
+ *    area in the plane equals its area on the surface, so every chart has one
+ *    texel density, mirrored if needed so its triangles keep their winding, and
+ *    turned to its principal axes.
  * 3. **Packing.** The charts' bounding boxes go onto shelves, tallest first,
  *    `mPadding` times the square root of the surface area apart, and the
- *    whole atlas is scaled uniformly into the unit square.
+ *    whole atlas is scaled uniformly into the unit square. With
+ *    `PackMethod::Skyline` each chart is nested against the others by its
+ *    outline, in the best of several orientations.
  *
  * A point on a seam belongs to several charts and is split: the first copy
  * keeps its index (the chart of the first triangle that uses it) and the
@@ -42097,12 +42285,14 @@ MESHIOPLUSPLUS_API OptimizeVolumeResult optimize_volume(const Mesh& rMesh,
  * **Scope.** The surface is the mesh's `triangle` blocks; `line` and `vertex`
  * blocks ride along. A volume cell, a quad, a polygon or a higher-order
  * surface cell is refused naming the operation that makes triangles.
- * Everything is serial and in input order, so the result is the same on every
- * backend. There is no numpy twin: the conformal solve is iterative.
+ * The charts are solved at the same time and numbered in the order a serial walk
+ * meets them, so the result is the same on every backend and thread count. There
+ * is no numpy twin: the conformal solve is iterative.
  */
 
 // System includes
 #include <cstdint>
+#include <string>
 
 // Project includes
 
@@ -42115,6 +42305,28 @@ inline constexpr const char* kParameterizeParentPointName = "parameterize:parent
 /// Cell data: Int64, the chart of each triangle (-1 on other blocks).
 inline constexpr const char* kParameterizeChartName = "parameterize:chart";
 
+/// How `parameterize` flattens a chart.
+enum class ParameterizeMethod : std::int32_t {
+    /// Least-squares conformal, else mean-value coordinates on a circle.
+    Lscm = 0,
+    /// The symmetric Dirichlet energy, without a flipped triangle on the way.
+    Slim = 1,
+};
+
+/// How `parameterize` packs the charts.
+enum class PackMethod : std::int32_t {
+    /// Bounding boxes on shelves.
+    Shelf = 0,
+    /// Outlines nested against the skyline, each chart in the best of several
+    /// orientations; shelves where those do better.
+    Skyline = 1,
+};
+
+/// Parse `"lscm"` or `"slim"`.
+MESHIOPLUSPLUS_API ParameterizeMethod parameterize_method_from_name(const std::string& rName);
+/// Parse `"shelf"` or `"skyline"`.
+MESHIOPLUSPLUS_API PackMethod pack_method_from_name(const std::string& rName);
+
 /// How `parameterize` cuts and packs.
 struct ParameterizeOptions {
     /// The gap between charts, as a fraction of the square root of the
@@ -42126,6 +42338,12 @@ struct ParameterizeOptions {
     /// allows), even though nothing in it folds; infinity keeps every chart
     /// that does not fold.
     double mMaxStretch = 2.0;
+    /// How a chart is flattened.
+    ParameterizeMethod mMethod = ParameterizeMethod::Lscm;
+    /// `Slim`: descent steps per chart at most; at least 1.
+    std::int64_t mSlimIterations = 20;
+    /// How the charts are packed.
+    PackMethod mPackMethod = PackMethod::Shelf;
 };
 
 /// What `parameterize` did.
@@ -42143,13 +42361,18 @@ struct ParameterizeResult {
     double mPackingEfficiency = 0.0;
     /// Points added on seams.
     std::int64_t mNumSeamPoints = 0;
+    /// The symmetric Dirichlet energy of the charts at their own scale over that
+    /// of an isometry: the area-weighted mean of `(s1^2 + s1^-2 + s2^2 + s2^-2)
+    /// / 4`, `s` the stretches of a triangle; 1 for a map that keeps lengths.
+    /// Flipped triangles are left out.
+    double mDistortion = 0.0;
 };
 
 /**
  * @brief A UV atlas of @p rMesh's triangles (see the file comment).
  * @throws std::invalid_argument on a cell type outside the scope, no triangle,
  *         a triangle naming a point outside the mesh, a negative `mPadding` or
- *         `mMaxDepth`, or an `mMaxStretch` below 1.
+ *         `mMaxDepth`, an `mMaxStretch` below 1, or `mSlimIterations` below 1.
  */
 MESHIOPLUSPLUS_API ParameterizeResult parameterize(const Mesh& rMesh,
                                                    const ParameterizeOptions& rOptions);
@@ -43834,10 +44057,8 @@ MESHIOPLUSPLUS_API RecognizeHolesResult recognize_holes(const Mesh& rSkin, const
  * @brief A triangle surface from an oriented point cloud (roadmap 7.5.2):
  * scans read from PLY, PCD or XYZ carry points and normals but no cells.
  *
- * `reconstruct_surface(cloud, options)` contours the signed distance to the
- * samples' tangent planes (H. Hoppe, T. DeRose, T. Duchamp, J. McDonald and
- * W. Stuetzle, "Surface reconstruction from unorganized points", SIGGRAPH
- * 1992):
+ * `reconstruct_surface(cloud, options)` does it one of three ways, all from the
+ * same samples:
  *
  * - **The samples** are the points with a finite, non-zero normal in
  *   `point_data[mNormalsName]` (normalised); with the default name and no
@@ -43845,6 +44066,12 @@ MESHIOPLUSPLUS_API RecognizeHolesResult recognize_holes(const Mesh& rSkin, const
  *   Without either the normals are estimated first (`estimate_normals`,
  *   `mNormalsK` neighbours, consistent orientation), when `mEstimateNormals`
  *   allows it.
+ *
+ * `ReconstructMethod::TangentPlane`, the default, contours the signed distance
+ * to the samples' tangent planes (H. Hoppe, T. DeRose, T. Duchamp, J. McDonald
+ * and W. Stuetzle, "Surface reconstruction from unorganized points", SIGGRAPH
+ * 1992) on a uniform lattice:
+ *
  * - **The lattice** has cells of `mCellSize`; 0 takes `extent / mResolution`
  *   when a resolution is given, else the sample spacing (the median distance
  *   from a sample to its fourth-nearest other sample: about the
@@ -43872,41 +44099,93 @@ MESHIOPLUSPLUS_API RecognizeHolesResult recognize_holes(const Mesh& rSkin, const
  *   watertight wherever the field is defined, wound so its normals point the
  *   way the samples' normals do (outward, for outward normals).
  *
- * The result has no data arrays; it states the input's length unit when the
- * input does. The nearest-sample queries (`detail/point_knn.hpp`) are exact
- * and the cut serial, so the output is identical on every backend and thread
- * count.
+ * `ReconstructMethod::ScreenedPoisson` finds the indicator function of a solid
+ * whose surface follows the samples and their normals (M. Kazhdan and H. Hoppe,
+ * "Screened Poisson surface reconstruction", ACM TOG 32(3), 2013), on an octree
+ * that is fine where the samples are dense:
+ *
+ * - A leaf at a sample is about as large as the patch `mSamplesPerNode` samples
+ *   stand for (the distance to the `mK`-th nearest gives a sample's patch), at
+ *   most `mDepth` levels below a box of 1.25 times the cloud's extent.
+ * - `mPointWeight` weighs the samples' positions against their normals: 0 is
+ *   the unscreened method, a larger weight follows the samples, and their
+ *   noise, more closely.
+ * - The surface is **closed**: a hole in the scan is filled. The point data
+ *   `reconstruct:density`, the samples per unit of area about each vertex,
+ *   says where the scan does not back it, and a `mMaxDistance` above 0 takes
+ *   out the triangles with a vertex farther than that from every sample.
+ *
+ * `ReconstructMethod::BallPivoting` joins the samples themselves (F.
+ * Bernardini, J. Mittleman, H. Rushmeier, C. Silva and G. Taubin, "The
+ * ball-pivoting algorithm for surface reconstruction", IEEE TVCG 5(4), 1999):
+ *
+ * - Three samples a ball rests on, with none inside it, make a triangle, and
+ *   the ball pivots over the open edges from there. `mRadii` are the balls,
+ *   smallest first; empty takes 1.5, 3 and 6 times the spacing.
+ * - The points are the input's, with their data, bit for bit; one that no
+ *   triangle uses stays. The surface is a 2-manifold, with a boundary wherever
+ *   the samples lie farther apart than the largest ball.
+ *
+ * The result has no other data arrays; it states the input's length unit when
+ * the input does. The nearest-sample queries (`detail/point_knn.hpp`) are exact
+ * and every order-dependent step serial, so the output is identical on every
+ * backend and thread count.
  */
 
 // System includes
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // Project includes
 
 namespace meshioplusplus {
 
+/// How `reconstruct_surface` makes the surface (see the file comment).
+enum class ReconstructMethod : std::uint8_t {
+    TangentPlane = 0,     ///< the distance to the tangent planes, on a lattice
+    ScreenedPoisson = 1,  ///< a closed, smooth surface, on an octree
+    BallPivoting = 2,     ///< triangles between the samples themselves
+};
+
+/// The method called @p rName: "tangent_plane", "screened_poisson" or
+/// "ball_pivoting"; anything else throws.
+MESHIOPLUSPLUS_API ReconstructMethod reconstruct_method_from_name(const std::string& rName);
+
 /// What `reconstruct_surface` contours, and on what lattice.
 struct ReconstructSurfaceOptions {
     /// The point data holding the normals, Float `(n, 3)`.
     std::string mNormalsName = "normals";
-    /// Tangent planes blended per lattice node; at least 1 (clamped to the
-    /// sample count).
+    /// Tangent planes blended per lattice node (`TangentPlane`), or the
+    /// neighbours a sample's density is taken from (`ScreenedPoisson`); at
+    /// least 1 (clamped to the sample count).
     std::int64_t mK = 8;
     /// The lattice cell size; 0 for automatic (see the file comment).
+    /// `TangentPlane` only, as is `mResolution`.
     double mCellSize = 0.0;
     /// Cells along the cloud's longest axis, when `mCellSize` is 0; 0 for
     /// the sample spacing.
     std::int64_t mResolution = 0;
-    /// Hoppe's trim distance; 0 for automatic.
+    /// `TangentPlane`: Hoppe's trim distance, 0 for automatic.
+    /// `ScreenedPoisson`: how far from the samples the surface may go, 0 for
+    /// any distance.
     double mMaxDistance = 0.0;
     /// Estimate the normals when the array is absent (else throw).
     bool mEstimateNormals = true;
     /// Neighbours per normal fit when they are estimated.
     std::int64_t mNormalsK = 16;
-    /// The most lattice cells the band may hold; a larger band throws,
-    /// naming a cell size that fits.
+    /// The most lattice cells the band, or leaves the octree, may hold; more
+    /// throws.
     std::int64_t mMaxCells = 20'000'000;
+    ReconstructMethod mMethod = ReconstructMethod::TangentPlane;
+    /// `ScreenedPoisson`: the octree's deepest level, 4 to 20.
+    std::int64_t mDepth = 8;
+    /// `ScreenedPoisson`: the weight of the samples' positions.
+    double mPointWeight = 4.0;
+    /// `ScreenedPoisson`: the samples per octree leaf at the surface.
+    double mSamplesPerNode = 1.5;
+    /// `BallPivoting`: the balls' radii; empty for automatic.
+    std::vector<double> mRadii;
 };
 
 /// What `reconstruct_surface` built.
@@ -43917,11 +44196,12 @@ struct ReconstructSurfaceResult {
     std::int64_t mNumSamples = 0;
     /// The median distance from a sample to its fourth-nearest other sample.
     double mSpacing = 0.0;
-    /// The lattice cell size used.
+    /// The lattice cell size used, or the edge of the octree's finest leaf.
     double mCellSize = 0.0;
     /// The trim distance used.
     double mMaxDistance = 0.0;
-    /// Lattice nodes evaluated (the band's), and how many were undefined.
+    /// Lattice nodes evaluated (the band's, or the octree's corners), and how
+    /// many were undefined.
     std::int64_t mNumLatticePoints = 0;
     std::int64_t mNumUndefined = 0;
     /// Triangles, and their edge-connected pieces.
@@ -43929,6 +44209,15 @@ struct ReconstructSurfaceResult {
     std::int64_t mNumComponents = 0;
     /// Whether the normals were estimated (the array was absent).
     bool mEstimatedNormals = false;
+    /// `ScreenedPoisson`: the octree's deepest level and its leaves, and the
+    /// value of the indicator function (-1/2 inside, 1/2 outside) contoured.
+    std::int64_t mDepth = 0;
+    std::int64_t mNumLeaves = 0;
+    double mIsoValue = 0.0;
+    /// `BallPivoting`: the radii used, ascending, and the points no triangle
+    /// uses.
+    std::vector<double> mRadii;
+    std::int64_t mNumUnused = 0;
 };
 
 /**
@@ -43938,7 +44227,9 @@ struct ReconstructSurfaceResult {
  *         non-finite coordinate, fewer than three samples, samples that all
  *         coincide, a missing normals array with `mEstimateNormals` off, a
  *         malformed one, a negative size or distance, both `mCellSize` and
- *         `mResolution`, `mK` below 1, or a band over `mMaxCells`.
+ *         `mResolution`, either of them with another method than
+ *         `TangentPlane`, `mK` below 1, an option of the method out of range,
+ *         or a band or an octree over `mMaxCells`.
  */
 MESHIOPLUSPLUS_API ReconstructSurfaceResult
 reconstruct_surface(const Mesh& rMesh, const ReconstructSurfaceOptions& rOptions = {});
@@ -53100,6 +53391,267 @@ using ArenaUnorderedMap =
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/arena_allocator.hpp =====
+// ===== begin src/cpp/src/detail/bucket_build.hpp =====
+/**
+ * @file detail/bucket_build.hpp
+ * @brief Build a frozen `BucketTable` from boxes of grid keys, in parallel.
+ *
+ * A **core-private** header (the `detail/slot_runs.hpp` precedent). The table
+ * is the one serial `SpatialGrid::InsertBox(rLo[i], rHi[i], i)` calls for
+ * `i = 0 .. n-1` would leave -- every bucket's ids ascending, the buckets in
+ * the order those inserts first met them, the occupied box covering every
+ * box's two corners -- in compressed-sparse-row form, with no per-cell node
+ * or vector. A point is the box whose corners are its key. The distance
+ * query builds its triangle grid with it, and the interpolation family its
+ * point and simplex grids (roadmap 5.4.1).
+ */
+
+// System includes
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace detail {
+
+/// The cell key of a (z-padded, 3-component) coordinate: `SpatialGrid::KeyOf`.
+inline GridKey bucket_key(const double* pCoords, double Cell) {
+    return GridKey{grid_quantize(pCoords[0], Cell), grid_quantize(pCoords[1], Cell),
+                   grid_quantize(pCoords[2], Cell)};
+}
+
+/**
+ * @brief The bucket table of `rLo.size()` key boxes (`rLo[i]` to `rHi[i]`,
+ * inclusive), id `i` for box `i`. Empty input gives an empty table.
+ */
+BucketTable build_bucket_table(double Cell, const std::vector<GridKey>& rLo,
+                               const std::vector<GridKey>& rHi);
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/bucket_build.hpp =====
+// ===== begin src/cpp/src/detail/point_knn.hpp =====
+/**
+ * @file detail/point_knn.hpp
+ * @brief Exact nearest and k-nearest queries of arbitrary points against a
+ * fixed point cloud, over a frozen bucket grid (`detail/bucket_build.hpp`). Hoisted
+ * from `register_rigid`'s nearest-point search (v18.x), which it serves
+ * unchanged with `k = 1`, for `reconstruct_surface`'s tangent planes.
+ *
+ * The answer is exact and deterministic: candidates are ordered by squared
+ * distance (`dx*dx + dy*dy + dz*dz`, in that order), ties to the lower id,
+ * and the shells expand until the next shell's lower bound exceeds the k-th
+ * best. The cell size is a speed choice, never the answer. Queries are const
+ * and may run concurrently.
+ */
+
+// System includes
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+
+namespace meshioplusplus {
+namespace detail {
+
+class PointKnn {
+public:
+    using Vec = Vec3;
+
+    PointKnn() = default;
+
+    /// Index (a copy of) @p Points with buckets of side @p CellSize (positive).
+    PointKnn(std::vector<Vec> Points, double CellSize) : mPoints(std::move(Points)) {
+        std::vector<GridKey> keys(mPoints.size());
+        for (std::size_t i = 0; i < mPoints.size(); ++i)
+            keys[i] = bucket_key(mPoints[i].data(), CellSize);
+        mGrid = build_bucket_table(CellSize, keys, keys);
+    }
+
+    /// The indexed points.
+    const std::vector<Vec>& Points() const { return mPoints; }
+
+    /// The nearest point's id (ties to the lower id), or -1 for an empty cloud.
+    std::int64_t Nearest(const Vec& rP) const {
+        std::pair<double, std::int64_t> best{0.0, -1};
+        KNearest(rP, 1, &best);
+        return best.second;
+    }
+
+    /**
+     * @brief The @p K nearest points to @p rP, ascending by (squared
+     * distance, id), into @p pOut (room for @p K). Returns how many were
+     * found (fewer than @p K only when the cloud is smaller).
+     */
+    std::size_t KNearest(const Vec& rP, std::size_t K,
+                         std::pair<double, std::int64_t>* pOut) const {
+        if (K == 0 || mPoints.empty())
+            return 0;
+        const GridKey k = mGrid.KeyOf(rP.data());
+        const GridKey& lo = mGrid.OccupiedLo();
+        const GridKey& hi = mGrid.OccupiedHi();
+        const auto cap = [](std::int64_t v, std::int64_t a, std::int64_t b) {
+            return std::max(v > a ? v - a : a - v, v > b ? v - b : b - v);
+        };
+        const auto start = [](std::int64_t v, std::int64_t a, std::int64_t b) {
+            return v < a ? a - v : (v > b ? v - b : std::int64_t{0});
+        };
+        const std::int64_t rcap =
+            std::max({cap(k.x, lo.x, hi.x), cap(k.y, lo.y, hi.y), cap(k.z, lo.z, hi.z)});
+        const std::int64_t r0 =
+            std::max({start(k.x, lo.x, hi.x), start(k.y, lo.y, hi.y), start(k.z, lo.z, hi.z)});
+        const double cell = mGrid.CellSize();
+        const std::vector<Vec>& pts = mPoints;
+        std::size_t found = 0;
+        // pOut[0, found) stays sorted; an insertion sort, K is small.
+        const auto offer = [&](double D2, std::int64_t Id) {
+            const std::pair<double, std::int64_t> c{D2, Id};
+            if (found == K && !(c < pOut[K - 1]))
+                return;
+            std::size_t at = found < K ? found++ : K - 1;
+            while (at > 0 && c < pOut[at - 1]) {
+                pOut[at] = pOut[at - 1];
+                --at;
+            }
+            pOut[at] = c;
+        };
+        for (std::int64_t r = r0; r <= rcap; ++r) {
+            if (found == K && r >= 1) {
+                const double ring = static_cast<double>(r - 1) * cell;
+                if (ring * ring > pOut[K - 1].first)
+                    break;
+            }
+            mGrid.ForEachInShell(k, r, [&](const BucketView& rIds) {
+                for (const std::int64_t id : rIds) {
+                    const Vec& q = pts[static_cast<std::size_t>(id)];
+                    const double dx = rP[0] - q[0], dy = rP[1] - q[1], dz = rP[2] - q[2];
+                    offer(dx * dx + dy * dy + dz * dz, id);
+                }
+            });
+        }
+        return found;
+    }
+
+    /**
+     * @brief How many indexed points lie within @p Radius of @p rP
+     * (`dx*dx + dy*dy + dz*dz <= Radius * Radius`, the query point itself
+     * included when it is indexed), counting no further than @p Limit.
+     *
+     * The grid cells of the box `rP +- Radius` are visited, so the cost grows
+     * with `(Radius / CellSize)^3`: build the index with a cell size of about
+     * the radius being asked about.
+     */
+    std::size_t CountWithin(const Vec& rP, double Radius,
+                            std::size_t Limit = std::numeric_limits<std::size_t>::max()) const {
+        if (mPoints.empty() || Limit == 0 || !(Radius >= 0.0))
+            return 0;
+        const Vec lo{rP[0] - Radius, rP[1] - Radius, rP[2] - Radius};
+        const Vec hi{rP[0] + Radius, rP[1] + Radius, rP[2] + Radius};
+        const double r2 = Radius * Radius;
+        std::size_t count = 0;
+        mGrid.ForEachInBox(
+            mGrid.KeyOf(lo.data()), mGrid.KeyOf(hi.data()), [&](const BucketView& rIds) {
+                for (const std::int64_t id : rIds) {
+                    if (count >= Limit)
+                        return;
+                    const Vec& q = mPoints[static_cast<std::size_t>(id)];
+                    const double dx = rP[0] - q[0], dy = rP[1] - q[1], dz = rP[2] - q[2];
+                    if (dx * dx + dy * dy + dz * dz <= r2)
+                        ++count;
+                }
+            });
+        return count;
+    }
+
+    /**
+     * @brief All indexed points within @p Radius of @p rP
+     * (`dx*dx + dy*dy + dz*dz <= Radius * Radius`), appended to @p rOut as
+     * `(squared_distance, id)` pairs sorted deterministically by ascending id.
+     */
+    void WithinRadius(const Vec& rP, double Radius,
+                      std::vector<std::pair<double, std::int64_t>>& rOut) const {
+        rOut.clear();
+        if (mPoints.empty() || !(Radius >= 0.0))
+            return;
+        const Vec lo{rP[0] - Radius, rP[1] - Radius, rP[2] - Radius};
+        const Vec hi{rP[0] + Radius, rP[1] + Radius, rP[2] + Radius};
+        const double r2 = Radius * Radius;
+        mGrid.ForEachInBox(
+            mGrid.KeyOf(lo.data()), mGrid.KeyOf(hi.data()), [&](const BucketView& rIds) {
+                for (const std::int64_t id : rIds) {
+                    const Vec& q = mPoints[static_cast<std::size_t>(id)];
+                    const double dx = rP[0] - q[0], dy = rP[1] - q[1], dz = rP[2] - q[2];
+                    const double d2 = dx * dx + dy * dy + dz * dz;
+                    if (d2 <= r2)
+                        rOut.emplace_back(d2, id);
+                }
+            });
+        std::sort(rOut.begin(), rOut.end(),
+                  [](const auto& rA, const auto& rB) { return rA.second < rB.second; });
+    }
+
+private:
+    std::vector<Vec> mPoints;
+    BucketTable mGrid{1.0};
+};
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/point_knn.hpp =====
+// ===== begin src/cpp/src/detail/ball_pivoting.hpp =====
+/**
+ * @file detail/ball_pivoting.hpp
+ * @brief The ball-pivoting surface through a point cloud (Bernardini, Mittleman,
+ * Rushmeier, Silva and Taubin, "The ball-pivoting algorithm for surface
+ * reconstruction", IEEE TVCG 5(4), 1999).
+ *
+ * A ball rolls over the samples; three it rests on without holding a fourth
+ * make a triangle, and from each open edge it pivots to the next sample it
+ * touches. Radii run from the smallest up, each going on from where the last
+ * one stopped. The vertices are the samples themselves.
+ *
+ * Samples that lie on one ball (a regular lattice, a machined face) are all
+ * touched at once: those within rounding of the first hit are tried in turn, so
+ * such a face is triangulated once and not over itself.
+ *
+ * **The result is a 2-manifold**, with boundary: a triangle whose edge is taken
+ * already in its direction, or that would touch a vertex the surface has closed
+ * around, is not made, and where two fans still meet at a vertex the smaller one
+ * is taken out.
+ *
+ * A **core-private** header: nothing installed names it. Serial, every choice
+ * tied to the lowest index: the result is the same everywhere.
+ */
+
+// System includes
+#include <array>
+#include <cstdint>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+/**
+ * @brief The triangles over the points of @p rCloud, wound the way the
+ * normals point.
+ * @param rNormals a unit normal per point.
+ * @param rRadii the balls' radii, ascending and positive.
+ */
+std::vector<std::array<std::int64_t, 3>> ball_pivoting(const PointKnn& rCloud,
+                                                       const std::vector<Vec3>& rNormals,
+                                                       const std::vector<double>& rRadii);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/ball_pivoting.hpp =====
 // ===== begin src/cpp/src/detail/linear_octree.hpp =====
 /**
  * @file detail/linear_octree.hpp
@@ -56030,45 +56582,6 @@ inline void bspline_ndu(std::size_t Span, double U, std::size_t Degree,
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/bspline_ndu.hpp =====
-// ===== begin src/cpp/src/detail/bucket_build.hpp =====
-/**
- * @file detail/bucket_build.hpp
- * @brief Build a frozen `BucketTable` from boxes of grid keys, in parallel.
- *
- * A **core-private** header (the `detail/slot_runs.hpp` precedent). The table
- * is the one serial `SpatialGrid::InsertBox(rLo[i], rHi[i], i)` calls for
- * `i = 0 .. n-1` would leave -- every bucket's ids ascending, the buckets in
- * the order those inserts first met them, the occupied box covering every
- * box's two corners -- in compressed-sparse-row form, with no per-cell node
- * or vector. A point is the box whose corners are its key. The distance
- * query builds its triangle grid with it, and the interpolation family its
- * point and simplex grids (roadmap 5.4.1).
- */
-
-// System includes
-#include <vector>
-
-// Project includes
-
-namespace meshioplusplus {
-namespace detail {
-
-/// The cell key of a (z-padded, 3-component) coordinate: `SpatialGrid::KeyOf`.
-inline GridKey bucket_key(const double* pCoords, double Cell) {
-    return GridKey{grid_quantize(pCoords[0], Cell), grid_quantize(pCoords[1], Cell),
-                   grid_quantize(pCoords[2], Cell)};
-}
-
-/**
- * @brief The bucket table of `rLo.size()` key boxes (`rLo[i]` to `rHi[i]`,
- * inclusive), id `i` for box `i`. Empty input gives an empty table.
- */
-BucketTable build_bucket_table(double Cell, const std::vector<GridKey>& rLo,
-                               const std::vector<GridKey>& rHi);
-
-}  // namespace detail
-}  // namespace meshioplusplus
-// ===== end src/cpp/src/detail/bucket_build.hpp =====
 // ===== begin src/cpp/src/detail/tri_bvh.hpp =====
 /**
  * @file detail/tri_bvh.hpp
@@ -57191,6 +57704,51 @@ inline std::array<double, 3> cgns_sids_additional(const FieldUnit& rUnit) {
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/cgns_units.hpp =====
+// ===== begin src/cpp/src/detail/chart_pack.hpp =====
+/**
+ * @file detail/chart_pack.hpp
+ * @brief Packing the charts of a texture atlas against their outlines rather
+ * than their boxes: the horizon packing of Levy, Petitjean, Ray and Maillot
+ * ("Least squares conformal maps for automatic texture atlas generation",
+ * SIGGRAPH 2002), with several orientations per chart (64 of a single one, down
+ * to 2 past 4096) and a search over the width and the order.
+ *
+ * A chart is turned to its smallest box, cut into columns, and dropped where it
+ * raises the skyline the least; concave outlines nest. The columns cover the
+ * chart conservatively, a gap wider than it is, so two charts are
+ * never closer than the gap.
+ *
+ * A **core-private** header: nothing installed names it. Charts are placed
+ * largest first, ties by index, so the result is the same for any number of
+ * threads.
+ */
+
+// System includes
+#include <array>
+#include <cstddef>
+#include <vector>
+
+namespace meshioplusplus::detail {
+
+/// A chart to pack: its points, moved in place, and the segments of its outline.
+struct PackChart {
+    std::vector<double>* mpU = nullptr;
+    std::vector<double>* mpV = nullptr;
+    std::vector<std::array<std::size_t, 2>> mOutline;
+};
+
+/// Turn a chart so that its bounding box is the smallest there is, wider than
+/// tall, with its lower corner at the origin. Returns the box's two edges.
+std::array<double, 2> chart_smallest_box(std::vector<double>& rU, std::vector<double>& rV);
+
+/**
+ * @brief Place the charts at least @p Gap apart in the smallest square found.
+ * @return the side of that square, which holds every chart from the origin on.
+ */
+double chart_pack_skyline(std::vector<PackChart>& rCharts, double Gap);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/chart_pack.hpp =====
 // ===== begin src/cpp/src/detail/text_cursor.hpp =====
 /**
  * @file detail/text_cursor.hpp
@@ -58057,6 +58615,397 @@ ClosedFacets closed_facets(const Mesh& rSurface, const std::string& rPrefix);
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/closed_facets.hpp =====
+// ===== begin src/cpp/src/detail/math_utils.hpp =====
+/**
+ * @file detail/math_utils.hpp
+ * @brief `MathUtils`: the small vector and 3x3 algebra that operations used to
+ * write out by hand (doc/geometry_kernels.md, roadmap §7).
+ *
+ * A Kratos-style utility class (`Kratos::MathUtils`): static inline members, no
+ * state, called as `MathUtils::Cross(a, b)` in place of the copied block. The
+ * `Vec3` members forward to `detail/geometry.hpp`'s `vec3_*` kernels; the
+ * `const double*` overloads compute the same expressions in the same order, for
+ * call sites that hold flat coordinate buffers.
+ *
+ * Every member keeps the exact floating-point arithmetic of the copies it
+ * replaced, so a call site that switches to it produces the same bits (the core
+ * builds with `-ffp-contract=off`, so an inlined expression rounds as the
+ * hand-written one did). A copy whose arithmetic differs (a reciprocal where
+ * this divides, another guard, another determinant expansion) is not folded in.
+ *
+ * A **core-private** header (not installed), so it adds nothing to the API or
+ * the ABI.
+ */
+
+// System includes
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// Static vector and small-matrix helpers over `Vec3` and flat `double` triples.
+struct MathUtils {
+    /// pi, as the copies spelled it (`3.14159265358979323846`).
+    static constexpr double kPi = 3.14159265358979323846;
+
+    ///@name Vectors
+    ///@{
+
+    /// `a - b`.
+    static Vec3 Sub(const Vec3& rA, const Vec3& rB) { return vec3_sub(rA, rB); }
+
+    /// `a - b` of two flat triples.
+    static Vec3 Sub(const double* pA, const double* pB) {
+        return {pA[0] - pB[0], pA[1] - pB[1], pA[2] - pB[2]};
+    }
+
+    /// `a + b`.
+    static Vec3 Add(const Vec3& rA, const Vec3& rB) { return vec3_add(rA, rB); }
+
+    /// `s * a`.
+    static Vec3 Scale(const Vec3& rA, double S) { return vec3_scale(rA, S); }
+
+    /// `a . b`, summed left to right.
+    static double Dot(const Vec3& rA, const Vec3& rB) { return vec3_dot(rA, rB); }
+
+    /// `a . b` of two flat triples, summed left to right.
+    static double Dot(const double* pA, const double* pB) {
+        return pA[0] * pB[0] + pA[1] * pB[1] + pA[2] * pB[2];
+    }
+
+    /// `a . b` of a flat triple and a `Vec3`, summed left to right.
+    static double Dot(const double* pA, const Vec3& rB) {
+        return pA[0] * rB[0] + pA[1] * rB[1] + pA[2] * rB[2];
+    }
+
+    /// `a x b`.
+    static Vec3 Cross(const Vec3& rA, const Vec3& rB) { return vec3_cross(rA, rB); }
+
+    /// `a x b` of two flat triples.
+    static Vec3 Cross(const double* pA, const double* pB) {
+        return {pA[1] * pB[2] - pA[2] * pB[1], pA[2] * pB[0] - pA[0] * pB[2],
+                pA[0] * pB[1] - pA[1] * pB[0]};
+    }
+
+    /// `a x b` of two flat triples, written to `pOut` (which must not alias them).
+    static void Cross(const double* pA, const double* pB, double* pOut) {
+        pOut[0] = pA[1] * pB[2] - pA[2] * pB[1];
+        pOut[1] = pA[2] * pB[0] - pA[0] * pB[2];
+        pOut[2] = pA[0] * pB[1] - pA[1] * pB[0];
+    }
+
+    /// `|a|^2`.
+    static double NormSq(const Vec3& rA) { return vec3_norm_sq(rA); }
+
+    /// `|a|`.
+    static double Norm(const Vec3& rA) { return vec3_norm(rA); }
+
+    /// `|a - b|`.
+    static double Distance(const Vec3& rA, const Vec3& rB) { return vec3_norm(vec3_sub(rA, rB)); }
+
+    /// `|a - b|` of two flat triples.
+    static double Distance(const double* pA, const double* pB) { return vec3_norm(Sub(pA, pB)); }
+
+    /**
+     * @brief `a / |a|`, each component divided by the length, or the zero
+     * vector when `!(|a| > 0)` (a zero or NaN length).
+     *
+     * The division form, which `vec3_normalize`'s multiplication by the
+     * reciprocal does not match bit for bit; it is the form `quad_layout`,
+     * `feature_fit`, `cross_field`, `boundary_layer` and the external mesher's
+     * STL normals used.
+     */
+    static Vec3 UnitByDivision(const Vec3& rA) {
+        const double l = vec3_norm(rA);
+        if (!(l > 0.0))
+            return {0.0, 0.0, 0.0};
+        return {rA[0] / l, rA[1] / l, rA[2] / l};
+    }
+
+    /**
+     * @brief The angle between `a` and `b` in degrees, `atan2(|a x b|, a . b)`:
+     * well conditioned near 0 and 180 degrees, where `acos` of the normalised
+     * dot product is not.
+     */
+    static double AngleDeg(const Vec3& rA, const Vec3& rB) {
+        return std::atan2(vec3_norm(vec3_cross(rA, rB)), vec3_dot(rA, rB)) * (180.0 / kPi);
+    }
+
+    ///@}
+    ///@name Small matrices
+    ///@{
+
+    /**
+     * @brief Solves the symmetric 3x3 system `M x = b` in closed cofactor
+     * (adjugate) form.
+     *
+     * `M` is given by its upper triangle. The system counts as singular unless
+     * `|det M| > 1e-12 * s^3`, `s` the largest magnitude of the six entries
+     * (written `s * s * s`: `std::pow` rounds differently). On success writes
+     * `x` to `pOut` and returns `true`; otherwise leaves `pOut` alone and
+     * returns `false`. `decimate`'s optimal placement and `gradient`'s least
+     * squares share it; the arithmetic is theirs, operation for operation.
+     */
+    static bool SolveSymmetric3(double M00, double M01, double M02, double M11, double M12,
+                                double M22, const double* pB, double* pOut) {
+        const double c00 = M11 * M22 - M12 * M12;
+        const double c01 = M02 * M12 - M01 * M22;
+        const double c02 = M01 * M12 - M02 * M11;
+        const double det = M00 * c00 + M01 * c01 + M02 * c02;
+        double scale = std::abs(M00);
+        scale = std::max(scale, std::abs(M01));
+        scale = std::max(scale, std::abs(M02));
+        scale = std::max(scale, std::abs(M11));
+        scale = std::max(scale, std::abs(M12));
+        scale = std::max(scale, std::abs(M22));
+        if (!(std::abs(det) > 1e-12 * (scale * scale * scale)))
+            return false;
+        const double c11 = M00 * M22 - M02 * M02;
+        const double c12 = M01 * M02 - M00 * M12;
+        const double c22 = M00 * M11 - M01 * M01;
+        const double inv = 1.0 / det;
+        pOut[0] = (c00 * pB[0] + c01 * pB[1] + c02 * pB[2]) * inv;
+        pOut[1] = (c01 * pB[0] + c11 * pB[1] + c12 * pB[2]) * inv;
+        pOut[2] = (c02 * pB[0] + c12 * pB[1] + c22 * pB[2]) * inv;
+        return true;
+    }
+
+    /**
+     * @brief Solves the general (non-symmetric) 3x3 system with rows
+     * `rA0, rA1, rA2` and right-hand side `rB` by Cramer's rule.
+     *
+     * Sets `rOk = false` and returns `{0, 0, 0}` when `|det(A)| < Eps`.
+     * Matches `quality_solve3` operation for operation.
+     */
+    static Vec3 Solve3(const Vec3& rA0, const Vec3& rA1, const Vec3& rA2, const Vec3& rB,
+                       double Eps, bool& rOk) {
+        auto det = [](const Vec3& r0, const Vec3& r1, const Vec3& r2) {
+            return r0[0] * (r1[1] * r2[2] - r1[2] * r2[1]) -
+                   r0[1] * (r1[0] * r2[2] - r1[2] * r2[0]) +
+                   r0[2] * (r1[0] * r2[1] - r1[1] * r2[0]);
+        };
+        const double d = det(rA0, rA1, rA2);
+        if (std::fabs(d) < Eps) {
+            rOk = false;
+            return {0.0, 0.0, 0.0};
+        }
+        rOk = true;
+        Vec3 x;
+        for (int k = 0; k < 3; ++k) {
+            Vec3 c0 = rA0, c1 = rA1, c2 = rA2;
+            c0[static_cast<std::size_t>(k)] = rB[0];
+            c1[static_cast<std::size_t>(k)] = rB[1];
+            c2[static_cast<std::size_t>(k)] = rB[2];
+            x[static_cast<std::size_t>(k)] = det(c0, c1, c2) / d;
+        }
+        return x;
+    }
+
+    /**
+     * @brief Exact cofactor/adjugate inverse `adj(M) / det(M)` of a row-major
+     * 3x3 matrix `pM`, written to `pInv` (which must not alias `pM`).
+     *
+     * Writes `NaN` to all 9 entries when `det(M)` is zero or non-finite.
+     * Matches `data_calc`'s `inv` and `tensor_invariants`' inverse operation
+     * for operation.
+     */
+    MIO_ALWAYS_INLINE static void Invert3x3(const double* pM, double* pInv) {
+        const double det =
+            det3({pM[0], pM[1], pM[2]}, {pM[3], pM[4], pM[5]}, {pM[6], pM[7], pM[8]});
+        if (!std::isfinite(det) || det == 0.0) {
+            const double nan = std::numeric_limits<double>::quiet_NaN();
+            for (int k = 0; k < 9; ++k)
+                pInv[k] = nan;
+            return;
+        }
+        pInv[0] = (pM[4] * pM[8] - pM[5] * pM[7]) / det;
+        pInv[1] = (pM[2] * pM[7] - pM[1] * pM[8]) / det;
+        pInv[2] = (pM[1] * pM[5] - pM[2] * pM[4]) / det;
+        pInv[3] = (pM[5] * pM[6] - pM[3] * pM[8]) / det;
+        pInv[4] = (pM[0] * pM[8] - pM[2] * pM[6]) / det;
+        pInv[5] = (pM[2] * pM[3] - pM[0] * pM[5]) / det;
+        pInv[6] = (pM[3] * pM[7] - pM[4] * pM[6]) / det;
+        pInv[7] = (pM[1] * pM[6] - pM[0] * pM[7]) / det;
+        pInv[8] = (pM[0] * pM[4] - pM[1] * pM[3]) / det;
+    }
+
+    /**
+     * @brief Packs a row-major 3x3 tensor `pM` into `pOut`: 6-component
+     * symmetric Voigt order (`xx yy zz xy yz zx`) when `Ncomp == 6`, or all 9
+     * entries when `Ncomp == 9`.
+     */
+    MIO_ALWAYS_INLINE static void PackTensor3x3(const double* pM, std::size_t Ncomp, double* pOut) {
+        if (Ncomp == 6) {
+            pOut[0] = pM[0];
+            pOut[1] = pM[4];
+            pOut[2] = pM[8];
+            pOut[3] = pM[1];
+            pOut[4] = pM[5];
+            pOut[5] = pM[2];
+        } else {
+            for (int k = 0; k < 9; ++k)
+                pOut[k] = pM[k];
+        }
+    }
+
+    ///@}
+
+    ///@name Order statistics
+    ///@{
+
+    /// The median of a non-empty vector: the element at `n / 2`, the upper one
+    /// of an even count. Reorders `rV` (a scratch vector).
+    static double MedianUpper(std::vector<double>& rV) {
+        const std::size_t mid = rV.size() / 2;
+        std::nth_element(rV.begin(), rV.begin() + static_cast<std::ptrdiff_t>(mid), rV.end());
+        return rV[mid];
+    }
+
+    /// The smallest value covering `Coverage` (0 to 1) of the values: the
+    /// element at rank `ceil(Coverage * n) - 1`, no interpolation; 0 when empty.
+    static double QuantileNearest(std::vector<double> Values, double Coverage) {
+        if (Values.empty())
+            return 0.0;
+        const double want = std::ceil(Coverage * static_cast<double>(Values.size()));
+        std::size_t k = want < 1.0 ? 0 : static_cast<std::size_t>(want) - 1;
+        k = std::min(k, Values.size() - 1);
+        std::nth_element(Values.begin(), Values.begin() + static_cast<std::ptrdiff_t>(k),
+                         Values.end());
+        return Values[k];
+    }
+
+    /// The linearly interpolated percentile `P` (0 to 100, clamped) of the
+    /// values; NaN when empty. Sorts `rValues` in place.
+    static double PercentileLinear(std::vector<double>& rValues, double P) {
+        if (rValues.empty())
+            return std::numeric_limits<double>::quiet_NaN();
+        std::sort(rValues.begin(), rValues.end());
+        const double pos =
+            std::min(std::max(P, 0.0), 100.0) / 100.0 * static_cast<double>(rValues.size() - 1);
+        const std::size_t lo = static_cast<std::size_t>(std::floor(pos));
+        const std::size_t hi = std::min(lo + 1, rValues.size() - 1);
+        const double frac = pos - static_cast<double>(lo);
+        return rValues[lo] + frac * (rValues[hi] - rValues[lo]);
+    }
+
+    ///@}
+};
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/math_utils.hpp =====
+// ===== begin src/cpp/src/detail/closest_rotation.hpp =====
+/**
+ * @file detail/closest_rotation.hpp
+ * @brief The proper rotation nearest a 3x3 matrix, for the as-rigid-as-possible
+ * deformation.
+ *
+ * A **core-private** header: nothing installed names it.
+ */
+
+// System includes
+#include <array>
+#include <cmath>
+#include <cstddef>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// A row-major 3x3 matrix.
+using Mat3 = std::array<double, 9>;
+
+/// `M v`.
+inline Vec3 mat3_apply(const Mat3& rM, const Vec3& rV) {
+    return {rM[0] * rV[0] + rM[1] * rV[1] + rM[2] * rV[2],
+            rM[3] * rV[0] + rM[4] * rV[1] + rM[5] * rV[2],
+            rM[6] * rV[0] + rM[7] * rV[1] + rM[8] * rV[2]};
+}
+
+/// `rM += a b^T`.
+inline void mat3_add_outer(Mat3& rM, const Vec3& rA, const Vec3& rB) {
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+            rM[3 * i + j] += rA[i] * rB[j];
+}
+
+/**
+ * @brief The rotation `R`, `det R = +1`, that maximises `trace(R S)` for the
+ * covariance `S = sum_k w_k a_k b_k^T`: the one that best takes the `a_k` to
+ * the `b_k` (Kabsch).
+ *
+ * The singular vectors come from the eigenvectors of `S^T S`. Both frames are
+ * completed by a cross product, so the smallest singular direction takes
+ * whichever sign makes `R` a rotation, and a covariance of rank 2 (the star of
+ * a flat vertex) is no special case. Of rank 1 the rotation is the smallest
+ * that aligns the one direction; of rank 0 it is the identity.
+ */
+inline Mat3 closest_rotation(const Mat3& rS) {
+    constexpr Mat3 identity{1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
+    double scale = 0.0;
+    for (const double x : rS)
+        scale = std::max(scale, std::fabs(x));
+    if (!(scale > 0.0) || !std::isfinite(scale))
+        return identity;
+    Mat3 s = rS;
+    for (double& x : s)
+        x /= scale;
+    // S^T S acts on the b side; its eigenvectors, largest first, are p and q.
+    double t[6], values[3], vectors[9];
+    const auto col = [&](std::size_t A, std::size_t B) {
+        return s[A] * s[B] + s[3 + A] * s[3 + B] + s[6 + A] * s[6 + B];
+    };
+    t[0] = col(0, 0);
+    t[1] = col(1, 1);
+    t[2] = col(2, 2);
+    t[3] = col(0, 1);
+    t[4] = col(1, 2);
+    t[5] = col(2, 0);
+    sym3_eigen(t, values, vectors);
+    const Vec3 p{vectors[2], vectors[5], vectors[8]};
+    const Vec3 q{vectors[1], vectors[4], vectors[7]};
+    const Vec3 u = MathUtils::UnitByDivision(mat3_apply(s, p));
+    Vec3 v = mat3_apply(s, q);
+    const double along = vec3_dot(u, v);
+    v = {v[0] - along * u[0], v[1] - along * u[1], v[2] - along * u[2]};
+    const double lv = vec3_norm(v);
+    if (!(lv > 1e-9 * std::sqrt(values[2]))) {
+        // One direction only: turn u onto p by the smallest rotation.
+        const double c = vec3_dot(u, p);
+        if (!(c > -1.0 + 1e-12))
+            return identity;
+        const Vec3 w = vec3_cross(u, p);
+        const double k = 1.0 / (1.0 + c);
+        return {c + k * w[0] * w[0],    k * w[0] * w[1] - w[2], k * w[0] * w[2] + w[1],
+                k * w[1] * w[0] + w[2], c + k * w[1] * w[1],    k * w[1] * w[2] - w[0],
+                k * w[2] * w[0] - w[1], k * w[2] * w[1] + w[0], c + k * w[2] * w[2]};
+    }
+    v = {v[0] / lv, v[1] / lv, v[2] / lv};
+    const Vec3 w = vec3_cross(u, v), r = vec3_cross(p, q);
+    // R takes (u, v, w), directions of the a side, to (p, q, r).
+    Mat3 out{};
+    mat3_add_outer(out, p, u);
+    mat3_add_outer(out, q, v);
+    mat3_add_outer(out, r, w);
+    return out;
+}
+
+/// `closest_rotation` among the rotations about the z axis, for a mesh in the
+/// plane: a triangle turned over is a fold there, not a rotation.
+inline Mat3 closest_rotation_plane(const Mat3& rS) {
+    const double c = rS[0] + rS[4], s = rS[1] - rS[3];
+    const double l = std::sqrt(c * c + s * s);
+    if (!(l > 0.0))
+        return {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
+    return {c / l, -s / l, 0.0, s / l, c / l, 0.0, 0.0, 0.0, 1.0};
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/closest_rotation.hpp =====
 // ===== begin src/cpp/src/detail/complex_pairs.hpp =====
 /**
  * @file detail/complex_pairs.hpp
@@ -59642,6 +60591,143 @@ std::size_t decim_compact_points(const std::vector<std::uint8_t>& rAlive,
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/decimate_shared.hpp =====
+// ===== begin src/cpp/src/detail/deform_common.hpp =====
+/**
+ * @file detail/deform_common.hpp
+ * @brief What the deformation operations share: the points read as `Vec3`,
+ * the points a region names, and the moved copy of the mesh with its counts.
+ *
+ * A **core-private** header: nothing installed names it.
+ */
+
+// System includes
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// The points as three coordinates each (a missing one is 0).
+inline std::vector<Vec3> deform_read_xyz(const Mesh& rMesh) {
+    const std::size_t n = rMesh.NumPoints();
+    const std::size_t pdim = rMesh.PointDim();
+    const NDArray& pts = rMesh.Points();
+    std::vector<Vec3> xyz(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        xyz[i] = {read_double(pts, i * pdim + 0), pdim > 1 ? read_double(pts, i * pdim + 1) : 0.0,
+                  pdim > 2 ? read_double(pts, i * pdim + 2) : 0.0};
+    }
+    return xyz;
+}
+
+/// Per point, whether the named Point region holds it or a cell of the named
+/// Cell region uses it (all points when unnamed); an unknown name throws,
+/// prefixed with @p pOp.
+inline std::vector<std::uint8_t> deform_region_mask(const Mesh& rMesh, const std::string& rRegion,
+                                                    const char* pOp) {
+    const std::size_t n = rMesh.NumPoints();
+    if (rRegion.empty())
+        return std::vector<std::uint8_t>(n, 1);
+    std::vector<std::uint8_t> mask(n, 0);
+    const std::size_t pidx = rMesh.FindRegion(rRegion, RegionKind::Point);
+    if (pidx != Mesh::npos) {
+        const Region& reg = rMesh.Region(pidx);
+        const std::int64_t* e = reg.Entries();
+        for (std::size_t i = 0; i < reg.NumEntries(); ++i)
+            if (e[i] >= 0 && static_cast<std::size_t>(e[i]) < n)
+                mask[static_cast<std::size_t>(e[i])] = 1;
+        return mask;
+    }
+    const std::size_t cidx = rMesh.FindRegion(rRegion, RegionKind::Cell);
+    if (cidx != Mesh::npos) {
+        const auto bases = block_bases(rMesh);
+        const Region& reg = rMesh.Region(cidx);
+        const std::int64_t* e = reg.Entries();
+        for (std::size_t i = 0; i < reg.NumEntries(); ++i) {
+            const auto [b, row] = global_to_block_row(bases, e[i]);
+            if (b == static_cast<std::size_t>(-1))
+                continue;
+            const auto cb = rMesh.Cells(b);
+            if (cb.IsRagged()) {
+                const auto r = static_cast<std::size_t>(row);
+                const std::int64_t* p = cb.Row(r);
+                const std::size_t sz = cb.RowSize(r);
+                for (std::size_t j = 0; j < sz; ++j)
+                    if (p[j] >= 0 && static_cast<std::size_t>(p[j]) < n)
+                        mask[static_cast<std::size_t>(p[j])] = 1;
+            } else {
+                const std::size_t k = cb.NodesPerCell();
+                const NDArray& conn = cb.Conn();
+                for (std::size_t j = 0; j < k; ++j) {
+                    const std::int64_t v = read_int(conn, static_cast<std::size_t>(row) * k + j);
+                    if (v >= 0 && static_cast<std::size_t>(v) < n)
+                        mask[static_cast<std::size_t>(v)] = 1;
+                }
+            }
+        }
+        return mask;
+    }
+    throw std::invalid_argument(std::string(pOp) + ": unknown region '" + rRegion + "'");
+}
+
+/// Volume cells whose signed volume is negative.
+inline std::int64_t deform_count_inverted(const Mesh& rMesh) {
+    std::int64_t inverted = 0;
+    const NDArray& pts = rMesh.Points();
+    const std::size_t pdim = rMesh.PointDim();
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const auto cb = rMesh.Cells(b);
+        if (cell_type_dimension(cell_type_from_name(cb.Type())) != 3)
+            continue;
+        CellRings rings;
+        std::vector<Vec3> local_pts;
+        for (std::size_t c = 0; c < cb.NumCells(); ++c) {
+            if (cell_rings(cb, c, pts, pdim, rings, local_pts)) {
+                const PolyMeasure pm = poly_measure(rings, local_pts.data());
+                if (pm.mVolume < 0.0)
+                    ++inverted;
+            }
+        }
+    }
+    return inverted;
+}
+
+/// The mesh with its points at @p rNew: a copy, with what moved counted. A
+/// @p TOut has the members of `DeformResult`.
+template <class TOut>
+TOut deform_finalize(const Mesh& rMesh, const std::vector<Vec3>& rOrig,
+                     const std::vector<Vec3>& rNew) {
+    const std::size_t n = rMesh.NumPoints();
+    const std::size_t pdim = rMesh.PointDim();
+    TOut res;
+    res.mMesh = clone_mesh(rMesh);
+    NDArray out_pts(DType::Float64, {n, pdim});
+    double* po = out_pts.As<double>();
+    for (std::size_t i = 0; i < n; ++i) {
+        const double d = vec3_norm(vec3_sub(rNew[i], rOrig[i]));
+        if (d > 0.0) {
+            ++res.mNumNodesMoved;
+            res.mMaxDisplacement = std::max(res.mMaxDisplacement, d);
+        }
+        po[i * pdim + 0] = rNew[i][0];
+        if (pdim > 1)
+            po[i * pdim + 1] = rNew[i][1];
+        if (pdim > 2)
+            po[i * pdim + 2] = rNew[i][2];
+    }
+    res.mMesh.AssignPoints(std::move(out_pts));
+    res.mNumInverted = deform_count_inverted(res.mMesh);
+    return res;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/deform_common.hpp =====
 // ===== begin src/cpp/src/detail/dense_eigen.hpp =====
 /**
  * @file detail/dense_eigen.hpp
@@ -60921,6 +62007,18 @@ struct OctreeComplex {
 
 /// Build the complex of @p rTree, which need not be balanced.
 OctreeComplex octree_complex(const LinearOctree& rTree);
+
+/**
+ * @brief The part of the complex a level set needs, much smaller.
+ * @param Corners the corners of the leaves marked, in lexicographic order.
+ * @param rValues the values at them; a face with one sign is left out.
+ * @param rMark per leaf, whether it gives its faces. Mark every leaf that owns
+ *        a face the level set crosses: when the value at a hanging corner is
+ *        the mean of the corners it hangs on, those with corners of both signs.
+ */
+OctreeComplex octree_complex(const LinearOctree& rTree,
+                             std::vector<std::array<std::int64_t, 3>> Corners,
+                             const std::vector<double>& rValues, const std::vector<char>& rMark);
 
 /// A contoured octree.
 struct OctreeContour {
@@ -64471,289 +65569,6 @@ MIO_ALWAYS_INLINE void fortran_exponent_to_e(std::string& rText, char Exponent =
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/fortran_number.hpp =====
-// ===== begin src/cpp/src/detail/math_utils.hpp =====
-/**
- * @file detail/math_utils.hpp
- * @brief `MathUtils`: the small vector and 3x3 algebra that operations used to
- * write out by hand (doc/geometry_kernels.md, roadmap §7).
- *
- * A Kratos-style utility class (`Kratos::MathUtils`): static inline members, no
- * state, called as `MathUtils::Cross(a, b)` in place of the copied block. The
- * `Vec3` members forward to `detail/geometry.hpp`'s `vec3_*` kernels; the
- * `const double*` overloads compute the same expressions in the same order, for
- * call sites that hold flat coordinate buffers.
- *
- * Every member keeps the exact floating-point arithmetic of the copies it
- * replaced, so a call site that switches to it produces the same bits (the core
- * builds with `-ffp-contract=off`, so an inlined expression rounds as the
- * hand-written one did). A copy whose arithmetic differs (a reciprocal where
- * this divides, another guard, another determinant expansion) is not folded in.
- *
- * A **core-private** header (not installed), so it adds nothing to the API or
- * the ABI.
- */
-
-// System includes
-#include <algorithm>
-#include <cmath>
-#include <cstddef>
-#include <limits>
-#include <vector>
-
-// Project includes
-
-namespace meshioplusplus::detail {
-
-/// Static vector and small-matrix helpers over `Vec3` and flat `double` triples.
-struct MathUtils {
-    /// pi, as the copies spelled it (`3.14159265358979323846`).
-    static constexpr double kPi = 3.14159265358979323846;
-
-    ///@name Vectors
-    ///@{
-
-    /// `a - b`.
-    static Vec3 Sub(const Vec3& rA, const Vec3& rB) { return vec3_sub(rA, rB); }
-
-    /// `a - b` of two flat triples.
-    static Vec3 Sub(const double* pA, const double* pB) {
-        return {pA[0] - pB[0], pA[1] - pB[1], pA[2] - pB[2]};
-    }
-
-    /// `a + b`.
-    static Vec3 Add(const Vec3& rA, const Vec3& rB) { return vec3_add(rA, rB); }
-
-    /// `s * a`.
-    static Vec3 Scale(const Vec3& rA, double S) { return vec3_scale(rA, S); }
-
-    /// `a . b`, summed left to right.
-    static double Dot(const Vec3& rA, const Vec3& rB) { return vec3_dot(rA, rB); }
-
-    /// `a . b` of two flat triples, summed left to right.
-    static double Dot(const double* pA, const double* pB) {
-        return pA[0] * pB[0] + pA[1] * pB[1] + pA[2] * pB[2];
-    }
-
-    /// `a . b` of a flat triple and a `Vec3`, summed left to right.
-    static double Dot(const double* pA, const Vec3& rB) {
-        return pA[0] * rB[0] + pA[1] * rB[1] + pA[2] * rB[2];
-    }
-
-    /// `a x b`.
-    static Vec3 Cross(const Vec3& rA, const Vec3& rB) { return vec3_cross(rA, rB); }
-
-    /// `a x b` of two flat triples.
-    static Vec3 Cross(const double* pA, const double* pB) {
-        return {pA[1] * pB[2] - pA[2] * pB[1], pA[2] * pB[0] - pA[0] * pB[2],
-                pA[0] * pB[1] - pA[1] * pB[0]};
-    }
-
-    /// `a x b` of two flat triples, written to `pOut` (which must not alias them).
-    static void Cross(const double* pA, const double* pB, double* pOut) {
-        pOut[0] = pA[1] * pB[2] - pA[2] * pB[1];
-        pOut[1] = pA[2] * pB[0] - pA[0] * pB[2];
-        pOut[2] = pA[0] * pB[1] - pA[1] * pB[0];
-    }
-
-    /// `|a|^2`.
-    static double NormSq(const Vec3& rA) { return vec3_norm_sq(rA); }
-
-    /// `|a|`.
-    static double Norm(const Vec3& rA) { return vec3_norm(rA); }
-
-    /// `|a - b|`.
-    static double Distance(const Vec3& rA, const Vec3& rB) { return vec3_norm(vec3_sub(rA, rB)); }
-
-    /// `|a - b|` of two flat triples.
-    static double Distance(const double* pA, const double* pB) { return vec3_norm(Sub(pA, pB)); }
-
-    /**
-     * @brief `a / |a|`, each component divided by the length, or the zero
-     * vector when `!(|a| > 0)` (a zero or NaN length).
-     *
-     * The division form, which `vec3_normalize`'s multiplication by the
-     * reciprocal does not match bit for bit; it is the form `quad_layout`,
-     * `feature_fit`, `cross_field`, `boundary_layer` and the external mesher's
-     * STL normals used.
-     */
-    static Vec3 UnitByDivision(const Vec3& rA) {
-        const double l = vec3_norm(rA);
-        if (!(l > 0.0))
-            return {0.0, 0.0, 0.0};
-        return {rA[0] / l, rA[1] / l, rA[2] / l};
-    }
-
-    /**
-     * @brief The angle between `a` and `b` in degrees, `atan2(|a x b|, a . b)`:
-     * well conditioned near 0 and 180 degrees, where `acos` of the normalised
-     * dot product is not.
-     */
-    static double AngleDeg(const Vec3& rA, const Vec3& rB) {
-        return std::atan2(vec3_norm(vec3_cross(rA, rB)), vec3_dot(rA, rB)) * (180.0 / kPi);
-    }
-
-    ///@}
-    ///@name Small matrices
-    ///@{
-
-    /**
-     * @brief Solves the symmetric 3x3 system `M x = b` in closed cofactor
-     * (adjugate) form.
-     *
-     * `M` is given by its upper triangle. The system counts as singular unless
-     * `|det M| > 1e-12 * s^3`, `s` the largest magnitude of the six entries
-     * (written `s * s * s`: `std::pow` rounds differently). On success writes
-     * `x` to `pOut` and returns `true`; otherwise leaves `pOut` alone and
-     * returns `false`. `decimate`'s optimal placement and `gradient`'s least
-     * squares share it; the arithmetic is theirs, operation for operation.
-     */
-    static bool SolveSymmetric3(double M00, double M01, double M02, double M11, double M12,
-                                double M22, const double* pB, double* pOut) {
-        const double c00 = M11 * M22 - M12 * M12;
-        const double c01 = M02 * M12 - M01 * M22;
-        const double c02 = M01 * M12 - M02 * M11;
-        const double det = M00 * c00 + M01 * c01 + M02 * c02;
-        double scale = std::abs(M00);
-        scale = std::max(scale, std::abs(M01));
-        scale = std::max(scale, std::abs(M02));
-        scale = std::max(scale, std::abs(M11));
-        scale = std::max(scale, std::abs(M12));
-        scale = std::max(scale, std::abs(M22));
-        if (!(std::abs(det) > 1e-12 * (scale * scale * scale)))
-            return false;
-        const double c11 = M00 * M22 - M02 * M02;
-        const double c12 = M01 * M02 - M00 * M12;
-        const double c22 = M00 * M11 - M01 * M01;
-        const double inv = 1.0 / det;
-        pOut[0] = (c00 * pB[0] + c01 * pB[1] + c02 * pB[2]) * inv;
-        pOut[1] = (c01 * pB[0] + c11 * pB[1] + c12 * pB[2]) * inv;
-        pOut[2] = (c02 * pB[0] + c12 * pB[1] + c22 * pB[2]) * inv;
-        return true;
-    }
-
-    /**
-     * @brief Solves the general (non-symmetric) 3x3 system with rows
-     * `rA0, rA1, rA2` and right-hand side `rB` by Cramer's rule.
-     *
-     * Sets `rOk = false` and returns `{0, 0, 0}` when `|det(A)| < Eps`.
-     * Matches `quality_solve3` operation for operation.
-     */
-    static Vec3 Solve3(const Vec3& rA0, const Vec3& rA1, const Vec3& rA2, const Vec3& rB,
-                       double Eps, bool& rOk) {
-        auto det = [](const Vec3& r0, const Vec3& r1, const Vec3& r2) {
-            return r0[0] * (r1[1] * r2[2] - r1[2] * r2[1]) -
-                   r0[1] * (r1[0] * r2[2] - r1[2] * r2[0]) +
-                   r0[2] * (r1[0] * r2[1] - r1[1] * r2[0]);
-        };
-        const double d = det(rA0, rA1, rA2);
-        if (std::fabs(d) < Eps) {
-            rOk = false;
-            return {0.0, 0.0, 0.0};
-        }
-        rOk = true;
-        Vec3 x;
-        for (int k = 0; k < 3; ++k) {
-            Vec3 c0 = rA0, c1 = rA1, c2 = rA2;
-            c0[static_cast<std::size_t>(k)] = rB[0];
-            c1[static_cast<std::size_t>(k)] = rB[1];
-            c2[static_cast<std::size_t>(k)] = rB[2];
-            x[static_cast<std::size_t>(k)] = det(c0, c1, c2) / d;
-        }
-        return x;
-    }
-
-    /**
-     * @brief Exact cofactor/adjugate inverse `adj(M) / det(M)` of a row-major
-     * 3x3 matrix `pM`, written to `pInv` (which must not alias `pM`).
-     *
-     * Writes `NaN` to all 9 entries when `det(M)` is zero or non-finite.
-     * Matches `data_calc`'s `inv` and `tensor_invariants`' inverse operation
-     * for operation.
-     */
-    MIO_ALWAYS_INLINE static void Invert3x3(const double* pM, double* pInv) {
-        const double det =
-            det3({pM[0], pM[1], pM[2]}, {pM[3], pM[4], pM[5]}, {pM[6], pM[7], pM[8]});
-        if (!std::isfinite(det) || det == 0.0) {
-            const double nan = std::numeric_limits<double>::quiet_NaN();
-            for (int k = 0; k < 9; ++k)
-                pInv[k] = nan;
-            return;
-        }
-        pInv[0] = (pM[4] * pM[8] - pM[5] * pM[7]) / det;
-        pInv[1] = (pM[2] * pM[7] - pM[1] * pM[8]) / det;
-        pInv[2] = (pM[1] * pM[5] - pM[2] * pM[4]) / det;
-        pInv[3] = (pM[5] * pM[6] - pM[3] * pM[8]) / det;
-        pInv[4] = (pM[0] * pM[8] - pM[2] * pM[6]) / det;
-        pInv[5] = (pM[2] * pM[3] - pM[0] * pM[5]) / det;
-        pInv[6] = (pM[3] * pM[7] - pM[4] * pM[6]) / det;
-        pInv[7] = (pM[1] * pM[6] - pM[0] * pM[7]) / det;
-        pInv[8] = (pM[0] * pM[4] - pM[1] * pM[3]) / det;
-    }
-
-    /**
-     * @brief Packs a row-major 3x3 tensor `pM` into `pOut`: 6-component
-     * symmetric Voigt order (`xx yy zz xy yz zx`) when `Ncomp == 6`, or all 9
-     * entries when `Ncomp == 9`.
-     */
-    MIO_ALWAYS_INLINE static void PackTensor3x3(const double* pM, std::size_t Ncomp, double* pOut) {
-        if (Ncomp == 6) {
-            pOut[0] = pM[0];
-            pOut[1] = pM[4];
-            pOut[2] = pM[8];
-            pOut[3] = pM[1];
-            pOut[4] = pM[5];
-            pOut[5] = pM[2];
-        } else {
-            for (int k = 0; k < 9; ++k)
-                pOut[k] = pM[k];
-        }
-    }
-
-    ///@}
-
-    ///@name Order statistics
-    ///@{
-
-    /// The median of a non-empty vector: the element at `n / 2`, the upper one
-    /// of an even count. Reorders `rV` (a scratch vector).
-    static double MedianUpper(std::vector<double>& rV) {
-        const std::size_t mid = rV.size() / 2;
-        std::nth_element(rV.begin(), rV.begin() + static_cast<std::ptrdiff_t>(mid), rV.end());
-        return rV[mid];
-    }
-
-    /// The smallest value covering `Coverage` (0 to 1) of the values: the
-    /// element at rank `ceil(Coverage * n) - 1`, no interpolation; 0 when empty.
-    static double QuantileNearest(std::vector<double> Values, double Coverage) {
-        if (Values.empty())
-            return 0.0;
-        const double want = std::ceil(Coverage * static_cast<double>(Values.size()));
-        std::size_t k = want < 1.0 ? 0 : static_cast<std::size_t>(want) - 1;
-        k = std::min(k, Values.size() - 1);
-        std::nth_element(Values.begin(), Values.begin() + static_cast<std::ptrdiff_t>(k),
-                         Values.end());
-        return Values[k];
-    }
-
-    /// The linearly interpolated percentile `P` (0 to 100, clamped) of the
-    /// values; NaN when empty. Sorts `rValues` in place.
-    static double PercentileLinear(std::vector<double>& rValues, double P) {
-        if (rValues.empty())
-            return std::numeric_limits<double>::quiet_NaN();
-        std::sort(rValues.begin(), rValues.end());
-        const double pos =
-            std::min(std::max(P, 0.0), 100.0) / 100.0 * static_cast<double>(rValues.size() - 1);
-        const std::size_t lo = static_cast<std::size_t>(std::floor(pos));
-        const std::size_t hi = std::min(lo + 1, rValues.size() - 1);
-        const double frac = pos - static_cast<double>(lo);
-        return rValues[lo] + frac * (rValues[hi] - rValues[lo]);
-    }
-
-    ///@}
-};
-
-}  // namespace meshioplusplus::detail
-// ===== end src/cpp/src/detail/math_utils.hpp =====
 // ===== begin src/cpp/src/detail/geometry_utils.hpp =====
 /**
  * @file detail/geometry_utils.hpp
@@ -68486,6 +69301,12 @@ struct CsrLdlt {
     /// @p MaxLNonzeros or a non-positive pivot is encountered.
     bool Factor(const SparseCsr& rA, std::size_t MaxLNonzeros = 4000000);
 
+    /// `Factor` a matrix with the pattern of the last one factored, keeping its
+    /// ordering (the values of a reweighted system change, its graph does not).
+    /// The result is that of `Factor`. Falls back to `Factor` when the size
+    /// differs or nothing was factored.
+    bool Refactor(const SparseCsr& rA, std::size_t MaxLNonzeros = 4000000);
+
     /// Solve `A x = b` using the cached factorisation and caller scratch @p rWork.
     void Solve(const double* pB, double* pX, std::vector<double>& rWork) const;
 
@@ -68494,6 +69315,10 @@ struct CsrLdlt {
 
     /// Solve `NumRhs` systems independently (parallel across RHS columns).
     void SolveBlock(std::size_t NumRhs, const double* const* ppB, double* const* ppX) const;
+
+private:
+    /// Factor with the ordering in `mPerm` and `mInvPerm`.
+    bool FactorOrdered(const SparseCsr& rA, std::size_t MaxLNonzeros);
 };
 
 /**
@@ -71552,180 +72377,6 @@ private:
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/point_kdtree.hpp =====
-// ===== begin src/cpp/src/detail/point_knn.hpp =====
-/**
- * @file detail/point_knn.hpp
- * @brief Exact nearest and k-nearest queries of arbitrary points against a
- * fixed point cloud, over a frozen bucket grid (`detail/bucket_build.hpp`). Hoisted
- * from `register_rigid`'s nearest-point search (v18.x), which it serves
- * unchanged with `k = 1`, for `reconstruct_surface`'s tangent planes.
- *
- * The answer is exact and deterministic: candidates are ordered by squared
- * distance (`dx*dx + dy*dy + dz*dz`, in that order), ties to the lower id,
- * and the shells expand until the next shell's lower bound exceeds the k-th
- * best. The cell size is a speed choice, never the answer. Queries are const
- * and may run concurrently.
- */
-
-// System includes
-#include <algorithm>
-#include <array>
-#include <cstddef>
-#include <cstdint>
-#include <limits>
-#include <utility>
-#include <vector>
-
-// Project includes
-
-
-namespace meshioplusplus {
-namespace detail {
-
-class PointKnn {
-public:
-    using Vec = Vec3;
-
-    PointKnn() = default;
-
-    /// Index (a copy of) @p Points with buckets of side @p CellSize (positive).
-    PointKnn(std::vector<Vec> Points, double CellSize) : mPoints(std::move(Points)) {
-        std::vector<GridKey> keys(mPoints.size());
-        for (std::size_t i = 0; i < mPoints.size(); ++i)
-            keys[i] = bucket_key(mPoints[i].data(), CellSize);
-        mGrid = build_bucket_table(CellSize, keys, keys);
-    }
-
-    /// The indexed points.
-    const std::vector<Vec>& Points() const { return mPoints; }
-
-    /// The nearest point's id (ties to the lower id), or -1 for an empty cloud.
-    std::int64_t Nearest(const Vec& rP) const {
-        std::pair<double, std::int64_t> best{0.0, -1};
-        KNearest(rP, 1, &best);
-        return best.second;
-    }
-
-    /**
-     * @brief The @p K nearest points to @p rP, ascending by (squared
-     * distance, id), into @p pOut (room for @p K). Returns how many were
-     * found (fewer than @p K only when the cloud is smaller).
-     */
-    std::size_t KNearest(const Vec& rP, std::size_t K,
-                         std::pair<double, std::int64_t>* pOut) const {
-        if (K == 0 || mPoints.empty())
-            return 0;
-        const GridKey k = mGrid.KeyOf(rP.data());
-        const GridKey& lo = mGrid.OccupiedLo();
-        const GridKey& hi = mGrid.OccupiedHi();
-        const auto cap = [](std::int64_t v, std::int64_t a, std::int64_t b) {
-            return std::max(v > a ? v - a : a - v, v > b ? v - b : b - v);
-        };
-        const auto start = [](std::int64_t v, std::int64_t a, std::int64_t b) {
-            return v < a ? a - v : (v > b ? v - b : std::int64_t{0});
-        };
-        const std::int64_t rcap =
-            std::max({cap(k.x, lo.x, hi.x), cap(k.y, lo.y, hi.y), cap(k.z, lo.z, hi.z)});
-        const std::int64_t r0 =
-            std::max({start(k.x, lo.x, hi.x), start(k.y, lo.y, hi.y), start(k.z, lo.z, hi.z)});
-        const double cell = mGrid.CellSize();
-        const std::vector<Vec>& pts = mPoints;
-        std::size_t found = 0;
-        // pOut[0, found) stays sorted; an insertion sort, K is small.
-        const auto offer = [&](double D2, std::int64_t Id) {
-            const std::pair<double, std::int64_t> c{D2, Id};
-            if (found == K && !(c < pOut[K - 1]))
-                return;
-            std::size_t at = found < K ? found++ : K - 1;
-            while (at > 0 && c < pOut[at - 1]) {
-                pOut[at] = pOut[at - 1];
-                --at;
-            }
-            pOut[at] = c;
-        };
-        for (std::int64_t r = r0; r <= rcap; ++r) {
-            if (found == K && r >= 1) {
-                const double ring = static_cast<double>(r - 1) * cell;
-                if (ring * ring > pOut[K - 1].first)
-                    break;
-            }
-            mGrid.ForEachInShell(k, r, [&](const BucketView& rIds) {
-                for (const std::int64_t id : rIds) {
-                    const Vec& q = pts[static_cast<std::size_t>(id)];
-                    const double dx = rP[0] - q[0], dy = rP[1] - q[1], dz = rP[2] - q[2];
-                    offer(dx * dx + dy * dy + dz * dz, id);
-                }
-            });
-        }
-        return found;
-    }
-
-    /**
-     * @brief How many indexed points lie within @p Radius of @p rP
-     * (`dx*dx + dy*dy + dz*dz <= Radius * Radius`, the query point itself
-     * included when it is indexed), counting no further than @p Limit.
-     *
-     * The grid cells of the box `rP +- Radius` are visited, so the cost grows
-     * with `(Radius / CellSize)^3`: build the index with a cell size of about
-     * the radius being asked about.
-     */
-    std::size_t CountWithin(const Vec& rP, double Radius,
-                            std::size_t Limit = std::numeric_limits<std::size_t>::max()) const {
-        if (mPoints.empty() || Limit == 0 || !(Radius >= 0.0))
-            return 0;
-        const Vec lo{rP[0] - Radius, rP[1] - Radius, rP[2] - Radius};
-        const Vec hi{rP[0] + Radius, rP[1] + Radius, rP[2] + Radius};
-        const double r2 = Radius * Radius;
-        std::size_t count = 0;
-        mGrid.ForEachInBox(
-            mGrid.KeyOf(lo.data()), mGrid.KeyOf(hi.data()), [&](const BucketView& rIds) {
-                for (const std::int64_t id : rIds) {
-                    if (count >= Limit)
-                        return;
-                    const Vec& q = mPoints[static_cast<std::size_t>(id)];
-                    const double dx = rP[0] - q[0], dy = rP[1] - q[1], dz = rP[2] - q[2];
-                    if (dx * dx + dy * dy + dz * dz <= r2)
-                        ++count;
-                }
-            });
-        return count;
-    }
-
-    /**
-     * @brief All indexed points within @p Radius of @p rP
-     * (`dx*dx + dy*dy + dz*dz <= Radius * Radius`), appended to @p rOut as
-     * `(squared_distance, id)` pairs sorted deterministically by ascending id.
-     */
-    void WithinRadius(const Vec& rP, double Radius,
-                      std::vector<std::pair<double, std::int64_t>>& rOut) const {
-        rOut.clear();
-        if (mPoints.empty() || !(Radius >= 0.0))
-            return;
-        const Vec lo{rP[0] - Radius, rP[1] - Radius, rP[2] - Radius};
-        const Vec hi{rP[0] + Radius, rP[1] + Radius, rP[2] + Radius};
-        const double r2 = Radius * Radius;
-        mGrid.ForEachInBox(
-            mGrid.KeyOf(lo.data()), mGrid.KeyOf(hi.data()), [&](const BucketView& rIds) {
-                for (const std::int64_t id : rIds) {
-                    const Vec& q = mPoints[static_cast<std::size_t>(id)];
-                    const double dx = rP[0] - q[0], dy = rP[1] - q[1], dz = rP[2] - q[2];
-                    const double d2 = dx * dx + dy * dy + dz * dz;
-                    if (d2 <= r2)
-                        rOut.emplace_back(d2, id);
-                }
-            });
-        std::sort(rOut.begin(), rOut.end(),
-                  [](const auto& rA, const auto& rB) { return rA.second < rB.second; });
-    }
-
-private:
-    std::vector<Vec> mPoints;
-    BucketTable mGrid{1.0};
-};
-
-}  // namespace detail
-}  // namespace meshioplusplus
-// ===== end src/cpp/src/detail/point_knn.hpp =====
 // ===== begin src/cpp/src/detail/point_locator.hpp =====
 /**
  * @file detail/point_locator.hpp
@@ -73844,6 +74495,79 @@ void append_row_chunks(std::string& rOut, std::size_t NumRows, F&& rFormat,
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/row_writer.hpp =====
+// ===== begin src/cpp/src/detail/screened_poisson.hpp =====
+/**
+ * @file detail/screened_poisson.hpp
+ * @brief Screened Poisson surface reconstruction (Kazhdan and Hoppe, ACM TOG
+ * 32(3), 2013) on a linear octree that is fine where the samples are dense.
+ *
+ * The indicator function of the solid, -1/2 inside and +1/2 outside, is the
+ * function whose gradient comes nearest the samples' normals, spread over the
+ * area each stands for, and that is zero at the samples (the screening). It is
+ * sought among the continuous functions that are trilinear on every leaf of a
+ * 2:1-balanced octree: a hanging corner takes the mean of the corners of the
+ * larger leaf it lies on. On the box around, 1.25 times the samples', it is
+ * +1/2, so the surface is closed and stays in the box.
+ *
+ * The trees cut off at each coarser level give nested spaces, so the same
+ * assembly on each of them is a multigrid hierarchy; one symmetric V-cycle with
+ * Chebyshev smoothing preconditions the conjugate gradients. The level set
+ * through the samples is contoured by `dual_octree_contour`, without cracks and
+ * manifold.
+ *
+ * A **core-private** header: nothing installed names it. Every sum runs in a
+ * fixed order, so the result is the same on every backend and thread count.
+ */
+
+// System includes
+#include <array>
+#include <cstdint>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+/// How `screened_poisson` reconstructs.
+struct ScreenedPoissonOptions {
+    /// The deepest level a leaf may have, the box being level 0.
+    std::int32_t mDepth = 8;
+    /// The weight of the samples' positions against their normals.
+    double mPointWeight = 4.0;
+    /// The samples a leaf's face stands for, about.
+    double mSamplesPerNode = 1.5;
+    /// The most leaves the tree may have.
+    std::int64_t mMaxLeaves = 20'000'000;
+};
+
+/// The reconstructed surface.
+struct ScreenedPoissonResult {
+    std::vector<Vec3> mPoints;
+    /// Wound so that the normals point the way the samples' do.
+    std::vector<std::array<std::int64_t, 3>> mTriangles;
+    std::int64_t mNumLeaves = 0;
+    std::int64_t mNumCorners = 0;
+    /// The deepest level used, and the edge of its leaves.
+    std::int32_t mDepth = 0;
+    double mCellSize = 0.0;
+    /// The value contoured: the mean over the samples.
+    double mIsoValue = 0.0;
+    std::int64_t mIterations = 0;
+};
+
+/**
+ * @brief Reconstruct the surface of the samples @p rCloud.
+ * @param rNormals a unit normal per sample.
+ * @param rAreas the area of the surface each sample stands for.
+ */
+ScreenedPoissonResult screened_poisson(const PointKnn& rCloud, const std::vector<Vec3>& rNormals,
+                                       const std::vector<double>& rAreas,
+                                       const ScreenedPoissonOptions& rOptions);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/screened_poisson.hpp =====
 // ===== begin src/cpp/src/detail/sfc_quantize.hpp =====
 /**
  * @file detail/sfc_quantize.hpp
@@ -74096,6 +74820,58 @@ std::vector<SketchWorldPiece> sketch_world_pieces(const Mesh& rMesh, const char*
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/sketch_pieces.hpp =====
+// ===== begin src/cpp/src/detail/slim.hpp =====
+/**
+ * @file detail/slim.hpp
+ * @brief Free-boundary flattening of a disc without a flipped triangle, by the
+ * symmetric Dirichlet energy (Rabinovich, Poranne, Panozzo and Sorkine-Hornung,
+ * "Scalable locally injective mappings", ACM TOG 36(2), 2017).
+ *
+ * The energy `sum_t A_t (s1^2 + s1^-2 + s2^2 + s2^-2)`, `s` the singular values
+ * of the triangle's Jacobian, is 4 per unit area for an isometry and infinite
+ * for a triangle of no area. Each iteration minimises a quadratic that agrees
+ * with it to first order (a rotation and a 2x2 weight per triangle), solved by
+ * one sparse factorisation, and moves toward the minimum by a step short of the
+ * first triangle to lose its area, halved until the energy falls. A start
+ * without a flipped triangle therefore stays without one. The map is locally
+ * injective: two far parts of the boundary may still overlap.
+ *
+ * A **core-private** header: nothing installed names it. Every sum runs over
+ * fixed chunks, so the result is the same on every backend and thread count.
+ */
+
+// System includes
+#include <cstddef>
+#include <vector>
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+/// The symmetric Dirichlet energy of a map over that of an isometry: 1 for a
+/// map that keeps lengths, infinite when a triangle is flipped or flat.
+double slim_distortion(const std::vector<PatchVec>& rPts, const std::vector<PatchTri>& rTris,
+                       const std::vector<double>& rU, const std::vector<double>& rV);
+
+/**
+ * @brief Tutte's embedding with equal weights, the boundary on a circle by arc
+ * length: without a flipped triangle for any disc, up to rounding.
+ * @return false when the patch is not a disc or the system could not be solved.
+ */
+bool slim_tutte(const std::vector<PatchVec>& rPts, const std::vector<PatchTri>& rTris,
+                std::vector<double>& rU, std::vector<double>& rV);
+
+/**
+ * @brief Lower the energy of the map in @p rU and @p rV, which must flip no
+ * triangle and wind every one counter-clockwise.
+ * @param Iterations at most this many; fewer when the energy stops falling.
+ * @return the iterations taken.
+ */
+std::size_t slim_minimise(const std::vector<PatchVec>& rPts, const std::vector<PatchTri>& rTris,
+                          std::size_t Iterations, std::vector<double>& rU, std::vector<double>& rV);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/slim.hpp =====
 // ===== begin src/cpp/src/detail/solid_corners.hpp =====
 /**
  * @file detail/solid_corners.hpp
@@ -99349,6 +100125,315 @@ AnsysElementTypes ansys_element_types(const Mesh& rMesh, std::string_view What) 
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/ansys_model.cpp =====
+// ===== begin src/cpp/src/detail/ball_pivoting.cpp =====
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <deque>
+#include <unordered_map>
+#include <utility>
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+/// A sample this much of a radius inside a ball is in it.
+constexpr double kBpaInside = 1e-7;
+/// Samples hit within this angle of the first are hit at once.
+constexpr double kBpaTie = 1e-6;
+/// Nearest neighbours a seed triangle is looked for among.
+constexpr std::size_t kBpaSeedNeighbours = 24;
+
+using BpaTri = std::array<std::int64_t, 3>;
+using BpaNear = std::vector<std::pair<double, std::int64_t>>;
+
+enum class BpaEdgeState : char { Active, Boundary, Inner };
+
+/// A directed edge of a triangle, the triangle's third vertex and the centre of
+/// the ball that rests on it.
+struct BpaEdge {
+    std::int64_t mFrom, mTo, mOpposite;
+    Vec3 mCentre;
+    BpaEdgeState mState;
+};
+
+class BpaFront {
+public:
+    BpaFront(const PointKnn& rCloud, const std::vector<Vec3>& rNormals)
+        : mCloud(rCloud),
+          mP(rCloud.Points()),
+          mN(rNormals),
+          mUsed(mP.size(), 0),
+          mOpen(mP.size(), 0) {}
+
+    void Run(double Radius) {
+        mRadius = Radius;
+        Reopen();
+        Grow();
+        for (std::size_t i = 0; i < mP.size(); ++i)
+            if (mUsed[i] == 0 && Seed(static_cast<std::int64_t>(i)))
+                Grow();
+    }
+
+    std::vector<BpaTri> Take() { return std::move(mTris); }
+
+private:
+    static std::uint64_t Key(std::int64_t A, std::int64_t B) {
+        return (static_cast<std::uint64_t>(A) << 32U) | static_cast<std::uint64_t>(B);
+    }
+    const Vec3& P(std::int64_t I) const { return mP[static_cast<std::size_t>(I)]; }
+    const Vec3& N(std::int64_t I) const { return mN[static_cast<std::size_t>(I)]; }
+
+    /// The centre of the ball that rests on (A, B, C) on the side it winds
+    /// about, and whether there is one and the samples' normals agree.
+    bool Rest(std::int64_t A, std::int64_t B, std::int64_t C, Vec3& rCentre) const {
+        const Vec3 u = vec3_sub(P(B), P(A)), v = vec3_sub(P(C), P(A));
+        const Vec3 n = vec3_cross(u, v);
+        const double n2 = vec3_norm_sq(n), u2 = vec3_norm_sq(u), v2 = vec3_norm_sq(v);
+        if (!(n2 > 1e-20 * u2 * v2))
+            return false;
+        if (!(vec3_dot(n, vec3_add(vec3_add(N(A), N(B)), N(C))) > 0.0))
+            return false;
+        // The circumcentre from A, then up the normal.
+        const Vec3 to = vec3_scale(
+            vec3_add(vec3_scale(vec3_cross(v, n), u2), vec3_scale(vec3_cross(n, u), v2)), 0.5 / n2);
+        const double up2 = mRadius * mRadius - vec3_norm_sq(to);
+        if (!(up2 >= 0.0))
+            return false;
+        rCentre = vec3_add(P(A), vec3_add(to, vec3_scale(n, std::sqrt(up2 / n2))));
+        return true;
+    }
+
+    /// Whether the ball about @p rCentre holds none of @p rNear but the three.
+    bool Empty(const Vec3& rCentre, const BpaNear& rNear, std::int64_t A, std::int64_t B,
+               std::int64_t C) const {
+        const double r = mRadius * (1.0 - kBpaInside);
+        return std::none_of(rNear.begin(), rNear.end(), [&](const auto& rQ) {
+            const std::int64_t q = rQ.second;
+            return q != A && q != B && q != C && vec3_norm_sq(vec3_sub(P(q), rCentre)) < r * r;
+        });
+    }
+
+    /// Whether the directed edge can be added: free in its direction, and open
+    /// if the other direction is there.
+    bool Free(std::int64_t A, std::int64_t B) const {
+        if (mAt.count(Key(A, B)) != 0)
+            return false;
+        const auto twin = mAt.find(Key(B, A));
+        return twin == mAt.end() || mEdges[twin->second].mState != BpaEdgeState::Inner;
+    }
+    /// Whether a vertex can take another triangle: new, or on an open edge.
+    bool Reachable(std::int64_t V) const {
+        const auto v = static_cast<std::size_t>(V);
+        return mUsed[v] == 0 || mOpen[v] > 0;
+    }
+
+    void AddEdge(std::int64_t A, std::int64_t B, std::int64_t Opposite, const Vec3& rCentre) {
+        const std::size_t id = mEdges.size();
+        const auto twin = mAt.find(Key(B, A));
+        const bool closes = twin != mAt.end();
+        mEdges.push_back(
+            {A, B, Opposite, rCentre, closes ? BpaEdgeState::Inner : BpaEdgeState::Active});
+        mAt.emplace(Key(A, B), id);
+        const int change = closes ? -1 : 1;
+        mOpen[static_cast<std::size_t>(A)] += change;
+        mOpen[static_cast<std::size_t>(B)] += change;
+        if (closes)
+            mEdges[twin->second].mState = BpaEdgeState::Inner;
+        else
+            mFront.push_back(id);
+    }
+
+    void AddTriangle(std::int64_t A, std::int64_t B, std::int64_t C, const Vec3& rCentre) {
+        mTris.push_back({A, B, C});
+        for (const std::int64_t v : {A, B, C})
+            mUsed[static_cast<std::size_t>(v)] = 1;
+        AddEdge(A, B, C, rCentre);
+        AddEdge(B, C, A, rCentre);
+        AddEdge(C, A, B, rCentre);
+    }
+
+    /// Edges the last ball fell through: with the new one resting on their
+    /// triangle, they are in the front again.
+    void Reopen() {
+        BpaNear near;
+        for (std::size_t e = 0; e < mEdges.size(); ++e) {
+            BpaEdge& edge = mEdges[e];
+            if (edge.mState != BpaEdgeState::Boundary)
+                continue;
+            Vec3 centre{};
+            if (!Rest(edge.mFrom, edge.mTo, edge.mOpposite, centre))
+                continue;
+            mCloud.WithinRadius(centre, mRadius, near);
+            if (!Empty(centre, near, edge.mFrom, edge.mTo, edge.mOpposite))
+                continue;
+            edge.mCentre = centre;
+            edge.mState = BpaEdgeState::Active;
+            mFront.push_back(e);
+        }
+    }
+
+    bool Seed(std::int64_t I) {
+        BpaNear near;
+        mCloud.WithinRadius(P(I), 2.0 * mRadius, near);
+        BpaNear close = near;
+        std::sort(close.begin(), close.end());
+        close.erase(std::remove_if(close.begin(), close.end(),
+                                   [&](const auto& rQ) {
+                                       return rQ.second == I ||
+                                              mUsed[static_cast<std::size_t>(rQ.second)] != 0;
+                                   }),
+                    close.end());
+        close.resize(std::min(close.size(), kBpaSeedNeighbours));
+        for (std::size_t j = 0; j < close.size(); ++j)
+            for (std::size_t k = 0; k < j; ++k) {
+                std::int64_t a = close[k].second, b = close[j].second;
+                const Vec3 n = GeometryUtils::TriangleNormal(P(I), P(a), P(b));
+                if (vec3_dot(n, N(I)) < 0.0)
+                    std::swap(a, b);
+                Vec3 centre{};
+                if (Rest(I, a, b, centre) && Empty(centre, near, I, a, b)) {
+                    AddTriangle(I, a, b, centre);
+                    return true;
+                }
+            }
+        return false;
+    }
+
+    void Grow() {
+        while (!mFront.empty()) {
+            const std::size_t e = mFront.front();
+            mFront.pop_front();
+            if (mEdges[e].mState == BpaEdgeState::Active && !Pivot(e))
+                mEdges[e].mState = BpaEdgeState::Boundary;
+        }
+    }
+
+    bool Pivot(std::size_t E) {
+        const BpaEdge edge = mEdges[E];
+        const Vec3 middle = vec3_scale(vec3_add(P(edge.mFrom), P(edge.mTo)), 0.5);
+        const Vec3 axis = MathUtils::UnitByDivision(vec3_sub(P(edge.mTo), P(edge.mFrom)));
+        const Vec3 from = vec3_sub(edge.mCentre, middle);
+        mCloud.WithinRadius(middle, 2.0 * mRadius, mNear);
+        struct Hit {
+            double mAngle;
+            std::int64_t mPoint;
+            Vec3 mCentre;
+        };
+        std::vector<Hit> hits;
+        double first = 1e300;
+        for (const auto& [d2, q] : mNear) {
+            if (q == edge.mFrom || q == edge.mTo || q == edge.mOpposite)
+                continue;
+            Vec3 centre{};
+            if (!Rest(edge.mTo, edge.mFrom, q, centre))
+                continue;
+            const Vec3 to = vec3_sub(centre, middle);
+            double angle = std::atan2(vec3_dot(axis, vec3_cross(from, to)), vec3_dot(from, to));
+            if (angle < -kBpaTie)
+                angle += 2.0 * MathUtils::kPi;
+            if (angle > first + kBpaTie)
+                continue;
+            first = std::min(first, angle);
+            hits.push_back({angle, q, centre});
+        }
+        std::sort(hits.begin(), hits.end(), [](const Hit& rA, const Hit& rB) {
+            return rA.mAngle != rB.mAngle ? rA.mAngle < rB.mAngle : rA.mPoint < rB.mPoint;
+        });
+        for (const Hit& hit : hits) {
+            if (hit.mAngle > first + kBpaTie)
+                break;
+            if (!Reachable(hit.mPoint) || !Free(edge.mFrom, hit.mPoint) ||
+                !Free(hit.mPoint, edge.mTo) ||
+                !Empty(hit.mCentre, mNear, edge.mFrom, edge.mTo, hit.mPoint))
+                continue;
+            AddTriangle(edge.mTo, edge.mFrom, hit.mPoint, hit.mCentre);
+            return true;
+        }
+        return false;
+    }
+
+    const PointKnn& mCloud;
+    const std::vector<Vec3>& mP;
+    const std::vector<Vec3>& mN;
+    double mRadius = 0.0;
+    std::vector<char> mUsed;
+    std::vector<std::int32_t> mOpen;  ///< open edges at each point
+    std::vector<BpaEdge> mEdges;
+    std::unordered_map<std::uint64_t, std::size_t> mAt;
+    std::deque<std::size_t> mFront;
+    std::vector<BpaTri> mTris;
+    BpaNear mNear;
+};
+
+/// Take out, at every vertex where several fans meet, all but the largest,
+/// until no vertex has more than one.
+void bpa_one_fan(std::vector<BpaTri>& rTris, std::size_t NumPoints) {
+    for (bool again = true; again;) {
+        again = false;
+        std::vector<std::size_t> start(NumPoints + 1, 0);
+        for (const BpaTri& t : rTris)
+            for (const std::int64_t v : t)
+                ++start[static_cast<std::size_t>(v) + 1];
+        for (std::size_t v = 0; v < NumPoints; ++v)
+            start[v + 1] += start[v];
+        std::vector<std::size_t> at(3 * rTris.size()), fill(start.begin(), start.end() - 1);
+        for (std::size_t t = 0; t < rTris.size(); ++t)
+            for (const std::int64_t v : rTris[t])
+                at[fill[static_cast<std::size_t>(v)]++] = t;
+        std::vector<char> drop(rTris.size(), 0);
+        for (std::size_t v = 0; v < NumPoints; ++v) {
+            const std::size_t n = start[v + 1] - start[v];
+            if (n < 2)
+                continue;
+            // Two triangles of the star are neighbours when they share a second
+            // vertex.
+            UnionFind<std::size_t> fans(n);
+            std::vector<std::pair<std::int64_t, std::size_t>> spokes;
+            for (std::size_t i = 0; i < n; ++i)
+                for (const std::int64_t w : rTris[at[start[v] + i]])
+                    if (w != static_cast<std::int64_t>(v))
+                        spokes.emplace_back(w, i);
+            std::sort(spokes.begin(), spokes.end());
+            for (std::size_t i = 1; i < spokes.size(); ++i)
+                if (spokes[i].first == spokes[i - 1].first)
+                    fans.Unite(spokes[i].second, spokes[i - 1].second);
+            std::vector<std::size_t> size(n, 0);
+            for (std::size_t i = 0; i < n; ++i)
+                ++size[fans.Find(i)];
+            const auto keep =
+                static_cast<std::size_t>(std::max_element(size.begin(), size.end()) - size.begin());
+            if (size[keep] == n)
+                continue;
+            for (std::size_t i = 0; i < n; ++i)
+                if (fans.Find(i) != keep)
+                    drop[at[start[v] + i]] = 1;
+            again = true;
+        }
+        std::size_t kept = 0;
+        for (std::size_t t = 0; t < rTris.size(); ++t)
+            if (drop[t] == 0)
+                rTris[kept++] = rTris[t];
+        rTris.resize(kept);
+    }
+}
+
+}  // namespace
+
+std::vector<BpaTri> ball_pivoting(const PointKnn& rCloud, const std::vector<Vec3>& rNormals,
+                                  const std::vector<double>& rRadii) {
+    BpaFront front(rCloud, rNormals);
+    for (const double r : rRadii)
+        front.Run(r);
+    std::vector<BpaTri> out = front.Take();
+    bpa_one_fan(out, rNormals.size());
+    return out;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/ball_pivoting.cpp =====
 // ===== begin src/cpp/src/detail/bcc_octree_tets.cpp =====
 #include <algorithm>
 #include <array>
@@ -107226,6 +108311,321 @@ const std::vector<CellQuadFace>& cell_refine_quad_faces(CellType Type) {
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/cell_subdivision.cpp =====
+// ===== begin src/cpp/src/detail/chart_pack.cpp =====
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <numeric>
+#include <utility>
+
+// Project includes (private, not installed)
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+constexpr double kPackInf = std::numeric_limits<double>::infinity();
+/// Columns across the narrowest strip tried.
+constexpr std::size_t kPackColumns = 512;
+/// Strip widths tried, from 0.7 to 1.3 times the root of the charts' area.
+constexpr std::size_t kPackWidths = 17;
+
+using PackPoint = std::array<double, 2>;
+
+/// The convex hull, counter-clockwise (Andrew's monotone chain).
+std::vector<PackPoint> pack_hull(const std::vector<double>& rU, const std::vector<double>& rV) {
+    std::vector<PackPoint> p(rU.size());
+    for (std::size_t i = 0; i < rU.size(); ++i)
+        p[i] = {rU[i], rV[i]};
+    std::sort(p.begin(), p.end());
+    p.erase(std::unique(p.begin(), p.end()), p.end());
+    if (p.size() < 3)
+        return p;
+    std::vector<PackPoint> hull;
+    const auto grow = [&](const PackPoint& rQ, std::size_t Base) {
+        while (hull.size() >= Base + 2) {
+            const PackPoint &a = hull[hull.size() - 2], &b = hull.back();
+            if ((b[0] - a[0]) * (rQ[1] - a[1]) - (b[1] - a[1]) * (rQ[0] - a[0]) > 0.0)
+                break;
+            hull.pop_back();
+        }
+        hull.push_back(rQ);
+    };
+    for (const PackPoint& q : p)
+        grow(q, 0);
+    const std::size_t lower = hull.size() - 1;
+    hull.pop_back();
+    for (std::size_t i = p.size(); i-- > 0;)
+        grow(p[i], lower);
+    hull.pop_back();
+    return hull;
+}
+
+/// The orientations tried for each of @p N charts, a turn apart in all.
+std::size_t pack_turns(std::size_t N) {
+    if (N == 1)
+        return 64;
+    if (N <= 16)
+        return 16;
+    if (N <= 256)
+        return 8;
+    return N <= 4096 ? 4 : 2;
+}
+
+/// A chart in one orientation: the turn, the shift that puts its box at the
+/// origin, and per column how low and how high it reaches.
+struct PackProfile {
+    double mCos = 1.0, mSin = 0.0;
+    double mShiftU = 0.0, mShiftV = 0.0;
+    double mWidth = 0.0, mHeight = 0.0;
+    std::vector<double> mLow, mHigh;
+
+    PackPoint At(double U, double V) const {
+        return {mCos * U - mSin * V + mShiftU, mSin * U + mCos * V + mShiftV};
+    }
+};
+
+PackProfile pack_profile(const PackChart& rChart, std::size_t Turn, std::size_t Turns,
+                         double Column, double Gap) {
+    PackProfile out;
+    // Quarter turns are exact.
+    if (4 * Turn % Turns == 0) {
+        constexpr double quarter[4] = {1.0, 0.0, -1.0, 0.0};
+        const std::size_t q = 4 * Turn / Turns;
+        out.mCos = quarter[q];
+        out.mSin = quarter[(q + 3) % 4];
+    } else {
+        const double angle =
+            2.0 * MathUtils::kPi * static_cast<double>(Turn) / static_cast<double>(Turns);
+        out.mCos = std::cos(angle);
+        out.mSin = std::sin(angle);
+    }
+    double lo[2] = {kPackInf, kPackInf}, hi[2] = {-kPackInf, -kPackInf};
+    for (std::size_t i = 0; i < rChart.mpU->size(); ++i) {
+        const PackPoint q = out.At((*rChart.mpU)[i], (*rChart.mpV)[i]);
+        for (std::size_t k = 0; k < 2; ++k) {
+            lo[k] = std::min(lo[k], q[k]);
+            hi[k] = std::max(hi[k], q[k]);
+        }
+    }
+    out.mShiftU = -lo[0];
+    out.mShiftV = -lo[1];
+    out.mWidth = hi[0] - lo[0] + Gap;
+    out.mHeight = hi[1] - lo[1] + Gap;
+    const auto columns =
+        std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(out.mWidth / Column)));
+    out.mLow.assign(columns, kPackInf);
+    out.mHigh.assign(columns, -kPackInf);
+    for (const auto& [i, j] : rChart.mOutline) {
+        PackPoint a = out.At((*rChart.mpU)[i], (*rChart.mpV)[i]);
+        PackPoint b = out.At((*rChart.mpU)[j], (*rChart.mpV)[j]);
+        if (a[0] > b[0])
+            std::swap(a, b);
+        // The chart is widened by the gap to the right and up. Every chart being
+        // so, two whose profiles do not meet are a gap apart on every side.
+        const auto first = static_cast<std::size_t>(std::max(0.0, std::floor(a[0] / Column)));
+        const auto last =
+            std::min(columns - 1, static_cast<std::size_t>(std::floor((b[0] + Gap) / Column)));
+        const double dx = b[0] - a[0];
+        for (std::size_t c = std::min(first, columns - 1); c <= last; ++c) {
+            const double lo = static_cast<double>(c) * Column - Gap;
+            const double hi = static_cast<double>(c + 1) * Column;
+            const auto at = [&](double X) {
+                if (!(dx > 0.0))
+                    return a[1];
+                const double s = std::min(std::max((X - a[0]) / dx, 0.0), 1.0);
+                return a[1] + s * (b[1] - a[1]);
+            };
+            const double y0 = at(lo), y1 = at(hi);
+            out.mLow[c] = std::min(out.mLow[c], std::min(y0, y1));
+            out.mHigh[c] = std::max(out.mHigh[c], std::max(y0, y1) + Gap);
+            if (!(dx > 0.0)) {
+                out.mLow[c] = std::min(out.mLow[c], b[1]);
+                out.mHigh[c] = std::max(out.mHigh[c], b[1] + Gap);
+            }
+        }
+    }
+    for (std::size_t c = 0; c < columns; ++c)
+        if (!(out.mLow[c] <= out.mHigh[c])) {
+            out.mLow[c] = 0.0;
+            out.mHigh[c] = out.mHeight;
+        }
+    return out;
+}
+
+struct PackSpot {
+    double mX = 0.0;
+    double mY = 0.0;
+    std::size_t mTurn = 0;
+};
+
+/// The charts dropped one by one on a strip @p Columns wide; the side of the
+/// square that holds them.
+double pack_strip(const std::vector<std::vector<PackProfile>>& rProfiles,
+                  const std::vector<std::size_t>& rOrder, std::size_t Columns, double Column,
+                  std::vector<PackSpot>& rSpots) {
+    std::vector<double> sky(Columns, 0.0);
+    double used = 0.0, tall = 0.0;
+    for (const std::size_t i : rOrder) {
+        double best_top = kPackInf, best_waste = kPackInf, best_y = 0.0;
+        std::size_t best_x = 0, best_turn = rProfiles[i].size();
+        for (std::size_t turn = 0; turn < rProfiles[i].size(); ++turn) {
+            const PackProfile& p = rProfiles[i][turn];
+            const std::size_t w = p.mLow.size();
+            if (w > Columns)
+                continue;
+            for (std::size_t x = 0; x + w <= Columns; ++x) {
+                double y = 0.0;
+                for (std::size_t c = 0; c < w; ++c)
+                    y = std::max(y, sky[x + c] - p.mLow[c]);
+                const double top = y + p.mHeight;
+                if (top > best_top)
+                    continue;
+                double waste = 0.0;
+                for (std::size_t c = 0; c < w; ++c)
+                    waste += y + p.mLow[c] - sky[x + c];
+                if (top < best_top || waste < best_waste) {
+                    best_top = top;
+                    best_waste = waste;
+                    best_y = y;
+                    best_x = x;
+                    best_turn = turn;
+                }
+            }
+        }
+        if (best_turn == rProfiles[i].size())
+            return kPackInf;
+        const PackProfile& p = rProfiles[i][best_turn];
+        for (std::size_t c = 0; c < p.mLow.size(); ++c)
+            sky[best_x + c] = best_y + p.mHigh[c];
+        rSpots[i] = {static_cast<double>(best_x) * Column, best_y, best_turn};
+        used = std::max(used, rSpots[i].mX + p.mWidth);
+        tall = std::max(tall, best_top);
+    }
+    return std::max(used, tall);
+}
+
+}  // namespace
+
+std::array<double, 2> chart_smallest_box(std::vector<double>& rU, std::vector<double>& rV) {
+    if (rU.empty())
+        return {0.0, 0.0};
+    const std::vector<PackPoint> hull = pack_hull(rU, rV);
+    double best = kPackInf, cos = 1.0, sin = 0.0;
+    // The smallest box has a side along an edge of the hull.
+    for (std::size_t e = 0; e < hull.size() && hull.size() > 1; ++e) {
+        const PackPoint &a = hull[e], &b = hull[(e + 1) % hull.size()];
+        const double l = std::hypot(b[0] - a[0], b[1] - a[1]);
+        if (!(l > 0.0))
+            continue;
+        const double c = (b[0] - a[0]) / l, s = (b[1] - a[1]) / l;
+        double lo[2] = {kPackInf, kPackInf}, hi[2] = {-kPackInf, -kPackInf};
+        for (const PackPoint& p : hull) {
+            const double q[2] = {c * p[0] + s * p[1], c * p[1] - s * p[0]};
+            for (int k = 0; k < 2; ++k) {
+                lo[k] = std::min(lo[k], q[k]);
+                hi[k] = std::max(hi[k], q[k]);
+            }
+        }
+        const double area = (hi[0] - lo[0]) * (hi[1] - lo[1]);
+        if (area < best * (1.0 - 1e-12)) {
+            best = area;
+            const bool wide = hi[0] - lo[0] >= hi[1] - lo[1];
+            cos = wide ? c : -s;
+            sin = wide ? s : c;
+        }
+    }
+    double lo[2] = {kPackInf, kPackInf}, hi[2] = {-kPackInf, -kPackInf};
+    for (std::size_t i = 0; i < rU.size(); ++i) {
+        const double u = cos * rU[i] + sin * rV[i], v = cos * rV[i] - sin * rU[i];
+        rU[i] = u;
+        rV[i] = v;
+        lo[0] = std::min(lo[0], u);
+        hi[0] = std::max(hi[0], u);
+        lo[1] = std::min(lo[1], v);
+        hi[1] = std::max(hi[1], v);
+    }
+    for (std::size_t i = 0; i < rU.size(); ++i) {
+        rU[i] -= lo[0];
+        rV[i] -= lo[1];
+    }
+    return {hi[0] - lo[0], hi[1] - lo[1]};
+}
+
+double chart_pack_skyline(std::vector<PackChart>& rCharts, double Gap) {
+    const std::size_t n = rCharts.size();
+    std::vector<std::array<double, 2>> box(n);
+    parallel_for(
+        n, [&](std::size_t i) { box[i] = chart_smallest_box(*rCharts[i].mpU, *rCharts[i].mpV); },
+        8);
+    double area = 0.0, longest = 0.0;
+    for (const auto& b : box) {
+        area += (b[0] + Gap) * (b[1] + Gap);
+        longest = std::max(longest, b[0] + Gap);
+    }
+    if (!(area > 0.0) || !std::isfinite(area))
+        return 0.0;
+    const double base = std::max(std::sqrt(area), longest);
+    const double column = base / static_cast<double>(kPackColumns);
+    const std::size_t turns = pack_turns(n);
+    std::vector<std::vector<PackProfile>> profiles(n);
+    parallel_for(
+        n,
+        [&](std::size_t i) {
+            for (std::size_t t = 0; t < turns; ++t)
+                profiles[i].push_back(pack_profile(rCharts[i], t, turns, column, Gap));
+        },
+        8);
+    // The charts go down largest first, by their boxes' longer side, shorter
+    // side or area.
+    std::array<std::vector<std::size_t>, 3> orders;
+    for (std::size_t o = 0; o < orders.size(); ++o) {
+        const auto size = [&](std::size_t I) {
+            return o == 0 ? box[I][0] : (o == 1 ? box[I][1] : box[I][0] * box[I][1]);
+        };
+        orders[o].resize(n);
+        std::iota(orders[o].begin(), orders[o].end(), std::size_t{0});
+        std::stable_sort(orders[o].begin(), orders[o].end(),
+                         [&](std::size_t A, std::size_t B) { return size(A) > size(B); });
+    }
+
+    const std::size_t tries = kPackWidths * (n > 1 ? orders.size() : 1);
+    std::vector<std::vector<PackSpot>> spots(tries, std::vector<PackSpot>(n));
+    std::vector<double> side(tries, kPackInf);
+    parallel_for(
+        tries,
+        [&](std::size_t k) {
+            const double width =
+                0.7 + 0.6 * static_cast<double>(k % kPackWidths) / (kPackWidths - 1);
+            const auto columns = static_cast<std::size_t>(
+                std::ceil(std::max(width * std::sqrt(area), longest) / column));
+            side[k] = pack_strip(profiles, orders[k / kPackWidths], columns + 1, column, spots[k]);
+        },
+        1);
+    const auto best =
+        static_cast<std::size_t>(std::min_element(side.begin(), side.end()) - side.begin());
+    if (!std::isfinite(side[best]))
+        return 0.0;
+    std::vector<double> reaches(n, 0.0);
+    parallel_for(n, [&](std::size_t i) {
+        std::vector<double>&u = *rCharts[i].mpU, &v = *rCharts[i].mpV;
+        const PackSpot& spot = spots[best][i];
+        const PackProfile& profile = profiles[i][spot.mTurn];
+        for (std::size_t p = 0; p < u.size(); ++p) {
+            const PackPoint q = profile.At(u[p], v[p]);
+            u[p] = q[0] + spot.mX;
+            v[p] = q[1] + spot.mY;
+            reaches[i] = std::max(reaches[i], std::max(u[p], v[p]));
+        }
+    });
+    return *std::max_element(reaches.begin(), reaches.end());
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/chart_pack.cpp =====
 // ===== begin src/cpp/src/detail/closed_facets.cpp =====
 #include <cmath>
 #include <cstddef>
@@ -114875,6 +116275,7 @@ DualGraphCsr build_facet_dual_graph(const Mesh& rMesh, std::size_t total, bool P
 // ===== end src/cpp/src/detail/dual_graph.cpp =====
 // ===== begin src/cpp/src/detail/dual_octree_contour.cpp =====
 #include <algorithm>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -114913,6 +116314,88 @@ void oc_between(const std::vector<LatticePoint>& rC, const LatticePoint& rA, con
     oc_between(rC, m, rB, rOut);
 }
 
+/// The faces leaf @p I owns: each minimal face is a whole face of the smaller
+/// leaf beside it (of the one on the low side when they are equal). With
+/// @p pValues, only those with corners of both signs.
+void oc_faces(const LinearOctree& rTree, const std::vector<LatticePoint>& rCorners,
+              const std::vector<double>* pValues, std::size_t I, std::vector<std::int64_t>& rBeside,
+              GlobalFaces& rCells) {
+    const LatticePoint lo = rTree.Lo(I);
+    const std::int64_t s = rTree.Span(I);
+    for (std::size_t axis = 0; axis < 3; ++axis)
+        for (const int side : {-1, 1}) {
+            std::array<int, 3> d{0, 0, 0};
+            d[axis] = side;
+            linear_octree_neighbours_into(rTree, I, d[0], d[1], d[2], rBeside);
+            std::int64_t other = -1;
+            if (!rBeside.empty()) {
+                other = rBeside[0];
+                const std::int64_t t = rTree.Span(static_cast<std::size_t>(other));
+                if (t < s || (t == s && side < 0))
+                    continue;  // theirs
+            }
+            // The four corners, wound out of this leaf.
+            const std::size_t u = (axis + 1) % 3, w = (axis + 2) % 3;
+            std::array<LatticePoint, 4> q{lo, lo, lo, lo};
+            for (LatticePoint& c : q)
+                c[axis] += side > 0 ? s : 0;
+            q[1][u] += s;
+            q[2][u] += s;
+            q[2][w] += s;
+            q[3][w] += s;
+            if (side < 0)
+                std::swap(q[1], q[3]);
+            for (std::size_t k = 0; k < 4; ++k) {
+                rCells.mFaceNodes.push_back(oc_find(rCorners, q[k]));
+                oc_between(rCorners, q[k], q[(k + 1) % 4], rCells.mFaceNodes);
+            }
+            if (pValues != nullptr) {
+                const auto begin = static_cast<std::ptrdiff_t>(
+                    rCells.mFaceStart.empty() ? 0 : rCells.mFaceStart.back());
+                const auto first = rCells.mFaceNodes.begin() + begin;
+                const auto positive = std::count_if(
+                    first, rCells.mFaceNodes.end(),
+                    [&](std::int64_t V) { return (*pValues)[static_cast<std::size_t>(V)] >= 0.0; });
+                if (positive == 0 || positive == rCells.mFaceNodes.end() - first) {
+                    rCells.mFaceNodes.erase(first, rCells.mFaceNodes.end());
+                    continue;
+                }
+            }
+            rCells.mFaceStart.push_back(static_cast<std::int64_t>(rCells.mFaceNodes.size()));
+            rCells.mOwner.push_back(static_cast<std::int64_t>(I));
+            rCells.mNeighbour.push_back(other);
+        }
+}
+
+/// The faces of the leaves @p rLeaves, in their order.
+void oc_all_faces(const LinearOctree& rTree, const std::vector<std::size_t>& rLeaves,
+                  const std::vector<double>* pValues, OctreeComplex& rOut) {
+    constexpr std::size_t kOcBatch = 2048;
+    std::vector<GlobalFaces> parts((rLeaves.size() + kOcBatch - 1) / kOcBatch);
+    parallel_for(
+        parts.size(),
+        [&](std::size_t b) {
+            std::vector<std::int64_t> beside;
+            for (std::size_t i = b * kOcBatch; i < std::min(rLeaves.size(), (b + 1) * kOcBatch);
+                 ++i)
+                oc_faces(rTree, rOut.mCorners, pValues, rLeaves[i], beside, parts[b]);
+        },
+        1);
+    GlobalFaces& cells = rOut.mCells;
+    cells.mFaceStart.push_back(0);
+    for (GlobalFaces& part : parts) {
+        const auto base = static_cast<std::int64_t>(cells.mFaceNodes.size());
+        for (const std::int64_t e : part.mFaceStart)
+            cells.mFaceStart.push_back(base + e);
+        cells.mFaceNodes.insert(cells.mFaceNodes.end(), part.mFaceNodes.begin(),
+                                part.mFaceNodes.end());
+        cells.mOwner.insert(cells.mOwner.end(), part.mOwner.begin(), part.mOwner.end());
+        cells.mNeighbour.insert(cells.mNeighbour.end(), part.mNeighbour.begin(),
+                                part.mNeighbour.end());
+        part = GlobalFaces{};
+    }
+}
+
 }  // namespace
 
 OctreeComplex octree_complex(const LinearOctree& rTree) {
@@ -114931,46 +116414,21 @@ OctreeComplex octree_complex(const LinearOctree& rTree) {
     parallel_sort(corners.begin(), corners.end());
     corners.erase(std::unique(corners.begin(), corners.end()), corners.end());
 
-    // Each minimal face is a whole face of the smaller leaf beside it (of the
-    // one on the low side when they are equal), which owns it.
-    GlobalFaces& cells = out.mCells;
-    cells.mFaceStart.push_back(0);
-    std::vector<std::int64_t> beside;
-    for (std::size_t i = 0; i < n; ++i) {
-        const LatticePoint lo = rTree.Lo(i);
-        const std::int64_t s = rTree.Span(i);
-        for (std::size_t axis = 0; axis < 3; ++axis)
-            for (const int side : {-1, 1}) {
-                std::array<int, 3> d{0, 0, 0};
-                d[axis] = side;
-                linear_octree_neighbours_into(rTree, i, d[0], d[1], d[2], beside);
-                std::int64_t other = -1;
-                if (!beside.empty()) {
-                    other = beside[0];
-                    const std::int64_t t = rTree.Span(static_cast<std::size_t>(other));
-                    if (t < s || (t == s && side < 0))
-                        continue;  // theirs
-                }
-                // The four corners, wound out of this leaf.
-                const std::size_t u = (axis + 1) % 3, w = (axis + 2) % 3;
-                std::array<LatticePoint, 4> q{lo, lo, lo, lo};
-                for (LatticePoint& c : q)
-                    c[axis] += side > 0 ? s : 0;
-                q[1][u] += s;
-                q[2][u] += s;
-                q[2][w] += s;
-                q[3][w] += s;
-                if (side < 0)
-                    std::swap(q[1], q[3]);
-                for (std::size_t k = 0; k < 4; ++k) {
-                    cells.mFaceNodes.push_back(oc_find(corners, q[k]));
-                    oc_between(corners, q[k], q[(k + 1) % 4], cells.mFaceNodes);
-                }
-                cells.mFaceStart.push_back(static_cast<std::int64_t>(cells.mFaceNodes.size()));
-                cells.mOwner.push_back(static_cast<std::int64_t>(i));
-                cells.mNeighbour.push_back(other);
-            }
-    }
+    std::vector<std::size_t> leaves(n);
+    std::iota(leaves.begin(), leaves.end(), std::size_t{0});
+    oc_all_faces(rTree, leaves, nullptr, out);
+    return out;
+}
+
+OctreeComplex octree_complex(const LinearOctree& rTree, std::vector<LatticePoint> Corners,
+                             const std::vector<double>& rValues, const std::vector<char>& rMark) {
+    OctreeComplex out;
+    out.mCorners = std::move(Corners);
+    std::vector<std::size_t> leaves;
+    for (std::size_t i = 0; i < rMark.size(); ++i)
+        if (rMark[i] != 0)
+            leaves.push_back(i);
+    oc_all_faces(rTree, leaves, &rValues, out);
     return out;
 }
 
@@ -148621,6 +150079,992 @@ Mesh RepairIdTags::Untagged(const Mesh& rTagged, std::size_t NumPointsIn,
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/repair_chain.cpp =====
+// ===== begin src/cpp/src/detail/screened_poisson.cpp =====
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <unordered_set>
+#include <utility>
+
+// Project includes (private, not installed)
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+/// The box over the samples' longest extent.
+constexpr double kPsnBox = 1.25;
+/// The coarsest leaf a sample may have: the box's margin holds one of them.
+constexpr std::int32_t kPsnMinLevel = 4;
+/// The samples that agree on a level.
+constexpr std::size_t kPsnAgree = 16;
+/// The coarsest level of the multigrid hierarchy, solved directly.
+constexpr std::int32_t kPsnCoarsest = 2;
+constexpr int kPsnSmoothing = 3;
+constexpr double kPsnTolerance = 1e-4;
+constexpr int kPsnMaxIterations = 60;
+/// Rows assembled together, each batch with a scratch of its own.
+constexpr std::size_t kPsnBatch = 4096;
+
+/// The integrals of the trilinear hat functions over the unit cube, corners
+/// numbered by the bits x, y, z.
+struct PsnElement {
+    double mStiffness[8][8];
+    double mGradient[8][8][3];  ///< `int dN_a/dx_k N_b`
+
+    PsnElement() {
+        const double mass[2][2] = {{1.0 / 3.0, 1.0 / 6.0}, {1.0 / 6.0, 1.0 / 3.0}};
+        const double stiff[2][2] = {{1.0, -1.0}, {-1.0, 1.0}};
+        const double grad[2] = {-0.5, 0.5};
+        for (unsigned a = 0; a < 8; ++a)
+            for (unsigned b = 0; b < 8; ++b) {
+                double k = 0.0;
+                for (unsigned d = 0; d < 3; ++d) {
+                    double s = 1.0, g = 1.0;
+                    for (unsigned e = 0; e < 3; ++e) {
+                        const unsigned i = (a >> e) & 1U, j = (b >> e) & 1U;
+                        s *= e == d ? stiff[i][j] : mass[i][j];
+                        g *= e == d ? grad[i] : mass[i][j];
+                    }
+                    k += s;
+                    mGradient[a][b][d] = g;
+                }
+                mStiffness[a][b] = k;
+            }
+    }
+};
+
+/// The samples in lattice coordinates, with what they contribute.
+struct PsnSamples {
+    std::vector<Vec3> mAt;
+    std::vector<Vec3> mFlux;      ///< area times normal
+    std::vector<double> mScreen;  ///< the screening weight
+};
+
+/// A sparse matrix in blocks of rows, 8 bytes an entry: the matrices are most of
+/// the memory, and a block's arrays are never copied once made.
+struct PsnMatrix {
+    struct Block {
+        std::vector<std::int32_t> mStart;
+        std::vector<std::int32_t> mCol;
+        std::vector<float> mValue;
+    };
+    std::vector<Block> mBlocks;
+    std::size_t mRows = 0;
+
+    /// Calls `rF(column, value)` over row @p R.
+    template <class F>
+    void ForRow(std::size_t R, F&& rF) const {
+        const Block& b = mBlocks[R / kPsnBatch];
+        for (auto k = static_cast<std::size_t>(b.mStart[R % kPsnBatch]);
+             k < static_cast<std::size_t>(b.mStart[R % kPsnBatch + 1]); ++k)
+            rF(static_cast<std::size_t>(b.mCol[k]), static_cast<double>(b.mValue[k]));
+    }
+    void Multiply(const std::vector<double>& rX, std::vector<double>& rY) const {
+        rY.resize(mRows);
+        parallel_for(
+            mBlocks.size(),
+            [&](std::size_t b) {
+                const std::size_t begin = b * kPsnBatch;
+                for (std::size_t r = begin; r < std::min(mRows, begin + kPsnBatch); ++r) {
+                    double s = 0.0;
+                    ForRow(r, [&](std::size_t C, double V) { s += V * rX[C]; });
+                    rY[r] = s;
+                }
+            },
+            1);
+    }
+};
+
+/// A row being summed: the columns met, in any order and more than once.
+struct PsnRow {
+    std::vector<std::pair<std::int32_t, double>> mEntries;
+
+    void Add(std::int32_t Col, double Value) { mEntries.emplace_back(Col, Value); }
+    void Flush(std::vector<std::int32_t>& rCol, std::vector<float>& rValue) {
+        std::sort(mEntries.begin(), mEntries.end());
+        for (std::size_t i = 0; i < mEntries.size();) {
+            double s = 0.0;
+            const std::int32_t c = mEntries[i].first;
+            for (; i < mEntries.size() && mEntries[i].first == c; ++i)
+                s += mEntries[i].second;
+            rCol.push_back(c);
+            rValue.push_back(static_cast<float>(s));
+        }
+        mEntries.clear();
+    }
+};
+
+/// The matrix whose rows @p rRow adds up.
+template <class F>
+PsnMatrix psn_rows(std::size_t Rows, F&& rRow) {
+    PsnMatrix m;
+    m.mRows = Rows;
+    m.mBlocks.resize((Rows + kPsnBatch - 1) / kPsnBatch);
+    parallel_for(
+        m.mBlocks.size(),
+        [&](std::size_t b) {
+            PsnRow row;
+            PsnMatrix::Block made;
+            made.mStart.push_back(0);
+            for (std::size_t r = b * kPsnBatch; r < std::min(Rows, (b + 1) * kPsnBatch); ++r) {
+                rRow(r, row);
+                row.Flush(made.mCol, made.mValue);
+                made.mStart.push_back(static_cast<std::int32_t>(made.mCol.size()));
+            }
+            m.mBlocks[b] = made;  // a copy, of the size needed
+        },
+        1);
+    return m;
+}
+
+/// A leaf that a degree of freedom has a share in: one of its corners is the
+/// degree's own node, or hangs on it with a weight of 1, 1/2 or 1/4.
+struct PsnUse {
+    std::uint32_t mPacked;
+
+    PsnUse() = default;
+    PsnUse(std::size_t Leaf, std::size_t Corner, double Weight)
+        : mPacked((static_cast<std::uint32_t>(Leaf) << 5U) |
+                  (static_cast<std::uint32_t>(Corner) << 2U) |
+                  (Weight == 1.0 ? 0U : (Weight == 0.5 ? 1U : 2U))) {}
+    std::size_t Leaf() const { return mPacked >> 5U; }
+    std::size_t Corner() const { return (mPacked >> 2U) & 7U; }
+    double Weight() const { return 1.0 / static_cast<double>(1U << (mPacked & 3U)); }
+};
+/// The leaves `PsnUse` can number.
+constexpr std::int64_t kPsnMostLeaves = std::int64_t{1} << 27U;
+
+/// The trilinear functions on a tree: its corners, which of them hang and on
+/// which others, and the degrees of freedom, the corners that neither hang nor
+/// lie on the box.
+class PsnSpace {
+public:
+    explicit PsnSpace(LinearOctree Tree) : mTree(std::move(Tree)) {
+        const std::size_t n = mTree.Size();
+        std::vector<std::uint64_t> keys(8 * n);
+        parallel_for(n, [&](std::size_t i) {
+            const auto lo = mTree.Lo(i);
+            const std::int64_t s = mTree.Span(i);
+            for (std::size_t c = 0; c < 8; ++c)
+                keys[8 * i + c] = NodeKey(Corner(lo, s, c));
+        });
+        mNodes = keys;
+        parallel_sort(mNodes.begin(), mNodes.end());
+        mNodes.erase(std::unique(mNodes.begin(), mNodes.end()), mNodes.end());
+        mNodes.shrink_to_fit();
+        mCorner.resize(n);
+        parallel_for(n, [&](std::size_t i) {
+            for (std::size_t c = 0; c < 8; ++c)
+                mCorner[i][c] = static_cast<std::int32_t>(Find(keys[8 * i + c]));
+        });
+        keys = {};
+        FindHanging();
+        CountUses();
+    }
+
+    const LinearOctree& Tree() const { return mTree; }
+    std::size_t NumNodes() const { return mNodes.size(); }
+    std::size_t NumDofs() const { return mDofNode.size(); }
+    const std::vector<std::uint64_t>& Nodes() const { return mNodes; }
+    std::size_t DofNode(std::size_t D) const { return static_cast<std::size_t>(mDofNode[D]); }
+    const std::array<std::int32_t, 8>& Corners(std::size_t Leaf) const { return mCorner[Leaf]; }
+
+    static std::uint64_t NodeKey(const std::array<std::int64_t, 3>& rP) {
+        return (static_cast<std::uint64_t>(rP[0]) << 42U) |
+               (static_cast<std::uint64_t>(rP[1]) << 21U) | static_cast<std::uint64_t>(rP[2]);
+    }
+    static std::array<std::int64_t, 3> NodeAt(std::uint64_t Key) {
+        constexpr std::uint64_t mask = (std::uint64_t{1} << 21U) - 1;
+        return {static_cast<std::int64_t>(Key >> 42U),
+                static_cast<std::int64_t>((Key >> 21U) & mask),
+                static_cast<std::int64_t>(Key & mask)};
+    }
+
+    /// The degrees a node's value is the weighted sum of (none on the box).
+    template <class F>
+    void ForDofs(std::int32_t Node, F&& rF) const {
+        const auto v = static_cast<std::size_t>(Node);
+        if (mHang[v] < 0) {
+            if (mDof[v] >= 0)
+                rF(mDof[v], 1.0);
+            return;
+        }
+        const std::array<std::int32_t, 4>& on = mHangOn[static_cast<std::size_t>(mHang[v])];
+        const int count = on[2] < 0 ? 2 : 4;
+        for (int k = 0; k < count; ++k)
+            if (mDof[static_cast<std::size_t>(on[static_cast<std::size_t>(k)])] >= 0)
+                rF(mDof[static_cast<std::size_t>(on[static_cast<std::size_t>(k)])], 1.0 / count);
+    }
+
+    /// The uses of degree @p D, ascending by leaf.
+    template <class F>
+    void ForUses(std::size_t D, F&& rF) const {
+        for (std::size_t u = mUseStart[D]; u < mUseStart[D + 1]; ++u)
+            rF(mUse[u]);
+    }
+
+    /// The nodes' values from the degrees' (0 on the box). One that hangs is
+    /// never outside the range of those it hangs on, rounding included.
+    void Expand(const std::vector<double>& rDofs, std::vector<double>& rOut) const {
+        const auto value = [&](std::int32_t Node) {
+            const std::int32_t d = mDof[static_cast<std::size_t>(Node)];
+            return d < 0 ? 0.0 : rDofs[static_cast<std::size_t>(d)];
+        };
+        rOut.resize(NumNodes());
+        parallel_for(NumNodes(), [&](std::size_t v) {
+            if (mHang[v] < 0) {
+                rOut[v] = value(static_cast<std::int32_t>(v));
+                return;
+            }
+            const std::array<std::int32_t, 4>& on = mHangOn[static_cast<std::size_t>(mHang[v])];
+            const double pair = value(on[0]) + value(on[1]);
+            rOut[v] = on[2] < 0 ? 0.5 * pair : 0.25 * (pair + (value(on[2]) + value(on[3])));
+        });
+    }
+
+    /// The hat functions of the leaf at a point in lattice coordinates.
+    void Hats(std::size_t Leaf, const Vec3& rX, double (&rN)[8]) const {
+        const auto lo = mTree.Lo(Leaf);
+        const double inv = 1.0 / static_cast<double>(mTree.Span(Leaf));
+        double t[3];
+        for (std::size_t k = 0; k < 3; ++k)
+            t[k] = (rX[k] - static_cast<double>(lo[k])) * inv;
+        for (unsigned c = 0; c < 8; ++c)
+            rN[c] = ((c & 1U) != 0U ? t[0] : 1.0 - t[0]) * ((c & 2U) != 0U ? t[1] : 1.0 - t[1]) *
+                    ((c & 4U) != 0U ? t[2] : 1.0 - t[2]);
+    }
+
+    std::size_t LeafAt(const Vec3& rX) const {
+        return static_cast<std::size_t>(mTree.Locate(static_cast<std::int64_t>(rX[0]),
+                                                     static_cast<std::int64_t>(rX[1]),
+                                                     static_cast<std::int64_t>(rX[2])));
+    }
+
+private:
+    static std::array<std::int64_t, 3> Corner(const std::array<std::int64_t, 3>& rLo,
+                                              std::int64_t Span, std::size_t C) {
+        return {rLo[0] + ((C & 1U) != 0U ? Span : 0), rLo[1] + ((C & 2U) != 0U ? Span : 0),
+                rLo[2] + ((C & 4U) != 0U ? Span : 0)};
+    }
+    std::int64_t Find(std::uint64_t Key) const {
+        return std::lower_bound(mNodes.begin(), mNodes.end(), Key) - mNodes.begin();
+    }
+
+    /// A node hangs when a leaf around it does not have it for a corner: it is
+    /// then the middle of an edge or a face of that leaf, whose corners do not
+    /// hang themselves, the tree being balanced across corners.
+    void FindHanging() {
+        const std::size_t nv = NumNodes();
+        std::vector<std::array<std::int32_t, 4>> on(nv, {-1, -1, -1, -1});
+        std::vector<char> box(nv, 0);
+        const std::int64_t extent = mTree.Extent(0);
+        parallel_for(nv, [&](std::size_t v) {
+            const auto p = NodeAt(mNodes[v]);
+            for (std::size_t k = 0; k < 3; ++k)
+                box[v] |= static_cast<char>(p[k] == 0 || p[k] == extent);
+            for (std::size_t c = 0; c < 8; ++c) {
+                const std::int64_t leaf =
+                    mTree.Locate(p[0] - static_cast<std::int64_t>(c & 1U),
+                                 p[1] - static_cast<std::int64_t>((c >> 1U) & 1U),
+                                 p[2] - static_cast<std::int64_t>((c >> 2U) & 1U));
+                if (leaf < 0)
+                    continue;
+                const auto lo = mTree.Lo(static_cast<std::size_t>(leaf));
+                const std::int64_t s = mTree.Span(static_cast<std::size_t>(leaf));
+                std::size_t base = 0, middle[3], count = 0;
+                for (std::size_t k = 0; k < 3; ++k) {
+                    if (p[k] == lo[k] + s)
+                        base |= std::size_t{1} << k;
+                    else if (p[k] != lo[k])
+                        middle[count++] = std::size_t{1} << k;
+                }
+                if (count == 0)
+                    continue;
+                const auto& corner = mCorner[static_cast<std::size_t>(leaf)];
+                on[v][0] = corner[base];
+                on[v][1] = corner[base | middle[0]];
+                if (count > 1) {
+                    on[v][2] = corner[base | middle[1]];
+                    on[v][3] = corner[base | middle[0] | middle[1]];
+                }
+                return;
+            }
+        });
+        mHang.assign(nv, -1);
+        mDof.assign(nv, -1);
+        for (std::size_t v = 0; v < nv; ++v) {
+            if (on[v][0] >= 0) {
+                mHang[v] = static_cast<std::int32_t>(mHangOn.size());
+                mHangOn.push_back(on[v]);
+            } else if (box[v] == 0) {
+                mDof[v] = static_cast<std::int32_t>(mDofNode.size());
+                mDofNode.push_back(static_cast<std::int32_t>(v));
+            }
+        }
+    }
+
+    void CountUses() {
+        mUseStart.assign(NumDofs() + 1, 0);
+        const auto each = [&](auto&& rF) {
+            for (std::size_t i = 0; i < mTree.Size(); ++i)
+                for (std::size_t c = 0; c < 8; ++c)
+                    ForDofs(mCorner[i][c], [&](std::int32_t D, double W) {
+                        rF(static_cast<std::size_t>(D), PsnUse(i, c, W));
+                    });
+        };
+        each([&](std::size_t D, const PsnUse&) { ++mUseStart[D + 1]; });
+        for (std::size_t d = 0; d < NumDofs(); ++d)
+            mUseStart[d + 1] += mUseStart[d];
+        mUse.resize(mUseStart.back());
+        std::vector<std::size_t> fill(mUseStart.begin(), mUseStart.end() - 1);
+        each([&](std::size_t D, const PsnUse& rU) { mUse[fill[D]++] = rU; });
+    }
+
+    LinearOctree mTree;
+    std::vector<std::uint64_t> mNodes;  ///< the corners, ascending by x, then y, then z
+    std::vector<std::array<std::int32_t, 8>> mCorner;
+    std::vector<std::int32_t> mHang;  ///< per node its row in `mHangOn`, or -1
+    std::vector<std::array<std::int32_t, 4>> mHangOn;
+    std::vector<std::int32_t> mDof;      ///< per node, or -1
+    std::vector<std::int32_t> mDofNode;  ///< per degree its node
+    std::vector<std::size_t> mUseStart;
+    std::vector<PsnUse> mUse;
+};
+
+/// The samples in each leaf, ascending.
+struct PsnInLeaf {
+    std::vector<std::int32_t> mStart;
+    std::vector<std::int32_t> mSample;
+
+    template <class F>
+    void ForSamples(std::size_t Leaf, F&& rF) const {
+        for (std::int32_t s = mStart[Leaf]; s < mStart[Leaf + 1]; ++s)
+            rF(static_cast<std::size_t>(mSample[static_cast<std::size_t>(s)]));
+    }
+};
+
+PsnInLeaf psn_samples_in_leaves(const PsnSpace& rSpace, const PsnSamples& rSamples) {
+    const std::size_t m = rSamples.mAt.size();
+    std::vector<std::int32_t> leaf(m);
+    parallel_for(m, [&](std::size_t i) {
+        leaf[i] = static_cast<std::int32_t>(rSpace.LeafAt(rSamples.mAt[i]));
+    });
+    PsnInLeaf out;
+    out.mStart.assign(rSpace.Tree().Size() + 1, 0);
+    for (const std::int32_t l : leaf)
+        ++out.mStart[static_cast<std::size_t>(l) + 1];
+    for (std::size_t l = 0; l < rSpace.Tree().Size(); ++l)
+        out.mStart[l + 1] += out.mStart[l];
+    out.mSample.resize(m);
+    std::vector<std::int32_t> fill(out.mStart.begin(), out.mStart.end() - 1);
+    for (std::size_t i = 0; i < m; ++i)
+        out.mSample[static_cast<std::size_t>(fill[static_cast<std::size_t>(leaf[i])]++)] =
+            static_cast<std::int32_t>(i);
+    return out;
+}
+
+/// The operator `int grad u . grad v + sum_i w_i u(p_i) v(p_i)` on a tree. It is
+/// applied leaf by leaf and never stored: its matrix would be most of the memory
+/// and most of the time.
+class PsnOperator {
+public:
+    PsnOperator(std::shared_ptr<const PsnSpace> pSpace, const PsnSamples& rSamples,
+                const PsnElement& rElement)
+        : mpSpace(std::move(pSpace)),
+          mrSamples(rSamples),
+          mrElement(rElement),
+          mIn(psn_samples_in_leaves(*mpSpace, rSamples)) {}
+
+    const PsnSpace& Space() const { return *mpSpace; }
+    const PsnInLeaf& Samples() const { return mIn; }
+    std::size_t Size() const { return mpSpace->NumDofs(); }
+
+    void Multiply(const std::vector<double>& rX, std::vector<double>& rY) {
+        const LinearOctree& tree = mpSpace->Tree();
+        mpSpace->Expand(rX, mNodal);
+        mOut.resize(tree.Size());
+        parallel_for(tree.Size(), [&](std::size_t l) {
+            const std::array<std::int32_t, 8>& corner = mpSpace->Corners(l);
+            double u[8], y[8] = {};
+            for (std::size_t c = 0; c < 8; ++c)
+                u[c] = mNodal[static_cast<std::size_t>(corner[c])];
+            const auto h = static_cast<double>(tree.Span(l));
+            for (std::size_t a = 0; a < 8; ++a) {
+                for (std::size_t b = 0; b < 8; ++b)
+                    y[a] += mrElement.mStiffness[a][b] * u[b];
+                y[a] *= h;
+            }
+            mIn.ForSamples(l, [&](std::size_t I) {
+                double hat[8], at = 0.0;
+                mpSpace->Hats(l, mrSamples.mAt[I], hat);
+                for (std::size_t c = 0; c < 8; ++c)
+                    at += hat[c] * u[c];
+                for (std::size_t c = 0; c < 8; ++c)
+                    y[c] += mrSamples.mScreen[I] * at * hat[c];
+            });
+            for (std::size_t c = 0; c < 8; ++c)
+                mOut[l][c] = static_cast<float>(y[c]);
+        });
+        rY.resize(Size());
+        parallel_for(Size(), [&](std::size_t d) {
+            double sum = 0.0;
+            mpSpace->ForUses(d, [&](const PsnUse& rU) {
+                sum += rU.Weight() * static_cast<double>(mOut[rU.Leaf()][rU.Corner()]);
+            });
+            rY[d] = sum;
+        });
+    }
+
+    /// The inverse of a bound on the sum of each row's magnitudes: scaled by it,
+    /// the operator has no eigenvalue above 1.
+    std::vector<double> InverseBound() const {
+        double row = 0.0;
+        for (std::size_t b = 0; b < 8; ++b)
+            row += std::fabs(mrElement.mStiffness[0][b]);
+        std::vector<double> out(Size());
+        parallel_for(Size(), [&](std::size_t d) {
+            double sum = 0.0;
+            mpSpace->ForUses(d, [&](const PsnUse& rU) {
+                const std::size_t l = rU.Leaf();
+                double own = row * static_cast<double>(mpSpace->Tree().Span(l));
+                mIn.ForSamples(l, [&](std::size_t I) {
+                    double hat[8];
+                    mpSpace->Hats(l, mrSamples.mAt[I], hat);
+                    own += mrSamples.mScreen[I] * hat[rU.Corner()];
+                });
+                sum += rU.Weight() * own;
+            });
+            out[d] = 1.0 / sum;
+        });
+        return out;
+    }
+
+private:
+    std::shared_ptr<const PsnSpace> mpSpace;
+    const PsnSamples& mrSamples;
+    const PsnElement& mrElement;
+    PsnInLeaf mIn;
+    std::vector<double> mNodal;              ///< scratch: the values at the corners
+    std::vector<std::array<float, 8>> mOut;  ///< scratch: what each leaf gives its corners
+};
+
+/// The values of the coarse functions at the fine degrees' nodes.
+PsnMatrix psn_prolong(const PsnSpace& rFine, const PsnSpace& rCoarse) {
+    const auto last = static_cast<double>(rCoarse.Tree().Extent(0)) - 0.5;
+    return psn_rows(rFine.NumDofs(), [&](std::size_t D, PsnRow& rRow) {
+        const auto p = PsnSpace::NodeAt(rFine.Nodes()[rFine.DofNode(D)]);
+        const Vec3 x{static_cast<double>(p[0]), static_cast<double>(p[1]),
+                     static_cast<double>(p[2])};
+        const std::size_t leaf =
+            rCoarse.LeafAt({std::min(x[0], last), std::min(x[1], last), std::min(x[2], last)});
+        double hat[8];
+        rCoarse.Hats(leaf, x, hat);
+        for (std::size_t c = 0; c < 8; ++c)
+            if (hat[c] != 0.0)
+                rCoarse.ForDofs(rCoarse.Corners(leaf)[c],
+                                [&](std::int32_t C, double W) { rRow.Add(C, W * hat[c]); });
+    });
+}
+
+PsnMatrix psn_transpose(const PsnMatrix& rA, std::size_t Cols) {
+    std::vector<std::size_t> start(Cols + 1, 0);
+    for (const PsnMatrix::Block& b : rA.mBlocks)
+        for (const std::int32_t c : b.mCol)
+            ++start[static_cast<std::size_t>(c) + 1];
+    for (std::size_t c = 0; c < Cols; ++c)
+        start[c + 1] += start[c];
+    PsnMatrix out;
+    out.mRows = Cols;
+    out.mBlocks.resize((Cols + kPsnBatch - 1) / kPsnBatch);
+    for (std::size_t b = 0; b < out.mBlocks.size(); ++b) {
+        const std::size_t begin = b * kPsnBatch, end = std::min(Cols, begin + kPsnBatch);
+        PsnMatrix::Block& block = out.mBlocks[b];
+        for (std::size_t c = begin; c <= end; ++c)
+            block.mStart.push_back(static_cast<std::int32_t>(start[c] - start[begin]));
+        block.mCol.resize(start[end] - start[begin]);
+        block.mValue.resize(start[end] - start[begin]);
+    }
+    std::vector<std::int32_t> filled(Cols, 0);
+    for (std::size_t r = 0; r < rA.mRows; ++r)
+        rA.ForRow(r, [&](std::size_t C, double V) {
+            PsnMatrix::Block& block = out.mBlocks[C / kPsnBatch];
+            const auto at = static_cast<std::size_t>(block.mStart[C % kPsnBatch] + filled[C]++);
+            block.mCol[at] = static_cast<std::int32_t>(r);
+            block.mValue[at] = static_cast<float>(V);
+        });
+    return out;
+}
+
+/// One level of the hierarchy.
+struct PsnLevel {
+    PsnOperator mOperator;
+    std::vector<double> mInverse;
+    PsnMatrix mFromCoarse, mToCoarse;
+    std::vector<double> mB, mX, mR, mP, mT;
+
+    explicit PsnLevel(PsnOperator Operator)
+        : mOperator(std::move(Operator)), mInverse(mOperator.InverseBound()) {
+        for (std::vector<double>* v : {&mB, &mX, &mR, &mP, &mT})
+            v->assign(mOperator.Size(), 0.0);
+    }
+
+    /// Chebyshev steps for `A x = b` on the upper part of the spectrum, from
+    /// `x` (zero when @p Zero).
+    void Smooth(bool Zero) {
+        const std::size_t n = mOperator.Size();
+        constexpr double high = 1.0, low = high / 6.0;
+        constexpr double theta = 0.5 * (high + low), delta = 0.5 * (high - low);
+        double rho = delta / theta;
+        if (Zero) {
+            mR = mB;
+        } else {
+            mOperator.Multiply(mX, mT);
+            parallel_for(n, [&](std::size_t i) { mR[i] = mB[i] - mT[i]; });
+        }
+        parallel_for(n, [&](std::size_t i) {
+            mP[i] = mInverse[i] * mR[i] / theta;
+            mX[i] = (Zero ? 0.0 : mX[i]) + mP[i];
+        });
+        for (int k = 1; k < kPsnSmoothing; ++k) {
+            mOperator.Multiply(mP, mT);
+            const double next = 1.0 / (2.0 * theta / delta - rho);
+            parallel_for(n, [&](std::size_t i) {
+                mR[i] -= mT[i];
+                mP[i] = next * rho * mP[i] + 2.0 * next / delta * mInverse[i] * mR[i];
+                mX[i] += mP[i];
+            });
+            rho = next;
+        }
+    }
+};
+
+/// The hierarchy as a preconditioner, finest level first.
+class PsnMultigrid {
+public:
+    explicit PsnMultigrid(std::vector<PsnLevel> Levels) : mLevels(std::move(Levels)) {
+        // The coarsest level has 27 degrees.
+        PsnOperator& a = mLevels.back().mOperator;
+        SparseCsr coarse;
+        coarse.mRows = coarse.mCols = a.Size();
+        coarse.mStart.push_back(0);
+        std::vector<double> unit(a.Size(), 0.0), column;
+        for (std::size_t c = 0; c < a.Size(); ++c) {
+            unit[c] = 1.0;
+            a.Multiply(unit, column);
+            unit[c] = 0.0;
+            for (std::size_t r = 0; r < a.Size(); ++r)
+                if (column[r] != 0.0) {
+                    coarse.mCol.push_back(r);
+                    coarse.mValue.push_back(column[r]);
+                }
+            coarse.mStart.push_back(coarse.mCol.size());
+        }
+        if (!mCoarse.Factor(coarse))
+            throw std::runtime_error(
+                "meshio++: screened_poisson: internal error: the coarse system is singular");
+    }
+
+    PsnOperator& Operator() { return mLevels.front().mOperator; }
+
+    void Apply(const std::vector<double>& rB, std::vector<double>& rX) {
+        mLevels.front().mB = rB;
+        Cycle(0);
+        rX = mLevels.front().mX;
+    }
+
+private:
+    void Cycle(std::size_t L) {
+        PsnLevel& level = mLevels[L];
+        if (L + 1 == mLevels.size()) {
+            mCoarse.Solve(level.mB.data(), level.mX.data());
+            return;
+        }
+        PsnLevel& below = mLevels[L + 1];
+        level.Smooth(true);
+        level.mOperator.Multiply(level.mX, level.mT);
+        parallel_for(level.mR.size(),
+                     [&](std::size_t i) { level.mR[i] = level.mB[i] - level.mT[i]; });
+        level.mToCoarse.Multiply(level.mR, below.mB);
+        Cycle(L + 1);
+        level.mFromCoarse.Multiply(below.mX, level.mT);
+        parallel_for(level.mX.size(), [&](std::size_t i) { level.mX[i] += level.mT[i]; });
+        level.Smooth(false);
+    }
+
+    std::vector<PsnLevel> mLevels;
+    CsrLdlt mCoarse;
+};
+
+/// The tree cut off at @p Level: leaves below it give way to their ancestors.
+LinearOctree psn_cut(const LinearOctree& rTree, std::int32_t Level) {
+    LinearOctree out;
+    out.mMaxLevel = rTree.mMaxLevel;
+    out.mRoots = rTree.mRoots;
+    const std::uint64_t volume = std::uint64_t{1} << (3 * (rTree.mMaxLevel - Level));
+    for (std::size_t i = 0; i < rTree.Size(); ++i) {
+        const bool deep = static_cast<std::int32_t>(rTree.mLevel[i]) > Level;
+        const std::uint64_t key = deep ? rTree.mKey[i] & ~(volume - 1) : rTree.mKey[i];
+        if (deep && !out.mKey.empty() && out.mKey.back() == key)
+            continue;
+        out.mKey.push_back(key);
+        out.mLevel.push_back(deep ? static_cast<std::uint8_t>(Level) : rTree.mLevel[i]);
+    }
+    return out;
+}
+
+/// The conjugate gradients on the finest level; the iterations taken.
+std::int64_t psn_solve(PsnMultigrid& rGrid, const std::vector<double>& rB,
+                       std::vector<double>& rX) {
+    const std::size_t n = rB.size();
+    std::vector<double> r = rB, z(n), p, q(n);
+    rX.assign(n, 0.0);
+    const double target = kPsnTolerance * std::sqrt(sparse_dot(rB.data(), rB.data(), n));
+    double rz = 0.0;
+    for (int it = 0; it < kPsnMaxIterations; ++it) {
+        if (std::sqrt(sparse_dot(r.data(), r.data(), n)) <= target)
+            return it;
+        rGrid.Apply(r, z);
+        const double now = sparse_dot(r.data(), z.data(), n);
+        if (it == 0) {
+            p = z;
+        } else {
+            const double beta = now / rz;
+            parallel_for(n, [&](std::size_t i) { p[i] = z[i] + beta * p[i]; });
+        }
+        rz = now;
+        rGrid.Operator().Multiply(p, q);
+        const double alpha = rz / sparse_dot(p.data(), q.data(), n);
+        if (!std::isfinite(alpha))
+            return it;
+        parallel_for(n, [&](std::size_t i) {
+            rX[i] += alpha * p[i];
+            r[i] -= alpha * q[i];
+        });
+    }
+    return kPsnMaxIterations;
+}
+
+/// The normals spread onto the leaves, as the right-hand side of the system.
+std::vector<double> psn_load(const PsnOperator& rOperator, const PsnSamples& rSamples,
+                             const PsnElement& rElement, double Outside) {
+    const PsnSpace& space = rOperator.Space();
+    const LinearOctree& tree = space.Tree();
+    const std::size_t n = space.NumDofs();
+    // The field of normals: each degree's share of flux over its volume.
+    std::array<std::vector<double>, 3> field;
+    for (auto& f : field)
+        f.assign(n, 0.0);
+    std::vector<double> load(n, 0.0);
+    parallel_for(n, [&](std::size_t d) {
+        double sum[4] = {0.0, 0.0, 0.0, 0.0}, volume = 0.0;
+        space.ForUses(d, [&](const PsnUse& rU) {
+            const std::size_t l = rU.Leaf();
+            const auto h = static_cast<double>(tree.Span(l));
+            rOperator.Samples().ForSamples(l, [&](std::size_t I) {
+                double hat[8];
+                space.Hats(l, rSamples.mAt[I], hat);
+                const double w = rU.Weight() * hat[rU.Corner()];
+                for (std::size_t k = 0; k < 3; ++k)
+                    sum[k] += w * rSamples.mFlux[I][k];
+                sum[3] += w * rSamples.mScreen[I];
+            });
+            volume += rU.Weight() * h * h * h / 8.0;
+        });
+        for (std::size_t k = 0; k < 3; ++k)
+            field[k][d] = sum[k] / volume;
+        load[d] = -Outside * sum[3];
+    });
+    std::array<std::vector<double>, 3> nodal;
+    for (std::size_t k = 0; k < 3; ++k)
+        space.Expand(field[k], nodal[k]);
+    parallel_for(n, [&](std::size_t d) {
+        double sum = 0.0;
+        space.ForUses(d, [&](const PsnUse& rU) {
+            const std::size_t l = rU.Leaf();
+            const auto h = static_cast<double>(tree.Span(l));
+            double s = 0.0;
+            for (std::size_t b = 0; b < 8; ++b)
+                for (std::size_t k = 0; k < 3; ++k)
+                    s += rElement.mGradient[rU.Corner()][b][k] *
+                         nodal[k][static_cast<std::size_t>(space.Corners(l)[b])];
+            sum += rU.Weight() * h * h * s;
+        });
+        load[d] += sum;
+    });
+    return load;
+}
+
+/// The triangles of the contour: a quadrilateral is cut along its shorter
+/// diagonal, unless that is an edge of the surface already.
+std::vector<std::array<std::int64_t, 3>> psn_triangles(const OctreeContour& rContour) {
+    const auto& faces = rContour.mFaces.mFaces;
+    const std::vector<Vec3>& p = rContour.mPoints;
+    std::unordered_set<std::uint64_t> edges;
+    const auto key = [](std::int64_t A, std::int64_t B) {
+        return (static_cast<std::uint64_t>(std::min(A, B)) << 32U) |
+               static_cast<std::uint64_t>(std::max(A, B));
+    };
+    edges.reserve(faces.size() * 3);
+    for (const auto& f : faces) {
+        const std::size_t n = f[3] < 0 ? 3 : 4;
+        for (std::size_t k = 0; k < n; ++k)
+            edges.insert(key(f[k], f[(k + 1) % n]));
+    }
+    std::vector<std::array<std::int64_t, 3>> out;
+    out.reserve(2 * faces.size());
+    for (const auto& f : faces) {
+        if (f[3] < 0) {
+            out.push_back({f[0], f[1], f[2]});
+            continue;
+        }
+        const auto length = [&](std::size_t A, std::size_t B) {
+            return MathUtils::Distance(p[static_cast<std::size_t>(f[A])],
+                                       p[static_cast<std::size_t>(f[B])]);
+        };
+        bool first = length(0, 2) <= length(1, 3);
+        if (edges.count(first ? key(f[0], f[2]) : key(f[1], f[3])) != 0)
+            first = !first;
+        if (first) {
+            edges.insert(key(f[0], f[2]));
+            out.push_back({f[0], f[1], f[2]});
+            out.push_back({f[0], f[2], f[3]});
+        } else {
+            edges.insert(key(f[1], f[3]));
+            out.push_back({f[0], f[1], f[3]});
+            out.push_back({f[1], f[2], f[3]});
+        }
+    }
+    return out;
+}
+
+/// The spaces of the trees cut off at coarser levels, down to the one solved
+/// directly.
+std::vector<PsnLevel> psn_hierarchy(PsnOperator Finest, const PsnSamples& rSamples,
+                                    const PsnElement& rElement) {
+    const std::int32_t deepest = Finest.Space().Tree().mMaxLevel;
+    std::vector<PsnLevel> levels;
+    levels.emplace_back(std::move(Finest));
+    for (std::int32_t l = deepest - 1; l >= kPsnCoarsest; --l) {
+        const PsnSpace& above = levels.back().mOperator.Space();
+        LinearOctree cut = psn_cut(above.Tree(), l);
+        // A level that would hardly be smaller is passed over.
+        if (l > kPsnCoarsest && 2 * cut.Size() > above.Tree().Size())
+            continue;
+        PsnLevel coarse(
+            PsnOperator(std::make_shared<const PsnSpace>(std::move(cut)), rSamples, rElement));
+        levels.back().mFromCoarse = psn_prolong(above, coarse.mOperator.Space());
+        levels.back().mToCoarse = psn_transpose(levels.back().mFromCoarse, coarse.mOperator.Size());
+        levels.push_back(std::move(coarse));
+    }
+    return levels;
+}
+
+/// The mean of the function's gradients in the leaves around node @p V.
+Vec3 psn_gradient(const PsnSpace& rSpace, const std::vector<double>& rValues, std::size_t V) {
+    const LinearOctree& tree = rSpace.Tree();
+    const auto p = PsnSpace::NodeAt(rSpace.Nodes()[V]);
+    Vec3 out{0.0, 0.0, 0.0};
+    for (std::size_t c = 0; c < 8; ++c) {
+        const std::int64_t leaf = tree.Locate(p[0] - static_cast<std::int64_t>(c & 1U),
+                                              p[1] - static_cast<std::int64_t>((c >> 1U) & 1U),
+                                              p[2] - static_cast<std::int64_t>((c >> 2U) & 1U));
+        if (leaf < 0)
+            continue;
+        const auto l = static_cast<std::size_t>(leaf);
+        const auto lo = tree.Lo(l);
+        const auto h = static_cast<double>(tree.Span(l));
+        double t[3];
+        for (std::size_t k = 0; k < 3; ++k)
+            t[k] = static_cast<double>(p[k] - lo[k]) / h;
+        for (std::size_t q = 0; q < 8; ++q) {
+            const double u = rValues[static_cast<std::size_t>(rSpace.Corners(l)[q])] / h;
+            for (std::size_t k = 0; k < 3; ++k) {
+                double g = ((q >> k) & 1U) != 0U ? u : -u;
+                for (std::size_t e = 0; e < 3; ++e)
+                    if (e != k)
+                        g *= ((q >> e) & 1U) != 0U ? t[e] : 1.0 - t[e];
+                out[k] += g;
+            }
+        }
+    }
+    return out;
+}
+
+/// The surface where @p Values, one per corner of the tree, cross zero. Only the
+/// leaves crossed and their corners are looked at, and @p pSpace is let go of
+/// once those are known.
+OctreeContour psn_contour(std::shared_ptr<const PsnSpace> pSpace, std::vector<double> Values,
+                          const Vec3& rOrigin, double Step) {
+    const LinearOctree tree = pSpace->Tree();
+    std::vector<char> crossed(tree.Size(), 0);
+    parallel_for(tree.Size(), [&](std::size_t l) {
+        std::size_t positive = 0;
+        for (const std::int32_t v : pSpace->Corners(l))
+            positive += Values[static_cast<std::size_t>(v)] >= 0.0 ? 1U : 0U;
+        crossed[l] = static_cast<char>(positive > 0 && positive < 8);
+    });
+    std::vector<char> used(Values.size(), 0);
+    for (std::size_t l = 0; l < tree.Size(); ++l)
+        if (crossed[l] != 0)
+            for (const std::int32_t v : pSpace->Corners(l))
+                used[static_cast<std::size_t>(v)] = 1;
+    std::vector<std::size_t> nodes;
+    for (std::size_t v = 0; v < used.size(); ++v)
+        if (used[v] != 0)
+            nodes.push_back(v);
+    std::vector<std::array<std::int64_t, 3>> corners(nodes.size());
+    std::vector<double> values(nodes.size());
+    std::vector<Vec3> gradients(nodes.size());
+    parallel_for(nodes.size(), [&](std::size_t i) {
+        corners[i] = PsnSpace::NodeAt(pSpace->Nodes()[nodes[i]]);
+        values[i] = Values[nodes[i]];
+        gradients[i] = psn_gradient(*pSpace, Values, nodes[i]);
+    });
+    pSpace.reset();
+    Values = {};
+    nodes = {};
+    const OctreeComplex complex = octree_complex(tree, std::move(corners), values, crossed);
+    return dual_octree_contour(tree, complex, rOrigin, Step, values, &gradients);
+}
+
+/// The tree with a leaf of its level at every sample, and the seven leaves the
+/// sample is nearest, so that the functions around it are of its size; balanced.
+LinearOctree psn_tree(const std::vector<Vec3>& rAt, const std::vector<std::int32_t>& rLevel,
+                      std::int32_t Deepest, std::int64_t MaxLeaves) {
+    LinearOctree tree = linear_octree_roots({1, 1, 1}, Deepest);
+    const std::size_t m = rAt.size();
+    const std::int64_t extent = tree.Extent(0);
+    const std::int64_t most = std::min(MaxLeaves, kPsnMostLeaves);
+    std::vector<std::pair<std::uint64_t, std::int32_t>> required(8 * m);
+    parallel_for(m, [&](std::size_t i) {
+        const std::int64_t s = std::int64_t{1} << (Deepest - rLevel[i]);
+        for (std::size_t q = 0; q < 8; ++q) {
+            std::array<std::int64_t, 3> c{};
+            for (std::size_t k = 0; k < 3; ++k) {
+                const double x = rAt[i][k] / static_cast<double>(s) - 0.5;
+                const auto lo = static_cast<std::int64_t>(std::floor(x));
+                c[k] = std::clamp<std::int64_t>(lo + ((q >> k) & 1U), 0, extent / s - 1) * s;
+            }
+            required[8 * i + q] = {linoct_key(c[0], c[1], c[2]), rLevel[i]};
+        }
+    });
+    parallel_sort(required.begin(), required.end());
+    required.erase(std::unique(required.begin(), required.end()), required.end());
+    linear_octree_require(tree, std::move(required), most);
+    linear_octree_balance(tree, OctreeAdjacency::Full, most);
+    return tree;
+}
+
+}  // namespace
+
+ScreenedPoissonResult screened_poisson(const PointKnn& rCloud, const std::vector<Vec3>& rNormals,
+                                       const std::vector<double>& rAreas,
+                                       const ScreenedPoissonOptions& rOptions) {
+    const std::vector<Vec3>& points = rCloud.Points();
+    const std::size_t m = points.size();
+    const BoundingBox3 box = BoundingBoxUtils::FromPoints(points);
+    const double size = kPsnBox * BoundingBoxUtils::MaxExtent(box);
+    const Vec3 centre = vec3_scale(vec3_add(box.mMin, box.mMax), 0.5);
+    const Vec3 origin{centre[0] - 0.5 * size, centre[1] - 0.5 * size, centre[2] - 0.5 * size};
+
+    // Each sample asks for a leaf whose face its neighbours fill as wanted.
+    // Neighbours agree on it, or the scatter of their areas would refine at
+    // random.
+    std::vector<std::int32_t> level(m);
+    std::vector<double> wanted(m);
+    const auto deepest_allowed = static_cast<double>(std::max(rOptions.mDepth, kPsnMinLevel));
+    parallel_for(m, [&](std::size_t i) {
+        const double edge = std::sqrt(rOptions.mSamplesPerNode * rAreas[i]);
+        wanted[i] =
+            edge > 0.0 ? std::min(std::log2(size / edge), deepest_allowed) : deepest_allowed;
+    });
+    parallel_for(m, [&](std::size_t i) {
+        std::pair<double, std::int64_t> near[kPsnAgree];
+        const std::size_t got = rCloud.KNearest(points[i], kPsnAgree, near);
+        double l = 0.0;
+        for (std::size_t j = 0; j < got; ++j)
+            l += wanted[static_cast<std::size_t>(near[j].second)];
+        l = std::round(l / static_cast<double>(got));
+        level[i] = static_cast<std::int32_t>(
+            std::clamp(l, static_cast<double>(kPsnMinLevel), deepest_allowed));
+    });
+    const std::int32_t deepest = *std::max_element(level.begin(), level.end());
+
+    ScreenedPoissonResult result;
+    result.mDepth = deepest;
+    const double step = std::ldexp(size, -deepest);
+    result.mCellSize = step;
+    PsnSamples samples;
+    samples.mAt.resize(m);
+    samples.mFlux.resize(m);
+    samples.mScreen.resize(m);
+    double total = 0.0, outward = 0.0;
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            samples.mAt[i][k] = (points[i][k] - origin[k]) / step;
+            samples.mFlux[i][k] = rNormals[i][k] * rAreas[i] / (step * step);
+        }
+        total += rAreas[i];
+        outward += rAreas[i] * vec3_dot(vec3_sub(points[i], centre), rNormals[i]);
+    }
+
+    auto fine = std::make_shared<const PsnSpace>(
+        psn_tree(samples.mAt, level, deepest, rOptions.mMaxLeaves));
+    const LinearOctree& tree = fine->Tree();
+    result.mNumLeaves = static_cast<std::int64_t>(tree.Size());
+    // The screening is worth the smoothness at the scale of a leaf.
+    parallel_for(m, [&](std::size_t i) {
+        const auto leaf =
+            static_cast<std::size_t>(tree.Locate(static_cast<std::int64_t>(samples.mAt[i][0]),
+                                                 static_cast<std::int64_t>(samples.mAt[i][1]),
+                                                 static_cast<std::int64_t>(samples.mAt[i][2])));
+        samples.mScreen[i] = rOptions.mPointWeight * rAreas[i] / (step * step) /
+                             static_cast<double>(tree.Span(leaf));
+    });
+
+    const double outside = outward < 0.0 ? -0.5 : 0.5;
+    result.mNumCorners = static_cast<std::int64_t>(fine->NumNodes());
+    std::vector<double> values(fine->NumNodes());
+    {
+        const PsnElement element;
+        PsnOperator finest(fine, samples, element);
+        const std::vector<double> load = psn_load(finest, samples, element, outside);
+        PsnMultigrid grid(psn_hierarchy(std::move(finest), samples, element));
+        std::vector<double> solution;
+        result.mIterations = psn_solve(grid, load, solution);
+        fine->Expand(solution, values);
+    }
+    // The level set through the samples.
+    std::vector<double> at(m);
+    parallel_for(m, [&](std::size_t i) {
+        const std::size_t leaf = fine->LeafAt(samples.mAt[i]);
+        double hat[8], s = 0.0;
+        fine->Hats(leaf, samples.mAt[i], hat);
+        for (std::size_t c = 0; c < 8; ++c)
+            s += hat[c] * values[static_cast<std::size_t>(fine->Corners(leaf)[c])];
+        at[i] = s;
+    });
+    double level_set = 0.0;
+    for (std::size_t i = 0; i < m; ++i)
+        level_set += rAreas[i] * at[i];
+    level_set = total > 0.0 ? level_set / total : 0.0;
+    result.mIsoValue = level_set + outside;
+    parallel_for(values.size(), [&](std::size_t v) { values[v] -= level_set; });
+    OctreeContour contour = psn_contour(std::move(fine), std::move(values), origin, step);
+    result.mTriangles = psn_triangles(contour);
+    result.mPoints = std::move(contour.mPoints);
+    return result;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/screened_poisson.cpp =====
 // ===== begin src/cpp/src/detail/size_field_utils.cpp =====
 #include <cmath>
 #include <cstddef>
@@ -148791,6 +151235,422 @@ std::vector<SketchWorldPiece> sketch_world_pieces(const Mesh& rMesh, const char*
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/sketch_pieces.cpp =====
+// ===== begin src/cpp/src/detail/slim.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <utility>
+#include <vector>
+
+// Project includes (private, not installed)
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+/// The largest factor kept in memory; past it the systems go to conjugate
+/// gradients.
+constexpr std::size_t kSlimMaxFactor = 120'000'000;
+/// The energy has settled when an iteration lowers it by less than this.
+constexpr double kSlimSettled = 1e-6;
+/// The last factor is tried again, as a preconditioner, when an iteration
+/// lowered the energy by less than this: for so many iterations, to so much of
+/// the first residual.
+constexpr double kSlimReuse = 0.1;
+constexpr int kSlimReuseIterations = 12;
+constexpr double kSlimReuseTolerance = 1e-2;
+
+/// A triangle at rest: its area and its hat functions' gradients in a frame of
+/// its own plane, so that the Jacobian of a map is `sum_k x_k g_k^T`.
+struct SlimRest {
+    double mArea = 0.0;
+    std::array<std::array<double, 2>, 3> mGrad{};
+};
+
+/// A 2x2 matrix `{a, b; c, d}`.
+struct SlimMat2 {
+    double mA, mB, mC, mD;
+    double Det() const { return mA * mD - mB * mC; }
+};
+
+std::vector<SlimRest> slim_rest(const std::vector<PatchVec>& rPts,
+                                const std::vector<PatchTri>& rTris) {
+    std::vector<SlimRest> out(rTris.size());
+    double total = 0.0;
+    for (std::size_t t = 0; t < rTris.size(); ++t) {
+        out[t].mArea =
+            GeometryUtils::TriangleArea(rPts[rTris[t][0]], rPts[rTris[t][1]], rPts[rTris[t][2]]);
+        total += out[t].mArea;
+    }
+    // A triangle without area has no Jacobian: a small equilateral one stands in
+    // for it, which keeps it from flipping and weighs nothing beside the rest.
+    const double floor =
+        1e-10 * total / static_cast<double>(std::max<std::size_t>(rTris.size(), 1));
+    for (std::size_t t = 0; t < rTris.size(); ++t) {
+        double x1, x2, y2;
+        if (out[t].mArea > floor) {
+            const Vec3 e1 = vec3_sub(rPts[rTris[t][1]], rPts[rTris[t][0]]);
+            const Vec3 e2 = vec3_sub(rPts[rTris[t][2]], rPts[rTris[t][0]]);
+            x1 = vec3_norm(e1);
+            x2 = vec3_dot(e1, e2) / x1;
+            y2 = 2.0 * out[t].mArea / x1;
+        } else {
+            out[t].mArea = floor;
+            x1 = std::sqrt(floor * 4.0 / std::sqrt(3.0));
+            x2 = 0.5 * x1;
+            y2 = 2.0 * floor / x1;
+        }
+        const double inv = 1.0 / (x1 * y2);
+        out[t].mGrad[0] = {-y2 * inv, (x2 - x1) * inv};
+        out[t].mGrad[1] = {y2 * inv, -x2 * inv};
+        out[t].mGrad[2] = {0.0, x1 * inv};
+    }
+    return out;
+}
+
+SlimMat2 slim_jacobian(const SlimRest& rRest, const PatchTri& rT, const double* pX) {
+    SlimMat2 j{0.0, 0.0, 0.0, 0.0};
+    for (std::size_t k = 0; k < 3; ++k) {
+        const double u = pX[2 * rT[k]], v = pX[2 * rT[k] + 1];
+        j.mA += u * rRest.mGrad[k][0];
+        j.mB += u * rRest.mGrad[k][1];
+        j.mC += v * rRest.mGrad[k][0];
+        j.mD += v * rRest.mGrad[k][1];
+    }
+    return j;
+}
+
+/// `s1^2 + s2^2 + s1^-2 + s2^-2`; infinite without a positive determinant.
+double slim_density(const SlimMat2& rJ) {
+    const double det = rJ.Det();
+    if (!(det > 0.0))
+        return std::numeric_limits<double>::infinity();
+    const double sq = rJ.mA * rJ.mA + rJ.mB * rJ.mB + rJ.mC * rJ.mC + rJ.mD * rJ.mD;
+    return sq + sq / (det * det);
+}
+
+double slim_sum(std::size_t N, const std::vector<double>& rTerms) {
+    return parallel_reduce(
+        N, kSparseChunk, 0.0,
+        [&](std::size_t Begin, std::size_t End) {
+            double s = 0.0;
+            for (std::size_t i = Begin; i < End; ++i)
+                s += rTerms[i];
+            return s;
+        },
+        [](double A, double B) { return A + B; });
+}
+
+double slim_energy(const std::vector<SlimRest>& rRest, const std::vector<PatchTri>& rTris,
+                   const std::vector<double>& rX, std::vector<double>& rTerms) {
+    parallel_for(rTris.size(), [&](std::size_t t) {
+        rTerms[t] = rRest[t].mArea * slim_density(slim_jacobian(rRest[t], rTris[t], rX.data()));
+    });
+    return slim_sum(rTris.size(), rTerms);
+}
+
+/// The rotation nearest a Jacobian of positive determinant, and the weight
+/// `W^T W` that makes the quadratic about it agree with the energy's gradient.
+void slim_proxy(const SlimMat2& rJ, SlimMat2& rRotation, SlimMat2& rWeight) {
+    const double e = 0.5 * (rJ.mA + rJ.mD), f = 0.5 * (rJ.mA - rJ.mD);
+    const double g = 0.5 * (rJ.mC + rJ.mB), h = 0.5 * (rJ.mC - rJ.mB);
+    const double q = std::sqrt(e * e + h * h), r = std::sqrt(f * f + g * g);
+    const double s1 = q + r, s2 = rJ.Det() / s1;
+    const auto weight = [](double S) { return (S + 1.0) * (S * S + 1.0) / (S * S * S); };
+    const double w1 = weight(s1), w2 = weight(s2);
+    rRotation = {e / q, -h / q, h / q, e / q};
+    // Twice the angle of the first left singular vector is the sum of those of
+    // (e, h) and (f, g).
+    const double c = r > 0.0 ? (e * f - h * g) / (q * r) : 1.0;
+    const double s = r > 0.0 ? (e * g + h * f) / (q * r) : 0.0;
+    const double mean = 0.5 * (w1 + w2), half = 0.5 * (w1 - w2);
+    rWeight = {mean + half * c, half * s, half * s, mean - half * c};
+}
+
+/// The largest step in `(0, inf]` before a triangle loses its area.
+double slim_flip_step(const std::vector<PatchTri>& rTris, const std::vector<double>& rX,
+                      const std::vector<double>& rD) {
+    const double inf = std::numeric_limits<double>::infinity();
+    return parallel_reduce(
+        rTris.size(), kSparseChunk, inf,
+        [&](std::size_t Begin, std::size_t End) {
+            double least = inf;
+            for (std::size_t t = Begin; t < End; ++t) {
+                const std::size_t i = 2 * rTris[t][0], j = 2 * rTris[t][1], k = 2 * rTris[t][2];
+                const double ax = rX[j] - rX[i], ay = rX[j + 1] - rX[i + 1];
+                const double bx = rX[k] - rX[i], by = rX[k + 1] - rX[i + 1];
+                const double px = rD[j] - rD[i], py = rD[j + 1] - rD[i + 1];
+                const double qx = rD[k] - rD[i], qy = rD[k + 1] - rD[i + 1];
+                // area(s) = a s^2 + b s + c, with c > 0.
+                const double a = px * qy - py * qx;
+                const double b = ax * qy - ay * qx + px * by - py * bx;
+                const double c = ax * by - ay * bx;
+                const double disc = b * b - 4.0 * a * c;
+                if (a >= 0.0 && (b >= 0.0 || disc < 0.0))
+                    continue;
+                // The smaller positive root, in the form that does not cancel.
+                const double root = 2.0 * c / (-b + std::sqrt(std::max(disc, 0.0)));
+                if (root > 0.0)
+                    least = std::min(least, root);
+            }
+            return least;
+        },
+        [](double A, double B) { return std::min(A, B); });
+}
+
+/// Conjugate gradients for `A x = b` preconditioned by the factor of an earlier
+/// matrix, from zero; whether it got there in the few iterations worth it.
+bool slim_reuse(const SparseCsr& rA, const CsrLdlt& rFactor, const std::vector<double>& rB,
+                std::vector<double>& rX) {
+    const std::size_t n = rB.size();
+    std::vector<double> r = rB, z(n), p(n, 0.0), q(n), work;
+    std::fill(rX.begin(), rX.end(), 0.0);
+    double rz = 0.0, first = 0.0;
+    for (int it = 0; it <= kSlimReuseIterations; ++it) {
+        rFactor.Solve(r.data(), z.data(), work);
+        const double now = sparse_dot(r.data(), z.data(), n);
+        if (it == 0)
+            first = now;
+        else if (now <= kSlimReuseTolerance * kSlimReuseTolerance * first)
+            return true;
+        if (!(now > 0.0) || it == kSlimReuseIterations)
+            return false;
+        const double beta = it == 0 ? 0.0 : now / rz;
+        rz = now;
+        parallel_for(n, [&](std::size_t i) { p[i] = z[i] + beta * p[i]; });
+        csr_multiply(rA, p.data(), q.data());
+        const double alpha = rz / sparse_dot(p.data(), q.data(), n);
+        if (!std::isfinite(alpha))
+            return false;
+        parallel_for(n, [&](std::size_t i) {
+            rX[i] += alpha * p[i];
+            r[i] -= alpha * q[i];
+        });
+    }
+    return false;
+}
+
+}  // namespace
+
+double slim_distortion(const std::vector<PatchVec>& rPts, const std::vector<PatchTri>& rTris,
+                       const std::vector<double>& rU, const std::vector<double>& rV) {
+    const std::vector<SlimRest> rest = slim_rest(rPts, rTris);
+    double num = 0.0, den = 0.0;
+    std::vector<double> x(2 * rU.size());
+    for (std::size_t i = 0; i < rU.size(); ++i) {
+        x[2 * i] = rU[i];
+        x[2 * i + 1] = rV[i];
+    }
+    for (std::size_t t = 0; t < rTris.size(); ++t) {
+        num += rest[t].mArea * slim_density(slim_jacobian(rest[t], rTris[t], x.data()));
+        den += rest[t].mArea;
+    }
+    return den > 0.0 ? num / (4.0 * den) : 0.0;
+}
+
+bool slim_tutte(const std::vector<PatchVec>& rPts, const std::vector<PatchTri>& rTris,
+                std::vector<double>& rU, std::vector<double>& rV) {
+    bool ok = false;
+    const std::vector<std::vector<std::size_t>> loops = param_boundary_loops(rTris, ok);
+    if (!ok || loops.size() != 1)
+        return false;
+    const std::vector<std::size_t>& loop = loops[0];
+    const std::size_t n = rPts.size();
+    std::vector<double> along(loop.size() + 1, 0.0);
+    for (std::size_t i = 0; i < loop.size(); ++i)
+        along[i + 1] =
+            along[i] + MathUtils::Distance(rPts[loop[i]], rPts[loop[(i + 1) % loop.size()]]);
+    if (!(along.back() > 0.0))
+        return false;
+    rU.assign(n, 0.0);
+    rV.assign(n, 0.0);
+    std::vector<char> fixed(n, 0);
+    const double radius = along.back() / (2.0 * MathUtils::kPi);
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        const double angle = 2.0 * MathUtils::kPi * along[i] / along.back();
+        rU[loop[i]] = radius * std::cos(angle);
+        rV[loop[i]] = radius * std::sin(angle);
+        fixed[loop[i]] = 1;
+    }
+    std::vector<std::size_t> slot(n, n), inner;
+    for (std::size_t v = 0; v < n; ++v)
+        if (fixed[v] == 0) {
+            slot[v] = inner.size();
+            inner.push_back(v);
+        }
+    if (inner.empty())
+        return true;
+    // Each interior edge is met twice, once from each side; both ends see it.
+    std::vector<SparseTriplet> triplets;
+    std::vector<double> bu(inner.size(), 0.0), bv(inner.size(), 0.0);
+    for (const PatchTri& t : rTris)
+        for (std::size_t k = 0; k < 3; ++k)
+            for (const auto& [a, b] :
+                 {std::pair{t[k], t[(k + 1) % 3]}, std::pair{t[(k + 1) % 3], t[k]}}) {
+                if (fixed[a] != 0)
+                    continue;
+                triplets.push_back({slot[a], slot[a], 1.0});
+                if (fixed[b] != 0) {
+                    bu[slot[a]] += rU[b];
+                    bv[slot[a]] += rV[b];
+                } else {
+                    triplets.push_back({slot[a], slot[b], -1.0});
+                }
+            }
+    const SparseCsr matrix = csr_from_triplets(inner.size(), inner.size(), std::move(triplets));
+    std::vector<double> xu(inner.size(), 0.0), xv(inner.size(), 0.0);
+    CsrLdlt factor;
+    if (factor.Factor(matrix, kSlimMaxFactor)) {
+        factor.Solve(bu.data(), xu.data());
+        factor.Solve(bv.data(), xv.data());
+    } else {
+        const SparseSolveReport ru = csr_ic0_pcg(matrix, bu.data(), xu.data(), 1e-14);
+        const SparseSolveReport rv = csr_ic0_pcg(matrix, bv.data(), xv.data(), 1e-14);
+        if (!ru.mConverged && !rv.mConverged)
+            return false;
+    }
+    for (std::size_t i = 0; i < inner.size(); ++i) {
+        rU[inner[i]] = xu[i];
+        rV[inner[i]] = xv[i];
+    }
+    return true;
+}
+
+std::size_t slim_minimise(const std::vector<PatchVec>& rPts, const std::vector<PatchTri>& rTris,
+                          std::size_t Iterations, std::vector<double>& rU,
+                          std::vector<double>& rV) {
+    const std::size_t n = rU.size(), nt = rTris.size();
+    if (n == 0 || nt == 0)
+        return 0;
+    const std::vector<SlimRest> rest = slim_rest(rPts, rTris);
+    std::vector<double> x(2 * n);
+    for (std::size_t i = 0; i < n; ++i) {
+        x[2 * i] = rU[i];
+        x[2 * i + 1] = rV[i];
+    }
+    std::vector<double> terms(nt);
+    double energy = slim_energy(rest, rTris, x, terms);
+    if (!std::isfinite(energy))
+        return 0;
+
+    // The pattern, and where each triangle's 36 entries go in it.
+    SparseCsr matrix;
+    std::vector<std::size_t> place(36 * nt), diagonal(2 * n);
+    {
+        std::vector<SparseTriplet> pattern;
+        pattern.reserve(36 * nt + 2 * n);
+        for (std::size_t i = 0; i < 2 * n; ++i)
+            pattern.push_back({i, i, 0.0});
+        for (const PatchTri& t : rTris)
+            for (std::size_t r = 0; r < 6; ++r)
+                for (std::size_t c = 0; c < 6; ++c)
+                    pattern.push_back({2 * t[r / 2] + r % 2, 2 * t[c / 2] + c % 2, 0.0});
+        matrix = csr_from_triplets(2 * n, 2 * n, std::move(pattern));
+        const auto find = [&](std::size_t R, std::size_t C) {
+            const auto b = matrix.mCol.begin() + static_cast<std::ptrdiff_t>(matrix.mStart[R]);
+            const auto e = matrix.mCol.begin() + static_cast<std::ptrdiff_t>(matrix.mStart[R + 1]);
+            return static_cast<std::size_t>(std::lower_bound(b, e, C) - matrix.mCol.begin());
+        };
+        parallel_for(nt, [&](std::size_t t) {
+            for (std::size_t r = 0; r < 6; ++r)
+                for (std::size_t c = 0; c < 6; ++c)
+                    place[36 * t + 6 * r + c] =
+                        find(2 * rTris[t][r / 2] + r % 2, 2 * rTris[t][c / 2] + c % 2);
+        });
+        for (std::size_t i = 0; i < 2 * n; ++i)
+            diagonal[i] = find(i, i);
+    }
+
+    CsrLdlt factor;
+    bool direct = true, reuse = false;
+    std::vector<std::array<double, 42>> local(nt);
+    std::vector<double> rhs(2 * n), solution(2 * n), step(2 * n), trial(2 * n);
+    std::size_t taken = 0;
+    while (taken < Iterations) {
+        // The quadratic of each triangle: 6x6 and the right-hand side.
+        parallel_for(nt, [&](std::size_t t) {
+            SlimMat2 rot{}, w{};
+            slim_proxy(slim_jacobian(rest[t], rTris[t], x.data()), rot, w);
+            std::array<double, 42>& out = local[t];
+            const auto& g = rest[t].mGrad;
+            for (std::size_t a = 0; a < 3; ++a) {
+                for (std::size_t b = 0; b < 3; ++b) {
+                    const double k = rest[t].mArea * (g[a][0] * g[b][0] + g[a][1] * g[b][1]);
+                    out[6 * (2 * a) + 2 * b] = k * w.mA;
+                    out[6 * (2 * a) + 2 * b + 1] = k * w.mB;
+                    out[6 * (2 * a + 1) + 2 * b] = k * w.mC;
+                    out[6 * (2 * a + 1) + 2 * b + 1] = k * w.mD;
+                }
+                const double p = rest[t].mArea * (rot.mA * g[a][0] + rot.mB * g[a][1]);
+                const double q = rest[t].mArea * (rot.mC * g[a][0] + rot.mD * g[a][1]);
+                out[36 + 2 * a] = w.mA * p + w.mB * q;
+                out[36 + 2 * a + 1] = w.mC * p + w.mD * q;
+            }
+        });
+        std::fill(matrix.mValue.begin(), matrix.mValue.end(), 0.0);
+        std::fill(rhs.begin(), rhs.end(), 0.0);
+        for (std::size_t t = 0; t < nt; ++t) {
+            for (std::size_t e = 0; e < 36; ++e)
+                matrix.mValue[place[36 * t + e]] += local[t][e];
+            for (std::size_t r = 0; r < 6; ++r)
+                rhs[2 * rTris[t][r / 2] + r % 2] += local[t][36 + r];
+        }
+        // Solve for the step: `A d = b - A x`, the quadratic's descent. Moving
+        // everything costs nothing, so a little of the diagonal pins it.
+        csr_multiply(matrix, x.data(), solution.data());
+        for (std::size_t i = 0; i < 2 * n; ++i) {
+            rhs[i] -= solution[i];
+            matrix.mValue[diagonal[i]] *= 1.0 + 1e-8;
+        }
+        const bool reused = reuse && slim_reuse(matrix, factor, rhs, step);
+        if (!reused && direct)
+            direct = factor.Refactor(matrix, kSlimMaxFactor);
+        if (reused) {
+            // The step is there.
+        } else if (direct) {
+            factor.Solve(rhs.data(), step.data());
+        } else {
+            std::fill(step.begin(), step.end(), 0.0);
+            csr_ic0_pcg(matrix, rhs.data(), step.data(), 1e-6, 500);
+        }
+        // The energy's slope along the step is twice minus the residual's.
+        const double slope = -2.0 * sparse_dot(rhs.data(), step.data(), 2 * n);
+        if (!(slope < 0.0) || !std::isfinite(slope))
+            break;
+        double alpha = std::min(1.0, 0.8 * slim_flip_step(rTris, x, step));
+        double lowered = energy;
+        bool found = false;
+        for (int halvings = 0; halvings < 40; ++halvings, alpha *= 0.5) {
+            parallel_for(2 * n, [&](std::size_t i) { trial[i] = x[i] + alpha * step[i]; });
+            lowered = slim_energy(rest, rTris, trial, terms);
+            if (lowered <= energy + 1e-4 * alpha * slope) {
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            break;
+        ++taken;
+        x.swap(trial);
+        const bool settled = energy - lowered <= kSlimSettled * energy;
+        reuse = direct && energy - lowered <= kSlimReuse * energy;
+        energy = lowered;
+        if (settled)
+            break;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        rU[i] = x[2 * i];
+        rV[i] = x[2 * i + 1];
+    }
+    return taken;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/slim.cpp =====
 // ===== begin src/cpp/src/detail/sparse_solve.cpp =====
 #include <algorithm>
 #include <cmath>
@@ -149634,6 +152494,23 @@ std::vector<SparseSolveReport> csr_ic0_pcg_block(const SparseCsr& rA, const CsrI
 
 bool CsrLdlt::Factor(const SparseCsr& rA, std::size_t MaxLNonzeros) {
     sps_check_square(rA, "CsrLdlt::Factor");
+    if (rA.mRows == 0) {
+        mPerm.clear();
+        mInvPerm.clear();
+    } else {
+        sps_nd_order(rA, mPerm, mInvPerm);
+    }
+    return FactorOrdered(rA, MaxLNonzeros);
+}
+
+bool CsrLdlt::Refactor(const SparseCsr& rA, std::size_t MaxLNonzeros) {
+    sps_check_square(rA, "CsrLdlt::Refactor");
+    if (mPerm.size() != rA.mRows)
+        return Factor(rA, MaxLNonzeros);
+    return FactorOrdered(rA, MaxLNonzeros);
+}
+
+bool CsrLdlt::FactorOrdered(const SparseCsr& rA, std::size_t MaxLNonzeros) {
     const std::size_t n = rA.mRows;
     mRows = n;
     mValid = false;
@@ -149642,14 +152519,10 @@ bool CsrLdlt::Factor(const SparseCsr& rA, std::size_t MaxLNonzeros) {
     mLx.clear();
     mDInv.clear();
     if (n == 0) {
-        mPerm.clear();
-        mInvPerm.clear();
         mLp.assign(1, 0);
         mValid = true;
         return true;
     }
-
-    sps_nd_order(rA, mPerm, mInvPerm);
 
     // Build upper triangle of P A P^T in column-compressed format (row <= col).
     std::vector<std::size_t> u_start(n + 1, 0);
@@ -311454,67 +314327,6 @@ std::string df_lower(const std::string& rS) {
     return out;
 }
 
-std::vector<Vec3> df_read_xyz(const Mesh& rMesh) {
-    const std::size_t n = rMesh.NumPoints();
-    const std::size_t pdim = rMesh.PointDim();
-    const NDArray& pts = rMesh.Points();
-    std::vector<Vec3> xyz(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        xyz[i] = {detail::read_double(pts, i * pdim + 0),
-                  pdim > 1 ? detail::read_double(pts, i * pdim + 1) : 0.0,
-                  pdim > 2 ? detail::read_double(pts, i * pdim + 2) : 0.0};
-    }
-    return xyz;
-}
-
-std::vector<std::uint8_t> df_region_mask(const Mesh& rMesh, const std::string& rRegion,
-                                         const char* pOp) {
-    const std::size_t n = rMesh.NumPoints();
-    if (rRegion.empty())
-        return std::vector<std::uint8_t>(n, 1);
-    std::vector<std::uint8_t> mask(n, 0);
-    const std::size_t pidx = rMesh.FindRegion(rRegion, RegionKind::Point);
-    if (pidx != Mesh::npos) {
-        const Region& reg = rMesh.Region(pidx);
-        const std::int64_t* e = reg.Entries();
-        for (std::size_t i = 0; i < reg.NumEntries(); ++i)
-            if (e[i] >= 0 && static_cast<std::size_t>(e[i]) < n)
-                mask[static_cast<std::size_t>(e[i])] = 1;
-        return mask;
-    }
-    const std::size_t cidx = rMesh.FindRegion(rRegion, RegionKind::Cell);
-    if (cidx != Mesh::npos) {
-        const auto bases = detail::block_bases(rMesh);
-        const Region& reg = rMesh.Region(cidx);
-        const std::int64_t* e = reg.Entries();
-        for (std::size_t i = 0; i < reg.NumEntries(); ++i) {
-            const auto [b, row] = detail::global_to_block_row(bases, e[i]);
-            if (b == static_cast<std::size_t>(-1))
-                continue;
-            const auto cb = rMesh.Cells(b);
-            if (cb.IsRagged()) {
-                const auto r = static_cast<std::size_t>(row);
-                const std::int64_t* p = cb.Row(r);
-                const std::size_t sz = cb.RowSize(r);
-                for (std::size_t j = 0; j < sz; ++j)
-                    if (p[j] >= 0 && static_cast<std::size_t>(p[j]) < n)
-                        mask[static_cast<std::size_t>(p[j])] = 1;
-            } else {
-                const std::size_t k = cb.NodesPerCell();
-                const NDArray& conn = cb.Conn();
-                for (std::size_t j = 0; j < k; ++j) {
-                    const std::int64_t v =
-                        detail::read_int(conn, static_cast<std::size_t>(row) * k + j);
-                    if (v >= 0 && static_cast<std::size_t>(v) < n)
-                        mask[static_cast<std::size_t>(v)] = 1;
-                }
-            }
-        }
-        return mask;
-    }
-    throw std::invalid_argument(std::string(pOp) + ": unknown region '" + rRegion + "'");
-}
-
 std::vector<double> df_clamped_uniform_knots(std::size_t N, int P) {
     const std::size_t m = N + static_cast<std::size_t>(P) + 1;
     std::vector<double> knots(m, 0.0);
@@ -311527,52 +314339,6 @@ std::vector<double> df_clamped_uniform_knots(std::size_t N, int P) {
     for (std::size_t i = N; i < m; ++i)
         knots[i] = 1.0;
     return knots;
-}
-
-std::int64_t df_count_inverted(const Mesh& rMesh) {
-    std::int64_t inverted = 0;
-    const NDArray& pts = rMesh.Points();
-    const std::size_t pdim = rMesh.PointDim();
-    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
-        const auto cb = rMesh.Cells(b);
-        if (cell_type_dimension(cell_type_from_name(cb.Type())) != 3)
-            continue;
-        detail::CellRings rings;
-        std::vector<Vec3> local_pts;
-        for (std::size_t c = 0; c < cb.NumCells(); ++c) {
-            if (detail::cell_rings(cb, c, pts, pdim, rings, local_pts)) {
-                const detail::PolyMeasure pm = detail::poly_measure(rings, local_pts.data());
-                if (pm.mVolume < 0.0)
-                    ++inverted;
-            }
-        }
-    }
-    return inverted;
-}
-
-DeformResult df_finalize(const Mesh& rMesh, const std::vector<Vec3>& rOrig,
-                         const std::vector<Vec3>& rNew) {
-    const std::size_t n = rMesh.NumPoints();
-    const std::size_t pdim = rMesh.PointDim();
-    DeformResult res;
-    res.mMesh = detail::clone_mesh(rMesh);
-    NDArray out_pts(DType::Float64, {n, pdim});
-    double* po = out_pts.As<double>();
-    for (std::size_t i = 0; i < n; ++i) {
-        const double d = detail::vec3_norm(detail::vec3_sub(rNew[i], rOrig[i]));
-        if (d > 0.0) {
-            ++res.mNumNodesMoved;
-            res.mMaxDisplacement = std::max(res.mMaxDisplacement, d);
-        }
-        po[i * pdim + 0] = rNew[i][0];
-        if (pdim > 1)
-            po[i * pdim + 1] = rNew[i][1];
-        if (pdim > 2)
-            po[i * pdim + 2] = rNew[i][2];
-    }
-    res.mMesh.AssignPoints(std::move(out_pts));
-    res.mNumInverted = df_count_inverted(res.mMesh);
-    return res;
 }
 
 inline double df_wendland_c2(double R, double Radius) {
@@ -311626,8 +314392,9 @@ DeformResult deform_ffd(const Mesh& rMesh, const FfdOptions& rOptions) {
     if (rOptions.mDisplacements.size() != n_ctrl * 3)
         throw std::invalid_argument("deform_ffd: displacements length must be 3 * nx * ny * nz");
 
-    const std::vector<Vec3> xyz = df_read_xyz(rMesh);
-    const std::vector<std::uint8_t> mask = df_region_mask(rMesh, rOptions.mRegion, "deform_ffd");
+    const std::vector<Vec3> xyz = detail::deform_read_xyz(rMesh);
+    const std::vector<std::uint8_t> mask =
+        detail::deform_region_mask(rMesh, rOptions.mRegion, "deform_ffd");
 
     Vec3 lo = rOptions.mBoxMin;
     Vec3 hi = rOptions.mBoxMax;
@@ -311675,7 +314442,7 @@ DeformResult deform_ffd(const Mesh& rMesh, const FfdOptions& rOptions) {
         out_xyz[i] = {xyz[i][0] + disp[0], xyz[i][1] + disp[1], xyz[i][2] + disp[2]};
     });
 
-    return df_finalize(rMesh, xyz, out_xyz);
+    return detail::deform_finalize<DeformResult>(rMesh, xyz, out_xyz);
 }
 
 DeformResult deform_rbf(const Mesh& rMesh, const RbfOptions& rOptions) {
@@ -311696,8 +314463,9 @@ DeformResult deform_rbf(const Mesh& rMesh, const RbfOptions& rOptions) {
                    rOptions.mControlPoints[i * 3 + 2]};
     }
 
-    const std::vector<Vec3> xyz = df_read_xyz(rMesh);
-    const std::vector<std::uint8_t> mask = df_region_mask(rMesh, rOptions.mRegion, "deform_rbf");
+    const std::vector<Vec3> xyz = detail::deform_read_xyz(rMesh);
+    const std::vector<std::uint8_t> mask =
+        detail::deform_region_mask(rMesh, rOptions.mRegion, "deform_rbf");
 
     double radius = rOptions.mRadius;
     if (rOptions.mKernel == RbfKernel::WendlandC2 && radius <= 0.0) {
@@ -311861,11 +314629,996 @@ DeformResult deform_rbf(const Mesh& rMesh, const RbfOptions& rOptions) {
         });
     }
 
-    return df_finalize(rMesh, xyz, out_xyz);
+    return detail::deform_finalize<DeformResult>(rMesh, xyz, out_xyz);
 }
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/deform.cpp =====
+// ===== begin src/cpp/src/operations/deform_arap.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus {
+
+namespace {
+
+using detail::Mat3;
+using detail::Vec3;
+
+constexpr const char* kArapPrefix = "meshio++: deform_arap: ";
+/// Past iterates the acceleration combines.
+constexpr std::size_t kArapHistory = 5;
+/// The largest factor kept in memory (16 bytes an entry); past it the positions
+/// are solved for by conjugate gradients.
+constexpr std::size_t kArapMaxFactor = 120'000'000;
+
+[[noreturn]] void arap_fail(const std::string& rWhat) {
+    throw std::invalid_argument(kArapPrefix + rWhat);
+}
+
+/// The top dimension of the mesh's cells, refusing what is not linear.
+int arap_dimension(const Mesh& rMesh) {
+    static const char* const kTypes[] = {"tetra", "hexahedron", "wedge", "pyramid", "triangle",
+                                         "quad",  "polygon",    "line",  "vertex"};
+    int top = 0;
+    for (const auto cb : rMesh.CellRange()) {
+        if (cb.IsPolyhedron())
+            arap_fail("polyhedra have no simplices of their own; cut them with poly_to_tet first");
+        if (!cb.IsRagged() && std::none_of(std::begin(kTypes), std::end(kTypes),
+                                           [&](const char* pT) { return cb.Type() == pT; }))
+            arap_fail("'" + cb.Type() +
+                      "' cells are not linear; make them so with "
+                      "convert_cells(mode=\"linearize\") first");
+        if (cb.NumCells() > 0)
+            top = std::max(top,
+                           cb.IsRagged() ? 2 : cell_type_dimension(cell_type_from_name(cb.Type())));
+    }
+    if (top < 2)
+        arap_fail("the mesh has no surface or volume cell");
+    return top;
+}
+
+/// The simplices of dimension @p Top, `Top + 1` corners each, over the mesh's points.
+std::vector<std::int64_t> arap_simplices(const Mesh& rMesh, int Top) {
+    ConvertCellsOptions options;
+    options.mMode = ConvertCellsMode::Simplexify;
+    const ConvertCellsResult split = convert_cells(detail::clone_geometry(rMesh), options);
+    const std::string want = Top == 3 ? "tetra" : "triangle";
+    std::vector<std::int64_t> out;
+    for (const auto cb : split.mMesh.CellRange())
+        if (!cb.IsRagged() && cb.Type() == want) {
+            const std::size_t entries = cb.NumCells() * cb.NodesPerCell();
+            for (std::size_t i = 0; i < entries; ++i)
+                out.push_back(detail::read_int(cb.Conn(), i));
+        }
+    return out;
+}
+
+/// The energy on simplices of `K` corners: `sum_e sum_ab w_ab |x_ab - R X_ab|^2`.
+template <std::size_t K>
+class ArapSystem {
+public:
+    ArapSystem(const std::vector<Vec3>& rRest, const std::vector<std::int64_t>& rSimplices,
+               bool Rims, bool Plane)
+        : mRest(rRest), mRims(Rims), mPlane(Plane) {
+        const std::size_t count = rSimplices.size() / K;
+        for (std::size_t e = 0; e < count; ++e) {
+            std::array<std::int64_t, K> c{};
+            for (std::size_t k = 0; k < K; ++k)
+                c[k] = rSimplices[e * K + k];
+            double edges[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+            for (std::size_t k = 1; k < K; ++k)
+                for (std::size_t a = 0; a < 3; ++a)
+                    edges[3 * (k - 1) + a] = At(rRest, c[k])[a] - At(rRest, c[0])[a];
+            double det = 0.0;
+            std::array<double, K * K> stiffness{};
+            if (!detail::simplex_p1_stiffness<static_cast<int>(K) - 1>(edges, 3, det,
+                                                                       stiffness.data()))
+                continue;  // flat: it has no gradient to keep rigid
+            const double measure = std::sqrt(det) / (K == 3 ? 2.0 : 6.0);
+            for (double& x : stiffness)
+                x *= measure;
+            mCells.push_back(c);
+            mStiffness.push_back(stiffness);
+            mMeasure += measure;
+        }
+        detail::vertex_cell_csr(mCells, rRest.size(), mStart, mCellsAt);
+        mCellCovariance.resize(mCells.size());
+        mCellForce.resize(mCells.size());
+        mEnergyOf.resize(mCells.size());
+        mRotation.resize(K == 3 ? rRest.size() : mCells.size());
+    }
+
+    std::size_t NumCells() const { return mCells.size(); }
+    const std::vector<std::array<std::int64_t, K>>& Cells() const { return mCells; }
+    const std::array<double, K * K>& Stiffness(std::size_t E) const { return mStiffness[E]; }
+
+    /// Fit the rotations to the positions @p rX; returns the energy there.
+    double Local(const std::vector<Vec3>& rX) {
+        const auto fit = [&](const Mat3& rS) {
+            return mPlane ? detail::closest_rotation_plane(rS) : detail::closest_rotation(rS);
+        };
+        parallel_for(mCells.size(), [&](std::size_t e) {
+            Mat3 s{};
+            ForEdges(e, [&](std::size_t A, std::size_t B, double W) {
+                detail::mat3_add_outer(s, detail::vec3_scale(Edge(mRest, e, A, B), W),
+                                       Edge(rX, e, A, B));
+            });
+            mCellCovariance[e] = s;
+            if constexpr (K == 4)
+                mRotation[e] = fit(s);
+        });
+        if constexpr (K == 3) {
+            parallel_for(mRest.size(), [&](std::size_t v) {
+                Mat3 s{};
+                for (std::int64_t i = mStart[v]; i < mStart[v + 1]; ++i) {
+                    const auto e = static_cast<std::size_t>(mCellsAt[static_cast<std::size_t>(i)]);
+                    if (mRims) {
+                        for (std::size_t k = 0; k < 9; ++k)
+                            s[k] += mCellCovariance[e][k];
+                    } else {
+                        ForEdges(e, [&](std::size_t A, std::size_t B, double W) {
+                            if (Id(e, A) == v || Id(e, B) == v)
+                                detail::mat3_add_outer(s,
+                                                       detail::vec3_scale(Edge(mRest, e, A, B), W),
+                                                       Edge(rX, e, A, B));
+                        });
+                    }
+                }
+                mRotation[v] = fit(s);
+            });
+        }
+        parallel_for(mCells.size(), [&](std::size_t e) {
+            double energy = 0.0;
+            ForEdges(e, [&](std::size_t A, std::size_t B, double W) {
+                const Vec3 rest = Edge(mRest, e, A, B), now = Edge(rX, e, A, B);
+                ForRotations(e, A, B, [&](const Mat3& rR, double Share) {
+                    energy +=
+                        W * Share *
+                        detail::vec3_norm_sq(detail::vec3_sub(now, detail::mat3_apply(rR, rest)));
+                });
+            });
+            mEnergyOf[e] = energy;
+        });
+        return parallel_reduce(
+            mCells.size(), detail::kSparseChunk, 0.0,
+            [&](std::size_t Begin, std::size_t End) {
+                double s = 0.0;
+                for (std::size_t e = Begin; e < End; ++e)
+                    s += mEnergyOf[e];
+                return s;
+            },
+            [](double A, double B) { return A + B; });
+    }
+
+    /// The right-hand side of the positions for the rotations of the last `Local`.
+    void Forces(std::vector<Vec3>& rOut) {
+        parallel_for(mCells.size(), [&](std::size_t e) {
+            std::array<Vec3, K> f{};
+            ForEdges(e, [&](std::size_t A, std::size_t B, double W) {
+                const Vec3 rest = Edge(mRest, e, A, B);
+                Vec3 turned{0.0, 0.0, 0.0};
+                ForRotations(e, A, B, [&](const Mat3& rR, double Share) {
+                    turned = detail::vec3_add(
+                        turned, detail::vec3_scale(detail::mat3_apply(rR, rest), W * Share));
+                });
+                f[A] = detail::vec3_sub(f[A], turned);
+                f[B] = detail::vec3_add(f[B], turned);
+            });
+            mCellForce[e] = f;
+        });
+        rOut.resize(mRest.size());
+        parallel_for(mRest.size(), [&](std::size_t v) {
+            Vec3 sum{0.0, 0.0, 0.0};
+            for (std::int64_t i = mStart[v]; i < mStart[v + 1]; ++i) {
+                const auto e = static_cast<std::size_t>(mCellsAt[static_cast<std::size_t>(i)]);
+                for (std::size_t k = 0; k < K; ++k)
+                    if (Id(e, k) == v)
+                        sum = detail::vec3_add(sum, mCellForce[e][k]);
+            }
+            rOut[v] = sum;
+        });
+    }
+
+    /// The energy as a mean over the measure.
+    double Mean(double Energy) const { return mMeasure > 0.0 ? Energy / mMeasure : 0.0; }
+
+private:
+    static const Vec3& At(const std::vector<Vec3>& rX, std::int64_t V) {
+        return rX[static_cast<std::size_t>(V)];
+    }
+    std::size_t Id(std::size_t E, std::size_t K0) const {
+        return static_cast<std::size_t>(mCells[E][K0]);
+    }
+    /// Corner B minus corner A.
+    Vec3 Edge(const std::vector<Vec3>& rX, std::size_t E, std::size_t A, std::size_t B) const {
+        return detail::vec3_sub(rX[Id(E, B)], rX[Id(E, A)]);
+    }
+    template <class F>
+    void ForEdges(std::size_t E, F&& rF) const {
+        for (std::size_t a = 0; a < K; ++a)
+            for (std::size_t b = a + 1; b < K; ++b)
+                rF(a, b, -mStiffness[E][a * K + b]);
+    }
+    /// The rotations an edge is measured against and the share of each: the
+    /// tetrahedron's own, or those of the triangle's corners.
+    template <class F>
+    void ForRotations(std::size_t E, std::size_t A, std::size_t B, F&& rF) const {
+        if constexpr (K == 4) {
+            rF(mRotation[E], 1.0);
+        } else if (mRims) {
+            for (std::size_t k = 0; k < K; ++k)
+                rF(mRotation[Id(E, k)], 1.0 / 3.0);
+        } else {
+            rF(mRotation[Id(E, A)], 0.5);
+            rF(mRotation[Id(E, B)], 0.5);
+        }
+    }
+
+    const std::vector<Vec3>& mRest;
+    bool mRims;
+    bool mPlane;
+    double mMeasure = 0.0;
+    std::vector<std::array<std::int64_t, K>> mCells;
+    std::vector<std::array<double, K * K>> mStiffness;
+    std::vector<std::int64_t> mStart, mCellsAt;
+    std::vector<Mat3> mCellCovariance;
+    std::vector<Mat3> mRotation;
+    std::vector<std::array<Vec3, K>> mCellForce;
+    std::vector<double> mEnergyOf;
+};
+
+/// What constrains the points: 0 free, 1 fixed, 2 a handle.
+struct ArapConstraints {
+    std::vector<char> mKind;
+    std::vector<Vec3> mTarget;
+};
+
+ArapConstraints arap_constraints(const Mesh& rMesh, const ArapOptions& rOptions,
+                                 const std::vector<Vec3>& rRest) {
+    const std::size_t n = rRest.size(), dim = rMesh.PointDim();
+    ArapConstraints out;
+    out.mKind.assign(n, 0);
+    out.mTarget = rRest;
+    if (!rOptions.mFixedRegion.empty()) {
+        const std::vector<std::uint8_t> mask = detail::deform_region_mask(
+            rMesh, rOptions.mFixedRegion, "meshio++: deform_arap: fixed_region");
+        for (std::size_t i = 0; i < n; ++i)
+            out.mKind[i] = mask[i] != 0 ? 1 : 0;
+    }
+    const auto checked = [&](std::int64_t P, const char* pWhat) {
+        if (P < 0 || static_cast<std::size_t>(P) >= n)
+            arap_fail(std::string(pWhat) + " " + std::to_string(P) + " is outside the mesh's " +
+                      std::to_string(n) + " points");
+        return static_cast<std::size_t>(P);
+    };
+    for (const std::int64_t p : rOptions.mFixedPoints)
+        out.mKind[checked(p, "fixed point")] = 1;
+    const auto handle = [&](std::size_t P, const Vec3& rTo) {
+        if (out.mKind[P] == 2 && out.mTarget[P] != rTo)
+            arap_fail("point " + std::to_string(P) + " is given two positions");
+        out.mKind[P] = 2;
+        out.mTarget[P] = rTo;
+    };
+    if (rOptions.mHandlePositions.size() != 3 * rOptions.mHandlePoints.size())
+        arap_fail("handle_positions must hold three coordinates per handle point, " +
+                  std::to_string(3 * rOptions.mHandlePoints.size()) + " numbers, not " +
+                  std::to_string(rOptions.mHandlePositions.size()));
+    for (std::size_t h = 0; h < rOptions.mHandlePoints.size(); ++h) {
+        const std::size_t p = checked(rOptions.mHandlePoints[h], "handle point");
+        const double* x = rOptions.mHandlePositions.data() + 3 * h;
+        if (!std::isfinite(x[0]) || !std::isfinite(x[1]) || !std::isfinite(x[2]))
+            arap_fail("handle position " + std::to_string(h) + " is not finite");
+        if (dim < 3 && x[2] != 0.0)
+            arap_fail("the mesh lies in the plane, so the third coordinate of a handle must be 0");
+        handle(p, {x[0], x[1], x[2]});
+    }
+    if (!rOptions.mHandleArray.empty()) {
+        if (!rMesh.HasPointData(rOptions.mHandleArray))
+            arap_fail("no point data named '" + rOptions.mHandleArray + "'");
+        const NDArray& d = rMesh.PointData(rOptions.mHandleArray);
+        const std::size_t comps = n > 0 ? d.Size() / n : 0;
+        if (d.Size() != n * comps || (comps != dim && comps != 3))
+            arap_fail("'" + rOptions.mHandleArray +
+                      "' must be (n, dim) or (n, 3), one row per point");
+        for (std::size_t i = 0; i < n; ++i) {
+            Vec3 to = rRest[i];
+            for (std::size_t k = 0; k < comps && k < dim; ++k)
+                to[k] += detail::read_double(d, i * comps + k);
+            if (std::isfinite(to[0]) && std::isfinite(to[1]) && std::isfinite(to[2]))
+                handle(i, to);
+        }
+    }
+    if (std::none_of(out.mKind.begin(), out.mKind.end(), [](char c) { return c == 2; }))
+        arap_fail("no handle: give handle_points with handle_positions, or a handle_array");
+    return out;
+}
+
+/// The free unknowns' matrix, factored once, or its preconditioner.
+class ArapSolver {
+public:
+    explicit ArapSolver(detail::SparseCsr Matrix) : mMatrix(std::move(Matrix)) {
+        if (!mFactor.Factor(mMatrix, kArapMaxFactor))
+            mPrecond.Build(mMatrix);
+    }
+    void Solve(const std::array<std::vector<double>, 3>& rB,
+               std::array<std::vector<double>, 3>& rX) {
+        const double* b[3] = {rB[0].data(), rB[1].data(), rB[2].data()};
+        double* x[3] = {rX[0].data(), rX[1].data(), rX[2].data()};
+        if (mFactor.mValid)
+            mFactor.SolveBlock(3, b, x);
+        else
+            detail::csr_ic0_pcg_block(mMatrix, mPrecond, 3, b, x, mWorkspace, 1e-10);
+    }
+
+private:
+    detail::SparseCsr mMatrix;
+    detail::CsrLdlt mFactor;
+    detail::CsrIc0 mPrecond;
+    detail::CsrPcgWorkspace mWorkspace;
+};
+
+double arap_dot(const std::vector<Vec3>& rA, const std::vector<Vec3>& rB) {
+    return detail::sparse_dot(rA.empty() ? nullptr : rA[0].data(),
+                              rB.empty() ? nullptr : rB[0].data(), 3 * rA.size());
+}
+
+/// The last iterates' steps and images, and what they combine to.
+class ArapAnderson {
+public:
+    /// The accelerated iterate for the step @p rF, image @p rG (free unknowns).
+    std::vector<Vec3> Push(const std::vector<Vec3>& rF, const std::vector<Vec3>& rG) {
+        std::vector<Vec3> next = rG;
+        if (!mLastF.empty()) {
+            if (mDf.size() == kArapHistory) {
+                mDf.erase(mDf.begin());
+                mDg.erase(mDg.begin());
+            }
+            mDf.push_back(Difference(rF, mLastF));
+            mDg.push_back(Difference(rG, mLastG));
+            const std::size_t m = mDf.size();
+            std::vector<double> gram(m * m, 0.0), rhs(m, 0.0);
+            double trace = 0.0;
+            for (std::size_t i = 0; i < m; ++i) {
+                for (std::size_t j = 0; j <= i; ++j)
+                    gram[i * m + j] = arap_dot(mDf[i], mDf[j]);
+                trace = std::max(trace, gram[i * m + i]);
+                rhs[i] = arap_dot(mDf[i], rF);
+            }
+            for (std::size_t i = 0; i < m; ++i)
+                gram[i * m + i] += 1e-12 * trace;
+            if (trace > 0.0 && detail::chol_factor(gram, m)) {
+                detail::chol_solve(gram, m, rhs.data());
+                parallel_for(next.size(), [&](std::size_t v) {
+                    for (std::size_t j = 0; j < m; ++j)
+                        for (std::size_t k = 0; k < 3; ++k)
+                            next[v][k] -= rhs[j] * mDg[j][v][k];
+                });
+            } else {
+                Clear();
+            }
+        }
+        mLastF = rF;
+        mLastG = rG;
+        return next;
+    }
+    void Clear() {
+        mDf.clear();
+        mDg.clear();
+        mLastF.clear();
+        mLastG.clear();
+    }
+
+private:
+    static std::vector<Vec3> Difference(const std::vector<Vec3>& rA, const std::vector<Vec3>& rB) {
+        std::vector<Vec3> out(rA.size());
+        parallel_for(rA.size(), [&](std::size_t v) { out[v] = detail::vec3_sub(rA[v], rB[v]); });
+        return out;
+    }
+    std::vector<std::vector<Vec3>> mDf, mDg;
+    std::vector<Vec3> mLastF, mLastG;
+};
+
+/// Deform the points @p rX (the rest positions on entry); fills the counts.
+template <std::size_t K>
+void arap_run(const std::vector<Vec3>& rRest, const std::vector<std::int64_t>& rSimplices,
+              const ArapOptions& rOptions, bool Plane, ArapConstraints& rWhat,
+              std::vector<Vec3>& rX, ArapResult& rResult) {
+    const std::size_t n = rRest.size();
+    ArapSystem<K> system(rRest, rSimplices, rOptions.mSpokesAndRims, Plane);
+    if (system.NumCells() == 0)
+        arap_fail("every cell is flat");
+
+    // Pieces with no constraint, and points in no cell, stand still.
+    detail::UnionFind<std::size_t> pieces(n);
+    std::vector<char> used(n, 0), held(n, 0);
+    for (const auto& c : system.Cells())
+        for (const std::int64_t v : c) {
+            used[static_cast<std::size_t>(v)] = 1;
+            pieces.Unite(static_cast<std::size_t>(c[0]), static_cast<std::size_t>(v));
+        }
+    for (std::size_t v = 0; v < n; ++v)
+        if (rWhat.mKind[v] != 0)
+            held[pieces.Find(v)] = 1;
+    std::vector<std::int64_t> slot(n, -1);
+    std::vector<std::size_t> free;
+    for (std::size_t v = 0; v < n; ++v) {
+        if (rWhat.mKind[v] == 0 && (used[v] == 0 || held[pieces.Find(v)] == 0))
+            rWhat.mKind[v] = 1;
+        if (rWhat.mKind[v] == 0) {
+            slot[v] = static_cast<std::int64_t>(free.size());
+            free.push_back(v);
+        }
+        rX[v] = rWhat.mTarget[v];
+    }
+    rResult.mNumFree = static_cast<std::int64_t>(free.size());
+
+    if (free.empty()) {
+        rResult.mConverged = true;
+        rResult.mEnergy = system.Mean(system.Local(rX));
+        return;
+    }
+
+    // The matrix over the free points, and what the others contribute.
+    std::vector<detail::SparseTriplet> inner, outer;
+    for (std::size_t e = 0; e < system.NumCells(); ++e)
+        for (std::size_t a = 0; a < K; ++a) {
+            const auto va = static_cast<std::size_t>(system.Cells()[e][a]);
+            if (slot[va] < 0)
+                continue;
+            for (std::size_t b = 0; b < K; ++b) {
+                const auto vb = static_cast<std::size_t>(system.Cells()[e][b]);
+                const double w = system.Stiffness(e)[a * K + b];
+                if (slot[vb] >= 0)
+                    inner.push_back({static_cast<std::size_t>(slot[va]),
+                                     static_cast<std::size_t>(slot[vb]), w});
+                else
+                    outer.push_back({static_cast<std::size_t>(slot[va]), vb, w});
+            }
+        }
+    const std::size_t m = free.size();
+    ArapSolver solver(detail::csr_from_triplets(m, m, std::move(inner)));
+    std::array<std::vector<double>, 3> pulled, rhs, sol;
+    const detail::SparseCsr coupling = detail::csr_from_triplets(m, n, std::move(outer));
+    for (std::size_t k = 0; k < 3; ++k) {
+        pulled[k].assign(m, 0.0);
+        rhs[k].assign(m, 0.0);
+        sol[k].assign(m, 0.0);
+    }
+
+    // The start: the constraints' displacements extended harmonically.
+    {
+        std::vector<double> moved(n, 0.0);
+        for (std::size_t k = 0; k < 3; ++k) {
+            for (std::size_t v = 0; v < n; ++v)
+                moved[v] = slot[v] < 0 ? rX[v][k] - rRest[v][k] : 0.0;
+            detail::csr_multiply(coupling, moved.data(), rhs[k].data());
+            for (double& x : rhs[k])
+                x = -x;
+        }
+        solver.Solve(rhs, sol);
+        for (std::size_t i = 0; i < m; ++i)
+            for (std::size_t k = 0; k < 3; ++k)
+                rX[free[i]][k] = rRest[free[i]][k] + sol[k][i];
+        for (std::size_t k = 0; k < 3; ++k) {
+            for (std::size_t v = 0; v < n; ++v)
+                moved[v] = slot[v] < 0 ? rX[v][k] : 0.0;
+            detail::csr_multiply(coupling, moved.data(), pulled[k].data());
+        }
+    }
+
+    const double diagonal =
+        detail::BoundingBoxUtils::Diagonal(detail::BoundingBoxUtils::FromPoints(rRest));
+    std::vector<Vec3> forces, image(m), step(m), next(m);
+    ArapAnderson anderson;
+    double energy = system.Local(rX);
+    while (rResult.mIterations < rOptions.mMaxIterations) {
+        ++rResult.mIterations;
+        system.Forces(forces);
+        for (std::size_t k = 0; k < 3; ++k)
+            for (std::size_t i = 0; i < m; ++i) {
+                rhs[k][i] = forces[free[i]][k] - pulled[k][i];
+                sol[k][i] = rX[free[i]][k];  // the iterative solver's start
+            }
+        solver.Solve(rhs, sol);
+        double change = 0.0;
+        for (std::size_t i = 0; i < m; ++i) {
+            image[i] = {sol[0][i], sol[1][i], sol[2][i]};
+            step[i] = detail::vec3_sub(image[i], rX[free[i]]);
+            change = std::max(change, detail::vec3_norm_sq(step[i]));
+        }
+        const bool done = std::sqrt(change) <= rOptions.mTolerance * diagonal;
+        const auto place = [&](const std::vector<Vec3>& rTo) {
+            for (std::size_t i = 0; i < m; ++i)
+                rX[free[i]] = rTo[i];
+            return system.Local(rX);
+        };
+        if (done) {
+            energy = place(image);
+            rResult.mConverged = true;
+            break;
+        }
+        next = anderson.Push(step, image);
+        const double accelerated = place(next);
+        if (accelerated <= energy) {
+            energy = accelerated;
+        } else {
+            anderson.Clear();
+            energy = place(image);
+        }
+    }
+    rResult.mEnergy = system.Mean(energy);
+}
+
+}  // namespace
+
+ArapResult deform_arap(const Mesh& rMesh, const ArapOptions& rOptions) {
+    if (rOptions.mMaxIterations < 1)
+        arap_fail("max_iterations must be at least 1");
+    if (!std::isfinite(rOptions.mTolerance) || rOptions.mTolerance < 0.0)
+        arap_fail("tolerance must be a number that is not negative");
+    const int top = arap_dimension(rMesh);
+    const std::vector<Vec3> xyz = detail::deform_read_xyz(rMesh);
+    ArapConstraints what = arap_constraints(rMesh, rOptions, xyz);
+    const std::vector<std::int64_t> simplices = arap_simplices(rMesh, top);
+    for (const std::int64_t v : simplices)
+        if (v < 0 || static_cast<std::size_t>(v) >= xyz.size())
+            arap_fail("a cell names a point outside the mesh");
+
+    ArapResult counts;
+    std::vector<Vec3> moved(xyz.size());
+    if (top == 3)
+        arap_run<4>(xyz, simplices, rOptions, false, what, moved, counts);
+    else
+        arap_run<3>(xyz, simplices, rOptions, rMesh.PointDim() < 3, what, moved, counts);
+
+    auto out = detail::deform_finalize<ArapResult>(rMesh, xyz, moved);
+    out.mNumHandles = std::count(what.mKind.begin(), what.mKind.end(), char{2});
+    out.mNumFixed = std::count(what.mKind.begin(), what.mKind.end(), char{1});
+    out.mNumFree = counts.mNumFree;
+    out.mIterations = counts.mIterations;
+    out.mConverged = counts.mConverged;
+    out.mEnergy = counts.mEnergy;
+    return out;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/deform_arap.cpp =====
+// ===== begin src/cpp/src/operations/deform_cage.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus {
+
+namespace {
+
+using detail::Vec3;
+
+constexpr const char* kCagePrefix = "meshio++: deform_cage: ";
+constexpr double kCagePi = detail::MathUtils::kPi;
+/// A point this near a face, as a fraction of the cage's diagonal, is on it.
+constexpr double kCageOnFace = 1e-13;
+/// One this near has its Green coordinates made up to a sum of 1 there.
+constexpr double kCageNearFace = 1e-4;
+
+[[noreturn]] void cage_fail(const std::string& rWhat) {
+    throw std::invalid_argument(kCagePrefix + rWhat);
+}
+
+using CageTri = std::array<std::size_t, 3>;
+
+/// The cage's triangles in input order.
+std::vector<CageTri> cage_triangles(const Mesh& rCage, const char* pWhich) {
+    std::vector<CageTri> out;
+    for (const auto cb : rCage.CellRange()) {
+        const std::string& type = cb.Type();
+        if (type == "line" || type == "vertex" || cb.NumCells() == 0)
+            continue;
+        if (type != "triangle" || cb.IsRagged() || cb.IsPolyhedron())
+            cage_fail(std::string(pWhich) + " has '" + type +
+                      "' cells; a cage is made of triangles (extract_surface gives a volume's "
+                      "surface, convert_cells(mode=\"simplexify\") cuts quads)");
+        for (std::size_t c = 0; c < cb.NumCells(); ++c) {
+            CageTri t{};
+            for (std::size_t k = 0; k < 3; ++k) {
+                const std::int64_t v = detail::read_int(cb.Conn(), 3 * c + k);
+                if (v < 0 || static_cast<std::size_t>(v) >= rCage.NumPoints())
+                    cage_fail(std::string(pWhich) + " names a point outside itself");
+                t[k] = static_cast<std::size_t>(v);
+            }
+            out.push_back(t);
+        }
+    }
+    if (out.empty())
+        cage_fail(std::string(pWhich) + " has no triangle");
+    return out;
+}
+
+/// The cage ready to evaluate: its faces wound outward, each edge once.
+struct Cage {
+    std::vector<Vec3> mPoints;
+    std::vector<Vec3> mShift;  ///< per vertex, how far it moves
+    std::vector<CageTri> mTris;
+    std::vector<Vec3> mNormal;       ///< unit, outward
+    std::vector<Vec3> mNormalShift;  ///< Green: `s' n' - n`
+    std::vector<std::array<std::size_t, 2>> mEdges;
+    /// Per face the edges opposite its corners, and whether the face runs along
+    /// them from `mEdges[e][0]` to `mEdges[e][1]`.
+    std::vector<std::array<std::size_t, 3>> mFaceEdge;
+    std::vector<std::array<double, 3>> mFaceSign;
+    double mSize = 0.0;
+};
+
+/// Lipman et al.'s stretch of a face: 1 when it moves rigidly, `s` when it is
+/// scaled by `s`.
+double cage_stretch(const Vec3& rU, const Vec3& rV, const Vec3& rU1, const Vec3& rV1,
+                    double TwiceArea) {
+    const double q = detail::vec3_norm_sq(rU1) * detail::vec3_norm_sq(rV) -
+                     2.0 * detail::vec3_dot(rU1, rV1) * detail::vec3_dot(rU, rV) +
+                     detail::vec3_norm_sq(rV1) * detail::vec3_norm_sq(rU);
+    return std::sqrt(std::max(0.0, 0.5 * q)) / TwiceArea;
+}
+
+Cage cage_build(const Mesh& rCage, const Mesh& rDeformed) {
+    if (rCage.PointDim() != 3 || rDeformed.PointDim() != 3)
+        cage_fail("the cages' points must have three coordinates");
+    Cage out;
+    out.mTris = cage_triangles(rCage, "the cage");
+    const std::vector<CageTri> twin = cage_triangles(rDeformed, "the deformed cage");
+    if (rCage.NumPoints() != rDeformed.NumPoints() || twin != out.mTris)
+        cage_fail("the deformed cage must have the points and triangles of the cage, only moved");
+    out.mPoints = detail::deform_read_xyz(rCage);
+    const std::vector<Vec3> moved = detail::deform_read_xyz(rDeformed);
+    const auto finite = [](const Vec3& rP) {
+        return std::isfinite(rP[0]) && std::isfinite(rP[1]) && std::isfinite(rP[2]);
+    };
+    if (!std::all_of(out.mPoints.begin(), out.mPoints.end(), finite) ||
+        !std::all_of(moved.begin(), moved.end(), finite))
+        cage_fail("the cage has a non-finite coordinate");
+    out.mSize =
+        detail::BoundingBoxUtils::Diagonal(detail::BoundingBoxUtils::FromPoints(out.mPoints));
+
+    const double volume = detail::GeometryUtils::ClosedSurfaceVolume(
+        out.mTris.size(),
+        [&](std::size_t T) {
+            const CageTri& t = out.mTris[T];
+            return std::array<Vec3, 3>{out.mPoints[t[0]], out.mPoints[t[1]], out.mPoints[t[2]]};
+        },
+        out.mPoints[out.mTris[0][0]], false);
+    if (volume < 0.0)
+        for (CageTri& t : out.mTris)
+            std::swap(t[1], t[2]);
+
+    detail::EdgeUseTable<std::size_t> table;
+    table.Reserve(3 * out.mTris.size());
+    for (std::size_t f = 0; f < out.mTris.size(); ++f)
+        for (std::size_t k = 0; k < 3; ++k)
+            table.Add(out.mTris[f][(k + 1) % 3], out.mTris[f][(k + 2) % 3], f);
+    table.Build();
+    for (std::size_t e = 0; e < table.NumEdges(); ++e) {
+        if (table.Count(e) != 2 || table.At(e, 0).mForward == table.At(e, 1).mForward)
+            cage_fail(
+                "the cage is not a closed surface with one winding: the edge between points " +
+                std::to_string(table.Lo(e)) + " and " + std::to_string(table.Hi(e)) +
+                (table.Count(e) == 2
+                     ? " is run along twice in one direction"
+                     : " is used by " + std::to_string(table.Count(e)) + " triangles, not 2"));
+        out.mEdges.push_back({table.Lo(e), table.Hi(e)});
+    }
+
+    out.mShift.resize(moved.size());
+    for (std::size_t i = 0; i < moved.size(); ++i)
+        out.mShift[i] = detail::vec3_sub(moved[i], out.mPoints[i]);
+    for (const CageTri& t : out.mTris) {
+        std::array<std::size_t, 3> edge{};
+        std::array<double, 3> sign{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::size_t a = t[(k + 1) % 3], b = t[(k + 2) % 3];
+            edge[k] = table.Find(a, b);
+            sign[k] = a < b ? 1.0 : -1.0;
+        }
+        out.mFaceEdge.push_back(edge);
+        out.mFaceSign.push_back(sign);
+        const Vec3 u = detail::vec3_sub(out.mPoints[t[1]], out.mPoints[t[0]]);
+        const Vec3 v = detail::vec3_sub(out.mPoints[t[2]], out.mPoints[t[0]]);
+        const Vec3 u1 = detail::vec3_sub(moved[t[1]], moved[t[0]]);
+        const Vec3 v1 = detail::vec3_sub(moved[t[2]], moved[t[0]]);
+        const Vec3 n = detail::vec3_cross(u, v);
+        const double twice = detail::vec3_norm(n);
+        if (!(twice > 0.0))
+            cage_fail("the cage has a flat triangle");
+        const Vec3 unit = detail::MathUtils::UnitByDivision(n);
+        out.mNormal.push_back(unit);
+        // Exactly zero for a face that does not move.
+        const Vec3 turned = detail::MathUtils::UnitByDivision(detail::vec3_cross(u1, v1));
+        out.mNormalShift.push_back(
+            u == u1 && v == v1
+                ? Vec3{0.0, 0.0, 0.0}
+                : detail::vec3_sub(detail::vec3_scale(turned, cage_stretch(u, v, u1, v1, twice)),
+                                   unit));
+    }
+    return out;
+}
+
+/// One thread's scratch: the point seen from every cage vertex and edge.
+struct CageScratch {
+    std::vector<Vec3> mTo;     ///< vertex minus point
+    std::vector<double> mR;    ///< its length
+    std::vector<Vec3> mEdge;   ///< mean value: half the edge's angle times its plane's normal
+    std::vector<double> mLog;  ///< Green: `int 1/r` along the edge
+    std::vector<double> mWeight;
+};
+
+/// The face within @p Within of @p rX (a fraction of the cage's diagonal) that is
+/// nearest, and the barycentric coordinates of the point nearest on it.
+struct CageNear {
+    std::int64_t mFace = -1;
+    double mDistanceSq = 0.0;
+    std::array<double, 3> mAt{};
+};
+
+CageNear cage_near(const Cage& rCage, const CageScratch& rS, const Vec3& rX, double Within) {
+    const double tol = Within * rCage.mSize;
+    CageNear out;
+    Vec3 point{};
+    double best = tol * tol;
+    for (std::size_t f = 0; f < rCage.mTris.size(); ++f) {
+        const CageTri& t = rCage.mTris[f];
+        if (std::fabs(detail::vec3_dot(rS.mTo[t[0]], rCage.mNormal[f])) > tol)
+            continue;
+        const auto hit = detail::closest_point_on_triangle(
+            rX, rCage.mPoints[t[0]], rCage.mPoints[t[1]], rCage.mPoints[t[2]]);
+        if (hit.mDistanceSq < best || (out.mFace < 0 && hit.mDistanceSq <= best)) {
+            best = hit.mDistanceSq;
+            point = hit.mPoint;
+            out.mFace = static_cast<std::int64_t>(f);
+        }
+    }
+    if (out.mFace >= 0) {
+        const CageTri& t = rCage.mTris[static_cast<std::size_t>(out.mFace)];
+        out.mDistanceSq = best;
+        out.mAt = detail::GeometryUtils::TriangleWeights(point, rCage.mPoints[t[0]],
+                                                         rCage.mPoints[t[1]], rCage.mPoints[t[2]]);
+    }
+    return out;
+}
+
+/// The shift of @p rX by mean value coordinates; @p rInside whether the cage
+/// holds it. Not for a point on the cage.
+Vec3 cage_mean_value(const Cage& rCage, CageScratch& rS, bool& rInside) {
+    // The integral of the unit vectors over the spherical triangle a face is
+    // seen as is the sum over its edges of half the edge's angle times the
+    // normal of the edge's plane. Written in the directions of the face's
+    // corners it gives the corners' weights. Over a closed cage the integrals
+    // cancel, which is why the coordinates are exact for a linear field.
+    for (std::size_t e = 0; e < rCage.mEdges.size(); ++e) {
+        const auto [a, b] = rCage.mEdges[e];
+        const Vec3 n = detail::vec3_cross(rS.mTo[a], rS.mTo[b]);
+        const double l = detail::vec3_norm(n);
+        const double angle = std::atan2(l, detail::vec3_dot(rS.mTo[a], rS.mTo[b]));
+        rS.mEdge[e] = l > 0.0 ? detail::vec3_scale(n, 0.5 * angle / l) : Vec3{0.0, 0.0, 0.0};
+    }
+    std::fill(rS.mWeight.begin(), rS.mWeight.end(), 0.0);
+    double solid = 0.0;
+    for (std::size_t f = 0; f < rCage.mTris.size(); ++f) {
+        const CageTri& t = rCage.mTris[f];
+        const Vec3 &p0 = rS.mTo[t[0]], &p1 = rS.mTo[t[1]], &p2 = rS.mTo[t[2]];
+        const double r0 = rS.mR[t[0]], r1 = rS.mR[t[1]], r2 = rS.mR[t[2]];
+        const double det = detail::triple_product(p0, p1, p2);
+        solid += std::atan2(det, r0 * r1 * r2 + detail::vec3_dot(p0, p1) * r2 +
+                                     detail::vec3_dot(p1, p2) * r0 + detail::vec3_dot(p2, p0) * r1);
+        if (std::fabs(det) <= 1e-14 * r0 * r1 * r2)
+            continue;  // in the face's plane, off the face: it subtends nothing
+        Vec3 m{0.0, 0.0, 0.0};
+        for (std::size_t k = 0; k < 3; ++k)
+            m = detail::vec3_add(
+                m, detail::vec3_scale(rS.mEdge[rCage.mFaceEdge[f][k]], rCage.mFaceSign[f][k]));
+        for (std::size_t k = 0; k < 3; ++k)
+            rS.mWeight[t[k]] +=
+                detail::triple_product(m, rS.mTo[t[(k + 1) % 3]], rS.mTo[t[(k + 2) % 3]]) / det;
+    }
+    rInside = solid > kCagePi;  // half the solid angle: 2 pi inside, 0 outside
+
+    // The weights reproduce the point itself but for rounding, which near the
+    // plane of a face is large; the least change that restores it does so for
+    // every affine map.
+    Vec3 off{0.0, 0.0, 0.0};
+    double m00 = 0.0, m01 = 0.0, m02 = 0.0, m11 = 0.0, m12 = 0.0, m22 = 0.0;
+    for (std::size_t i = 0; i < rS.mWeight.size(); ++i) {
+        const double w = rS.mWeight[i], a = std::fabs(w);
+        const Vec3& p = rS.mTo[i];
+        off = detail::vec3_add(off, detail::vec3_scale(p, w));
+        m00 += a * p[0] * p[0];
+        m01 += a * p[0] * p[1];
+        m02 += a * p[0] * p[2];
+        m11 += a * p[1] * p[1];
+        m12 += a * p[1] * p[2];
+        m22 += a * p[2] * p[2];
+    }
+    Vec3 y{0.0, 0.0, 0.0};
+    if (!detail::MathUtils::SolveSymmetric3(m00, m01, m02, m11, m12, m22, off.data(), y.data()))
+        y = {0.0, 0.0, 0.0};
+    Vec3 shift{0.0, 0.0, 0.0};
+    double sum = 0.0;
+    for (std::size_t i = 0; i < rS.mWeight.size(); ++i) {
+        const double w = rS.mWeight[i] - std::fabs(rS.mWeight[i]) * detail::vec3_dot(y, rS.mTo[i]);
+        sum += w;
+        shift = detail::vec3_add(shift, detail::vec3_scale(rCage.mShift[i], w));
+    }
+    return sum != 0.0 ? detail::vec3_scale(shift, 1.0 / sum) : Vec3{0.0, 0.0, 0.0};
+}
+
+/// The shift of @p rX by Green coordinates; @p rNear the face it is on or near.
+Vec3 cage_green(const Cage& rCage, CageScratch& rS, const CageNear& rNear, bool OnFace,
+                bool& rInside) {
+    // Green's third identity for the coordinate functions, over flat faces: the
+    // single layer of a constant and the double layer of a linear density, both
+    // in the solid angle and the integrals of 1/r along the edges.
+    for (std::size_t e = 0; e < rCage.mEdges.size(); ++e) {
+        const auto [a, b] = rCage.mEdges[e];
+        const double l = detail::vec3_norm(detail::vec3_sub(rCage.mPoints[b], rCage.mPoints[a]));
+        const double r = rS.mR[a] + rS.mR[b];
+        // r - l cancels beside the edge: r^2 - l^2 is twice this.
+        const double dot = detail::vec3_dot(rS.mTo[a], rS.mTo[b]), rr = rS.mR[a] * rS.mR[b];
+        const Vec3 cross = detail::vec3_cross(rS.mTo[a], rS.mTo[b]);
+        const double excess = dot > 0.0 ? rr + dot : detail::vec3_dot(cross, cross) / (rr - dot);
+        rS.mLog[e] = excess > 1e-30 * r * r ? std::log((r + l) * (r + l) / (2.0 * excess)) : 0.0;
+    }
+    Vec3 shift{0.0, 0.0, 0.0};
+    double sum = 0.0;
+    for (std::size_t f = 0; f < rCage.mTris.size(); ++f) {
+        const CageTri& t = rCage.mTris[f];
+        const Vec3& n = rCage.mNormal[f];
+        const double height = detail::vec3_dot(rS.mTo[t[0]], n);
+        const bool flat = std::fabs(height) <= kCageOnFace * rCage.mSize;
+        double solid = 0.0;
+        if (!flat) {
+            const Vec3 &p0 = rS.mTo[t[0]], &p1 = rS.mTo[t[1]], &p2 = rS.mTo[t[2]];
+            const double r0 = rS.mR[t[0]], r1 = rS.mR[t[1]], r2 = rS.mR[t[2]];
+            solid =
+                2.0 * std::atan2(detail::triple_product(p0, p1, p2),
+                                 r0 * r1 * r2 + detail::vec3_dot(p0, p1) * r2 +
+                                     detail::vec3_dot(p1, p2) * r0 + detail::vec3_dot(p2, p0) * r1);
+        }
+        // `around` is the integral of the in-plane unit normal over r along the
+        // boundary; `layer` the integral of 1/r over the face.
+        Vec3 around{0.0, 0.0, 0.0};
+        double layer = -height * solid;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::size_t a = t[(k + 1) % 3], b = t[(k + 2) % 3];
+            const Vec3 out = detail::MathUtils::UnitByDivision(
+                detail::vec3_cross(detail::vec3_sub(rCage.mPoints[b], rCage.mPoints[a]), n));
+            const double log = rS.mLog[rCage.mFaceEdge[f][k]];
+            around = detail::vec3_add(around, detail::vec3_scale(out, log));
+            layer += detail::vec3_dot(rS.mTo[a], out) * log;
+        }
+        const Vec3 foot = detail::vec3_scale(n, height);  // the point's foot, seen from it
+        const double inv = 1.0 / detail::GeometryUtils::TriangleTwiceArea(
+                                     rCage.mPoints[t[0]], rCage.mPoints[t[1]], rCage.mPoints[t[2]]);
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::size_t a = t[(k + 1) % 3], b = t[(k + 2) % 3];
+            // The corner's hat function: its gradient, and its value at the foot.
+            const Vec3 grad = detail::vec3_scale(
+                detail::vec3_cross(n, detail::vec3_sub(rCage.mPoints[b], rCage.mPoints[a])), inv);
+            const double value = detail::vec3_dot(grad, detail::vec3_sub(foot, rS.mTo[a]));
+            const double w =
+                flat ? 0.0
+                     : (value * solid - height * detail::vec3_dot(grad, around)) / (4.0 * kCagePi);
+            sum += w;
+            shift = detail::vec3_add(shift, detail::vec3_scale(rCage.mShift[t[k]], w));
+        }
+        shift = detail::vec3_add(
+            shift, detail::vec3_scale(rCage.mNormalShift[f], layer / (4.0 * kCagePi)));
+    }
+    rInside = OnFace || sum > 0.5;
+    if (rInside && rNear.mFace >= 0) {
+        // On the cage the double layer jumps, and beside it the solid angle of
+        // the nearest face loses digits; what is missing sits at the point.
+        const CageTri& t = rCage.mTris[static_cast<std::size_t>(rNear.mFace)];
+        for (std::size_t k = 0; k < 3; ++k)
+            shift = detail::vec3_add(
+                shift, detail::vec3_scale(rCage.mShift[t[k]], (1.0 - sum) * rNear.mAt[k]));
+    }
+    return shift;
+}
+
+}  // namespace
+
+CageCoordinates cage_coordinates_from_name(const std::string& rName) {
+    if (rName == "mean_value")
+        return CageCoordinates::MeanValue;
+    if (rName == "green")
+        return CageCoordinates::Green;
+    cage_fail("unknown coordinates '" + rName + "' (mean_value or green)");
+}
+
+CageResult deform_cage(const Mesh& rMesh, const Mesh& rCage, const Mesh& rCageDeformed,
+                       const CageOptions& rOptions) {
+    if (rMesh.NumPoints() > 0 && rMesh.PointDim() != 3)
+        cage_fail("the mesh's points must have three coordinates");
+    if (rOptions.mCoordinates != CageCoordinates::MeanValue &&
+        rOptions.mCoordinates != CageCoordinates::Green)
+        cage_fail("unknown coordinates " + std::to_string(static_cast<int>(rOptions.mCoordinates)));
+    const Cage cage = cage_build(rCage, rCageDeformed);
+    const std::vector<Vec3> xyz = detail::deform_read_xyz(rMesh);
+    const std::size_t n = xyz.size(), nv = cage.mPoints.size();
+    // Vertices no triangle uses take no part, but may be anywhere.
+    std::vector<Vec3> moved(n);
+    std::vector<char> outside(n, 0);
+    constexpr std::size_t chunk = 64;
+    parallel_for((n + chunk - 1) / chunk,
+                 [&](std::size_t c) {
+                     CageScratch s;
+                     s.mTo.resize(nv);
+                     s.mR.resize(nv);
+                     s.mWeight.resize(nv);
+                     s.mEdge.resize(cage.mEdges.size());
+                     s.mLog.resize(cage.mEdges.size());
+                     for (std::size_t i = c * chunk; i < std::min(n, (c + 1) * chunk); ++i) {
+                         const Vec3& x = xyz[i];
+                         for (std::size_t v = 0; v < nv; ++v) {
+                             s.mTo[v] = detail::vec3_sub(cage.mPoints[v], x);
+                             s.mR[v] = detail::vec3_norm(s.mTo[v]);
+                         }
+                         const bool green = rOptions.mCoordinates == CageCoordinates::Green;
+                         const CageNear near =
+                             cage_near(cage, s, x, green ? kCageNearFace : kCageOnFace);
+                         const double tol = kCageOnFace * cage.mSize;
+                         const bool on_face = near.mFace >= 0 && near.mDistanceSq <= tol * tol;
+                         bool inside = true;
+                         Vec3 shift{0.0, 0.0, 0.0};
+                         if (green) {
+                             shift = cage_green(cage, s, near, on_face, inside);
+                         } else if (on_face) {
+                             const CageTri& t = cage.mTris[static_cast<std::size_t>(near.mFace)];
+                             for (std::size_t k = 0; k < 3; ++k)
+                                 shift = detail::vec3_add(
+                                     shift, detail::vec3_scale(cage.mShift[t[k]], near.mAt[k]));
+                         } else {
+                             shift = cage_mean_value(cage, s, inside);
+                         }
+                         outside[i] = inside ? 0 : 1;
+                         moved[i] = detail::vec3_add(x, shift);
+                     }
+                 },
+                 1);
+    const std::int64_t num_outside = std::count(outside.begin(), outside.end(), char{1});
+    if (rOptions.mCoordinates == CageCoordinates::Green && num_outside > 0)
+        cage_fail(
+            "Green coordinates are defined inside the cage, and " + std::to_string(num_outside) +
+            " points, the first of them " +
+            std::to_string(std::find(outside.begin(), outside.end(), char{1}) - outside.begin()) +
+            ", lie outside it; enlarge the cage or use mean_value");
+    auto out = detail::deform_finalize<CageResult>(rMesh, xyz, moved);
+    out.mNumOutside = num_outside;
+    return out;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/deform_cage.cpp =====
 // ===== begin src/cpp/src/operations/denoise_surface.cpp =====
 
 #include <algorithm>
@@ -349818,6 +353571,8 @@ namespace {
 constexpr const char* kPrmOp = "meshio++: parameterize";
 // Pieces larger than this are halved without trying to flatten them first.
 constexpr std::size_t kPrmMaxFlattenTriangles = 8192;
+// The same for the injective solver, which factors its systems.
+constexpr std::size_t kPrmMaxSlimTriangles = std::size_t{1} << 18;
 
 // One flattened chart: its triangles (global triangle indices), its points
 // (input point ids) and their plane coordinates.
@@ -349833,10 +353588,14 @@ struct PrmChart {
     double mY = 0.0;
 };
 
-// A piece of the surface while it is cut: triangle indices into the global list.
+// A piece of the surface while it is cut: triangle indices into the global
+// list, and once it has been worked on, the charts it made itself and the
+// pieces it was cut into, which come after them.
 struct PrmPiece {
     std::vector<std::size_t> mTris;
     std::int64_t mDepth = 0;
+    std::vector<PrmChart> mCharts;
+    std::vector<std::size_t> mChildren;
 };
 
 using PrmTri = std::array<std::int64_t, 3>;
@@ -349943,6 +353702,37 @@ double prm_chart_stretch(const std::vector<double>& rU, const std::vector<double
     return den > 0.0 ? std::sqrt(num / den) : 0.0;
 }
 
+// Wind a map like the surface, the majority orientation counter-clockwise, and
+// give it one texel density: its area in the plane is that on the surface.
+// Returns the triangles flipped against the majority.
+std::size_t prm_orient_and_scale(const std::vector<detail::PatchVec>& rPts,
+                                 const std::vector<detail::PatchTri>& rLocal,
+                                 std::vector<double>& rU, std::vector<double>& rV) {
+    std::size_t flips = 0;
+    double signed_sum = 0.0;
+    for (const detail::PatchTri& t : rLocal)
+        signed_sum += prm_signed_area2(rU, rV, t);
+    if (signed_sum < 0.0)
+        for (double& u : rU)
+            u = -u;
+    double area2 = 0.0, area3 = 0.0;
+    for (const detail::PatchTri& t : rLocal) {
+        const double a = prm_signed_area2(rU, rV, t);
+        if (a <= 0.0)
+            ++flips;
+        area2 += std::fabs(a);
+        area3 += prm_tri_area3(rPts, t);
+    }
+    if (area2 > 0.0 && area3 > 0.0) {
+        const double s = std::sqrt(area3 / area2);
+        for (std::size_t i = 0; i < rU.size(); ++i) {
+            rU[i] *= s;
+            rV[i] *= s;
+        }
+    }
+    return flips;
+}
+
 // The map of a piece made a chart: global points, the coordinates, and the
 // flipped triangles counted against the majority orientation.
 PrmChart prm_make_chart(const std::vector<std::size_t>& rPiece,
@@ -349955,29 +353745,7 @@ PrmChart prm_make_chart(const std::vector<std::size_t>& rPiece,
     chart.mPoints = rGlobal;
     chart.mU = rMap.mU;
     chart.mV = rMap.mV;
-    // Wind like the surface: the majority orientation counter-clockwise.
-    double signed_sum = 0.0;
-    for (const detail::PatchTri& t : rLocal)
-        signed_sum += prm_signed_area2(chart.mU, chart.mV, t);
-    if (signed_sum < 0.0)
-        for (double& u : chart.mU)
-            u = -u;
-    // One texel density everywhere: the area in the plane is the area on the surface.
-    double area2 = 0.0, area3 = 0.0;
-    for (const detail::PatchTri& t : rLocal) {
-        const double a = prm_signed_area2(chart.mU, chart.mV, t);
-        if (a <= 0.0)
-            ++chart.mFlips;
-        area2 += std::fabs(a);
-        area3 += prm_tri_area3(rPts, t);
-    }
-    if (area2 > 0.0 && area3 > 0.0) {
-        const double s = std::sqrt(area3 / area2);
-        for (std::size_t i = 0; i < chart.mU.size(); ++i) {
-            chart.mU[i] *= s;
-            chart.mV[i] *= s;
-        }
-    }
+    chart.mFlips = prm_orient_and_scale(rPts, rLocal, chart.mU, chart.mV);
     return chart;
 }
 
@@ -349988,6 +353756,120 @@ std::size_t prm_index(const PrmChart& rChart, std::int64_t P) {
     if (pts.size() <= 3)
         return static_cast<std::size_t>(std::find(pts.begin(), pts.end(), P) - pts.begin());
     return static_cast<std::size_t>(std::lower_bound(pts.begin(), pts.end(), P) - pts.begin());
+}
+
+// The injective map of a disc: the best start that flips nothing, then the
+// symmetric Dirichlet descent. `mOk` false when no start is free of flips.
+detail::DiscParam prm_slim(const std::vector<detail::PatchVec>& rPts,
+                           const std::vector<detail::PatchTri>& rLocal, std::int64_t Iterations) {
+    detail::DiscParam best;
+    double energy = std::numeric_limits<double>::infinity();
+    const auto offer = [&](const std::vector<double>& rU, const std::vector<double>& rV) {
+        if (rU.size() != rPts.size() || rV.size() != rPts.size() ||
+            detail::param_flips(rLocal, rU, rV) != 0)
+            return;
+        // Counter-clockwise and at the surface's scale, as a chart will be.
+        detail::DiscParam map;
+        map.mU = rU;
+        map.mV = rV;
+        prm_orient_and_scale(rPts, rLocal, map.mU, map.mV);
+        const double e = detail::slim_distortion(rPts, rLocal, map.mU, map.mV);
+        if (e < energy) {
+            energy = e;
+            map.mOk = true;
+            map.mDisc = true;
+            best = std::move(map);
+        }
+    };
+    if (rLocal.size() <= kPrmMaxFlattenTriangles) {
+        const detail::DiscParam conformal = detail::param_lscm(rPts, rLocal);
+        offer(conformal.mU, conformal.mV);
+        const detail::DiscParam circle = detail::param_mean_value(rPts, rLocal);
+        offer(circle.mU, circle.mV);
+    }
+    std::vector<double> u, v;
+    if (detail::slim_tutte(rPts, rLocal, u, v))
+        offer(u, v);
+    if (best.mOk)
+        detail::slim_minimise(rPts, rLocal, static_cast<std::size_t>(Iterations), best.mU, best.mV);
+    return best;
+}
+
+// Flatten one piece into `rPiece.mCharts`, or return the pieces it is cut into
+// (their triangles that belong to none become charts of their own).
+std::vector<PrmPiece> prm_work(const std::vector<detail::PatchVec>& rXyz,
+                               const std::vector<PrmTri>& rTris,
+                               const ParameterizeOptions& rOptions, PrmPiece& rPiece) {
+    std::vector<std::int64_t> global;
+    std::vector<detail::PatchVec> pts;
+    std::vector<detail::PatchTri> local;
+    prm_local(rXyz, rTris, rPiece.mTris, global, pts, local);
+    const bool slim = rOptions.mMethod == ParameterizeMethod::Slim;
+    const bool disc = detail::param_is_disc(local);
+    detail::DiscParam map;
+    const bool at_cap = rPiece.mDepth >= rOptions.mMaxDepth;
+    bool have_chart = false;
+    PrmChart best;
+    // A very large piece is halved before any solve: its conformal map is
+    // slow, and rarely stretches little enough to keep.
+    const bool too_big =
+        rPiece.mTris.size() > (slim ? kPrmMaxSlimTriangles : kPrmMaxFlattenTriangles) && !at_cap;
+    if (disc && !too_big) {
+        if (slim)
+            map = prm_slim(pts, local, rOptions.mSlimIterations);
+        if (!map.mOk && (!slim || at_cap))
+            map = detail::param_disc(pts, local);
+        if (map.mOk) {
+            // A map that folds nothing but stretches too much is halved
+            // again while the depth allows.
+            best = prm_make_chart(rPiece.mTris, global, pts, local, map);
+            have_chart = true;
+            if (at_cap || rPiece.mTris.size() < 2 ||
+                prm_chart_stretch(best.mU, best.mV, pts, local) <= rOptions.mMaxStretch) {
+                rPiece.mCharts.push_back(std::move(best));
+                return {};
+            }
+        }
+    }
+    // Split: a genus-0 piece that is not a disc along its cut graph,
+    // anything else in halves.
+    std::vector<std::int64_t> labels;
+    std::size_t parts = 0;
+    if (!disc)
+        labels = detail::patch_split_to_discs(pts, local, 1, parts);
+    if (parts < 2 && !at_cap)
+        labels = detail::patch_bisect(pts, local, 1, parts);
+    if (parts >= 2 && labels.size() == rPiece.mTris.size()) {
+        std::vector<PrmPiece> split(parts);
+        // A triangle the split left out (-1) becomes its own chart.
+        std::vector<std::size_t> loose;
+        for (std::size_t i = 0; i < labels.size(); ++i) {
+            if (labels[i] >= 0)
+                split[static_cast<std::size_t>(labels[i])].mTris.push_back(rPiece.mTris[i]);
+            else
+                loose.push_back(rPiece.mTris[i]);
+        }
+        prm_single_triangles(rXyz, rTris, loose, rPiece.mCharts);
+        split.erase(std::remove_if(split.begin(), split.end(),
+                                   [](const PrmPiece& rP) { return rP.mTris.empty(); }),
+                    split.end());
+        for (PrmPiece& child : split)
+            child.mDepth = rPiece.mDepth + 1;
+        return split;
+    }
+    // Nothing splits it further: keep the best map, or one chart per triangle.
+    if (have_chart) {
+        rPiece.mCharts.push_back(std::move(best));
+        return {};
+    }
+    bool usable = disc && map.mU.size() == pts.size() && map.mV.size() == pts.size();
+    for (std::size_t i = 0; usable && i < map.mU.size(); ++i)
+        usable = std::isfinite(map.mU[i]) && std::isfinite(map.mV[i]);
+    if (usable)
+        rPiece.mCharts.push_back(prm_make_chart(rPiece.mTris, global, pts, local, map));
+    else
+        prm_single_triangles(rXyz, rTris, rPiece.mTris, rPiece.mCharts);
+    return {};
 }
 
 // Turn a chart to its principal axes (the longer one along u) and move its
@@ -350031,7 +353913,116 @@ void prm_align(PrmChart& rChart) {
     rChart.mH = hi_v - lo_v;
 }
 
+// Shelves, tallest chart first: the bounding boxes in rows. Returns the side of
+// the square they need.
+double prm_shelves(std::vector<PrmChart>& rCharts, double Gap) {
+    for (PrmChart& chart : rCharts)
+        prm_align(chart);
+    std::vector<std::size_t> order(rCharts.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::stable_sort(order.begin(), order.end(),
+                     [&](std::size_t a, std::size_t b) { return rCharts[a].mH > rCharts[b].mH; });
+    double box_area = 0.0, widest = 0.0;
+    for (const PrmChart& chart : rCharts) {
+        box_area += (chart.mW + Gap) * (chart.mH + Gap);
+        widest = std::max(widest, chart.mW + Gap);
+    }
+    // Shelves of a given width; the side of the square the result needs. The
+    // width is chosen among a fixed ladder for the smallest square, so the
+    // atlas fills the square instead of growing tall.
+    auto shelve = [&](double RowWidth, bool Place) {
+        double x = 0.0, y = 0.0, shelf = 0.0, used_w = 0.0;
+        for (std::size_t i : order) {
+            PrmChart& chart = rCharts[i];
+            if (x > 0.0 && x + chart.mW > RowWidth) {
+                y += shelf + Gap;
+                x = 0.0;
+                shelf = 0.0;
+            }
+            if (Place) {
+                chart.mX = x;
+                chart.mY = y;
+            }
+            used_w = std::max(used_w, x + chart.mW);
+            x += chart.mW + Gap;
+            shelf = std::max(shelf, chart.mH);
+        }
+        return std::max(used_w, y + shelf);
+    };
+    const double base_width = std::max(widest, std::sqrt(box_area));
+    double best_width = base_width;
+    double side = shelve(base_width, false);
+    for (int k = -20; k <= 40; ++k) {
+        const double width = std::max(widest, base_width * (1.0 + 0.025 * k));
+        const double s = shelve(width, false);
+        if (s < side) {
+            side = s;
+            best_width = width;
+        }
+    }
+    return shelve(best_width, true);
+}
+
+// The charts nested by their outlines, each turned to its smallest box.
+double prm_skyline(const std::vector<PrmTri>& rTris, std::vector<PrmChart>& rCharts, double Gap) {
+    std::vector<detail::PackChart> pack(rCharts.size());
+    parallel_for(
+        rCharts.size(),
+        [&](std::size_t c) {
+            PrmChart& chart = rCharts[c];
+            pack[c].mpU = &chart.mU;
+            pack[c].mpV = &chart.mV;
+            // The outline: the edges one triangle uses.
+            std::vector<std::array<std::size_t, 2>> edges;
+            edges.reserve(3 * chart.mTris.size());
+            for (const std::size_t t : chart.mTris) {
+                std::array<std::size_t, 3> loc{};
+                for (std::size_t k = 0; k < 3; ++k)
+                    loc[k] = prm_index(chart, rTris[t][k]);
+                for (std::size_t k = 0; k < 3; ++k)
+                    edges.push_back(
+                        {std::min(loc[k], loc[(k + 1) % 3]), std::max(loc[k], loc[(k + 1) % 3])});
+            }
+            std::sort(edges.begin(), edges.end());
+            for (std::size_t i = 0; i < edges.size();) {
+                std::size_t j = i + 1;
+                while (j < edges.size() && edges[j] == edges[i])
+                    ++j;
+                if (j - i == 1)
+                    pack[c].mOutline.push_back(edges[i]);
+                i = j;
+            }
+        },
+        8);
+    std::vector<PrmChart> shelved = rCharts;
+    const double shelves = prm_shelves(shelved, Gap);
+    const double skyline = detail::chart_pack_skyline(pack, Gap);
+    if (skyline > 0.0 && skyline <= shelves)
+        return skyline;
+    // A few charts of the same size can sit better on shelves.
+    rCharts.swap(shelved);
+    return shelves;
+}
+
 }  // namespace
+
+ParameterizeMethod parameterize_method_from_name(const std::string& rName) {
+    if (rName == "lscm")
+        return ParameterizeMethod::Lscm;
+    if (rName == "slim")
+        return ParameterizeMethod::Slim;
+    throw std::invalid_argument(std::string(kPrmOp) + ": unknown method '" + rName +
+                                "' (lscm or slim)");
+}
+
+PackMethod pack_method_from_name(const std::string& rName) {
+    if (rName == "shelf")
+        return PackMethod::Shelf;
+    if (rName == "skyline")
+        return PackMethod::Skyline;
+    throw std::invalid_argument(std::string(kPrmOp) + ": unknown pack_method '" + rName +
+                                "' (shelf or skyline)");
+}
 
 ParameterizeResult parameterize(const Mesh& rMesh, const ParameterizeOptions& rOptions) {
     const std::string op = kPrmOp;
@@ -350041,6 +354032,9 @@ ParameterizeResult parameterize(const Mesh& rMesh, const ParameterizeOptions& rO
         throw std::invalid_argument(op + ": max_depth must be >= 0");
     if (!(rOptions.mMaxStretch >= 1.0))
         throw std::invalid_argument(op + ": max_stretch must be >= 1");
+
+    if (rOptions.mSlimIterations < 1)
+        throw std::invalid_argument(op + ": slim_iterations must be at least 1");
 
     // --- the surface: every triangle block; lines and vertices ride along ---
     const std::size_t np = rMesh.NumPoints();
@@ -350121,76 +354115,36 @@ ParameterizeResult parameterize(const Mesh& rMesh, const ParameterizeOptions& rO
         }
     }
 
-    // --- cut and flatten, depth first in a fixed order ---
-    std::vector<PrmChart> charts;
-    std::vector<std::int64_t> global;
-    std::vector<detail::PatchVec> pts;
-    std::vector<detail::PatchTri> local;
-    std::reverse(queue.begin(), queue.end());  // a stack: the first piece on top
-    while (!queue.empty()) {
-        PrmPiece piece = std::move(queue.back());
-        queue.pop_back();
-        prm_local(xyz, tris, piece.mTris, global, pts, local);
-        const bool disc = detail::param_is_disc(local);
-        detail::DiscParam map;
-        const bool at_cap = piece.mDepth >= rOptions.mMaxDepth;
-        bool have_chart = false;
-        PrmChart best;
-        // A very large piece is halved before any solve: its conformal map is
-        // slow, and rarely stretches little enough to keep.
-        const bool too_big = piece.mTris.size() > kPrmMaxFlattenTriangles && !at_cap;
-        if (disc && !too_big) {
-            map = detail::param_disc(pts, local);
-            if (map.mOk) {
-                // A map that folds nothing but stretches too much is halved
-                // again while the depth allows.
-                best = prm_make_chart(piece.mTris, global, pts, local, map);
-                have_chart = true;
-                if (at_cap || piece.mTris.size() < 2 ||
-                    prm_chart_stretch(best.mU, best.mV, pts, local) <= rOptions.mMaxStretch) {
-                    charts.push_back(std::move(best));
-                    continue;
-                }
+    // --- cut and flatten, one generation of pieces at a time ---
+    // The pieces of a generation are independent and fill slots of their own;
+    // the charts are then numbered as a depth-first walk meets them, whatever
+    // the order they were made in.
+    std::vector<PrmPiece>& pieces = queue;
+    const std::size_t num_roots = pieces.size();
+    for (std::size_t begin = 0; begin < pieces.size();) {
+        const std::size_t count = pieces.size() - begin;
+        std::vector<std::vector<PrmPiece>> split(count);
+        parallel_for(
+            count,
+            [&](std::size_t k) { split[k] = prm_work(xyz, tris, rOptions, pieces[begin + k]); }, 1);
+        const std::size_t end = pieces.size();
+        for (std::size_t k = 0; k < count; ++k)
+            for (PrmPiece& child : split[k]) {
+                pieces[begin + k].mChildren.push_back(pieces.size());
+                pieces.push_back(std::move(child));
             }
-        }
-        // Split: a genus-0 piece that is not a disc along its cut graph,
-        // anything else in halves.
-        std::vector<std::int64_t> labels;
-        std::size_t parts = 0;
-        if (!disc)
-            labels = detail::patch_split_to_discs(pts, local, 1, parts);
-        if (parts < 2 && !at_cap)
-            labels = detail::patch_bisect(pts, local, 1, parts);
-        if (parts >= 2 && labels.size() == piece.mTris.size()) {
-            std::vector<PrmPiece> split(parts);
-            for (std::size_t i = 0; i < labels.size(); ++i)
-                if (labels[i] >= 0)
-                    split[static_cast<std::size_t>(labels[i])].mTris.push_back(piece.mTris[i]);
-            // A triangle the split left out (-1) becomes its own chart.
-            std::vector<std::size_t> loose;
-            for (std::size_t i = 0; i < labels.size(); ++i)
-                if (labels[i] < 0)
-                    loose.push_back(piece.mTris[i]);
-            prm_single_triangles(xyz, tris, loose, charts);
-            for (std::size_t k = parts; k-- > 0;)
-                if (!split[k].mTris.empty()) {
-                    split[k].mDepth = piece.mDepth + 1;
-                    queue.push_back(std::move(split[k]));
-                }
-            continue;
-        }
-        // Nothing splits it further: keep the best map, or one chart per triangle.
-        if (have_chart) {
-            charts.push_back(std::move(best));
-            continue;
-        }
-        bool usable = disc && map.mU.size() == pts.size() && map.mV.size() == pts.size();
-        for (std::size_t i = 0; usable && i < map.mU.size(); ++i)
-            usable = std::isfinite(map.mU[i]) && std::isfinite(map.mV[i]);
-        if (usable)
-            charts.push_back(prm_make_chart(piece.mTris, global, pts, local, map));
-        else
-            prm_single_triangles(xyz, tris, piece.mTris, charts);
+        begin = end;
+    }
+    std::vector<PrmChart> charts;
+    std::vector<std::size_t> walk;
+    for (std::size_t r = num_roots; r-- > 0;)
+        walk.push_back(r);
+    while (!walk.empty()) {
+        PrmPiece& piece = pieces[walk.back()];
+        walk.pop_back();
+        for (PrmChart& chart : piece.mCharts)
+            charts.push_back(std::move(chart));
+        walk.insert(walk.end(), piece.mChildren.rbegin(), piece.mChildren.rend());
     }
 
     ParameterizeResult result;
@@ -350198,77 +354152,41 @@ ParameterizeResult parameterize(const Mesh& rMesh, const ParameterizeOptions& rO
 
     // --- stretch, at each chart's own (area-preserving) scale ---
     {
-        double num = 0.0, den = 0.0;
+        double num = 0.0, den = 0.0, dirichlet = 0.0;
         for (const PrmChart& chart : charts) {
             for (std::size_t t : chart.mTris) {
                 std::array<std::size_t, 3> loc{};
                 for (std::size_t k = 0; k < 3; ++k)
                     loc[k] = prm_index(chart, tris[t][k]);
                 double a3 = 0.0;
-                num += prm_stretch_sq_area(
+                const double stretch = prm_stretch_sq_area(
                     xyz[static_cast<std::size_t>(tris[t][0])],
                     xyz[static_cast<std::size_t>(tris[t][1])],
                     xyz[static_cast<std::size_t>(tris[t][2])], chart.mU[loc[0]], chart.mU[loc[1]],
                     chart.mU[loc[2]], chart.mV[loc[0]], chart.mV[loc[1]], chart.mV[loc[2]], a3);
+                num += stretch;
                 den += a3;
+                // The squared stretch is half the sum of s^-2, and the sum of s^2
+                // is that of s^-2 times the determinant squared.
+                const double a2 = prm_signed_area2(chart.mU, chart.mV, loc);
+                if (a2 > 0.0 && a3 > 0.0)
+                    dirichlet += 0.5 * stretch * (1.0 + (a2 / a3) * (a2 / a3));
             }
             result.mNumFlipped += static_cast<std::int64_t>(chart.mFlips);
         }
         result.mStretch = den > 0.0 ? std::sqrt(num / den) : 0.0;
+        result.mDistortion = den > 0.0 ? dirichlet / den : 0.0;
     }
 
-    // --- pack: shelves, tallest first ---
+    // --- pack into a square ---
     double total_area3 = 0.0;
     for (const PrmTri& t : tris)
         total_area3 +=
             prm_tri_area3(xyz, {static_cast<std::size_t>(t[0]), static_cast<std::size_t>(t[1]),
                                 static_cast<std::size_t>(t[2])});
     const double gap = rOptions.mPadding * std::sqrt(total_area3);
-    for (PrmChart& chart : charts)
-        prm_align(chart);
-    std::vector<std::size_t> order(charts.size());
-    std::iota(order.begin(), order.end(), std::size_t{0});
-    std::stable_sort(order.begin(), order.end(),
-                     [&](std::size_t a, std::size_t b) { return charts[a].mH > charts[b].mH; });
-    double box_area = 0.0, widest = 0.0;
-    for (const PrmChart& chart : charts) {
-        box_area += (chart.mW + gap) * (chart.mH + gap);
-        widest = std::max(widest, chart.mW + gap);
-    }
-    // Shelves of a given width; the side of the square the result needs. The
-    // width is chosen among a fixed ladder for the smallest square, so the
-    // atlas fills the square instead of growing tall.
-    auto shelve = [&](double RowWidth, bool Place) {
-        double x = 0.0, y = 0.0, shelf = 0.0, used_w = 0.0;
-        for (std::size_t i : order) {
-            PrmChart& chart = charts[i];
-            if (x > 0.0 && x + chart.mW > RowWidth) {
-                y += shelf + gap;
-                x = 0.0;
-                shelf = 0.0;
-            }
-            if (Place) {
-                chart.mX = x;
-                chart.mY = y;
-            }
-            used_w = std::max(used_w, x + chart.mW);
-            x += chart.mW + gap;
-            shelf = std::max(shelf, chart.mH);
-        }
-        return std::max(used_w, y + shelf);
-    };
-    const double base_width = std::max(widest, std::sqrt(box_area));
-    double best_width = base_width;
-    double side = shelve(base_width, false);
-    for (int k = -20; k <= 40; ++k) {
-        const double width = std::max(widest, base_width * (1.0 + 0.025 * k));
-        const double s = shelve(width, false);
-        if (s < side) {
-            side = s;
-            best_width = width;
-        }
-    }
-    side = shelve(best_width, true);
+    const double side = rOptions.mPackMethod == PackMethod::Skyline ? prm_skyline(tris, charts, gap)
+                                                                    : prm_shelves(charts, gap);
     const double scale = side > 0.0 ? 1.0 / side : 1.0;
     {
         double covered = 0.0;
@@ -363642,11 +367560,22 @@ void rcs_dilate(std::vector<std::int64_t>& rIds, const std::array<std::int64_t, 
     rIds = std::move(out);
 }
 
-/// Union-find root with path halving.
-}  // namespace
+/// The points with a normal, and what every method asks of them.
+struct RcsSamples {
+    detail::PointKnn mKnn;             ///< over the samples' points
+    std::vector<Vec3> mNormals;        ///< unit
+    std::vector<std::int64_t> mPoint;  ///< per sample its point of the input
+    detail::BoundingBox3 mBox;
+    double mSpacing;
+};
 
-ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
-                                             const ReconstructSurfaceOptions& rOptions) {
+/// A surface being made: its points and triangles.
+struct RcsSurface {
+    std::vector<Vec3> mPoints;
+    std::vector<std::array<std::int64_t, 3>> mTriangles;
+};
+
+void rcs_check(const ReconstructSurfaceOptions& rOptions) {
     if (rOptions.mK < 1)
         rcs_fail("k must be at least 1, not " + std::to_string(rOptions.mK));
     if (!std::isfinite(rOptions.mCellSize) || rOptions.mCellSize < 0.0)
@@ -363659,12 +367588,28 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
         rcs_fail("max_distance must be a non-negative number");
     if (rOptions.mMaxCells < 1)
         rcs_fail("max_cells must be positive");
+    if (rOptions.mMethod != ReconstructMethod::TangentPlane &&
+        (rOptions.mCellSize > 0.0 || rOptions.mResolution > 0))
+        rcs_fail("cell_size and resolution belong to the tangent_plane method");
+    if (rOptions.mMethod == ReconstructMethod::ScreenedPoisson) {
+        if (rOptions.mDepth < 4 || rOptions.mDepth > 20)
+            rcs_fail("depth must be 4 to 20, not " + std::to_string(rOptions.mDepth));
+        if (!std::isfinite(rOptions.mPointWeight) || rOptions.mPointWeight < 0.0)
+            rcs_fail("point_weight must be a non-negative number");
+        if (!std::isfinite(rOptions.mSamplesPerNode) || !(rOptions.mSamplesPerNode > 0.0))
+            rcs_fail("samples_per_node must be a positive number");
+    }
+    for (const double r : rOptions.mRadii)
+        if (!std::isfinite(r) || !(r > 0.0))
+            rcs_fail("the radii must be positive numbers");
+}
 
+RcsSamples rcs_samples(const Mesh& rMesh, const ReconstructSurfaceOptions& rOptions,
+                       ReconstructSurfaceResult& rResult) {
     const std::size_t n = rMesh.NumPoints();
     if (n > 0 && rMesh.PointDim() != 3)
         rcs_fail("the points must have three coordinates");
 
-    ReconstructSurfaceResult result;
     // The normals: the named array, or estimated.
     PointNormalsResult estimated;
     const NDArray* p_normals = nullptr;
@@ -363697,7 +367642,7 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
         po.mK = rOptions.mNormalsK;
         estimated = estimate_normals(rMesh, po);
         p_normals = &estimated.mMesh.PointData(kNormalsName);
-        result.mEstimatedNormals = true;
+        rResult.mEstimatedNormals = true;
     }
     if (!detail::is_float_dtype(p_normals->Dtype()) || p_normals->Size() != n * 3)
         rcs_fail("'" + rOptions.mNormalsName + "' must be a float (n, 3) array");
@@ -363705,6 +367650,7 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
     // The samples: points with a finite, non-zero normal.
     std::vector<Vec3> pts;
     std::vector<Vec3> nrm;
+    std::vector<std::int64_t> ids;
     pts.reserve(n);
     nrm.reserve(n);
     {
@@ -363721,16 +367667,16 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
             if (!std::isfinite(len) || !(len > 0.0))
                 continue;
             pts.push_back(p);
+            ids.push_back(static_cast<std::int64_t>(i));
             nrm.push_back({v[0] / len, v[1] / len, v[2] / len});
         }
     }
     const std::size_t m = pts.size();
-    result.mNumSamples = static_cast<std::int64_t>(m);
+    rResult.mNumSamples = static_cast<std::int64_t>(m);
     if (m < 3)
         rcs_fail("needs at least three samples with a normal, not " + std::to_string(m));
 
     const detail::BoundingBox3 box = detail::BoundingBoxUtils::FromPoints(pts);
-    const Vec3& lo = box.mMin;
     const Vec3 ext = detail::BoundingBoxUtils::Extent(box);
     const double extent = detail::BoundingBoxUtils::MaxExtent(box);
     if (!(extent > 0.0))
@@ -363744,7 +367690,7 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
         bucket = area > 0.0 ? std::sqrt(4.0 * area / static_cast<double>(m)) : extent;
         bucket = std::max(bucket, extent * 1e-9);
     }
-    const detail::PointKnn knn(pts, bucket);
+    detail::PointKnn knn(pts, bucket);
 
     // The spacing: the median distance from a sample to its fourth-nearest
     // other sample (the farthest found, in a smaller cloud). On a regular
@@ -363769,15 +367715,28 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
                  nn.end());
         if (nn.empty())
             rcs_fail("the samples all coincide");
-        result.mSpacing = detail::MathUtils::MedianUpper(nn);
+        rResult.mSpacing = detail::MathUtils::MedianUpper(nn);
     }
+    return {std::move(knn), std::move(nrm), std::move(ids), box, rResult.mSpacing};
+}
+
+/// `ReconstructMethod::TangentPlane`.
+RcsSurface rcs_tangent_plane(const RcsSamples& rSamples, const ReconstructSurfaceOptions& rOptions,
+                             ReconstructSurfaceResult& rResult) {
+    const detail::PointKnn& knn = rSamples.mKnn;
+    const std::vector<Vec3>& pts = knn.Points();
+    const std::vector<Vec3>& nrm = rSamples.mNormals;
+    const std::size_t m = pts.size();
+    const Vec3& lo = rSamples.mBox.mMin;
+    const Vec3 ext = detail::BoundingBoxUtils::Extent(rSamples.mBox);
+    const double extent = detail::BoundingBoxUtils::MaxExtent(rSamples.mBox);
     const double h = rOptions.mCellSize > 0.0   ? rOptions.mCellSize
                      : rOptions.mResolution > 0 ? extent / static_cast<double>(rOptions.mResolution)
-                                                : result.mSpacing;
-    const double sigma = std::max(result.mSpacing, h);
+                                                : rResult.mSpacing;
+    const double sigma = std::max(rResult.mSpacing, h);
     const double max_dist = rOptions.mMaxDistance > 0.0 ? rOptions.mMaxDistance : 2.0 * sigma;
-    result.mCellSize = h;
-    result.mMaxDistance = max_dist;
+    rResult.mCellSize = h;
+    rResult.mMaxDistance = max_dist;
 
     // The lattice: the samples' box grown by the band's reach and one cell.
     const auto reach = static_cast<std::int64_t>(std::ceil(sigma / h)) + 1;
@@ -363824,7 +367783,7 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
     for (int axis = 0; axis < 3; ++axis)
         rcs_dilate(nodes, ndims, axis, 0, 1);
     const std::size_t nn = nodes.size();
-    result.mNumLatticePoints = static_cast<std::int64_t>(nn);
+    rResult.mNumLatticePoints = static_cast<std::int64_t>(nn);
     const auto node_pos = [&](std::int64_t V) {
         const std::int64_t i = V % ndims[0], j = (V / ndims[0]) % ndims[1],
                            k = V / (ndims[0] * ndims[1]);
@@ -363870,7 +367829,7 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
         value[v] = std::abs(f) >= nudge ? f : (f < 0.0 ? -nudge : nudge);
         defined[v] = 1;
     });
-    result.mNumUndefined =
+    rResult.mNumUndefined =
         static_cast<std::int64_t>(std::count(defined.begin(), defined.end(), char{0}));
 
     // The cells the surface crosses: every corner defined and not all on one
@@ -363914,7 +367873,6 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
                 used.push_back(id);
             }
     }
-    Mesh out;
     std::vector<Vec3> tri_pts;
     std::vector<std::array<std::int64_t, 3>> tris;
     if (num_active > 0) {
@@ -364005,41 +367963,176 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
         }
     }
 
-    // Points no triangle uses (a welded-away sliver's) are dropped.
-    std::vector<std::int64_t> keep(tri_pts.size(), -1);
-    std::vector<Vec3> final_pts;
-    for (auto& t : tris)
+    return {std::move(tri_pts), std::move(tris)};
+}
+
+/// Drops the points no triangle uses; the others are numbered as the triangles
+/// meet them.
+void rcs_compact(RcsSurface& rSurface) {
+    std::vector<std::int64_t> keep(rSurface.mPoints.size(), -1);
+    std::vector<Vec3> used;
+    for (auto& t : rSurface.mTriangles)
         for (std::int64_t& id : t) {
             auto& r = keep[static_cast<std::size_t>(id)];
             if (r < 0) {
-                r = static_cast<std::int64_t>(final_pts.size());
-                final_pts.push_back(tri_pts[static_cast<std::size_t>(id)]);
+                r = static_cast<std::int64_t>(used.size());
+                used.push_back(rSurface.mPoints[static_cast<std::size_t>(id)]);
             }
             id = r;
         }
-    NDArray op(DType::Float64, {final_pts.size(), std::size_t{3}});
-    double* pop = op.As<double>();
-    for (std::size_t i = 0; i < final_pts.size(); ++i)
-        std::copy(final_pts[i].begin(), final_pts[i].end(), pop + i * 3);
-    out.AssignPoints(std::move(op));
-    NDArray oc(DType::Int64, {tris.size(), std::size_t{3}});
-    std::int64_t* poc = oc.As<std::int64_t>();
-    for (std::size_t t = 0; t < tris.size(); ++t)
-        std::copy(tris[t].begin(), tris[t].end(), poc + t * 3);
-    out.AddCellBlock("triangle", std::move(oc));
+    rSurface.mPoints = std::move(used);
+}
+
+/// The squared distance from each point to its @p K -th nearest sample.
+std::vector<double> rcs_kth(const detail::PointKnn& rKnn, const std::vector<Vec3>& rPoints,
+                            std::size_t K) {
+    std::vector<double> out(rPoints.size());
+    parallel_for(rPoints.size(), [&](std::size_t i) {
+        std::vector<std::pair<double, std::int64_t>> near(K);
+        const std::size_t got = rKnn.KNearest(rPoints[i], K, near.data());
+        out[i] = near[got - 1].first;
+    });
+    return out;
+}
+
+/// `ReconstructMethod::ScreenedPoisson`.
+RcsSurface rcs_poisson(const RcsSamples& rSamples, const ReconstructSurfaceOptions& rOptions,
+                       ReconstructSurfaceResult& rResult) {
+    constexpr double pi = 3.14159265358979323846;
+    const detail::PointKnn& knn = rSamples.mKnn;
+    const std::size_t m = knn.Points().size();
+    // The patch a sample stands for: a k-th of the disc its k nearest others
+    // lie in.
+    const auto k = static_cast<std::size_t>(
+        std::min<std::int64_t>(rOptions.mK, static_cast<std::int64_t>(m) - 1));
+    std::vector<double> area = rcs_kth(knn, knn.Points(), k + 1);
+    for (double& a : area)
+        a *= pi / static_cast<double>(k);
+
+    detail::ScreenedPoissonOptions po;
+    po.mDepth = static_cast<std::int32_t>(rOptions.mDepth);
+    po.mPointWeight = rOptions.mPointWeight;
+    po.mSamplesPerNode = rOptions.mSamplesPerNode;
+    po.mMaxLeaves = rOptions.mMaxCells;
+    detail::ScreenedPoissonResult made = detail::screened_poisson(knn, rSamples.mNormals, area, po);
+    rResult.mDepth = made.mDepth;
+    rResult.mNumLeaves = made.mNumLeaves;
+    rResult.mIsoValue = made.mIsoValue;
+    rResult.mCellSize = made.mCellSize;
+    rResult.mMaxDistance = rOptions.mMaxDistance;
+    rResult.mNumLatticePoints = made.mNumCorners;
+    RcsSurface out{std::move(made.mPoints), std::move(made.mTriangles)};
+    if (rOptions.mMaxDistance > 0.0) {
+        const std::vector<double> d2 = rcs_kth(knn, out.mPoints, 1);
+        const double limit = rOptions.mMaxDistance * rOptions.mMaxDistance;
+        const auto far = [&](const std::array<std::int64_t, 3>& rT) {
+            return std::any_of(rT.begin(), rT.end(), [&](std::int64_t V) {
+                return d2[static_cast<std::size_t>(V)] > limit;
+            });
+        };
+        out.mTriangles.erase(std::remove_if(out.mTriangles.begin(), out.mTriangles.end(), far),
+                             out.mTriangles.end());
+    }
+    return out;
+}
+
+/// `ReconstructMethod::BallPivoting`: the triangles, between points of the
+/// input.
+std::vector<std::array<std::int64_t, 3>> rcs_balls(const RcsSamples& rSamples,
+                                                   const ReconstructSurfaceOptions& rOptions,
+                                                   ReconstructSurfaceResult& rResult) {
+    std::vector<double> radii = rOptions.mRadii;
+    if (radii.empty())
+        radii = {1.5 * rSamples.mSpacing, 3.0 * rSamples.mSpacing, 6.0 * rSamples.mSpacing};
+    std::sort(radii.begin(), radii.end());
+    radii.erase(std::unique(radii.begin(), radii.end()), radii.end());
+    std::vector<std::array<std::int64_t, 3>> out =
+        detail::ball_pivoting(rSamples.mKnn, rSamples.mNormals, radii);
+    for (auto& t : out)
+        for (std::int64_t& v : t)
+            v = rSamples.mPoint[static_cast<std::size_t>(v)];
+    rResult.mRadii = std::move(radii);
+    return out;
+}
+
+/// Counts the edge-connected pieces, the triangles and the points unused.
+void rcs_count(const std::vector<std::array<std::int64_t, 3>>& rTriangles, std::size_t NumPoints,
+               ReconstructSurfaceResult& rResult) {
+    detail::UnionFind<std::int64_t> sets(NumPoints);
+    std::vector<char> used(NumPoints, 0);
+    for (const auto& t : rTriangles)
+        for (std::size_t e = 0; e < 3; ++e) {
+            used[static_cast<std::size_t>(t[e])] = 1;
+            sets.Unite(t[0], t[e]);
+        }
+    for (std::size_t i = 0; i < NumPoints; ++i) {
+        if (used[i] == 0)
+            ++rResult.mNumUnused;
+        else if (sets.Find(static_cast<std::int64_t>(i)) == static_cast<std::int64_t>(i))
+            ++rResult.mNumComponents;
+    }
+    rResult.mNumTriangles = static_cast<std::int64_t>(rTriangles.size());
+}
+
+}  // namespace
+
+ReconstructMethod reconstruct_method_from_name(const std::string& rName) {
+    if (rName == "tangent_plane")
+        return ReconstructMethod::TangentPlane;
+    if (rName == "screened_poisson")
+        return ReconstructMethod::ScreenedPoisson;
+    if (rName == "ball_pivoting")
+        return ReconstructMethod::BallPivoting;
+    rcs_fail("unknown method '" + rName +
+             "' (expected tangent_plane, screened_poisson or ball_pivoting)");
+}
+
+ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
+                                             const ReconstructSurfaceOptions& rOptions) {
+    rcs_check(rOptions);
+    ReconstructSurfaceResult result;
+    const RcsSamples samples = rcs_samples(rMesh, rOptions, result);
+    RcsSurface surface;
+    if (rOptions.mMethod == ReconstructMethod::BallPivoting)
+        surface.mTriangles = rcs_balls(samples, rOptions, result);
+    else
+        surface = rOptions.mMethod == ReconstructMethod::ScreenedPoisson
+                      ? rcs_poisson(samples, rOptions, result)
+                      : rcs_tangent_plane(samples, rOptions, result);
+
+    Mesh out;
+    if (rOptions.mMethod == ReconstructMethod::BallPivoting) {
+        out.AssignPoints(detail::data_owned_copy(rMesh.Points()));
+        for (const std::string& name : rMesh.PointDataNames())
+            out.AddPointData(name, detail::data_owned_copy(rMesh.PointData(name)));
+    } else {
+        // Points no triangle uses (a welded-away sliver's) are dropped.
+        rcs_compact(surface);
+        NDArray points(DType::Float64, {surface.mPoints.size(), std::size_t{3}});
+        double* p = points.As<double>();
+        for (std::size_t i = 0; i < surface.mPoints.size(); ++i)
+            std::copy(surface.mPoints[i].begin(), surface.mPoints[i].end(), p + i * 3);
+        out.AssignPoints(std::move(points));
+    }
+    if (rOptions.mMethod == ReconstructMethod::ScreenedPoisson) {
+        const auto k = static_cast<std::size_t>(std::min(rOptions.mK, result.mNumSamples));
+        const std::vector<double> d2 = rcs_kth(samples.mKnn, surface.mPoints, k);
+        NDArray density(DType::Float64, {d2.size()});
+        double* p = density.As<double>();
+        constexpr double pi = 3.14159265358979323846;
+        for (std::size_t i = 0; i < d2.size(); ++i)
+            p[i] = static_cast<double>(k) / (pi * std::max(d2[i], 1e-300));
+        out.AddPointData("reconstruct:density", std::move(density));
+    }
+    NDArray conn(DType::Int64, {surface.mTriangles.size(), std::size_t{3}});
+    std::int64_t* c = conn.As<std::int64_t>();
+    for (std::size_t t = 0; t < surface.mTriangles.size(); ++t)
+        std::copy(surface.mTriangles[t].begin(), surface.mTriangles[t].end(), c + t * 3);
+    out.AddCellBlock("triangle", std::move(conn));
     const double unit = detail::mesh_length_unit(rMesh);
     if (unit > 0.0)
         detail::set_mesh_length_unit(out, unit);
-
-    // Edge-connected pieces.
-    detail::UnionFind<std::int64_t> sets(final_pts.size());
-    for (const auto& t : tris)
-        for (std::size_t e = 1; e < 3; ++e)
-            sets.Unite(t[0], t[e]);
-    for (std::size_t i = 0; i < final_pts.size(); ++i)
-        if (sets.Find(static_cast<std::int64_t>(i)) == static_cast<std::int64_t>(i))
-            ++result.mNumComponents;
-    result.mNumTriangles = static_cast<std::int64_t>(tris.size());
+    rcs_count(surface.mTriangles, out.NumPoints(), result);
     result.mMesh = std::move(out);
     return result;
 }

@@ -188,6 +188,12 @@ struct CsrLdlt {
     /// @p MaxLNonzeros or a non-positive pivot is encountered.
     bool Factor(const SparseCsr& rA, std::size_t MaxLNonzeros = 4000000);
 
+    /// `Factor` a matrix with the pattern of the last one factored, keeping its
+    /// ordering (the values of a reweighted system change, its graph does not).
+    /// The result is that of `Factor`. Falls back to `Factor` when the size
+    /// differs or nothing was factored.
+    bool Refactor(const SparseCsr& rA, std::size_t MaxLNonzeros = 4000000);
+
     /// Solve `A x = b` using the cached factorisation and caller scratch @p rWork.
     void Solve(const double* pB, double* pX, std::vector<double>& rWork) const;
 
@@ -196,6 +202,10 @@ struct CsrLdlt {
 
     /// Solve `NumRhs` systems independently (parallel across RHS columns).
     void SolveBlock(std::size_t NumRhs, const double* const* ppB, double* const* ppX) const;
+
+private:
+    /// Factor with the ordering in `mPerm` and `mInvPerm`.
+    bool FactorOrdered(const SparseCsr& rA, std::size_t MaxLNonzeros);
 };
 
 /**
