@@ -162973,7 +162973,7 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
         bool stepped = false;
         const Bar bar(fx + 1e-9);
         double alpha = 0.2 * shortest;
-        for (int k = 0; k < 14; ++k, alpha *= 0.5) {
+        for (int k = 0; k < 14; ++k) {
             const Vec3 y{x[0] + alpha * g[0] / gn, x[1] + alpha * g[1] / gn,
                          x[2] + alpha * g[2] / gn};
             const double fy = f_at(y, bar, trial.data());
@@ -162984,6 +162984,7 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
                 stepped = true;
                 break;
             }
+            alpha *= 0.5;
         }
         if (!stepped)
             break;
