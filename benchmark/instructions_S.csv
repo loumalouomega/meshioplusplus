@@ -170,6 +170,7 @@ intrinsic_delaunay,10368,10131950
 geodesic,10368,27823769
 streamlines,10368,97447567
 parameterize,10368,118628855
+parameterize_slim,10368,1019668007
 bake_texture,10368,55887165
 hull,10368,2097482
 delaunay_2d,10368,1275878
@@ -181,6 +182,8 @@ registration,10368,327211505
 register_landmarks,10368,318841
 point_normals,10368,35899567
 reconstruct_surface,10368,105647121
+reconstruct_poisson,10368,190615706
+reconstruct_pivot,10368,75654178
 offset_surface,10368,15746881
 thicken,10368,18882573
 remove_islands,10368,8671167
@@ -195,6 +198,10 @@ clean_quads,10368,28048067
 pillow_hex,10368,149502397
 boundary_layer_curved,10368,1214871754
 check_tetrahedra,10368,22424517
+deform_arap,10368,55992323
+deform_arap_volume,10368,730742042
+deform_cage,10368,354799565
+deform_cage_green,10368,393726189
 morph,10368,64976109
 check_conformity,10368,140666985
 diagnose,10368,111188974
