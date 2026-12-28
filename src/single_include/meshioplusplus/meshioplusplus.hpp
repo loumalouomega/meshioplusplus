@@ -231664,8 +231664,12 @@ public:
     virtual bool AtEnd() = 0;
     virtual std::size_t Mark() const = 0;
     virtual void Reset(std::size_t Pos) = 0;
-    // Skip one value of a parameter record (a double).
-    virtual void SkipValue() = 0;
+    // Skip N values of a parameter record (doubles).
+    virtual void SkipValues(std::int64_t N) = 0;
+    // Whether the next N integer values are all non-negative.
+    virtual bool NonnegativeInts(std::int64_t N) = 0;
+    // Skip N integer values.
+    virtual void SkipInts(std::int64_t N) = 0;
     // Whether the next value reads as an integer (text: no '.', 'e').
     virtual bool NextIsInteger() = 0;
     // Whether the next value is a type-name string (text: a length, then a letter).
@@ -231729,7 +231733,20 @@ public:
     }
     std::size_t Mark() const override { return mPos; }
     void Reset(std::size_t Pos) override { mPos = Pos; }
-    void SkipValue() override { Token(); }
+    void SkipValues(std::int64_t N) override {
+        for (std::int64_t k = 0; k < N; ++k)
+            Token();
+    }
+    bool NonnegativeInts(std::int64_t N) override {
+        for (std::int64_t k = 0; k < N; ++k)
+            if (!NextIsInteger() || Int() < 0)
+                return false;
+        return true;
+    }
+    void SkipInts(std::int64_t N) override {
+        for (std::int64_t k = 0; k < N; ++k)
+            Int();
+    }
     bool NextIsInteger() override {
         const std::size_t keep = mPos;
         if (AtEnd())
@@ -231824,9 +231841,37 @@ public:
     bool AtEnd() override { return mPos >= mBytes.size(); }
     std::size_t Mark() const override { return mPos; }
     void Reset(std::size_t Pos) override { mPos = Pos; }
-    void SkipValue() override {
-        Need(8);
-        mPos += 8;
+    void SkipValues(std::int64_t N) override {
+        if (N <= 0)
+            return;
+        if (static_cast<std::uint64_t>(N) > (mBytes.size() - mPos) / 8)
+            throw ReadError("mphbin: unexpected end of file");
+        mPos += static_cast<std::size_t>(N) * 8;
+    }
+    bool NonnegativeInts(std::int64_t N) override {
+        if (N <= 0)
+            return true;
+        if (static_cast<std::uint64_t>(N) > (mBytes.size() - mPos) / 4)
+            return false;
+        const unsigned char* p = reinterpret_cast<const unsigned char*>(mBytes.data() + mPos);
+        const std::size_t count = static_cast<std::size_t>(N);
+        mPos += count * 4;
+        for (std::size_t k = 0; k < count; ++k) {
+            const unsigned char* q = p + k * 4;
+            const std::uint32_t u =
+                static_cast<std::uint32_t>(q[0]) | (static_cast<std::uint32_t>(q[1]) << 8) |
+                (static_cast<std::uint32_t>(q[2]) << 16) | (static_cast<std::uint32_t>(q[3]) << 24);
+            if (static_cast<std::int32_t>(u) < 0)
+                return false;
+        }
+        return true;
+    }
+    void SkipInts(std::int64_t N) override {
+        if (N <= 0)
+            return;
+        if (static_cast<std::uint64_t>(N) > (mBytes.size() - mPos) / 4)
+            throw ReadError("mphbin: unexpected end of file");
+        mPos += static_cast<std::size_t>(N) * 4;
     }
     bool NextIsInteger() override { return mPos + 4 <= mBytes.size(); }
     bool NextIsName() override {
@@ -231886,20 +231931,12 @@ bool comsol_tail_fits(ComsolSource& rIn, std::int64_t Ne, bool Last) {
     bool ok = false;
     try {
         const std::int64_t ngeom = rIn.NextIsInteger() ? rIn.Int() : -1;
-        if (ngeom == Ne || ngeom == 0) {
-            ok = true;
-            for (std::int64_t k = 0; k < ngeom && ok; ++k)
-                ok = rIn.NextIsInteger() && rIn.Int() >= 0;
-            if (ok && rIn.NextIsInteger()) {
-                const std::int64_t nud = rIn.Int();
-                // Two integers per pair, each at least a byte of the input.
-                ok = nud >= 0 && static_cast<std::uint64_t>(nud) <= rIn.Size() / 2;
-                for (std::int64_t k = 0; ok && k < 2 * nud; ++k)
-                    ok = rIn.NextIsInteger() && (rIn.Int(), true);
-                if (ok)
-                    ok = Last ? comsol_object_or_end(rIn) : rIn.NextIsName();
-            } else {
-                ok = false;
+        if ((ngeom == Ne || ngeom == 0) && rIn.NonnegativeInts(ngeom) && rIn.NextIsInteger()) {
+            const std::int64_t nud = rIn.Int();
+            // Two integers per pair, each at least a byte of the input.
+            if (nud >= 0 && static_cast<std::uint64_t>(nud) <= rIn.Size() / 2) {
+                rIn.SkipInts(2 * nud);
+                ok = Last ? comsol_object_or_end(rIn) : rIn.NextIsName();
             }
         }
     } catch (const ReadError&) {
@@ -231967,8 +232004,7 @@ ComsolMesh comsol_read_mesh(ComsolSource& rIn, const char* pFormat) {
             for (int k = 1; k <= 3 && !found; ++k) {
                 rIn.Reset(start);
                 try {
-                    for (std::int64_t v = 0; v < npp * npar * k; ++v)
-                        rIn.SkipValue();
+                    rIn.SkipValues(npp * npar * k);
                     found = comsol_tail_fits(rIn, ne, t + 1 == ntypes);
                 } catch (const ReadError&) {
                     found = false;
@@ -231991,8 +232027,7 @@ ComsolMesh comsol_read_mesh(ComsolSource& rIn, const char* pFormat) {
             b.mGeom[static_cast<std::size_t>(k)] = rIn.Int();
         if (version < 4) {
             const std::int64_t nud = rIn.Int();
-            for (std::int64_t k = 0; k < 2 * nud; ++k)
-                rIn.Int();
+            rIn.SkipInts(2 * nud);
         }
         m.mBlocks.push_back(std::move(b));
     }
