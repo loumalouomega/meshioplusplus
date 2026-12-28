@@ -15,6 +15,7 @@
  * pushes you towards, and it still describes what is being called.
  */
 import type vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
+import type vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
 import type vtkAxesActor from '@kitware/vtk.js/Rendering/Core/AxesActor';
 
 import type { Vector3 } from './types';
@@ -58,4 +59,22 @@ export function setAxesConfig(axes: vtkAxesActor, config: AxesConfig): void {
  */
 export function setUserMatrix(actor: vtkActor, matrix: Float64Array): void {
     (actor as unknown as { setUserMatrix(m: Float64Array): boolean }).setUserMatrix(matrix);
+}
+
+/** The smallest and largest value per axis. */
+export type Ranges = readonly [readonly [number, number], readonly [number, number], readonly [number, number]];
+
+/**
+ * Upload the points of `polydata` as if they had these ranges.
+ *
+ * vtk.js moves small, large or distant coordinates to around zero before it
+ * uploads them, by the range of the points at hand. Two surfaces that share a
+ * vertex then round it differently, and pinholes open along their border.
+ * Surfaces given the same ranges round it alike. Only the upload asks through
+ * this object: bounds, and with them culling and picking, stay those of the
+ * points.
+ */
+export function uploadWithRanges(polydata: vtkPolyData, ranges: Ranges): void {
+    const points = polydata.getPoints();
+    polydata.setPoints({ ...points, getRange: (axis = 0) => [...(ranges[axis] ?? ranges[0])] } as typeof points);
 }

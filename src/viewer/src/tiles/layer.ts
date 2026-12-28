@@ -20,7 +20,7 @@ import vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
 import type { ArrayEntry, PickInfo, ScalarRange, TilesState, Vector3 } from '../types';
 import type { Renderer, SurfaceColoring, TileScene } from '../render/renderer';
 import { configureScalarMapper, listComponents } from '../render/scalars';
-import { setUserMatrix } from '../vtk-shims';
+import { type Ranges, setUserMatrix, uploadWithRanges } from '../vtk-shims';
 import { type TileField, type TileSurface, parseTile } from './glb';
 import { multiply, transformPoint } from './matrix';
 import { type FieldStatistics, type Tile, type TileSource, type Tileset, volumeBounds } from './tileset';
@@ -97,6 +97,8 @@ export class TileLayer implements TileScene {
     private disposed = false;
     private fetches = 0;
     private overviewMs: number | null = null;
+    /** The ranges tiles are uploaded with, by their placement. */
+    private readonly ranges = new Map<string, Ranges>();
     private readonly openedAt = performance.now();
     private fields: ArrayEntry[] = [];
 
@@ -370,11 +372,24 @@ export class TileLayer implements TileScene {
         actor.setVisibility(false);
         const matrix = multiply(tile.matrix, surface.matrix);
         setUserMatrix(actor, matrix);
+        this.shareRanges(polydata, matrix);
         this.o.renderer.makeClippable(mapper);
         this.o.renderer.scene.addActor(actor);
         const part: Part = { surface, polydata, mapper, actor, edges: null, matrix };
         this.colour(part);
         return part;
+    }
+
+    /** Tiles placed alike are uploaded with the ranges of the first of them, so that they meet without pinholes. */
+    private shareRanges(polydata: vtkPolyData, matrix: Float64Array): void {
+        const key = matrix.join();
+        let ranges = this.ranges.get(key);
+        if (!ranges) {
+            const [x0, x1, y0, y1, z0, z1] = polydata.getBounds();
+            ranges = [[x0, x1], [y0, y1], [z0, z1]];
+            this.ranges.set(key, ranges);
+        }
+        uploadWithRanges(polydata, ranges);
     }
 
     private place(id: number, visible: boolean): void {

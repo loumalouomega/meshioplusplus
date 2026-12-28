@@ -82,6 +82,40 @@ test('zooming in refines what is in view, and zooming out needs nothing new', as
     expect(back.bytes).toBeLessThanOrEqual(back.budget);
 });
 
+test('tiles are drawn with one transform, so that no pinholes open between them', async ({ page }) => {
+    // vtk.js moves the points of each buffer by an offset of its own, unless told otherwise.
+    // A shared vertex would then round differently in two tiles. See `uploadWithRanges`.
+    await page.addInitScript(() => {
+        window.__drawn = [];
+        const proto = WebGL2RenderingContext.prototype;
+        const names = new WeakMap();
+        let current = '';
+        const { getUniformLocation, uniformMatrix4fv, drawElements } = proto;
+        proto.getUniformLocation = function (program, name) {
+            const location = getUniformLocation.call(this, program, name);
+            if (location) names.set(location, name);
+            return location;
+        };
+        proto.uniformMatrix4fv = function (location, transpose, value, ...rest) {
+            if (names.get(location) === 'MCPCMatrix') current = Array.from(value).join();
+            return uniformMatrix4fv.call(this, location, transpose, value, ...rest);
+        };
+        proto.drawElements = function (mode, count, ...rest) {
+            if (count > 300) window.__drawn.push(current);
+            return drawElements.call(this, mode, count, ...rest);
+        };
+    });
+    await openSample(page);
+    await page.selectOption('#tiles-detail', '1');
+    await settled(page);
+    // The same view once more, with everything loaded.
+    await page.evaluate(() => (window.__drawn = []));
+    await page.locator('#view-light summary').click();
+    await page.check('#light-cull');
+    await expect.poll(() => page.evaluate(() => window.__drawn.length)).toBeGreaterThan(3);
+    expect(await page.evaluate(() => new Set(window.__drawn).size)).toBe(1);
+});
+
 test('changing the field, the map and the range fetches nothing', async ({ page }) => {
     await openSample(page);
     const { fetches } = await tiles(page);
