@@ -34,8 +34,10 @@
  * stays on the geometry by construction; the measure raised is
  * `curved_triangle_scaled_bound` (`curved_quad_scaled_bound` for a quad), a
  * lower bound of `min J / max |J|`. Any node of an element may be free,
- * corners included. The optimiser is a deterministic Gauss-Seidel pattern
- * search (the precedent of `hex_untangle`), not the paper's barrier method:
+ * corners included. The optimiser is the paper's moving barrier
+ * (`curved_barrier.hpp`), each node in its parameters, and then a
+ * deterministic Gauss-Seidel pattern search on what it leaves (alone, when
+ * the two together leave more):
  * each free node of an invalid element, in ascending id order, takes the
  * best of eight steps around it that raises the least bound of its elements,
  * and halves its step when none does; sweeps repeat until every element is

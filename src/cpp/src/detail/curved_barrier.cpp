@@ -126,6 +126,15 @@ private:
     std::vector<std::uint8_t> mActive;
     bool mHaveLate = false;
 
+    template <class TBody>
+    void For(std::size_t N, const TBody& rBody) const {
+        if (!mrOptions.mSerial)
+            parallel_for(N, rBody);
+        else
+            for (std::size_t i = 0; i < N; ++i)
+                rBody(i);
+    }
+
     void Load(std::size_t Cell, std::vector<Vec3>& rX) const {
         const BarrierCell& c = mrCells[Cell];
         rX.resize(c.mpElement->mNumNodes);
@@ -162,7 +171,7 @@ private:
         mScale.assign(n, 0.0);
         mSize.assign(n, 0.0);
         mLeast.assign(n, 0.0);
-        parallel_for(n, [&](std::size_t c) {
+        For(n, [&](std::size_t c) {
             CbScratch& s = cb_scratch();
             const BernsteinElement& e = *mrCells[c].mpElement;
             Load(c, s.mX);
@@ -247,12 +256,12 @@ private:
     std::pair<std::int64_t, double> Sweep(bool Late) {
         std::vector<double> moved(mrNodes.size(), 0.0);
         for (const auto& colour : mColours)
-            parallel_for(colour.size(), [&](std::size_t i) {
+            For(colour.size(), [&](std::size_t i) {
                 const std::size_t n = colour[i];
                 if (mActive[n] && (Late || !mrNodes[n].mLate))
                     moved[n] = Visit(n);
             });
-        parallel_for(mrCells.size(), [&](std::size_t c) { mLeast[c] = Least(c, cb_scratch()); });
+        For(mrCells.size(), [&](std::size_t c) { mLeast[c] = Least(c, cb_scratch()); });
         std::int64_t count = 0;
         double largest = 0.0;
         for (const double m : moved) {
@@ -376,6 +385,8 @@ private:
         const bool guided = static_cast<bool>(mrMotion.mAxes);
         for (int it = 0; it < kCbNewtonSteps; ++it) {
             const int num = guided ? mrMotion.mAxes(N, axes) : 3;
+            for (int a = std::max(num, 0); a < 3; ++a)
+                axes[static_cast<std::size_t>(a)] = {0.0, 0.0, 0.0};
             if (num <= 0)
                 break;
             Gather(N, axes, num, true, s);
@@ -383,8 +394,13 @@ private:
             for (int a = 0; a < num; ++a)
                 axis = std::max(axis, vec3_norm(axes[static_cast<std::size_t>(a)]));
             const std::array<double, 3> step = Step(s, num, kCbHold * axis * axis / (size * size));
+            // No further than half a cell at a time: a surface bends.
+            Vec3 way{0.0, 0.0, 0.0};
+            for (std::size_t a = 0; a < 3; ++a)
+                way = vec3_add(way, vec3_scale(axes[a], step[a]));
+            const double length = vec3_norm(way);
             const double before = Cost(s, {0.0, 0.0, 0.0});
-            double part = 1.0;
+            double part = guided && length > 0.5 * size ? 0.5 * size / length : 1.0;
             for (std::size_t k = 0; k < s.mBeta.size(); ++k) {
                 const double fall =
                     -(s.mGrad[k][0] * step[0] + s.mGrad[k][1] * step[1] + s.mGrad[k][2] * step[2]);

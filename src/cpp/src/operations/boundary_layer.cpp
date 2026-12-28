@@ -37,6 +37,7 @@
 #include "../detail/predicates.hpp"
 #include "../detail/tri_bvh.hpp"
 #include "../detail/tri_tri.hpp"
+#include "boundary_layer_curved.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/surface_distance.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
@@ -292,6 +293,8 @@ std::int64_t bl_front_crossings(const detail::LayerSweepResult& rSweep, std::vec
 }  // namespace
 
 BoundaryLayerResult boundary_layer(const Mesh& rSurface, const BoundaryLayerOptions& rOptions) {
+    if (detail::boundary_layer_is_curved(rSurface))
+        return detail::boundary_layer_curved(rSurface, rOptions);
     const BoundaryLayerOptions& o = rOptions;
     if (!(std::isfinite(o.mFirstHeight) && o.mFirstHeight > 0.0))
         bl_fail("first_height must be positive and finite");
@@ -332,8 +335,8 @@ BoundaryLayerResult boundary_layer(const Mesh& rSurface, const BoundaryLayerOpti
         if (type.rfind("line", 0) == 0 || type == "vertex")
             continue;
         if ((type != "triangle" && type != "quad") || cells.IsRagged())
-            bl_fail("a '" + type + "' block: layers grow from triangles and quads (linearize or " +
-                    "extract_surface first)");
+            bl_fail("a '" + type + "' block: layers grow from triangles and quads, linear or " +
+                    "quadratic (linearize or extract_surface first)");
         face_block[b] = 1;
         const std::size_t k = type == "triangle" ? 3 : 4;
         for (std::size_t c = 0; c < cells.NumCells(); ++c) {

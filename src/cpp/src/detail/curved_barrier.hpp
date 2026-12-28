@@ -86,6 +86,8 @@ struct BarrierOptions {
     std::int64_t mMaxSweeps = 100;
     /// Rings of cells around one short of the target whose nodes move.
     std::int64_t mRings = 1;
+    /// Run in the calling thread alone, for callbacks that need it.
+    bool mSerial = false;
 };
 
 struct BarrierReport {
