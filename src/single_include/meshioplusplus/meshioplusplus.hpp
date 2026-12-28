@@ -63487,7 +63487,7 @@ private:
     std::vector<hsize_t> mDims;
     std::size_t mRowBytes = 0;
     hsize_t mChunkRows = 0;  ///< 0: not chunked
-    int mGzip = -1;
+    [[maybe_unused]] int mGzip = -1;  ///< read only with parallel deflate
     hsize_t mRow = 0;  ///< rows in the dataset
     std::vector<std::byte> mPending;
 };
