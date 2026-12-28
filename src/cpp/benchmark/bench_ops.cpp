@@ -187,6 +187,7 @@
 #include "meshioplusplus/operations/project_to_cad.hpp"
 #include "meshioplusplus/operations/boundary_layer.hpp"
 #include "meshioplusplus/operations/tetrahedralize.hpp"
+#include "meshioplusplus/operations/tile.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/operations/octree_mesh.hpp"
 #include "meshioplusplus/operations/optimize_volume.hpp"
@@ -3064,6 +3065,18 @@ int main(int argc, char** argv) {
         // The volume's factor fills as n^4 with the cube's n^3 points: S and M.
         if (tier == "S" || tier == "M")
             row("deform_arap_volume", [&](MeshDigest* pD) { arap(volume, pD); });
+        // A pyramid of small tiles, in memory, so that tier S has several levels.
+        row("tile", [&](MeshDigest* pD) {
+            mio::TileOptions o;
+            o.mMaxTriangles = tier == "S" ? 512 : 16384;
+            const auto r = mio::tile_files(surface, o);
+            if (pD) {
+                for (const auto& f : r.mFiles) {
+                    pD->Str(f.mPath);
+                    pD->Bytes(f.mBytes.data(), f.mBytes.size());
+                }
+            }
+        });
         // A cage of 192 triangles about the cube, sheared.
         const BenchLazyMesh cage([&] {
             return bench_ops_moved(mio::extract_surface(bench_ops_tet_cube(4)),

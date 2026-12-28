@@ -79,13 +79,13 @@ src/cpp/src/formats/gid_read.cpp	log::warn	gid: '
 src/cpp/src/formats/gid_read.cpp	log::warn	gid: Gauss-point set '
 src/cpp/src/formats/gid_read.cpp	log::warn	gid: result '
 src/cpp/src/formats/gifti.cpp	log::warn	gifti: array '
-src/cpp/src/formats/gltf.cpp	log::warn	gltf: cell block(s) of type
 src/cpp/src/formats/gltf.cpp	log::warn	gltf: field_data '
 src/cpp/src/formats/gltf.cpp	log::warn	gltf: nothing to export (no surface, line or vertex cells); writing an empty
 src/cpp/src/formats/gltf.cpp	log::warn	gltf: point_data '
 src/cpp/src/formats/gltf.cpp	log::warn	gltf: point_data 'normals' has a zero or non-finite row on the
 src/cpp/src/formats/gltf.cpp	log::warn	gltf: point_data 'uv' has non-finite values on the exported
-src/cpp/src/formats/gltf.cpp	log::warn	gltf: the volume cell blocks are not supported by the skin extractor; skipping
+src/cpp/src/formats/gltf_common.cpp	log::warn	gltf: cell block(s) of type
+src/cpp/src/formats/gltf_common.cpp	log::warn	gltf: the volume cell blocks are not supported by the skin extractor; skipping
 src/cpp/src/formats/gltf_read.cpp	log::warn	gltf: EXT_mesh_features texture feature IDs are skipped
 src/cpp/src/formats/gltf_read.cpp	log::warn	gltf: EXT_structural_metadata external schemaUri is skipped
 src/cpp/src/formats/gltf_read.cpp	log::warn	gltf: EXT_structural_metadata string-array properties are skipped
@@ -356,7 +356,6 @@ src/cpp/src/operations/tetrahedralize.cpp	push_warning	the octree backend meshes
 src/cpp/src/operations/thickness.cpp	push_warning	the mesh has no 2-D cells to measure
 src/cpp/src/operations/thickness.cpp	push_warning	the target surface has no 2-D cells to reach
 src/cpp/src/operations/transform.cpp	log::warn	transform: orientation-reversing (negative determinant): every cell comes out
-src/cpp/src/operations/units.cpp	push_warning	cell_data '
 src/cpp/src/operations/wrap.cpp	push_warning	close_gaps is smaller than two cells: gaps can stay open in places
 src/cpp/src/operations/wrap.cpp	push_warning	the offset is smaller than cell_size: thin parts of the wrap can be missed
 src/cpp/src/operations/wrap.cpp	push_warning	the surface encloses nothing at this isovalue; give an offset to wrap an open sheet

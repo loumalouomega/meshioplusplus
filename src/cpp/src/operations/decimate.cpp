@@ -233,7 +233,7 @@ DecimatePlacement decimate_placement_from_name(const std::string& rName) {
 
 namespace {
 
-DecimateResult decim_core(const Mesh& rMesh, const DecimateOptions& rOptions) {
+DecimateResult decim_core(const Mesh& rMesh, const DecimateOptions& rOptions, bool Quiet = false) {
     detail::DecimStop stop =
         detail::decim_resolve_stop(rOptions.mTargetRatio, rOptions.mTargetFaces, rOptions.mMaxError,
                                    kDecimPrefix, "target_faces");
@@ -339,7 +339,7 @@ DecimateResult decim_core(const Mesh& rMesh, const DecimateOptions& rOptions) {
         if (stop.mUseTarget && alive_faces <= stop.mTarget)
             break;
         if (heap.empty()) {
-            if (stop.mUseTarget && alive_faces > stop.mTarget)
+            if (stop.mUseTarget && alive_faces > stop.mTarget && !Quiet)
                 log::warn(
                     "decimate: queue exhausted at {} faces before reaching the target of {} "
                     "(pinning and the validity guards left no collapsible edge)",
@@ -627,6 +627,10 @@ DecimateResult decim_bounded(const Mesh& rMesh, const DecimateOptions& rOptions)
 }
 
 }  // namespace
+
+DecimateResult detail::decimate_quiet(const Mesh& rMesh, const DecimateOptions& rOptions) {
+    return decim_core(rMesh, rOptions, true);
+}
 
 DecimateResult decimate(const Mesh& rMesh, const DecimateOptions& rOptions) {
     if (rOptions.mMaxDeviation < 0.0 && rOptions.mMaxFaces < 0)

@@ -44,9 +44,14 @@
 #include "meshioplusplus/detail/region_remap.hpp"
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/ndarray.hpp"
+#include "meshioplusplus/operations/decimate.hpp"
 
 namespace meshioplusplus {
 namespace detail {
+
+/// `decimate` without the warning when pinning stops a run short of its
+/// target: `tile` runs one per tile and counts those itself.
+DecimateResult decimate_quiet(const Mesh& rMesh, const DecimateOptions& rOptions);
 
 /// The resolved stopping criterion of either decimation. `mTarget` (a face
 /// or cell count) only means something when `mUseTarget` is set; a ratio is

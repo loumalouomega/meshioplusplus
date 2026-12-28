@@ -41,6 +41,7 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/log.hpp"
+#include "../detail/little_endian.hpp"
 #include "../detail/open_source.hpp"
 
 namespace meshioplusplus {
@@ -58,15 +59,6 @@ T las_get(std::string_view Data, std::size_t At) {
     T v;
     std::memcpy(&v, b.data(), sizeof(T));
     return v;
-}
-
-template <class T>
-void las_put(std::string& rOut, T Value) {
-    std::array<unsigned char, sizeof(T)> b{};
-    std::memcpy(b.data(), &Value, sizeof(T));
-    if constexpr (std::endian::native == std::endian::big)
-        std::reverse(b.begin(), b.end());
-    rOut.append(reinterpret_cast<const char*>(b.data()), sizeof(T));
 }
 
 // The georeferencing VLRs (roadmap 9.10.2): `LASF_Projection` record 2112 holds
@@ -155,12 +147,12 @@ std::string las_vlrs_for_crs(const std::string& rVlrs, const std::string& rCrs) 
     body += '\0';
     if (body.size() > 65535)
         throw WriteError("meshio++: las: meshio:crs is longer than a VLR can hold");
-    las_put<std::uint16_t>(out, 0);  // reserved
+    detail::append_le<std::uint16_t>(out, 0);  // reserved
     std::string user(kLasProjectionUser);
     user.resize(16, '\0');
     out += user;
-    las_put<std::uint16_t>(out, 2112);
-    las_put<std::uint16_t>(out, static_cast<std::uint16_t>(body.size()));
+    detail::append_le<std::uint16_t>(out, 2112);
+    detail::append_le<std::uint16_t>(out, static_cast<std::uint16_t>(body.size()));
     std::string desc = "OGC WKT";
     desc.resize(32, '\0');
     out += desc;
@@ -492,9 +484,9 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
                 throw WriteError(
                     "meshio++: las: a coordinate does not fit the int32 grid of "
                     "las:scale and las:offset");
-            las_put(points, static_cast<std::int32_t>(q));
+            detail::append_le(points, static_cast<std::int32_t>(q));
         }
-        las_put(points, static_cast<std::uint16_t>(field("intensity", 0, i)));
+        detail::append_le(points, static_cast<std::uint16_t>(field("intensity", 0, i)));
         const auto ret = static_cast<unsigned>(field("return_number", 1, i)) & 15u;
         const auto nret = static_cast<unsigned>(field("number_of_returns", 1, i)) & 15u;
         if (ret >= 1)
@@ -511,20 +503,20 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
         points += static_cast<char>(static_cast<unsigned>(field("user_data", 0, i)) & 255u);
         const double angle = has("scan_angle") ? field("scan_angle", 0, i)
                                                : std::round(field("scan_angle_rank", 0, i) / 0.006);
-        las_put(points, static_cast<std::int16_t>(angle));
-        las_put(points, static_cast<std::uint16_t>(field("point_source_id", 0, i)));
-        las_put(points, field("gps_time", 0, i));
+        detail::append_le(points, static_cast<std::int16_t>(angle));
+        detail::append_le(points, static_cast<std::uint16_t>(field("point_source_id", 0, i)));
+        detail::append_le(points, field("gps_time", 0, i));
         if (format >= 7) {
-            las_put(points, static_cast<std::uint16_t>(field("red", 0, i)));
-            las_put(points, static_cast<std::uint16_t>(field("green", 0, i)));
-            las_put(points, static_cast<std::uint16_t>(field("blue", 0, i)));
+            detail::append_le(points, static_cast<std::uint16_t>(field("red", 0, i)));
+            detail::append_le(points, static_cast<std::uint16_t>(field("green", 0, i)));
+            detail::append_le(points, static_cast<std::uint16_t>(field("blue", 0, i)));
         }
         if (format == 8)
-            las_put(points, static_cast<std::uint16_t>(field("nir", 0, i)));
+            detail::append_le(points, static_cast<std::uint16_t>(field("nir", 0, i)));
     }
     std::string out = "LASF";
-    las_put<std::uint16_t>(out, 0);  // file source id
-    las_put<std::uint16_t>(out, encoding);
+    detail::append_le<std::uint16_t>(out, 0);  // file source id
+    detail::append_le<std::uint16_t>(out, encoding);
     out.append(16, '\0');  // GUID
     out += '\1';
     out += '\4';
@@ -532,23 +524,23 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
     ident.resize(32, '\0');
     out += ident;                    // system identifier
     out += ident;                    // generating software
-    las_put<std::uint16_t>(out, 0);  // creation day
-    las_put<std::uint16_t>(out, 0);  // creation year
-    las_put<std::uint16_t>(out, 375);
-    las_put<std::uint32_t>(out, static_cast<std::uint32_t>(375 + vlrs.size()));
-    las_put<std::uint32_t>(out, static_cast<std::uint32_t>(nvlr));
+    detail::append_le<std::uint16_t>(out, 0);  // creation day
+    detail::append_le<std::uint16_t>(out, 0);  // creation year
+    detail::append_le<std::uint16_t>(out, 375);
+    detail::append_le<std::uint32_t>(out, static_cast<std::uint32_t>(375 + vlrs.size()));
+    detail::append_le<std::uint32_t>(out, static_cast<std::uint32_t>(nvlr));
     out += static_cast<char>(format);
-    las_put<std::uint16_t>(out, static_cast<std::uint16_t>(record));
-    las_put<std::uint32_t>(out, 0);  // legacy count: 0 for formats 6 to 10
+    detail::append_le<std::uint16_t>(out, static_cast<std::uint16_t>(record));
+    detail::append_le<std::uint32_t>(out, 0);  // legacy count: 0 for formats 6 to 10
     for (int k = 0; k < 5; ++k)
-        las_put<std::uint32_t>(out, 0);
+        detail::append_le<std::uint32_t>(out, 0);
     for (const double s : scale)
-        las_put(out, s);
+        detail::append_le(out, s);
     for (const double o : origin)
-        las_put(out, o);
+        detail::append_le(out, o);
     for (std::size_t c = 0; c < 3; ++c) {
-        las_put(out, hi[c]);
-        las_put(out, lo[c]);
+        detail::append_le(out, hi[c]);
+        detail::append_le(out, lo[c]);
     }
     std::string evlrs;
     std::uint32_t nevlr = 0;
@@ -566,12 +558,12 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
     }
     const std::uint64_t evlr_off =
         nevlr > 0 ? static_cast<std::uint64_t>(375 + vlrs.size() + points.size()) : 0;
-    las_put<std::uint64_t>(out, 0);         // waveform data
-    las_put<std::uint64_t>(out, evlr_off);  // first EVLR
-    las_put<std::uint32_t>(out, nevlr);     // EVLR count
-    las_put<std::uint64_t>(out, n);
+    detail::append_le<std::uint64_t>(out, 0);         // waveform data
+    detail::append_le<std::uint64_t>(out, evlr_off);  // first EVLR
+    detail::append_le<std::uint32_t>(out, nevlr);     // EVLR count
+    detail::append_le<std::uint64_t>(out, n);
     for (const std::uint64_t c : by_return)
-        las_put(out, c);
+        detail::append_le(out, c);
     out += vlrs;
     out += points;
     out += evlrs;
