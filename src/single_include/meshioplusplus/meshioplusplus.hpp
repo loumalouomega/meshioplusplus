@@ -277068,7 +277068,9 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
                 run.mK = cols(cb.Conn());
                 run.mType = *vtk_type;
                 run.mOrder = detail::vtk_order_for_write(cb.Type());
-                run.mpConn = std::make_unique<detail::Int64View>(cb.Conn());
+                // A declared array (`BlockWriter`) has no values to read or convert.
+                if (!detail::is_declared_only(cb.Conn()))
+                    run.mpConn = std::make_unique<detail::Int64View>(cb.Conn());
                 cell_base += run.mNumCells;
                 conn_base += run.mNumCells * run.mK;
                 runs.push_back(std::move(run));
