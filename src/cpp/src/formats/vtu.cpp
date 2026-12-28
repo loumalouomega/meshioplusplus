@@ -755,7 +755,10 @@ private:
             // Whole blocks go straight from the slice; what cuts one waits.
             if (!mPending.empty()) {
                 const std::size_t take = std::min(N, detail::kVtuBlockBytes - mPending.size());
-                mPending.insert(mPending.end(), pData, pData + take);
+                // resize + memcpy: GCC 13 at -O3 reports a false -Wstringop-overflow on insert.
+                const std::size_t have = mPending.size();
+                mPending.resize(have + take);
+                std::memcpy(mPending.data() + have, pData, take);
                 pData += take;
                 N -= take;
                 if (mPending.size() < detail::kVtuBlockBytes)
