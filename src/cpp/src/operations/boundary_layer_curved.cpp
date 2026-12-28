@@ -80,7 +80,7 @@ Mesh blc_linear(const Mesh& rSurface, BlcSurface& rOut) {
     std::int64_t face = 0;
     for (std::size_t b = 0; b < rSurface.NumCellBlocks(); ++b) {
         const auto cells = rSurface.Cells(b);
-        const std::string type(cells.Type());
+        const std::string& type = cells.Type();
         const std::size_t nc = cells.NumCells();
         const bool tri = type == "triangle6";
         if (type.starts_with("line") || type == "vertex") {

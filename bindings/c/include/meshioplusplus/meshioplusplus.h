@@ -9286,6 +9286,7 @@ MIO_API int64_t mio_revolve_warnings(char* buf, int64_t buflen);
 
 /** Options of mio_check_curved_jacobian; initialise with mio_check_curved_jacobian_opts_init. 48
  * bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_check_curved_jacobian_opts {
     int64_t
         max_parts;   /**< parts a cell may be split into before it is left undecided (init: 4096) */
@@ -9296,6 +9297,7 @@ typedef struct mio_check_curved_jacobian_opts {
 } mio_check_curved_jacobian_opts;
 
 /** What mio_check_curved_jacobian did. 112 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_check_curved_jacobian_report {
     int64_t num_checked;   /**< cells checked */
     int64_t num_valid;     /**< cells proved valid */
@@ -9330,6 +9332,7 @@ MIO_API mio_mesh* mio_check_curved_jacobian(const mio_mesh* mesh,
 MIO_API int64_t mio_check_curved_jacobian_warnings(char* buf, int64_t buflen);
 
 /** Options of mio_untangle_curved; initialise with mio_untangle_curved_opts_init. 80 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_untangle_curved_opts {
     const uint8_t*
         frozen; /**< more points to keep: one entry per point, nonzero keeps it (init: NULL) */
@@ -9345,6 +9348,7 @@ typedef struct mio_untangle_curved_opts {
 } mio_untangle_curved_opts;
 
 /** What mio_untangle_curved did. 112 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_untangle_curved_report {
     int64_t num_checked;        /**< cells checked */
     int64_t num_skipped;        /**< cells not covered, left alone */
@@ -9377,6 +9381,7 @@ MIO_API mio_mesh* mio_untangle_curved(const mio_mesh* mesh, const mio_untangle_c
 MIO_API int64_t mio_untangle_curved_warnings(char* buf, int64_t buflen);
 
 /** Options of mio_sweep_path; initialise with mio_sweep_path_opts_init. 136 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_sweep_path_opts {
     const double* rail_points; /**< x, y, z of each point when the rail is not a mesh; borrowed */
     int64_t num_rail_points;   /**< points of `rail_points` (init: 0) */
@@ -9402,6 +9407,7 @@ typedef struct mio_sweep_path_opts {
 } mio_sweep_path_opts;
 
 /** What mio_sweep_path did. 128 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_sweep_path_report {
     int64_t num_layers;         /**< layers swept */
     int64_t num_cells;          /**< cells made */
@@ -9437,6 +9443,7 @@ MIO_API mio_mesh* mio_sweep_path(const mio_mesh* mesh, const mio_mesh* rail,
 MIO_API int64_t mio_sweep_path_warnings(char* buf, int64_t buflen);
 
 /** Options of mio_loft; initialise with mio_loft_opts_init. 72 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_loft_opts {
     int64_t subdivisions_per_span; /**< layers between two consecutive sections (init: 4) */
     const char* interpolation; /**< the curve through each node's places: "linear", "catmull-rom" or
@@ -9453,6 +9460,7 @@ typedef struct mio_loft_opts {
 } mio_loft_opts;
 
 /** What mio_loft did. 120 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_loft_report {
     int64_t num_layers;         /**< layers swept */
     int64_t num_cells;          /**< cells made */
@@ -9487,6 +9495,7 @@ MIO_API mio_mesh* mio_loft(const mio_mesh* const* sections, int64_t num_sections
 MIO_API int64_t mio_loft_warnings(char* buf, int64_t buflen);
 
 /** Options of mio_sweep_hex; initialise with mio_sweep_hex_opts_init. 80 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_sweep_hex_opts {
     const char* source; /**< the cell region of the source cap (init: "source") */
     const char* target; /**< the cell region of the target cap; empty when the target is open (init:
@@ -9504,6 +9513,7 @@ typedef struct mio_sweep_hex_opts {
 } mio_sweep_hex_opts;
 
 /** What mio_sweep_hex did. 112 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_sweep_hex_report {
     int64_t num_layers;          /**< layers of the wall */
     int64_t num_loops;           /**< loops of the source's rim */
@@ -9536,6 +9546,7 @@ MIO_API mio_mesh* mio_sweep_hex(const mio_mesh* mesh, const mio_sweep_hex_opts* 
 MIO_API int64_t mio_sweep_hex_warnings(char* buf, int64_t buflen);
 
 /** Options of mio_clean_quads; initialise with mio_clean_quads_opts_init. 80 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_clean_quads_opts {
     double feature_angle;     /**< the dihedral angle, in degrees, above which an edge is a crease
                                  (init: 30) */
@@ -9554,6 +9565,7 @@ typedef struct mio_clean_quads_opts {
 } mio_clean_quads_opts;
 
 /** What mio_clean_quads did. 144 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_clean_quads_report {
     int64_t num_doublets;         /**< doublets merged */
     int64_t num_flat_corners;     /**< quads folded away for a flat corner */
@@ -9590,6 +9602,7 @@ MIO_API mio_mesh* mio_clean_quads(const mio_mesh* mesh, const mio_clean_quads_op
 MIO_API int64_t mio_clean_quads_warnings(char* buf, int64_t buflen);
 
 /** Options of mio_pillow_hex; initialise with mio_pillow_hex_opts_init. 72 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_pillow_hex_opts {
     const char* region; /**< a cell or side region to pillow; empty for the whole skin (init: "") */
     double thickness;   /**< the sheet's thickness over the shortest edge at a point; in (0, 0.5)
@@ -9604,6 +9617,7 @@ typedef struct mio_pillow_hex_opts {
 } mio_pillow_hex_opts;
 
 /** What mio_pillow_hex did. 96 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_pillow_hex_report {
     int64_t num_pillows;    /**< hexahedra inserted */
     int64_t num_new_points; /**< points doubled */

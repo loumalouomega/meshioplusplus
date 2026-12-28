@@ -56,9 +56,10 @@ SweepProfile sweep_gather(const Mesh& rMesh, const std::string& rOp) {
     pr.mUsed.assign(n, 0);
     bool has2 = false, has1 = false;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const int d = cell_type_dimension(cell_type_from_name(type));
         if (d == 3 || cb.IsPolyhedron())
+            // NOLINTNEXTLINE(performance-inefficient-string-concatenation): an error message
             throw Unsupported("meshio++: " + rOp + ": volume cells ('" + type +
                               "') cannot be swept; pass a surface or a curve");
         if (cb.NumCells() == 0)
@@ -77,7 +78,7 @@ SweepProfile sweep_gather(const Mesh& rMesh, const std::string& rOp) {
     pr.mIsLowerBlock.assign(nb, 0);
     for (std::size_t b = 0; b < nb; ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const CellType ct = cell_type_from_name(type);
         const int d = cb.IsRagged() ? 2 : cell_type_dimension(ct);
         pr.mElementOf[b].assign(cb.NumCells(), -1);
@@ -87,6 +88,7 @@ SweepProfile sweep_gather(const Mesh& rMesh, const std::string& rOp) {
         }
         const CellType want = pr.mCurve ? CellType::Line : CellType::Triangle;
         if (cb.IsRagged() || (ct != want && !(ct == CellType::Quad && !pr.mCurve)))
+            // NOLINTNEXTLINE(performance-inefficient-string-concatenation): an error message
             throw Unsupported("meshio++: " + rOp + ": cannot sweep '" + type + "' cells (" +
                               (pr.mCurve ? std::string("line") : std::string("triangle and quad")) +
                               " only; convert_cells linearizes or triangulates them)");
@@ -150,19 +152,20 @@ struct SweepOutBlock {
 void sweep_layers(const Mesh& rMesh, const SweepProfile& rPr, const SweepPlan& rPlan,
                   SweepResult& rRes) {
     const std::size_t n = rMesh.NumPoints();
-    const int L = rPlan.mLayers;
+    const int num_layers = rPlan.mLayers;
     const std::size_t ne = rPr.NumElements();
-    if (rPlan.mMaxCells > 0 &&
-        static_cast<double>(ne) * static_cast<double>(L) > static_cast<double>(rPlan.mMaxCells))
+    if (rPlan.mMaxCells > 0 && static_cast<double>(ne) * static_cast<double>(num_layers) >
+                                   static_cast<double>(rPlan.mMaxCells))
         throw std::invalid_argument(
             "meshio++: " + rPlan.mOp + ": " + std::to_string(ne) + " profile cells times " +
-            std::to_string(L) + " layers exceed max_cells = " + std::to_string(rPlan.mMaxCells));
+            std::to_string(num_layers) +
+            " layers exceed max_cells = " + std::to_string(rPlan.mMaxCells));
     LayerSweepInput in;
     in.pPoints = rPr.mXyz.data();
     in.mNumPoints = static_cast<std::int64_t>(n);
     in.mDirections.assign(3 * n, 0.0);
     in.mOffsets = rPlan.mOffsets;
-    in.mLayers = L;
+    in.mLayers = num_layers;
     in.mPeriodic = rPlan.mPeriodic;
     in.mCollapsedEdgeWedges = rPlan.mCollapsedEdgeWedges;
     if (rPr.mCurve)
@@ -176,7 +179,7 @@ void sweep_layers(const Mesh& rMesh, const SweepProfile& rPr, const SweepPlan& r
                                      static_cast<std::size_t>(P)];
     };
     // Put each level's own points where the sweep belongs.
-    for (int k = 1; k <= L; ++k)
+    for (int k = 1; k <= num_layers; ++k)
         for (std::size_t p = 0; p < n; ++p) {
             const std::int64_t id = level_id(static_cast<std::int64_t>(p), k);
             if (id >= static_cast<std::int64_t>(n) &&
@@ -309,7 +312,7 @@ void sweep_layers(const Mesh& rMesh, const SweepProfile& rPr, const SweepPlan& r
         out.AddCellData(name, std::move(arrays));
     }
     if (lower_data)
-        rRes.mWarnings.push_back(
+        rRes.mWarnings.emplace_back(
             "cell data of the cells that are not swept (lower-dimensional ones) is not carried");
     if (rPlan.mRecordLayers) {
         std::vector<NDArray> arrays;
@@ -354,7 +357,7 @@ void sweep_layers(const Mesh& rMesh, const SweepProfile& rPr, const SweepPlan& r
     const auto swept = [&](const std::vector<std::int64_t>& rC, std::int64_t Want,
                            std::vector<std::int64_t>& rEntries) {
         bool all = true;
-        for (int k = 1; k <= L; ++k) {
+        for (int k = 1; k <= num_layers; ++k) {
             std::vector<std::int64_t> c;
             for (const std::int64_t v : rC) {
                 c.push_back(level_id(v, k - 1));
@@ -407,7 +410,7 @@ void sweep_layers(const Mesh& rMesh, const SweepProfile& rPr, const SweepPlan& r
                     ++lost;
                     continue;
                 }
-                for (int l = 0; l <= L; ++l)
+                for (int l = 0; l <= num_layers; ++l)
                     flat.push_back(level_id(e[k], l));
             }
         } else {
@@ -487,8 +490,8 @@ void sweep_layers(const Mesh& rMesh, const SweepProfile& rPr, const SweepPlan& r
             for (std::size_t l = 0; l < rPr.mLines.size(); ++l) {
                 const auto& r_l = rPr.mLines[l];
                 find({r_l[0], r_l[1]}, static_cast<std::int64_t>(l), first);
-                find({level_id(r_l[0], L), level_id(r_l[1], L)}, static_cast<std::int64_t>(l),
-                     last);
+                find({level_id(r_l[0], num_layers), level_id(r_l[1], num_layers)},
+                     static_cast<std::int64_t>(l), last);
             }
         } else {
             const auto faces = [&](const std::vector<LayerSweepCell>& rList, int K,

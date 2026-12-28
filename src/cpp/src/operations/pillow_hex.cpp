@@ -495,12 +495,12 @@ std::vector<std::uint8_t> ph_reach(const std::vector<PhHex>& rHexes, std::size_t
                                    std::size_t FirstInner, std::int32_t Rings) {
     std::vector<std::uint8_t> reached(NumPoints, 0);
     std::fill(reached.begin() + static_cast<std::ptrdiff_t>(FirstInner), reached.end(), 1);
-    constexpr int kEdges[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
-                                   {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+    constexpr int hex_edges[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
+                                      {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
     for (std::int32_t r = 0; r < Rings; ++r) {
         std::vector<std::uint8_t> next(reached);
         for (const PhHex& h : rHexes)
-            for (const auto& e : kEdges) {
+            for (const auto& e : hex_edges) {
                 const auto a = static_cast<std::size_t>(h[static_cast<std::size_t>(e[0])]);
                 const auto b = static_cast<std::size_t>(h[static_cast<std::size_t>(e[1])]);
                 next[a] = next[a] || reached[b];
@@ -826,7 +826,7 @@ PillowHexResult pillow_hex(const Mesh& rMesh, const PillowHexOptions& rOptions) 
     }
     result.mMinScaledJacobianAfter = ph_quality(made.mX, made.mHexes);
     if (!(result.mMinScaledJacobianAfter > 0.0)) {
-        result.mWarnings.push_back("a hexahedron still has a corner that is flat or inverted");
+        result.mWarnings.emplace_back("a hexahedron still has a corner that is flat or inverted");
         log::warn("pillow_hex: {}", result.mWarnings.back());
     }
     return result;

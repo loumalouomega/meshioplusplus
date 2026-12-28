@@ -26,11 +26,10 @@
 #include <vector>
 
 // Project includes
+#include "bernstein_jacobian.hpp"
+#include "curved_barrier.hpp"
 #include "curved_quad.hpp"
 #include "curved_untangle.hpp"
-#include "curved_barrier.hpp"
-#include "bernstein_jacobian.hpp"
-#include "curved_quad.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
 namespace meshioplusplus::detail {
@@ -42,31 +41,58 @@ namespace {
 constexpr double kCuTarget = 0.02;
 constexpr double kCuPi = 3.14159265358979323846;
 
+/// What an element's bound must clear, over its largest coefficient, to count
+/// as positive: a node pushed until a corner's angle closes leaves rounding.
+constexpr double kCuZero = 1e-9;
+
+/// The cell type the mesher writes such an element as.
+const BernsteinElement* cu_element(int Order, bool Quad) {
+    if (Order == 2)
+        return Quad ? bernstein_element(CellType::Quad9, 9)
+                    : bernstein_element(CellType::Triangle6, 6);
+    if (Order == 3)
+        return Quad ? bernstein_element(CellType::Quad16, 16)
+                    : bernstein_element(CellType::Triangle10, 10);
+    return Quad
+               ? bernstein_element(CellType::VtkLagrangeQuadrilateral, curved_quad_num_nodes(Order))
+               : bernstein_element(CellType::VtkLagrangeTriangle,
+                                   static_cast<std::size_t>(curved_triangle_num_nodes(Order)));
+}
+
+/// The normal of an element's corners, as `bernstein_corner_normal`.
+Vec3 cu_own_normal(const CurvedVec3* pX, bool Quad) {
+    const Vec3 a = vec3_sub(pX[2], pX[0]);
+    return vec3_normalize(Quad ? vec3_cross(a, vec3_sub(pX[3], pX[1]))
+                               : vec3_cross(vec3_sub(pX[1], pX[0]), a));
+}
+
 /// The moving barrier (curved_barrier.hpp) on the free nodes, each in its
 /// parameters.
 void cu_barrier(int Order, const std::vector<CurvedUntangleElement>& rElems, double* pX,
                 const std::vector<std::int64_t>& rFree, std::vector<std::array<double, 2>>& rUv,
                 const CurvedUntangleLift& rLift,
                 const std::vector<std::array<double, 4>>* pBounds) {
-    const BernsteinElement* triangle = bernstein_element(
-        CellType::VtkLagrangeTriangle, static_cast<std::size_t>(curved_triangle_num_nodes(Order)));
-    const BernsteinElement* quad =
-        bernstein_element(CellType::VtkLagrangeQuadrilateral, curved_quad_num_nodes(Order));
-    if (Order == 2) {
-        triangle = bernstein_element(CellType::Triangle6, 6);
-        quad = bernstein_element(CellType::Quad9, 9);
-    } else if (Order == 3) {
-        triangle = bernstein_element(CellType::Triangle10, 10);
-        quad = bernstein_element(CellType::Quad16, 16);
-    }
+    const BernsteinElement* triangle = cu_element(Order, false);
+    const BernsteinElement* quad = cu_element(Order, true);
     std::vector<BarrierCell> cells;
     std::vector<std::int64_t> conn;
     std::vector<std::int64_t> corners;
+    cells.reserve(2 * rElems.size());
     for (const CurvedUntangleElement& r_el : rElems) {
         const BernsteinElement* e = r_el.mQuad ? quad : triangle;
         if (e == nullptr)
             return;
-        cells.push_back({e, conn.size(), vec3_normalize(r_el.mNormal)});
+        const Vec3 normal = vec3_normalize(r_el.mNormal);
+        cells.push_back({e, conn.size(), normal});
+        // Against its own corners' normal too (`curved_element_valid`): a
+        // second cell over the same nodes.
+        std::array<Vec3, 4> x{};
+        for (std::size_t k = 0; k < e->mNumCorners; ++k)
+            std::copy_n(pX + 3 * r_el.mNodes[k], 3, x[k].begin());
+        const Vec3 own = cu_own_normal(x.data(), r_el.mQuad);
+        const double along = vec3_dot(own, normal);
+        if (along > 0.0 && along < 1.0 - 1e-12)
+            cells.push_back({e, conn.size(), own});
         conn.insert(conn.end(), r_el.mNodes.begin(),
                     r_el.mNodes.begin() + static_cast<std::ptrdiff_t>(e->mNumNodes));
         corners.insert(corners.end(), r_el.mNodes.begin(),
@@ -74,6 +100,7 @@ void cu_barrier(int Order, const std::vector<CurvedUntangleElement>& rElems, dou
     }
     std::sort(corners.begin(), corners.end());
     std::vector<BarrierNode> nodes;
+    nodes.reserve(rFree.size());
     for (const std::int64_t id : rFree)
         nodes.push_back({id, std::binary_search(corners.begin(), corners.end(), id)});
     const auto place = [&](std::size_t N, const std::array<double, 3>& rD) {
@@ -129,13 +156,11 @@ CurvedUntangleReport cu_pattern(int Order, const std::vector<CurvedUntangleEleme
     };
     const auto valid = [&](std::size_t E) {
         const auto x = nodes_of(E);
-        return rElems[E].mQuad ? curved_quad_check(Order, x.data(), rElems[E].mNormal).mValid
-                               : curved_triangle_check(Order, x.data(), rElems[E].mNormal).mValid;
+        return curved_element_valid(Order, x.data(), rElems[E].mNormal, rElems[E].mQuad);
     };
     const auto bound = [&](std::size_t E) {
         const auto x = nodes_of(E);
-        return rElems[E].mQuad ? curved_quad_scaled_bound(Order, x.data(), rElems[E].mNormal)
-                               : curved_triangle_scaled_bound(Order, x.data(), rElems[E].mNormal);
+        return curved_element_scaled_bound(Order, x.data(), rElems[E].mNormal, rElems[E].mQuad);
     };
     // The free nodes by id, and the elements around each.
     std::unordered_map<std::int64_t, std::size_t> free_of;
@@ -290,6 +315,32 @@ CurvedUntangleReport cu_pattern(int Order, const std::vector<CurvedUntangleEleme
 }
 
 }  // namespace
+
+bool curved_element_valid(int Order, const CurvedVec3* pNodes, const CurvedVec3& rNormal,
+                          bool Quad) {
+    if (!(Quad ? curved_quad_check(Order, pNodes, rNormal).mValid
+               : curved_triangle_check(Order, pNodes, rNormal).mValid))
+        return false;
+    // The very proof check_curved_jacobian makes.
+    const BernsteinElement* e = cu_element(Order, Quad);
+    if (e == nullptr)
+        return true;
+    static thread_local BernsteinScratch scratch;
+    static thread_local std::vector<double> b;
+    b.resize(e->mNumCoefficients);
+    bernstein_coefficients(*e, pNodes, cu_own_normal(pNodes, Quad), b.data(), scratch);
+    const JacobianBounds bounds = bernstein_bounds(*e, b.data());
+    return bounds.mVerdict == JacobianVerdict::Valid && bounds.mLower > kCuZero * bounds.mLargest;
+}
+
+double curved_element_scaled_bound(int Order, const CurvedVec3* pNodes, const CurvedVec3& rNormal,
+                                   bool Quad) {
+    const auto least = [&](const CurvedVec3& rN) {
+        return Quad ? curved_quad_scaled_bound(Order, pNodes, rN)
+                    : curved_triangle_scaled_bound(Order, pNodes, rN);
+    };
+    return std::min(least(rNormal), least(cu_own_normal(pNodes, Quad)));
+}
 
 CurvedUntangleReport curved_untangle(
     int Order, const std::vector<CurvedUntangleElement>& rElems, double* pX,

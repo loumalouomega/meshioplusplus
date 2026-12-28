@@ -1568,6 +1568,9 @@ def test_untangling_keeps_folded_elements_curved():
         assert out.cells[0].type == ("triangle6" if order == 2 else "triangle10")
         # Every node stays on the plane.
         assert np.allclose(np.asarray(out.points)[:, 2], 0.0)
+        # The public certificate agrees with the mesher's.
+        _, proof = mio.check_curved_jacobian(out, return_report=True)
+        assert proof["num_valid"] == proof["num_checked"] > 0
     with pytest.raises(ValueError, match="untangle"):
         mio.mesh_cad_surface(model, 0.6, untangle=True)
 

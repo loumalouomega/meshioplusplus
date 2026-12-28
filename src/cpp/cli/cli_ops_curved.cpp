@@ -246,6 +246,7 @@ int cmd_loft(const std::vector<std::string>& rArgs) {
     for (std::size_t i = 0; i + 1 < p.positionals.size(); ++i)
         meshes.push_back(read_mesh_cli(p.positionals[i], opt_value(p, "input-format")));
     std::vector<const Mesh*> sections;
+    sections.reserve(meshes.size());
     for (const Mesh& r_mesh : meshes)
         sections.push_back(&r_mesh);
     const auto r = meshioplusplus::loft(sections, o);

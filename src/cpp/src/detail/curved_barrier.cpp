@@ -410,7 +410,9 @@ private:
             bool kept = false;
             double went = 0.0;
             const Vec3 from{x[0], x[1], x[2]};
-            for (int h = 0; h < kCbHalvings && !kept; ++h, part *= 0.5) {
+            for (int h = 0; h < kCbHalvings && !kept; ++h) {
+                if (h > 0)
+                    part *= 0.5;
                 const std::array<double, 3> d{part * step[0], part * step[1], part * step[2]};
                 Vec3 to = from;
                 if (guided)

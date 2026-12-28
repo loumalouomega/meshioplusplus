@@ -315,6 +315,7 @@ CheckCurvedJacobianResult check_curved_jacobian(const Mesh& rMesh,
         const char* names[3] = {kCurvedBoundName, kCurvedSampledName, kCurvedScaledName};
         for (std::size_t k = 0; k < 3; ++k) {
             std::vector<NDArray> blocks;
+            blocks.reserve(real.size());
             for (auto& r : real)
                 blocks.push_back(std::move(r[k]));
             result.mMesh.AddCellData(names[k], std::move(blocks));

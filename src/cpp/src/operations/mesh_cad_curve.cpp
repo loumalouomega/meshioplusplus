@@ -331,7 +331,7 @@ std::int64_t mcad_straighten(int Order, const std::vector<std::array<std::int64_
             for (std::size_t k = 0; k < 3; ++k)
                 nodes[static_cast<std::size_t>(i)][k] =
                     pX[3 * static_cast<std::size_t>(r_el[static_cast<std::size_t>(i)]) + k];
-        if (detail::curved_triangle_check(Order, nodes.data(), rNormal[e]).mValid)
+        if (detail::curved_element_valid(Order, nodes.data(), rNormal[e], false))
             continue;
         if (straight[e] != 0) {
             ++rStillInvalid;
@@ -403,8 +403,7 @@ std::int64_t mcad_straighten_mixed(int Order,
             for (std::size_t k = 0; k < 3; ++k)
                 nodes[i][k] = pX[3 * static_cast<std::size_t>(r_el.mNodes[i]) + k];
         const bool valid =
-            r_el.mQuad ? detail::curved_quad_check(Order, nodes.data(), r_el.mNormal).mValid
-                       : detail::curved_triangle_check(Order, nodes.data(), r_el.mNormal).mValid;
+            detail::curved_element_valid(Order, nodes.data(), r_el.mNormal, r_el.mQuad);
         if (valid)
             continue;
         if (straight[e] != 0) {
@@ -478,7 +477,7 @@ void mcad_untangle_edges(int Order, const std::vector<std::array<std::int64_t, 1
             for (std::size_t k = 0; k < 3; ++k)
                 x[static_cast<std::size_t>(i)][k] =
                     pX[3 * static_cast<std::size_t>(rElems[E][static_cast<std::size_t>(i)]) + k];
-        return !detail::curved_triangle_check(Order, x.data(), rNormal[E]).mValid;
+        return !detail::curved_element_valid(Order, x.data(), rNormal[E], false);
     };
     const McadAround around([&](const auto& rPut) {
         for (std::size_t e = 0; e < rElems.size(); ++e)

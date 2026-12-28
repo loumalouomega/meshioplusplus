@@ -505,8 +505,7 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                  " curved elements had a Jacobian that is not positive everywhere and are kept "
                  "straight-sided");
         if (still > 0)
-            warn(std::to_string(still) +
-                 " elements stay invalid even straight-sided against their face's normal");
+            warn(std::to_string(still) + " elements stay invalid even straight-sided");
     }
     // Curved quads: each quad's nodes 4.. in quad9 / quad16 order, and each
     // sub-edge's nodes (a coarse edge's half, a spoke from a coarse edge's
@@ -964,7 +963,7 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                         x[k] = pos(quads[q][k]);
                     for (std::size_t k = 0; k < 12; ++k)
                         x[4 + k] = pos(quad_hi[q][k]);
-                    if (detail::curved_quad_check(3, x.data(), quad_normal[q]).mValid)
+                    if (detail::curved_element_valid(3, x.data(), quad_normal[q], true))
                         continue;
                     bool any = quad_param[q] != 0;
                     for (std::size_t k = 0; k < 4 && !any; ++k)
@@ -1157,8 +1156,7 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                      " curved elements had a Jacobian that is not positive everywhere and are "
                      "kept straight-sided");
             if (still > 0)
-                warn(std::to_string(still) +
-                     " elements stay invalid even straight-sided against their face's normal");
+                warn(std::to_string(still) + " elements stay invalid even straight-sided");
         }
         // The face regions: the triangles left, then the quads.
         for (auto& r_c : face_cells)

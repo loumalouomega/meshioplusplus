@@ -590,7 +590,7 @@ void sh_place(const Mesh& rMesh, const ShSkin& rSkin, const ShWall& rWall, const
     rSweep.mX[levels - 1] = std::move(last);
     rSweep.mPart[levels - 1].assign(ni, 1.0);
     if (!solved)
-        rResult.mWarnings.push_back("the averages of the inner points did not converge fully");
+        rResult.mWarnings.emplace_back("the averages of the inner points did not converge fully");
 }
 
 /// Turn the source's cells so their normals point into the sweep.

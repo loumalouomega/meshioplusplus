@@ -50,7 +50,7 @@ std::vector<BjPoint> bj_nodes(CellType Type, Shape S, int P) {
     const auto add = [&](const std::vector<std::vector<int>>& rM) {
         means.insert(means.end(), rM.begin(), rM.end());
     };
-    if (P == 2 && cell_type_name(Type).rfind("VTK_", 0) != 0) {
+    if (P == 2 && !cell_type_name(Type).starts_with("VTK_")) {
         switch (S) {
             case Shape::Triangle:
                 corners = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
@@ -114,7 +114,7 @@ std::vector<BjPoint> bj_nodes(CellType Type, Shape S, int P) {
         return corners;
     }
     // The linear cells number their corners as VTK does.
-    const bool gmsh = P > 2 && cell_type_name(Type).rfind("VTK_", 0) != 0;
+    const bool gmsh = P > 2 && !cell_type_name(Type).starts_with("VTK_");
     for (const auto& ijk : gmsh ? lagrange::gmsh_lattice(S, P) : lagrange::vtk_lattice(S, P))
         corners.push_back({static_cast<double>(ijk[0]) / P, static_cast<double>(ijk[1]) / P,
                            static_cast<double>(ijk[2]) / P});

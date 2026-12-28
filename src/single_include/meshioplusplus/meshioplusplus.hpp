@@ -58848,8 +58848,8 @@ CurvedTriangleCheck curved_quad_check(const CurvedVec3* pNodes, const CurvedVec3
  * cubic centres and, for split quads, the corners inside the face) and
  * each moves in the face's parameters, lifted by the surface, so every node
  * stays on the geometry by construction; the measure raised is
- * `curved_triangle_scaled_bound` (`curved_quad_scaled_bound` for a quad), a
- * lower bound of `min J / max |J|`. Any node of an element may be free,
+ * `curved_element_scaled_bound`, a lower bound of `min J / max |J|` against
+ * the face's normal and the element's own. Any node of an element may be free,
  * corners included. The optimiser is the paper's moving barrier
  * (`curved_barrier.hpp`), each node in its parameters, and then a
  * deterministic Gauss-Seidel pattern search on what it leaves (alone, when
@@ -58892,6 +58892,22 @@ inline CurvedUntangleElement curved_untangle_triangle(const std::array<std::int6
     e.mNormal = rNormal;
     return e;
 }
+
+/**
+ * @brief Whether a curved triangle (or, with `Quad`, a quadrilateral) is
+ * proved valid: its Jacobian positive everywhere against `rNormal`, the
+ * surface's, and against the normal of its own corners, the one
+ * `check_curved_jacobian` and a solver that knows no CAD judge it by.
+ *
+ * Against the surface's normal alone an element may bow until its own
+ * normals spread past a right angle and still pass.
+ */
+bool curved_element_valid(int Order, const CurvedVec3* pNodes, const CurvedVec3& rNormal,
+                          bool Quad);
+
+/// The least of the element's scaled bounds against the same two normals.
+double curved_element_scaled_bound(int Order, const CurvedVec3* pNodes, const CurvedVec3& rNormal,
+                                   bool Quad);
 
 struct CurvedUntangleReport {
     std::int64_t mInvalidBefore = 0;  ///< elements not proved valid on entry
@@ -99704,7 +99720,7 @@ std::vector<BjPoint> bj_nodes(CellType Type, Shape S, int P) {
     const auto add = [&](const std::vector<std::vector<int>>& rM) {
         means.insert(means.end(), rM.begin(), rM.end());
     };
-    if (P == 2 && cell_type_name(Type).rfind("VTK_", 0) != 0) {
+    if (P == 2 && !cell_type_name(Type).starts_with("VTK_")) {
         switch (S) {
             case Shape::Triangle:
                 corners = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
@@ -99768,7 +99784,7 @@ std::vector<BjPoint> bj_nodes(CellType Type, Shape S, int P) {
         return corners;
     }
     // The linear cells number their corners as VTK does.
-    const bool gmsh = P > 2 && cell_type_name(Type).rfind("VTK_", 0) != 0;
+    const bool gmsh = P > 2 && !cell_type_name(Type).starts_with("VTK_");
     for (const auto& ijk : gmsh ? lagrange::gmsh_lattice(S, P) : lagrange::vtk_lattice(S, P))
         corners.push_back({static_cast<double>(ijk[0]) / P, static_cast<double>(ijk[1]) / P,
                            static_cast<double>(ijk[2]) / P});
@@ -110470,7 +110486,9 @@ private:
             bool kept = false;
             double went = 0.0;
             const Vec3 from{x[0], x[1], x[2]};
-            for (int h = 0; h < kCbHalvings && !kept; ++h, part *= 0.5) {
+            for (int h = 0; h < kCbHalvings && !kept; ++h) {
+                if (h > 0)
+                    part *= 0.5;
                 const std::array<double, 3> d{part * step[0], part * step[1], part * step[2]};
                 Vec3 to = from;
                 if (guided)
@@ -111138,31 +111156,58 @@ namespace {
 constexpr double kCuTarget = 0.02;
 constexpr double kCuPi = 3.14159265358979323846;
 
+/// What an element's bound must clear, over its largest coefficient, to count
+/// as positive: a node pushed until a corner's angle closes leaves rounding.
+constexpr double kCuZero = 1e-9;
+
+/// The cell type the mesher writes such an element as.
+const BernsteinElement* cu_element(int Order, bool Quad) {
+    if (Order == 2)
+        return Quad ? bernstein_element(CellType::Quad9, 9)
+                    : bernstein_element(CellType::Triangle6, 6);
+    if (Order == 3)
+        return Quad ? bernstein_element(CellType::Quad16, 16)
+                    : bernstein_element(CellType::Triangle10, 10);
+    return Quad
+               ? bernstein_element(CellType::VtkLagrangeQuadrilateral, curved_quad_num_nodes(Order))
+               : bernstein_element(CellType::VtkLagrangeTriangle,
+                                   static_cast<std::size_t>(curved_triangle_num_nodes(Order)));
+}
+
+/// The normal of an element's corners, as `bernstein_corner_normal`.
+Vec3 cu_own_normal(const CurvedVec3* pX, bool Quad) {
+    const Vec3 a = vec3_sub(pX[2], pX[0]);
+    return vec3_normalize(Quad ? vec3_cross(a, vec3_sub(pX[3], pX[1]))
+                               : vec3_cross(vec3_sub(pX[1], pX[0]), a));
+}
+
 /// The moving barrier (curved_barrier.hpp) on the free nodes, each in its
 /// parameters.
 void cu_barrier(int Order, const std::vector<CurvedUntangleElement>& rElems, double* pX,
                 const std::vector<std::int64_t>& rFree, std::vector<std::array<double, 2>>& rUv,
                 const CurvedUntangleLift& rLift,
                 const std::vector<std::array<double, 4>>* pBounds) {
-    const BernsteinElement* triangle = bernstein_element(
-        CellType::VtkLagrangeTriangle, static_cast<std::size_t>(curved_triangle_num_nodes(Order)));
-    const BernsteinElement* quad =
-        bernstein_element(CellType::VtkLagrangeQuadrilateral, curved_quad_num_nodes(Order));
-    if (Order == 2) {
-        triangle = bernstein_element(CellType::Triangle6, 6);
-        quad = bernstein_element(CellType::Quad9, 9);
-    } else if (Order == 3) {
-        triangle = bernstein_element(CellType::Triangle10, 10);
-        quad = bernstein_element(CellType::Quad16, 16);
-    }
+    const BernsteinElement* triangle = cu_element(Order, false);
+    const BernsteinElement* quad = cu_element(Order, true);
     std::vector<BarrierCell> cells;
     std::vector<std::int64_t> conn;
     std::vector<std::int64_t> corners;
+    cells.reserve(2 * rElems.size());
     for (const CurvedUntangleElement& r_el : rElems) {
         const BernsteinElement* e = r_el.mQuad ? quad : triangle;
         if (e == nullptr)
             return;
-        cells.push_back({e, conn.size(), vec3_normalize(r_el.mNormal)});
+        const Vec3 normal = vec3_normalize(r_el.mNormal);
+        cells.push_back({e, conn.size(), normal});
+        // Against its own corners' normal too (`curved_element_valid`): a
+        // second cell over the same nodes.
+        std::array<Vec3, 4> x{};
+        for (std::size_t k = 0; k < e->mNumCorners; ++k)
+            std::copy_n(pX + 3 * r_el.mNodes[k], 3, x[k].begin());
+        const Vec3 own = cu_own_normal(x.data(), r_el.mQuad);
+        const double along = vec3_dot(own, normal);
+        if (along > 0.0 && along < 1.0 - 1e-12)
+            cells.push_back({e, conn.size(), own});
         conn.insert(conn.end(), r_el.mNodes.begin(),
                     r_el.mNodes.begin() + static_cast<std::ptrdiff_t>(e->mNumNodes));
         corners.insert(corners.end(), r_el.mNodes.begin(),
@@ -111170,6 +111215,7 @@ void cu_barrier(int Order, const std::vector<CurvedUntangleElement>& rElems, dou
     }
     std::sort(corners.begin(), corners.end());
     std::vector<BarrierNode> nodes;
+    nodes.reserve(rFree.size());
     for (const std::int64_t id : rFree)
         nodes.push_back({id, std::binary_search(corners.begin(), corners.end(), id)});
     const auto place = [&](std::size_t N, const std::array<double, 3>& rD) {
@@ -111225,13 +111271,11 @@ CurvedUntangleReport cu_pattern(int Order, const std::vector<CurvedUntangleEleme
     };
     const auto valid = [&](std::size_t E) {
         const auto x = nodes_of(E);
-        return rElems[E].mQuad ? curved_quad_check(Order, x.data(), rElems[E].mNormal).mValid
-                               : curved_triangle_check(Order, x.data(), rElems[E].mNormal).mValid;
+        return curved_element_valid(Order, x.data(), rElems[E].mNormal, rElems[E].mQuad);
     };
     const auto bound = [&](std::size_t E) {
         const auto x = nodes_of(E);
-        return rElems[E].mQuad ? curved_quad_scaled_bound(Order, x.data(), rElems[E].mNormal)
-                               : curved_triangle_scaled_bound(Order, x.data(), rElems[E].mNormal);
+        return curved_element_scaled_bound(Order, x.data(), rElems[E].mNormal, rElems[E].mQuad);
     };
     // The free nodes by id, and the elements around each.
     std::unordered_map<std::int64_t, std::size_t> free_of;
@@ -111386,6 +111430,32 @@ CurvedUntangleReport cu_pattern(int Order, const std::vector<CurvedUntangleEleme
 }
 
 }  // namespace
+
+bool curved_element_valid(int Order, const CurvedVec3* pNodes, const CurvedVec3& rNormal,
+                          bool Quad) {
+    if (!(Quad ? curved_quad_check(Order, pNodes, rNormal).mValid
+               : curved_triangle_check(Order, pNodes, rNormal).mValid))
+        return false;
+    // The very proof check_curved_jacobian makes.
+    const BernsteinElement* e = cu_element(Order, Quad);
+    if (e == nullptr)
+        return true;
+    static thread_local BernsteinScratch scratch;
+    static thread_local std::vector<double> b;
+    b.resize(e->mNumCoefficients);
+    bernstein_coefficients(*e, pNodes, cu_own_normal(pNodes, Quad), b.data(), scratch);
+    const JacobianBounds bounds = bernstein_bounds(*e, b.data());
+    return bounds.mVerdict == JacobianVerdict::Valid && bounds.mLower > kCuZero * bounds.mLargest;
+}
+
+double curved_element_scaled_bound(int Order, const CurvedVec3* pNodes, const CurvedVec3& rNormal,
+                                   bool Quad) {
+    const auto least = [&](const CurvedVec3& rN) {
+        return Quad ? curved_quad_scaled_bound(Order, pNodes, rN)
+                    : curved_triangle_scaled_bound(Order, pNodes, rN);
+    };
+    return std::min(least(rNormal), least(cu_own_normal(pNodes, Quad)));
+}
 
 CurvedUntangleReport curved_untangle(
     int Order, const std::vector<CurvedUntangleElement>& rElems, double* pX,
@@ -156835,9 +156905,10 @@ SweepProfile sweep_gather(const Mesh& rMesh, const std::string& rOp) {
     pr.mUsed.assign(n, 0);
     bool has2 = false, has1 = false;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const int d = cell_type_dimension(cell_type_from_name(type));
         if (d == 3 || cb.IsPolyhedron())
+            // NOLINTNEXTLINE(performance-inefficient-string-concatenation): an error message
             throw Unsupported("meshio++: " + rOp + ": volume cells ('" + type +
                               "') cannot be swept; pass a surface or a curve");
         if (cb.NumCells() == 0)
@@ -156856,7 +156927,7 @@ SweepProfile sweep_gather(const Mesh& rMesh, const std::string& rOp) {
     pr.mIsLowerBlock.assign(nb, 0);
     for (std::size_t b = 0; b < nb; ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const CellType ct = cell_type_from_name(type);
         const int d = cb.IsRagged() ? 2 : cell_type_dimension(ct);
         pr.mElementOf[b].assign(cb.NumCells(), -1);
@@ -156866,6 +156937,7 @@ SweepProfile sweep_gather(const Mesh& rMesh, const std::string& rOp) {
         }
         const CellType want = pr.mCurve ? CellType::Line : CellType::Triangle;
         if (cb.IsRagged() || (ct != want && !(ct == CellType::Quad && !pr.mCurve)))
+            // NOLINTNEXTLINE(performance-inefficient-string-concatenation): an error message
             throw Unsupported("meshio++: " + rOp + ": cannot sweep '" + type + "' cells (" +
                               (pr.mCurve ? std::string("line") : std::string("triangle and quad")) +
                               " only; convert_cells linearizes or triangulates them)");
@@ -156929,19 +157001,20 @@ struct SweepOutBlock {
 void sweep_layers(const Mesh& rMesh, const SweepProfile& rPr, const SweepPlan& rPlan,
                   SweepResult& rRes) {
     const std::size_t n = rMesh.NumPoints();
-    const int L = rPlan.mLayers;
+    const int num_layers = rPlan.mLayers;
     const std::size_t ne = rPr.NumElements();
-    if (rPlan.mMaxCells > 0 &&
-        static_cast<double>(ne) * static_cast<double>(L) > static_cast<double>(rPlan.mMaxCells))
+    if (rPlan.mMaxCells > 0 && static_cast<double>(ne) * static_cast<double>(num_layers) >
+                                   static_cast<double>(rPlan.mMaxCells))
         throw std::invalid_argument(
             "meshio++: " + rPlan.mOp + ": " + std::to_string(ne) + " profile cells times " +
-            std::to_string(L) + " layers exceed max_cells = " + std::to_string(rPlan.mMaxCells));
+            std::to_string(num_layers) +
+            " layers exceed max_cells = " + std::to_string(rPlan.mMaxCells));
     LayerSweepInput in;
     in.pPoints = rPr.mXyz.data();
     in.mNumPoints = static_cast<std::int64_t>(n);
     in.mDirections.assign(3 * n, 0.0);
     in.mOffsets = rPlan.mOffsets;
-    in.mLayers = L;
+    in.mLayers = num_layers;
     in.mPeriodic = rPlan.mPeriodic;
     in.mCollapsedEdgeWedges = rPlan.mCollapsedEdgeWedges;
     if (rPr.mCurve)
@@ -156955,7 +157028,7 @@ void sweep_layers(const Mesh& rMesh, const SweepProfile& rPr, const SweepPlan& r
                                      static_cast<std::size_t>(P)];
     };
     // Put each level's own points where the sweep belongs.
-    for (int k = 1; k <= L; ++k)
+    for (int k = 1; k <= num_layers; ++k)
         for (std::size_t p = 0; p < n; ++p) {
             const std::int64_t id = level_id(static_cast<std::int64_t>(p), k);
             if (id >= static_cast<std::int64_t>(n) &&
@@ -157088,7 +157161,7 @@ void sweep_layers(const Mesh& rMesh, const SweepProfile& rPr, const SweepPlan& r
         out.AddCellData(name, std::move(arrays));
     }
     if (lower_data)
-        rRes.mWarnings.push_back(
+        rRes.mWarnings.emplace_back(
             "cell data of the cells that are not swept (lower-dimensional ones) is not carried");
     if (rPlan.mRecordLayers) {
         std::vector<NDArray> arrays;
@@ -157133,7 +157206,7 @@ void sweep_layers(const Mesh& rMesh, const SweepProfile& rPr, const SweepPlan& r
     const auto swept = [&](const std::vector<std::int64_t>& rC, std::int64_t Want,
                            std::vector<std::int64_t>& rEntries) {
         bool all = true;
-        for (int k = 1; k <= L; ++k) {
+        for (int k = 1; k <= num_layers; ++k) {
             std::vector<std::int64_t> c;
             for (const std::int64_t v : rC) {
                 c.push_back(level_id(v, k - 1));
@@ -157186,7 +157259,7 @@ void sweep_layers(const Mesh& rMesh, const SweepProfile& rPr, const SweepPlan& r
                     ++lost;
                     continue;
                 }
-                for (int l = 0; l <= L; ++l)
+                for (int l = 0; l <= num_layers; ++l)
                     flat.push_back(level_id(e[k], l));
             }
         } else {
@@ -157266,8 +157339,8 @@ void sweep_layers(const Mesh& rMesh, const SweepProfile& rPr, const SweepPlan& r
             for (std::size_t l = 0; l < rPr.mLines.size(); ++l) {
                 const auto& r_l = rPr.mLines[l];
                 find({r_l[0], r_l[1]}, static_cast<std::int64_t>(l), first);
-                find({level_id(r_l[0], L), level_id(r_l[1], L)}, static_cast<std::int64_t>(l),
-                     last);
+                find({level_id(r_l[0], num_layers), level_id(r_l[1], num_layers)},
+                     static_cast<std::int64_t>(l), last);
             }
         } else {
             const auto faces = [&](const std::vector<LayerSweepCell>& rList, int K,
@@ -298162,7 +298235,7 @@ Mesh blc_linear(const Mesh& rSurface, BlcSurface& rOut) {
     std::int64_t face = 0;
     for (std::size_t b = 0; b < rSurface.NumCellBlocks(); ++b) {
         const auto cells = rSurface.Cells(b);
-        const std::string type(cells.Type());
+        const std::string& type = cells.Type();
         const std::size_t nc = cells.NumCells();
         const bool tri = type == "triangle6";
         if (type.starts_with("line") || type == "vertex") {
@@ -335257,8 +335330,7 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                  " curved elements had a Jacobian that is not positive everywhere and are kept "
                  "straight-sided");
         if (still > 0)
-            warn(std::to_string(still) +
-                 " elements stay invalid even straight-sided against their face's normal");
+            warn(std::to_string(still) + " elements stay invalid even straight-sided");
     }
     // Curved quads: each quad's nodes 4.. in quad9 / quad16 order, and each
     // sub-edge's nodes (a coarse edge's half, a spoke from a coarse edge's
@@ -335716,7 +335788,7 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                         x[k] = pos(quads[q][k]);
                     for (std::size_t k = 0; k < 12; ++k)
                         x[4 + k] = pos(quad_hi[q][k]);
-                    if (detail::curved_quad_check(3, x.data(), quad_normal[q]).mValid)
+                    if (detail::curved_element_valid(3, x.data(), quad_normal[q], true))
                         continue;
                     bool any = quad_param[q] != 0;
                     for (std::size_t k = 0; k < 4 && !any; ++k)
@@ -335909,8 +335981,7 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                      " curved elements had a Jacobian that is not positive everywhere and are "
                      "kept straight-sided");
             if (still > 0)
-                warn(std::to_string(still) +
-                     " elements stay invalid even straight-sided against their face's normal");
+                warn(std::to_string(still) + " elements stay invalid even straight-sided");
         }
         // The face regions: the triangles left, then the quads.
         for (auto& r_c : face_cells)
@@ -336589,7 +336660,7 @@ std::int64_t mcad_straighten(int Order, const std::vector<std::array<std::int64_
             for (std::size_t k = 0; k < 3; ++k)
                 nodes[static_cast<std::size_t>(i)][k] =
                     pX[3 * static_cast<std::size_t>(r_el[static_cast<std::size_t>(i)]) + k];
-        if (detail::curved_triangle_check(Order, nodes.data(), rNormal[e]).mValid)
+        if (detail::curved_element_valid(Order, nodes.data(), rNormal[e], false))
             continue;
         if (straight[e] != 0) {
             ++rStillInvalid;
@@ -336661,8 +336732,7 @@ std::int64_t mcad_straighten_mixed(int Order,
             for (std::size_t k = 0; k < 3; ++k)
                 nodes[i][k] = pX[3 * static_cast<std::size_t>(r_el.mNodes[i]) + k];
         const bool valid =
-            r_el.mQuad ? detail::curved_quad_check(Order, nodes.data(), r_el.mNormal).mValid
-                       : detail::curved_triangle_check(Order, nodes.data(), r_el.mNormal).mValid;
+            detail::curved_element_valid(Order, nodes.data(), r_el.mNormal, r_el.mQuad);
         if (valid)
             continue;
         if (straight[e] != 0) {
@@ -336736,7 +336806,7 @@ void mcad_untangle_edges(int Order, const std::vector<std::array<std::int64_t, 1
             for (std::size_t k = 0; k < 3; ++k)
                 x[static_cast<std::size_t>(i)][k] =
                     pX[3 * static_cast<std::size_t>(rElems[E][static_cast<std::size_t>(i)]) + k];
-        return !detail::curved_triangle_check(Order, x.data(), rNormal[E]).mValid;
+        return !detail::curved_element_valid(Order, x.data(), rNormal[E], false);
     };
     const McadAround around([&](const auto& rPut) {
         for (std::size_t e = 0; e < rElems.size(); ++e)
@@ -351584,12 +351654,12 @@ std::vector<std::uint8_t> ph_reach(const std::vector<PhHex>& rHexes, std::size_t
                                    std::size_t FirstInner, std::int32_t Rings) {
     std::vector<std::uint8_t> reached(NumPoints, 0);
     std::fill(reached.begin() + static_cast<std::ptrdiff_t>(FirstInner), reached.end(), 1);
-    constexpr int kEdges[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
-                                   {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+    constexpr int hex_edges[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
+                                      {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
     for (std::int32_t r = 0; r < Rings; ++r) {
         std::vector<std::uint8_t> next(reached);
         for (const PhHex& h : rHexes)
-            for (const auto& e : kEdges) {
+            for (const auto& e : hex_edges) {
                 const auto a = static_cast<std::size_t>(h[static_cast<std::size_t>(e[0])]);
                 const auto b = static_cast<std::size_t>(h[static_cast<std::size_t>(e[1])]);
                 next[a] = next[a] || reached[b];
@@ -351915,7 +351985,7 @@ PillowHexResult pillow_hex(const Mesh& rMesh, const PillowHexOptions& rOptions) 
     }
     result.mMinScaledJacobianAfter = ph_quality(made.mX, made.mHexes);
     if (!(result.mMinScaledJacobianAfter > 0.0)) {
-        result.mWarnings.push_back("a hexahedron still has a corner that is flat or inverted");
+        result.mWarnings.emplace_back("a hexahedron still has a corner that is flat or inverted");
         log::warn("pillow_hex: {}", result.mWarnings.back());
     }
     return result;
@@ -389040,7 +389110,7 @@ void sh_place(const Mesh& rMesh, const ShSkin& rSkin, const ShWall& rWall, const
     rSweep.mX[levels - 1] = std::move(last);
     rSweep.mPart[levels - 1].assign(ni, 1.0);
     if (!solved)
-        rResult.mWarnings.push_back("the averages of the inner points did not converge fully");
+        rResult.mWarnings.emplace_back("the averages of the inner points did not converge fully");
 }
 
 /// Turn the source's cells so their normals point into the sweep.
@@ -397294,6 +397364,7 @@ CheckCurvedJacobianResult check_curved_jacobian(const Mesh& rMesh,
         const char* names[3] = {kCurvedBoundName, kCurvedSampledName, kCurvedScaledName};
         for (std::size_t k = 0; k < 3; ++k) {
             std::vector<NDArray> blocks;
+            blocks.reserve(real.size());
             for (auto& r : real)
                 blocks.push_back(std::move(r[k]));
             result.mMesh.AddCellData(names[k], std::move(blocks));

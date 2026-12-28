@@ -2774,15 +2774,22 @@ SEXP R_mio_check_curved_jacobian(SEXP mesh, SEXP attach, SEXP tighten, SEXP max_
         mio_r_fail("check_curved_jacobian");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
     SEXP w = PROTECT(mio_r_getbuffer(mio_check_curved_jacobian_warnings, "check_curved_jacobian"));
-    const char* keys[] = {"mesh", "num_checked", "num_valid", "num_invalid", "num_undecided", "num_skipped", "worst_cell", "min_bound", "min_sampled", "min_scaled", "warnings"};
+    const char* keys[] = {"mesh",          "num_checked", "num_valid",  "num_invalid",
+                          "num_undecided", "num_skipped", "worst_cell", "min_bound",
+                          "min_sampled",   "min_scaled",  "warnings"};
     const SEXP values[] = {mo, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, w};
-    const double numbers[] = {(double)rep.num_checked, (double)rep.num_valid, (double)rep.num_invalid, (double)rep.num_undecided, (double)rep.num_skipped, (double)rep.worst_cell, rep.min_bound, rep.min_sampled, rep.min_scaled};
+    const double numbers[] = {(double)rep.num_checked, (double)rep.num_valid,
+                              (double)rep.num_invalid, (double)rep.num_undecided,
+                              (double)rep.num_skipped, (double)rep.worst_cell,
+                              rep.min_bound,           rep.min_sampled,
+                              rep.min_scaled};
     SEXP res = mio_r_report_list(11, keys, values, numbers);
     UNPROTECT(2);
     return res;
 }
 
-SEXP R_mio_untangle_curved(SEXP mesh, SEXP fix_boundary, SEXP frozen, SEXP move_corners, SEXP target, SEXP max_iterations, SEXP rings) {
+SEXP R_mio_untangle_curved(SEXP mesh, SEXP fix_boundary, SEXP frozen, SEXP move_corners,
+                           SEXP target, SEXP max_iterations, SEXP rings) {
     mio_untangle_curved_opts opts;
     mio_untangle_curved_opts_init(&opts);
     int np = 0;
@@ -2808,15 +2815,23 @@ SEXP R_mio_untangle_curved(SEXP mesh, SEXP fix_boundary, SEXP frozen, SEXP move_
         mio_r_fail("untangle_curved");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
     SEXP w = PROTECT(mio_r_getbuffer(mio_untangle_curved_warnings, "untangle_curved"));
-    const char* keys[] = {"mesh", "num_checked", "num_skipped", "num_invalid_before", "num_invalid_after", "num_moved", "iterations", "min_scaled_before", "min_scaled_after", "max_displacement", "warnings"};
+    const char* keys[] = {
+        "mesh",      "num_checked", "num_skipped",       "num_invalid_before", "num_invalid_after",
+        "num_moved", "iterations",  "min_scaled_before", "min_scaled_after",   "max_displacement",
+        "warnings"};
     const SEXP values[] = {mo, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, w};
-    const double numbers[] = {(double)rep.num_checked, (double)rep.num_skipped, (double)rep.num_invalid_before, (double)rep.num_invalid_after, (double)rep.num_moved, (double)rep.iterations, rep.min_scaled_before, rep.min_scaled_after, rep.max_displacement};
+    const double numbers[] = {
+        (double)rep.num_checked,       (double)rep.num_skipped, (double)rep.num_invalid_before,
+        (double)rep.num_invalid_after, (double)rep.num_moved,   (double)rep.iterations,
+        rep.min_scaled_before,         rep.min_scaled_after,    rep.max_displacement};
     SEXP res = mio_r_report_list(11, keys, values, numbers);
     UNPROTECT(2);
     return res;
 }
 
-SEXP R_mio_sweep_path(SEXP mesh, SEXP rail, SEXP smooth_rail, SEXP subdivisions, SEXP scale_start, SEXP scale_end, SEXP twist, SEXP closed, SEXP cap_ends, SEXP up, SEXP in_place, SEXP allow_folded, SEXP record_layers, SEXP max_cells) {
+SEXP R_mio_sweep_path(SEXP mesh, SEXP rail, SEXP smooth_rail, SEXP subdivisions, SEXP scale_start,
+                      SEXP scale_end, SEXP twist, SEXP closed, SEXP cap_ends, SEXP up,
+                      SEXP in_place, SEXP allow_folded, SEXP record_layers, SEXP max_cells) {
     mio_sweep_path_opts opts;
     mio_sweep_path_opts_init(&opts);
     int np = 0;
@@ -2851,15 +2866,29 @@ SEXP R_mio_sweep_path(SEXP mesh, SEXP rail, SEXP smooth_rail, SEXP subdivisions,
         mio_r_fail("sweep_path");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
     SEXP w = PROTECT(mio_r_getbuffer(mio_sweep_path_warnings, "sweep_path"));
-    const char* keys[] = {"mesh", "num_layers", "num_cells", "num_hexahedra", "num_wedges", "num_quads", "num_cap_triangles", "num_flipped", "num_folded", "length", "holonomy", "min_scaled_jacobian", "warnings"};
+    const char* keys[] = {"mesh",       "num_layers", "num_cells",         "num_hexahedra",
+                          "num_wedges", "num_quads",  "num_cap_triangles", "num_flipped",
+                          "num_folded", "length",     "holonomy",          "min_scaled_jacobian",
+                          "warnings"};
     const SEXP values[] = {mo, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, w};
-    const double numbers[] = {(double)rep.num_layers, (double)rep.num_cells, (double)rep.num_hexahedra, (double)rep.num_wedges, (double)rep.num_quads, (double)rep.num_cap_triangles, (double)rep.num_flipped, (double)rep.num_folded, rep.length, rep.holonomy, rep.min_scaled_jacobian};
+    const double numbers[] = {(double)rep.num_layers,
+                              (double)rep.num_cells,
+                              (double)rep.num_hexahedra,
+                              (double)rep.num_wedges,
+                              (double)rep.num_quads,
+                              (double)rep.num_cap_triangles,
+                              (double)rep.num_flipped,
+                              (double)rep.num_folded,
+                              rep.length,
+                              rep.holonomy,
+                              rep.min_scaled_jacobian};
     SEXP res = mio_r_report_list(13, keys, values, numbers);
     UNPROTECT(2);
     return res;
 }
 
-SEXP R_mio_loft(SEXP sections, SEXP subdivisions_per_span, SEXP interpolation, SEXP closed, SEXP cap_ends, SEXP allow_folded, SEXP record_layers, SEXP max_cells) {
+SEXP R_mio_loft(SEXP sections, SEXP subdivisions_per_span, SEXP interpolation, SEXP closed,
+                SEXP cap_ends, SEXP allow_folded, SEXP record_layers, SEXP max_cells) {
     mio_loft_opts opts;
     mio_loft_opts_init(&opts);
     int np = 0;
@@ -2883,15 +2912,22 @@ SEXP R_mio_loft(SEXP sections, SEXP subdivisions_per_span, SEXP interpolation, S
         mio_r_fail("loft");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
     SEXP w = PROTECT(mio_r_getbuffer(mio_loft_warnings, "loft"));
-    const char* keys[] = {"mesh", "num_layers", "num_cells", "num_hexahedra", "num_wedges", "num_quads", "num_cap_triangles", "num_flipped", "num_folded", "length", "min_scaled_jacobian", "warnings"};
+    const char* keys[] = {"mesh",       "num_layers", "num_cells",           "num_hexahedra",
+                          "num_wedges", "num_quads",  "num_cap_triangles",   "num_flipped",
+                          "num_folded", "length",     "min_scaled_jacobian", "warnings"};
     const SEXP values[] = {mo, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, w};
-    const double numbers[] = {(double)rep.num_layers, (double)rep.num_cells, (double)rep.num_hexahedra, (double)rep.num_wedges, (double)rep.num_quads, (double)rep.num_cap_triangles, (double)rep.num_flipped, (double)rep.num_folded, rep.length, rep.min_scaled_jacobian};
+    const double numbers[] = {
+        (double)rep.num_layers,  (double)rep.num_cells,  (double)rep.num_hexahedra,
+        (double)rep.num_wedges,  (double)rep.num_quads,  (double)rep.num_cap_triangles,
+        (double)rep.num_flipped, (double)rep.num_folded, rep.length,
+        rep.min_scaled_jacobian};
     SEXP res = mio_r_report_list(12, keys, values, numbers);
     UNPROTECT(2);
     return res;
 }
 
-SEXP R_mio_sweep_hex(SEXP mesh, SEXP source, SEXP target, SEXP wall, SEXP copy_target, SEXP untangle, SEXP record_layers, SEXP max_cells) {
+SEXP R_mio_sweep_hex(SEXP mesh, SEXP source, SEXP target, SEXP wall, SEXP copy_target,
+                     SEXP untangle, SEXP record_layers, SEXP max_cells) {
     mio_sweep_hex_opts opts;
     mio_sweep_hex_opts_init(&opts);
     int np = 0;
@@ -2910,15 +2946,30 @@ SEXP R_mio_sweep_hex(SEXP mesh, SEXP source, SEXP target, SEXP wall, SEXP copy_t
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
     SEXP w = PROTECT(mio_r_getbuffer(mio_sweep_hex_warnings, "sweep_hex"));
     SEXP s_target_copied = PROTECT(Rf_ScalarLogical(rep.target_copied != 0));
-    const char* keys[] = {"mesh", "num_layers", "num_loops", "num_hexahedra", "num_wedges", "num_new_points", "num_inverted_placed", "num_inverted", "min_scaled_jacobian", "target_copied", "warnings"};
+    const char* keys[] = {"mesh",
+                          "num_layers",
+                          "num_loops",
+                          "num_hexahedra",
+                          "num_wedges",
+                          "num_new_points",
+                          "num_inverted_placed",
+                          "num_inverted",
+                          "min_scaled_jacobian",
+                          "target_copied",
+                          "warnings"};
     const SEXP values[] = {mo, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, s_target_copied, w};
-    const double numbers[] = {(double)rep.num_layers, (double)rep.num_loops, (double)rep.num_hexahedra, (double)rep.num_wedges, (double)rep.num_new_points, (double)rep.num_inverted_placed, (double)rep.num_inverted, rep.min_scaled_jacobian};
+    const double numbers[] = {(double)rep.num_layers,     (double)rep.num_loops,
+                              (double)rep.num_hexahedra,  (double)rep.num_wedges,
+                              (double)rep.num_new_points, (double)rep.num_inverted_placed,
+                              (double)rep.num_inverted,   rep.min_scaled_jacobian};
     SEXP res = mio_r_report_list(11, keys, values, numbers);
     UNPROTECT(3);
     return res;
 }
 
-SEXP R_mio_clean_quads(SEXP mesh, SEXP doublets, SEXP flat_corners, SEXP valence, SEXP feature_angle, SEXP flat_corner_angle, SEXP min_quality, SEXP max_iterations) {
+SEXP R_mio_clean_quads(SEXP mesh, SEXP doublets, SEXP flat_corners, SEXP valence,
+                       SEXP feature_angle, SEXP flat_corner_angle, SEXP min_quality,
+                       SEXP max_iterations) {
     mio_clean_quads_opts opts;
     mio_clean_quads_opts_init(&opts);
     int np = 0;
@@ -2936,15 +2987,43 @@ SEXP R_mio_clean_quads(SEXP mesh, SEXP doublets, SEXP flat_corners, SEXP valence
         mio_r_fail("clean_quads");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
     SEXP w = PROTECT(mio_r_getbuffer(mio_clean_quads_warnings, "clean_quads"));
-    const char* keys[] = {"mesh", "num_doublets", "num_flat_corners", "num_collapsed", "num_opened", "num_swapped", "num_doublets_left", "num_irregular_before", "num_irregular_after", "defect_before", "defect_after", "iterations", "min_quality_before", "min_quality_after", "warnings"};
-    const SEXP values[] = {mo, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, w};
-    const double numbers[] = {(double)rep.num_doublets, (double)rep.num_flat_corners, (double)rep.num_collapsed, (double)rep.num_opened, (double)rep.num_swapped, (double)rep.num_doublets_left, (double)rep.num_irregular_before, (double)rep.num_irregular_after, (double)rep.defect_before, (double)rep.defect_after, (double)rep.iterations, rep.min_quality_before, rep.min_quality_after};
+    const char* keys[] = {"mesh",
+                          "num_doublets",
+                          "num_flat_corners",
+                          "num_collapsed",
+                          "num_opened",
+                          "num_swapped",
+                          "num_doublets_left",
+                          "num_irregular_before",
+                          "num_irregular_after",
+                          "defect_before",
+                          "defect_after",
+                          "iterations",
+                          "min_quality_before",
+                          "min_quality_after",
+                          "warnings"};
+    const SEXP values[] = {mo,   NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+                           NULL, NULL, NULL, NULL, NULL, NULL, w};
+    const double numbers[] = {(double)rep.num_doublets,
+                              (double)rep.num_flat_corners,
+                              (double)rep.num_collapsed,
+                              (double)rep.num_opened,
+                              (double)rep.num_swapped,
+                              (double)rep.num_doublets_left,
+                              (double)rep.num_irregular_before,
+                              (double)rep.num_irregular_after,
+                              (double)rep.defect_before,
+                              (double)rep.defect_after,
+                              (double)rep.iterations,
+                              rep.min_quality_before,
+                              rep.min_quality_after};
     SEXP res = mio_r_report_list(15, keys, values, numbers);
     UNPROTECT(2);
     return res;
 }
 
-SEXP R_mio_pillow_hex(SEXP mesh, SEXP region, SEXP thickness, SEXP iterations, SEXP rings, SEXP hold_interfaces, SEXP record_layer) {
+SEXP R_mio_pillow_hex(SEXP mesh, SEXP region, SEXP thickness, SEXP iterations, SEXP rings,
+                      SEXP hold_interfaces, SEXP record_layer) {
     mio_pillow_hex_opts opts;
     mio_pillow_hex_opts_init(&opts);
     int np = 0;
@@ -2961,9 +3040,23 @@ SEXP R_mio_pillow_hex(SEXP mesh, SEXP region, SEXP thickness, SEXP iterations, S
         mio_r_fail("pillow_hex");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
     SEXP w = PROTECT(mio_r_getbuffer(mio_pillow_hex_warnings, "pillow_hex"));
-    const char* keys[] = {"mesh", "num_pillows", "num_new_points", "num_added", "num_multi_face_before", "num_multi_face_after", "min_scaled_jacobian_before", "min_scaled_jacobian_after", "warnings"};
+    const char* keys[] = {"mesh",
+                          "num_pillows",
+                          "num_new_points",
+                          "num_added",
+                          "num_multi_face_before",
+                          "num_multi_face_after",
+                          "min_scaled_jacobian_before",
+                          "min_scaled_jacobian_after",
+                          "warnings"};
     const SEXP values[] = {mo, NULL, NULL, NULL, NULL, NULL, NULL, NULL, w};
-    const double numbers[] = {(double)rep.num_pillows, (double)rep.num_new_points, (double)rep.num_added, (double)rep.num_multi_face_before, (double)rep.num_multi_face_after, rep.min_scaled_jacobian_before, rep.min_scaled_jacobian_after};
+    const double numbers[] = {(double)rep.num_pillows,
+                              (double)rep.num_new_points,
+                              (double)rep.num_added,
+                              (double)rep.num_multi_face_before,
+                              (double)rep.num_multi_face_after,
+                              rep.min_scaled_jacobian_before,
+                              rep.min_scaled_jacobian_after};
     SEXP res = mio_r_report_list(9, keys, values, numbers);
     UNPROTECT(2);
     return res;

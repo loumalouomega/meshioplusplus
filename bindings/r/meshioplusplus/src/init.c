@@ -94,7 +94,8 @@ extern SEXP R_mio_untangle(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_error_metric(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_check_curved_jacobian(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_untangle_curved(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-extern SEXP R_mio_sweep_path(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_sweep_path(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
+                             SEXP, SEXP);
 extern SEXP R_mio_loft(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_sweep_hex(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_clean_quads(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
