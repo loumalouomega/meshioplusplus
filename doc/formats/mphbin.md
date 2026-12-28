@@ -26,7 +26,21 @@ meshioplusplus.mphbin.write("out.mphbin", mesh)
 
 Everything else — objects, Mesh versions, Selections, node order, what the writer derives — is described on the [mphtxt page](./mphtxt.md).
 
-The binary layout follows COMSOL's [binary file format](https://doc.comsol.com/6.0/doc/com.comsol.help.comsol/comsol_api_fileformats.50.22.html) and [AWS Palace](https://github.com/awslabs/palace)'s reader. No public COMSOL-written `.mphbin` file was found to test against; the fixture `tests/python/meshes/comsol/two_domains.mphbin` is written by `tools/gen_comsol_fixtures.py`, which encodes the same values as `two_domains.mphtxt` independently of meshio++.
+The binary layout follows COMSOL's [binary file format](https://doc.comsol.com/6.0/doc/com.comsol.help.comsol/comsol_api_fileformats.50.22.html) and [AWS Palace](https://github.com/awslabs/palace)'s reader. The committed fixture `tests/python/meshes/comsol/two_domains.mphbin` is written by `tools/gen_comsol_fixtures.py`, which encodes the same values as `two_domains.mphtxt` independently of meshio++.
+
+## Verification against a COMSOL-written file
+
+[Mendeley Data V1](https://doi.org/10.17632/kyf7zswhm3.1) publishes a COMSOL 5.3.0.316 `.mph` project whose root entry `mesh1.mphbin` is a native Mesh 2 binary record. Because it is an embedded project mesh rather than a standalone export, it checks the binary reader on COMSOL-written data without establishing the behavior of every standalone export. The archive is not redistributed here; to repeat the check locally:
+
+1. Save the `.mph` file from the DOI as `sample.mph` in a working directory.
+2. Extract the embedded mesh with `unzip -p sample.mph mesh1.mphbin > sample.mphbin`. The member is 25,352,200 bytes with SHA-256 `5339556e4be2e97a833072bc5827dadacef9dc06688f599eefdc5c152a8f3077`.
+3. Read `sample.mphbin` with `meshioplusplus.read("sample.mphbin")`. Expect 484,808 2D points, 8 `vertex` elements, 104,060 `line` elements, and 865,552 `triangle` elements, with triangle `mphtxt:geom` entity IDs `1` (545,478 entries) and `3` (320,074 entries). The 104,060 lines match the set of edges belonging to exactly one triangle, and the C++ and Python readers agree on every coordinate, connectivity entry, and geometric entity ID.
+
+To run the full parity and boundary-edge check automatically via pytest (passing either `sample.mphbin` or `sample.mph`):
+
+```bash
+MESHIOPLUSPLUS_COMSOL_MPHBIN=/path/to/sample.mphbin pytest tests/python/test_mphtxt.py -k test_external_comsol_mphbin
+```
 
 ## Quirks & limitations
 
