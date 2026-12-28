@@ -47,7 +47,7 @@ def test_a_bend_keeps_its_section_and_a_mesh_rail_is_the_same():
     out, report = mio.sweep_path(
         _profile(), points, record_layers=True, return_report=True
     )
-    volume = mio.measure(out)["volume"]
+    volume = np.sum(mio.compute_quality(out)["cell_arrays"]["quality:volume"][0])
     assert volume == pytest.approx(0.16 * math.pi, rel=5e-3)
     assert report["num_folded"] == 0 and report["min_scaled_jacobian"] > 0.9
     assert out.cell_data["sweep_path:layer"][0].max() == 16

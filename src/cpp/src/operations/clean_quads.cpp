@@ -312,9 +312,11 @@ struct CqMove {
 
 /// How a move turned out.
 struct CqOutcome {
-    std::int64_t mDrop = 0;  ///< of the defect
-    double mBefore = 0.0;    ///< the least quality of the quads touched
-    double mAfter = 0.0;
+    std::int64_t mDrop = 0;     ///< of the defect
+    double mBefore = 0.0;       ///< the least quality of the quads touched
+    double mAfter = 0.0;        ///< (-1 with a quad turned against the others)
+    double mShapeBefore = 0.0;  ///< the same, whichever way the quads face
+    double mShapeAfter = 0.0;
 };
 
 class CqEditor {
@@ -335,7 +337,11 @@ public:
         CollectQuads();
         for (const std::int64_t q : mQuads)
             up = detail::vec3_add(up, cq_area(mrS, mrS.Quad(q)));
-        rOut.mBefore = Quality(up);
+        rOut.mBefore = Quality(up, rOut.mShapeBefore);
+        // A merged doublet can leave the next one of a chain, to be merged in
+        // its turn; no other move may make one, and none on a locked edge.
+        const bool chain = rMove.mKind == CqMove::Doublet;
+        const std::int64_t pinched = Pinched(chain);
         Apply(rMove);
         if (mFresh >= 0)
             mPoints.push_back(mFresh);
@@ -346,8 +352,9 @@ public:
             const auto k = static_cast<std::size_t>(p);
             sound = sound && !(mrS.mAt[k].size() == 1 && !mrS.mOnLocked[k]);
         }
+        sound = sound && Pinched(chain) <= pinched;
         CollectQuads();
-        rOut.mAfter = Quality(up);
+        rOut.mAfter = Quality(up, rOut.mShapeAfter);
         rOut.mDrop = defect - after;
         if (Keep && sound)
             mrS.Commit();
@@ -357,7 +364,8 @@ public:
     }
     /// The quality rule every move meets.
     bool Holds(const CqOutcome& rOut) const {
-        return rOut.mAfter >= std::min(rOut.mBefore, mrOptions.mMinQuality);
+        return rOut.mAfter >= std::min(rOut.mBefore, mrOptions.mMinQuality) &&
+               rOut.mShapeAfter >= std::min(rOut.mShapeBefore, mrOptions.mMinQuality);
     }
 
     /// P's arms in turning order from the lowest quad's, for a point whose
@@ -400,12 +408,30 @@ private:
         std::sort(mQuads.begin(), mQuads.end());
         mQuads.erase(std::unique(mQuads.begin(), mQuads.end()), mQuads.end());
     }
-    double Quality(const Vec3& rUp) const {
+    /// The points touched whose two quads share both edges there.
+    std::int64_t Pinched(bool OnlyLocked) const {
+        std::int64_t n = 0;
+        for (const std::int64_t p : mPoints) {
+            const std::vector<std::int64_t>& at = mrS.At(p);
+            if (at.size() != 2 || (OnlyLocked && !mrS.mOnLocked[static_cast<std::size_t>(p)]))
+                continue;
+            const CqQuad& q = mrS.Quad(at[0]);
+            const auto k = static_cast<std::size_t>(mrS.Place(at[0], p));
+            if (mrS.Across(at[0], p, q[(k + 1) % 4]) >= 0 &&
+                mrS.Across(at[0], p, q[(k + 3) % 4]) >= 0)
+                ++n;
+        }
+        return n;
+    }
+    double Quality(const Vec3& rUp, double& rShape) const {
         double least = 1.0;
+        rShape = 1.0;
         for (const std::int64_t q : mQuads) {
             const CqQuad& c = mrS.Quad(q);
             const bool over = !(detail::vec3_dot(cq_area(mrS, c), rUp) > 0.0);
-            least = std::min(least, over ? -1.0 : detail::quad_scaled_jacobian(mrS.mX.data(), c));
+            const double shape = detail::quad_scaled_jacobian(mrS.mX.data(), c);
+            rShape = std::min(rShape, shape);
+            least = std::min(least, over ? -1.0 : shape);
         }
         return least;
     }
@@ -781,7 +807,7 @@ std::int64_t cq_flat_corners(CqSurface& rS, CqEditor& rEditor, double FlatDeg) {
                               static_cast<int>(i % 2), 0};
             CqOutcome out;
             if (rEditor.Try(move, out, false) && out.mAfter > out.mBefore &&
-                rEditor.Try(move, out, true))
+                out.mShapeAfter > out.mShapeBefore && rEditor.Try(move, out, true))
                 ++folded;
         }
     }

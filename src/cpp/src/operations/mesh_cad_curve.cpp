@@ -307,11 +307,11 @@ private:
 /// corners and the centre to the corners' centroid. The nodes are shared, so
 /// the elements around a moved node are judged again, until none changes
 /// (nodes only ever move to straight). `rElems` holds the node ids, `Order`
-/// gives their count; returns the elements straightened, and in
-/// `rStillInvalid` those invalid even straight.
+/// gives their count; returns the elements straightened (marked in
+/// `pStraight`), and in `rStillInvalid` those invalid even straight.
 std::int64_t mcad_straighten(int Order, const std::vector<std::array<std::int64_t, 10>>& rElems,
                              const std::vector<Vec3>& rNormal, double* pX,
-                             std::int64_t& rStillInvalid) {
+                             std::int64_t& rStillInvalid, std::vector<char>* pStraight) {
     const int nn = detail::curved_triangle_num_nodes(Order);
     // Elements around each high-order node.
     const McadAround around([&](const auto& rPut) {
@@ -361,6 +361,8 @@ std::int64_t mcad_straighten(int Order, const std::vector<std::array<std::int64_
                 if (o != e)
                     work.Push(o);
     }
+    if (pStraight != nullptr)
+        *pStraight = std::move(straight);
     return count;
 }
 
@@ -373,7 +375,8 @@ std::int64_t mcad_straighten(int Order, const std::vector<std::array<std::int64_
 /// `rStillInvalid` those invalid even straight.
 std::int64_t mcad_straighten_mixed(int Order,
                                    const std::vector<detail::CurvedUntangleElement>& rEls,
-                                   double* pX, std::int64_t& rStillInvalid) {
+                                   double* pX, std::int64_t& rStillInvalid,
+                                   std::vector<char>* pStraight) {
     const auto corners = [&](std::size_t E) { return rEls[E].mQuad ? std::size_t{4} : 3; };
     const auto nn = [&](std::size_t E) {
         return rEls[E].mQuad ? detail::curved_quad_num_nodes(Order)
@@ -448,6 +451,8 @@ std::int64_t mcad_straighten_mixed(int Order,
                 if (o != e)
                     work.Push(o);
     }
+    if (pStraight != nullptr)
+        *pStraight = std::move(straight);
     return count;
 }
 

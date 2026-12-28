@@ -11778,7 +11778,7 @@ val sweep_path_js(const val& rMeshObj, const val& rRail, const val& rOptions) {
         const bool points = rRail["length"].isNumber();
         if (points)
             for (std::size_t i = 0; i < js_size(rRail["length"]); ++i)
-                o.mRailPoints.push_back(js_vec3(rRail[i], "sweepPath: rail"));
+                o.mRailPoints.push_back(js_vec3(rRail[js_num(i)], "sweepPath: rail"));
         const meshioplusplus::SweepPathResult r =
             points ? meshioplusplus::sweep_path(mesh, o)
                    : meshioplusplus::sweep_path(mesh, val_to_mesh(rRail), o);
@@ -11830,7 +11830,7 @@ val loft_js(const val& rSections, const val& rOptions) {
         const std::size_t n = js_size(rSections["length"]);
         std::vector<Mesh> meshes;
         for (std::size_t i = 0; i < n; ++i)
-            meshes.push_back(val_to_mesh(rSections[i]));
+            meshes.push_back(val_to_mesh(rSections[js_num(i)]));
         std::vector<const Mesh*> sections;
         for (const Mesh& r_mesh : meshes)
             sections.push_back(&r_mesh);

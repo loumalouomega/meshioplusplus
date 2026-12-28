@@ -412,10 +412,11 @@ double mcad_ratio(const Vec3& rA, const Vec3& rB, const Vec3& rC);
 double mcad_piece_turning(const detail::TrimTrace& rTrace, double T0, double T1);
 std::int64_t mcad_straighten(int Order, const std::vector<std::array<std::int64_t, 10>>& rElems,
                              const std::vector<Vec3>& rNormal, double* pX,
-                             std::int64_t& rStillInvalid);
+                             std::int64_t& rStillInvalid, std::vector<char>* pStraight = nullptr);
 std::int64_t mcad_straighten_mixed(int Order,
                                    const std::vector<detail::CurvedUntangleElement>& rEls,
-                                   double* pX, std::int64_t& rStillInvalid);
+                                   double* pX, std::int64_t& rStillInvalid,
+                                   std::vector<char>* pStraight = nullptr);
 void mcad_untangle_edges(int Order, const std::vector<std::array<std::int64_t, 10>>& rElems,
                          const std::vector<Vec3>& rNormal, double* pX,
                          std::vector<McadFace>& rFaces, const std::vector<std::int64_t>& rHighBase,
@@ -443,6 +444,13 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                     const detail::McadDisc* pDisc = nullptr);
 
 // mesh_cad_assemble.cpp
+/// A curved element made straight-sided: where, and its longest side.
+struct McadFold {
+    std::size_t mFace = 0;
+    Vec3 mX{0.0, 0.0, 0.0};
+    double mSize = 0.0;
+};
+
 struct McadAssembleInput {
     const BrepInfo& rBrep;
     const MeshCadSurfaceOptions& rOptions;
@@ -466,6 +474,7 @@ struct McadAssembleInput {
     const std::vector<double>& rEdgeTol;
     std::map<std::pair<std::size_t, std::string>, std::pair<double, double>>& rTolAccepted;
     const std::vector<double>& rProjectionAccepted;
+    std::vector<McadFold>* pFolds;
 };
 
 MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn);

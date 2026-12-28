@@ -104,6 +104,13 @@ const char* mesh_cad_smoothing_name(MeshCadSmoothing Method) {
 
 namespace {
 
+/// Meshing with the folded elements noted, and some faces meshed smaller.
+struct McadFoldRun {
+    std::vector<McadFold> mFolds;                     ///< out: the elements straightened
+    std::vector<char> mFiner;                         ///< the faces meshed by `pSize`
+    const detail::MeshCadSizeField* pSize = nullptr;  ///< and the edges about them; null for none
+};
+
 /// One meshing of the model: with @p pSize, sized by that field; with
 /// @p pSamples, the size samples of every face appended in face order.
 /// The given sizes' refusals (6.3.1).
@@ -161,7 +168,7 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                                       const MeshCadSurfaceExtras* pExtras = nullptr,
                                       MeshCadSurfaceExtrasReport* pExtrasReport = nullptr,
                                       const detail::MeshCadMetricField* pMetric = nullptr,
-                                      int QuadOrder = 1) {
+                                      int QuadOrder = 1, McadFoldRun* pFolds = nullptr) {
     if (rBrep.mFaces.empty())
         mcad_fail("the B-rep has no faces");
     const MeshCadSurfaceExtras extras = pExtras ? *pExtras : MeshCadSurfaceExtras{};
@@ -738,7 +745,11 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
     // other uses.
     detail::EdgeSampleOptions so;
     so.mTargetSize = h;
-    if (pSize)
+    // The faces asked for smaller elements, and every edge, by a field of their own.
+    const detail::MeshCadSizeField* p_finer = pFolds ? pFolds->pSize : nullptr;
+    if (p_finer)
+        so.mSize = [p_finer](const detail::EdgeVec3& rX) { return p_finer->At(rX); };
+    else if (pSize)
         so.mSize = [pSize](const detail::EdgeVec3& rX) { return pSize->At(rX); };
     so.mMaxChordalDeviation = rOptions.mMaxChordalDeviation;
     so.mMinSegments = rOptions.mMinPointsPerEdge + 1;
@@ -1127,6 +1138,12 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
         McadQuality q = quality;
         q.mDeferSmoothing =
             Defer && (q.mMinAngleDeg > 0.0 || q.pSize || q.pMetric) && q.mSmoothIterations > 0;
+        McadQuality q_finer;
+        if (p_finer) {
+            q_finer = q;
+            q_finer.pSize = p_finer;
+            q_finer.mDeferSmoothing = Defer && q.mSmoothIterations > 0;
+        }
         parallel_for(
             nf,
             [&](std::size_t i) {
@@ -1287,16 +1304,18 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                         decline("meshing its flattening failed: " + what);
                     }
                 };
+                const McadQuality& r_q = p_finer && pFolds->mFiner[f] ? q_finer : q;
                 const auto once = [&]() {
                     reset();
                     try {
                         if (r_f.mUnrefined) {
                             McadQuality unrefined = quality;
+                            unrefined.pSize = r_q.pSize;
                             unrefined.mMinAngleDeg = 0.0;
                             unrefined.mNoSizeRefine = true;
                             mesh_one(unrefined);
                         } else {
-                            mesh_one(q);
+                            mesh_one(r_q);
                         }
                     } catch (const std::exception& r_x) {
                         r_f.mRecord.mStatus = MeshCadFaceStatus::Other;
@@ -1734,7 +1753,7 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
     // A face that folds asks for splits as refinement does (6.4.3).
     const bool any_fold =
         std::any_of(faces.begin(), faces.end(), [](const McadFace& rF) { return rF.mNeedsRounds; });
-    if (rOptions.mMinAngleDeg > 0.0 || pSize || pMetric || any_fold) {
+    if (rOptions.mMinAngleDeg > 0.0 || pSize || p_finer || pMetric || any_fold) {
         constexpr int max_refine_rounds = 16;
         // Folded in the varying metric (6.4.1) for `Streak` meshings in a
         // row, or when no split is left to make: the metric at an edge's
@@ -1970,8 +1989,86 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                                   pChains,
                                   edge_tol,
                                   tol_accepted,
-                                  projection_accepted};
+                                  projection_accepted,
+                                  pFolds ? &pFolds->mFolds : nullptr};
     return mcad_assemble_and_curve(assemble_in);
+}
+
+/// The times a model is meshed again for the elements untangling left folded.
+constexpr int kMcadFoldRounds = 3;
+/// The size asked for at such an element, over its longest side.
+constexpr double kMcadFoldSize = 0.35;
+
+/// One meshing of the model as asked, and with `mUntangle` up to
+/// `kMcadFoldRounds` more (roadmap 16.1.3): an element that spans too much of a
+/// curved face to be valid whatever its nodes do is straightened, and only
+/// smaller ones can keep the curve, so the faces that hold one are meshed again
+/// with a size field that asks for them there. A face that comes out no better
+/// goes back to its first size; a round is kept when it straightens fewer
+/// elements and no more faces fail.
+MeshCadSurfaceResult mcad_run_unfolded(const BrepInfo& rBrep, const MeshCadSurfaceOptions& rOptions,
+                                       const detail::MeshCadSizeField* pSize, double Scale,
+                                       bool VirtualEdges,
+                                       std::vector<std::vector<std::int64_t>>* pChains,
+                                       const MeshCadSurfaceExtras& rExtras,
+                                       MeshCadSurfaceExtrasReport* pExtrasReport,
+                                       const detail::MeshCadMetricField* pMetric, int QuadOrder) {
+    const MeshCadSurfaceExtrasReport before =
+        pExtrasReport ? *pExtrasReport : MeshCadSurfaceExtrasReport{};
+    McadFoldRun run;
+    MeshCadSurfaceResult best =
+        mcad_surface_run(rBrep, rOptions, pSize, nullptr, VirtualEdges, pChains, &rExtras,
+                         pExtrasReport, pMetric, QuadOrder, rExtras.mUntangle ? &run : nullptr);
+    if (!rExtras.mUntangle)
+        return best;
+    const std::size_t nf = rBrep.mFaces.size();
+    const double h = rOptions.mTargetSize / Scale;
+    std::vector<std::size_t> least(nf, 0);  // the fewest folds a face had
+    std::vector<std::vector<McadFold>> wanted(nf);
+    std::vector<char> given_up(nf, 0);
+    for (int round = 0; round < kMcadFoldRounds && !run.mFolds.empty(); ++round) {
+        std::vector<std::vector<McadFold>> found(nf);
+        for (const McadFold& r_f : run.mFolds)
+            found[r_f.mFace].push_back(r_f);
+        run.mFiner.assign(nf, 0);
+        std::vector<Vec3> xs;
+        std::vector<double> sizes;
+        for (std::size_t f = 0; f < nf; ++f) {
+            const std::size_t n = found[f].size();
+            if (!wanted[f].empty() && n > 0 && n >= least[f]) {
+                given_up[f] = 1;
+                wanted[f].clear();
+            }
+            if (given_up[f])
+                continue;
+            least[f] = n;
+            wanted[f].insert(wanted[f].end(), found[f].begin(), found[f].end());
+            for (const McadFold& r_f : wanted[f]) {
+                xs.push_back(r_f.mX);
+                sizes.push_back(kMcadFoldSize * r_f.mSize);
+                run.mFiner[f] = 1;
+            }
+        }
+        if (xs.empty())
+            break;
+        detail::MeshCadSizeField finer(h, h / 64.0, 0.5, 0.0, xs, sizes);
+        finer.SetScale(Scale);
+        finer.SetWithin(pSize);
+        run.pSize = &finer;
+        run.mFolds.clear();
+        MeshCadSurfaceExtrasReport report = before;
+        MeshCadSurfaceResult again =
+            mcad_surface_run(rBrep, rOptions, pSize, nullptr, VirtualEdges, nullptr, &rExtras,
+                             pExtrasReport ? &report : nullptr, pMetric, QuadOrder, &run);
+        run.pSize = nullptr;
+        if (again.mNumFailed > best.mNumFailed ||
+            again.mNumCurvedStraightened >= best.mNumCurvedStraightened)
+            continue;
+        best = std::move(again);
+        if (pExtrasReport)
+            *pExtrasReport = std::move(report);
+    }
+    return best;
 }
 
 }  // namespace
@@ -2029,11 +2126,11 @@ MeshCadSurfaceResult mesh_cad_surface(const BrepInfo& rBrep, const MeshCadSurfac
     const int quad_order = all_quads ? rOptions.mOrder : 1;
     if (all_quads &&
         !(rOptions.mCurvatureDeviation > 0.0 || rOptions.mCellsAcrossGaps > 0.0 || given))
-        return mcad_surface_run(rBrep, twice, nullptr, nullptr, false, p_chains, &rExtras,
-                                pExtrasReport, nullptr, quad_order);
+        return mcad_run_unfolded(rBrep, twice, nullptr, 2.0, false, p_chains, rExtras,
+                                 pExtrasReport, nullptr, quad_order);
     if (!(rOptions.mCurvatureDeviation > 0.0 || rOptions.mCellsAcrossGaps > 0.0 || given))
-        return mcad_surface_run(rBrep, rOptions, nullptr, nullptr, rSources.mVirtualEdges, p_chains,
-                                &rExtras, pExtrasReport);
+        return mcad_run_unfolded(rBrep, rOptions, nullptr, 1.0, rSources.mVirtualEdges, p_chains,
+                                 rExtras, pExtrasReport, nullptr, 1);
     // A sized run (6.3): a first, uniform meshing at target_size gives the
     // samples (every point on every face it lies on, with the surface's
     // normal and curvature there, and the edges' points); the field they
@@ -2244,10 +2341,10 @@ MeshCadSurfaceResult mesh_cad_surface(const BrepInfo& rBrep, const MeshCadSurfac
         if (metric)
             metric->SetScale(2.0);
     }
-    MeshCadSurfaceResult r = mcad_surface_run(
+    MeshCadSurfaceResult r = mcad_run_unfolded(
         rBrep, all_quads ? twice : rOptions,
-        field.NumSamples() > 0 || field.HasBackground() ? &field : nullptr, nullptr,
-        rSources.mVirtualEdges, p_chains, &rExtras, pExtrasReport, metric.get(), quad_order);
+        field.NumSamples() > 0 || field.HasBackground() ? &field : nullptr, all_quads ? 2.0 : 1.0,
+        rSources.mVirtualEdges, p_chains, rExtras, pExtrasReport, metric.get(), quad_order);
     if (pReport)
         for (std::size_t f = 0; f < nf; ++f)
             for (const std::int64_t e : pReport->mLimitedByEdges[f])

@@ -18,9 +18,11 @@
 // clean_quads (roadmap 16.4.1).
 
 // System includes
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -232,4 +234,71 @@ TEST(CleanQuads, BadInputThrows) {
     EXPECT_THROW(
         clean_quads(mt::make_mesh({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, "quad", {{0, 1, 2, 7}})),
         std::invalid_argument);
+}
+
+TEST(CleanQuads, AMoveNeverPinchesAPointOrLowersTheWorstQuad) {
+    // Rough quads on a folded sheet, some inside out: found on recombined CAD
+    // skins, where a badly turned quad let any move pass.
+    for (std::uint32_t seed = 1; seed <= 40; ++seed) {
+        std::uint32_t state = seed;
+        const auto noise = [&]() {
+            state = state * 1664525u + 1013904223u;
+            return static_cast<double>(state >> 8) / 16777216.0 - 0.5;
+        };
+        const std::int64_t n = 5;
+        std::vector<std::vector<double>> pts;
+        const auto lift = [&](double X, double Y) {
+            return std::vector<double>{X, Y, X > 2.5 ? X - 2.5 : 0.0};
+        };
+        for (std::int64_t j = 0; j <= n; ++j)
+            for (std::int64_t i = 0; i <= n; ++i)
+                pts.push_back(lift(static_cast<double>(i) + 0.7 * noise(),
+                                   static_cast<double>(j) + 0.7 * noise()));
+        std::map<std::array<std::int64_t, 2>, std::int64_t> middle;
+        const auto between = [&](std::int64_t A, std::int64_t B) {
+            const auto [it, fresh] = middle.emplace(
+                std::array<std::int64_t, 2>{std::min(A, B), std::max(A, B)}, pts.size());
+            if (fresh) {
+                const auto a = pts[static_cast<std::size_t>(A)];
+                const auto b = pts[static_cast<std::size_t>(B)];
+                pts.push_back({0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2])});
+            }
+            return it->second;
+        };
+        std::vector<std::vector<std::int64_t>> rows;
+        const auto split = [&](std::int64_t A, std::int64_t B, std::int64_t C) {
+            std::vector<double> m(3, 0.0);
+            for (const std::int64_t p : {A, B, C})
+                for (std::size_t d = 0; d < 3; ++d)
+                    m[d] += pts[static_cast<std::size_t>(p)][d] / 3.0;
+            const std::int64_t ab = between(A, B);
+            const std::int64_t bc = between(B, C);
+            const std::int64_t ca = between(C, A);
+            const auto c = static_cast<std::int64_t>(pts.size());
+            pts.push_back(m);
+            rows.push_back({A, ab, c, ca});
+            rows.push_back({B, bc, c, ab});
+            rows.push_back({C, ca, c, bc});
+        };
+        for (std::int64_t j = 0; j < n; ++j)
+            for (std::int64_t i = 0; i < n; ++i) {
+                const std::int64_t a = j * (n + 1) + i;
+                split(a, a + 1, a + n + 2);
+                split(a, a + n + 2, a + n + 1);
+            }
+        const CleanQuadsResult r = clean_quads(mt::make_mesh(pts, "quad", rows));
+        EXPECT_GT(r.mNumCollapsed + r.mNumSwapped + r.mNumOpened, 0) << seed;
+        EXPECT_GE(r.mMinQualityAfter, std::min(r.mMinQualityBefore, 0.2)) << seed;
+        // Two quads with the same two edges at a point, inside the sheet.
+        std::map<std::int64_t, std::vector<std::array<std::int64_t, 2>>> arms;
+        const NDArray& conn = r.mMesh.Cells(0).Conn();
+        for (std::size_t c = 0; c < r.mMesh.Cells(0).NumCells(); ++c)
+            for (std::size_t i = 0; i < 4; ++i) {
+                const std::int64_t x = detail::read_int(conn, 4 * c + (i + 1) % 4);
+                const std::int64_t y = detail::read_int(conn, 4 * c + (i + 3) % 4);
+                arms[detail::read_int(conn, 4 * c + i)].push_back({std::min(x, y), std::max(x, y)});
+            }
+        for (const auto& [p, at] : arms)
+            EXPECT_FALSE(at.size() == 2 && at[0] == at[1]) << seed << ": point " << p;
+    }
 }

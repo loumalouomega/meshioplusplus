@@ -91,6 +91,9 @@ public:
     /// gradation is the user's), within the field's floor and ceiling.
     void SetBackground(const MeshCadBackgroundSize* pBackground) { mpBackground = pBackground; }
     bool HasBackground() const { return mpBackground != nullptr; }
+    /// Never more than another field gives, whose floor is its own: what the
+    /// curved elements that folded ask for, over the model's sizes.
+    void SetWithin(const MeshCadSizeField* pWithin) { mpWithin = pWithin; }
     /// Scale every size the field gives by `S` (roadmap 6.8.3: the
     /// all-quad route meshes at twice the size and splits each quad in
     /// four, so it asks the field for `2 h(x)`).
@@ -115,7 +118,9 @@ private:
     std::unordered_map<std::int64_t, std::vector<std::int32_t>> mCells;
     std::array<std::int64_t, 3> mDims{1, 1, 1};
     const MeshCadBackgroundSize* mpBackground = nullptr;
+    const MeshCadSizeField* mpWithin = nullptr;
 
+    double Own(const Vec3& rX) const;
     std::int64_t Key(std::int64_t I, std::int64_t J, std::int64_t K) const;
 };
 
