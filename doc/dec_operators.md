@@ -84,6 +84,10 @@ The three energies add up to `energy`.
 
 A sampled gradient field on a triangulated square is exact but for 3e-8 of its energy at 16 × 16 squares, and 1e-10 at 64 × 64; a rotated gradient tangent to the boundary is coexact but for 1e-7. The flow around the axis of a torus is neither: of an energy of 14.69 on 3,600 triangles, 3e-12 is exact, 2e-8 coexact, and the rest harmonic.
 
+![The exact part of a field on a torus](/images/math_hodge_exact.png)
+
+![The harmonic part of a field on a torus](/images/math_hodge_harmonic.png)
+
 The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/106_math_on_meshes.ipynb) draws it.
 
 ## Everywhere else

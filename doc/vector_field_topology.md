@@ -81,6 +81,8 @@ A mesh of one `vertex` cell per critical point followed by `line` cells. The cri
 
 The double gyre at rest, `curl(sin πx · sin πy)` on `[0, 2] × [0, 1]`, has two centres and six saddles, all found once at 34 × 17, 66 × 33 and 130 × 65 squares cut into triangles, those on the corners and walls included. Eight separatrices leave the saddles and all end in another critical point, the line between the gyres among them. The ABC flow with `A = B = C = 1` has eight stagnation points in a period (Dombre et al. 1986); all eight come out as saddles on 26³ hexahedra.
 
+![Critical points and separatrices of a double gyre](/images/math_topology.png)
+
 The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/106_math_on_meshes.ipynb) draws it.
 
 ## Everywhere else

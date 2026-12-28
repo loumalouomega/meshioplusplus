@@ -62,6 +62,8 @@ With MMG 5.8.0 that metric (`hmin=0.002`, `hmax=0.3`, `gradation=2`) gives tetra
 
 MMG is an [optional backend](./mmg.md); without it the metric can still be written to a Medit `.sol` file for another mesher.
 
+![The cell shapes the metric asks for across a curved front](/images/math_metric_ellipses.png)
+
 The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/106_math_on_meshes.ipynb) draws it.
 
 ## Everywhere else

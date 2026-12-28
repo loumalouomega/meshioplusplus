@@ -25,6 +25,8 @@ adapted = mp.refine(out, where="error:marked > 0.5")
 
 Like [`gradient`](/gradient), this consumes and produces data arrays but **reads** geometry (it composes `gradient` and the point↔cell averaging round trip), so it lives in the mesh-operations layer (`operations/error.hpp`), not in the `data_*` family. It is reachable as `meshioplusplus data estimate-error` in both CLIs for the same reason `gradient` is — that is where a user looks for it.
 
+![Estimated over true error of the zz and spr estimates as the mesh is refined](/images/math_spr_convergence.png)
+
 ## Composition, not a new kernel
 
 The indicator is the standard Zienkiewicz-Zhu (ZZ) superconvergent-patch recovery estimator, built entirely from operations that already ship:
