@@ -1442,6 +1442,45 @@ end
     close(open)
 end
 
+@testset "operations: curved, swept and hex-dominant meshes" begin
+    r = rectangle(dims=(3, 2))
+    s = sweep_path(r, [0.0 0.0 0.0; 0.0 0.0 0.0; 0.0 1.0 2.0])
+    @test s.num_hexahedra == 12
+    @test s.length == 2.0
+    @test s.warnings isa Vector{String}
+    close(s.mesh)
+    @test_throws MeshioError sweep_path(r, zeros(3, 1))
+    @test_throws ArgumentError sweep_path(r, zeros(2, 3))
+    top = rectangle(dims=(3, 2), origin=(0.0, 0.0, 1.0))
+    l = loft([r, top]; subdivisions_per_span=2)
+    @test l.num_layers == 2
+    close(l.mesh)
+    @test_throws MeshioError loft([r, top]; interpolation="cubic")
+    close(top)
+    q = clean_quads(r)
+    @test q.num_doublets == 0
+    @test q.min_quality_after == 1.0
+    close(q.mesh)
+    @test_throws MeshioError sweep_hex(r)
+    close(r)
+    b = box(dims=(3, 3, 3))
+    p = pillow_hex(b)
+    @test p.num_pillows == 54
+    @test p.num_multi_face_after == 0
+    close(p.mesh)
+    @test_throws MeshioError pillow_hex(b; region="nowhere")
+    close(b)
+    t = box(dims=(2, 2, 2), cell_type="tetra", order=2)
+    k = check_curved_jacobian(t)
+    @test k.num_valid == 48
+    close(k.mesh)
+    u = untangle_curved(t; frozen=fill(true, num_points(t)))
+    @test u.num_invalid_after == 0
+    @test u.num_moved == 0
+    close(u.mesh)
+    close(t)
+end
+
 @testset "operations: extrude, revolve, mirror" begin
     r = rectangle(dims=(3, 2))
     e = extrude(r; direction=(0.0, 0.0, 1.0), num_layers=4)

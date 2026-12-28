@@ -2714,6 +2714,169 @@ static mxArray* O_mio_error_metric(const mxArray** a) {
     return mio_o_struct(5, keys, values);
 }
 
+static mxArray* O_mio_check_curved_jacobian(const mxArray** a) {
+    mio_check_curved_jacobian_opts opts;
+    mio_check_curved_jacobian_opts_init(&opts);
+    opts.attach = mio_o_bool(a[1], "attach") ? 1 : 0;
+    opts.tighten = mio_o_bool(a[2], "tighten") ? 1 : 0;
+    opts.max_parts = (int64_t)mio_o_double(a[3], "max_parts");
+    mio_check_curved_jacobian_report rep;
+    mio_mesh* out = mio_check_curved_jacobian(mio_o_mesh(a[0]), &opts, &rep);
+    if (out == NULL)
+        mio_o_fail("check_curved_jacobian");
+    const char* keys[] = {"mesh", "num_checked", "num_valid", "num_invalid", "num_undecided", "num_skipped", "worst_cell", "min_bound", "min_sampled", "min_scaled", "warnings"};
+    mxArray* values[] = {mio_o_wrap_mesh(out), mio_o_scalar((double)rep.num_checked), mio_o_scalar((double)rep.num_valid), mio_o_scalar((double)rep.num_invalid), mio_o_scalar((double)rep.num_undecided), mio_o_scalar((double)rep.num_skipped), mio_o_scalar((double)rep.worst_cell), mio_o_scalar(rep.min_bound), mio_o_scalar(rep.min_sampled), mio_o_scalar(rep.min_scaled), mio_o_getbuffer(mio_check_curved_jacobian_warnings, "check_curved_jacobian")};
+    return mio_o_struct(11, keys, values);
+}
+
+static mxArray* O_mio_untangle_curved(const mxArray** a) {
+    mio_untangle_curved_opts opts;
+    mio_untangle_curved_opts_init(&opts);
+    opts.fix_boundary = mio_o_bool(a[1], "fix_boundary") ? 1 : 0;
+    size_t num_mask = 0;
+    const double* mask = mio_o_doubles(a[2], &num_mask, "frozen");
+    if (num_mask > 0) {
+        uint8_t* bytes = (uint8_t*)mxMalloc(num_mask);
+        for (size_t i = 0; i < num_mask; ++i)
+            bytes[i] = mask[i] != 0.0 ? 1 : 0;
+        opts.frozen = bytes;
+        opts.num_frozen = (int64_t)num_mask;
+    }
+    opts.move_corners = mio_o_bool(a[3], "move_corners") ? 1 : 0;
+    opts.target = mio_o_double(a[4], "target");
+    opts.max_iterations = (int64_t)mio_o_double(a[5], "max_iterations");
+    opts.rings = (int64_t)mio_o_double(a[6], "rings");
+    mio_untangle_curved_report rep;
+    mio_mesh* out = mio_untangle_curved(mio_o_mesh(a[0]), &opts, &rep);
+    if (out == NULL)
+        mio_o_fail("untangle_curved");
+    const char* keys[] = {"mesh", "num_checked", "num_skipped", "num_invalid_before", "num_invalid_after", "num_moved", "iterations", "min_scaled_before", "min_scaled_after", "max_displacement", "warnings"};
+    mxArray* values[] = {mio_o_wrap_mesh(out), mio_o_scalar((double)rep.num_checked), mio_o_scalar((double)rep.num_skipped), mio_o_scalar((double)rep.num_invalid_before), mio_o_scalar((double)rep.num_invalid_after), mio_o_scalar((double)rep.num_moved), mio_o_scalar((double)rep.iterations), mio_o_scalar(rep.min_scaled_before), mio_o_scalar(rep.min_scaled_after), mio_o_scalar(rep.max_displacement), mio_o_getbuffer(mio_untangle_curved_warnings, "untangle_curved")};
+    return mio_o_struct(11, keys, values);
+}
+
+static mxArray* O_mio_sweep_path(const mxArray** a) {
+    mio_sweep_path_opts opts;
+    mio_sweep_path_opts_init(&opts);
+    /* A matrix of points, one per row, or a mesh. */
+    const mio_mesh* rail_mesh = NULL;
+    if (mxIsNumeric(a[1])) {
+        const size_t n = mxGetM(a[1]);
+        if (mxGetN(a[1]) != 3)
+            mio_o_error("sweep_path", "'rail' must be a mesh or a matrix of three columns");
+        size_t count = 0;
+        const double* pts = mio_o_doubles(a[1], &count, "rail");
+        double* xyz = (double*)mxMalloc((3 * n + 1) * sizeof(double));
+        for (size_t i = 0; i < n; ++i)
+            for (size_t d = 0; d < 3; ++d)
+                xyz[3 * i + d] = pts[i + d * n];
+        opts.rail_points = xyz;
+        opts.num_rail_points = (int64_t)n;
+    } else {
+        rail_mesh = mio_o_mesh(a[1]);
+    }
+    opts.smooth_rail = mio_o_bool(a[2], "smooth_rail") ? 1 : 0;
+    opts.subdivisions = (int64_t)mio_o_double(a[3], "subdivisions");
+    opts.scale_start = mio_o_double(a[4], "scale_start");
+    opts.scale_end = mio_o_double(a[5], "scale_end");
+    opts.twist = mio_o_double(a[6], "twist");
+    opts.closed = mio_o_bool(a[7], "closed") ? 1 : 0;
+    opts.cap_ends = mio_o_bool(a[8], "cap_ends") ? 1 : 0;
+    mio_o_vec3(a[9], opts.up, "up");
+    opts.in_place = mio_o_bool(a[10], "in_place") ? 1 : 0;
+    opts.allow_folded = mio_o_bool(a[11], "allow_folded") ? 1 : 0;
+    opts.record_layers = mio_o_bool(a[12], "record_layers") ? 1 : 0;
+    opts.max_cells = (int64_t)mio_o_double(a[13], "max_cells");
+    mio_sweep_path_report rep;
+    mio_mesh* out = mio_sweep_path(mio_o_mesh(a[0]), rail_mesh, &opts, &rep);
+    if (out == NULL)
+        mio_o_fail("sweep_path");
+    const char* keys[] = {"mesh", "num_layers", "num_cells", "num_hexahedra", "num_wedges", "num_quads", "num_cap_triangles", "num_flipped", "num_folded", "length", "holonomy", "min_scaled_jacobian", "warnings"};
+    mxArray* values[] = {mio_o_wrap_mesh(out), mio_o_scalar((double)rep.num_layers), mio_o_scalar((double)rep.num_cells), mio_o_scalar((double)rep.num_hexahedra), mio_o_scalar((double)rep.num_wedges), mio_o_scalar((double)rep.num_quads), mio_o_scalar((double)rep.num_cap_triangles), mio_o_scalar((double)rep.num_flipped), mio_o_scalar((double)rep.num_folded), mio_o_scalar(rep.length), mio_o_scalar(rep.holonomy), mio_o_scalar(rep.min_scaled_jacobian), mio_o_getbuffer(mio_sweep_path_warnings, "sweep_path")};
+    return mio_o_struct(13, keys, values);
+}
+
+static mxArray* O_mio_loft(const mxArray** a) {
+    mio_loft_opts opts;
+    mio_loft_opts_init(&opts);
+    if (!mxIsCell(a[0]) || mxGetNumberOfElements(a[0]) < 1)
+        mio_o_error("loft", "`sections` must be a non-empty cell array of mio.MeshHandle objects");
+    const int64_t n = (int64_t)mxGetNumberOfElements(a[0]);
+    const mio_mesh** handles = (const mio_mesh**)mxMalloc((size_t)n * sizeof(mio_mesh*));
+    for (int64_t i = 0; i < n; ++i)
+        handles[i] = mio_o_mesh(mxGetCell(a[0], (mwIndex)i));
+    opts.subdivisions_per_span = (int64_t)mio_o_double(a[1], "subdivisions_per_span");
+    opts.interpolation = mio_o_string(a[2], "interpolation");
+    opts.closed = mio_o_bool(a[3], "closed") ? 1 : 0;
+    opts.cap_ends = mio_o_bool(a[4], "cap_ends") ? 1 : 0;
+    opts.allow_folded = mio_o_bool(a[5], "allow_folded") ? 1 : 0;
+    opts.record_layers = mio_o_bool(a[6], "record_layers") ? 1 : 0;
+    opts.max_cells = (int64_t)mio_o_double(a[7], "max_cells");
+    mio_loft_report rep;
+    mio_mesh* out = mio_loft(handles, n, &opts, &rep);
+    if (out == NULL)
+        mio_o_fail("loft");
+    const char* keys[] = {"mesh", "num_layers", "num_cells", "num_hexahedra", "num_wedges", "num_quads", "num_cap_triangles", "num_flipped", "num_folded", "length", "min_scaled_jacobian", "warnings"};
+    mxArray* values[] = {mio_o_wrap_mesh(out), mio_o_scalar((double)rep.num_layers), mio_o_scalar((double)rep.num_cells), mio_o_scalar((double)rep.num_hexahedra), mio_o_scalar((double)rep.num_wedges), mio_o_scalar((double)rep.num_quads), mio_o_scalar((double)rep.num_cap_triangles), mio_o_scalar((double)rep.num_flipped), mio_o_scalar((double)rep.num_folded), mio_o_scalar(rep.length), mio_o_scalar(rep.min_scaled_jacobian), mio_o_getbuffer(mio_loft_warnings, "loft")};
+    return mio_o_struct(12, keys, values);
+}
+
+static mxArray* O_mio_sweep_hex(const mxArray** a) {
+    mio_sweep_hex_opts opts;
+    mio_sweep_hex_opts_init(&opts);
+    opts.source = mio_o_string(a[1], "source");
+    opts.target = mio_o_string(a[2], "target");
+    opts.wall = mio_o_string(a[3], "wall");
+    opts.copy_target = mio_o_bool(a[4], "copy_target") ? 1 : 0;
+    opts.untangle = mio_o_bool(a[5], "untangle") ? 1 : 0;
+    opts.record_layers = mio_o_bool(a[6], "record_layers") ? 1 : 0;
+    opts.max_cells = (int64_t)mio_o_double(a[7], "max_cells");
+    mio_sweep_hex_report rep;
+    mio_mesh* out = mio_sweep_hex(mio_o_mesh(a[0]), &opts, &rep);
+    if (out == NULL)
+        mio_o_fail("sweep_hex");
+    const char* keys[] = {"mesh", "num_layers", "num_loops", "num_hexahedra", "num_wedges", "num_new_points", "num_inverted_placed", "num_inverted", "min_scaled_jacobian", "target_copied", "warnings"};
+    mxArray* values[] = {mio_o_wrap_mesh(out), mio_o_scalar((double)rep.num_layers), mio_o_scalar((double)rep.num_loops), mio_o_scalar((double)rep.num_hexahedra), mio_o_scalar((double)rep.num_wedges), mio_o_scalar((double)rep.num_new_points), mio_o_scalar((double)rep.num_inverted_placed), mio_o_scalar((double)rep.num_inverted), mio_o_scalar(rep.min_scaled_jacobian), mxCreateLogicalScalar(rep.target_copied != 0), mio_o_getbuffer(mio_sweep_hex_warnings, "sweep_hex")};
+    return mio_o_struct(11, keys, values);
+}
+
+static mxArray* O_mio_clean_quads(const mxArray** a) {
+    mio_clean_quads_opts opts;
+    mio_clean_quads_opts_init(&opts);
+    opts.doublets = mio_o_bool(a[1], "doublets") ? 1 : 0;
+    opts.flat_corners = mio_o_bool(a[2], "flat_corners") ? 1 : 0;
+    opts.valence = mio_o_bool(a[3], "valence") ? 1 : 0;
+    opts.feature_angle = mio_o_double(a[4], "feature_angle");
+    opts.flat_corner_angle = mio_o_double(a[5], "flat_corner_angle");
+    opts.min_quality = mio_o_double(a[6], "min_quality");
+    opts.max_iterations = (int64_t)mio_o_double(a[7], "max_iterations");
+    mio_clean_quads_report rep;
+    mio_mesh* out = mio_clean_quads(mio_o_mesh(a[0]), &opts, &rep);
+    if (out == NULL)
+        mio_o_fail("clean_quads");
+    const char* keys[] = {"mesh", "num_doublets", "num_flat_corners", "num_collapsed", "num_opened", "num_swapped", "num_doublets_left", "num_irregular_before", "num_irregular_after", "defect_before", "defect_after", "iterations", "min_quality_before", "min_quality_after", "warnings"};
+    mxArray* values[] = {mio_o_wrap_mesh(out), mio_o_scalar((double)rep.num_doublets), mio_o_scalar((double)rep.num_flat_corners), mio_o_scalar((double)rep.num_collapsed), mio_o_scalar((double)rep.num_opened), mio_o_scalar((double)rep.num_swapped), mio_o_scalar((double)rep.num_doublets_left), mio_o_scalar((double)rep.num_irregular_before), mio_o_scalar((double)rep.num_irregular_after), mio_o_scalar((double)rep.defect_before), mio_o_scalar((double)rep.defect_after), mio_o_scalar((double)rep.iterations), mio_o_scalar(rep.min_quality_before), mio_o_scalar(rep.min_quality_after), mio_o_getbuffer(mio_clean_quads_warnings, "clean_quads")};
+    return mio_o_struct(15, keys, values);
+}
+
+static mxArray* O_mio_pillow_hex(const mxArray** a) {
+    mio_pillow_hex_opts opts;
+    mio_pillow_hex_opts_init(&opts);
+    opts.region = mio_o_string(a[1], "region");
+    opts.thickness = mio_o_double(a[2], "thickness");
+    opts.iterations = (int64_t)mio_o_double(a[3], "iterations");
+    opts.rings = (int64_t)mio_o_double(a[4], "rings");
+    opts.hold_interfaces = mio_o_bool(a[5], "hold_interfaces") ? 1 : 0;
+    opts.record_layer = mio_o_bool(a[6], "record_layer") ? 1 : 0;
+    mio_pillow_hex_report rep;
+    mio_mesh* out = mio_pillow_hex(mio_o_mesh(a[0]), &opts, &rep);
+    if (out == NULL)
+        mio_o_fail("pillow_hex");
+    const char* keys[] = {"mesh", "num_pillows", "num_new_points", "num_added", "num_multi_face_before", "num_multi_face_after", "min_scaled_jacobian_before", "min_scaled_jacobian_after", "warnings"};
+    mxArray* values[] = {mio_o_wrap_mesh(out), mio_o_scalar((double)rep.num_pillows), mio_o_scalar((double)rep.num_new_points), mio_o_scalar((double)rep.num_added), mio_o_scalar((double)rep.num_multi_face_before), mio_o_scalar((double)rep.num_multi_face_after), mio_o_scalar(rep.min_scaled_jacobian_before), mio_o_scalar(rep.min_scaled_jacobian_after), mio_o_getbuffer(mio_pillow_hex_warnings, "pillow_hex")};
+    return mio_o_struct(9, keys, values);
+}
+
 static mxArray* O_mio_vortex_criteria(const mxArray** a) {
     mio_vortex_criteria_opts opts;
     mio_vortex_criteria_opts_init(&opts);
@@ -3418,6 +3581,13 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_shrinkwrap, 9),
     MIO_O_ENTRY(mio_sobolev_deform, 8),
     MIO_O_ENTRY(mio_error_metric, 9),
+    MIO_O_ENTRY(mio_check_curved_jacobian, 4),
+    MIO_O_ENTRY(mio_untangle_curved, 7),
+    MIO_O_ENTRY(mio_sweep_path, 14),
+    MIO_O_ENTRY(mio_loft, 8),
+    MIO_O_ENTRY(mio_sweep_hex, 8),
+    MIO_O_ENTRY(mio_clean_quads, 8),
+    MIO_O_ENTRY(mio_pillow_hex, 7),
     MIO_O_ENTRY(mio_vortex_criteria, 9),
     MIO_O_ENTRY(mio_vector_field_topology, 10),
     MIO_O_ENTRY(mio_helmholtz_hodge, 6),

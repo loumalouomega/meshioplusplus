@@ -58,6 +58,11 @@
 #include "meshioplusplus/operations/mesh_cad.hpp"
 #include "meshioplusplus/operations/boundary_layer.hpp"
 #include "meshioplusplus/operations/extrude.hpp"
+#include "meshioplusplus/operations/clean_quads.hpp"
+#include "meshioplusplus/operations/pillow_hex.hpp"
+#include "meshioplusplus/operations/sweep_hex.hpp"
+#include "meshioplusplus/operations/sweep_path.hpp"
+#include "meshioplusplus/operations/untangle_curved.hpp"
 #include "meshioplusplus/operations/mirror.hpp"
 #include "meshioplusplus/operations/tetrahedralize.hpp"
 #include "meshioplusplus/operations/project_to_cad.hpp"
@@ -563,6 +568,151 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
                         {"MaxAnisotropy", r.mMaxAnisotropy},
                         {"NumGraded", static_cast<double>(r.mNumGraded)},
                         {"NumUnrecovered", static_cast<double>(r.mNumUnrecovered)}});
+        return std::move(r.mMesh);
+    }
+    if (op == "CheckCurvedJacobian") {
+        CheckCurvedJacobianOptions opts;
+        opts.mAttach = pipe_flag(rStep, "Attach", true);
+        opts.mTighten = pipe_flag(rStep, "Tighten", false);
+        opts.mMaxParts =
+            pipe_integer<std::int64_t>(rStep, "MaxParts", pipe_number(rStep, "MaxParts", 4096.0));
+        CheckCurvedJacobianResult r = check_curved_jacobian(mesh, opts);
+        pipe_push_step(rReport, rStep,
+                       {{"NumChecked", static_cast<double>(r.mNumChecked)},
+                        {"NumValid", static_cast<double>(r.mNumValid)},
+                        {"NumInvalid", static_cast<double>(r.mNumInvalid)},
+                        {"NumUndecided", static_cast<double>(r.mNumUndecided)},
+                        {"NumSkipped", static_cast<double>(r.mNumSkipped)},
+                        {"MinBound", r.mMinBound},
+                        {"MinSampled", r.mMinSampled},
+                        {"MinScaled", r.mMinScaled}});
+        return std::move(r.mMesh);
+    }
+    if (op == "UntangleCurved") {
+        UntangleCurvedOptions opts;
+        opts.mFixBoundary = pipe_flag(rStep, "FixBoundary", true);
+        opts.mMoveCorners = pipe_flag(rStep, "MoveCorners", true);
+        opts.mTarget = pipe_number(rStep, "Target", 0.1);
+        opts.mMaxIterations = pipe_integer<std::int64_t>(
+            rStep, "MaxIterations", pipe_number(rStep, "MaxIterations", 100.0));
+        opts.mRings = pipe_integer<std::int64_t>(rStep, "Rings", pipe_number(rStep, "Rings", 1.0));
+        UntangleCurvedResult r = untangle_curved(mesh, opts);
+        pipe_push_step(rReport, rStep,
+                       {{"NumChecked", static_cast<double>(r.mNumChecked)},
+                        {"NumSkipped", static_cast<double>(r.mNumSkipped)},
+                        {"NumInvalidBefore", static_cast<double>(r.mNumInvalidBefore)},
+                        {"NumInvalidAfter", static_cast<double>(r.mNumInvalidAfter)},
+                        {"NumMoved", static_cast<double>(r.mNumMoved)},
+                        {"Iterations", static_cast<double>(r.mIterations)},
+                        {"MinScaledBefore", r.mMinScaledBefore},
+                        {"MinScaledAfter", r.mMinScaledAfter},
+                        {"MaxDisplacement", r.mMaxDisplacement}});
+        return std::move(r.mMesh);
+    }
+    if (op == "SweepPath") {
+        SweepPathOptions opts;
+        const std::vector<double> rail = pipe_dvec(rStep, "RailPoints");
+        if (rail.size() % 3 != 0)
+            throw std::invalid_argument(pipe_err(rStep, "'RailPoints' must be x, y, z triples"));
+        for (std::size_t i = 0; i < rail.size(); i += 3)
+            opts.mRailPoints.push_back({rail[i], rail[i + 1], rail[i + 2]});
+        opts.mSmoothRailBspline = pipe_flag(rStep, "SmoothRail", false);
+        opts.mSubdivisions = pipe_integer<std::int32_t>(rStep, "Subdivisions",
+                                                        pipe_number(rStep, "Subdivisions", 0.0));
+        opts.mScaleStart = pipe_number(rStep, "ScaleStart", 1.0);
+        opts.mScaleEnd = pipe_number(rStep, "ScaleEnd", 1.0);
+        opts.mTwistDeg = pipe_number(rStep, "Twist", 0.0);
+        opts.mClosed = pipe_flag(rStep, "Closed", false);
+        opts.mCapEnds = pipe_flag(rStep, "CapEnds", true);
+        if (pipe_find(rStep, "Up"))
+            pipe_vec3(rStep, "Up", opts.mUp.data());
+        opts.mInPlace = pipe_flag(rStep, "InPlace", false);
+        opts.mAllowFolded = pipe_flag(rStep, "AllowFolded", false);
+        opts.mRecordLayers = pipe_flag(rStep, "RecordLayers", false);
+        opts.mMaxCells = pipe_integer<std::int64_t>(rStep, "MaxCells",
+                                                    pipe_number(rStep, "MaxCells", 20000000.0));
+        SweepPathResult r = sweep_path(mesh, opts);
+        pipe_push_step(rReport, rStep,
+                       {{"NumLayers", static_cast<double>(r.mNumLayers)},
+                        {"NumCells", static_cast<double>(r.mSweep.mNumCells)},
+                        {"NumHexahedra", static_cast<double>(r.mSweep.mNumHexahedra)},
+                        {"NumWedges", static_cast<double>(r.mSweep.mNumWedges)},
+                        {"NumQuads", static_cast<double>(r.mSweep.mNumQuads)},
+                        {"NumCapTriangles", static_cast<double>(r.mNumCapTriangles)},
+                        {"NumFlipped", static_cast<double>(r.mSweep.mNumFlipped)},
+                        {"NumFolded", static_cast<double>(r.mNumFolded)},
+                        {"Length", r.mLength},
+                        {"Holonomy", r.mHolonomyDeg},
+                        {"MinScaledJacobian", r.mSweep.mMinScaledJacobian}});
+        return std::move(r.mSweep.mMesh);
+    }
+    if (op == "SweepHex") {
+        SweepHexOptions opts;
+        opts.mSourceRegion = pipe_text(rStep, "Source", "source");
+        opts.mTargetRegion = pipe_text(rStep, "Target", "target");
+        opts.mWallRegion = pipe_text(rStep, "Wall", "");
+        opts.mCopyTarget = pipe_flag(rStep, "CopyTarget", false);
+        opts.mUntangle = pipe_flag(rStep, "Untangle", true);
+        opts.mRecordLayers = pipe_flag(rStep, "RecordLayers", false);
+        opts.mMaxCells = pipe_integer<std::int64_t>(rStep, "MaxCells",
+                                                    pipe_number(rStep, "MaxCells", 20000000.0));
+        SweepHexResult r = sweep_hex(mesh, opts);
+        pipe_push_step(rReport, rStep,
+                       {{"NumLayers", static_cast<double>(r.mNumLayers)},
+                        {"NumLoops", static_cast<double>(r.mNumLoops)},
+                        {"NumHexahedra", static_cast<double>(r.mNumHexahedra)},
+                        {"NumWedges", static_cast<double>(r.mNumWedges)},
+                        {"NumNewPoints", static_cast<double>(r.mNumNewPoints)},
+                        {"NumInvertedPlaced", static_cast<double>(r.mNumInvertedPlaced)},
+                        {"NumInverted", static_cast<double>(r.mNumInverted)},
+                        {"MinScaledJacobian", r.mMinScaledJacobian}});
+        return std::move(r.mMesh);
+    }
+    if (op == "CleanQuads") {
+        CleanQuadsOptions opts;
+        opts.mDoublets = pipe_flag(rStep, "Doublets", true);
+        opts.mFlatCorners = pipe_flag(rStep, "FlatCorners", true);
+        opts.mValence = pipe_flag(rStep, "Valence", true);
+        opts.mFeatureAngleDeg = pipe_number(rStep, "FeatureAngle", 30.0);
+        opts.mFlatCornerDeg = pipe_number(rStep, "FlatCornerAngle", 165.0);
+        opts.mMinQuality = pipe_number(rStep, "MinQuality", 0.2);
+        opts.mMaxIterations = pipe_integer<std::int32_t>(rStep, "MaxIterations",
+                                                         pipe_number(rStep, "MaxIterations", 20.0));
+        CleanQuadsResult r = clean_quads(mesh, opts);
+        pipe_push_step(rReport, rStep,
+                       {{"NumDoublets", static_cast<double>(r.mNumDoublets)},
+                        {"NumFlatCorners", static_cast<double>(r.mNumFlatCorners)},
+                        {"NumCollapsed", static_cast<double>(r.mNumCollapsed)},
+                        {"NumOpened", static_cast<double>(r.mNumOpened)},
+                        {"NumSwapped", static_cast<double>(r.mNumSwapped)},
+                        {"NumDoubletsLeft", static_cast<double>(r.mNumDoubletsLeft)},
+                        {"NumIrregularBefore", static_cast<double>(r.mNumIrregularBefore)},
+                        {"NumIrregularAfter", static_cast<double>(r.mNumIrregularAfter)},
+                        {"DefectBefore", static_cast<double>(r.mDefectBefore)},
+                        {"DefectAfter", static_cast<double>(r.mDefectAfter)},
+                        {"Iterations", static_cast<double>(r.mIterations)},
+                        {"MinQualityBefore", r.mMinQualityBefore},
+                        {"MinQualityAfter", r.mMinQualityAfter}});
+        return std::move(r.mMesh);
+    }
+    if (op == "PillowHex") {
+        PillowHexOptions opts;
+        opts.mRegion = pipe_text(rStep, "Region", "");
+        opts.mThickness = pipe_number(rStep, "Thickness", 0.3);
+        opts.mIterations =
+            pipe_integer<std::int32_t>(rStep, "Iterations", pipe_number(rStep, "Iterations", 3.0));
+        opts.mRings = pipe_integer<std::int32_t>(rStep, "Rings", pipe_number(rStep, "Rings", 4.0));
+        opts.mHoldInterfaces = pipe_flag(rStep, "HoldInterfaces", true);
+        opts.mRecordLayer = pipe_flag(rStep, "RecordLayer", false);
+        PillowHexResult r = pillow_hex(mesh, opts);
+        pipe_push_step(rReport, rStep,
+                       {{"NumPillows", static_cast<double>(r.mNumPillows)},
+                        {"NumNewPoints", static_cast<double>(r.mNumNewPoints)},
+                        {"NumAdded", static_cast<double>(r.mNumAdded)},
+                        {"NumMultiFaceBefore", static_cast<double>(r.mNumMultiFaceBefore)},
+                        {"NumMultiFaceAfter", static_cast<double>(r.mNumMultiFaceAfter)},
+                        {"MinScaledJacobianBefore", r.mMinScaledJacobianBefore},
+                        {"MinScaledJacobianAfter", r.mMinScaledJacobianAfter}});
         return std::move(r.mMesh);
     }
     if (op == "VortexCriteria") {

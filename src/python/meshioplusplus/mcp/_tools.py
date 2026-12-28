@@ -5138,6 +5138,228 @@ def tool_error_metric(
     return _result(_store(out, output_path, output_format), out, **report)
 
 
+def tool_check_curved_jacobian(
+    input_path,
+    output_path,
+    attach=True,
+    tighten=False,
+    max_parts=4096,
+    input_format=None,
+    output_format=None,
+):
+    """Prove that curved cells are valid everywhere."""
+    from .. import check_curved_jacobian
+
+    mesh = _load(input_path, input_format)
+    out, report = check_curved_jacobian(
+        mesh, attach=attach, tighten=tighten, max_parts=max_parts, return_report=True
+    )
+    return _result(_store(out, output_path, output_format), out, **report)
+
+
+def tool_untangle_curved(
+    input_path,
+    output_path,
+    fix_boundary=True,
+    frozen_data=None,
+    move_corners=True,
+    target=0.1,
+    max_iterations=100,
+    rings=1,
+    input_format=None,
+    output_format=None,
+):
+    """Untangle curved cells until they are proved valid."""
+    from .. import untangle_curved
+
+    mesh = _load(input_path, input_format)
+    frozen = None
+    if frozen_data is not None:
+        if frozen_data not in mesh.point_data:
+            raise ValueError(f"untangle_curved: no point data {frozen_data!r}")
+        frozen = mesh.point_data[frozen_data] != 0
+    out, report = untangle_curved(
+        mesh,
+        fix_boundary=fix_boundary,
+        frozen=frozen,
+        move_corners=move_corners,
+        target=target,
+        max_iterations=max_iterations,
+        rings=rings,
+        return_report=True,
+    )
+    return _result(_store(out, output_path, output_format), out, **report)
+
+
+def tool_sweep_path(
+    input_path,
+    output_path,
+    rail_path=None,
+    rail_points=None,
+    smooth_rail=False,
+    subdivisions=0,
+    scale_start=1.0,
+    scale_end=1.0,
+    twist=0.0,
+    closed=False,
+    cap_ends=True,
+    up=None,
+    in_place=False,
+    allow_folded=False,
+    record_layers=False,
+    max_cells=20000000,
+    input_format=None,
+    output_format=None,
+):
+    """Sweep a surface or a curve along a curved rail."""
+    from .. import sweep_path
+
+    mesh = _load(input_path, input_format)
+    if (rail_path is None) == (rail_points is None):
+        raise ValueError("sweep_path needs either rail_path or rail_points")
+    rail = rail_points if rail_path is None else _load(rail_path, None)
+    out, report = sweep_path(
+        mesh,
+        rail,
+        smooth_rail=smooth_rail,
+        subdivisions=subdivisions,
+        scale_start=scale_start,
+        scale_end=scale_end,
+        twist=twist,
+        closed=closed,
+        cap_ends=cap_ends,
+        up=up or (0.0, 0.0, 0.0),
+        in_place=in_place,
+        allow_folded=allow_folded,
+        record_layers=record_layers,
+        max_cells=max_cells,
+        return_report=True,
+    )
+    return _result(_store(out, output_path, output_format), out, **report)
+
+
+def tool_loft(
+    input_paths,
+    output_path,
+    subdivisions_per_span=4,
+    interpolation="catmull-rom",
+    closed=False,
+    cap_ends=True,
+    allow_folded=False,
+    record_layers=False,
+    max_cells=20000000,
+    input_format=None,
+    output_format=None,
+):
+    """Join matching sections into a volume."""
+    from .. import loft
+
+    sections = [_load(p, input_format) for p in input_paths]
+    out, report = loft(
+        sections,
+        subdivisions_per_span=subdivisions_per_span,
+        interpolation=interpolation,
+        closed=closed,
+        cap_ends=cap_ends,
+        allow_folded=allow_folded,
+        record_layers=record_layers,
+        max_cells=max_cells,
+        return_report=True,
+    )
+    return _result(_store(out, output_path, output_format), out, **report)
+
+
+def tool_sweep_hex(
+    input_path,
+    output_path,
+    source="source",
+    target="target",
+    wall="",
+    copy_target=False,
+    untangle=True,
+    record_layers=False,
+    max_cells=20000000,
+    input_format=None,
+    output_format=None,
+):
+    """Fill a sweepable solid with hexahedra and wedges."""
+    from .. import sweep_hex
+
+    mesh = _load(input_path, input_format)
+    out, report = sweep_hex(
+        mesh,
+        source=source,
+        target=target,
+        wall=wall,
+        copy_target=copy_target,
+        untangle=untangle,
+        record_layers=record_layers,
+        max_cells=max_cells,
+        return_report=True,
+    )
+    return _result(_store(out, output_path, output_format), out, **report)
+
+
+def tool_clean_quads(
+    input_path,
+    output_path,
+    doublets=True,
+    flat_corners=True,
+    valence=True,
+    feature_angle=30.0,
+    flat_corner_angle=165.0,
+    min_quality=0.2,
+    max_iterations=20,
+    input_format=None,
+    output_format=None,
+):
+    """Mend the connectivity of a quad surface."""
+    from .. import clean_quads
+
+    mesh = _load(input_path, input_format)
+    out, report = clean_quads(
+        mesh,
+        doublets=doublets,
+        flat_corners=flat_corners,
+        valence=valence,
+        feature_angle=feature_angle,
+        flat_corner_angle=flat_corner_angle,
+        min_quality=min_quality,
+        max_iterations=max_iterations,
+        return_report=True,
+    )
+    return _result(_store(out, output_path, output_format), out, **report)
+
+
+def tool_pillow_hex(
+    input_path,
+    output_path,
+    region="",
+    thickness=0.3,
+    iterations=3,
+    rings=4,
+    hold_interfaces=True,
+    record_layer=False,
+    input_format=None,
+    output_format=None,
+):
+    """Insert a sheet of hexahedra under a skin."""
+    from .. import pillow_hex
+
+    mesh = _load(input_path, input_format)
+    out, report = pillow_hex(
+        mesh,
+        region=region,
+        thickness=thickness,
+        iterations=iterations,
+        rings=rings,
+        hold_interfaces=hold_interfaces,
+        record_layer=record_layer,
+        return_report=True,
+    )
+    return _result(_store(out, output_path, output_format), out, **report)
+
+
 def tool_vortex_criteria(
     input_path,
     output_path,
@@ -9975,6 +10197,62 @@ TOOL_REGISTRY = OrderedDict(
             {
                 "fn": tool_error_metric,
                 "wraps": ("error_metric",),
+                "gated": None,
+            },
+        ),
+        (
+            "check_curved_jacobian",
+            {
+                "fn": tool_check_curved_jacobian,
+                "wraps": ("check_curved_jacobian",),
+                "gated": None,
+            },
+        ),
+        (
+            "untangle_curved",
+            {
+                "fn": tool_untangle_curved,
+                "wraps": ("untangle_curved",),
+                "gated": None,
+            },
+        ),
+        (
+            "sweep_path",
+            {
+                "fn": tool_sweep_path,
+                "wraps": ("sweep_path",),
+                "gated": None,
+            },
+        ),
+        (
+            "loft",
+            {
+                "fn": tool_loft,
+                "wraps": ("loft",),
+                "gated": None,
+            },
+        ),
+        (
+            "sweep_hex",
+            {
+                "fn": tool_sweep_hex,
+                "wraps": ("sweep_hex",),
+                "gated": None,
+            },
+        ),
+        (
+            "clean_quads",
+            {
+                "fn": tool_clean_quads,
+                "wraps": ("clean_quads",),
+                "gated": None,
+            },
+        ),
+        (
+            "pillow_hex",
+            {
+                "fn": tool_pillow_hex,
+                "wraps": ("pillow_hex",),
                 "gated": None,
             },
         ),

@@ -116,6 +116,11 @@
 #include "meshioplusplus/operations/mortar_interface.hpp"
 #include "meshioplusplus/operations/vector_field_topology.hpp"
 #include "meshioplusplus/operations/vortex_criteria.hpp"
+#include "meshioplusplus/operations/clean_quads.hpp"
+#include "meshioplusplus/operations/pillow_hex.hpp"
+#include "meshioplusplus/operations/sweep_hex.hpp"
+#include "meshioplusplus/operations/sweep_path.hpp"
+#include "meshioplusplus/operations/untangle_curved.hpp"
 #include "meshioplusplus/operations/denoise_surface.hpp"
 #include "meshioplusplus/operations/evaluate_cells.hpp"
 #include "meshioplusplus/operations/fvm_quality.hpp"
@@ -470,6 +475,10 @@ mio_dtype from_dtype(DType in);
 bool to_shape(int32_t ndim, const int64_t* pShape, std::vector<std::size_t>& rOut);
 NDArray copy_in(DType dt, std::vector<std::size_t> shape, const void* pData);
 int64_t copy_string(const std::string& rStr, char* pBuf, int64_t buflen);
+/// Warnings one per line, as the `mio_*_warnings` getters give them.
+std::string capi_join_lines(const std::vector<std::string>& rLines);
+/// An `int` option of the core from its 64-bit field.
+int capi_int(int64_t Value);
 std::string format_or_empty(const char* pFormat);
 std::string unknown_format_message(const std::string& rFormat, bool for_write);
 mio_status array_out(const NDArray& rArr, const void** ppData, mio_dtype* pDtype, int32_t* pNdim,
@@ -551,6 +560,15 @@ int64_t capi_guarded_count(F&& f) {
 }
 
 // The throw-style NULL check: inside a guard it reports MIO_ERR_READ with
+
+/// The body of a `mio_*_warnings` getter over the text @p rText.
+inline int64_t capi_copy_warnings(const std::string& rText, char* pBuf, int64_t BufLen) {
+    return capi_guarded_count([&]() {
+        if (BufLen < 0)
+            throw std::invalid_argument("meshio++: negative warnings buffer length");
+        return copy_string(rText, pBuf, BufLen);
+    });
+}
 
 template <class TResult>
 const mio_mesh* capi_result_mesh(const TResult* pResult) {

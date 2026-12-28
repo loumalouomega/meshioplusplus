@@ -102,6 +102,11 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/check_tetrahedra.hpp"
 #include "meshioplusplus/operations/extrude.hpp"
 #include "meshioplusplus/operations/mirror.hpp"
+#include "meshioplusplus/operations/clean_quads.hpp"
+#include "meshioplusplus/operations/pillow_hex.hpp"
+#include "meshioplusplus/operations/sweep_hex.hpp"
+#include "meshioplusplus/operations/sweep_path.hpp"
+#include "meshioplusplus/operations/untangle_curved.hpp"
 #include "meshioplusplus/operations/find_intersections.hpp"
 #include "meshioplusplus/operations/thickness.hpp"
 #include "meshioplusplus/operations/deviation.hpp"
@@ -496,6 +501,14 @@ static_assert(offsetof(meshioplusplus::ExtrudeOptions, mOffsets) == 40,
               "ExtrudeOptions::mOffsets moved");
 MIO_ABI_LAYOUT(meshioplusplus::RevolveOptions, 88, 8);
 MIO_ABI_LAYOUT(meshioplusplus::MirrorOptions, 72, 8);
+// Roadmap 16's options, pure additions after v23.1.1 (doc/abi_reviews.md).
+MIO_ABI_LAYOUT(meshioplusplus::SweepPathOptions, 104, 8);
+MIO_ABI_LAYOUT(meshioplusplus::LoftOptions, 24, 8);
+MIO_ABI_LAYOUT(meshioplusplus::SweepHexOptions, 112, 8);
+MIO_ABI_LAYOUT(meshioplusplus::CleanQuadsOptions, 40, 8);
+MIO_ABI_LAYOUT(meshioplusplus::PillowHexOptions, 56, 8);
+MIO_ABI_LAYOUT(meshioplusplus::CheckCurvedJacobianOptions, 16, 8);
+MIO_ABI_LAYOUT(meshioplusplus::UntangleCurvedOptions, 64, 8);
 // ABI 36: find_intersections' and thickness' options (roadmap 3.1.2,
 // 3.1.4), added after v17.23.0 as pure additions (doc/abi_reviews.md).
 MIO_ABI_LAYOUT(meshioplusplus::FindIntersectionsOptions, 80, 8);

@@ -104,6 +104,14 @@ module meshioplusplus
     public :: mio_mesh_operator, mio_smooth_field, mio_streamlines
     public :: mio_mortar_interface, mio_dec_operators
     public :: mio_error_metric_report
+    public :: mio_check_curved_jacobian_report
+    public :: mio_untangle_curved_report
+    public :: mio_sweep_path_report
+    public :: mio_loft_report
+    public :: mio_sweep_hex_report
+    public :: mio_clean_quads_report
+    public :: mio_pillow_hex_report
+    public :: mio_loft
     public :: mio_vortex_criteria_report
     public :: mio_vector_field_topology_report
     public :: mio_helmholtz_hodge_report
@@ -2045,6 +2053,281 @@ module meshioplusplus
         integer(c_int64_t) :: reserved(6) = 0
     end type mio_error_metric_report
 
+    !> Interop mirror of C `mio_check_curved_jacobian_opts` (48 bytes). Field order/types are ABI.
+    type, bind(c) :: mio_check_curved_jacobian_opts_t
+        integer(c_int64_t) :: max_parts = 4096
+        integer(c_int32_t) :: attach = 1
+        integer(c_int32_t) :: tighten = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type mio_check_curved_jacobian_opts_t
+
+    !> What `check_curved_jacobian` did; the C `mio_check_curved_jacobian_report`. Field order/types are ABI.
+    type, bind(c) :: mio_check_curved_jacobian_report
+        !> Cells checked.
+        integer(c_int64_t) :: num_checked = 0
+        !> Cells proved valid.
+        integer(c_int64_t) :: num_valid = 0
+        !> Cells proved folded.
+        integer(c_int64_t) :: num_invalid = 0
+        !> Cells neither proved.
+        integer(c_int64_t) :: num_undecided = 0
+        !> Surface and volume cells of a type or order not covered.
+        integer(c_int64_t) :: num_skipped = 0
+        !> The cell with the least `curved:scaled`, from 0, or -1.
+        integer(c_int64_t) :: worst_cell = 0
+        !> Warnings of the call.
+        integer(c_int64_t) :: num_warnings = 0
+        !> The least proved lower bound of a determinant.
+        real(c_double) :: min_bound = 0
+        !> The least determinant found at a point.
+        real(c_double) :: min_sampled = 0
+        !> The least bound over its cell's largest determinant.
+        real(c_double) :: min_scaled = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type mio_check_curved_jacobian_report
+
+    !> Interop mirror of C `mio_untangle_curved_opts` (80 bytes). Field order/types are ABI.
+    type, bind(c) :: mio_untangle_curved_opts_t
+        type(c_ptr) :: frozen = c_null_ptr
+        integer(c_int64_t) :: num_frozen = 0
+        real(c_double) :: target = 0.1_c_double
+        integer(c_int64_t) :: max_iterations = 100
+        integer(c_int64_t) :: rings = 1
+        integer(c_int32_t) :: fix_boundary = 1
+        integer(c_int32_t) :: move_corners = 1
+        integer(c_int64_t) :: reserved(4) = 0
+    end type mio_untangle_curved_opts_t
+
+    !> What `untangle_curved` did; the C `mio_untangle_curved_report`. Field order/types are ABI.
+    type, bind(c) :: mio_untangle_curved_report
+        !> Cells checked.
+        integer(c_int64_t) :: num_checked = 0
+        !> Cells not covered, left alone.
+        integer(c_int64_t) :: num_skipped = 0
+        !> Cells not proved valid, before.
+        integer(c_int64_t) :: num_invalid_before = 0
+        !> Cells not proved valid, after.
+        integer(c_int64_t) :: num_invalid_after = 0
+        !> Points moved.
+        integer(c_int64_t) :: num_moved = 0
+        !> Sweeps run.
+        integer(c_int64_t) :: iterations = 0
+        !> Warnings of the call.
+        integer(c_int64_t) :: num_warnings = 0
+        !> The least `curved:scaled`, before.
+        real(c_double) :: min_scaled_before = 0
+        !> The least `curved:scaled`, after.
+        real(c_double) :: min_scaled_after = 0
+        !> The farthest a point moved.
+        real(c_double) :: max_displacement = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type mio_untangle_curved_report
+
+    !> Interop mirror of C `mio_sweep_path_opts` (136 bytes). Field order/types are ABI.
+    type, bind(c) :: mio_sweep_path_opts_t
+        type(c_ptr) :: rail_points = c_null_ptr
+        integer(c_int64_t) :: num_rail_points = 0
+        integer(c_int64_t) :: subdivisions = 0
+        real(c_double) :: scale_start = 1.0_c_double
+        real(c_double) :: scale_end = 1.0_c_double
+        real(c_double) :: twist = 0.0_c_double
+        real(c_double) :: up(3) = 0.0_c_double
+        integer(c_int64_t) :: max_cells = 20000000
+        integer(c_int32_t) :: smooth_rail = 0
+        integer(c_int32_t) :: closed = 0
+        integer(c_int32_t) :: cap_ends = 1
+        integer(c_int32_t) :: in_place = 0
+        integer(c_int32_t) :: allow_folded = 0
+        integer(c_int32_t) :: record_layers = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type mio_sweep_path_opts_t
+
+    !> What `sweep_path` did; the C `mio_sweep_path_report`. Field order/types are ABI.
+    type, bind(c) :: mio_sweep_path_report
+        !> Layers swept.
+        integer(c_int64_t) :: num_layers = 0
+        !> Cells made.
+        integer(c_int64_t) :: num_cells = 0
+        !> Hexahedra.
+        integer(c_int64_t) :: num_hexahedra = 0
+        !> Wedges.
+        integer(c_int64_t) :: num_wedges = 0
+        !> Quads, from a curve.
+        integer(c_int64_t) :: num_quads = 0
+        !> Triangles closing the ends of a tube.
+        integer(c_int64_t) :: num_cap_triangles = 0
+        !> Profile cells turned to face the sweep.
+        integer(c_int64_t) :: num_flipped = 0
+        !> Cells with a corner that is not positive.
+        integer(c_int64_t) :: num_folded = 0
+        !> Warnings of the call.
+        integer(c_int64_t) :: num_warnings = 0
+        !> The rail's length.
+        real(c_double) :: length = 0
+        !> The turn, in degrees, a closed rail leaves, spread along it.
+        real(c_double) :: holonomy = 0
+        !> The least scaled Jacobian of a volume cell.
+        real(c_double) :: min_scaled_jacobian = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type mio_sweep_path_report
+
+    !> Interop mirror of C `mio_loft_opts` (72 bytes). Field order/types are ABI.
+    type, bind(c) :: mio_loft_opts_t
+        integer(c_int64_t) :: subdivisions_per_span = 4
+        type(c_ptr) :: interpolation = c_null_ptr
+        integer(c_int64_t) :: max_cells = 20000000
+        integer(c_int32_t) :: closed = 0
+        integer(c_int32_t) :: cap_ends = 1
+        integer(c_int32_t) :: allow_folded = 0
+        integer(c_int32_t) :: record_layers = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type mio_loft_opts_t
+
+    !> What `loft` did; the C `mio_loft_report`. Field order/types are ABI.
+    type, bind(c) :: mio_loft_report
+        !> Layers swept.
+        integer(c_int64_t) :: num_layers = 0
+        !> Cells made.
+        integer(c_int64_t) :: num_cells = 0
+        !> Hexahedra.
+        integer(c_int64_t) :: num_hexahedra = 0
+        !> Wedges.
+        integer(c_int64_t) :: num_wedges = 0
+        !> Quads, from a curve.
+        integer(c_int64_t) :: num_quads = 0
+        !> Triangles closing the ends of a tube.
+        integer(c_int64_t) :: num_cap_triangles = 0
+        !> Profile cells turned to face the sweep.
+        integer(c_int64_t) :: num_flipped = 0
+        !> Cells with a corner that is not positive.
+        integer(c_int64_t) :: num_folded = 0
+        !> Warnings of the call.
+        integer(c_int64_t) :: num_warnings = 0
+        !> The sections' summed mean distance.
+        real(c_double) :: length = 0
+        !> The least scaled Jacobian of a volume cell.
+        real(c_double) :: min_scaled_jacobian = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type mio_loft_report
+
+    !> Interop mirror of C `mio_sweep_hex_opts` (80 bytes). Field order/types are ABI.
+    type, bind(c) :: mio_sweep_hex_opts_t
+        type(c_ptr) :: source = c_null_ptr
+        type(c_ptr) :: target = c_null_ptr
+        type(c_ptr) :: wall = c_null_ptr
+        integer(c_int64_t) :: max_cells = 20000000
+        integer(c_int32_t) :: copy_target = 0
+        integer(c_int32_t) :: untangle = 1
+        integer(c_int32_t) :: record_layers = 0
+        integer(c_int32_t) :: pad = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type mio_sweep_hex_opts_t
+
+    !> What `sweep_hex` did; the C `mio_sweep_hex_report`. Field order/types are ABI.
+    type, bind(c) :: mio_sweep_hex_report
+        !> Layers of the wall.
+        integer(c_int64_t) :: num_layers = 0
+        !> Loops of the source's rim.
+        integer(c_int64_t) :: num_loops = 0
+        !> Hexahedra.
+        integer(c_int64_t) :: num_hexahedra = 0
+        !> Wedges.
+        integer(c_int64_t) :: num_wedges = 0
+        !> Points added.
+        integer(c_int64_t) :: num_new_points = 0
+        !> Cells with a corner that is not positive, as placed.
+        integer(c_int64_t) :: num_inverted_placed = 0
+        !> Such cells at the end.
+        integer(c_int64_t) :: num_inverted = 0
+        !> Warnings of the call.
+        integer(c_int64_t) :: num_warnings = 0
+        !> The least corner scaled Jacobian.
+        real(c_double) :: min_scaled_jacobian = 0
+        !> The source's cells were copied onto the target.
+        integer(c_int32_t) :: target_copied = 0
+        !> Must be zero.
+        integer(c_int32_t) :: pad = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type mio_sweep_hex_report
+
+    !> Interop mirror of C `mio_clean_quads_opts` (80 bytes). Field order/types are ABI.
+    type, bind(c) :: mio_clean_quads_opts_t
+        real(c_double) :: feature_angle = 30.0_c_double
+        real(c_double) :: flat_corner_angle = 165.0_c_double
+        real(c_double) :: min_quality = 0.2_c_double
+        integer(c_int64_t) :: max_iterations = 20
+        integer(c_int32_t) :: doublets = 1
+        integer(c_int32_t) :: flat_corners = 1
+        integer(c_int32_t) :: valence = 1
+        integer(c_int32_t) :: pad = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type mio_clean_quads_opts_t
+
+    !> What `clean_quads` did; the C `mio_clean_quads_report`. Field order/types are ABI.
+    type, bind(c) :: mio_clean_quads_report
+        !> Doublets merged.
+        integer(c_int64_t) :: num_doublets = 0
+        !> Quads folded away for a flat corner.
+        integer(c_int64_t) :: num_flat_corners = 0
+        !> Quads collapsed.
+        integer(c_int64_t) :: num_collapsed = 0
+        !> Points drawn apart.
+        integer(c_int64_t) :: num_opened = 0
+        !> Edges swapped.
+        integer(c_int64_t) :: num_swapped = 0
+        !> Doublets still there.
+        integer(c_int64_t) :: num_doublets_left = 0
+        !> Points with another number of quads than the ideal, before.
+        integer(c_int64_t) :: num_irregular_before = 0
+        !> And after.
+        integer(c_int64_t) :: num_irregular_after = 0
+        !> The sum of the squared differences, before.
+        integer(c_int64_t) :: defect_before = 0
+        !> And after.
+        integer(c_int64_t) :: defect_after = 0
+        !> Passes made.
+        integer(c_int64_t) :: iterations = 0
+        !> Warnings of the call.
+        integer(c_int64_t) :: num_warnings = 0
+        !> The least corner scaled Jacobian of a quad, before.
+        real(c_double) :: min_quality_before = 0
+        !> And after.
+        real(c_double) :: min_quality_after = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type mio_clean_quads_report
+
+    !> Interop mirror of C `mio_pillow_hex_opts` (72 bytes). Field order/types are ABI.
+    type, bind(c) :: mio_pillow_hex_opts_t
+        type(c_ptr) :: region = c_null_ptr
+        real(c_double) :: thickness = 0.3_c_double
+        integer(c_int64_t) :: iterations = 3
+        integer(c_int64_t) :: rings = 4
+        integer(c_int32_t) :: hold_interfaces = 1
+        integer(c_int32_t) :: record_layer = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type mio_pillow_hex_opts_t
+
+    !> What `pillow_hex` did; the C `mio_pillow_hex_report`. Field order/types are ABI.
+    type, bind(c) :: mio_pillow_hex_report
+        !> Hexahedra inserted.
+        integer(c_int64_t) :: num_pillows = 0
+        !> Points doubled.
+        integer(c_int64_t) :: num_new_points = 0
+        !> Hexahedra added to the region so its skin does not meet itself.
+        integer(c_int64_t) :: num_added = 0
+        !> Hexahedra with two or more of the pillowed faces, before.
+        integer(c_int64_t) :: num_multi_face_before = 0
+        !> And after.
+        integer(c_int64_t) :: num_multi_face_after = 0
+        !> Warnings of the call.
+        integer(c_int64_t) :: num_warnings = 0
+        !> The least corner scaled Jacobian, before.
+        real(c_double) :: min_scaled_jacobian_before = 0
+        !> And after.
+        real(c_double) :: min_scaled_jacobian_after = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type mio_pillow_hex_report
+
     !> Interop mirror of C `mio_vortex_criteria_opts`. Field order/types are ABI.
     type, bind(c) :: mio_vortex_criteria_opts_t
         type(c_ptr) :: velocity = c_null_ptr
@@ -3754,6 +4037,12 @@ module meshioplusplus
         procedure :: untangle => mesh_untangle
         procedure :: prepare_metric => mesh_prepare_metric
         procedure :: error_metric => mesh_error_metric
+        procedure :: check_curved_jacobian => mesh_check_curved_jacobian
+        procedure :: untangle_curved => mesh_untangle_curved
+        procedure :: sweep_path => mesh_sweep_path
+        procedure :: sweep_hex => mesh_sweep_hex
+        procedure :: clean_quads => mesh_clean_quads
+        procedure :: pillow_hex => mesh_pillow_hex
         procedure :: vortex_criteria => mesh_vortex_criteria
         procedure :: vector_field_topology => mesh_vector_field_topology
         procedure :: helmholtz_hodge => mesh_helmholtz_hodge
@@ -5647,6 +5936,70 @@ module meshioplusplus
             type(c_ptr), value :: h
             type(mio_error_metric_opts_t), intent(in) :: opts
             type(mio_error_metric_report), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_check_curved_jacobian(h, opts, report) &
+                bind(c, name="mio_check_curved_jacobian") result(r)
+            import :: c_ptr, mio_check_curved_jacobian_opts_t, mio_check_curved_jacobian_report
+            type(c_ptr), value :: h
+            type(mio_check_curved_jacobian_opts_t), intent(in) :: opts
+            type(mio_check_curved_jacobian_report), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_untangle_curved(h, opts, report) &
+                bind(c, name="mio_untangle_curved") result(r)
+            import :: c_ptr, mio_untangle_curved_opts_t, mio_untangle_curved_report
+            type(c_ptr), value :: h
+            type(mio_untangle_curved_opts_t), intent(in) :: opts
+            type(mio_untangle_curved_report), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_sweep_path(h, rail, opts, report) &
+                bind(c, name="mio_sweep_path") result(r)
+            import :: c_ptr, mio_sweep_path_opts_t, mio_sweep_path_report
+            type(c_ptr), value :: h, rail
+            type(mio_sweep_path_opts_t), intent(in) :: opts
+            type(mio_sweep_path_report), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_loft(sections, count, opts, report) &
+                bind(c, name="mio_loft") result(r)
+            import :: c_ptr, c_int64_t, mio_loft_opts_t, mio_loft_report
+            type(c_ptr), intent(in) :: sections(*)
+            integer(c_int64_t), value :: count
+            type(mio_loft_opts_t), intent(in) :: opts
+            type(mio_loft_report), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_sweep_hex(h, opts, report) &
+                bind(c, name="mio_sweep_hex") result(r)
+            import :: c_ptr, mio_sweep_hex_opts_t, mio_sweep_hex_report
+            type(c_ptr), value :: h
+            type(mio_sweep_hex_opts_t), intent(in) :: opts
+            type(mio_sweep_hex_report), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_clean_quads(h, opts, report) &
+                bind(c, name="mio_clean_quads") result(r)
+            import :: c_ptr, mio_clean_quads_opts_t, mio_clean_quads_report
+            type(c_ptr), value :: h
+            type(mio_clean_quads_opts_t), intent(in) :: opts
+            type(mio_clean_quads_report), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_pillow_hex(h, opts, report) &
+                bind(c, name="mio_pillow_hex") result(r)
+            import :: c_ptr, mio_pillow_hex_opts_t, mio_pillow_hex_report
+            type(c_ptr), value :: h
+            type(mio_pillow_hex_opts_t), intent(in) :: opts
+            type(mio_pillow_hex_report), intent(out) :: report
             type(c_ptr) :: r
         end function
 
@@ -15104,6 +15457,291 @@ contains
         out%handle = c_mio_error_metric(self%handle, opts, rep)
         if (.not. c_associated(out%handle)) then
             call handle_failure('error_metric', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Bound the Jacobian determinant of every cell of orders 1 to 4 by its Bernstein
+    !> coefficients, splitting the cell until its sign is proved, and attach the cell data
+    !> curved:bound, curved:sampled, curved:scaled and curved:status. Options as in the C
+    !> API; see doc/untangle_curved.md.
+    function mesh_check_curved_jacobian(self, attach, tighten, max_parts, report, stat, &
+        errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        logical, intent(in), optional :: attach, tighten
+        integer(int64), intent(in), optional :: max_parts
+        type(mio_check_curved_jacobian_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_check_curved_jacobian_opts_t) :: opts
+        type(mio_check_curved_jacobian_report) :: rep
+
+        if (present(attach)) opts%attach = merge(1_c_int32_t, 0_c_int32_t, attach)
+        if (present(tighten)) opts%tighten = merge(1_c_int32_t, 0_c_int32_t, tighten)
+        if (present(max_parts)) opts%max_parts = int(max_parts, c_int64_t)
+        out%handle = c_mio_check_curved_jacobian(self%handle, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('check_curved_jacobian', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Move the nodes on the edges and faces and inside curved cells, then the inner
+    !> corners, by a moving log barrier until every cell's Jacobian determinant is proved
+    !> positive. Options as in the C API; see doc/untangle_curved.md.
+    function mesh_untangle_curved(self, fix_boundary, frozen, move_corners, target, &
+        max_iterations, rings, report, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        logical, intent(in), optional :: fix_boundary, move_corners
+        real(real64), intent(in), optional :: target
+        integer(int64), intent(in), optional :: max_iterations, rings
+        !> One entry per point; true keeps it.
+        logical, intent(in), optional :: frozen(:)
+        type(mio_untangle_curved_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_untangle_curved_opts_t) :: opts
+        type(mio_untangle_curved_report) :: rep
+        integer(c_int8_t), allocatable, target :: frozen_c(:)
+
+        if (present(fix_boundary)) &
+            opts%fix_boundary = merge(1_c_int32_t, 0_c_int32_t, fix_boundary)
+        if (present(frozen)) then
+            frozen_c = merge(1_c_int8_t, 0_c_int8_t, frozen)
+            if (size(frozen_c) > 0) opts%frozen = c_loc(frozen_c(1))
+            opts%num_frozen = int(size(frozen), c_int64_t)
+        end if
+        if (present(move_corners)) &
+            opts%move_corners = merge(1_c_int32_t, 0_c_int32_t, move_corners)
+        if (present(target)) opts%target = real(target, c_double)
+        if (present(max_iterations)) opts%max_iterations = int(max_iterations, c_int64_t)
+        if (present(rings)) opts%rings = int(rings, c_int64_t)
+        out%handle = c_mio_untangle_curved(self%handle, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('untangle_curved', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Carry a profile of triangles and quads (or of lines) along a rail in frames that do
+    !> not twist, into wedges and hexahedra (or quads). Options as in the C API; see
+    !> doc/sweep_path.md.
+    function mesh_sweep_path(self, rail, rail_points, smooth_rail, subdivisions, scale_start, &
+        scale_end, twist, closed, cap_ends, up, in_place, allow_folded, record_layers, max_cells, &
+        report, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        !> A mesh with one chain of line cells, or the rail's points (3, n).
+        type(mio_mesh), intent(in), optional :: rail
+        real(real64), intent(in), optional :: rail_points(:, :)
+        logical, intent(in), optional :: smooth_rail, closed, cap_ends, in_place, allow_folded, &
+            record_layers
+        real(real64), intent(in), optional :: scale_start, scale_end, twist
+        integer(int64), intent(in), optional :: max_cells
+        integer, intent(in), optional :: subdivisions
+        real(real64), intent(in), optional :: up(3)
+        type(mio_sweep_path_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_sweep_path_opts_t) :: opts
+        type(mio_sweep_path_report) :: rep
+        real(c_double), allocatable, target :: rail_c(:)
+        type(c_ptr) :: rail_h
+
+        rail_h = c_null_ptr
+        if (present(rail)) rail_h = rail%handle
+        if (present(rail_points)) then
+            if (size(rail_points, 1) /= 3) then
+                call handle_failure('sweep_path', 'rail_points must be (3, n)', stat, errmsg)
+                return
+            end if
+            rail_c = reshape(real(rail_points, c_double), [size(rail_points)])
+            if (size(rail_c) > 0) opts%rail_points = c_loc(rail_c(1))
+            opts%num_rail_points = int(size(rail_points, 2), c_int64_t)
+        end if
+        if (present(smooth_rail)) opts%smooth_rail = merge(1_c_int32_t, 0_c_int32_t, smooth_rail)
+        if (present(subdivisions)) opts%subdivisions = int(subdivisions, c_int64_t)
+        if (present(scale_start)) opts%scale_start = real(scale_start, c_double)
+        if (present(scale_end)) opts%scale_end = real(scale_end, c_double)
+        if (present(twist)) opts%twist = real(twist, c_double)
+        if (present(closed)) opts%closed = merge(1_c_int32_t, 0_c_int32_t, closed)
+        if (present(cap_ends)) opts%cap_ends = merge(1_c_int32_t, 0_c_int32_t, cap_ends)
+        if (present(up)) opts%up = real(up, c_double)
+        if (present(in_place)) opts%in_place = merge(1_c_int32_t, 0_c_int32_t, in_place)
+        if (present(allow_folded)) &
+            opts%allow_folded = merge(1_c_int32_t, 0_c_int32_t, allow_folded)
+        if (present(record_layers)) &
+            opts%record_layers = merge(1_c_int32_t, 0_c_int32_t, record_layers)
+        if (present(max_cells)) opts%max_cells = int(max_cells, c_int64_t)
+        out%handle = c_mio_sweep_path(self%handle, rail_h, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('sweep_path', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Join two or more sections of the same connectivity, node by node, into wedges and
+    !> hexahedra (or quads from curves). Options as in the C API; see doc/sweep_path.md.
+    function mio_loft(sections, subdivisions_per_span, interpolation, closed, cap_ends, &
+        allow_folded, record_layers, max_cells, report, stat, errmsg) result(out)
+        type(mio_mesh), intent(in) :: sections(:)
+        logical, intent(in), optional :: closed, cap_ends, allow_folded, record_layers
+        integer(int64), intent(in), optional :: max_cells
+        integer, intent(in), optional :: subdivisions_per_span
+        character(*), intent(in), optional :: interpolation
+        type(mio_loft_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_loft_opts_t) :: opts
+        type(mio_loft_report) :: rep
+        character(kind=c_char, len=:), allocatable, target :: interpolation_c
+        type(c_ptr), allocatable :: handles(:)
+        integer :: i
+
+        allocate (handles(max(size(sections), 1)))
+        do i = 1, size(sections)
+            handles(i) = sections(i)%handle
+        end do
+        if (present(subdivisions_per_span)) &
+            opts%subdivisions_per_span = int(subdivisions_per_span, c_int64_t)
+        if (present(interpolation)) then
+            interpolation_c = c_str(interpolation)
+            opts%interpolation = c_loc(interpolation_c(1:1))
+        end if
+        if (present(closed)) opts%closed = merge(1_c_int32_t, 0_c_int32_t, closed)
+        if (present(cap_ends)) opts%cap_ends = merge(1_c_int32_t, 0_c_int32_t, cap_ends)
+        if (present(allow_folded)) &
+            opts%allow_folded = merge(1_c_int32_t, 0_c_int32_t, allow_folded)
+        if (present(record_layers)) &
+            opts%record_layers = merge(1_c_int32_t, 0_c_int32_t, record_layers)
+        if (present(max_cells)) opts%max_cells = int(max_cells, c_int64_t)
+        out%handle = c_mio_loft(handles, int(size(sections), c_int64_t), opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('loft', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Sweep the cells of the source cap to the target cap inside a skin whose wall is
+    !> layers of quads. Options as in the C API; see doc/sweep_hex.md.
+    function mesh_sweep_hex(self, source, target, wall, copy_target, untangle, record_layers, &
+        max_cells, report, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        logical, intent(in), optional :: copy_target, untangle, record_layers
+        integer(int64), intent(in), optional :: max_cells
+        character(*), intent(in), optional :: source, target, wall
+        type(mio_sweep_hex_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_sweep_hex_opts_t) :: opts
+        type(mio_sweep_hex_report) :: rep
+        character(kind=c_char, len=:), allocatable, target :: source_c, target_c, wall_c
+
+        if (present(source)) then
+            source_c = c_str(source)
+            opts%source = c_loc(source_c(1:1))
+        end if
+        if (present(target)) then
+            target_c = c_str(target)
+            opts%target = c_loc(target_c(1:1))
+        end if
+        if (present(wall)) then
+            wall_c = c_str(wall)
+            opts%wall = c_loc(wall_c(1:1))
+        end if
+        if (present(copy_target)) opts%copy_target = merge(1_c_int32_t, 0_c_int32_t, copy_target)
+        if (present(untangle)) opts%untangle = merge(1_c_int32_t, 0_c_int32_t, untangle)
+        if (present(record_layers)) &
+            opts%record_layers = merge(1_c_int32_t, 0_c_int32_t, record_layers)
+        if (present(max_cells)) opts%max_cells = int(max_cells, c_int64_t)
+        out%handle = c_mio_sweep_hex(self%handle, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('sweep_hex', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Remove doublets and flat boundary corners and lower the irregular points of a quad
+    !> surface by local moves, with creases, borders and regions held. Options as in the C
+    !> API; see doc/clean_quads.md.
+    function mesh_clean_quads(self, doublets, flat_corners, valence, feature_angle, &
+        flat_corner_angle, min_quality, max_iterations, report, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        logical, intent(in), optional :: doublets, flat_corners, valence
+        real(real64), intent(in), optional :: feature_angle, flat_corner_angle, min_quality
+        integer, intent(in), optional :: max_iterations
+        type(mio_clean_quads_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_clean_quads_opts_t) :: opts
+        type(mio_clean_quads_report) :: rep
+
+        if (present(doublets)) opts%doublets = merge(1_c_int32_t, 0_c_int32_t, doublets)
+        if (present(flat_corners)) &
+            opts%flat_corners = merge(1_c_int32_t, 0_c_int32_t, flat_corners)
+        if (present(valence)) opts%valence = merge(1_c_int32_t, 0_c_int32_t, valence)
+        if (present(feature_angle)) opts%feature_angle = real(feature_angle, c_double)
+        if (present(flat_corner_angle)) opts%flat_corner_angle = real(flat_corner_angle, c_double)
+        if (present(min_quality)) opts%min_quality = real(min_quality, c_double)
+        if (present(max_iterations)) opts%max_iterations = int(max_iterations, c_int64_t)
+        out%handle = c_mio_clean_quads(self%handle, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('clean_quads', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Double the points of the skin of a set of hexahedra, shrink the set away from it and
+    !> fill the gap with one hexahedron per face, then optimise around the sheet. Options as
+    !> in the C API; see doc/pillow_hex.md.
+    function mesh_pillow_hex(self, region, thickness, iterations, rings, hold_interfaces, &
+        record_layer, report, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        logical, intent(in), optional :: hold_interfaces, record_layer
+        real(real64), intent(in), optional :: thickness
+        integer, intent(in), optional :: iterations, rings
+        character(*), intent(in), optional :: region
+        type(mio_pillow_hex_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_pillow_hex_opts_t) :: opts
+        type(mio_pillow_hex_report) :: rep
+        character(kind=c_char, len=:), allocatable, target :: region_c
+
+        if (present(region)) then
+            region_c = c_str(region)
+            opts%region = c_loc(region_c(1:1))
+        end if
+        if (present(thickness)) opts%thickness = real(thickness, c_double)
+        if (present(iterations)) opts%iterations = int(iterations, c_int64_t)
+        if (present(rings)) opts%rings = int(rings, c_int64_t)
+        if (present(hold_interfaces)) &
+            opts%hold_interfaces = merge(1_c_int32_t, 0_c_int32_t, hold_interfaces)
+        if (present(record_layer)) &
+            opts%record_layer = merge(1_c_int32_t, 0_c_int32_t, record_layer)
+        out%handle = c_mio_pillow_hex(self%handle, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('pillow_hex', mio_error_message(), stat, errmsg)
             return
         end if
         if (present(report)) report = rep

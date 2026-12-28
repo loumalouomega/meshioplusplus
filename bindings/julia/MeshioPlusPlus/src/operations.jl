@@ -7120,6 +7120,363 @@ function error_metric(m::Mesh, array::AbstractString, target_vertices::Real;
 end
 
 """
+    check_curved_jacobian(m; kwargs...)
+
+Bound the Jacobian determinant of every cell of orders 1 to 4 by its Bernstein
+coefficients, splitting the cell until its sign is proved, and attach the cell data
+`curved:bound`, `curved:sampled`, `curved:scaled` and `curved:status`.
+
+- `attach`: attach the four `curved:*` cell data
+- `tighten`: close the gap between the two bounds of valid cells to a hundredth, instead
+  of stopping at the proof
+- `max_parts`: parts a cell may be split into before it is left undecided
+
+Returns `(; mesh, num_checked, num_valid, num_invalid, num_undecided, num_skipped,
+worst_cell, min_bound, min_sampled, min_scaled, warnings)`. See `doc/untangle_curved.md`.
+"""
+function check_curved_jacobian(m::Mesh;
+                               attach::Bool=true, tighten::Bool=false,
+                               max_parts::Integer=4096)
+    rep = Ref{_CCheckCurvedJacobianReport}()
+    ptr = begin
+        opts = _CCheckCurvedJacobianOpts(
+            Int64(max_parts),
+            Int32(attach),
+            Int32(tighten),
+            ntuple(_ -> Int64(0), 4))
+        ccall(_sym(:mio_check_curved_jacobian), Ptr{Cvoid},
+              (Ptr{Cvoid}, Ref{_CCheckCurvedJacobianOpts}, Ptr{_CCheckCurvedJacobianReport}),
+              _handle(m), Ref(opts), rep)
+    end
+    mesh = Mesh(_check_ptr(ptr))
+    text = _getstring((buf, n) -> ccall(_sym(:mio_check_curved_jacobian_warnings), Int64,
+                                        (Ptr{UInt8}, Int64), buf, n))
+    r = rep[]
+    (mesh=mesh, num_checked=Int(r.num_checked), num_valid=Int(r.num_valid),
+     num_invalid=Int(r.num_invalid), num_undecided=Int(r.num_undecided),
+     num_skipped=Int(r.num_skipped), worst_cell=Int(r.worst_cell), min_bound=r.min_bound,
+     min_sampled=r.min_sampled, min_scaled=r.min_scaled, warnings=isempty(text) ? String[] : String.(split(text, '\n')))
+end
+
+"""
+    untangle_curved(m; kwargs...)
+
+Move the nodes on the edges and faces and inside curved cells, then the inner corners, by
+a moving log barrier until every cell's Jacobian determinant is proved positive.
+
+- `fix_boundary`: keep the points on the mesh's boundary
+- `frozen`: more points to keep: one entry per point, nonzero keeps it
+- `move_corners`: move inner corners too, once the other nodes have settled
+- `target`: the least Bernstein coefficient to reach, as a part of the straight cell's
+  determinant; in [0, 1)
+- `max_iterations`: sweeps at most for each of the two rounds
+- `rings`: rings of cells around one short of the target whose nodes move
+
+Returns `(; mesh, num_checked, num_skipped, num_invalid_before, num_invalid_after,
+num_moved, iterations, min_scaled_before, min_scaled_after, max_displacement, warnings)`.
+See `doc/untangle_curved.md`.
+"""
+function untangle_curved(m::Mesh;
+                         fix_boundary::Bool=true, frozen=nothing, move_corners::Bool=true,
+                         target::Real=0.1, max_iterations::Integer=100, rings::Integer=1)
+    frozen_c = frozen === nothing ? UInt8[] : UInt8[v != 0 for v in frozen]
+    rep = Ref{_CUntangleCurvedReport}()
+    ptr = GC.@preserve frozen_c begin
+        opts = _CUntangleCurvedOpts(
+            isempty(frozen_c) ? Ptr{UInt8}(C_NULL) : pointer(frozen_c),
+            Int64(length(frozen_c)),
+            Cdouble(target),
+            Int64(max_iterations),
+            Int64(rings),
+            Int32(fix_boundary),
+            Int32(move_corners),
+            ntuple(_ -> Int64(0), 4))
+        ccall(_sym(:mio_untangle_curved), Ptr{Cvoid},
+              (Ptr{Cvoid}, Ref{_CUntangleCurvedOpts}, Ptr{_CUntangleCurvedReport}),
+              _handle(m), Ref(opts), rep)
+    end
+    mesh = Mesh(_check_ptr(ptr))
+    text = _getstring((buf, n) -> ccall(_sym(:mio_untangle_curved_warnings), Int64,
+                                        (Ptr{UInt8}, Int64), buf, n))
+    r = rep[]
+    (mesh=mesh, num_checked=Int(r.num_checked), num_skipped=Int(r.num_skipped),
+     num_invalid_before=Int(r.num_invalid_before),
+     num_invalid_after=Int(r.num_invalid_after), num_moved=Int(r.num_moved),
+     iterations=Int(r.iterations), min_scaled_before=r.min_scaled_before,
+     min_scaled_after=r.min_scaled_after, max_displacement=r.max_displacement,
+     warnings=isempty(text) ? String[] : String.(split(text, '\n')))
+end
+
+"""
+    sweep_path(m, rail; kwargs...)
+
+Carry a profile of triangles and quads (or of lines) along a rail in frames that do not
+twist, into wedges and hexahedra (or quads).
+
+- `rail`: a mesh with one chain of line cells, or the rail's points, 3 x n
+- `smooth_rail`: run the cubic spline through the rail's points instead of the polyline
+- `subdivisions`: levels added inside every rail segment
+- `scale_start`: the profile's scale at the rail's start
+- `scale_end`: the profile's scale at the rail's end
+- `twist`: the profile's turn about the rail from start to end, in degrees
+- `closed`: join the rail's end to its start
+- `cap_ends`: close the ends of a swept closed loop of lines with triangles
+- `up`: the direction the profile's x axis starts out nearest to; zero picks an axis
+- `in_place`: the profile already stands at the rail's first point
+- `allow_folded`: return folded cells, counted, instead of refusing them
+- `record_layers`: attach `sweep_path:layer` cell data
+- `max_cells`: refuse more profile cells times layers; 0 or less has no limit
+
+Returns `(; mesh, num_layers, num_cells, num_hexahedra, num_wedges, num_quads,
+num_cap_triangles, num_flipped, num_folded, length, holonomy, min_scaled_jacobian,
+warnings)`. See `doc/sweep_path.md`.
+"""
+function sweep_path(m::Mesh, rail::Union{Mesh,AbstractMatrix{<:Real}};
+                    smooth_rail::Bool=false, subdivisions::Integer=0, scale_start::Real=1.0,
+                    scale_end::Real=1.0, twist::Real=0.0, closed::Bool=false,
+                    cap_ends::Bool=true, up=(0.0, 0.0, 0.0), in_place::Bool=false,
+                    allow_folded::Bool=false, record_layers::Bool=false,
+                    max_cells::Integer=20000000)
+    points = rail isa Mesh ? zeros(Cdouble, 3, 0) : Matrix{Cdouble}(rail)
+    size(points, 1) == 3 || throw(ArgumentError("rail points must be a 3 x n matrix"))
+    rep = Ref{_CSweepPathReport}()
+    ptr = GC.@preserve points rail begin
+        opts = _CSweepPathOpts(
+            isempty(points) ? Ptr{Cdouble}(C_NULL) : pointer(points),
+            Int64(size(points, 2)),
+            Int64(subdivisions),
+            Cdouble(scale_start),
+            Cdouble(scale_end),
+            Cdouble(twist),
+            _vec3(up, "sweep_path: up"),
+            Int64(max_cells),
+            Int32(smooth_rail),
+            Int32(closed),
+            Int32(cap_ends),
+            Int32(in_place),
+            Int32(allow_folded),
+            Int32(record_layers),
+            ntuple(_ -> Int64(0), 4))
+        ccall(_sym(:mio_sweep_path), Ptr{Cvoid},
+              (Ptr{Cvoid}, Ptr{Cvoid}, Ref{_CSweepPathOpts}, Ptr{_CSweepPathReport}),
+              _handle(m), rail isa Mesh ? _handle(rail) : C_NULL, Ref(opts), rep)
+    end
+    mesh = Mesh(_check_ptr(ptr))
+    text = _getstring((buf, n) -> ccall(_sym(:mio_sweep_path_warnings), Int64,
+                                        (Ptr{UInt8}, Int64), buf, n))
+    r = rep[]
+    (mesh=mesh, num_layers=Int(r.num_layers), num_cells=Int(r.num_cells),
+     num_hexahedra=Int(r.num_hexahedra), num_wedges=Int(r.num_wedges),
+     num_quads=Int(r.num_quads), num_cap_triangles=Int(r.num_cap_triangles),
+     num_flipped=Int(r.num_flipped), num_folded=Int(r.num_folded), length=r.length,
+     holonomy=r.holonomy, min_scaled_jacobian=r.min_scaled_jacobian, warnings=isempty(text) ? String[] : String.(split(text, '\n')))
+end
+
+"""
+    loft(sections; kwargs...)
+
+Join two or more sections of the same connectivity, node by node, into wedges and
+hexahedra (or quads from curves).
+
+- `sections`: two or more meshes with the same cells, in order
+- `subdivisions_per_span`: layers between two consecutive sections
+- `interpolation`: the curve through each node's places: "linear", "catmull-rom" or
+  "bspline"
+- `closed`: join the last section to the first
+- `cap_ends`: close the ends of a swept closed loop of lines with triangles
+- `allow_folded`: return folded cells, counted, instead of refusing them
+- `record_layers`: attach `loft:layer` cell data
+- `max_cells`: refuse more section cells times layers; 0 or less has no limit
+
+Returns `(; mesh, num_layers, num_cells, num_hexahedra, num_wedges, num_quads,
+num_cap_triangles, num_flipped, num_folded, length, min_scaled_jacobian, warnings)`. See
+`doc/sweep_path.md`.
+"""
+function loft(sections::AbstractVector{Mesh};
+              subdivisions_per_span::Integer=4, interpolation::AbstractString="catmull-rom",
+              closed::Bool=false, cap_ends::Bool=true, allow_folded::Bool=false,
+              record_layers::Bool=false, max_cells::Integer=20000000)
+    interpolation_c = _nul(interpolation)
+    handles = Ptr{Cvoid}[_handle(x) for x in sections]
+    rep = Ref{_CLoftReport}()
+    ptr = GC.@preserve interpolation_c sections handles begin
+        opts = _CLoftOpts(
+            Int64(subdivisions_per_span),
+            pointer(interpolation_c),
+            Int64(max_cells),
+            Int32(closed),
+            Int32(cap_ends),
+            Int32(allow_folded),
+            Int32(record_layers),
+            ntuple(_ -> Int64(0), 4))
+        ccall(_sym(:mio_loft), Ptr{Cvoid},
+              (Ptr{Ptr{Cvoid}}, Int64, Ref{_CLoftOpts}, Ptr{_CLoftReport}),
+              pointer(handles), Int64(length(handles)), Ref(opts), rep)
+    end
+    mesh = Mesh(_check_ptr(ptr))
+    text = _getstring((buf, n) -> ccall(_sym(:mio_loft_warnings), Int64,
+                                        (Ptr{UInt8}, Int64), buf, n))
+    r = rep[]
+    (mesh=mesh, num_layers=Int(r.num_layers), num_cells=Int(r.num_cells),
+     num_hexahedra=Int(r.num_hexahedra), num_wedges=Int(r.num_wedges),
+     num_quads=Int(r.num_quads), num_cap_triangles=Int(r.num_cap_triangles),
+     num_flipped=Int(r.num_flipped), num_folded=Int(r.num_folded), length=r.length,
+     min_scaled_jacobian=r.min_scaled_jacobian, warnings=isempty(text) ? String[] : String.(split(text, '\n')))
+end
+
+"""
+    sweep_hex(m; kwargs...)
+
+Sweep the cells of the source cap to the target cap inside a skin whose wall is layers of
+quads.
+
+- `source`: the cell region of the source cap
+- `target`: the cell region of the target cap; empty when the target is open
+- `wall`: the cell region of the wall; empty takes every other surface cell
+- `copy_target`: put the source's cells on the target even where its own match
+- `untangle`: move the inner points when a cell comes out with a corner that is not
+  positive
+- `record_layers`: attach `sweep_hex:layer` cell data
+- `max_cells`: refuse more cells than this; 0 or less has no limit
+
+Returns `(; mesh, num_layers, num_loops, num_hexahedra, num_wedges, num_new_points,
+num_inverted_placed, num_inverted, min_scaled_jacobian, target_copied, warnings)`. See
+`doc/sweep_hex.md`.
+"""
+function sweep_hex(m::Mesh;
+                   source::AbstractString="source", target::AbstractString="target",
+                   wall::AbstractString="", copy_target::Bool=false, untangle::Bool=true,
+                   record_layers::Bool=false, max_cells::Integer=20000000)
+    source_c = _nul(source)
+    target_c = _nul(target)
+    wall_c = _nul(wall)
+    rep = Ref{_CSweepHexReport}()
+    ptr = GC.@preserve source_c target_c wall_c begin
+        opts = _CSweepHexOpts(
+            pointer(source_c),
+            pointer(target_c),
+            pointer(wall_c),
+            Int64(max_cells),
+            Int32(copy_target),
+            Int32(untangle),
+            Int32(record_layers),
+            Int32(0),
+            ntuple(_ -> Int64(0), 4))
+        ccall(_sym(:mio_sweep_hex), Ptr{Cvoid},
+              (Ptr{Cvoid}, Ref{_CSweepHexOpts}, Ptr{_CSweepHexReport}),
+              _handle(m), Ref(opts), rep)
+    end
+    mesh = Mesh(_check_ptr(ptr))
+    text = _getstring((buf, n) -> ccall(_sym(:mio_sweep_hex_warnings), Int64,
+                                        (Ptr{UInt8}, Int64), buf, n))
+    r = rep[]
+    (mesh=mesh, num_layers=Int(r.num_layers), num_loops=Int(r.num_loops),
+     num_hexahedra=Int(r.num_hexahedra), num_wedges=Int(r.num_wedges),
+     num_new_points=Int(r.num_new_points), num_inverted_placed=Int(r.num_inverted_placed),
+     num_inverted=Int(r.num_inverted), min_scaled_jacobian=r.min_scaled_jacobian,
+     target_copied=r.target_copied != 0, warnings=isempty(text) ? String[] : String.(split(text, '\n')))
+end
+
+"""
+    clean_quads(m; kwargs...)
+
+Remove doublets and flat boundary corners and lower the irregular points of a quad surface
+by local moves, with creases, borders and regions held.
+
+- `doublets`: merge pairs of quads that share two edges
+- `flat_corners`: fold away quads with a flat boundary corner
+- `valence`: collapse, open and swap to lower the valence defect
+- `feature_angle`: the dihedral angle, in degrees, above which an edge is a crease
+- `flat_corner_angle`: a boundary corner of at least this many degrees is flat
+- `min_quality`: the least corner scaled Jacobian a move may leave, or the worst there
+  before; in [0, 1)
+- `max_iterations`: passes at most
+
+Returns `(; mesh, num_doublets, num_flat_corners, num_collapsed, num_opened, num_swapped,
+num_doublets_left, num_irregular_before, num_irregular_after, defect_before, defect_after,
+iterations, min_quality_before, min_quality_after, warnings)`. See `doc/clean_quads.md`.
+"""
+function clean_quads(m::Mesh;
+                     doublets::Bool=true, flat_corners::Bool=true, valence::Bool=true,
+                     feature_angle::Real=30.0, flat_corner_angle::Real=165.0,
+                     min_quality::Real=0.2, max_iterations::Integer=20)
+    rep = Ref{_CCleanQuadsReport}()
+    ptr = begin
+        opts = _CCleanQuadsOpts(
+            Cdouble(feature_angle),
+            Cdouble(flat_corner_angle),
+            Cdouble(min_quality),
+            Int64(max_iterations),
+            Int32(doublets),
+            Int32(flat_corners),
+            Int32(valence),
+            Int32(0),
+            ntuple(_ -> Int64(0), 4))
+        ccall(_sym(:mio_clean_quads), Ptr{Cvoid},
+              (Ptr{Cvoid}, Ref{_CCleanQuadsOpts}, Ptr{_CCleanQuadsReport}),
+              _handle(m), Ref(opts), rep)
+    end
+    mesh = Mesh(_check_ptr(ptr))
+    text = _getstring((buf, n) -> ccall(_sym(:mio_clean_quads_warnings), Int64,
+                                        (Ptr{UInt8}, Int64), buf, n))
+    r = rep[]
+    (mesh=mesh, num_doublets=Int(r.num_doublets), num_flat_corners=Int(r.num_flat_corners),
+     num_collapsed=Int(r.num_collapsed), num_opened=Int(r.num_opened),
+     num_swapped=Int(r.num_swapped), num_doublets_left=Int(r.num_doublets_left),
+     num_irregular_before=Int(r.num_irregular_before),
+     num_irregular_after=Int(r.num_irregular_after), defect_before=Int(r.defect_before),
+     defect_after=Int(r.defect_after), iterations=Int(r.iterations),
+     min_quality_before=r.min_quality_before, min_quality_after=r.min_quality_after,
+     warnings=isempty(text) ? String[] : String.(split(text, '\n')))
+end
+
+"""
+    pillow_hex(m; kwargs...)
+
+Double the points of the skin of a set of hexahedra, shrink the set away from it and fill
+the gap with one hexahedron per face, then optimise around the sheet.
+
+- `region`: a cell or side region to pillow; empty for the whole skin
+- `thickness`: the sheet's thickness over the shortest edge at a point; in (0, 0.5)
+- `iterations`: rounds of optimisation; 0 leaves the points where they were put
+- `rings`: edges from the sheet the optimisation reaches
+- `hold_interfaces`: keep the points between cells of different cell regions or blocks
+- `record_layer`: attach `pillow:layer` cell data
+
+Returns `(; mesh, num_pillows, num_new_points, num_added, num_multi_face_before,
+num_multi_face_after, min_scaled_jacobian_before, min_scaled_jacobian_after, warnings)`.
+See `doc/pillow_hex.md`.
+"""
+function pillow_hex(m::Mesh;
+                    region::AbstractString="", thickness::Real=0.3, iterations::Integer=3,
+                    rings::Integer=4, hold_interfaces::Bool=true, record_layer::Bool=false)
+    region_c = _nul(region)
+    rep = Ref{_CPillowHexReport}()
+    ptr = GC.@preserve region_c begin
+        opts = _CPillowHexOpts(
+            pointer(region_c),
+            Cdouble(thickness),
+            Int64(iterations),
+            Int64(rings),
+            Int32(hold_interfaces),
+            Int32(record_layer),
+            ntuple(_ -> Int64(0), 4))
+        ccall(_sym(:mio_pillow_hex), Ptr{Cvoid},
+              (Ptr{Cvoid}, Ref{_CPillowHexOpts}, Ptr{_CPillowHexReport}),
+              _handle(m), Ref(opts), rep)
+    end
+    mesh = Mesh(_check_ptr(ptr))
+    text = _getstring((buf, n) -> ccall(_sym(:mio_pillow_hex_warnings), Int64,
+                                        (Ptr{UInt8}, Int64), buf, n))
+    r = rep[]
+    (mesh=mesh, num_pillows=Int(r.num_pillows), num_new_points=Int(r.num_new_points),
+     num_added=Int(r.num_added), num_multi_face_before=Int(r.num_multi_face_before),
+     num_multi_face_after=Int(r.num_multi_face_after),
+     min_scaled_jacobian_before=r.min_scaled_jacobian_before,
+     min_scaled_jacobian_after=r.min_scaled_jacobian_after, warnings=isempty(text) ? String[] : String.(split(text, '\n')))
+end
+
+"""
     vortex_criteria(m, velocity; kwargs...)
 
 Compute Q, lambda2, Delta, enstrophy, normalized helicity and the wall shear stress of a

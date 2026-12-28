@@ -601,6 +601,27 @@ bool sp_same_cells(const detail::SweepProfile& rA, const detail::SweepProfile& r
 
 }  // namespace
 
+const char* loft_interpolation_name(LoftInterpolation Interpolation) {
+    switch (Interpolation) {
+        case LoftInterpolation::Linear:
+            return "linear";
+        case LoftInterpolation::Bspline:
+            return "bspline";
+        default:
+            return "catmull-rom";
+    }
+}
+
+LoftInterpolation loft_interpolation_from_name(const std::string& rName) {
+    for (const LoftInterpolation i :
+         {LoftInterpolation::Linear, LoftInterpolation::CatmullRom, LoftInterpolation::Bspline})
+        if (rName == loft_interpolation_name(i))
+            return i;
+    throw std::invalid_argument(
+        "meshio++: loft: interpolation must be linear, catmull-rom or bspline, not '" + rName +
+        "'");
+}
+
 SweepPathResult loft(const std::vector<const Mesh*>& rSections, const LoftOptions& rOptions) {
     const LoftOptions& o = rOptions;
     const std::string op = "loft";

@@ -7,7 +7,9 @@ use std::ptr::NonNull;
 
 use meshioplusplus_sys as sys;
 
-use crate::error::{check_nonneg, check_ptr, check_status, opt_cstring, opt_ptr, read_c_string, to_cstring, Result};
+use crate::error::{
+    check_nonneg, check_ptr, check_status, opt_cstring, opt_ptr, read_c_string, to_cstring, Result,
+};
 use crate::mesh::Mesh;
 
 /// Generate a uniform 3D hexahedral lattice mesh (`mio_grid`).
@@ -488,6 +490,434 @@ pub fn error_metric(
     opts.overwrite = options.overwrite as i32;
     let out = unsafe { Mesh::from_raw(sys::mio_error_metric(mesh.as_ptr(), &opts, &mut report)) }?;
     Ok((out, report))
+}
+
+/// Options of [`check_curved_jacobian`].
+#[derive(Clone, Debug)]
+pub struct CheckCurvedJacobianOptions {
+    /// Attach the four `curved:*` cell data.
+    pub attach: bool,
+    /// Close the gap between the two bounds of valid cells to a hundredth, instead of
+    /// stopping at the proof.
+    pub tighten: bool,
+    /// Parts a cell may be split into before it is left undecided.
+    pub max_parts: i64,
+}
+
+impl Default for CheckCurvedJacobianOptions {
+    fn default() -> Self {
+        Self {
+            attach: true,
+            tighten: false,
+            max_parts: 4096,
+        }
+    }
+}
+
+/// Bound the Jacobian determinant of every cell of orders 1 to 4 by its Bernstein
+/// coefficients, splitting the cell until its sign is proved, and attach the cell data
+/// `curved:bound`, `curved:sampled`, `curved:scaled` and `curved:status`. Returns the mesh,
+/// the report and the warnings. `mio_check_curved_jacobian`; see `doc/untangle_curved.md`.
+pub fn check_curved_jacobian(
+    mesh: &Mesh,
+    options: &CheckCurvedJacobianOptions,
+) -> Result<(Mesh, sys::mio_check_curved_jacobian_report, Vec<String>)> {
+    let mut report = sys::mio_check_curved_jacobian_report::default();
+    let mut opts = sys::mio_check_curved_jacobian_opts::default();
+    unsafe { sys::mio_check_curved_jacobian_opts_init(&mut opts) };
+    opts.attach = options.attach as i32;
+    opts.tighten = options.tighten as i32;
+    opts.max_parts = options.max_parts;
+    let out = unsafe {
+        Mesh::from_raw(sys::mio_check_curved_jacobian(
+            mesh.as_ptr(),
+            &opts,
+            &mut report,
+        ))
+    }?;
+    let text =
+        read_c_string(|buf, len| unsafe { sys::mio_check_curved_jacobian_warnings(buf, len) })?;
+    Ok((out, report, text.lines().map(String::from).collect()))
+}
+
+/// Options of [`untangle_curved`].
+#[derive(Clone, Debug)]
+pub struct UntangleCurvedOptions<'a> {
+    /// Keep the points on the mesh's boundary.
+    pub fix_boundary: bool,
+    /// More points to keep: one entry per point, `true` keeps it.
+    pub frozen: &'a [bool],
+    /// Move inner corners too, once the other nodes have settled.
+    pub move_corners: bool,
+    /// The least Bernstein coefficient to reach, as a part of the straight cell's
+    /// determinant; in [0, 1).
+    pub target: f64,
+    /// Sweeps at most for each of the two rounds.
+    pub max_iterations: i64,
+    /// Rings of cells around one short of the target whose nodes move.
+    pub rings: i64,
+}
+
+impl Default for UntangleCurvedOptions<'_> {
+    fn default() -> Self {
+        Self {
+            fix_boundary: true,
+            frozen: &[],
+            move_corners: true,
+            target: 0.1,
+            max_iterations: 100,
+            rings: 1,
+        }
+    }
+}
+
+/// Move the nodes on the edges and faces and inside curved cells, then the inner corners,
+/// by a moving log barrier until every cell's Jacobian determinant is proved positive.
+/// Returns the mesh, the report and the warnings. `mio_untangle_curved`; see
+/// `doc/untangle_curved.md`.
+pub fn untangle_curved(
+    mesh: &Mesh,
+    options: &UntangleCurvedOptions,
+) -> Result<(Mesh, sys::mio_untangle_curved_report, Vec<String>)> {
+    let frozen: Vec<u8> = options.frozen.iter().map(|&f| u8::from(f)).collect();
+    let mut report = sys::mio_untangle_curved_report::default();
+    let mut opts = sys::mio_untangle_curved_opts::default();
+    unsafe { sys::mio_untangle_curved_opts_init(&mut opts) };
+    opts.fix_boundary = options.fix_boundary as i32;
+    if !frozen.is_empty() {
+        opts.frozen = frozen.as_ptr();
+        opts.num_frozen = frozen.len() as i64;
+    }
+    opts.move_corners = options.move_corners as i32;
+    opts.target = options.target;
+    opts.max_iterations = options.max_iterations;
+    opts.rings = options.rings;
+    let out =
+        unsafe { Mesh::from_raw(sys::mio_untangle_curved(mesh.as_ptr(), &opts, &mut report)) }?;
+    let text = read_c_string(|buf, len| unsafe { sys::mio_untangle_curved_warnings(buf, len) })?;
+    Ok((out, report, text.lines().map(String::from).collect()))
+}
+
+/// Options of [`sweep_path`].
+#[derive(Clone)]
+pub struct SweepPathOptions<'a> {
+    /// The rail as a mesh with one chain of line cells.
+    pub rail: Option<&'a Mesh>,
+    /// The rail's points, when `rail` is `None`.
+    pub rail_points: &'a [[f64; 3]],
+    /// Run the cubic spline through the rail's points instead of the polyline.
+    pub smooth_rail: bool,
+    /// Levels added inside every rail segment.
+    pub subdivisions: i64,
+    /// The profile's scale at the rail's start.
+    pub scale_start: f64,
+    /// The profile's scale at the rail's end.
+    pub scale_end: f64,
+    /// The profile's turn about the rail from start to end, in degrees.
+    pub twist: f64,
+    /// Join the rail's end to its start.
+    pub closed: bool,
+    /// Close the ends of a swept closed loop of lines with triangles.
+    pub cap_ends: bool,
+    /// The direction the profile's x axis starts out nearest to; zero picks an axis.
+    pub up: [f64; 3],
+    /// The profile already stands at the rail's first point.
+    pub in_place: bool,
+    /// Return folded cells, counted, instead of refusing them.
+    pub allow_folded: bool,
+    /// Attach `sweep_path:layer` cell data.
+    pub record_layers: bool,
+    /// Refuse more profile cells times layers; 0 or less has no limit.
+    pub max_cells: i64,
+}
+
+impl Default for SweepPathOptions<'_> {
+    fn default() -> Self {
+        Self {
+            rail: None,
+            rail_points: &[],
+            smooth_rail: false,
+            subdivisions: 0,
+            scale_start: 1.0,
+            scale_end: 1.0,
+            twist: 0.0,
+            closed: false,
+            cap_ends: true,
+            up: [0.0; 3],
+            in_place: false,
+            allow_folded: false,
+            record_layers: false,
+            max_cells: 20000000,
+        }
+    }
+}
+
+/// Carry a profile of triangles and quads (or of lines) along a rail in frames that do not
+/// twist, into wedges and hexahedra (or quads). Returns the mesh, the report and the
+/// warnings. `mio_sweep_path`; see `doc/sweep_path.md`.
+pub fn sweep_path(
+    mesh: &Mesh,
+    options: &SweepPathOptions,
+) -> Result<(Mesh, sys::mio_sweep_path_report, Vec<String>)> {
+    let mut report = sys::mio_sweep_path_report::default();
+    let mut opts = sys::mio_sweep_path_opts::default();
+    unsafe { sys::mio_sweep_path_opts_init(&mut opts) };
+    if !options.rail_points.is_empty() {
+        opts.rail_points = options.rail_points.as_ptr() as *const f64;
+        opts.num_rail_points = options.rail_points.len() as i64;
+    }
+    opts.smooth_rail = options.smooth_rail as i32;
+    opts.subdivisions = options.subdivisions;
+    opts.scale_start = options.scale_start;
+    opts.scale_end = options.scale_end;
+    opts.twist = options.twist;
+    opts.closed = options.closed as i32;
+    opts.cap_ends = options.cap_ends as i32;
+    opts.up = options.up;
+    opts.in_place = options.in_place as i32;
+    opts.allow_folded = options.allow_folded as i32;
+    opts.record_layers = options.record_layers as i32;
+    opts.max_cells = options.max_cells;
+    let out = unsafe {
+        Mesh::from_raw(sys::mio_sweep_path(
+            mesh.as_ptr(),
+            options.rail.map_or(std::ptr::null(), |r| r.as_ptr()),
+            &opts,
+            &mut report,
+        ))
+    }?;
+    let text = read_c_string(|buf, len| unsafe { sys::mio_sweep_path_warnings(buf, len) })?;
+    Ok((out, report, text.lines().map(String::from).collect()))
+}
+
+/// Options of [`loft`].
+#[derive(Clone, Debug)]
+pub struct LoftOptions<'a> {
+    /// Layers between two consecutive sections.
+    pub subdivisions_per_span: i64,
+    /// The curve through each node's places: "linear", "catmull-rom" or "bspline".
+    pub interpolation: &'a str,
+    /// Join the last section to the first.
+    pub closed: bool,
+    /// Close the ends of a swept closed loop of lines with triangles.
+    pub cap_ends: bool,
+    /// Return folded cells, counted, instead of refusing them.
+    pub allow_folded: bool,
+    /// Attach `loft:layer` cell data.
+    pub record_layers: bool,
+    /// Refuse more section cells times layers; 0 or less has no limit.
+    pub max_cells: i64,
+}
+
+impl Default for LoftOptions<'_> {
+    fn default() -> Self {
+        Self {
+            subdivisions_per_span: 4,
+            interpolation: "catmull-rom",
+            closed: false,
+            cap_ends: true,
+            allow_folded: false,
+            record_layers: false,
+            max_cells: 20000000,
+        }
+    }
+}
+
+/// Join two or more sections of the same connectivity, node by node, into wedges and
+/// hexahedra (or quads from curves). Returns the mesh, the report and the warnings.
+/// `mio_loft`; see `doc/sweep_path.md`.
+pub fn loft(
+    sections: &[&Mesh],
+    options: &LoftOptions,
+) -> Result<(Mesh, sys::mio_loft_report, Vec<String>)> {
+    let interpolation = to_cstring(options.interpolation)?;
+    let ptrs: Vec<*const sys::mio_mesh> = sections.iter().map(|m| m.as_ptr()).collect();
+    let mut report = sys::mio_loft_report::default();
+    let mut opts = sys::mio_loft_opts::default();
+    unsafe { sys::mio_loft_opts_init(&mut opts) };
+    opts.subdivisions_per_span = options.subdivisions_per_span;
+    opts.interpolation = interpolation.as_ptr();
+    opts.closed = options.closed as i32;
+    opts.cap_ends = options.cap_ends as i32;
+    opts.allow_folded = options.allow_folded as i32;
+    opts.record_layers = options.record_layers as i32;
+    opts.max_cells = options.max_cells;
+    let out = unsafe {
+        Mesh::from_raw(sys::mio_loft(
+            ptrs.as_ptr(),
+            ptrs.len() as i64,
+            &opts,
+            &mut report,
+        ))
+    }?;
+    let text = read_c_string(|buf, len| unsafe { sys::mio_loft_warnings(buf, len) })?;
+    Ok((out, report, text.lines().map(String::from).collect()))
+}
+
+/// Options of [`sweep_hex`].
+#[derive(Clone, Debug)]
+pub struct SweepHexOptions<'a> {
+    /// The cell region of the source cap.
+    pub source: &'a str,
+    /// The cell region of the target cap; empty when the target is open.
+    pub target: &'a str,
+    /// The cell region of the wall; empty takes every other surface cell.
+    pub wall: &'a str,
+    /// Put the source's cells on the target even where its own match.
+    pub copy_target: bool,
+    /// Move the inner points when a cell comes out with a corner that is not positive.
+    pub untangle: bool,
+    /// Attach `sweep_hex:layer` cell data.
+    pub record_layers: bool,
+    /// Refuse more cells than this; 0 or less has no limit.
+    pub max_cells: i64,
+}
+
+impl Default for SweepHexOptions<'_> {
+    fn default() -> Self {
+        Self {
+            source: "source",
+            target: "target",
+            wall: "",
+            copy_target: false,
+            untangle: true,
+            record_layers: false,
+            max_cells: 20000000,
+        }
+    }
+}
+
+/// Sweep the cells of the source cap to the target cap inside a skin whose wall is layers
+/// of quads. Returns the mesh, the report and the warnings. `mio_sweep_hex`; see
+/// `doc/sweep_hex.md`.
+pub fn sweep_hex(
+    mesh: &Mesh,
+    options: &SweepHexOptions,
+) -> Result<(Mesh, sys::mio_sweep_hex_report, Vec<String>)> {
+    let source = to_cstring(options.source)?;
+    let target = to_cstring(options.target)?;
+    let wall = to_cstring(options.wall)?;
+    let mut report = sys::mio_sweep_hex_report::default();
+    let mut opts = sys::mio_sweep_hex_opts::default();
+    unsafe { sys::mio_sweep_hex_opts_init(&mut opts) };
+    opts.source = source.as_ptr();
+    opts.target = target.as_ptr();
+    opts.wall = wall.as_ptr();
+    opts.copy_target = options.copy_target as i32;
+    opts.untangle = options.untangle as i32;
+    opts.record_layers = options.record_layers as i32;
+    opts.max_cells = options.max_cells;
+    let out = unsafe { Mesh::from_raw(sys::mio_sweep_hex(mesh.as_ptr(), &opts, &mut report)) }?;
+    let text = read_c_string(|buf, len| unsafe { sys::mio_sweep_hex_warnings(buf, len) })?;
+    Ok((out, report, text.lines().map(String::from).collect()))
+}
+
+/// Options of [`clean_quads`].
+#[derive(Clone, Debug)]
+pub struct CleanQuadsOptions {
+    /// Merge pairs of quads that share two edges.
+    pub doublets: bool,
+    /// Fold away quads with a flat boundary corner.
+    pub flat_corners: bool,
+    /// Collapse, open and swap to lower the valence defect.
+    pub valence: bool,
+    /// The dihedral angle, in degrees, above which an edge is a crease.
+    pub feature_angle: f64,
+    /// A boundary corner of at least this many degrees is flat.
+    pub flat_corner_angle: f64,
+    /// The least corner scaled Jacobian a move may leave, or the worst there before; in [0,
+    /// 1).
+    pub min_quality: f64,
+    /// Passes at most.
+    pub max_iterations: i64,
+}
+
+impl Default for CleanQuadsOptions {
+    fn default() -> Self {
+        Self {
+            doublets: true,
+            flat_corners: true,
+            valence: true,
+            feature_angle: 30.0,
+            flat_corner_angle: 165.0,
+            min_quality: 0.2,
+            max_iterations: 20,
+        }
+    }
+}
+
+/// Remove doublets and flat boundary corners and lower the irregular points of a quad
+/// surface by local moves, with creases, borders and regions held. Returns the mesh, the
+/// report and the warnings. `mio_clean_quads`; see `doc/clean_quads.md`.
+pub fn clean_quads(
+    mesh: &Mesh,
+    options: &CleanQuadsOptions,
+) -> Result<(Mesh, sys::mio_clean_quads_report, Vec<String>)> {
+    let mut report = sys::mio_clean_quads_report::default();
+    let mut opts = sys::mio_clean_quads_opts::default();
+    unsafe { sys::mio_clean_quads_opts_init(&mut opts) };
+    opts.doublets = options.doublets as i32;
+    opts.flat_corners = options.flat_corners as i32;
+    opts.valence = options.valence as i32;
+    opts.feature_angle = options.feature_angle;
+    opts.flat_corner_angle = options.flat_corner_angle;
+    opts.min_quality = options.min_quality;
+    opts.max_iterations = options.max_iterations;
+    let out = unsafe { Mesh::from_raw(sys::mio_clean_quads(mesh.as_ptr(), &opts, &mut report)) }?;
+    let text = read_c_string(|buf, len| unsafe { sys::mio_clean_quads_warnings(buf, len) })?;
+    Ok((out, report, text.lines().map(String::from).collect()))
+}
+
+/// Options of [`pillow_hex`].
+#[derive(Clone, Debug)]
+pub struct PillowHexOptions<'a> {
+    /// A cell or side region to pillow; empty for the whole skin.
+    pub region: &'a str,
+    /// The sheet's thickness over the shortest edge at a point; in (0, 0.5).
+    pub thickness: f64,
+    /// Rounds of optimisation; 0 leaves the points where they were put.
+    pub iterations: i64,
+    /// Edges from the sheet the optimisation reaches.
+    pub rings: i64,
+    /// Keep the points between cells of different cell regions or blocks.
+    pub hold_interfaces: bool,
+    /// Attach `pillow:layer` cell data.
+    pub record_layer: bool,
+}
+
+impl Default for PillowHexOptions<'_> {
+    fn default() -> Self {
+        Self {
+            region: "",
+            thickness: 0.3,
+            iterations: 3,
+            rings: 4,
+            hold_interfaces: true,
+            record_layer: false,
+        }
+    }
+}
+
+/// Double the points of the skin of a set of hexahedra, shrink the set away from it and
+/// fill the gap with one hexahedron per face, then optimise around the sheet. Returns the
+/// mesh, the report and the warnings. `mio_pillow_hex`; see `doc/pillow_hex.md`.
+pub fn pillow_hex(
+    mesh: &Mesh,
+    options: &PillowHexOptions,
+) -> Result<(Mesh, sys::mio_pillow_hex_report, Vec<String>)> {
+    let region = to_cstring(options.region)?;
+    let mut report = sys::mio_pillow_hex_report::default();
+    let mut opts = sys::mio_pillow_hex_opts::default();
+    unsafe { sys::mio_pillow_hex_opts_init(&mut opts) };
+    opts.region = region.as_ptr();
+    opts.thickness = options.thickness;
+    opts.iterations = options.iterations;
+    opts.rings = options.rings;
+    opts.hold_interfaces = options.hold_interfaces as i32;
+    opts.record_layer = options.record_layer as i32;
+    let out = unsafe { Mesh::from_raw(sys::mio_pillow_hex(mesh.as_ptr(), &opts, &mut report)) }?;
+    let text = read_c_string(|buf, len| unsafe { sys::mio_pillow_hex_warnings(buf, len) })?;
+    Ok((out, report, text.lines().map(String::from).collect()))
 }
 
 /// Options of [`vortex_criteria`]; the field `velocity` must be set.
@@ -1109,10 +1539,7 @@ pub fn fix_cell_orientation(
 /// tolerance are joined, the lower point staying, and edges are cut where a
 /// boundary point lies on them (T-junctions). The default options are changed by
 /// `set`. Returns the new mesh and the report as JSON text, whose ids are 0-based.
-pub fn stitch(
-    mesh: &Mesh,
-    set: impl FnOnce(&mut sys::mio_stitch_opts),
-) -> Result<(Mesh, String)> {
+pub fn stitch(mesh: &Mesh, set: impl FnOnce(&mut sys::mio_stitch_opts)) -> Result<(Mesh, String)> {
     let mut opts = sys::mio_stitch_opts::default();
     unsafe { sys::mio_stitch_opts_init(&mut opts) };
     set(&mut opts);
@@ -1162,10 +1589,7 @@ pub fn resolve_self_intersections(
 /// The default options are changed by `set`; the names it points to must live until
 /// the call returns. Returns the new mesh and the report as JSON text, whose ids
 /// are 0-based.
-pub fn wrap(
-    mesh: &Mesh,
-    set: impl FnOnce(&mut sys::mio_wrap_opts),
-) -> Result<(Mesh, String)> {
+pub fn wrap(mesh: &Mesh, set: impl FnOnce(&mut sys::mio_wrap_opts)) -> Result<(Mesh, String)> {
     let mut opts = sys::mio_wrap_opts::default();
     unsafe { sys::mio_wrap_opts_init(&mut opts) };
     set(&mut opts);

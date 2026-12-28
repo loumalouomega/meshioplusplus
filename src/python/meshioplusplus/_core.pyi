@@ -1344,6 +1344,12 @@ def check_conformity(
     tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-09,
     attach_flags: bool = True,
 ) -> dict: ...
+def check_curved_jacobian(
+    mesh: typing.Any,
+    attach: bool = True,
+    tighten: bool = False,
+    max_parts: typing.SupportsInt | typing.SupportsIndex = 4096,
+) -> dict: ...
 def check_quality(
     mesh: typing.Any,
     thresholds: list,
@@ -1375,6 +1381,16 @@ def clean(
     rtol: typing.SupportsFloat | typing.SupportsIndex = 0.0,
     degenerate_area: typing.SupportsFloat | typing.SupportsIndex = -1.0,
     point_data_merge: str = "first",
+) -> dict: ...
+def clean_quads(
+    mesh: typing.Any,
+    doublets: bool = True,
+    flat_corners: bool = True,
+    valence: bool = True,
+    feature_angle: typing.SupportsFloat | typing.SupportsIndex = 30.0,
+    flat_corner_angle: typing.SupportsFloat | typing.SupportsIndex = 165.0,
+    min_quality: typing.SupportsFloat | typing.SupportsIndex = 0.2,
+    max_iterations: typing.SupportsInt | typing.SupportsIndex = 20,
 ) -> dict: ...
 def clip(
     mesh: typing.Any,
@@ -2557,6 +2573,16 @@ def locate_points(
     points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64],
     tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-12,
 ) -> dict: ...
+def loft(
+    sections: collections.abc.Sequence[typing.Any],
+    subdivisions_per_span: typing.SupportsInt | typing.SupportsIndex = 4,
+    interpolation: str = "catmull-rom",
+    closed: bool = False,
+    cap_ends: bool = True,
+    allow_folded: bool = False,
+    record_layers: bool = False,
+    max_cells: typing.SupportsInt | typing.SupportsIndex = 20000000,
+) -> dict: ...
 def lsdyna_binout_read(
     path: str,
     points_only: bool = False,
@@ -3071,6 +3097,15 @@ def pcd_write(
 ) -> None: ...
 def permas_read(arg0: str) -> typing.Any: ...
 def permas_write(arg0: str, arg1: typing.Any) -> None: ...
+def pillow_hex(
+    mesh: typing.Any,
+    region: str = "",
+    thickness: typing.SupportsFloat | typing.SupportsIndex = 0.3,
+    iterations: typing.SupportsInt | typing.SupportsIndex = 3,
+    rings: typing.SupportsInt | typing.SupportsIndex = 4,
+    hold_interfaces: bool = True,
+    record_layer: bool = False,
+) -> dict: ...
 def pipe(
     inner_radius: typing.SupportsFloat | typing.SupportsIndex = 0.5,
     outer_radius: typing.SupportsFloat | typing.SupportsIndex = 1.0,
@@ -3893,6 +3928,41 @@ def svg_write(
     nan_color: str = "#808080",
     colorbar: bool = False,
 ) -> None: ...
+def sweep_hex(
+    mesh: typing.Any,
+    source: str = "source",
+    target: str = "target",
+    wall: str = "",
+    copy_target: bool = False,
+    untangle: bool = True,
+    record_layers: bool = False,
+    max_cells: typing.SupportsInt | typing.SupportsIndex = 20000000,
+) -> dict: ...
+def sweep_path(
+    mesh: typing.Any,
+    rail: typing.Any,
+    rail_points: collections.abc.Sequence[
+        typing.Annotated[
+            collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex],
+            "FixedSize(3)",
+        ]
+    ],
+    smooth_rail: bool = False,
+    subdivisions: typing.SupportsInt | typing.SupportsIndex = 0,
+    scale_start: typing.SupportsFloat | typing.SupportsIndex = 1.0,
+    scale_end: typing.SupportsFloat | typing.SupportsIndex = 1.0,
+    twist: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    closed: bool = False,
+    cap_ends: bool = True,
+    up: typing.Annotated[
+        collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex],
+        "FixedSize(3)",
+    ] = [0.0, 0.0, 0.0],
+    in_place: bool = False,
+    allow_folded: bool = False,
+    record_layers: bool = False,
+    max_cells: typing.SupportsInt | typing.SupportsIndex = 20000000,
+) -> dict: ...
 def tecplot_read(
     path: str, time_step: typing.SupportsInt | typing.SupportsIndex = 0
 ) -> typing.Any: ...
@@ -4079,6 +4149,15 @@ def untangle(
     rings: typing.SupportsInt | typing.SupportsIndex = 2,
     smooth: bool = False,
     max_sweeps: typing.SupportsInt | typing.SupportsIndex = 100,
+) -> dict: ...
+def untangle_curved(
+    mesh: typing.Any,
+    fix_boundary: bool = True,
+    frozen: collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex] = [],
+    move_corners: bool = True,
+    target: typing.SupportsFloat | typing.SupportsIndex = 0.1,
+    max_iterations: typing.SupportsInt | typing.SupportsIndex = 100,
+    rings: typing.SupportsInt | typing.SupportsIndex = 1,
 ) -> dict: ...
 def unv_read(
     path: str,

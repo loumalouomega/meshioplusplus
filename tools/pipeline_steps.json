@@ -3950,6 +3950,325 @@
       ]
     },
     {
+      "op": "CheckCurvedJacobian",
+      "keys": [
+        {
+          "name": "Attach",
+          "kind": "flag",
+          "default": true,
+          "description": "Attach the four curved:* cell data."
+        },
+        {
+          "name": "Tighten",
+          "kind": "flag",
+          "default": false,
+          "description": "Close the gap between the two bounds of valid cells to a hundredth, instead of stopping at the proof."
+        },
+        {
+          "name": "MaxParts",
+          "kind": "number",
+          "default": 4096.0,
+          "description": "Parts a cell may be split into before it is left undecided."
+        }
+      ],
+      "description": "bound the Jacobian determinant of every cell of orders 1 to 4 by its Bernstein coefficients, splitting the cell until its sign is proved, and attach the cell data curved:bound, curved:sampled, curved:scaled and curved:status; counters NumChecked, NumValid, NumInvalid, NumUndecided, NumSkipped, MinBound, MinSampled, MinScaled",
+      "examples": [
+        {
+          "Op": "CheckCurvedJacobian"
+        }
+      ]
+    },
+    {
+      "op": "UntangleCurved",
+      "keys": [
+        {
+          "name": "FixBoundary",
+          "kind": "flag",
+          "default": true,
+          "description": "Keep the points on the mesh's boundary."
+        },
+        {
+          "name": "MoveCorners",
+          "kind": "flag",
+          "default": true,
+          "description": "Move inner corners too, once the other nodes have settled."
+        },
+        {
+          "name": "Target",
+          "kind": "number",
+          "default": 0.1,
+          "description": "The least Bernstein coefficient to reach, as a part of the straight cell's determinant; in [0, 1)."
+        },
+        {
+          "name": "MaxIterations",
+          "kind": "number",
+          "default": 100.0,
+          "description": "Sweeps at most for each of the two rounds."
+        },
+        {
+          "name": "Rings",
+          "kind": "number",
+          "default": 1.0,
+          "description": "Rings of cells around one short of the target whose nodes move."
+        }
+      ],
+      "description": "move the nodes on the edges and faces and inside curved cells, then the inner corners, by a moving log barrier until every cell's Jacobian determinant is proved positive; counters NumChecked, NumSkipped, NumInvalidBefore, NumInvalidAfter, NumMoved, Iterations, MinScaledBefore, MinScaledAfter, MaxDisplacement",
+      "examples": [
+        {
+          "Op": "UntangleCurved"
+        }
+      ]
+    },
+    {
+      "op": "SweepPath",
+      "keys": [
+        {
+          "name": "RailPoints",
+          "description": "The rail's points, x, y, z after one another."
+        },
+        {
+          "name": "SmoothRail",
+          "kind": "flag",
+          "default": false,
+          "description": "Run the cubic spline through the rail's points instead of the polyline."
+        },
+        {
+          "name": "Subdivisions",
+          "kind": "number",
+          "default": 0.0,
+          "description": "Levels added inside every rail segment."
+        },
+        {
+          "name": "ScaleStart",
+          "kind": "number",
+          "default": 1.0,
+          "description": "The profile's scale at the rail's start."
+        },
+        {
+          "name": "ScaleEnd",
+          "kind": "number",
+          "default": 1.0,
+          "description": "The profile's scale at the rail's end."
+        },
+        {
+          "name": "Twist",
+          "kind": "number",
+          "default": 0.0,
+          "description": "The profile's turn about the rail from start to end, in degrees."
+        },
+        {
+          "name": "Closed",
+          "kind": "flag",
+          "default": false,
+          "description": "Join the rail's end to its start."
+        },
+        {
+          "name": "CapEnds",
+          "kind": "flag",
+          "default": true,
+          "description": "Close the ends of a swept closed loop of lines with triangles."
+        },
+        {
+          "name": "Up",
+          "description": "The direction the profile's x axis starts out nearest to; zero picks an axis."
+        },
+        {
+          "name": "InPlace",
+          "kind": "flag",
+          "default": false,
+          "description": "The profile already stands at the rail's first point."
+        },
+        {
+          "name": "AllowFolded",
+          "kind": "flag",
+          "default": false,
+          "description": "Return folded cells, counted, instead of refusing them."
+        },
+        {
+          "name": "RecordLayers",
+          "kind": "flag",
+          "default": false,
+          "description": "Attach sweep_path:layer cell data."
+        },
+        {
+          "name": "MaxCells",
+          "kind": "number",
+          "default": 20000000.0,
+          "description": "Refuse more profile cells times layers; 0 or less has no limit."
+        }
+      ],
+      "description": "carry a profile of triangles and quads (or of lines) along a rail in frames that do not twist, into wedges and hexahedra (or quads); counters NumLayers, NumCells, NumHexahedra, NumWedges, NumQuads, NumCapTriangles, NumFlipped, NumFolded, Length, Holonomy, MinScaledJacobian",
+      "examples": [
+        {
+          "Op": "SweepPath",
+          "RailPoints": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "op": "SweepHex",
+      "keys": [
+        {
+          "name": "Source",
+          "kind": "text",
+          "default": "source",
+          "description": "The cell region of the source cap."
+        },
+        {
+          "name": "Target",
+          "kind": "text",
+          "default": "target",
+          "description": "The cell region of the target cap; empty when the target is open."
+        },
+        {
+          "name": "Wall",
+          "kind": "text",
+          "default": "",
+          "description": "The cell region of the wall; empty takes every other surface cell."
+        },
+        {
+          "name": "CopyTarget",
+          "kind": "flag",
+          "default": false,
+          "description": "Put the source's cells on the target even where its own match."
+        },
+        {
+          "name": "Untangle",
+          "kind": "flag",
+          "default": true,
+          "description": "Move the inner points when a cell comes out with a corner that is not positive."
+        },
+        {
+          "name": "RecordLayers",
+          "kind": "flag",
+          "default": false,
+          "description": "Attach sweep_hex:layer cell data."
+        },
+        {
+          "name": "MaxCells",
+          "kind": "number",
+          "default": 20000000.0,
+          "description": "Refuse more cells than this; 0 or less has no limit."
+        }
+      ],
+      "description": "sweep the cells of the source cap to the target cap inside a skin whose wall is layers of quads; counters NumLayers, NumLoops, NumHexahedra, NumWedges, NumNewPoints, NumInvertedPlaced, NumInverted, MinScaledJacobian",
+      "examples": [
+        {
+          "Op": "SweepHex"
+        }
+      ]
+    },
+    {
+      "op": "CleanQuads",
+      "keys": [
+        {
+          "name": "Doublets",
+          "kind": "flag",
+          "default": true,
+          "description": "Merge pairs of quads that share two edges."
+        },
+        {
+          "name": "FlatCorners",
+          "kind": "flag",
+          "default": true,
+          "description": "Fold away quads with a flat boundary corner."
+        },
+        {
+          "name": "Valence",
+          "kind": "flag",
+          "default": true,
+          "description": "Collapse, open and swap to lower the valence defect."
+        },
+        {
+          "name": "FeatureAngle",
+          "kind": "number",
+          "default": 30.0,
+          "description": "The dihedral angle, in degrees, above which an edge is a crease."
+        },
+        {
+          "name": "FlatCornerAngle",
+          "kind": "number",
+          "default": 165.0,
+          "description": "A boundary corner of at least this many degrees is flat."
+        },
+        {
+          "name": "MinQuality",
+          "kind": "number",
+          "default": 0.2,
+          "description": "The least corner scaled Jacobian a move may leave, or the worst there before; in [0, 1)."
+        },
+        {
+          "name": "MaxIterations",
+          "kind": "number",
+          "default": 20.0,
+          "description": "Passes at most."
+        }
+      ],
+      "description": "remove doublets and flat boundary corners and lower the irregular points of a quad surface by local moves, with creases, borders and regions held; counters NumDoublets, NumFlatCorners, NumCollapsed, NumOpened, NumSwapped, NumDoubletsLeft, NumIrregularBefore, NumIrregularAfter, DefectBefore, DefectAfter, Iterations, MinQualityBefore, MinQualityAfter",
+      "examples": [
+        {
+          "Op": "CleanQuads"
+        }
+      ]
+    },
+    {
+      "op": "PillowHex",
+      "keys": [
+        {
+          "name": "Region",
+          "kind": "text",
+          "default": "",
+          "description": "A cell or side region to pillow; empty for the whole skin."
+        },
+        {
+          "name": "Thickness",
+          "kind": "number",
+          "default": 0.3,
+          "description": "The sheet's thickness over the shortest edge at a point; in (0, 0.5)."
+        },
+        {
+          "name": "Iterations",
+          "kind": "number",
+          "default": 3.0,
+          "description": "Rounds of optimisation; 0 leaves the points where they were put."
+        },
+        {
+          "name": "Rings",
+          "kind": "number",
+          "default": 4.0,
+          "description": "Edges from the sheet the optimisation reaches."
+        },
+        {
+          "name": "HoldInterfaces",
+          "kind": "flag",
+          "default": true,
+          "description": "Keep the points between cells of different cell regions or blocks."
+        },
+        {
+          "name": "RecordLayer",
+          "kind": "flag",
+          "default": false,
+          "description": "Attach pillow:layer cell data."
+        }
+      ],
+      "description": "double the points of the skin of a set of hexahedra, shrink the set away from it and fill the gap with one hexahedron per face, then optimise around the sheet; counters NumPillows, NumNewPoints, NumAdded, NumMultiFaceBefore, NumMultiFaceAfter, MinScaledJacobianBefore, MinScaledJacobianAfter",
+      "examples": [
+        {
+          "Op": "PillowHex"
+        }
+      ]
+    },
+    {
       "op": "VortexCriteria",
       "keys": [
         {

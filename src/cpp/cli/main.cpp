@@ -489,6 +489,49 @@ const CliVerb kCliVerbs[] = {
      "                            [--angle DEG] [--num-layers N] [--tolerance T]\n"
      "                            [--record-layers] [--max-cells N] [--json]\n",
      &cmd_revolve},
+    {"check-curved-jacobian", nullptr,
+     "  check-curved-jacobian   Prove that curved cells are valid everywhere:\n"
+     "                            [--no-attach] [--tighten] [--max-parts N] [--json]\n",
+     &cmd_check_curved_jacobian},
+    {"untangle-curved", nullptr,
+     "  untangle-curved         Untangle curved cells until they are proved valid:\n"
+     "                            [--no-fix-boundary] [--frozen NAME]\n"
+     "                            [--no-move-corners] [--target X] [--max-iterations\n"
+     "                            N] [--rings N] [--json]\n",
+     &cmd_untangle_curved},
+    {"sweep-path", nullptr,
+     "  sweep-path              Sweep a surface or a curve along a curved rail:\n"
+     "                            (--rail FILE | --points \"x,y,z;...\")\n"
+     "                            [--smooth-rail] [--subdivisions N] [--scale-start\n"
+     "                            X] [--scale-end X] [--twist X] [--closed]\n"
+     "                            [--no-cap-ends] [--up=x,y,z] [--in-place]\n"
+     "                            [--allow-folded] [--record-layers] [--max-cells N]\n"
+     "                            [--json]\n",
+     &cmd_sweep_path},
+    {"loft", nullptr,
+     "  loft                    Join matching sections into a volume: SECTION...\n"
+     "                            OUTFILE [--subdivisions-per-span N]\n"
+     "                            [--interpolation NAME] [--closed] [--no-cap-ends]\n"
+     "                            [--allow-folded] [--record-layers] [--max-cells N]\n"
+     "                            [--json]\n",
+     &cmd_loft},
+    {"sweep-hex", nullptr,
+     "  sweep-hex               Fill a sweepable solid with hexahedra and wedges:\n"
+     "                            [--source NAME] [--target NAME] [--wall NAME]\n"
+     "                            [--copy-target] [--no-untangle] [--record-layers]\n"
+     "                            [--max-cells N] [--json]\n",
+     &cmd_sweep_hex},
+    {"clean-quads", nullptr,
+     "  clean-quads             Mend the connectivity of a quad surface:\n"
+     "                            [--no-doublets] [--no-flat-corners] [--no-valence]\n"
+     "                            [--feature-angle X] [--flat-corner-angle X]\n"
+     "                            [--min-quality X] [--max-iterations N] [--json]\n",
+     &cmd_clean_quads},
+    {"pillow-hex", nullptr,
+     "  pillow-hex              Insert a sheet of hexahedra under a skin: [--region\n"
+     "                            NAME] [--thickness X] [--iterations N] [--rings N]\n"
+     "                            [--no-hold-interfaces] [--record-layer] [--json]\n",
+     &cmd_pillow_hex},
     {"mirror", nullptr,
      "  mirror                  Reflect across a plane, cells right side out:\n"
      "                            [--origin=x,y,z] [--normal=x,y,z]\n"

@@ -120,6 +120,19 @@ NDArray copy_in(DType dt, std::vector<std::size_t> shape, const void* pData) {
 
 // String-getter protocol (header rule 5): copy what fits, NUL-terminate,
 // return the untruncated length.
+std::string capi_join_lines(const std::vector<std::string>& rLines) {
+    std::string out;
+    for (const std::string& r_line : rLines)
+        out += (out.empty() ? "" : "\n") + r_line;
+    return out;
+}
+
+int capi_int(int64_t Value) {
+    if (Value < INT_MIN || Value > INT_MAX)
+        throw std::invalid_argument("meshio++: an integer option is out of range");
+    return static_cast<int>(Value);
+}
+
 int64_t copy_string(const std::string& rStr, char* pBuf, int64_t buflen) {
     if (pBuf && buflen > 0) {
         std::size_t n = std::min(rStr.size(), static_cast<std::size_t>(buflen - 1));

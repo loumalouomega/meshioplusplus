@@ -254,6 +254,12 @@ def _number(step, key, fallback):
     return float(v)
 
 
+def _whole(step, key, value):
+    if int(value) != value:
+        raise _err(step["Op"], f"'{key}' must be an integer")
+    return int(value)
+
+
 def _flag(step, key, fallback):
     v = step.get(key)
     if v is None:
@@ -2576,6 +2582,168 @@ def _apply_step(mesh, step, steps, warnings):
         entry["MaxAnisotropy"] = float(report["max_anisotropy"])
         entry["NumGraded"] = float(report["num_graded"])
         entry["NumUnrecovered"] = float(report["num_unrecovered"])
+    elif op == "CheckCurvedJacobian":
+        from . import check_curved_jacobian
+
+        mesh, report = check_curved_jacobian(
+            mesh,
+            attach=_flag(step, "Attach", True),
+            tighten=_flag(step, "Tighten", False),
+            max_parts=_whole(step, "MaxParts", _number(step, "MaxParts", 4096.0)),
+            return_report=True,
+        )
+        entry.update(
+            NumChecked=float(report["num_checked"]),
+            NumValid=float(report["num_valid"]),
+            NumInvalid=float(report["num_invalid"]),
+            NumUndecided=float(report["num_undecided"]),
+            NumSkipped=float(report["num_skipped"]),
+            MinBound=float(report["min_bound"]),
+            MinSampled=float(report["min_sampled"]),
+            MinScaled=float(report["min_scaled"]),
+        )
+    elif op == "UntangleCurved":
+        from . import untangle_curved
+
+        mesh, report = untangle_curved(
+            mesh,
+            fix_boundary=_flag(step, "FixBoundary", True),
+            move_corners=_flag(step, "MoveCorners", True),
+            target=_number(step, "Target", 0.1),
+            max_iterations=_whole(
+                step, "MaxIterations", _number(step, "MaxIterations", 100.0)
+            ),
+            rings=_whole(step, "Rings", _number(step, "Rings", 1.0)),
+            return_report=True,
+        )
+        entry.update(
+            NumChecked=float(report["num_checked"]),
+            NumSkipped=float(report["num_skipped"]),
+            NumInvalidBefore=float(report["num_invalid_before"]),
+            NumInvalidAfter=float(report["num_invalid_after"]),
+            NumMoved=float(report["num_moved"]),
+            Iterations=float(report["iterations"]),
+            MinScaledBefore=float(report["min_scaled_before"]),
+            MinScaledAfter=float(report["min_scaled_after"]),
+            MaxDisplacement=float(report["max_displacement"]),
+        )
+    elif op == "SweepPath":
+        from . import sweep_path
+
+        rail = _dvec(step, "RailPoints") or []
+        if len(rail) % 3:
+            raise ValueError(
+                "meshio++: pipeline: SweepPath: 'RailPoints' must be x, y, z triples"
+            )
+        mesh, report = sweep_path(
+            mesh,
+            np.reshape(rail, (-1, 3)),
+            smooth_rail=_flag(step, "SmoothRail", False),
+            subdivisions=_whole(
+                step, "Subdivisions", _number(step, "Subdivisions", 0.0)
+            ),
+            scale_start=_number(step, "ScaleStart", 1.0),
+            scale_end=_number(step, "ScaleEnd", 1.0),
+            twist=_number(step, "Twist", 0.0),
+            closed=_flag(step, "Closed", False),
+            cap_ends=_flag(step, "CapEnds", True),
+            up=_vec3(step, "Up") if "Up" in step else (0.0, 0.0, 0.0),
+            in_place=_flag(step, "InPlace", False),
+            allow_folded=_flag(step, "AllowFolded", False),
+            record_layers=_flag(step, "RecordLayers", False),
+            max_cells=_whole(step, "MaxCells", _number(step, "MaxCells", 20000000.0)),
+            return_report=True,
+        )
+        entry.update(
+            NumLayers=float(report["num_layers"]),
+            NumCells=float(report["num_cells"]),
+            NumHexahedra=float(report["num_hexahedra"]),
+            NumWedges=float(report["num_wedges"]),
+            NumQuads=float(report["num_quads"]),
+            NumCapTriangles=float(report["num_cap_triangles"]),
+            NumFlipped=float(report["num_flipped"]),
+            NumFolded=float(report["num_folded"]),
+            Length=float(report["length"]),
+            Holonomy=float(report["holonomy"]),
+            MinScaledJacobian=float(report["min_scaled_jacobian"]),
+        )
+    elif op == "SweepHex":
+        from . import sweep_hex
+
+        mesh, report = sweep_hex(
+            mesh,
+            source=_text(step, "Source", "source"),
+            target=_text(step, "Target", "target"),
+            wall=_text(step, "Wall", ""),
+            copy_target=_flag(step, "CopyTarget", False),
+            untangle=_flag(step, "Untangle", True),
+            record_layers=_flag(step, "RecordLayers", False),
+            max_cells=_whole(step, "MaxCells", _number(step, "MaxCells", 20000000.0)),
+            return_report=True,
+        )
+        entry.update(
+            NumLayers=float(report["num_layers"]),
+            NumLoops=float(report["num_loops"]),
+            NumHexahedra=float(report["num_hexahedra"]),
+            NumWedges=float(report["num_wedges"]),
+            NumNewPoints=float(report["num_new_points"]),
+            NumInvertedPlaced=float(report["num_inverted_placed"]),
+            NumInverted=float(report["num_inverted"]),
+            MinScaledJacobian=float(report["min_scaled_jacobian"]),
+        )
+    elif op == "CleanQuads":
+        from . import clean_quads
+
+        mesh, report = clean_quads(
+            mesh,
+            doublets=_flag(step, "Doublets", True),
+            flat_corners=_flag(step, "FlatCorners", True),
+            valence=_flag(step, "Valence", True),
+            feature_angle=_number(step, "FeatureAngle", 30.0),
+            flat_corner_angle=_number(step, "FlatCornerAngle", 165.0),
+            min_quality=_number(step, "MinQuality", 0.2),
+            max_iterations=_whole(
+                step, "MaxIterations", _number(step, "MaxIterations", 20.0)
+            ),
+            return_report=True,
+        )
+        entry.update(
+            NumDoublets=float(report["num_doublets"]),
+            NumFlatCorners=float(report["num_flat_corners"]),
+            NumCollapsed=float(report["num_collapsed"]),
+            NumOpened=float(report["num_opened"]),
+            NumSwapped=float(report["num_swapped"]),
+            NumDoubletsLeft=float(report["num_doublets_left"]),
+            NumIrregularBefore=float(report["num_irregular_before"]),
+            NumIrregularAfter=float(report["num_irregular_after"]),
+            DefectBefore=float(report["defect_before"]),
+            DefectAfter=float(report["defect_after"]),
+            Iterations=float(report["iterations"]),
+            MinQualityBefore=float(report["min_quality_before"]),
+            MinQualityAfter=float(report["min_quality_after"]),
+        )
+    elif op == "PillowHex":
+        from . import pillow_hex
+
+        mesh, report = pillow_hex(
+            mesh,
+            region=_text(step, "Region", ""),
+            thickness=_number(step, "Thickness", 0.3),
+            iterations=_whole(step, "Iterations", _number(step, "Iterations", 3.0)),
+            rings=_whole(step, "Rings", _number(step, "Rings", 4.0)),
+            hold_interfaces=_flag(step, "HoldInterfaces", True),
+            record_layer=_flag(step, "RecordLayer", False),
+            return_report=True,
+        )
+        entry.update(
+            NumPillows=float(report["num_pillows"]),
+            NumNewPoints=float(report["num_new_points"]),
+            NumAdded=float(report["num_added"]),
+            NumMultiFaceBefore=float(report["num_multi_face_before"]),
+            NumMultiFaceAfter=float(report["num_multi_face_after"]),
+            MinScaledJacobianBefore=float(report["min_scaled_jacobian_before"]),
+            MinScaledJacobianAfter=float(report["min_scaled_jacobian_after"]),
+        )
     elif op == "VortexCriteria":
         from ._vortex_criteria import vortex_criteria
 

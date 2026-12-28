@@ -62,6 +62,15 @@ std::string pipe_err(const PipelineStep& rStep, const std::string& rWhat);
 const PipelineValue* pipe_find(const PipelineStep& rStep, const char* pKey);
 bool pipe_is_empty_array(const PipelineValue& rValue);
 double pipe_number(const PipelineStep& rStep, const char* pKey, double fallback);
+/// The integer in @p Value, what `pipe_number` read for @p pKey.
+template <class T>
+T pipe_integer(const PipelineStep& rStep, const char* pKey, double Value) {
+    const T n = static_cast<T>(Value);
+    if (static_cast<double>(n) != Value)
+        throw std::invalid_argument(
+            pipe_err(rStep, std::string("'") + pKey + "' must be an integer"));
+    return n;
+}
 bool pipe_flag(const PipelineStep& rStep, const char* pKey, bool fallback);
 std::string pipe_text(const PipelineStep& rStep, const char* pKey, const char* pFallback);
 std::vector<double> pipe_dvec(const PipelineStep& rStep, const char* pKey);

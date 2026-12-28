@@ -127,6 +127,11 @@ enum class LoftInterpolation : std::int32_t {
     Bspline = 2,
 };
 
+/// "linear", "catmull-rom" or "bspline".
+MESHIOPLUSPLUS_API const char* loft_interpolation_name(LoftInterpolation Interpolation);
+/// The reverse. @throws std::invalid_argument on another name.
+MESHIOPLUSPLUS_API LoftInterpolation loft_interpolation_from_name(const std::string& rName);
+
 /// Options for `loft`.
 struct LoftOptions {
     /// Layers between two consecutive sections; at least 1.

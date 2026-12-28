@@ -92,6 +92,13 @@ extern SEXP R_mio_morph(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_untangle(SEXP, SEXP, SEXP, SEXP, SEXP);
 // NOLINTBEGIN(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_error_metric(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_check_curved_jacobian(SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_untangle_curved(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_sweep_path(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_loft(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_sweep_hex(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_clean_quads(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_pillow_hex(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_vortex_criteria(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_vector_field_topology(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_helmholtz_hodge(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -455,6 +462,13 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_morph, 7),
                                               CALLDEF(R_mio_untangle, 5),
                                               CALLDEF(R_mio_error_metric, 9),
+                                              CALLDEF(R_mio_check_curved_jacobian, 4),
+                                              CALLDEF(R_mio_untangle_curved, 7),
+                                              CALLDEF(R_mio_sweep_path, 14),
+                                              CALLDEF(R_mio_loft, 8),
+                                              CALLDEF(R_mio_sweep_hex, 8),
+                                              CALLDEF(R_mio_clean_quads, 8),
+                                              CALLDEF(R_mio_pillow_hex, 7),
                                               CALLDEF(R_mio_vortex_criteria, 9),
                                               CALLDEF(R_mio_vector_field_topology, 10),
                                               CALLDEF(R_mio_helmholtz_hodge, 6),
