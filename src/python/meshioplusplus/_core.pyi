@@ -515,6 +515,7 @@ __all__: list[str] = [
     "tetrahedralize_backends",
     "text_frame_size",
     "thickness",
+    "tile",
     "threemf_read",
     "threemf_write",
     "tikz_read",
@@ -4066,6 +4067,19 @@ def thickness(
     cone_rays: typing.SupportsInt | typing.SupportsIndex = 16,
     two_sided: bool = False,
     max_normal_deviation: typing.SupportsFloat | typing.SupportsIndex = 90.0,
+) -> dict: ...
+def tile(
+    mesh: typing.Any,
+    directory: str,
+    max_triangles: typing.SupportsInt | typing.SupportsIndex = 65536,
+    max_depth: typing.SupportsInt | typing.SupportsIndex = 20,
+    feature_angle: typing.SupportsFloat | typing.SupportsIndex = 30.0,
+    scale: typing.SupportsFloat | typing.SupportsIndex = 1.0,
+    up_axis: str = "z",
+    fields: bool = True,
+    normals: bool = True,
+    arrays: collections.abc.Sequence[str] = [],
+    overwrite: bool = False,
 ) -> dict: ...
 def threemf_read(arg0: str) -> typing.Any: ...
 def threemf_write(arg0: str, arg1: typing.Any) -> None: ...

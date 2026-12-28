@@ -553,6 +553,31 @@ fn curved_swept_and_hex_dominant_meshes() {
 }
 
 #[test]
+fn tile_writes_a_tileset() {
+    let grid = ops::grid([2, 2, 2], [0.0; 3], [0.5; 3], 100).unwrap();
+    let directory = std::env::temp_dir().join(format!("mio_rust_tiles_{}", std::process::id()));
+    let path = directory.to_str().unwrap();
+    let options = ops::TileOptions {
+        max_triangles: 8,
+        up_axis: ops::TileUpAxis::Y,
+        ..Default::default()
+    };
+    let (report, warnings) = ops::tile(&grid, path, &options).unwrap();
+    assert_eq!(report.num_triangles, 48);
+    assert!(report.num_tiles > 1 && warnings.is_empty());
+    assert!(directory.join("tileset.json").is_file());
+    assert!(ops::tile(&grid, path, &options).is_err());
+    let mut again = ops::TileOptions {
+        overwrite: true,
+        ..Default::default()
+    };
+    assert_eq!(ops::tile(&grid, path, &again).unwrap().0.num_tiles, 1);
+    again.arrays = &["nope"];
+    assert!(ops::tile(&grid, path, &again).is_err());
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
 fn deform_arap_and_cage() {
     // The unit cube's skin, wound outward.
     let points: Vec<f64> = (0..8)

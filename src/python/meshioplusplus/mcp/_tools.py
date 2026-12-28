@@ -261,6 +261,7 @@ from .. import (
 from .. import thicken as _thicken_op
 from .. import (
     thickness,
+    tile,
     torus,
     transform,
     tube,
@@ -2514,6 +2515,39 @@ def tool_write_step_elements(
         segments=int(segments),
     )
     _cache_invalidate(out)
+    report["output_path"] = str(out)
+    return _json_safe(report)
+
+
+def tool_tile(
+    input_path,
+    output_path,
+    input_format=None,
+    max_triangles=65536,
+    max_depth=20,
+    feature_angle=30.0,
+    scale=1.0,
+    up_axis="z",
+    fields=True,
+    normals=True,
+    arrays=None,
+    overwrite=False,
+):
+    """A surface as an OGC 3D Tiles 1.1 tileset, in a directory."""
+    out = _resolve(output_path, for_write=True)
+    report = tile(
+        _load(input_path, input_format),
+        out,
+        max_triangles=int(max_triangles),
+        max_depth=int(max_depth),
+        feature_angle=float(feature_angle),
+        scale=float(scale),
+        up_axis=up_axis,
+        fields=bool(fields),
+        normals=bool(normals),
+        arrays=arrays,
+        overwrite=bool(overwrite),
+    )
     report["output_path"] = str(out)
     return _json_safe(report)
 
@@ -10014,6 +10048,7 @@ TOOL_REGISTRY = OrderedDict(
                 "gated": None,
             },
         ),
+        ("tile", {"fn": tool_tile, "wraps": ("tile",), "gated": None}),
         (
             "silhouette",
             {"fn": tool_silhouette, "wraps": ("silhouette",), "gated": None},

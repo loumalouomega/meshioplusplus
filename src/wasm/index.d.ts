@@ -3724,6 +3724,40 @@ export interface MeshioPlusPlusModule {
   };
 
   /**
+   * The surface of a mesh (a volume's skin) as an OGC 3D Tiles 1.1 tileset:
+   * `tileset.json` and a level-of-detail pyramid of `.glb` tiles, for viewers
+   * that stream (roadmap 4.22). Nothing is written: `files` holds each file's
+   * path relative to the tileset and its bytes, `tileset.json` first. `arrays`
+   * picks the point and cell data to export (default: all). See doc/tile.md.
+   * @throws {Error} on a bad option or a mesh with no surface.
+   */
+  tile(
+    mesh: Mesh,
+    options?: {
+      maxTriangles?: number;
+      maxDepth?: number;
+      featureAngle?: number;
+      scale?: number;
+      upAxis?: 'z' | 'y' | 'x';
+      fields?: boolean;
+      normals?: boolean;
+      arrays?: Iterable<string>;
+    },
+  ): {
+    files: { path: string; bytes: Uint8Array }[];
+    numTiles: number;
+    numLeaves: number;
+    numLevels: number;
+    numTriangles: number;
+    numTileTriangles: number;
+    numRootTriangles: number;
+    numOversized: number;
+    numBytes: number;
+    rootError: number;
+    warnings: string[];
+  };
+
+  /**
    * The outline of a surface (or a volume mesh's skin) seen along `normal`,
    * with its holes: a chained line mesh `fitCurves` reads, offset by
    * `clearance` (> 0 grows it), or with `extrude` the closed surface of the

@@ -6292,6 +6292,22 @@ step('deformArap and deformCage move a cube', () => {
     assert.throws(() => m.deformCage(cubeSurface, cubeSurface, r.mesh, { coordinates: 'x' }));
 });
 
+step('tile returns a tileset', () => {
+    const r = m.tile(cubeSurface, { maxTriangles: 4, upAxis: 'y' });
+    assert.equal(r.numTriangles, 12);
+    assert.ok(r.numTiles > 1 && r.numLevels >= 2 && r.warnings.length === 0);
+    assert.equal(r.files.length, r.numTiles + 1);
+    assert.equal(r.files[0].path, 'tileset.json');
+    const doc = JSON.parse(new TextDecoder().decode(r.files[0].bytes));
+    assert.equal(doc.asset.version, '1.1');
+    const root = r.files.find((f) => f.path === doc.root.content.uri);
+    assert.equal(new TextDecoder().decode(root.bytes.slice(0, 4)), 'glTF');
+    assert.equal(r.files.reduce((sum, f) => sum + f.bytes.length, 0), r.numBytes);
+    assert.throws(() => m.tile(cubeSurface, { arrays: ['nope'] }), /nope/);
+    assert.throws(() => m.tile(cubeSurface, { upAxis: 'up' }), /up axis/);
+    assert.throws(() => m.tile(cubeSurface, { depth: 2 }), /depth/);
+});
+
 step('adjacency and writeGraph', () => {
     const g = m.adjacency(cubeSurface);
     assert.equal(g.indptr.length, 9);

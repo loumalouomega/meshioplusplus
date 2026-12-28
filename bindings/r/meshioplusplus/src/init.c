@@ -140,6 +140,7 @@ extern SEXP R_mio_sections(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_fit_curves(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_silhouette(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_write_step_elements(SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_tile(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_measure(SEXP, SEXP);
 extern SEXP R_mio_remove_islands(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_flip_normals(SEXP, SEXP);
@@ -502,6 +503,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_fit_curves, 6),
                                               CALLDEF(R_mio_silhouette, 8),
                                               CALLDEF(R_mio_write_step_elements, 4),
+                                              CALLDEF(R_mio_tile, 11),
                                               CALLDEF(R_mio_measure, 2),
                                               CALLDEF(R_mio_remove_islands, 7),
                                               CALLDEF(R_mio_flip_normals, 2),

@@ -81,6 +81,7 @@ module meshioplusplus
     public :: mio_fit_curves, mio_fit_curves_report, mio_fit_curves_piece, mio_sketch_piece
     public :: mio_silhouette, mio_silhouette_report
     public :: mio_write_step_elements, mio_step_elements_report
+    public :: mio_tile, mio_tile_report
     public :: mio_measure, mio_measure_report, mio_align_datums, mio_measure_element_primitive
     public :: mio_remove_islands, mio_remove_islands_report
     public :: mio_flip_normals
@@ -2986,6 +2987,36 @@ module meshioplusplus
         integer(c_int64_t) :: num_fail = 0
         integer(c_int64_t) :: num_warnings = 0
         integer(c_int64_t) :: reserved(5) = 0
+    end type
+
+    !> `mio_tile_opts` (96 bytes): the options of `mio_tile`.
+    type, bind(c) :: mio_tile_opts_c
+        integer(c_int64_t) :: max_triangles = 0
+        integer(c_int64_t) :: max_depth = 0
+        real(c_double) :: feature_angle = 0.0_c_double
+        real(c_double) :: scale = 0.0_c_double
+        integer(c_int32_t) :: up_axis = 0
+        integer(c_int32_t) :: fields = 0
+        integer(c_int32_t) :: normals = 0
+        integer(c_int32_t) :: overwrite = 0
+        type(c_ptr) :: arrays = c_null_ptr
+        integer(c_int64_t) :: num_arrays = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type
+
+    !> `mio_tile_report` (112 bytes): what `mio_tile` wrote.
+    type, bind(c) :: mio_tile_report
+        integer(c_int64_t) :: num_tiles = 0
+        integer(c_int64_t) :: num_leaves = 0
+        integer(c_int64_t) :: num_levels = 0
+        integer(c_int64_t) :: num_triangles = 0
+        integer(c_int64_t) :: num_tile_triangles = 0
+        integer(c_int64_t) :: num_root_triangles = 0
+        integer(c_int64_t) :: num_oversized = 0
+        integer(c_int64_t) :: num_bytes = 0
+        real(c_double) :: root_error = 0.0_c_double
+        integer(c_int64_t) :: num_warnings = 0
+        integer(c_int64_t) :: reserved(4) = 0
     end type
 
     !> `mio_step_elements_report` (88 bytes): what `mio_write_step_elements` wrote.
@@ -6541,6 +6572,20 @@ module meshioplusplus
             character(kind=c_char), dimension(*), intent(in) :: name
             integer(c_int32_t), intent(out) :: type
             real(c_double), intent(out) :: params(10)
+            integer(c_int) :: s
+        end function
+
+        subroutine c_mio_tile_opts_init(opts) bind(c, name="mio_tile_opts_init")
+            import :: mio_tile_opts_c
+            type(mio_tile_opts_c), intent(out) :: opts
+        end subroutine
+
+        function c_mio_tile(h, directory, opts, report) bind(c, name="mio_tile") result(s)
+            import :: c_ptr, c_char, c_int, mio_tile_opts_c, mio_tile_report
+            type(c_ptr), value :: h
+            character(kind=c_char), dimension(*), intent(in) :: directory
+            type(mio_tile_opts_c), intent(in) :: opts
+            type(mio_tile_report), intent(out) :: report
             integer(c_int) :: s
         end function
 
@@ -12293,6 +12338,61 @@ contains
         end if
         type = int(t)
         params = real(p, real64)
+        call clear_status(stat, errmsg)
+    end subroutine
+
+    !> Write the surface of `mesh` (a volume's skin) as an OGC 3D Tiles 1.1
+    !> tileset in `directory`: `tileset.json` and a level-of-detail pyramid of
+    !> `.glb` tiles of at most `max_triangles` (65536) triangles (roadmap 4.22,
+    !> doc/tile.md). `up_axis` is 'z', 'y' or 'x'; `arrays` picks the data to
+    !> export (all when absent); `overwrite` replaces an earlier tileset.
+    subroutine mio_tile(mesh, directory, max_triangles, max_depth, feature_angle, scale, &
+                        up_axis, fields, normals, arrays, overwrite, report, stat, errmsg)
+        type(mio_mesh), intent(in) :: mesh
+        character(*), intent(in) :: directory
+        integer(int64), intent(in), optional :: max_triangles
+        integer, intent(in), optional :: max_depth
+        real(real64), intent(in), optional :: feature_angle, scale
+        character(*), intent(in), optional :: up_axis
+        logical, intent(in), optional :: fields, normals, overwrite
+        character(*), intent(in), optional :: arrays(:)
+        type(mio_tile_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_tile_opts_c) :: opts
+        type(mio_tile_report) :: rep
+        character(kind=c_char), allocatable, target :: storage(:, :)
+        type(c_ptr), allocatable, target :: cptrs(:)
+        type(c_ptr) :: arr
+        integer(c_int64_t) :: count
+        if (c_sizeof(c_null_ptr) == 8_c_size_t .and. &
+            (c_sizeof(rep) /= 112_c_size_t .or. c_sizeof(opts) /= 96_c_size_t)) then
+            write (error_unit, '(a)') 'meshio++: tile layout mismatch'
+            error stop 1
+        end if
+        call c_mio_tile_opts_init(opts)
+        if (present(max_triangles)) opts%max_triangles = int(max_triangles, c_int64_t)
+        if (present(max_depth)) opts%max_depth = int(max_depth, c_int64_t)
+        if (present(feature_angle)) opts%feature_angle = real(feature_angle, c_double)
+        if (present(scale)) opts%scale = real(scale, c_double)
+        if (present(up_axis)) then
+            ! An unknown name is index - 1 = -1, which the library refuses.
+            opts%up_axis = int(index('zyx', trim(up_axis)), c_int32_t) - 1_c_int32_t
+            if (len_trim(up_axis) /= 1) opts%up_axis = -1_c_int32_t
+        end if
+        if (present(fields)) opts%fields = merge(1_c_int32_t, 0_c_int32_t, fields)
+        if (present(normals)) opts%normals = merge(1_c_int32_t, 0_c_int32_t, normals)
+        if (present(overwrite)) opts%overwrite = merge(1_c_int32_t, 0_c_int32_t, overwrite)
+        if (present(arrays)) then
+            call c_str_array(arrays, storage, cptrs, arr, count)
+            opts%arrays = arr
+            opts%num_arrays = count
+        end if
+        if (c_mio_tile(mesh%handle, c_str(directory), opts, rep) /= 0) then
+            call handle_failure('tile', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(report)) report = rep
         call clear_status(stat, errmsg)
     end subroutine
 

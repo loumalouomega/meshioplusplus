@@ -741,6 +741,12 @@ _VERBS = (
         "Fitted primitives as exact STEP planes, balls, cylinders, cones, tori",
     ),
     _Verb(
+        "tile",
+        "_tile",
+        "tile_cmd",
+        "A surface as OGC 3D Tiles: a level-of-detail pyramid for streaming viewers",
+    ),
+    _Verb(
         "silhouette",
         "_silhouette",
         "silhouette_cmd",

@@ -198,6 +198,7 @@
 #include "meshioplusplus/operations/mirror.hpp"
 #include "meshioplusplus/operations/tetrahedralize.hpp"
 #include "meshioplusplus/operations/thickness.hpp"
+#include "meshioplusplus/operations/tile.hpp"
 #include "meshioplusplus/operations/deviation.hpp"
 #include "meshioplusplus/operations/colorize.hpp"
 #include "meshioplusplus/operations/project_to_cad.hpp"

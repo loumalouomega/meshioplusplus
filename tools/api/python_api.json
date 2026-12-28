@@ -14473,6 +14473,66 @@
   "tikz": {
    "kind": "module"
   },
+  "tile": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "directory"
+     },
+     {
+      "default": "65536",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_triangles"
+     },
+     {
+      "default": "20",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_depth"
+     },
+     {
+      "default": "30.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "feature_angle"
+     },
+     {
+      "default": "1.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "scale"
+     },
+     {
+      "default": "'z'",
+      "kind": "KEYWORD_ONLY",
+      "name": "up_axis"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "fields"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "normals"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "arrays"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "overwrite"
+     }
+    ]
+   }
+  },
   "to_arrow": {
    "kind": "function",
    "signature": {

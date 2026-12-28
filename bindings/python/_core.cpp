@@ -300,6 +300,7 @@
 #include "meshioplusplus/operations/mirror.hpp"
 #include "meshioplusplus/operations/tetrahedralize.hpp"
 #include "meshioplusplus/operations/thickness.hpp"
+#include "meshioplusplus/operations/tile.hpp"
 #include "meshioplusplus/operations/deviation.hpp"
 #include "meshioplusplus/operations/colorize.hpp"
 #include "meshioplusplus/operations/project_to_cad.hpp"
@@ -10687,6 +10688,46 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         },
         py::arg("path"), py::arg("mesh"), py::arg("patches") = std::vector<std::int64_t>{},
         py::arg("segments") = 64);
+    // A surface as OGC 3D Tiles (roadmap 4.22).
+    m.def(
+        "tile",
+        [](py::object pymesh, const std::string& directory, std::int64_t max_triangles,
+           std::int64_t max_depth, double feature_angle, double scale, const std::string& up_axis,
+           bool fields, bool normals, std::vector<std::string> arrays, bool overwrite) {
+            meshioplusplus::TileOptions options;
+            options.mMaxTriangles = max_triangles;
+            options.mMaxDepth = max_depth;
+            options.mFeatureAngle = feature_angle;
+            options.mScale = scale;
+            options.mUpAxis = meshioplusplus::tile_up_axis_from_name(up_axis);
+            options.mFields = fields;
+            options.mNormals = normals;
+            options.mArrays = std::move(arrays);
+            options.mOverwrite = overwrite;
+            meshioplusplus_py::PyMeshRefs refs;
+            const meshioplusplus::TileReport r =
+                core_nogil([&, mesh = meshioplusplus_py::py_to_mesh(pymesh, refs,
+                                                                    /*lenient_field_data=*/true,
+                                                                    /*allow_ragged=*/true)] {
+                    return meshioplusplus::tile(mesh, directory, options);
+                });
+            py::dict out;
+            out["num_tiles"] = r.mNumTiles;
+            out["num_leaves"] = r.mNumLeaves;
+            out["num_levels"] = r.mNumLevels;
+            out["num_triangles"] = r.mNumTriangles;
+            out["num_tile_triangles"] = r.mNumTileTriangles;
+            out["num_root_triangles"] = r.mNumRootTriangles;
+            out["num_oversized"] = r.mNumOversized;
+            out["num_bytes"] = r.mNumBytes;
+            out["root_error"] = r.mRootError;
+            out["warnings"] = r.mWarnings;
+            return out;
+        },
+        py::arg("mesh"), py::arg("directory"), py::arg("max_triangles") = 65536,
+        py::arg("max_depth") = 20, py::arg("feature_angle") = 30.0, py::arg("scale") = 1.0,
+        py::arg("up_axis") = "z", py::arg("fields") = true, py::arg("normals") = true,
+        py::arg("arrays") = std::vector<std::string>{}, py::arg("overwrite") = false);
     core_def_write(m, "off_write", &meshioplusplus::write_off);
     core_def_read(m, "off_read", "off", &meshioplusplus::read_off);
     core_def_write(m, "dxf_write", &meshioplusplus::write_dxf);

@@ -411,6 +411,7 @@ if TYPE_CHECKING:
     from ._tet_poly import poly_to_tet, tet_to_poly
     from ._tetrahedralize import has_netgen, tetrahedralize, tetrahedralize_backends
     from ._thickness import thickness
+    from ._tile import tile
     from ._transfer_operator import transfer_operator
     from ._transform import transform
     from ._tui import tui
@@ -562,6 +563,7 @@ _LAZY_ATTRS = {
     "check_tetrahedra": "_check_tetrahedra",
     "find_intersections": "_find_intersections",
     "thickness": "_thickness",
+    "tile": "_tile",
     "deviation": "_deviation",
     "deviation_regions": "_deviation",
     "exaggerate": "_deviation",
@@ -967,6 +969,7 @@ __all__ = [
     "repair_ladder",
     "find_intersections",
     "thickness",
+    "tile",
     "deviation",
     "deviation_regions",
     "exaggerate",

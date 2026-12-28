@@ -912,6 +912,41 @@ static mxArray *O_mio_write_step_elements(const mxArray **a) {
     return mio_o_struct(7, keys, values);
 }
 
+/* tile(mesh, directory, max_triangles, max_depth, feature_angle, scale,
+ * up_axis, fields, normals, arrays, overwrite) (roadmap 4.22). */
+static mxArray* O_mio_tile(const mxArray** a) {
+    mio_tile_opts opts;
+    mio_tile_opts_init(&opts);
+    opts.max_triangles = (int64_t)mio_o_double(a[2], "max_triangles");
+    opts.max_depth = (int64_t)mio_o_double(a[3], "max_depth");
+    opts.feature_angle = mio_o_double(a[4], "feature_angle");
+    opts.scale = mio_o_double(a[5], "scale");
+    opts.up_axis = (int32_t)mio_o_double(a[6], "up_axis");
+    opts.fields = mio_o_bool(a[7], "fields");
+    opts.normals = mio_o_bool(a[8], "normals");
+    opts.overwrite = mio_o_bool(a[10], "overwrite");
+    int64_t n = 0;
+    opts.arrays = mio_o_names(a[9], &n, "arrays");
+    opts.num_arrays = n;
+    mio_tile_report r;
+    mio_o_check(mio_tile(mio_o_mesh(a[0]), mio_o_string(a[1], "directory"), &opts, &r), "tile");
+    mxArray* w = mio_o_getbuffer(mio_tile_warnings, "tile");
+    const char* keys[] = {
+        "num_tiles",          "num_leaves",    "num_levels", "num_triangles", "num_tile_triangles",
+        "num_root_triangles", "num_oversized", "num_bytes",  "root_error",    "warnings"};
+    mxArray* values[] = {mio_o_scalar((double)r.num_tiles),
+                         mio_o_scalar((double)r.num_leaves),
+                         mio_o_scalar((double)r.num_levels),
+                         mio_o_scalar((double)r.num_triangles),
+                         mio_o_scalar((double)r.num_tile_triangles),
+                         mio_o_scalar((double)r.num_root_triangles),
+                         mio_o_scalar((double)r.num_oversized),
+                         mio_o_scalar((double)r.num_bytes),
+                         mio_o_scalar(r.root_error),
+                         w};
+    return mio_o_struct(10, keys, values);
+}
+
 /* silhouette(mesh, normal, clearance, round_angle, arc_segments, extrude,
  * region, merge_tolerance) (roadmap 7.6.3). */
 static mxArray *O_mio_silhouette(const mxArray **a) {
@@ -3742,6 +3777,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_fit_curves, 6),
     MIO_O_ENTRY(mio_silhouette, 8),
     MIO_O_ENTRY(mio_write_step_elements, 4),
+    MIO_O_ENTRY(mio_tile, 11),
     MIO_O_ENTRY(mio_measure, 2),
     MIO_O_ENTRY(mio_remove_islands, 7),
     MIO_O_ENTRY(mio_flip_normals, 2),

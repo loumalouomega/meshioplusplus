@@ -8357,6 +8357,55 @@ TEST(CApi, DeformArapAndCage) {
     mio_mesh_free(m);
 }
 
+TEST(CApi, TileWritesATileset) {
+    mio_mesh* m = capi_cube_surface();
+    const std::string dir = mt::temp_path("_tiles");
+    mio_tile_opts opts;
+    mio_tile_opts_init(&opts);
+    EXPECT_EQ(opts.max_triangles, 65536);
+    EXPECT_EQ(opts.max_depth, 20);
+    EXPECT_EQ(opts.feature_angle, 30.0);
+    EXPECT_EQ(opts.scale, 1.0);
+    EXPECT_EQ(opts.up_axis, 0);
+    EXPECT_EQ(opts.fields, 1);
+    EXPECT_EQ(opts.normals, 1);
+    EXPECT_EQ(opts.overwrite, 0);
+    opts.max_triangles = 4;
+    opts.up_axis = 2;
+    mio_tile_report report;
+    ASSERT_EQ(mio_tile(m, dir.c_str(), &opts, &report), MIO_OK) << mio_last_error();
+    EXPECT_EQ(report.num_triangles, 12);
+    EXPECT_GT(report.num_tiles, 1);
+    EXPECT_GE(report.num_levels, 2);
+    EXPECT_GT(report.num_bytes, 0);
+    EXPECT_EQ(report.num_warnings, 0);
+    EXPECT_EQ(mio_tile_warnings(nullptr, 0), 0);
+    EXPECT_TRUE(std::ifstream(dir + "/tileset.json").good());
+    // The directory is not empty now.
+    EXPECT_NE(mio_tile(m, dir.c_str(), nullptr, nullptr), MIO_OK);
+    EXPECT_NE(std::string(mio_last_error()).find("overwrite"), std::string::npos);
+    opts.overwrite = 1;
+    const char* names[1] = {"nope"};
+    opts.arrays = names;
+    opts.num_arrays = 1;
+    EXPECT_NE(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_OK);
+    EXPECT_NE(std::string(mio_last_error()).find("nope"), std::string::npos);
+    opts.arrays = nullptr;
+    EXPECT_NE(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_OK);
+    opts.num_arrays = 0;
+    opts.up_axis = 3;
+    EXPECT_NE(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_OK);
+    opts.up_axis = 0;
+    opts.reserved[0] = 1;
+    EXPECT_NE(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_OK);
+    opts.reserved[0] = 0;
+    EXPECT_NE(mio_tile(nullptr, dir.c_str(), &opts, nullptr), MIO_OK);
+    EXPECT_NE(mio_tile(m, nullptr, &opts, nullptr), MIO_OK);
+    EXPECT_EQ(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_OK) << mio_last_error();
+    std::filesystem::remove_all(dir);
+    mio_mesh_free(m);
+}
+
 TEST(CApi, AdjacencyAndGraphFiles) {
     mio_mesh* m = capi_cube_surface();
     mio_adjacency* g = mio_adjacency_create(m, nullptr);  // "node"

@@ -971,6 +971,40 @@ SEXP R_mio_write_step_elements(SEXP path, SEXP mesh, SEXP patches, SEXP segments
     return res;
 }
 
+/* tile(mesh, directory, max_triangles, max_depth, feature_angle, scale,
+ * up_axis, fields, normals, arrays, overwrite) (roadmap 4.22). */
+SEXP R_mio_tile(SEXP mesh, SEXP directory, SEXP max_triangles, SEXP max_depth, SEXP feature_angle,
+                SEXP scale, SEXP up_axis, SEXP fields, SEXP normals, SEXP arrays, SEXP overwrite) {
+    mio_tile_opts opts;
+    mio_tile_opts_init(&opts);
+    opts.max_triangles = (int64_t)mio_r_double(max_triangles, "max_triangles");
+    opts.max_depth = (int64_t)mio_r_double(max_depth, "max_depth");
+    opts.feature_angle = mio_r_double(feature_angle, "feature_angle");
+    opts.scale = mio_r_double(scale, "scale");
+    opts.up_axis = (int32_t)mio_r_double(up_axis, "up_axis");
+    opts.fields = mio_r_bool(fields, "fields");
+    opts.normals = mio_r_bool(normals, "normals");
+    opts.overwrite = mio_r_bool(overwrite, "overwrite");
+    R_xlen_t n = 0;
+    opts.arrays = mio_r_cstrings(arrays, &n);
+    opts.num_arrays = (int64_t)n;
+    mio_tile_report r;
+    mio_r_check(mio_tile(mio_r_mesh(mesh), mio_r_string(directory, "directory"), &opts, &r),
+                "tile");
+    SEXP w = PROTECT(mio_r_getbuffer(mio_tile_warnings, "tile"));
+    const char* names[] = {
+        "num_tiles",          "num_leaves",    "num_levels", "num_triangles", "num_tile_triangles",
+        "num_root_triangles", "num_oversized", "num_bytes",  "root_error",    "warnings"};
+    const SEXP values[] = {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, w};
+    const double numbers[] = {
+        (double)r.num_tiles,     (double)r.num_leaves,         (double)r.num_levels,
+        (double)r.num_triangles, (double)r.num_tile_triangles, (double)r.num_root_triangles,
+        (double)r.num_oversized, (double)r.num_bytes,          r.root_error};
+    SEXP res = mio_r_report_list(10, names, values, numbers);
+    UNPROTECT(1);
+    return res;
+}
+
 /* silhouette(mesh, normal, clearance, round_angle, arc_segments, extrude,
  * region, merge_tolerance) (roadmap 7.6.3). */
 SEXP R_mio_silhouette(SEXP mesh, SEXP normal, SEXP clearance, SEXP round_angle, SEXP arc_segments,

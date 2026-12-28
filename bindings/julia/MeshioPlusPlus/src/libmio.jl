@@ -3190,6 +3190,36 @@ struct _CMeasureReport
     reserved::NTuple{5,Int64}
 end
 
+"""Mirror of C `mio_tile_opts` (roadmap 4.22)."""
+struct _CTileOpts
+    max_triangles::Int64
+    max_depth::Int64
+    feature_angle::Cdouble
+    scale::Cdouble
+    up_axis::Int32
+    fields::Int32
+    normals::Int32
+    overwrite::Int32
+    arrays::Ptr{Cstring}
+    num_arrays::Int64
+    reserved::NTuple{4,Int64}
+end
+
+"""Mirror of C `mio_tile_report`."""
+struct _CTileReport
+    num_tiles::Int64
+    num_leaves::Int64
+    num_levels::Int64
+    num_triangles::Int64
+    num_tile_triangles::Int64
+    num_root_triangles::Int64
+    num_oversized::Int64
+    num_bytes::Int64
+    root_error::Cdouble
+    num_warnings::Int64
+    reserved::NTuple{4,Int64}
+end
+
 """Mirror of C `mio_step_elements_report` (roadmap 7.6.5)."""
 struct _CStepElementsReport
     num_planes::Int64
@@ -4086,6 +4116,8 @@ function _check_abi_layout()
      sizeof(_CSilhouetteReport) == 104) ||
         error("meshio++: mio_silhouette layout mismatch")
     sizeof(_CStepElementsReport) == 88 || error("meshio++: mio_step_elements_report layout mismatch")
+    (sizeof(_CTileOpts) == 96 && fieldoffset(_CTileOpts, 11) == 64 &&
+     sizeof(_CTileReport) == 112) || error("meshio++: mio_tile layout mismatch")
     sizeof(_CMeasureReport) == 80 || error("meshio++: mio_measure_report layout mismatch")
     (sizeof(_CRemoveIslandsOpts) == 64 && sizeof(_CRemoveIslandsReport) == 64) ||
         error("meshio++: mio_remove_islands layout mismatch")

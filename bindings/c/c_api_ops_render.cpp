@@ -2110,3 +2110,100 @@ int64_t mio_bake_texture_warnings(char* buf, int64_t buflen) {
 }
 
 }  // extern "C"
+
+namespace {
+std::string& capi_tile_warnings() {
+    thread_local std::string warnings;
+    return warnings;
+}
+}  // namespace
+
+extern "C" {
+
+static_assert(sizeof(mio_tile_opts) == 96,
+              "mio_tile_opts layout changed: update the size in meshioplusplus.h");
+static_assert(offsetof(mio_tile_opts, reserved) == 64, "mio_tile_opts: the reserved tail moved");
+static_assert(sizeof(mio_tile_report) == 112,
+              "mio_tile_report layout changed: update the size in meshioplusplus.h");
+static_assert(offsetof(mio_tile_report, reserved) == 80,
+              "mio_tile_report: the reserved tail moved");
+
+// NOLINTNEXTLINE(readability-identifier-naming)
+void mio_tile_opts_init(mio_tile_opts* opts) {
+    if (!opts)
+        return;
+    const meshioplusplus::TileOptions d;
+    *opts = mio_tile_opts{};
+    opts->max_triangles = d.mMaxTriangles;
+    opts->max_depth = d.mMaxDepth;
+    opts->feature_angle = d.mFeatureAngle;
+    opts->scale = d.mScale;
+    opts->up_axis = static_cast<int32_t>(d.mUpAxis);
+    opts->fields = d.mFields ? 1 : 0;
+    opts->normals = d.mNormals ? 1 : 0;
+    opts->overwrite = d.mOverwrite ? 1 : 0;
+}
+
+// NOLINTNEXTLINE(readability-identifier-naming)
+mio_status mio_tile(const mio_mesh* mesh, const char* directory, const mio_tile_opts* opts,
+                    // NOLINTNEXTLINE(readability-identifier-naming)
+                    mio_tile_report* report) {
+    return guarded([&]() -> mio_status {
+        capi_tile_warnings().clear();
+        if (!mesh || !directory)
+            return fail(MIO_ERR_INVALID_ARG, "meshio++: tile: mesh or directory is NULL");
+        meshioplusplus::TileOptions options;
+        if (opts) {
+            if (opts->up_axis < 0 || opts->up_axis > 2)
+                return fail(MIO_ERR_INVALID_ARG,
+                            "meshio++: tile: up_axis must be 0 (z), 1 (y) or 2 (x)");
+            if (opts->num_arrays < 0 || (opts->num_arrays > 0 && !opts->arrays))
+                return fail(MIO_ERR_INVALID_ARG, "meshio++: tile: arrays is NULL");
+            for (const int64_t r : opts->reserved)
+                if (r != 0)
+                    return fail(MIO_ERR_INVALID_ARG,
+                                "meshio++: tile: reserved option fields must be zero");
+            options.mMaxTriangles = opts->max_triangles;
+            options.mMaxDepth = opts->max_depth;
+            options.mFeatureAngle = opts->feature_angle;
+            options.mScale = opts->scale;
+            options.mUpAxis = static_cast<meshioplusplus::TileUpAxis>(opts->up_axis);
+            options.mFields = opts->fields != 0;
+            options.mNormals = opts->normals != 0;
+            options.mOverwrite = opts->overwrite != 0;
+            for (int64_t i = 0; i < opts->num_arrays; ++i) {
+                if (!opts->arrays[i])
+                    return fail(MIO_ERR_INVALID_ARG, "meshio++: tile: an array name is NULL");
+                options.mArrays.emplace_back(opts->arrays[i]);
+            }
+        }
+        const meshioplusplus::TileReport r = meshioplusplus::tile(mesh->mMesh, directory, options);
+        for (const std::string& w : r.mWarnings)
+            capi_tile_warnings() += (capi_tile_warnings().empty() ? "" : "\n") + w;
+        if (report) {
+            *report = mio_tile_report{};
+            report->num_tiles = r.mNumTiles;
+            report->num_leaves = r.mNumLeaves;
+            report->num_levels = r.mNumLevels;
+            report->num_triangles = r.mNumTriangles;
+            report->num_tile_triangles = r.mNumTileTriangles;
+            report->num_root_triangles = r.mNumRootTriangles;
+            report->num_oversized = r.mNumOversized;
+            report->num_bytes = r.mNumBytes;
+            report->root_error = r.mRootError;
+            report->num_warnings = static_cast<int64_t>(r.mWarnings.size());
+        }
+        return MIO_OK;
+    });
+}
+
+// NOLINTNEXTLINE(readability-identifier-naming)
+int64_t mio_tile_warnings(char* buf, int64_t buflen) {
+    return capi_guarded_count([&]() {
+        if (buflen < 0)
+            throw std::invalid_argument("meshio++: negative warnings buffer length");
+        return copy_string(capi_tile_warnings(), buf, buflen);
+    });
+}
+
+}  // extern "C"

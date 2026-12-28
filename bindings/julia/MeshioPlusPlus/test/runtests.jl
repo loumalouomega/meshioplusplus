@@ -2259,6 +2259,14 @@ end
     @test el.num_planes == 6 && isfile(step_path)
     @test write_step_elements(step_path, fit.mesh; patches=[0]).num_planes == 1
     @test_throws MeshioError write_step_elements(step_path, fit.mesh; patches=[99])
+    tiles_dir = joinpath(mktempdir(), "tiles")
+    tl = tile(cube, tiles_dir; max_triangles=4, up_axis="y")
+    @test tl.num_triangles == 12 && tl.num_tiles > 1 && isempty(tl.warnings)
+    @test isfile(joinpath(tiles_dir, "tileset.json"))
+    @test_throws MeshioError tile(cube, tiles_dir)
+    @test tile(cube, tiles_dir; overwrite=true).num_tiles == 1
+    @test_throws MeshioError tile(cube, tiles_dir; overwrite=true, arrays=["nope"])
+    @test_throws ArgumentError tile(cube, tiles_dir; up_axis="up")
     cl = clip(cube, (0.0, 0.0, 0.5), (0.0, 0.0, 1.0))
     @test cl.num_loops == 1 && cl.num_cap_triangles > 0
     close(cl.mesh)
