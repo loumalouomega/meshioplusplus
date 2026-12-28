@@ -118019,7 +118019,10 @@ void RowStream::Append(const void* pRows, std::size_t NumRows) {
     const std::size_t chunk = static_cast<std::size_t>(mChunkRows);
     if (!mPending.empty()) {
         const std::size_t take = std::min(NumRows, chunk - mPending.size() / mRowBytes);
-        mPending.insert(mPending.end(), src, src + take * mRowBytes);
+        // resize + memcpy: GCC 13 at -O3 reports a false -Wstringop-overflow on insert.
+        const std::size_t have = mPending.size();
+        mPending.resize(have + take * mRowBytes);
+        std::memcpy(mPending.data() + have, src, take * mRowBytes);
         src += take * mRowBytes;
         NumRows -= take;
         if (mPending.size() < chunk * mRowBytes)
