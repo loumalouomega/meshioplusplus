@@ -55,8 +55,8 @@ bool gltf_starts_with(const std::string& rText, const char* pPrefix) {
 void gltf_cell_ids(const Mesh::CellView& rBlock, std::size_t Cell,
                    std::vector<std::int64_t>& rIds) {
     if (rBlock.IsRagged()) {
-        const std::int64_t* pRow = rBlock.Row(Cell);
-        rIds.assign(pRow, pRow + rBlock.RowSize(Cell));
+        const std::int64_t* row = rBlock.Row(Cell);
+        rIds.assign(row, row + rBlock.RowSize(Cell));
         return;
     }
     const NDArray& conn = rBlock.Conn();
@@ -116,7 +116,7 @@ GltfSurface gltf_collect(const Mesh& rMesh, const std::vector<std::int64_t>& rBa
     std::size_t bi = 0;
     for (const auto cb : rMesh.CellRange()) {
         const std::int64_t base = rBases[bi++];
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const std::size_t ncells = cb.NumCells();
         const CellType ct = cell_type_from_name(type);
         if (cb.IsPolyhedron() || cell_type_dimension(ct) == 3)
@@ -194,7 +194,7 @@ GltfSurface gltf_collect(const Mesh& rMesh, const std::vector<std::int64_t>& rBa
 
             std::size_t cell_index = 0;
             for (const auto cb : skin.CellRange()) {
-                const std::string type(cb.Type());
+                const std::string& type = cb.Type();
                 const std::size_t ncells = cb.NumCells();
                 if (type != "triangle" && type != "quad") {
                     cell_index += ncells;
@@ -299,7 +299,7 @@ GltfNodes gltf_assign_nodes(const Mesh& rMesh, std::size_t TotalCells, bool ByRe
             any_unassigned = true;
     }
     if (any_unassigned)
-        out.mNames.push_back("unassigned");
+        out.mNames.emplace_back("unassigned");
     for (std::size_t g = 0; g < TotalCells; ++g)
         out.mCellNode[g] = best[g] < 0 ? static_cast<std::int32_t>(out.mNames.size() - 1)
                                        : region_node[static_cast<std::size_t>(best[g])];

@@ -1953,6 +1953,7 @@ MIO_API int64_t mio_write_step_elements_warnings(char* buf, int64_t buflen);
  * Options for mio_tile (doc/tile.md; unreleased, after v23.1.1). 96 bytes;
  * initialize through mio_tile_opts_init().
  */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_tile_opts {
     int64_t max_triangles;     /**< no tile holds more, where it can be helped; 4 to 2^24 */
     int64_t max_depth;         /**< the octree is not split beyond this level; 1 to 21 */
@@ -1972,6 +1973,7 @@ typedef struct mio_tile_opts {
 MIO_API void mio_tile_opts_init(mio_tile_opts* opts);
 
 /** What mio_tile wrote. 112 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_tile_report {
     int64_t num_tiles;
     int64_t num_leaves;         /**< tiles without children */
