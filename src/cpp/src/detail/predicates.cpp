@@ -823,6 +823,11 @@ double orient3d(const double* pA, const double* pB, const double* pC, const doub
     const double errbound = kPredO3dBound * permanent;
     if (det > errbound || -det > errbound)
         return det;
+    // Four points in a plane normal to an axis, the case a box is full of: a
+    // difference is 0 only between equal coordinates, so this one is exact.
+    if ((adx == 0.0 && bdx == 0.0 && cdx == 0.0) || (ady == 0.0 && bdy == 0.0 && cdy == 0.0) ||
+        (adz == 0.0 && bdz == 0.0 && cdz == 0.0))
+        return 0.0;
     return pred_orient3d_exact(pA, pB, pC, pD);
 }
 

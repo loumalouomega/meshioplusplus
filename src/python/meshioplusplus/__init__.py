@@ -132,6 +132,7 @@ if TYPE_CHECKING:
     from ._agglomerate import agglomerate
     from ._bake_texture import bake_texture
     from ._blender import from_blender, has_blender, to_blender
+    from ._block_writer import BlockWriter
     from ._boundary_layer import boundary_layer
     from ._cast_rays import SurfaceQuery, cast_rays, locate_points
     from ._check_conformity import check_conformity
@@ -488,6 +489,7 @@ _LAZY_ATTRS = {
     "cast_rays": "_cast_rays",
     "filter_points": "_filter_points",
     "locate_points": "_cast_rays",
+    "BlockWriter": "_block_writer",
     "SurfaceQuery": "_cast_rays",
     "graph_partitioner_names": "_partition",
     "has_crs_provider": "_coordinates",
@@ -897,6 +899,7 @@ __all__ = [
     "register_format",
     "deregister_format",
     "write_points_cells",
+    "BlockWriter",
     "extension_to_filetypes",
     "formats",
     "extract_skin",

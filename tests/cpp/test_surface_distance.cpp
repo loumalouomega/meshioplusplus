@@ -34,6 +34,7 @@
 // opposite, which is a sharp spike, not a notch.
 
 // System includes
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -275,6 +276,40 @@ TEST(SurfaceDistance, BoxDistanceIsExactEverywhere) {
     for (std::size_t i = 0; i < queries.size(); ++i)
         EXPECT_NEAR(v[i], box_sdf(queries[i], half), 1e-12)
             << "at (" << queries[i][0] << ", " << queries[i][1] << ", " << queries[i][2] << ")";
+}
+
+TEST(SurfaceDistance, AChunkBoundaryChangesNoDistance) {
+    // `sample_distance` reads its points 4,096 at a time: around a multiple of
+    // that, in 2-D and in 3-D, every point has the distance it has alone, the
+    // corner and edge points two triangles share included.
+    const Mesh box = box_mesh(1.0);
+    constexpr std::size_t chunk = 4096;
+    for (const std::size_t dim : {std::size_t{2}, std::size_t{3}}) {
+        std::mt19937 rng(17);
+        NDArray all(meshioplusplus::DType::Float64, {2 * chunk + 1, dim});
+        double* p = all.As<double>();
+        for (std::size_t i = 0; i < 2 * chunk + 1; ++i)
+            for (std::size_t k = 0; k < dim; ++k)
+                p[i * dim + k] = i % 5 == 0   ? (rng() % 2 ? 1.0 : -1.0)  // a corner or an edge
+                                 : i % 5 == 1 ? 0.0                       // on a face's diagonal
+                                              : double(rng() % 4000) / 1000.0 - 2.0;
+        const NDArray whole = sample_distance(box, all);
+        ASSERT_EQ(whole.Size(), 2 * chunk + 1);
+        for (std::size_t i = 0; i < whole.Size(); i += 97) {
+            const d::Vec3 x{p[i * dim], p[i * dim + 1], dim == 3 ? p[i * dim + 2] : 0.0};
+            EXPECT_NEAR(whole.As<double>()[i], box_sdf(x, 1.0), 1e-12);
+        }
+        for (const std::size_t n : {std::size_t{0}, std::size_t{1}, chunk - 1, chunk, chunk + 1}) {
+            // The last n points: their chunks start elsewhere.
+            NDArray tail(meshioplusplus::DType::Float64, {n, dim});
+            std::copy(p + (2 * chunk + 1 - n) * dim, p + (2 * chunk + 1) * dim, tail.As<double>());
+            const NDArray got = sample_distance(box, tail);
+            ASSERT_EQ(got.Size(), n);
+            for (std::size_t i = 0; i < n; ++i)
+                ASSERT_EQ(got.As<double>()[i], whole.As<double>()[2 * chunk + 1 - n + i])
+                    << n << " points of dimension " << dim << ", point " << i;
+        }
+    }
 }
 
 TEST(SurfaceDistance, QueryClosestPointsReturnsTheActualNearestPointOnABox) {

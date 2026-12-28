@@ -73,6 +73,7 @@
 #include "meshioplusplus/formats/ansys_rst.hpp"
 #include "meshioplusplus/formats/ansysinp.hpp"
 #include "meshioplusplus/formats/avsucd.hpp"
+#include "meshioplusplus/formats/block_writer.hpp"
 #ifdef MESHIOPLUSPLUS_HAS_HDF5
 #include "meshioplusplus/formats/cgns.hpp"
 #include "meshioplusplus/formats/h5m.hpp"
@@ -11619,6 +11620,78 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     // and `"HDF"` on a build without HDF5 throws `WriteError` from the
     // constructor, which the translator above turns into a clean
     // `meshioplusplus.WriteError` rather than a missing symbol or a crash.
+    // One mesh written a slice at a time (roadmap 5.16); the public class is
+    // `meshioplusplus.BlockWriter`, which parses the declaration.
+    {
+        using meshioplusplus::BlockWriter;
+        using Specs = std::vector<std::tuple<std::string, py::dtype, std::vector<std::size_t>>>;
+        const auto rows_def = [](auto Write) {
+            return [Write](BlockWriter& rSelf, auto... Args) {
+                auto args = std::make_tuple(Args...);
+                constexpr std::size_t last = sizeof...(Args) - 1;
+                meshioplusplus_py::PyMeshRefs refs;
+                const auto rows = meshioplusplus_py::view_from_numpy(
+                    meshioplusplus_py::ensure_contiguous(std::get<last>(args), refs));
+                [&]<std::size_t... I>(std::index_sequence<I...>) {
+                    core_nogil([&] { return (rSelf.*Write)(std::get<I>(args)..., rows); });
+                }(std::make_index_sequence<last>{});
+            };
+        };
+        py::class_<BlockWriter, CoreNogilPtr<BlockWriter>>(m, "BlockWriter")
+            .def(py::init(
+                [](const std::string& rPath, const std::string& rFormat, std::size_t NumPoints,
+                   std::size_t PointDim, const py::dtype& rPointDtype,
+                   const std::vector<std::tuple<std::string, std::size_t, py::dtype>>& rBlocks,
+                   const Specs& rPointData, const Specs& rCellData, py::object Regions,
+                   const py::dict& rFieldData, const std::string& rCodec, int GzipLevel,
+                   const std::string& rDataFormat) {
+                    using meshioplusplus_py::dtype_from_numpy;
+                    meshioplusplus::BlockWriterHeader header;
+                    header.mNumPoints = NumPoints;
+                    header.mPointDim = PointDim;
+                    header.mPointDtype = dtype_from_numpy(rPointDtype);
+                    for (const auto& [type, count, dtype] : rBlocks)
+                        header.mBlocks.push_back({type, count, dtype_from_numpy(dtype)});
+                    for (const auto& [name, dtype, shape] : rPointData)
+                        header.mPointData.push_back({name, dtype_from_numpy(dtype), shape});
+                    for (const auto& [name, dtype, shape] : rCellData)
+                        header.mCellData.push_back({name, dtype_from_numpy(dtype), shape});
+                    meshioplusplus::Mesh regions;
+                    meshioplusplus_py::py_regions_to_mesh(Regions, regions);
+                    for (std::size_t i = 0; i < regions.NumRegions(); ++i)
+                        header.mRegions.push_back(regions.Region(i));
+                    meshioplusplus_py::PyMeshRefs refs;
+                    for (const auto& r_item : rFieldData) {
+                        header.mFieldData.emplace_back(
+                            py::cast<std::string>(r_item.first),
+                            meshioplusplus_py::view_from_numpy(
+                                meshioplusplus_py::ensure_contiguous(r_item.second, refs)));
+                        header.mFieldData.back().second.MakeOwned();
+                    }
+                    meshioplusplus::BlockWriterOptions options;
+                    options.mCodec = core_codec_from_name(rCodec);
+                    options.mGzipLevel = GzipLevel;
+                    options.mDataFormat = rDataFormat;
+                    return core_nogil([&] {
+                        return CoreNogilPtr<BlockWriter>(
+                            new BlockWriter(rPath, rFormat, std::move(header), options));
+                    });
+                }))
+            .def("write_points", [def = rows_def(&BlockWriter::WritePoints)](
+                                     BlockWriter& rSelf, py::object rows) { def(rSelf, rows); })
+            .def("write_cells", [def = rows_def(&BlockWriter::WriteCells)](
+                                    BlockWriter& rSelf, std::size_t Block,
+                                    py::object rows) { def(rSelf, Block, rows); })
+            .def("write_point_data", [def = rows_def(&BlockWriter::WritePointData)](
+                                         BlockWriter& rSelf, std::string name,
+                                         py::object rows) { def(rSelf, name, rows); })
+            .def("write_cell_data", [def = rows_def(&BlockWriter::WriteCellData)](
+                                        BlockWriter& rSelf, std::string name, std::size_t Block,
+                                        py::object rows) { def(rSelf, name, Block, rows); })
+            .def("finish", [](BlockWriter& rSelf) { core_nogil([&] { return rSelf.Finish(); }); })
+            .def("abandon", [](BlockWriter& rSelf) { core_nogil([&] { return rSelf.Abandon(); }); })
+            .def_property_readonly("finished", &BlockWriter::Finished);
+    }
 #ifdef MESHIOPLUSPLUS_HAS_NETCDF
     core_def_finalizing_context(
         py::class_<meshioplusplus::ExodusTimeSeriesWriter,

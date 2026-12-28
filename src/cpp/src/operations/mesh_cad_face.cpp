@@ -237,7 +237,8 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
     const std::vector<std::int64_t> vid = cdt.InsertBatch(pl.mXs);
     // Each triangulation vertex is one mesh point: a boundary vertex holds
     // its id, an interior one -(1 + its index in mInterior).
-    std::unordered_map<std::int64_t, std::int64_t> mesh_of;
+    detail::ScopedArena arena;
+    detail::ArenaUnorderedMap<std::int64_t, std::int64_t> mesh_of(arena);
     {
         std::size_t at = 0;
         for (const auto& r_poly : loops)
@@ -255,7 +256,7 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
         std::size_t mK;
         std::int64_t mStart;  ///< the vertex at sample k
     };
-    std::map<std::pair<std::int64_t, std::int64_t>, Origin> origin;
+    detail::ArenaMap<std::pair<std::int64_t, std::int64_t>, Origin> origin(arena);
     const auto seg_key = [](std::int64_t A, std::int64_t B) {
         return std::make_pair(std::min(A, B), std::max(A, B));
     };
@@ -296,7 +297,8 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
     std::vector<std::array<Vec3, 2>> embedded_segments;
     // (use, sample) of each embedded sample: its vertex and parameters, for
     // the coarse mesh.
-    std::map<std::pair<std::size_t, std::size_t>, std::pair<std::int64_t, Vec2>> embedded_vertex;
+    detail::ArenaMap<std::pair<std::size_t, std::size_t>, std::pair<std::int64_t, Vec2>>
+        embedded_vertex(arena);
     for (const std::size_t u : rF.mEmbedded) {
         const McadUse& r_u = rUses[u];
         if (!rTraces[u])
@@ -386,6 +388,10 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             return fail(MeshCadFaceStatus::BudgetExceeded,
                         "its interior lattice would exceed max_points");
         McadGrid grid(h);
+        std::size_t samples = embedded_segments.size();
+        for (const auto& r_poly : loops)
+            samples += r_poly.size();
+        grid.Reserve(2 * samples, samples);
         for (const auto& r_poly : loops)
             for (std::size_t i = 0; i < r_poly.size(); ++i) {
                 const Vec3& a = rBoundary[static_cast<std::size_t>(r_poly[i].mId)];
@@ -942,7 +948,7 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                    std::hash<std::int64_t>()(rE.second);
         }
     };
-    std::unordered_map<std::pair<std::int64_t, std::int64_t>, Side, SideHash> sides;
+    detail::ArenaUnorderedMap<std::pair<std::int64_t, std::int64_t>, Side, SideHash> sides(arena);
     // The edges a sweep judges, in key order: those written since they were
     // last judged, then those written again or put off; every other edge's
     // quadrilateral is kept, so a sweep over every edge judges the same
@@ -1817,12 +1823,14 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
     // Untangling (6.6.3) moves nodes in their face's own parameters: a
     // flattened face's nodes have the flattening's, so it keeps none.
     const bool keep_uv = pl.pDisc == nullptr;
-    std::map<std::pair<std::int64_t, std::int64_t>, std::array<std::int64_t, 2>> edge_nodes;
+    detail::ArenaMap<std::pair<std::int64_t, std::int64_t>, std::array<std::int64_t, 2>> edge_nodes(
+        arena);
     // The boundary pieces by their mesh points too, with the point each
     // starts at: at a pole (one point, several vertices along its segment)
     // a triangle can run along a piece from another of the pole's vertices,
     // and its nodes are still the piece's (built when first asked for).
-    std::map<std::pair<std::int64_t, std::int64_t>, std::pair<Origin, std::int64_t>> origin_by_id;
+    detail::ArenaMap<std::pair<std::int64_t, std::int64_t>, std::pair<Origin, std::int64_t>>
+        origin_by_id(arena);
     bool origin_by_id_built = false;
     const auto find_by_id = [&](std::int64_t A,
                                 std::int64_t B) -> const std::pair<Origin, std::int64_t>* {
@@ -1868,7 +1876,9 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             std::swap(ids[0], ids[1]);
         return ids;
     };
-    for (const auto& r_t : cdt.InsideTriangles()) {
+    const std::vector<detail::Cdt2d::Tri> last = cdt.InsideTriangles();
+    rF.mTriangles.reserve(rF.mTriangles.size() + last.size());
+    for (const auto& r_t : last) {
         std::array<std::int64_t, 3> tri{};
         for (int k = 0; k < 3; ++k)
             tri[static_cast<std::size_t>(k)] = mesh_of.at(r_t[static_cast<std::size_t>(k)]);

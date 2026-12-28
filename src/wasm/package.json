@@ -12,6 +12,8 @@
     "dist/meshioplusplus_wasm.wasm",
     "dist/meshioplusplus_wasm_mt.mjs",
     "dist/meshioplusplus_wasm_mt.wasm",
+    "dist/meshioplusplus_wasm_64.mjs",
+    "dist/meshioplusplus_wasm_64.wasm",
     "dist/meshioplusplus_wasm_full.mjs",
     "dist/meshioplusplus_wasm_full.wasm",
     "dist/meshioplusplus_wasm_full_mt.mjs",

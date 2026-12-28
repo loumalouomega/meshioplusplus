@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 // External includes
@@ -38,6 +39,7 @@
 
 // Project includes
 #include "mesh_fixtures.hpp"
+#include "meshioplusplus/detail/cell_faces.hpp"
 #include "meshioplusplus/detail/face_mesh.hpp"
 #include "meshioplusplus/detail/polyhedron.hpp"
 
@@ -472,6 +474,59 @@ TEST(FaceMesh, NonManifoldFacesAreCounted) {
 // The selection skin (roadmap 5.4.4): the faces of the full table with one
 // selected side, in its face order and winding, without building it.
 // --------------------------------------------------------------------------
+
+// Tabulated cells are read from their connectivity and polyhedra from their
+// face lists: the same solid given both ways gives one face mesh.
+TEST(FaceMesh, TabulatedCellsAndTheirPolyhedraGiveOneFaceMesh) {
+    // A hexahedron, a pyramid on it, a wedge beside it, and three tetrahedra on
+    // one face of the pyramid (a non-manifold face), one of them inverted.
+    const std::vector<std::vector<double>> pts = {
+        {0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},   {0, 0, 1},    {1, 0, 1},  {1, 1, 1},
+        {0, 1, 1}, {2, 0, 0}, {2, 0, 1}, {.5, .5, 2}, {1.5, .5, 2}, {2, .5, 2}, {1.5, .4, 2.5}};
+    const std::vector<std::pair<std::string, std::vector<std::vector<std::int64_t>>>> blocks = {
+        {"hexahedron", {{0, 1, 2, 3, 4, 5, 6, 7}}},
+        {"triangle", {{0, 1, 2}}},
+        {"pyramid", {{4, 5, 6, 7, 10}}},
+        {"wedge", {{1, 8, 2, 5, 9, 6}}},
+        {"tetra", {{5, 6, 10, 11}, {5, 6, 10, 12}, {6, 5, 10, 13}}}};
+    Mesh tabulated, polyhedral;
+    tabulated.AssignPoints(mt::points_from(pts));
+    polyhedral.AssignPoints(mt::points_from(pts));
+    for (const auto& [type, cells] : blocks) {
+        tabulated.AddCellBlock(type, mt::conn_from(cells));
+        const auto& faces =
+            meshioplusplus::detail::cell_faces(meshioplusplus::cell_type_from_name(type));
+        if (type == "triangle") {
+            polyhedral.AddCellBlock(type, mt::conn_from(cells));
+            continue;
+        }
+        std::vector<std::vector<std::vector<std::int64_t>>> poly;
+        for (const auto& c : cells) {
+            poly.emplace_back();
+            for (const auto& f : faces) {
+                poly.back().emplace_back();
+                for (int k = 0; k < f.mNumCorners; ++k)
+                    poly.back().back().push_back(
+                        c[static_cast<std::size_t>(f.mNodes[static_cast<std::size_t>(k)])]);
+            }
+        }
+        polyhedral.AddPolyhedronBlock("polyhedron", std::move(poly));
+    }
+    const auto a = meshioplusplus::detail::build_global_faces(tabulated);
+    const auto b = meshioplusplus::detail::build_global_faces(polyhedral);
+    EXPECT_EQ(a.mFaceNodes, b.mFaceNodes);
+    EXPECT_EQ(a.mFaceStart, b.mFaceStart);
+    EXPECT_EQ(a.mOwner, b.mOwner);
+    EXPECT_EQ(a.mNeighbour, b.mNeighbour);
+    EXPECT_EQ(a.mCellFaces, b.mCellFaces);
+    EXPECT_EQ(a.mCellFaceStart, b.mCellFaceStart);
+    EXPECT_EQ(a.mCellToGlobal, b.mCellToGlobal);
+    EXPECT_EQ(a.mNonCellBlocks, b.mNonCellBlocks);
+    EXPECT_EQ(a.mNumFlipped, b.mNumFlipped);
+    EXPECT_EQ(a.mNumNonManifold, b.mNumNonManifold);
+    EXPECT_GT(a.mNumNonManifold, 0);
+    EXPECT_GT(a.mNumFlipped, 0);
+}
 
 TEST(FaceMesh, SelectionSkinIsTheFaceTablesSkin) {
     // A 4 x 3 x 3 grid of hexahedra, one of them inverted, and a tetrahedron

@@ -946,7 +946,24 @@ Roadmap 5.2. The manylinux wheels were built SEQ because gcc-toolset's libgomp c
 | `merge` | 0.187 | 0.187 | 0.098 | 0.090 |
 | `refine` | 0.623 | 0.632 | 0.378 | 0.365 |
 
-THREADS runs within 11% of OpenMP at four threads. At one thread it adds an indirect call per `parallel_for` and the exception guard, which `smooth_volume`, many short loops per pass, shows at 8%. Whether the wheels themselves gain this is the probe the roadmap keeps (5.2): only CI builds a manylinux wheel.
+THREADS runs within 11% of OpenMP at four threads. At one thread it adds an indirect call per `parallel_for` and the exception guard, which `smooth_volume`, many short loops per pass, shows at 8%.
+
+The published manylinux wheels, side by side (roadmap 5.2.1): 18.1.0, the last SEQ one, and 21.3.0, the newest THREADS one on PyPI at the time, Python 3.13 on a 4-core container, `MESHIOPLUSPLUS_NUM_THREADS` setting the threads. The operations run on 750,000 tetrahedra, median of five calls, the better of two rounds; the formats are `benchmark/bench.py --sizes L --formats vtu,xdmf --repeats 5` on 998,250 cells, zlib-compressed. Between the two releases the operations changed as well as the backend, so the threads' own share is the ×1 to ×4 step.
+
+| | 18.1.0 (SEQ) | 21.3.0 ×1 | 21.3.0 ×4 |
+| --- | ---: | ---: | ---: |
+| `extract_surface` | 0.483 s | 0.179 s | 0.107 s |
+| `merge` | 0.105 s | 0.102 s | 0.054 s |
+| `clean` (weld) | 0.334 s | 0.221 s | 0.131 s |
+| `refine` | 0.531 s | 0.527 s | 0.336 s |
+| `smooth`, ten Taubin iterations | 7.41 s | 1.55 s | 0.72 s |
+| `sample_distance` | 1.35 s | 0.177 s | 0.057 s |
+| `vtu` write / read | 0.815 / 0.136 s | 0.942 / 0.159 s | 0.239 / 0.065 s |
+| `xdmf` write / read | 0.176 / 0.095 s | 0.190 / 0.104 s | 0.063 / 0.061 s |
+
+Both wheels crash in the first text conversion on Ubuntu 24.04, the libstdc++ symbol clash that v23 fixed ([the plan](./python_packages_plan.md)); they were timed with the system's `libstdc++.so.6` preloaded, which avoids it.
+
+The macOS wheel contained no `libomp.dylib`: `AUTO` found no OpenMP and built SEQ, so a macOS user had no threads at all. The macOS and Linux jobs now build the THREADS backend alike, and the wheel's smoke test fails when the backend is another one (roadmap 5.2.2).
 
 ### Chunked number parsing, and writers one number at a time
 
@@ -1462,7 +1479,7 @@ The winding numbers of the lattice points away from a closed skin dominated the 
 | sphere, tetrahedra, graded 0.02 to 0.4 | 2 921 | 3 970 | 0.83 → 0.83 s | stuffing 0.13 → 0.10 s |
 | Stanford bunny (112 402 triangles), castellated, uniform `h = 1.5` | 92 612 | 708 045 | 22.4 → 10.2 s | output 21.3 → 8.1 s |
 
-The flood itself costs up to 1.3 s in the `octree` stage on these trees, most of it testing every skin triangle against the leaves it may reach (a skin lying on a leaf face escapes the cut flags' closed test, and the flood must not cross it). A graded mesh has few points away from the skin and gains nothing. Seventy-two `octree_mesh` outputs hash identically with the flood on and off, with equal near-threshold recheck counts: the cube, the sphere and a cylinder, castellated, tetrahedral and hexahedral, graded and uniform; then a cylinder and two boxes whose faces lie on lattice planes, at four size pairs each, and a decimated bunny.
+The flood itself costs up to 1.3 s in the `octree` stage on these trees, most of it testing every skin triangle against the leaves it may reach (a skin lying on a leaf face escapes the cut flags' closed test, and the flood must not cross it). A graded mesh has few points away from the skin and gains nothing. The marking was rewritten in December 2026 ([below](#octree-prepare)): one thread, the flood goes from 2.02 to 0.59 s on the castellated sphere and from 0.47 to 0.14 s on the tetrahedral one, with equal digests. Seventy-two `octree_mesh` outputs hash identically with the flood on and off, with equal near-threshold recheck counts: the cube, the sphere and a cylinder, castellated, tetrahedral and hexahedral, graded and uniform; then a cylinder and two boxes whose faces lie on lattice planes, at four size pairs each, and a decimated bunny.
 
 ### Determinism check
 
@@ -1674,6 +1691,136 @@ Roadmap 5.22.2. The harness's writers number points and elements 1..n in file or
 Tier S, instructions of the row alone (Cachegrind with the row's run bracketed, as the gate does): `read_gmsh22_ascii` 40.0 M and `read_gmsh22_sparse` 41.1 M (+2.5%), `read_abaqus` 44.1 M and `read_abaqus_sparse` 45.1 M (+2.1%), `read_nastran` 145.6 M and `read_nastran_sparse` 144.6 M (−0.7%). Tier M, wall time, median of three runs, SEQ: 63 ms and 60 ms (Gmsh), 77 ms and 71 ms (Abaqus), 278 ms and 281 ms (Nastran). A hash table (`_Hashtable`) takes 0.9% of the Gmsh process, 2.4% of the Abaqus and 1.3% of the Nastran one (callgrind over the whole process, setup included), a `std::map` 0% to 1.2%, and the allocator 16% to 23%, behind the parse and the vectors rather than the maps.
 
 So the id map is not what these readers spend their time on, dense or sparse: a container that is 2 to 3 times faster on the microbenchmark above can recover at most the 1 to 2% the map takes. The new rows are not in `benchmark/instructions_S.csv` (the gate reports them as new rows; they are recorded on CI's toolchain).
+
+### Volume meshing and adaptation, December 2026 (roadmap 5.35, 5.39, 5.43 to 5.55) {#volume-pass}
+
+A pass over the heaviest rows, each change checked against the digests of the commit before it: 228 rows at tier S on SEQ, and on OPENMP, THREADS and TBB at one and four threads, and 227 at tier M on SEQ and on OPENMP at four. All are unchanged but `decimate_volume`'s, which changed by decision ([below](#volume-decisions)). "Before" is the tree before the roadmap's audit of the same month (instructions, allocations and peak live bytes at tier S, SEQ):
+
+| Row | Instructions | Allocations | Peak live bytes |
+| --- | ---: | ---: | ---: |
+| `adapt_volume` | 19.39 G -> 7.45 G (-62%) | 254,348 -> 32,179 | 11.78 M -> 10.04 M |
+| `optimize_volume` | 9.20 G -> 5.79 G (-37%) | 2,704 -> 1,977 | 4.08 M -> 2.20 M |
+| `octree_mesh_tet` | 4.73 G -> 3.72 G (-21%) | 227,260 -> 4,425 | 19.4 M -> 15.1 M |
+| `tetrahedralize_octree` | 4.00 G -> 3.06 G (-24%) | 326,891 -> 7,399 | 34.5 M -> 20.9 M |
+| `octree_mesh_hex` | 785 M -> 457 M (-42%) | 101,494 -> 17,740 | 6.82 M -> 4.36 M |
+| `octree_mesh_hex_graded` | 749 M -> 482 M (-36%) | 193,206 -> 15,525 | 4.73 M -> 3.85 M |
+| `octree_mesh_castellated` | 749 M -> 699 M (-7%) | 27,123 -> 2,178 | |
+| `octree` | 287 M -> 256 M (-11%) | 54,688 -> 801 | |
+| `boundary_layer` | 1,081 M -> 770 M (-29%) | 25,565 -> 4,973 | 5.26 M -> 5.16 M |
+| `mesh_cad_surface_quads` | 287 M -> 263 M (-9%) | 100,939 -> 14,522 | 1.40 M -> 1.47 M |
+| `mesh_cad_surface_untangle` | 245 M -> 239 M (-3%) | 21,642 -> 5,512 | 0.36 M -> 0.36 M |
+| `mesh_cad_surface_trimmed` | 14.05 M -> 13.63 M (-3%) | 2,189 -> 759 | 0.12 M -> 0.12 M |
+| `render_streamlines_320x192` | 727 M -> 513 M (-29%) | 9,520 -> 792 | 12.0 M -> 12.0 M |
+
+At tier L (750,000 tetrahedra), one thread, against the parent commit, which already had the audit's gains: the peak live bytes of `optimize_volume` go from 284 to 205 MB (-28%), of `tetrahedralize_octree` from 568 to 335 MB (-41%) and of `adapt_volume` from 60.0 to 60.4 MB. The peak resident memory of the whole process, its input included, goes from 642 to 528 MB, from 929 to 730 MB and from 563 to 467 MB, and the time from 58.8 to 45.1 s, from 13.3 to 10.3 s and from 11.1 to 8.0 s.
+
+#### Where the time of `adapt_volume` and `optimize_volume` goes on threads {#volume-threads}
+
+What was serial at four threads (stage timers, tier L) was the ODT rollback of `optimize_volume` and the collapse queue and boundary smoothing of `adapt_volume`. All three now run in parallel with the serial result:
+
+- The rollback and the boundary smoothing are wavefronts (`detail/visit_levels.hpp`): a vertex waits for the earlier vertices whose points it reads, so the levels in order give the serial sweep. The rollback also stopped recomputing qualities nobody asks for.
+- The collapse queue still commits one edge after another, shortest first. The next 128 candidates are judged together, since nine in ten are refused, and a verdict is judged again when a collapse made since touched a vertex it read.
+
+- The queues start from edges read off the vertices' stars in ascending order, in parallel, where a list of six edges per tetrahedron was sorted twice an iteration; the flip passes gather their records by block, and the multi-face pass looks for joined apexes in parallel.
+
+Seconds, OPENMP on a 4-core container, "before" being the parent commit:
+
+| Row | Tier | Before ×1 | Before ×4 | After ×1 | After ×4 | Scaling |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `optimize_volume` | M | 11.68 | 6.11 | 9.07 | 2.68 | 3.4 |
+| `optimize_volume` | L | | | 47.8 | 15.6 | 3.1 |
+| `adapt_volume` | M | 8.05 | 6.12 | 5.88 | 2.22 | 2.6 |
+| `adapt_volume` | L | | 7.49 | 7.67 | 2.93 | 2.6 |
+
+The container is shared, and a repeated round differs by up to 20%.
+
+**Eight threads, simulated.** No 8-core machine was at hand. Instead a build of the harness ran every `parallel_for` on one thread, timed each chunk of OpenMP's dynamic schedule and gave it to the first free of P workers; the time on P threads is then the serial part plus the longest worker of every loop. What the model leaves out is the start of a loop (1.2 µs measured on four threads, 12,000 to 26,000 loops a row, so under 0.1 s) and the memory bandwidth the threads share. On four threads it can be checked against the clock:
+
+| Row | Tier | Serial part | Model ×4 | Measured ×4 | Model ×8 | Scaling ×8 (model) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `optimize_volume` | M | 0.65 | 2.87 | 2.68 | 1.79 | 5.1 |
+| `optimize_volume` | L | 4.2 | 15.6 | 15.6 | 9.8 | 4.8 |
+| `adapt_volume` | M | 0.80 | 2.22 | 2.22 | 1.60 | 3.8 |
+| `adapt_volume` | L | 0.82 | 2.98 | 2.93 | 1.85 | 4.2 |
+
+The model puts both rows above 3.5 times one thread on eight; it is not a measurement, which the [roadmap](./roadmap.md#perf-parallel-tet-sweeps) keeps. The digests of both rows at tiers M and L, and of every row at tier S, are the same with 1, 4 and 8 threads on OPENMP, THREADS and TBB (eight threads on the four cores). Still serial: the commits, the split queue, the levels of the wavefronts and the vertex to tetrahedron tables.
+
+The envelope test of `adapt_volume` (roadmap 5.51) went from 12.6 G instructions, 33% of the row, to 2.0 G, 14% of a much smaller one: it stops at the first triangle inside the bound and asks each repeated sample once.
+
+#### Octree meshing {#octree-prepare}
+
+- **Prepare and flood** (roadmap 5.47). A leaf whose key and level did not change keeps its candidate triangles, a blocked leaf is marked once per triangle by descent instead of once per fine row, and balancing and dilation compact in parallel. The flood times are [above](#flooded-inside-test-in-octree_mesh).
+- **Repair passes** (roadmap 5.49). Two rows were added because the cube exercises none of them: a plate with a pyramid on each cell of its top, so hundreds of creases, and boxes turned off the lattice axes, whose edges leave gaps in the feature chains. The passes themselves cost 1.6 to 3.4 times fewer instructions (volume fix 657 M to 242 M, feature snap 594 M to 343 M and 426 M to 267 M, chain gaps 163 M to 48 M), but they were never more than a tenth of a row, so the rows are 1.35 times (`octree_mesh_tet_creased`, 0.730 to 0.541 s) and 1.41 times (`octree_mesh_tet_gaps`, 0.816 to 0.577 s) faster, most of it from the optimizer. The roadmap's target of twice as fast is not reached and is not reachable from these passes.
+- **Hexahedra** (roadmap 5.50). The manifold repair looks again only at the nodes whose star changed, and the dual construction uses flat tables.
+
+#### Streamlines in a frame {#streamline-stages}
+
+`render_streamlines_320x192` in stages (roadmap 5.45.1), 10,368 tetrahedra, one thread, median of nine, before and after: preparing the scene without streamlines 3.0 and 2.2 ms, with 100, 200 and 400 seeds 31, 62 and 159 ms before and 15, 45 and 109 ms after; drawing it 6.2 and 5.6 ms at supersampling 2, 14.1 and 11.8 ms at 4. Tracing is the row, and `SlField::Locate` was most of the tracing: its test of a tetrahedron now stops at the first barycentric coordinate that is out, which most of a bucket's tetrahedra fail, the field sampled at the end of a step is kept for the start of the next, and a worker reuses its line buffers. At tier M (162,000 tetrahedra) the row goes from 0.166 to 0.140 s and `streamlines` from 60 to 43 ms, the medians of three alternating rounds; there most of the time is the skin and the point locator, not the tracing.
+
+#### What the gates recorded {#volume-gates}
+
+`benchmark/instructions_S.csv` and `benchmark/allocs_S.csv` were recorded again after this pass, with revision 24.04.2 of the same GCC 13.3.0, where the parent commit gives the counts it had committed. `octree_mesh_tet_creased`, `octree_mesh_tet_gaps` and `read_ensight_ascii` are new rows. Most rows fell; the ones that rose, on purpose:
+
+- **Instructions:** `find_intersections` (6.51 M to 6.68 M, +2.6%) tests for a plane normal to an axis before the exact predicate, which is what makes `tetrahedralize_native` 20% cheaper; `read_ragged_ensight` (12.02 M to 12.29 M, +2.3%) checks its ids in one pass and shifts them in another, both parallel.
+- **Peak live bytes:** the `mesh_cad_surface` rows allocate from an arena, whose chunks are rounded up (`lop_corners` 421 to 479 KB, `quads_greedy` 1.17 to 1.25 MB, `quads` 1.40 to 1.47 MB, with 3 to 6 times fewer calls); `read_obj` keeps a record per chunk of lines (464 to 508 KB).
+
+The harness gave `read_tecplot` and `read_ragged_tecplot` one scratch directory, and the gate runs rows side by side, so either could lose its file; each row now has its own.
+
+#### Decisions that change output {#volume-decisions}
+
+Roadmap 5.55 listed five ideas that would change results. Each was measured first; one was taken.
+
+- **Taken: the exact sign in `decimate_volume`'s inversion guard.** The guard compared rounded volumes, 22% of the row. The sign of `orient3d`, exact and cheaper, costs 15% fewer instructions, and it refuses the exactly flat tetrahedra the rounded volume let through: on a cube at ratio 0.5 and 0.25 and the same cube jittered, 2, 0, 4 and 6 flat tetrahedra before and none after, with mean least dihedral angles of 36.7 to 36.3, 32.2 to 31.4, 28.61 to 28.64 and 27.7 to 28.0 degrees and at most six tetrahedra fewer.
+- **Not taken: an earlier stop for `optimize_volume`.** No sweep is idle. At tier S the flips per sweep are 1265, 581, 303, 215, 147, 134, 108, 93, 69 and 80, the worst-cell moves stay near 1,290 in every sweep and the least angle still rises in the fifth (13.1, 14.9, 17.0 degrees); no displacement falls under 0.0067 of the edge length.
+- **Not taken: a stall rule for `adapt_volume`.** The 1% rule stops tier S after ten iterations (25.7% changed in the first, 2.7% in the last) while the least angle rises from 24.9 to 30.2 degrees.
+- **Not taken: remembering rejected collapses, and a schedule of dirty regions on top of it** (also roadmap 5.51.5). Of 52,330 rejections at tier S, 46,262 repeat an edge seen before, but smoothing moves the stars between iterations and only 2,575 (4.5% of the attempts) meet the same coordinates again; 4.8% at tier M.
+- **Not taken: a Hilbert order first.** `optimize_volume` at tier M takes 9.22 s as it is and 9.84 s reordered, `adapt_volume` 6.39 and 6.64 s, with angles that differ either way. **Nor a stored `log h` per vertex:** the logarithms are 0.13% of `adapt_volume`.
+
+### Extra memory at XL (roadmap 5.30 and 5.32) {#xl-memory}
+
+The XL cube (10,368,000 tetrahedra), SEQ, one run each on a 4-core, 15 GB container, seconds and peak resident memory of the process, input included, with equal digests:
+
+| Row | Before | After |
+| --- | ---: | ---: |
+| `extract_surface` | 2.44 s, 7.35 GB | 2.23 s, 5.85 GB |
+| `feature_edges` | 3.72 s, 8.23 GB | 1.45 s, 5.85 GB |
+| `agglomerate` | 8.04 s, 8.57 GB | 4.60 s, 6.07 GB |
+| `region_adjacency` | 10.84 s, 10.36 GB | 4.15 s, 7.35 GB |
+| `interpolate_cells` | 18.6 s, 9.22 GB | 19.1 s, 7.72 GB |
+
+`feature_edges`, `agglomerate` and `region_adjacency` took 56.9, 51.7 and 39.3 s and up to 11.3 GB in the [XL study](./spikes.md), and `interpolate_cells` 268 s. The facets of tetrahedra are grouped by hashing 32-bit corners (`detail/tet_facets.hpp`, `detail/slot_runs.hpp`) instead of sorting records of the whole mesh. `interpolate` needs 13.3 GB beside the system and was killed on this machine before and after, so its XL row is not recorded; at tier L it takes 0.70 s and 1.21 GB before and 0.74 s and 1.21 GB after.
+
+### OBJ, Tecplot and EnSight text in chunks (roadmap 5.38) {#ascii-readers-three}
+
+The remaining large ASCII readers, tier L, OPENMP, seconds at four threads before and after: `read_obj` 0.0078 to 0.0026 (3.0×), `read_tecplot` 0.117 to 0.054 (2.2×), `read_ensight_ascii` 0.0485 to 0.0221 (2.2×). `read_ragged_tecplot`, whose cells are lines of varying length, goes from 0.755 to 0.565 (1.3×), and the shared parser also takes `read_medit` from 0.026 to 0.018, `read_vtk_ascii` from 0.037 to 0.029 and `read_vtu_ascii` from 0.085 to 0.071. OBJ's `v` lines are parsed by chunks of lines rather than of numbers, so its peak live bytes rise by 44 KB (9.5%) at tier S.
+
+### One mesh written in slices
+
+`BlockWriter` ([streaming writer](./streaming_writer.md), roadmap 5.16) writing a lattice of 100,663,296 tetrahedra (17 million points) generated a million rows at a time and never held whole (`meshioplusplus_bench_block_writer`, 4-core container, peak resident memory of the whole process):
+
+| Format | Time | Peak memory | File |
+| --- | ---: | ---: | ---: |
+| `vtu`, raw appended | 3.00 s | 71 MB | 5.90 GB |
+| `vtkhdf` | 2.70 s | 84 MB | 5.22 GB |
+| `xdmf` with HDF5 | 2.03 s | 75 MB | 4.36 GB |
+| `exodus` | 2.54 s | 86 MB | 4.36 GB |
+| `vtu`, zlib | 36.8 s | 83 MB | |
+| `vtkhdf`, DEFLATE 4 | 19.7 s | 76 MB | |
+
+At 750,000 tetrahedra the same program with the whole-mesh writers peaks at 104 MB (`vtu`) and 144 MB (`vtkhdf`), against 54 and 51 MB in slices. The files are byte for byte those of the whole-mesh writers at 162,000 and 750,000 tetrahedra (`vtu`, `vtkhdf` and `xdmf`; [what is the same](./streaming_writer.md)).
+
+### Four writers on the HDF5 library lock {#library-lock-profile}
+
+Roadmap 5.8.2 asked whether writers should give the [library lock](#compression-outside-the-library-lock) up while they prepare their arrays. Four threads each writing one uncompressed file of the same mesh to memory, against one thread writing one (median of nine):
+
+| Mesh | `vtkhdf` one / four | `xdmf` one / four |
+| --- | ---: | ---: |
+| 8,000 hexahedra, 60 point arrays | 8.5 / 38.2 ms | 3.7 / 15.3 ms |
+| 8,000 hexahedra, 300 point arrays | 36.8 / 154 ms | 18.0 / 69.4 ms |
+| 125,000 hexahedra, 20 point arrays | 75.6 / 197 ms | 12.5 / 53.0 ms |
+| 512,000 hexahedra, 3 point arrays | 127 / 331 ms | 24.1 / 93.6 ms |
+
+The small meshes are fully serial, and it is the library that is: in the first row the calls into HDF5 are over 90% of the instructions of both writers (closing the chunked datasets 59% of `write_vtkhdf`, creating them 43% of `write_xdmf`), `vtkhdf_collect` is 3.6% and XDMF's light data under 8%. Preparing outside the lock could save that much and no more, so the item closed as a [non-goal](./roadmap_details/non_goals.md).
 
 ## Landing a performance change
 

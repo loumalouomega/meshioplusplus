@@ -425,7 +425,7 @@ Total warnings: **445** (66 matched in `tests/`, 379 in `tools/warnings_baseline
 | `src/cpp/src/operations/thickness.cpp` | `push_warning` | the target surface has no 2-D cells to reach | *(baseline)* |
 | `src/cpp/src/operations/transform.cpp` | `log::warn` | transform: orientation-reversing (negative determinant): every cell comes out | *(baseline)* |
 | `src/cpp/src/operations/units.cpp` | `push_warning` | cell_data ' | *(baseline)* |
-| `src/cpp/src/operations/units.cpp` | `push_warning` | point_data ' | `tests/cpp/test_pvtu.cpp` |
+| `src/cpp/src/operations/units.cpp` | `push_warning` | point_data ' | `tests/cpp/test_block_writer.cpp` |
 | `src/cpp/src/operations/wrap.cpp` | `push_warning` | close_gaps is smaller than two cells: gaps can stay open in places | *(baseline)* |
 | `src/cpp/src/operations/wrap.cpp` | `push_warning` | the offset is smaller than cell_size: thin parts of the wrap can be missed | *(baseline)* |
 | `src/cpp/src/operations/wrap.cpp` | `push_warning` | the surface encloses nothing at this isovalue; give an offset to wrap an open sheet | *(baseline)* |

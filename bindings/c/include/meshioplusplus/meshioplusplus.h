@@ -6714,6 +6714,108 @@ MIO_API int32_t mio_xdmf_series_finalized(const mio_xdmf_series* series);
 MIO_API void mio_xdmf_series_free(mio_xdmf_series* series);
 
 /* --------------------------------------------------------------------------
+ * Writing a mesh a slice at a time (doc/streaming_writer.md).
+ *
+ * mio_write() takes a finished mesh. A block writer takes the counts, types and
+ * dtypes first and the values afterwards, in slices of any size, so a file far
+ * larger than memory can be written. Formats: vtkhdf, vtu (raw appended data),
+ * xdmf and exodus.
+ *
+ *   mio_block_writer* w = mio_block_writer_create("big.vtkhdf", NULL, npoints, 3, MIO_FLOAT64);
+ *   mio_block_writer_add_cell_block(w, "tetra", ncells, MIO_INT64);
+ *   mio_block_writer_add_point_data(w, "T", MIO_FLOAT64, 0, NULL);
+ *   mio_block_writer_open(w);                          // the declaration is fixed, the file made
+ *   while (...) mio_block_writer_write_points(w, n, xyz);
+ *   while (...) mio_block_writer_write_cells(w, 0, n, conn);
+ *   while (...) mio_block_writer_write_point_data(w, "T", n, values);
+ *   mio_block_writer_finish(w);
+ *   mio_block_writer_free(w);                          // unfinished: removes the partial file
+ *
+ * The rows come in the file's order: points, cells block by block, point data
+ * by name in sorted order, cell data by name in sorted order and, within a name,
+ * block by block. Any other call fails, says in mio_last_error() what comes
+ * next, and changes nothing. Buffers are row-major, of the declared dtype, and
+ * read during the call only.
+ * -------------------------------------------------------------------------- */
+
+/** Opaque block writer. Destroy with mio_block_writer_free(). */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_block_writer mio_block_writer;
+
+/**
+ * Start declaring a file. Nothing is created until mio_block_writer_open().
+ * @param format    "vtkhdf", "vtu", "xdmf" or "exodus"; NULL for the extension's.
+ * @param point_dim coordinates per point, 1 to 3.
+ * @param dtype     MIO_FLOAT32 or MIO_FLOAT64.
+ * @return a handle, or NULL on a bad argument.
+ */
+MIO_API mio_block_writer* mio_block_writer_create(const char* path, const char* format,
+                                                  int64_t num_points, int64_t point_dim,
+                                                  mio_dtype dtype);
+
+/** Declare the next cell block. `cell_type` has a fixed node count; `dtype` is
+ *  that of the connectivity slices, an integer one. */
+MIO_API mio_status mio_block_writer_add_cell_block(mio_block_writer* writer, const char* cell_type,
+                                                   int64_t num_cells, mio_dtype dtype);
+
+/** Declare a point data array. `row_shape` is the shape of one row: `ndim` 0
+ *  (and NULL) for a scalar, `{3}` for a vector. */
+MIO_API mio_status mio_block_writer_add_point_data(mio_block_writer* writer, const char* name,
+                                                   mio_dtype dtype, int32_t ndim,
+                                                   const int64_t* row_shape);
+
+/** Declare a cell data array, which covers every block. */
+MIO_API mio_status mio_block_writer_add_cell_data(mio_block_writer* writer, const char* name,
+                                                  mio_dtype dtype, int32_t ndim,
+                                                  const int64_t* row_shape);
+
+/** Add a region; the arguments are mio_mesh_add_region()'s, copied. */
+MIO_API mio_status mio_block_writer_add_region(mio_block_writer* writer, const char* name,
+                                               mio_region_kind kind, int32_t dim, int64_t tag,
+                                               const int64_t* entries, int64_t count);
+
+/** Add a mesh-level array; the arguments are mio_mesh_add_field_data()'s, copied. */
+MIO_API mio_status mio_block_writer_add_field_data(mio_block_writer* writer, const char* name,
+                                                   mio_dtype dtype, int32_t ndim,
+                                                   const int64_t* shape, const void* data);
+
+/**
+ * How the values are stored. An option the format has no use for makes
+ * mio_block_writer_open() fail.
+ * @param codec       a mio_write_codec value (vtu); MIO_CODEC_DEFAULT is none.
+ * @param gzip_level  0 to 9, -1 for none, -2 for the format's default (vtkhdf, xdmf HDF).
+ * @param data_format "HDF" or "Binary" (xdmf); NULL for "HDF".
+ */
+MIO_API mio_status mio_block_writer_set_options(mio_block_writer* writer, int32_t codec,
+                                                int32_t gzip_level, const char* data_format);
+
+/** Check the declaration and create the file; the writes follow. */
+MIO_API mio_status mio_block_writer_open(mio_block_writer* writer);
+
+/** The next `num_rows` points: `(num_rows, point_dim)` values. */
+MIO_API mio_status mio_block_writer_write_points(mio_block_writer* writer, int64_t num_rows,
+                                                 const void* xyz);
+
+/** The next cells of a block: `(num_rows, nodes per cell)` 0-based point indices. */
+MIO_API mio_status mio_block_writer_write_cells(mio_block_writer* writer, int64_t block,
+                                                int64_t num_rows, const void* connectivity);
+
+/** The next rows of a declared point data array. */
+MIO_API mio_status mio_block_writer_write_point_data(mio_block_writer* writer, const char* name,
+                                                     int64_t num_rows, const void* values);
+
+/** The next rows of a declared cell data array on one block. */
+MIO_API mio_status mio_block_writer_write_cell_data(mio_block_writer* writer, const char* name,
+                                                    int64_t block, int64_t num_rows,
+                                                    const void* values);
+
+/** Complete the file. Fails, leaving the writer usable, while rows are missing. */
+MIO_API mio_status mio_block_writer_finish(mio_block_writer* writer);
+
+/** Destroy a writer; the partial file of an unfinished one is removed. Safe with NULL. */
+MIO_API void mio_block_writer_free(mio_block_writer* writer);
+
+/* --------------------------------------------------------------------------
  * Settings pipeline (v9.11.0). A settings.json document describes read ->
  * operation chain -> write (PascalCase ops/keys; see doc/pipeline.md), and
  * these run it whole -- the flat ABI carries JSON text only, no step struct.

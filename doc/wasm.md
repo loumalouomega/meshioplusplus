@@ -52,6 +52,8 @@ Measured for v17.2.0 with Emscripten 6.0.3 (`gzip -9` in parentheses; a server's
 
 **Bundlers.** The lean pair's imports are literal, so Vite, webpack and the rest emit both chunks as before. The full pair's import is computed at run time on purpose: a bundler that saw it would put the full bytes into every lean bundle (the browser viewer, a single-file Vite build, is checked in CI to carry none of them). Under Node and native browser ESM it resolves next to the package's `src/index.mjs` with no setup; a bundled app copies `dist/meshioplusplus_wasm_full*.{mjs,wasm}` into its assets and passes `{ full: true, fullGlue: url }` with a `locateFile` returning the matching `.wasm`.
 
+**The 64-bit artifact.** A fifth artifact, `meshioplusplus_wasm_64` (v24.0.0, roadmap 5.13), is the lean sequential build with 64-bit pointers: the same libraries, formats and JS API, and a heap that grows to 16 GB instead of 4 ([the heap ceiling](#the-heap-ceiling)). It loads only on request, `loadMeshioPlusPlus({}, { memory64: true })`, because it is a little slower and needs a runtime with Memory64: Node 24, Chrome 133 or Firefox 134; Safari has none yet, and there the load fails with a `MeshioPlusPlusLoadError`. It has no threaded and no full variant (`memory64` with either throws a `TypeError`). Its import is computed like the full pair's, so a bundled app copies `dist/meshioplusplus_wasm_64.{mjs,wasm}` and passes `{ memory64: true, memory64Glue: url }`. Sizes at v24.0.0, side by side: 24.7 MB (8.2 MB gzipped) against 23.2 MB (7.9 MB gzipped) for the 32-bit lean `.wasm`.
+
 ### Licence
 
 The lean pair is MIT, and its bundled libraries (zlib, HDF5, netCDF, CGNS, the vendored gidpost) are all permissively licensed; the one exception is Eigen (MPL-2.0, file-level copyleft), which the lean build compiles in for the MED transpose. The full pair also links **OpenCASCADE, licensed under the LGPL 2.1 with the OCCT exception, Netgen, licensed under the LGPL 2.1, and MMG, licensed under the LGPL 3.0**, statically, so it is not plain MIT; the package's licence expression says so (`MIT AND (LGPL-2.1-only WITH OCCT-exception-1.0) AND LGPL-2.1-only AND LGPL-3.0-or-later`). An application that ships the full artifact takes on the LGPL's obligations for OpenCASCADE, Netgen and MMG (not for meshio++), the central one being that a recipient can relink against a modified library: the artifact is rebuilt from source by `build/build-wasm-deps.sh --full` (OpenCASCADE at the pinned tag `V7_6_3`, commit `b079fb98…`, unpatched; Netgen at `v6.2.2401`, commit `2ff88645…`, and MMG at `v5.8.0`, commit `4d8232c8…`, each with its one build patch in `build/patches/`) and `build/configure-wasm.sh --full-only --build`. MMG is built without ELAS, the GPL-3.0 library its `move` needs, which would make the full pair a GPL-3.0 work. The package's `THIRD_PARTY_NOTICES.md` lists every bundled component with its version and licence; natively the PyPI wheels and the release CLI binaries link the same commit statically too, and a source build links a system OpenCASCADE when it finds one ([fit CAD](./fit_cad.md#getting-opencascade)).
@@ -483,7 +485,19 @@ The WebAssembly heap grows on demand up to 4 GB, the most a 32-bit WebAssembly m
 | 2 GB (before) | 13.2 million tetrahedra | 16.5 million (`std::bad_alloc` in `readMesh`) |
 | 4 GB | 24.6 million | 35.0 million (`std::bad_alloc`) |
 
-`node tests/wasm/memory.mjs` round-trips 20.3 million tetrahedra, which needs more than 2 GB, and fails on a 2 GB build; it takes about 15 seconds and 4 GB of memory, so it is not part of `smoke.mjs`. A runtime that cannot give 4 GB fails as before, with `std::bad_alloc`: some browsers cap a tab's memory lower, and Node needs the memory to exist. Beyond 4 GB needs a 64-bit WebAssembly build ([roadmap](./roadmap.md#performance)). A mesh in the viewer shares this heap with its file in the module's file system, so the viewer's own limit is lower than the core's.
+`node tests/wasm/memory.mjs` round-trips 20.3 million tetrahedra, which needs more than 2 GB, and fails on a 2 GB build; it takes about 15 seconds and 4 GB of memory, so it is not part of `smoke.mjs`. A runtime that cannot give 4 GB fails as before, with `std::bad_alloc`: some browsers cap a tab's memory lower, and Node needs the memory to exist. A mesh in the viewer shares this heap with its file in the module's file system, so the viewer's own limit is lower than the core's: it opens a binary `.vtk` of 23.7 million tetrahedra and fails at 27.0 million, where the 2 GB heap opened 9.1 million and failed at 13.2 million (headless Chromium, sequential artifact).
+
+**Past 4 GB: `memory64`.** The [64-bit artifact](#lean-and-full-builds) has a ceiling of 16 GB, which is what V8 and SpiderMonkey allow one 64-bit memory. `MESHIOPLUSPLUS_WASM_VARIANT=64 node tests/wasm/memory.mjs --cells-a-side 190` round-trips 41.2 million tetrahedra on Node 24 with 10 GB resident; the 32-bit artifact stops at 35.0 million. Every step of `tests/wasm/smoke.mjs` passes on it, HDF5, netCDF and CGNS included. Its price, medians of three runs of `tests/wasm/bench.mjs --cells-a-side 40` (384,000 tetrahedra, Node 24, one core):
+
+| Step | 32-bit, ms | 64-bit, ms | Slowdown |
+| --- | ---: | ---: | ---: |
+| `writeMesh`, JS object to binary `.vtk` | 58.9 | 59.8 | 1.02 |
+| `readMesh`, binary `.vtk` to JS object | 30.3 | 38.6 | 1.27 |
+| `extractSurface` | 66.5 | 84.1 | 1.26 |
+| `attachQuality` | 227.8 | 246.0 | 1.08 |
+| `smooth`, 5 sweeps | 233.7 | 246.8 | 1.06 |
+
+The likely cause is bounds checking: engines cover a 32-bit memory with guard pages and check a 64-bit one at each access. Sizes and indices cross the JS boundary as Numbers in both builds, so `index.d.ts` is the same for all artifacts.
 
 ## Known v1 limitations
 
@@ -533,6 +547,13 @@ node tests/wasm/smoke.mjs
 ./build/build-wasm-deps.sh --full                       # lean deps + OpenCASCADE, zstd, lz4, KaHIP, Netgen, MMG and CutCells (seq and mt)
 ./build/configure-wasm.sh --full --build                # all four artifacts
 MESHIOPLUSPLUS_WASM_VARIANT=full node tests/wasm/smoke.mjs
+```
+
+`--memory64` builds only the [64-bit artifact](#lean-and-full-builds), in its own tree (`build/wasm-<type>-memory64`) and against its own HDF5/netCDF/cgnslib prefix (`build/build-wasm-deps.sh --memory64`), since `-m64` is another architecture. Node 24 runs it:
+
+```sh
+./build/configure-wasm.sh --memory64 --build
+MESHIOPLUSPLUS_WASM_VARIANT=64 node tests/wasm/smoke.mjs
 ```
 
 The deps script fetches release tarballs by checksum and the OpenCASCADE tag by a shallow clone verified against its commit; netCDF and CGNS fall back to such a clone of their tags when GitHub's archive host is unreachable, as some proxies make it.

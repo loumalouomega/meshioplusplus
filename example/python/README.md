@@ -102,6 +102,7 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled
 | [`102_repair_operations.ipynb`](102_repair_operations.ipynb) | Mend a surface one defect at a time (holes, seams and T-junctions, crossing bodies, mirrored cells) and all at once with the repair ladder; wrap what is past mending. |
 | [`103_delaunay_and_dual_surfaces.ipynb`](103_delaunay_and_dual_surfaces.ipynb) | Triangulate points with inner boundaries, an angle bound and an alpha shape (`delaunay_2d`); fill a point cloud and take its alpha shape (`delaunay_3d`); compare the two isosurface methods and the two of `remesh_volume`; remesh a cylinder and a scan with `adapt_surface`. |
 | [`104_meshing_strategies.ipynb`](104_meshing_strategies.ipynb) | Mesh a ball, a bracket, two nested regions and a scan with every volume mesher that is installed, and compare the number of cells, the worst cell, the distance to the skin and the time. |
+| [`105_block_writer.ipynb`](105_block_writer.ipynb) | Stream 1.6 million tetrahedra and their fields into a VTKHDF file a layer at a time (`BlockWriter`), draw a cut through it, check the bytes against the whole-mesh writer's and compare the memory the two need. |
 
 See [`../cpp/`](../cpp/) for the same tour written directly against the **C++ core** (no Python), running on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) Jupyter kernel.
 

@@ -292,6 +292,8 @@ public:
         return out;
     }
 
+    int Dim() const { return mDim; }
+
 private:
     std::size_t bucket(std::size_t Axis, double Coordinate) const {
         if (mRes[Axis] == 1 || !(mCell[Axis] > 0.0))
@@ -315,17 +317,23 @@ private:
             const Vec3 b = detail::MathUtils::Sub(point(s.mNode[1]), d);
             const Vec3 c = detail::MathUtils::Sub(point(s.mNode[2]), d);
             const Vec3 p = detail::MathUtils::Sub(pPoint, d);
-            const double det = vec3_dot(a, vec3_cross(b, c));
+            const Vec3 bc = vec3_cross(b, c);
+            const double det = vec3_dot(a, bc);
             if (!(std::fabs(det) > 0.0))
                 return false;
-            pLambda[0] = vec3_dot(p, vec3_cross(b, c)) / det;
+            // Out at the first coordinate that is: most of a bucket's simplices
+            // do not hold the point.
+            pLambda[0] = vec3_dot(p, bc) / det;
+            if (!(pLambda[0] >= -kEps))
+                return false;
             pLambda[1] = vec3_dot(a, vec3_cross(p, c)) / det;
+            if (!(pLambda[1] >= -kEps))
+                return false;
             pLambda[2] = vec3_dot(a, vec3_cross(b, p)) / det;
+            if (!(pLambda[2] >= -kEps))
+                return false;
             pLambda[3] = 1.0 - pLambda[0] - pLambda[1] - pLambda[2];
-            for (int k = 0; k < 4; ++k)
-                if (!(pLambda[k] >= -kEps))
-                    return false;
-            return true;
+            return pLambda[3] >= -kEps;
         }
         const double* origin = point(s.mNode[0]);
         const Vec3 u = detail::MathUtils::Sub(point(s.mNode[1]), origin);
@@ -364,10 +372,8 @@ private:
 
 // The unit direction of the field at a point, moved onto the surface for a
 // triangle mesh; false where the field is gone (outside, zero or not finite).
-bool sl_direction(const SlField& rField, double Floor, double* pPoint, double* pDir) {
-    double v[3];
-    if (!rField.Sample(pPoint, v))
-        return false;
+bool sl_unit(double Floor, const double* pVector, double* pDir) {
+    const double* v = pVector;
     const double mag = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
     if (!std::isfinite(mag) || !(mag > Floor))
         return false;
@@ -375,19 +381,27 @@ bool sl_direction(const SlField& rField, double Floor, double* pPoint, double* p
         pDir[c] = v[c] / mag;
     return true;
 }
+bool sl_direction(const SlField& rField, double Floor, double* pPoint, double* pDir) {
+    double v[3];
+    return rField.Sample(pPoint, v) && sl_unit(Floor, v, pDir);
+}
 
 // One way from the seed: RK4 in arc length, stopping at the boundary, at a
 // stagnation point or when the length is used up.
 void sl_trace(const SlField& rField, double Floor, const Vec3& rSeed, double Sign, double Step,
               std::size_t MaxSteps, std::vector<Vec3>& rOut) {
     Vec3 p = rSeed;
+    // The field at p, from the step that led there. A surface's sample moves
+    // its point onto the triangle, so there it is taken again.
+    double at_p[3] = {0.0, 0.0, 0.0};
+    const bool keep = rField.Dim() == 3;
     for (std::size_t it = 0; it < MaxSteps; ++it) {
         double k1[3];
         double k2[3];
         double k3[3];
         double k4[3];
         double q[3] = {p[0], p[1], p[2]};
-        if (!sl_direction(rField, Floor, q, k1))
+        if (!(keep && it > 0 ? sl_unit(Floor, at_p, k1) : sl_direction(rField, Floor, q, k1)))
             return;
         for (std::size_t c = 0; c < 3; ++c)
             k1[c] *= Sign;
@@ -408,8 +422,7 @@ void sl_trace(const SlField& rField, double Floor, const Vec3& rSeed, double Sig
         double next[3];
         for (std::size_t c = 0; c < 3; ++c)
             next[c] = p[c] + Step / 6.0 * (k1[c] + 2.0 * k2[c] + 2.0 * k3[c] + k4[c]);
-        double unused[3];
-        if (!rField.Sample(next, unused))
+        if (!rField.Sample(next, at_p))
             return;
         p = {next[0], next[1], next[2]};
         rOut.push_back(p);

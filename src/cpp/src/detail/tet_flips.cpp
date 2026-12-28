@@ -18,6 +18,7 @@
 // System includes
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -32,9 +33,52 @@
 // Project includes (private, not installed)
 #include "../operations/smooth_odt.hpp"
 #include "fem_kernels.hpp"
+#include "vertex_cell_csr.hpp"
+#include "visit_levels.hpp"
 
 namespace meshioplusplus {
 namespace detail {
+
+void tet_flip_fill_q(const std::vector<double>& rXyz, const std::vector<TetFlipTet>& rTets,
+                     double eps_vol6, TetFlipQ& rQ) {
+    if (rQ.size() != rTets.size())
+        rQ.assign(rTets.size(), std::numeric_limits<double>::quiet_NaN());
+    parallel_for(rTets.size(), [&](std::size_t t) {
+        if (std::isnan(rQ[t]))
+            rQ[t] = tet_flip_worst_q(rXyz, rTets[t], eps_vol6);
+    });
+}
+
+void tet_flip_compact(std::vector<TetFlipTet>& rTets, const std::vector<std::uint8_t>& rAlive,
+                      const std::vector<TetFlipTet>& rNew, TetFlipQ* pQ) {
+    std::size_t w = 0;
+    for (std::size_t t = 0; t < rAlive.size(); ++t) {
+        if (!rAlive[t])
+            continue;
+        if (w != t) {
+            rTets[w] = rTets[t];
+            if (pQ != nullptr)
+                (*pQ)[w] = (*pQ)[t];
+        }
+        ++w;
+    }
+    rTets.resize(w);
+    rTets.insert(rTets.end(), rNew.begin(), rNew.end());
+    if (pQ != nullptr) {
+        pQ->resize(w);
+        pQ->resize(rTets.size(), std::numeric_limits<double>::quiet_NaN());
+    }
+}
+
+std::vector<std::uint8_t> tet_flip_bad_vertices(std::size_t N, const std::vector<TetFlipTet>& rTets,
+                                                const TetFlipQ& rQ, double SkipAbove) {
+    std::vector<std::uint8_t> bad(N, 0);
+    for (std::size_t t = 0; t < rTets.size(); ++t)
+        if (!(rQ[t] >= SkipAbove))
+            for (const std::int64_t v : rTets[t])
+                bad[static_cast<std::size_t>(v)] = 1;
+    return bad;
+}
 
 // --- 3-2 sub-pass ------------------------------------------------------------
 // Every interior edge shared by exactly three tets forming a ring is a
@@ -170,14 +214,7 @@ std::int64_t tet_flip_pass_32(std::vector<double>& rXyz, std::vector<TetFlipTet>
         ++applied;
     }
 
-    std::vector<TetFlipTet> out;
-    out.reserve(nt);
-    for (std::size_t t = 0; t < nt; ++t)
-        if (alive[t])
-            out.push_back(rTets[t]);
-    for (const TetFlipTet& t : new_tets)
-        out.push_back(t);
-    rTets.swap(out);
+    tet_flip_compact(rTets, alive, new_tets, nullptr);
     return applied;
 }
 
@@ -215,42 +252,43 @@ double tet_flip_worst_q(const std::vector<double>& rXyz, const TetFlipTet& t, do
 // The tets around each vertex (CSR, ascending tet order).
 TetFlipStar tet_flip_star(std::size_t N, const std::vector<TetFlipTet>& rTets) {
     TetFlipStar s;
-    s.mStart.assign(N + 1, 0);
-    for (const TetFlipTet& t : rTets)
-        for (std::int64_t v : t)
-            ++s.mStart[static_cast<std::size_t>(v) + 1];
-    for (std::size_t i = 0; i < N; ++i)
-        s.mStart[i + 1] += s.mStart[i];
-    s.mTets.resize(static_cast<std::size_t>(s.mStart[N]));
-    std::vector<std::int64_t> fill(s.mStart.begin(), s.mStart.end() - 1);
-    for (std::size_t t = 0; t < rTets.size(); ++t)
-        for (std::int64_t v : rTets[t])
-            s.mTets[static_cast<std::size_t>(fill[static_cast<std::size_t>(v)]++)] =
-                static_cast<std::int64_t>(t);
+    vertex_cell_csr(rTets, N, s.mStart, s.mTets);
     return s;
 }
 
-double tet_flip_star_min(const std::vector<double>& rXyz, const std::vector<TetFlipTet>& rTets,
-                         const TetFlipStar& rStar, std::size_t V, double eps_vol6) {
-    double m = 180.0;
-    for (std::int64_t k = rStar.mStart[V]; k < rStar.mStart[V + 1]; ++k)
-        m = std::min(
-            m, tet_flip_worst_q(
-                   rXyz, rTets[static_cast<std::size_t>(rStar.mTets[static_cast<std::size_t>(k)])],
-                   eps_vol6));
-    return m;
+/// Below it a level of a wavefront over the vertices runs serially.
+constexpr std::size_t kTetFlipLevelGrain = 16;
+
+// The levels of vertex visits that read and write only the vertex's star.
+template <class VisitsT, class VertexOfT>
+VisitLevels tet_flip_levels(std::size_t N, const VisitsT& rVisits, VertexOfT VertexOf,
+                            const std::vector<TetFlipTet>& rTets, const TetFlipStar& rStar) {
+    return visit_levels(N, rVisits, VertexOf, [&](std::size_t V, auto Conflict) {
+        for (std::int64_t k = rStar.mStart[V]; k < rStar.mStart[V + 1]; ++k)
+            for (const std::int64_t w :
+                 rTets[static_cast<std::size_t>(rStar.mTets[static_cast<std::size_t>(k)])])
+                Conflict(w);
+    });
 }
 
 // One ODT pass, then the guard: a vertex whose star's least angle fell below
 // what it was before the pass goes back, in ascending order, until no moved
 // vertex's star is worse than before. Every tet that changed has a moved
 // vertex, so no tet ends below the least angle the pass started from.
+//
+// A tet's quality changes only when one of its vertices goes back, so each is
+// computed ahead of the walk, in `parallel_for`. The walk runs level by level
+// (`tet_flip_levels`): the step back of a vertex drops the qualities of its
+// star, which are computed again when a vertex asks for them. Most steps back
+// are decided before that, by a tet whose quality is known, and a tet with
+// every vertex back has the quality it had before the pass.
 std::int64_t tet_flip_guarded_odt(std::vector<double>& rXyz, const std::vector<TetFlipTet>& rTets,
                                   const std::vector<std::uint8_t>& rPinned,
-                                  const SmoothOptions& rOdt, double eps_vol6) {
+                                  const SmoothOptions& rOdt, double eps_vol6, TetFlipQ* pQ) {
     const std::size_t n = rXyz.size() / 3;
     const std::vector<double> before = rXyz;
-    detail::smooth_odt_pass(rXyz, rTets, rPinned, rOdt);
+    const TetFlipStar star = tet_flip_star(n, rTets);
+    detail::smooth_odt_pass(rXyz, rTets, rPinned, rOdt, star.mStart, star.mTets);
     std::vector<std::uint8_t> moved(n, 0);
     std::vector<std::int64_t> work;
     for (std::size_t i = 0; i < n; ++i)
@@ -261,52 +299,94 @@ std::int64_t tet_flip_guarded_odt(std::vector<double>& rXyz, const std::vector<T
         }
     if (work.empty())
         return 0;
-    const TetFlipStar star = tet_flip_star(n, rTets);
     const std::size_t nt = rTets.size();
-    std::vector<double> before_q(nt, std::numeric_limits<double>::quiet_NaN());
-    std::vector<std::size_t> touched_tets;
-    touched_tets.reserve(work.size() * 6);
-    for (const std::int64_t v64 : work) {
-        const auto v = static_cast<std::size_t>(v64);
-        for (std::int64_t k = star.mStart[v]; k < star.mStart[v + 1]; ++k)
-            touched_tets.push_back(
-                static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(k)]));
-    }
-    std::sort(touched_tets.begin(), touched_tets.end());
-    touched_tets.erase(std::unique(touched_tets.begin(), touched_tets.end()), touched_tets.end());
-    parallel_for(touched_tets.size(), [&](std::size_t i) {
-        const std::size_t t = touched_tets[i];
-        before_q[t] = tet_flip_worst_q(before, rTets[t], eps_vol6);
+    TetFlipQ own_q;
+    TetFlipQ& q = pQ != nullptr ? *pQ : own_q;
+    if (q.size() != nt)
+        q.assign(nt, std::numeric_limits<double>::quiet_NaN());
+    const auto touched = [&](std::size_t t) {
+        return moved[static_cast<std::size_t>(rTets[t][0])] ||
+               moved[static_cast<std::size_t>(rTets[t][1])] ||
+               moved[static_cast<std::size_t>(rTets[t][2])] ||
+               moved[static_cast<std::size_t>(rTets[t][3])];
+    };
+    parallel_for(nt, [&](std::size_t t) {
+        if (std::isnan(q[t]) && touched(t))
+            q[t] = tet_flip_worst_q(before, rTets[t], eps_vol6);
     });
     std::vector<double> floor(n, 0.0);
     parallel_for(work.size(), [&](std::size_t k) {
         const auto v = static_cast<std::size_t>(work[k]);
         double m = 180.0;
-        for (std::int64_t j = star.mStart[v]; j < star.mStart[v + 1]; ++j)
-            m = std::min(
-                m, before_q[static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(j)])]);
+        for (std::int64_t i = star.mStart[v]; i < star.mStart[v + 1]; ++i)
+            m = std::min(m, q[static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(i)])]);
         floor[v] = m;
     });
-    while (!work.empty()) {
-        std::vector<std::int64_t> next;
-        for (const std::int64_t v64 : work) {
-            const auto v = static_cast<std::size_t>(v64);
-            if (!moved[v] || tet_flip_star_min(rXyz, rTets, star, v, eps_vol6) >= floor[v])
+    const TetFlipQ q_before = q;
+    parallel_for(nt, [&](std::size_t t) {
+        if (touched(t))
+            q[t] = tet_flip_worst_q(rXyz, rTets[t], eps_vol6);
+    });
+    // Whether a tet of `v`'s star is below the floor of `v`: first among the
+    // qualities that are known.
+    const auto worse = [&](std::size_t v) {
+        bool dropped = false;
+        for (std::int64_t k = star.mStart[v]; k < star.mStart[v + 1]; ++k) {
+            const auto t = static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(k)]);
+            if (q[t] < floor[v])
+                return true;
+            dropped = dropped || std::isnan(q[t]);
+        }
+        for (std::int64_t k = star.mStart[v]; dropped && k < star.mStart[v + 1]; ++k) {
+            const auto t = static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(k)]);
+            if (!std::isnan(q[t]))
                 continue;
-            for (int d = 0; d < 3; ++d)
-                rXyz[3 * v + static_cast<std::size_t>(d)] =
-                    before[3 * v + static_cast<std::size_t>(d)];
-            moved[v] = 0;
+            q[t] = tet_flip_worst_q(rXyz, rTets[t], eps_vol6);
+            if (q[t] < floor[v])
+                return true;
+        }
+        return false;
+    };
+    const VisitLevels levels =
+        tet_flip_levels(n, work, [](std::int64_t v) { return v; }, rTets, star);
+    std::vector<std::uint8_t> asked(moved);
+    std::vector<std::uint8_t> back(work.size());
+    for (bool again = true; again;) {
+        std::fill(back.begin(), back.end(), 0);
+        levels.ForEach(
+            [&](std::size_t i, std::size_t v) {
+                if (!asked[v] || !moved[v] || !worse(v))
+                    return;
+                back[i] = 1;
+                for (std::size_t d = 0; d < 3; ++d)
+                    rXyz[3 * v + d] = before[3 * v + d];
+                moved[v] = 0;
+                for (std::int64_t k = star.mStart[v]; k < star.mStart[v + 1]; ++k) {
+                    const auto t =
+                        static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(k)]);
+                    q[t] = touched(t) ? std::numeric_limits<double>::quiet_NaN() : q_before[t];
+                }
+            },
+            kTetFlipLevelGrain);
+        // The next round asks the vertices around the ones that went back.
+        std::fill(asked.begin(), asked.end(), 0);
+        again = false;
+        for (std::size_t i = 0; i < back.size(); ++i) {
+            if (!back[i])
+                continue;
+            const std::size_t v = levels.mItems[i];
             for (std::int64_t k = star.mStart[v]; k < star.mStart[v + 1]; ++k)
                 for (const std::int64_t w :
-                     rTets[static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(k)])])
-                    if (moved[static_cast<std::size_t>(w)])
-                        next.push_back(w);
+                     rTets[static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(k)])]) {
+                    asked[static_cast<std::size_t>(w)] = 1;
+                    again = true;
+                }
         }
-        std::sort(next.begin(), next.end());
-        next.erase(std::unique(next.begin(), next.end()), next.end());
-        work.swap(next);
     }
+    parallel_for(nt, [&](std::size_t t) {
+        if (std::isnan(q[t]) && touched(t))
+            q[t] = tet_flip_worst_q(rXyz, rTets[t], eps_vol6);
+    });
     std::int64_t count = 0;
     for (std::size_t i = 0; i < n; ++i)
         count += moved[i];
@@ -486,7 +566,7 @@ bool tet_flip_edge_removal_eval(const std::vector<double>& rXyz,
 // tets are alive, so the sweep commits exactly what the serial one did.
 std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<TetFlipTet>& rTets,
                                         double min_improve, double eps_vol6, int max_ring,
-                                        double SkipAbove, std::int64_t& rNum32) {
+                                        double SkipAbove, std::int64_t& rNum32, TetFlipQ* pQ) {
     const std::size_t nt = rTets.size();
     std::vector<std::uint8_t> alive(nt, 1);
     const auto& kEdges = kTetEdgesLexicographic;
@@ -497,24 +577,30 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
         std::array<std::uint32_t, 2> mKey;
         std::uint32_t mTet;
     };
-    std::vector<EdgeRec> recs;
-    recs.reserve(nt * 6);
-    for (std::size_t t = 0; t < nt; ++t)
-        for (auto& ev : kEdges) {
-            const auto key = tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
-                                               rTets[t][static_cast<std::size_t>(ev[1])]);
-            recs.push_back(
-                {{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1])},
-                 static_cast<std::uint32_t>(t)});
-        }
+    // Worst-cell quality of every original tet, once: an edge pass otherwise
+    // recomputes it for each of the tet's six edges.
+    TetFlipQ own_q;
+    TetFlipQ& tet_q = pQ != nullptr ? *pQ : own_q;
+    tet_flip_fill_q(rXyz, rTets, eps_vol6, tet_q);
+    // Only an edge with a tet below `SkipAbove` can win.
+    const std::vector<std::uint8_t> bad =
+        tet_flip_bad_vertices(rXyz.size() / 3, rTets, tet_q, SkipAbove);
+    std::vector<EdgeRec> recs = gather_ordered<EdgeRec>(
+        nt, kTetFlipGatherBlock, [&](std::size_t t, std::vector<EdgeRec>& rItems) {
+            for (auto& ev : kEdges) {
+                const auto key = tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
+                                                   rTets[t][static_cast<std::size_t>(ev[1])]);
+                if (!bad[static_cast<std::size_t>(key[0])] ||
+                    !bad[static_cast<std::size_t>(key[1])])
+                    continue;
+                rItems.push_back(
+                    {{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1])},
+                     static_cast<std::uint32_t>(t)});
+            }
+        });
     parallel_sort(recs.begin(), recs.end(), [](const EdgeRec& a, const EdgeRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
     });
-
-    // Worst-cell quality of every original tet, once: an edge pass otherwise
-    // recomputes it for each of the tet's six edges.
-    std::vector<double> tet_q(nt);
-    parallel_for(nt, [&](std::size_t t) { tet_q[t] = tet_flip_worst_q(rXyz, rTets[t], eps_vol6); });
 
     // The edges (runs of equal keys), then each one's verdict.
     std::vector<std::size_t> run_start;
@@ -564,13 +650,7 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
             ++rNum32;
     }
 
-    std::vector<TetFlipTet> out;
-    out.reserve(nt + new_tets.size());
-    for (std::size_t t = 0; t < nt; ++t)
-        if (alive[t])
-            out.push_back(rTets[t]);
-    out.insert(out.end(), new_tets.begin(), new_tets.end());
-    rTets.swap(out);
+    tet_flip_compact(rTets, alive, new_tets, pQ);
     return applied;
 }
 
@@ -583,76 +663,127 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
 // the 2-3 flip, which its own pass handles.
 std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<TetFlipTet>& rTets,
                                       double min_improve, double eps_vol6, int max_ring,
-                                      double SkipAbove) {
+                                      double SkipAbove, TetFlipQ* pQ) {
     const std::size_t nt = rTets.size();
+    if (static_cast<std::uint64_t>(rXyz.size() / 3) >= (std::uint64_t{1} << 32) ||
+        static_cast<std::uint64_t>(nt) * 4 >= (std::uint64_t{1} << 32))
+        throw std::invalid_argument("tet_flip_pass_multi_face: at most 2^32 points and 2^30 tets");
     std::vector<std::uint8_t> alive(nt, 1);
-    struct FaceRec {
-        std::array<std::int64_t, 3> mKey;
-        std::size_t mTet;
-        std::int64_t mApex;
+    // Worst-cell quality of every original tet, once (each is met by up to
+    // four faces here, and again by the disc's old-quality minimum).
+    TetFlipQ own_q;
+    TetFlipQ& tet_q = pQ != nullptr ? *pQ : own_q;
+    tet_flip_fill_q(rXyz, rTets, eps_vol6, tet_q);
+
+    // Slot 4 t + lf is the face of tet t opposite its corner lf. `link` holds
+    // the slot of the same face in the other tet, or the slot itself for a
+    // boundary or non-manifold face; `cands` the interior faces, in ascending
+    // key order, that hold a tet below `SkipAbove`, as the slots of their two
+    // tets in ascending tet order.
+    std::vector<std::uint32_t> link(nt * 4);
+    parallel_for(link.size(), [&](std::size_t s) { link[s] = static_cast<std::uint32_t>(s); });
+    struct Cand {
+        std::uint32_t mA;
+        std::uint32_t mB;
     };
-    std::vector<FaceRec> recs(nt * 4);
-    parallel_for(nt, [&](std::size_t t) {
-        for (int lf = 0; lf < 4; ++lf) {
-            const auto fo = tet_flip_face_ordered(rTets[t], lf);
-            recs[t * 4 + static_cast<std::size_t>(lf)] = {tet_flip_face_key(fo[0], fo[1], fo[2]), t,
-                                                          rTets[t][static_cast<std::size_t>(lf)]};
-        }
-    });
-    parallel_sort(recs.begin(), recs.end(), [](const FaceRec& a, const FaceRec& b) {
-        return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
-    });
-    std::vector<std::array<std::int64_t, 2>> edges;
-    edges.reserve(nt * 6);
-    for (const TetFlipTet& t : rTets)
-        for (int i = 0; i < 4; ++i)
-            for (int j = i + 1; j < 4; ++j)
-                edges.push_back(tet_flip_edge_key(t[static_cast<std::size_t>(i)],
-                                                  t[static_cast<std::size_t>(j)]));
-    parallel_sort(edges.begin(), edges.end());
-    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
-    const auto has_edge = [&](std::int64_t a, std::int64_t b) {
-        return std::binary_search(edges.begin(), edges.end(), tet_flip_edge_key(a, b));
-    };
-    // Each tet's four neighbours, as the record on the other side of the face
-    // opposite each corner; `nt * 4` for a boundary or non-manifold face.
-    std::vector<std::size_t> link(nt * 4, nt * 4);
-    const auto slot_of = [&](const FaceRec& rR) {
-        std::size_t lf = 0;
-        while (lf < 3 && rTets[rR.mTet][lf] != rR.mApex)
-            ++lf;
-        return rR.mTet * 4 + lf;
-    };
-    parallel_for(recs.size(), [&](std::size_t r) {
-        const auto same = [&](std::size_t q) {
-            return q < recs.size() && recs[q].mKey == recs[r].mKey;
+    std::vector<Cand> cands;
+    const auto apex = [&](std::size_t Slot) { return rTets[Slot / 4][Slot % 4]; };
+    {
+        struct FaceRec {
+            std::array<std::uint32_t, 3> mKey;
+            std::uint32_t mSlot;
         };
-        const bool first = r == 0 || !same(r - 1);
-        if (first ? same(r + 1) && !same(r + 2) : (r < 2 || !same(r - 2)) && !same(r + 1))
-            link[slot_of(recs[r])] = first ? r + 1 : r - 1;
-    });
+        std::vector<FaceRec> recs(nt * 4);
+        parallel_for(nt, [&](std::size_t t) {
+            for (int lf = 0; lf < 4; ++lf) {
+                const auto fo = tet_flip_face_ordered(rTets[t], lf);
+                const auto key = tet_flip_face_key(fo[0], fo[1], fo[2]);
+                const std::size_t slot = t * 4 + static_cast<std::size_t>(lf);
+                recs[slot] = {
+                    {static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1]),
+                     static_cast<std::uint32_t>(key[2])},
+                    static_cast<std::uint32_t>(slot)};
+            }
+        });
+        parallel_sort(recs.begin(), recs.end(), [](const FaceRec& a, const FaceRec& b) {
+            return a.mKey != b.mKey ? a.mKey < b.mKey : a.mSlot < b.mSlot;
+        });
+        for (std::size_t i = 0; i < recs.size();) {
+            std::size_t j = i + 1;
+            while (j < recs.size() && recs[j].mKey == recs[i].mKey)
+                ++j;
+            const std::uint32_t sa = recs[i].mSlot;
+            const std::uint32_t sb = recs[j - 1].mSlot;
+            if (j - i == 2) {
+                link[sa] = sb;
+                link[sb] = sa;
+                if (apex(sa) != apex(sb) && !(std::min(tet_q[sa / 4], tet_q[sb / 4]) >= SkipAbove))
+                    cands.push_back({sa, sb});
+            }
+            i = j;
+        }
+    }
+    // A candidate whose two apexes an edge joins already is none: the edges of
+    // the tets are looked up in the sorted apex pairs of the candidates, which
+    // are few, rather than the other way round.
+    if (!cands.empty()) {
+        const auto pair_of = [&](const Cand& rC) {
+            const auto key = tet_flip_edge_key(apex(rC.mA), apex(rC.mB));
+            return std::array<std::uint32_t, 2>{static_cast<std::uint32_t>(key[0]),
+                                                static_cast<std::uint32_t>(key[1])};
+        };
+        std::vector<std::array<std::uint32_t, 2>> pairs(cands.size());
+        parallel_for(cands.size(), [&](std::size_t c) { pairs[c] = pair_of(cands[c]); });
+        parallel_sort(pairs.begin(), pairs.end());
+        pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
+        // The pairs of each lower vertex.
+        const std::size_t n = rXyz.size() / 3;
+        std::vector<std::uint32_t> first(n + 1, 0);
+        for (const auto& p : pairs)
+            ++first[p[0] + std::size_t{1}];
+        for (std::size_t v = 0; v < n; ++v)
+            first[v + 1] += first[v];
+        // Atomics as in octree_mesh.cpp: several tets may hold one pair.
+        std::vector<std::atomic<std::uint8_t>> joined(pairs.size());
+        parallel_for(nt, [&](std::size_t ti) {
+            const TetFlipTet& t = rTets[ti];
+            for (std::size_t i = 0; i < 4; ++i) {
+                const auto v = static_cast<std::size_t>(t[i]);
+                for (std::uint32_t p = first[v]; p < first[v + 1]; ++p)
+                    for (const std::int64_t w : t)
+                        if (w == static_cast<std::int64_t>(pairs[p][1]))
+                            joined[p].store(1, std::memory_order_relaxed);
+            }
+        });
+        std::vector<std::uint8_t> open(cands.size());
+        parallel_for(cands.size(), [&](std::size_t c) {
+            const auto it = std::lower_bound(pairs.begin(), pairs.end(), pair_of(cands[c]));
+            open[c] = joined[static_cast<std::size_t>(it - pairs.begin())].load(
+                          std::memory_order_relaxed) == 0;
+        });
+        std::size_t kept = 0;
+        for (std::size_t c = 0; c < cands.size(); ++c)
+            if (open[c])
+                cands[kept++] = cands[c];
+        cands.resize(kept);
+    }
     // The apex across the face (x, y, apex) from the tet `from`, or -1.
-    const auto across = [&](std::int64_t x, std::int64_t y, std::int64_t apex,
+    const auto across = [&](std::int64_t x, std::int64_t y, std::int64_t a,
                             std::size_t from) -> std::pair<std::int64_t, std::size_t> {
         const TetFlipTet& t = rTets[from];
         std::size_t lf = 0;
-        while (lf < 3 && (t[lf] == x || t[lf] == y || t[lf] == apex))
+        while (lf < 3 && (t[lf] == x || t[lf] == y || t[lf] == a))
             ++lf;
-        const std::size_t r = link[from * 4 + lf];
-        if (r == nt * 4 || recs[r].mTet == from)
+        const std::size_t other = link[from * 4 + lf];
+        if (other / 4 == from)
             return {-1, 0};
-        return {recs[r].mApex, recs[r].mTet};
+        return {apex(other), other / 4};
     };
 
     struct SFace {
         std::array<std::int64_t, 3> mV;
         std::size_t mTa, mTb;
     };
-    // Worst-cell quality of every original tet, once (each is met by up to
-    // four faces here, and again by the disc's old-quality minimum).
-    std::vector<double> tet_q(nt);
-    parallel_for(nt, [&](std::size_t t) { tet_q[t] = tet_flip_worst_q(rXyz, rTets[t], eps_vol6); });
-
     struct MultiScratch {
         std::vector<SFace> mDisc;
         std::vector<std::array<std::int64_t, 3>> mSeen;
@@ -661,22 +792,21 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         std::vector<std::int64_t> mRing;
         std::vector<std::uint8_t> mUsed;
         std::vector<TetFlipTet> mMade;
-        std::vector<std::size_t> mConsulted;
     };
 
-    const auto eval_cand = [&](std::size_t r, const std::vector<std::uint8_t>* pAlive,
-                               MultiScratch& rS) -> bool {
-        const std::size_t ta = recs[r].mTet, tb = recs[r + 1].mTet;
-        const std::int64_t a = recs[r].mApex, b = recs[r + 1].mApex;
+    // Judges a candidate among the tets of `pAlive`, or, when it is null, as if
+    // every tet were alive, appending the tets whose life the verdict depends on
+    // to `pConsulted` (its own two apart).
+    const auto eval_cand = [&](const Cand& rC, const std::vector<std::uint8_t>* pAlive,
+                               MultiScratch& rS, std::vector<std::uint32_t>* pConsulted) -> bool {
+        const std::size_t ta = rC.mA / 4, tb = rC.mB / 4;
+        const std::int64_t a = apex(rC.mA), b = apex(rC.mB);
+        const auto fo = tet_flip_face_ordered(rTets[ta], static_cast<int>(rC.mA % 4));
+        const auto seed = tet_flip_face_key(fo[0], fo[1], fo[2]);
         rS.mDisc.clear();
-        rS.mDisc.push_back({recs[r].mKey, ta, tb});
+        rS.mDisc.push_back({seed, ta, tb});
         rS.mSeen.clear();
-        rS.mSeen.push_back(recs[r].mKey);
-        if (pAlive == nullptr) {
-            rS.mConsulted.clear();
-            rS.mConsulted.push_back(ta);
-            rS.mConsulted.push_back(tb);
-        }
+        rS.mSeen.push_back(seed);
         bool too_big = false;
         for (std::size_t q = 0; q < rS.mDisc.size() && !too_big; ++q) {
             const SFace f = rS.mDisc[q];
@@ -688,8 +818,8 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
                 if (wa < 0 || wa != wb || wa == a || wa == b)
                     continue;
                 if (pAlive == nullptr) {
-                    rS.mConsulted.push_back(na);
-                    rS.mConsulted.push_back(nb);
+                    pConsulted->push_back(static_cast<std::uint32_t>(na));
+                    pConsulted->push_back(static_cast<std::uint32_t>(nb));
                 } else if (!(*pAlive)[na] || !(*pAlive)[nb]) {
                     continue;
                 }
@@ -783,123 +913,63 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
 
     std::vector<TetFlipTet> new_tets;
     std::int64_t applied = 0;
-#ifndef MESHIOPLUSPLUS_PARALLEL_SEQ
-    // Collect candidates past the alive-independent filters.
-    std::vector<std::size_t> cands;
-    for (std::size_t r = 0; r + 1 < recs.size(); ++r) {
-        if (recs[r].mKey != recs[r + 1].mKey || (r > 0 && recs[r - 1].mKey == recs[r].mKey))
-            continue;  // the first record of an interior face only
-        if (r + 2 < recs.size() && recs[r + 2].mKey == recs[r].mKey)
-            continue;
-        const std::size_t ta = recs[r].mTet, tb = recs[r + 1].mTet;
-        const std::int64_t a = recs[r].mApex, b = recs[r + 1].mApex;
-        if (a == b || std::min(tet_q[ta], tet_q[tb]) >= SkipAbove || has_edge(a, b))
-            continue;
-        cands.push_back(r);
+    // On a threaded backend the candidates are judged first, all at once, as if
+    // every tet were alive (roadmap 5.35.2); such a verdict stands as long as
+    // every tet it consulted still is, which the serial sweep below checks. The
+    // consulted tets go to one list per block of candidates.
+    constexpr std::size_t block_size = 64;
+    struct SpecBlock {
+        std::vector<std::uint32_t> mConsulted;
+        std::array<std::uint32_t, block_size + 1> mStart{};
+        std::array<std::uint8_t, block_size> mWins{};
+    };
+    std::vector<SpecBlock> blocks;
+    if constexpr (!kTetFlipSerialBackend) {
+        if (cands.size() >= block_size)
+            blocks.resize((cands.size() + block_size - 1) / block_size);
+        parallel_for(
+            blocks.size(),
+            [&](std::size_t b) {
+                static thread_local MultiScratch scratch;
+                SpecBlock& r_block = blocks[b];
+                const std::size_t first = b * block_size;
+                const std::size_t count = std::min(block_size, cands.size() - first);
+                for (std::size_t i = 0; i < count; ++i) {
+                    r_block.mWins[i] = static_cast<std::uint8_t>(
+                        eval_cand(cands[first + i], nullptr, scratch, &r_block.mConsulted));
+                    r_block.mStart[i + 1] = static_cast<std::uint32_t>(r_block.mConsulted.size());
+                }
+            },
+            1);
     }
-    if (cands.size() >= 64) {
-        // Speculatively evaluate all candidates in parallel, recording consulted tets.
-        struct SpecVerdict {
-            bool mAccepted = false;
-            std::vector<std::size_t> mConsulted;
-            std::vector<std::size_t> mKillTets;
-            std::vector<TetFlipTet> mMade;
-        };
-        std::vector<SpecVerdict> verdicts(cands.size());
-        parallel_for(cands.size(), [&](std::size_t ci) {
-            thread_local MultiScratch s;
-            SpecVerdict& v = verdicts[ci];
-            v.mAccepted = eval_cand(cands[ci], nullptr, s);
-            v.mConsulted = s.mConsulted;
-            if (v.mAccepted) {
-                v.mKillTets.reserve(s.mDisc.size() * 2);
-                for (const SFace& f : s.mDisc) {
-                    v.mKillTets.push_back(f.mTa);
-                    v.mKillTets.push_back(f.mTb);
-                }
-                v.mMade = s.mMade;
-            }
-        });
-
-        MultiScratch serial_scratch;
-        for (std::size_t ci = 0; ci < cands.size(); ++ci) {
-            const std::size_t r = cands[ci];
-            if (!alive[recs[r].mTet] || !alive[recs[r + 1].mTet])
-                continue;
-            const SpecVerdict& v = verdicts[ci];
-            bool all_alive = true;
-            for (std::size_t t : v.mConsulted) {
-                if (!alive[t]) {
-                    all_alive = false;
-                    break;
-                }
-            }
-            if (all_alive) {
-                if (!v.mAccepted)
+    MultiScratch scratch;
+    for (std::size_t c = 0; c < cands.size(); ++c) {
+        const Cand& r_cand = cands[c];
+        if (!alive[r_cand.mA / 4] || !alive[r_cand.mB / 4])
+            continue;
+        if (!blocks.empty()) {
+            const SpecBlock& r_block = blocks[c / block_size];
+            const std::size_t i = c % block_size;
+            if (!r_block.mWins[i]) {
+                bool stands = true;
+                for (std::uint32_t k = r_block.mStart[i]; k < r_block.mStart[i + 1] && stands; ++k)
+                    stands = alive[r_block.mConsulted[k]] != 0;
+                if (stands)
                     continue;
-                for (std::size_t t : v.mKillTets)
-                    alive[t] = 0;
-                new_tets.insert(new_tets.end(), v.mMade.begin(), v.mMade.end());
-                ++applied;
-            } else if (eval_cand(r, &alive, serial_scratch)) {
-                for (const SFace& f : serial_scratch.mDisc) {
-                    alive[f.mTa] = 0;
-                    alive[f.mTb] = 0;
-                }
-                new_tets.insert(new_tets.end(), serial_scratch.mMade.begin(),
-                                serial_scratch.mMade.end());
-                ++applied;
             }
         }
-    } else {
-        MultiScratch serial_scratch;
-        for (std::size_t ci = 0; ci < cands.size(); ++ci) {
-            const std::size_t r = cands[ci];
-            if (!alive[recs[r].mTet] || !alive[recs[r + 1].mTet])
-                continue;
-            if (eval_cand(r, &alive, serial_scratch)) {
-                for (const SFace& f : serial_scratch.mDisc) {
-                    alive[f.mTa] = 0;
-                    alive[f.mTb] = 0;
-                }
-                new_tets.insert(new_tets.end(), serial_scratch.mMade.begin(),
-                                serial_scratch.mMade.end());
-                ++applied;
-            }
+        // A winner is judged again for its tets; it is rare.
+        if (!eval_cand(r_cand, &alive, scratch, nullptr))
+            continue;
+        for (const SFace& f : scratch.mDisc) {
+            alive[f.mTa] = 0;
+            alive[f.mTb] = 0;
         }
+        new_tets.insert(new_tets.end(), scratch.mMade.begin(), scratch.mMade.end());
+        ++applied;
     }
-#else
-    MultiScratch serial_scratch;
-    for (std::size_t r = 0; r + 1 < recs.size(); ++r) {
-        if (recs[r].mKey != recs[r + 1].mKey || (r > 0 && recs[r - 1].mKey == recs[r].mKey))
-            continue;  // the first record of an interior face only
-        if (r + 2 < recs.size() && recs[r + 2].mKey == recs[r].mKey)
-            continue;
-        const std::size_t ta = recs[r].mTet, tb = recs[r + 1].mTet;
-        if (!alive[ta] || !alive[tb])
-            continue;
-        const std::int64_t a = recs[r].mApex, b = recs[r + 1].mApex;
-        if (a == b || std::min(tet_q[ta], tet_q[tb]) >= SkipAbove || has_edge(a, b))
-            continue;
-        if (eval_cand(r, &alive, serial_scratch)) {
-            for (const SFace& f : serial_scratch.mDisc) {
-                alive[f.mTa] = 0;
-                alive[f.mTb] = 0;
-            }
-            new_tets.insert(new_tets.end(), serial_scratch.mMade.begin(),
-                            serial_scratch.mMade.end());
-            ++applied;
-        }
-    }
-#endif
 
-    std::vector<TetFlipTet> out;
-    out.reserve(nt + new_tets.size());
-    for (std::size_t t = 0; t < nt; ++t)
-        if (alive[t])
-            out.push_back(rTets[t]);
-    out.insert(out.end(), new_tets.begin(), new_tets.end());
-    rTets.swap(out);
+    tet_flip_compact(rTets, alive, new_tets, pQ);
     return applied;
 }
 
@@ -1162,12 +1232,12 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
 // backend and at every thread count.
 std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<TetFlipTet>& rTets,
                                    const std::vector<std::uint8_t>& rFixed, double eps_vol6,
-                                   double Threshold) {
+                                   double Threshold, TetFlipQ* pQ) {
     const std::size_t n = rXyz.size() / 3;
+    TetFlipQ own_q;
+    TetFlipQ& q = pQ != nullptr ? *pQ : own_q;
+    tet_flip_fill_q(rXyz, rTets, eps_vol6, q);
     const TetFlipStar star = tet_flip_star(n, rTets);
-    std::vector<double> q(rTets.size());
-    parallel_for(rTets.size(),
-                 [&](std::size_t t) { q[t] = tet_flip_worst_q(rXyz, rTets[t], eps_vol6); });
     std::vector<std::pair<double, std::int64_t>> order;
     for (std::size_t v = 0; v < n; ++v) {
         if (rFixed[v] || star.mStart[v] == star.mStart[v + 1])
@@ -1182,50 +1252,27 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
     if (order.empty())
         return 0;
 
-    // The wavefront: each visited vertex's level, then the vertices of each
-    // level in visit order (a CSR).
-    std::vector<std::int32_t> level(n, -1);
-    std::int32_t num_levels = 0;
-    for (const auto& [m0, v64] : order) {
-        (void)m0;
-        const auto v = static_cast<std::size_t>(v64);
-        std::int32_t lv = 0;
-        for (std::int64_t k = star.mStart[v]; k < star.mStart[v + 1]; ++k)
-            for (const std::int64_t w :
-                 rTets[static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(k)])])
-                lv = std::max(lv, level[static_cast<std::size_t>(w)] + 1);
-        level[v] = lv;
-        num_levels = std::max(num_levels, lv + 1);
-    }
-    std::vector<std::size_t> level_start(static_cast<std::size_t>(num_levels) + 1, 0);
-    for (const auto& entry : order)
-        ++level_start[static_cast<std::size_t>(level[static_cast<std::size_t>(entry.second)]) + 1];
-    for (std::size_t l = 0; l < static_cast<std::size_t>(num_levels); ++l)
-        level_start[l + 1] += level_start[l];
-    std::vector<std::size_t> level_vertices(order.size());
-    {
-        std::vector<std::size_t> fill(level_start.begin(), level_start.end() - 1);
-        for (const auto& entry : order) {
-            const auto v = static_cast<std::size_t>(entry.second);
-            level_vertices[fill[static_cast<std::size_t>(level[v])]++] = v;
-        }
-    }
-
+    const VisitLevels levels = tet_flip_levels(
+        n, order, [](const std::pair<double, std::int64_t>& rEntry) { return rEntry.second; },
+        rTets, star);
     std::vector<std::uint8_t> moved(order.size(), 0);
-    for (std::size_t l = 0; l < static_cast<std::size_t>(num_levels); ++l) {
-        const std::size_t first = level_start[l];
-        parallel_for(
-            level_start[l + 1] - first,
-            [&](std::size_t i) {
-                static thread_local TetFlipSmoothScratch scratch;
-                moved[first + i] = tet_flip_smooth_vertex(
-                    rXyz, rTets, star, level_vertices[first + i], eps_vol6, scratch);
-            },
-            1);
-    }
+    levels.ForEach(
+        [&](std::size_t i, std::size_t v) {
+            static thread_local TetFlipSmoothScratch scratch;
+            moved[i] = tet_flip_smooth_vertex(rXyz, rTets, star, v, eps_vol6, scratch);
+        },
+        1);
     std::int64_t improved = 0;
-    for (const std::uint8_t m : moved)
-        improved += m;
+    for (std::size_t i = 0; i < moved.size(); ++i) {
+        if (!moved[i])
+            continue;
+        ++improved;
+        if (pQ != nullptr)
+            for (std::int64_t k = star.mStart[levels.mItems[i]];
+                 k < star.mStart[levels.mItems[i] + 1]; ++k)
+                q[static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(k)])] =
+                    std::numeric_limits<double>::quiet_NaN();
+    }
     return improved;
 }
 

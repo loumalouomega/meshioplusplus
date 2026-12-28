@@ -18,8 +18,10 @@
 
 // System includes
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -325,10 +327,393 @@ SlotRuns fm_group_slots(const Mesh& rMesh, const FmSlots& rSlots,
         });
 }
 
+/**
+ * The faces of a mesh whose volume cells are all of tabulated types, read from
+ * the connectivity itself: a slot is a (cell, local face) number and its corners
+ * are looked up when they are wanted, so grouping the faces holds four bytes per
+ * slot and one offset per point, where `FmSlots` and its keys hold about ninety
+ * per slot. Same slots, same order, same grouping.
+ */
+class FmTable {
+public:
+    /// One block of volume cells.
+    struct Block {
+        std::size_t mFirstCell;
+        std::size_t mNumCells;
+        std::size_t mFirstSlot;
+        std::size_t mNodesPerCell;
+        std::size_t mGlobalBase;  // the block's first cell in the mesh's numbering
+        int mCorners;
+        const std::vector<CellFaceDef>* mpFaces;
+        std::unique_ptr<Int64View> mpConn;  // it stays where it is
+        CellRings mReference;               // the reference element's face rings
+    };
+
+    /// Whether the table covers the wanted blocks: every volume block tabulated,
+    /// every corner a point of the mesh, and ids that fit 32 bits.
+    bool Build(const Mesh& rMesh, const std::vector<std::size_t>& rBlocks) {
+        std::vector<std::uint8_t> wanted(rMesh.NumCellBlocks(), rBlocks.empty() ? 1 : 0);
+        for (std::size_t b : rBlocks)
+            if (b < wanted.size())
+                wanted[b] = 1;
+        const std::vector<std::int64_t> bases = block_bases(rMesh);
+        mNumPoints = rMesh.NumPoints();
+        for (std::size_t k = 0; k < rMesh.NumCellBlocks(); ++k) {
+            const auto cb = rMesh.Cells(k);
+            if (!wanted[k] || !fm_block_has_volume(cb)) {
+                mNonCellBlocks.push_back(k);
+                continue;
+            }
+            if (cb.IsPolyhedron() || cb.IsRagged())
+                return false;
+            const CellType ct = cell_type_from_name(cb.Type());
+            const std::vector<CellFaceDef>& faces = cell_faces(ct);
+            const int corners = cell_corner_count(ct);
+            if (faces.empty() || corners <= 0)
+                return false;
+            Block b{mNumCells,
+                    cb.NumCells(),
+                    mNumSlots,
+                    cb.NodesPerCell(),
+                    static_cast<std::size_t>(bases[k]),
+                    corners,
+                    &faces,
+                    std::make_unique<Int64View>(cb.Conn()),
+                    {}};
+            b.mReference.mNodes.resize(static_cast<std::size_t>(corners));
+            for (int c = 0; c < corners; ++c)
+                b.mReference.mNodes[static_cast<std::size_t>(c)] = c;
+            b.mReference.mFaceStart.push_back(0);
+            for (const CellFaceDef& f : faces) {
+                b.mReference.mFaceNodes.insert(b.mReference.mFaceNodes.end(), f.mNodes.begin(),
+                                               f.mNodes.begin() + f.mNumCorners);
+                b.mReference.mFaceStart.push_back(
+                    static_cast<std::uint32_t>(b.mReference.mFaceNodes.size()));
+            }
+            mNumCells += b.mNumCells;
+            mNumSlots += b.mNumCells * faces.size();
+            mBlocks.push_back(std::move(b));
+        }
+        if (mNumSlots >= 0xFFFFFFFFull || mNumPoints >= 0xFFFFFFFFull)
+            return false;
+        for (const Block& r_b : mBlocks) {
+            const std::int64_t* p_conn = r_b.mpConn->Data();
+            const std::uint8_t valid = parallel_reduce(
+                r_b.mNumCells, 4096, std::uint8_t{1},
+                [&](std::size_t Begin, std::size_t End) {
+                    std::uint8_t ok = 1;
+                    for (std::size_t c = Begin; c < End; ++c)
+                        for (int k = 0; k < r_b.mCorners; ++k) {
+                            const std::int64_t id =
+                                p_conn[c * r_b.mNodesPerCell + static_cast<std::size_t>(k)];
+                            ok &= static_cast<std::uint64_t>(id) < mNumPoints ? 1 : 0;
+                        }
+                    return ok;
+                },
+                [](std::uint8_t A, std::uint8_t B) { return static_cast<std::uint8_t>(A & B); });
+            if (valid == 0)
+                return false;
+        }
+        return true;
+    }
+
+    std::vector<std::size_t>& NonCellBlocks() { return mNonCellBlocks; }
+    const std::vector<Block>& Blocks() const { return mBlocks; }
+    std::size_t NumCells() const { return mNumCells; }
+    std::size_t NumSlots() const { return mNumSlots; }
+
+    /// A slot's block, compact cell and face.
+    struct Place {
+        const Block* mpBlock;
+        std::size_t mRow;  // the cell within its block
+        const CellFaceDef* mpFace;
+        std::size_t Cell() const { return mpBlock->mFirstCell + mRow; }
+        std::size_t Global() const { return mpBlock->mGlobalBase + mRow; }
+        const std::int64_t* Nodes() const {
+            return mpBlock->mpConn->Data() + mRow * mpBlock->mNodesPerCell;
+        }
+    };
+    Place At(std::size_t Slot) const {
+        std::size_t b = 0;
+        if (mBlocks.size() > 1)
+            b = static_cast<std::size_t>(std::upper_bound(mBlocks.begin(), mBlocks.end(), Slot,
+                                                          [](std::size_t S, const Block& rB) {
+                                                              return S < rB.mFirstSlot;
+                                                          }) -
+                                         mBlocks.begin()) -
+                1;
+        const Block& r_b = mBlocks[b];
+        const std::size_t in = Slot - r_b.mFirstSlot, nf = r_b.mpFaces->size();
+        return {&r_b, in / nf, r_b.mpFaces->data() + in % nf};
+    }
+
+    /// Whether the cell's face table winds inward: its signed volume is negative.
+    bool Flipped(const DoubleView& rPoints, std::size_t Dim, const Block& rBlock,
+                 std::size_t Row) const {
+        const std::int64_t* p_row = rBlock.mpConn->Data() + Row * rBlock.mNodesPerCell;
+        const auto at = [&](std::int64_t Id) -> Vec3 {
+            const double* p = rPoints.Data() + static_cast<std::size_t>(Id) * Dim;
+            return {Dim > 0 ? p[0] : 0.0, Dim > 1 ? p[1] : 0.0, Dim > 2 ? p[2] : 0.0};
+        };
+        if (rBlock.mCorners == 4 && rBlock.mpFaces->size() == 4)
+            return tet_volume6(at(p_row[0]), at(p_row[1]), at(p_row[2]), at(p_row[3])) < 0.0;
+        static thread_local std::vector<Vec3> coords;
+        coords.resize(static_cast<std::size_t>(rBlock.mCorners));
+        for (std::size_t k = 0; k < coords.size(); ++k)
+            coords[k] = at(p_row[k]);
+        return poly_measure(rBlock.mReference, coords.data()).mVolume < 0.0;
+    }
+
+    /// The face's corners wound out of its cell.
+    static void Ring(const Place& rAt, bool Flipped, std::int64_t* pOut) {
+        const std::int64_t* p_row = rAt.Nodes();
+        const CellFaceDef& r_f = *rAt.mpFace;
+        const std::size_t n = r_f.mNumCorners;
+        for (std::size_t k = 0; k < n; ++k)
+            pOut[k] = p_row[r_f.mNodes[Flipped ? n - 1 - k : k]];
+    }
+
+    /// Calls `rVisit(slots, count)` for every distinct face: the slots that hold
+    /// it, ascending. In parallel, the faces in no particular order.
+    template <class TVisit>
+    void ForEachFace(TVisit&& rVisit) const {
+        std::vector<std::uint32_t> order;
+        std::vector<std::uint64_t> start;
+        slot_runs_impl::counting_sort(
+            mNumSlots, mNumPoints,
+            [&](std::size_t s) {
+                const Place p = At(s);
+                const std::int64_t* p_row = p.Nodes();
+                std::int64_t lowest = p_row[p.mpFace->mNodes[0]];
+                for (std::size_t k = 1; k < p.mpFace->mNumCorners; ++k)
+                    lowest = std::min(lowest, p_row[p.mpFace->mNodes[k]]);
+                return static_cast<std::size_t>(lowest);
+            },
+            order, start);
+        parallel_for(
+            mNumPoints,
+            [&](std::size_t b) {
+                // The other corners of each face, sorted and packed: a triangle's
+                // missing fourth is 0, a present one its id plus one.
+                struct Entry {
+                    std::uint64_t mA;
+                    std::uint32_t mB;
+                    std::uint32_t mSlot;
+                };
+                static thread_local std::vector<Entry> entries;
+                static thread_local std::vector<std::uint32_t> slots;
+                const std::size_t n = static_cast<std::size_t>(start[b + 1] - start[b]);
+                if (n == 0)
+                    return;
+                entries.resize(n);
+                slots.resize(n);
+                for (std::size_t i = 0; i < n; ++i) {
+                    const std::uint32_t slot = order[start[b] + i];
+                    const Place p = At(slot);
+                    const std::int64_t* p_row = p.Nodes();
+                    const std::size_t k = p.mpFace->mNumCorners;
+                    std::array<std::int64_t, 4> ids{0, 0, 0, -1};
+                    for (std::size_t j = 0; j < k; ++j)
+                        ids[j] = p_row[p.mpFace->mNodes[j]];
+                    std::sort(ids.begin(), ids.begin() + static_cast<std::ptrdiff_t>(k));
+                    entries[i] = {static_cast<std::uint64_t>(ids[1]) << 32 |
+                                      static_cast<std::uint64_t>(ids[2]),
+                                  static_cast<std::uint32_t>(ids[3] + 1), slot};
+                }
+                std::sort(entries.begin(), entries.end(), [](const Entry& rX, const Entry& rY) {
+                    if (rX.mA != rY.mA)
+                        return rX.mA < rY.mA;
+                    if (rX.mB != rY.mB)
+                        return rX.mB < rY.mB;
+                    return rX.mSlot < rY.mSlot;
+                });
+                for (std::size_t i = 0; i < n; ++i)
+                    slots[i] = entries[i].mSlot;
+                for (std::size_t i = 0, j = 0; i < n; i = j) {
+                    for (j = i + 1;
+                         j < n && entries[j].mA == entries[i].mA && entries[j].mB == entries[i].mB;)
+                        ++j;
+                    rVisit(slots.data() + i, j - i);
+                }
+            },
+            256);
+    }
+
+private:
+    std::vector<Block> mBlocks;
+    std::vector<std::size_t> mNonCellBlocks;
+    std::size_t mNumCells = 0;
+    std::size_t mNumSlots = 0;
+    std::size_t mNumPoints = 0;
+};
+
+// Slots handled as one block by the passes that count and then place.
+constexpr std::size_t kFmSlotBlock = std::size_t{1} << 14;
+
+// Number the slots `rIs(s)` holds for, ascending: each block's first number,
+// and the total last.
+template <class TIs>
+std::vector<std::size_t> fm_block_offsets(std::size_t NumSlots, TIs&& rIs) {
+    const std::size_t blocks = (NumSlots + kFmSlotBlock - 1) / kFmSlotBlock;
+    std::vector<std::size_t> at(blocks + 1, 0);
+    parallel_for(
+        blocks,
+        [&](std::size_t b) {
+            for (std::size_t s = b * kFmSlotBlock, e = std::min(NumSlots, s + kFmSlotBlock); s < e;
+                 ++s)
+                at[b] += rIs(s) ? 1u : 0u;
+        },
+        1);
+    std::size_t sum = 0;
+    for (std::size_t& r_at : at) {
+        const std::size_t n = r_at;
+        r_at = sum;
+        sum += n;
+    }
+    return at;
+}
+
+// build_global_faces over tabulated cells: the numbering of the general path
+// below, held in the result's own arrays.
+void fm_global_faces(const Mesh& rMesh, FmTable& rTable, GlobalFaces& rOut) {
+    const std::size_t n_cells = rTable.NumCells(), n_slots = rTable.NumSlots();
+    const std::size_t dim = rMesh.PointDim();
+    rOut.mNonCellBlocks = std::move(rTable.NonCellBlocks());
+    const DoubleView points(rMesh.Points());
+    std::vector<std::uint8_t> flipped(n_cells);
+
+    // Per slot until its face has a number: 0 for a face's first slot, else
+    // `~(2 * first + (1 from the third slot on))`.
+    std::vector<std::int64_t>& r_faces = rOut.mCellFaces;
+    r_faces.resize(n_slots);
+    rTable.ForEachFace([&](const std::uint32_t* pSlots, std::size_t Count) {
+        r_faces[pSlots[0]] = 0;
+        for (std::size_t i = 1; i < Count; ++i)
+            r_faces[pSlots[i]] =
+                ~(2 * static_cast<std::int64_t>(pSlots[0]) + static_cast<std::int64_t>(i > 1));
+    });
+
+    rOut.mCellToGlobal.resize(n_cells);
+    rOut.mCellFaceStart.resize(n_cells + 1);
+    rOut.mCellFaceStart[n_cells] = static_cast<std::int64_t>(n_slots);
+    for (const FmTable::Block& r_b : rTable.Blocks()) {
+        const std::size_t nf = r_b.mpFaces->size();
+        parallel_for(r_b.mNumCells, [&](std::size_t i) {
+            rOut.mCellToGlobal[r_b.mFirstCell + i] = static_cast<std::int64_t>(r_b.mGlobalBase + i);
+            rOut.mCellFaceStart[r_b.mFirstCell + i] =
+                static_cast<std::int64_t>(r_b.mFirstSlot + i * nf);
+            flipped[r_b.mFirstCell + i] = rTable.Flipped(points, dim, r_b, i) ? 1 : 0;
+        });
+    }
+    for (const std::uint8_t f : flipped)
+        rOut.mNumFlipped += f;
+
+    const std::vector<std::size_t> at =
+        fm_block_offsets(n_slots, [&](std::size_t s) { return r_faces[s] == 0; });
+    const std::size_t n_faces = at.back();
+    rOut.mOwner.resize(n_faces);
+    rOut.mNeighbour.assign(n_faces, -1);
+    rOut.mFaceStart.resize(n_faces + 1);
+    const auto each_block = [&](auto&& rFn) {
+        parallel_for(
+            at.size() - 1,
+            [&](std::size_t b) {
+                rFn(b, b * kFmSlotBlock, std::min(n_slots, (b + 1) * kFmSlotBlock));
+            },
+            1);
+    };
+    each_block([&](std::size_t b, std::size_t Begin, std::size_t End) {
+        std::size_t id = at[b];
+        for (std::size_t s = Begin; s < End; ++s)
+            if (r_faces[s] == 0) {
+                const FmTable::Place p = rTable.At(s);
+                rOut.mOwner[id] = static_cast<std::int64_t>(p.Cell());
+                rOut.mFaceStart[id] = p.mpFace->mNumCorners;
+                r_faces[s] = static_cast<std::int64_t>(++id);
+            }
+    });
+    rOut.mFaceStart[n_faces] = parallel_exclusive_scan(rOut.mFaceStart.data(), n_faces,
+                                                       rOut.mFaceStart.data(), std::int64_t{0});
+    rOut.mFaceNodes.resize(static_cast<std::size_t>(rOut.mFaceStart[n_faces]));
+    std::vector<std::int64_t> extra(at.size() - 1);
+    each_block([&](std::size_t b, std::size_t Begin, std::size_t End) {
+        for (std::size_t s = Begin; s < End; ++s) {
+            if (r_faces[s] > 0) {
+                const FmTable::Place p = rTable.At(s);
+                FmTable::Ring(p, flipped[p.Cell()] != 0,
+                              rOut.mFaceNodes.data() +
+                                  rOut.mFaceStart[static_cast<std::size_t>(r_faces[s] - 1)]);
+                continue;
+            }
+            const std::int64_t code = ~r_faces[s];
+            const std::int64_t id = r_faces[static_cast<std::size_t>(code >> 1)];
+            if ((code & 1) != 0)
+                ++extra[b];
+            else
+                rOut.mNeighbour[static_cast<std::size_t>(id - 1)] =
+                    static_cast<std::int64_t>(rTable.At(s).Cell());
+            r_faces[s] = -id;
+        }
+    });
+    for (const std::int64_t e : extra)
+        rOut.mNumNonManifold += e;
+}
+
+// build_selection_skin over tabulated cells.
+void fm_selection_skin(const Mesh& rMesh, const FmTable& rTable,
+                       const std::vector<std::uint8_t>& rSelected, SelectionSkin& rOut) {
+    const std::size_t n_slots = rTable.NumSlots();
+    const std::size_t dim = rMesh.PointDim();
+    rOut.mNumCells = rTable.NumCells();
+    if (rOut.mNumCells == 0)
+        return;
+    // Per slot: 1 for the first slot of a skin face, 2 when the face is wound
+    // out of its second cell.
+    std::vector<std::uint8_t> on_skin(n_slots, 0);
+    rTable.ForEachFace([&](const std::uint32_t* pSlots, std::size_t Count) {
+        const bool own = rSelected[rTable.At(pSlots[0]).Global()] != 0;
+        const bool nb = Count > 1 && rSelected[rTable.At(pSlots[1]).Global()] != 0;
+        if (own != nb)
+            on_skin[pSlots[0]] = own ? 1 : 2;
+    });
+    const std::vector<std::size_t> at =
+        fm_block_offsets(n_slots, [&](std::size_t s) { return on_skin[s] != 0; });
+    const std::size_t n_faces = at.back();
+    std::vector<std::uint32_t> slot_of(n_faces);
+    rOut.mFaceStart.resize(n_faces + 1);
+    rOut.mReversed.resize(n_faces);
+    parallel_for(
+        at.size() - 1,
+        [&](std::size_t b) {
+            std::size_t f = at[b];
+            for (std::size_t s = b * kFmSlotBlock, e = std::min(n_slots, s + kFmSlotBlock); s < e;
+                 ++s)
+                if (on_skin[s] != 0) {
+                    slot_of[f] = static_cast<std::uint32_t>(s);
+                    rOut.mReversed[f] = on_skin[s] == 2 ? 1 : 0;
+                    rOut.mFaceStart[f++] = rTable.At(s).mpFace->mNumCorners;
+                }
+        },
+        1);
+    rOut.mFaceStart[n_faces] = parallel_exclusive_scan(rOut.mFaceStart.data(), n_faces,
+                                                       rOut.mFaceStart.data(), std::int64_t{0});
+    rOut.mFaceNodes.resize(static_cast<std::size_t>(rOut.mFaceStart[n_faces]));
+    const DoubleView points(rMesh.Points());
+    parallel_for(n_faces, [&](std::size_t f) {
+        const FmTable::Place p = rTable.At(slot_of[f]);
+        FmTable::Ring(p, rTable.Flipped(points, dim, *p.mpBlock, p.mRow),
+                      rOut.mFaceNodes.data() + rOut.mFaceStart[f]);
+    });
+}
+
 }  // namespace
 
 GlobalFaces build_global_faces(const Mesh& rMesh, const std::vector<std::size_t>& rBlocks) {
     GlobalFaces out;
+    if (FmTable table; table.Build(rMesh, rBlocks)) {
+        fm_global_faces(rMesh, table, out);
+        return out;
+    }
     FmSlots slots = fm_build_slots(rMesh, rBlocks);
     out.mNonCellBlocks = std::move(slots.mNonCellBlocks);
     out.mNumFlipped = slots.mNumFlipped;
@@ -398,6 +783,10 @@ GlobalFaces build_global_faces(const Mesh& rMesh, const std::vector<std::size_t>
 
 SelectionSkin build_selection_skin(const Mesh& rMesh, const std::vector<std::uint8_t>& rSelected) {
     SelectionSkin out;
+    if (FmTable table; table.Build(rMesh, {})) {
+        fm_selection_skin(rMesh, table, rSelected, out);
+        return out;
+    }
     const FmSlots slots = fm_build_slots(rMesh, {});
     out.mNumCells = slots.NumCells();
     if (out.mNumCells == 0)

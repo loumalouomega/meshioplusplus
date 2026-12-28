@@ -14,6 +14,7 @@
 #   ./configure-wasm.sh --without-hdf5 --without-netcdf --build   # small build
 #   ./configure-wasm.sh --full --build      # the lean pair and the full pair
 #   ./configure-wasm.sh --full-only --build # only meshioplusplus_wasm_full[_mt]
+#   ./configure-wasm.sh --memory64 --build  # only meshioplusplus_wasm_64 (-m64)
 #
 # Unlike configure.sh (the native Python-extension build), this script never
 # touches Python/pybind11 (-DMESHIOPLUSPLUS_BUILD_PYTHON=OFF) and always
@@ -35,6 +36,11 @@
 # CMAKE_PREFIX_PATH or HINTS is ignored). If the prefix is missing it is built
 # automatically, once; that takes several minutes, so pass --deps-prefix to
 # reuse one you already have, or --without-hdf5 for a fast, small build.
+#
+# --memory64 builds the 64-bit artifact, meshioplusplus_wasm_64, and nothing
+# else: the lean sequential build with 64-bit pointers, whose heap grows to
+# 16 GB. It needs a runtime with Memory64 (Node 24, Chrome 133, Firefox 134) and
+# its own HDF5/netCDF prefix, built like the 32-bit one when missing.
 #
 # --full adds a second pair of artifacts, meshioplusplus_wasm_full and
 # meshioplusplus_wasm_full_mt: the same core and JS API, linked with every
@@ -64,6 +70,7 @@ SEQ_ONLY="no"
 WITH_LEAN="yes"
 WITH_FULL="no"
 WITH_OCCT="ON"
+MEMORY64="no"
 
 usage() {
     cat <<EOF
@@ -91,6 +98,8 @@ Usage: $0 [options]
                                   zstd, lz4, bzip2, KaHIP, Netgen, MMG and CutCells linked in
   --full-only                    build only the full pair
   --without-occt                 leave OpenCASCADE out of the full pair
+  --memory64                     build only the 64-bit artifact
+                                  (meshioplusplus_wasm_64): a heap past 4 GB
   --build                        run the build after configuring
   -h, --help                     this help
 EOF
@@ -114,11 +123,17 @@ while [ $# -gt 0 ]; do
         --full) WITH_FULL="yes"; shift ;;
         --full-only) WITH_FULL="yes"; WITH_LEAN="no"; shift ;;
         --without-occt) WITH_OCCT="OFF"; shift ;;
+        --memory64) MEMORY64="yes"; shift ;;
         --build) DO_BUILD="yes"; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage; exit 1 ;;
     esac
 done
+
+if [ "$MEMORY64" = "yes" ] && [ "$WITH_FULL" = "yes" ]; then
+    echo "error: --memory64 is the lean sequential build only." >&2
+    exit 1
+fi
 
 # netCDF-4 is layered on HDF5; asking for one without the other cannot work.
 if [ "$WITH_NETCDF" = "ON" ] && [ "$WITH_HDF5" = "OFF" ]; then
@@ -161,13 +176,15 @@ fi
 # version pins in exactly one place. The prefix is shared by both variants
 # (HDF5/netCDF are not affected by the pthreads/OpenMP switch).
 FIND_ROOT_ARG=""
+DEPS_ARCH_ARG=""
+[ "$MEMORY64" = "no" ] || DEPS_ARCH_ARG="--memory64"
 if [ "$WITH_HDF5" = "ON" ]; then
-    [ -n "$DEPS_PREFIX" ] || DEPS_PREFIX=$("$SCRIPT_DIR/build-wasm-deps.sh" --print-prefix)
+    [ -n "$DEPS_PREFIX" ] || DEPS_PREFIX=$("$SCRIPT_DIR/build-wasm-deps.sh" $DEPS_ARCH_ARG --print-prefix)
     if [ ! -f "$DEPS_PREFIX/lib/libhdf5.a" ] ||
        { [ "$WITH_NETCDF" = "ON" ] && [ ! -f "$DEPS_PREFIX/lib/libnetcdf.a" ]; } ||
        { [ "$WITH_CGNSLIB" = "ON" ] && [ ! -f "$DEPS_PREFIX/lib/libcgns.a" ]; }; then
         echo "== building the wasm HDF5/netCDF dependencies (one-off, several minutes) =="
-        deps_args="--prefix $DEPS_PREFIX"
+        deps_args="--prefix $DEPS_PREFIX $DEPS_ARCH_ARG"
         [ "$WITH_NETCDF" = "ON" ] || deps_args="$deps_args --without-netcdf"
         [ "$WITH_CGNSLIB" = "ON" ] || deps_args="$deps_args --without-cgnslib"
         # shellcheck disable=SC2086
@@ -192,6 +209,7 @@ if [ "$WITH_FULL" = "yes" ]; then
     VARIANTS="$VARIANTS full"
     [ "$SEQ_ONLY" = "yes" ] || VARIANTS="$VARIANTS full-mt"
 fi
+[ "$MEMORY64" = "no" ] || VARIANTS="64"
 
 # The full libraries' prefix for one threading flavour, built when missing.
 full_deps_prefix() {  # full_deps_prefix <seq|mt>
@@ -230,6 +248,7 @@ configure_variant() {
             flavour="seq" ;;
     esac
     full_args=""
+    embuilder_arch=""
     variant_root_arg="$FIND_ROOT_ARG"
     case "$variant" in
         full|full-mt)
@@ -248,6 +267,13 @@ configure_variant() {
             else
                 variant_root_arg="-DCMAKE_FIND_ROOT_PATH=$fprefix"
             fi ;;
+        64)
+            # A property of every object, so it is a compiler flag of the tree;
+            # the CMake files read it back from the pointer size.
+            build_dir="$SCRIPT_DIR/wasm-${BUILD_TYPE_LC}-memory64"
+            out_base="meshioplusplus_wasm_64"
+            embuilder_arch="--wasm64"
+            full_args="-DCMAKE_C_FLAGS=-m64 -DCMAKE_CXX_FLAGS=-m64" ;;
         *)
             build_dir="$SCRIPT_DIR/wasm-${BUILD_TYPE_LC}${suffix}"
             out_base="meshioplusplus_wasm${out_suffix}" ;;
@@ -303,7 +329,8 @@ configure_variant() {
         # front avoids the race entirely. The threaded variant needs the
         # -pthread port variant, which is a distinct cache entry, so it is
         # warmed with EMCC_CFLAGS=-pthread.
-        EMCC_CFLAGS="$zlib_cflags" embuilder build zlib
+        # shellcheck disable=SC2086
+        EMCC_CFLAGS="$zlib_cflags" embuilder $embuilder_arch build zlib
         # The full pair links the bzip2 port too, with the same race.
         case "$variant" in
             full*) EMCC_CFLAGS="$zlib_cflags" embuilder build bzip2 ;;

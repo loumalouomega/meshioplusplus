@@ -1,6 +1,6 @@
 # Third-party components in the meshio++ binaries
 
-meshio++ itself is MIT ([LICENSE](LICENSE)). The binaries the project publishes — the PyPI wheels (the `meshioplusplus._core` extension), the release command-line executables, the Blender extension and the Conan and vcpkg packages built with OpenCASCADE — link the libraries below statically, except libomp on macOS, which the macOS wheels are expected to bundle as a shared library (to be confirmed). [What the wheels contain](doc/installation.md#what-the-pypi-wheels-contain) lists what they leave out. A build from source links whichever of the optional native libraries it finds (see [installation](doc/installation.md)); the WebAssembly package lists its own in [`src/wasm/THIRD_PARTY_NOTICES.md`](src/wasm/THIRD_PARTY_NOTICES.md).
+meshio++ itself is MIT ([LICENSE](LICENSE)). The binaries the project publishes — the PyPI wheels (the `meshioplusplus._core` extension), the release command-line executables, the Blender extension and the Conan and vcpkg packages built with OpenCASCADE — link the libraries below statically. [What the wheels contain](doc/installation.md#what-the-pypi-wheels-contain) lists what they leave out. A build from source links whichever of the optional native libraries it finds (see [installation](doc/installation.md)); the WebAssembly package lists its own in [`src/wasm/THIRD_PARTY_NOTICES.md`](src/wasm/THIRD_PARTY_NOTICES.md).
 
 | Component | Version | Licence | Wheels | CLI binaries |
 | --- | --- | --- | --- | --- |
@@ -24,7 +24,6 @@ meshio++ itself is MIT ([LICENSE](LICENSE)). The binaries the project publishes 
 | [METIS](https://github.com/KarypisLab/METIS) | system (bring-your-own, `-DMESHIOPLUSPLUS_WITH_METIS=ON`) | Apache-2.0 | no | no |
 | [Scotch](https://gitlab.inria.fr/scotch/scotch) | system (bring-your-own, `-DMESHIOPLUSPLUS_WITH_SCOTCH=ON`) | CeCILL-C | no | no |
 | [Eigen](https://eigen.tuxfamily.org/) (submodule; header-only) | 3.4-dev | MPL-2.0 | yes (Linux, macOS) | no |
-| [libomp](https://openmp.llvm.org/) (macOS wheels; expected as a shared library, to confirm) | the Homebrew release at build time | to confirm | yes (macOS) | no |
 
 **OpenCASCADE is LGPL-2.1 with the OCCT exception**, so the published binaries are not plain MIT: their licence is `MIT AND (LGPL-2.1-only WITH OCCT-exception-1.0)`, as [`LICENSE-BINARIES.md`](LICENSE-BINARIES.md) states in every artifact. The meshio++ sources, and a build from source that does not link OpenCASCADE (`-DMESHIOPLUSPLUS_WITH_OCCT=OFF`, or no OpenCASCADE found), are MIT.
 
@@ -58,4 +57,4 @@ The MMG operations ([`adapt`, `discretize_levelset`, `mesh_domain` and `move`](d
 
 ## Licence texts
 
-OpenCASCADE's are named above. zlib's is in the header of its source distribution at the version above (the pin is in `CMakeLists.txt`, `MESHIOPLUSPLUS_ZLIB_STATIC`); the vendored gidpost's is `src/cpp/third_party/gidpost/LICENSE` in the meshio++ repository. pugixml's MIT notice is in the header of `src/cpp/third_party/pugixml/pugixml.hpp`, nlohmann/json's is in its own header, and libomp's is in its own distribution (to be confirmed for the macOS wheels).
+OpenCASCADE's are named above. zlib's is in the header of its source distribution at the version above (the pin is in `CMakeLists.txt`, `MESHIOPLUSPLUS_ZLIB_STATIC`); the vendored gidpost's is `src/cpp/third_party/gidpost/LICENSE` in the meshio++ repository. pugixml's MIT notice is in the header of `src/cpp/third_party/pugixml/pugixml.hpp`, nlohmann/json's is in its own header.

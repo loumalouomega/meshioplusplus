@@ -54,6 +54,9 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/parallel.hpp"
 
+// Project includes (private, not installed)
+#include "../detail/ordered_blocks.hpp"
+
 namespace meshioplusplus {
 
 namespace {
@@ -76,8 +79,21 @@ struct OctLeaf {
     std::int64_t mX = 0, mY = 0, mZ = 0;
     std::int32_t mLevel = 0;
     bool mCut = false;
-    std::vector<std::int32_t> mCand;
+    detail::PoolSlice mCand;
 };
+
+// The leaves (and their primitives) one block of split leaves makes.
+struct OctBlock {
+    std::vector<OctLeaf> mLeaves;
+    std::vector<std::int32_t> mCand;
+    std::vector<std::uint8_t> mSplit;  // per leaf of the block
+    void Clear() {
+        mLeaves.clear();
+        mCand.clear();
+        mSplit.clear();
+    }
+};
+constexpr std::size_t kOctBlockSize = 256;
 
 // The lattice every step shares.
 struct OctGrid {
@@ -132,41 +148,68 @@ void oct_box(const OctGrid& rGrid, std::int64_t X, std::int64_t Y, std::int64_t 
     }
 }
 
-OctLeaf oct_make_leaf(const OctGrid& rGrid, const std::vector<OctPrim>& rPrims,
-                      const std::vector<std::int32_t>& rParentCand, std::int64_t X, std::int64_t Y,
-                      std::int64_t Z, std::int32_t Level) {
+// Appends a leaf and its primitives to `rOut`: those of the parent's `pCand`
+// that reach it. Its slice counts from the start of `rOut.mCand`.
+void oct_make_leaf(const OctGrid& rGrid, const std::vector<OctPrim>& rPrims,
+                   const std::int32_t* pCand, std::size_t NumCand, std::int64_t X, std::int64_t Y,
+                   std::int64_t Z, std::int32_t Level, OctBlock& rOut) {
     OctLeaf leaf;
     leaf.mX = X;
     leaf.mY = Y;
     leaf.mZ = Z;
     leaf.mLevel = Level;
+    leaf.mCand.mBegin = rOut.mCand.size();
     detail::Vec3 centre{}, half{};
     oct_box(rGrid, X, Y, Z, Level, centre, half);
     detail::Vec3 inflated = half;
     for (std::size_t k = 0; k < 3; ++k)
         inflated[k] += rGrid.mBand;
-    for (std::int32_t p : rParentCand) {
-        const OctPrim& prim = rPrims[static_cast<std::size_t>(p)];
+    for (std::size_t i = 0; i < NumCand; ++i) {
+        const OctPrim& prim = rPrims[static_cast<std::size_t>(pCand[i])];
         if (!oct_prim_hits(rGrid, prim, centre, inflated))
             continue;
-        leaf.mCand.push_back(p);
+        rOut.mCand.push_back(pCand[i]);
         if (!leaf.mCut && oct_prim_hits(rGrid, prim, centre, half))
             leaf.mCut = true;
     }
-    return leaf;
+    leaf.mCand.mCount = rOut.mCand.size() - leaf.mCand.mBegin;
+    rOut.mLeaves.push_back(leaf);
 }
 
-// Children of a leaf, x fastest. Order is irrelevant: the output is Morton sorted.
+// Children of a leaf, x fastest: ascending Morton order.
 void oct_split(const OctGrid& rGrid, const std::vector<OctPrim>& rPrims, const OctLeaf& rLeaf,
-               std::vector<OctLeaf>& rOut) {
+               const std::vector<std::int32_t>& rPool, OctBlock& rOut) {
     const std::int64_t half = std::int64_t{1} << (rGrid.mFinest - rLeaf.mLevel - 1);
     const std::int64_t nz = rGrid.mTwoD ? 1 : 2;
     for (std::int64_t cz = 0; cz < nz; ++cz)
         for (std::int64_t cy = 0; cy < 2; ++cy)
             for (std::int64_t cx = 0; cx < 2; ++cx)
-                rOut.push_back(oct_make_leaf(rGrid, rPrims, rLeaf.mCand, rLeaf.mX + cx * half,
-                                             rLeaf.mY + cy * half, rLeaf.mZ + cz * half,
-                                             rLeaf.mLevel + 1));
+                oct_make_leaf(rGrid, rPrims, rPool.data() + rLeaf.mCand.mBegin, rLeaf.mCand.mCount,
+                              rLeaf.mX + cx * half, rLeaf.mY + cy * half, rLeaf.mZ + cz * half,
+                              rLeaf.mLevel + 1, rOut);
+}
+
+// The leaves of `rBlock` with their slices moved to the end of the pool, where
+// its primitives go.
+void oct_adopt(OctBlock& rBlock, std::vector<std::int32_t>& rPool) {
+    for (OctLeaf& r_leaf : rBlock.mLeaves)
+        r_leaf.mCand.mBegin += rPool.size();
+    rPool.insert(rPool.end(), rBlock.mCand.begin(), rBlock.mCand.end());
+}
+
+// The index of the leaf that holds the finest cell (X, Y, Z), or -1: `rKeys` are
+// the leaves' Morton keys, ascending, and an aligned cube is one run of keys.
+std::int64_t oct_locate(const std::vector<std::uint64_t>& rKeys,
+                        const std::vector<std::int32_t>& rLevels, const OctGrid& rGrid,
+                        std::int64_t X, std::int64_t Y, std::int64_t Z) {
+    const std::uint64_t key = oct_morton(X, Y, Z);
+    const auto it = std::upper_bound(rKeys.begin(), rKeys.end(), key);
+    if (it == rKeys.begin())
+        return -1;
+    const std::size_t n = static_cast<std::size_t>(it - rKeys.begin()) - 1;
+    // Same cube when the bits above its span agree.
+    const std::int64_t shift = 3 * (rGrid.mFinest - rLevels[n]);
+    return (key >> shift) == (rKeys[n] >> shift) ? static_cast<std::int64_t>(n) : -1;
 }
 
 void oct_check_budget(std::size_t Leaves, std::int64_t MaxCells) {
@@ -409,63 +452,91 @@ OctreeResult octree(const Mesh& rMesh, const OctreeOptions& rOptions) {
     for (std::size_t i = 0; i < prims.size(); ++i)
         all_cand[i] = static_cast<std::int32_t>(i);
 
-    std::vector<OctLeaf> current;
+    // Every leaf's primitives, appended level by level.
+    std::vector<std::int32_t> pool;
+    std::vector<OctBlock> blocks(1);
     for (std::int64_t k = 0; k < grid.mRoots[2]; ++k)
         for (std::int64_t j = 0; j < grid.mRoots[1]; ++j)
             for (std::int64_t i = 0; i < grid.mRoots[0]; ++i)
-                current.push_back(oct_make_leaf(grid, prims, all_cand, i << grid.mFinest,
-                                                j << grid.mFinest, k << grid.mFinest, 0));
+                oct_make_leaf(grid, prims, all_cand.data(), all_cand.size(), i << grid.mFinest,
+                              j << grid.mFinest, k << grid.mFinest, 0, blocks[0]);
+    oct_adopt(blocks[0], pool);
+    std::vector<OctLeaf> current = blocks[0].mLeaves;
     oct_check_budget(current.size(), rOptions.mMaxCells);
 
-    std::vector<OctLeaf> done;
+    std::vector<OctLeaf> done, next;
     for (std::int64_t level = 0; level < grid.mFinest; ++level) {
-        std::vector<std::vector<OctLeaf>> kids(current.size());
-        parallel_for(current.size(), [&](std::size_t n) {
-            const OctLeaf& leaf = current[n];
-            bool split = level < rOptions.mMinLevel;
-            if (!split && !leaf.mCand.empty()) {
-                if (level < surface_level) {
-                    split = true;
-                } else {
-                    const double edge = grid.mRootSize / static_cast<double>(std::int64_t{1} << level);
-                    for (std::int32_t p : leaf.mCand) {
-                        const OctPrim& prim = prims[static_cast<std::size_t>(p)];
-                        if (prim.mRefine || edge > prim.mSize) {
-                            split = true;
-                            break;
+        const std::size_t used = detail::run_ordered_blocks(
+            current.size(), kOctBlockSize, blocks, [&](std::size_t n, OctBlock& rBlock) {
+                const OctLeaf& leaf = current[n];
+                bool split = level < rOptions.mMinLevel;
+                if (!split && leaf.mCand.mCount > 0) {
+                    if (level < surface_level) {
+                        split = true;
+                    } else {
+                        const double edge =
+                            grid.mRootSize / static_cast<double>(std::int64_t{1} << level);
+                        for (std::size_t c = 0; c < leaf.mCand.mCount && !split; ++c) {
+                            const OctPrim& prim =
+                                prims[static_cast<std::size_t>(pool[leaf.mCand.mBegin + c])];
+                            split = prim.mRefine || edge > prim.mSize;
                         }
                     }
                 }
-            }
-            if (split)
-                oct_split(grid, prims, leaf, kids[n]);
-        });
-        std::vector<OctLeaf> next;
+                rBlock.mSplit.push_back(static_cast<std::uint8_t>(split));
+                if (split)
+                    oct_split(grid, prims, leaf, pool, rBlock);
+            });
+        next.clear();
+        const std::size_t num_kids = grid.mTwoD ? 4 : 8;
+        std::size_t num_next = 0;
         for (std::size_t n = 0; n < current.size(); ++n) {
-            if (kids[n].empty()) {
-                done.push_back(std::move(current[n]));
-            } else {
-                for (OctLeaf& kid : kids[n])
-                    next.push_back(std::move(kid));
-            }
-            oct_check_budget(done.size() + next.size(), rOptions.mMaxCells);
+            if (blocks[n / kOctBlockSize].mSplit[n % kOctBlockSize])
+                num_next += num_kids;
+            else
+                done.push_back(current[n]);
+            oct_check_budget(done.size() + num_next, rOptions.mMaxCells);
         }
-        current = std::move(next);
+        next.reserve(num_next);
+        for (std::size_t b = 0; b < used; ++b) {
+            oct_adopt(blocks[b], pool);
+            next.insert(next.end(), blocks[b].mLeaves.begin(), blocks[b].mLeaves.end());
+        }
+        current.swap(next);
     }
-    for (OctLeaf& leaf : current)
-        done.push_back(std::move(leaf));
-    std::vector<OctLeaf> leaves = std::move(done);
+    done.insert(done.end(), current.begin(), current.end());
+
+    // ---- Morton order ---------------------------------------------------------
+    // The leaves tile the lattice, so their keys are distinct; a split keeps the
+    // order, because the children of a leaf fill its run of keys in order.
+    std::vector<OctLeaf> leaves;
+    std::vector<std::uint64_t> leaf_keys;
+    std::vector<std::int32_t> leaf_levels;
+    const auto tabulate = [&]() {
+        leaf_keys.resize(leaves.size());
+        leaf_levels.resize(leaves.size());
+        parallel_for(leaves.size(), [&](std::size_t n) {
+            leaf_keys[n] = oct_morton(leaves[n].mX, leaves[n].mY, leaves[n].mZ);
+            leaf_levels[n] = leaves[n].mLevel;
+        });
+    };
+    {
+        std::vector<std::pair<std::uint64_t, std::size_t>> sorted(done.size());
+        parallel_for(done.size(), [&](std::size_t n) {
+            sorted[n] = {oct_morton(done[n].mX, done[n].mY, done[n].mZ), n};
+        });
+        parallel_sort(sorted.begin(), sorted.end());
+        leaves.resize(done.size());
+        parallel_for(done.size(), [&](std::size_t n) { leaves[n] = done[sorted[n].second]; });
+        std::vector<OctLeaf>().swap(done);
+        tabulate();
+    }
 
     // ---- 2:1 balance, rippled to a fixed point ---------------------------------
     if (rOptions.mBalance != OctreeBalance::None && grid.mFinest >= 2) {
         const bool full = rOptions.mBalance == OctreeBalance::Full;
         const std::int64_t nz = grid.mTwoD ? 0 : 1;
         for (;;) {
-            std::vector<std::unordered_map<std::uint64_t, std::size_t>> maps(
-                static_cast<std::size_t>(grid.mFinest + 1));
-            for (std::size_t n = 0; n < leaves.size(); ++n)
-                maps[static_cast<std::size_t>(leaves[n].mLevel)]
-                    [oct_morton(leaves[n].mX, leaves[n].mY, leaves[n].mZ)] = n;
             // std::atomic<char> rather than std::atomic_ref<char>: libc++ only has the
             // latter from version 19, and the array is value-initialised to 0.
             std::vector<std::atomic<char>> flag(leaves.size());
@@ -486,48 +557,50 @@ OctreeResult octree(const Mesh& rMesh, const OctreeOptions& rOptions) {
                             if (nx < 0 || ny < 0 || nzc < 0 || nx >= grid.Extent(0) ||
                                 ny >= grid.Extent(1) || nzc >= grid.Extent(2))
                                 continue;
-                            for (std::int64_t lev = 0; lev <= leaf.mLevel - 2; ++lev) {
-                                const std::int64_t sh = grid.mFinest - lev;
-                                const auto it = maps[static_cast<std::size_t>(lev)].find(oct_morton(
-                                    (nx >> sh) << sh, (ny >> sh) << sh, (nzc >> sh) << sh));
-                                if (it != maps[static_cast<std::size_t>(lev)].end()) {
-                                    // Relaxed: an idempotent mark several threads may
-                                    // set, read only after parallel_for has joined.
-                                    flag[it->second].store(1, std::memory_order_relaxed);
-                                    break;
-                                }
-                            }
+                            const std::int64_t j =
+                                oct_locate(leaf_keys, leaf_levels, grid, nx, ny, nzc);
+                            // Relaxed: an idempotent mark several threads may
+                            // set, read only after parallel_for has joined.
+                            if (j >= 0 &&
+                                leaf_levels[static_cast<std::size_t>(j)] <= leaf.mLevel - 2)
+                                flag[static_cast<std::size_t>(j)].store(1,
+                                                                        std::memory_order_relaxed);
                         }
             });
             bool any = false;
-            std::vector<OctLeaf> next;
-            for (std::size_t n = 0; n < leaves.size(); ++n) {
-                if (flag[n].load(std::memory_order_relaxed)) {
-                    any = true;
-                    oct_split(grid, prims, leaves[n], next);
-                } else {
-                    next.push_back(std::move(leaves[n]));
+            const std::size_t used = detail::run_ordered_blocks(
+                leaves.size(), kOctBlockSize, blocks, [&](std::size_t n, OctBlock& rBlock) {
+                    rBlock.mSplit.push_back(static_cast<std::uint8_t>(flag[n].load()));
+                    if (rBlock.mSplit.back())
+                        oct_split(grid, prims, leaves[n], pool, rBlock);
+                });
+            next.clear();
+            for (std::size_t b = 0; b < used; ++b) {
+                OctBlock& r_block = blocks[b];
+                oct_adopt(r_block, pool);
+                const std::size_t num_kids = grid.mTwoD ? 4 : 8;
+                std::size_t kid = 0;
+                for (std::size_t i = 0; i < r_block.mSplit.size(); ++i) {
+                    if (r_block.mSplit[i]) {
+                        any = true;
+                        next.insert(
+                            next.end(), r_block.mLeaves.begin() + static_cast<std::ptrdiff_t>(kid),
+                            r_block.mLeaves.begin() + static_cast<std::ptrdiff_t>(kid + num_kids));
+                        kid += num_kids;
+                    } else {
+                        next.push_back(leaves[b * kOctBlockSize + i]);
+                    }
+                    oct_check_budget(next.size(), rOptions.mMaxCells);
                 }
-                oct_check_budget(next.size(), rOptions.mMaxCells);
             }
-            leaves = std::move(next);
             if (!any)
                 break;
+            leaves.swap(next);
+            tabulate();
         }
     }
-
-    // ---- Morton order ---------------------------------------------------------
-    std::vector<std::pair<std::uint64_t, std::size_t>> sorted(leaves.size());
-    for (std::size_t n = 0; n < leaves.size(); ++n)
-        sorted[n] = {oct_morton(leaves[n].mX, leaves[n].mY, leaves[n].mZ), n};
-    std::sort(sorted.begin(), sorted.end());
-    {
-        std::vector<OctLeaf> ordered;
-        ordered.reserve(leaves.size());
-        for (const auto& kv : sorted)
-            ordered.push_back(std::move(leaves[kv.second]));
-        leaves = std::move(ordered);
-    }
+    std::vector<std::int32_t>().swap(pool);
+    std::vector<OctBlock>().swap(blocks);
     const std::size_t nleaves = leaves.size();
 
     // ---- fill rule and distance -----------------------------------------------
@@ -624,25 +697,19 @@ OctreeResult octree(const Mesh& rMesh, const OctreeOptions& rOptions) {
     });
 
     // ---- leaf lookup over the kept leaves ----------------------------------------
-    std::vector<std::unordered_map<std::uint64_t, std::size_t>> kept_maps(
-        static_cast<std::size_t>(grid.mFinest + 1));
+    // Their keys, ascending as the leaves are.
+    std::vector<std::uint64_t> kept_keys(kept.size());
+    std::vector<std::int32_t> kept_levels(kept.size());
     for (std::size_t n = 0; n < kept.size(); ++n) {
-        const OctLeaf& leaf = leaves[kept[n]];
-        kept_maps[static_cast<std::size_t>(leaf.mLevel)][oct_morton(leaf.mX, leaf.mY, leaf.mZ)] = n;
+        kept_keys[n] = leaf_keys[kept[n]];
+        kept_levels[n] = leaf_levels[kept[n]];
     }
     // The kept leaf containing the finest cell @p rC, or -1.
     const auto leaf_containing = [&](const std::array<std::int64_t, 3>& rC) -> std::int64_t {
         for (std::size_t k = 0; k < 3; ++k)
             if (rC[k] < 0 || rC[k] >= grid.Extent(k))
                 return -1;
-        for (std::int64_t lev = grid.mFinest; lev >= 0; --lev) {
-            const std::int64_t sh = grid.mFinest - lev;
-            const auto it = kept_maps[static_cast<std::size_t>(lev)].find(
-                oct_morton((rC[0] >> sh) << sh, (rC[1] >> sh) << sh, (rC[2] >> sh) << sh));
-            if (it != kept_maps[static_cast<std::size_t>(lev)].end())
-                return static_cast<std::int64_t>(it->second);
-        }
-        return -1;
+        return oct_locate(kept_keys, kept_levels, grid, rC[0], rC[1], rC[2]);
     };
 
     // ---- hanging nodes: relative to the kept leaves ----------------------------
@@ -657,27 +724,15 @@ OctreeResult octree(const Mesh& rMesh, const OctreeOptions& rOptions) {
                 for (int ox = 0; ox < 2 && !flag; ++ox) {
                     const std::array<std::int64_t, 3> c{pt[0] - 1 + ox, pt[1] - 1 + oy,
                                                         two_d ? 0 : pt[2] - 1 + oz};
-                    for (std::int64_t lev = grid.mFinest; lev >= 0; --lev) {
-                        bool inside = true;
-                        for (std::size_t k = 0; k < 3; ++k)
-                            if (c[k] < 0 || c[k] >= grid.Extent(k))
-                                inside = false;
-                        if (!inside)
-                            break;
-                        const std::int64_t sh = grid.mFinest - lev;
-                        const std::int64_t ax = (c[0] >> sh) << sh, ay = (c[1] >> sh) << sh,
-                                           az = (c[2] >> sh) << sh;
-                        const auto it = kept_maps[static_cast<std::size_t>(lev)].find(
-                            oct_morton(ax, ay, az));
-                        if (it == kept_maps[static_cast<std::size_t>(lev)].end())
-                            continue;
-                        const std::int64_t s = std::int64_t{1} << sh;
-                        const std::int64_t a[3] = {ax, ay, az};
-                        for (std::size_t k = 0; k < static_cast<std::size_t>(grid.NumAxes()); ++k)
-                            if (pt[k] != a[k] && pt[k] != a[k] + s)
-                                flag = 1;
-                        break;
-                    }
+                    const std::int64_t n = leaf_containing(c);
+                    if (n < 0)
+                        continue;
+                    const OctLeaf& leaf = leaves[kept[static_cast<std::size_t>(n)]];
+                    const std::int64_t s = std::int64_t{1} << (grid.mFinest - leaf.mLevel);
+                    const std::int64_t a[3] = {leaf.mX, leaf.mY, leaf.mZ};
+                    for (std::size_t k = 0; k < static_cast<std::size_t>(grid.NumAxes()); ++k)
+                        if (pt[k] != a[k] && pt[k] != a[k] + s)
+                            flag = 1;
                 }
         hang[p] = flag;
     });

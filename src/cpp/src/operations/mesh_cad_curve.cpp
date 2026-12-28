@@ -50,6 +50,7 @@
 #include "../detail/curved_quad.hpp"
 #include "../detail/curved_untangle.hpp"
 #include "../detail/edge_sampler.hpp"
+#include "../detail/flat_rows.hpp"
 #include "../detail/geometry_utils.hpp"
 #include "../detail/json_value.hpp"
 #include "../detail/mesh_cad_reparam.hpp"
@@ -246,6 +247,61 @@ double mcad_piece_turning(const detail::TrimTrace& rTrace, double T0, double T1)
     return sum;
 }
 
+/// The elements around each node of a curved mesh, by node id.
+class McadAround {
+public:
+    /// `rEmit(rPut)` calls `rPut(id, element)` for each pair; it runs three times.
+    template <class TEmit>
+    explicit McadAround(const TEmit& rEmit) {
+        std::int64_t most = std::numeric_limits<std::int64_t>::min();
+        mLeast = std::numeric_limits<std::int64_t>::max();
+        rEmit([&](std::int64_t Id, std::size_t) {
+            mLeast = std::min(mLeast, Id);
+            most = std::max(most, Id);
+        });
+        if (most < mLeast)
+            return;
+        mRows.Build(static_cast<std::size_t>(most - mLeast + 1), [&](const auto& rPut) {
+            rEmit([&](std::int64_t Id, std::size_t E) {
+                rPut(static_cast<std::size_t>(Id - mLeast), E);
+            });
+        });
+    }
+    /// Of a node some element has.
+    auto operator[](std::int64_t Id) const { return mRows[static_cast<std::size_t>(Id - mLeast)]; }
+
+private:
+    std::int64_t mLeast = 0;
+    detail::FlatRows<std::size_t> mRows;
+};
+
+/// Elements to judge, the lowest first, each at most once at a time: all of
+/// `[0, N)` to begin with.
+class McadWorklist {
+public:
+    explicit McadWorklist(std::size_t N) : mQueued(N, 1), mLeft(N) {}
+    bool Empty() const { return mLeft == 0; }
+    std::size_t Pop() {
+        while (mQueued[mAt] == 0)
+            ++mAt;
+        mQueued[mAt] = 0;
+        --mLeft;
+        return mAt;
+    }
+    void Push(std::size_t E) {
+        if (mQueued[E] != 0)
+            return;
+        mQueued[E] = 1;
+        ++mLeft;
+        mAt = std::min(mAt, E);
+    }
+
+private:
+    std::vector<char> mQueued;
+    std::size_t mLeft = 0;
+    std::size_t mAt = 0;  ///< no element below it is queued
+};
+
 /// Curved elements whose Jacobian is not positive everywhere (6.6, 6.6.1)
 /// made straight-sided: their edge nodes moved to the chord points of their
 /// corners and the centre to the corners' centroid. The nodes are shared, so
@@ -258,20 +314,18 @@ std::int64_t mcad_straighten(int Order, const std::vector<std::array<std::int64_
                              std::int64_t& rStillInvalid) {
     const int nn = detail::curved_triangle_num_nodes(Order);
     // Elements around each high-order node.
-    std::unordered_map<std::int64_t, std::vector<std::size_t>> around;
-    for (std::size_t e = 0; e < rElems.size(); ++e)
-        for (int i = 3; i < nn; ++i)
-            around[rElems[e][static_cast<std::size_t>(i)]].push_back(e);
+    const McadAround around([&](const auto& rPut) {
+        for (std::size_t e = 0; e < rElems.size(); ++e)
+            for (int i = 3; i < nn; ++i)
+                rPut(rElems[e][static_cast<std::size_t>(i)], e);
+    });
     std::vector<char> straight(rElems.size(), 0);
-    std::set<std::size_t> work;
-    for (std::size_t e = 0; e < rElems.size(); ++e)
-        work.insert(e);
+    McadWorklist work(rElems.size());
     std::int64_t count = 0;
     rStillInvalid = 0;
     std::array<detail::CurvedVec3, 10> nodes{};
-    while (!work.empty()) {
-        const std::size_t e = *work.begin();
-        work.erase(work.begin());
+    while (!work.Empty()) {
+        const std::size_t e = work.Pop();
         const auto& r_el = rElems[e];
         for (int i = 0; i < nn; ++i)
             for (std::size_t k = 0; k < 3; ++k)
@@ -305,7 +359,7 @@ std::int64_t mcad_straighten(int Order, const std::vector<std::array<std::int64_
         for (int i = 3; i < nn; ++i)
             for (const std::size_t o : around[r_el[static_cast<std::size_t>(i)]])
                 if (o != e)
-                    work.insert(o);
+                    work.Push(o);
     }
     return count;
 }
@@ -325,14 +379,13 @@ std::int64_t mcad_straighten_mixed(int Order,
         return rEls[E].mQuad ? detail::curved_quad_num_nodes(Order)
                              : static_cast<std::size_t>(detail::curved_triangle_num_nodes(Order));
     };
-    std::unordered_map<std::int64_t, std::vector<std::size_t>> around;
-    for (std::size_t e = 0; e < rEls.size(); ++e)
-        for (std::size_t i = corners(e); i < nn(e); ++i)
-            around[rEls[e].mNodes[i]].push_back(e);
+    const McadAround around([&](const auto& rPut) {
+        for (std::size_t e = 0; e < rEls.size(); ++e)
+            for (std::size_t i = corners(e); i < nn(e); ++i)
+                rPut(rEls[e].mNodes[i], e);
+    });
     std::vector<char> straight(rEls.size(), 0);
-    std::set<std::size_t> work;
-    for (std::size_t e = 0; e < rEls.size(); ++e)
-        work.insert(e);
+    McadWorklist work(rEls.size());
     std::int64_t count = 0;
     rStillInvalid = 0;
     std::array<detail::CurvedVec3, 16> nodes{};
@@ -340,9 +393,8 @@ std::int64_t mcad_straighten_mixed(int Order,
         for (std::size_t c = 0; c < 3; ++c)
             pX[3 * static_cast<std::size_t>(Id) + c] = rX[c];
     };
-    while (!work.empty()) {
-        const std::size_t e = *work.begin();
-        work.erase(work.begin());
+    while (!work.Empty()) {
+        const std::size_t e = work.Pop();
         const auto& r_el = rEls[e];
         for (std::size_t i = 0; i < nn(e); ++i)
             for (std::size_t k = 0; k < 3; ++k)
@@ -394,7 +446,7 @@ std::int64_t mcad_straighten_mixed(int Order,
         for (std::size_t i = nc; i < nn(e); ++i)
             for (const std::size_t o : around[r_el.mNodes[i]])
                 if (o != e)
-                    work.insert(o);
+                    work.Push(o);
     }
     return count;
 }
@@ -423,10 +475,11 @@ void mcad_untangle_edges(int Order, const std::vector<std::array<std::int64_t, 1
                     pX[3 * static_cast<std::size_t>(rElems[E][static_cast<std::size_t>(i)]) + k];
         return !detail::curved_triangle_check(Order, x.data(), rNormal[E]).mValid;
     };
-    std::unordered_map<std::int64_t, std::vector<std::size_t>> around;
-    for (std::size_t e = 0; e < rElems.size(); ++e)
-        for (int i = 3; i < nn; ++i)
-            around[rElems[e][static_cast<std::size_t>(i)]].push_back(e);
+    const McadAround around([&](const auto& rPut) {
+        for (std::size_t e = 0; e < rElems.size(); ++e)
+            for (int i = 3; i < nn; ++i)
+                rPut(rElems[e][static_cast<std::size_t>(i)], e);
+    });
     // The edges beside an element still invalid, ascending.
     std::vector<std::vector<std::size_t>> bad_of(rEdges.size());
     const auto piece_end = static_cast<std::int64_t>(NpLinear + rPieceEdge.size());
@@ -604,6 +657,10 @@ McadPlane mcad_face_plane(const McadFace& rF, const std::vector<McadUse>& rUses,
     for (std::size_t l = 0; l < rF.mLoops.size(); ++l) {
         const auto& r_loop = rF.mLoops[l];
         std::vector<McadEntry> poly;
+        std::size_t samples = 0;
+        for (const std::size_t u : r_loop)
+            samples += rUses[u].mIds.size();
+        poly.reserve(samples);
         for (std::size_t i = 0; i < r_loop.size(); ++i) {
             const std::size_t u = r_loop[i];
             const McadUse& r_u = rUses[u];
@@ -637,6 +694,8 @@ McadPlane mcad_face_plane(const McadFace& rF, const std::vector<McadUse>& rUses,
     double me = 0.0;
     double mf = 0.0;
     double mg = 0.0;
+    pl.mJac.reserve(std::size_t{num_samples} * num_samples);
+    pl.mJacAt.reserve(std::size_t{num_samples} * num_samples);
     for (int j = 0; j < num_samples; ++j)
         for (int i = 0; i < num_samples; ++i) {
             const double u = lo[0] + (hi[0] - lo[0]) * double(i) / double(num_samples - 1);
@@ -843,7 +902,11 @@ McadCrossings mcad_face_crossings(const McadFace& rF, const std::vector<McadUse>
     std::vector<Vec2> pts;
     std::vector<std::array<std::int64_t, 2>> segs;
     std::vector<std::array<std::size_t, 2>> origin;  // (use, sample) a segment starts at
-    std::map<std::pair<std::int64_t, Vec2>, std::int64_t> vertex;
+    pts.reserve(pl.mXs.size());
+    segs.reserve(pl.mXs.size());
+    origin.reserve(pl.mXs.size());
+    detail::ScopedArena arena;
+    detail::ArenaMap<std::pair<std::int64_t, Vec2>, std::int64_t> vertex(arena);
     const auto vertex_of = [&](std::int64_t Id, const Vec2& rX) {
         const auto [it, fresh] =
             vertex.emplace(std::make_pair(Id, rX), static_cast<std::int64_t>(pts.size()));

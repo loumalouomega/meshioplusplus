@@ -28,6 +28,7 @@
 #include <vector>
 
 // Project includes
+#include "block_sink.hpp"
 #include "region_field_data.hpp"
 #include "text_utils.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
@@ -80,6 +81,10 @@ bool rfd_is_int(DType Dtype) {
     return Dtype != DType::Float32 && Dtype != DType::Float64;
 }
 
+template <class M>
+std::vector<std::pair<std::string, NDArray>> rfd_field_arrays(
+    const M& rMesh, const std::vector<std::int64_t>* pGlobalToFile);
+
 }  // namespace
 
 bool is_region_field_name(const std::string& rName) {
@@ -88,6 +93,18 @@ bool is_region_field_name(const std::string& rName) {
 
 std::vector<std::pair<std::string, NDArray>> regions_to_field_arrays(
     const Mesh& rMesh, const std::vector<std::int64_t>* pGlobalToFile) {
+    return rfd_field_arrays(rMesh, pGlobalToFile);
+}
+
+std::vector<std::pair<std::string, NDArray>> regions_to_field_arrays(const BlockShell& rShell) {
+    return rfd_field_arrays(rShell, nullptr);
+}
+
+namespace {
+
+template <class M>
+std::vector<std::pair<std::string, NDArray>> rfd_field_arrays(
+    const M& rMesh, const std::vector<std::int64_t>* pGlobalToFile) {
     std::vector<std::pair<std::string, NDArray>> out;
     auto file_cell = [&](std::int64_t Global) -> std::int64_t {
         if (!pGlobalToFile)
@@ -124,6 +141,8 @@ std::vector<std::pair<std::string, NDArray>> regions_to_field_arrays(
     }
     return out;
 }
+
+}  // namespace
 
 void regions_from_field_arrays(Mesh& rMesh, std::vector<std::pair<std::string, NDArray>>& rArrays,
                                const std::vector<std::int64_t>* pFileToGlobal,

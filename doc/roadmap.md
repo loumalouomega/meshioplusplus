@@ -613,179 +613,12 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
 
 Full context, code anchors, and probes: [05_performance.md](./roadmap_details/05_performance.md).
 
-### 5.2 The wheels' parallel runtimes **S**
+### 5.35 Volume adaptation on more than four cores **S** {#perf-parallel-tet-sweeps}
 
-- **State today.** `.github/workflows/wheels.yml` builds the `THREADS` backend into the Linux wheels (lines 143–147, [installation](./installation.md)); the macOS wheel installs Homebrew's libomp in `CIBW_BEFORE_ALL_MACOS` and keeps cibuildwheel's default `delocate`.
+- **State today.** `optimize_volume` and `adapt_volume` run every sweep but the commits, the split queue and the wavefronts' levels in parallel, with the serial result; the digests agree at 1, 4 and 8 threads. On a 4-core container (`OPENMP`) four threads are 3.1 to 3.4 times faster than one for `optimize_volume` and 2.6 times for `adapt_volume` at tiers M and L. A simulation of eight workers from the measured chunks, which reproduces the four-thread times within 7%, gives 4.8 to 5.1 and 3.8 to 4.2 ([benchmarks](./benchmarks.md#volume-threads)).
 - **Steps.**
-  - **5.2.1 The measurement.** One manylinux wheel from a `wheels.yml` dispatch against the last SEQ wheel (v18): `python benchmark/bench.py --sizes L --formats vtu,xdmf` and…
-  - **5.2.2 macOS.** The base wheel installs Homebrew's libomp (`CIBW_BEFORE_ALL_MACOS`, line 112), sets no backend (so `AUTO` picks OpenMP) and no repair command, leaving cibuildwheel's default `delocate`.
-- **Done when.** [Benchmarks](./benchmarks.md#a-threads-backend-for-the-linux-wheels) has a table of the v19 manylinux wheel against v18 at 1, 4 and 8 threads for `bench.py --sizes L --formats vtu,xdmf` and… ([Details →](./roadmap_details/05_performance.md#52-the-wheels-parallel-runtimes))
-
-### 5.8 HDF5 **S–M**
-
-- **State today.** `src/cpp/src/detail/library_lock.hpp`: `LibraryLock` (RAII over a recursive mutex) and `LibraryUnlock`, which gives the lock up for a scope and retakes it; used by the parallel deflate (`detail/hdf5_util.cpp` lines 231 and 321) and the VTKHDF reader's assembly (`formats/vtkhdf.cpp` lines 1100, 1120, 1654).
-- **Steps.**
-  - **5.8.2 The library lock around library calls only.**
-- **Done when.** Either a profile is recorded showing nothing to gain, and the item closes into the non-goals, or four concurrent uncompressed writes scale. **S–M** ([Details →](./roadmap_details/05_performance.md#58-hdf5))
-
-### 5.13 Browser memory: a 64-bit build **M, verify first**
-
-- **State today.** Lengths cross embind as `std::size_t` (`arr["length"].as<std::size_t>()`, `js_bindings.cpp`) and `-sWASM_BIGINT` is set.
-- **Steps.**
-  - **5.13.2 Memory64.** Verified in part (November 2026, emsdk 6.0.3: `-sMEMORY64=1` on the core, with no HDF5, netCDF or zlib).
-  - **5.13.3 Measure the caching decision again** on the 4 GB heap: the [non-goal](#non-goals-and-decisions-taken) on caching between the viewer's applies cites the shared 32-bit heap, which is now twice…
-- **Done when.** `node tests/wasm/memory.mjs` against a `--target=wasm64` build on Node 24 passes at the sizes the 32-bit 4 GB build passes, `src/wasm/index.d.ts` is unchanged, the 64-bit slowdown is… ([Details →](./roadmap_details/05_performance.md#513-browser-memory-a-64-bit-build))
-
-### 5.16 Streaming writers for one large mesh **L, design pass first** {#streaming-writers}
-
-- **State today.** `write` takes a whole `Mesh`. Since roadmap 6.1.1 closed ([spikes](./spikes.md#what-landed)), `vtu` binary/appended streams 8 MiB chunks from an in-memory `Mesh` (+178 MB extra RSS on the 10.37M-tet XL cube), and `vtkhdf`/`xdmf` write chunked HDF5 datasets under `detail::LibraryLock`.
-- **Steps.**
-  - *Format capability tiers*: (a) **True single-pass HDF5 append** (`vtkhdf`, `xdmf` with HDF5 heavy data): `H5Dcreate2` with unlimited/known `maxdims` and 1 MiB…
-  - **5.16.1 Core `BlockWriter` for `vtkhdf` and raw-appended `vtu`.** Implement hyperslab HDF5 chunk streaming (releasing `LibraryLock` during parallel chunk deflate via `LibraryUnlock`) and deterministic offset-precomputed raw-appended VTU; verify that feeding an in-memory `Mesh` in 64K-row slices writes **byte-identical** files to `write_vtkhdf` and `write_vtu(..., appended=True, codec=None)`.
-  - **5.16.2 Compressed-appended `vtu`, `xdmf`, and `exodus`, plus C/Python/Rust surfaces.** Add `seekp`-patched XML offset slots for compressed appended VTU, `H5Sselect_hyperslab` heavy-data streaming for XDMF, and `nc_put_vara` slab streaming for Exodus; expose Python context manager `with meshioplusplus.open_block_writer(...) as w:` and C API entry points.
-- **Done when.** Streaming a synthetic 10⁸-tetrahedron grid in 10⁶-cell chunks peaks at ≤ 2 × one chunk's byte footprint (under 250 MB resident RSS, verified via `/proc/self/status` `VmHWM` in a standalone… ([Details →](./roadmap_details/05_performance.md#streaming-writers))
-
-### 5.30 Flat point KD-tree and hoisted block views in `interpolate` (`interpolate_cells` XL 268 s) **S** {#perf-interpolate}
-
-- **State today.** The nearest searches (point data with `method="nearest"`, extrapolation, and the `cell_data` centroids) use `detail/point_kdtree.hpp` (`PointKdTree`, exact tie-break to the lowest id), and the `cell_data` gather resolves source blocks once and finds the block by binary search.
-- **Steps.**
-  - **5.30.3 Measure.** Record tier L and XL timings and peak RSS of `interpolate` and `interpolate_cells` against `before.csv`.
-- **Done when.** `interpolate_cells` at tier L/XL speeds up by `> 5×` (XL under 30 s, `interpolate` XL extra RSS cut by `> 1.5 GB`), and all `bench_ops --hash` digests match `before.csv` bit-for-bit across… ([Details →](./roadmap_details/05_performance.md#perf-interpolate))
-
-### 5.32 XL peak-memory and scratch reduction in `feature_edges`, `agglomerate`, and `region_adjacency` **M** {#perf-xl-peak-rss}
-
-- **State today.** `feature_edges.cpp`: `fe_rings` now moves `SelectionSkin::mFaceStart`/`mFaceNodes` directly into `rStart`/`rNodes` with in-place reversal when valid, and `ring_unit_normal` borrows `rMesh.Points().As<double>()` when `Float64` `(N, 3)` instead of allocating `surface_xyz` (tier-S `feature_edges` instructions 24.89 M -> 24.62 M, allocs 69 -> 66, digests unchanged).
-- **Steps.**
-  - **5.32.1 Chunked/radix skin extraction and XL measurement for `feature_edges`.** Replace the full-mesh face sort in `detail/face_skin.cpp` (`build_selection_skin`) with chunked/radix extraction and record tier-L/XL peak RSS.
-  - **5.32.2 Remaining `agglomerate` allocations and `region_adjacency` XL RSS profile.** Profile the remaining `64,009` tier-S allocations in `agglomerate` (`valgrind --tool=dhat`) and profile `region_adjacency` (`operations/interfaces.cpp`)…
-- **Done when.** Extra RSS above setup at tier L and XL drops by `> 45%` across `feature_edges`, `agglomerate`, and `region_adjacency` (bringing all three under 8.8 GB at XL) with identical… ([Details →](./roadmap_details/05_performance.md#perf-xl-peak-rss))
-
-### 5.35 Parallel sweeps in `optimize_volume` and `adapt_volume`: the remaining serial passes **M–L** {#perf-parallel-tet-sweeps}
-
-- **State today.** Worst-cell smoothing (`detail/tet_flips.cpp`, `tet_flip_smooth_worst`) runs as a wavefront; 2-3 and edge-removal passes judge candidates in `parallel_for` and commit serially; `tet_flip_pass_multi_face` now also evaluates disc candidates speculatively in `parallel_for` (recording consulted tets and reusing verdicts when all consulted tets remain alive, verified bit-identical across SEQ and OpenMP at 1 and 4 threads at tier S).
-- **Steps.**
-  - **5.35.4 Profile the 4-thread run.** Record where `optimize_volume` and `adapt_volume` spend their serial time at tier L (stage timers in `adapt_volume.cpp`, `perf` for `optimize_volume`) before choosing between the ODT rollback, `adapt_volume`'s queues, or the sorts.
-  - **5.35.5 Measure on 8 threads.** Repeat the timings with `OPENMP` and `THREADS` on the same 8-core machine.
-- **Done when.** On 8 threads (`OPENMP` and `THREADS`), `optimize_volume` and `adapt_volume` achieve `>= 3.5×` wall-clock speedup over one thread at tiers M and L, `SEQ` is no slower than today, and digests… ([Details →](./roadmap_details/05_performance.md#perf-parallel-tet-sweeps))
-
-### 5.38 Chunked parallel number parsing for the remaining large ASCII readers **S–M, measure first** {#perf-ascii-chunked}
-
-- **State today.** `grep -ln chunked_parse src/cpp/src/formats/*.cpp src/cpp/src/detail/*.cpp` lists the five above and `vtk_xml.cpp`; `read_row(op, format, ext, mesh)` in `src/cpp/benchmark/bench_ops.cpp` times a reader per format.
-- **Steps.**
-  - **5.38.1 Measure `obj`, `tecplot` and `ensight`.** Record the tier-L read time and the share spent in number parsing (`perf record` or `tools/bench_instructions.py`) for `obj.cpp`, `tecplot.cpp` and…
-  - **5.38.2 Adopt where it pays.** Call `parse_tokens` first in each reader whose number runs are long (OBJ's `v` lines are not a contiguous run of blank-separated numbers, so its gain may…
-  - **5.38.3 Check.** `tools/bench_ops.sh … --hash` digests unchanged across backends and thread counts, and the reader fuzz regressions replayed.
-- **Done when.** Each adopting reader reads a tier-L file at least 1.5 times faster on 4 threads with equal digests, and each reader that was measured and not changed is listed here with its number. ([Details →](./roadmap_details/05_performance.md#perf-ascii-chunked))
-
-### 5.39 Remaining allocation hotspots after the December 2026 pass (octrees, `mesh_cad_surface_*`) **S–M** {#perf-alloc-tail}
-
-- **State today.** `orient_rings` sorts with a tie-break instead of a buffered `std::stable_sort` and `clean` keeps per-thread polyhedron scratch (`clean_ragged` 166,090 -> 202; `simplexify_ragged`, `quality_ragged`, `feature_edges_ragged`, `poly_to_tet`, `subdivide_ragged`, `thicken` fall with it).
-- **Steps.**
-  - **5.39.1 Remaining `mesh_cad_surface_*` allocations (2,189 to 100,939).** Profile trimmed, quads and untangle separately (2,189, 100,939 and 97,028 allocations).
-  - **5.39.2 Remaining octree allocations (`octree_mesh_tet` 227,260, `tetrahedralize_octree` 323,777, `octree_mesh_hex_graded` 193,206, `octree_mesh_hex` 101,494, `octree_mesh_castellated` 27,123).** The December 2026 audit moved the named sites into their own items: the optimizer's incidence and buffers to 5.46, the stuffing pieces and lattice to 5.48, manifold repair, the dual construction and the projector to 5.50.
-  - **5.39.4 Multi-core and tier-L/XL verification.** Tier-S digest sweeps ran SEQ and OpenMP at 1 and 4 threads (206/206 bit-identical); `benchmark/instructions_S.csv` and `benchmark/allocs_S.csv` were re-recorded on Ubuntu 24.04 (`g++ 13.3.0`, `valgrind 3.22.0`).
-- **Done when.** Each site above is either reduced with identical digests and no gate row slower than 1%, or recorded here with the reason it was left. ([Details →](./roadmap_details/05_performance.md#perf-alloc-tail))
-
-### 5.43 Isolate boundary-layer cost and bound distance-query scratch **S–M** {#perf-sdf-and-bl}
-
-- **State today.** The tier-S rows in `benchmark/{allocs,instructions}_S.csv` include setup.
-- **Steps.**
-  - **5.43.2 Separate meshing from extrusion.** The `boundary_layer` row costs 25,565 allocations and 1,081,561,461 instructions.
-  - **5.43.3 Stream `sample_distance` inputs.** In `operations/sdf.cpp` this path still materializes both `queries(n)` and `hits(n)`.
-- **Done when.** Record peak live bytes separately from RSS, compare tier S and M, and match the original hashes across SEQ, OPENMP, TBB and THREADS. Keep both changes core-private. ([Details →](./roadmap_details/05_performance.md#perf-sdf-and-bl))
-
-### 5.45 Separate streamline tracing from frame rendering **M** {#perf-streamline-render}
-
-- **State today.** The tier-S `render_streamlines_320x192` row records 727,040,563 instructions, 9,520 allocations and 12,003,828 peak live bytes.
-- **Steps.**
-  - **5.45.1 Measure the stages.** Keep the same `with_flow` mesh and camera in `src/cpp/benchmark/bench_ops.cpp`.
-  - **5.45.2 Optimise the measured cost.** If tracing dominates, try caching tetrahedron edge vectors and determinants in `detail/streamlines.cpp`.
-  - **5.45.3 Check the complete frame.** `frame_of` hashes pixels and cell IDs only.
-- **Done when.** Cut tier-S instructions by 15% or allocations by half without increasing peak live bytes by more than 5%. ([Details →](./roadmap_details/05_performance.md#perf-streamline-render))
-
-### 5.46 The octree tetrahedral optimizer: flip passes without `optimize_volume`, persistent buffers **S–M** {#perf-octree-optimizer}
-
-- **State today.** `octree_mesh_optimize` (`operations/octree_mesh_optimize.cpp` lines 296–323) runs once per fit round (5 by default).
-- **Steps.**
-  - **5.46.1 Profile.** Record DHAT and Callgrind call stacks for `octree_mesh_tet` and `tetrahedralize_octree`, and split the cost by fit round into smoothing, sliders, floor…
-  - **5.46.2 Call the flip passes directly.** With `mRelocate=false` the pin mask is never read, so call `tet_flip_pass_23` and `tet_flip_pass_32` (`detail/tet_flips.hpp`) on the optimizer's own coordinates and tets.
-  - **5.46.3 Persistent buffers.** One coordinate buffer for all rounds; a `detail/vertex_cell_csr.hpp` incidence rebuilt only when a flip is accepted; an overload of `smooth_odt_pass` that…
-- **Done when.** The `octree_mesh_tet` and `tetrahedralize_octree` digests and goldens are unchanged on SEQ, OPENMP and THREADS at 1, 4 and 8 threads, and instructions fall by at least 15% and allocations… ([Details →](./roadmap_details/05_performance.md#perf-octree-optimizer))
-
-### 5.47 Octree prepare and flood: tree build, balance and surface marking **M** {#perf-octree-prepare}
-
-- **State today.** **Refresh.** `octree_adaptive_refresh` (`detail/octree_size_field.cpp` lines 447–468) runs twice in `octm_prepare` and once per castellated iteration.
-- **Steps.**
-  - **5.47.1 Reuse unchanged leaves.** When a new leaf's key and level equal its origin's, move the old candidate list instead of retesting it: it is the same `octree_prim_hits` call on the…
-  - **5.47.2 Mark each blocked leaf once per triangle.** Descend aligned cubes from the roots, test each leaf with the same `tri_box_overlap` call, and set flags with an idempotent atomic OR.
-  - **5.47.3 Parallel loops that do not change the result.** Balance by parallel mark-then-compact per level; dilate by count, prefix-sum and fill (the requests are sorted afterwards anyway); rebalance only the leaves just split in `pair`; allocate children only for leaves that split; `thread_local` neighbour buffers; `parallel_for` over the per-triangle setup loops.
-- **Done when.** The `octree` row and the prepare stage of the `octree_mesh_*` rows fall in instructions and allocations with identical digests, and the flood time of the uniform cases in… ([Details →](./roadmap_details/05_performance.md#perf-octree-prepare))
-
-### 5.48 BCC lattice and isosurface stuffing: allocations, peak memory and bounded skin queries **M** {#perf-octree-stuffing}
-
-- **State today.** **Pieces.** `isosurface_stuff` (`detail/isosurface_stuffing.cpp` lines 239–259) builds heap `near` and `far` vectors for every tet it splits; its output assembly (lines 261–293) copies…
-- **Steps.**
-  - **5.48.1 Fixed piece buffers.** Each side of a cut yields at most three tets: a fixed array and a count per side (or count, prefix-sum and fill flat arrays), then reserve, move and fill…
-  - **5.48.2 Lattice peak memory.** Sort and deduplicate the keys per chunk, keeping the lowest type per key as the pair sort does today, then k-way merge; free each chunk's tets once its…
-  - **5.48.3 Bounded queries.** A core-private `query_closest_points_within` with a per-point squared limit, and a scalar single-point query beside it.
-- **Done when.** Digests unchanged, tier-S peak live bytes of `tetrahedralize_octree` down by at least 30%, the stuffing stage's allocations halved, and tier-L peak RSS recorded before and after. ([Details →](./roadmap_details/05_performance.md#perf-octree-stuffing))
-
-### 5.49 Octree tetrahedral repair passes: volume fix, chain gaps, feature snap and Hausdorff **M** {#perf-octree-repair}
-
-- **State today.** **Volume fix.** In `octree_mesh_fix_volumes` (`octree_mesh_tetra.cpp`), `any_tet` (lines 656–665) is a serial full scan run up to 17 times; `faces_of` (lines 822–831) is a `std::map` from a…
-- **Steps.**
-  - **5.49.1 Volume fix.** A parallel any-of (a max-reduction over a flag), a sorted vector of (key, tet) in place of `faces_of`, and fixed arrays for edges and shells (at most 12…
-  - **5.49.2 Chain gaps.** Update `triangles` and `incident` locally around each filled pocket, assigning ids in the same sorted-face order.
-  - **5.49.3 Feature snap.** Allocate the arrays once and reset only the touched entries; memoize the distance to each chain; find corner candidates through a spatial grid, then sort…
-  - **5.49.4 Hausdorff.** Reuse the skin query for the output-to-skin direction. It must reproduce `hausdorff_distance`'s sampling (`mFaceSamples = 2`) exactly; the goldens decide.
-- **Done when.** The new rows are at least twice as fast with identical digests, and the cube rows do not get slower. ([Details →](./roadmap_details/05_performance.md#perf-octree-repair))
-
-### 5.50 Octree hexahedral outputs: manifold repair, dual construction and the projector **M** {#perf-octree-hex}
-
-- **State today.** **Manifold repair.** `hexfit_star_repair` (`detail/hex_fit.cpp` lines 148–264), run through `hex_make_manifold` in `octmh_graded` and twice per material level in `octmh_nest`, re-examines…
-- **Steps.**
-  - **5.50.1 Manifold repair.** Skip stars whose hexes are all kept or all removed; re-check only nodes whose star changed since they were last checked, in ascending order within a pass…
-  - **5.50.2 Dual construction.** Face ids are internal: key faces on a fixed four-integer key in a flat hash table and keep poly insertion order; CSR adjacency tables; centroids and…
-  - **5.50.3 Projector.** The scalar queries of 5.48.3, with the projector a template parameter of `hex_untangle`.
-  - **5.50.4 Fallback.** Run the two fits concurrently; they only read the shared setup.
-- **Done when.** Allocations of `octree_mesh_hex` and `octree_mesh_hex_graded` fall by at least two thirds and instructions by 20%, with identical digests and goldens. ([Details →](./roadmap_details/05_performance.md#perf-octree-hex))
-
-### 5.51 `adapt_volume`: the envelope test and rejected collapses **M** {#perf-adapt-envelope}
-
-- **State today.** **Envelope.** `InEnvelope` (`adapt_volume.cpp` lines 1458–1495) reads only `mFound` (lines 1491–1493) but runs a full nearest search with `sqrt` and `sd_feature_normal` through `query_surface_projections_filtered` (`surface_distance.cpp` lines 767–795) for every sample before checking any.
-- **Steps.**
-  - **5.51.1 An existence query.** A core-private `any_triangle_within_filtered` that stops at the first accepted triangle within the limit, with the kernel and box bound of…
-  - **5.51.2 Deduplicate samples.** Sort and deduplicate the envelope samples by (point bits, patch) before querying.
-  - **5.51.3 Cheaper guards.** A `QualityUnchecked`; checks ordered inversion, length, quality (the same reject order, so the same counters); a per-tet quality cache (NaN for unknown)…
-  - **5.51.4 Per-vertex boundary rows.** Keep each vertex's boundary faces in a sorted row, as `decimate_volume`'s `vboundary` does, updated in `Build`, `CommitSplit` and `CommitBoundaryCollapse`.
-  - **5.51.5 Remember rejected collapses.** Compute the link verdict once per edge; keep a per-vertex stamp bumped by any topology or position change in its star (including the ring vertices `CommitCollapse` does not bump today); cache `(A, B, direction) → (reason, stamp)` and replay `CountReject` so the report's counters are unchanged.
-- **Done when.** `adapt_volume` instructions fall by at least 30% at tier S with identical digests and report counters on SEQ, OPENMP and THREADS at 1, 4 and 8 threads, and a new profile shows 5.51.1 and… ([Details →](./roadmap_details/05_performance.md#perf-adapt-envelope))
-
-### 5.52 `adapt_volume`: allocations and the interior-smoothing rollback **S–M** {#perf-adapt-alloc}
-
-- **State today.** **Boundary allocations.** `BoundarySmoothPass` allocates `nb` (line 1657), `s` (1683), `around` (1699), `FaceGeometry` (1704) and the `ReverseCovered` result (1418) per surface vertex per…
-- **Steps.**
-  - **5.52.1 Scratch buffers.** Member scratch buffers, `_into` variants of `FaceGeometry`, `ProjectToPatch` and the queries, and moves in the commits.
-  - **5.52.2 Keep row capacity.** Clear each row instead of reassigning in `BuildVertexTets`.
-  - **5.52.3 Parallel judging for the rollback.** In the first sweep compute every candidate tet's sign in `parallel_for`; the serial pass re-evaluates only tets touching a vertex reverted earlier in that…
-  - **5.52.4 Small fixes.** A live-tet counter; order-preserving tombstone compaction above a dead fraction; `e += 1.0 / q` in `StarAmips`; one `Measure` call.
-- **Done when.** `adapt_volume` allocations fall by at least 60% at tier S with identical digests, and peak live bytes do not rise. ([Details →](./roadmap_details/05_performance.md#perf-adapt-alloc))
-
-### 5.53 The shared flip kernels: quality cache, merged tables and 32-bit corners **M** {#perf-tet-flip-kernels}
-
-- **State today.** **Quality recomputed.** `tet_flip_pass_23` (`tet_flips.hpp` line 204), `tet_flip_pass_edge_removal` (`tet_flips.cpp` lines 472–473), `tet_flip_pass_multi_face` (lines 601–602)…
-- **Steps.**
-  - **5.53.1 A quality cache.** A per-tet quality array (NaN for unknown) passed through the passes, compacted with `rTets`, and invalidated for the tets of moved vertices after ODT and…
-  - **5.53.2 Merge instead of re-sort.** Surviving records keep their order under a monotone renumbering: sort only the new tets' records and `std::merge`; new tets come last, so ties still break by ascending tet.
-  - **5.53.3 Small fixes.** The first round's star minima of `tet_flip_guarded_odt` in parallel; one vertex-to-tet table per sweep; the edge-removal triangulation stored from the…
-  - **5.53.4 32-bit corners.** `uint32` corners in the stores and records, halving tet storage and sort traffic; `optimize_volume` takes the same cap.
-- **Done when.** `optimize_volume` instructions fall by at least 15% at tier S, and tier-L peak RSS by at least 25% after 5.53.4, with identical digests across backends and thread counts. ([Details →](./roadmap_details/05_performance.md#perf-tet-flip-kernels))
-
-### 5.55 Volume stop rules and vertex order: decisions that change output **S, design pass first** {#perf-volume-decisions}
-
-- **State today.** The stop rule of `optimize_volume` (`optimize_volume.cpp` line 283) needs `moved == 0`, and guarded ODT nearly always moves something, so a run takes all 10 sweeps of `mMaxIterations`.
-- **Steps.** Measure each first and record the decision in [benchmarks](./benchmarks.md):
-- **Done when.** Each idea is either adopted, with re-recorded goldens, `CHANGELOG.md` lines and its quality distribution compared with today's, or recorded in the… ([Details →](./roadmap_details/05_performance.md#perf-volume-decisions))
+  - **5.35.5 Measure on 8 threads.** On one 8-core machine, the median of five warm runs of both rows with `OPENMP` and `THREADS` at 1, 4 and 8 threads, tiers M and L; the octree rows and the THREADS wheel ([its table](./benchmarks.md#a-threads-backend-for-the-linux-wheels)) in the same session. No code is known to be missing: if either row falls short of the simulation, memory bandwidth is the first suspect.
+- **Done when.** Both rows are recorded at 8 threads, at 3.5 times one thread or more or with the stage that holds them named. ([Details →](./roadmap_details/05_performance.md#perf-parallel-tet-sweeps))
 
 ---
 
@@ -1127,9 +960,9 @@ Open work only; what shipped is in `CHANGELOG.md`.
 2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: writing structured `vts`/`vtr`, EnSight `block` parts, and VTKHDF `StructuredGrid`/`RectilinearGrid` using the landed `detail/structured_grid.hpp` annotations (2.3.3, 2.3.7.1, 2.3.7.4), sizing binary MSH 4.1 verbatim sections (2.3.6.3), moving Elmer and MFEM parallel reads onto `detail/merge_by_global_id.hpp` (2.3.8.1), Exodus assemblies in the flat bindings (2.3.2.4), MOAB `tstt/sets` writing (2.3.10.2), and kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, upstream solver fixture checks (2.4.1, 2.4.2, 2.4.3, 2.4.5, 2.4.7, 2.4.8, 2.4.9) run alongside the three new interchange formats: VTK `.vtpd`/`.vtpc` composites (2.4.10), Eclipse/OPM `.grdecl`/`.egrid` corner-point grids (2.4.11), and AMReX block-structured AMR plotfiles (2.4.12).
 3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The dataset manager's thumbnails (4.6) can run beside them. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits on its design pass.
 4. **Quality and tooling ([§3](#quality-of-implementation))** — the two P1 items first, both for the next release: the wheel guard against the libstdc++ crash (3.34.3), and the Python floor (3.15.5). Then the C99 `meshioplusplus.h` filter and Clang-Tidy baseline paydown (3.5), structural decomposition of the remaining monoliths (`_core.cpp` and `js_bindings.cpp` in 3.17.3; `nastran_h5.cpp` in 3.24), C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), musllinux static-dep validation (3.15.2), cross-ISA float parity (3.27), the metamorphic property suite (3.26), per-file SPDX headers in an ABI-reviewed release (3.14.7), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), mesh-backend digest classification (3.28), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
-5. **Performance ([§5](#performance))** — profile CAD meshing (5.39.1) before attributing the boundary-layer row (5.43.2). Measure point batches (5.43.3) independently. Separate tracing from drawing before changing the renderer (5.45). Recheck interpolation and topology memory at L/XL (5.30, 5.32). For octree meshing and volume adaptation, take the cheapest large wins first: the envelope existence query and sample deduplication (5.51.1, 5.51.2) and the octree optimizer's direct flip passes (5.46.2); then the rest of 5.46 to 5.53, with the octree prepare (5.47) and stuffing (5.48) before the repair passes (5.49) and hex outputs (5.50), and the shared flip kernels (5.53) before serial tet sweeps (5.35). The output-changing decisions (5.55) come last, once the byte-identical items have been measured. ASCII parsing (5.38) and the remaining octree allocations (5.39.2) follow. Re-record both gates after digest parity. Wheel runtime checks (5.2), `wasm64` (5.13) and streaming writes (5.16) follow.
+5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
 6. **Split Python packages on Windows ([4.7](#ecosystem-reach)) and the CLI plugins (4.8)** — weigh the C-ABI plugin contract (4.19) alongside the static-runtime measurement (4.8.1.2), since a C99 plugin boundary resolves both the static Linux CLI and the Windows `/MT` CLI (4.7.2) in one design; the MSVC library recipe (4.7.1) is independent.
-7. **Bindings, physics-ML, and front ends** — Zero-copy Arrow C Data Interface (4.20) first, because it serves Python, C, C++, R, Julia and Rust at once and feeds the native multi-scale physics-ML graph builder (4.21); then interop phase 2 (4.3), solver adapters (4.16), the Jupyter widget (4.12), out-of-core 3D Tiles viewer LOD streaming (4.22, paired with 2.3.9.8 and 5.13), IDE pipeline schema registration (4.25), and the PyVista round-trip matrix (4.24).
+7. **Bindings, physics-ML, and front ends** — Zero-copy Arrow C Data Interface (4.20) first, because it serves Python, C, C++, R, Julia and Rust at once and feeds the native multi-scale physics-ML graph builder (4.21); then interop phase 2 (4.3), solver adapters (4.16), the Jupyter widget (4.12), out-of-core 3D Tiles viewer LOD streaming (4.22, paired with 2.3.9.8), IDE pipeline schema registration (4.25), and the PyVista round-trip matrix (4.24).
 8. **The chatbot (4.4) and the embeddable MCP server (4.9)** — the schema generator (4.4.2) first, since both need it; then 4.9's design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
 9. **SonarCloud findings ([§7](#sonarcloud-findings)) and reader limits ([§12](#provenance-remote))** — confirm the 45 fixes and the coverage path on the next `master` scan (7.1, 7.2), make the quality and duplication gates required (7.4), add the viewer's embedded-page rebuild check (7.3), and complete the per-reader resource-limit table and decompression-ratio guards (12.4); the checksummed remote read cache (12.5) after them.
 10. **Math on meshes ([§15](#math-on-meshes))** — the three missing pieces of `vortex_criteria` (15.7: Δ, enstrophy and wall shear on `Side` regions; Q and λ₂ already ship in `gradient`) and `ErrorMethod::Spr` with Hessian-metric adaptation (15.10) first (smallest surface, immediate CFD/FEM payoff); then streaming `sequence_pod` / `sequence_dmd` over `TimeSeries` (15.8), `vector_field_topology` over `streamlines` (15.9), non-conforming `mortar_interface` CSR coupling operators (15.11), and DEC Hodge star / Helmholtz–Hodge operators (15.12).
@@ -1147,8 +980,7 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 2.3.8.1 Elmer/MFEM on merge_by_global_id ──► 2.3.8.2 Nemesis writer     2.3.7.1 VTKHDF structured write ──► 2.3.7.5 temporal composites
 7.1 clean reliability and security ratings ──► 7.4 required gates     3.17.3 compile-time trace ──► 3.24 monolith splits
 4.19 C-ABI plugin contract ──► 4.7.2 Windows static-CLI plugins, 4.8.1, 4.8.2
-4.20 Arrow C Data Interface ──► 4.21 native multiscale ML graph builder     2.3.9.8 glTF wheels + 5.13 wasm64 ──► 4.22 viewer 3D Tiles LOD
-5.53 shared flip kernels ──► 5.35 remaining serial tet passes     5.48.3 bounded skin queries ──► 5.50.3 hex projector     5.51.5 collapse stamps ──► 5.55 dirty-region schedule     5.30..5.53 alloc & peak-RSS cleanups ──► re-recorded allocs_S.csv / instructions_S.csv
+4.20 Arrow C Data Interface ──► 4.21 native multiscale ML graph builder     2.3.9.8 glTF wheels ──► 4.22 viewer 3D Tiles LOD
 4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.9 native server in WASM ──► a Cloudflare Worker (4.18.7)
 4.3 DOLFINx ──► 4.16 solver adapters
 15.12 DEC Hodge star ──► 15.7 vortex_criteria / 15.9 vector_field_topology     16.3 sweep_hex ──► 16.4 pillow_hex boundary sheets
@@ -1167,9 +999,9 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | --- | --- | --- |
 | Format depth and new domains | 1.1.2, 1.2, 1.3, 2.3.1 to 2.3.11, 2.4.9 to 2.4.12 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files; `.vtpc`, `.grdecl`/`.egrid`, AMReX and STEP AP242 tessellated round-trip in both engines |
 | Quality and soundness gates | 3.5, 3.26, 3.27, 3.28, 3.34, 7.1, 7.2, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); metamorphic suite green across all operations; tier S digests equal across `MESHIO`, `NATIVE` and `KRATOS`; full release smoke matrix green |
-| Performance and allocation ratchet | 5.30 to 5.55 | `interpolate_cells` XL under 30 s, `boundary_layer` below 5,000 allocations, bounded distance scratch and half the WKT and volume-decimation allocations with unchanged digests; `adapt_volume` 30% and `octree_mesh_tet` 15% fewer instructions with identical digests |
+| Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
-| Large data and physics-ML | 2.3.7.5, 4.20, 4.21, 4.22, 5.16, 12.4, 12.5 | Arrow C Data zero-copy verified; `multiscale_graph` feeds PyG/DLPack zero-copy; a 10⁸-cell streamed write stays under its memory bound; all readers pass decompression-bomb caps |
+| Large data and physics-ML | 2.3.7.5, 4.20, 4.21, 4.22, 12.4, 12.5 | Arrow C Data zero-copy verified; `multiscale_graph` feeds PyG/DLPack zero-copy; all readers pass decompression-bomb caps |
 | Math and reduced-order analysis | 15.7 to 15.12 | `vortex_criteria`, streaming `sequence_pod`/`sequence_dmd`, `vector_field_topology`, `ErrorMethod::Spr`, `mortar_interface` and DEC operators match analytical/VTK references |
 | Curved, hex and swept meshes | 16.1 to 16.4 | `untangle_curved` eliminates inverted curved elements on the CAD corpus (`order=2`); `sweep_path`, `loft`, `sweep_hex` and `pillow_hex` produce positive-Jacobian volume blocks |
 | Intrinsic geometry and deformation | 17.2 to 17.4 | Screened Poisson, BPA, `deform_arap`/`deform_cage` and SLIM UV parameterization pass parity and injectivity gates. |

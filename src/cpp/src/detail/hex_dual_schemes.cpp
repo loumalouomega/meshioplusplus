@@ -53,14 +53,18 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <span>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
 // Project includes
 #include "hex_dual_schemes.hpp"
+#include "flat_rows.hpp"
+#include "hash_utils.hpp"
+#include "id_hash_table.hpp"
 #include "meshioplusplus/exceptions.hpp"
+#include "meshioplusplus/parallel.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -71,14 +75,20 @@ constexpr const char* kHdsPrefix = "meshio++: octree_mesh: graded hexahedra: ";
 
 using HdsPoint = std::array<std::int64_t, 3>;
 
-struct HdsPointHash {
-    std::size_t operator()(const HdsPoint& rP) const {
-        std::uint64_t h = static_cast<std::uint64_t>(rP[0]) * 0x9E3779B97F4A7C15ULL;
-        h ^= static_cast<std::uint64_t>(rP[1]) + 0x7F4A7C159E3779B9ULL + (h << 6) + (h >> 2);
-        h ^= static_cast<std::uint64_t>(rP[2]) + 0x94D049BB133111EBULL + (h << 6) + (h >> 2);
-        return static_cast<std::size_t>(h);
-    }
-};
+std::uint64_t hds_point_hash(const HdsPoint& rP) {
+    std::uint64_t h = static_cast<std::uint64_t>(rP[0]) * 0x9E3779B97F4A7C15ULL;
+    h ^= static_cast<std::uint64_t>(rP[1]) + 0x7F4A7C159E3779B9ULL + (h << 6) + (h >> 2);
+    h ^= static_cast<std::uint64_t>(rP[2]) + 0x94D049BB133111EBULL + (h << 6) + (h >> 2);
+    return h;
+}
+
+// The hash of an ascending list of ids.
+std::uint64_t hds_ids_hash(std::span<const std::int32_t> rIds) {
+    std::uint64_t h = rIds.size();
+    for (const std::int32_t x : rIds)
+        h = HashUtils::Combine<std::uint64_t>(h, static_cast<std::uint64_t>(x));
+    return h;
+}
 
 std::string hds_str(const HdsPoint& rP) {
     return "(" + std::to_string(rP[0]) + ", " + std::to_string(rP[1]) + ", " +
@@ -126,17 +136,17 @@ constexpr int kHdsEdges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}
 
 struct HdsGrid {
     std::vector<HdsPoint> mVerts;
-    std::unordered_map<HdsPoint, std::int32_t, HdsPointHash> mVertId;
+    IdHashTable mVertId;
     std::vector<std::array<std::int32_t, 8>> mPolyVerts;
     std::vector<std::array<std::int32_t, 6>> mPolyFaces;
     std::vector<std::array<std::int32_t, 12>> mPolyEdges;
     std::vector<std::int32_t> mLabel;  // the leaf's level
     std::vector<std::array<std::int32_t, 4>> mFaceVerts;
-    std::vector<std::vector<std::int32_t>> mFacePolys;
+    std::vector<std::array<std::int32_t, 2>> mFacePolys;  // -1: none
     std::vector<std::array<std::int32_t, 2>> mEdgeVerts;
-    std::vector<std::vector<std::int32_t>> mEdgePolys;
-    std::unordered_map<std::uint64_t, std::int32_t> mEdgeId;
-    std::vector<std::vector<std::int32_t>> mV2P, mV2E, mV2V, mP2P;
+    std::vector<std::int32_t> mEdgeUses;  // cells around the edge
+    IdHashTable mEdgeId;
+    FlatRows<std::int32_t> mV2P, mV2E, mV2V, mP2P;
 
     static std::uint64_t PairKey(std::int32_t A, std::int32_t B) {
         if (A > B)
@@ -144,9 +154,16 @@ struct HdsGrid {
         return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(A)) << 32) |
                static_cast<std::uint32_t>(B);
     }
+    std::uint64_t EdgeKey(std::int32_t E) const {
+        const auto& e = mEdgeVerts[static_cast<std::size_t>(E)];
+        return PairKey(e[0], e[1]);
+    }
+    std::int32_t VertId(const HdsPoint& rP) const {
+        return mVertId.Find(hds_point_hash(rP), [&](std::int32_t V) { return Vert(V) == rP; });
+    }
     std::int32_t EdgeId(std::int32_t A, std::int32_t B) const {
-        const auto it = mEdgeId.find(PairKey(A, B));
-        return it == mEdgeId.end() ? -1 : it->second;
+        const std::uint64_t key = PairKey(A, B);
+        return mEdgeId.Find(key, [&](std::int32_t E) { return EdgeKey(E) == key; });
     }
     bool PolyHasVert(std::int32_t P, std::int32_t V) const {
         const auto& r = mPolyVerts[static_cast<std::size_t>(P)];
@@ -214,12 +231,11 @@ struct HdsGrid {
 };
 
 std::int32_t hds_vertex(HdsGrid& rG, const HdsPoint& rP) {
-    const auto it = rG.mVertId.find(rP);
-    if (it != rG.mVertId.end())
-        return it->second;
-    const auto id = static_cast<std::int32_t>(rG.mVerts.size());
-    rG.mVerts.push_back(rP);
-    rG.mVertId.emplace(rP, id);
+    const auto [id, fresh] =
+        rG.mVertId.FindOrAdd(hds_point_hash(rP), static_cast<std::int32_t>(rG.mVerts.size()),
+                             [&](std::int32_t V) { return rG.Vert(V) == rP; });
+    if (fresh)
+        rG.mVerts.push_back(rP);
     return id;
 }
 
@@ -230,25 +246,16 @@ HdsGrid hds_grid(const LinearOctree& rTree) {
     g.mPolyFaces.resize(n);
     g.mPolyEdges.resize(n);
     g.mLabel.resize(n);
-    struct Face4Hash {
-        std::size_t operator()(const std::array<std::int32_t, 4>& k) const noexcept {
-            std::size_t h = static_cast<std::size_t>(k[0]);
-            h = h * static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) ^
-                static_cast<std::size_t>(k[1]);
-            h = h * static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) ^
-                static_cast<std::size_t>(k[2]);
-            h = h * static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) ^
-                static_cast<std::size_t>(k[3]);
-            return h;
-        }
-    };
-    std::unordered_map<std::array<std::int32_t, 4>, std::int32_t, Face4Hash> face_id;
-    face_id.reserve(n * 3 + 16);
+    // Per face its sorted corners, which name it.
+    std::vector<std::array<std::int32_t, 4>> face_key;
+    IdHashTable face_id(n * 3 + 16);
+    g.mVertId.Reserve(n + 16);
+    g.mEdgeId.Reserve(n * 4 + 16);
+    face_key.reserve(n * 3 + 16);
     g.mFaceVerts.reserve(n * 3 + 16);
     g.mFacePolys.reserve(n * 3 + 16);
-    g.mEdgeId.reserve(n * 4 + 16);
     g.mEdgeVerts.reserve(n * 4 + 16);
-    g.mEdgePolys.reserve(n * 4 + 16);
+    g.mEdgeUses.reserve(n * 4 + 16);
     for (std::size_t i = 0; i < n; ++i) {
         const auto lo = rTree.Lo(i);
         const std::int64_t s = rTree.Span(i) * kHexDualUnit;
@@ -264,55 +271,60 @@ HdsGrid hds_grid(const LinearOctree& rTree) {
                 q[static_cast<std::size_t>(k)] = pv[static_cast<std::size_t>(kHdsFaces[f][k])];
             std::array<std::int32_t, 4> key = q;
             std::sort(key.begin(), key.end());
-            auto it = face_id.find(key);
-            if (it == face_id.end()) {
-                it = face_id.emplace(key, static_cast<std::int32_t>(g.mFaceVerts.size())).first;
+            const auto [id, fresh] = face_id.FindOrAdd(
+                hds_ids_hash(key), static_cast<std::int32_t>(face_key.size()),
+                [&](std::int32_t F) { return face_key[static_cast<std::size_t>(F)] == key; });
+            const auto fid = static_cast<std::size_t>(id);
+            if (fresh) {
+                face_key.push_back(key);
                 g.mFaceVerts.push_back(q);
-                g.mFacePolys.emplace_back();
+                g.mFacePolys.push_back({-1, -1});
             }
-            g.mPolyFaces[i][static_cast<std::size_t>(f)] = it->second;
-            g.mFacePolys[static_cast<std::size_t>(it->second)].push_back(
-                static_cast<std::int32_t>(i));
+            g.mPolyFaces[i][static_cast<std::size_t>(f)] = id;
+            auto& r_polys = g.mFacePolys[fid];
+            r_polys[r_polys[0] < 0 ? 0 : 1] = static_cast<std::int32_t>(i);
         }
         for (int e = 0; e < 12; ++e) {
             const std::int32_t a = pv[static_cast<std::size_t>(kHdsEdges[e][0])];
             const std::int32_t b = pv[static_cast<std::size_t>(kHdsEdges[e][1])];
-            auto it = g.mEdgeId.find(HdsGrid::PairKey(a, b));
-            if (it == g.mEdgeId.end()) {
-                it = g.mEdgeId
-                         .emplace(HdsGrid::PairKey(a, b),
-                                  static_cast<std::int32_t>(g.mEdgeVerts.size()))
-                         .first;
+            const std::uint64_t key = HdsGrid::PairKey(a, b);
+            const auto [id, fresh] =
+                g.mEdgeId.FindOrAdd(key, static_cast<std::int32_t>(g.mEdgeVerts.size()),
+                                    [&](std::int32_t E) { return g.EdgeKey(E) == key; });
+            if (fresh) {
                 g.mEdgeVerts.push_back({a, b});
-                g.mEdgePolys.emplace_back();
+                g.mEdgeUses.push_back(0);
             }
-            g.mPolyEdges[i][static_cast<std::size_t>(e)] = it->second;
-            g.mEdgePolys[static_cast<std::size_t>(it->second)].push_back(
-                static_cast<std::int32_t>(i));
+            g.mPolyEdges[i][static_cast<std::size_t>(e)] = id;
+            ++g.mEdgeUses[static_cast<std::size_t>(id)];
         }
     }
     const std::size_t nv = g.mVerts.size();
-    g.mV2P.resize(nv);
-    g.mV2E.resize(nv);
-    g.mV2V.resize(nv);
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::int32_t v : g.mPolyVerts[i])
-            g.mV2P[static_cast<std::size_t>(v)].push_back(static_cast<std::int32_t>(i));
-    for (std::size_t e = 0; e < g.mEdgeVerts.size(); ++e) {
-        const auto& ev = g.mEdgeVerts[e];
-        g.mV2E[static_cast<std::size_t>(ev[0])].push_back(static_cast<std::int32_t>(e));
-        g.mV2E[static_cast<std::size_t>(ev[1])].push_back(static_cast<std::int32_t>(e));
-        g.mV2V[static_cast<std::size_t>(ev[0])].push_back(ev[1]);
-        g.mV2V[static_cast<std::size_t>(ev[1])].push_back(ev[0]);
-    }
-    g.mP2P.resize(n);
-    for (const auto& fp : g.mFacePolys)
-        if (fp.size() == 2) {
-            g.mP2P[static_cast<std::size_t>(fp[0])].push_back(fp[1]);
-            g.mP2P[static_cast<std::size_t>(fp[1])].push_back(fp[0]);
+    g.mV2P.Build(nv, [&](auto&& rPut) {
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::int32_t v : g.mPolyVerts[i])
+                rPut(static_cast<std::size_t>(v), static_cast<std::int32_t>(i));
+    });
+    g.mV2E.Build(nv, [&](auto&& rPut) {
+        for (std::size_t e = 0; e < g.mEdgeVerts.size(); ++e)
+            for (std::int32_t v : g.mEdgeVerts[e])
+                rPut(static_cast<std::size_t>(v), static_cast<std::int32_t>(e));
+    });
+    g.mV2V.Build(nv, [&](auto&& rPut) {
+        for (const auto& ev : g.mEdgeVerts) {
+            rPut(static_cast<std::size_t>(ev[0]), ev[1]);
+            rPut(static_cast<std::size_t>(ev[1]), ev[0]);
         }
-    for (auto& r : g.mP2P)
-        std::sort(r.begin(), r.end());
+    });
+    g.mP2P.Build(n, [&](auto&& rPut) {
+        for (const auto& fp : g.mFacePolys)
+            if (fp[1] >= 0) {
+                rPut(static_cast<std::size_t>(fp[0]), fp[1]);
+                rPut(static_cast<std::size_t>(fp[1]), fp[0]);
+            }
+    });
+    for (std::size_t p = 0; p < n; ++p)
+        std::sort(g.mP2P[p].begin(), g.mP2P[p].end());
     return g;
 }
 
@@ -361,7 +373,7 @@ void hds_transition_vertices(const LinearOctree& rTree, const HdsGrid& rG,
                 if (finer != 4 || same != 0)
                     hds_fail("the leaves across the face centre " + hds_str(at) +
                              " are not all one level finer; pair the tree first");
-                const std::int32_t v = rG.mVertId.at(at);
+                const std::int32_t v = rG.VertId(at);
                 rIsT[static_cast<std::size_t>(v)] = 1;
                 rDir[static_cast<std::size_t>(v)] =
                     side == 0 ? kHdsPlusX + axis : kHdsMinusX + axis;
@@ -377,8 +389,7 @@ void hds_transition_vertices(const LinearOctree& rTree, const HdsGrid& rG,
         std::int64_t length = 0;
         int dir = -1;
         for (std::int32_t e : rG.mV2E[v])
-            if (rG.mEdgePolys[static_cast<std::size_t>(e)].size() == 4 &&
-                rG.EdgeLength(e) > length) {
+            if (rG.mEdgeUses[static_cast<std::size_t>(e)] == 4 && rG.EdgeLength(e) > length) {
                 length = rG.EdgeLength(e);
                 dir = rG.Orientation(vid, e);
             }
@@ -551,8 +562,10 @@ void hds_mark_concave_vert(const HdsGrid& rG, const std::vector<std::int32_t>& r
 
 void hds_mark_concave_edge(const HdsGrid& rG, const std::vector<std::int32_t>& rT,
                            const std::vector<int>& rDir, HdsSchemes& rMap) {
-    std::vector<std::int32_t> a = rG.mV2V[static_cast<std::size_t>(rT[0])];
-    std::vector<std::int32_t> b = rG.mV2V[static_cast<std::size_t>(rT[1])];
+    const auto row_a = rG.mV2V[static_cast<std::size_t>(rT[0])];
+    std::vector<std::int32_t> a(row_a.begin(), row_a.end());
+    const auto row_b = rG.mV2V[static_cast<std::size_t>(rT[1])];
+    std::vector<std::int32_t> b(row_b.begin(), row_b.end());
     std::sort(a.begin(), a.end());
     std::sort(b.begin(), b.end());
     std::vector<std::int32_t> common;
@@ -651,10 +664,9 @@ void hds_mark_convex(const HdsGrid& rG, const std::vector<std::int32_t>& rT,
                      const std::vector<int>& rDir, HdsSchemes& rMap) {
     const std::int32_t vert = rT.back();
     const int min_ref = rG.MinRef(vert);
-    std::vector<std::int32_t> a = rG.mV2P[static_cast<std::size_t>(rT[0])];
-    std::vector<std::int32_t> b = rG.mV2P[static_cast<std::size_t>(rT[1])];
-    std::sort(a.begin(), a.end());
-    std::sort(b.begin(), b.end());
+    // Cells around a vertex are listed in ascending order.
+    const std::span<const std::int32_t> a = rG.mV2P[static_cast<std::size_t>(rT[0])];
+    const std::span<const std::int32_t> b = rG.mV2P[static_cast<std::size_t>(rT[1])];
     std::vector<std::int32_t> common;
     std::set_intersection(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(common));
     if (!common.empty())
@@ -1341,54 +1353,50 @@ HdsPlaced hds_orient(const HdsInfo& rInfo, const HdsPoint& rCentroid) {
 
 // ---- the conforming primal mesh -------------------------------------------
 
-struct HdsIntVecHash {
-    std::size_t operator()(const std::vector<std::int32_t>& rV) const noexcept {
-        std::size_t h = rV.size();
-        for (const std::int32_t x : rV)
-            h ^= static_cast<std::size_t>(x) + static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) +
-                 (h << 6) + (h >> 2);
-        return h;
-    }
-};
-
 struct HdsPrimal {
     std::vector<HdsPoint> mVerts;
-    std::unordered_map<HdsPoint, std::int32_t, HdsPointHash> mVertId;
-    std::vector<std::vector<std::int32_t>> mFaces;
-    std::unordered_map<std::vector<std::int32_t>, std::int32_t, HdsIntVecHash> mFaceId;
-    std::vector<std::vector<std::int32_t>> mPolys;  // face ids
+    IdHashTable mVertId;
+    FlatRows<std::int32_t> mFaces;  // vertices, in order
+    FlatRows<std::int32_t> mPolys;  // face ids
     std::vector<std::int32_t> mLabel;
-    std::unordered_map<std::vector<std::int32_t>, std::int32_t, HdsIntVecHash> mPolyId;
-    std::vector<std::int32_t> mKeyScratch;
+    // The sorted rows of both, which name them, and their ids.
+    FlatRows<std::int32_t> mFaceKeys, mPolyKeys;
+    IdHashTable mFaceId, mPolyId;
 
     std::int32_t Vertex(const HdsPoint& rP) {
-        const auto it = mVertId.find(rP);
-        if (it != mVertId.end())
-            return it->second;
-        const auto id = static_cast<std::int32_t>(mVerts.size());
-        mVerts.push_back(rP);
-        mVertId.emplace(rP, id);
+        const auto [id, fresh] = mVertId.FindOrAdd(
+            hds_point_hash(rP), static_cast<std::int32_t>(mVerts.size()),
+            [&](std::int32_t V) { return mVerts[static_cast<std::size_t>(V)] == rP; });
+        if (fresh)
+            mVerts.push_back(rP);
         return id;
     }
-    std::int32_t Face(const std::vector<std::int32_t>& rVerts) {
-        mKeyScratch = rVerts;
-        std::sort(mKeyScratch.begin(), mKeyScratch.end());
-        const auto it = mFaceId.find(mKeyScratch);
-        if (it != mFaceId.end())
-            return it->second;
-        const auto id = static_cast<std::int32_t>(mFaces.size());
-        mFaces.push_back(rVerts);
-        mFaceId.emplace(mKeyScratch, id);
-        return id;
+    std::int32_t Face(std::span<const std::int32_t> rVerts) {
+        return Add(rVerts, mFaces, mFaceKeys, mFaceId).first;
     }
-    void Poly(const std::vector<std::int32_t>& rFaces, std::int32_t Label) {
-        mKeyScratch = rFaces;
-        std::sort(mKeyScratch.begin(), mKeyScratch.end());
-        if (mPolyId.count(mKeyScratch))
-            return;
-        mPolyId.emplace(mKeyScratch, static_cast<std::int32_t>(mPolys.size()));
-        mPolys.push_back(rFaces);
-        mLabel.push_back(Label);
+    void Poly(std::span<const std::int32_t> rFaces, std::int32_t Label) {
+        if (Add(rFaces, mPolys, mPolyKeys, mPolyId).second)
+            mLabel.push_back(Label);
+    }
+
+private:
+    // Appends the row unless one with the same ids is there; its id either way.
+    static std::pair<std::int32_t, bool> Add(std::span<const std::int32_t> rRow,
+                                             FlatRows<std::int32_t>& rRows,
+                                             FlatRows<std::int32_t>& rKeys, IdHashTable& rIds) {
+        const auto next = static_cast<std::int32_t>(rRows.size());
+        rKeys.Append(rRow);
+        const std::span<std::int32_t> key = rKeys[static_cast<std::size_t>(next)];
+        std::sort(key.begin(), key.end());
+        const auto found = rIds.FindOrAdd(hds_ids_hash(key), next, [&](std::int32_t R) {
+            const std::span<const std::int32_t> other = rKeys[static_cast<std::size_t>(R)];
+            return std::equal(key.begin(), key.end(), other.begin(), other.end());
+        });
+        if (found.second)
+            rRows.Append(rRow);
+        else
+            rKeys.PopBack();
+        return found;
     }
 };
 
@@ -1397,21 +1405,23 @@ HdsPrimal hds_primal(const HdsGrid& rG, const HdsSchemes& rMap,
     HdsPrimal m;
     m.mVerts = rG.mVerts;
     m.mVertId = rG.mVertId;
-    m.mFaceId.reserve(rG.mFaceVerts.size() + 16);
-    m.mFaces.reserve(rG.mFaceVerts.size() + 16);
-    m.mPolyId.reserve(rG.mPolyVerts.size() + 16);
-    m.mPolys.reserve(rG.mPolyVerts.size() + 16);
+    const std::size_t nf = rG.mFaceVerts.size() + 16, np = rG.mPolyVerts.size() + 16;
+    m.mFaceId.Reserve(nf);
+    m.mPolyId.Reserve(np);
+    m.mFaces.Reserve(nf, 4 * nf);
+    m.mFaceKeys.Reserve(nf, 4 * nf);
+    m.mPolys.Reserve(np, 6 * np);
+    m.mPolyKeys.Reserve(np, 6 * np);
+    std::vector<std::int32_t> vid, fid, row;  // scratch
     m.mLabel.reserve(rG.mPolyVerts.size() + 16);
     for (std::size_t p = 0; p < rG.mPolyVerts.size(); ++p) {
         const auto pid = static_cast<std::int32_t>(p);
         const auto it = rMap.find(pid);
         if (it == rMap.end()) {
-            std::vector<std::int32_t> faces;
-            for (std::int32_t f : rG.mPolyFaces[p]) {
-                const auto& fv = rG.mFaceVerts[static_cast<std::size_t>(f)];
-                faces.push_back(m.Face({fv[0], fv[1], fv[2], fv[3]}));
-            }
-            m.Poly(faces, rG.Label(pid));
+            row.clear();
+            for (std::int32_t f : rG.mPolyFaces[p])
+                row.push_back(m.Face(rG.mFaceVerts[static_cast<std::size_t>(f)]));
+            m.Poly(row, rG.Label(pid));
             continue;
         }
         const auto& pv = rG.mPolyVerts[p];
@@ -1421,21 +1431,21 @@ HdsPrimal hds_primal(const HdsGrid& rG, const HdsSchemes& rMap,
         const HdsPlaced s = hds_orient(it->second, centroid);
         ++rCount[static_cast<std::size_t>(it->second.mType)];
         const HexDualScheme& t = hex_dual_scheme(s.mType);
-        std::vector<std::int32_t> vid(t.mNumVerts);
+        vid.resize(t.mNumVerts);
         for (std::size_t v = 0; v < t.mNumVerts; ++v)
             vid[v] = m.Vertex(s.At(v));
-        std::vector<std::int32_t> fid(t.mNumFaces);
+        fid.resize(t.mNumFaces);
         for (std::size_t f = 0, at = 0; f < t.mNumFaces; ++f) {
-            std::vector<std::int32_t> fv;
+            row.clear();
             for (; at < t.mFaceEnds[f]; ++at)
-                fv.push_back(vid[t.mFaces[at]]);
-            fid[f] = m.Face(fv);
+                row.push_back(vid[t.mFaces[at]]);
+            fid[f] = m.Face(row);
         }
         for (std::size_t q = 0, at = 0; q < t.mNumPolys; ++q) {
-            std::vector<std::int32_t> faces;
+            row.clear();
             for (; at < t.mPolyEnds[q]; ++at)
-                faces.push_back(fid[t.mPolys[at]]);
-            m.Poly(faces, rG.Label(pid));
+                row.push_back(fid[t.mPolys[at]]);
+            m.Poly(row, rG.Label(pid));
         }
     }
     return m;
@@ -1463,10 +1473,12 @@ double hds_hex_volume(const std::vector<Vec3>& rP, const std::array<std::int64_t
 HexDualMesh hds_dual(const HdsPrimal& rM, const LinearOctree& rTree) {
     HexDualMesh out;
     const std::size_t nv = rM.mVerts.size(), nf = rM.mFaces.size(), np = rM.mPolys.size();
-    std::vector<std::vector<std::int32_t>> f2p(nf);
-    for (std::size_t p = 0; p < np; ++p)
-        for (std::int32_t f : rM.mPolys[p])
-            f2p[static_cast<std::size_t>(f)].push_back(static_cast<std::int32_t>(p));
+    FlatRows<std::int32_t> f2p;
+    f2p.Build(nf, [&](auto&& rPut) {
+        for (std::size_t p = 0; p < np; ++p)
+            for (std::int32_t f : rM.mPolys[p])
+                rPut(static_cast<std::size_t>(f), static_cast<std::int32_t>(p));
+    });
     std::array<std::int64_t, 3> extent{};
     for (std::size_t k = 0; k < 3; ++k)
         extent[k] = rTree.Extent(k) * kHexDualUnit;
@@ -1498,36 +1510,48 @@ HexDualMesh hds_dual(const HdsPrimal& rM, const LinearOctree& rTree) {
     }
     // Each cell's dual point, the average of its vertices.
     std::vector<Vec3> centroid(np);
-    std::vector<std::vector<std::int32_t>> v2p(nv);
-    for (std::size_t p = 0; p < np; ++p) {
-        std::vector<std::int32_t> verts;
-        for (std::int32_t f : rM.mPolys[p])
-            for (std::int32_t v : rM.mFaces[static_cast<std::size_t>(f)])
-                verts.push_back(v);
-        std::sort(verts.begin(), verts.end());
-        verts.erase(std::unique(verts.begin(), verts.end()), verts.end());
+    FlatRows<std::int32_t> verts;  // per cell, ascending
+    {
+        std::vector<std::int32_t> row;
+        for (std::size_t p = 0; p < np; ++p) {
+            row.clear();
+            for (std::int32_t f : rM.mPolys[p])
+                for (std::int32_t v : rM.mFaces[static_cast<std::size_t>(f)])
+                    row.push_back(v);
+            std::sort(row.begin(), row.end());
+            row.erase(std::unique(row.begin(), row.end()), row.end());
+            verts.Append(row);
+        }
+    }
+    parallel_for(np, [&](std::size_t p) {
         Vec3 c{0.0, 0.0, 0.0};
-        for (std::int32_t v : verts) {
+        for (std::int32_t v : verts[p]) {
             const HdsPoint& q = rM.mVerts[static_cast<std::size_t>(v)];
             for (std::size_t k = 0; k < 3; ++k)
                 c[k] += static_cast<double>(q[k]);
-            v2p[static_cast<std::size_t>(v)].push_back(static_cast<std::int32_t>(p));
         }
         for (std::size_t k = 0; k < 3; ++k)
-            c[k] /= static_cast<double>(verts.size());
+            c[k] /= static_cast<double>(verts[p].size());
         centroid[p] = c;
-    }
-    std::vector<std::vector<std::int32_t>> v2f(nv);
-    for (std::size_t f = 0; f < nf; ++f)
-        for (std::int32_t v : rM.mFaces[f])
-            v2f[static_cast<std::size_t>(v)].push_back(static_cast<std::int32_t>(f));
+    });
+    FlatRows<std::int32_t> v2p, v2f;
+    v2p.Build(nv, [&](auto&& rPut) {
+        for (std::size_t p = 0; p < np; ++p)
+            for (std::int32_t v : verts[p])
+                rPut(static_cast<std::size_t>(v), static_cast<std::int32_t>(p));
+    });
+    v2f.Build(nv, [&](auto&& rPut) {
+        for (std::size_t f = 0; f < nf; ++f)
+            for (std::int32_t v : rM.mFaces[f])
+                rPut(static_cast<std::size_t>(v), static_cast<std::int32_t>(f));
+    });
 
     std::vector<std::int64_t> point_of(np, -1);
     for (std::size_t v = 0; v < nv; ++v) {
         const HdsPoint& at = rM.mVerts[v];
         if (on_boundary(at) || v2p[v].empty())
             continue;
-        const std::vector<std::int32_t>& cells = v2p[v];
+        const std::span<const std::int32_t> cells = v2p[v];
         if (cells.size() != 8)
             hds_fail("the interior vertex " + hds_str(at) + " has " + std::to_string(cells.size()) +
                      " cells around it, so its dual is not a hexahedron");
@@ -1539,7 +1563,7 @@ HexDualMesh hds_dual(const HdsPrimal& rM, const LinearOctree& rTree) {
         };
         bool ok = true;
         for (std::int32_t f : v2f[v]) {
-            const auto& fp = f2p[static_cast<std::size_t>(f)];
+            const std::span<const std::int32_t> fp = f2p[static_cast<std::size_t>(f)];
             if (fp.size() != 2) {
                 ok = false;
                 break;

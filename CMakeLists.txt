@@ -2235,13 +2235,19 @@ if(MESHIOPLUSPLUS_BUILD_WASM)
   # rather than silent corruption of whatever happens to sit below the stack.
   # It costs a canary check on stack allocation, which is the right trade for a
   # library whose whole job is not corrupting the user's data.
+  # A 64-bit tree (`-m64`, configure-wasm.sh --memory64) gets the 16 GB that
+  # V8 and SpiderMonkey allow one 64-bit memory.
+  set(_mio_wasm_heap "4GB")
+  if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(_mio_wasm_heap "16GB")
+  endif()
   target_link_options(
     meshioplusplus_wasm PRIVATE
     "--bind"
     "-sMODULARIZE=1"
     "-sEXPORT_ES6=1"
     "-sALLOW_MEMORY_GROWTH=1"
-    "-sMAXIMUM_MEMORY=4GB"
+    "-sMAXIMUM_MEMORY=${_mio_wasm_heap}"
     "-sSTACK_SIZE=4MB"
     "-sSTACK_OVERFLOW_CHECK=1"
     "-sFORCE_FILESYSTEM=1"
@@ -2273,6 +2279,9 @@ if(MESHIOPLUSPLUS_BUILD_WASM)
       "-sPTHREAD_POOL_SIZE=globalThis.navigator?navigator.hardwareConcurrency:8"
       "-sPTHREAD_POOL_SIZE_STRICT=0")
     string(APPEND _mio_wasm_name "_mt")
+  endif()
+  if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    string(APPEND _mio_wasm_name "_64")
   endif()
   set_target_properties(meshioplusplus_wasm PROPERTIES OUTPUT_NAME "${_mio_wasm_name}"
                                                         SUFFIX ".mjs")
@@ -2709,6 +2718,10 @@ if(MESHIOPLUSPLUS_BUILD_BENCHMARKS)
   # (bench_containers.cpp; roadmap 5.22).
   add_executable(meshioplusplus_bench_containers src/cpp/benchmark/bench_containers.cpp)
   target_link_libraries(meshioplusplus_bench_containers PRIVATE meshioplusplus_core_obj)
+  # One large mesh written a slice at a time, with its peak memory
+  # (bench_block_writer.cpp; roadmap 5.16).
+  add_executable(meshioplusplus_bench_block_writer src/cpp/benchmark/bench_block_writer.cpp)
+  target_link_libraries(meshioplusplus_bench_block_writer PRIVATE meshioplusplus_core_obj)
 endif()
 
 # --------------------------------------------------------------------------
@@ -2795,7 +2808,8 @@ if(MESHIOPLUSPLUS_WARNINGS)
       meshioplusplus_core_obj meshioplusplus_core_meshio meshioplusplus_core_native
       meshioplusplus_core_kratos _core meshioplusplus_c_obj meshioplusplus
       meshioplusplus_cli meshioplusplus_tests meshioplusplus_bench
-      meshioplusplus_bench_ops meshioplusplus_bench_ops_allocs meshioplusplus_bench_containers)
+      meshioplusplus_bench_ops meshioplusplus_bench_ops_allocs meshioplusplus_bench_containers
+      meshioplusplus_bench_block_writer)
     meshioplusplus_target_warnings(${_mio_t})
   endforeach()
   foreach(_mio_t
@@ -2811,7 +2825,8 @@ if(MESHIOPLUSPLUS_HARDENED_STL)
       meshioplusplus_core_obj meshioplusplus_core_meshio meshioplusplus_core_native
       meshioplusplus_core_kratos _core meshioplusplus_c_obj meshioplusplus
       meshioplusplus_cli meshioplusplus_tests meshioplusplus_bench
-      meshioplusplus_bench_ops meshioplusplus_bench_ops_allocs meshioplusplus_bench_containers)
+      meshioplusplus_bench_ops meshioplusplus_bench_ops_allocs meshioplusplus_bench_containers
+      meshioplusplus_bench_block_writer)
     meshioplusplus_target_hardened_stl(${_mio_t})
   endforeach()
 endif()
@@ -2822,7 +2837,8 @@ if(MESHIOPLUSPLUS_HARDENING)
       meshioplusplus_core_obj meshioplusplus_core_meshio meshioplusplus_core_native
       meshioplusplus_core_kratos _core meshioplusplus_c_obj meshioplusplus
       meshioplusplus_cli meshioplusplus_tests meshioplusplus_bench
-      meshioplusplus_bench_ops meshioplusplus_bench_ops_allocs meshioplusplus_bench_containers)
+      meshioplusplus_bench_ops meshioplusplus_bench_ops_allocs meshioplusplus_bench_containers
+      meshioplusplus_bench_block_writer)
     meshioplusplus_target_hardening(${_mio_t})
   endforeach()
 endif()

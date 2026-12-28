@@ -36,6 +36,9 @@
 #include <vector>
 
 // Project includes
+#include "../detail/flat_rows.hpp"
+#include "../detail/hausdorff_samples.hpp"
+#include "../detail/tet_facets.hpp"
 #include "../detail/bcc_octree_tets.hpp"
 #include "../detail/buried_shells.hpp"
 #include "../detail/feature_snap.hpp"
@@ -521,38 +524,68 @@ void octree_mesh_fill_chain_gaps(OctreeMeshSetup& rS, const OctreeMeshOptions& r
     };
     std::vector<BoundaryTriangle> triangles;
     std::unordered_map<Index, std::vector<std::size_t>> incident;
-    const auto build_boundary = [&]() {
-        triangles.clear();
-        incident.clear();
-        std::vector<std::pair<std::array<Index, 3>, std::size_t>> faces;
-        const auto& tet_faces = cell_faces(CellType::Tetra);
-        for (std::size_t t = 0; t < rTets.mTets.size(); ++t) {
-            if (rTets.mMaterial[t] <= 0)
-                continue;
-            for (const auto& f : tet_faces) {
-                std::array<Index, 3> key{rTets.mTets[t][f.mNodes[0]], rTets.mTets[t][f.mNodes[1]],
-                                         rTets.mTets[t][f.mNodes[2]]};
-                std::sort(key.begin(), key.end());
-                faces.emplace_back(key, t);
-            }
+    const std::size_t num_tets = rTets.mTets.size();
+    {
+        const std::vector<Index> mates = tet_facet_mates(rTets.mTets, rTets.mPoints.size());
+        for (std::size_t s = 0; s < mates.size(); ++s) {
+            const std::size_t t = s / 4;
+            if (rTets.mMaterial[t] > 0 &&
+                (mates[s] < 0 || rTets.mMaterial[static_cast<std::size_t>(mates[s]) / 4] <= 0))
+                triangles.push_back({tet_facet_key(rTets.mTets, s), t, rTets.mTets[t][s % 4]});
         }
-        std::sort(faces.begin(), faces.end());
-        for (std::size_t i = 0; i < faces.size();) {
-            std::size_t j = i;
-            while (j < faces.size() && faces[j].first == faces[i].first)
-                ++j;
-            if (j - i == 1) {
-                const std::size_t t = faces[i].second;
-                // The point of the tetrahedron which is not on the face.
-                Index opposite = -1;
+        std::sort(triangles.begin(), triangles.end(),
+                  [](const BoundaryTriangle& rA, const BoundaryTriangle& rB) {
+                      return rA.mNodes < rB.mNodes;
+                  });
+        for (std::size_t i = 0; i < triangles.size(); ++i)
+            for (const Index v : triangles[i].mNodes)
+                incident[v].push_back(i);
+    }
+    // The tetrahedra around each node, for the facets a filling touches: the
+    // ones there at the start, then those added since (few, all listed).
+    FlatRows<Index> around;
+    around.Build(rTets.mPoints.size(), [&](auto&& rPut) {
+        for (std::size_t t = 0; t < num_tets; ++t)
+            if (rTets.mMaterial[t] > 0)
                 for (const Index v : rTets.mTets[t])
-                    if (v != faces[i].first[0] && v != faces[i].first[1] && v != faces[i].first[2])
-                        opposite = v;
-                for (const Index v : faces[i].first)
-                    incident[v].push_back(triangles.size());
-                triangles.push_back({faces[i].first, t, opposite});
+                    rPut(static_cast<std::size_t>(v), static_cast<Index>(t));
+    });
+    // Updates the boundary after tetrahedra `First` on were added: only their
+    // own facets can have changed. A node's triangles stay in the order of their
+    // sorted nodes, as one pass over the whole boundary would list them.
+    const auto update_boundary = [&](const std::size_t First) {
+        for (std::size_t s = 4 * First; s < 4 * rTets.mTets.size(); ++s) {
+            const std::array<Index, 3> key = tet_facet_key(rTets.mTets, s);
+            int uses = 0;
+            const auto count = [&](const std::size_t T) {
+                const auto& tet = rTets.mTets[T];
+                uses += std::all_of(key.begin(), key.end(), [&](const Index V) {
+                    return std::find(tet.begin(), tet.end(), V) != tet.end();
+                });
+            };
+            for (const Index t : around[static_cast<std::size_t>(key[0])])
+                count(static_cast<std::size_t>(t));
+            for (std::size_t t = num_tets; t < rTets.mTets.size(); ++t)
+                count(t);
+            const auto before = [&](const std::size_t I, const std::array<Index, 3>& rKey) {
+                return triangles[I].mNodes < rKey;
+            };
+            const std::vector<std::size_t>& of_first = incident[key[0]];
+            const auto at = std::lower_bound(of_first.begin(), of_first.end(), key, before);
+            const bool listed = at != of_first.end() && triangles[*at].mNodes == key;
+            if (listed == (uses == 1))
+                continue;
+            const std::size_t id = listed ? *at : triangles.size();
+            if (!listed)
+                triangles.push_back({key, s / 4, rTets.mTets[s / 4][s % 4]});
+            for (const Index v : key) {
+                std::vector<std::size_t>& r_list = incident[v];
+                const auto where = std::lower_bound(r_list.begin(), r_list.end(), key, before);
+                if (listed)
+                    r_list.erase(where);
+                else
+                    r_list.insert(where, id);
             }
-            i = j;
         }
     };
     const double volume_floor = 1e-12 * std::pow(rS.mFrame.mMinSize, 3.0);
@@ -623,7 +656,6 @@ void octree_mesh_fill_chain_gaps(OctreeMeshSetup& rS, const OctreeMeshOptions& r
         }
         return tets;
     };
-    build_boundary();
     for (const auto& gap : rTets.mChainGaps) {
         const Index a = gap[0];
         const Index b = gap[1];
@@ -707,6 +739,7 @@ void octree_mesh_fill_chain_gaps(OctreeMeshSetup& rS, const OctreeMeshOptions& r
                 if (tets.empty())
                     continue;
                 const std::size_t owner = triangles[fan.front()].mTet;
+                const std::size_t first_new = rTets.mTets.size();
                 for (const auto& tet : tets) {
                     rTets.mTets.push_back(tet);
                     rTets.mMaterial.push_back(rTets.mMaterial[owner]);
@@ -715,7 +748,7 @@ void octree_mesh_fill_chain_gaps(OctreeMeshSetup& rS, const OctreeMeshOptions& r
                     rTets.mShape.push_back(0);
                 }
                 filled = true;
-                build_boundary();
+                update_boundary(first_new);
                 break;
             }
         }
@@ -803,6 +836,7 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
     };
     const auto is_inverted = [](const double Volume, const double) { return !(Volume >= 0.0); };
 
+    std::vector<Index> around_edge;  // scratch
     std::vector<Index> merge(rTets.mPoints.size());
     std::vector<std::uint8_t> touched(rTets.mPoints.size());
     for (int pass = 0; pass < kMaxCollapsePasses; ++pass) {
@@ -819,17 +853,22 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
             // A skin node only moves along a skin edge, otherwise the collapse pinches the skin:
             // AB is a skin edge when a face ABC belongs to a single tetrahedron.
             if (rTets.mOnSkin[static_cast<std::size_t>(A)]) {
-                std::map<Index, int> around_edge;
+                around_edge.clear();
                 for (std::size_t k = start[static_cast<std::size_t>(A)];
                      k < start[static_cast<std::size_t>(A) + 1]; ++k) {
                     const auto& tet = rTets.mTets[star[k]];
                     if (tet[0] == B || tet[1] == B || tet[2] == B || tet[3] == B)
                         for (const Index v : tet)
-                            around_edge[v] += v != A && v != B;
+                            if (v != A && v != B)
+                                around_edge.push_back(v);
                 }
-                const bool skin_edge =
-                    std::any_of(around_edge.begin(), around_edge.end(),
-                                [](const auto& rPair) { return rPair.second == 1; });
+                std::sort(around_edge.begin(), around_edge.end());
+                bool skin_edge = false;
+                for (std::size_t i = 0, j = 0; i < around_edge.size() && !skin_edge; i = j) {
+                    while (j < around_edge.size() && around_edge[j] == around_edge[i])
+                        ++j;
+                    skin_edge = j - i == 1;
+                }
                 if (!skin_edge)
                     return false;
             }
@@ -951,20 +990,7 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
     for (int pass = 0; pass < kMaxCapPasses; ++pass) {
         if (!any_tet(is_flat))
             break;
-        // The tetrahedra of every face, by sorted node triplet (flat sorted vector).
-        using FaceEntry = std::pair<std::array<Index, 3>, std::size_t>;
-        std::vector<FaceEntry> face_entries;
-        face_entries.reserve(rTets.mTets.size() * 4);
-        const auto& tet_faces = cell_faces(CellType::Tetra);
-        for (std::size_t t = 0; t < rTets.mTets.size(); ++t)
-            for (const auto& facet : tet_faces) {
-                std::array<Index, 3> key{rTets.mTets[t][facet.mNodes[0]],
-                                         rTets.mTets[t][facet.mNodes[1]],
-                                         rTets.mTets[t][facet.mNodes[2]]};
-                std::sort(key.begin(), key.end());
-                face_entries.emplace_back(key, t);
-            }
-        std::sort(face_entries.begin(), face_entries.end());
+        build_star();
         std::vector<std::uint8_t> dead(rTets.mTets.size(), 0);
         const std::size_t num_tets = rTets.mTets.size();
         std::size_t num_repaired = 0;
@@ -999,15 +1025,16 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
                 if (lambda_c <= 0.0 || lambda_d <= 0.0 || lambda_c + lambda_d >= 1.0)
                     continue;
                 std::sort(key.begin(), key.end());
+                // The last other tetrahedron on the face, of those the pass began with.
                 std::size_t neighbour = t;
-                const auto it0 =
-                    std::lower_bound(face_entries.begin(), face_entries.end(), key,
-                                     [](const FaceEntry& rE, const std::array<Index, 3>& rK) {
-                                         return rE.first < rK;
-                                     });
-                for (auto it = it0; it != face_entries.end() && it->first == key; ++it)
-                    if (it->second != t)
-                        neighbour = it->second;
+                for (std::size_t k = start[static_cast<std::size_t>(key[0])];
+                     k < start[static_cast<std::size_t>(key[0]) + 1]; ++k) {
+                    const auto& other = rTets.mTets[star[k]];
+                    if (star[k] != t &&
+                        std::find(other.begin(), other.end(), key[1]) != other.end() &&
+                        std::find(other.begin(), other.end(), key[2]) != other.end())
+                        neighbour = star[k];
+                }
                 if (neighbour == t || rTets.mMaterial[neighbour] != rTets.mMaterial[t]) {
                     // Skin or interface face.
                     dead[t] = 1;
@@ -1262,9 +1289,7 @@ double octree_mesh_hausdorff_to_skin(const OctreeMeshSetup& rS, const std::vecto
                                      const std::vector<std::array<std::int64_t, 3>>& rFaces) {
     const Mesh out_skin = mesh_from_soup(rPoints, rFaces, "triangle");
     const Mesh in_skin = mesh_from_soup(rS.mSkin.mPoints, rS.mSkin.mTris, "triangle");
-    HausdorffOptions ho;
-    ho.mFaceSamples = 2;
-    return hausdorff_distance(out_skin, in_skin, ho).mDistance;
+    return hausdorff_max_distance(out_skin, in_skin, /*FaceSamples=*/2);
 }
 
 void octree_mesh_emit_tets(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMeshResult& rR,

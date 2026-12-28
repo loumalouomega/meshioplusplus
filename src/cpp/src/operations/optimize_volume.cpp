@@ -338,17 +338,19 @@ OptimizeVolumeResult optimize_volume(const Mesh& rMesh, const OptimizeVolumeOpti
                 fixed[i] = static_cast<std::uint8_t>(fixed[i] || pinned[i]);
         }
         constexpr double kWorstThresholdDeg = 40.0;
+        // The quality of every tet, shared by the passes (roadmap 5.53.1).
+        detail::TetFlipQ tet_q;
         // One round of the topological moves; the number applied.
         const auto flip_round = [&]() {
             const std::int64_t n23 = tet_flip_pass_23(xyz, tets, rOptions.mMinImprovement, eps_vol6,
-                                                      quality, kWorstThresholdDeg);
+                                                      quality, kWorstThresholdDeg, &tet_q);
             std::int64_t n32 = 0;
             const std::int64_t nedge =
                 tet_flip_pass_edge_removal(xyz, tets, rOptions.mMinImprovement, eps_vol6,
-                                           rOptions.mMaxRingSize, kWorstThresholdDeg, n32);
+                                           rOptions.mMaxRingSize, kWorstThresholdDeg, n32, &tet_q);
             const std::int64_t nmulti =
                 tet_flip_pass_multi_face(xyz, tets, rOptions.mMinImprovement, eps_vol6,
-                                         rOptions.mMaxRingSize, kWorstThresholdDeg);
+                                         rOptions.mMaxRingSize, kWorstThresholdDeg, &tet_q);
             result.mNum23Flips += n23;
             result.mNum32Flips += n32;
             result.mNumEdgeRemovals += nedge - n32;
@@ -362,11 +364,12 @@ OptimizeVolumeResult optimize_volume(const Mesh& rMesh, const OptimizeVolumeOpti
                 "optimize_volume:worst");
             std::int64_t moved = 0;
             if (rOptions.mRelocate)
-                moved = tet_flip_guarded_odt(xyz, tets, pinned, odt, eps_vol6);
+                moved = tet_flip_guarded_odt(xyz, tets, pinned, odt, eps_vol6, &tet_q);
             const std::int64_t flips = rOptions.mFlip ? flip_round() : 0;
             std::int64_t smoothed = 0;
             if (rOptions.mRelocate)
-                smoothed = tet_flip_smooth_worst(xyz, tets, fixed, eps_vol6, kWorstThresholdDeg);
+                smoothed =
+                    tet_flip_smooth_worst(xyz, tets, fixed, eps_vol6, kWorstThresholdDeg, &tet_q);
             result.mNumWorstSmoothed += smoothed;
             if (moved == 0 && flips == 0 && smoothed == 0)
                 break;  // fixed point
@@ -390,12 +393,13 @@ OptimizeVolumeResult optimize_volume(const Mesh& rMesh, const OptimizeVolumeOpti
                 result.mNumReconnected += made;
                 if (added == 0 && made == 0)
                     break;
+                tet_q.clear();  // the cavities renumber the tets
                 if (rOptions.mFlip)
                     flip_round();
                 if (rOptions.mRelocate) {
                     fixed.resize(xyz.size() / 3, 0);
-                    result.mNumWorstSmoothed +=
-                        tet_flip_smooth_worst(xyz, tets, fixed, eps_vol6, kWorstThresholdDeg);
+                    result.mNumWorstSmoothed += tet_flip_smooth_worst(xyz, tets, fixed, eps_vol6,
+                                                                      kWorstThresholdDeg, &tet_q);
                 }
             }
         }

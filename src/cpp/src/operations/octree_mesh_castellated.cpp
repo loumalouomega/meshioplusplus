@@ -86,20 +86,19 @@ void octree_mesh_castellated(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
     // exposed face of an inside leaf is a whole face of it.
     for (;;) {
         std::vector<std::uint8_t> mark(tree.Size(), 0);
+        const LinearOctreeStencil stencil(tree);
         bool any = false;
         parallel_for(tree.Size(), [&](std::size_t i) {
             if (!inside[i])
                 return;
-            thread_local std::vector<std::int64_t> nb;
-            for (const auto& d : faces) {
-                linear_octree_neighbours_into(tree, i, d[0], d[1], d[2], nb);
-                for (std::int64_t j : nb)
-                    if (tree.mLevel[static_cast<std::size_t>(j)] > tree.mLevel[i] &&
-                        !inside[static_cast<std::size_t>(j)]) {
-                        mark[i] = 1;
-                        return;
-                    }
-            }
+            const LinearOctreeStencil::Cube cube = stencil.Around(i);
+            for (const auto& d : faces)
+                if (stencil.Any(cube, d[0], d[1], d[2], [&](std::size_t J) {
+                        return tree.mLevel[J] > tree.mLevel[i] && !inside[J];
+                    })) {
+                    mark[i] = 1;
+                    return;
+                }
         });
         for (std::uint8_t m : mark)
             any = any || m;
@@ -113,7 +112,7 @@ void octree_mesh_castellated(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
         std::vector<std::int64_t> origin(tree.Size());
         for (std::size_t i = 0; i < tree.Size(); ++i)
             origin[i] = split_origin[static_cast<std::size_t>(balance_origin[i])];
-        octree_adaptive_refresh(oct, rS.mFrame, rS.mField.mPrims, origin, std::move(oct.mCand));
+        octree_adaptive_refresh(oct, rS.mFrame, rS.mField.mPrims, origin);
         std::vector<std::uint8_t> next(tree.Size(), 0);
         std::vector<std::size_t> changed;
         for (std::size_t i = 0; i < tree.Size(); ++i) {
@@ -219,7 +218,8 @@ void octree_mesh_castellated(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
     m.AddPointData(kOctreeHangingName, std::move(hanging));
 
     // Regions.
-    std::vector<std::int64_t> in_cells, cut_cells, sides, nb;
+    std::vector<std::int64_t> in_cells, cut_cells, sides;
+    const LinearOctreeStencil stencil(tree);
     for (std::size_t n = 0; n < kept.size(); ++n) {
         const std::size_t i = kept[n];
         if (oct.mCut[i])
@@ -227,12 +227,10 @@ void octree_mesh_castellated(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
         if (!inside[i])
             continue;
         in_cells.push_back(static_cast<std::int64_t>(n));
+        const LinearOctreeStencil::Cube cube = stencil.Around(i);
         for (std::size_t f = 0; f < faces.size(); ++f) {
-            linear_octree_neighbours_into(tree, i, faces[f][0], faces[f][1], faces[f][2], nb);
-            bool exposed = true;
-            for (std::int64_t j : nb)
-                exposed = exposed && !inside[static_cast<std::size_t>(j)];
-            if (exposed) {
+            if (!stencil.Any(cube, faces[f][0], faces[f][1], faces[f][2],
+                             [&](std::size_t J) { return inside[J] != 0; })) {
                 sides.push_back(static_cast<std::int64_t>(n));
                 sides.push_back(kOctmcFacet[f]);
             }

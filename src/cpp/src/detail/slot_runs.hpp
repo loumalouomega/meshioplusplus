@@ -100,10 +100,11 @@ inline std::size_t workers() {
  * is large -- per-chunk histograms, each bucket's chunk offsets in chunk
  * order, per-chunk scatters -- and serial otherwise; one result either way.
  * The chunk count keeps `chunks x buckets` counters within twice the slots.
+ * @tparam Slot The integer the slots are listed in; it must hold `n`.
  */
-template <class Bucket>
-void counting_sort(std::size_t n, std::size_t NumBuckets, Bucket bucket,
-                   std::vector<std::uint64_t>& rOrder, std::vector<std::uint64_t>& rStart) {
+template <class Bucket, class Slot>
+void counting_sort(std::size_t n, std::size_t NumBuckets, Bucket bucket, std::vector<Slot>& rOrder,
+                   std::vector<std::uint64_t>& rStart) {
     rStart.assign(NumBuckets + 1, 0);
     rOrder.resize(n);
     constexpr std::size_t kSerialBelow = std::size_t{1} << 15;
@@ -117,7 +118,7 @@ void counting_sort(std::size_t n, std::size_t NumBuckets, Bucket bucket,
             rStart[b + 1] += rStart[b];
         std::vector<std::uint64_t> cursor(rStart.begin(), rStart.end() - 1);
         for (std::size_t i = 0; i < n; ++i)
-            rOrder[cursor[bucket(i)]++] = i;
+            rOrder[cursor[bucket(i)]++] = static_cast<Slot>(i);
         return;
     }
     const std::size_t per = (n + chunks - 1) / chunks;
@@ -152,7 +153,7 @@ void counting_sort(std::size_t n, std::size_t NumBuckets, Bucket bucket,
             const std::size_t end = std::min(n, (c + 1) * per);
             for (std::size_t i = c * per; i < end; ++i) {
                 const std::size_t b = bucket(i);
-                rOrder[rStart[b] + cursor[b]++] = i;
+                rOrder[rStart[b] + cursor[b]++] = static_cast<Slot>(i);
             }
         },
         1);
@@ -168,15 +169,30 @@ SlotRuns cut_runs(const std::vector<Key>& rKeys, std::vector<std::uint64_t> orde
         starts[i] = i == 0 || !same_group(order[i - 1], order[i]) ||
                     less(rKeys[order[i - 1]], rKeys[order[i]]);
     });
-    std::vector<std::uint64_t> run_of(n);
+    // Each fixed block's first run, then its runs: no array of run ids per slot.
+    constexpr std::size_t block_size = std::size_t{1} << 14;
+    const std::size_t blocks = (n + block_size - 1) / block_size;
+    std::vector<std::uint64_t> first(blocks);
+    parallel_for(
+        blocks,
+        [&](std::size_t b) {
+            for (std::size_t i = b * block_size, e = std::min(n, i + block_size); i < e; ++i)
+                first[b] += starts[i];
+        },
+        1);
     const std::uint64_t runs =
-        parallel_exclusive_scan(starts.data(), n, run_of.data(), std::uint64_t{0});
+        parallel_exclusive_scan(first.data(), blocks, first.data(), std::uint64_t{0});
     SlotRuns out;
     out.mStart.assign(runs + 1, n);
-    parallel_for(n, [&](std::size_t i) {
-        if (starts[i])
-            out.mStart[run_of[i]] = i;
-    });
+    parallel_for(
+        blocks,
+        [&](std::size_t b) {
+            std::uint64_t run = first[b];
+            for (std::size_t i = b * block_size, e = std::min(n, i + block_size); i < e; ++i)
+                if (starts[i])
+                    out.mStart[run++] = i;
+        },
+        1);
     out.mSlots = std::move(order);
     return out;
 }

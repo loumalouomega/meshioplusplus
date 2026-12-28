@@ -29,6 +29,7 @@
 #include <exception>
 #include <array>
 #include <memory>
+#include <optional>
 #include <mutex>
 #include <set>
 #include <stdexcept>
@@ -50,6 +51,7 @@
 #include "meshioplusplus/formats/iges.hpp"
 #include "meshioplusplus/formats/openscad.hpp"
 #include "meshioplusplus/formats/step.hpp"
+#include "meshioplusplus/formats/block_writer.hpp"
 #include "meshioplusplus/formats/xdmf_time_series.hpp"
 #include "meshioplusplus/formats/exodus.hpp"
 #include "meshioplusplus/ndarray.hpp"
@@ -275,6 +277,15 @@ struct mio_xdmf_series {
     // Held by value: the writer is already move-only and owns its open
     // heavy-data container, so the handle is just the C-side name for it.
     meshioplusplus::XdmfTimeSeriesWriter mWriter;
+};
+
+struct mio_block_writer {
+    std::string mPath;
+    std::string mFormat;
+    meshioplusplus::BlockWriterHeader mHeader;
+    meshioplusplus::BlockWriterOptions mOptions;
+    mio_mesh mExtras;  ///< the regions and field data, declared through a mesh's own setters
+    std::optional<meshioplusplus::BlockWriter> mWriter;  ///< once opened
 };
 
 struct mio_exodus_series {

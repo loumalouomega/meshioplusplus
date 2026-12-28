@@ -95,6 +95,27 @@ void for_each_token(std::string_view Text, std::size_t Begin, std::size_t End, F
     }
 }
 
+/// How many tokens start in `Text[Begin, End)`, `Begin` being a chunk boundary:
+/// each non-blank after a blank. Written without a branch or a carried state, so
+/// it vectorizes: every parallel run of numbers is counted before it is parsed.
+inline std::size_t count_token_starts(std::string_view Text, std::size_t Begin, std::size_t End) {
+    if (Begin >= End)
+        return 0;
+    const char* p = Text.data();
+    std::size_t count = text_is_blank(p[Begin]) ? 0 : 1;
+    constexpr std::size_t run_max = 192;  // what an 8-bit counter holds
+    for (std::size_t i = Begin + 1; i < End;) {
+        const std::size_t e = std::min(End, i + run_max);
+        unsigned char run = 0;
+        for (; i < e; ++i)
+            run = static_cast<unsigned char>(run +
+                                             (static_cast<unsigned char>(!text_is_blank(p[i])) &
+                                              static_cast<unsigned char>(text_is_blank(p[i - 1]))));
+        count += run;
+    }
+    return count;
+}
+
 }  // namespace chunked_parse_impl
 
 /**
@@ -127,12 +148,7 @@ std::size_t parse_tokens(std::string_view Text, std::size_t Begin, std::size_t C
         parallel_for(
             nch,
             [&](std::size_t c) {
-                std::size_t n = 0;
-                for_each_token(Text, cuts[c], cuts[c + 1], [&](std::size_t, std::size_t) {
-                    ++n;
-                    return true;
-                });
-                first[c + 1] = n;
+                first[c + 1] = chunked_parse_impl::count_token_starts(Text, cuts[c], cuts[c + 1]);
             },
             1);
         first[0] = done;
@@ -196,7 +212,6 @@ inline std::vector<std::size_t> chunk_lines(std::string_view Text, std::size_t B
 
 /// How many tokens `Text` holds, counted in parallel chunks.
 inline std::size_t count_tokens(std::string_view Text) {
-    using chunked_parse_impl::for_each_token;
     using chunked_parse_impl::kChunkBytes;
     using chunked_parse_impl::next_blank;
     std::vector<std::size_t> cuts{0};
@@ -208,10 +223,7 @@ inline std::size_t count_tokens(std::string_view Text) {
         [&](std::size_t b, std::size_t e) {
             std::size_t n = 0;
             for (std::size_t c = b; c < e; ++c)
-                for_each_token(Text, cuts[c], cuts[c + 1], [&](std::size_t, std::size_t) {
-                    ++n;
-                    return true;
-                });
+                n += chunked_parse_impl::count_token_starts(Text, cuts[c], cuts[c + 1]);
             return n;
         },
         [](std::size_t a, std::size_t p) { return a + p; });

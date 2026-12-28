@@ -29,6 +29,7 @@
 #include <unordered_map>
 
 // Project includes
+#include "xdmf_mixed.hpp"
 #include "meshioplusplus/detail/fast_number.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/xdmf_common.hpp"
@@ -144,7 +145,8 @@ NDArray concat_cell_data(const Mesh& rMesh, const std::string& rName) {
     std::size_t off = 0;
     for (std::size_t b = 0; b < nblocks; ++b) {
         const NDArray& blk = rMesh.CellData(rName, b);
-        std::memcpy(out.Data() + off, blk.Data(), blk.Nbytes());
+        if (blk.Nbytes() != 0)  // an empty block holds no pointer
+            std::memcpy(out.Data() + off, blk.Data(), blk.Nbytes());
         off += blk.Nbytes();
     }
     return out;
@@ -171,8 +173,9 @@ std::vector<NDArray> split_raw_cell_data(const NDArray& rRaw,
             bshape[0] = bs;
         NDArray b = NDArray::Uninit(rRaw.Dtype(), bshape);  // filled by the memcpy below
         std::size_t elems = bs * ncols;
-        std::memcpy(b.Data(), rRaw.Data() + off * ncols * dtype_size(rRaw.Dtype()),
-                    elems * dtype_size(rRaw.Dtype()));
+        if (elems != 0)
+            std::memcpy(b.Data(), rRaw.Data() + off * ncols * dtype_size(rRaw.Dtype()),
+                        elems * dtype_size(rRaw.Dtype()));
         off += bs;
         blocks.push_back(std::move(b));
     }
@@ -233,43 +236,48 @@ std::string dims_string(const NDArray& rArr) {
     return dims;
 }
 
+std::size_t mixed_row_items(const std::string& rType, std::size_t NodesPerCell) {
+    return NodesPerCell + (rType == "vertex" || rType == "line" ? 2 : 1);
+}
+
+std::size_t pack_mixed_rows(const std::string& rType, const NDArray& rConn, std::int64_t* pOut) {
+    const int idx = meshio_to_xdmf_index(rType);
+    const std::size_t nc = rConn.Shape()[0], npc = detail::cols(rConn);
+    const std::size_t stride = mixed_row_items(rType, npc), prefix = stride - npc;
+    // Each row lands at a fixed offset, so the rows fill in parallel, and
+    // the dtype switch is taken once per block rather than per id.
+    detail::dispatch_dtype(rConn.Dtype(), [&]<class T>() {
+        [[maybe_unused]] const T* src = rConn.As<T>();
+        parallel_for_bw(nc, [&](std::size_t r) {
+            std::int64_t* row = pOut + r * stride;
+            for (std::size_t pq = 0; pq < prefix; ++pq)
+                row[pq] = idx;
+            for (std::size_t j = 0; j < npc; ++j) {
+                if constexpr (std::is_floating_point_v<T>)
+                    row[prefix + j] = detail::read_int(rConn, r * npc + j);
+                else
+                    // An index, not a character.
+                    // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c)
+                    row[prefix + j] = static_cast<std::int64_t>(src[r * npc + j]);
+            }
+        });
+    });
+    return nc * stride;
+}
+
 NDArray pack_mixed_topology(const Mesh& rMesh, std::size_t& rTotalCells) {
     std::size_t total_cells = 0, total_len = 0;
     for (const auto cb : rMesh.CellRange()) {
         std::size_t nc = cb.NumCells();
-        std::size_t npc = detail::cols(cb.Conn());
-        std::size_t prefix = (cb.Type() == "vertex" || cb.Type() == "line") ? 2 : 1;
         total_cells += nc;
-        total_len += nc * (prefix + npc);
+        total_len += nc * mixed_row_items(cb.Type(), detail::cols(cb.Conn()));
     }
     NDArray cd = NDArray::Uninit(DType::Int64, {total_len});  // every slot is written below
     std::int64_t* cp = cd.As<std::int64_t>();
     std::size_t pos = 0;
     for (const auto cb : rMesh.CellRange()) {
-        std::size_t nc = cb.NumCells();
         const NDArray& conn = cb.Conn();
-        std::size_t npc = detail::cols(conn);
-        int idx = meshio_to_xdmf_index(cb.Type());
-        std::size_t prefix = (cb.Type() == "vertex" || cb.Type() == "line") ? 2 : 1;
-        // Each row lands at a fixed offset, so the rows fill in parallel, and
-        // the dtype switch is taken once per block rather than per id.
-        std::int64_t* block = cp + pos;
-        const std::size_t stride = prefix + npc;
-        detail::dispatch_dtype(conn.Dtype(), [&]<class T>() {
-            [[maybe_unused]] const T* src = conn.As<T>();
-            parallel_for_bw(nc, [&](std::size_t r) {
-                std::int64_t* row = block + r * stride;
-                for (std::size_t pq = 0; pq < prefix; ++pq)
-                    row[pq] = idx;
-                for (std::size_t j = 0; j < npc; ++j) {
-                    if constexpr (std::is_floating_point_v<T>)
-                        row[prefix + j] = detail::read_int(conn, r * npc + j);
-                    else
-                        row[prefix + j] = static_cast<std::int64_t>(src[r * npc + j]);
-                }
-            });
-        });
-        pos += nc * stride;
+        pos += pack_mixed_rows(cb.Type(), conn, cp + pos);
     }
     rTotalCells = total_cells;
     return cd;

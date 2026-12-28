@@ -37,6 +37,7 @@
 
 // Project includes
 #include "cdt2d.hpp"
+#include "flat_rows.hpp"
 #include "predicates.hpp"
 #include "meshioplusplus/detail/space_filling.hpp"
 
@@ -794,6 +795,7 @@ Cdt2dStatus Cdt2d::InsertSegment(std::int64_t A, std::int64_t B) {
 Cdt2dStatus Cdt2d::Classify() {
     std::vector<int> parity(mTris.size(), -1);
     std::vector<std::int64_t> queue;
+    queue.reserve(mTris.size());  // each triangle enters once
     for (std::size_t t = 0; t < mTris.size(); ++t) {
         const auto& r_t = mTris[t];
         if (!r_t.mAlive)
@@ -916,7 +918,9 @@ std::vector<Cdt2d::Tri> Cdt2d::InsideStar(std::int64_t V) const {
 }
 
 bool Cdt2d::FindEdge(std::int64_t A, std::int64_t B, std::int64_t& rT, int& rE) const {
-    for (const std::int64_t t : TrianglesAround(A)) {
+    static thread_local std::vector<std::int64_t> star;
+    TrianglesAroundInto(A, star);
+    for (const std::int64_t t : star) {
         const int i = IndexOf(t, A);
         if (mTris[static_cast<std::size_t>(t)].mV[static_cast<std::size_t>(cdt2d_next(i))] == B) {
             rT = t;
@@ -1574,19 +1578,24 @@ std::int64_t Cdt2dRefiner::ForcedBy(const Tri& rT) const {
 }
 
 void Cdt2dRefiner::FindSmallAngles() {
-    std::map<std::int64_t, std::vector<std::int64_t>> incident;
+    std::vector<std::int64_t> ends;  // each segment's two vertices
     for (const auto& r_e : mC.ConstrainedEdges()) {
         const auto s = static_cast<std::int64_t>(mInput.size());
         mInput.push_back(r_e);
         mSegOf[cdt2d_edge_key(r_e[0], r_e[1])] = s;
-        incident[r_e[0]].push_back(s);
-        incident[r_e[1]].push_back(s);
+        ends.push_back(r_e[0]);
+        ends.push_back(r_e[1]);
     }
     mCluster.assign(mInput.size(), {false, false});
     if (mO.mLopCorners)
         return;  // corner lopping protects small angles in place of shells
-    for (const auto& [v, r_segs] : incident) {
-        if (r_segs.size() < 2)
+    // The vertices two segments or more share, ascending.
+    std::sort(ends.begin(), ends.end());
+    for (std::size_t k = 0, next = 0; k < ends.size(); k = next) {
+        const std::int64_t v = ends[k];
+        for (next = k + 1; next < ends.size() && ends[next] == v;)
+            ++next;
+        if (next - k < 2)
             continue;
         for (const auto& r_w : InsideWedges(v)) {
             const std::int64_t a = r_w[0];
@@ -2067,6 +2076,8 @@ Cdt2dRefineReport Cdt2d::Refine(const Cdt2dRefineOptions& rOptions) {
 
 std::vector<Cdt2d::Tri> Cdt2d::InsideTriangles() const {
     std::vector<Tri> out;
+    out.reserve(static_cast<std::size_t>(std::count_if(
+        mTris.begin(), mTris.end(), [](const Triangle& rT) { return rT.mAlive && rT.mInside; })));
     for (const Triangle& r_t : mTris)
         if (r_t.mAlive && r_t.mInside && r_t.mV[0] >= kFirstVertex && r_t.mV[1] >= kFirstVertex &&
             r_t.mV[2] >= kFirstVertex)
@@ -2111,24 +2122,28 @@ std::vector<std::array<std::int64_t, 2>> cdt2d_find_crossings(
         return static_cast<std::int64_t>(std::clamp(c, 0.0, per));
     };
     const auto nc = static_cast<std::int64_t>(per) + 1;
-    std::vector<std::vector<std::uint32_t>> cells(static_cast<std::size_t>(nc * nc));
-    for (std::size_t s = 0; s < ns; ++s) {
-        const Vec2& a = rPoints[static_cast<std::size_t>(rSegments[s][0])];
-        const Vec2& b = rPoints[static_cast<std::size_t>(rSegments[s][1])];
-        const std::int64_t i0 = index(std::min(a[0], b[0]), 0);
-        const std::int64_t i1 = index(std::max(a[0], b[0]), 0);
-        const std::int64_t j0 = index(std::min(a[1], b[1]), 1);
-        const std::int64_t j1 = index(std::max(a[1], b[1]), 1);
-        for (std::int64_t j = j0; j <= j1; ++j)
-            for (std::int64_t i = i0; i <= i1; ++i)
-                cells[static_cast<std::size_t>(j * nc + i)].push_back(
-                    static_cast<std::uint32_t>(s));
-    }
+    FlatRows<std::uint32_t> cells;
+    cells.Build(static_cast<std::size_t>(nc * nc), [&](const auto& rPut) {
+        for (std::size_t s = 0; s < ns; ++s) {
+            const Vec2& a = rPoints[static_cast<std::size_t>(rSegments[s][0])];
+            const Vec2& b = rPoints[static_cast<std::size_t>(rSegments[s][1])];
+            const std::int64_t i0 = index(std::min(a[0], b[0]), 0);
+            const std::int64_t i1 = index(std::max(a[0], b[0]), 0);
+            const std::int64_t j0 = index(std::min(a[1], b[1]), 1);
+            const std::int64_t j1 = index(std::max(a[1], b[1]), 1);
+            for (std::int64_t j = j0; j <= j1; ++j)
+                for (std::int64_t i = i0; i <= i1; ++i)
+                    rPut(static_cast<std::size_t>(j * nc + i), static_cast<std::uint32_t>(s));
+        }
+    });
     std::vector<std::uint64_t> pairs;
-    for (const auto& r_c : cells)
+    pairs.reserve(2 * ns);  // each segment meets its neighbours
+    for (std::size_t c = 0; c < cells.size(); ++c) {
+        const auto r_c = cells[c];
         for (std::size_t x = 0; x < r_c.size(); ++x)
             for (std::size_t y = x + 1; y < r_c.size(); ++y)
                 pairs.push_back((static_cast<std::uint64_t>(r_c[x]) << 32) | r_c[y]);
+    }
     std::sort(pairs.begin(), pairs.end());
     pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
     for (const std::uint64_t key : pairs) {

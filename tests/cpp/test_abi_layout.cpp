@@ -70,6 +70,7 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/properties.hpp"
 #include "meshioplusplus/nurbs.hpp"
 #include "meshioplusplus/brep.hpp"
+#include "meshioplusplus/formats/block_writer.hpp"
 #include "meshioplusplus/formats/cad_json.hpp"
 #include "meshioplusplus/read_options.hpp"
 #include "meshioplusplus/region.hpp"
@@ -960,6 +961,12 @@ MIO_ABI_LAYOUT(meshioplusplus::FieldUnit, 64, 8);
 MIO_ABI_LAYOUT(meshioplusplus::ConvertCellsOptions, 16, 4);
 MIO_ABI_LAYOUT(meshioplusplus::PartitionOptions, 104, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SurfaceQuery, 8, 8);
+// The declaration of a mesh written in slices and its writer (roadmap 5.16).
+MIO_ABI_LAYOUT(meshioplusplus::BlockWriterBlock, 48, 8);
+MIO_ABI_LAYOUT(meshioplusplus::BlockWriterArray, 64, 8);
+MIO_ABI_LAYOUT(meshioplusplus::BlockWriterHeader, 144, 8);
+MIO_ABI_LAYOUT(meshioplusplus::BlockWriterOptions, 40, 8);
+MIO_ABI_LAYOUT(meshioplusplus::BlockWriter, 8, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SurfaceClosestResult, 72, 8);
 MIO_ABI_LAYOUT(meshioplusplus::CrsRequest, 88, 8);
 MIO_ABI_LAYOUT(meshioplusplus::LocatePointsOptions, 8, 8);

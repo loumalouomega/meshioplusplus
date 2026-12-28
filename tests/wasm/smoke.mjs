@@ -16,6 +16,8 @@
 // Usage: node tests/wasm/smoke.mjs   (after `build/configure-wasm.sh --build`
 // has populated src/wasm/dist/meshioplusplus_wasm{,_mt}.{mjs,wasm})
 // MESHIOPLUSPLUS_WASM_VARIANT=seq runs the same suite on a sequential-only build.
+// MESHIOPLUSPLUS_WASM_VARIANT=64 runs it on the 64-bit artifact (Node 24 or
+// later; `configure-wasm.sh --memory64`), next to the sequential one.
 //
 // The full artifact (roadmap 6.2; `configure-wasm.sh --full`) runs the same
 // suite with MESHIOPLUSPLUS_WASM_VARIANT=full (threaded) or full-seq: every
@@ -27,10 +29,14 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadMeshioPlusPlus } from '../../src/wasm/src/index.mjs';
 
-// 'mt' (default), 'seq', 'full' (the full artifact, threaded) or 'full-seq'.
+// 'mt' (default), 'seq', '64', 'full' (the full artifact, threaded) or 'full-seq'.
 const requested = process.env.MESHIOPLUSPLUS_WASM_VARIANT ?? 'mt';
 const full = requested === 'full' || requested === 'full-seq';
-const variant = requested === 'full' ? 'mt' : requested === 'full-seq' ? 'seq' : requested;
+const memory64 = requested === '64';
+const variant =
+    requested === 'full' ? 'mt' : requested === 'full-seq' || memory64 ? 'seq' : requested;
+// The sequential artifact beside the one under test: itself for the 64-bit one.
+const seqOptions = memory64 ? { memory64 } : { variant: 'seq', full };
 const distBase = full ? 'meshioplusplus_wasm_full' : 'meshioplusplus_wasm';
 
 let failed = false;
@@ -67,14 +73,17 @@ await asyncStep(
             () =>
                 loadMeshioPlusPlus(
                     { locateFile: () => '/definitely/does/not/exist.wasm' },
-                    { variant: 'seq', full },
+                    seqOptions,
                 ),
             (err) => {
                 assert.equal(err.name, 'MeshioPlusPlusLoadError');
                 assert.equal(err.variant, 'seq');
                 assert.equal(err.full, full);
                 assert.match(err.resolvedUrl, /does\/not\/exist\.wasm/);
-                assert.match(err.message, full ? /'full seq' variant/ : /'seq' variant/);
+                assert.match(
+                    err.message,
+                    memory64 ? /'memory64' variant/ : full ? /'full seq' variant/ : /'seq' variant/,
+                );
                 assert.match(err.message, /does\/not\/exist\.wasm/);
                 return true;
             },
@@ -82,7 +91,7 @@ await asyncStep(
     },
 );
 
-await asyncStep(
+await (memory64 ? () => {} : asyncStep)(
     // Deliberately the seq glue asked to load the *mt* .wasm, not the other
     // direction: the mt glue's PTHREAD_POOL_SIZE pre-spawns worker threads
     // before instantiation resolves, and on a failed instantiation those
@@ -99,7 +108,7 @@ await asyncStep(
             () =>
                 loadMeshioPlusPlus(
                     { locateFile: (path) => (path.endsWith('.wasm') ? mtWasmPath : path) },
-                    { variant: 'seq', full },
+                    seqOptions,
                 ),
             (err) => {
                 assert.equal(err.name, 'MeshioPlusPlusLoadError');
@@ -110,7 +119,14 @@ await asyncStep(
     },
 );
 
-const m = await loadMeshioPlusPlus({}, { variant, full });
+const m = await loadMeshioPlusPlus({}, { variant, full, memory64 });
+await asyncStep('memory64 refuses the artifacts that do not exist', async () => {
+    await assert.rejects(() => loadMeshioPlusPlus({}, { memory64: true, full: true }), TypeError);
+    await assert.rejects(
+        () => loadMeshioPlusPlus({}, { memory64: true, variant: 'mt' }),
+        TypeError,
+    );
+});
 step(`${requested} build reports its expected parallel backend and flavour`, () => {
     // The whole point of the mt artifact: it must actually be the OpenMP build,
     // not a mislabelled sequential one. parallelBackend() is exposed by the
@@ -5754,7 +5770,7 @@ if (full) {
 // that it really is the sequential one (not a second copy of the mt build).
 // Both must be present, since the loader auto-selects between them at runtime.
 // ---------------------------------------------------------------------------
-const mSeq = await loadMeshioPlusPlus({}, { variant: 'seq', full });
+const mSeq = await loadMeshioPlusPlus({}, seqOptions);
 
 step('hasCgnslib reports whether the CGNS MLL is linked into this artifact', () => {
     // Without a probe, a build that silently dropped cgnslib reads every file

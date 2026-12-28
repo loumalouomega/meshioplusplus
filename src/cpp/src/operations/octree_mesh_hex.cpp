@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <queue>
 #include <stdexcept>
@@ -380,76 +381,55 @@ void octmh_graded(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMeshRe
     // its cell of the skin is dropped only when some point a tenth of its cell
     // away along an axis, or just past its nearest skin point, is outside (a
     // plane through the centre always leaves one axis direction outside).
-    // Per close centre: six axis probes, one past its nearest skin point, and
-    // eight along the cube's diagonals (off the lattice's planes, for a centre
-    // on a skin lying on them, where the axis probes are as ambiguous).
-    constexpr std::size_t kProbes = 15;
-    std::vector<std::size_t> close;  // the centres within a tenth of a cell
-    std::vector<double> close_d;
-    std::vector<double> pw;  // their probes' winding numbers, kProbes each
-    {
-        const std::vector<SurfaceProjection> proj = query_surface_projections(rS.mQuery, centres);
-        std::vector<Vec3> probes;
-        for (std::size_t c = 0; c < centres.size(); ++c) {
+    // Per close centre off the skin: six axis probes and one past its nearest
+    // skin point, up to the first that is outside; on the skin: eight along the
+    // cube's diagonals (off the lattice's planes, for a centre on a skin lying
+    // on them, where the axis probes are as ambiguous).
+    std::vector<std::uint8_t> kept(centres.size(), 0);
+    const std::vector<SurfaceProjection> proj = query_surface_projections(rS.mQuery, centres);
+    parallel_for(
+        centres.size(),
+        [&](std::size_t c) {
             const double cell =
                 frame.mRootSize / static_cast<double>(std::int64_t{1} << dual.mLevel[c]);
             const Vec3 to = vec3_sub(proj[c].mPoint, centres[c]);
             const double d = vec3_norm(to);
-            if (!(d < 0.1 * cell))
-                continue;
-            close.push_back(c);
-            close_d.push_back(d / cell);
-            for (std::size_t k = 0; k < 6; ++k) {
+            const bool close = d < 0.1 * cell;
+            const auto winding = [&](const Vec3& rAt) {
+                return fast_winding(rS.mBvh, rAt, rO.mWindingBeta) * rS.mWindingSign;
+            };
+            if (close && !(d / cell > 1e-9)) {
+                // On the skin itself the winding number is half-way between its
+                // two sides only up to the sign of a zero (a point in a
+                // triangle's plane): take the middle of the diagonal probes'
+                // range where it disagrees by more than a quarter (a nested
+                // shell read as the boundary).
+                const double step = 0.1 * cell / std::numbers::sqrt3;
+                double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+                for (int k = 0; k < 8; ++k) {
+                    const double p = winding(
+                        vec3_add(centres[c], Vec3{(k & 1 ? -step : step), (k & 2 ? -step : step),
+                                                  (k & 4 ? -step : step)}));
+                    lo = std::min(lo, p);
+                    hi = std::max(hi, p);
+                }
+                const double mid = 0.5 * (lo + hi);
+                if (std::abs(mid - w[c]) > 0.25)
+                    w[c] = mid;
+                kept[c] = w[c] > rO.mWindingThreshold && !(lo <= rO.mWindingThreshold);
+                return;
+            }
+            kept[c] = w[c] > rO.mWindingThreshold;
+            for (std::size_t k = 0; k < 7 && close && kept[c]; ++k) {
                 Vec3 p = centres[c];
-                p[k / 2] += (k % 2 ? -0.1 : 0.1) * cell;
-                probes.push_back(p);
+                if (k < 6)
+                    p[k / 2] += (k % 2 ? -0.1 : 0.1) * cell;
+                else if (d > 0.0)
+                    p = vec3_add(proj[c].mPoint, vec3_scale(to, std::max(d, 0.05 * cell) / d));
+                kept[c] = !(winding(p) <= rO.mWindingThreshold);
             }
-            probes.push_back(
-                d > 0.0 ? vec3_add(proj[c].mPoint, vec3_scale(to, std::max(d, 0.05 * cell) / d))
-                        : centres[c]);
-            const double step = 0.1 * cell / std::sqrt(3.0);
-            for (int k = 0; k < 8; ++k)
-                probes.push_back(vec3_add(
-                    centres[c],
-                    Vec3{(k & 1 ? -step : step), (k & 2 ? -step : step), (k & 4 ? -step : step)}));
-        }
-        pw = fast_windings(rS.mBvh, probes, rO.mWindingBeta);
-        for (double& v : pw)
-            v *= rS.mWindingSign;
-    }
-    // On the skin itself the winding number is half-way between its two sides
-    // only up to the sign of a zero (a point in a triangle's plane): take the
-    // middle of the diagonal probes' range where it disagrees by more than a
-    // quarter (a nested shell read as the boundary).
-    std::vector<std::uint8_t> on_skin(close.size(), 0);
-    for (std::size_t i = 0; i < close.size(); ++i) {
-        if (close_d[i] > 1e-9)
-            continue;
-        on_skin[i] = 1;
-        double lo = std::numeric_limits<double>::infinity(), hi = -lo;
-        for (std::size_t k = 7; k < kProbes; ++k) {
-            lo = std::min(lo, pw[i * kProbes + k]);
-            hi = std::max(hi, pw[i * kProbes + k]);
-        }
-        const double mid = 0.5 * (lo + hi);
-        if (std::abs(mid - w[close[i]]) > 0.25)
-            w[close[i]] = mid;
-    }
-    std::vector<std::uint8_t> kept(centres.size(), 0);
-    for (std::size_t c = 0; c < kept.size(); ++c)
-        kept[c] = w[c] > rO.mWindingThreshold;
-    for (std::size_t i = 0; i < close.size(); ++i) {
-        if (!kept[close[i]])
-            continue;
-        // On the skin, only the diagonal probes; off it, the axis probes and
-        // the one past the nearest skin point (as before the diagonals).
-        for (std::size_t k = on_skin[i] ? 7 : 0; k < (on_skin[i] ? kProbes : 7); ++k) {
-            if (pw[i * kProbes + k] <= rO.mWindingThreshold) {
-                kept[close[i]] = 0;
-                break;
-            }
-        }
-    }
+        },
+        64);
     if (std::none_of(kept.begin(), kept.end(), [](std::uint8_t k) { return k != 0; }))
         throw std::invalid_argument(std::string(kOctreeMeshPrefix) +
                                     "no graded hexahedron has its centre inside the skin; "

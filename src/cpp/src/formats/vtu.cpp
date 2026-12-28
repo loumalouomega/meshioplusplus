@@ -21,9 +21,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 // Project includes
@@ -37,6 +40,7 @@
 #include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/vtk_common.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
+#include "../detail/block_sink.hpp"
 #include "../detail/row_writer.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/vtk_xml_write.hpp"
@@ -98,17 +102,56 @@ void vtu_fill_block_items(const std::vector<VtuBlockRun>& rRuns, std::size_t Fir
     }
 }
 
-// The writer behind write_vtu_codec and write_vtu_appended. `Appended` writes
-// every array as `format="appended"`: its size header and payload (or
-// block header and compressed blocks) go, unencoded, into one raw
-// `<AppendedData>` section at the end of the file, each array's `offset`
-// counted from the byte after its leading underscore.
-void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
-                    detail::VtkCodec codec, bool Appended) {
-    auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
-    if (!os)
-        throw WriteError("Could not open file for writing: " + rPath);
+// Where the arrays of a file with an `<AppendedData>` section go: each one's
+// size header and payload (or block header and compressed blocks), unencoded,
+// its `offset` counted from the byte after the section's leading underscore.
+class VtuAppended {
+public:
+    virtual ~VtuAppended() = default;
+    /// The offset of the array the next `Put` takes.
+    virtual std::size_t Offset() const = 0;
+    /// `rFill` may only be called when the values are there (`HasValues`).
+    virtual void Put(std::size_t N, const detail::VtuFill& rFill, bool HasValues) = 0;
+};
 
+// The payload of a whole mesh, held until the XML before it is written.
+class VtuAppendedBuffer final : public VtuAppended {
+public:
+    VtuAppendedBuffer(detail::VtkCodec Codec, std::size_t Hsz) : mCodec(Codec), mHsz(Hsz) {}
+    std::size_t Offset() const override { return mBytes.size(); }
+    void Put(std::size_t N, const detail::VtuFill& rFill, bool) override {
+        detail::vtu_encode_raw_stream(N, mCodec, mHsz, rFill, mBytes);
+    }
+    std::vector<unsigned char> mBytes;
+
+private:
+    detail::VtkCodec mCodec;
+    std::size_t mHsz;
+};
+
+const NDArray& vtu_doc_array(const std::string& rName, const NDArray& rArray, NDArray& rScratch) {
+    if (!detail::is_declared_only(rArray))
+        return detail::vtu_disk_array(rName, rArray, rScratch);
+    rScratch =
+        detail::declared_array(detail::vtu_disk_dtype(rName, rArray.Dtype()), rArray.Shape());
+    return rScratch;
+}
+
+std::vector<std::pair<std::string, NDArray>> vtu_region_arrays(const Mesh& rMesh) {
+    return detail::regions_to_field_arrays(rMesh, nullptr);
+}
+
+std::vector<std::pair<std::string, NDArray>> vtu_region_arrays(const detail::BlockShell& rShell) {
+    return detail::regions_to_field_arrays(rShell);
+}
+
+// The document up to `</UnstructuredGrid>`, of a mesh or of the shell of one
+// (`detail/block_sink.hpp`). With `pAppended` every array is written as
+// `format="appended"` and its payload handed over; otherwise it goes inline.
+template <class M>
+void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCodec codec,
+                   std::size_t hsz, VtuAppended* pAppended) {
+    const bool is_appended = pAppended != nullptr;
     const NDArray& points = rMesh.Points();
     const std::size_t num_points = rMesh.NumPoints();
     const std::size_t dim = rMesh.PointDim();
@@ -118,28 +161,24 @@ void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
     for (const auto cb : rMesh.CellRange())
         total_cells += cb.NumCells();
 
-    const char* fmt = Appended ? "appended" : (binary ? "binary" : "ascii");
-    std::vector<unsigned char> appended;  // the raw <AppendedData> payload
-    // UInt64 size headers only where an uncompressed array could pass 4 GiB
-    // (compressed ones count 32 KiB blocks); everything else keeps its bytes.
-    const std::size_t hsz = detail::vtk_xml_size_header_bytes(rMesh, binary, codec);
+    const char* fmt = is_appended ? "appended" : (binary ? "binary" : "ascii");
 
     auto da_header = [&](const char* type, const std::string& name, int ncomp) {
         os << "<DataArray type=\"" << type << "\" Name=\"" << name << "\"";
         if (ncomp > 0)
             os << " NumberOfComponents=\"" << ncomp << "\"";
         os << " format=\"" << fmt << "\"";
-        if (Appended)
-            os << " offset=\"" << appended.size() << "\"";
+        if (is_appended)
+            os << " offset=\"" << pAppended->Offset() << "\"";
         os << ">\n";
     };
     // Every binary array goes out through the streaming encoders, which ask
     // `rFill` for its bytes a fixed batch at a time: an array generated on
     // the fly (the padded points, the cell arrays) is never held whole, nor
     // are its compressed blocks' copies or its base64 text (roadmap §6.1).
-    auto emit_stream = [&](std::size_t n, const detail::VtuFill& rFill) {
-        if (Appended) {
-            detail::vtu_encode_raw_stream(n, codec, hsz, rFill, appended);
+    auto emit_stream = [&](std::size_t n, const detail::VtuFill& rFill, bool HasValues = false) {
+        if (is_appended) {
+            pAppended->Put(n, rFill, HasValues);
         } else {
             detail::vtu_write_binary_stream(os, n, binary ? codec : detail::VtkCodec::None, hsz,
                                             rFill);
@@ -147,9 +186,12 @@ void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
         }
     };
     auto emit_bin = [&](const unsigned char* d, std::size_t n) {
-        emit_stream(n, [d](std::size_t Off, std::size_t N, unsigned char* pDst) {
-            std::memcpy(pDst, d + Off, N);
-        });
+        emit_stream(
+            n,
+            [d](std::size_t Off, std::size_t N, unsigned char* pDst) {
+                std::memcpy(pDst, d + Off, N);
+            },
+            reinterpret_cast<const std::byte*>(d) != detail::declared_only_tag());
     };
 
     // VTK XML 2.2 (VTK 9.1) is the first version whose higher-order hexahedra
@@ -166,8 +208,7 @@ void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
     // before the <Piece>. Guarded, so a mesh without any writes the bytes it always did.
     // Named regions ride here too (detail/region_field_data.hpp); a VTU's file
     // cell order is block-major, so no cell translation is needed.
-    const std::vector<std::pair<std::string, NDArray>> region_arrays =
-        detail::regions_to_field_arrays(rMesh, nullptr);
+    const std::vector<std::pair<std::string, NDArray>> region_arrays = vtu_region_arrays(rMesh);
     std::vector<std::pair<std::string, const NDArray*>> field_arrays;
     for (const auto& name : rMesh.FieldDataNames()) {
         if (detail::is_region_field_name(name)) {
@@ -188,7 +229,7 @@ void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
         os << "<FieldData>\n";
         for (const auto& [name, p_arr] : field_arrays) {
             const NDArray& arr = *p_arr;
-            if (!Appended) {
+            if (!is_appended) {
                 detail::vtu_write_field_array(os, name, arr, binary,
                                               binary ? codec : detail::VtkCodec::None, hsz);
                 continue;
@@ -203,7 +244,7 @@ void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
                     components *= shape[d];
                 os << " NumberOfComponents=\"" << components << "\"";
             }
-            os << " format=\"appended\" offset=\"" << appended.size() << "\">\n";
+            os << R"( format="appended" offset=")" << pAppended->Offset() << "\">\n";
             emit_bin(reinterpret_cast<const unsigned char*>(arr.Data()), arr.Nbytes());
             os << "</DataArray>\n";
         }
@@ -283,7 +324,9 @@ void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
                 run.mK = cols(cb.Conn());
                 run.mType = *vtk_type;
                 run.mOrder = detail::vtk_order_for_write(cb.Type());
-                run.mpConn = std::make_unique<detail::Int64View>(cb.Conn());
+                // A declared array (`BlockWriter`) has no values to read or convert.
+                if (!detail::is_declared_only(cb.Conn()))
+                    run.mpConn = std::make_unique<detail::Int64View>(cb.Conn());
                 cell_base += run.mNumCells;
                 conn_base += run.mNumCells * run.mK;
                 runs.push_back(std::move(run));
@@ -432,7 +475,7 @@ void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
                    : "<PointData>\n");
         for (const auto& name : rMesh.PointDataNames()) {
             NDArray scratch;
-            const NDArray& d = detail::vtu_disk_array(name, rMesh.PointData(name), scratch);
+            const NDArray& d = vtu_doc_array(name, rMesh.PointData(name), scratch);
             int ncomp = (d.Shape().size() == 2) ? static_cast<int>(cols(d)) : 0;
             da_header(vtu_type_str(d.Dtype()), name, ncomp);
             if (binary)
@@ -458,7 +501,7 @@ void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
             da_header(vtu_type_str(detail::vtu_disk_dtype(name, first.Dtype())), name, ncomp);
             if (binary && nblocks == 1) {
                 // One block: its bytes go out as they are, with no copy.
-                const NDArray& blk = detail::vtu_disk_array(name, first, scratch);
+                const NDArray& blk = vtu_doc_array(name, first, scratch);
                 emit_bin(reinterpret_cast<const unsigned char*>(blk.Data()), blk.Nbytes());
             } else if (binary) {
                 // The blocks' bytes in turn, streamed from each block in
@@ -467,8 +510,7 @@ void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
                 std::vector<const NDArray*> blks(nblocks);
                 std::vector<std::size_t> starts(nblocks + 1, 0);
                 for (std::size_t bi = 0; bi < nblocks; ++bi) {
-                    blks[bi] =
-                        &detail::vtu_disk_array(name, rMesh.CellData(name, bi), scratches[bi]);
+                    blks[bi] = &vtu_doc_array(name, rMesh.CellData(name, bi), scratches[bi]);
                     starts[bi + 1] = starts[bi] + blks[bi]->Nbytes();
                 }
                 emit_stream(starts[nblocks], [&](std::size_t Off, std::size_t N,
@@ -485,8 +527,7 @@ void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
                 });
             } else {
                 for (std::size_t bi = 0; bi < nblocks; ++bi)
-                    vtu_ascii_ndarray(
-                        os, detail::vtu_disk_array(name, rMesh.CellData(name, bi), scratch));
+                    vtu_ascii_ndarray(os, vtu_doc_array(name, rMesh.CellData(name, bi), scratch));
             }
             os << "</DataArray>\n";
         }
@@ -494,16 +535,331 @@ void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
     }
 
     os << "</Piece>\n</UnstructuredGrid>\n";
-    if (Appended) {
-        os << "<AppendedData encoding=\"raw\">\n_";
-        os.write(reinterpret_cast<const char*>(appended.data()),
-                 static_cast<std::streamsize>(appended.size()));
-        os << "\n</AppendedData>\n";
-    }
-    os << "</VTKFile>\n";
 }
 
+constexpr const char* kVtuAppendedOpen = "<AppendedData encoding=\"raw\">\n_";
+constexpr const char* kVtuAppendedClose = "\n</AppendedData>\n";
+constexpr const char* kVtuClose = "</VTKFile>\n";
+
+// The writer behind write_vtu_codec and write_vtu_appended.
+void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
+                    detail::VtkCodec codec, bool Appended) {
+    auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
+    if (!os)
+        throw WriteError("Could not open file for writing: " + rPath);
+    // UInt64 size headers only where an uncompressed array could pass 4 GiB
+    // (compressed ones count 32 KiB blocks); everything else keeps its bytes.
+    const std::size_t hsz = detail::vtk_xml_size_header_bytes(rMesh, binary, codec);
+    VtuAppendedBuffer appended(codec, hsz);
+    vtu_write_doc(os, rMesh, binary, codec, hsz, Appended ? &appended : nullptr);
+    if (Appended) {
+        os << kVtuAppendedOpen;
+        os.write(reinterpret_cast<const char*>(appended.mBytes.data()),
+                 static_cast<std::streamsize>(appended.mBytes.size()));
+        os << kVtuAppendedClose;
+    }
+    os << kVtuClose;
+}
+
+// What a declared mesh's appended arrays are, in file order: a first pass over
+// the document finds their sizes and keeps the values there are (field data and
+// regions); a second one, given the offsets, writes the XML.
+class VtuAppendedPlan final : public VtuAppended {
+public:
+    struct Item {
+        std::size_t mBytes = 0;
+        bool mHasValues = false;
+        std::vector<unsigned char> mValues;
+    };
+    std::size_t Offset() const override {
+        return mAt < mOffsets.size() ? mOffsets[mAt] : std::size_t{0};
+    }
+    void Put(std::size_t N, const detail::VtuFill& rFill, bool HasValues) override {
+        ++mAt;
+        if (!mOffsets.empty())
+            return;
+        Item item{N, HasValues, {}};
+        if (HasValues) {
+            item.mValues.resize(N);
+            rFill(0, N, item.mValues.data());
+        }
+        mItems.push_back(std::move(item));
+    }
+    void SetOffsets(std::vector<std::size_t> Offsets) {
+        mOffsets = std::move(Offsets);
+        mAt = 0;
+    }
+    std::vector<Item> mItems;
+
+private:
+    std::vector<std::size_t> mOffsets;
+    std::size_t mAt = 0;
+};
+
+// `BlockWriter`'s VTU. Uncompressed, every offset is known from the header, so
+// the XML goes first and the values straight after it. Compressed, the values go
+// to a spool file beside the output until their sizes, and so the offsets, are.
+class VtuBlockSink final : public detail::BlockSink {
+public:
+    VtuBlockSink(std::string Path, const detail::BlockShell& rShell, detail::VtkCodec Codec)
+        : mPath(std::move(Path)),
+          mSpool(mPath + ".appended"),
+          mrShell(rShell),
+          mCodec(Codec),
+          mCompressed(Codec != detail::VtkCodec::None),
+          mHsz(mCompressed ? 4 : detail::vtk_xml_header_bytes(rShell)) {
+        if (mCompressed)
+            detail::vtk_codec_require_write(Codec);
+        auto dry = detail::make_classic_ostringstream();
+        WriteDoc(dry);
+        mOs =
+            std::make_unique<std::ofstream>(detail::make_classic_ofstream(mPath, std::ios::binary));
+        if (!*mOs)
+            throw WriteError("Could not open file for writing: " + mPath);
+        if (mCompressed) {
+            mPayload = std::make_unique<std::ofstream>(
+                detail::make_classic_ofstream(mSpool, std::ios::binary));
+            if (!*mPayload) {
+                Abandon();
+                throw WriteError("Could not open file for writing: " + mSpool);
+            }
+        } else {
+            std::vector<std::size_t> offsets;
+            for (const VtuAppendedPlan::Item& r_item : mPlan.mItems) {
+                offsets.push_back(mOffset);
+                mOffset += mHsz + r_item.mBytes;
+            }
+            mPlan.SetOffsets(std::move(offsets));
+            WriteDoc(*mOs);
+            *mOs << kVtuAppendedOpen;
+        }
+        for (; mItem < mPlan.mItems.size() && mPlan.mItems[mItem].mHasValues;) {
+            BeginArray();
+            Put(mPlan.mItems[mItem].mValues.data(), mPlan.mItems[mItem].mBytes);
+            EndArray();
+        }
+    }
+
+    void Begin(const detail::BlockSlot& rSlot) override {
+        if (rSlot.mBlock == 0)
+            BeginArray();
+    }
+
+    void Write(const detail::BlockSlot& rSlot, const NDArray& rRows) override {
+        const std::size_t n = rRows.Shape()[0];
+        switch (rSlot.mKind) {
+            case detail::BlockSlot::Kind::Points:
+                PutPoints(rRows, n);
+                return;
+            case detail::BlockSlot::Kind::Cells:
+                PutCells(rSlot.mBlock, rRows, n);
+                return;
+            default: {
+                const bool point = rSlot.mKind == detail::BlockSlot::Kind::PointData;
+                const BlockWriterHeader& h = mrShell.Header();
+                const std::string& name = (point ? h.mPointData : h.mCellData)[rSlot.mArray].mName;
+                NDArray scratch;
+                const NDArray& rows = detail::vtu_disk_array(name, rRows, scratch);
+                Put(reinterpret_cast<const unsigned char*>(rows.Data()), rows.Nbytes());
+            }
+        }
+    }
+
+    void End(const detail::BlockSlot& rSlot) override {
+        const bool cells = rSlot.mKind == detail::BlockSlot::Kind::Cells;
+        const bool blocks = cells || rSlot.mKind == detail::BlockSlot::Kind::CellData;
+        if (blocks && rSlot.mBlock + 1 < mrShell.NumCellBlocks())
+            return;
+        EndArray();
+        if (!cells)
+            return;
+        // The offsets and types arrays follow the connectivity.
+        std::int64_t end = 0;
+        PutPerCell([&](std::size_t Block) {
+            const auto k = static_cast<std::int64_t>(mrShell.Cells(Block).NodesPerCell());
+            return [&end, k] { return end += k; };
+        });
+        PutPerCell([&](std::size_t Block) {
+            const std::int64_t type = *detail::vtk_type_for_write(mrShell.Cells(Block).Type());
+            return [type] { return type; };
+        });
+    }
+
+    void Finish() override {
+        if (mCompressed) {
+            mPayload->close();
+            if (!*mPayload)
+                throw WriteError("VTU: could not write " + mSpool);
+            mPlan.SetOffsets(mOffsets);
+            WriteDoc(*mOs);
+            *mOs << kVtuAppendedOpen;
+            auto spool = detail::make_classic_ifstream(mSpool, std::ios::binary);
+            if (mOffset != 0)
+                *mOs << spool.rdbuf();
+            spool.close();
+            std::error_code ignored;
+            std::filesystem::remove(mSpool, ignored);
+        }
+        *mOs << kVtuAppendedClose << kVtuClose;
+        mOs->close();
+        if (!*mOs)
+            throw WriteError("VTU: could not write " + mPath);
+    }
+
+    void Abandon() noexcept override {
+        if (mPayload)
+            mPayload->close();
+        if (mOs)
+            mOs->close();
+        std::error_code ignored;
+        std::filesystem::remove(mSpool, ignored);
+        std::filesystem::remove(mPath, ignored);
+    }
+
+private:
+    void WriteDoc(std::ostream& rOs) {
+        vtu_write_doc(rOs, mrShell, /*binary=*/true, mCodec, mHsz, &mPlan);
+    }
+
+    void PutBytes(std::ofstream& rOs, const std::vector<unsigned char>& rBytes) {
+        rOs.write(reinterpret_cast<const char*>(rBytes.data()),
+                  static_cast<std::streamsize>(rBytes.size()));
+    }
+
+    void BeginArray() {
+        const std::size_t n = mPlan.mItems[mItem].mBytes;
+        std::vector<unsigned char> head;
+        if (!mCompressed) {
+            detail::vtu_put_size_header(n, mHsz, head);
+            PutBytes(*mOs, head);
+            return;
+        }
+        // The block sizes come first in the array: room now, values at the end.
+        const std::size_t blocks = (n + detail::kVtuBlockBytes - 1) / detail::kVtuBlockBytes;
+        head.assign((3 + blocks) * mHsz, 0);
+        mOffsets.push_back(mOffset);
+        PutBytes(*mPayload, head);
+        mOffset += head.size();
+        mSizes.clear();
+    }
+
+    void Compress(const unsigned char* pData, std::size_t N) {
+        mPacked.clear();
+        detail::vtu_compress_blocks(pData, N, mCodec, mSizes, mPacked);
+        PutBytes(*mPayload, mPacked);
+        mOffset += mPacked.size();
+    }
+
+    void Put(const unsigned char* pData, std::size_t N) {
+        if (!mCompressed) {
+            mOs->write(reinterpret_cast<const char*>(pData), static_cast<std::streamsize>(N));
+        } else {
+            // Whole blocks go straight from the slice; what cuts one waits.
+            if (!mPending.empty()) {
+                const std::size_t take = std::min(N, detail::kVtuBlockBytes - mPending.size());
+                // resize + memcpy: GCC 13 at -O3 reports a false -Wstringop-overflow on insert.
+                const std::size_t have = mPending.size();
+                mPending.resize(have + take);
+                std::memcpy(mPending.data() + have, pData, take);
+                pData += take;
+                N -= take;
+                if (mPending.size() < detail::kVtuBlockBytes)
+                    return;
+                Compress(mPending.data(), mPending.size());
+                mPending.clear();
+            }
+            const std::size_t whole = N / detail::kVtuBlockBytes * detail::kVtuBlockBytes;
+            if (whole != 0)
+                Compress(pData, whole);
+            mPending.assign(pData + whole, pData + N);
+        }
+        if (!(mCompressed ? *mPayload : *mOs))
+            throw WriteError("VTU: could not write " + (mCompressed ? mSpool : mPath));
+    }
+
+    void EndArray() {
+        if (mCompressed) {
+            if (!mPending.empty())
+                Compress(mPending.data(), mPending.size());
+            mPending.clear();
+            std::vector<unsigned char> head;
+            detail::vtu_put_blocks_header(mPlan.mItems[mItem].mBytes, mSizes, mHsz, head);
+            mPayload->seekp(static_cast<std::streamoff>(mOffsets.back()));
+            PutBytes(*mPayload, head);
+            mPayload->seekp(0, std::ios::end);
+        }
+        ++mItem;
+    }
+
+    void PutPoints(const NDArray& rRows, std::size_t N) {
+        const std::size_t dim = mrShell.PointDim(), item = dtype_size(rRows.Dtype());
+        const auto* src = reinterpret_cast<const unsigned char*>(rRows.Data());
+        if (dim == 3) {
+            Put(src, rRows.Nbytes());
+            return;
+        }
+        mWindow.assign(N * 3 * item, 0);
+        parallel_for_bw(N, [&](std::size_t i) {
+            std::memcpy(mWindow.data() + 3 * i * item, src + i * dim * item, dim * item);
+        });
+        Put(mWindow.data(), mWindow.size());
+    }
+
+    void PutCells(std::size_t Block, const NDArray& rRows, std::size_t N) {
+        const std::size_t k = mrShell.Cells(Block).NodesPerCell();
+        const std::vector<int> order = detail::vtk_order_for_write(mrShell.Cells(Block).Type());
+        const detail::Int64View conn(rRows);
+        mWindow.resize(N * k * sizeof(std::int64_t));
+        parallel_for_bw(N * k, [&](std::size_t i) {
+            const std::size_t r = i / k, j = i % k;
+            const std::int64_t v =
+                conn[r * k + (order.empty() ? j : static_cast<std::size_t>(order[j]))];
+            std::memcpy(mWindow.data() + i * sizeof(v), &v, sizeof(v));
+        });
+        Put(mWindow.data(), mWindow.size());
+    }
+
+    // One int64 array with a value per cell, `rBlock(b)` giving the generator
+    // of block b's values.
+    template <class F>
+    void PutPerCell(const F& rBlock) {
+        constexpr std::size_t window = detail::kBlockWindowBytes / sizeof(std::int64_t);
+        BeginArray();
+        std::vector<std::int64_t> values;
+        for (std::size_t b = 0; b < mrShell.NumCellBlocks(); ++b) {
+            auto next = rBlock(b);
+            const std::size_t n = mrShell.Cells(b).NumCells();
+            for (std::size_t r = 0; r < n; r += window) {
+                values.resize(std::min(window, n - r));
+                for (std::int64_t& v : values)
+                    v = next();
+                Put(reinterpret_cast<const unsigned char*>(values.data()),
+                    values.size() * sizeof(std::int64_t));
+            }
+        }
+        EndArray();
+    }
+
+    std::string mPath, mSpool;
+    const detail::BlockShell& mrShell;
+    detail::VtkCodec mCodec;
+    bool mCompressed;
+    std::size_t mHsz;
+    VtuAppendedPlan mPlan;
+    std::unique_ptr<std::ofstream> mOs, mPayload;  // the second only when compressed
+    std::size_t mItem = 0;                         ///< the array being written, into the plan
+    std::size_t mOffset = 0;                       ///< payload bytes so far
+    std::vector<std::size_t> mOffsets, mSizes;
+    std::vector<unsigned char> mPending, mPacked, mWindow;
+};
+
 }  // namespace
+
+std::unique_ptr<detail::BlockSink> detail::make_vtu_block_sink(const std::string& rPath,
+                                                               const BlockShell& rShell,
+                                                               VtkCodec Codec) {
+    return std::make_unique<VtuBlockSink>(rPath, rShell, Codec);
+}
 
 void write_vtu(const std::string& rPath, const Mesh& rMesh, bool binary, bool zlib) {
     // The historical bool API, preserved exactly: zlib stays the only codec it

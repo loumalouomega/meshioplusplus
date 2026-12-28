@@ -64,7 +64,9 @@ jobs:
           # The install prefix only -- not build/wasm-deps as a whole, which
           # also holds the downloaded tarballs the script no longer needs once
           # the libraries are installed.
-          path: build/wasm-deps/hdf5-*-netcdf-*
+          path: |
+            build/wasm-deps/hdf5-*-netcdf-*
+            !build/wasm-deps/hdf5-*-memory64
           key: wasm-deps-emsdk6.0.3-${{ hashFiles('build/build-wasm-deps.sh', 'build/deps-pins.sh', 'build/patches/*.patch') }}
 
       - name: Build the wasm HDF5/netCDF/cgnslib dependencies
@@ -101,6 +103,49 @@ jobs:
           path: src/wasm/dist/
           if-no-files-found: error
 
+  # The 64-bit artifact (roadmap 5.13): the lean sequential build with `-m64`,
+  # whose heap grows past 4 GB. Its HDF5 and netCDF are another architecture's
+  # archives, so another prefix. Memory64 needs Node 24.
+  build-wasm-memory64:
+    name: Build + smoke-test the 64-bit artifact (Emscripten)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out the Eigen submodule
+        uses: ./.github/actions/init-submodules
+        with:
+          paths: src/cpp/third_party/eigen
+
+      - name: Set up Emscripten
+        uses: ./.github/actions/setup-emsdk
+        with:
+          version: "6.0.3"
+
+      - name: Cache the wasm64 HDF5/netCDF prefix
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/wasm-deps/hdf5-*-memory64
+          key: wasm64-deps-emsdk6.0.3-${{ hashFiles('build/build-wasm-deps.sh', 'build/deps-pins.sh', 'build/patches/*.patch') }}
+
+      - name: Configure + build (wasm64)
+        run: ./build/configure-wasm.sh --memory64 --build
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Smoke test and a mesh of 20 million tetrahedra
+        run: |
+          MESHIOPLUSPLUS_WASM_VARIANT=64 node tests/wasm/smoke.mjs
+          MESHIOPLUSPLUS_WASM_VARIANT=64 node tests/wasm/memory.mjs
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wasm-memory64-dist
+          path: src/wasm/dist/
+          if-no-files-found: error
+
   # The full artifact (roadmap 6.2): the same core linked with OpenCASCADE,
   # zstd, lz4, bzip2, KaHIP, Netgen, MMG and CutCells, as meshioplusplus_wasm_full and its
   # threaded flavour.
@@ -127,7 +172,9 @@ jobs:
       - name: Cache the wasm HDF5/netCDF prefix
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: build/wasm-deps/hdf5-*-netcdf-*
+          path: |
+            build/wasm-deps/hdf5-*-netcdf-*
+            !build/wasm-deps/hdf5-*-memory64
           key: wasm-deps-emsdk6.0.3-${{ hashFiles('build/build-wasm-deps.sh', 'build/deps-pins.sh', 'build/patches/*.patch') }}
 
       - name: Cache the full artifact's libraries (OpenCASCADE, zstd, lz4, KaHIP, Netgen, MMG, CutCells)
@@ -169,13 +216,13 @@ jobs:
           path: src/wasm/dist/
           if-no-files-found: error
 
-  # The npm package carries all four artifacts. A lean consumer's bundle must
+  # The npm package carries all five artifacts. A lean consumer's bundle must
   # never contain the full one, which the loader imports by a computed
   # specifier for that reason; the viewer, a Vite single-file bundle, is the
   # check.
   package:
     name: Assemble the npm package
-    needs: [build-wasm, build-wasm-full]
+    needs: [build-wasm, build-wasm-memory64, build-wasm-full]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -188,6 +235,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wasm-full-dist
+          path: src/wasm/dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm-memory64-dist
           path: src/wasm/dist
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -210,15 +262,15 @@ jobs:
         working-directory: src/wasm
         run: npm pack --dry-run
 
-      - name: A lean bundle carries no full artifact (the viewer)
+      - name: A lean bundle carries no full or 64-bit artifact (the viewer)
         working-directory: src/viewer
         run: |
           npm ci
           npm run build:web
-          # The loader names the full glue as a string; only the full glue
-          # itself references the full .wasm binary.
-          if grep -rlE "meshioplusplus_wasm_full(_mt)?\.wasm" dist-web; then
-            echo "::error::the viewer bundle pulled in the full artifact"
+          # The loader names those glues as strings; only a glue itself
+          # references its .wasm binary.
+          if grep -rlE "meshioplusplus_wasm_(full(_mt)?|64)\.wasm" dist-web; then
+            echo "::error::the viewer bundle pulled in the full or the 64-bit artifact"
             exit 1
           fi
 

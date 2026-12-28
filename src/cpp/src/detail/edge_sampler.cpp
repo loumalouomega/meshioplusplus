@@ -245,6 +245,8 @@ TrimTrace::TrimTrace(const BrepSurfaceEval* pSurf, BrepCurveEval Curve, bool For
         }
     mNegligible = 1e-15 * pSurface->Scale();
     mAbsTolerance = 1e-14 * estimate;
+    mT.reserve(kStart * (breaks.size() - 1) + 1);
+    mCum.reserve(kStart * (breaks.size() - 1) + 1);
     mT.push_back(breaks.front());
     mCum.push_back(0.0);
     for (std::size_t i = 0; i + 1 < breaks.size(); ++i) {
@@ -483,6 +485,7 @@ EdgeSamples edge_sample(const TrimTrace& rTrace, const EdgeSampleOptions& rOptio
             cuts.push_back(c);
     cuts.push_back(length);
     std::vector<double> ends;  // arc lengths of the pieces' ends, after the first point
+    ends.reserve(static_cast<std::size_t>(pieces) + cuts.size());
     const double dev = rOptions.mMaxChordalDeviation;
     std::int64_t budget = rOptions.mMaxSegments;
     // Halve a piece while its sagitta exceeds the cap (depth-first, so the
@@ -526,6 +529,9 @@ EdgeSamples edge_sample(const TrimTrace& rTrace, const EdgeSampleOptions& rOptio
             split(split, la, lb, 0);
         }
     }
+    out.mParams.reserve(ends.size() + 1);
+    out.mPoints.reserve(ends.size() + 1);
+    out.mFractions.reserve(ends.size() + 1);
     push(rTrace.Start(), 0.0);
     for (std::size_t i = 0; i + 1 < ends.size(); ++i)
         push(rTrace.ParamAtLength(ends[i]), ends[i] / length);

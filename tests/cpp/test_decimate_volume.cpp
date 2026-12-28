@@ -26,6 +26,8 @@
 #include <gtest/gtest.h>
 
 // Project includes
+#include "../../src/cpp/src/detail/predicates.hpp"
+#include "golden_fixtures.hpp"
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/detail/face_mesh.hpp"
 #include "meshioplusplus/operations/decimate_volume.hpp"
@@ -209,6 +211,29 @@ TEST(DecimateVolume, NoSurvivingTetInvertsUnderDefaultOptions) {
     DecimateVolumeResult r = decimate_volume(mesh, o);
     EXPECT_GT(alive_tets(r.mMesh), 0u);
     EXPECT_EQ(compute_stats(r.mMesh).mNumInverted, 0);
+}
+
+// The points of a lattice line up, so many placements are coplanar with a face:
+// a rounded volume took some of those flat tets for thin ones and kept them.
+TEST(DecimateVolume, LeavesNoFlatTetOnALattice) {
+    for (const double jitter : {0.0, 0.1}) {
+        const DecimateVolumeOptions options = [] {
+            DecimateVolumeOptions o;
+            o.mTargetRatio = 0.5;
+            return o;
+        }();
+        const DecimateVolumeResult r = decimate_volume(golden::ft_tet_cube(8, jitter), options);
+        const double* x = r.mMesh.Points().As<double>();
+        for (const auto cb : r.mMesh.CellRange()) {
+            const std::int64_t* c = cb.Conn().As<std::int64_t>();
+            for (std::size_t t = 0; t < cb.NumCells(); ++t)
+                EXPECT_LT(
+                    meshioplusplus::detail::orient3d(x + 3 * c[4 * t], x + 3 * c[4 * t + 1],
+                                                     x + 3 * c[4 * t + 2], x + 3 * c[4 * t + 3]),
+                    0.0)
+                    << "tet " << t << " at jitter " << jitter;
+        }
+    }
 }
 
 TEST(DecimateVolume, PreserveBoundaryPinsEveryVertexOfAnAllBoundaryMesh) {

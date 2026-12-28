@@ -32,7 +32,10 @@
 #include <vector>
 
 // Project includes
+#include "flat_rows.hpp"
+#include "tet_facets.hpp"
 #include "bcc_octree_tets.hpp"
+#include "bucket_build.hpp"
 #include "feature_snap.hpp"
 #include "fem_kernels.hpp"
 #include "meshioplusplus/log.hpp"
@@ -206,68 +209,39 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
     const std::size_t np = rPoints.size();
     rFeature.resize(np, 0);
     // The boundary faces of the inside tetrahedra, their vertices and edges.
-    constexpr int kFace[4][3] = {{0, 1, 3}, {1, 2, 3}, {2, 0, 3}, {0, 2, 1}};
-    std::vector<std::array<std::int64_t, 3>> faces;
-    for (std::size_t t = 0; t < rTets.size(); ++t) {
-        if (!rInside[t])
-            continue;
-        for (const auto& f : kFace) {
-            std::array<std::int64_t, 3> k{rTets[t][static_cast<std::size_t>(f[0])],
-                                          rTets[t][static_cast<std::size_t>(f[1])],
-                                          rTets[t][static_cast<std::size_t>(f[2])]};
-            std::sort(k.begin(), k.end());
-            faces.push_back(k);
-        }
-    }
-    std::sort(faces.begin(), faces.end());
     std::vector<std::uint8_t> boundary(np, 0);
     std::vector<std::array<std::int64_t, 2>> bedges;
-    for (std::size_t i = 0; i < faces.size();) {
-        std::size_t j = i;
-        while (j < faces.size() && faces[j] == faces[i])
-            ++j;
-        if (j - i == 1) {
-            const auto& f = faces[i];
+    {
+        const std::vector<std::int64_t> mates = tet_facet_mates(rTets, np, rInside.data());
+        for (std::size_t s = 0; s < mates.size(); ++s) {
+            if (!rInside[s / 4] || mates[s] >= 0)
+                continue;
+            const auto f = tet_facet_key(rTets, s);
             for (std::int64_t v : f)
                 boundary[static_cast<std::size_t>(v)] = 1;
             bedges.push_back({f[0], f[1]});
             bedges.push_back({f[1], f[2]});
             bedges.push_back({f[0], f[2]});
         }
-        i = j;
     }
     std::sort(bedges.begin(), bedges.end());
     bedges.erase(std::unique(bedges.begin(), bedges.end()), bedges.end());
-    std::vector<std::vector<std::int64_t>> badj(np);
-    {
-        // Exact reservation per point: push_back growth was the allocator.
-        std::vector<std::uint32_t> deg(np, 0);
+    FlatRows<std::int64_t> badj;
+    badj.Build(np, [&](auto&& rPut) {
         for (const auto& e : bedges) {
-            ++deg[static_cast<std::size_t>(e[0])];
-            ++deg[static_cast<std::size_t>(e[1])];
+            rPut(static_cast<std::size_t>(e[0]), e[1]);
+            rPut(static_cast<std::size_t>(e[1]), e[0]);
         }
-        for (std::size_t v = 0; v < np; ++v)
-            badj[v].reserve(deg[v]);
-    }
-    for (const auto& e : bedges) {
-        badj[static_cast<std::size_t>(e[0])].push_back(e[1]);
-        badj[static_cast<std::size_t>(e[1])].push_back(e[0]);
-    }
-    for (auto& a : badj)
-        std::sort(a.begin(), a.end());
+    });
+    for (std::size_t v = 0; v < np; ++v)
+        std::sort(badj[v].begin(), badj[v].end());
     // Every tetrahedron around each point.
-    std::vector<std::vector<std::int64_t>> inc(np);
-    {
-        std::vector<std::uint32_t> deg(np, 0);
-        for (const auto& r_tet : rTets)
-            for (const std::int64_t v : r_tet)
-                ++deg[static_cast<std::size_t>(v)];
-        for (std::size_t v = 0; v < np; ++v)
-            inc[v].reserve(deg[v]);
-    }
-    for (std::size_t t = 0; t < rTets.size(); ++t)
-        for (std::int64_t v : rTets[t])
-            inc[static_cast<std::size_t>(v)].push_back(static_cast<std::int64_t>(t));
+    FlatRows<std::int64_t> inc;
+    inc.Build(np, [&](auto&& rPut) {
+        for (std::size_t t = 0; t < rTets.size(); ++t)
+            for (std::int64_t v : rTets[t])
+                rPut(static_cast<std::size_t>(v), static_cast<std::int64_t>(t));
+    });
     auto min_dihedral = [&](std::int64_t V, const Vec3& rAt, bool& rPositive) {
         double lo = 180.0;
         rPositive = true;
@@ -370,11 +344,40 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
         if (boundary[p])
             bverts.push_back(static_cast<std::int64_t>(p));
     std::vector<std::int64_t> snapped_at(rSkinPoints.size(), -1);
-    for (std::int64_t c : rGraph.mCorners) {
+    // The boundary vertices by where they start; those a move has touched since
+    // are looked at for every corner.
+    double extent = 0.0;
+    std::vector<double> reaches(rGraph.mCorners.size());
+    for (std::size_t i = 0; i < reaches.size(); ++i) {
+        reaches[i] = 1.5 * rLocalSize(rSkinPoints[static_cast<std::size_t>(rGraph.mCorners[i])]);
+        extent = std::max(extent, reaches[i]);
+    }
+    extent *= 1.0 + 1e-6;  // a point at the reach itself stays a cell away at most
+    BucketTable grid;
+    if (extent > 0.0 && std::isfinite(extent)) {
+        std::vector<GridKey> keys(bverts.size());
+        for (std::size_t i = 0; i < bverts.size(); ++i)
+            keys[i] = bucket_key(rPoints[static_cast<std::size_t>(bverts[i])].data(), extent);
+        grid = build_bucket_table(extent, keys, keys);
+    }
+    std::vector<std::int64_t> strays, around;
+    for (std::size_t ci = 0; ci < rGraph.mCorners.size(); ++ci) {
+        const std::int64_t c = rGraph.mCorners[ci];
         const Vec3& cp = rSkinPoints[static_cast<std::size_t>(c)];
-        const double reach = 1.5 * rLocalSize(cp);
+        const double reach = reaches[ci];
         std::vector<std::pair<double, std::int64_t>> cand;
-        for (std::int64_t v : bverts) {
+        around = strays;
+        if (extent > 0.0 && std::isfinite(extent)) {
+            const GridKey at = grid.KeyOf(cp.data());
+            grid.ForEachInBox({at.x - 1, at.y - 1, at.z - 1}, {at.x + 1, at.y + 1, at.z + 1},
+                              [&](const auto& rBucket) {
+                                  for (const std::int64_t i : rBucket)
+                                      around.push_back(bverts[static_cast<std::size_t>(i)]);
+                              });
+        } else {
+            around = bverts;
+        }
+        for (std::int64_t v : around) {
             if (rPinned[static_cast<std::size_t>(v)])
                 continue;
             const double d = vec3_norm(vec3_sub(rPoints[static_cast<std::size_t>(v)], cp));
@@ -382,7 +385,9 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
                 cand.emplace_back(d, v);
         }
         std::sort(cand.begin(), cand.end());
+        cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
         for (const auto& [d, v] : cand) {
+            strays.push_back(v);
             const Vec3 was = rPoints[static_cast<std::size_t>(v)];
             if (!move_by_steps(v, cp, kFeatsnapFloorDeg)) {
                 put_back(v, was);
@@ -482,7 +487,7 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
             for (bool changed = true; changed;) {
                 changed = false;
                 for (std::size_t i = 1; i + 1 < full.size(); ++i) {
-                    const auto& a = badj[static_cast<std::size_t>(full[i - 1])];
+                    const auto a = badj[static_cast<std::size_t>(full[i - 1])];
                     if (std::binary_search(a.begin(), a.end(), full[i + 1])) {
                         full.erase(full.begin() + static_cast<std::ptrdiff_t>(i));
                         changed = true;
@@ -590,7 +595,7 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
         std::int64_t previous = from;
         for (std::size_t i = 0; i <= path.size(); ++i) {
             const std::int64_t next = i < path.size() ? path[i] : to;
-            const auto& adj = badj[static_cast<std::size_t>(previous)];
+            const auto adj = badj[static_cast<std::size_t>(previous)];
             if (previous != next && !std::binary_search(adj.begin(), adj.end(), next))
                 report.mGaps.push_back({previous, next});
             previous = next;

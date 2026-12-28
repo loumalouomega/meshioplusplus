@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -39,9 +40,11 @@
 #include "meshioplusplus/detail/subset.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/obj_off.hpp"
+#include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/region.hpp"
 #include "meshioplusplus/detail/fast_number.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
+#include "../detail/chunked_parse.hpp"
 #include "../detail/open_source.hpp"
 #include "../detail/row_writer.hpp"
 #include "../detail/text_cursor.hpp"
@@ -76,6 +79,19 @@ struct AttributeRows {
             mUniform = false;
         mValues.insert(mValues.end(), pValues, pValues + Count);
         ++mRows;
+    }
+
+    /// The rows of the lines that follow, as AddRow of each would leave them.
+    void Append(AttributeRows&& rNext) {
+        if (mRows == 0) {
+            *this = std::move(rNext);
+            return;
+        }
+        if (rNext.mRows == 0)
+            return;
+        mUniform = mUniform && rNext.mUniform && rNext.mWidth == mWidth;
+        mValues.insert(mValues.end(), rNext.mValues.begin(), rNext.mValues.end());
+        mRows += rNext.mRows;
     }
 };
 
@@ -189,23 +205,27 @@ void obj_read_materials(Mesh& rMesh, const std::string& rObjPath,
     }
 }
 
-}  // namespace
+/// What the lines of a chunk say, in order: a run of faces with one corner
+/// count, or a `g`, `usemtl` or `mtllib` line.
+struct ObjEvent {
+    enum class Kind : std::uint8_t { Faces, Group, Material, Library };
+    Kind mKind;
+    std::size_t mSize;   // corners per face
+    std::size_t mCount;  // faces
+    std::string_view mName;
+};
 
-Mesh read_obj(const std::string& rPath) {
-    const detail::FileSource source = detail::open_source(rPath, "Could not open file: " + rPath);
-    detail::TextCursor cursor(source.View());
+/// The numbers and events of a range of whole lines.
+struct ObjChunk {
+    std::vector<double> mPoints;  // flat x, y, z
+    AttributeRows mVn, mVt;
+    std::vector<std::int64_t> mIdx, mCornerVt, mCornerVn;  // per corner
+    std::vector<ObjEvent> mEvents;
+};
 
-    std::vector<double> points;  // flat x, y, z
-    AttributeRows vn, vt;
-    std::vector<FaceBlock> blocks;
-    std::int64_t group_id = -1;
-    std::int64_t material = -1;
-    std::vector<std::string> materials, mtllibs;
+void obj_parse_lines(std::string_view Text, ObjChunk& rOut) {
+    detail::TextCursor cursor(Text);
     std::vector<double> row;
-    std::vector<std::int64_t> dat;
-    std::vector<std::int64_t> dat_vt;
-    std::vector<std::int64_t> dat_vn;
-
     while (!cursor.AtEnd()) {
         std::string_view line = cursor.Line();
         std::size_t b = 0, e = line.size();
@@ -229,15 +249,13 @@ Mesh read_obj(const std::string& rPath) {
             std::array<double, 3> p{0, 0, 0};
             detail::TextStream iss(rest);
             iss >> p[0] >> p[1] >> p[2];
-            points.insert(points.end(), p.begin(), p.end());
+            rOut.mPoints.insert(rOut.mPoints.end(), p.begin(), p.end());
         } else if (tag == "vn" || tag == "vt") {
             row.clear();
             obj_read_numbers(rest, row);
-            (tag == "vn" ? vn : vt).AddRow(row.data(), row.size());
+            (tag == "vn" ? rOut.mVn : rOut.mVt).AddRow(row.data(), row.size());
         } else if (tag == "f") {
-            dat.clear();
-            dat_vt.clear();
-            dat_vn.clear();
+            const std::size_t first_corner = rOut.mIdx.size();
             std::size_t i = 0;
             while (true) {
                 while (i < rest.size() && detail::text_is_blank(rest[i]))
@@ -252,7 +270,7 @@ Mesh read_obj(const std::string& rPath) {
                     ++i;
                 }
                 const std::size_t last = slash == std::string_view::npos ? i : slash;
-                dat.push_back(obj_stoll(rest.substr(first, last - first)) - 1);
+                rOut.mIdx.push_back(obj_stoll(rest.substr(first, last - first)) - 1);
                 // `v/vt`, `v/vt/vn`: the texture index; `v` and `v//vn` have none.
                 // `v/vt/vn` and `v//vn`: the normal index.
                 const auto corner_index = [&](std::size_t From) {
@@ -277,43 +295,107 @@ Mesh read_obj(const std::string& rPath) {
                     if (slash2 < i)
                         vn_index = corner_index(slash2 + 1);
                 }
-                dat_vt.push_back(vt_index);
-                dat_vn.push_back(vn_index);
+                rOut.mCornerVt.push_back(vt_index);
+                rOut.mCornerVn.push_back(vn_index);
             }
-            std::size_t sz = dat.size();
-            if (blocks.empty() || (blocks.back().mCount > 0 && blocks.back().mSize != sz)) {
-                FaceBlock fb;
-                fb.mSize = sz;
-                blocks.push_back(std::move(fb));
-            }
-            FaceBlock& cur = blocks.back();
-            if (cur.mCount == 0)
-                cur.mSize = sz;
-            cur.mIdx.insert(cur.mIdx.end(), dat.begin(), dat.end());
-            cur.mVt.insert(cur.mVt.end(), dat_vt.begin(), dat_vt.end());
-            cur.mVn.insert(cur.mVn.end(), dat_vn.begin(), dat_vn.end());
-            cur.mGids.push_back(group_id);
-            cur.mMats.push_back(material);
-            ++cur.mCount;
+            const std::size_t size = rOut.mIdx.size() - first_corner;
+            if (rOut.mEvents.empty() || rOut.mEvents.back().mKind != ObjEvent::Kind::Faces ||
+                rOut.mEvents.back().mSize != size)
+                rOut.mEvents.push_back({ObjEvent::Kind::Faces, size, 0, {}});
+            ++rOut.mEvents.back().mCount;
         } else if (tag == "usemtl" || tag == "mtllib") {
             std::size_t a = 0;
             while (a < rest.size() && detail::text_is_blank(rest[a]))
                 ++a;
-            const std::string name(rest.substr(a));
-            if (tag == "mtllib") {
-                mtllibs.push_back(name);
-            } else {
-                const auto it = std::find(materials.begin(), materials.end(), name);
-                material = static_cast<std::int64_t>(it - materials.begin());
-                if (it == materials.end())
-                    materials.push_back(name);
-            }
+            rOut.mEvents.push_back(
+                {tag == "mtllib" ? ObjEvent::Kind::Library : ObjEvent::Kind::Material, 0, 0,
+                 rest.substr(a)});
         } else if (tag == "g") {
-            FaceBlock fb;
-            blocks.push_back(std::move(fb));
-            ++group_id;
+            rOut.mEvents.push_back({ObjEvent::Kind::Group, 0, 0, {}});
         }
         // 's' and others: ignored.
+    }
+}
+
+}  // namespace
+
+Mesh read_obj(const std::string& rPath) {
+    const detail::FileSource source = detail::open_source(rPath, "Could not open file: " + rPath);
+    const std::string_view text = source.View();
+    std::vector<std::size_t> cuts{0, text.size()};
+    if (text.size() >= detail::chunked_lines_min_bytes && detail::parallel_workers() > 1)
+        cuts = detail::chunk_lines(text, 0, text.size());
+    std::vector<ObjChunk> chunks(cuts.size() - 1);
+    std::vector<std::exception_ptr> errors(chunks.size());
+    parallel_for(
+        chunks.size(),
+        [&](std::size_t c) {
+            try {
+                obj_parse_lines(text.substr(cuts[c], cuts[c + 1] - cuts[c]), chunks[c]);
+            } catch (...) {
+                errors[c] = std::current_exception();
+            }
+        },
+        1);
+    for (const std::exception_ptr& r_error : errors)
+        if (r_error)
+            std::rethrow_exception(r_error);  // the first in the file
+
+    std::vector<double> points;  // flat x, y, z
+    AttributeRows vn, vt;
+    std::vector<FaceBlock> blocks;
+    std::int64_t group_id = -1;
+    std::int64_t material = -1;
+    std::vector<std::string> materials, mtllibs;
+    std::size_t num_values = 0;
+    for (const ObjChunk& r_chunk : chunks)
+        num_values += r_chunk.mPoints.size();
+    for (ObjChunk& r_chunk : chunks) {
+        if (points.empty() && chunks.size() == 1) {
+            points = std::move(r_chunk.mPoints);
+        } else {
+            points.reserve(num_values);
+            points.insert(points.end(), r_chunk.mPoints.begin(), r_chunk.mPoints.end());
+        }
+        vn.Append(std::move(r_chunk.mVn));
+        vt.Append(std::move(r_chunk.mVt));
+        std::size_t at = 0;  // the event's first corner
+        for (const ObjEvent& r_event : r_chunk.mEvents) {
+            if (r_event.mKind == ObjEvent::Kind::Faces) {
+                if (blocks.empty() ||
+                    (blocks.back().mCount > 0 && blocks.back().mSize != r_event.mSize))
+                    blocks.emplace_back();
+                FaceBlock& cur = blocks.back();
+                cur.mSize = r_event.mSize;
+                const std::size_t corners = r_event.mSize * r_event.mCount;
+                const auto take = [&](std::vector<std::int64_t>& rTo,
+                                      std::vector<std::int64_t>& rFrom) {
+                    if (rTo.empty() && corners == rFrom.size())
+                        rTo = std::move(rFrom);
+                    else
+                        rTo.insert(rTo.end(), rFrom.begin() + static_cast<std::ptrdiff_t>(at),
+                                   rFrom.begin() + static_cast<std::ptrdiff_t>(at + corners));
+                };
+                take(cur.mIdx, r_chunk.mIdx);
+                take(cur.mVt, r_chunk.mCornerVt);
+                take(cur.mVn, r_chunk.mCornerVn);
+                at += corners;
+                cur.mGids.insert(cur.mGids.end(), r_event.mCount, group_id);
+                cur.mMats.insert(cur.mMats.end(), r_event.mCount, material);
+                cur.mCount += r_event.mCount;
+            } else if (r_event.mKind == ObjEvent::Kind::Group) {
+                blocks.emplace_back();
+                ++group_id;
+            } else if (r_event.mKind == ObjEvent::Kind::Library) {
+                mtllibs.emplace_back(r_event.mName);
+            } else {
+                const auto it = std::find(materials.begin(), materials.end(), r_event.mName);
+                material = static_cast<std::int64_t>(it - materials.begin());
+                if (it == materials.end())
+                    materials.emplace_back(r_event.mName);
+            }
+        }
+        r_chunk = {};
     }
 
     // Drop empty blocks (e.g. from trailing 'g').
@@ -392,11 +474,17 @@ Mesh read_obj(const std::string& rPath) {
             }
     }
 
+    for (auto& fb : nonempty) {  // the corners' indices are in `mIdx` and `parent` now
+        fb.mVt = {};
+        fb.mVn = {};
+    }
+
     Mesh mesh;
     std::size_t np = points.size() / 3;
     NDArray pts(DType::Float64, {np, 3});
     if (!points.empty())
         std::memcpy(pts.As<double>(), points.data(), points.size() * sizeof(double));
+    points = {};
     mesh.AssignPoints(std::move(pts));
 
     // The raw rows; one per input point is carried to the seam copies. Once
@@ -440,6 +528,7 @@ Mesh read_obj(const std::string& rPath) {
             if (!fb.mIdx.empty())
                 std::memcpy(data.As<std::int64_t>(), fb.mIdx.data(),
                             fb.mIdx.size() * sizeof(std::int64_t));
+            fb.mIdx = {};
             mesh.AddCellBlock(cell_type_for(fb.mSize), std::move(data));
 
             NDArray g(DType::Int64, {fb.mCount});

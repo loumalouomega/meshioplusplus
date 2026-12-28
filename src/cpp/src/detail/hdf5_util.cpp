@@ -35,6 +35,7 @@
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/parallel.hpp"
 #include "../formats/library_preflight.hpp"
+#include "hdf5_row_stream.hpp"
 #include "library_lock.hpp"
 #include "dtype_table.hpp"
 
@@ -630,27 +631,113 @@ NDArray read_dataset(hid_t loc, const std::string& rName) {
     return out;
 }
 
+namespace {
+
+/// The dataset `write_dataset` and `RowStream` fill: contiguous, or (with a
+/// gzip level and at least one value) chunked by `rChunkRows` whole rows.
+Hid h5u_create_dataset(hid_t Loc, const std::string& rName, DType Dt,
+                       const std::vector<hsize_t>& rDims, int GzipLevel, hsize_t& rChunkRows) {
+    Hid space(H5Screate_simple(static_cast<int>(rDims.size()), rDims.data(), nullptr), H5Sclose);
+    Hid dcpl(H5Pcreate(H5P_DATASET_CREATE), H5Pclose);
+    rChunkRows = 0;
+    if (GzipLevel >= 0 && std::find(rDims.begin(), rDims.end(), hsize_t{0}) == rDims.end()) {
+        std::vector<hsize_t> chunk = rDims;
+        rChunkRows = chunk[0] = h5u_chunk_rows(rDims, dtype_size(Dt));
+        H5Pset_chunk(dcpl, static_cast<int>(chunk.size()), chunk.data());
+        H5Pset_deflate(dcpl, static_cast<unsigned>(GzipLevel));
+    }
+    Hid d(H5Dcreate2(Loc, rName.c_str(), file_type(Dt), space, H5P_DEFAULT, dcpl, H5P_DEFAULT),
+          H5Dclose);
+    if (!d.Valid())
+        throw WriteError("HDF5: could not create dataset '" + rName + "'");
+    return d;
+}
+
+/// Rows [Row0, Row0 + Count) of a dataset of extent `rDims`, through HDF5's own
+/// filters.
+void h5u_write_rows(hid_t d, const std::string& rName, DType Dt, const std::vector<hsize_t>& rDims,
+                    hsize_t Row0, hsize_t Count, const void* pRows) {
+    Hid fspace(H5Dget_space(d), H5Sclose);
+    std::vector<hsize_t> start(rDims.size(), 0), count(rDims);
+    start[0] = Row0;
+    count[0] = Count;
+    if (H5Sselect_hyperslab(fspace, H5S_SELECT_SET, start.data(), nullptr, count.data(), nullptr) <
+        0)
+        throw WriteError("HDF5: could not select rows of dataset '" + rName + "'");
+    Hid mem(H5Screate_simple(static_cast<int>(rDims.size()), count.data(), nullptr), H5Sclose);
+    if (H5Dwrite(d, native_type(Dt), mem, fspace, H5P_DEFAULT, pRows) < 0)
+        throw WriteError("HDF5: failed writing rows of dataset '" + rName + "'");
+}
+
+}  // namespace
+
+RowStream::RowStream(hid_t Loc, const std::string& rName, DType Dt,
+                     const std::vector<std::size_t>& rShape, int GzipLevel)
+    : mName(rName), mDtype(Dt), mDims(rShape.begin(), rShape.end()), mGzip(GzipLevel) {
+    if (mDims.empty())
+        mDims.push_back(0);
+    mRowBytes = dtype_size(Dt);
+    for (std::size_t i = 1; i < mDims.size(); ++i)
+        mRowBytes *= static_cast<std::size_t>(mDims[i]);
+    mDataset = h5u_create_dataset(Loc, rName, Dt, mDims, GzipLevel, mChunkRows);
+}
+
+void RowStream::WriteRows(const void* pRows, hsize_t NumRows) {
+    if (NumRows == 0)
+        return;
+#ifdef MESHIOPLUSPLUS_H5_PARALLEL_DEFLATE
+    if (mChunkRows != 0 && mChunkRows < mDims[0] &&
+        h5u_write_deflate_chunks(mDataset, pRows, mDtype, mRowBytes, mRow, NumRows, mDims.size(),
+                                 mChunkRows, mGzip)) {
+        mRow += NumRows;
+        return;
+    }
+#endif
+    h5u_write_rows(mDataset, mName, mDtype, mDims, mRow, NumRows, pRows);
+    mRow += NumRows;
+}
+
+void RowStream::Append(const void* pRows, std::size_t NumRows) {
+    if (mRowBytes == 0 || NumRows == 0)
+        return;
+    const auto* src = static_cast<const std::byte*>(pRows);
+    if (mChunkRows == 0) {
+        WriteRows(src, NumRows);
+        return;
+    }
+    const std::size_t chunk = static_cast<std::size_t>(mChunkRows);
+    if (!mPending.empty()) {
+        const std::size_t take = std::min(NumRows, chunk - mPending.size() / mRowBytes);
+        // resize + memcpy: GCC 13 at -O3 reports a false -Wstringop-overflow on insert.
+        const std::size_t have = mPending.size();
+        mPending.resize(have + take * mRowBytes);
+        std::memcpy(mPending.data() + have, src, take * mRowBytes);
+        src += take * mRowBytes;
+        NumRows -= take;
+        if (mPending.size() < chunk * mRowBytes)
+            return;
+        WriteRows(mPending.data(), mChunkRows);
+        mPending.clear();
+    }
+    const std::size_t whole = NumRows / chunk * chunk;
+    WriteRows(src, whole);
+    mPending.assign(src + whole * mRowBytes, src + NumRows * mRowBytes);
+}
+
+void RowStream::Finish() {
+    if (mRowBytes != 0)
+        WriteRows(mPending.data(), mPending.size() / mRowBytes);
+    std::vector<std::byte>().swap(mPending);
+    mDataset.Reset();
+}
+
 void write_dataset(hid_t loc, const std::string& rName, const NDArray& rArr, int gzip_level) {
     std::vector<hsize_t> hdims(rArr.Shape().begin(), rArr.Shape().end());
     if (hdims.empty())
         hdims.push_back(0);
-    Hid space(H5Screate_simple(static_cast<int>(hdims.size()), hdims.data(), nullptr), H5Sclose);
-
-    Hid dcpl(H5Pcreate(H5P_DATASET_CREATE), H5Pclose);
-    const bool compress = gzip_level >= 0 && rArr.Size() > 0;
     hsize_t chunk_rows = 0;
-    if (compress) {
-        std::vector<hsize_t> chunk = hdims;
-        chunk_rows = chunk[0] = h5u_chunk_rows(hdims, dtype_size(rArr.Dtype()));
-        H5Pset_chunk(dcpl, static_cast<int>(chunk.size()), chunk.data());
-        H5Pset_deflate(dcpl, static_cast<unsigned>(gzip_level));
-    }
-
-    Hid d(H5Dcreate2(loc, rName.c_str(), file_type(rArr.Dtype()), space, H5P_DEFAULT, dcpl,
-                     H5P_DEFAULT),
-          H5Dclose);
-    if (!d.Valid())
-        throw WriteError("HDF5: could not create dataset '" + rName + "'");
+    const Hid d = h5u_create_dataset(loc, rName, rArr.Dtype(), hdims, gzip_level, chunk_rows);
+    const bool compress = chunk_rows != 0;
 #ifdef MESHIOPLUSPLUS_H5_PARALLEL_DEFLATE
     if (compress && chunk_rows < hdims[0] &&
         h5u_write_deflate_chunks(d, rArr.Data(), rArr.Dtype(),
@@ -946,17 +1033,7 @@ void append_rows(hid_t loc, const std::string& rName, const NDArray& rRows) {
     // Rows [Row0, Row0 + Count) of rRows' bytes, through HDF5's own filter.
     const std::size_t row_bytes = rRows.Nbytes() / n;
     const auto write_rows = [&](hsize_t Row0, hsize_t Count, const void* pSrc) {
-        Hid fspace(H5Dget_space(d), H5Sclose);  // the extent changed: re-fetch
-        std::vector<hsize_t> start(static_cast<std::size_t>(ndim), 0);
-        std::vector<hsize_t> count(dims);
-        start[0] = Row0;
-        count[0] = Count;
-        if (H5Sselect_hyperslab(fspace, H5S_SELECT_SET, start.data(), nullptr, count.data(),
-                                nullptr) < 0)
-            throw WriteError("HDF5: could not select rows of dataset '" + rName + "'");
-        Hid mem(H5Screate_simple(ndim, count.data(), nullptr), H5Sclose);
-        if (H5Dwrite(d, native_type(rRows.Dtype()), mem, fspace, H5P_DEFAULT, pSrc) < 0)
-            throw WriteError("HDF5: failed appending to dataset '" + rName + "'");
+        h5u_write_rows(d, rName, rRows.Dtype(), dims, Row0, Count, pSrc);
     };
 #ifdef MESHIOPLUSPLUS_H5_PARALLEL_DEFLATE
     // The whole chunks of a gzip dataset compressed in parallel (roadmap

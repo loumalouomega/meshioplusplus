@@ -53,8 +53,15 @@ namespace meshioplusplus::detail {
  * triple product of its three edges out of A. Positive when D lies on the side
  * of (A, B, C) its right-hand normal points to (meshio's order).
  */
-inline double tet_volume6(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) {
+MIO_ALWAYS_INLINE double tet_volume6_inlined(const Vec3& rA, const Vec3& rB, const Vec3& rC,
+                                             const Vec3& rD) {
     return triple_product(vec3_sub(rB, rA), vec3_sub(rC, rA), vec3_sub(rD, rA));
+}
+
+/// The same, inlined where the compiler sees fit: the one to call but in the
+/// innermost loop of a file whose other calls would keep it out of line.
+inline double tet_volume6(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) {
+    return tet_volume6_inlined(rA, rB, rC, rD);
 }
 
 /** @brief The signed volume of the tetrahedron (A, B, C, D), `tet_volume6 / 6`. */

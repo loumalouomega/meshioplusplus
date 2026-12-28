@@ -40,6 +40,13 @@
 // browser ESM resolve it next to this file; a bundled app copies the full
 // glue and .wasm itself and passes `fullGlue` (and `locateFile`).
 
+// A fifth artifact, meshioplusplus_wasm_64 (roadmap 5.13), is the lean
+// sequential build with 64-bit pointers: its heap grows to 16 GB instead of 4.
+// `{ memory64: true }` loads it, never the loader's own choice, because it needs
+// a runtime with Memory64 (Node 24, Chrome 133, Firefox 134; no Safari yet) and
+// is slower than the 32-bit one. Its glue is imported like the full one's, by a
+// specifier a bundler does not follow (`memory64Glue` names it in a bundled app).
+
 // The raw xdmfSeriesWriteDataArrays embind call still converts every value
 // with emscripten::convertJSArrayToNumberVector<double>, which throws on a
 // BigInt64Array/BigUint64Array element (a JS `bigint` does not implicitly
@@ -223,6 +230,11 @@ export class MeshioPlusPlusLoadError extends Error {
  * @param {boolean} [options.full=false] - load the full artifact (OpenCASCADE,
  *   zstd, lz4, bzip2; mixed licence) instead of the lean, MIT one. The lean
  *   bytes are never fetched then, nor the full ones without it.
+ * @param {boolean} [options.memory64=false] - load the 64-bit artifact, whose heap
+ *   grows to 16 GB: lean and sequential, slower, and only where the runtime has
+ *   Memory64 (Node 24, Chrome 133, Firefox 134).
+ * @param {string|URL} [options.memory64Glue] - where that artifact's glue module
+ *   is, for a bundled app that copied it.
  * @param {string|URL} [options.fullGlue] - where the full artifact's glue module
  *   lives, for a bundled app that copied it (default: `../dist/` beside this
  *   file). Pair it with a `locateFile` that finds the matching `.wasm`.
@@ -521,28 +533,39 @@ function cutOptions(options) {
 
 export async function loadMeshioPlusPlus(
     moduleOverrides = {},
-    { variant = 'auto', full = false, fullGlue } = {},
+    { variant = 'auto', full = false, fullGlue, memory64 = false, memory64Glue } = {},
 ) {
-    const chosen = resolveVariant(variant);
+    if (memory64 && (full || variant === 'mt')) {
+        throw new TypeError(
+            'meshio++ (wasm): memory64 is the lean sequential artifact only; ' +
+                "it has no `full` and no 'mt' variant",
+        );
+    }
+    const chosen = memory64 ? 'seq' : resolveVariant(variant);
     const flavour = full ? 'full' : 'lean';
-    const label = full ? `full ${chosen}` : chosen;
+    const label = memory64 ? 'memory64' : full ? `full ${chosen}` : chosen;
     let glue;
     let createRawModule;
-    if (full) {
-        glue = String(fullGlue ?? fullGlueFor(chosen));
+    if (full || memory64) {
+        const given = memory64 ? memory64Glue : fullGlue;
+        glue = String(
+            given ?? (memory64 ? '../dist/meshioplusplus_wasm_64.mjs' : fullGlueFor(chosen)),
+        );
         // A computed specifier on purpose (see the header): bundlers leave it
-        // alone, so a lean bundle never carries the full artifact.
+        // alone, so a lean bundle never carries the full or the 64-bit artifact.
         try {
             ({ default: createRawModule } = await import(
-                /* @vite-ignore */ /* webpackIgnore: true */ fullGlue === undefined
+                /* @vite-ignore */ /* webpackIgnore: true */ given === undefined
                     ? new URL(glue, import.meta.url).href
                     : glue
             ));
         } catch (cause) {
             throw new MeshioPlusPlusLoadError(
-                `meshio++ (wasm): cannot import the full artifact's glue (${glue}): ` +
-                    `${cause.message ?? cause}. A bundled app copies ` +
-                    "dist/meshioplusplus_wasm_full*.{mjs,wasm} and passes `fullGlue`.",
+                `meshio++ (wasm): cannot import the ${memory64 ? '64-bit' : 'full'} artifact's ` +
+                    `glue (${glue}): ${cause.message ?? cause}. A bundled app copies ` +
+                    (memory64
+                        ? 'dist/meshioplusplus_wasm_64.{mjs,wasm} and passes `memory64Glue`.'
+                        : 'dist/meshioplusplus_wasm_full*.{mjs,wasm} and passes `fullGlue`.'),
                 { variant: chosen, full, glue, cause },
             );
         }

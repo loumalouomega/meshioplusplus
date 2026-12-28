@@ -48,8 +48,9 @@
 
 // Project includes (private, not installed)
 #include "../detail/decimate_shared.hpp"
-#include "../detail/surface_rings.hpp"
 #include "../detail/fem_kernels.hpp"
+#include "../detail/predicates.hpp"
+#include "../detail/surface_rings.hpp"
 
 namespace meshioplusplus {
 
@@ -64,7 +65,6 @@ using detail::DecimCsr;
 using detail::DecimFaces;
 using detail::DecimPlaceCtx;
 using detail::DecimPlaced;
-using detail::Vec3;
 
 constexpr const char* kDvPrefix = "meshio++: decimate_volume: ";
 
@@ -143,51 +143,23 @@ std::array<std::int64_t, 3> dv_opposite_triple(const std::vector<std::int64_t>& 
 // `before` non-zero and `after` on the opposite side of zero (or exactly
 // zero): a sign flip or a degenerate result. An already-degenerate `before`
 // (exactly zero) imposes no constraint -- `smooth`'s "do no harm" rule.
-bool dv_tet_inverts(double before, double after) {
-    if (before == 0.0)
-        return false;
-    if (before > 0.0)
-        return after <= 0.0;
-    return after >= 0.0;
+bool dv_tet_inverts(int Before, int After) {
+    return Before != 0 && After != Before;
 }
 
-// Signed volume of tet `t`, substituting any corner equal to `A` or `B` with
-// `pSub` when given.
-double dv_tet_volume(const std::vector<double>& rXyz, const std::vector<std::int64_t>& rTetConn,
-                     std::int64_t t, std::int64_t A, std::int64_t B, const double* pSub) {
+// The exact orientation sign of tet `t` (1, 0 or -1), substituting any corner
+// equal to `A` or `B` with `pSub` when given. The guard needs the side of a
+// plane, not a volume: a rounded volume near zero can have the wrong sign.
+int dv_tet_sign(const std::vector<double>& rXyz, const std::vector<std::int64_t>& rTetConn,
+                std::int64_t t, std::int64_t A, std::int64_t B, const double* pSub) {
     const std::int64_t* c = rTetConn.data() + static_cast<std::size_t>(t) * 4;
-    Vec3 coords[4];
-    for (int k = 0; k < 4; ++k) {
-        const std::int64_t id = c[k];
-        if (pSub != nullptr && (id == A || id == B)) {
-            coords[k] = {pSub[0], pSub[1], pSub[2]};
-        } else {
-            const double* src = rXyz.data() + static_cast<std::size_t>(id) * 3;
-            coords[k] = {src[0], src[1], src[2]};
-        }
-    }
-    // Exact operation-for-operation copy of poly_measure()'s volume path for
-    // CellType::Tetra (detail::kTetOutwardFaces), skipping face areas/norms and
-    // moment accumulation that the inversion guard never reads.
-    const Vec3 origin = detail::vec3_scale(
-        detail::vec3_add(detail::vec3_add(detail::vec3_add(coords[0], coords[1]), coords[2]),
-                         coords[3]),
-        1.0 / 4.0);
-    Vec3 local[4];
+    const double* p[4];
     for (int k = 0; k < 4; ++k)
-        local[k] = detail::vec3_sub(coords[k], origin);
-    double vol6 = 0.0;
-    for (const auto& face : detail::kTetOutwardFaces) {
-        const int r0 = face[0];
-        const int r1 = face[1];
-        const int r2 = face[2];
-        const Vec3 fc = detail::vec3_scale(
-            detail::vec3_add(detail::vec3_add(local[r0], local[r1]), local[r2]), 1.0 / 3.0);
-        vol6 += detail::triple_product(fc, local[r0], local[r1]);
-        vol6 += detail::triple_product(fc, local[r1], local[r2]);
-        vol6 += detail::triple_product(fc, local[r2], local[r0]);
-    }
-    return vol6 / 6.0;
+        p[k] = pSub != nullptr && (c[k] == A || c[k] == B)
+                   ? pSub
+                   : rXyz.data() + static_cast<std::size_t>(c[k]) * 3;
+    const double o = detail::orient3d(p[0], p[1], p[2], p[3]);  // positive when D is below ABC
+    return o < 0.0 ? 1 : (o > 0.0 ? -1 : 0);
 }
 
 // A Float64 working copy of a float-kind point_data array, blended in place
@@ -404,18 +376,16 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
     }
 
     // --- phase 8: the SERIAL greedy loop --------------------------------------
-    // Guard 6's "before" volume of a tet, kept until one of its corners moves:
-    // a commit moves only the survivor, so the survivor's tets are dropped
-    // from it. The same function of the same corners, so the same bits.
-    std::vector<double> before_volume(num_tets, 0.0);
-    std::vector<std::uint8_t> before_known(num_tets, 0);
-    const auto tet_volume_now = [&](std::int64_t t) {
-        const auto ut = static_cast<std::size_t>(t);
-        if (!before_known[ut]) {
-            before_volume[ut] = dv_tet_volume(xyz, tet_conn, t, -1, -1, nullptr);
-            before_known[ut] = 1;
-        }
-        return before_volume[ut];
+    // Guard 6's sign of a tet before the edit, kept until one of its corners
+    // moves: a commit moves only the survivor, so the survivor's tets are
+    // dropped from it.
+    constexpr std::int8_t unknown = 2;
+    std::vector<std::int8_t> before_sign(num_tets, unknown);
+    const auto tet_sign_now = [&](std::int64_t t) -> int {
+        std::int8_t& r_sign = before_sign[static_cast<std::size_t>(t)];
+        if (r_sign == unknown)
+            r_sign = static_cast<std::int8_t>(dv_tet_sign(xyz, tet_conn, t, -1, -1, nullptr));
+        return r_sign;
     };
     // The vertex-link rings (decim_corner_ring over a vertex's tets), kept
     // until the vertex's tets change: a commit changes them for the two
@@ -537,8 +507,8 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
         for (std::int64_t t : vtets[static_cast<std::size_t>(a)]) {
             if (std::binary_search(shared.begin(), shared.end(), t))
                 continue;
-            const double before = tet_volume_now(t);
-            const double after = dv_tet_volume(xyz, tet_conn, t, a, b, placed.mX);
+            const int before = tet_sign_now(t);
+            const int after = dv_tet_sign(xyz, tet_conn, t, a, b, placed.mX);
             if (dv_tet_inverts(before, after)) {
                 flips = true;
                 break;
@@ -548,8 +518,8 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
             for (std::int64_t t : vtets[static_cast<std::size_t>(b)]) {
                 if (std::binary_search(shared.begin(), shared.end(), t))
                     continue;
-                const double before = tet_volume_now(t);
-                const double after = dv_tet_volume(xyz, tet_conn, t, a, b, placed.mX);
+                const int before = tet_sign_now(t);
+                const int after = dv_tet_sign(xyz, tet_conn, t, a, b, placed.mX);
                 if (dv_tet_inverts(before, after)) {
                     flips = true;
                     break;
@@ -625,7 +595,7 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
         result.mTetsRemoved += static_cast<std::int64_t>(shared.size());
         detail::decim_kill_and_migrate<4>(tet_conn, vtets, tet_alive, shared, s, r);
         for (std::int64_t t : vtets[static_cast<std::size_t>(s)])
-            before_known[static_cast<std::size_t>(t)] = 0;
+            before_sign[static_cast<std::size_t>(t)] = unknown;
 
         // Kill the shared boundary faces, then migrate r's remaining alive
         // boundary faces onto s (decimate.cpp's own vfaces/face_alive commit

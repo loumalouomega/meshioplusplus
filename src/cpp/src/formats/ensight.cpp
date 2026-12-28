@@ -46,9 +46,11 @@
 #include "meshioplusplus/detail/file_source.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/log.hpp"
+#include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/detail/fast_number.hpp"
 #include "meshioplusplus/detail/fortran_records.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
+#include "../detail/chunked_parse.hpp"
 #include "../detail/lattice_cells.hpp"
 #include "../detail/polyhedron_groups.hpp"
 #include "../detail/text_cursor.hpp"
@@ -245,11 +247,19 @@ public:
     }
 
     void ReadInts(std::size_t n, std::int64_t* pDst) override {
+        if (ParallelTokens(n, [&](std::string_view Token, std::size_t I) {
+                return detail::parse_int_token(Token, pDst[I]);
+            }))
+            return;
         for (std::size_t i = 0; i < n; ++i)
             pDst[i] = NextInt();
     }
 
     void ReadFloats(std::size_t n, double* pDst) override {
+        if (ParallelTokens(n, [&](std::string_view Token, std::size_t I) {
+                return detail::parse_double_token(Token, pDst[I]);
+            }))
+            return;
         for (std::size_t i = 0; i < n; ++i) {
             if (!DoublePrefix(pDst[i]))
                 throw ReadError("EnSight: expected a number in geometry file");
@@ -257,8 +267,28 @@ public:
     }
 
     void SkipInts(std::size_t n) override {
+        if (ParallelTokens(n, [](std::string_view Token, std::size_t) {
+                std::int64_t v = 0;
+                return detail::parse_int_token(Token, v);
+            }))
+            return;
         for (std::size_t i = 0; i < n; ++i)
             NextInt();
+    }
+
+private:
+    // The next n numbers in parallel (detail/chunked_parse.hpp). False, with the
+    // position unchanged, when it does not pay or a token is not one number (two
+    // fixed-width fields run together): the serial loop then reads them.
+    template <class TStore>
+    bool ParallelTokens(std::size_t n, TStore&& rStore) {
+        if (!detail::chunked_parse_worthwhile(n))
+            return false;
+        const std::size_t end = detail::parse_tokens(mBuf, mPos, n, rStore);
+        if (end == std::string_view::npos)
+            return false;
+        mPos = end;
+        return true;
     }
 };
 
@@ -866,19 +896,28 @@ Mesh ensight_parse_geo(EnsightCursor& rCur, std::vector<EnsightPartLayout>* pLay
         rCur.ReadFloats(static_cast<std::size_t>(nn), x.data());
         rCur.ReadFloats(static_cast<std::size_t>(nn), y.data());
         rCur.ReadFloats(static_cast<std::size_t>(nn), z.data());
-        coords.reserve(coords.size() + static_cast<std::size_t>(nn) * 3);
-        for (std::int64_t i = 0; i < nn; ++i) {
-            coords.push_back(x[static_cast<std::size_t>(i)]);
-            coords.push_back(y[static_cast<std::size_t>(i)]);
-            coords.push_back(z[static_cast<std::size_t>(i)]);
-        }
+        coords.resize(coords.size() + static_cast<std::size_t>(nn) * 3);
+        double* p_xyz = coords.data() + 3 * point_offset;
+        parallel_for_bw(static_cast<std::size_t>(nn), [&](std::size_t i) {
+            p_xyz[3 * i] = x[i];
+            p_xyz[3 * i + 1] = y[i];
+            p_xyz[3 * i + 2] = z[i];
+        });
 
         // 1-based positional index within this part -> global 0-based index.
-        auto resolve = [&](std::int64_t v) -> std::int64_t {
-            const std::int64_t local = v - 1;
-            if (local < 0 || local >= nn)
+        const auto resolve_all = [&](std::int64_t* pIds, std::size_t Count) {
+            const std::size_t bad = parallel_reduce(
+                Count, std::size_t{1} << 16, std::size_t{0},
+                [&](std::size_t b, std::size_t e) {
+                    std::size_t out = 0;
+                    for (std::size_t k = b; k < e; ++k)
+                        out += pIds[k] < 1 || pIds[k] > nn ? 1 : 0;
+                    return out;
+                },
+                [](std::size_t a, std::size_t p) { return a + p; });
+            if (bad != 0)
                 throw ReadError("EnSight: connectivity index out of range");
-            return local + point_offset;
+            parallel_for_bw(Count, [&](std::size_t k) { pIds[k] += point_offset - 1; });
         };
 
         // Element sections until the next part / EOF.
@@ -910,8 +949,7 @@ Mesh ensight_parse_geo(EnsightCursor& rCur, std::vector<EnsightPartLayout>* pLay
                 const auto total = static_cast<std::size_t>(rows.back());
                 std::vector<std::int64_t> flat(total);
                 rCur.ReadInts(total, flat.data());
-                for (std::int64_t& v : flat)
-                    v = resolve(v);
+                resolve_all(flat.data(), flat.size());
                 EnsightBlock b;
                 b.mType = "polygon";
                 b.mKind = 1;
@@ -943,8 +981,7 @@ Mesh ensight_parse_geo(EnsightCursor& rCur, std::vector<EnsightPartLayout>* pLay
                 const auto total_nodes = static_cast<std::size_t>(rows.back());
                 std::vector<std::int64_t> flat(total_nodes);
                 rCur.ReadInts(total_nodes, flat.data());
-                for (std::int64_t& v : flat)
-                    v = resolve(v);
+                resolve_all(flat.data(), flat.size());
 
                 // Group by unique node count into "polyhedron<N>" blocks (the
                 // openfoam convention), preserving first-seen order.
@@ -979,9 +1016,7 @@ Mesh ensight_parse_geo(EnsightCursor& rCur, std::vector<EnsightPartLayout>* pLay
                             row[j] = tmp[j];
                     }
                 }
-                const std::size_t nvals = static_cast<std::size_t>(ne) * npc;
-                for (std::size_t k = 0; k < nvals; ++k)
-                    cp[k] = resolve(cp[k]);
+                resolve_all(cp, static_cast<std::size_t>(ne) * npc);
                 EnsightBlock b;
                 b.mType = entry->mMeshioType;
                 b.mKind = 0;
@@ -2365,7 +2400,7 @@ void write_ensight(const std::string& rPath, const Mesh& rMesh, bool binary, boo
             }
             const auto pt_pairs = detail::ComplexPairIndex::Build(pt_var_names);
             const auto cell_pairs = detail::ComplexPairIndex::Build(cell_var_names);
-            std::vector<bool> emitted(vars.size(), false);
+            std::vector<std::uint8_t> emitted(vars.size(), 0);
             for (std::size_t i = 0; i < vars.size(); ++i) {
                 if (emitted[i])
                     continue;
@@ -2377,15 +2412,15 @@ void write_ensight(const std::string& rPath, const Mesh& rMesh, bool binary, boo
                     auto it = idx_map.find(pair->mImag);
                     if (it != idx_map.end() && vars[it->second].mKind == v.mKind &&
                         vars[it->second].mPerNode == v.mPerNode) {
-                        emitted[i] = true;
-                        emitted[it->second] = true;
+                        emitted[i] = 1;
+                        emitted[it->second] = 1;
                         out += "complex " + v.mKind + " per " + (v.mPerNode ? "node" : "element") +
                                ": " + pair->mBase + " " + pair->mReal + "." + ext + " " +
                                pair->mImag + "." + ext + " 0\n";
                         continue;
                     }
                 }
-                emitted[i] = true;
+                emitted[i] = 1;
                 out += v.mKind + " per " + (v.mPerNode ? "node" : "element") + ": " + v.mName +
                        " " + v.mName + "." + ext + "\n";
             }

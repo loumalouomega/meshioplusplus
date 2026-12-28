@@ -59,8 +59,33 @@ bool szf_has_volume_cells(const Mesh& rMesh) {
 struct SzfLeaf {
     std::int64_t mX = 0, mY = 0, mZ = 0;
     std::int32_t mLevel = 0;
-    std::vector<std::int32_t> mCand;
+    PoolSlice mCand;
 };
+
+// What one block of leaves makes: new leaves (or, in a refresh, only their
+// slices), whose slices count from the start of `mPrims`.
+struct SzfBlock {
+    std::vector<SzfLeaf> mLeaves;
+    std::vector<std::int32_t> mPrims;
+    void Clear() {
+        mLeaves.clear();
+        mPrims.clear();
+    }
+};
+constexpr std::size_t kSzfBlockSize = 256;
+
+// Appends to `rBlock` the candidates `pFrom[0 .. Count)` that reach the box, and
+// returns their slice.
+PoolSlice szf_filter(const OctreeFrame& rFrame, const std::vector<SizedPrim>& rPrims,
+                     const std::int32_t* pFrom, std::size_t Count,
+                     const std::array<std::int64_t, 3>& rLo, std::int64_t Span, SzfBlock& rBlock) {
+    PoolSlice slice{rBlock.mPrims.size(), 0};
+    for (std::size_t c = 0; c < Count; ++c)
+        if (octree_prim_hits(rFrame, rPrims[static_cast<std::size_t>(pFrom[c])], rLo, Span))
+            rBlock.mPrims.push_back(pFrom[c]);
+    slice.mCount = rBlock.mPrims.size() - slice.mBegin;
+    return slice;
+}
 
 }  // namespace
 
@@ -334,10 +359,13 @@ AdaptiveOctree octree_adaptive_build(const OctreeFrame& rFrame,
                 leaf.mY = y * root;
                 leaf.mZ = z * root;
             }
-    std::vector<std::vector<std::int64_t>> reach(rPrims.size());
-    parallel_for(
-        rPrims.size(),
-        [&](std::size_t p) {
+    struct RootBlock {
+        std::vector<std::pair<std::int64_t, std::int32_t>> mHits;  // (root, primitive)
+        void Clear() { mHits.clear(); }
+    };
+    std::vector<RootBlock> root_blocks;
+    const std::size_t num_root_blocks = run_ordered_blocks(
+        rPrims.size(), kSzfBlockSize, root_blocks, [&](std::size_t p, RootBlock& rBlock) {
             const SizedPrim& prim = rPrims[p];
             std::array<std::int64_t, 3> r0{}, r1{};
             for (std::size_t k = 0; k < 3; ++k) {
@@ -356,26 +384,46 @@ AdaptiveOctree octree_adaptive_build(const OctreeFrame& rFrame,
                 for (std::int64_t y = r0[1]; y <= r1[1]; ++y)
                     for (std::int64_t x = r0[0]; x <= r1[0]; ++x)
                         if (octree_prim_hits(rFrame, prim, {{x * root, y * root, z * root}}, root))
-                            reach[p].push_back((z * ny + y) * nx + x);
-        },
-        64);
-    for (std::size_t p = 0; p < rPrims.size(); ++p)
-        for (std::int64_t r : reach[p])
-            active[static_cast<std::size_t>(r)].mCand.push_back(static_cast<std::int32_t>(p));
+                            rBlock.mHits.emplace_back((z * ny + y) * nx + x,
+                                                      static_cast<std::int32_t>(p));
+        });
+    AdaptiveOctree out;
+    std::vector<std::int32_t>& pool = out.mPool;
+    // Counted, then scattered in ascending primitive order.
+    for (std::size_t b = 0; b < num_root_blocks; ++b)
+        for (const auto& hit : root_blocks[b].mHits)
+            ++active[static_cast<std::size_t>(hit.first)].mCand.mCount;
+    std::size_t total = 0;
+    for (SzfLeaf& r_leaf : active) {
+        r_leaf.mCand.mBegin = total;
+        total += r_leaf.mCand.mCount;
+        r_leaf.mCand.mCount = 0;
+    }
+    pool.resize(total);
+    for (std::size_t b = 0; b < num_root_blocks; ++b)
+        for (const auto& hit : root_blocks[b].mHits) {
+            PoolSlice& r_slice = active[static_cast<std::size_t>(hit.first)].mCand;
+            pool[r_slice.mBegin + r_slice.mCount++] = hit.second;
+        }
+    std::vector<SzfBlock> blocks;
+    std::vector<SzfLeaf> next;
+    std::vector<std::uint8_t> split;
     std::vector<SzfLeaf> done;
     for (std::int32_t level = 0; !active.empty(); ++level) {
-        std::vector<std::uint8_t> split(active.size(), 0);
+        split.assign(active.size(), 0);
         parallel_for(active.size(), [&](std::size_t i) {
             const SzfLeaf& leaf = active[i];
             if (level >= L)
                 return;
             std::int32_t target = volume_level;
-            if (!leaf.mCand.empty()) {
+            if (leaf.mCand.mCount > 0) {
                 if (SurfaceLevel >= 0)
                     target = std::max(target, SurfaceLevel);
                 else
-                    for (std::int32_t p : leaf.mCand)
-                        target = std::max(target, prim_level[static_cast<std::size_t>(p)]);
+                    for (std::size_t c = 0; c < leaf.mCand.mCount; ++c)
+                        target = std::max(
+                            target,
+                            prim_level[static_cast<std::size_t>(pool[leaf.mCand.mBegin + c])]);
             }
             split[i] = level < target;
         });
@@ -388,37 +436,37 @@ AdaptiveOctree octree_adaptive_build(const OctreeFrame& rFrame,
                 "meshio++: octree_mesh: the octree would have more than "
                 "max_cells (" +
                 std::to_string(MaxCells) + ") leaves; raise min_size or max_cells");
-        std::vector<std::array<SzfLeaf, 8>> kids(active.size());
         // mMaxLevel is capped at 19 (octree_mesh.cpp), so the clamp never bites;
         // it states the shift's range where the analyzer cannot see the cap.
         const std::int64_t half = std::int64_t{1} << std::clamp(L - level - 1, 0, 62);
-        parallel_for(
-            active.size(),
-            [&](std::size_t i) {
+        const std::size_t used = run_ordered_blocks(
+            active.size(), kSzfBlockSize, blocks, [&](std::size_t i, SzfBlock& rBlock) {
                 if (!split[i])
                     return;
                 const SzfLeaf& leaf = active[i];
                 for (std::int64_t c = 0; c < 8; ++c) {
-                    SzfLeaf& kid = kids[i][static_cast<std::size_t>(c)];
+                    SzfLeaf kid;
                     kid.mX = leaf.mX + (c & 1) * half;
                     kid.mY = leaf.mY + ((c >> 1) & 1) * half;
                     kid.mZ = leaf.mZ + ((c >> 2) & 1) * half;
                     kid.mLevel = level + 1;
-                    const std::array<std::int64_t, 3> lo{{kid.mX, kid.mY, kid.mZ}};
-                    for (std::int32_t p : leaf.mCand)
-                        if (octree_prim_hits(rFrame, rPrims[static_cast<std::size_t>(p)], lo, half))
-                            kid.mCand.push_back(p);
+                    kid.mCand =
+                        szf_filter(rFrame, rPrims, pool.data() + leaf.mCand.mBegin,
+                                   leaf.mCand.mCount, {{kid.mX, kid.mY, kid.mZ}}, half, rBlock);
+                    rBlock.mLeaves.push_back(kid);
                 }
-            },
-            64);
-        std::vector<SzfLeaf> next;
+            });
+        for (std::size_t i = 0; i < active.size(); ++i)
+            if (!split[i])
+                done.push_back(active[i]);
+        next.clear();
         next.reserve(8 * nsplit);
-        for (std::size_t i = 0; i < active.size(); ++i) {
-            if (split[i])
-                for (auto& kid : kids[i])
-                    next.push_back(std::move(kid));
-            else
-                done.push_back(std::move(active[i]));
+        for (std::size_t b = 0; b < used; ++b) {
+            for (SzfLeaf& r_kid : blocks[b].mLeaves) {
+                r_kid.mCand.mBegin += pool.size();
+                next.push_back(r_kid);
+            }
+            pool.insert(pool.end(), blocks[b].mPrims.begin(), blocks[b].mPrims.end());
         }
         active.swap(next);
     }
@@ -427,7 +475,6 @@ AdaptiveOctree octree_adaptive_build(const OctreeFrame& rFrame,
     for (std::size_t i = 0; i < done.size(); ++i)
         order[i] = {linoct_key(done[i].mX, done[i].mY, done[i].mZ), i};
     parallel_sort(order.begin(), order.end());
-    AdaptiveOctree out;
     out.mTree.mMaxLevel = L;
     out.mTree.mRoots = rFrame.mRoots;
     out.mTree.mKey.resize(done.size());
@@ -435,43 +482,47 @@ AdaptiveOctree octree_adaptive_build(const OctreeFrame& rFrame,
     out.mCut.resize(done.size());
     out.mCand.resize(done.size());
     for (std::size_t i = 0; i < done.size(); ++i) {
-        SzfLeaf& leaf = done[order[i].second];
+        const SzfLeaf& leaf = done[order[i].second];
         out.mTree.mKey[i] = order[i].first;
         out.mTree.mLevel[i] = static_cast<std::uint8_t>(leaf.mLevel);
-        out.mCut[i] = !leaf.mCand.empty();
-        out.mCand[i] = std::move(leaf.mCand);
+        out.mCut[i] = leaf.mCand.mCount > 0;
+        out.mCand[i] = leaf.mCand;
     }
     return out;
 }
 
 void octree_adaptive_refresh(AdaptiveOctree& rOctree, const OctreeFrame& rFrame,
                              const std::vector<SizedPrim>& rPrims,
-                             const std::vector<std::int64_t>& rOrigin,
-                             std::vector<std::vector<std::int32_t>> OldCand) {
+                             const std::vector<std::int64_t>& rOrigin) {
     const LinearOctree& tree = rOctree.mTree;
     const std::size_t n = tree.Size();
-    std::vector<std::vector<std::int32_t>> cand(n);
-    parallel_for(
-        n,
-        [&](std::size_t i) {
-            const std::int64_t o = rOrigin[i];
-            const bool unsplit =
-                (i == 0 || rOrigin[i - 1] != o) && (i + 1 == n || rOrigin[i + 1] != o);
-            if (unsplit) {
-                cand[i] = std::move(OldCand[static_cast<std::size_t>(o)]);
-                return;
-            }
-            const auto& from = OldCand[static_cast<std::size_t>(o)];
-            const auto lo = tree.Lo(i);
-            const std::int64_t s = tree.Span(i);
-            for (std::int32_t p : from)
-                if (octree_prim_hits(rFrame, rPrims[static_cast<std::size_t>(p)], lo, s))
-                    cand[i].push_back(p);
-        },
-        64);
-    rOctree.mCut.assign(n, 0);
+    std::vector<std::int32_t>& pool = rOctree.mPool;
+    std::vector<PoolSlice> cand(n);
+    std::vector<SzfBlock> blocks;
+    // An old leaf with one new leaf was not split: that is the same box, and it
+    // keeps its slice.
+    const auto split = [&](std::size_t i) {
+        return (i > 0 && rOrigin[i - 1] == rOrigin[i]) ||
+               (i + 1 < n && rOrigin[i + 1] == rOrigin[i]);
+    };
+    const std::size_t used =
+        run_ordered_blocks(n, kSzfBlockSize, blocks, [&](std::size_t i, SzfBlock& rBlock) {
+            const PoolSlice& from = rOctree.mCand[static_cast<std::size_t>(rOrigin[i])];
+            cand[i] = split(i) ? szf_filter(rFrame, rPrims, pool.data() + from.mBegin, from.mCount,
+                                            tree.Lo(i), tree.Span(i), rBlock)
+                               : from;
+        });
+    for (std::size_t b = 0; b < used; ++b) {
+        if (blocks[b].mPrims.empty())
+            continue;
+        for (std::size_t i = b * kSzfBlockSize, e = std::min(n, i + kSzfBlockSize); i < e; ++i)
+            if (split(i))
+                cand[i].mBegin += pool.size();
+        pool.insert(pool.end(), blocks[b].mPrims.begin(), blocks[b].mPrims.end());
+    }
+    rOctree.mCut.resize(n);
     for (std::size_t i = 0; i < n; ++i)
-        rOctree.mCut[i] = !cand[i].empty();
+        rOctree.mCut[i] = cand[i].mCount > 0;
     rOctree.mCand.swap(cand);
 }
 

@@ -2683,6 +2683,7 @@ def test_tensor_invariants(tmp_path):
 _NOT_TOOLS = {
     "_cli",
     "write_points_cells",  # constructor variant of write(); convert covers I/O
+    "BlockWriter",  # takes a mesh in slices of in-memory arrays (roadmap 5.16)
     "register_format",
     "deregister_format",
     "CancelledError",  # exception class (roadmap 9.16)

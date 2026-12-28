@@ -48,10 +48,11 @@
 // System includes
 #include <array>
 #include <cstdint>
-#include <map>
-#include <set>
 #include <utility>
 #include <vector>
+
+// Project includes
+#include "arena_allocator.hpp"
 
 namespace meshioplusplus::detail {
 
@@ -95,7 +96,7 @@ QuadRecombineResult quad_recombine(
     const std::vector<std::array<std::int64_t, 3>>& rTris, const std::vector<std::int64_t>& rGroup,
     const double* pX, double MinQuality, QuadPairing Pairing = QuadPairing::Greedy,
     const std::vector<std::array<std::int64_t, 3>>* pSideCurve = nullptr,
-    const std::set<std::pair<std::int64_t, std::int64_t>>* pFixed = nullptr,
-    const std::map<std::pair<std::int64_t, std::int64_t>, std::int64_t>* pMidpoint = nullptr);
+    const ArenaSet<std::pair<std::int64_t, std::int64_t>>* pFixed = nullptr,
+    const ArenaMap<std::pair<std::int64_t, std::int64_t>, std::int64_t>* pMidpoint = nullptr);
 
 }  // namespace meshioplusplus::detail

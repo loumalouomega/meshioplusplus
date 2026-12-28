@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -1319,6 +1320,72 @@ TEST(Streamlines, AUniformFieldCrossesAHexahedronToItsFaces) {
         }
         EXPECT_LT(lo, 0.02);
         EXPECT_GT(hi, 0.98);
+    }
+}
+
+TEST(Streamlines, SeedsOnASharedFaceOutsideAndADegenerateTetrahedron) {
+    // Two tetrahedra on the face x = 0 and one without volume listed first: the
+    // field is linear, so either side of the shared face gives the same line, a
+    // seed outside has none, and the flat one is never the cell of a point.
+    const Mesh m =
+        make_mesh({{0, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 0}, {-1, 0, 0}, {0, 0.5, 0.5}}, "tetra",
+                  {{0, 1, 2, 5}, {0, 1, 2, 3}, {0, 2, 1, 4}});
+    const std::vector<double> xyz = flat_points(m);
+    std::vector<double> vec;
+    for (std::size_t i = 0; i < m.NumPoints(); ++i)
+        vec.insert(vec.end(), {1.0, 0.0, 0.0});
+    detail::StreamlineTraceOptions o;
+    o.mSeedPoints = {0.0, 0.25, 0.25, 3.0, 0.0, 0.0};
+    const detail::StreamlineTraces traces =
+        detail::trace_streamlines_timed(m, xyz.data(), vec.data(), o);
+    ASSERT_EQ(traces.mLines.size(), 1u);
+    EXPECT_EQ(traces.mNumSeedsOutside, 1);
+    const std::vector<double>& line = traces.mLines[0].mXyz;
+    double lo = 1e9, hi = -1e9;
+    for (std::size_t k = 0; k < line.size() / 3; ++k) {
+        lo = std::min(lo, line[3 * k]);
+        hi = std::max(hi, line[3 * k]);
+        EXPECT_NEAR(line[3 * k + 1], 0.25, 1e-12);
+        EXPECT_NEAR(line[3 * k + 2], 0.25, 1e-12);
+    }
+    EXPECT_NEAR(lo, -0.5, 0.02);
+    EXPECT_NEAR(hi, 0.5, 0.02);
+}
+
+TEST(Streamlines, APreparedSceneDrawsTheWholeFrameTheOneShotRenderDoes) {
+    // Every field of the frame, not only its pixels: a component with a long
+    // name, a value that is not finite, and faces a cut plane crosses.
+    Mesh m = grid_square(8);
+    m.AddPointData("a_rather_long_name_for_a_velocity_field", swirl_field(m));
+    NDArray load = NDArray::Uninit(DType::Float64, {m.NumPoints()});
+    for (std::size_t i = 0; i < load.Size(); ++i)
+        load.As<double>()[i] = i == 40 ? std::nan("") : 0.25 * double(i);
+    m.AddPointData("load", std::move(load));
+    RenderOptions o = top_view(160, 120);
+    o.mSupersample = 2;
+    o.mStreamlines = "a_rather_long_name_for_a_velocity_field";
+    RenderCutaway cut;
+    cut.mPoint = {0.56, 0.5, 0.0};
+    cut.mNormal = {1.0, 0.2, 0.0};
+    o.mCutaways = {cut};
+    for (const char* p_by : {"a_rather_long_name_for_a_velocity_field", "load"}) {
+        o.mColorBy = p_by;
+        o.mComponent = p_by[0] == 'a' ? std::optional<int>(1) : std::nullopt;
+        const Frame one = render(m, o);
+        EXPECT_TRUE(one.mColored);
+        EXPECT_FALSE(one.mNotes.empty());
+        const RenderScene scene = prepare_render(m, o);
+        for (int again = 0; again < 3; ++again) {
+            const Frame f = render_scene(scene, o, false);
+            EXPECT_EQ(f.mWidth, one.mWidth);
+            EXPECT_EQ(f.mHeight, one.mHeight);
+            EXPECT_EQ(f.mRgba, one.mRgba);
+            EXPECT_EQ(f.mCellIds, one.mCellIds);
+            EXPECT_EQ(f.mColored, one.mColored);
+            EXPECT_EQ(f.mVMin, one.mVMin);
+            EXPECT_EQ(f.mVMax, one.mVMax);
+            EXPECT_EQ(f.mNotes, one.mNotes);
+        }
     }
 }
 

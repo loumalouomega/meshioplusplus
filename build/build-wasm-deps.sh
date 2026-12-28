@@ -10,6 +10,7 @@
 #   ./build-wasm-deps.sh --full          # also the full artifact's libraries
 #   ./build-wasm-deps.sh --full-only --threads seq
 #   ./build-wasm-deps.sh --print-full-prefix mt
+#   ./build-wasm-deps.sh --memory64      # for the 64-bit artifact (-m64)
 #
 # The full artifact (meshioplusplus_wasm_full, configure-wasm.sh --full) links
 # five more libraries: OpenCASCADE (STEP/IGES reading and fit_cad), zstd and
@@ -91,6 +92,7 @@ WITH_FULL="no"
 WITH_OCCT="yes"
 THREADS="both"
 PRINT_FULL_PREFIX=""
+MEMORY64="no"
 
 usage() {
     cat <<EOF
@@ -107,6 +109,8 @@ Usage: $0 [options]
   --without-occt            leave OpenCASCADE out of the full prefix
   --print-full-prefix <seq|mt>
                             print the full libraries' prefix and exit
+  --memory64                build the lean libraries for wasm64 (-m64), into
+                            their own prefix
   --force                   rebuild even if the prefix already looks complete
   --jobs <n>                parallel build jobs (default: all cores)
   -h, --help                this help
@@ -129,6 +133,7 @@ while [ $# -gt 0 ]; do
         --threads) THREADS="$2"; shift 2 ;;
         --without-occt) WITH_OCCT="no"; shift ;;
         --print-full-prefix) PRINT_FULL_PREFIX="$2"; shift 2 ;;
+        --memory64) MEMORY64="yes"; shift ;;
         --force) FORCE="yes"; shift ;;
         --jobs) JOBS="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
@@ -140,7 +145,17 @@ done
 # directory instead of half-overwriting the old one (and so CI's cache key can
 # simply be the directory name).
 DEPS_ROOT="$SCRIPT_DIR/wasm-deps"
-[ -n "$PREFIX" ] || PREFIX="$DEPS_ROOT/hdf5-$HDF5_VERSION-netcdf-$NETCDF_VERSION-cgns-$CGNS_VERSION"
+# The 64-bit libraries are another architecture: their own prefix and work tree.
+if [ "$MEMORY64" = "yes" ]; then
+    ARCH="wasm64"; ARCH_FLAG="-m64"; EMBUILDER_FLAG="--wasm64"; ARCH_SUFFIX="-memory64"
+else
+    ARCH="wasm32"; ARCH_FLAG=""; EMBUILDER_FLAG=""; ARCH_SUFFIX=""
+fi
+if [ "$MEMORY64" = "yes" ] && [ "$WITH_FULL" = "yes" ]; then
+    echo "error: --memory64 builds the lean libraries only." >&2
+    exit 1
+fi
+[ -n "$PREFIX" ] || PREFIX="$DEPS_ROOT/hdf5-$HDF5_VERSION-netcdf-$NETCDF_VERSION-cgns-$CGNS_VERSION$ARCH_SUFFIX"
 
 # The full libraries' prefix, per flavour. Its name carries every pinned
 # version for the same reason the lean one does; --without-occt gets its own.
@@ -204,7 +219,7 @@ sha256_of() {
 # Download into a version-independent cache next to the prefixes, so bumping a
 # version (or --force) never re-downloads what is already there.
 DL_DIR="$DEPS_ROOT/_dl"
-WORK_DIR="$DEPS_ROOT/_work"
+WORK_DIR="$DEPS_ROOT/_work$ARCH_SUFFIX"
 mkdir -p "$DL_DIR" "$WORK_DIR"
 
 fetch() {  # fetch <url> <file> <sha256>; returns 1 when the download fails
@@ -301,9 +316,10 @@ echo
 # cache aborts with "attempt to lock the cache while a parent process is
 # holding the lock".
 echo "== warming Emscripten zlib port cache =="
-embuilder build zlib
+# shellcheck disable=SC2086
+embuilder $EMBUILDER_FLAG build zlib
 ZLIB_INCLUDE_DIR="$SYSROOT/include"
-ZLIB_LIBRARY="$SYSROOT/lib/wasm32-emscripten/libz.a"
+ZLIB_LIBRARY="$SYSROOT/lib/$ARCH-emscripten/libz.a"
 if [ ! -f "$ZLIB_LIBRARY" ]; then
     echo "error: expected the zlib port at $ZLIB_LIBRARY after 'embuilder build zlib'" >&2
     exit 1
@@ -312,8 +328,13 @@ fi
 # HDF5's and netCDF's CMake both run try_compile/try_run configure probes;
 # under emcmake those work because the toolchain sets
 # CMAKE_CROSSCOMPILING_EMULATOR to node.
-export CFLAGS="${CFLAGS:-} -Oz -sUSE_ZLIB=1"
-export CXXFLAGS="${CXXFLAGS:-} -Oz -sUSE_ZLIB=1"
+export CFLAGS="${CFLAGS:-} $ARCH_FLAG -Oz -sUSE_ZLIB=1"
+export CXXFLAGS="${CXXFLAGS:-} $ARCH_FLAG -Oz -sUSE_ZLIB=1"
+# The Emscripten toolchain reads the architecture from CMAKE_C_FLAGS, before CMake
+# has taken that from the environment, so the flags go on the command line too.
+configure_dep() {
+    emcmake cmake -DCMAKE_C_FLAGS="$CFLAGS" -DCMAKE_CXX_FLAGS="$CXXFLAGS" "$@"
+}
 
 # --------------------------------------------------------------------------
 # HDF5
@@ -337,7 +358,7 @@ if [ "$WITH_HDF5" = "yes" ]; then
         # HL *is* built: meshio++ itself only uses the core C API, but
         # netCDF-4's dimension-scale layer needs H5DS*, and building it here is
         # far cheaper than discovering that during the netCDF link.
-        emcmake cmake -S "$WORK_DIR/hdf5-$HDF5_VERSION" -B "$WORK_DIR/build-hdf5" \
+        configure_dep -S "$WORK_DIR/hdf5-$HDF5_VERSION" -B "$WORK_DIR/build-hdf5" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PREFIX" \
             -DBUILD_SHARED_LIBS=OFF \
@@ -417,7 +438,7 @@ if [ "$WITH_NETCDF" = "yes" ]; then
         # (netCDF-4) -- exactly what src/cpp/src/formats/exodus.cpp needs,
         # since it creates with NC_CLOBBER | NC_NETCDF4 and must still read
         # classic files.
-        emcmake cmake -S "$WORK_DIR/netcdf-c-$NETCDF_VERSION" -B "$WORK_DIR/build-netcdf" \
+        configure_dep -S "$WORK_DIR/netcdf-c-$NETCDF_VERSION" -B "$WORK_DIR/build-netcdf" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PREFIX" \
             -DCMAKE_PREFIX_PATH="$PREFIX" \
@@ -485,7 +506,7 @@ if [ "$WITH_CGNS" = "yes" ]; then
         apply_patches "CGNS-$CGNS_VERSION" "$WORK_DIR/CGNS-$CGNS_VERSION"
 
         echo "== configuring cgnslib =="
-        # cgsize_t is 32-bit here and there is no way to change that:
+        # cgsize_t is 32-bit on wasm32 and there is no way to change that:
         # CGNS's own CMakeLists FORCES CGNS_ENABLE_64BIT off whenever
         # CMAKE_SIZEOF_VOID_P <= 4, which wasm32 is. That is fine -- 
         # `cgns_mll.cpp` is written in terms of `cgsize_t` throughout rather
@@ -499,7 +520,7 @@ if [ "$WITH_CGNS" = "yes" ]; then
         # then reads to pick cgsize_t's underlying type. Configuring src/
         # directly leaves them empty and fails with "Can't find suitable
         # int64_t", which reads like a cross-compilation problem but is not.
-        emcmake cmake -S "$WORK_DIR/CGNS-$CGNS_VERSION" -B "$WORK_DIR/build-cgns" \
+        configure_dep -S "$WORK_DIR/CGNS-$CGNS_VERSION" -B "$WORK_DIR/build-cgns" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PREFIX" \
             -DCMAKE_PREFIX_PATH="$PREFIX" \
@@ -845,4 +866,4 @@ if [ "$WITH_FULL" = "yes" ]; then
         echo "full prefix ($flavour): $(full_prefix "$flavour")"
     done
 fi
-echo "next:   $SCRIPT_DIR/configure-wasm.sh --build"
+echo "next:   $SCRIPT_DIR/configure-wasm.sh$([ "$MEMORY64" = "no" ] || echo " --memory64") --build"

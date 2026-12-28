@@ -2321,9 +2321,7 @@ jobs:
 
       - name: Install native libraries (macOS)
         if: runner.os == 'macOS'
-        # libomp lets the AUTO parallel backend use OpenMP on Apple clang
-        # (libc++ has no parallel STL).
-        run: brew install hdf5 netcdf libomp
+        run: brew install hdf5 netcdf
 
       # macOS 13.3+ deployment target: required for std::format (its
       # floating-point formatting symbols live in the OS libc++ dylib).
@@ -2335,7 +2333,9 @@ jobs:
       - name: Configure build (Linux/macOS - native paths on)
         if: runner.os != 'Windows'
         shell: bash
-        run: echo 'CMAKE_ARGS=-DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON' >> "$GITHUB_ENV"
+        # macOS tests the backend its wheels ship: AUTO does not find Homebrew's
+        # keg-only libomp and would fall back to SEQ.
+        run: echo 'CMAKE_ARGS=-DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON${{ runner.os == 'macOS' && ' -DMESHIOPLUSPLUS_PARALLEL_BACKEND=THREADS' || '' }}' >> "$GITHUB_ENV"
 
       - name: Set up sccache (Windows)
         if: runner.os == 'Windows'

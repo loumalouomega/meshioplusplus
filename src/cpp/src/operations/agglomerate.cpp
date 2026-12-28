@@ -26,11 +26,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
-#include <unordered_map>
 #include <vector>
 
 // Project includes
@@ -367,7 +365,7 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
     if (!(rOptions.mMinSphericity >= 0.0 && rOptions.mMinSphericity <= 1.0))
         throw std::invalid_argument(std::string(kAggPrefix) + "mMinSphericity must lie in [0, 1]");
 
-    const detail::GlobalFaces gf = detail::build_global_faces(rMesh);
+    detail::GlobalFaces gf = detail::build_global_faces(rMesh);
     if (gf.mNumNonManifold > 0)
         throw std::invalid_argument(
             std::string(kAggPrefix) + "mesh contains " + std::to_string(gf.mNumNonManifold) +
@@ -421,12 +419,15 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
 
     // --- greedy seed-and-grow over the face dual --------------------------
     std::vector<std::int64_t> group_of(n_compact, -1);
-    std::vector<std::vector<std::int64_t>> groups;
+    // Group g's cells, ascending: members[group_start[g] .. group_start[g + 1]).
+    std::vector<std::int64_t> members;
+    std::vector<std::size_t> group_start{0};
+    members.reserve(n_compact);
 
     // A candidate's accumulated shared area, as dense per-cell arrays reset
     // through the ids a seed touched -- no hash map allocated per seed. Same
     // sums, in the same order.
-    std::vector<double> pending(n_compact, 0.0);
+    std::vector<double> pending(n_compact);
     // 0 not on the frontier, 1 on it, kRefused refused by the gate for this
     // seed's group (never pushed again: a re-push would restart its shared
     // area from one face and misjudge the union).
@@ -441,8 +442,8 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
     for (std::size_t seed = 0; seed < n_compact; ++seed) {
         if (group_of[seed] != -1)
             continue;
-        const auto gid = static_cast<std::int64_t>(groups.size());
-        std::vector<std::int64_t> members{static_cast<std::int64_t>(seed)};
+        const auto gid = static_cast<std::int64_t>(group_start.size() - 1);
+        members.push_back(static_cast<std::int64_t>(seed));
         group_of[seed] = gid;
         for (std::int64_t t : touched)
             is_pending[static_cast<std::size_t>(t)] = 0;
@@ -482,7 +483,8 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
         double group_volume = gate ? cell_volume[seed] : 0.0;
         double group_area = gate ? cell_area[seed] : 0.0;
 
-        while (members.size() < rOptions.mTargetGroupSize && !frontier.empty()) {
+        while (members.size() - group_start.back() < rOptions.mTargetGroupSize &&
+               !frontier.empty()) {
             std::pop_heap(frontier.begin(), frontier.end(), frontier_cmp);
             const FrontierKey top = frontier.back();
             frontier.pop_back();
@@ -511,14 +513,20 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
             push_neighbours(c);
         }
 
-        std::sort(members.begin(), members.end());
-        groups.push_back(std::move(members));
+        std::sort(members.begin() + static_cast<std::ptrdiff_t>(group_start.back()), members.end());
+        group_start.push_back(members.size());
     }
+    const std::size_t num_groups = group_start.size() - 1;
+    // What only the growth needed.
+    std::vector<double>().swap(face_area);
+    std::vector<double>().swap(cell_volume);
+    std::vector<double>().swap(cell_area);
+    std::vector<double>().swap(pending);
+    std::vector<std::uint8_t>().swap(is_pending);
 
     // --- coplanar patches (optional) -----------------------------------------
     AggPatches patches;
-    patches.mPatchOfFace.assign(gf.NumFaces(), -1);
-    std::vector<std::uint8_t> rejected_face(gf.NumFaces(), 0);
+    std::vector<std::uint8_t> rejected_face(rOptions.mMergeCoplanarFaces ? gf.NumFaces() : 0, 0);
     const double cos_tol = std::cos(rOptions.mCoplanarAngleDeg * 3.14159265358979323846 / 180.0);
     std::int64_t num_faces_merged = 0;
 
@@ -526,7 +534,23 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
     std::vector<std::int64_t> merged_flat;
     std::vector<std::int64_t> merged_row_offsets;
     std::vector<std::int64_t> merged_face_offsets;
-    merged_row_offsets.reserve(groups.size() + 1);
+    merged_row_offsets.reserve(num_groups + 1);
+    if (!rOptions.mMergeCoplanarFaces) {
+        // Each face once per group it bounds: the exact size of the output.
+        std::size_t faces = 0, nodes = 0;
+        for (std::size_t f = 0; f < gf.NumFaces(); ++f) {
+            const std::int64_t neigh = gf.mNeighbour[f];
+            const std::size_t uses = neigh < 0 ? 1
+                                     : group_of[static_cast<std::size_t>(gf.mOwner[f])] ==
+                                             group_of[static_cast<std::size_t>(neigh)]
+                                         ? 0
+                                         : 2;
+            faces += uses;
+            nodes += uses * gf.FaceSize(f);
+        }
+        merged_flat.reserve(nodes);
+        merged_face_offsets.reserve(faces + 1);
+    }
     for (int attempt = 0; attempt < 3; ++attempt) {
         if (rOptions.mMergeCoplanarFaces)
             patches = agg_coplanar_patches(gf, group_of, area_vec, cos_tol, rejected_face);
@@ -538,11 +562,12 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
         merged_face_offsets.push_back(0);
         std::vector<std::uint8_t> patch_done(patches.mRing.size(), 0);
         std::vector<std::size_t> patch_touched;
-        for (std::size_t g = 0; g < groups.size(); ++g) {
+        for (std::size_t g = 0; g < num_groups; ++g) {
             for (const std::size_t pi : patch_touched)
                 patch_done[pi] = 0;
             patch_touched.clear();
-            for (std::int64_t c : groups[g]) {
+            for (std::size_t m = group_start[g]; m < group_start[g + 1]; ++m) {
+                const std::int64_t c = members[m];
                 const std::size_t nf = gf.NumCellFaces(static_cast<std::size_t>(c));
                 const std::int64_t* row = gf.CellFaces(static_cast<std::size_t>(c));
                 for (std::size_t k = 0; k < nf; ++k) {
@@ -554,7 +579,8 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
                     if (other >= 0 && group_of[static_cast<std::size_t>(other)] ==
                                           group_of[static_cast<std::size_t>(c)])
                         continue;  // internal to the group: dropped from both sides
-                    const std::int64_t pid = patches.mPatchOfFace[f];
+                    const std::int64_t pid =
+                        patches.mPatchOfFace.empty() ? -1 : patches.mPatchOfFace[f];
                     if (pid >= 0) {
                         // A fused patch: its ring once, wound out of this group.
                         const auto pi = static_cast<std::size_t>(pid);
@@ -591,7 +617,7 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
         // A fusion must leave every polyhedron it touches closed; a patch of a
         // group that no longer closes is withdrawn (both sides) and the emit rerun.
         bool all_closed = true;
-        for (std::size_t g = 0; g < groups.size(); ++g) {
+        for (std::size_t g = 0; g < num_groups; ++g) {
             if (agg_closed(merged_flat, merged_face_offsets, merged_row_offsets[g],
                            merged_row_offsets[g + 1]))
                 continue;
@@ -624,10 +650,11 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
             is_volume[b] = 0;
 
     const std::vector<std::int64_t> in_bases = detail::block_bases(rMesh);
-    std::unordered_map<std::int64_t, std::int64_t> global_to_compact;
-    global_to_compact.reserve(n_compact);
-    for (std::size_t c = 0; c < n_compact; ++c)
-        global_to_compact[gf.mCellToGlobal[c]] = static_cast<std::int64_t>(c);
+    // The faces are in the output now; the numbering is all that is still read.
+    const std::vector<std::int64_t> cell_to_global = std::move(gf.mCellToGlobal);
+    gf = {};
+    patches = {};
+    std::vector<detail::Vec3>().swap(area_vec);
 
     // --- build the output mesh's blocks, tracking where each original block
     // landed (pass-through) or whether it fed the merged block -----------
@@ -643,7 +670,7 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
     for (const auto cb : rMesh.CellRange()) {
         if (is_volume[bi]) {
             if (!merged_emitted) {
-                if (!groups.empty()) {
+                if (num_groups > 0) {
                     // NOLINTBEGIN(bugprone-use-after-move): `merged_emitted` is set
                     // right below, so this block runs once and the vectors are
                     // moved from exactly once.
@@ -670,16 +697,17 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
         NDArray::Uninit(DType::Int64, {static_cast<std::size_t>(detail::total_cells(in_bases))});
     std::int64_t* cm = cell_map.As<std::int64_t>();
     bi = 0;
+    std::size_t compact = 0;  // the compact ids run through the volume blocks in order
     for (const auto cb : rMesh.CellRange()) {
         const std::int64_t base_in = in_bases[bi];
         if (is_volume[bi]) {
             for (std::size_t r = 0; r < cb.NumCells(); ++r) {
                 const std::int64_t global_in = base_in + static_cast<std::int64_t>(r);
-                const std::int64_t compact = global_to_compact.at(global_in);
-                cm[global_in] = merged_out_block < 0
-                                    ? -1
-                                    : out_bases[static_cast<std::size_t>(merged_out_block)] +
-                                          group_of[static_cast<std::size_t>(compact)];
+                cm[global_in] =
+                    merged_out_block < 0
+                        ? -1
+                        : out_bases[static_cast<std::size_t>(merged_out_block)] + group_of[compact];
+                ++compact;
             }
         } else {
             const std::int64_t ob = pass_out_block[bi];
@@ -722,15 +750,14 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
             // Resolve each group's first member's (block, row) and gather.
             const NDArray& first_src = rMesh.CellData(name, 0);
             std::vector<std::size_t> shape = first_src.Shape();
-            shape[0] = groups.size();
+            shape[0] = num_groups;
             NDArray dst = NDArray::Uninit(first_src.Dtype(), std::move(shape));
             const std::size_t row_bytes =
                 first_src.Nbytes() / std::max<std::size_t>(1, detail::rows(first_src));
             std::byte* p_dst = dst.Data();
-            for (std::size_t g = 0; g < groups.size(); ++g) {
-                const std::int64_t compact_first = groups[g].front();
-                const std::int64_t global =
-                    gf.mCellToGlobal[static_cast<std::size_t>(compact_first)];
+            for (std::size_t g = 0; g < num_groups; ++g) {
+                const std::int64_t compact_first = members[group_start[g]];
+                const std::int64_t global = cell_to_global[static_cast<std::size_t>(compact_first)];
                 const auto [blk, row] = detail::global_to_block_row(in_bases, global);
                 const NDArray& src = rMesh.CellData(name, blk);
                 const std::byte* p_src = src.Data();

@@ -24,6 +24,7 @@
 
 // Project includes
 #include "weighted_matching.hpp"
+#include "flat_rows.hpp"
 
 namespace meshioplusplus::detail {
 
@@ -51,14 +52,18 @@ public:
         }
         const auto m = static_cast<I>(mEdges.size());
         mEndpoint.resize(static_cast<std::size_t>(2 * m));
-        mNeighbend.assign(static_cast<std::size_t>(n), {});
         for (I k = 0; k < m; ++k) {
             const MatchingEdge& r_e = mEdges[static_cast<std::size_t>(k)];
             mEndpoint[static_cast<std::size_t>(2 * k)] = r_e.mA;
             mEndpoint[static_cast<std::size_t>(2 * k + 1)] = r_e.mB;
-            mNeighbend[static_cast<std::size_t>(r_e.mA)].push_back(2 * k + 1);
-            mNeighbend[static_cast<std::size_t>(r_e.mB)].push_back(2 * k);
         }
+        mNeighbend.Build(static_cast<std::size_t>(n), [&](const auto& rPut) {
+            for (I k = 0; k < m; ++k) {
+                const MatchingEdge& r_e = mEdges[static_cast<std::size_t>(k)];
+                rPut(static_cast<std::size_t>(r_e.mA), 2 * k + 1);
+                rPut(static_cast<std::size_t>(r_e.mB), 2 * k);
+            }
+        });
         const auto nn = static_cast<std::size_t>(2 * n);
         mMate.assign(static_cast<std::size_t>(n), -1);
         mLabel.assign(nn, 0);
@@ -224,11 +229,11 @@ private:
     bool mMaxCardinality = false;
     std::vector<MatchingEdge> mEdges;
     std::vector<I> mEndpoint;
-    std::vector<std::vector<I>> mNeighbend;
+    FlatRows<I> mNeighbend;
     std::vector<I> mMate, mLabel, mLabelEnd, mInBlossom, mBlossomParent, mBlossomBase;
     std::vector<std::vector<I>> mBlossomChilds, mBlossomEndps, mBlossomBestEdges;
     std::vector<char> mHasBestEdges;
-    std::vector<I> mBestEdge, mUnused, mDual, mQueue;
+    std::vector<I> mBestEdge, mUnused, mDual, mQueue, mPath, mLeaves, mBestTo;
     std::vector<char> mAllowEdge;
 
     static std::size_t Z(I X) { return static_cast<std::size_t>(X); }
@@ -257,10 +262,11 @@ private:
             Leaves(c, rOut);
     }
 
-    std::vector<I> Leaves(I B) const {
-        std::vector<I> out;
-        Leaves(B, out);
-        return out;
+    // In an array the next call overwrites.
+    const std::vector<I>& Leaves(I B) {
+        mLeaves.clear();
+        Leaves(B, mLeaves);
+        return mLeaves;
     }
 
     // Label the top blossom of W with T, and the blossom across its base's
@@ -281,7 +287,8 @@ private:
     // Trace back from V and W to the trees' roots: a new blossom's base, or
     // -1 when the roots differ (an augmenting path).
     I ScanBlossom(I V, I W) {
-        std::vector<I> path;
+        std::vector<I>& path = mPath;
+        path.clear();
         I base = -1;
         while (V != -1 || W != -1) {
             I b = InBlossom(V);
@@ -347,29 +354,24 @@ private:
             InBlossom(leaf) = b;
         }
         // The least-slack edge from the new blossom to each S-blossom.
-        std::vector<I> best_to(Z(2 * n), -1);
+        std::vector<I>& best_to = mBestTo;
+        best_to.assign(Z(2 * n), -1);
+        const auto consider = [&](I K2) {
+            const I i = Edge(K2).mA, j = InBlossom(Edge(K2).mB) == b ? i : Edge(K2).mB;
+            const I bj = InBlossom(j);
+            if (bj != b && Label(bj) == 1 &&
+                (best_to[Z(bj)] == -1 || Slack(K2) < Slack(best_to[Z(bj)])))
+                best_to[Z(bj)] = K2;
+        };
         for (const I sub : mBlossomChilds[Z(b)]) {
-            std::vector<std::vector<I>> lists;
             if (!mHasBestEdges[Z(sub)]) {
-                for (const I leaf : Leaves(sub)) {
-                    std::vector<I> l;
+                for (const I leaf : Leaves(sub))
                     for (const I p : mNeighbend[Z(leaf)])
-                        l.push_back(p / 2);
-                    lists.push_back(std::move(l));
-                }
+                        consider(p / 2);
             } else {
-                lists.push_back(mBlossomBestEdges[Z(sub)]);
+                for (const I k : mBlossomBestEdges[Z(sub)])
+                    consider(k);
             }
-            for (const auto& r_list : lists)
-                for (const I k : r_list) {
-                    I i = Edge(k).mA, j = Edge(k).mB;
-                    if (InBlossom(j) == b)
-                        std::swap(i, j);
-                    const I bj = InBlossom(j);
-                    if (bj != b && Label(bj) == 1 &&
-                        (best_to[Z(bj)] == -1 || Slack(k) < Slack(best_to[Z(bj)])))
-                        best_to[Z(bj)] = k;
-                }
             mBlossomBestEdges[Z(sub)].clear();
             mHasBestEdges[Z(sub)] = 0;
             BestEdge(sub) = -1;

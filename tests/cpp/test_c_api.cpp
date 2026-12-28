@@ -10571,3 +10571,78 @@ TEST(CApi, Tier9SurfaceQueryAndUnits) {
     mio_mesh_free(m);
     mio_mesh_free(mesh);
 }
+
+// The block writer's C handle: declare, open, feed, finish; the file is
+// mio_write_ex's, and one that is dropped leaves nothing.
+TEST(CApi, BlockWriterWritesTheWholeMeshWritersFile) {
+    const double xyz[15] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1};
+    const int32_t conn[8] = {0, 1, 2, 3, 1, 2, 3, 4};
+    // Float64 and int64 throughout: the other mesh backends widen what they store,
+    // and the two files can only match if both writers are given the same types.
+    const double temperature[5] = {1, 2, 3, 4, 5};
+    const double flux[6] = {1, 2, 3, 4, 5, 6};
+    const int64_t inlet[2] = {0, 4};
+    const int64_t three[1] = {3}, one[1] = {1}, five[1] = {5}, two_three[2] = {2, 3};
+    const double when = 2.5;
+
+    mio_mesh* m = mio_mesh_create();
+    ASSERT_EQ(mio_mesh_set_points(m, MIO_FLOAT64, 5, 3, xyz), MIO_OK);
+    ASSERT_EQ(mio_mesh_add_cell_block(m, "tetra", 2, 4, MIO_INT32, conn), MIO_OK);
+    ASSERT_EQ(mio_mesh_add_point_data(m, "T", MIO_FLOAT64, 1, five, temperature), MIO_OK);
+    ASSERT_EQ(mio_mesh_append_cell_data(m, "flux", MIO_FLOAT64, 2, two_three, flux), MIO_OK);
+    ASSERT_EQ(mio_mesh_add_region(m, "inlet", MIO_REGION_POINT, 0, 7, inlet, 2), MIO_OK);
+    ASSERT_EQ(mio_mesh_add_field_data(m, "when", MIO_FLOAT64, 1, one, &when), MIO_OK);
+    const std::string whole = mt::temp_path(".vtu"), sliced = mt::temp_path("_s.vtu");
+    mio_write_opts opts;
+    mio_write_opts_init(&opts);
+    opts.encoding = MIO_ENCODING_RAW_APPENDED;
+    opts.codec = MIO_CODEC_NONE;
+    ASSERT_EQ(mio_write_ex(whole.c_str(), m, "vtu", &opts), MIO_OK) << mio_last_error();
+    mio_mesh_free(m);
+
+    // The C mesh widens int32 connectivity, so the slices are int64 here.
+    const int64_t wide[8] = {0, 1, 2, 3, 1, 2, 3, 4};
+    const auto declare = [&] {
+        mio_block_writer* w = mio_block_writer_create(sliced.c_str(), nullptr, 5, 3, MIO_FLOAT64);
+        EXPECT_EQ(mio_block_writer_write_points(w, 5, xyz), MIO_ERR_INVALID_ARG);
+        EXPECT_EQ(mio_block_writer_add_cell_block(w, "tetra", 2, MIO_INT64), MIO_OK);
+        EXPECT_EQ(mio_block_writer_add_point_data(w, "T", MIO_FLOAT64, 0, nullptr), MIO_OK);
+        EXPECT_EQ(mio_block_writer_add_cell_data(w, "flux", MIO_FLOAT64, 1, three), MIO_OK);
+        EXPECT_EQ(mio_block_writer_add_region(w, "inlet", MIO_REGION_POINT, 0, 7, inlet, 2),
+                  MIO_OK);
+        EXPECT_EQ(mio_block_writer_add_field_data(w, "when", MIO_FLOAT64, 1, one, &when), MIO_OK);
+        EXPECT_EQ(mio_block_writer_set_options(w, 99, -2, nullptr), MIO_ERR_INVALID_ARG);
+        EXPECT_EQ(mio_block_writer_set_options(w, MIO_CODEC_NONE, -2, nullptr), MIO_OK);
+        EXPECT_EQ(mio_block_writer_open(w), MIO_OK) << mio_last_error();
+        EXPECT_EQ(mio_block_writer_add_cell_block(w, "tetra", 2, MIO_INT64), MIO_ERR_INVALID_ARG);
+        return w;
+    };
+    mio_block_writer* w = declare();
+    ASSERT_EQ(mio_block_writer_write_points(w, 2, xyz), MIO_OK) << mio_last_error();
+    EXPECT_NE(mio_block_writer_write_cells(w, 0, 1, wide), MIO_OK);
+    EXPECT_NE(std::string(mio_last_error()).find("the points come next"), std::string::npos);
+    EXPECT_NE(mio_block_writer_finish(w), MIO_OK);
+    ASSERT_EQ(mio_block_writer_write_points(w, 3, xyz + 6), MIO_OK) << mio_last_error();
+    ASSERT_EQ(mio_block_writer_write_cells(w, 0, 1, wide), MIO_OK) << mio_last_error();
+    ASSERT_EQ(mio_block_writer_write_cells(w, 0, 1, wide + 4), MIO_OK) << mio_last_error();
+    EXPECT_EQ(mio_block_writer_write_cells(w, 1, 1, wide), MIO_ERR_INVALID_ARG);
+    EXPECT_EQ(mio_block_writer_write_point_data(w, "U", 5, temperature), MIO_ERR_INVALID_ARG);
+    ASSERT_EQ(mio_block_writer_write_point_data(w, "T", 5, temperature), MIO_OK);
+    ASSERT_EQ(mio_block_writer_write_cell_data(w, "flux", 0, 2, flux), MIO_OK);
+    ASSERT_EQ(mio_block_writer_finish(w), MIO_OK) << mio_last_error();
+    mio_block_writer_free(w);
+    const auto bytes = [](const std::string& rPath) {
+        std::ifstream in(rPath, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    EXPECT_FALSE(bytes(whole).empty());
+    EXPECT_TRUE(bytes(whole) == bytes(sliced));
+
+    w = declare();
+    ASSERT_EQ(mio_block_writer_write_points(w, 2, xyz), MIO_OK);
+    mio_block_writer_free(w);
+    EXPECT_FALSE(std::ifstream(sliced).good());
+    mio_block_writer_free(nullptr);
+    EXPECT_EQ(mio_block_writer_create(nullptr, nullptr, 1, 3, MIO_FLOAT64), nullptr);
+    std::remove(whole.c_str());
+}

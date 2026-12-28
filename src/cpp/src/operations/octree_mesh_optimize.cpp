@@ -118,49 +118,62 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
     const std::size_t np = pts.size();
     // The faces used once (the mesh's boundary: the skin, and the box with
     // keep_outside), and the skin's surface graph.
-    std::vector<std::pair<std::array<std::int64_t, 3>, std::int64_t>> faces;
-    const auto& tet_faces = cell_faces(CellType::Tetra);
-    for (std::size_t n = 0; n < tets.size(); ++n)
-        for (const auto& f : tet_faces) {
-            std::array<std::int64_t, 3> k{tets[n][f.mNodes[0]], tets[n][f.mNodes[1]],
-                                          tets[n][f.mNodes[2]]};
-            std::sort(k.begin(), k.end());
-            faces.emplace_back(k, rTets.mMaterial[kept[n]]);
-        }
-    std::sort(faces.begin(), faces.end());
-    std::vector<std::uint8_t> boundary(np, 0);
-    std::vector<std::vector<std::int64_t>> surf_adj(np);
-    auto link = [&](const std::array<std::int64_t, 3>& rF) {
-        for (int e = 0; e < 3; ++e) {
-            surf_adj[static_cast<std::size_t>(rF[static_cast<std::size_t>(e)])].push_back(
-                rF[static_cast<std::size_t>((e + 1) % 3)]);
-            surf_adj[static_cast<std::size_t>(rF[static_cast<std::size_t>((e + 1) % 3)])].push_back(
-                rF[static_cast<std::size_t>(e)]);
-        }
+    if (static_cast<std::uint64_t>(np) >= (std::uint64_t{1} << 32))
+        throw std::invalid_argument("octree_mesh: at most 2^32 points can be optimised");
+    struct FaceRec {
+        std::array<std::uint32_t, 3> mKey;
+        std::int32_t mMaterial;
     };
-    for (std::size_t i = 0; i < faces.size();) {
-        std::size_t j = i;
-        while (j < faces.size() && faces[j].first == faces[i].first)
-            ++j;
-        const bool once = j - i == 1;
-        const bool interface = j - i == 2 && faces[i].second != faces[i + 1].second;
-        if (once)
-            for (std::int64_t v : faces[i].first)
-                boundary[static_cast<std::size_t>(v)] = 1;
-        // The skin: an inside face used once, or one between two materials.
-        if ((once && faces[i].second > 0) || interface)
-            link(faces[i].first);
-        i = j;
+    std::vector<std::uint8_t> boundary(np, 0);
+    // The skin's edges as (vertex, neighbour), sorted and unique: the rows of
+    // the surface graph, `surf_start[v] .. surf_start[v + 1]`.
+    std::vector<std::array<std::uint32_t, 2>> surf_adj;
+    {
+        std::vector<FaceRec> faces(tets.size() * 4);
+        const auto& tet_faces = cell_faces(CellType::Tetra);
+        parallel_for(tets.size(), [&](std::size_t n) {
+            for (std::size_t f = 0; f < 4; ++f) {
+                FaceRec& r_face = faces[n * 4 + f];
+                for (std::size_t c = 0; c < 3; ++c)
+                    r_face.mKey[c] = static_cast<std::uint32_t>(tets[n][tet_faces[f].mNodes[c]]);
+                std::sort(r_face.mKey.begin(), r_face.mKey.end());
+                r_face.mMaterial = rTets.mMaterial[kept[n]];
+            }
+        });
+        parallel_sort(faces.begin(), faces.end(), [](const FaceRec& rA, const FaceRec& rB) {
+            return rA.mKey != rB.mKey ? rA.mKey < rB.mKey : rA.mMaterial < rB.mMaterial;
+        });
+        for (std::size_t i = 0; i < faces.size();) {
+            std::size_t j = i;
+            while (j < faces.size() && faces[j].mKey == faces[i].mKey)
+                ++j;
+            const auto& k = faces[i].mKey;
+            const bool once = j - i == 1;
+            const bool interface = j - i == 2 && faces[i].mMaterial != faces[i + 1].mMaterial;
+            if (once)
+                for (const std::uint32_t v : k)
+                    boundary[v] = 1;
+            // The skin: an inside face used once, or one between two materials.
+            if ((once && faces[i].mMaterial > 0) || interface)
+                for (std::size_t e = 0; e < 3; ++e) {
+                    surf_adj.push_back({k[e], k[(e + 1) % 3]});
+                    surf_adj.push_back({k[(e + 1) % 3], k[e]});
+                }
+            i = j;
+        }
     }
-    for (auto& a : surf_adj) {
-        std::sort(a.begin(), a.end());
-        a.erase(std::unique(a.begin(), a.end()), a.end());
-    }
+    std::sort(surf_adj.begin(), surf_adj.end());
+    surf_adj.erase(std::unique(surf_adj.begin(), surf_adj.end()), surf_adj.end());
+    std::vector<std::size_t> surf_start(np + 1, 0);
+    for (const auto& a : surf_adj)
+        ++surf_start[a[0] + std::size_t{1}];
+    for (std::size_t p = 0; p < np; ++p)
+        surf_start[p + 1] += surf_start[p];
     // What never moves: features, the box, the interfaces of several materials,
     // and (for the interior pass) every node on the skin.
     std::vector<std::uint8_t> frozen(np, 0), slide(np, 0);
     for (std::size_t p = 0; p < np; ++p) {
-        const bool on_skin = !surf_adj[p].empty();
+        const bool on_skin = surf_start[p] != surf_start[p + 1];
         const bool feature = !rTets.mFeature.empty() && rTets.mFeature[p];
         frozen[p] = boundary[p] || on_skin || feature || rTets.mOnSkin[p];
         slide[p] = on_skin && !feature && one_material && rTets.mOnSkin[p];
@@ -209,20 +222,22 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
         for (std::size_t p = 0; p < np; ++p)
             for (std::size_t k = 0; k < 3; ++k)
                 xyz[p * 3 + k] = pts[p][k];
-        smooth_odt_pass(xyz, tets, frozen, so);
-        for (std::size_t p = 0; p < np; ++p)
-            for (std::size_t k = 0; k < 3; ++k)
-                pts[p][k] = xyz[p * 3 + k];
-        // 2. The skin's nodes slide along it, where that helps.
         if (!inc_valid) {
             vertex_cell_csr(tets, np, inc_start, inc_at);
             inc_valid = true;
         }
+        smooth_odt_pass(xyz, tets, frozen, so, inc_start, inc_at);
+        for (std::size_t p = 0; p < np; ++p)
+            for (std::size_t k = 0; k < 3; ++k)
+                pts[p][k] = xyz[p * 3 + k];
+        // 2. The skin's nodes slide along it, where that helps.
         for (std::size_t k = 0; k < sliders.size(); ++k) {
             Vec3 c{0.0, 0.0, 0.0};
-            for (std::int64_t q : surf_adj[sliders[k]])
-                c = vec3_add(c, pts[static_cast<std::size_t>(q)]);
-            target[k] = vec3_scale(c, 1.0 / static_cast<double>(surf_adj[sliders[k]].size()));
+            const std::size_t first = surf_start[sliders[k]];
+            const std::size_t last = surf_start[sliders[k] + 1];
+            for (std::size_t a = first; a < last; ++a)
+                c = vec3_add(c, pts[surf_adj[a][1]]);
+            target[k] = vec3_scale(c, 1.0 / static_cast<double>(last - first));
         }
         const auto hits = sliders.empty() ? std::vector<ClosestPointHit>{}
                                           : query_closest_points(rS.mQuery, target);

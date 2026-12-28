@@ -25,9 +25,11 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -46,9 +48,12 @@
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/operations/sequence.hpp"
+#include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/region.hpp"
 #include "meshioplusplus/types.hpp"
 #include "meshioplusplus/vtk_common.hpp"
+#include "../detail/block_sink.hpp"
+#include "../detail/hdf5_row_stream.hpp"
 #include "../detail/lattice_cells.hpp"
 #include "../detail/region_tree.hpp"
 #include "../detail/structured_grid.hpp"
@@ -1671,6 +1676,14 @@ void vtkhdf_write_image_group(hid_t Grp, const Mesh& rMesh, int Gzip, std::pair<
 // `WriteError`, never a silent rename of an Assembly link.
 using VtkhdfPiece = detail::MeshPart;
 
+void vtkhdf_write_provenance(hid_t Root) {
+    std::string provenance;
+    for (const auto& line : detail::provenance_lines(detail::SlotTier::Block))
+        provenance += (provenance.empty() ? "" : "\n") + line;
+    if (!provenance.empty())
+        h5::write_attr_string(Root, kVtkhdfProvenanceAttr, provenance);
+}
+
 std::vector<VtkhdfPiece> vtkhdf_carve(const Mesh& rMesh) {
     return detail::carve_by_region(rMesh, "vtkhdf", /*StrictNames=*/true, /*RejectSlash=*/false);
 }
@@ -1698,6 +1711,192 @@ std::pair<int, int> vtkhdf_resolve_version(VtkhdfVersion Requested, VtkhdfType T
     }
     return v;
 }
+
+/// `BlockWriter`'s UnstructuredGrid: `vtkhdf_write_ug_group`'s datasets in its
+/// order, each filled as its rows come.
+class VtkhdfBlockSink final : public detail::BlockSink {
+public:
+    using Kind = detail::BlockSlot::Kind;
+
+    VtkhdfBlockSink(std::string Path, const detail::BlockShell& rShell, int Gzip)
+        : mPath(std::move(Path)), mrShell(rShell), mGzip(Gzip) {
+        std::size_t n_cells = 0;
+        for (const auto cb : rShell.CellRange()) {
+            const auto vtk_type = detail::vtk_type_for_write(cb.Type());
+            if (!vtk_type)
+                throw WriteError("meshio++: vtkhdf: cell type '" + cb.Type() +
+                                 "' has no VTK cell type id");
+            mTypes.push_back(static_cast<std::uint8_t>(*vtk_type));
+            n_cells += cb.NumCells();
+            mNumIds += cb.NumCells() * cb.NodesPerCell();
+        }
+        mNumCells = n_cells;
+        for (const std::string& r_name : rShell.PointDataNames())
+            vtkhdf_check_name(r_name, "point_data");
+        for (const std::string& r_name : rShell.CellDataNames())
+            vtkhdf_check_name(r_name, "cell_data");
+        for (const std::string& r_name : rShell.FieldDataNames())
+            vtkhdf_check_name(r_name, "field_data");
+        const detail::LibraryLock lock;
+        const h5::SilenceErrors silence;
+        mFile = h5::create_file(mPath);
+        mRoot = h5::create_group_crt(mFile, kVtkhdfRoot);
+        vtkhdf_write_type_and_version(
+            mRoot, "UnstructuredGrid",
+            vtkhdf_resolve_version({}, VtkhdfType::UnstructuredGrid, /*HasPoly=*/false));
+        vtkhdf_put_i64(mRoot, "NumberOfPoints", {static_cast<I64>(rShell.NumPoints())}, -1);
+        vtkhdf_put_i64(mRoot, "NumberOfCells", {static_cast<I64>(mNumCells)}, -1);
+        vtkhdf_put_i64(mRoot, "NumberOfConnectivityIds", {static_cast<I64>(mNumIds)}, -1);
+    }
+
+    void Begin(const detail::BlockSlot& rSlot) override {
+        const detail::LibraryLock lock;
+        const BlockWriterHeader& h = mrShell.Header();
+        if (rSlot.mKind == Kind::Points) {
+            Open(mRoot, "Points", mrShell.Points().Dtype(), {mrShell.NumPoints(), 3});
+        } else if (rSlot.mBlock != 0) {
+            return;
+        } else if (rSlot.mKind == Kind::Cells) {
+            Open(mRoot, "Connectivity", DType::Int64, {mNumIds});
+        } else if (rSlot.mKind == Kind::PointData) {
+            if (!mPointData.Valid())
+                mPointData = h5::create_group(mRoot, "PointData");
+            OpenArray(mPointData, h.mPointData[rSlot.mArray], mrShell.NumPoints());
+        } else {
+            CellGroup();
+            OpenArray(mCellData, h.mCellData[rSlot.mArray], mNumCells);
+        }
+    }
+
+    void Write(const detail::BlockSlot& rSlot, const NDArray& rRows) override {
+        const detail::LibraryLock lock;
+        const std::size_t n = rRows.Shape()[0];
+        if (rSlot.mKind == Kind::Points) {
+            const NDArray xyz = vtkhdf_points3(rRows, n, mrShell.PointDim(), nullptr);
+            mStream.Append(xyz.Data(), n);
+        } else if (rSlot.mKind == Kind::Cells) {
+            const std::size_t k = mrShell.Cells(rSlot.mBlock).NodesPerCell();
+            const std::vector<int> order =
+                detail::vtk_order_for_write(mrShell.Cells(rSlot.mBlock).Type());
+            const detail::Int64View conn(rRows);
+            I64Vec ids(n * k);
+            parallel_for_bw(ids.size(), [&](std::size_t i) {
+                const std::size_t j = i % k;
+                ids[i] = conn[i - j + (order.empty() ? j : static_cast<std::size_t>(order[j]))];
+            });
+            mStream.Append(ids.data(), ids.size());
+        } else {
+            mStream.Append(rRows.Data(), n);
+        }
+    }
+
+    void End(const detail::BlockSlot& rSlot) override {
+        const bool cells = rSlot.mKind == Kind::Cells;
+        if ((cells || rSlot.mKind == Kind::CellData) && rSlot.mBlock + 1 < mrShell.NumCellBlocks())
+            return;
+        const detail::LibraryLock lock;
+        mStream.Finish();
+        if (rSlot.mKind == Kind::Points && mrShell.NumCellBlocks() == 0) {
+            Open(mRoot, "Connectivity", DType::Int64, {0});
+            mStream.Finish();
+            OffsetsAndTypes();
+        }
+        if (cells)
+            OffsetsAndTypes();
+    }
+
+    void Finish() override {
+        const detail::LibraryLock lock;
+        CellGroup();
+        {
+            const Hid field = h5::create_group(mRoot, "FieldData");
+            for (const std::string& r_name : mrShell.FieldDataNames())
+                vtkhdf_put(field, r_name, vtkhdf_flat_view(mrShell.FieldData(r_name)), mGzip);
+            vtkhdf_write_provenance(mRoot);
+        }
+        h5::flush_file(mFile);
+        Close();
+    }
+
+    void Abandon() noexcept override {
+        const detail::LibraryLock lock;
+        mStream = h5::RowStream();
+        Close();
+        std::error_code ignored;
+        std::filesystem::remove(mPath, ignored);
+    }
+
+private:
+    void Close() {
+        mCellData.Reset();
+        mPointData.Reset();
+        mRoot.Reset();
+        mFile.Reset();
+    }
+
+    /// The two groups exist, in this order, whether or not they hold anything.
+    void CellGroup() {
+        if (!mPointData.Valid())
+            mPointData = h5::create_group(mRoot, "PointData");
+        if (!mCellData.Valid())
+            mCellData = h5::create_group(mRoot, "CellData");
+    }
+
+    void Open(hid_t Loc, const std::string& rName, DType Dt,
+              const std::vector<std::size_t>& rShape) {
+        std::size_t bytes = dtype_size(Dt);
+        for (const std::size_t extent : rShape)
+            bytes *= extent;
+        mStream = h5::RowStream(Loc, rName, Dt, rShape, bytes >= kVtkhdfGzipMinBytes ? mGzip : -1);
+    }
+
+    /// `vtkhdf_flat_view`'s shape: trailing dimensions folded into columns.
+    void OpenArray(hid_t Loc, const BlockWriterArray& rArray, std::size_t NumRows) {
+        std::vector<std::size_t> shape{NumRows};
+        for (const std::size_t extent : rArray.mRowShape) {
+            if (shape.size() < 2)
+                shape.push_back(1);
+            shape[1] *= extent;
+        }
+        Open(Loc, rArray.mName, rArray.mDtype, shape);
+    }
+
+    void OffsetsAndTypes() {
+        constexpr std::size_t window = detail::kBlockWindowBytes / sizeof(I64);
+        Open(mRoot, "Offsets", DType::Int64, {mNumCells + 1});
+        I64 end = 0;
+        mStream.Append(&end, 1);
+        I64Vec ends;
+        for (const auto cb : mrShell.CellRange()) {
+            const auto k = static_cast<I64>(cb.NodesPerCell());
+            for (std::size_t r = 0; r < cb.NumCells(); r += window) {
+                ends.resize(std::min(window, cb.NumCells() - r));
+                for (I64& v : ends)
+                    v = end += k;
+                mStream.Append(ends.data(), ends.size());
+            }
+        }
+        mStream.Finish();
+        Open(mRoot, "Types", DType::UInt8, {mNumCells});
+        std::vector<std::uint8_t> types;
+        for (std::size_t b = 0; b < mrShell.NumCellBlocks(); ++b) {
+            const std::size_t n = mrShell.Cells(b).NumCells();
+            for (std::size_t r = 0; r < n; r += window) {
+                types.assign(std::min(window, n - r), mTypes[b]);
+                mStream.Append(types.data(), types.size());
+            }
+        }
+        mStream.Finish();
+    }
+
+    std::string mPath;
+    const detail::BlockShell& mrShell;
+    int mGzip;
+    std::vector<std::uint8_t> mTypes;  ///< the VTK type of each block
+    std::size_t mNumCells = 0, mNumIds = 0;
+    Hid mFile, mRoot, mPointData, mCellData;
+    h5::RowStream mStream;
+};
 
 }  // namespace
 
@@ -1808,11 +2007,13 @@ void write_vtkhdf(const std::string& rPath, const Mesh& rMesh, int GzipLevel, Vt
             }
         }
     }
-    std::string provenance;
-    for (const auto& line : detail::provenance_lines(detail::SlotTier::Block))
-        provenance += (provenance.empty() ? "" : "\n") + line;
-    if (!provenance.empty())
-        h5::write_attr_string(root, kVtkhdfProvenanceAttr, provenance);
+    vtkhdf_write_provenance(root);
+}
+
+std::unique_ptr<detail::BlockSink> detail::make_vtkhdf_block_sink(const std::string& rPath,
+                                                                  const BlockShell& rShell,
+                                                                  int GzipLevel) {
+    return std::make_unique<VtkhdfBlockSink>(rPath, rShell, GzipLevel);
 }
 
 Mesh read_vtkhdf(const std::string& rPath) {
