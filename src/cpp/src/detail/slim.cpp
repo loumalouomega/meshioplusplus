@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numbers>
 #include <utility>
 #include <vector>
 
@@ -80,7 +81,7 @@ std::vector<SlimRest> slim_rest(const std::vector<PatchVec>& rPts,
     const double floor =
         1e-10 * total / static_cast<double>(std::max<std::size_t>(rTris.size(), 1));
     for (std::size_t t = 0; t < rTris.size(); ++t) {
-        double x1, x2, y2;
+        double x1 = 0.0, x2 = 0.0, y2 = 0.0;
         if (out[t].mArea > floor) {
             const Vec3 e1 = vec3_sub(rPts[rTris[t][1]], rPts[rTris[t][0]]);
             const Vec3 e2 = vec3_sub(rPts[rTris[t][2]], rPts[rTris[t][0]]);
@@ -89,7 +90,7 @@ std::vector<SlimRest> slim_rest(const std::vector<PatchVec>& rPts,
             y2 = 2.0 * out[t].mArea / x1;
         } else {
             out[t].mArea = floor;
-            x1 = std::sqrt(floor * 4.0 / std::sqrt(3.0));
+            x1 = std::sqrt(floor * 4.0 / std::numbers::sqrt3);
             x2 = 0.5 * x1;
             y2 = 2.0 * floor / x1;
         }
@@ -413,13 +414,14 @@ std::size_t slim_minimise(const std::vector<PatchVec>& rPts, const std::vector<P
         double alpha = std::min(1.0, 0.8 * slim_flip_step(rTris, x, step));
         double lowered = energy;
         bool found = false;
-        for (int halvings = 0; halvings < 40; ++halvings, alpha *= 0.5) {
+        for (int halvings = 0; halvings < 40; ++halvings) {
             parallel_for(2 * n, [&](std::size_t i) { trial[i] = x[i] + alpha * step[i]; });
             lowered = slim_energy(rest, rTris, trial, terms);
             if (lowered <= energy + 1e-4 * alpha * slope) {
                 found = true;
                 break;
             }
+            alpha *= 0.5;
         }
         if (!found)
             break;

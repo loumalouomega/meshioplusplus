@@ -11,7 +11,20 @@ surface = mp.reconstruct_surface(points, normals=normals)      # arrays: (n, 3) 
 surface, report = mp.reconstruct_surface(scan, k=1, resolution=128, return_report=True)
 report["num_components"], report["num_undefined"]
 mp.write("part_scan.stl", surface)
+
+surface = mp.reconstruct_surface(scan, method="screened_poisson")  # closed, on an octree
+surface = mp.reconstruct_surface(scan, method="ball_pivoting")     # triangles between the samples
 ```
+
+Three methods make the surface:
+
+| `method` | The surface | The points | Take it for |
+| --- | --- | --- | --- |
+| `tangent_plane` (default) | open where the scan is, on a uniform lattice | new | clean scans of even density |
+| [`screened_poisson`](#screened-poisson) | always closed | new, dense where the scan is | noisy or uneven scans, and solids with holes in the scan |
+| [`ball_pivoting`](#ball-pivoting) | open where the scan is | the samples themselves, bit for bit | metrology: clean scans whose points must not move |
+
+The next three sections are the default method's.
 
 ## The field
 
@@ -45,18 +58,54 @@ Random samples clump, which is why the spacing is measured to the fourth-nearest
 
 The output has no data arrays; it keeps the input's [length unit](/formats#length-units). There is no numpy twin (the `estimate_normals` precedent): the nearest-sample ties and the cutter's serial numbering would have to match bit for bit. The Python function raises `NotImplementedError` without the compiled core.
 
-What it does not do: Poisson reconstruction (a global solve, smoother on noisy scans and always watertight), adaptive (octree) cells, or sharp features, which the blended planes round off at the scale of `s`.
+What it does not do: sharp features, which the blended planes round off at the scale of `s`, and cells of more than one size, which the next method has.
+
+## Screened Poisson
+
+`method="screened_poisson"` finds the indicator function of a solid, 1 inside and 0 outside, whose gradient follows the samples' normals and which is held to one value at the samples themselves (M. Kazhdan and H. Hoppe, "Screened Poisson surface reconstruction", ACM TOG 32(3), 2013). It is one global solve, so noise averages out and a hole in the scan is closed by the smoothest surface that fits its rim.
+
+The function lives on an octree, balanced so neighbouring leaves differ by one level at most, in a box 1.25 times the cloud's extent. A leaf at a sample is about as large as the patch `samples_per_node` (1.5) samples stand for, so the mesh is fine where the scan is dense and coarse where it is not; `depth` (8, from 4 to 20) is the finest level allowed. A cloud too sparse for it stops earlier, and the report's `depth` says where. `point_weight` (4) weighs the positions of the samples against their normals: 0 is the unscreened method, more follows the samples, and their noise, more closely. The system is solved by conjugate gradients with a multigrid preconditioner, and the level set through the samples is cut by dual contouring over the leaves, without cracks between leaves of different sizes.
+
+The surface is **closed** whatever the scan. The point data `reconstruct:density`, the samples per unit of area about each vertex, says where the scan backs it; low values are what the solve invented. `max_distance` above 0 takes those parts out: the triangles with a vertex farther than that from every sample.
+
+```python
+out = mp.reconstruct_surface(scan, method="screened_poisson", depth=10)
+backed = out.point_data["reconstruct:density"] > 0.1 * np.median(out.point_data["reconstruct:density"])
+```
+
+`k`, `cell_size` and `resolution` are not used, apart from `k` for the patch a sample stands for; `max_cells` caps the leaves. The report adds `depth`, `num_leaves` and `iso_value`, and `cell_size` is the finest leaf's.
+
+A few samples far apart, fewer than a dozen for a whole body, are each closed by themselves.
+
+## Ball pivoting
+
+`method="ball_pivoting"` joins the samples (F. Bernardini, J. Mittleman, H. Rushmeier, C. Silva and G. Taubin, "The ball-pivoting algorithm for surface reconstruction", IEEE TVCG 5(4), 1999). Three samples a ball rests on, with no sample inside it, make a triangle; from there the ball pivots over each open edge until it touches the next one. `radii` are the balls, tried from the smallest; by default 1.5, 3 and 6 spacings.
+
+The points are the cloud's, with their data and in their order, and one that no triangle uses stays, counted in `num_unused`. The surface is a 2-manifold, with a boundary wherever the samples lie farther apart than the largest ball. It interpolates: noise stays in it, and a scan with more noise than spacing leaves samples out and holes behind. [`fill_holes`](./fill_holes.md) closes small ones.
+
+## The three compared
+
+Points spread evenly on a sphere, with exact normals; the Hausdorff distance is to the sphere, on four cores:
+
+| `method` | Triangles, 4 000 samples | Hausdorff distance / spacing | Time, 100 000 samples |
+| --- | ---: | ---: | ---: |
+| `tangent_plane` | 33 608 | 0.026 | 1.5 s |
+| `screened_poisson`, `depth=10` | 6 188 | 0.078 | 1.7 s |
+| `ball_pivoting` | 7 996 | 0.015 | 1.1 s |
+
+On 35 000 samples of a lumpy body with noise and nothing underneath, `screened_poisson` with `depth=9` takes 0.6 s and 77 MB and returns one closed surface of genus 0, where the 512³ lattice of that depth alone would hold 1 GB; the tree stops at level 8, which is as far as the samples go. `ball_pivoting` on 35 000 samples of an L-shaped bracket takes about half a second and is manifold with every sample's coordinates untouched.
 
 ## Everywhere else
 
 | Surface | Call |
 | --- | --- |
-| Python | `reconstruct_surface(points, *, normals="normals", k=8, cell_size=0.0, resolution=0, max_distance=0.0, estimate_normals=True, normals_k=16, max_cells=20_000_000, return_report=False)`; `normals` may also be an `(n, 3)` array |
-| Pipeline | `{"Op": "ReconstructSurface", "Normals": "normals", "K": 8, "CellSize": 0, "Resolution": 0, "MaxDistance": 0, "EstimateNormals": true, "NormalsK": 16, "MaxCells": 20000000}`; counters `NumSamples`, `Spacing`, `CellSize`, `MaxDistance`, `NumLatticePoints`, `NumUndefined`, `NumTriangles`, `NumComponents`, `EstimatedNormals` |
-| Both CLIs | `meshioplusplus reconstruct IN OUT [--normals NAME] [--k N] [--cell-size H] [--resolution N] [--max-distance D] [--no-estimate] [--normals-k N] [--max-cells N] [--json]` |
-| C | `mio_reconstruct_surface_opts_init(&o); o.k = 1; mio_mesh* out = mio_reconstruct_surface(mesh, &o, &report);` |
-| Fortran | `out = m%reconstruct_surface(k=1, resolution=128, num_triangles=nt, num_components=nc, stat=ierr)` |
-| Julia | `reconstruct_surface(mesh; normals="normals", k=8, cell_size=0.0, resolution=0, max_distance=0.0, estimate_normals=true, normals_k=16, max_cells=20_000_000)` |
-| R | `mio_reconstruct_surface(mesh, normals = "normals", k = 8, cell_size = 0, resolution = 0, max_distance = 0, estimate_normals = TRUE, normals_k = 16, max_cells = 2e7)` |
-| WASM | `m.reconstructSurface(mesh, {normals, k, cellSize, resolution, maxDistance, estimateNormals, normalsK, maxCells})` returns `{mesh, numSamples, spacing, cellSize, maxDistance, numLatticePoints, numUndefined, numTriangles, numComponents, estimatedNormals}` |
-| MCP | tool `reconstruct_surface(input_path, output_path, normals, k, cell_size, resolution, max_distance, estimate_normals, normals_k, max_cells)` |
+| Python | `reconstruct_surface(points, *, normals="normals", k=8, cell_size=0.0, resolution=0, max_distance=0.0, estimate_normals=True, normals_k=16, max_cells=20_000_000, method="tangent_plane", depth=8, point_weight=4.0, samples_per_node=1.5, radii=None, return_report=False)`; `normals` may also be an `(n, 3)` array |
+| Pipeline | `{"Op": "ReconstructSurface", "Normals": "normals", "K": 8, "CellSize": 0, "Resolution": 0, "MaxDistance": 0, "EstimateNormals": true, "NormalsK": 16, "MaxCells": 20000000, "Method": "tangent_plane", "Depth": 8, "PointWeight": 4, "SamplesPerNode": 1.5, "Radii": []}`; counters `NumSamples`, `Spacing`, `CellSize`, `MaxDistance`, `NumLatticePoints`, `NumUndefined`, `NumTriangles`, `NumComponents`, `EstimatedNormals`, `Depth`, `NumLeaves`, `IsoValue`, `NumUnused` |
+| Both CLIs | `meshioplusplus reconstruct IN OUT [--normals NAME] [--k N] [--cell-size H] [--resolution N] [--max-distance D] [--no-estimate] [--normals-k N] [--max-cells N] [--method NAME] [--depth N] [--point-weight W] [--samples-per-node X] [--radii R,...] [--json]` |
+| C | `mio_reconstruct_surface_opts_init(&o); o.method = 1; /* 0 tangent planes, 1 screened Poisson, 2 ball pivoting */ mio_mesh* out = mio_reconstruct_surface(mesh, &o, &report);` |
+| Fortran | `out = m%reconstruct_surface(method="screened_poisson", depth=9, num_triangles=nt, num_components=nc, stat=ierr)` |
+| Julia | `reconstruct_surface(mesh; normals="normals", k=8, cell_size=0.0, resolution=0, max_distance=0.0, estimate_normals=true, normals_k=16, max_cells=20_000_000, method=:tangent_plane, depth=8, point_weight=4.0, samples_per_node=1.5, radii=Float64[])` |
+| R | `mio_reconstruct_surface(mesh, normals = "normals", k = 8, cell_size = 0, resolution = 0, max_distance = 0, estimate_normals = TRUE, normals_k = 16, max_cells = 2e7, method = "tangent_plane", depth = 8, point_weight = 4, samples_per_node = 1.5, radii = NULL)` |
+| Octave / MATLAB | `mio.reconstruct_surface(mesh, 'method', 'ball_pivoting', 'radii', [0.1 0.2])` |
+| WASM | `m.reconstructSurface(mesh, {normals, k, cellSize, resolution, maxDistance, estimateNormals, normalsK, maxCells, method, depth, pointWeight, samplesPerNode, radii})` returns `{mesh, numSamples, spacing, cellSize, maxDistance, numLatticePoints, numUndefined, numTriangles, numComponents, estimatedNormals, depth, numLeaves, isoValue, radii, numUnused}` |
+| MCP | tool `reconstruct_surface(input_path, output_path, normals, k, cell_size, resolution, max_distance, estimate_normals, normals_k, max_cells, method, depth, point_weight, samples_per_node, radii)` |

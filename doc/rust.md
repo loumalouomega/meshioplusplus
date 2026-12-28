@@ -128,3 +128,15 @@ let (duct, _, _) = ops::loft(&[&a, &b], &ops::LoftOptions::default())?;
 ```
 
 `ops::check_curved_jacobian`, `ops::untangle_curved` (`frozen: &[bool]`, one entry per point), `ops::clean_quads` and `ops::pillow_hex` follow the first. A rail that is not a mesh goes in `rail_points`, three numbers a point.
+
+## Reconstruction, deformation and UV methods
+
+[As-rigid-as-possible deformation](/deform_arap), [cage deformation](/deform_cage), the screened Poisson and ball-pivoting methods of [surface reconstruction](/reconstruct_surface) and the `slim` and `skyline` options of [UV parameterization](/parameterize); each page has the options and the report.
+
+```rust
+let options = ops::DeformArapOptions { handle_points: &ids, handle_positions: &xyz, fixed_region: "clamp", ..Default::default() };
+let (bent, report) = ops::deform_arap(&mesh, &options)?;
+let (carried, report) = ops::deform_cage(&mesh, &cage, &moved, ops::CageCoordinates::Green)?;
+```
+
+`mio_reconstruct_surface` and `mio_parameterize` are reached through [`meshioplusplus-sys`](#documented-gaps-and-raw-ffi-escape-hatch), whose option structs carry the new methods.

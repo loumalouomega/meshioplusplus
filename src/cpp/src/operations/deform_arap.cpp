@@ -72,13 +72,13 @@ constexpr std::size_t kArapMaxFactor = 120'000'000;
 
 /// The top dimension of the mesh's cells, refusing what is not linear.
 int arap_dimension(const Mesh& rMesh) {
-    static const char* const kTypes[] = {"tetra", "hexahedron", "wedge", "pyramid", "triangle",
-                                         "quad",  "polygon",    "line",  "vertex"};
+    static const char* const linear_types[] = {
+        "tetra", "hexahedron", "wedge", "pyramid", "triangle", "quad", "polygon", "line", "vertex"};
     int top = 0;
     for (const auto cb : rMesh.CellRange()) {
         if (cb.IsPolyhedron())
             arap_fail("polyhedra have no simplices of their own; cut them with poly_to_tet first");
-        if (!cb.IsRagged() && std::none_of(std::begin(kTypes), std::end(kTypes),
+        if (!cb.IsRagged() && std::none_of(std::begin(linear_types), std::end(linear_types),
                                            [&](const char* pT) { return cb.Type() == pT; }))
             arap_fail("'" + cb.Type() +
                       "' cells are not linear; make them so with "

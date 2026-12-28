@@ -116,13 +116,13 @@ void oc_faces(const LinearOctree& rTree, const std::vector<LatticePoint>& rCorne
 /// The faces of the leaves @p rLeaves, in their order.
 void oc_all_faces(const LinearOctree& rTree, const std::vector<std::size_t>& rLeaves,
                   const std::vector<double>* pValues, OctreeComplex& rOut) {
-    constexpr std::size_t kOcBatch = 2048;
-    std::vector<GlobalFaces> parts((rLeaves.size() + kOcBatch - 1) / kOcBatch);
+    constexpr std::size_t batch_size = 2048;
+    std::vector<GlobalFaces> parts((rLeaves.size() + batch_size - 1) / batch_size);
     parallel_for(
         parts.size(),
         [&](std::size_t b) {
             std::vector<std::int64_t> beside;
-            for (std::size_t i = b * kOcBatch; i < std::min(rLeaves.size(), (b + 1) * kOcBatch);
+            for (std::size_t i = b * batch_size; i < std::min(rLeaves.size(), (b + 1) * batch_size);
                  ++i)
                 oc_faces(rTree, rOut.mCorners, pValues, rLeaves[i], beside, parts[b]);
         },

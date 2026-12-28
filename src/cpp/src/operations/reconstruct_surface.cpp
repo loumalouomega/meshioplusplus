@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -524,7 +525,7 @@ std::vector<double> rcs_kth(const detail::PointKnn& rKnn, const std::vector<Vec3
 /// `ReconstructMethod::ScreenedPoisson`.
 RcsSurface rcs_poisson(const RcsSamples& rSamples, const ReconstructSurfaceOptions& rOptions,
                        ReconstructSurfaceResult& rResult) {
-    constexpr double pi = 3.14159265358979323846;
+    constexpr double pi = std::numbers::pi;
     const detail::PointKnn& knn = rSamples.mKnn;
     const std::size_t m = knn.Points().size();
     // The patch a sample stands for: a k-th of the disc its k nearest others
@@ -645,7 +646,7 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
         const std::vector<double> d2 = rcs_kth(samples.mKnn, surface.mPoints, k);
         NDArray density(DType::Float64, {d2.size()});
         double* p = density.As<double>();
-        constexpr double pi = 3.14159265358979323846;
+        constexpr double pi = std::numbers::pi;
         for (std::size_t i = 0; i < d2.size(); ++i)
             p[i] = static_cast<double>(k) / (pi * std::max(d2[i], 1e-300));
         out.AddPointData("reconstruct:density", std::move(density));

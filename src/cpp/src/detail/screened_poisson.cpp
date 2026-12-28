@@ -61,8 +61,8 @@ constexpr std::size_t kPsnBatch = 4096;
 /// The integrals of the trilinear hat functions over the unit cube, corners
 /// numbered by the bits x, y, z.
 struct PsnElement {
-    double mStiffness[8][8];
-    double mGradient[8][8][3];  ///< `int dN_a/dx_k N_b`
+    double mStiffness[8][8] = {};
+    double mGradient[8][8][3] = {};  ///< `int dN_a/dx_k N_b`
 
     PsnElement() {
         const double mass[2][2] = {{1.0 / 3.0, 1.0 / 6.0}, {1.0 / 6.0, 1.0 / 3.0}};
@@ -314,7 +314,8 @@ private:
         parallel_for(nv, [&](std::size_t v) {
             const auto p = NodeAt(mNodes[v]);
             for (std::size_t k = 0; k < 3; ++k)
-                box[v] |= static_cast<char>(p[k] == 0 || p[k] == extent);
+                if (p[k] == 0 || p[k] == extent)
+                    box[v] = 1;
             for (std::size_t c = 0; c < 8; ++c) {
                 const std::int64_t leaf =
                     mTree.Locate(p[0] - static_cast<std::int64_t>(c & 1U),
@@ -896,7 +897,9 @@ LinearOctree psn_tree(const std::vector<Vec3>& rAt, const std::vector<std::int32
             for (std::size_t k = 0; k < 3; ++k) {
                 const double x = rAt[i][k] / static_cast<double>(s) - 0.5;
                 const auto lo = static_cast<std::int64_t>(std::floor(x));
-                c[k] = std::clamp<std::int64_t>(lo + ((q >> k) & 1U), 0, extent / s - 1) * s;
+                c[k] = std::clamp<std::int64_t>(lo + static_cast<std::int64_t>((q >> k) & 1U), 0,
+                                                extent / s - 1) *
+                       s;
             }
             required[8 * i + q] = {linoct_key(c[0], c[1], c[2]), rLevel[i]};
         }

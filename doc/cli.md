@@ -174,7 +174,9 @@ Every verb that prints a report takes `--json`: `info` (with or without `--fast`
 | `sweep-hex` | `output`, `num_layers`, `num_loops`, `num_hexahedra`, `num_wedges`, `num_new_points`, `num_inverted_placed`, `num_inverted`, `min_scaled_jacobian`, `target_copied`, `warnings` |
 | `clean-quads` | `output`, `num_doublets`, `num_flat_corners`, `num_collapsed`, `num_opened`, `num_swapped`, `num_doublets_left`, `num_irregular_before`, `num_irregular_after`, `defect_before`, `defect_after`, `iterations`, `min_quality_before`, `min_quality_after`, `warnings` |
 | `pillow-hex` | `output`, `num_pillows`, `num_new_points`, `num_added`, `num_multi_face_before`, `num_multi_face_after`, `min_scaled_jacobian_before`, `min_scaled_jacobian_after`, `warnings` |
-| `parameterize` | `output`, `num_charts`, `num_flipped`, `stretch`, `packing_efficiency`, `num_seam_points` |
+| `parameterize` | `output`, `num_charts`, `num_flipped`, `stretch`, `packing_efficiency`, `num_seam_points`, `distortion` |
+| `deform-arap` | `output`, `num_nodes_moved`, `max_displacement`, `num_inverted`, `num_handles`, `num_fixed`, `num_free`, `iterations`, `converged`, `energy` |
+| `deform-cage` | `output`, `num_nodes_moved`, `max_displacement`, `num_inverted`, `num_outside` |
 | `eigenmodes` | `output`, `eigenvalues`, `iterations`, `max_residual`, `converged`, `num_degenerate` |
 | `morph` | `output`, `num_constrained`, `num_free`, `num_inverted`, `iterations`, `max_displacement`, `converged` |
 | `untangle` | `output`, `num_inverted_before`, `num_inverted_after`, `min_quality_before`, `min_quality_after`, `sweeps`, `moves`, `num_quadratic_checked`, `num_quadratic_invalid` |
@@ -186,7 +188,7 @@ Every verb that prints a report takes `--json`: `info` (with or without `--fast`
 | `mass` | `kind`, `total`, `regions`, `warnings`; each entry `name`, `num_cells`, `measure`, `mass`, `centre`, `inertia`, `principal_moments`, `principal_axes`, `gyration_radii` |
 | `cast-rays` | `output`, `num_rays`, `num_hits` |
 | `locate` | `output`, `num_points`, `num_located` |
-| `reconstruct` | `output`, `num_samples`, `spacing`, `cell_size`, `max_distance`, `num_lattice_points`, `num_undefined`, `num_triangles`, `num_components`, `estimated_normals` |
+| `reconstruct` | `output`, `num_samples`, `spacing`, `cell_size`, `max_distance`, `num_lattice_points`, `num_undefined`, `num_triangles`, `num_components`, `estimated_normals`, `depth`, `num_leaves`, `iso_value`, `radii`, `num_unused` |
 | `register` | `output` (with `--output`), `matrix` (4 rows of 4), `initial_rms`, `rms`, `iterations`, `num_pairs`, `converged`, `num_rejected`, `candidate_rms`, `chosen_candidate`, `warnings` |
 | `fit-curves` | `pieces` (`type`, `start`, `end`, `centre`, `radius`, `sweep`, `residual`, `num_points`, `chain`, `frame`), `frames` (4 rows of 4 each), `num_lines`, `num_arcs`, `num_circles`, `max_residual`, `tolerance`, `warnings` |
 | `silhouette` | `num_loops`, `num_outer`, `num_holes`, `num_triangles`, `area`, `perimeter`, `min_height`, `max_height`, `warnings` |
@@ -2636,8 +2638,13 @@ meshioplusplus reconstruct [options] INFILE OUTFILE
 | `--max-distance D` | The trim distance that keeps an open scan open (default `0`: twice the larger of spacing and cell size) |
 | `--no-estimate` | Fail instead of estimating missing normals |
 | `--normals-k N` | Neighbours per estimated normal (default `16`) |
-| `--max-cells N` | The most lattice cells the band may hold (default `20000000`) |
-| `--json` | Emit the report: `output`, `num_samples`, `spacing`, `cell_size`, `max_distance`, `num_lattice_points`, `num_undefined`, `num_triangles`, `num_components`, `estimated_normals` |
+| `--max-cells N` | The most lattice cells the band, or leaves the octree, may hold (default `20000000`) |
+| `--method NAME` | `tangent_plane` (default), `screened_poisson` (a closed surface) or `ball_pivoting` (triangles between the samples themselves) |
+| `--depth N` | `screened_poisson`: the octree's finest level, 4 to 20 (default `8`) |
+| `--point-weight W` | `screened_poisson`: the samples' own weight (default `4`; `0`: unscreened) |
+| `--samples-per-node X` | `screened_poisson`: samples a leaf holds before it splits (default `1.5`) |
+| `--radii R[,R...]` | `ball_pivoting`: the balls' radii (default 1.5, 3 and 6 spacings) |
+| `--json` | Emit the report: `output`, `num_samples`, `spacing`, `cell_size`, `max_distance`, `num_lattice_points`, `num_undefined`, `num_triangles`, `num_components`, `estimated_normals`, `depth`, `num_leaves`, `iso_value`, `radii`, `num_unused` |
 | `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
 
 Both CLIs print the same JSON.
@@ -2645,6 +2652,8 @@ Both CLIs print the same JSON.
 ```sh
 meshioplusplus reconstruct scan.ply surface.stl
 meshioplusplus reconstruct scan.pcd surface.vtu --resolution 128 --k 1 --json
+meshioplusplus reconstruct noisy.ply solid.vtu --method screened_poisson --depth 9
+meshioplusplus reconstruct probe.xyz skin.vtu --method ball_pivoting --radii 0.4,0.8
 ```
 
 ---
@@ -3151,6 +3160,57 @@ meshioplusplus dmd "out_*.vtu" modes.vtu --field U --rank 8 --time-step 0.01 --j
 
 ---
 
+## meshioplusplus deform-arap
+
+Move some points of a surface or a volume and let the rest follow as rigidly as it can (see [as-rigid-as-possible deformation](/deform_arap)). Give the handles as point data of displacements, on the command line, or both.
+
+```
+meshioplusplus deform-arap [options] INFILE OUTFILE
+```
+
+| Option | Description |
+|--------|-------------|
+| `--handle-array NAME` | Point data of displacements; a point whose row holds a `NaN` is free |
+| `--handles "ID,X,Y,Z[;...]"` | Points to move (0-based) and where to |
+| `--fixed-region NAME` | A point or cell region whose points stay |
+| `--fixed-points ID[,ID...]` | Points that stay |
+| `--max-iterations N` | Steps to take at most (default `25`) |
+| `--tolerance T` | Stop when no point moves by more than this times the diagonal in one step (default `1e-5`) |
+| `--spokes-only` | Triangles: the 2007 paper's energy instead of spokes and rims |
+| `--json` | Emit the report: `output`, `num_nodes_moved`, `max_displacement`, `num_inverted`, `num_handles`, `num_fixed`, `num_free`, `iterations`, `converged`, `energy` |
+| `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
+
+Both CLIs print the same JSON.
+
+```sh
+meshioplusplus deform-arap skin.vtu bent.vtu --handles "12,0.4,0,1.2;80,0.5,0,1.1" --fixed-region clamp
+meshioplusplus deform-arap bar.vtu bent.vtu --handle-array pull --max-iterations 100 --json
+```
+
+---
+
+## meshioplusplus deform-cage
+
+Carry a mesh of any kind along from a closed cage of triangles to the same triangles over moved points (see [cage deformation](/deform_cage)).
+
+```
+meshioplusplus deform-cage [options] INFILE CAGE CAGE_DEFORMED OUTFILE
+```
+
+| Option | Description |
+|--------|-------------|
+| `--coordinates NAME` | `mean_value` (default: everywhere, exact for an affine map) or `green` (inside the cage, turning shapes instead of shearing them) |
+| `--json` | Emit the report: `output`, `num_nodes_moved`, `max_displacement`, `num_inverted`, `num_outside` |
+| `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format, the format of all three inputs |
+
+Both CLIs print the same JSON.
+
+```sh
+meshioplusplus deform-cage part.vtu cage.stl cage_bent.stl bent.vtu --coordinates green
+```
+
+---
+
 ## meshioplusplus parameterize
 
 A UV atlas of a triangle surface: charts cut, flattened without flipping a triangle and packed into the unit square (see [parameterize](/parameterize)).
@@ -3164,7 +3224,10 @@ meshioplusplus parameterize [options] INFILE OUTFILE
 | `--padding F` | Gap between charts, a fraction of the square root of the surface area (default `0.02`) |
 | `--max-depth N` | How many times a piece that does not flatten may be halved (default `8`) |
 | `--max-stretch S` | A chart whose L2 stretch exceeds `S` is halved again (default `2`; `inf` keeps every chart that does not fold) |
-| `--json` | Emit the report: `output`, `num_charts`, `num_flipped`, `stretch`, `packing_efficiency`, `num_seam_points` |
+| `--method NAME` | How a chart is flattened: `lscm` (default) or `slim` (less stretch, fewer charts) |
+| `--slim-iterations N` | `slim`: steps per chart at most (default `20`) |
+| `--pack-method NAME` | `shelf` (default) or `skyline` (a fuller square) |
+| `--json` | Emit the report: `output`, `num_charts`, `num_flipped`, `stretch`, `packing_efficiency`, `num_seam_points`, `distortion` |
 | `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
 
 The output carries `uv` point data, the surface split at its seams; written as OBJ, glTF or USD it becomes texture coordinates. Both CLIs print the same JSON.
@@ -3172,6 +3235,7 @@ The output carries `uv` point data, the surface split at its seams; written as O
 ```sh
 meshioplusplus parameterize bunny.stl bunny.obj
 meshioplusplus parameterize part.stl part.glb --max-stretch 1.5 --json
+meshioplusplus parameterize scan.stl scan.obj --method slim --pack-method skyline
 ```
 
 ---

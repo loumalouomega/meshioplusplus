@@ -131,6 +131,8 @@
 #include "meshioplusplus/operations/data_info.hpp"
 #include "meshioplusplus/operations/data_integrate.hpp"
 #include "meshioplusplus/operations/data_manage.hpp"
+#include "meshioplusplus/operations/deform_arap.hpp"
+#include "meshioplusplus/operations/deform_cage.hpp"
 #include "meshioplusplus/operations/deviation.hpp"
 #include "meshioplusplus/operations/eigenmodes.hpp"
 #include "meshioplusplus/operations/error.hpp"
@@ -2741,6 +2743,14 @@ int main(int argc, char** argv) {
             of(pD, r.mMesh);
             i64(pD, r.mNumCharts);
         });
+        row("parameterize_slim", [&](MeshDigest* pD) {
+            mio::ParameterizeOptions o;
+            o.mMethod = mio::ParameterizeMethod::Slim;
+            o.mPackMethod = mio::PackMethod::Skyline;
+            auto r = mio::parameterize(surface, o);
+            of(pD, r.mMesh);
+            f64(pD, r.mDistortion);
+        });
         // The surface with its UV charts and a point field, for bake_texture.
         const BenchLazyMesh charted([&] {
             Mesh m = mio::parameterize(surface, {}).mMesh;
@@ -2834,6 +2844,20 @@ int main(int argc, char** argv) {
             auto r = mio::reconstruct_surface(cloud);
             of(pD, r.mMesh);
             i64(pD, r.mNumLatticePoints);
+        });
+        row("reconstruct_poisson", [&](MeshDigest* pD) {
+            mio::ReconstructSurfaceOptions o;
+            o.mMethod = mio::ReconstructMethod::ScreenedPoisson;
+            auto r = mio::reconstruct_surface(cloud, o);
+            of(pD, r.mMesh);
+            f64(pD, r.mIsoValue);
+        });
+        row("reconstruct_pivot", [&](MeshDigest* pD) {
+            mio::ReconstructSurfaceOptions o;
+            o.mMethod = mio::ReconstructMethod::BallPivoting;
+            auto r = mio::reconstruct_surface(cloud, o);
+            of(pD, r.mMesh);
+            i64(pD, r.mNumUnused);
         });
         row("offset_surface", [&](MeshDigest* pD) {
             mio::OffsetSurfaceOptions o;
@@ -3011,6 +3035,53 @@ int main(int argc, char** argv) {
                 pD->U64(static_cast<std::uint64_t>(r.mNumOverlaps));
             }
             f64(pD, r.mMinVolume);
+        });
+        // The cube held at x = 0, its far side turned an eighth about x: ten
+        // steps of the local and the global one, on one factorization.
+        const auto arap = [&](const Mesh& rMesh, MeshDigest* pD) {
+            mio::ArapOptions o;
+            o.mMaxIterations = 10;
+            o.mTolerance = 0.0;
+            const double* p = rMesh.Points().As<double>();
+            const double c = std::sqrt(0.5);
+            for (std::size_t i = 0; i < rMesh.NumPoints(); ++i) {
+                const double x = p[3 * i];
+                const double y = p[3 * i + 1] - 0.5;
+                const double z = p[3 * i + 2] - 0.5;
+                if (x < 0.25 * h)
+                    o.mFixedPoints.push_back(static_cast<std::int64_t>(i));
+                if (x > 1.0 - 0.25 * h) {
+                    o.mHandlePoints.push_back(static_cast<std::int64_t>(i));
+                    const double to[3] = {x, 0.5 + c * (y - z), 0.5 + c * (y + z)};
+                    o.mHandlePositions.insert(o.mHandlePositions.end(), to, to + 3);
+                }
+            }
+            auto r = mio::deform_arap(rMesh, o);
+            of(pD, r.mMesh);
+            f64(pD, r.mEnergy);
+        };
+        row("deform_arap", [&](MeshDigest* pD) { arap(surface, pD); });
+        // The volume's factor fills as n^4 with the cube's n^3 points: S and M.
+        if (tier == "S" || tier == "M")
+            row("deform_arap_volume", [&](MeshDigest* pD) { arap(volume, pD); });
+        // A cage of 192 triangles about the cube, sheared.
+        const BenchLazyMesh cage([&] {
+            return bench_ops_moved(mio::extract_surface(bench_ops_tet_cube(4)),
+                                   [](std::size_t, double* pP) {
+                                       for (int d = 0; d < 3; ++d)
+                                           pP[d] = 0.5 + 1.2 * (pP[d] - 0.5);
+                                   });
+        });
+        const BenchLazyMesh cage_moved([&] {
+            return bench_ops_moved(cage,
+                                   [](std::size_t, double* pP) { pP[0] += 0.3 * pP[2] * pP[2]; });
+        });
+        row("deform_cage",
+            [&](MeshDigest* pD) { of(pD, mio::deform_cage(volume, cage, cage_moved, {}).mMesh); });
+        row("deform_cage_green", [&](MeshDigest* pD) {
+            mio::CageOptions o;
+            o.mCoordinates = mio::CageCoordinates::Green;
+            of(pD, mio::deform_cage(volume, cage, cage_moved, o).mMesh);
         });
         row("morph", [&](MeshDigest* pD) {
             mio::MorphOptions o;

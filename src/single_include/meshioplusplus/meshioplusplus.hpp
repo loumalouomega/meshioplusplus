@@ -116377,13 +116377,13 @@ void oc_faces(const LinearOctree& rTree, const std::vector<LatticePoint>& rCorne
 /// The faces of the leaves @p rLeaves, in their order.
 void oc_all_faces(const LinearOctree& rTree, const std::vector<std::size_t>& rLeaves,
                   const std::vector<double>* pValues, OctreeComplex& rOut) {
-    constexpr std::size_t kOcBatch = 2048;
-    std::vector<GlobalFaces> parts((rLeaves.size() + kOcBatch - 1) / kOcBatch);
+    constexpr std::size_t batch_size = 2048;
+    std::vector<GlobalFaces> parts((rLeaves.size() + batch_size - 1) / batch_size);
     parallel_for(
         parts.size(),
         [&](std::size_t b) {
             std::vector<std::int64_t> beside;
-            for (std::size_t i = b * kOcBatch; i < std::min(rLeaves.size(), (b + 1) * kOcBatch);
+            for (std::size_t i = b * batch_size; i < std::min(rLeaves.size(), (b + 1) * batch_size);
                  ++i)
                 oc_faces(rTree, rOut.mCorners, pValues, rLeaves[i], beside, parts[b]);
         },
@@ -150122,8 +150122,8 @@ constexpr std::size_t kPsnBatch = 4096;
 /// The integrals of the trilinear hat functions over the unit cube, corners
 /// numbered by the bits x, y, z.
 struct PsnElement {
-    double mStiffness[8][8];
-    double mGradient[8][8][3];  ///< `int dN_a/dx_k N_b`
+    double mStiffness[8][8] = {};
+    double mGradient[8][8][3] = {};  ///< `int dN_a/dx_k N_b`
 
     PsnElement() {
         const double mass[2][2] = {{1.0 / 3.0, 1.0 / 6.0}, {1.0 / 6.0, 1.0 / 3.0}};
@@ -150375,7 +150375,8 @@ private:
         parallel_for(nv, [&](std::size_t v) {
             const auto p = NodeAt(mNodes[v]);
             for (std::size_t k = 0; k < 3; ++k)
-                box[v] |= static_cast<char>(p[k] == 0 || p[k] == extent);
+                if (p[k] == 0 || p[k] == extent)
+                    box[v] = 1;
             for (std::size_t c = 0; c < 8; ++c) {
                 const std::int64_t leaf =
                     mTree.Locate(p[0] - static_cast<std::int64_t>(c & 1U),
@@ -150957,7 +150958,9 @@ LinearOctree psn_tree(const std::vector<Vec3>& rAt, const std::vector<std::int32
             for (std::size_t k = 0; k < 3; ++k) {
                 const double x = rAt[i][k] / static_cast<double>(s) - 0.5;
                 const auto lo = static_cast<std::int64_t>(std::floor(x));
-                c[k] = std::clamp<std::int64_t>(lo + ((q >> k) & 1U), 0, extent / s - 1) * s;
+                c[k] = std::clamp<std::int64_t>(lo + static_cast<std::int64_t>((q >> k) & 1U), 0,
+                                                extent / s - 1) *
+                       s;
             }
             required[8 * i + q] = {linoct_key(c[0], c[1], c[2]), rLevel[i]};
         }
@@ -151248,6 +151251,7 @@ std::vector<SketchWorldPiece> sketch_world_pieces(const Mesh& rMesh, const char*
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numbers>
 #include <utility>
 #include <vector>
 
@@ -151298,7 +151302,7 @@ std::vector<SlimRest> slim_rest(const std::vector<PatchVec>& rPts,
     const double floor =
         1e-10 * total / static_cast<double>(std::max<std::size_t>(rTris.size(), 1));
     for (std::size_t t = 0; t < rTris.size(); ++t) {
-        double x1, x2, y2;
+        double x1 = 0.0, x2 = 0.0, y2 = 0.0;
         if (out[t].mArea > floor) {
             const Vec3 e1 = vec3_sub(rPts[rTris[t][1]], rPts[rTris[t][0]]);
             const Vec3 e2 = vec3_sub(rPts[rTris[t][2]], rPts[rTris[t][0]]);
@@ -151307,7 +151311,7 @@ std::vector<SlimRest> slim_rest(const std::vector<PatchVec>& rPts,
             y2 = 2.0 * out[t].mArea / x1;
         } else {
             out[t].mArea = floor;
-            x1 = std::sqrt(floor * 4.0 / std::sqrt(3.0));
+            x1 = std::sqrt(floor * 4.0 / std::numbers::sqrt3);
             x2 = 0.5 * x1;
             y2 = 2.0 * floor / x1;
         }
@@ -151631,13 +151635,14 @@ std::size_t slim_minimise(const std::vector<PatchVec>& rPts, const std::vector<P
         double alpha = std::min(1.0, 0.8 * slim_flip_step(rTris, x, step));
         double lowered = energy;
         bool found = false;
-        for (int halvings = 0; halvings < 40; ++halvings, alpha *= 0.5) {
+        for (int halvings = 0; halvings < 40; ++halvings) {
             parallel_for(2 * n, [&](std::size_t i) { trial[i] = x[i] + alpha * step[i]; });
             lowered = slim_energy(rest, rTris, trial, terms);
             if (lowered <= energy + 1e-4 * alpha * slope) {
                 found = true;
                 break;
             }
+            alpha *= 0.5;
         }
         if (!found)
             break;
@@ -314677,13 +314682,13 @@ constexpr std::size_t kArapMaxFactor = 120'000'000;
 
 /// The top dimension of the mesh's cells, refusing what is not linear.
 int arap_dimension(const Mesh& rMesh) {
-    static const char* const kTypes[] = {"tetra", "hexahedron", "wedge", "pyramid", "triangle",
-                                         "quad",  "polygon",    "line",  "vertex"};
+    static const char* const linear_types[] = {
+        "tetra", "hexahedron", "wedge", "pyramid", "triangle", "quad", "polygon", "line", "vertex"};
     int top = 0;
     for (const auto cb : rMesh.CellRange()) {
         if (cb.IsPolyhedron())
             arap_fail("polyhedra have no simplices of their own; cut them with poly_to_tet first");
-        if (!cb.IsRagged() && std::none_of(std::begin(kTypes), std::end(kTypes),
+        if (!cb.IsRagged() && std::none_of(std::begin(linear_types), std::end(linear_types),
                                            [&](const char* pT) { return cb.Type() == pT; }))
             arap_fail("'" + cb.Type() +
                       "' cells are not linear; make them so with "
@@ -367578,6 +367583,7 @@ RecognizeHolesResult recognize_holes(const Mesh& rSkin, const Mesh& rSolid,
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -368059,7 +368065,7 @@ std::vector<double> rcs_kth(const detail::PointKnn& rKnn, const std::vector<Vec3
 /// `ReconstructMethod::ScreenedPoisson`.
 RcsSurface rcs_poisson(const RcsSamples& rSamples, const ReconstructSurfaceOptions& rOptions,
                        ReconstructSurfaceResult& rResult) {
-    constexpr double pi = 3.14159265358979323846;
+    constexpr double pi = std::numbers::pi;
     const detail::PointKnn& knn = rSamples.mKnn;
     const std::size_t m = knn.Points().size();
     // The patch a sample stands for: a k-th of the disc its k nearest others
@@ -368180,7 +368186,7 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
         const std::vector<double> d2 = rcs_kth(samples.mKnn, surface.mPoints, k);
         NDArray density(DType::Float64, {d2.size()});
         double* p = density.As<double>();
-        constexpr double pi = 3.14159265358979323846;
+        constexpr double pi = std::numbers::pi;
         for (std::size_t i = 0; i < d2.size(); ++i)
             p[i] = static_cast<double>(k) / (pi * std::max(d2[i], 1e-300));
         out.AddPointData("reconstruct:density", std::move(density));
