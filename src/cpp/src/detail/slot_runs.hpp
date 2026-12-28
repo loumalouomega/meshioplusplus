@@ -292,12 +292,14 @@ template <class TRecord, class BucketOf, class Less>
 void sort_by_bucket(std::vector<TRecord>& rRecords, std::size_t NumBuckets, BucketOf bucket_of,
                     Less less) {
     const std::size_t n = rRecords.size();
-    // With few of them in each bucket the buckets are the longer list.
-    if (n < 64 || 4 * n < NumBuckets) {
+    // With few of them in each bucket the buckets are the longer list. The other
+    // limit is that of the numbers below, which are short to save memory.
+    if (n < 64 || 4 * n < NumBuckets || n > 0xFFFFFFFFull) {
         parallel_sort(rRecords.begin(), rRecords.end(), less);
         return;
     }
-    std::vector<std::uint64_t> start, order;
+    std::vector<std::uint64_t> start;
+    std::vector<std::uint32_t> order;
     slot_runs_impl::counting_sort(
         n, NumBuckets,
         [&](std::size_t i) { return static_cast<std::size_t>(bucket_of(rRecords[i])); }, order,

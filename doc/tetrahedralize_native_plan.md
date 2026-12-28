@@ -33,11 +33,12 @@ Lines of code, without blank lines and comments:
 
 | File | Lines | What |
 | --- | ---: | --- |
-| `detail/tet_plc.cpp`, `.hpp` | 3,232 | recovery of edges and triangles, regions, moving points inside |
-| `detail/tet_native.cpp`, `.hpp` | 361 | the check, the lattice, the attempts, the calls to `optimize_volume` |
-| `detail/dt3d.cpp`, `.hpp` | 526 | the Delaunay kernel, shared with `delaunay_3d` |
+| `detail/tet_plc.cpp`, `.hpp` | 3,300 | recovery of edges and triangles, regions, moving points inside |
+| `detail/tet_native.cpp`, `.hpp` | 560 | the check, the lattice, the attempts, the calls to `optimize_volume`, the proof that a flat tetrahedron is forced |
+| `detail/tet_unflatten.cpp`, `.hpp` | 571 | clearing flat tetrahedra, and those that rounding turned over |
+| `detail/dt3d.cpp`, `.hpp` | 527 | the Delaunay kernel, shared with `delaunay_3d` |
 
-The mesher alone is 3,593 lines and 4,119 with the Delaunay kernel, against an aim of 4,000 at most. The exact predicates, `find_intersections` and `optimize_volume` were there before.
+The mesher alone is 4,431 lines and 4,958 with the Delaunay kernel. The aim was 4,000 at most; at the gate it was 3,593 and 4,119, and clearing the flat tetrahedra took most of the rest. The exact predicates, `find_intersections` and `optimize_volume` were there before.
 
 ## The gate
 
@@ -83,11 +84,33 @@ What the numbers say:
 - **Angles.** 106 of the 204 native meshes hold a tetrahedron flatter than 0.01 degrees. Many of these models have needle triangles, which no mesher that keeps the skin can take away. The share of poor tetrahedra is the smallest of the four.
 - **Time.** TetGen is several times faster, and native makes about three times as many tetrahedra as TetGen on the same models.
 
+### Since then
+
+The table above is as measured then. Clearing the flat tetrahedra (step 9) and less work in the recovery and in `optimize_volume` changed the native column. Both builds were run on the same machine over the same 300 models, `max_cells` at 5,000,000:
+
+| | Then | Now |
+| --- | ---: | ---: |
+| Meshed | 204 | 206 |
+| Refused: the surface crosses itself, or is not closed and manifold | 92 | 92 |
+| Refused for a limit of the mesher | 3 | 1 |
+| Refused for `max_cells` | 1 | 1 |
+| Meshes with points added on the skin | 0 | 2 |
+| Flat tetrahedra (an angle under 1 degree) in the 204 meshes | 107,475 | 3,823 |
+| Of those, proved forced | 9 (6 by the edge test alone) | 8 |
+| Meshes of the 204 with one that is not proved forced | 178 | 94 |
+| Meshes of the 204 with an angle under 0.01 degrees | 106 | 27 |
+
+- **Unchanged meshes.** Every mesh that had no flat tetrahedron is the same, bit for bit, and all 204 have the volume they had.
+- **The two new ones** are 186559 and 1504272, fans of several hundred needles. Points stay on their skin (6 and 198), so `boundary_subdivided` is true. They take minutes.
+- **What is refused still.** 135077: its surface edges cut one another as fast as points recover them, by flips and by splitting edges alone. The error says so and names the number of edge pieces that are missing. TetGen had no mesh of it after 100 seconds. 518035 needs more than 5,000,000 tetrahedra.
+- **What is flat still.** Most of the 3,823 are in a few models of thin needles (four hold half of them). In the eight models looked at closely nearly every one lies on a triangle of the surface, and that triangle by itself has room for a tetrahedron that is not flat; its neighbours compete for the same room. So they are not proved forced, and not counted so.
+- **Time.** On the 159 models that TetGen meshes too, four threads, the median is 0.64 s against 0.30 s for TetGen, 2.1 times as long, taking the best of five runs of each model; it was 0.75 s, 2.5 times. With the median of the five runs it is 2.0 times against 2.3.
+
 ## What it does not do
 
 - Surfaces that cross or touch themselves are refused unless `resolve_intersections` is given, which meshes another surface.
-- A fan of several hundred needle triangles can take more points than the limits allow, which is refused by name after a minute or two.
-- `optimize_volume` cannot repair a tetrahedron whose four corners are on the surface when the surface's own triangles make it flat.
+- A fan of several hundred needle triangles can take minutes, or more points than the limits allow. The second is refused by name, within a minute on the model of the sample that does it.
+- A tetrahedron that the surface's own triangles make flat stays, and so do some among needles that nothing proves forced.
 
 ## Tried and left out
 
