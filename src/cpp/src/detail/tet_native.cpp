@@ -567,13 +567,14 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
         }
         stuck.insert(stuck.end(), made.Stuck().begin(), made.Stuck().end());
         const std::int64_t left = made.GetCounts().mPointsLeft;
+        const bool last = split || made.Stalled();  // splitting edges alone runs away then
         if (trouble.empty() && (!found || left < plc.GetCounts().mPointsLeft)) {
             plc = std::move(made);
             found = true;
         }
-        if (found && (left == 0 || tet_native_keep))
+        if (found && (left == 0 || tet_native_keep || plc.Stalled()))
             break;
-        if (!found && (split || left > kTetNativeHopeless)) {
+        if (!found && (last || left > kTetNativeHopeless)) {
             // One more attempt like this one gives no mesh either. But other cells,
             // around other points inside, may not be turned over.
             // NOLINTNEXTLINE(bugprone-use-after-move): `found` is set where it is moved
@@ -583,7 +584,7 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
                 untangled = true;
                 break;
             }
-            if (split)
+            if (last)
                 throw std::runtime_error(trouble);
             attempt = kTetNativeUnfound - 1;  // by splitting edges, next
             continue;
