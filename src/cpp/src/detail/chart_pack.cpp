@@ -141,15 +141,15 @@ PackProfile pack_profile(const PackChart& rChart, std::size_t Turn, std::size_t 
             std::min(columns - 1, static_cast<std::size_t>(std::floor((b[0] + Gap) / Column)));
         const double dx = b[0] - a[0];
         for (std::size_t c = std::min(first, columns - 1); c <= last; ++c) {
-            const double lo = static_cast<double>(c) * Column - Gap;
-            const double hi = static_cast<double>(c + 1) * Column;
+            const double left = static_cast<double>(c) * Column - Gap;
+            const double right = static_cast<double>(c + 1) * Column;
             const auto at = [&](double X) {
                 if (!(dx > 0.0))
                     return a[1];
                 const double s = std::min(std::max((X - a[0]) / dx, 0.0), 1.0);
                 return a[1] + s * (b[1] - a[1]);
             };
-            const double y0 = at(lo), y1 = at(hi);
+            const double y0 = at(left), y1 = at(right);
             out.mLow[c] = std::min(out.mLow[c], std::min(y0, y1));
             out.mHigh[c] = std::max(out.mHigh[c], std::max(y0, y1) + Gap);
             if (!(dx > 0.0)) {

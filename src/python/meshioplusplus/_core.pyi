@@ -1725,13 +1725,17 @@ def decimate_volume(
 def decompress(suffix: str, data: bytes) -> bytes: ...
 def deform_arap(
     mesh: typing.Any,
-    handle_points: collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex] = [],
+    handle_points: collections.abc.Sequence[
+        typing.SupportsInt | typing.SupportsIndex
+    ] = [],
     handle_positions: collections.abc.Sequence[
         typing.SupportsFloat | typing.SupportsIndex
     ] = [],
     handle_array: str = "",
     fixed_region: str = "",
-    fixed_points: collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex] = [],
+    fixed_points: collections.abc.Sequence[
+        typing.SupportsInt | typing.SupportsIndex
+    ] = [],
     max_iterations: typing.SupportsInt | typing.SupportsIndex = 25,
     tolerance: typing.SupportsFloat | typing.SupportsIndex = 1e-05,
     spokes_and_rims: bool = True,
