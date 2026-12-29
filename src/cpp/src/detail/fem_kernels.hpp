@@ -343,6 +343,16 @@ public:
                (!(most > mBelow) && tet_min_dihedral_of(rA, rB, rC, rD, cs, most) >= mDeg);
     }
 
+    /// Whether the tetrahedron's least angle is above the bar.
+    bool Passed(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) const {
+        double cs[6];
+        if (!TetApexDihedrals({rB, rC, rD}, 0).Squares(rA, cs))
+            return tet_min_dihedral(rA, rB, rC, rD) > mDeg;
+        const double most = tet_largest(cs);
+        return most < mAbove ||
+               (!(most > mBelow) && tet_min_dihedral_of(rA, rB, rC, rD, cs, most) > mDeg);
+    }
+
     /// `tet_min_dihedral` when that is above the bar, else a number that is not.
     double Over(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) const {
         double cs[6];

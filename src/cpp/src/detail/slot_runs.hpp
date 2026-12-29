@@ -286,11 +286,12 @@ SlotRuns group_slots(const std::vector<Key>& rKeys, std::size_t NumBuckets, Buck
  * @brief Sort the records of @p rRecords by @p less, a **total** order that
  * compares `bucket_of(record)`, in `[0, NumBuckets)`, first: what `parallel_sort`
  * gives, in linear time. For records that carry their key and more, where
- * `group_slots` sorts the numbers of the slots.
+ * `group_slots` sorts the numbers of the slots. @p less_in is the same order for
+ * two records of one bucket, where a part of the key is known to be equal.
  */
-template <class TRecord, class BucketOf, class Less>
+template <class TRecord, class BucketOf, class Less, class LessIn>
 void sort_by_bucket(std::vector<TRecord>& rRecords, std::size_t NumBuckets, BucketOf bucket_of,
-                    Less less) {
+                    Less less, LessIn less_in) {
     const std::size_t n = rRecords.size();
     // With few of them in each bucket the buckets are the longer list. The other
     // limit is that of the numbers below, which are short to save memory.
@@ -313,10 +314,16 @@ void sort_by_bucket(std::vector<TRecord>& rRecords, std::size_t NumBuckets, Buck
             for (std::uint64_t i = start[b]; i < start[b + 1]; ++i)
                 sorted[i] = rRecords[order[i]];
             if (last - first > 1)
-                std::sort(first, last, less);
+                std::sort(first, last, less_in);
         },
         256);
     rRecords.swap(sorted);
+}
+
+template <class TRecord, class BucketOf, class Less>
+void sort_by_bucket(std::vector<TRecord>& rRecords, std::size_t NumBuckets, BucketOf bucket_of,
+                    Less less) {
+    sort_by_bucket(rRecords, NumBuckets, bucket_of, less, less);
 }
 
 /// First-seen numbering of a slot buffer's keys (`number_first_seen`).

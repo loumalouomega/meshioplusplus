@@ -121,11 +121,9 @@ int ttr_drop_axis(const double* pP, const double* pQ, const double* pR) {
     return n[0] >= n[1] && n[0] >= n[2] ? 0 : (n[1] >= n[2] ? 1 : 2);
 }
 
-// Whether the edge from corner v towards a enters triangle (v, c, d) beyond v:
-// a lies in the triangle's plane and the direction v -> a in its corner at v.
+// Whether the edge from corner v towards a, a point in the plane of triangle
+// (v, c, d), enters it beyond v: the direction v -> a lies in its corner at v.
 bool ttr_enters_corner(const double* pV, const double* pA, const double* pC, const double* pD) {
-    if (orient3d(pV, pC, pD, pA) != 0.0)
-        return false;
     const int drop = ttr_drop_axis(pV, pC, pD);
     const auto v = ttr_project(pV, drop), a = ttr_project(pA, drop);
     const auto c = ttr_project(pC, drop), d = ttr_project(pD, drop);
@@ -159,15 +157,12 @@ int ttr_plane_points(const double* const* pT, const double* pD, double (*pOut)[3
     return n;
 }
 
-}  // namespace
-
-bool segment_tri_intersect(const double* pA, const double* pB, const double* pP, const double* pQ,
-                           const double* pR) {
-    const int sa = ttr_sign(orient3d(pP, pQ, pR, pA));
-    const int sb = ttr_sign(orient3d(pP, pQ, pR, pB));
-    if (sa != 0 && sa == sb)
+// `segment_tri_intersect`, the sides of the triangle's plane its ends are on known.
+bool ttr_segment_tri(const double* pA, const double* pB, const double* pP, const double* pQ,
+                     const double* pR, int SideA, int SideB) {
+    if (SideA != 0 && SideA == SideB)
         return false;
-    if (sa == 0 && sb == 0) {
+    if (SideA == 0 && SideB == 0) {
         // In the triangle's plane: as a degenerate triangle.
         const double* t1[3] = {pA, pB, pB};
         const double* t2[3] = {pP, pQ, pR};
@@ -177,6 +172,14 @@ bool segment_tri_intersect(const double* pA, const double* pB, const double* pP,
     const int s2 = ttr_sign(orient3d(pA, pB, pQ, pR));
     const int s3 = ttr_sign(orient3d(pA, pB, pR, pP));
     return !(ttr_opposite(s1, s2) || ttr_opposite(s2, s3) || ttr_opposite(s1, s3));
+}
+
+}  // namespace
+
+bool segment_tri_intersect(const double* pA, const double* pB, const double* pP, const double* pQ,
+                           const double* pR) {
+    return ttr_segment_tri(pA, pB, pP, pQ, pR, ttr_sign(orient3d(pP, pQ, pR, pA)),
+                           ttr_sign(orient3d(pP, pQ, pR, pB)));
 }
 
 bool tri_tri_intersect(const double* pA, const double* pB, const double* pC, const double* pD,
@@ -195,10 +198,13 @@ bool tri_tri_intersect(const double* pA, const double* pB, const double* pC, con
     const double* t2[3] = {pD, pE, pF};
     if (d1 == 0 && d2 == 0 && d3 == 0)
         return ttr_coplanar(t1, t2);
-    for (int i = 0; i < 3; ++i)
-        if (segment_tri_intersect(t1[i], t1[(i + 1) % 3], pD, pE, pF) ||
-            segment_tri_intersect(t2[i], t2[(i + 1) % 3], pA, pB, pC))
+    const int d[3] = {d1, d2, d3}, e[3] = {e1, e2, e3};
+    for (int i = 0; i < 3; ++i) {
+        const int j = (i + 1) % 3;
+        if (ttr_segment_tri(t1[i], t1[j], pD, pE, pF, d[i], d[j]) ||
+            ttr_segment_tri(t2[i], t2[j], pA, pB, pC, e[i], e[j]))
             return true;
+    }
     return false;
 }
 
@@ -253,9 +259,21 @@ bool tri_tri_intersect_unshared(const double* pA, const double* pB, const double
     const double* b = t1[(i + 2) % 3];
     const double* c = t2[(j + 1) % 3];
     const double* d = t2[(j + 2) % 3];
-    return segment_tri_intersect(a, b, pD, pE, pF) || segment_tri_intersect(c, d, pA, pB, pC) ||
-           ttr_enters_corner(v, a, c, d) || ttr_enters_corner(v, b, c, d) ||
-           ttr_enters_corner(v, c, a, b) || ttr_enters_corner(v, d, a, b);
+    // Both other corners strictly on one side of the other triangle's plane: the
+    // two meet in v alone. Not so said of a triangle without area, which has no
+    // plane and lies on neither side of any.
+    const int sa = ttr_sign(orient3d(v, c, d, a)), sb = ttr_sign(orient3d(v, c, d, b));
+    const bool apart = sa != 0 && sa == sb;
+    const int sc = ttr_sign(orient3d(v, a, b, c));
+    if (apart && sc != 0)
+        return false;
+    const int sd = ttr_sign(orient3d(v, a, b, d));
+    if (apart ? sd != 0 : sc != 0 && sc == sd && (sa != 0 || sb != 0))
+        return false;
+    return ttr_segment_tri(a, b, pD, pE, pF, sa, sb) || ttr_segment_tri(c, d, pA, pB, pC, sc, sd) ||
+           (sa == 0 && ttr_enters_corner(v, a, c, d)) ||
+           (sb == 0 && ttr_enters_corner(v, b, c, d)) ||
+           (sc == 0 && ttr_enters_corner(v, c, a, b)) || (sd == 0 && ttr_enters_corner(v, d, a, b));
 }
 
 TriTriSegment tri_tri_segment(const double* pA, const double* pB, const double* pC,
