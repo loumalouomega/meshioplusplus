@@ -261,8 +261,9 @@ TEST(UntangleCurved, MendsShakenBlocks) {
             bool wall = false;
             for (int d = 0; d < 3; ++d)
                 wall = wall || a[d] == 0.0 || a[d] == 1.0;
-            if (wall)
+            if (wall) {
                 EXPECT_TRUE(std::equal(a, a + 3, b));
+            }
         }
         std::printf("%s: %lld -> 0 in %lld sweeps, scaled %.3f -> %.3f\n", type,
                     (long long)r.mNumInvalidBefore, (long long)r.mIterations, r.mMinScaledBefore,

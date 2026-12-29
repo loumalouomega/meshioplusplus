@@ -192,7 +192,7 @@ def test_command(tmp_path, capsys):
 
 def test_pipeline_step_in_both_engines(tmp_path):
     src = str(tmp_path / "a.vtu")
-    mp.write(src, _box(2, _linear))
+    mp.write(src, _box(2, _linear), compression=None)
     doc = {
         "Version": 1,
         "Input": {"Path": src},

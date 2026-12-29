@@ -910,8 +910,8 @@ Mesh cq_build(const Mesh& rMesh, const CqSurface& rS,
         if (Facet < 0 || Facet > 3)
             return;
         const detail::Int64View conn(rMesh.Cells(b).Conn());
-        const std::int64_t from = conn[4 * row + static_cast<std::size_t>(Facet)];
-        const std::int64_t to = conn[4 * row + static_cast<std::size_t>((Facet + 1) % 4)];
+        const std::int64_t from = conn[static_cast<std::size_t>(4 * row + Facet)];
+        const std::int64_t to = conn[static_cast<std::size_t>(4 * row + (Facet + 1) % 4)];
         for (const std::int64_t q : rS.At(from)) {
             const auto k = static_cast<std::size_t>(rS.Place(q, from));
             const auto qi = static_cast<std::size_t>(q);
