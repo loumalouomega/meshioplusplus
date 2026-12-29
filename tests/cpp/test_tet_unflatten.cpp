@@ -491,6 +491,24 @@ TEST(TetUnflatten, SplittingTheSurfaceClearsWhatItsTrianglesForce) {
     }
 }
 
+// Fewer flat ones in all, or the surface stays as it is.
+TEST(TetUnflatten, SplittingTheSurfaceLeavesNoMoreFlatCells) {
+    for (const int n : {8, 12})
+        for (const double high : {0.002, 0.01, 0.03}) {
+            d::TetPlc::Result m = tuf_result(tuf_prism(n, high, n / 3));
+            const auto count = [&]() { return tuf_flat(m, 1) + tuf_flat(m, 2); };
+            const auto before = count();
+            const std::size_t triangles = m.mTriangles.size(), tets = m.mTets.size();
+            const auto points = d::tet_split_surface(m, static_cast<std::size_t>(2 * n));
+            if (points > 0) {
+                EXPECT_LT(count(), before) << n << " " << high;
+            } else {
+                EXPECT_EQ(m.mTriangles.size(), triangles);
+                EXPECT_EQ(m.mTets.size(), tets);
+            }
+        }
+}
+
 TEST(TetUnflatten, SplittingTheSurfaceIsRefusedWhereItCannotBeKept) {
     mio::TetrahedralizeOptions o;
     o.mSplitSurface = true;

@@ -35,11 +35,11 @@ Lines of code, without blank lines and comments:
 | File | Lines | What |
 | --- | ---: | --- |
 | `detail/tet_plc.cpp`, `.hpp` | 3,576 | recovery of edges and triangles, regions, moving points inside |
-| `detail/tet_native.cpp`, `.hpp` | 646 | the check, the lattice, the attempts, the calls to `optimize_volume`, the proof that a flat tetrahedron is forced |
-| `detail/tet_unflatten.cpp`, `.hpp` | 974 | clearing flat tetrahedra, and those that rounding turned over; splitting the surface |
+| `detail/tet_native.cpp`, `.hpp` | 650 | the check, the lattice, the attempts, the calls to `optimize_volume`, the proof that a flat tetrahedron is forced |
+| `detail/tet_unflatten.cpp`, `.hpp` | 985 | clearing flat tetrahedra, and those that rounding turned over; splitting the surface |
 | `detail/dt3d.cpp`, `.hpp` | 527 | the Delaunay kernel, shared with `delaunay_3d` |
 
-The mesher alone is 5,196 lines and 5,723 with the Delaunay kernel. The aim was 4,000 at most; at the gate it was 3,593 and 4,119, and clearing the flat tetrahedra took most of the rest. The exact predicates, `find_intersections` and `optimize_volume` were there before.
+The mesher alone is 5,211 lines and 5,738 with the Delaunay kernel. The aim was 4,000 at most; at the gate it was 3,593 and 4,119, and clearing the flat tetrahedra took most of the rest. The exact predicates, `find_intersections` and `optimize_volume` were there before.
 
 ## The gate
 
