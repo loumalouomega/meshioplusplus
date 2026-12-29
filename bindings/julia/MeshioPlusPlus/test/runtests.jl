@@ -1306,6 +1306,11 @@ end
     @test t.num_boundary_triangles == 320 && t.num_boundary_points_added == 0
     @test t.num_points - t.num_new_points == num_points(s)
     close(t.mesh)
+    # No flat cell here, so nothing to split; elsewhere it is refused by name.
+    t = tetrahedralize(s; backend="native", split_surface=true)
+    @test t.boundary_preserved && t.num_flat_tetrahedra == 0
+    close(t.mesh)
+    @test_throws MeshioError tetrahedralize(s; backend="octree", split_surface=true)
     # The native octree backend, always there: the boundary fitted.
     t = tetrahedralize(s; backend="octree")
     @test t.backend == "octree" && !t.boundary_preserved
