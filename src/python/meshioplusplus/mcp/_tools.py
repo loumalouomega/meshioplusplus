@@ -8032,6 +8032,7 @@ def tool_tetrahedralize(
     post_optimize=False,
     strict_boundary=False,
     resolve_intersections=False,
+    split_surface=False,
 ):
     """Fill a closed triangle surface with tetrahedra: its triangles kept
     (Netgen, or the built-in native backend, which splits a triangle where it
@@ -8049,7 +8050,8 @@ def tool_tetrahedralize(
     fTetWild program, which fits the boundary within its envelope).
     post_optimize runs optimize_volume on each region afterwards, the boundary
     and the points kept. resolve_intersections mends a surface that crosses
-    itself first, rather than refuse it."""
+    itself first, rather than refuse it. split_surface lets the native backend
+    put points on the surface's edges where that clears a flat tetrahedron."""
     mesh = _load(input_path, input_format)
     out, report = tetrahedralize(
         mesh,
@@ -8063,6 +8065,7 @@ def tool_tetrahedralize(
         post_optimize=post_optimize,
         strict_boundary=strict_boundary,
         resolve_intersections=resolve_intersections,
+        split_surface=split_surface,
         return_report=True,
     )
     return _result(

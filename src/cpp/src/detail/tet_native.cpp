@@ -567,13 +567,14 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
         }
         stuck.insert(stuck.end(), made.Stuck().begin(), made.Stuck().end());
         const std::int64_t left = made.GetCounts().mPointsLeft;
+        const bool last = split || made.Stalled();  // splitting edges alone runs away then
         if (trouble.empty() && (!found || left < plc.GetCounts().mPointsLeft)) {
             plc = std::move(made);
             found = true;
         }
-        if (found && (left == 0 || tet_native_keep))
+        if (found && (left == 0 || tet_native_keep || plc.Stalled()))
             break;
-        if (!found && (split || left > kTetNativeHopeless)) {
+        if (!found && (last || left > kTetNativeHopeless)) {
             // One more attempt like this one gives no mesh either. But other cells,
             // around other points inside, may not be turned over.
             // NOLINTNEXTLINE(bugprone-use-after-move): `found` is set where it is moved
@@ -583,7 +584,7 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
                 untangled = true;
                 break;
             }
-            if (split)
+            if (last)
                 throw std::runtime_error(trouble);
             attempt = kTetNativeUnfound - 1;  // by splitting edges, next
             continue;
@@ -603,9 +604,13 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
         tet_native_optimize(r_cells, rOptions.mOptimizeSteps);
         tet_unflatten(r_cells, used.size());
     }
+    if (rOptions.mSplitSurface)
+        out.mCounts.mPointsLeft += tet_split_surface(r_cells, used.size());
 
-    for (std::size_t t = 0; t < triangles.size(); ++t)
+    for (std::size_t t = 0; t < triangles.size(); ++t) {
         out.mSides.push_back(plc.Sides(t));
+        out.mStandsFor.push_back(plc.StandsFor(t));
+    }
     // Back to all the points: the input's first, then the new ones.
     const std::size_t n = used.size();
     const auto whole = [&](std::int64_t V) {

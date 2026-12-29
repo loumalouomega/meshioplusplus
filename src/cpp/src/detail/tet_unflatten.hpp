@@ -36,6 +36,11 @@
  * points lie in rows a thousand times closer than its triangles are large, and
  * nothing but fewer of them leaves room.
  *
+ * Where no cavity gains, flat tetrahedra side by side want different points. Then
+ * a cavity that loses is filled, what clears the flat ones it leaves follows, and
+ * all of it is taken back unless together it gains. That search ends after so many
+ * tetrahedra judged, never after a time.
+ *
  * Runs serially over a patch around the flat tetrahedra, so its result does not
  * depend on the backend or the thread count, and its time on their number.
  *
@@ -55,11 +60,22 @@ namespace meshioplusplus::detail {
  * @brief Clears the flat tetrahedra of @p rCells that the surface does not force
  * (`tet_flat_cells`). The surface's points and triangles stay as they are, and
  * so does everything when there is no such tetrahedron. Points that no cell is
- * left on are dropped, but for the first @p NumKept.
+ * left on are dropped, but for the first @p NumKept. @p Effort scales the work
+ * that the search over several cavities may take; with 0 there is none.
  *
- * @return the cavities filled.
+ * @return whether anything changed.
  */
-std::int64_t tet_unflatten(TetPlc::Result& rCells, std::size_t NumKept);
+bool tet_unflatten(TetPlc::Result& rCells, std::size_t NumKept, double Effort = 1.0);
+
+/**
+ * @brief Puts points on the surface's edges at the flat tetrahedra that are left,
+ * the forced ones as well, each where it takes a flat one away and nowhere else.
+ * The triangles on such an edge are split, with their `mParent`; an interface gets
+ * the same point from both sides.
+ *
+ * @return the points added.
+ */
+std::int64_t tet_split_surface(TetPlc::Result& rCells, std::size_t NumKept);
 
 /**
  * @brief The same when tetrahedra are turned over: `TetPlc`'s, once points on the

@@ -182,24 +182,24 @@ typedef enum mio_dtype {
     X(Line3)                                                                                       \
     X(Line4)                                                                                       \
     X(Line5)                                                                                       \
-    X(Line6)                                                                                       \
-    X(Line7) X(Line8) X(Line9) X(Line10) X(Line11) X(Triangle) X(Triangle6) X(Triangle10) X(       \
-        Triangle15) X(Triangle21) X(Triangle28) X(Triangle36) X(Triangle45) X(Triangle55)          \
-        X(Triangle66) X(Quad) X(Quad8) X(Quad9) X(Quad16) X(Quad25) X(Quad36) X(Quad49) X(Quad64)  \
-            X(Quad81) X(Quad100) X(Quad121) X(Tetra) X(Tetra10) X(Tetra20) X(Tetra35) X(Tetra56)   \
-                X(Tetra84) X(Tetra120) X(Tetra165) X(Tetra220) X(Tetra286) X(Hexahedron) X(        \
-                    Hexahedron20) X(Hexahedron24) X(Hexahedron27) X(Hexahedron64) X(Hexahedron125) \
+    X(Line6) X(Line7) X(Line8) X(Line9) X(Line10) X(Line11) X(Triangle) X(Triangle6) X(Triangle10) \
+        X(Triangle15) X(Triangle21) X(Triangle28) X(Triangle36) X(Triangle45) X(Triangle55) X(     \
+            Triangle66) X(Quad) X(Quad8) X(Quad9) X(Quad16) X(Quad25) X(Quad36) X(Quad49)          \
+            X(Quad64) X(Quad81) X(Quad100) X(Quad121) X(Tetra) X(Tetra10) X(Tetra20) X(Tetra35) X( \
+                Tetra56) X(Tetra84) X(Tetra120) X(Tetra165) X(Tetra220) X(Tetra286) X(Hexahedron)  \
+                X(Hexahedron20) X(Hexahedron24) X(Hexahedron27) X(Hexahedron64) X(Hexahedron125)   \
                     X(Hexahedron216) X(Hexahedron343) X(Hexahedron512) X(Hexahedron729)            \
                         X(Hexahedron1000) X(Hexahedron1331) X(Wedge) X(Wedge15) X(Wedge18)         \
                             X(Wedge40) X(Wedge75) X(Wedge126) X(Wedge196) X(Wedge288) X(Wedge405)  \
                                 X(Wedge550) X(Pyramid) X(Pyramid13) X(Pyramid14) X(Polygon)        \
                                     X(Polyhedron) X(VtkLagrangeCurve) X(VtkLagrangeTriangle)       \
                                         X(VtkLagrangeQuadrilateral) X(VtkLagrangeTetrahedron)      \
-                                            X(VtkLagrangeHexahedron) X(VtkLagrangeWedge) X(        \
-                                                VtkLagrangePyramid) X(Triangle7) X(VtkBezierCurve) \
+                                            X(VtkLagrangeHexahedron) X(VtkLagrangeWedge)           \
+                                                X(VtkLagrangePyramid) X(Triangle7)                 \
+                                                X(VtkBezierCurve)                                  \
                                                 X(VtkBezierTriangle) X(VtkBezierQuadrilateral)     \
-                                                    X(VtkBezierTetrahedron) X(VtkBezierHexahedron) \
-                                                        X(VtkBezierWedge) X(VtkBezierPyramid)
+                                                X(VtkBezierTetrahedron) X(VtkBezierHexahedron)     \
+                                                X(VtkBezierWedge) X(VtkBezierPyramid)
 
 /** Integer mirror of the meshio++ cell-type table. The string names (e.g.
  *  "tetra10") are the primary representation everywhere in this API; the
@@ -9796,7 +9796,10 @@ typedef struct mio_tetrahedralize_opts {
      *  mio_resolve_self_intersections does), rather than refuse it (init: 0;
      *  was reserved, new in v24.0.0). */
     int32_t resolve_intersections;
-    int32_t reserved_i32;
+    /** Non-zero: points on the surface's edges where that clears a flat
+     *  tetrahedron, with the native backend only and not with strict_boundary
+     *  (init: 0; was reserved, new in v24.0.0). */
+    int32_t split_surface;
     int64_t reserved[1];
 } mio_tetrahedralize_opts;
 
@@ -11525,6 +11528,7 @@ MIO_API mio_mesh* mio_deform_rbf(const mio_mesh* mesh, const mio_deform_rbf_opts
  * Options for mio_deform_arap. Initialize through mio_deform_arap_opts_init().
  * Size: 112 bytes. Every pointer is borrowed for the call.
  */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_deform_arap_opts {
     const char* fixed_region;       /**< a Point or Cell region that stays, or NULL */
     const int64_t* fixed_points;    /**< points that stay, or NULL */
@@ -11544,6 +11548,7 @@ typedef struct mio_deform_arap_opts {
 MIO_API void mio_deform_arap_opts_init(mio_deform_arap_opts* opts);
 
 /** What mio_deform_arap did. Size: 104 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_deform_arap_report {
     int64_t num_nodes_moved; /**< points that moved */
     double max_displacement; /**< the farthest any did */
@@ -11569,6 +11574,7 @@ MIO_API mio_mesh* mio_deform_arap(const mio_mesh* mesh, const mio_deform_arap_op
                                   mio_deform_arap_report* report);
 
 /** Options for mio_deform_cage. Size: 32 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_deform_cage_opts {
     int32_t coordinates;  /**< 0 mean value (default), 1 Green */
     int32_t reserved_pad; /**< must be zero */
@@ -11579,6 +11585,7 @@ typedef struct mio_deform_cage_opts {
 MIO_API void mio_deform_cage_opts_init(mio_deform_cage_opts* opts);
 
 /** What mio_deform_cage did. Size: 64 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
 typedef struct mio_deform_cage_report {
     int64_t num_nodes_moved; /**< points that moved */
     double max_displacement; /**< the farthest any did */

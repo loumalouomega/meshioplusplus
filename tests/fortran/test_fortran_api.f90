@@ -1739,6 +1739,17 @@ program test_fortran_api
                        trep%surface_deviation == 0.0_real64, &
                        'tetrahedralize has no intersections to resolve')
             if (tst == 0) call tet_out%free()
+            ! Nothing is flat: no point goes on the surface.
+            tet_out = mio_tetrahedralize(octa, backend='native', report=trep, stat=tst, &
+                                         errmsg=tmsg, split_surface=.true.)
+            call check(tst == 0 .and. trep%num_boundary_points_added == 0, &
+                       'tetrahedralize has no flat cell to split the surface for')
+            if (tst == 0) call tet_out%free()
+            tet_out = mio_tetrahedralize(octa, backend='octree', report=trep, stat=tst, &
+                                         errmsg=tmsg, split_surface=.true.)
+            call check(tst /= 0 .and. index(tmsg, 'split_surface') > 0, &
+                       'tetrahedralize refuses split_surface with the octree backend')
+            if (tst == 0) call tet_out%free()
         end block
 
         ! -- cut_level_set (doc/cut.md): the octahedron's skin cut at z = 0.25,

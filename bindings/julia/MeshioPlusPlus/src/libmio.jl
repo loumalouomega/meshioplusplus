@@ -1628,7 +1628,7 @@ struct _CTetrahedralizeOpts
     post_optimize::Int32  # non-zero: optimize_volume on each region afterwards (was reserved)
     strict_boundary::Int32  # non-zero: refuse divided boundary triangles (was reserved)
     resolve_intersections::Int32  # non-zero: mend a surface that crosses itself (was reserved)
-    reserved_i32::Int32
+    split_surface::Int32  # non-zero: points on the surface's edges for flat cells (was reserved)
     reserved::NTuple{1,Int64}
 end
 

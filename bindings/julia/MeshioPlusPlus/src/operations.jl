@@ -2675,7 +2675,7 @@ end
     tetrahedralize(mesh; backend="auto", max_size=0.0, max_volume=0.0, grading=0.3,
                    optimize_steps=3, max_cells=50_000_000, face_array="cad:face",
                    post_optimize=false, strict_boundary=false,
-                   resolve_intersections=false)
+                   resolve_intersections=false, split_surface=false)
         -> (; mesh, num_tetrahedra, num_points, num_new_points, num_regions,
               num_boundary_triangles, boundary_preserved, hausdorff_to_surface,
               min_dihedral_deg, max_dihedral_deg, volume, backend,
@@ -2700,13 +2700,15 @@ surface kept without Netgen), or another name of
 programs as separate processes, the surface kept (checked).
 `resolve_intersections` mends a surface that crosses itself first
 ([`resolve_self_intersections`](@ref)) and reports `surface_changed`.
+`split_surface` lets the native backend put points on the surface's edges where
+that clears a flat tetrahedron, and reports `num_boundary_points_added`.
 See `doc/tetrahedralize.md`.
 """
 function tetrahedralize(mesh::Mesh; backend::AbstractString="auto", max_size::Real=0.0,
                         max_volume::Real=0.0, grading::Real=0.3, optimize_steps::Integer=3,
                         max_cells::Integer=50_000_000, face_array::AbstractString="cad:face",
                         post_optimize::Bool=false, strict_boundary::Bool=false,
-                        resolve_intersections::Bool=false)
+                        resolve_intersections::Bool=false, split_surface::Bool=false)
     isempty(backend) &&
         throw(ArgumentError("meshio++: tetrahedralize: backend must be \"auto\", \"netgen\", \"octree\", \"native\" or a mesher's name"))
     # Any other name is a named mesher (3); the library refuses an unknown one,
@@ -2724,7 +2726,7 @@ function tetrahedralize(mesh::Mesh; backend::AbstractString="auto", max_size::Re
                                     Int32(optimize_steps),
                                     backend_c == 3 ? pointer(pname) : Ptr{UInt8}(C_NULL),
                                     Int32(post_optimize), Int32(strict_boundary),
-                                    Int32(resolve_intersections), Int32(0), (0,))
+                                    Int32(resolve_intersections), Int32(split_surface), (0,))
         ccall(_sym(:mio_tetrahedralize), Ptr{Cvoid},
               (Ptr{Cvoid}, Ref{_CTetrahedralizeOpts}, Ref{_CTetrahedralizeReport}),
               _handle(mesh), Ref(opts), report)
@@ -4060,6 +4062,8 @@ const _SDF_CHECKS = Dict("off" => Int32(0), "warn" => Int32(1), "error" => Int32
 const _VOXEL_FILLS = Dict("all" => Int32(0), "surface" => Int32(1), "inside" => Int32(2))
 
 function _code(table, value, what)
+    # Some tables are keyed by Symbol, others by the hyphenated spelling.
+    haskey(table, value) && return table[value]
     key = replace(String(value), '_' => '-')
     haskey(table, key) && return table[key]
     haskey(table, String(value)) && return table[String(value)]

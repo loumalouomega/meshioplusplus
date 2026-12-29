@@ -238,11 +238,13 @@ def test_a_known_model_not_run_is_not_reported_fixed(tmp_path, monkeypatch):
     assert run["fixed"] == [7]  # 99 was not in this run's sample
 
 
-def test_the_committed_known_failures_are_sample_ids():
-    known = json.loads(corpus.KNOWN.read_text())
+@pytest.mark.parametrize("name", ["known_failures", "known_failures_native"])
+def test_the_committed_known_failures_are_sample_ids(name):
+    path = corpus.KNOWN.with_name(f"{name}.json")
+    known = json.loads(path.read_text())
     assert known["Version"] == 1 and known["models"]
     assert all(v in ("crashed", "timeout") for v in known["models"].values())
-    assert corpus.load_known(corpus.KNOWN) == {int(k) for k in known["models"]}
+    assert corpus.load_known(path) == {int(k) for k in known["models"]}
     assert corpus.load_known("") == set()
 
 

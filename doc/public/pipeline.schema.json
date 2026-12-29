@@ -8307,6 +8307,9 @@
         },
         "ResolveIntersections": {
           "description": "Mend a surface that crosses itself first, rather than refuse it."
+        },
+        "SplitSurface": {
+          "description": "Put points on the surface's edges where that clears a flat tetrahedron (native backend)."
         }
       },
       "description": "\"netgen\" \\| \"octree\", or a mesher's name such as \"tetgen\" or \"gmsh\"), MaxSize (0: none), MaxVolume (0: none), Grading (0.3), OptimizeSteps (3), MaxCells (50000000), FaceArray (\"cad:face\"), PostOptimize (false: optimize_volume on each region afterwards, the boundary and the points kept) | fills the closed triangle surface with tetrahedra, its triangles kept through Netgen or its boundary fitted through the native octree backend (tetrahedralize); the mesh becomes the tetrahedra and the surface. Counters NumTetrahedra, NumPoints, NumNewPoints, NumRegions, NumBoundaryTriangles, BoundaryPreserved (1 or 0), BoundarySubdivided (1 or 0), NumBoundaryPointsAdded, SurfaceChanged (1 or 0), NumIntersectionsResolved, SurfaceDeviation, NumFlatTetrahedra, NumForcedFlatTetrahedra, HausdorffToSurface, MinDihedralDeg, MaxDihedralDeg, Volume; the operation's warnings join the run's, prefixed Tetrahedralize:. Backend \"auto\" takes Netgen when the build has it (-DMESHIOPLUSPLUS_WITH_NETGEN=ON) and \"octree\" otherwise; \"netgen\" without it fails naming the flag",

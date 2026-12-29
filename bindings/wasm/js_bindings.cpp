@@ -12725,10 +12725,10 @@ val tetrahedralize_js(const val& rMeshObj, const val& rOptions) {
     return with_js_errors([&]() -> val {
         meshioplusplus::TetrahedralizeOptions o;
         if (!rOptions.isUndefined() && !rOptions.isNull()) {
-            check_settings_keys(
-                rOptions, "the tetrahedralize options",
-                {"backend", "maxSize", "maxVolume", "grading", "optimizeSteps", "maxCells",
-                 "faceArray", "postOptimize", "strictBoundary", "resolveIntersections"});
+            check_settings_keys(rOptions, "the tetrahedralize options",
+                                {"backend", "maxSize", "maxVolume", "grading", "optimizeSteps",
+                                 "maxCells", "faceArray", "postOptimize", "strictBoundary",
+                                 "resolveIntersections", "splitSurface"});
             if (rOptions.hasOwnProperty("backend")) {
                 const std::string b = rOptions["backend"].as<std::string>();
                 if (b == "auto")
@@ -12767,6 +12767,8 @@ val tetrahedralize_js(const val& rMeshObj, const val& rOptions) {
                 o.mStrictBoundary = rOptions["strictBoundary"].as<bool>();
             if (rOptions.hasOwnProperty("resolveIntersections"))
                 o.mResolveIntersections = rOptions["resolveIntersections"].as<bool>();
+            if (rOptions.hasOwnProperty("splitSurface"))
+                o.mSplitSurface = rOptions["splitSurface"].as<bool>();
         }
         if (o.mBackend == meshioplusplus::TetrahedralizeBackend::Netgen &&
             !meshioplusplus::tetrahedralize_has_netgen())

@@ -3484,7 +3484,8 @@ static mxArray *O_mio_reconstruct_surface(const mxArray **a) {
     opts.estimate_normals = mio_o_bool(a[6], "estimate_normals") ? 1 : 0;
     opts.normals_k = (int64_t)mio_o_double(a[7], "normals_k");
     opts.max_cells = (int64_t)mio_o_double(a[8], "max_cells");
-    const char *how = mio_o_string(a[9], "method");
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
+    const char* how = mio_o_string(a[9], "method");
     if (strcmp(how, "screened_poisson") == 0)
         opts.method = 1;
     else if (strcmp(how, "ball_pivoting") == 0)
@@ -3503,12 +3504,11 @@ static mxArray *O_mio_reconstruct_surface(const mxArray **a) {
     mio_reconstruct_surface_report rep;
     mio_mesh *out = mio_reconstruct_surface(mio_o_mesh(a[0]), &opts, &rep);
     if (out == NULL) mio_o_fail("reconstruct_surface");
-    const char *keys[] = {"mesh",          "num_samples",   "spacing",
-                          "cell_size",     "max_distance",  "num_lattice_points",
-                          "num_undefined", "num_triangles", "num_components",
-                          "estimated_normals", "depth",       "num_leaves",
-                          "iso_value",     "num_unused",    "largest_radius"};
-    mxArray *values[] = {mio_o_wrap_mesh(out),
+    const char* keys[] = {"mesh",           "num_samples",        "spacing",       "cell_size",
+                          "max_distance",   "num_lattice_points", "num_undefined", "num_triangles",
+                          "num_components", "estimated_normals",  "depth",         "num_leaves",
+                          "iso_value",      "num_unused",         "largest_radius"};
+    mxArray* values[] = {mio_o_wrap_mesh(out),
                          mio_o_scalar((double)rep.num_samples),
                          mio_o_scalar(rep.spacing),
                          mio_o_scalar(rep.cell_size),
@@ -3669,7 +3669,8 @@ static mxArray *O_mio_parameterize(const mxArray **a) {
     opts.padding = mio_o_double(a[1], "padding");
     opts.max_depth = (int64_t)mio_o_double(a[2], "max_depth");
     opts.max_stretch = mio_o_double(a[3], "max_stretch");
-    const char *how = mio_o_string(a[4], "method");
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
+    const char* how = mio_o_string(a[4], "method");
     if (strcmp(how, "slim") == 0)
         opts.method = 1;
     else if (strcmp(how, "lscm") != 0)
@@ -3677,17 +3678,18 @@ static mxArray *O_mio_parameterize(const mxArray **a) {
     opts.slim_iterations = (int64_t)mio_o_double(a[5], "slim_iterations");
     if (opts.slim_iterations < 1)
         mio_o_error("parameterize", "`slim_iterations` must be at least 1");
-    const char *pack = mio_o_string(a[6], "pack_method");
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
+    const char* pack = mio_o_string(a[6], "pack_method");
     if (strcmp(pack, "skyline") == 0)
         opts.pack_method = 1;
     else if (strcmp(pack, "shelf") != 0)
         mio_o_error("parameterize", "`pack_method` must be 'shelf' or 'skyline'");
     mio_mesh *out = mio_parameterize(mio_o_mesh(a[0]), &opts, &report);
     if (out == NULL) mio_o_fail("parameterize");
-    const char *names[] = {"mesh",    "num_charts",         "num_flipped",
-                           "stretch", "packing_efficiency", "num_seam_points",
+    const char* names[] = {"mesh",      "num_charts",         "num_flipped",
+                           "stretch",   "packing_efficiency", "num_seam_points",
                            "distortion"};
-    mxArray *values[] = {mio_o_wrap_mesh(out),
+    mxArray* values[] = {mio_o_wrap_mesh(out),
                          mio_o_scalar((double)report.num_charts),
                          mio_o_scalar((double)report.num_flipped),
                          mio_o_scalar(report.stretch),
@@ -3699,7 +3701,8 @@ static mxArray *O_mio_parameterize(const mxArray **a) {
 
 /* deform_arap(mesh, handle_points, handle_positions, handle_array, fixed_region,
  *             fixed_points, max_iterations, tolerance, spokes_and_rims) */
-static mxArray *O_mio_deform_arap(const mxArray **a) {
+// NOLINTNEXTLINE(misc-use-anonymous-namespace,readability-identifier-naming): a C source
+static mxArray* O_mio_deform_arap(const mxArray** a) {
     mio_deform_arap_opts opts;
     mio_deform_arap_report report;
     mio_deform_arap_opts_init(&opts);
@@ -3717,12 +3720,13 @@ static mxArray *O_mio_deform_arap(const mxArray **a) {
     opts.max_iterations = (int64_t)mio_o_double(a[6], "max_iterations");
     opts.tolerance = mio_o_double(a[7], "tolerance");
     opts.spokes_and_rims = mio_o_bool(a[8], "spokes_and_rims") ? 1 : 0;
-    mio_mesh *out = mio_deform_arap(mio_o_mesh(a[0]), &opts, &report);
-    if (out == NULL) mio_o_fail("deform_arap");
-    const char *names[] = {"mesh",        "num_nodes_moved", "max_displacement", "num_inverted",
+    mio_mesh* out = mio_deform_arap(mio_o_mesh(a[0]), &opts, &report);
+    if (out == NULL)
+        mio_o_fail("deform_arap");
+    const char* names[] = {"mesh",        "num_nodes_moved", "max_displacement", "num_inverted",
                            "num_handles", "num_fixed",       "num_free",         "iterations",
                            "energy",      "converged"};
-    mxArray *values[] = {mio_o_wrap_mesh(out),
+    mxArray* values[] = {mio_o_wrap_mesh(out),
                          mio_o_scalar((double)report.num_nodes_moved),
                          mio_o_scalar(report.max_displacement),
                          mio_o_scalar((double)report.num_inverted),
@@ -3736,21 +3740,24 @@ static mxArray *O_mio_deform_arap(const mxArray **a) {
 }
 
 /* deform_cage(mesh, cage, cage_deformed, coordinates) */
-static mxArray *O_mio_deform_cage(const mxArray **a) {
+// NOLINTNEXTLINE(misc-use-anonymous-namespace,readability-identifier-naming): a C source
+static mxArray* O_mio_deform_cage(const mxArray** a) {
     mio_deform_cage_opts opts;
     mio_deform_cage_report report;
     mio_deform_cage_opts_init(&opts);
-    const char *kind = mio_o_string(a[3], "coordinates");
+    // NOLINTNEXTLINE(cppcoreguidelines-init-variables): a C source
+    const char* kind = mio_o_string(a[3], "coordinates");
     if (strcmp(kind, "green") == 0)
         opts.coordinates = 1;
     else if (strcmp(kind, "mean_value") != 0)
         mio_o_error("deform_cage", "`coordinates` must be 'mean_value' or 'green'");
-    mio_mesh *out = mio_deform_cage(mio_o_mesh(a[0]), mio_o_mesh(a[1]), mio_o_mesh(a[2]), &opts,
-                                    &report);
-    if (out == NULL) mio_o_fail("deform_cage");
-    const char *names[] = {"mesh", "num_nodes_moved", "max_displacement", "num_inverted",
+    mio_mesh* out =
+        mio_deform_cage(mio_o_mesh(a[0]), mio_o_mesh(a[1]), mio_o_mesh(a[2]), &opts, &report);
+    if (out == NULL)
+        mio_o_fail("deform_cage");
+    const char* names[] = {"mesh", "num_nodes_moved", "max_displacement", "num_inverted",
                            "num_outside"};
-    mxArray *values[] = {mio_o_wrap_mesh(out), mio_o_scalar((double)report.num_nodes_moved),
+    mxArray* values[] = {mio_o_wrap_mesh(out), mio_o_scalar((double)report.num_nodes_moved),
                          mio_o_scalar(report.max_displacement),
                          mio_o_scalar((double)report.num_inverted),
                          mio_o_scalar((double)report.num_outside)};

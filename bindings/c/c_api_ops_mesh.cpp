@@ -617,6 +617,7 @@ static_assert(offsetof(mio_tetrahedralize_opts, provider) == 48, "mio_tetrahedra
 static_assert(offsetof(mio_tetrahedralize_opts, post_optimize) == 56,
               "mio_tetrahedralize_opts layout");
 static_assert(offsetof(mio_tetrahedralize_opts, resolve_intersections) == 64 &&
+                  offsetof(mio_tetrahedralize_opts, split_surface) == 68 &&
                   offsetof(mio_tetrahedralize_opts, reserved) == 72,
               "mio_tetrahedralize_opts layout");
 static_assert(sizeof(mio_tetrahedralize_report) == 128, "mio_tetrahedralize_report layout");
@@ -707,6 +708,7 @@ mio_mesh* mio_tetrahedralize(const mio_mesh* mesh, const mio_tetrahedralize_opts
         o.mPostOptimize = r_in.post_optimize != 0;
         o.mStrictBoundary = r_in.strict_boundary != 0;
         o.mResolveIntersections = r_in.resolve_intersections != 0;
+        o.mSplitSurface = r_in.split_surface != 0;
         if (r_in.face_array)
             o.mFaceArray = r_in.face_array;
         if (r_in.backend == MIO_TETRAHEDRALIZE_BACKEND_NAMED && r_in.provider)

@@ -761,6 +761,12 @@ test_that("adapt_surface stays within its bound", {
   expect_equal(t$num_intersections_resolved, 0)
   expect_equal(t$surface_deviation, 0)
   expect_lte(t$num_forced_flat_tetrahedra, t$num_flat_tetrahedra)
+  # Nothing is flat: no point goes on the surface.
+  p <- mio_tetrahedralize(ball, backend = "native", split_surface = TRUE)
+  on.exit(mio_release(p$mesh), add = TRUE)
+  expect_equal(p$num_boundary_points_added, 0)
+  expect_error(mio_tetrahedralize(ball, backend = "octree", split_surface = TRUE),
+               "split_surface")
 })
 
 test_that("decimate_volume collapses tets and reports its maps", {

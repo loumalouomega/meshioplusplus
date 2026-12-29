@@ -65,8 +65,11 @@ extern SEXP R_mio_match_periodic_nodes(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_adjacency(SEXP, SEXP);
 // NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_geodesic_distance(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_parameterize(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_deform_arap(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_deform_cage(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_convert_coordinates(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_convex_hull(SEXP, SEXP);
@@ -75,6 +78,7 @@ extern SEXP R_mio_delaunay_2d(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 // NOLINTNEXTLINE(readability-identifier-naming): a C source
 extern SEXP R_mio_delaunay_3d(SEXP, SEXP);
 extern SEXP R_mio_estimate_normals(SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_reconstruct_surface(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                                       SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_register_rigid(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
@@ -246,7 +250,8 @@ extern SEXP R_mio_graph_partitioner_names(void);
 extern SEXP R_mio_boundary_layer(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                                  SEXP);
 // NOLINTNEXTLINE(readability-identifier-naming): a C source
-extern SEXP R_mio_tetrahedralize(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_tetrahedralize(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
+                                 SEXP);
 extern SEXP R_mio_has_netgen(void);
 extern SEXP R_mio_tetrahedralize_backends(void);
 extern SEXP R_mio_remesh_quads(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -586,7 +591,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_has_boolean_provider, 0),
                                               CALLDEF(R_mio_graph_partitioner_names, 0),
                                               CALLDEF(R_mio_boundary_layer, 11),
-                                              CALLDEF(R_mio_tetrahedralize, 11),
+                                              CALLDEF(R_mio_tetrahedralize, 12),
                                               CALLDEF(R_mio_has_netgen, 0),
                                               CALLDEF(R_mio_tetrahedralize_backends, 0),
                                               CALLDEF(R_mio_remesh_quads, 9),

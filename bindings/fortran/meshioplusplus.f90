@@ -1494,7 +1494,9 @@ module meshioplusplus
         integer(c_int32_t) :: strict_boundary = 0
         !> Non-zero: mend a surface that crosses itself first (was reserved).
         integer(c_int32_t) :: resolve_intersections = 0
-        integer(c_int32_t) :: reserved_i32 = 0
+        !> Non-zero: points on the surface's edges where that clears a flat
+        !> tetrahedron, the native backend only (was reserved).
+        integer(c_int32_t) :: split_surface = 0
         integer(c_int64_t) :: reserved(1) = 0
     end type
 
@@ -23873,7 +23875,7 @@ contains
     !> (`mio_has_netgen()` is false) fails naming MESHIOPLUSPLUS_WITH_NETGEN.
     function mio_tetrahedralize(mesh, max_size, max_volume, grading, optimize_steps, max_cells, &
                                 face_array, backend, report, stat, errmsg, post_optimize, &
-                                strict_boundary, resolve_intersections) result(out)
+                                strict_boundary, resolve_intersections, split_surface) result(out)
         type(mio_mesh), intent(in) :: mesh
         real(real64), intent(in), optional :: max_size, max_volume, grading
         integer, intent(in), optional :: optimize_steps
@@ -23882,7 +23884,8 @@ contains
         type(mio_tetrahedralize_report), intent(out), optional :: report
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
-        logical, intent(in), optional :: post_optimize, strict_boundary, resolve_intersections
+        logical, intent(in), optional :: post_optimize, strict_boundary, resolve_intersections, &
+                                         split_surface
         type(mio_mesh) :: out
         type(mio_tetrahedralize_opts_t) :: opts
         type(mio_tetrahedralize_report) :: rep
@@ -23905,6 +23908,9 @@ contains
         end if
         if (present(resolve_intersections)) then
             if (resolve_intersections) opts%resolve_intersections = 1
+        end if
+        if (present(split_surface)) then
+            if (split_surface) opts%split_surface = 1
         end if
         if (present(face_array)) then
             fname = c_str(face_array)

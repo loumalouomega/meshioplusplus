@@ -101,11 +101,7 @@ std::int64_t tet_flip_pass_32(std::vector<double>& rXyz, std::vector<TetFlipTet>
     if (static_cast<std::uint64_t>(rXyz.size() / 3) >= (std::uint64_t{1} << 32) ||
         static_cast<std::uint64_t>(nt) >= (std::uint64_t{1} << 32))
         throw std::invalid_argument("tet_flip_pass_32: at most 2^32 points and tets");
-    struct EdgeRec {
-        std::array<std::uint32_t, 2> mKey;
-        std::uint32_t mTet;
-    };
-    std::vector<EdgeRec> recs;
+    std::vector<detail::TetFlipEdgeRec> recs;
     recs.reserve(nt * 6);
     for (std::size_t t = 0; t < nt; ++t)
         for (auto& ev : kEdges) {
@@ -115,11 +111,7 @@ std::int64_t tet_flip_pass_32(std::vector<double>& rXyz, std::vector<TetFlipTet>
                 {{static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1])},
                  static_cast<std::uint32_t>(t)});
         }
-    detail::sort_by_bucket(
-        recs, rXyz.size() / 3, [](const EdgeRec& rR) { return rR.mKey[0]; },
-        [](const EdgeRec& a, const EdgeRec& b) {
-            return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
-        });
+    detail::tet_flip_sort_edges(recs, rXyz.size() / 3);
 
     std::vector<TetFlipTet> new_tets;
     std::int64_t applied = 0;
@@ -588,10 +580,6 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
     if (static_cast<std::uint64_t>(rXyz.size() / 3) >= (std::uint64_t{1} << 32) ||
         static_cast<std::uint64_t>(nt) >= (std::uint64_t{1} << 32))
         throw std::invalid_argument("tet_flip_pass_edge_removal: at most 2^32 points and tets");
-    struct EdgeRec {
-        std::array<std::uint32_t, 2> mKey;
-        std::uint32_t mTet;
-    };
     // Worst-cell quality of every original tet, once: an edge pass otherwise
     // recomputes it for each of the tet's six edges.
     TetFlipQ own_q;
@@ -600,8 +588,8 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
     // Only an edge with a tet below `SkipAbove` can win.
     const std::vector<std::uint8_t> bad =
         tet_flip_bad_vertices(rXyz.size() / 3, rTets, tet_q, SkipAbove);
-    std::vector<EdgeRec> recs = gather_ordered<EdgeRec>(
-        nt, kTetFlipGatherBlock, [&](std::size_t t, std::vector<EdgeRec>& rItems) {
+    std::vector<detail::TetFlipEdgeRec> recs = gather_ordered<detail::TetFlipEdgeRec>(
+        nt, kTetFlipGatherBlock, [&](std::size_t t, std::vector<detail::TetFlipEdgeRec>& rItems) {
             for (auto& ev : kEdges) {
                 const auto key = tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
                                                    rTets[t][static_cast<std::size_t>(ev[1])]);
@@ -613,11 +601,7 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
                      static_cast<std::uint32_t>(t)});
             }
         });
-    detail::sort_by_bucket(
-        recs, rXyz.size() / 3, [](const EdgeRec& rR) { return rR.mKey[0]; },
-        [](const EdgeRec& a, const EdgeRec& b) {
-            return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
-        });
+    detail::tet_flip_sort_edges(recs, rXyz.size() / 3);
 
     // The edges (runs of equal keys), then each one's verdict.
     std::vector<std::size_t> run_start;
@@ -706,27 +690,13 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
     std::vector<Cand> cands;
     const auto apex = [&](std::size_t Slot) { return rTets[Slot / 4][Slot % 4]; };
     {
-        struct FaceRec {
-            std::array<std::uint32_t, 3> mKey;
-            std::uint32_t mSlot;
-        };
-        std::vector<FaceRec> recs(nt * 4);
+        std::vector<detail::TetFlipFaceRec> recs(nt * 4);
         parallel_for(nt, [&](std::size_t t) {
-            for (int lf = 0; lf < 4; ++lf) {
-                const auto fo = tet_flip_face_ordered(rTets[t], lf);
-                const auto key = tet_flip_face_key(fo[0], fo[1], fo[2]);
-                const std::size_t slot = t * 4 + static_cast<std::size_t>(lf);
-                recs[slot] = {
-                    {static_cast<std::uint32_t>(key[0]), static_cast<std::uint32_t>(key[1]),
-                     static_cast<std::uint32_t>(key[2])},
-                    static_cast<std::uint32_t>(slot)};
-            }
+            for (int lf = 0; lf < 4; ++lf)
+                recs[t * 4 + static_cast<std::size_t>(lf)] =
+                    detail::tet_flip_face_rec(rTets[t], t, lf);
         });
-        detail::sort_by_bucket(
-            recs, rXyz.size() / 3, [](const FaceRec& rR) { return rR.mKey[0]; },
-            [](const FaceRec& a, const FaceRec& b) {
-                return a.mKey != b.mKey ? a.mKey < b.mKey : a.mSlot < b.mSlot;
-            });
+        detail::tet_flip_sort_faces(recs, rXyz.size() / 3);
         for (std::size_t i = 0; i < recs.size();) {
             std::size_t j = i + 1;
             while (j < recs.size() && recs[j].mKey == recs[i].mKey)
@@ -768,10 +738,11 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
             const TetFlipTet& t = rTets[ti];
             for (std::size_t i = 0; i < 4; ++i) {
                 const auto v = static_cast<std::size_t>(t[i]);
-                for (std::uint32_t p = first[v]; p < first[v + 1]; ++p)
-                    for (const std::int64_t w : t)
-                        if (w == static_cast<std::int64_t>(pairs[p][1]))
-                            joined[p].store(1, std::memory_order_relaxed);
+                for (std::uint32_t p = first[v]; p < first[v + 1]; ++p) {
+                    const auto w = static_cast<std::int64_t>(pairs[p][1]);
+                    if (((t[0] == w) | (t[1] == w) | (t[2] == w) | (t[3] == w)) != 0)
+                        joined[p].store(1, std::memory_order_relaxed);
+                }
             }
         });
         std::vector<std::uint8_t> open(cands.size());
@@ -928,7 +899,7 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         const double bar = q_old + min_improve;
         const detail::TetDihedralBar mark(bar);
         return std::all_of(rS.mMade.begin(), rS.mMade.end(), [&](const TetFlipTet& rT) {
-            return tet_flip_worst_q_over(rXyz, rT, eps_vol6, mark) > bar;
+            return detail::tet_flip_worst_q_passes(rXyz, rT, eps_vol6, bar, mark);
         });
     };
 

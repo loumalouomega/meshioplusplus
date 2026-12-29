@@ -29,6 +29,8 @@
 #include <map>
 #include <numbers>
 #include <random>
+#include <stdexcept>
+#include <utility>
 #include <vector>
 
 // External includes
@@ -40,6 +42,8 @@
 #include "../../src/cpp/src/detail/predicates.hpp"
 #include "../../src/cpp/src/detail/tet_native.hpp"
 #include "../../src/cpp/src/detail/tet_unflatten.hpp"
+#include "meshioplusplus/detail/geometry.hpp"
+#include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/operations/tetrahedralize.hpp"
 
 namespace {
@@ -165,6 +169,72 @@ mio::Mesh tuf_plate(int N, double Thick) {
     return tuf_mesh(x, t);
 }
 
+// A prism `High` high over the regular `N`-gon around the unit circle, each end
+// fanned out from one corner: the one numbered 0 below, `Turn` above. The fans are
+// needles, whose neighbours want different points between them.
+mio::Mesh tuf_prism(int N, double High, int Turn) {
+    std::vector<d::Vec3> x;
+    std::vector<TufTri> t;
+    for (int top = 0; top < 2; ++top)
+        for (int i = 0; i < N; ++i) {
+            const double a = 2.0 * std::numbers::pi * i / N;
+            x.push_back({std::cos(a), std::sin(a), top * High});
+        }
+    for (std::int64_t i = 0; i < N; ++i) {
+        const std::int64_t j = (i + 1) % N;
+        t.push_back({i, j, N + j});
+        t.push_back({i, N + j, N + i});
+    }
+    for (std::int64_t i = 1; i + 1 < N; ++i) {
+        t.push_back({0, i + 1, i});
+        t.push_back({N + Turn, N + (Turn + i) % N, N + (Turn + i + 1) % N});
+    }
+    return tuf_mesh(x, t);
+}
+
+// What the mesher has of a surface when it comes to `tet_unflatten`.
+d::TetPlc::Result tuf_result(const mio::Mesh& rSurface) {
+    mio::TetrahedralizeOptions o;
+    o.mBackend = mio::TetrahedralizeBackend::Native;
+    o.mOptimizeSteps = 0;
+    const mio::Mesh made = mio::tetrahedralize(rSurface, o).mMesh;
+    d::TetPlc::Result m;
+    for (std::size_t v = 0; v < made.NumPoints(); ++v)
+        m.mPoints.push_back({mio::detail::read_double(made.Points(), 3 * v),
+                             mio::detail::read_double(made.Points(), 3 * v + 1),
+                             mio::detail::read_double(made.Points(), 3 * v + 2)});
+    for (std::size_t b = 0; b < made.NumCellBlocks(); ++b) {
+        const auto cells = made.Cells(b);
+        if (cells.Type() != "tetra")
+            continue;
+        for (std::size_t c = 0; c < cells.NumCells(); ++c) {
+            TufTet tet{};
+            for (std::size_t k = 0; k < 4; ++k)
+                tet[k] = mio::detail::read_int(cells.Conn(), 4 * c + k);
+            m.mTets.push_back(tet);
+        }
+    }
+    m.mComponent.assign(m.mTets.size(), 0);
+    for (const auto& [f, n] : tuf_facets(m.mTets))
+        if (n == 1)
+            m.mTriangles.push_back(f);
+    return m;
+}
+
+// The cells fill what they did, and have its surface and no other free facet.
+void tuf_check(const d::TetPlc::Result& rM, const std::vector<TufTri>& rSkin, double Volume) {
+    EXPECT_NEAR(tuf_volume(rM), Volume, 1e-9);
+    EXPECT_EQ(rM.mTriangles, rSkin);
+    EXPECT_EQ(rM.mComponent.size(), rM.mTets.size());
+    std::vector<TufTri> free;
+    for (const auto& [f, n] : tuf_facets(rM.mTets)) {
+        EXPECT_LE(n, 2);
+        if (n == 1)
+            free.push_back(f);
+    }
+    EXPECT_EQ(free, rSkin);
+}
+
 }  // namespace
 
 // The low pyramid on a triangle: another triangle over it forces the cell on it
@@ -219,22 +289,168 @@ TEST(TetUnflatten, RowsOfPointsAlongTheEdgesAreThinnedOut) {
     const std::vector<TufTri> skin = m.mTriangles;
     ASSERT_GT(tuf_flat(m, 1), 50);
     EXPECT_NEAR(tuf_volume(m), 1.0, 1e-9);
-    EXPECT_GT(d::tet_unflatten(m, 14), 0);
+    EXPECT_TRUE(d::tet_unflatten(m, 14));
     EXPECT_EQ(tuf_flat(m, 1), 0);
-    EXPECT_NEAR(tuf_volume(m), 1.0, 1e-9);
     EXPECT_LT(m.mPoints.size(), points.size());
     EXPECT_TRUE(std::equal(points.begin(), points.begin() + 14, m.mPoints.begin()));
-    EXPECT_EQ(m.mTriangles, skin);
-    EXPECT_EQ(m.mComponent.size(), m.mTets.size());
-    std::size_t free = 0;
-    for (const auto& [f, n] : tuf_facets(m.mTets)) {
-        EXPECT_LE(n, 2);
-        if (n == 1) {
-            ++free;
-            EXPECT_TRUE(std::binary_search(skin.begin(), skin.end(), f));
-        }
+    tuf_check(m, skin, 1.0);
+}
+
+// Where one cavity at a time gains nothing, several together do. What they may
+// take is counted in tetrahedra judged, and with none of it they are not tried.
+TEST(TetUnflatten, SeveralCavitiesTogetherClearWhatOneCannot) {
+    for (const auto& [n, high] : {std::pair{48, 0.03}, std::pair{96, 0.03}}) {
+        const d::TetPlc::Result start = tuf_result(tuf_prism(n, high, n / 2));
+        const double volume = tuf_volume(start);
+        d::TetPlc::Result one = start, all = start;
+        d::tet_unflatten(one, static_cast<std::size_t>(2 * n), 0.0);
+        EXPECT_GT(tuf_flat(one, 1), 0);
+        tuf_check(one, start.mTriangles, volume);
+        EXPECT_TRUE(d::tet_unflatten(all, static_cast<std::size_t>(2 * n)));
+        EXPECT_EQ(tuf_flat(all, 1), 0);
+        tuf_check(all, start.mTriangles, volume);
+        for (std::size_t v = 0; v < static_cast<std::size_t>(2 * n); ++v)
+            EXPECT_EQ(all.mPoints[v], start.mPoints[v]);
     }
-    EXPECT_EQ(free, skin.size());
+}
+
+TEST(TetUnflatten, FannedPrismsKeepNoFlatCell) {
+    mio::TetrahedralizeOptions o;
+    o.mBackend = mio::TetrahedralizeBackend::Native;
+    for (const auto& [n, high] : {std::pair{32, 0.03}, std::pair{64, 0.03}, std::pair{96, 0.05}}) {
+        const auto r = mio::tetrahedralize(tuf_prism(n, high, n / 2), o);
+        EXPECT_EQ(r.mNumFlatTetrahedra, 0);
+        EXPECT_TRUE(r.mBoundaryPreserved);
+    }
+}
+
+// What does not gain is taken back: here nothing more does, and after some
+// thousand cavities filled and taken back the mesh is the same to the last bit.
+TEST(TetUnflatten, WhatDoesNotGainIsTakenBack) {
+    d::TetPlc::Result m = tuf_result(tuf_prism(16, 0.02, 5));
+    const std::vector<TufTri> skin = m.mTriangles;
+    const double volume = tuf_volume(m);
+    int runs = 0;
+    d::TetPlc::Result before = m;
+    while (d::tet_unflatten(m, 32) && ++runs < 10) {
+        tuf_check(m, skin, volume);
+        EXPECT_LE(tuf_flat(m, 1), tuf_flat(before, 1));
+        before = m;
+    }
+    ASSERT_LT(runs, 10);
+    EXPECT_GT(tuf_flat(m, 1), 0);
+    EXPECT_EQ(m.mPoints, before.mPoints);
+    EXPECT_EQ(m.mTets, before.mTets);
+    EXPECT_EQ(m.mComponent, before.mComponent);
+}
+
+// Two thin plates, one on the other, each of whose triangles is a face of its
+// own: with `mSplitSurface` points go on their edges, the interface's among them,
+// and the parts keep the face, the area and the region of what they are of.
+TEST(TetUnflatten, SplittingTheSurfaceClearsWhatItsTrianglesForce) {
+    for (const int plates : {1, 2}) {
+        const mio::Mesh one = tuf_plate(2, 0.01);
+        std::vector<d::Vec3> x;
+        std::vector<TufTri> t;
+        for (int p = 0; p < plates; ++p) {
+            const auto base = static_cast<std::int64_t>(x.size());
+            for (std::size_t v = 0; v < one.NumPoints(); ++v)
+                x.push_back({mio::detail::read_double(one.Points(), 3 * v),
+                             mio::detail::read_double(one.Points(), 3 * v + 1),
+                             0.01 * p + mio::detail::read_double(one.Points(), 3 * v + 2)});
+            for (std::size_t c = 0; c < one.Cells(0).NumCells(); ++c)
+                t.push_back({base + mio::detail::read_int(one.Cells(0).Conn(), 3 * c),
+                             base + mio::detail::read_int(one.Cells(0).Conn(), 3 * c + 1),
+                             base + mio::detail::read_int(one.Cells(0).Conn(), 3 * c + 2)});
+        }
+        mio::Mesh s = tuf_mesh(x, t);
+        mio::NDArray face = mio::NDArray::Uninit(mio::DType::Int64, {t.size()});
+        for (std::size_t c = 0; c < t.size(); ++c)
+            face.As<std::int64_t>()[c] = static_cast<std::int64_t>(c);
+        std::vector<mio::NDArray> blocks;
+        blocks.push_back(std::move(face));
+        s.AddCellData("cad:face", std::move(blocks));
+
+        mio::TetrahedralizeOptions o;
+        o.mBackend = mio::TetrahedralizeBackend::Native;
+        const auto kept = mio::tetrahedralize(s, o);
+        EXPECT_GT(kept.mNumFlatTetrahedra, 0);
+        EXPECT_TRUE(kept.mBoundaryPreserved);
+        o.mSplitSurface = true;
+        const auto r = mio::tetrahedralize(s, o);
+        EXPECT_LT(r.mNumFlatTetrahedra, kept.mNumFlatTetrahedra);
+        EXPECT_GT(r.mNumBoundaryPointsAdded, 0);
+        EXPECT_TRUE(r.mBoundarySubdivided);
+        EXPECT_FALSE(r.mBoundaryPreserved);
+        EXPECT_EQ(r.mWarnings.size(), kept.mWarnings.size() + 1);
+        EXPECT_EQ(r.mNumRegions, plates);
+        EXPECT_LT(r.mHausdorffToSurface, 1e-12);
+        EXPECT_NEAR(r.mVolume, 0.04 * plates, 1e-12);
+
+        // The result conforms: every triangle listed is a facet of the cells, and
+        // the parts of each triangle given have its area.
+        d::TetPlc::Result m;
+        for (std::size_t v = 0; v < r.mMesh.NumPoints(); ++v)
+            m.mPoints.push_back({mio::detail::read_double(r.mMesh.Points(), 3 * v),
+                                 mio::detail::read_double(r.mMesh.Points(), 3 * v + 1),
+                                 mio::detail::read_double(r.mMesh.Points(), 3 * v + 2)});
+        for (std::size_t c = 0; c < r.mMesh.Cells(0).NumCells(); ++c) {
+            TufTet tet{};
+            for (std::size_t k = 0; k < 4; ++k)
+                tet[k] = mio::detail::read_int(r.mMesh.Cells(0).Conn(), 4 * c + k);
+            m.mTets.push_back(tet);
+        }
+        const auto facets = tuf_facets(m.mTets);
+        const auto area = [](const d::Vec3& rA, const d::Vec3& rB, const d::Vec3& rC) {
+            const d::Vec3 n = d::vec3_cross(d::vec3_sub(rB, rA), d::vec3_sub(rC, rA));
+            return 0.5 * std::sqrt(d::vec3_dot(n, n));
+        };
+        std::vector<double> sum(t.size(), 0.0);
+        std::size_t between = 0;
+        for (std::size_t c = 0; c < r.mMesh.Cells(1).NumCells(); ++c) {
+            TufTri f{};
+            for (std::size_t k = 0; k < 3; ++k)
+                f[k] = mio::detail::read_int(r.mMesh.Cells(1).Conn(), 3 * c + k);
+            const auto of =
+                static_cast<std::size_t>(mio::detail::read_int(r.mMesh.CellData("cad:face", 1), c));
+            sum[of] += area(tuf_at(m, f[0]), tuf_at(m, f[1]), tuf_at(m, f[2]));
+            std::sort(f.begin(), f.end());
+            ASSERT_EQ(facets.count(f), 1u) << c;
+            between += facets.at(f) == 2 ? 1 : 0;
+        }
+        EXPECT_EQ(between > 0, plates == 2);
+        for (std::size_t c = 0; c < t.size(); ++c)
+            EXPECT_NEAR(
+                sum[c],
+                area(x[static_cast<std::size_t>(t[c][0])], x[static_cast<std::size_t>(t[c][1])],
+                     x[static_cast<std::size_t>(t[c][2])]),
+                1e-12)
+                << c;
+        std::size_t entries = 0;
+        for (std::size_t i = 0; i < r.mMesh.NumRegions(); ++i)
+            if (r.mMesh.Region(i).mKind == mio::RegionKind::Side)
+                entries += r.mMesh.Region(i).NumEntries();
+        EXPECT_GE(entries, r.mMesh.Cells(1).NumCells());
+        // The same again, to the last bit.
+        const auto again = mio::tetrahedralize(s, o);
+        EXPECT_EQ(again.mNumTetrahedra, r.mNumTetrahedra);
+        EXPECT_TRUE(std::equal(r.mMesh.Points().As<double>(),
+                               r.mMesh.Points().As<double>() + 3 * r.mMesh.NumPoints(),
+                               again.mMesh.Points().As<double>()));
+    }
+}
+
+TEST(TetUnflatten, SplittingTheSurfaceIsRefusedWhereItCannotBeKept) {
+    mio::TetrahedralizeOptions o;
+    o.mSplitSurface = true;
+    o.mStrictBoundary = true;
+    o.mBackend = mio::TetrahedralizeBackend::Native;
+    EXPECT_THROW((void)mio::tetrahedralize(tuf_plate(1, 0.5), o), std::invalid_argument);
+    o.mStrictBoundary = false;
+    // Nothing is flat, so nothing is split.
+    EXPECT_TRUE(mio::tetrahedralize(tuf_plate(1, 0.5), o).mBoundaryPreserved);
+    o.mBackend = mio::TetrahedralizeBackend::Octree;
+    EXPECT_THROW((void)mio::tetrahedralize(tuf_plate(1, 0.5), o), std::invalid_argument);
 }
 
 // Two components: the interface between them stays, as the outside does.
@@ -265,7 +481,7 @@ TEST(TetUnflatten, TheInterfaceOfTwoComponentsStays) {
     for (const TufTri& f : m.mTriangles)
         place.push_back({tuf_at(m, f[0]), tuf_at(m, f[1]), tuf_at(m, f[2])});
     const std::int64_t flat = tuf_flat(m, 1);
-    EXPECT_GT(d::tet_unflatten(m, 14), 0);
+    EXPECT_TRUE(d::tet_unflatten(m, 14));
     EXPECT_LT(tuf_flat(m, 1), flat);
     EXPECT_NEAR(tuf_volume(m), 1.0, 1e-9);
     ASSERT_EQ(place.size(), m.mTriangles.size());
@@ -287,7 +503,7 @@ TEST(TetUnflatten, WithoutFlatCellsNothingChanges) {
     ASSERT_EQ(tuf_flat(m, 1), 0);
     const auto tets = m.mTets;
     const auto points = m.mPoints;
-    EXPECT_EQ(d::tet_unflatten(m, 14), 0);
+    EXPECT_FALSE(d::tet_unflatten(m, 14));
     EXPECT_EQ(m.mTets, tets);
     EXPECT_EQ(m.mPoints, points);
 }
