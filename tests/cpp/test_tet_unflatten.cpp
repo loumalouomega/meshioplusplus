@@ -378,7 +378,7 @@ TEST(TetUnflatten, SplittingTheSurfaceClearsWhatItsTrianglesForce) {
         EXPECT_TRUE(kept.mBoundaryPreserved);
         o.mSplitSurface = true;
         const auto r = mio::tetrahedralize(s, o);
-        EXPECT_LT(r.mNumFlatTetrahedra, kept.mNumFlatTetrahedra);
+        EXPECT_EQ(r.mNumFlatTetrahedra, 0);  // a small mesh gets work enough for it
         EXPECT_GT(r.mNumBoundaryPointsAdded, 0);
         EXPECT_TRUE(r.mBoundarySubdivided);
         EXPECT_FALSE(r.mBoundaryPreserved);

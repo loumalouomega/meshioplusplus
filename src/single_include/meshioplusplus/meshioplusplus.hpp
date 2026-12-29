@@ -167842,6 +167842,9 @@ constexpr double kTufWork = 2.5e5;
 constexpr double kTufWorkPerCell = 5e3;
 constexpr double kTufWorkFull = 1e4;
 constexpr double kTufWorkMost = 3.5e8;
+// Splitting the surface starts with more, whatever the size: it is asked for, and one
+// flat cell can take many places and up to 16 points.
+constexpr double kTufWorkSplit = 5e7;
 // How many points on the surface one flat cell may take, tried in this order: the
 // next only where the one before gains no more.
 constexpr std::array<int, 3> kTufSplits = {1, 4, 16};
@@ -168404,9 +168407,9 @@ private:
         return false;
     }
 
-    // Where the work ends that starts now, a tetrahedron counting @p Share.
-    std::int64_t WorkEnd(double Effort, double Share) const {
-        const double work = kTufWork + kTufWorkPerCell * Share * static_cast<double>(mTets.size());
+    // Where the work ends that starts now: @p Base, and @p Share for each tetrahedron.
+    std::int64_t WorkEnd(double Effort, double Base, double Share) const {
+        const double work = Base + kTufWorkPerCell * Share * static_cast<double>(mTets.size());
         return mWork + static_cast<std::int64_t>(Effort * std::min(work, kTufWorkMost));
     }
 
@@ -168418,7 +168421,7 @@ private:
             return false;
         Recount();
         const auto cells = static_cast<double>(mTets.size());
-        const std::int64_t most = WorkEnd(Effort, std::min(1.0, cells / kTufWorkFull));
+        const std::int64_t most = WorkEnd(Effort, kTufWork, std::min(1.0, cells / kTufWorkFull));
         const double before = mTotal;
         for (int dry = 0; dry <= kTufChainDry && mWork < most && AnyFlat(); ++mSeed) {
             const double start = mTotal;
@@ -168491,7 +168494,7 @@ private:
     // The surface's edges near the flat cells get points where that clears them.
     bool SplitSurface(double Effort) {
         Recount();
-        const std::int64_t most = WorkEnd(Effort, 1.0);
+        const std::int64_t most = WorkEnd(Effort, kTufWorkSplit, 1.0);
         std::fill(mForced.begin(), mForced.end(), std::uint8_t{0});  // not once they are split
         for (const int points : kTufSplits)
             for (bool any = true; any && mWork < most;) {
