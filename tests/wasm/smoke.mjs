@@ -6335,6 +6335,32 @@ step('tessellate: curved tetra10 + quad9, pass-through line', () => {
     assert.throws(() => m.tessellate(curvedMesh, 1.5), /levels/);
 });
 
+step('curved, swept and hex-dominant meshes (roadmap 16)', () => {
+    const rect = m.rectangle([3, 2]);
+    const s = m.sweepPath(rect, [[0, 0, 0], [0, 0, 1], [0, 0, 2]]);
+    assert.equal(s.numHexahedra, 12);
+    assert.equal(s.length, 2);
+    assert.throws(() => m.sweepPath(rect, [[0, 0, 0]]), /sweep_path/);
+    assert.throws(() => m.sweepPath(rect, [[0, 0, 0], [0, 0, 1]], { bogus: 1 }), /bogus/);
+    const top = { ...rect, points: Float64Array.from(rect.points, (x, i) => (i % 3 === 2 ? 1 : x)) };
+    const l = m.loft([rect, top], { subdivisionsPerSpan: 2 });
+    assert.equal(l.numLayers, 2);
+    assert.throws(() => m.loft([rect, top], { interpolation: 'cubic' }), /interpolation/);
+    const q = m.cleanQuads(rect);
+    assert.equal(q.numDoublets, 0);
+    assert.equal(q.minQualityAfter, 1);
+    assert.throws(() => m.sweepHex(rect), /source/);
+    const box = m.box([3, 3, 3]);
+    const p = m.pillowHex(box);
+    assert.equal(p.numPillows, 54);
+    assert.equal(p.numMultiFaceAfter, 0);
+    const tets = m.box([2, 2, 2], null, null, 'tetra', 2);
+    assert.equal(m.checkCurvedJacobian(tets).numValid, 48);
+    const u = m.untangleCurved(tets, { frozen: [0, 1] });
+    assert.equal(u.numInvalidAfter, 0);
+    assert.throws(() => m.untangleCurved(tets, { target: 1 }), /target/);
+});
+
 step('extrude, revolve and mirror (roadmap 3.1.2, 3.1.3, 3.2.5)', () => {
     const rect = m.rectangle([3, 2]);
     const e = m.extrude(rect, { numLayers: 4 });

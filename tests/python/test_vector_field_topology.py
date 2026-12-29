@@ -122,7 +122,7 @@ def test_refusals():
 
 def test_command_and_pipeline(tmp_path, capsys):
     src, dst = str(tmp_path / "a.vtu"), str(tmp_path / "b.vtu")
-    mp.write(src, _gyre(9))
+    mp.write(src, _gyre(9), compression=None)
     args = ["vector-field-topology", src, dst, "--array", "U", "--no-separatrices"]
     assert not mp._cli.main([*args, "--json"])
     report = json.loads(capsys.readouterr().out)

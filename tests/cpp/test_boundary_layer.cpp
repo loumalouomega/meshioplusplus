@@ -38,11 +38,16 @@
 // Project includes
 #include "brep_solids.hpp"
 #include "../../src/cpp/benchmark/mesh_digest.hpp"
+#include "../../src/cpp/src/detail/bernstein_jacobian.hpp"
 #include "../../src/cpp/src/detail/layer_sweep.hpp"
+#include "meshioplusplus/cell_type.hpp"
+#include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/operations/boundary_layer.hpp"
 #include "meshioplusplus/operations/mesh_cad.hpp"
+#include "meshioplusplus/operations/check_conformity.hpp"
+#include "meshioplusplus/operations/untangle_curved.hpp"
 #include "meshioplusplus/operations/quality.hpp"
 
 namespace {
@@ -450,4 +455,108 @@ TEST(BoundaryLayer, SmoothedNormalsTurnLessFromPointToPoint) {
     EXPECT_EQ(digest(mio::boundary_layer(s, o).mMesh), digest(plain.mMesh));
     o.mNormalSmoothIterations = -1;
     EXPECT_THROW((void)mio::boundary_layer(s, o), std::invalid_argument);
+}
+
+namespace {
+
+mio::Mesh curved_skin(const mio::BrepInfo& rB, double H, mio::MeshCadQuads Q) {
+    mio::MeshCadSurfaceOptions o;
+    o.mTargetSize = H;
+    mio::MeshCadSurfaceExtras ex;
+    ex.mQuads = Q;
+    o.mOrder = 2;
+    return mio::mesh_cad_surface(rB, o, mio::MeshCadSizeSources{}, ex).mMesh;
+}
+
+/// The volume of a mesh's curved solids: the mean of each one's Jacobian
+/// coefficients over its reference cell.
+double curved_volume(const mio::Mesh& rM) {
+    double v = 0.0;
+    const double* x = rM.Points().As<double>();
+    for (std::size_t b = 0; b < rM.NumCellBlocks(); ++b) {
+        const auto cells = rM.Cells(b);
+        const std::size_t n = cells.NodesPerCell();
+        const auto* e = mdt::bernstein_element(mio::cell_type_from_name(cells.Type()), n);
+        if (e == nullptr || e->mDim != 3)
+            continue;
+        const double ref = e->mNumCorners == 4 ? 1.0 / 6.0 : (e->mNumCorners == 6 ? 0.5 : 1.0);
+        std::vector<double> coeff(e->mNumCoefficients);
+        std::vector<mdt::Vec3> p(n);
+        mdt::BernsteinScratch scratch;
+        for (std::size_t c = 0; c < cells.NumCells(); ++c) {
+            for (std::size_t i = 0; i < n; ++i) {
+                const auto id = mio::detail::read_int(cells.Conn(), n * c + i);
+                p[i] = {x[3 * id], x[3 * id + 1], x[3 * id + 2]};
+            }
+            mdt::bernstein_coefficients(*e, p.data(), {0, 0, 1}, coeff.data(), scratch);
+            double sum = 0.0;
+            for (const double k : coeff)
+                sum += k;
+            v += ref * sum / static_cast<double>(coeff.size());
+        }
+    }
+    return v;
+}
+
+}  // namespace
+
+// From a quadratic sphere (16.1.3), wedge15 and hexahedron27: every cell
+// proved valid, the wall the surface's own nodes, neighbours sharing theirs,
+// and the shell's volume to the stretch the corners' flat faces give.
+TEST(BoundaryLayer, QuadraticSkinsGrowQuadraticCells) {
+    const auto sphere = brep_solids::sphere();
+    const double r = 1.0;
+    for (const auto quads : {mio::MeshCadQuads::None, mio::MeshCadQuads::All}) {
+        const mio::Mesh s = curved_skin(sphere, 0.5, quads);
+        const auto o = layers(0.03, 3);
+        const auto got = mio::boundary_layer(s, o);
+        const bool tri = quads == mio::MeshCadQuads::None;
+        EXPECT_EQ(std::string(got.mMesh.Cells(0).Type()), tri ? "wedge15" : "hexahedron27");
+        EXPECT_GT(got.mMinScaledJacobian, 0.0);
+        EXPECT_TRUE(got.mCapClosed);
+        EXPECT_TRUE(got.mWarnings.empty());
+        const auto check = mio::check_curved_jacobian(got.mMesh);
+        EXPECT_EQ(check.mNumValid, check.mNumChecked);
+        EXPECT_EQ(check.mNumSkipped, 0);
+        const double* a = s.Points().As<double>();
+        const double* b = got.mMesh.Points().As<double>();
+        EXPECT_TRUE(std::equal(a, a + 3 * s.NumPoints(), b));
+        const double t = 0.03 * (1 + 1.2 + 1.44);
+        const double want = 4.0 / 3.0 * kPi * (std::pow(r + t, 3) - std::pow(r, 3));
+        EXPECT_NEAR(curved_volume(got.mMesh), want, 0.03 * want);
+        const auto conform = mio::check_conformity(got.mMesh);
+        EXPECT_EQ(conform.mNumNonManifoldFacets, 0);
+    }
+}
+
+// quad8 gives hexahedron20; a wall bent more than its thin layers follow in a
+// straight line is mended by moving the nodes off it.
+TEST(BoundaryLayer, AQuad8PatchGrowsHexahedron20) {
+    mio::Mesh s;
+    const double bump = 0.15;
+    const std::vector<double> x = {0,   0, 0,    1, 0,   0,    1,   1, 0,    0, 1,   0,
+                                   0.5, 0, bump, 1, 0.5, bump, 0.5, 1, bump, 0, 0.5, bump};
+    mio::NDArray pts = mio::NDArray::Uninit(mio::DType::Float64, {8, 3});
+    std::copy(x.begin(), x.end(), pts.As<double>());
+    mio::NDArray conn = mio::NDArray::Uninit(mio::DType::Int64, {1, 8});
+    for (std::int64_t i = 0; i < 8; ++i)
+        conn.As<std::int64_t>()[i] = i;
+    s.AssignPoints(std::move(pts));
+    s.AddCellBlock("quad8", std::move(conn));
+    const auto r = mio::boundary_layer(s, layers(0.1, 2));
+    ASSERT_EQ(std::string(r.mMesh.Cells(0).Type()), "hexahedron20");
+    EXPECT_EQ(r.mNumHexahedra, 2);
+    EXPECT_GT(r.mMinScaledJacobian, 0.0);
+    // Two layers over eight nodes, and four middles between the levels each.
+    EXPECT_EQ(r.mMesh.NumPoints(), 8U + 2U * 8U + 2U * 4U);
+    EXPECT_FALSE(r.mMesh.HasPointData("boundary_layer:origin"));
+    mio::Mesh mixed;
+    mixed.AssignPoints(mio::detail::data_owned_copy(s.Points()));
+    mixed.AddCellBlock("quad8", mio::detail::data_owned_copy(s.Cells(0).Conn()));
+    mio::NDArray tri = mio::NDArray::Uninit(mio::DType::Int64, {1, 3});
+    tri.As<std::int64_t>()[0] = 0;
+    tri.As<std::int64_t>()[1] = 1;
+    tri.As<std::int64_t>()[2] = 2;
+    mixed.AddCellBlock("triangle", std::move(tri));
+    EXPECT_THROW((void)mio::boundary_layer(mixed, layers(0.1, 2)), std::invalid_argument);
 }

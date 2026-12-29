@@ -104,6 +104,7 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled
 | [`104_meshing_strategies.ipynb`](104_meshing_strategies.ipynb) | Mesh a ball, a bracket, two nested regions and a scan with every volume mesher that is installed, and compare the number of cells, the worst cell, the distance to the skin and the time. |
 | [`105_block_writer.ipynb`](105_block_writer.ipynb) | Stream 1.6 million tetrahedra and their fields into a VTKHDF file a layer at a time (`BlockWriter`), draw a cut through it, check the bytes against the whole-mesh writer's and compare the memory the two need. |
 | [`106_math_on_meshes.ipynb`](106_math_on_meshes.ipynb) | Map the vortices, wall shear and stagnation points of a flow, split a transient into its modes, compare two error estimates with the true error, draw the cells a front asks for, carry a field between cylinders that do not match and separate the parts of a field on a torus. |
+| [`107_curved_swept_meshes.ipynb`](107_curved_swept_meshes.ipynb) | Unreleased: sweep a pipe along a trefoil, loft a duct through four sections, fill a twisted channel with hexahedra from its skin, merge doublets, put a sheet of hexahedra under a stepped wall and untangle curved cells until they are proved valid. |
 
 See [`../cpp/`](../cpp/) for the same tour written directly against the **C++ core** (no Python), running on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) Jupyter kernel.
 

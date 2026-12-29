@@ -181,6 +181,11 @@
 #include "meshioplusplus/operations/modal_decomposition.hpp"
 #include "meshioplusplus/operations/mortar_interface.hpp"
 #include "meshioplusplus/operations/vector_field_topology.hpp"
+#include "meshioplusplus/operations/clean_quads.hpp"
+#include "meshioplusplus/operations/pillow_hex.hpp"
+#include "meshioplusplus/operations/sweep_hex.hpp"
+#include "meshioplusplus/operations/sweep_path.hpp"
+#include "meshioplusplus/operations/untangle_curved.hpp"
 #include "meshioplusplus/operations/vortex_criteria.hpp"
 #include "meshioplusplus/operations/morph.hpp"
 #include "meshioplusplus/operations/untangle.hpp"
@@ -11654,6 +11659,334 @@ val sweep_result_js(meshioplusplus::SweepResult& rR, bool Revolve) {
     return out;
 }
 
+/// Prove that curved cells are valid everywhere. See doc/untangle_curved.md.
+val check_curved_jacobian_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        const Mesh mesh = val_to_mesh(rMeshObj);
+        meshioplusplus::CheckCurvedJacobianOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(rOptions, "the checkCurvedJacobian options",
+                                {"attach", "tighten", "maxParts"});
+            if (rOptions.hasOwnProperty("attach"))
+                o.mAttach = rOptions["attach"].as<bool>();
+            if (rOptions.hasOwnProperty("tighten"))
+                o.mTighten = rOptions["tighten"].as<bool>();
+            if (rOptions.hasOwnProperty("maxParts"))
+                o.mMaxParts = static_cast<std::int64_t>(rOptions["maxParts"].as<double>());
+        }
+        const meshioplusplus::CheckCurvedJacobianResult r =
+            meshioplusplus::check_curved_jacobian(mesh, o);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("numChecked", static_cast<double>(r.mNumChecked));
+        out.set("numValid", static_cast<double>(r.mNumValid));
+        out.set("numInvalid", static_cast<double>(r.mNumInvalid));
+        out.set("numUndecided", static_cast<double>(r.mNumUndecided));
+        out.set("numSkipped", static_cast<double>(r.mNumSkipped));
+        out.set("worstCell", static_cast<double>(r.mWorstCell));
+        out.set("minBound", r.mMinBound);
+        out.set("minSampled", r.mMinSampled);
+        out.set("minScaled", r.mMinScaled);
+        val warnings = val::array();
+        for (const std::string& w : r.mWarnings)
+            warnings.call<void>("push", w);
+        out.set("warnings", warnings);
+        return out;
+    });
+}
+
+/// Untangle curved cells until they are proved valid. See doc/untangle_curved.md.
+val untangle_curved_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        const Mesh mesh = val_to_mesh(rMeshObj);
+        meshioplusplus::UntangleCurvedOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(
+                rOptions, "the untangleCurved options",
+                {"fixBoundary", "frozen", "moveCorners", "target", "maxIterations", "rings"});
+            if (rOptions.hasOwnProperty("fixBoundary"))
+                o.mFixBoundary = rOptions["fixBoundary"].as<bool>();
+            if (rOptions.hasOwnProperty("frozen"))
+                o.mFrozen =
+                    frozen_mask_from_val(rOptions["frozen"], mesh.NumPoints(), "untangleCurved");
+            if (rOptions.hasOwnProperty("moveCorners"))
+                o.mMoveCorners = rOptions["moveCorners"].as<bool>();
+            if (rOptions.hasOwnProperty("target"))
+                o.mTarget = rOptions["target"].as<double>();
+            if (rOptions.hasOwnProperty("maxIterations"))
+                o.mMaxIterations =
+                    static_cast<std::int64_t>(rOptions["maxIterations"].as<double>());
+            if (rOptions.hasOwnProperty("rings"))
+                o.mRings = static_cast<std::int64_t>(rOptions["rings"].as<double>());
+        }
+        const meshioplusplus::UntangleCurvedResult r = meshioplusplus::untangle_curved(mesh, o);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("numChecked", static_cast<double>(r.mNumChecked));
+        out.set("numSkipped", static_cast<double>(r.mNumSkipped));
+        out.set("numInvalidBefore", static_cast<double>(r.mNumInvalidBefore));
+        out.set("numInvalidAfter", static_cast<double>(r.mNumInvalidAfter));
+        out.set("numMoved", static_cast<double>(r.mNumMoved));
+        out.set("iterations", static_cast<double>(r.mIterations));
+        out.set("minScaledBefore", r.mMinScaledBefore);
+        out.set("minScaledAfter", r.mMinScaledAfter);
+        out.set("maxDisplacement", r.mMaxDisplacement);
+        val warnings = val::array();
+        for (const std::string& w : r.mWarnings)
+            warnings.call<void>("push", w);
+        out.set("warnings", warnings);
+        return out;
+    });
+}
+
+/// Sweep a surface or a curve along a curved rail. See doc/sweep_path.md.
+val sweep_path_js(const val& rMeshObj, const val& rRail, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        const Mesh mesh = val_to_mesh(rMeshObj);
+        meshioplusplus::SweepPathOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(
+                rOptions, "the sweepPath options",
+                {"smoothRail", "subdivisions", "scaleStart", "scaleEnd", "twist", "closed",
+                 "capEnds", "up", "inPlace", "allowFolded", "recordLayers", "maxCells"});
+            if (rOptions.hasOwnProperty("smoothRail"))
+                o.mSmoothRailBspline = rOptions["smoothRail"].as<bool>();
+            if (rOptions.hasOwnProperty("subdivisions"))
+                o.mSubdivisions = rOptions["subdivisions"].as<int>();
+            if (rOptions.hasOwnProperty("scaleStart"))
+                o.mScaleStart = rOptions["scaleStart"].as<double>();
+            if (rOptions.hasOwnProperty("scaleEnd"))
+                o.mScaleEnd = rOptions["scaleEnd"].as<double>();
+            if (rOptions.hasOwnProperty("twist"))
+                o.mTwistDeg = rOptions["twist"].as<double>();
+            if (rOptions.hasOwnProperty("closed"))
+                o.mClosed = rOptions["closed"].as<bool>();
+            if (rOptions.hasOwnProperty("capEnds"))
+                o.mCapEnds = rOptions["capEnds"].as<bool>();
+            if (rOptions.hasOwnProperty("up"))
+                o.mUp = js_vec3(rOptions["up"], "sweepPath: up");
+            if (rOptions.hasOwnProperty("inPlace"))
+                o.mInPlace = rOptions["inPlace"].as<bool>();
+            if (rOptions.hasOwnProperty("allowFolded"))
+                o.mAllowFolded = rOptions["allowFolded"].as<bool>();
+            if (rOptions.hasOwnProperty("recordLayers"))
+                o.mRecordLayers = rOptions["recordLayers"].as<bool>();
+            if (rOptions.hasOwnProperty("maxCells"))
+                o.mMaxCells = static_cast<std::int64_t>(rOptions["maxCells"].as<double>());
+        }
+        // An array of points, or a mesh.
+        const bool points = rRail["length"].isNumber();
+        if (points)
+            for (std::size_t i = 0; i < js_size(rRail["length"]); ++i)
+                o.mRailPoints.push_back(js_vec3(rRail[js_num(i)], "sweepPath: rail"));
+        const meshioplusplus::SweepPathResult r =
+            points ? meshioplusplus::sweep_path(mesh, o)
+                   : meshioplusplus::sweep_path(mesh, val_to_mesh(rRail), o);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mSweep.mMesh));
+        out.set("numLayers", static_cast<double>(r.mNumLayers));
+        out.set("numCells", static_cast<double>(r.mSweep.mNumCells));
+        out.set("numHexahedra", static_cast<double>(r.mSweep.mNumHexahedra));
+        out.set("numWedges", static_cast<double>(r.mSweep.mNumWedges));
+        out.set("numQuads", static_cast<double>(r.mSweep.mNumQuads));
+        out.set("numCapTriangles", static_cast<double>(r.mNumCapTriangles));
+        out.set("numFlipped", static_cast<double>(r.mSweep.mNumFlipped));
+        out.set("numFolded", static_cast<double>(r.mNumFolded));
+        out.set("length", r.mLength);
+        out.set("holonomy", r.mHolonomyDeg);
+        out.set("minScaledJacobian", r.mSweep.mMinScaledJacobian);
+        val warnings = val::array();
+        for (const std::string& w : r.mSweep.mWarnings)
+            warnings.call<void>("push", w);
+        out.set("warnings", warnings);
+        return out;
+    });
+}
+
+/// Join matching sections into a volume. See doc/sweep_path.md.
+val loft_js(const val& rSections, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::LoftOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(rOptions, "the loft options",
+                                {"subdivisionsPerSpan", "interpolation", "closed", "capEnds",
+                                 "allowFolded", "recordLayers", "maxCells"});
+            if (rOptions.hasOwnProperty("subdivisionsPerSpan"))
+                o.mSubdivisionsPerSpan = rOptions["subdivisionsPerSpan"].as<int>();
+            if (rOptions.hasOwnProperty("interpolation"))
+                o.mInterpolation = meshioplusplus::loft_interpolation_from_name(
+                    rOptions["interpolation"].as<std::string>());
+            if (rOptions.hasOwnProperty("closed"))
+                o.mClosed = rOptions["closed"].as<bool>();
+            if (rOptions.hasOwnProperty("capEnds"))
+                o.mCapEnds = rOptions["capEnds"].as<bool>();
+            if (rOptions.hasOwnProperty("allowFolded"))
+                o.mAllowFolded = rOptions["allowFolded"].as<bool>();
+            if (rOptions.hasOwnProperty("recordLayers"))
+                o.mRecordLayers = rOptions["recordLayers"].as<bool>();
+            if (rOptions.hasOwnProperty("maxCells"))
+                o.mMaxCells = static_cast<std::int64_t>(rOptions["maxCells"].as<double>());
+        }
+        const std::size_t n = js_size(rSections["length"]);
+        std::vector<Mesh> meshes;
+        for (std::size_t i = 0; i < n; ++i)
+            meshes.push_back(val_to_mesh(rSections[js_num(i)]));
+        std::vector<const Mesh*> sections;
+        for (const Mesh& r_mesh : meshes)
+            sections.push_back(&r_mesh);
+        const meshioplusplus::SweepPathResult r = meshioplusplus::loft(sections, o);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mSweep.mMesh));
+        out.set("numLayers", static_cast<double>(r.mNumLayers));
+        out.set("numCells", static_cast<double>(r.mSweep.mNumCells));
+        out.set("numHexahedra", static_cast<double>(r.mSweep.mNumHexahedra));
+        out.set("numWedges", static_cast<double>(r.mSweep.mNumWedges));
+        out.set("numQuads", static_cast<double>(r.mSweep.mNumQuads));
+        out.set("numCapTriangles", static_cast<double>(r.mNumCapTriangles));
+        out.set("numFlipped", static_cast<double>(r.mSweep.mNumFlipped));
+        out.set("numFolded", static_cast<double>(r.mNumFolded));
+        out.set("length", r.mLength);
+        out.set("minScaledJacobian", r.mSweep.mMinScaledJacobian);
+        val warnings = val::array();
+        for (const std::string& w : r.mSweep.mWarnings)
+            warnings.call<void>("push", w);
+        out.set("warnings", warnings);
+        return out;
+    });
+}
+
+/// Fill a sweepable solid with hexahedra and wedges. See doc/sweep_hex.md.
+val sweep_hex_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        const Mesh mesh = val_to_mesh(rMeshObj);
+        meshioplusplus::SweepHexOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(
+                rOptions, "the sweepHex options",
+                {"source", "target", "wall", "copyTarget", "untangle", "recordLayers", "maxCells"});
+            if (rOptions.hasOwnProperty("source"))
+                o.mSourceRegion = rOptions["source"].as<std::string>();
+            if (rOptions.hasOwnProperty("target"))
+                o.mTargetRegion = rOptions["target"].as<std::string>();
+            if (rOptions.hasOwnProperty("wall"))
+                o.mWallRegion = rOptions["wall"].as<std::string>();
+            if (rOptions.hasOwnProperty("copyTarget"))
+                o.mCopyTarget = rOptions["copyTarget"].as<bool>();
+            if (rOptions.hasOwnProperty("untangle"))
+                o.mUntangle = rOptions["untangle"].as<bool>();
+            if (rOptions.hasOwnProperty("recordLayers"))
+                o.mRecordLayers = rOptions["recordLayers"].as<bool>();
+            if (rOptions.hasOwnProperty("maxCells"))
+                o.mMaxCells = static_cast<std::int64_t>(rOptions["maxCells"].as<double>());
+        }
+        const meshioplusplus::SweepHexResult r = meshioplusplus::sweep_hex(mesh, o);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("numLayers", static_cast<double>(r.mNumLayers));
+        out.set("numLoops", static_cast<double>(r.mNumLoops));
+        out.set("numHexahedra", static_cast<double>(r.mNumHexahedra));
+        out.set("numWedges", static_cast<double>(r.mNumWedges));
+        out.set("numNewPoints", static_cast<double>(r.mNumNewPoints));
+        out.set("numInvertedPlaced", static_cast<double>(r.mNumInvertedPlaced));
+        out.set("numInverted", static_cast<double>(r.mNumInverted));
+        out.set("minScaledJacobian", r.mMinScaledJacobian);
+        out.set("targetCopied", r.mTargetCopied);
+        val warnings = val::array();
+        for (const std::string& w : r.mWarnings)
+            warnings.call<void>("push", w);
+        out.set("warnings", warnings);
+        return out;
+    });
+}
+
+/// Mend the connectivity of a quad surface. See doc/clean_quads.md.
+val clean_quads_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        const Mesh mesh = val_to_mesh(rMeshObj);
+        meshioplusplus::CleanQuadsOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(rOptions, "the cleanQuads options",
+                                {"doublets", "flatCorners", "valence", "featureAngle",
+                                 "flatCornerAngle", "minQuality", "maxIterations"});
+            if (rOptions.hasOwnProperty("doublets"))
+                o.mDoublets = rOptions["doublets"].as<bool>();
+            if (rOptions.hasOwnProperty("flatCorners"))
+                o.mFlatCorners = rOptions["flatCorners"].as<bool>();
+            if (rOptions.hasOwnProperty("valence"))
+                o.mValence = rOptions["valence"].as<bool>();
+            if (rOptions.hasOwnProperty("featureAngle"))
+                o.mFeatureAngleDeg = rOptions["featureAngle"].as<double>();
+            if (rOptions.hasOwnProperty("flatCornerAngle"))
+                o.mFlatCornerDeg = rOptions["flatCornerAngle"].as<double>();
+            if (rOptions.hasOwnProperty("minQuality"))
+                o.mMinQuality = rOptions["minQuality"].as<double>();
+            if (rOptions.hasOwnProperty("maxIterations"))
+                o.mMaxIterations = rOptions["maxIterations"].as<int>();
+        }
+        const meshioplusplus::CleanQuadsResult r = meshioplusplus::clean_quads(mesh, o);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("numDoublets", static_cast<double>(r.mNumDoublets));
+        out.set("numFlatCorners", static_cast<double>(r.mNumFlatCorners));
+        out.set("numCollapsed", static_cast<double>(r.mNumCollapsed));
+        out.set("numOpened", static_cast<double>(r.mNumOpened));
+        out.set("numSwapped", static_cast<double>(r.mNumSwapped));
+        out.set("numDoubletsLeft", static_cast<double>(r.mNumDoubletsLeft));
+        out.set("numIrregularBefore", static_cast<double>(r.mNumIrregularBefore));
+        out.set("numIrregularAfter", static_cast<double>(r.mNumIrregularAfter));
+        out.set("defectBefore", static_cast<double>(r.mDefectBefore));
+        out.set("defectAfter", static_cast<double>(r.mDefectAfter));
+        out.set("iterations", static_cast<double>(r.mIterations));
+        out.set("minQualityBefore", r.mMinQualityBefore);
+        out.set("minQualityAfter", r.mMinQualityAfter);
+        val warnings = val::array();
+        for (const std::string& w : r.mWarnings)
+            warnings.call<void>("push", w);
+        out.set("warnings", warnings);
+        return out;
+    });
+}
+
+/// Insert a sheet of hexahedra under a skin. See doc/pillow_hex.md.
+val pillow_hex_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        const Mesh mesh = val_to_mesh(rMeshObj);
+        meshioplusplus::PillowHexOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(
+                rOptions, "the pillowHex options",
+                {"region", "thickness", "iterations", "rings", "holdInterfaces", "recordLayer"});
+            if (rOptions.hasOwnProperty("region"))
+                o.mRegion = rOptions["region"].as<std::string>();
+            if (rOptions.hasOwnProperty("thickness"))
+                o.mThickness = rOptions["thickness"].as<double>();
+            if (rOptions.hasOwnProperty("iterations"))
+                o.mIterations = rOptions["iterations"].as<int>();
+            if (rOptions.hasOwnProperty("rings"))
+                o.mRings = rOptions["rings"].as<int>();
+            if (rOptions.hasOwnProperty("holdInterfaces"))
+                o.mHoldInterfaces = rOptions["holdInterfaces"].as<bool>();
+            if (rOptions.hasOwnProperty("recordLayer"))
+                o.mRecordLayer = rOptions["recordLayer"].as<bool>();
+        }
+        const meshioplusplus::PillowHexResult r = meshioplusplus::pillow_hex(mesh, o);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("numPillows", static_cast<double>(r.mNumPillows));
+        out.set("numNewPoints", static_cast<double>(r.mNumNewPoints));
+        out.set("numAdded", static_cast<double>(r.mNumAdded));
+        out.set("numMultiFaceBefore", static_cast<double>(r.mNumMultiFaceBefore));
+        out.set("numMultiFaceAfter", static_cast<double>(r.mNumMultiFaceAfter));
+        out.set("minScaledJacobianBefore", r.mMinScaledJacobianBefore);
+        out.set("minScaledJacobianAfter", r.mMinScaledJacobianAfter);
+        val warnings = val::array();
+        for (const std::string& w : r.mWarnings)
+            warnings.call<void>("push", w);
+        out.set("warnings", warnings);
+        return out;
+    });
+}
+
 // extrude (roadmap 3.1.2): a surface swept into a volume (a curve into a
 // surface) along a vector; options {direction, numLayers, ratio, offsets,
 // recordLayers, maxCells}, all optional.
@@ -13498,6 +13831,13 @@ EMSCRIPTEN_BINDINGS(meshioplusplus_wasm) {
     emscripten::function("convertCoordinates", &convert_coordinates_js);
     emscripten::function("prepareMetric", &prepare_metric_js);
     emscripten::function("errorMetric", &error_metric_js);
+    emscripten::function("checkCurvedJacobian", &check_curved_jacobian_js);
+    emscripten::function("untangleCurved", &untangle_curved_js);
+    emscripten::function("sweepPath", &sweep_path_js);
+    emscripten::function("loft", &loft_js);
+    emscripten::function("sweepHex", &sweep_hex_js);
+    emscripten::function("cleanQuads", &clean_quads_js);
+    emscripten::function("pillowHex", &pillow_hex_js);
     emscripten::function("vortexCriteria", &vortex_criteria_js);
     emscripten::function("vectorFieldTopology", &vector_field_topology_js);
     emscripten::function("helmholtzHodge", &helmholtz_hodge_js);

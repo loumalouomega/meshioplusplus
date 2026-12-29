@@ -2761,6 +2761,61 @@ contains
         g = mio_box(cell_type='blob', stat=ierr)
         call check(ierr /= 0, 'an unknown cell type is an error')
 
+        ! Roadmap 16: rails, sections, sheets and curved cells.
+        block
+            type(mio_mesh) :: rect, top, boxm, out
+            type(mio_sweep_path_report) :: srep
+            type(mio_loft_report) :: lrep
+            type(mio_clean_quads_report) :: qrep
+            type(mio_pillow_hex_report) :: prep
+            type(mio_check_curved_jacobian_report) :: crep
+            type(mio_untangle_curved_report) :: urep
+            logical, allocatable :: keep(:)
+            character(:), allocatable :: msg
+            rect = mio_rectangle(dims=[3, 2], stat=ierr)
+            out = rect%sweep_path(rail_points=reshape([0.0_real64, 0.0_real64, 0.0_real64, &
+                                                       0.0_real64, 0.0_real64, 2.0_real64], &
+                                                      [3, 2]), &
+                                  subdivisions=1, report=srep, stat=ierr, errmsg=msg)
+            call check(ierr == 0 .and. srep%num_hexahedra == 12_int64 .and. &
+                       srep%length == 2.0_real64, 'sweep_path follows a rail')
+            if (ierr == 0) call out%free()
+            out = rect%sweep_path(stat=ierr, errmsg=msg)
+            call check(ierr /= 0, 'sweep_path needs a rail')
+            top = mio_rectangle(dims=[3, 2], origin=[0.0_real64, 0.0_real64, 1.0_real64], &
+                                stat=ierr)
+            out = mio_loft([rect, top], subdivisions_per_span=2, report=lrep, stat=ierr)
+            call check(ierr == 0 .and. lrep%num_layers == 2_int64, 'loft joins two sections')
+            if (ierr == 0) call out%free()
+            out = mio_loft([rect, top], interpolation='cubic', stat=ierr, errmsg=msg)
+            call check(ierr /= 0 .and. index(msg, 'interpolation') > 0, 'loft checks its curve')
+            call top%free()
+            out = rect%clean_quads(report=qrep, stat=ierr)
+            call check(ierr == 0 .and. qrep%num_doublets == 0_int64 .and. &
+                       qrep%min_quality_after == 1.0_real64, 'clean_quads leaves a grid')
+            if (ierr == 0) call out%free()
+            out = rect%sweep_hex(stat=ierr, errmsg=msg)
+            call check(ierr /= 0 .and. index(msg, 'source') > 0, 'sweep_hex needs its caps')
+            call rect%free()
+            boxm = mio_box(dims=[3, 3, 3], stat=ierr)
+            out = boxm%pillow_hex(report=prep, stat=ierr)
+            call check(ierr == 0 .and. prep%num_pillows == 54_int64 .and. &
+                       prep%num_multi_face_after == 0_int64, 'pillow_hex adds a sheet')
+            if (ierr == 0) call out%free()
+            call boxm%free()
+            boxm = mio_box(dims=[2, 2, 2], cell_type='tetra', order=2, stat=ierr)
+            out = boxm%check_curved_jacobian(report=crep, stat=ierr)
+            call check(ierr == 0 .and. crep%num_valid == 48_int64, 'straight cells are valid')
+            if (ierr == 0) call out%free()
+            allocate (keep(boxm%num_points()))
+            keep = .true.
+            out = boxm%untangle_curved(frozen=keep, report=urep, stat=ierr)
+            call check(ierr == 0 .and. urep%num_invalid_after == 0_int64 .and. &
+                       urep%num_moved == 0_int64, 'untangle_curved leaves valid cells')
+            if (ierr == 0) call out%free()
+            call boxm%free()
+        end block
+
         ! Roadmap 3.1.2, 3.1.3, 3.2.5: sweeps of a rectangle, a reflected box.
         block
             type(mio_mesh) :: rect, swept, boxm

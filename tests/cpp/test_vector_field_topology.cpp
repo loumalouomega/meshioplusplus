@@ -27,6 +27,7 @@
 #include <gtest/gtest.h>
 
 // Project includes
+#include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/operations/primitives.hpp"
 #include "meshioplusplus/operations/vector_field_topology.hpp"
 #include "math_mesh_fixtures.hpp"
@@ -50,8 +51,13 @@ VectorFieldTopologyResult run(const Mesh& rMesh, bool Trace = true) {
     return vector_field_topology(rMesh, o);
 }
 
-const std::int32_t* types(const VectorFieldTopologyResult& rResult) {
-    return rResult.mMesh.PointData(kVectorFieldTypeName).As<std::int32_t>();
+/// The point types, at whatever width the mesh backend stores them.
+std::vector<std::int32_t> types(const VectorFieldTopologyResult& rResult) {
+    const NDArray& data = rResult.mMesh.PointData(kVectorFieldTypeName);
+    std::vector<std::int32_t> out(data.Size());
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = static_cast<std::int32_t>(detail::read_int(data, i));
+    return out;
 }
 
 }  // namespace

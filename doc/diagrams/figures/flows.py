@@ -1150,16 +1150,6 @@ def roadmap_map():
             [(0, 1), (3, 4)],
         ),
         (
-            "§16 curved · hex · swept",
-            [
-                ("3-D curved untangle (design first)", "L"),
-                ("3-D rail sweep · multi-loft", "M"),
-                ("sweep_hex (design first)", "L"),
-                ("quad cleanup · hex pillow", "M"),
-            ],
-            [(2, 3)],
-        ),
-        (
             "§17 intrinsic · recon · deform",
             [
                 ("Screened Poisson · BPA", "L"),

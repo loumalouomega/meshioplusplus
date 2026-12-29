@@ -68,6 +68,31 @@
 
 namespace meshioplusplus::detail::mcad_detail {
 
+/// The elements marked in @p rStraight, appended to @p rFolds.
+void mcad_note_folds(const std::vector<char>& rStraight, const double* pX,
+                     const std::vector<std::size_t>& rFace,
+                     const std::function<std::vector<std::int64_t>(std::size_t)>& rCorners,
+                     std::vector<McadFold>& rFolds) {
+    for (std::size_t e = 0; e < rStraight.size(); ++e) {
+        if (!rStraight[e])
+            continue;
+        const std::vector<std::int64_t> corners = rCorners(e);
+        const auto at = [&](std::size_t I) {
+            const double* p = pX + 3 * corners[I % corners.size()];
+            return Vec3{p[0], p[1], p[2]};
+        };
+        McadFold fold;
+        fold.mFace = rFace[e];
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            fold.mX = detail::vec3_add(
+                fold.mX, detail::vec3_scale(at(i), 1.0 / static_cast<double>(corners.size())));
+            fold.mSize =
+                std::max(fold.mSize, detail::vec3_norm(detail::vec3_sub(at(i + 1), at(i))));
+        }
+        rFolds.push_back(fold);
+    }
+}
+
 MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
     const MeshCadSurfaceOptions& options = rIn.rOptions;
     const MeshCadSurfaceExtras& extras = rIn.rExtras;
@@ -407,10 +432,12 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
         // elements than straightening alone would; it never straightens
         // more.
         std::vector<double> plain;
+        std::vector<char> straight, plain_straight;
         std::int64_t plain_count = 0, plain_still = 0;
         if (extras.mUntangle) {
             plain.assign(px, px + 3 * np);
-            plain_count = mcad_straighten(order, curved, curved_normal, plain.data(), plain_still);
+            plain_count = mcad_straighten(order, curved, curved_normal, plain.data(), plain_still,
+                                          &plain_straight);
         }
         if (extras.mUntangle && plain_count > 0) {
             std::vector<std::vector<std::size_t>> elems_of(nf);
@@ -451,17 +478,26 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                                 np_linear, piece_edge, piece_frac);
         }
         std::int64_t still = 0;
-        result.mNumCurvedStraightened = mcad_straighten(order, curved, curved_normal, px, still);
+        result.mNumCurvedStraightened =
+            mcad_straighten(order, curved, curved_normal, px, still, &straight);
         if (extras.mUntangle) {
             if (result.mNumCurvedStraightened >= plain_count) {
                 std::copy(plain.begin(), plain.end(), px);
                 still = plain_still;
+                straight.swap(plain_straight);
                 result.mNumCurvedStraightened = plain_count;
                 untangled = 0;
             } else {
                 untangled = plain_count - result.mNumCurvedStraightened;
             }
         }
+        if (rIn.pFolds)
+            mcad_note_folds(
+                straight, px, curved_face,
+                [&](std::size_t E) {
+                    return std::vector<std::int64_t>(curved[E].begin(), curved[E].begin() + 3);
+                },
+                *rIn.pFolds);
         if (untangled > 0)
             log::debug("mesh_cad_surface: {} curved elements untangled", untangled);
         if (result.mNumCurvedStraightened > 0)
@@ -469,8 +505,7 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                  " curved elements had a Jacobian that is not positive everywhere and are kept "
                  "straight-sided");
         if (still > 0)
-            warn(std::to_string(still) +
-                 " elements stay invalid even straight-sided against their face's normal");
+            warn(std::to_string(still) + " elements stay invalid even straight-sided");
     }
     // Curved quads: each quad's nodes 4.. in quad9 / quad16 order, and each
     // sub-edge's nodes (a coarse edge's half, a spoke from a coarse edge's
@@ -928,7 +963,7 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                         x[k] = pos(quads[q][k]);
                     for (std::size_t k = 0; k < 12; ++k)
                         x[4 + k] = pos(quad_hi[q][k]);
-                    if (detail::curved_quad_check(3, x.data(), quad_normal[q]).mValid)
+                    if (detail::curved_element_valid(3, x.data(), quad_normal[q], true))
                         continue;
                     bool any = quad_param[q] != 0;
                     for (std::size_t k = 0; k < 4 && !any; ++k)
@@ -1024,10 +1059,12 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
             // inside it), in its parameters, the result kept only when it
             // straightens fewer elements.
             std::vector<double> plain;
+            std::vector<char> straight, plain_straight;
             std::int64_t plain_count = 0, plain_still = 0;
             if (extras.mUntangle) {
                 plain.assign(px, px + 3 * np);
-                plain_count = mcad_straighten_mixed(quad_order, els, plain.data(), plain_still);
+                plain_count = mcad_straighten_mixed(quad_order, els, plain.data(), plain_still,
+                                                    &plain_straight);
             }
             if (extras.mUntangle && plain_count > 0) {
                 // Each node inside a face: its parameters.
@@ -1090,17 +1127,28 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                     1);
             }
             std::int64_t still = 0;
-            result.mNumCurvedStraightened = mcad_straighten_mixed(quad_order, els, px, still);
+            result.mNumCurvedStraightened =
+                mcad_straighten_mixed(quad_order, els, px, still, &straight);
             if (extras.mUntangle) {
                 if (result.mNumCurvedStraightened >= plain_count) {
                     std::copy(plain.begin(), plain.end(), px);
                     still = plain_still;
+                    straight.swap(plain_straight);
                     result.mNumCurvedStraightened = plain_count;
                     untangled = 0;
                 } else {
                     untangled = plain_count - result.mNumCurvedStraightened;
                 }
             }
+            if (rIn.pFolds)
+                mcad_note_folds(
+                    straight, px, els_face,
+                    [&](std::size_t E) {
+                        const auto& r_n = els[E].mNodes;
+                        return std::vector<std::int64_t>(r_n.begin(),
+                                                         r_n.begin() + (els[E].mQuad ? 4 : 3));
+                    },
+                    *rIn.pFolds);
             if (untangled > 0)
                 log::debug("mesh_cad_surface: {} curved elements untangled", untangled);
             if (result.mNumCurvedStraightened > 0)
@@ -1108,8 +1156,7 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                      " curved elements had a Jacobian that is not positive everywhere and are "
                      "kept straight-sided");
             if (still > 0)
-                warn(std::to_string(still) +
-                     " elements stay invalid even straight-sided against their face's normal");
+                warn(std::to_string(still) + " elements stay invalid even straight-sided");
         }
         // The face regions: the triangles left, then the quads.
         for (auto& r_c : face_cells)

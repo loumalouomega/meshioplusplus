@@ -715,3 +715,21 @@ Options are an object with the camel-case names of the pages, and each returns t
 | `decOperators(mesh, { star, positive })` | `{ dim, edges, faces, d0, d1, d2, star0, ..., star3, numClamped, numDegenerate }` |
 
 The sequence functions take an array of meshes in memory, with `times` in the options. Matrices are `{ rows, cols, indptr, indices, values }`, 0-based.
+
+## Curved cells, sweeps and clean-up
+
+The operations of [curved cells](/untangle_curved), [sweeps along a rail and lofts](/sweep_path), [swept hexahedra](/sweep_hex), [quad clean-up](/clean_quads) and [pillowing](/pillow_hex); each page has the options, the report and the arrays written.
+
+Options are an object with the camel-case names of the pages, and each returns `{ mesh, ... }` with the report's fields and `warnings`.
+
+| Function | |
+| --- | --- |
+| `checkCurvedJacobian(mesh, { attach, tighten, maxParts })` | Prove that curved cells are valid everywhere |
+| `untangleCurved(mesh, { fixBoundary, frozen, moveCorners, target, maxIterations, rings })` | Untangle curved cells until they are proved valid |
+| `sweepPath(mesh, rail, { smoothRail, subdivisions, scaleStart, scaleEnd, twist, closed, capEnds, up, inPlace, allowFolded, recordLayers, maxCells })` | Sweep a surface or a curve along a curved rail |
+| `loft(sections, { subdivisionsPerSpan, interpolation, closed, capEnds, allowFolded, recordLayers, maxCells })` | Join matching sections into a volume |
+| `sweepHex(mesh, { source, target, wall, copyTarget, untangle, recordLayers, maxCells })` | Fill a sweepable solid with hexahedra and wedges |
+| `cleanQuads(mesh, { doublets, flatCorners, valence, featureAngle, flatCornerAngle, minQuality, maxIterations })` | Mend the connectivity of a quad surface |
+| `pillowHex(mesh, { region, thickness, iterations, rings, holdInterfaces, recordLayer })` | Insert a sheet of hexahedra under a skin |
+
+A rail is a mesh of lines or an array of `[x, y, z]` points, `sections` an array of meshes, and `frozen` a list of 0-based point ids.

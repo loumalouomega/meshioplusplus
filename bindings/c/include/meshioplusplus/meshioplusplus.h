@@ -9282,6 +9282,371 @@ MIO_API int64_t mio_extrude_warnings(char* buf, int64_t buflen);
 /** The warnings of this thread's last mio_revolve call; string rule 5. */
 MIO_API int64_t mio_revolve_warnings(char* buf, int64_t buflen);
 
+/* ---- curved, swept and hex-dominant meshes (roadmap 16) ------------------- */
+
+/** Options of mio_check_curved_jacobian; initialise with mio_check_curved_jacobian_opts_init. 48
+ * bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_check_curved_jacobian_opts {
+    int64_t
+        max_parts;   /**< parts a cell may be split into before it is left undecided (init: 4096) */
+    int32_t attach;  /**< nonzero: attach the four `curved:*` cell data (init: nonzero) */
+    int32_t tighten; /**< nonzero: close the gap between the two bounds of valid cells to a
+                        hundredth, instead of stopping at the proof (init: 0) */
+    int64_t reserved[4]; /**< must be zero; room for additive growth */
+} mio_check_curved_jacobian_opts;
+
+/** What mio_check_curved_jacobian did. 112 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_check_curved_jacobian_report {
+    int64_t num_checked;   /**< cells checked */
+    int64_t num_valid;     /**< cells proved valid */
+    int64_t num_invalid;   /**< cells proved folded */
+    int64_t num_undecided; /**< cells neither proved */
+    int64_t num_skipped;   /**< surface and volume cells of a type or order not covered */
+    int64_t worst_cell;    /**< the cell with the least `curved:scaled`, from 0, or -1 */
+    int64_t num_warnings;  /**< see mio_check_curved_jacobian_warnings() */
+    double min_bound;      /**< the least proved lower bound of a determinant */
+    double min_sampled;    /**< the least determinant found at a point */
+    double min_scaled;     /**< the least bound over its cell's largest determinant */
+    int64_t reserved[4];   /**< must be zero; room for additive growth */
+} mio_check_curved_jacobian_report;
+
+MIO_API void mio_check_curved_jacobian_opts_init(mio_check_curved_jacobian_opts* opts);
+
+/**
+ * Bound the Jacobian determinant of every cell of orders 1 to 4 by its
+ * Bernstein coefficients, splitting the cell until its sign is proved, and
+ * attach the cell data `curved:bound`, `curved:sampled`, `curved:scaled` and
+ * `curved:status`. See doc/untangle_curved.md.
+ *
+ * @param opts   options, or NULL for the defaults.
+ * @param report out, nullable.
+ * @return the new mesh (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_check_curved_jacobian(const mio_mesh* mesh,
+                                            const mio_check_curved_jacobian_opts* opts,
+                                            mio_check_curved_jacobian_report* report);
+
+/** The warnings of this thread's last mio_check_curved_jacobian call; string rule 5. */
+MIO_API int64_t mio_check_curved_jacobian_warnings(char* buf, int64_t buflen);
+
+/** Options of mio_untangle_curved; initialise with mio_untangle_curved_opts_init. 80 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_untangle_curved_opts {
+    const uint8_t*
+        frozen; /**< more points to keep: one entry per point, nonzero keeps it (init: NULL) */
+    int64_t num_frozen; /**< entries of `frozen`: 0 or the point count */
+    double target; /**< the least Bernstein coefficient to reach, as a part of the straight cell's
+                      determinant; in [0, 1) (init: 0.1) */
+    int64_t max_iterations; /**< sweeps at most for each of the two rounds (init: 100) */
+    int64_t rings; /**< rings of cells around one short of the target whose nodes move (init: 1) */
+    int32_t fix_boundary; /**< nonzero: keep the points on the mesh's boundary (init: nonzero) */
+    int32_t move_corners; /**< nonzero: move inner corners too, once the other nodes have settled
+                             (init: nonzero) */
+    int64_t reserved[4];  /**< must be zero; room for additive growth */
+} mio_untangle_curved_opts;
+
+/** What mio_untangle_curved did. 112 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_untangle_curved_report {
+    int64_t num_checked;        /**< cells checked */
+    int64_t num_skipped;        /**< cells not covered, left alone */
+    int64_t num_invalid_before; /**< cells not proved valid, before */
+    int64_t num_invalid_after;  /**< cells not proved valid, after */
+    int64_t num_moved;          /**< points moved */
+    int64_t iterations;         /**< sweeps run */
+    int64_t num_warnings;       /**< see mio_untangle_curved_warnings() */
+    double min_scaled_before;   /**< the least `curved:scaled`, before */
+    double min_scaled_after;    /**< the least `curved:scaled`, after */
+    double max_displacement;    /**< the farthest a point moved */
+    int64_t reserved[4];        /**< must be zero; room for additive growth */
+} mio_untangle_curved_report;
+
+MIO_API void mio_untangle_curved_opts_init(mio_untangle_curved_opts* opts);
+
+/**
+ * Move the nodes on the edges and faces and inside curved cells, then the
+ * inner corners, by a moving log barrier until every cell's Jacobian
+ * determinant is proved positive. See doc/untangle_curved.md.
+ *
+ * @param opts   options, or NULL for the defaults.
+ * @param report out, nullable.
+ * @return the new mesh (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_untangle_curved(const mio_mesh* mesh, const mio_untangle_curved_opts* opts,
+                                      mio_untangle_curved_report* report);
+
+/** The warnings of this thread's last mio_untangle_curved call; string rule 5. */
+MIO_API int64_t mio_untangle_curved_warnings(char* buf, int64_t buflen);
+
+/** Options of mio_sweep_path; initialise with mio_sweep_path_opts_init. 136 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_sweep_path_opts {
+    const double* rail_points; /**< x, y, z of each point when the rail is not a mesh; borrowed */
+    int64_t num_rail_points;   /**< points of `rail_points` (init: 0) */
+    int64_t subdivisions;      /**< levels added inside every rail segment (init: 0) */
+    double scale_start;        /**< the profile's scale at the rail's start (init: 1) */
+    double scale_end;          /**< the profile's scale at the rail's end (init: 1) */
+    double twist; /**< the profile's turn about the rail from start to end, in degrees (init: 0) */
+    double up[3]; /**< the direction the profile's x axis starts out nearest to; zero picks an axis
+                     (init: zero) */
+    int64_t max_cells;   /**< refuse more profile cells times layers; 0 or less has no limit (init:
+                            20000000) */
+    int32_t smooth_rail; /**< nonzero: run the cubic spline through the rail's points instead of the
+                            polyline (init: 0) */
+    int32_t closed;      /**< nonzero: join the rail's end to its start (init: 0) */
+    int32_t cap_ends;    /**< nonzero: close the ends of a swept closed loop of lines with triangles
+                            (init: nonzero) */
+    int32_t
+        in_place; /**< nonzero: the profile already stands at the rail's first point (init: 0) */
+    int32_t allow_folded;  /**< nonzero: return folded cells, counted, instead of refusing them
+                              (init: 0) */
+    int32_t record_layers; /**< nonzero: attach `sweep_path:layer` cell data (init: 0) */
+    int64_t reserved[4];   /**< must be zero; room for additive growth */
+} mio_sweep_path_opts;
+
+/** What mio_sweep_path did. 128 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_sweep_path_report {
+    int64_t num_layers;         /**< layers swept */
+    int64_t num_cells;          /**< cells made */
+    int64_t num_hexahedra;      /**< hexahedra */
+    int64_t num_wedges;         /**< wedges */
+    int64_t num_quads;          /**< quads, from a curve */
+    int64_t num_cap_triangles;  /**< triangles closing the ends of a tube */
+    int64_t num_flipped;        /**< profile cells turned to face the sweep */
+    int64_t num_folded;         /**< cells with a corner that is not positive */
+    int64_t num_warnings;       /**< see mio_sweep_path_warnings() */
+    double length;              /**< the rail's length */
+    double holonomy;            /**< the turn, in degrees, a closed rail leaves, spread along it */
+    double min_scaled_jacobian; /**< the least scaled Jacobian of a volume cell */
+    int64_t reserved[4];        /**< must be zero; room for additive growth */
+} mio_sweep_path_report;
+
+MIO_API void mio_sweep_path_opts_init(mio_sweep_path_opts* opts);
+
+/**
+ * Carry a profile of triangles and quads (or of lines) along a rail in frames
+ * that do not twist, into wedges and hexahedra (or quads). See
+ * doc/sweep_path.md.
+ *
+ * @param rail   a mesh with one chain of line cells, or NULL for opts->rail_points.
+ * @param opts   options, or NULL for the defaults.
+ * @param report out, nullable.
+ * @return the new mesh (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_sweep_path(const mio_mesh* mesh, const mio_mesh* rail,
+                                 const mio_sweep_path_opts* opts, mio_sweep_path_report* report);
+
+/** The warnings of this thread's last mio_sweep_path call; string rule 5. */
+MIO_API int64_t mio_sweep_path_warnings(char* buf, int64_t buflen);
+
+/** Options of mio_loft; initialise with mio_loft_opts_init. 72 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_loft_opts {
+    int64_t subdivisions_per_span; /**< layers between two consecutive sections (init: 4) */
+    const char* interpolation; /**< the curve through each node's places: "linear", "catmull-rom" or
+                                  "bspline" (init: "catmull-rom") */
+    int64_t max_cells; /**< refuse more section cells times layers; 0 or less has no limit (init:
+                          20000000) */
+    int32_t closed;    /**< nonzero: join the last section to the first (init: 0) */
+    int32_t cap_ends;  /**< nonzero: close the ends of a swept closed loop of lines with triangles
+                          (init: nonzero) */
+    int32_t allow_folded;  /**< nonzero: return folded cells, counted, instead of refusing them
+                              (init: 0) */
+    int32_t record_layers; /**< nonzero: attach `loft:layer` cell data (init: 0) */
+    int64_t reserved[4];   /**< must be zero; room for additive growth */
+} mio_loft_opts;
+
+/** What mio_loft did. 120 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_loft_report {
+    int64_t num_layers;         /**< layers swept */
+    int64_t num_cells;          /**< cells made */
+    int64_t num_hexahedra;      /**< hexahedra */
+    int64_t num_wedges;         /**< wedges */
+    int64_t num_quads;          /**< quads, from a curve */
+    int64_t num_cap_triangles;  /**< triangles closing the ends of a tube */
+    int64_t num_flipped;        /**< profile cells turned to face the sweep */
+    int64_t num_folded;         /**< cells with a corner that is not positive */
+    int64_t num_warnings;       /**< see mio_loft_warnings() */
+    double length;              /**< the sections' summed mean distance */
+    double min_scaled_jacobian; /**< the least scaled Jacobian of a volume cell */
+    int64_t reserved[4];        /**< must be zero; room for additive growth */
+} mio_loft_report;
+
+MIO_API void mio_loft_opts_init(mio_loft_opts* opts);
+
+/**
+ * Join two or more sections of the same connectivity, node by node, into
+ * wedges and hexahedra (or quads from curves). See doc/sweep_path.md.
+ *
+ * @param sections     the sections, in order.
+ * @param num_sections how many; at least two.
+ * @param opts   options, or NULL for the defaults.
+ * @param report out, nullable.
+ * @return the new mesh (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_loft(const mio_mesh* const* sections, int64_t num_sections,
+                           const mio_loft_opts* opts, mio_loft_report* report);
+
+/** The warnings of this thread's last mio_loft call; string rule 5. */
+MIO_API int64_t mio_loft_warnings(char* buf, int64_t buflen);
+
+/** Options of mio_sweep_hex; initialise with mio_sweep_hex_opts_init. 80 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_sweep_hex_opts {
+    const char* source; /**< the cell region of the source cap (init: "source") */
+    const char* target; /**< the cell region of the target cap; empty when the target is open (init:
+                           "target") */
+    const char*
+        wall; /**< the cell region of the wall; empty takes every other surface cell (init: "") */
+    int64_t max_cells; /**< refuse more cells than this; 0 or less has no limit (init: 20000000) */
+    int32_t copy_target; /**< nonzero: put the source's cells on the target even where its own match
+                            (init: 0) */
+    int32_t untangle; /**< nonzero: move the inner points when a cell comes out with a corner that
+                         is not positive (init: nonzero) */
+    int32_t record_layers; /**< nonzero: attach `sweep_hex:layer` cell data (init: 0) */
+    int32_t pad;           /**< must be zero */
+    int64_t reserved[4];   /**< must be zero; room for additive growth */
+} mio_sweep_hex_opts;
+
+/** What mio_sweep_hex did. 112 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_sweep_hex_report {
+    int64_t num_layers;          /**< layers of the wall */
+    int64_t num_loops;           /**< loops of the source's rim */
+    int64_t num_hexahedra;       /**< hexahedra */
+    int64_t num_wedges;          /**< wedges */
+    int64_t num_new_points;      /**< points added */
+    int64_t num_inverted_placed; /**< cells with a corner that is not positive, as placed */
+    int64_t num_inverted;        /**< such cells at the end */
+    int64_t num_warnings;        /**< see mio_sweep_hex_warnings() */
+    double min_scaled_jacobian;  /**< the least corner scaled Jacobian */
+    int32_t target_copied;       /**< nonzero: the source's cells were copied onto the target */
+    int32_t pad;                 /**< must be zero */
+    int64_t reserved[4];         /**< must be zero; room for additive growth */
+} mio_sweep_hex_report;
+
+MIO_API void mio_sweep_hex_opts_init(mio_sweep_hex_opts* opts);
+
+/**
+ * Sweep the cells of the source cap to the target cap inside a skin whose
+ * wall is layers of quads. See doc/sweep_hex.md.
+ *
+ * @param opts   options, or NULL for the defaults.
+ * @param report out, nullable.
+ * @return the new mesh (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_sweep_hex(const mio_mesh* mesh, const mio_sweep_hex_opts* opts,
+                                mio_sweep_hex_report* report);
+
+/** The warnings of this thread's last mio_sweep_hex call; string rule 5. */
+MIO_API int64_t mio_sweep_hex_warnings(char* buf, int64_t buflen);
+
+/** Options of mio_clean_quads; initialise with mio_clean_quads_opts_init. 80 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_clean_quads_opts {
+    double feature_angle;     /**< the dihedral angle, in degrees, above which an edge is a crease
+                                 (init: 30) */
+    double flat_corner_angle; /**< a boundary corner of at least this many degrees is flat (init:
+                                 165) */
+    double min_quality; /**< the least corner scaled Jacobian a move may leave, or the worst there
+                           before; in [0, 1) (init: 0.2) */
+    int64_t max_iterations; /**< passes at most (init: 20) */
+    int32_t doublets; /**< nonzero: merge pairs of quads that share two edges (init: nonzero) */
+    int32_t
+        flat_corners; /**< nonzero: fold away quads with a flat boundary corner (init: nonzero) */
+    int32_t valence;  /**< nonzero: collapse, open and swap to lower the valence defect (init:
+                         nonzero) */
+    int32_t pad;      /**< must be zero */
+    int64_t reserved[4]; /**< must be zero; room for additive growth */
+} mio_clean_quads_opts;
+
+/** What mio_clean_quads did. 144 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_clean_quads_report {
+    int64_t num_doublets;         /**< doublets merged */
+    int64_t num_flat_corners;     /**< quads folded away for a flat corner */
+    int64_t num_collapsed;        /**< quads collapsed */
+    int64_t num_opened;           /**< points drawn apart */
+    int64_t num_swapped;          /**< edges swapped */
+    int64_t num_doublets_left;    /**< doublets still there */
+    int64_t num_irregular_before; /**< points with another number of quads than the ideal, before */
+    int64_t num_irregular_after;  /**< and after */
+    int64_t defect_before;        /**< the sum of the squared differences, before */
+    int64_t defect_after;         /**< and after */
+    int64_t iterations;           /**< passes made */
+    int64_t num_warnings;         /**< see mio_clean_quads_warnings() */
+    double min_quality_before;    /**< the least corner scaled Jacobian of a quad, before */
+    double min_quality_after;     /**< and after */
+    int64_t reserved[4];          /**< must be zero; room for additive growth */
+} mio_clean_quads_report;
+
+MIO_API void mio_clean_quads_opts_init(mio_clean_quads_opts* opts);
+
+/**
+ * Remove doublets and flat boundary corners and lower the irregular points of
+ * a quad surface by local moves, with creases, borders and regions held. See
+ * doc/clean_quads.md.
+ *
+ * @param opts   options, or NULL for the defaults.
+ * @param report out, nullable.
+ * @return the new mesh (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_clean_quads(const mio_mesh* mesh, const mio_clean_quads_opts* opts,
+                                  mio_clean_quads_report* report);
+
+/** The warnings of this thread's last mio_clean_quads call; string rule 5. */
+MIO_API int64_t mio_clean_quads_warnings(char* buf, int64_t buflen);
+
+/** Options of mio_pillow_hex; initialise with mio_pillow_hex_opts_init. 72 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_pillow_hex_opts {
+    const char* region; /**< a cell or side region to pillow; empty for the whole skin (init: "") */
+    double thickness;   /**< the sheet's thickness over the shortest edge at a point; in (0, 0.5)
+                           (init: 0.3) */
+    int64_t iterations; /**< rounds of optimisation; 0 leaves the points where they were put (init:
+                           3) */
+    int64_t rings;      /**< edges from the sheet the optimisation reaches (init: 4) */
+    int32_t hold_interfaces; /**< nonzero: keep the points between cells of different cell regions
+                                or blocks (init: nonzero) */
+    int32_t record_layer;    /**< nonzero: attach `pillow:layer` cell data (init: 0) */
+    int64_t reserved[4];     /**< must be zero; room for additive growth */
+} mio_pillow_hex_opts;
+
+/** What mio_pillow_hex did. 96 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_pillow_hex_report {
+    int64_t num_pillows;    /**< hexahedra inserted */
+    int64_t num_new_points; /**< points doubled */
+    int64_t num_added;      /**< hexahedra added to the region so its skin does not meet itself */
+    int64_t num_multi_face_before; /**< hexahedra with two or more of the pillowed faces, before */
+    int64_t num_multi_face_after;  /**< and after */
+    int64_t num_warnings;          /**< see mio_pillow_hex_warnings() */
+    double min_scaled_jacobian_before; /**< the least corner scaled Jacobian, before */
+    double min_scaled_jacobian_after;  /**< and after */
+    int64_t reserved[4];               /**< must be zero; room for additive growth */
+} mio_pillow_hex_report;
+
+MIO_API void mio_pillow_hex_opts_init(mio_pillow_hex_opts* opts);
+
+/**
+ * Double the points of the skin of a set of hexahedra, shrink the set away
+ * from it and fill the gap with one hexahedron per face, then optimise around
+ * the sheet. See doc/pillow_hex.md.
+ *
+ * @param opts   options, or NULL for the defaults.
+ * @param report out, nullable.
+ * @return the new mesh (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_pillow_hex(const mio_mesh* mesh, const mio_pillow_hex_opts* opts,
+                                 mio_pillow_hex_report* report);
+
+/** The warnings of this thread's last mio_pillow_hex call; string rule 5. */
+MIO_API int64_t mio_pillow_hex_warnings(char* buf, int64_t buflen);
+
 /* ---- mirror (roadmap 3.2.5) ----------------------------------------------- */
 
 /** Options of mio_mirror; initialise with mio_mirror_opts_init. 104 bytes. */

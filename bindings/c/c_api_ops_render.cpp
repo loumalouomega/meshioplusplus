@@ -1130,11 +1130,6 @@ static std::string& capi_convert_units_warnings() {
     thread_local std::string warnings;
     return warnings;
 }
-void capi_join_warnings(std::string& rOut, const std::vector<std::string>& rWarnings) {
-    rOut.clear();
-    for (const std::string& r_w : rWarnings)
-        rOut += (rOut.empty() ? "" : "\n") + r_w;
-}
 }  // namespace
 
 extern "C" {
@@ -1172,7 +1167,7 @@ mio_mesh* mio_subdivide_surface(const mio_mesh* mesh, const mio_subdivide_surfac
             *num_crease_edges = r.mNumCreaseEdges;
         if (num_boundary_edges)
             *num_boundary_edges = r.mNumBoundaryEdges;
-        capi_join_warnings(capi_subdivide_surface_warnings(), r.mWarnings);
+        capi_subdivide_surface_warnings() = capi_join_lines(r.mWarnings);
         return new mio_mesh{std::move(r.mMesh)};
     });
 }
@@ -1222,7 +1217,7 @@ mio_mesh* mio_convert_units(const mio_mesh* mesh, const char* system, int strict
         meshioplusplus::ConvertUnitsResult r = meshioplusplus::convert_units(mesh->mMesh, options);
         if (num_arrays_converted)
             *num_arrays_converted = r.mNumArraysConverted;
-        capi_join_warnings(capi_convert_units_warnings(), r.mWarnings);
+        capi_convert_units_warnings() = capi_join_lines(r.mWarnings);
         return new mio_mesh{std::move(r.mMesh)};
     });
 }

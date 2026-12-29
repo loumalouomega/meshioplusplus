@@ -8997,6 +8997,138 @@ TEST(CApi, FitCad3FreeformModes) {
     mio_mesh_free(m);
 }
 
+TEST(CApi, CurvedSweptAndHexDominantMeshes) {
+    // Roadmap 16. The layouts are fixed: the reserved tails take what is added.
+    static_assert(sizeof(mio_check_curved_jacobian_opts) == 48);
+    static_assert(sizeof(mio_check_curved_jacobian_report) == 112);
+    static_assert(sizeof(mio_untangle_curved_opts) == 80);
+    static_assert(sizeof(mio_untangle_curved_report) == 112);
+    static_assert(sizeof(mio_sweep_path_opts) == 136);
+    static_assert(sizeof(mio_sweep_path_report) == 128);
+    static_assert(sizeof(mio_loft_opts) == 72);
+    static_assert(sizeof(mio_loft_report) == 120);
+    static_assert(sizeof(mio_sweep_hex_opts) == 80);
+    static_assert(sizeof(mio_sweep_hex_report) == 112);
+    static_assert(sizeof(mio_clean_quads_opts) == 80);
+    static_assert(sizeof(mio_clean_quads_report) == 144);
+    static_assert(sizeof(mio_pillow_hex_opts) == 72);
+    static_assert(sizeof(mio_pillow_hex_report) == 96);
+
+    mio_gen_opts g;
+    mio_gen_opts_init(&g);
+    g.counts[0] = 3;
+    g.counts[1] = 2;
+    g.cell_type = MIO_GEN_QUAD;
+    mio_mesh* rect = mio_rectangle(&g);
+    ASSERT_NE(rect, nullptr) << mio_last_error();
+    g.origin[2] = 1.0;
+    mio_mesh* top = mio_rectangle(&g);
+    ASSERT_NE(top, nullptr) << mio_last_error();
+
+    // A rail of points, then the same rail as a mesh.
+    const double rail[9] = {0, 0, 0, 0, 0, 1, 0, 0, 2};
+    mio_sweep_path_opts s;
+    mio_sweep_path_opts_init(&s);
+    EXPECT_EQ(s.scale_end, 1.0);
+    EXPECT_NE(s.cap_ends, 0);
+    s.rail_points = rail;
+    s.num_rail_points = 3;
+    mio_sweep_path_report sr{};
+    sr.reserved[0] = 7;
+    mio_mesh* out = mio_sweep_path(rect, nullptr, &s, &sr);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_EQ(sr.num_hexahedra, 12);
+    EXPECT_EQ(sr.length, 2.0);
+    EXPECT_EQ(sr.reserved[0], 0);
+    EXPECT_EQ(sr.num_warnings, 0);
+    EXPECT_EQ(mio_sweep_path_warnings(nullptr, 0), 0);
+    mio_mesh_free(out);
+    mio_mesh* curve = mio_mesh_create();
+    const int64_t lines[4] = {0, 1, 1, 2};
+    ASSERT_EQ(mio_mesh_set_points(curve, MIO_FLOAT64, 3, 3, rail), MIO_OK);
+    ASSERT_EQ(mio_mesh_add_cell_block(curve, "line", 2, 2, MIO_INT64, lines), MIO_OK);
+    out = mio_sweep_path(rect, curve, nullptr, &sr);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_EQ(sr.num_hexahedra, 12);
+    mio_mesh_free(out);
+    EXPECT_EQ(mio_sweep_path(rect, nullptr, nullptr, nullptr), nullptr);
+    mio_mesh_free(curve);
+
+    const mio_mesh* sections[2] = {rect, top};
+    mio_loft_opts l;
+    mio_loft_opts_init(&l);
+    EXPECT_STREQ(l.interpolation, "catmull-rom");
+    EXPECT_EQ(l.subdivisions_per_span, 4);
+    mio_loft_report lr{};
+    out = mio_loft(sections, 2, &l, &lr);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_EQ(lr.num_layers, 4);
+    mio_mesh_free(out);
+    l.interpolation = "cubic";
+    EXPECT_EQ(mio_loft(sections, 2, &l, nullptr), nullptr);
+    EXPECT_NE(std::string(mio_last_error()).find("interpolation"), std::string::npos);
+    const mio_mesh* hole[2] = {rect, nullptr};
+    EXPECT_EQ(mio_loft(hole, 2, nullptr, nullptr), nullptr);
+    EXPECT_EQ(mio_loft(nullptr, 2, nullptr, nullptr), nullptr);
+    mio_mesh_free(top);
+
+    mio_sweep_hex_opts h;
+    mio_sweep_hex_opts_init(&h);
+    EXPECT_STREQ(h.source, "source");
+    EXPECT_NE(h.untangle, 0);
+    EXPECT_EQ(mio_sweep_hex(rect, &h, nullptr), nullptr);
+    EXPECT_NE(std::string(mio_last_error()).find("source"), std::string::npos);
+
+    mio_clean_quads_opts q;
+    mio_clean_quads_opts_init(&q);
+    EXPECT_EQ(q.feature_angle, 30.0);
+    mio_clean_quads_report qr{};
+    out = mio_clean_quads(rect, &q, &qr);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_EQ(qr.num_doublets, 0);
+    EXPECT_NEAR(qr.min_quality_after, 1.0, 1e-12);
+    mio_mesh_free(out);
+    mio_mesh_free(rect);
+
+    mio_gen_opts_init(&g);
+    g.counts[0] = g.counts[1] = g.counts[2] = 3;
+    mio_mesh* box = mio_box(&g);
+    ASSERT_NE(box, nullptr) << mio_last_error();
+    mio_pillow_hex_report pr{};
+    out = mio_pillow_hex(box, nullptr, &pr);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_EQ(pr.num_pillows, 54);
+    EXPECT_EQ(pr.num_multi_face_after, 0);
+    mio_mesh_free(out);
+    mio_mesh_free(box);
+
+    g.cell_type = MIO_GEN_TETRA;
+    g.order = 2;
+    mio_mesh* tets = mio_box(&g);
+    ASSERT_NE(tets, nullptr) << mio_last_error();
+    mio_check_curved_jacobian_report cr{};
+    out = mio_check_curved_jacobian(tets, nullptr, &cr);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_EQ(cr.num_valid, 162);
+    EXPECT_EQ(cr.num_checked, 162);
+    mio_mesh_free(out);
+    mio_untangle_curved_opts u;
+    mio_untangle_curved_opts_init(&u);
+    EXPECT_EQ(u.target, 0.1);
+    mio_untangle_curved_report ur{};
+    out = mio_untangle_curved(tets, &u, &ur);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_EQ(ur.num_invalid_after, 0);
+    EXPECT_EQ(ur.num_moved, 0);
+    mio_mesh_free(out);
+    const uint8_t one = 1;
+    u.frozen = &one;
+    u.num_frozen = 1;
+    EXPECT_EQ(mio_untangle_curved(tets, &u, nullptr), nullptr);
+    EXPECT_NE(std::string(mio_last_error()).find("frozen"), std::string::npos);
+    mio_mesh_free(tets);
+}
+
 TEST(CApi, ExtrudeRevolveAndMirror) {
     mio_gen_opts g;
     mio_gen_opts_init(&g);

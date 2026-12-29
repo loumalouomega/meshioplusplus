@@ -1,4 +1,7 @@
 src/cpp/src/detail/refine_hierarchy.cpp	log::warn	refine: ignoring '
+src/cpp/src/detail/sweep_topology.cpp	push_warning	cell data '
+src/cpp/src/detail/sweep_topology.cpp	push_warning	cell data of the cells that are not swept (lower-dimensional ones) is not carried
+src/cpp/src/detail/sweep_topology.cpp	push_warning	the input has a region '
 src/cpp/src/detail/vtk_xml_pieces.cpp	log::warn	VTK: skipping non-numeric field array '
 src/cpp/src/formats/abaqus_fil.cpp	log::warn	Abaqus .fil
 src/cpp/src/formats/abaqus_fil.cpp	log::warn	Abaqus .fil: arrays and sets without a place in the file are not written
@@ -277,9 +280,6 @@ src/cpp/src/operations/deviation.cpp	push_warning	no cell lies beyond the tolera
 src/cpp/src/operations/deviation.cpp	push_warning	no scan point was measured
 src/cpp/src/operations/deviation.cpp	push_warning	the registration did not converge in
 src/cpp/src/operations/diagnose.cpp	push_warning	the mesh has no 2-D or 3-D cells; nothing was examined
-src/cpp/src/operations/extrude.cpp	push_warning	cell data '
-src/cpp/src/operations/extrude.cpp	push_warning	cell data of the cells that are not swept (lower-dimensional ones) is not carried
-src/cpp/src/operations/extrude.cpp	push_warning	the input has a region '
 src/cpp/src/operations/extrude.cpp	push_warning	the profile lies on both sides of the axis
 src/cpp/src/operations/feature_edges.cpp	log::warn	feature_edges: Cell and Side regions name input cells, which the edge mesh does
 src/cpp/src/operations/feature_edges.cpp	log::warn	feature_edges: cell type '
@@ -311,6 +311,8 @@ src/cpp/src/operations/merge.cpp	log::warn	merge: dropping cell_data '
 src/cpp/src/operations/merge.cpp	log::warn	merge: dropping partial cell_data '
 src/cpp/src/operations/merge.cpp	log::warn	merge: dropping partial point_data '
 src/cpp/src/operations/merge.cpp	log::warn	merge: dropping point_data '
+src/cpp/src/operations/pillow_hex.cpp	push_warning	a hexahedron still has a corner that is flat or inverted
+src/cpp/src/operations/pillow_hex.cpp	push_warning	the sheet ends on a surface that goes on past it at
 src/cpp/src/operations/pipeline_dispatch_a.cpp	push_warning	decimate: max_faces forbids max_deviation; the step's Deviation is what
 src/cpp/src/operations/pipeline_dispatch_a.cpp	push_warning	the section is empty; the plane misses the mesh -- move or flip it
 src/cpp/src/operations/pipeline_dispatch_a.cpp	push_warning	the sections are empty; no plane meets the surface
@@ -344,6 +346,9 @@ src/cpp/src/operations/smooth.cpp	log::warn	smooth: cell type '
 src/cpp/src/operations/smooth.cpp	log::warn	smooth: preserve_features has no effect when fix_boundary is off
 src/cpp/src/operations/smooth.cpp	log::warn	smooth: the inversion guard rejected
 src/cpp/src/operations/subsample_points.cpp	push_warning	dropped cell_data with the cells
+src/cpp/src/operations/sweep_hex.cpp	push_warning	the averages of the inner points did not converge fully
+src/cpp/src/operations/sweep_path.cpp	push_warning	point data '
+src/cpp/src/operations/sweep_path.cpp	push_warning	the ends are left open (
 src/cpp/src/operations/tessellate.cpp	log::warn	tessellate: dropped region entries
 src/cpp/src/operations/tessellate.cpp	log::warn	tessellate: dropping cell data '
 src/cpp/src/operations/tetrahedralize.cpp	push_warning	no Netgen backend is built in: the native octree backend fits the boundary

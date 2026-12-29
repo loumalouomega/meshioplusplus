@@ -2473,6 +2473,191 @@ struct _CErrorMetricReport
     num_unrecovered::Int64
     reserved::NTuple{6,Int64}
 end
+"""Mirror of C `mio_check_curved_jacobian_opts`."""
+struct _CCheckCurvedJacobianOpts
+    max_parts::Int64
+    attach::Int32
+    tighten::Int32
+    reserved::NTuple{4,Int64}
+end
+"""Mirror of C `mio_check_curved_jacobian_report`."""
+struct _CCheckCurvedJacobianReport
+    num_checked::Int64
+    num_valid::Int64
+    num_invalid::Int64
+    num_undecided::Int64
+    num_skipped::Int64
+    worst_cell::Int64
+    num_warnings::Int64
+    min_bound::Cdouble
+    min_sampled::Cdouble
+    min_scaled::Cdouble
+    reserved::NTuple{4,Int64}
+end
+"""Mirror of C `mio_untangle_curved_opts`."""
+struct _CUntangleCurvedOpts
+    frozen::Ptr{UInt8}
+    num_frozen::Int64
+    target::Cdouble
+    max_iterations::Int64
+    rings::Int64
+    fix_boundary::Int32
+    move_corners::Int32
+    reserved::NTuple{4,Int64}
+end
+"""Mirror of C `mio_untangle_curved_report`."""
+struct _CUntangleCurvedReport
+    num_checked::Int64
+    num_skipped::Int64
+    num_invalid_before::Int64
+    num_invalid_after::Int64
+    num_moved::Int64
+    iterations::Int64
+    num_warnings::Int64
+    min_scaled_before::Cdouble
+    min_scaled_after::Cdouble
+    max_displacement::Cdouble
+    reserved::NTuple{4,Int64}
+end
+"""Mirror of C `mio_sweep_path_opts`."""
+struct _CSweepPathOpts
+    rail_points::Ptr{Cdouble}
+    num_rail_points::Int64
+    subdivisions::Int64
+    scale_start::Cdouble
+    scale_end::Cdouble
+    twist::Cdouble
+    up::NTuple{3,Cdouble}
+    max_cells::Int64
+    smooth_rail::Int32
+    closed::Int32
+    cap_ends::Int32
+    in_place::Int32
+    allow_folded::Int32
+    record_layers::Int32
+    reserved::NTuple{4,Int64}
+end
+"""Mirror of C `mio_sweep_path_report`."""
+struct _CSweepPathReport
+    num_layers::Int64
+    num_cells::Int64
+    num_hexahedra::Int64
+    num_wedges::Int64
+    num_quads::Int64
+    num_cap_triangles::Int64
+    num_flipped::Int64
+    num_folded::Int64
+    num_warnings::Int64
+    length::Cdouble
+    holonomy::Cdouble
+    min_scaled_jacobian::Cdouble
+    reserved::NTuple{4,Int64}
+end
+"""Mirror of C `mio_loft_opts`."""
+struct _CLoftOpts
+    subdivisions_per_span::Int64
+    interpolation::Ptr{UInt8}
+    max_cells::Int64
+    closed::Int32
+    cap_ends::Int32
+    allow_folded::Int32
+    record_layers::Int32
+    reserved::NTuple{4,Int64}
+end
+"""Mirror of C `mio_loft_report`."""
+struct _CLoftReport
+    num_layers::Int64
+    num_cells::Int64
+    num_hexahedra::Int64
+    num_wedges::Int64
+    num_quads::Int64
+    num_cap_triangles::Int64
+    num_flipped::Int64
+    num_folded::Int64
+    num_warnings::Int64
+    length::Cdouble
+    min_scaled_jacobian::Cdouble
+    reserved::NTuple{4,Int64}
+end
+"""Mirror of C `mio_sweep_hex_opts`."""
+struct _CSweepHexOpts
+    source::Ptr{UInt8}
+    target::Ptr{UInt8}
+    wall::Ptr{UInt8}
+    max_cells::Int64
+    copy_target::Int32
+    untangle::Int32
+    record_layers::Int32
+    pad::Int32
+    reserved::NTuple{4,Int64}
+end
+"""Mirror of C `mio_sweep_hex_report`."""
+struct _CSweepHexReport
+    num_layers::Int64
+    num_loops::Int64
+    num_hexahedra::Int64
+    num_wedges::Int64
+    num_new_points::Int64
+    num_inverted_placed::Int64
+    num_inverted::Int64
+    num_warnings::Int64
+    min_scaled_jacobian::Cdouble
+    target_copied::Int32
+    pad::Int32
+    reserved::NTuple{4,Int64}
+end
+"""Mirror of C `mio_clean_quads_opts`."""
+struct _CCleanQuadsOpts
+    feature_angle::Cdouble
+    flat_corner_angle::Cdouble
+    min_quality::Cdouble
+    max_iterations::Int64
+    doublets::Int32
+    flat_corners::Int32
+    valence::Int32
+    pad::Int32
+    reserved::NTuple{4,Int64}
+end
+"""Mirror of C `mio_clean_quads_report`."""
+struct _CCleanQuadsReport
+    num_doublets::Int64
+    num_flat_corners::Int64
+    num_collapsed::Int64
+    num_opened::Int64
+    num_swapped::Int64
+    num_doublets_left::Int64
+    num_irregular_before::Int64
+    num_irregular_after::Int64
+    defect_before::Int64
+    defect_after::Int64
+    iterations::Int64
+    num_warnings::Int64
+    min_quality_before::Cdouble
+    min_quality_after::Cdouble
+    reserved::NTuple{4,Int64}
+end
+"""Mirror of C `mio_pillow_hex_opts`."""
+struct _CPillowHexOpts
+    region::Ptr{UInt8}
+    thickness::Cdouble
+    iterations::Int64
+    rings::Int64
+    hold_interfaces::Int32
+    record_layer::Int32
+    reserved::NTuple{4,Int64}
+end
+"""Mirror of C `mio_pillow_hex_report`."""
+struct _CPillowHexReport
+    num_pillows::Int64
+    num_new_points::Int64
+    num_added::Int64
+    num_multi_face_before::Int64
+    num_multi_face_after::Int64
+    num_warnings::Int64
+    min_scaled_jacobian_before::Cdouble
+    min_scaled_jacobian_after::Cdouble
+    reserved::NTuple{4,Int64}
+end
 struct _CVortexCriteriaOpts
     velocity::Ptr{UInt8}
     criteria::Ptr{Ptr{UInt8}}
@@ -3760,6 +3945,34 @@ function _check_abi_layout()
         error("meshio++: mio_error_metric_opts layout mismatch ($(sizeof(_CErrorMetricOpts)) bytes)")
     sizeof(_CErrorMetricReport) == 80 ||
         error("meshio++: mio_error_metric_report layout mismatch ($(sizeof(_CErrorMetricReport)) bytes)")
+    sizeof(_CCheckCurvedJacobianOpts) == 48 ||
+        error("meshio++: mio_check_curved_jacobian_opts layout mismatch ($(sizeof(_CCheckCurvedJacobianOpts)) bytes)")
+    sizeof(_CCheckCurvedJacobianReport) == 112 ||
+        error("meshio++: mio_check_curved_jacobian_report layout mismatch ($(sizeof(_CCheckCurvedJacobianReport)) bytes)")
+    sizeof(Ptr{Cvoid}) != 8 || sizeof(_CUntangleCurvedOpts) == 80 ||
+        error("meshio++: mio_untangle_curved_opts layout mismatch ($(sizeof(_CUntangleCurvedOpts)) bytes)")
+    sizeof(_CUntangleCurvedReport) == 112 ||
+        error("meshio++: mio_untangle_curved_report layout mismatch ($(sizeof(_CUntangleCurvedReport)) bytes)")
+    sizeof(Ptr{Cvoid}) != 8 || sizeof(_CSweepPathOpts) == 136 ||
+        error("meshio++: mio_sweep_path_opts layout mismatch ($(sizeof(_CSweepPathOpts)) bytes)")
+    sizeof(_CSweepPathReport) == 128 ||
+        error("meshio++: mio_sweep_path_report layout mismatch ($(sizeof(_CSweepPathReport)) bytes)")
+    sizeof(Ptr{Cvoid}) != 8 || sizeof(_CLoftOpts) == 72 ||
+        error("meshio++: mio_loft_opts layout mismatch ($(sizeof(_CLoftOpts)) bytes)")
+    sizeof(_CLoftReport) == 120 ||
+        error("meshio++: mio_loft_report layout mismatch ($(sizeof(_CLoftReport)) bytes)")
+    sizeof(Ptr{Cvoid}) != 8 || sizeof(_CSweepHexOpts) == 80 ||
+        error("meshio++: mio_sweep_hex_opts layout mismatch ($(sizeof(_CSweepHexOpts)) bytes)")
+    sizeof(_CSweepHexReport) == 112 ||
+        error("meshio++: mio_sweep_hex_report layout mismatch ($(sizeof(_CSweepHexReport)) bytes)")
+    sizeof(_CCleanQuadsOpts) == 80 ||
+        error("meshio++: mio_clean_quads_opts layout mismatch ($(sizeof(_CCleanQuadsOpts)) bytes)")
+    sizeof(_CCleanQuadsReport) == 144 ||
+        error("meshio++: mio_clean_quads_report layout mismatch ($(sizeof(_CCleanQuadsReport)) bytes)")
+    sizeof(Ptr{Cvoid}) != 8 || sizeof(_CPillowHexOpts) == 72 ||
+        error("meshio++: mio_pillow_hex_opts layout mismatch ($(sizeof(_CPillowHexOpts)) bytes)")
+    sizeof(_CPillowHexReport) == 96 ||
+        error("meshio++: mio_pillow_hex_report layout mismatch ($(sizeof(_CPillowHexReport)) bytes)")
     sizeof(_CVortexCriteriaOpts) == 120 ||
         error("meshio++: mio_vortex_criteria_opts layout mismatch ($(sizeof(_CVortexCriteriaOpts)) bytes)")
     sizeof(_CVortexCriteriaReport) == 112 ||

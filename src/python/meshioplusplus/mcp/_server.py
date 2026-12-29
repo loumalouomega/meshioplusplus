@@ -3959,6 +3959,208 @@ def _register_operations(server: FastMCP) -> None:
         doc/error_metric.md."""
 
     @server.tool()
+    @_forward(_tools.tool_check_curved_jacobian)
+    def check_curved_jacobian(
+        input_path: str,
+        output_path: str,
+        attach: bool = True,
+        tighten: bool = False,
+        max_parts: int = 4096,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """Bound the Jacobian determinant of every cell of orders 1 to 4 by its
+        Bernstein coefficients, splitting the cell until its sign is proved,
+        and attach the cell data curved:bound, curved:sampled, curved:scaled
+        and curved:status. attach: attach the four curved:* cell data. tighten:
+        close the gap between the two bounds of valid cells to a hundredth,
+        instead of stopping at the proof. max_parts: parts a cell may be split
+        into before it is left undecided. Reports num_checked, num_valid,
+        num_invalid, num_undecided, num_skipped, worst_cell, min_bound,
+        min_sampled, min_scaled and warnings. See doc/untangle_curved.md."""
+
+    @server.tool()
+    @_forward(_tools.tool_untangle_curved)
+    def untangle_curved(
+        input_path: str,
+        output_path: str,
+        fix_boundary: bool = True,
+        frozen_data: Optional[str] = None,
+        move_corners: bool = True,
+        target: float = 0.1,
+        max_iterations: int = 100,
+        rings: int = 1,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """Move the nodes on the edges and faces and inside curved cells, then
+        the inner corners, by a moving log barrier until every cell's Jacobian
+        determinant is proved positive. fix_boundary: keep the points on the
+        mesh's boundary. frozen_data: one-component point data; the points
+        where it is not zero stay. move_corners: move inner corners too, once
+        the other nodes have settled. target: the least Bernstein coefficient
+        to reach, as a part of the straight cell's determinant; in [0, 1).
+        max_iterations: sweeps at most for each of the two rounds. rings: rings
+        of cells around one short of the target whose nodes move. Reports
+        num_checked, num_skipped, num_invalid_before, num_invalid_after,
+        num_moved, iterations, min_scaled_before, min_scaled_after,
+        max_displacement and warnings. See doc/untangle_curved.md."""
+
+    @server.tool()
+    @_forward(_tools.tool_sweep_path)
+    def sweep_path(
+        input_path: str,
+        output_path: str,
+        rail_path: Optional[str] = None,
+        rail_points: Optional[List[List[float]]] = None,
+        smooth_rail: bool = False,
+        subdivisions: int = 0,
+        scale_start: float = 1.0,
+        scale_end: float = 1.0,
+        twist: float = 0.0,
+        closed: bool = False,
+        cap_ends: bool = True,
+        up: Optional[List[float]] = None,
+        in_place: bool = False,
+        allow_folded: bool = False,
+        record_layers: bool = False,
+        max_cells: int = 20000000,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """Carry a profile of triangles and quads (or of lines) along a rail in
+        frames that do not twist, into wedges and hexahedra (or quads).
+        rail_path: a mesh file with one chain of line cells, or rail_points:
+        its points as [x, y, z] lists. smooth_rail: run the cubic spline
+        through the rail's points instead of the polyline. subdivisions: levels
+        added inside every rail segment. scale_start: the profile's scale at
+        the rail's start. scale_end: the profile's scale at the rail's end.
+        twist: the profile's turn about the rail from start to end, in degrees.
+        closed: join the rail's end to its start. cap_ends: close the ends of a
+        swept closed loop of lines with triangles. up: the direction the
+        profile's x axis starts out nearest to; zero picks an axis. in_place:
+        the profile already stands at the rail's first point. allow_folded:
+        return folded cells, counted, instead of refusing them. record_layers:
+        attach sweep_path:layer cell data. max_cells: refuse more profile cells
+        times layers; 0 or less has no limit. Reports num_layers, num_cells,
+        num_hexahedra, num_wedges, num_quads, num_cap_triangles, num_flipped,
+        num_folded, length, holonomy, min_scaled_jacobian and warnings. See
+        doc/sweep_path.md."""
+
+    @server.tool()
+    @_forward(_tools.tool_loft)
+    def loft(
+        input_paths: List[str],
+        output_path: str,
+        subdivisions_per_span: int = 4,
+        interpolation: str = "catmull-rom",
+        closed: bool = False,
+        cap_ends: bool = True,
+        allow_folded: bool = False,
+        record_layers: bool = False,
+        max_cells: int = 20000000,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """Join two or more sections of the same connectivity, node by node,
+        into wedges and hexahedra (or quads from curves).
+        subdivisions_per_span: layers between two consecutive sections.
+        interpolation: the curve through each node's places: "linear",
+        "catmull-rom" or "bspline". closed: join the last section to the first.
+        cap_ends: close the ends of a swept closed loop of lines with
+        triangles. allow_folded: return folded cells, counted, instead of
+        refusing them. record_layers: attach loft:layer cell data. max_cells:
+        refuse more section cells times layers; 0 or less has no limit. Reports
+        num_layers, num_cells, num_hexahedra, num_wedges, num_quads,
+        num_cap_triangles, num_flipped, num_folded, length, min_scaled_jacobian
+        and warnings. See doc/sweep_path.md."""
+
+    @server.tool()
+    @_forward(_tools.tool_sweep_hex)
+    def sweep_hex(
+        input_path: str,
+        output_path: str,
+        source: str = "source",
+        target: str = "target",
+        wall: str = "",
+        copy_target: bool = False,
+        untangle: bool = True,
+        record_layers: bool = False,
+        max_cells: int = 20000000,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """Sweep the cells of the source cap to the target cap inside a skin
+        whose wall is layers of quads. source: the cell region of the source
+        cap. target: the cell region of the target cap; empty when the target
+        is open. wall: the cell region of the wall; empty takes every other
+        surface cell. copy_target: put the source's cells on the target even
+        where its own match. untangle: move the inner points when a cell comes
+        out with a corner that is not positive. record_layers: attach
+        sweep_hex:layer cell data. max_cells: refuse more cells than this; 0 or
+        less has no limit. Reports num_layers, num_loops, num_hexahedra,
+        num_wedges, num_new_points, num_inverted_placed, num_inverted,
+        min_scaled_jacobian, target_copied and warnings. See
+        doc/sweep_hex.md."""
+
+    @server.tool()
+    @_forward(_tools.tool_clean_quads)
+    def clean_quads(
+        input_path: str,
+        output_path: str,
+        doublets: bool = True,
+        flat_corners: bool = True,
+        valence: bool = True,
+        feature_angle: float = 30.0,
+        flat_corner_angle: float = 165.0,
+        min_quality: float = 0.2,
+        max_iterations: int = 20,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """Remove doublets and flat boundary corners and lower the irregular
+        points of a quad surface by local moves, with creases, borders and
+        regions held. doublets: merge pairs of quads that share two edges.
+        flat_corners: fold away quads with a flat boundary corner. valence:
+        collapse, open and swap to lower the valence defect. feature_angle: the
+        dihedral angle, in degrees, above which an edge is a crease.
+        flat_corner_angle: a boundary corner of at least this many degrees is
+        flat. min_quality: the least corner scaled Jacobian a move may leave,
+        or the worst there before; in [0, 1). max_iterations: passes at most.
+        Reports num_doublets, num_flat_corners, num_collapsed, num_opened,
+        num_swapped, num_doublets_left, num_irregular_before,
+        num_irregular_after, defect_before, defect_after, iterations,
+        min_quality_before, min_quality_after and warnings. See
+        doc/clean_quads.md."""
+
+    @server.tool()
+    @_forward(_tools.tool_pillow_hex)
+    def pillow_hex(
+        input_path: str,
+        output_path: str,
+        region: str = "",
+        thickness: float = 0.3,
+        iterations: int = 3,
+        rings: int = 4,
+        hold_interfaces: bool = True,
+        record_layer: bool = False,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """Double the points of the skin of a set of hexahedra, shrink the set
+        away from it and fill the gap with one hexahedron per face, then
+        optimise around the sheet. region: a cell or side region to pillow;
+        empty for the whole skin. thickness: the sheet's thickness over the
+        shortest edge at a point; in (0, 0.5). iterations: rounds of
+        optimisation; 0 leaves the points where they were put. rings: edges
+        from the sheet the optimisation reaches. hold_interfaces: keep the
+        points between cells of different cell regions or blocks. record_layer:
+        attach pillow:layer cell data. Reports num_pillows, num_new_points,
+        num_added, num_multi_face_before, num_multi_face_after,
+        min_scaled_jacobian_before, min_scaled_jacobian_after and warnings. See
+        doc/pillow_hex.md."""
+
+    @server.tool()
     @_forward(_tools.tool_vortex_criteria)
     def vortex_criteria(
         input_path: str,

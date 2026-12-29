@@ -4689,6 +4689,41 @@ def test_marc_and_ansys_results_formats(tmp_path):
     assert "S" in meshioplusplus.read(stress).point_data
 
 
+def test_curved_sweep_and_quad_tools(tmp_path):
+    """Roadmap 16: the rail, section, sheet and curved-cell tools."""
+    if not hasattr(_core, "sweep_path"):
+        pytest.skip("core predates sweep_path")
+    rect, top, rail, out = (str(tmp_path / f"{n}.vtu") for n in "rtlo")
+    meshioplusplus.write(rect, meshioplusplus.rectangle(dims=(3, 2)))
+    meshioplusplus.write(
+        top, meshioplusplus.rectangle(dims=(3, 2), origin=(0.0, 0.0, 1.0))
+    )
+    points = [[0, 0, 0], [0, 0, 1], [0, 0, 2]]
+    report = _tools.tool_sweep_path(rect, out, rail_points=points)
+    assert report["num_hexahedra"] == 12 and report["warnings"] == []
+    meshioplusplus.write(
+        rail, meshioplusplus.Mesh(np.array(points, float), [("line", [[0, 1], [1, 2]])])
+    )
+    assert _tools.tool_sweep_path(rect, out, rail_path=rail)["num_layers"] == 2
+    with pytest.raises(ValueError, match="rail"):
+        _tools.tool_sweep_path(rect, out)
+    report = _tools.tool_loft([rect, top], out, subdivisions_per_span=3)
+    assert report["num_layers"] == 3
+    report = _tools.tool_clean_quads(rect, out)
+    assert report["num_doublets"] == 0 and report["min_quality_after"] == 1.0
+    with pytest.raises(ValueError, match="source"):
+        _tools.tool_sweep_hex(rect, out)
+    box = str(tmp_path / "box.vtu")
+    meshioplusplus.write(box, meshioplusplus.box(dims=(3, 3, 3)))
+    assert _tools.tool_pillow_hex(box, out)["num_pillows"] == 54
+    tets = meshioplusplus.box(dims=(2, 2, 2), cell_type="tetra", order=2)
+    tets.point_data["keep"] = np.ones(len(tets.points))
+    meshioplusplus.write(box, tets)
+    assert _tools.tool_check_curved_jacobian(box, out)["num_valid"] == 48
+    report = _tools.tool_untangle_curved(box, out, frozen_data="keep")
+    assert report["num_invalid_after"] == 0 and report["num_moved"] == 0
+
+
 def test_extrude_revolve_and_mirror_tools(tmp_path):
     """Roadmap 3.1.2, 3.1.3 and 3.2.5: the sweep and reflection tools write
     their mesh and report the operations' counters."""

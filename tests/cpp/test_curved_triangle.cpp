@@ -29,6 +29,7 @@
 
 // Project includes
 #include "../../src/cpp/src/detail/curved_triangle.hpp"
+#include "../../src/cpp/src/detail/curved_untangle.hpp"
 
 namespace {
 
@@ -204,6 +205,29 @@ TEST(CurvedTriangle, TheScaledBoundIsALowerBoundOfTheScaledJacobian) {
     std::vector<V> pushed = reference(2);
     pushed[3] = {0.0, 1.4, 0.0};
     EXPECT_LT(mdt::curved_triangle_scaled_bound(2, pushed.data(), kUp), -0.1);
+}
+
+TEST(CurvedTriangle, ValidMeansAgainstItsOwnNormalToo) {
+    // Bowed out of its plane so far that its Jacobian is positive against a
+    // tilted surface normal and folded against its corners' own, the one
+    // check_curved_jacobian judges by: not valid (roadmap 16.1.3).
+    const std::vector<V> bowed{{0, 0, 0},        {1, 0, 0},       {0, 1, 0},
+                               {0.6, 0.2, -0.2}, {0.8, 0.5, 0.3}, {0.2, 0.9, -0.3}};
+    const V tilted{-0.1, -1.0, 1.0};
+    EXPECT_TRUE(mdt::curved_triangle_check(2, bowed.data(), tilted).mValid);
+    EXPECT_FALSE(mdt::curved_triangle_check(2, bowed.data(), kUp).mValid);
+    EXPECT_FALSE(mdt::curved_element_valid(2, bowed.data(), tilted, false));
+    EXPECT_LT(mdt::curved_element_scaled_bound(2, bowed.data(), tilted, false), 0.0);
+    // A corner whose angle closes to rounding counts as folded: positive by
+    // 1e-13 of its largest only (KR600's face 3369).
+    std::vector<V> closed = reference(2);
+    closed[5] = {0.25, 0.25 + 1e-13, 0.0};
+    EXPECT_TRUE(mdt::curved_triangle_check(2, closed.data(), kUp).mValid);
+    EXPECT_FALSE(mdt::curved_element_valid(2, closed.data(), kUp, false));
+    // A straight one passes against both, and against a reversed surface
+    // normal neither does.
+    EXPECT_TRUE(mdt::curved_element_valid(2, reference(2).data(), tilted, false));
+    EXPECT_FALSE(mdt::curved_element_valid(2, reference(2).data(), {0.0, 0.0, -1.0}, false));
 }
 
 }  // namespace

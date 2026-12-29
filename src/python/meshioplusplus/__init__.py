@@ -138,6 +138,7 @@ if TYPE_CHECKING:
     from ._check_conformity import check_conformity
     from ._check_tetrahedra import check_tetrahedra
     from ._clean import clean
+    from ._clean_quads import clean_quads
     from ._clip import clip
     from ._colorize import colorize
     from ._complex import complex_pairs, from_complex, to_complex
@@ -286,6 +287,7 @@ if TYPE_CHECKING:
     from ._parameterize import parameterize
     from ._partition import graph_partitioner_names, partition, partition_labels
     from ._periodic import match_periodic_nodes
+    from ._pillow_hex import pillow_hex
     from ._pipeline import apply_operations, run_pipeline
     from ._point_budget import PointBudget, select_points, subsample_points
     from ._point_normals import estimate_normals
@@ -400,6 +402,8 @@ if TYPE_CHECKING:
     from ._subdivide import subdivide
     from ._subdivide_surface import subdivide_surface
     from ._surface import extract_surface
+    from ._sweep_hex import sweep_hex
+    from ._sweep_path import loft, sweep_path
     from ._tensor_invariants import tensor_invariants
     from ._tessellation import Tessellation, tessellate
     from ._tet_poly import poly_to_tet, tet_to_poly
@@ -417,6 +421,7 @@ if TYPE_CHECKING:
         set_mesh_crs,
     )
     from ._untangle import untangle
+    from ._untangle_curved import check_curved_jacobian, untangle_curved
     from ._vector_field_topology import vector_field_topology
     from ._viewer import has_viewer, screenshot, view
     from ._vortex_criteria import vortex_criteria
@@ -491,6 +496,13 @@ _LAZY_ATTRS = {
     "mortar_interface": "_mortar_interface",
     "vector_field_topology": "_vector_field_topology",
     "vortex_criteria": "_vortex_criteria",
+    "check_curved_jacobian": "_untangle_curved",
+    "untangle_curved": "_untangle_curved",
+    "sweep_path": "_sweep_path",
+    "loft": "_sweep_path",
+    "sweep_hex": "_sweep_hex",
+    "clean_quads": "_clean_quads",
+    "pillow_hex": "_pillow_hex",
     "sequence_statistics": "_sequence_stats",
     "sequence_derivative": "_sequence_stats",
     "parameterize": "_parameterize",
@@ -1036,6 +1048,13 @@ __all__ = [
     "mortar_interface",
     "vector_field_topology",
     "vortex_criteria",
+    "check_curved_jacobian",
+    "untangle_curved",
+    "sweep_path",
+    "loft",
+    "sweep_hex",
+    "clean_quads",
+    "pillow_hex",
     "sequence_statistics",
     "sequence_derivative",
     "parameterize",

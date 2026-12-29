@@ -499,3 +499,55 @@ fn the_repair_operations_close_an_open_skin() {
     let (_, r) = ops::fix_cell_orientation(&volume, |_| ()).unwrap();
     assert!(r.contains("\"num_flipped\": 1"));
 }
+
+/// Roadmap 16: rails, sections, sheets and curved cells.
+#[test]
+fn curved_swept_and_hex_dominant_meshes() {
+    let points: Vec<f64> = vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0];
+    let mut quad = Mesh::new().unwrap();
+    quad.set_points_f64(&points, 3).unwrap();
+    quad.add_cell_block_i64("quad", &[0, 1, 2, 3], 4).unwrap();
+    let rail = [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 2.0]];
+    let options = ops::SweepPathOptions {
+        rail_points: &rail,
+        ..Default::default()
+    };
+    let (column, r, warnings) = ops::sweep_path(&quad, &options).unwrap();
+    assert_eq!((r.num_hexahedra, r.length), (2, 2.0));
+    assert!(warnings.is_empty());
+    let short = ops::SweepPathOptions {
+        rail_points: &rail[..1],
+        ..Default::default()
+    };
+    assert!(ops::sweep_path(&quad, &short).is_err());
+
+    let lifted: Vec<f64> = points
+        .chunks(3)
+        .flat_map(|p| [p[0], p[1], p[2] + 1.0])
+        .collect();
+    let mut top = Mesh::new().unwrap();
+    top.set_points_f64(&lifted, 3).unwrap();
+    top.add_cell_block_i64("quad", &[0, 1, 2, 3], 4).unwrap();
+    let (_, r, _) = ops::loft(&[&quad, &top], &Default::default()).unwrap();
+    assert_eq!(r.num_layers, 4);
+    let cubic = ops::LoftOptions {
+        interpolation: "cubic",
+        ..Default::default()
+    };
+    assert!(ops::loft(&[&quad, &top], &cubic).is_err());
+
+    let (_, r, _) = ops::clean_quads(&quad, &Default::default()).unwrap();
+    assert_eq!((r.num_doublets, r.min_quality_after), (0, 1.0));
+    assert!(ops::sweep_hex(&quad, &Default::default()).is_err());
+    let (_, r, _) = ops::pillow_hex(&column, &Default::default()).unwrap();
+    assert_eq!((r.num_pillows, r.num_multi_face_after), (10, 0));
+    let (_, r, _) = ops::check_curved_jacobian(&column, &Default::default()).unwrap();
+    assert_eq!(r.num_valid, 2);
+    let frozen = [true; 12];
+    let options = ops::UntangleCurvedOptions {
+        frozen: &frozen,
+        ..Default::default()
+    };
+    let (_, r, _) = ops::untangle_curved(&column, &options).unwrap();
+    assert_eq!((r.num_invalid_after, r.num_moved), (0, 0));
+}

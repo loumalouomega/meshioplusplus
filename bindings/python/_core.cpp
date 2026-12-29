@@ -200,6 +200,11 @@
 #include "meshioplusplus/operations/streamlines.hpp"
 #include "meshioplusplus/operations/critical_points.hpp"
 #include "meshioplusplus/operations/error_metric.hpp"
+#include "meshioplusplus/operations/clean_quads.hpp"
+#include "meshioplusplus/operations/pillow_hex.hpp"
+#include "meshioplusplus/operations/sweep_hex.hpp"
+#include "meshioplusplus/operations/sweep_path.hpp"
+#include "meshioplusplus/operations/untangle_curved.hpp"
 #include "meshioplusplus/operations/vortex_criteria.hpp"
 #include "meshioplusplus/operations/vector_field_topology.hpp"
 #include "meshioplusplus/operations/dec_operators.hpp"
@@ -9248,6 +9253,267 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("mesh"), py::arg("array"), py::arg("target_vertices"), py::arg("norm") = 2.0,
         py::arg("hmin") = 0.0, py::arg("hmax") = 0.0, py::arg("gradation") = 0.0,
         py::arg("output") = "metric", py::arg("overwrite") = false);
+
+    m.def(
+        "check_curved_jacobian",
+        [](py::object pymesh, bool attach, bool tighten, std::int64_t max_parts) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            meshioplusplus::CheckCurvedJacobianOptions o;
+            o.mAttach = attach;
+            o.mTighten = tighten;
+            o.mMaxParts = max_parts;
+            meshioplusplus::CheckCurvedJacobianResult r =
+                core_nogil([&] { return meshioplusplus::check_curved_jacobian(cpp_in.mMesh, o); });
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
+            out["num_checked"] = r.mNumChecked;
+            out["num_valid"] = r.mNumValid;
+            out["num_invalid"] = r.mNumInvalid;
+            out["num_undecided"] = r.mNumUndecided;
+            out["num_skipped"] = r.mNumSkipped;
+            out["worst_cell"] = r.mWorstCell;
+            out["min_bound"] = r.mMinBound;
+            out["min_sampled"] = r.mMinSampled;
+            out["min_scaled"] = r.mMinScaled;
+            out["warnings"] = r.mWarnings;
+            return out;
+        },
+        py::arg("mesh"), py::arg("attach") = true, py::arg("tighten") = false,
+        py::arg("max_parts") = 4096);
+
+    m.def(
+        "untangle_curved",
+        [](py::object pymesh, bool fix_boundary, const std::vector<std::uint8_t>& frozen,
+           bool move_corners, double target, std::int64_t max_iterations, std::int64_t rings) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            meshioplusplus::UntangleCurvedOptions o;
+            o.mFixBoundary = fix_boundary;
+            o.mFrozen = frozen;
+            o.mMoveCorners = move_corners;
+            o.mTarget = target;
+            o.mMaxIterations = max_iterations;
+            o.mRings = rings;
+            meshioplusplus::UntangleCurvedResult r =
+                core_nogil([&] { return meshioplusplus::untangle_curved(cpp_in.mMesh, o); });
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
+            out["num_checked"] = r.mNumChecked;
+            out["num_skipped"] = r.mNumSkipped;
+            out["num_invalid_before"] = r.mNumInvalidBefore;
+            out["num_invalid_after"] = r.mNumInvalidAfter;
+            out["num_moved"] = r.mNumMoved;
+            out["iterations"] = r.mIterations;
+            out["min_scaled_before"] = r.mMinScaledBefore;
+            out["min_scaled_after"] = r.mMinScaledAfter;
+            out["max_displacement"] = r.mMaxDisplacement;
+            out["warnings"] = r.mWarnings;
+            return out;
+        },
+        py::arg("mesh"), py::arg("fix_boundary") = true,
+        py::arg("frozen") = std::vector<std::uint8_t>(), py::arg("move_corners") = true,
+        py::arg("target") = 0.1, py::arg("max_iterations") = 100, py::arg("rings") = 1);
+
+    m.def(
+        "sweep_path",
+        [](py::object pymesh, py::object pyrail,
+           const std::vector<std::array<double, 3>>& rail_points, bool smooth_rail,
+           std::int32_t subdivisions, double scale_start, double scale_end, double twist,
+           bool closed, bool cap_ends, const std::array<double, 3>& up, bool in_place,
+           bool allow_folded, bool record_layers, std::int64_t max_cells) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            meshioplusplus::SweepPathOptions o;
+            o.mRailPoints = rail_points;
+            o.mSmoothRailBspline = smooth_rail;
+            o.mSubdivisions = subdivisions;
+            o.mScaleStart = scale_start;
+            o.mScaleEnd = scale_end;
+            o.mTwistDeg = twist;
+            o.mClosed = closed;
+            o.mCapEnds = cap_ends;
+            o.mUp = up;
+            o.mInPlace = in_place;
+            o.mAllowFolded = allow_folded;
+            o.mRecordLayers = record_layers;
+            o.mMaxCells = max_cells;
+            std::optional<decltype(core_mesh_in(pyrail, true))> rail;
+            if (!pyrail.is_none())
+                rail.emplace(core_mesh_in(pyrail, /*allow_ragged=*/true));
+            meshioplusplus::SweepPathResult r = core_nogil([&] {
+                return rail ? meshioplusplus::sweep_path(cpp_in.mMesh, rail->mMesh, o)
+                            : meshioplusplus::sweep_path(cpp_in.mMesh, o);
+            });
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mSweep.mMesh));
+            out["num_layers"] = r.mNumLayers;
+            out["num_cells"] = r.mSweep.mNumCells;
+            out["num_hexahedra"] = r.mSweep.mNumHexahedra;
+            out["num_wedges"] = r.mSweep.mNumWedges;
+            out["num_quads"] = r.mSweep.mNumQuads;
+            out["num_cap_triangles"] = r.mNumCapTriangles;
+            out["num_flipped"] = r.mSweep.mNumFlipped;
+            out["num_folded"] = r.mNumFolded;
+            out["length"] = r.mLength;
+            out["holonomy"] = r.mHolonomyDeg;
+            out["min_scaled_jacobian"] = r.mSweep.mMinScaledJacobian;
+            out["warnings"] = r.mSweep.mWarnings;
+            return out;
+        },
+        py::arg("mesh"), py::arg("rail"), py::arg("rail_points"), py::arg("smooth_rail") = false,
+        py::arg("subdivisions") = 0, py::arg("scale_start") = 1.0, py::arg("scale_end") = 1.0,
+        py::arg("twist") = 0.0, py::arg("closed") = false, py::arg("cap_ends") = true,
+        py::arg("up") = std::array<double, 3>{{0.0, 0.0, 0.0}}, py::arg("in_place") = false,
+        py::arg("allow_folded") = false, py::arg("record_layers") = false,
+        py::arg("max_cells") = 20000000);
+
+    m.def(
+        "loft",
+        [](const std::vector<py::object>& pysections, std::int32_t subdivisions_per_span,
+           const std::string& interpolation, bool closed, bool cap_ends, bool allow_folded,
+           bool record_layers, std::int64_t max_cells) {
+            std::vector<decltype(core_mesh_in(std::declval<py::object>(), true))> held;
+            held.reserve(pysections.size());
+            for (const py::object& r_s : pysections)
+                held.push_back(core_mesh_in(r_s, /*allow_ragged=*/true));
+            std::vector<const meshioplusplus::Mesh*> sections;
+            for (const auto& r_h : held)
+                sections.push_back(&r_h.mMesh);
+            meshioplusplus::LoftOptions o;
+            o.mSubdivisionsPerSpan = subdivisions_per_span;
+            o.mInterpolation = meshioplusplus::loft_interpolation_from_name(interpolation);
+            o.mClosed = closed;
+            o.mCapEnds = cap_ends;
+            o.mAllowFolded = allow_folded;
+            o.mRecordLayers = record_layers;
+            o.mMaxCells = max_cells;
+            meshioplusplus::SweepPathResult r =
+                core_nogil([&] { return meshioplusplus::loft(sections, o); });
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mSweep.mMesh));
+            out["num_layers"] = r.mNumLayers;
+            out["num_cells"] = r.mSweep.mNumCells;
+            out["num_hexahedra"] = r.mSweep.mNumHexahedra;
+            out["num_wedges"] = r.mSweep.mNumWedges;
+            out["num_quads"] = r.mSweep.mNumQuads;
+            out["num_cap_triangles"] = r.mNumCapTriangles;
+            out["num_flipped"] = r.mSweep.mNumFlipped;
+            out["num_folded"] = r.mNumFolded;
+            out["length"] = r.mLength;
+            out["min_scaled_jacobian"] = r.mSweep.mMinScaledJacobian;
+            out["warnings"] = r.mSweep.mWarnings;
+            return out;
+        },
+        py::arg("sections"), py::arg("subdivisions_per_span") = 4,
+        py::arg("interpolation") = "catmull-rom", py::arg("closed") = false,
+        py::arg("cap_ends") = true, py::arg("allow_folded") = false,
+        py::arg("record_layers") = false, py::arg("max_cells") = 20000000);
+
+    m.def(
+        "sweep_hex",
+        [](py::object pymesh, const std::string& source, const std::string& target,
+           const std::string& wall, bool copy_target, bool untangle, bool record_layers,
+           std::int64_t max_cells) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            meshioplusplus::SweepHexOptions o;
+            o.mSourceRegion = source;
+            o.mTargetRegion = target;
+            o.mWallRegion = wall;
+            o.mCopyTarget = copy_target;
+            o.mUntangle = untangle;
+            o.mRecordLayers = record_layers;
+            o.mMaxCells = max_cells;
+            meshioplusplus::SweepHexResult r =
+                core_nogil([&] { return meshioplusplus::sweep_hex(cpp_in.mMesh, o); });
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
+            out["num_layers"] = r.mNumLayers;
+            out["num_loops"] = r.mNumLoops;
+            out["num_hexahedra"] = r.mNumHexahedra;
+            out["num_wedges"] = r.mNumWedges;
+            out["num_new_points"] = r.mNumNewPoints;
+            out["num_inverted_placed"] = r.mNumInvertedPlaced;
+            out["num_inverted"] = r.mNumInverted;
+            out["min_scaled_jacobian"] = r.mMinScaledJacobian;
+            out["target_copied"] = r.mTargetCopied;
+            out["warnings"] = r.mWarnings;
+            return out;
+        },
+        py::arg("mesh"), py::arg("source") = "source", py::arg("target") = "target",
+        py::arg("wall") = "", py::arg("copy_target") = false, py::arg("untangle") = true,
+        py::arg("record_layers") = false, py::arg("max_cells") = 20000000);
+
+    m.def(
+        "clean_quads",
+        [](py::object pymesh, bool doublets, bool flat_corners, bool valence, double feature_angle,
+           double flat_corner_angle, double min_quality, std::int32_t max_iterations) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            meshioplusplus::CleanQuadsOptions o;
+            o.mDoublets = doublets;
+            o.mFlatCorners = flat_corners;
+            o.mValence = valence;
+            o.mFeatureAngleDeg = feature_angle;
+            o.mFlatCornerDeg = flat_corner_angle;
+            o.mMinQuality = min_quality;
+            o.mMaxIterations = max_iterations;
+            meshioplusplus::CleanQuadsResult r =
+                core_nogil([&] { return meshioplusplus::clean_quads(cpp_in.mMesh, o); });
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
+            out["num_doublets"] = r.mNumDoublets;
+            out["num_flat_corners"] = r.mNumFlatCorners;
+            out["num_collapsed"] = r.mNumCollapsed;
+            out["num_opened"] = r.mNumOpened;
+            out["num_swapped"] = r.mNumSwapped;
+            out["num_doublets_left"] = r.mNumDoubletsLeft;
+            out["num_irregular_before"] = r.mNumIrregularBefore;
+            out["num_irregular_after"] = r.mNumIrregularAfter;
+            out["defect_before"] = r.mDefectBefore;
+            out["defect_after"] = r.mDefectAfter;
+            out["iterations"] = r.mIterations;
+            out["min_quality_before"] = r.mMinQualityBefore;
+            out["min_quality_after"] = r.mMinQualityAfter;
+            out["warnings"] = r.mWarnings;
+            return out;
+        },
+        py::arg("mesh"), py::arg("doublets") = true, py::arg("flat_corners") = true,
+        py::arg("valence") = true, py::arg("feature_angle") = 30.0,
+        py::arg("flat_corner_angle") = 165.0, py::arg("min_quality") = 0.2,
+        py::arg("max_iterations") = 20);
+
+    m.def(
+        "pillow_hex",
+        [](py::object pymesh, const std::string& region, double thickness, std::int32_t iterations,
+           std::int32_t rings, bool hold_interfaces, bool record_layer) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            meshioplusplus::PillowHexOptions o;
+            o.mRegion = region;
+            o.mThickness = thickness;
+            o.mIterations = iterations;
+            o.mRings = rings;
+            o.mHoldInterfaces = hold_interfaces;
+            o.mRecordLayer = record_layer;
+            meshioplusplus::PillowHexResult r =
+                core_nogil([&] { return meshioplusplus::pillow_hex(cpp_in.mMesh, o); });
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
+            out["num_pillows"] = r.mNumPillows;
+            out["num_new_points"] = r.mNumNewPoints;
+            out["num_added"] = r.mNumAdded;
+            out["num_multi_face_before"] = r.mNumMultiFaceBefore;
+            out["num_multi_face_after"] = r.mNumMultiFaceAfter;
+            out["min_scaled_jacobian_before"] = r.mMinScaledJacobianBefore;
+            out["min_scaled_jacobian_after"] = r.mMinScaledJacobianAfter;
+            out["warnings"] = r.mWarnings;
+            return out;
+        },
+        py::arg("mesh"), py::arg("region") = "", py::arg("thickness") = 0.3,
+        py::arg("iterations") = 3, py::arg("rings") = 4, py::arg("hold_interfaces") = true,
+        py::arg("record_layer") = false);
 
     m.def(
         "vortex_criteria",

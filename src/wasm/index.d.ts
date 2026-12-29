@@ -5660,6 +5660,273 @@ export interface MeshioPlusPlusModule {
   };
 
   /**
+   * Bound the Jacobian determinant of every cell of orders 1 to 4 by its
+   * Bernstein coefficients, splitting the cell until its sign is proved, and
+   * attach the cell data `curved:bound`, `curved:sampled`, `curved:scaled` and
+   * `curved:status`. See doc/untangle_curved.md. @throws {Error} on a bad
+   * option or mesh.
+   */
+  checkCurvedJacobian(
+    mesh: Mesh,
+    options?: {
+      /** attach the four curved:* cell data (default true) */
+      attach?: boolean;
+      /** close the gap between the two bounds of valid cells to a hundredth, instead of stopping at the proof (default false) */
+      tighten?: boolean;
+      /** parts a cell may be split into before it is left undecided (default 4096) */
+      maxParts?: number;
+    },
+  ): {
+    mesh: Mesh;
+    numChecked: number;
+    numValid: number;
+    numInvalid: number;
+    numUndecided: number;
+    numSkipped: number;
+    worstCell: number;
+    minBound: number;
+    minSampled: number;
+    minScaled: number;
+    warnings: string[];
+  };
+
+  /**
+   * Move the nodes on the edges and faces and inside curved cells, then the
+   * inner corners, by a moving log barrier until every cell's Jacobian
+   * determinant is proved positive. See doc/untangle_curved.md. @throws {Error}
+   * on a bad option or mesh.
+   */
+  untangleCurved(
+    mesh: Mesh,
+    options?: {
+      /** keep the points on the mesh's boundary (default true) */
+      fixBoundary?: boolean;
+      /** 0-based ids of more points to keep */
+      frozen?: ArrayLike<number>;
+      /** move inner corners too, once the other nodes have settled (default true) */
+      moveCorners?: boolean;
+      /** the least Bernstein coefficient to reach, as a part of the straight cell's determinant; in [0, 1) (default 0.1) */
+      target?: number;
+      /** sweeps at most for each of the two rounds (default 100) */
+      maxIterations?: number;
+      /** rings of cells around one short of the target whose nodes move (default 1) */
+      rings?: number;
+    },
+  ): {
+    mesh: Mesh;
+    numChecked: number;
+    numSkipped: number;
+    numInvalidBefore: number;
+    numInvalidAfter: number;
+    numMoved: number;
+    iterations: number;
+    minScaledBefore: number;
+    minScaledAfter: number;
+    maxDisplacement: number;
+    warnings: string[];
+  };
+
+  /**
+   * Carry a profile of triangles and quads (or of lines) along a rail in frames
+   * that do not twist, into wedges and hexahedra (or quads). See
+   * doc/sweep_path.md. `rail`: a mesh with one chain of line cells, or its
+   * points. @throws {Error} on a bad option or mesh.
+   */
+  sweepPath(
+    mesh: Mesh,
+    rail: Mesh | ArrayLike<number>[],
+    options?: {
+      /** run the cubic spline through the rail's points instead of the polyline (default false) */
+      smoothRail?: boolean;
+      /** levels added inside every rail segment (default 0) */
+      subdivisions?: number;
+      /** the profile's scale at the rail's start (default 1) */
+      scaleStart?: number;
+      /** the profile's scale at the rail's end (default 1) */
+      scaleEnd?: number;
+      /** the profile's turn about the rail from start to end, in degrees (default 0) */
+      twist?: number;
+      /** join the rail's end to its start (default false) */
+      closed?: boolean;
+      /** close the ends of a swept closed loop of lines with triangles (default true) */
+      capEnds?: boolean;
+      /** the direction the profile's x axis starts out nearest to; zero picks an axis (default [0, 0, 0]) */
+      up?: [number, number, number] | number[];
+      /** the profile already stands at the rail's first point (default false) */
+      inPlace?: boolean;
+      /** return folded cells, counted, instead of refusing them (default false) */
+      allowFolded?: boolean;
+      /** attach sweep_path:layer cell data (default false) */
+      recordLayers?: boolean;
+      /** refuse more profile cells times layers; 0 or less has no limit (default 20000000) */
+      maxCells?: number;
+    },
+  ): {
+    mesh: Mesh;
+    numLayers: number;
+    numCells: number;
+    numHexahedra: number;
+    numWedges: number;
+    numQuads: number;
+    numCapTriangles: number;
+    numFlipped: number;
+    numFolded: number;
+    length: number;
+    holonomy: number;
+    minScaledJacobian: number;
+    warnings: string[];
+  };
+
+  /**
+   * Join two or more sections of the same connectivity, node by node, into
+   * wedges and hexahedra (or quads from curves). See doc/sweep_path.md. @throws
+   * {Error} on a bad option or mesh.
+   */
+  loft(
+    sections: Mesh[],
+    options?: {
+      /** layers between two consecutive sections (default 4) */
+      subdivisionsPerSpan?: number;
+      /** the curve through each node's places: "linear", "catmull-rom" or "bspline" (default 'catmull-rom') */
+      interpolation?: 'linear' | 'catmull-rom' | 'bspline';
+      /** join the last section to the first (default false) */
+      closed?: boolean;
+      /** close the ends of a swept closed loop of lines with triangles (default true) */
+      capEnds?: boolean;
+      /** return folded cells, counted, instead of refusing them (default false) */
+      allowFolded?: boolean;
+      /** attach loft:layer cell data (default false) */
+      recordLayers?: boolean;
+      /** refuse more section cells times layers; 0 or less has no limit (default 20000000) */
+      maxCells?: number;
+    },
+  ): {
+    mesh: Mesh;
+    numLayers: number;
+    numCells: number;
+    numHexahedra: number;
+    numWedges: number;
+    numQuads: number;
+    numCapTriangles: number;
+    numFlipped: number;
+    numFolded: number;
+    length: number;
+    minScaledJacobian: number;
+    warnings: string[];
+  };
+
+  /**
+   * Sweep the cells of the source cap to the target cap inside a skin whose
+   * wall is layers of quads. See doc/sweep_hex.md. @throws {Error} on a bad
+   * option or mesh.
+   */
+  sweepHex(
+    mesh: Mesh,
+    options?: {
+      /** the cell region of the source cap (default 'source') */
+      source?: string;
+      /** the cell region of the target cap; empty when the target is open (default 'target') */
+      target?: string;
+      /** the cell region of the wall; empty takes every other surface cell (default '') */
+      wall?: string;
+      /** put the source's cells on the target even where its own match (default false) */
+      copyTarget?: boolean;
+      /** move the inner points when a cell comes out with a corner that is not positive (default true) */
+      untangle?: boolean;
+      /** attach sweep_hex:layer cell data (default false) */
+      recordLayers?: boolean;
+      /** refuse more cells than this; 0 or less has no limit (default 20000000) */
+      maxCells?: number;
+    },
+  ): {
+    mesh: Mesh;
+    numLayers: number;
+    numLoops: number;
+    numHexahedra: number;
+    numWedges: number;
+    numNewPoints: number;
+    numInvertedPlaced: number;
+    numInverted: number;
+    minScaledJacobian: number;
+    targetCopied: boolean;
+    warnings: string[];
+  };
+
+  /**
+   * Remove doublets and flat boundary corners and lower the irregular points of
+   * a quad surface by local moves, with creases, borders and regions held. See
+   * doc/clean_quads.md. @throws {Error} on a bad option or mesh.
+   */
+  cleanQuads(
+    mesh: Mesh,
+    options?: {
+      /** merge pairs of quads that share two edges (default true) */
+      doublets?: boolean;
+      /** fold away quads with a flat boundary corner (default true) */
+      flatCorners?: boolean;
+      /** collapse, open and swap to lower the valence defect (default true) */
+      valence?: boolean;
+      /** the dihedral angle, in degrees, above which an edge is a crease (default 30) */
+      featureAngle?: number;
+      /** a boundary corner of at least this many degrees is flat (default 165) */
+      flatCornerAngle?: number;
+      /** the least corner scaled Jacobian a move may leave, or the worst there before; in [0, 1) (default 0.2) */
+      minQuality?: number;
+      /** passes at most (default 20) */
+      maxIterations?: number;
+    },
+  ): {
+    mesh: Mesh;
+    numDoublets: number;
+    numFlatCorners: number;
+    numCollapsed: number;
+    numOpened: number;
+    numSwapped: number;
+    numDoubletsLeft: number;
+    numIrregularBefore: number;
+    numIrregularAfter: number;
+    defectBefore: number;
+    defectAfter: number;
+    iterations: number;
+    minQualityBefore: number;
+    minQualityAfter: number;
+    warnings: string[];
+  };
+
+  /**
+   * Double the points of the skin of a set of hexahedra, shrink the set away
+   * from it and fill the gap with one hexahedron per face, then optimise around
+   * the sheet. See doc/pillow_hex.md. @throws {Error} on a bad option or mesh.
+   */
+  pillowHex(
+    mesh: Mesh,
+    options?: {
+      /** a cell or side region to pillow; empty for the whole skin (default '') */
+      region?: string;
+      /** the sheet's thickness over the shortest edge at a point; in (0, 0.5) (default 0.3) */
+      thickness?: number;
+      /** rounds of optimisation; 0 leaves the points where they were put (default 3) */
+      iterations?: number;
+      /** edges from the sheet the optimisation reaches (default 4) */
+      rings?: number;
+      /** keep the points between cells of different cell regions or blocks (default true) */
+      holdInterfaces?: boolean;
+      /** attach pillow:layer cell data (default false) */
+      recordLayer?: boolean;
+    },
+  ): {
+    mesh: Mesh;
+    numPillows: number;
+    numNewPoints: number;
+    numAdded: number;
+    numMultiFaceBefore: number;
+    numMultiFaceAfter: number;
+    minScaledJacobianBefore: number;
+    minScaledJacobianAfter: number;
+    warnings: string[];
+  };
+
+  /**
    * Compute Q, lambda2, Delta, enstrophy, normalized helicity and the wall shear
    * stress of a velocity field from one gradient per cell, into `vortex:*` arrays.
    * See doc/vortex_criteria.md. @throws {Error} on a missing array or a bad option.

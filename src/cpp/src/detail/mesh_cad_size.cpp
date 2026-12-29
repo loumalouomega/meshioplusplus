@@ -88,6 +88,11 @@ std::int64_t MeshCadSizeField::Key(std::int64_t I, std::int64_t J, std::int64_t 
 }
 
 double MeshCadSizeField::At(const Vec3& rX) const {
+    const double own = Own(rX);
+    return mpWithin ? std::min(own, mpWithin->At(rX)) : own;
+}
+
+double MeshCadSizeField::Own(const Vec3& rX) const {
     double best = mH;
     if (mpBackground)
         best = std::max(mFloor, std::min(best, mpBackground->At(rX)));

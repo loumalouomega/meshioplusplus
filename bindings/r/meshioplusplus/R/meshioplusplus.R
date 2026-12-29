@@ -797,6 +797,245 @@ mio_error_metric <- function(mesh, array, target_vertices, norm = 2, hmin = 0,
   )
 }
 
+#' Prove that curved cells are valid everywhere
+#'
+#' Bound the Jacobian determinant of every cell of orders 1 to 4 by its
+#' Bernstein coefficients, splitting the cell until its sign is proved, and
+#' attach the cell data `curved:bound`, `curved:sampled`, `curved:scaled` and
+#' `curved:status`. See `doc/untangle_curved.md`.
+#'
+#' @param mesh A `mio_mesh`.
+#' @param attach Attach the four `curved:*` cell data.
+#' @param tighten Close the gap between the two bounds of valid cells to a
+#'   hundredth, instead of stopping at the proof.
+#' @param max_parts Parts a cell may be split into before it is left
+#'   undecided.
+#' @return A list of `mesh`, `num_checked`, `num_valid`, `num_invalid`,
+#'   `num_undecided`, `num_skipped`, `worst_cell`, `min_bound`, `min_sampled`,
+#'   `min_scaled` and `warnings`.
+#' @export
+mio_check_curved_jacobian <- function(mesh, attach = TRUE, tighten = FALSE,
+                                      max_parts = 4096) {
+  res <- .Call(
+    R_mio_check_curved_jacobian, mesh, isTRUE(attach), isTRUE(tighten),
+    as.numeric(max_parts)
+  )
+  res$warnings <- mio_split_warnings_(res$warnings)
+  res
+}
+
+#' Untangle curved cells until they are proved valid
+#'
+#' Move the nodes on the edges and faces and inside curved cells, then the
+#' inner corners, by a moving log barrier until every cell's Jacobian
+#' determinant is proved positive. See `doc/untangle_curved.md`.
+#'
+#' @param mesh A `mio_mesh`.
+#' @param fix_boundary Keep the points on the mesh's boundary.
+#' @param frozen More points to keep: one entry per point, nonzero keeps it.
+#' @param move_corners Move inner corners too, once the other nodes have
+#'   settled.
+#' @param target The least Bernstein coefficient to reach, as a part of the
+#'   straight cell's determinant; in [0, 1).
+#' @param max_iterations Sweeps at most for each of the two rounds.
+#' @param rings Rings of cells around one short of the target whose nodes
+#'   move.
+#' @return A list of `mesh`, `num_checked`, `num_skipped`,
+#'   `num_invalid_before`, `num_invalid_after`, `num_moved`, `iterations`,
+#'   `min_scaled_before`, `min_scaled_after`, `max_displacement` and
+#'   `warnings`.
+#' @export
+mio_untangle_curved <- function(mesh, fix_boundary = TRUE, frozen = NULL,
+                                move_corners = TRUE, target = 0.1,
+                                max_iterations = 100, rings = 1) {
+  res <- .Call(
+    R_mio_untangle_curved, mesh, isTRUE(fix_boundary), frozen,
+    isTRUE(move_corners), as.numeric(target), as.numeric(max_iterations),
+    as.numeric(rings)
+  )
+  res$warnings <- mio_split_warnings_(res$warnings)
+  res
+}
+
+#' Sweep a surface or a curve along a curved rail
+#'
+#' Carry a profile of triangles and quads (or of lines) along a rail in frames
+#' that do not twist, into wedges and hexahedra (or quads). See
+#' `doc/sweep_path.md`.
+#'
+#' @param mesh The profile: a `mio_mesh` of triangles and quads, or of lines.
+#' @param rail A `mio_mesh` with one chain of line cells, or a `3 x n` matrix,
+#'   one point per column.
+#' @param smooth_rail Run the cubic spline through the rail's points instead
+#'   of the polyline.
+#' @param subdivisions Levels added inside every rail segment.
+#' @param scale_start The profile's scale at the rail's start.
+#' @param scale_end The profile's scale at the rail's end.
+#' @param twist The profile's turn about the rail from start to end, in
+#'   degrees.
+#' @param closed Join the rail's end to its start.
+#' @param cap_ends Close the ends of a swept closed loop of lines with
+#'   triangles.
+#' @param up The direction the profile's x axis starts out nearest to; zero
+#'   picks an axis.
+#' @param in_place The profile already stands at the rail's first point.
+#' @param allow_folded Return folded cells, counted, instead of refusing them.
+#' @param record_layers Attach `sweep_path:layer` cell data.
+#' @param max_cells Refuse more profile cells times layers; 0 or less has no
+#'   limit.
+#' @return A list of `mesh`, `num_layers`, `num_cells`, `num_hexahedra`,
+#'   `num_wedges`, `num_quads`, `num_cap_triangles`, `num_flipped`,
+#'   `num_folded`, `length`, `holonomy`, `min_scaled_jacobian` and `warnings`.
+#' @export
+mio_sweep_path <- function(mesh, rail, smooth_rail = FALSE, subdivisions = 0,
+                           scale_start = 1, scale_end = 1, twist = 0, closed =
+                           FALSE, cap_ends = TRUE, up = c(0, 0, 0), in_place =
+                           FALSE, allow_folded = FALSE, record_layers = FALSE,
+                           max_cells = 20000000) {
+  res <- .Call(
+    R_mio_sweep_path, mesh, rail, isTRUE(smooth_rail), as.numeric(subdivisions),
+    as.numeric(scale_start), as.numeric(scale_end), as.numeric(twist),
+    isTRUE(closed), isTRUE(cap_ends), as.numeric(up), isTRUE(in_place),
+    isTRUE(allow_folded), isTRUE(record_layers), as.numeric(max_cells)
+  )
+  res$warnings <- mio_split_warnings_(res$warnings)
+  res
+}
+
+#' Join matching sections into a volume
+#'
+#' Join two or more sections of the same connectivity, node by node, into
+#' wedges and hexahedra (or quads from curves). See `doc/sweep_path.md`.
+#'
+#' @param sections A list of two or more `mio_mesh` objects with the same
+#'   cells.
+#' @param subdivisions_per_span Layers between two consecutive sections.
+#' @param interpolation The curve through each node's places: "linear",
+#'   "catmull-rom" or "bspline".
+#' @param closed Join the last section to the first.
+#' @param cap_ends Close the ends of a swept closed loop of lines with
+#'   triangles.
+#' @param allow_folded Return folded cells, counted, instead of refusing them.
+#' @param record_layers Attach `loft:layer` cell data.
+#' @param max_cells Refuse more section cells times layers; 0 or less has no
+#'   limit.
+#' @return A list of `mesh`, `num_layers`, `num_cells`, `num_hexahedra`,
+#'   `num_wedges`, `num_quads`, `num_cap_triangles`, `num_flipped`,
+#'   `num_folded`, `length`, `min_scaled_jacobian` and `warnings`.
+#' @export
+mio_loft <- function(sections, subdivisions_per_span = 4, interpolation =
+                     "catmull-rom", closed = FALSE, cap_ends = TRUE,
+                     allow_folded = FALSE, record_layers = FALSE, max_cells =
+                     20000000) {
+  res <- .Call(
+    R_mio_loft, sections, as.numeric(subdivisions_per_span),
+    as.character(interpolation), isTRUE(closed), isTRUE(cap_ends),
+    isTRUE(allow_folded), isTRUE(record_layers), as.numeric(max_cells)
+  )
+  res$warnings <- mio_split_warnings_(res$warnings)
+  res
+}
+
+#' Fill a sweepable solid with hexahedra and wedges
+#'
+#' Sweep the cells of the source cap to the target cap inside a skin whose
+#' wall is layers of quads. See `doc/sweep_hex.md`.
+#'
+#' @param mesh A `mio_mesh`.
+#' @param source The cell region of the source cap.
+#' @param target The cell region of the target cap; empty when the target is
+#'   open.
+#' @param wall The cell region of the wall; empty takes every other surface
+#'   cell.
+#' @param copy_target Put the source's cells on the target even where its own
+#'   match.
+#' @param untangle Move the inner points when a cell comes out with a corner
+#'   that is not positive.
+#' @param record_layers Attach `sweep_hex:layer` cell data.
+#' @param max_cells Refuse more cells than this; 0 or less has no limit.
+#' @return A list of `mesh`, `num_layers`, `num_loops`, `num_hexahedra`,
+#'   `num_wedges`, `num_new_points`, `num_inverted_placed`, `num_inverted`,
+#'   `min_scaled_jacobian`, `target_copied` and `warnings`.
+#' @export
+mio_sweep_hex <- function(mesh, source = "source", target = "target", wall = "",
+                          copy_target = FALSE, untangle = TRUE, record_layers =
+                          FALSE, max_cells = 20000000) {
+  res <- .Call(
+    R_mio_sweep_hex, mesh, as.character(source), as.character(target),
+    as.character(wall), isTRUE(copy_target), isTRUE(untangle),
+    isTRUE(record_layers), as.numeric(max_cells)
+  )
+  res$warnings <- mio_split_warnings_(res$warnings)
+  res
+}
+
+#' Mend the connectivity of a quad surface
+#'
+#' Remove doublets and flat boundary corners and lower the irregular points of
+#' a quad surface by local moves, with creases, borders and regions held. See
+#' `doc/clean_quads.md`.
+#'
+#' @param mesh A `mio_mesh`.
+#' @param doublets Merge pairs of quads that share two edges.
+#' @param flat_corners Fold away quads with a flat boundary corner.
+#' @param valence Collapse, open and swap to lower the valence defect.
+#' @param feature_angle The dihedral angle, in degrees, above which an edge is
+#'   a crease.
+#' @param flat_corner_angle A boundary corner of at least this many degrees is
+#'   flat.
+#' @param min_quality The least corner scaled Jacobian a move may leave, or
+#'   the worst there before; in [0, 1).
+#' @param max_iterations Passes at most.
+#' @return A list of `mesh`, `num_doublets`, `num_flat_corners`,
+#'   `num_collapsed`, `num_opened`, `num_swapped`, `num_doublets_left`,
+#'   `num_irregular_before`, `num_irregular_after`, `defect_before`,
+#'   `defect_after`, `iterations`, `min_quality_before`, `min_quality_after`
+#'   and `warnings`.
+#' @export
+mio_clean_quads <- function(mesh, doublets = TRUE, flat_corners = TRUE, valence
+                            = TRUE, feature_angle = 30, flat_corner_angle = 165,
+                            min_quality = 0.2, max_iterations = 20) {
+  res <- .Call(
+    R_mio_clean_quads, mesh, isTRUE(doublets), isTRUE(flat_corners),
+    isTRUE(valence), as.numeric(feature_angle), as.numeric(flat_corner_angle),
+    as.numeric(min_quality), as.numeric(max_iterations)
+  )
+  res$warnings <- mio_split_warnings_(res$warnings)
+  res
+}
+
+#' Insert a sheet of hexahedra under a skin
+#'
+#' Double the points of the skin of a set of hexahedra, shrink the set away
+#' from it and fill the gap with one hexahedron per face, then optimise around
+#' the sheet. See `doc/pillow_hex.md`.
+#'
+#' @param mesh A `mio_mesh`.
+#' @param region A cell or side region to pillow; empty for the whole skin.
+#' @param thickness The sheet's thickness over the shortest edge at a point;
+#'   in (0, 0.5).
+#' @param iterations Rounds of optimisation; 0 leaves the points where they
+#'   were put.
+#' @param rings Edges from the sheet the optimisation reaches.
+#' @param hold_interfaces Keep the points between cells of different cell
+#'   regions or blocks.
+#' @param record_layer Attach `pillow:layer` cell data.
+#' @return A list of `mesh`, `num_pillows`, `num_new_points`, `num_added`,
+#'   `num_multi_face_before`, `num_multi_face_after`,
+#'   `min_scaled_jacobian_before`, `min_scaled_jacobian_after` and `warnings`.
+#' @export
+mio_pillow_hex <- function(mesh, region = "", thickness = 0.3, iterations = 3,
+                           rings = 4, hold_interfaces = TRUE, record_layer =
+                           FALSE) {
+  res <- .Call(
+    R_mio_pillow_hex, mesh, as.character(region), as.numeric(thickness),
+    as.numeric(iterations), as.numeric(rings), isTRUE(hold_interfaces),
+    isTRUE(record_layer)
+  )
+  res$warnings <- mio_split_warnings_(res$warnings)
+  res
+}
+
 #' Vortex criteria and wall shear stress
 #'
 #' Compute Q, lambda2, Delta, enstrophy, normalized helicity and the wall

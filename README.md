@@ -165,6 +165,12 @@ meshioplusplus find-intersections skin.stl flags.vtu --segments cuts.vtu  # self
 meshioplusplus thickness  shell.stl measured.vtu --min 1.5   # wall thickness per facet
 meshioplusplus deviation  scan.ply nominal.stl dev.vtu --tolerance 0.05  # scan vs nominal
 meshioplusplus extrude    profile.vtu slab.vtu --num-layers 4  # sweep a surface into a volume
+meshioplusplus sweep-path profile.vtu pipe.vtu --rail axis.vtk  # sweep along a curved rail
+meshioplusplus loft       a.vtu b.vtu c.vtu duct.vtu         # join matching sections
+meshioplusplus sweep-hex  skin.inp solid.vtu                 # hexahedra between two caps
+meshioplusplus untangle-curved p2.vtu valid.vtu              # curved cells, proved valid
+meshioplusplus clean-quads quads.vtu cleaned.vtu             # doublets, irregular points
+meshioplusplus pillow-hex hexes.vtu mended.vtu --region wall # a sheet under the wall
 meshioplusplus clean      in.vtu out.vtu --weld              # weld / prune / de-dup
 meshioplusplus crop       in.vtu out.vtu --bbox 0,0,0,1,1,1  # subset by region
 meshioplusplus crop       in.vtu out.vtu --where "d<0"       # ... or by a data predicate
@@ -957,6 +963,10 @@ print(report["num_failed"], report["num_open_edges"], report["min_angle_deg"])
 
 **`meshioplusplus.extrude`** and **`meshioplusplus.revolve`** sweep a surface into a volume, or a curve into a surface, along a vector (graded layers) or around an axis (the cells on the axis collapsing into pyramids, tetrahedra and wedges): the swept cells only, with `bottom`/`top` (`start`/`end`) and `side` regions, the input's regions and data carried; extruding `rectangle` gives `box` exactly. See `doc/extrude.md`.
 
+**`meshioplusplus.sweep_path`** carries a surface along a curved rail in frames that do not twist, open or closed, and **`meshioplusplus.loft`** joins sections of the same connectivity through linear, Catmull-Rom or spline paths. **`meshioplusplus.sweep_hex`** fills a solid between two caps with hexahedra and wedges, holes included, from a skin whose wall is layers of quads. See `doc/sweep_path.md` and `doc/sweep_hex.md`.
+
+**`meshioplusplus.check_curved_jacobian`** proves the sign of the Jacobian over the whole of every curved cell of orders 1 to 4, and **`meshioplusplus.untangle_curved`** moves nodes until the cells are proved valid. **`meshioplusplus.clean_quads`** removes doublets and irregular points of a quad surface, and **`meshioplusplus.pillow_hex`** puts a sheet of hexahedra under a skin, so that none is flattened by two of its faces. See `doc/untangle_curved.md`, `doc/clean_quads.md` and `doc/pillow_hex.md`.
+
 **`meshioplusplus.tetrahedralize`** fills a closed triangle surface (a `mesh_cad_surface` result, a boundary layer's cap) with tetrahedra, nested shells becoming regions and `cad:face` side regions: through its octree backend in every build (isosurface stuffing, the boundary fitted within a reported distance), through its `native` backend in every build too (`backend="native"`: constrained Delaunay tetrahedra on exact predicates, the surface's triangles kept), or through Netgen's nglib, an optional backend that also keeps them exactly (LGPL-2.1, linked dynamically when built with `-DMESHIOPLUSPLUS_WITH_NETGEN=ON`; `backend="auto"` takes it when present), or through an installed TetGen or Gmsh program run as a separate process (`backend="tetgen"`, `"gmsh"`), the surface kept too, or through an installed fTetWild (`backend="ftetwild"`), whose boundary is fitted within its envelope and the distance reported. An installed `cdt` or `delmesher` runs the same way. See `doc/tetrahedralize.md`. **`meshioplusplus.remesh_quads`** remeshes a triangle surface into field-aligned quads through an installed QuadriFlow or Instant Meshes, also run as a separate process: a sphere comes out all quads with a mean scaled Jacobian of 0.99 and its worst quad at 0.25 to 0.58 (by seed) where recombining a mesher's triangles leaves 0.12 at its poles. See `doc/remesh_quads.md`.
 
 **`meshioplusplus.cut_level_set`** returns the part of a mesh that one or several level sets select (`point_data` arrays or planes, combined by an expression such as `"wall < 0 and hole > 0"`): the pieces of every cell family they cross, on one side or on the interface, the uncut cells inside, point data interpolated and cell data and regions carried; **`cut_quadrature`** gives quadrature rules on that part, the cut-cell quadrature of unfitted finite elements, quadratic level sets included on `triangle6`/`tetra10`. Both run [CutCells](https://github.com/sclaus2/CutCells) (MIT), an optional dependency (`-DMESHIOPLUSPLUS_WITH_CUTCELLS=ON`, `build/build-cutcells.sh`) the Linux and macOS wheels link. See `doc/cut.md`.
@@ -1523,7 +1533,7 @@ pip install "meshioplusplus[mcp]"     # the mcp SDK needs Python >= 3.10
 claude mcp add meshioplusplus -- meshioplusplus-mcp
 ```
 
-Then ask the agent to convert, inspect, slice, partition, … and it drives the 263 tools itself. Tools are file-path based (optionally sandboxed with `--root DIR`), parsed inputs are cached between calls and re-read when a file changes, and every report is strict JSON. `meshioplusplus-mcp --http` (`pip install "meshioplusplus[dashboard]"`) serves the same tools over HTTP — MCP over streamable HTTP for agents, plus the JSON API the browser [dataset dashboard](https://loumalouomega.github.io/meshioplusplus/dashboard.html) uses as its local companion process. See [the MCP docs](https://loumalouomega.github.io/meshioplusplus/mcp.html) for the tool table and client setup.
+Then ask the agent to convert, inspect, slice, partition, … and it drives the 270 tools itself. Tools are file-path based (optionally sandboxed with `--root DIR`), parsed inputs are cached between calls and re-read when a file changes, and every report is strict JSON. `meshioplusplus-mcp --http` (`pip install "meshioplusplus[dashboard]"`) serves the same tools over HTTP — MCP over streamable HTTP for agents, plus the JSON API the browser [dataset dashboard](https://loumalouomega.github.io/meshioplusplus/dashboard.html) uses as its local companion process. See [the MCP docs](https://loumalouomega.github.io/meshioplusplus/mcp.html) for the tool table and client setup.
 
 </details>
 

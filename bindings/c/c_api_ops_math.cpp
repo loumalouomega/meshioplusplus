@@ -53,13 +53,6 @@ meshioplusplus::SnapshotSource capi_snapshots(const mio_sequence* pSequence,
     return out;
 }
 
-/// An `int` option of the core from its 64-bit field.
-int capi_int(int64_t Value) {
-    if (Value < INT_MIN || Value > INT_MAX)
-        throw std::invalid_argument("meshio++: an integer option is out of range");
-    return static_cast<int>(Value);
-}
-
 mio_sparse_operator* capi_sparse(meshioplusplus::MeshOperatorResult&& rOp) {
     return new mio_sparse_operator{std::move(rOp)};
 }

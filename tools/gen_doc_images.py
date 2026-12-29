@@ -404,6 +404,7 @@ NOTEBOOK_FIGURES = {
         "generators_strategies_jacobian.png",
         "generators_strategies_dihedral.png",
         "generators_strategies_seconds.png",
+        None,  # the Voronoi cells
     ),
     "106_math_on_meshes.ipynb": (
         "math_vortex.png",
@@ -415,12 +416,20 @@ NOTEBOOK_FIGURES = {
         "math_hodge_exact.png",
         "math_hodge_harmonic.png",
     ),
+    "107_curved_swept_meshes.ipynb": (
+        "curved_sweep_trefoil.png",
+        "curved_loft_duct.png",
+        "curved_sweep_hex_channel.png",
+        "curved_clean_quads_doublets.png",
+        "curved_pillow_hex_cylinder.png",
+        "curved_untangle_curved_bar.png",
+    ),
 }
 
 
 def notebook_figures(dry_run: bool) -> list[pathlib.Path]:
     """The figures of the executed notebooks, without their white margins."""
-    names = [name for group in NOTEBOOK_FIGURES.values() for name in group]
+    names = [name for group in NOTEBOOK_FIGURES.values() for name in group if name]
     if dry_run:
         return [IMAGES / name for name in names]
     try:
@@ -440,6 +449,8 @@ def notebook_figures(dry_run: bool) -> list[pathlib.Path]:
         if len(images) != len(group):
             raise SystemExit(f"{notebook}: {len(images)} figures, not {len(group)}")
         for name, data in zip(group, images):
+            if name is None:
+                continue
             image = Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB")
             blank = Image.new("RGB", image.size, "white")
             left, top, right, bottom = ImageChops.difference(image, blank).getbbox()

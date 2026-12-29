@@ -440,15 +440,6 @@ std::string& capi_mirror_warnings() {
     return warnings;
 }
 
-void capi_join_warnings(const std::vector<std::string>& rFrom, std::string& rInto) {
-    rInto.clear();
-    for (const std::string& w : rFrom) {
-        if (!rInto.empty())
-            rInto += '\n';
-        rInto += w;
-    }
-}
-
 void capi_sweep_report(const meshioplusplus::SweepResult& rR, mio_sweep_report* pReport) {
     if (!pReport)
         return;
@@ -518,7 +509,7 @@ mio_mesh* mio_extrude(const mio_mesh* mesh, const mio_extrude_opts* opts,
         o.mNumLayers = rOpts.num_layers;
         o.mRecordLayers = rOpts.record_layers != 0;
         meshioplusplus::SweepResult r = meshioplusplus::extrude(mesh->mMesh, o);
-        capi_join_warnings(r.mWarnings, capi_extrude_warnings());
+        capi_extrude_warnings() = capi_join_lines(r.mWarnings);
         capi_sweep_report(r, report);
         return new mio_mesh{std::move(r.mMesh)};
     });
@@ -544,7 +535,7 @@ mio_mesh* mio_revolve(const mio_mesh* mesh, const mio_revolve_opts* opts,
         o.mNumLayers = rOpts.num_layers;
         o.mRecordLayers = rOpts.record_layers != 0;
         meshioplusplus::SweepResult r = meshioplusplus::revolve(mesh->mMesh, o);
-        capi_join_warnings(r.mWarnings, capi_revolve_warnings());
+        capi_revolve_warnings() = capi_join_lines(r.mWarnings);
         capi_sweep_report(r, report);
         return new mio_mesh{std::move(r.mMesh)};
     });
@@ -597,7 +588,7 @@ mio_mesh* mio_mirror(const mio_mesh* mesh, const mio_mirror_opts* opts, mio_mirr
         o.mWeld = rOpts.weld != 0;
         o.mReflectVectorData = rOpts.reflect_vector_data != 0;
         meshioplusplus::MirrorResult r = meshioplusplus::mirror(mesh->mMesh, o);
-        capi_join_warnings(r.mWarnings, capi_mirror_warnings());
+        capi_mirror_warnings() = capi_join_lines(r.mWarnings);
         if (report) {
             *report = mio_mirror_report{};
             report->num_flipped_cells = r.mNumFlippedCells;

@@ -5,6 +5,7 @@ function tests = test_ops_core()
 %   the functions it does not exercise.
     tests = {
         'geometry operations work', @t_geometry
+        'curved, swept and hex-dominant meshes (roadmap 16)', @t_curved_sweep
         'transform moves points and leaves topology alone', @t_transform
         'clean, smooth and crop work', @t_clean_smooth_crop
         'slice and isosurface work', @t_slice_iso
@@ -83,6 +84,40 @@ function t_geometry()
     c = mio.quality_counts(m);
     expect_equal(c.num_cells, 2);
     expect_equal(c.num_inverted, 0);
+end
+
+function t_curved_sweep()
+    r = mio.rectangle('dims', [3 2]);
+    s = mio.sweep_path(r, [0 0 0; 0 0 1; 0 0 2]);
+    expect_equal(s.num_hexahedra, 12);
+    expect_equal(s.length, 2);
+    assert(iscell(s.warnings));
+    rail = mio.mesh();
+    mio.set_points(rail, [0 0 0; 0 0 1]);
+    mio.add_cell_block(rail, 'line', [1 2]);
+    s = mio.sweep_path(r, rail, 'subdivisions', 2);
+    expect_equal(s.num_layers, 3);
+    expect_error(@() mio.sweep_path(r, [0 0 0]), 'sweep_path');
+    top = mio.rectangle('dims', [3 2], 'origin', [0 0 1]);
+    l = mio.loft({r, top}, 'subdivisions_per_span', 2);
+    expect_equal(l.num_layers, 2);
+    expect_error(@() mio.loft({r, top}, 'interpolation', 'cubic'), 'interpolation');
+    q = mio.clean_quads(r);
+    expect_equal(q.num_doublets, 0);
+    expect_equal(q.min_quality_after, 1);
+    expect_error(@() mio.sweep_hex(r), 'source');
+    b = mio.box('dims', [3 3 3]);
+    p = mio.pillow_hex(b);
+    expect_equal(p.num_pillows, 54);
+    expect_equal(p.num_multi_face_after, 0);
+    expect_error(@() mio.pillow_hex(b, 'region', 'nowhere'), 'nowhere');
+    t = mio.box('dims', [2 2 2], 'cell_type', 'tetra', 'order', 2);
+    k = mio.check_curved_jacobian(t);
+    expect_equal(k.num_valid, 48);
+    u = mio.untangle_curved(t, 'frozen', true(mio.num_points(t), 1));
+    expect_equal(u.num_invalid_after, 0);
+    expect_equal(u.num_moved, 0);
+    expect_error(@() mio.untangle_curved(t, 'frozen', true), 'frozen');
 end
 
 function t_transform()
