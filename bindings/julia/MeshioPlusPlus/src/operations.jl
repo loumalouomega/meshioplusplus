@@ -4020,6 +4020,8 @@ const _SDF_CHECKS = Dict("off" => Int32(0), "warn" => Int32(1), "error" => Int32
 const _VOXEL_FILLS = Dict("all" => Int32(0), "surface" => Int32(1), "inside" => Int32(2))
 
 function _code(table, value, what)
+    # Some tables are keyed by Symbol, others by the hyphenated spelling.
+    haskey(table, value) && return table[value]
     key = replace(String(value), '_' => '-')
     haskey(table, key) && return table[key]
     haskey(table, String(value)) && return table[String(value)]
