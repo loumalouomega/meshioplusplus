@@ -226,7 +226,7 @@ private:
         for (std::size_t c = 0; c < mLeast.size(); ++c)
             if (mScale[c] > 0.0) {
                 least = std::min(least, mLeast[c]);
-                count += mLeast[c] < mrOptions.mTarget ? 1 : 0;
+                count += mLeast[c] < mrOptions.mTarget ? 1U : 0U;
             }
         return {least, count};
     }

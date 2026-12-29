@@ -78,7 +78,7 @@ void medit_regions(const Mesh& rMesh, const std::vector<std::int64_t>& rPointReg
             for (std::size_t e = 0; e < region.NumEntries(); ++e) {
                 const std::size_t before = out.size();
                 rSides(entries[2 * e], entries[2 * e + 1], out);
-                lost += out.size() == before ? 1 : 0;
+                lost += out.size() == before ? 1U : 0U;
             }
             if (lost > 0)
                 log::warn("{}: side region '{}' loses {} facet(s) that are gone", rOp, region.mName,
