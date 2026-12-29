@@ -56,6 +56,7 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Added:** the desktop GUI shows [operation reports, library warnings, diagnose and repair, and recognised holes](doc/gui.md#reports-repairs-holes): a report dock with JSON export, a Diagnostics tab that previews and applies the repair operations, and a dock of holes and patterns.
 - **Fixed:** the desktop GUI could not draw a mesh with polyhedral cells, such as an OpenFOAM case or the output of `tet_to_poly`.
 - **Fixed:** replaying a recorded workflow no longer skips a cached step that writes a file.
+- **Fixed:** Julia: options looked up in a `Symbol`-keyed table no longer raise `unknown ...` for every value, including the default: the streamline direction and integrator, `transfer_operator` mode, spectral descriptor kind, denoising and shortest-path method, RBF kernel and basis conversion target.
 
 ## v23.1.1 (2026-12-27)
 
