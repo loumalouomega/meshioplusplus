@@ -121,7 +121,9 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "MESHIOPLUSPLUS_PARALLEL_BACKEND": "SEQ",
         "MESHIOPLUSPLUS_COVERAGE": "ON",
-        "MESHIOPLUSPLUS_BUILD_TESTS": "ON"
+        "MESHIOPLUSPLUS_BUILD_TESTS": "ON",
+        "CMAKE_JOB_POOLS": "link=2",
+        "CMAKE_JOB_POOL_LINK": "link"
       }
     },
     {
