@@ -8,14 +8,14 @@ The code is written from the papers. No source of TetGen, CGAL, Gmsh or the auth
 
 1. **Check.** Triangles that cross are found first, by [`find_intersections`](./find_intersections.md), and refused naming the pair. A point of the surface that lies on another triangle is refused by name later on, when that triangle is reached.
 2. **Points.** The Delaunay tetrahedra of the surface's points, by the exact kernel behind [`delaunay_3d`](./hull.md#delaunay-3d) (`detail/dt3d.*`). Among cospherical points those cells are preferred that give the surface's own diagonals, so most of a flat side cut into triangles in any way comes out as it is.
-3. **Edges.** An edge of the surface that the mesh lacks is flipped into place, the edges in its way taken out first (George, Hecht and Saltel 1991). Where that fails, the edge gets a point: the cells that its two halves cross are taken out and the hole is filled from the point. The point is held as `a + t (b - a)`, evaluated exactly with floating-point expansions (`detail/expansion.hpp`), so no decision depends on rounding. Where the pieces that are missing stop getting fewer (see [below](#since-then)), one that crosses more than 200 facets is halved instead.
+3. **Edges.** An edge of the surface that the mesh lacks is flipped into place, the edges in its way taken out first (George, Hecht and Saltel 1991). Where that fails, the edge gets a point: the cells that its two halves cross are taken out and the hole is filled from the point. The point is held as `a + t (b - a)`, evaluated exactly with floating-point expansions (`detail/expansion.hpp`), so no decision depends on rounding. Long edges side by side, as in a strip or fan of needles, can go on cutting one another. When 200 pieces or more are missing and four rounds took away less than a tenth of them, it all starts again with points on those edges beforehand, at common levels: one measure runs along the whole strip, passed on from each edge to the next at the end they share, and the points lie where it is a multiple of a step, halved toward each end. If that does not help, or the pieces still stop getting fewer, one that crosses more than 200 facets is halved instead.
 4. **Triangles.** The edges through a missing triangle are flipped away. Failing that, the cells it passes through are taken out and the two halves of the hole filled, from one point that sees all of it or by gift wrapping, the fallback of Diazzi, Panozzo, Vaxman and Attene (2023) for the cavity expansion of Si and Gärtner, which can fail on valid input. A triangle that neither gives is met by points where edges of the mesh cross it, also exact. A point put inside earlier can lie exactly in the plane of a triangle still to come, which happens all the time on boxes; it steps aside first. If a triangle stays out of reach, or would need more than 1,000 points, it all starts again with a point on its longest edge, at most eight times, and in the end by splitting edges alone.
 5. **Regions.** All shells are meshed as one complex. The triangles are walls, and the components between them are the regions, so neighbouring regions share their interface's points and triangles by construction.
 6. **The inside.** A body-centred cubic lattice on a graded octree (the size at a point is the least, over the surface's vertices, of the mean edge length there plus `grading` times the distance), without the points too near the surface, inserted one by one with the walls held.
 7. **Added points off the surface** (George, Borouchaki and Saltel 2003). A point put on an edge or a triangle moves inside, one copy to each side, and the triangle is whole again. The result is then rounded to doubles, and every tetrahedron checked with `orient3d`. When a point stays, the surface is tried again with points on the edges it was on, up to eight times, and a mesh with a few split triangles is only returned after that. When more than 100 points stay and rounding turns a tetrahedron over, the turned ones are cleared as the flat ones are in step 9; only when some are left is there no mesh, and the error says so.
 8. **Quality.** `optimize_volume` with the boundary held still: `optimize_steps` steps of three sweeps, the first over the whole region and the later ones around the tetrahedra with a dihedral angle below 30 degrees.
-9. **Flat tetrahedra.** Those with a dihedral angle under 1 degree are cleared one by one. A point is chosen, and a cavity is dug from the flat tetrahedron: while the tetrahedron on a facet of the cavity at that point would be turned over or flat, the one across that facet is taken in, as in the vertex insertion of Klingner and Shewchuk (2007). The best cavity met is filled from the point, judged by a sum over its tetrahedra and not by the worst of them, so that one the surface forces does not keep the others. The point is a new one, one that is there, or one inside that moves. What no single cavity clears is tried in chains: a cavity that loses by itself is filled all the same, then those that clear the flat tetrahedra it left, and the whole chain is kept only when the sum over the patch falls; otherwise it is taken back exactly. That serves flat neighbours that compete for the same room. The work is counted in tetrahedra judged, never in time, so where it ends does not depend on the machine. A mesh without a flat tetrahedron is left as it is, bit for bit.
-10. **Splitting the surface**, with `split_surface` only. An edge of the surface beside a flat tetrahedron that is left gets a point, tried at a few places, and step 9's cavities follow around it. The points stay only if a flat tetrahedron goes; one flat tetrahedron may take 1, then 4, then 16 of them.
+9. **Flat tetrahedra.** Those with a dihedral angle under 1 degree are cleared by turns. First `optimize_volume` puts points in where an angle is under 2 degrees, in a patch two rings wide around each flat tetrahedron, which gives a row of needles a point over every one of them; then what is still flat is cleared as below. A turn that leaves no fewer is followed by one with chains. It ends when none is left, after four such turns in a row (two in a mesh under 20,000 tetrahedra), 24 turns, or once the mesh is four times as large and 20,000 more, or over `max_cells`; the mesh with the fewest flat ones is kept. Where the turns leave more than one in three of what the first clearing left, the chains alone are tried too, and the better result is taken. The clearing itself goes one by one. A point is chosen, and a cavity is dug from the flat tetrahedron: while the tetrahedron on a facet of the cavity at that point would be turned over or flat, the one across that facet is taken in, as in the vertex insertion of Klingner and Shewchuk (2007). The best cavity met is filled from the point, judged by a sum over its tetrahedra and not by the worst of them, so that one the surface forces does not keep the others. The point is a new one, one that is there, or one inside that moves. What no single cavity clears is tried in chains: a cavity that loses by itself is filled all the same, then those that clear the flat tetrahedra it left, and the whole chain is kept only when the sum over the patch falls; otherwise it is taken back exactly. That serves flat neighbours that compete for the same room. The work is counted in tetrahedra judged, never in time, so where it ends does not depend on the machine. A mesh without a flat tetrahedron is left as it is, bit for bit.
+10. **Splitting the surface**, with `split_surface` only. An edge of the surface beside a flat tetrahedron that is left gets a point, tried at a few places, and step 9's cavities follow around it. The points stay only if a flat tetrahedron goes, and none stays unless fewer are left in all; one flat tetrahedron may take 1, then 4, then 16 of them.
 
 Whether the surface forces a flat tetrahedron is proved, not guessed. Either its triangles meet at under a degree at one of the tetrahedron's edges, or another part of the surface lies in the low pyramid over the tetrahedron's triangle: any tetrahedron there whose angles at the three sides are all a degree or more holds the pyramid whose sides rise at a degree. The test uses a slightly lower pyramid, so that rounding never counts one too many.
 
@@ -34,12 +34,12 @@ Lines of code, without blank lines and comments:
 
 | File | Lines | What |
 | --- | ---: | --- |
-| `detail/tet_plc.cpp`, `.hpp` | 3,408 | recovery of edges and triangles, regions, moving points inside |
-| `detail/tet_native.cpp`, `.hpp` | 568 | the check, the lattice, the attempts, the calls to `optimize_volume`, the proof that a flat tetrahedron is forced |
-| `detail/tet_unflatten.cpp`, `.hpp` | 977 | clearing flat tetrahedra, and those that rounding turned over; splitting the surface |
+| `detail/tet_plc.cpp`, `.hpp` | 3,576 | recovery of edges and triangles, regions, moving points inside |
+| `detail/tet_native.cpp`, `.hpp` | 646 | the check, the lattice, the attempts, the calls to `optimize_volume`, the proof that a flat tetrahedron is forced |
+| `detail/tet_unflatten.cpp`, `.hpp` | 974 | clearing flat tetrahedra, and those that rounding turned over; splitting the surface |
 | `detail/dt3d.cpp`, `.hpp` | 527 | the Delaunay kernel, shared with `delaunay_3d` |
 
-The mesher alone is 4,953 lines and 5,480 with the Delaunay kernel. The aim was 4,000 at most; at the gate it was 3,593 and 4,119, and clearing the flat tetrahedra took most of the rest. The exact predicates, `find_intersections` and `optimize_volume` were there before.
+The mesher alone is 5,196 lines and 5,723 with the Delaunay kernel. The aim was 4,000 at most; at the gate it was 3,593 and 4,119, and clearing the flat tetrahedra took most of the rest. The exact predicates, `find_intersections` and `optimize_volume` were there before.
 
 ## The gate
 
@@ -87,7 +87,7 @@ What the numbers say:
 
 ### Since then
 
-The table above is as measured then. Clearing the flat tetrahedra (step 9) and less work in the recovery and in `optimize_volume` changed the native column. Both builds were run on the same machine over the same 300 models, `max_cells` at 5,000,000:
+The table above is as measured then. Clearing the flat tetrahedra (step 9), common levels for the points of long edges (step 3) and less work in the recovery and in `optimize_volume` changed the native column. Both builds were run on the same machine over the same 300 models, `max_cells` at 5,000,000:
 
 | | Then | Now |
 | --- | ---: | ---: |
@@ -96,28 +96,28 @@ The table above is as measured then. Clearing the flat tetrahedra (step 9) and l
 | Refused for a limit of the mesher | 3 | 0 |
 | Refused for `max_cells` | 1 | 1 |
 | Meshes with points added on the skin | 0 | 3 |
-| Flat tetrahedra (an angle under 1 degree) in the 204 meshes | 107,475 | 1,039 |
+| Flat tetrahedra (an angle under 1 degree) in the 204 meshes | 107,475 | 186 |
 | Of those, proved forced | 9 (6 by the edge test alone) | 8 |
-| Meshes of the 204 with one that is not proved forced | 178 | 44 |
-| Meshes of the 204 with an angle under 0.01 degrees | 106 | 15 |
+| Meshes of the 204 with one that is not proved forced | 178 | 21 |
+| Meshes of the 204 with an angle under 0.01 degrees | 106 | 8 |
 
 - **Unchanged meshes.** Every mesh that had no flat tetrahedron is the same, bit for bit, and all 204 have the volume they had.
-- **The three new ones** are 186559, 1504272 and 135077, fans of several hundred needles. Points stay on their skin (6, 198 and 259), so `boundary_subdivided` is true, and 26, 7 and 689 flat tetrahedra are left in them. The first two take minutes.
-- **135077** is the hardest: its surface edges cut one another as fast as points recover them. Once the number of missing pieces stops falling (200 or more of them, no fewer than four rounds before), the pieces that cross more than 200 facets are halved in the middle, until so few are in the way that a cavity can be dug. That recovers every edge, with 122,499 points, all but 259 of which then move inside. The mesh has 368,012 tetrahedra and takes about 17 minutes on one thread, against 55 seconds for TetGen, which leaves 14,844 flat ones among 349,431. It hangs by a thread: a rule that differed in one detail lost the mesh later on. The weekly run stops at 300 seconds and lists it as known.
+- **The three new ones** are 186559, 1504272 and 135077, fans of several hundred needles. Points stay on their skin (6, 198 and 184), so `boundary_subdivided` is true, and 0, 7 and 42 flat tetrahedra are left in them. The first two take about two minutes.
+- **135077** is the hardest: 439 needles about 70 long stand side by side around a hole, and their edges cut one another as fast as points recover them. Halving the pieces most in the way recovered every edge with 122,499 points, in 8 minutes, and the mesh took 17. With points at common levels (step 3) it takes 45,000 points and 80 seconds, and the mesh 8 minutes on four threads, against 55 seconds for TetGen, which leaves 14,844 flat tetrahedra among 349,431; here it is 42 among 382,723. Of those 8 minutes, 75 seconds go into moving points off the surface, two minutes into the tetrahedra that rounding made flat or turned over, and three into the flat ones left after the optimisation. The weekly run stops at 300 seconds and lists it as known.
 - **What is refused still.** 518035 needs more than the 5,000,000 tetrahedra the run allows; with a higher `max_cells` it is meshed in two minutes on four threads: 6,258,753 tetrahedra, none flat.
-- **What is flat still.** Of the 1,039, 8 are proved forced, and four models of thin needles hold 731 of the rest. In the models looked at closely nearly every one lies on a triangle of the surface, and that triangle by itself has room for a tetrahedron that is not flat; its neighbours compete for the same room. So they are not proved forced, and not counted so. More work does not buy much: 40% more of it cleared another 5%.
-- **With `split_surface`** 45 models with flat tetrahedra left go from 1,069 flat ones to 508, for 779 points on their surfaces, and 11 of them have none left. One model alone goes from 347 to 1. Where the needles are thousands of times longer than wide, as in 131091 and 72191, it finds nothing.
-- **Time.** On the 159 models that TetGen meshes too, four threads, the median is 0.62 s against 0.33 s for TetGen, 1.9 times as long, taking the best of five runs of each model, and 1.8 times with the median of the five; at the gate it was 2.5 and 2.3 times. All 206 models together take less time than before the chains of step 9, although 96 of them now have those. In a small mesh the chains get less work for each tetrahedron: without that they took up to eight times as long as the rest of it.
+- **What is flat still.** Of the 186, 8 are proved forced. Four models hold 136 of the rest, 65 of them 72191. There, in 131091 and in 116292 the surface has large, well-shaped triangles over thin gaps; one or two tetrahedra in such a gap are flat for want of room, and more pile up around them, away from the surface. The 29 of 145331 stand on needles up to 10¹¹ times as long as they are high, a height at the level of rounding. The others are one to seven to a model. None of these is proved forced, so none is counted so.
+- **With `split_surface`** the 23 models with flat tetrahedra left, 135077 apart, go from 193 to 177, for 58 points on their surfaces, and 6 of them have none left. It finds nothing in 131091, 72191, 116292 and 145331, which hold 138 of them.
+- **Time.** On the 159 models that TetGen meshes too, four threads, the median is 0.54 s against 0.31 s for TetGen, 1.8 times as long by the best of five runs of each model and 1.7 times by the median of the five; at the gate it was 2.5 and 2.3 times. The 299 models without 135077 take 2,532 s on one thread each, 0.95 times what they took before step 9 had chains and turns, although 95 of them now have those. In a small mesh the chains and turns get less work for each tetrahedron: without that they took up to eight times as long as the rest of it.
 
 ## What it does not do
 
 - Surfaces that cross or touch themselves are refused unless `resolve_intersections` is given, which meshes another surface.
-- A fan of several hundred needle triangles can take minutes, or a quarter of an hour, or more points than the limits allow. The last is refused by name.
-- A tetrahedron that the surface's own triangles make flat stays unless `split_surface` is given, and so do some among needles that nothing proves forced.
+- A fan of several hundred needle triangles can take minutes, or more points than the limits allow. The last is refused by name.
+- A tetrahedron that the surface's own triangles make flat stays unless `split_surface` is given, and so do some among needles and in thin gaps that nothing proves forced.
 
 ## Tried and left out
 
-- **Digging with `optimize_volume`'s own insertion and reconnection**, over two rings around each flat tetrahedron: from 2,783 to 642 flat ones on 35 models, for 13 times the run time. It works to its goal of 20 degrees everywhere around, where step 9 stops at 1 degree.
+- **`optimize_volume`'s own insertion and reconnection to its goal of 20 degrees**, over two rings around each flat tetrahedron: from 2,783 to 642 flat ones on 35 models, for 13 times the run time. Step 9 now uses the insertion alone, to 2 degrees, by turns.
 - **Judging a cavity by its worst tetrahedron.** One that nothing helps then keeps all the flat ones next to it.
 - **Leaving the facets on the surface out of that judgement.** Slower, with no fewer flat tetrahedra.
 - **A cone over a fan of needles**, to take the fan out of the recovery. Not needed: two of the three fans got their mesh from step 9's move.
@@ -125,6 +125,10 @@ The table above is as measured then. Clearing the flat tetrahedra (step 9) and l
 - **Fewer places tried for a point once the recovery has stalled.** Half the time for the edges of 135077, but half as many points again and a few edges lost.
 - **Skipping vertices that a sweep refused before and whose neighbours have not moved.** Almost none is refused twice.
 - **64 points for one flat tetrahedron with `split_surface`.** No more go than with 16.
+
+- **Ladders of points over a needle**, each about 30 times further out than the one before, put in all at once: four variants left the 29 flat tetrahedra of 145331 as they were, and other models had more.
+- **Clearing only the turned tetrahedra after the rounding, and not the flat ones too.** Less time, but not all of them went, and 135077 was refused. Only the chains are now for the turned ones alone.
+- **Points at common levels a step of the shortest edge apart.** 54,000 on 135077 before any edge was recovered; the step comes from the longest edge now.
 
 ## References
 
