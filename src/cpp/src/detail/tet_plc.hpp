@@ -113,7 +113,8 @@ public:
         std::int64_t mPointsLeft = 0;        ///< of them, those that stay on it
         std::int64_t mPointsAside = 0;       ///< points inside moved off a triangle or edge
         std::int64_t mInteriorPoints = 0;
-        std::int64_t mRestarts = 0;  ///< builds started again with more of them
+        std::int64_t mRestarts = 0;     ///< builds started again with more of them
+        std::int64_t mLevelPoints = 0;  ///< of those on the surface, put at common levels first
     };
 
     /**
@@ -353,9 +354,12 @@ private:
     static constexpr std::size_t kMaxChain = 400;
     std::vector<std::int32_t> mSplits;  // the splits of each segment since one led somewhere
     std::set<std::int32_t> mLostEdges;  // segments that splitting does not recover
+    // Where a segment is split beforehand, as parts of its length.
+    using Levels = std::vector<std::pair<std::int32_t, std::vector<double>>>;
     void Build(const std::vector<Vec3>& rPoints,
                const std::vector<std::array<std::int64_t, 3>>& rTriangles, bool Flips,
-               const std::vector<std::int32_t>& rExtra);
+               const std::vector<std::int32_t>& rExtra, const Levels& rLevels = {},
+               bool MayRestart = false);
     std::vector<std::int32_t> mStuck;
     std::vector<std::int32_t> mOutOfReach;  // triangles whose hole could not be filled
     static constexpr std::int64_t kMaxAttempts = 8;
@@ -366,6 +370,16 @@ private:
     static constexpr std::size_t kStallRounds = 4;
     static constexpr std::size_t kStallCrossings = 200;
     bool mStalled = false;
+    // But once less than a tenth fewer are missing than those rounds before, it all
+    // starts again, with points at common levels on the long edges that are in one
+    // another's way (`PlanLevels`), if there are any.
+    static constexpr double kLevelCos = 0.98;     // of edges side by side, at least
+    static constexpr double kLevelShorter = 0.5;  // the other edge's part of the length, at least
+    static constexpr double kLevelsPerEdge = 8.0;
+    static constexpr std::size_t kMaxSplitsLeveled = 48;  // few are missing, near an end
+    bool mMayRestart = false, mLeveled = false;
+    Levels mPlanned;
+    void PlanLevels(std::size_t From);
     static constexpr std::size_t kMaxTrianglePoints = 1000;
     void ReadTriangles(const std::vector<std::array<std::int64_t, 3>>& rTriangles);
     void RecoverEdges();
@@ -382,7 +396,7 @@ private:
                 std::vector<Vertex>& rLoop, int& rSwing) const;
     bool FillRing(const std::vector<Vertex>& rArc, Vertex P, Vertex Q, int Turn,
                   std::vector<Tet>& rMade) const;
-    void SplitSubsegment(Vertex A, Vertex B, bool Through);
+    void SplitSubsegment(Vertex A, Vertex B, bool Through, double At = 0.0);
     double CrossingAt(Vertex P, Vertex Q, const Tri& rT) const;
     std::vector<double> Crossings(Vertex A, Vertex B);
     bool CutThrough(Vertex P, Vertex A, Vertex B, std::vector<Cell> Hole);
