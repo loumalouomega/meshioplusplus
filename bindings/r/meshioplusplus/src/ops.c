@@ -973,6 +973,7 @@ SEXP R_mio_write_step_elements(SEXP path, SEXP mesh, SEXP patches, SEXP segments
 
 /* tile(mesh, directory, max_triangles, max_depth, feature_angle, scale,
  * up_axis, fields, normals, arrays, overwrite) (roadmap 4.22). */
+// NOLINTNEXTLINE(readability-identifier-naming): R entry point prefix
 SEXP R_mio_tile(SEXP mesh, SEXP directory, SEXP max_triangles, SEXP max_depth, SEXP feature_angle,
                 SEXP scale, SEXP up_axis, SEXP fields, SEXP normals, SEXP arrays, SEXP overwrite) {
     mio_tile_opts opts;
