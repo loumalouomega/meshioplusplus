@@ -287,8 +287,8 @@ PhSheet ph_double(const PhMesh& rM, const detail::FacetIndex& rIndex, std::vecto
                     const auto it = std::find(q.begin(), q.end(), static_cast<std::int64_t>(p));
                     if (it == q.end())
                         continue;
-                    const Vec3& next =
-                        rM.mX[static_cast<std::size_t>(q[((it - q.begin()) + 1) % 4])];
+                    const Vec3& next = rM.mX[static_cast<std::size_t>(
+                        q[static_cast<std::size_t>(((it - q.begin()) + 1) % 4)])];
                     shortest =
                         std::min(shortest, detail::vec3_norm(detail::vec3_sub(next, rM.mX[p])));
                     if ((sheet.mFacetOn[h] >> f) & 1U)

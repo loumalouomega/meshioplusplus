@@ -109,7 +109,7 @@ def test_command_and_pipeline(tmp_path, capsys):
     src, dst = str(tmp_path / "a.vtu"), str(tmp_path / "b.vtu")
     mesh = _box(3)
     mesh.point_data["u"] = (mesh.points**2).sum(axis=1)
-    mp.write(src, mesh)
+    mp.write(src, mesh, compression=None)
     args = ["error-metric", src, dst, "--array", "u", "--target-vertices", "500"]
     assert not mp._cli.main([*args, "--output", "m", "--json"])
     assert json.loads(capsys.readouterr().out)["complexity"] == pytest.approx(500)

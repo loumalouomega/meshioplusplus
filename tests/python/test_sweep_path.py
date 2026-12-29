@@ -114,7 +114,7 @@ def test_the_verbs(tmp_path, capsys):
 
 def test_the_pipeline_step(tmp_path):
     src, out = str(tmp_path / "a.vtu"), str(tmp_path / "b.vtu")
-    _profile().write(src)
+    _profile().write(src, compression=None)
     step = {"Op": "SweepPath", "RailPoints": [0, 0, 0, 0, 0, 1], "Subdivisions": 3}
     spec = {"Input": {"Path": src}, "Operations": [step], "Output": {"Path": out}}
     mio.run_pipeline(spec)

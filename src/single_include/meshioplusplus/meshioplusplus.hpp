@@ -112313,7 +112313,7 @@ private:
         for (std::size_t c = 0; c < mLeast.size(); ++c)
             if (mScale[c] > 0.0) {
                 least = std::min(least, mLeast[c]);
-                count += mLeast[c] < mrOptions.mTarget ? 1 : 0;
+                count += mLeast[c] < mrOptions.mTarget ? 1U : 0U;
             }
         return {least, count};
     }
@@ -135937,7 +135937,7 @@ void medit_regions(const Mesh& rMesh, const std::vector<std::int64_t>& rPointReg
             for (std::size_t e = 0; e < region.NumEntries(); ++e) {
                 const std::size_t before = out.size();
                 rSides(entries[2 * e], entries[2 * e + 1], out);
-                lost += out.size() == before ? 1 : 0;
+                lost += out.size() == before ? 1U : 0U;
             }
             if (lost > 0)
                 log::warn("{}: side region '{}' loses {} facet(s) that are gone", rOp, region.mName,
@@ -305808,8 +305808,8 @@ Mesh cq_build(const Mesh& rMesh, const CqSurface& rS,
         if (Facet < 0 || Facet > 3)
             return;
         const detail::Int64View conn(rMesh.Cells(b).Conn());
-        const std::int64_t from = conn[4 * row + static_cast<std::size_t>(Facet)];
-        const std::int64_t to = conn[4 * row + static_cast<std::size_t>((Facet + 1) % 4)];
+        const std::int64_t from = conn[static_cast<std::size_t>(4 * row + Facet)];
+        const std::int64_t to = conn[static_cast<std::size_t>(4 * row + (Facet + 1) % 4)];
         for (const std::int64_t q : rS.At(from)) {
             const auto k = static_cast<std::size_t>(rS.Place(q, from));
             const auto qi = static_cast<std::size_t>(q);
@@ -356935,8 +356935,8 @@ PhSheet ph_double(const PhMesh& rM, const detail::FacetIndex& rIndex, std::vecto
                     const auto it = std::find(q.begin(), q.end(), static_cast<std::int64_t>(p));
                     if (it == q.end())
                         continue;
-                    const Vec3& next =
-                        rM.mX[static_cast<std::size_t>(q[((it - q.begin()) + 1) % 4])];
+                    const Vec3& next = rM.mX[static_cast<std::size_t>(
+                        q[static_cast<std::size_t>(((it - q.begin()) + 1) % 4)])];
                     shortest =
                         std::min(shortest, detail::vec3_norm(detail::vec3_sub(next, rM.mX[p])));
                     if ((sheet.mFacetOn[h] >> f) & 1U)
