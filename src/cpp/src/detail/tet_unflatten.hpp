@@ -71,7 +71,7 @@ bool tet_unflatten(TetPlc::Result& rCells, std::size_t NumKept, double Effort = 
  * @brief Puts points on the surface's edges at the flat tetrahedra that are left,
  * the forced ones as well, each where it takes a flat one away and nowhere else.
  * The triangles on such an edge are split, with their `mParent`; an interface gets
- * the same point from both sides.
+ * the same point from both sides. Nothing changes unless fewer are left in all.
  *
  * @return the points added.
  */

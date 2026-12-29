@@ -93,6 +93,8 @@ public:
     std::vector<Tet> mTets;            // positive: `orient3d` is negative
     std::vector<std::int32_t> mComponent;
     std::vector<std::uint8_t> mForced;
+    double mLeast = kTufFlat;    // what counts so much is cleared
+    double mChained = kTufFlat;  // and that by chains
     // The facet slot across each facet's, -1 where the surface or the patch ends.
     std::vector<std::int64_t> mMate;
     std::vector<std::uint8_t> mAlive;
@@ -120,7 +122,7 @@ public:
             bool any = false;
             const std::size_t n = mTets.size();
             for (std::size_t t = 0; t < n; ++t)
-                if (mAlive[t] != 0 && mForced[t] == 0 && mCost[t] >= kTufFlat) {
+                if (Bad(t)) {
                     any = true;
                     Clear(static_cast<std::int32_t>(t));
                 }
@@ -133,6 +135,7 @@ public:
         }
         // Chains taken back count as filled too.
         const bool filled = mFilled > 0;
+        mLeast = mChained;
         return Chains(Effort) || filled;
     }
 
@@ -620,13 +623,14 @@ private:
     }
 
     bool Bad(std::size_t T) const {
-        return mAlive[T] != 0 && mForced[T] == 0 && mCost[T] >= kTufFlat;
+        return mAlive[T] != 0 && mForced[T] == 0 && mCost[T] >= mLeast;
     }
 
-    // Bad, and at an angle near 0.
+    // Bad, and at an angle near 0 or turned over.
     bool Flat(std::size_t T) const {
         const Tet& t = mTets[T];
-        return Bad(T) && tet_min_dihedral(P(t[0]), P(t[1]), P(t[2]), P(t[3])) < kTetFlatDeg;
+        return Bad(T) && (mCost[T] >= kTufTurned ||
+                          tet_min_dihedral(P(t[0]), P(t[1]), P(t[2]), P(t[3])) < kTetFlatDeg);
     }
 
     bool AnyFlat() const {
@@ -966,7 +970,7 @@ void tuf_split_triangles(TetPlc::Result& rCells, std::int64_t A, std::int64_t B,
 // Clears the cells of `rCells` marked 1 in `rBad`; those marked 2 stay as they
 // are unless one of the others takes them. Whether anything changed.
 bool tuf_clear(TetPlc::Result& rCells, std::size_t NumKept, const std::vector<std::uint8_t>& rBad,
-               double Effort, std::int64_t* pSplits = nullptr) {
+               double Effort, std::int64_t* pSplits = nullptr, double Chained = kTufFlat) {
     const bool split = pSplits != nullptr;
     const auto is_bad = [split](std::uint8_t Bad) { return Bad == 1 || (split && Bad == 2); };
     if (std::none_of(rBad.begin(), rBad.end(), is_bad))
@@ -976,16 +980,7 @@ bool tuf_clear(TetPlc::Result& rCells, std::size_t NumKept, const std::vector<st
     std::vector<std::uint8_t> in(n, 0), near(rCells.mPoints.size(), 0);
     for (std::size_t t = 0; t < n; ++t)
         in[t] = is_bad(rBad[t]);
-    for (int ring = 0; ring < kTufRings; ++ring) {
-        for (std::size_t t = 0; t < n; ++t)
-            if (in[t] != 0)
-                for (const std::int64_t v : rCells.mTets[t])
-                    near[static_cast<std::size_t>(v)] = 1;
-        for (std::size_t t = 0; t < n; ++t)
-            in[t] = std::any_of(rCells.mTets[t].begin(), rCells.mTets[t].end(),
-                                [&](std::int64_t V) { return near[static_cast<std::size_t>(V)]; });
-    }
-    std::fill(near.begin(), near.end(), 0);
+    tet_grow(rCells.mTets, rCells.mPoints.size(), kTufRings, in);
     for (std::size_t t = 0; t < n; ++t)
         if (in[t] == 0)
             for (const std::int64_t v : rCells.mTets[t])
@@ -995,6 +990,7 @@ bool tuf_clear(TetPlc::Result& rCells, std::size_t NumKept, const std::vector<st
         for (const std::int64_t v : r_t)
             near[static_cast<std::size_t>(v)] = 1;
     TufPatch patch;
+    patch.mChained = Chained;
     std::vector<std::int32_t> local(rCells.mPoints.size(), -1);
     std::vector<std::int64_t> whole;
     std::vector<std::array<std::int64_t, 4>> tets;
@@ -1103,20 +1099,34 @@ bool tet_unflatten(TetPlc::Result& rCells, std::size_t NumKept, double Effort) {
 }
 
 std::int64_t tet_split_surface(TetPlc::Result& rCells, std::size_t NumKept) {
+    const auto flat = [](const TetPlc::Result& rOf) {
+        return tet_flat_cells(rOf.mPoints, rOf.mTets, rOf.mComponent, rOf.mTriangles);
+    };
+    const auto count = [](const std::vector<std::uint8_t>& rFlat) {
+        return rFlat.size() - static_cast<std::size_t>(std::count(rFlat.begin(), rFlat.end(), 0));
+    };
+    const std::vector<std::uint8_t> before = flat(rCells);
+    if (count(before) == 0)
+        return 0;
+    // A very flat one can go for two that are barely flat, which is no gain here.
     std::int64_t splits = 0;
-    tuf_clear(rCells, NumKept,
-              tet_flat_cells(rCells.mPoints, rCells.mTets, rCells.mComponent, rCells.mTriangles),
-              1.0, &splits);
+    TetPlc::Result split = rCells;
+    tuf_clear(split, NumKept, before, 1.0, &splits);
+    if (count(flat(split)) >= count(before))
+        return 0;
+    rCells = std::move(split);
     return splits;
 }
 
 std::size_t tet_untangle(TetPlc::Result& rCells, std::size_t NumKept) {
-    // The flat ones too: without them there is room for others.
+    // The flat ones too: without them there is room for others. The chains, which
+    // take longest, are for those turned over alone. All in one go: as long as one
+    // is turned over, a facet can have more than two cells.
     std::vector<std::uint8_t> bad =
         tet_flat_cells(rCells.mPoints, rCells.mTets, rCells.mComponent, rCells.mTriangles);
     if (tuf_turned(rCells, bad) == 0)
         return 0;
-    tuf_clear(rCells, NumKept, bad, 1.0);
+    tuf_clear(rCells, NumKept, bad, 1.0, nullptr, kTufTurned);
     bad.assign(rCells.mTets.size(), 0);
     return tuf_turned(rCells, bad);
 }
