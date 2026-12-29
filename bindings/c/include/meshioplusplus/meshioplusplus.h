@@ -1389,21 +1389,21 @@ typedef struct mio_fit_curves_report {
     int64_t num_circles;
     int64_t num_frames; /**< see mio_fit_curves_frame() */
     double max_residual;
-    double tolerance;   /**< the tolerance applied */
+    double tolerance; /**< the tolerance applied */
     int64_t num_warnings;
     int64_t reserved[4];
 } mio_fit_curves_report;
 
 /** One sketch piece, in its frame's 2-D coordinates. 104 bytes. */
 typedef struct mio_sketch_piece {
-    int32_t type;      /**< MIO_SKETCH_LINE, _ARC or _CIRCLE */
+    int32_t type; /**< MIO_SKETCH_LINE, _ARC or _CIRCLE */
     int32_t reserved32;
     double start[2];
     double end[2];
-    double centre[2];  /**< arcs and circles */
-    double radius;     /**< arcs and circles */
-    double sweep;      /**< degrees, counter-clockwise positive; a circle 360 */
-    double residual;   /**< the largest distance of its chain points */
+    double centre[2]; /**< arcs and circles */
+    double radius;    /**< arcs and circles */
+    double sweep;     /**< degrees, counter-clockwise positive; a circle 360 */
+    double residual;  /**< the largest distance of its chain points */
     int64_t num_points;
     int64_t chain;
     int64_t frame;
@@ -1426,11 +1426,11 @@ MIO_API int64_t mio_fit_curves_warnings(char* buf, int64_t buflen);
 
 /** Options of mio_silhouette; initialise with mio_silhouette_opts_init. 104 bytes. */
 typedef struct mio_silhouette_opts {
-    double normal[3];       /**< the viewing direction (init: 0, 0, 1) */
-    double clearance;       /**< > 0 grows the outline, < 0 shrinks it (init: 0) */
-    double round_angle;     /**< corners turning less than this many degrees are rounded (init: 180) */
-    int64_t arc_segments;   /**< polygon sides of a full turn of arc, at least 4 (init: 64) */
-    int32_t extrude;        /**< nonzero: the prism's closed triangle surface (init: 0) */
+    double normal[3];   /**< the viewing direction (init: 0, 0, 1) */
+    double clearance;   /**< > 0 grows the outline, < 0 shrinks it (init: 0) */
+    double round_angle; /**< corners turning less than this many degrees are rounded (init: 180) */
+    int64_t arc_segments; /**< polygon sides of a full turn of arc, at least 4 (init: 64) */
+    int32_t extrude;      /**< nonzero: the prism's closed triangle surface (init: 0) */
     int32_t reserved32;
     double merge_tolerance; /**< relative to the projected box's diagonal (init: 1e-9) */
     /** Restrict to this named cell region of a surface; NULL or "" takes all. */
@@ -1467,11 +1467,11 @@ MIO_API int64_t mio_silhouette_warnings(char* buf, int64_t buflen);
 
 /** What mio_clip did (roadmap 7.8.3). 72 bytes. */
 typedef struct mio_clip_report {
-    int64_t num_kept;          /**< triangles kept whole */
-    int64_t num_split;         /**< triangles split at the plane */
+    int64_t num_kept;  /**< triangles kept whole */
+    int64_t num_split; /**< triangles split at the plane */
     int64_t num_cap_triangles;
-    int64_t num_loops;         /**< closed loops capped */
-    int64_t num_open_chains;   /**< open chains of the cut, not capped */
+    int64_t num_loops;       /**< closed loops capped */
+    int64_t num_open_chains; /**< open chains of the cut, not capped */
     int64_t num_warnings;
     int64_t reserved[3];
 } mio_clip_report;
@@ -1565,7 +1565,7 @@ typedef struct mio_measure_report {
     int64_t num_elements;
     int64_t num_dimensions;
     int64_t num_tolerances;
-    int64_t num_fail;     /**< dimensions and tolerances outside their limits */
+    int64_t num_fail; /**< dimensions and tolerances outside their limits */
     int64_t num_warnings;
     int64_t reserved[5];
 } mio_measure_report;
@@ -1661,7 +1661,7 @@ typedef struct mio_constrain_primitives_opts {
     double min_fraction;        /**< negative: fit_primitives' default (init -1) */
     /** Forced relations, as triples (patch a, patch b, mio_primitive_relation); or NULL. */
     const int64_t* force;
-    int64_t num_force; /**< triples */
+    int64_t num_force;     /**< triples */
     const int64_t* forbid; /**< forbidden relations, as triples; or NULL */
     int64_t num_forbid;
     int64_t reserved[4];
@@ -1694,10 +1694,9 @@ MIO_API mio_mesh* mio_constrain_primitives(const mio_mesh* mesh,
  * residual before the change (angle in degrees, distance) and whether it was
  * forced. Any out-param may be NULL.
  */
-MIO_API mio_status mio_constrain_primitives_relation(int64_t k, int64_t* patch_a,
-                                                     int64_t* patch_b, int32_t* kind,
-                                                     double* angle_deg, double* distance,
-                                                     int32_t* forced);
+MIO_API mio_status mio_constrain_primitives_relation(int64_t k, int64_t* patch_a, int64_t* patch_b,
+                                                     int32_t* kind, double* angle_deg,
+                                                     double* distance, int32_t* forced);
 /** The k-th forced relation this thread's last call did not keep. */
 MIO_API mio_status mio_constrain_primitives_unmet(int64_t k, int64_t* patch_a, int64_t* patch_b,
                                                   int32_t* kind);
@@ -1914,9 +1913,8 @@ MIO_API mio_status mio_fit_cad_iterate_round(int64_t k, double* share_within, do
  * Z, `secondary` X, and `origin` (NULL or "": the primary's point) a point-like
  * element or a third plane. `matrix` (may be NULL) receives the row-major 4x4.
  */
-MIO_API mio_mesh* mio_align_datums(const mio_mesh* mesh, const char* primary,
-                                   const char* secondary, const char* origin,
-                                   double matrix[16]);
+MIO_API mio_mesh* mio_align_datums(const mio_mesh* mesh, const char* primary, const char* secondary,
+                                   const char* origin, double matrix[16]);
 /**
  * The element `name` of a measured mesh as a fitted primitive's type (1 plane,
  * 2 sphere, 3 cylinder, 4 cone) and ten parameters, the reference
@@ -1932,7 +1930,7 @@ typedef struct mio_step_elements_report {
     int64_t num_cylinders; /**< solids with flat lids */
     int64_t num_cones;     /**< frusta */
     int64_t num_tori;
-    int64_t num_skipped;   /**< patches with no element */
+    int64_t num_skipped; /**< patches with no element */
     int64_t num_warnings;
     int64_t reserved[4];
 } mio_step_elements_report;
@@ -1957,9 +1955,8 @@ MIO_API int64_t mio_write_step_elements_warnings(char* buf, int64_t buflen);
  * Float64 cell data "section:offset" and the chains numbered across planes
  * (roadmap 7.6.1). Returns the mesh (free with mio_mesh_free) or NULL.
  */
-MIO_API mio_mesh* mio_sections(const mio_mesh* mesh, const double* direction,
-                               const double* offsets, int64_t n_offsets, double min_length,
-                               int record_parent_ids);
+MIO_API mio_mesh* mio_sections(const mio_mesh* mesh, const double* direction, const double* offsets,
+                               int64_t n_offsets, double min_length, int record_parent_ids);
 
 /**
  * Isosurfaces / contours: the level set of a scalar point_data field, one
@@ -3879,24 +3876,24 @@ typedef struct mio_octree_opts {
     double feature_angle;
     /** Cut leaves are split down to this level; negative means max_level. */
     int64_t surface_level;
-    int32_t transition; /**< a mio_octree_transition */
-    int32_t snap;       /**< nonzero to move the outer nodes onto the skin */
-    int32_t plane;      /**< a mio_planar_plane (2-D skins) */
-    int32_t reserved32; /**< must be zero */
+    int32_t transition;  /**< a mio_octree_transition */
+    int32_t snap;        /**< nonzero to move the outer nodes onto the skin */
+    int32_t plane;       /**< a mio_planar_plane (2-D skins) */
+    int32_t reserved32;  /**< must be zero */
     int64_t reserved[4]; /**< must be zero; room for additive growth */
 } mio_octree_opts;
 
 /** What mio_octree reports about the tree it built. */
 typedef struct mio_octree_report {
-    int64_t dimension;     /**< 2 (quadtree) or 3 (octree) */
-    int64_t num_leaves;    /**< leaves kept */
-    int64_t num_hanging;   /**< hanging nodes in the output */
-    int64_t finest_level;  /**< deepest level present */
-    double origin[3];      /**< lo corner of the root lattice */
-    double root_size;      /**< edge length of a root cell */
-    int64_t num_snapped;   /**< outer nodes moved onto the skin */
-    int64_t num_refused;   /**< outer nodes left in place to keep a leaf valid */
-    int64_t reserved[2];   /**< zeroed */
+    int64_t dimension;    /**< 2 (quadtree) or 3 (octree) */
+    int64_t num_leaves;   /**< leaves kept */
+    int64_t num_hanging;  /**< hanging nodes in the output */
+    int64_t finest_level; /**< deepest level present */
+    double origin[3];     /**< lo corner of the root lattice */
+    double root_size;     /**< edge length of a root cell */
+    int64_t num_snapped;  /**< outer nodes moved onto the skin */
+    int64_t num_refused;  /**< outer nodes left in place to keep a leaf valid */
+    int64_t reserved[2];  /**< zeroed */
 } mio_octree_report;
 
 /** Zero-initialize octree options (every field its default). */
@@ -4499,20 +4496,20 @@ typedef struct mio_adapt_volume_opts {
     int64_t num_frozen;
     const char* const* material_arrays; /**< integer cell_data kept by parent (borrowed) */
     int64_t num_material_arrays;        /**< 0 takes the known material names */
-    int32_t hausd_relative;      /**< nonzero: hausd is a fraction of the diagonal */
-    int32_t curvature_sizing;    /**< nonzero: bound boundary sizes by curvature */
-    int32_t preserve_boundary;   /**< nonzero: leave the boundary bit for bit */
-    int32_t preserve_features;   /**< nonzero (default): keep ridges and corners */
-    int32_t quality_metric;      /**< a mio_adapt_volume_quality */
-    int32_t max_iterations;      /**< collapse / split / swap / smooth cycles (10) */
-    int32_t collapse;            /**< nonzero (default): run the collapse pass */
-    int32_t split;               /**< nonzero (default): run the split pass */
-    int32_t swap;                /**< nonzero (default): run the swap pass */
-    int32_t smooth;              /**< nonzero (default): run the smoothing pass */
+    int32_t hausd_relative;             /**< nonzero: hausd is a fraction of the diagonal */
+    int32_t curvature_sizing;           /**< nonzero: bound boundary sizes by curvature */
+    int32_t preserve_boundary;          /**< nonzero: leave the boundary bit for bit */
+    int32_t preserve_features;          /**< nonzero (default): keep ridges and corners */
+    int32_t quality_metric;             /**< a mio_adapt_volume_quality */
+    int32_t max_iterations;             /**< collapse / split / swap / smooth cycles (10) */
+    int32_t collapse;                   /**< nonzero (default): run the collapse pass */
+    int32_t split;                      /**< nonzero (default): run the split pass */
+    int32_t swap;                       /**< nonzero (default): run the swap pass */
+    int32_t smooth;                     /**< nonzero (default): run the smoothing pass */
     /** A mio_adapt_volume_boundary_sizing: 0 (default) keeps the input boundary's
      *  resolution, 1 sizes the boundary by curvature (hmax where flat). */
     int32_t boundary_sizing;
-    int32_t reserved32;          /**< must be zero */
+    int32_t reserved32; /**< must be zero */
     /** Nonzero: last, insert vertices in the tets still below improve_below (init: 0). */
     int32_t insert_vertices;
     /** Nonzero: last, search small cavities around those tets (init: 0). */
@@ -4853,14 +4850,15 @@ typedef struct mio_repair_opts {
     int32_t fill_holes; /**< nonzero (the default) fan-fills boundary loops */
     int32_t split_non_manifold; /**< nonzero (the default) duplicates bowtie vertices */
     int32_t record_provenance;  /**< nonzero attaches repair:parent_point and repair:hole */
-    int32_t fill_style; /**< a mio_repair_fill_style (roadmap 7.8.6; was a zero pad: 0 is the fan) */
-    int64_t max_hole_edges;     /**< longest loop still filled (default 10); <= 0 means no limit */
-    double weld_tolerance; /**< weld coincident points within this first; 0 (the default) skips */
-    double max_hole_size;  /**< leave holes above this fraction of the bounding-box diagonal open;
-                                0 (the default) means no limit */
-    int32_t orient;        /**< a mio_repair_orient: 0 goes by the two flags above */
-    int32_t skip_refine;   /**< nonzero keeps flat and curved patches from adding points */
-    int64_t reserved[3];   /**< must be zero; room for additive growth */
+    int32_t
+        fill_style; /**< a mio_repair_fill_style (roadmap 7.8.6; was a zero pad: 0 is the fan) */
+    int64_t max_hole_edges; /**< longest loop still filled (default 10); <= 0 means no limit */
+    double weld_tolerance;  /**< weld coincident points within this first; 0 (the default) skips */
+    double max_hole_size;   /**< leave holes above this fraction of the bounding-box diagonal open;
+                                 0 (the default) means no limit */
+    int32_t orient;         /**< a mio_repair_orient: 0 goes by the two flags above */
+    int32_t skip_refine;    /**< nonzero keeps flat and curved patches from adding points */
+    int64_t reserved[3];    /**< must be zero; room for additive growth */
 } mio_repair_opts;
 
 /** Initialize repair options to their defaults (every pass on, limit 10, no weld). */
@@ -4916,11 +4914,11 @@ typedef struct mio_shrinkwrap_opts {
     const char* weights;
     /** Restrict the TARGET to this named cell region; NULL or "" takes all. */
     const char* target_region;
-    double offset;         /**< signed offset along the hit feature's unit pseudonormal */
-    double max_distance;   /**< farther points are left alone; <= 0 means unlimited */
-    double grid_cell_size; /**< ignored since ABI 40 (the replaced search grid's bucket size) */
-    int32_t normal_weight; /**< a mio_sdf_weight; MIO_SDF_WEIGHT_ANGLE by default */
-    int32_t record_distance;     /**< nonzero attaches shrinkwrap:distance */
+    double offset;           /**< signed offset along the hit feature's unit pseudonormal */
+    double max_distance;     /**< farther points are left alone; <= 0 means unlimited */
+    double grid_cell_size;   /**< ignored since ABI 40 (the replaced search grid's bucket size) */
+    int32_t normal_weight;   /**< a mio_sdf_weight; MIO_SDF_WEIGHT_ANGLE by default */
+    int32_t record_distance; /**< nonzero attaches shrinkwrap:distance */
     int32_t record_closest_cell; /**< nonzero attaches shrinkwrap:closest_cell */
     int32_t reserved_pad;        /**< must be zero */
     int64_t reserved[5];         /**< must be zero; room for additive growth */
@@ -5115,12 +5113,12 @@ typedef struct mio_untangle_opts {
 
 /** What mio_untangle did. */
 typedef struct mio_untangle_report {
-    int64_t num_inverted_before; /**< cells with a non-positive corner, before */
-    int64_t num_inverted_after;  /**< and after */
-    double min_quality_before;   /**< least corner scaled Jacobian, before */
-    double min_quality_after;    /**< and after */
-    int64_t sweeps;              /**< sweeps run */
-    int64_t moves;               /**< node moves kept */
+    int64_t num_inverted_before;   /**< cells with a non-positive corner, before */
+    int64_t num_inverted_after;    /**< and after */
+    double min_quality_before;     /**< least corner scaled Jacobian, before */
+    double min_quality_after;      /**< and after */
+    int64_t sweeps;                /**< sweeps run */
+    int64_t moves;                 /**< node moves kept */
     int64_t num_quadratic_checked; /**< quadratic cells looked at; they are not moved */
     int64_t num_quadratic_invalid; /**< of these, with a non-positive Jacobian at a node */
     int64_t reserved[2];           /**< zero; room for additive growth */
@@ -5243,13 +5241,13 @@ typedef struct mio_registration_opts {
 
 /** What mio_register_rigid found. */
 typedef struct mio_registration_report {
-    double matrix[16];    /**< row-major 4x4: source coordinates onto the target's */
-    double initial_rms;   /**< RMS pair distance under `initial` */
-    double rms;           /**< RMS pair distance at the end */
-    int64_t iterations;   /**< iterations run */
-    int64_t num_pairs;    /**< pairs kept at the end */
-    int32_t converged;    /**< nonzero unless max_iterations ran out first */
-    int32_t reserved_pad; /**< zero */
+    double matrix[16];        /**< row-major 4x4: source coordinates onto the target's */
+    double initial_rms;       /**< RMS pair distance under `initial` */
+    double rms;               /**< RMS pair distance at the end */
+    int64_t iterations;       /**< iterations run */
+    int64_t num_pairs;        /**< pairs kept at the end */
+    int32_t converged;        /**< nonzero unless max_iterations ran out first */
+    int32_t reserved_pad;     /**< zero */
     int64_t num_rejected;     /**< source points left out of the pairs at the end */
     int64_t chosen_candidate; /**< MIO_REGISTER_INITIAL_AUTO: the candidate refined; else -1 */
     int64_t num_candidates;   /**< see mio_register_rigid_candidates() */
@@ -5337,7 +5335,7 @@ typedef struct mio_symmetry_plane_report {
     double tolerance;         /**< the tolerance applied */
     int64_t chosen_candidate; /**< 0 to 2 the principal planes, 3 the seed */
     int64_t num_candidates;
-    int64_t num_warnings;     /**< see mio_find_symmetry_plane_warnings() */
+    int64_t num_warnings; /**< see mio_find_symmetry_plane_warnings() */
     int64_t reserved[4];
 } mio_symmetry_plane_report;
 
@@ -5366,15 +5364,15 @@ typedef struct mio_auto_align_opts {
 
 /** How mio_auto_align posed the mesh. 256 bytes. */
 typedef struct mio_auto_align_report {
-    double matrix[16];   /**< row-major 4x4: input onto aligned coordinates */
-    int32_t mode;        /**< MIO_AUTO_ALIGN_FACE or _AXIS */
+    double matrix[16]; /**< row-major 4x4: input onto aligned coordinates */
+    int32_t mode;      /**< MIO_AUTO_ALIGN_FACE or _AXIS */
     int32_t reserved32;
     double primary[3];   /**< input direction sent to -Z (face) or +Z (axis) */
     double secondary[3]; /**< input direction sent to +X */
     double share;        /**< the chosen pose's agreeing area share */
     double face_share;
     double axis_share;
-    double opening_area; /**< the opening's area added to the histogram */
+    double opening_area;  /**< the opening's area added to the histogram */
     int64_t num_warnings; /**< see mio_auto_align_warnings() */
     int64_t reserved[4];
 } mio_auto_align_report;
@@ -5428,7 +5426,7 @@ MIO_API mio_mesh* mio_estimate_normals(const mio_mesh* mesh, const mio_point_nor
  * Options for mio_reconstruct_surface. Initialize through
  * mio_reconstruct_surface_opts_init(): normals "normals", k = 8, automatic
  * cell size and trim distance, normals estimated when absent (16 neighbours),
- * at most 20,000,000 band cells.
+ * at most 20,000,000 band cells, the tangent-plane method.
  */
 typedef struct mio_reconstruct_surface_opts {
     const char* normals;      /**< the normals' point data, or NULL for "normals" (borrowed) */
@@ -5437,10 +5435,14 @@ typedef struct mio_reconstruct_surface_opts {
     int64_t resolution;       /**< cells along the longest axis when cell_size is 0; 0: spacing */
     double max_distance;      /**< Hoppe's trim distance, or 0 for automatic */
     int32_t estimate_normals; /**< nonzero estimates the normals when the array is absent */
-    int32_t reserved_pad;     /**< must be zero */
+    int32_t method;           /**< 0 tangent planes, 1 screened Poisson, 2 ball pivoting */
     int64_t normals_k;        /**< neighbours per normal fit, when estimated */
-    int64_t max_cells;        /**< the most lattice cells the band may hold */
-    int64_t reserved[4];      /**< must be zero; room for additive growth */
+    int64_t max_cells;        /**< the most lattice cells, or octree leaves, to hold */
+    int32_t depth;            /**< Poisson: the octree's finest level, 4 to 20 (0: 8) */
+    int32_t num_radii;        /**< ball pivoting: entries of `radii` */
+    double point_weight;      /**< Poisson: the samples' own weight (0: unscreened) */
+    double samples_per_node;  /**< Poisson: samples a leaf holds before it splits (0: 1.5) */
+    const double* radii;      /**< ball pivoting: the balls (NULL: 1.5, 3 and 6 spacings) */
 } mio_reconstruct_surface_opts;
 
 /** Initialize surface-reconstruction options (see mio_reconstruct_surface_opts). */
@@ -5457,17 +5459,23 @@ typedef struct mio_reconstruct_surface_report {
     int64_t num_triangles;      /**< triangles in the surface */
     int64_t num_components;     /**< their edge-connected pieces */
     int32_t estimated_normals;  /**< 1 when the normals were estimated */
-    int32_t reserved_pad;       /**< zero */
-    int64_t reserved[4];        /**< zero; room for additive growth */
+    int32_t depth;              /**< Poisson: the finest level of the octree */
+    int64_t num_leaves;         /**< Poisson: leaves of the octree */
+    int64_t num_unused;         /**< ball pivoting: samples no triangle uses */
+    double iso_value;           /**< Poisson: the indicator's value the surface is cut at */
+    double largest_radius;      /**< ball pivoting: the largest ball rolled */
 } mio_reconstruct_surface_report;
 
 /**
- * A triangle surface through an oriented point cloud: the zero level set of
- * the signed distance to the samples' tangent planes (Hoppe et al. 1992), cut
- * by marching tetrahedra on a band of lattice cells about the samples. The
- * result holds points and one `triangle` block, wound the way the normals
- * point. See doc/reconstruct_surface.md. `opts` NULL uses the defaults;
- * `report` may be NULL.
+ * A triangle surface through an oriented point cloud, wound the way the normals
+ * point. The default is the zero level set of the signed distance to the
+ * samples' tangent planes (Hoppe et al. 1992), cut by marching tetrahedra on a
+ * band of lattice cells about the samples. Method 1 is screened Poisson
+ * reconstruction (Kazhdan and Hoppe 2013): closed, with point data
+ * "reconstruct:density". Method 2 is ball pivoting (Bernardini et al. 1999):
+ * triangles between the samples, which it keeps with their data. The result
+ * holds points and one `triangle` block. See doc/reconstruct_surface.md. `opts`
+ * NULL uses the defaults; `report` may be NULL.
  *
  * @return the new mesh (free with mio_mesh_free), or NULL on failure.
  */
@@ -5755,13 +5763,16 @@ MIO_API mio_mesh* mio_geodesic_distance(const mio_mesh* mesh, const mio_geodesic
 
 /** Options for mio_parameterize. Initialize through mio_parameterize_opts_init(). */
 typedef struct mio_parameterize_opts {
-    double padding;      /**< gap between charts, a fraction of sqrt(area) (default 0.02) */
-    int64_t max_depth;   /**< how many times a piece that does not flatten may be halved (8) */
-    double max_stretch;  /**< a chart stretched more is halved again (default 2; >= 1) */
-    int64_t reserved[5]; /**< must be zero; room for additive growth */
+    double padding;          /**< gap between charts, a fraction of sqrt(area) (default 0.02) */
+    int64_t max_depth;       /**< how many times a piece that does not flatten may be halved (8) */
+    double max_stretch;      /**< a chart stretched more is halved again (default 2; >= 1) */
+    int32_t method;          /**< 0 LSCM (default), 1 SLIM: less stretch, never a flip */
+    int32_t pack_method;     /**< 0 shelves (default), 1 skyline: tighter, charts turned */
+    int64_t slim_iterations; /**< SLIM's steps a chart (0: 20) */
+    int64_t reserved[3];     /**< must be zero; room for additive growth */
 } mio_parameterize_opts;
 
-/** Initialize parameterize options: padding 0.02, depth 8, stretch 2. */
+/** Initialize parameterize options: padding 0.02, depth 8, stretch 2, LSCM, shelves. */
 MIO_API void mio_parameterize_opts_init(mio_parameterize_opts* opts);
 
 /** What mio_parameterize did. */
@@ -5771,7 +5782,8 @@ typedef struct mio_parameterize_report {
     int64_t num_seam_points;   /**< points added on seams */
     double stretch;            /**< area-weighted L2 stretch (1 keeps lengths) */
     double packing_efficiency; /**< fraction of the unit square the triangles cover */
-    int64_t reserved[3];       /**< must be zero; room for additive growth */
+    double distortion;   /**< area-weighted symmetric Dirichlet energy over its least (1 rigid) */
+    int64_t reserved[2]; /**< zero; room for additive growth */
 } mio_parameterize_report;
 
 /**
@@ -6854,7 +6866,8 @@ MIO_API mio_pipeline_report* mio_sequence_pipeline_run_json_report(const char* j
 /** String rule 5: required byte length excluding NUL, -1 on error.
  * JSON is {"steps":[{"op":"Clean",...counters}],"warnings":[...]}; non-finite
  * counters are null. Buffer may be NULL/zero to query length. */
-MIO_API int64_t mio_pipeline_report_json(const mio_pipeline_report* report, char* buf, int64_t buflen);
+MIO_API int64_t mio_pipeline_report_json(const mio_pipeline_report* report, char* buf,
+                                         int64_t buflen);
 /** NULL is allowed. Accessors expire when their owning report is freed. */
 MIO_API void mio_pipeline_report_free(mio_pipeline_report* report);
 
@@ -7351,11 +7364,11 @@ typedef struct mio_fit_primitives_ex_opts {
     const char* region;           /**< fit this named Cell region as one patch; NULL: none */
     const double* seeds;          /**< num_seeds (x, y, z) triples: grow and fit a feature */
     int64_t num_seeds;
-    double feature_angle;         /**< seed growth: edges sharper are not crossed (init: 30) */
-    double rim_angle;             /**< seed growth: peel rim faces turning more (init: 15) */
-    const char* output_region;    /**< seed growth: the region written; NULL: "fit:feature" */
-    int32_t used_points;          /**< a mio_fit_used_points (init: AUTO) */
-    int32_t criterion;            /**< a mio_fit_criterion (init: LEAST_SQUARES; roadmap 7.1.4) */
+    double feature_angle;      /**< seed growth: edges sharper are not crossed (init: 30) */
+    double rim_angle;          /**< seed growth: peel rim faces turning more (init: 15) */
+    const char* output_region; /**< seed growth: the region written; NULL: "fit:feature" */
+    int32_t used_points;       /**< a mio_fit_used_points (init: AUTO) */
+    int32_t criterion;         /**< a mio_fit_criterion (init: LEAST_SQUARES; roadmap 7.1.4) */
     int64_t reserved[6];
 } mio_fit_primitives_ex_opts;
 
@@ -8006,7 +8019,8 @@ typedef struct mio_iga_opts {
     int64_t reserved[6];   /**< must be zero; room for additive growth */
 } mio_iga_opts;
 
-/** Initialize IGA options: no refinement, automatic sampling, 16 trim samples, edges and trimming on. */
+/** Initialize IGA options: no refinement, automatic sampling, 16 trim samples, edges and trimming
+ * on. */
 MIO_API void mio_iga_opts_init(mio_iga_opts* opts);
 
 /**
@@ -8208,15 +8222,15 @@ typedef struct mio_mesh_cad_surface_opts {
     double tolerance;             /**< 0: 1e-7 of the control nets' box diagonal */
     int64_t min_points_per_edge;  /**< at least this many points inside every edge */
     int64_t max_points;           /**< the most points in the result */
-    int32_t record_face_ids;      /**< nonzero: "cad:face" cell data and a face:<k> region per face */
-    int32_t edges;                /**< nonzero: a line block of the edges with "cad:edge" */
+    int32_t record_face_ids; /**< nonzero: "cad:face" cell data and a face:<k> region per face */
+    int32_t edges;           /**< nonzero: a line block of the edges with "cad:edge" */
     int32_t match_unreferenced_trims; /**< nonzero: pair trims no edge names by their images */
-    int32_t strict;               /**< nonzero: fail when any face cannot be meshed */
+    int32_t strict;                   /**< nonzero: fail when any face cannot be meshed */
     /** v17.15.0: refine until every angle on the surface is at least this
      *  (degrees, under 60); 0 keeps the unrefined mesh. */
     double min_angle_deg;
-    int32_t smooth_iterations;    /**< v17.15.0: passes of guarded smoothing; 0 is none */
-    int32_t smooth_method;        /**< v17.15.0: a mio_mesh_cad_smoothing */
+    int32_t smooth_iterations; /**< v17.15.0: passes of guarded smoothing; 0 is none */
+    int32_t smooth_method;     /**< v17.15.0: a mio_mesh_cad_smoothing */
     /** v17.16.0: 1 linear triangles; 2 and 3 curved triangle6 and triangle10
      *  (and line3, line4), their nodes on the surface and edges; 0 is 1. */
     int32_t order;
@@ -8242,23 +8256,23 @@ typedef struct mio_mesh_cad_surface_report {
     int64_t num_edge_segments;
     int64_t num_faces;
     int64_t num_failed;
-    int64_t num_edges;               /**< edges discretised, named and implicit */
-    int64_t num_open_edges;          /**< triangle edges used once */
-    int64_t num_non_manifold_edges;  /**< used more than twice */
-    int64_t num_misoriented_edges;   /**< used twice the same way round */
-    int64_t num_degenerate_dropped;  /**< triangles a pole collapsed */
-    double tolerance;                /**< the geometric tolerance used */
+    int64_t num_edges;              /**< edges discretised, named and implicit */
+    int64_t num_open_edges;         /**< triangle edges used once */
+    int64_t num_non_manifold_edges; /**< used more than twice */
+    int64_t num_misoriented_edges;  /**< used twice the same way round */
+    int64_t num_degenerate_dropped; /**< triangles a pole collapsed */
+    double tolerance;               /**< the geometric tolerance used */
     double min_angle_deg;
     double max_angle_deg;
     double min_edge;
     double max_edge;
-    double max_edge_gap;             /**< how far two uses of one edge or corner disagree */
-    int64_t num_warnings;            /**< see mio_mesh_cad_surface_warnings() */
+    double max_edge_gap;  /**< how far two uses of one edge or corner disagree */
+    int64_t num_warnings; /**< see mio_mesh_cad_surface_warnings() */
     /* v17.15.0: refinement and smoothing. */
-    int64_t num_refinement_points;   /**< points refinement added, inside faces and on edges */
-    int64_t num_faces_below_bound;   /**< faces with a triangle under min_angle_deg */
-    int64_t num_smoothed;            /**< moves smoothing kept */
-    double min_input_angle_deg;      /**< the sharpest corner under 60 degrees; 180 for none */
+    int64_t num_refinement_points; /**< points refinement added, inside faces and on edges */
+    int64_t num_faces_below_bound; /**< faces with a triangle under min_angle_deg */
+    int64_t num_smoothed;          /**< moves smoothing kept */
+    double min_input_angle_deg;    /**< the sharpest corner under 60 degrees; 180 for none */
     /** v17.16.0: curved elements whose Jacobian was not positive everywhere,
      *  written straight-sided. */
     int64_t num_curved_straightened;
@@ -8271,8 +8285,8 @@ typedef struct mio_mesh_cad_surface_report {
  */
 typedef struct mio_mesh_cad_corner {
     int64_t face;
-    int64_t point;         /**< the mesh point at it */
-    double u;              /**< its parameters on the face */
+    int64_t point; /**< the mesh point at it */
+    double u;      /**< its parameters on the face */
     double v;
     double x[3];
     double angle_deg;      /**< in the face's plane; 0 at a pole */
@@ -9220,21 +9234,21 @@ typedef struct mio_extrude_opts {
     /** Explicit level fractions (increasing, the last 1), or NULL; borrowed for
      *  the call only. */
     const double* offsets;
-    int64_t num_offsets; /**< entries of offsets (init: 0) */
-    int64_t max_cells;   /**< profile cells times layers; <= 0 disables (init: 20000000) */
-    int32_t num_layers;  /**< >= 1; with offsets, 1 or num_offsets (init: 1) */
+    int64_t num_offsets;   /**< entries of offsets (init: 0) */
+    int64_t max_cells;     /**< profile cells times layers; <= 0 disables (init: 20000000) */
+    int32_t num_layers;    /**< >= 1; with offsets, 1 or num_offsets (init: 1) */
     int32_t record_layers; /**< nonzero: attach Int32 extrude:layer cell data */
     int64_t reserved[4];
 } mio_extrude_opts;
 
 /** Options of mio_revolve; initialise with mio_revolve_opts_init. 112 bytes. */
 typedef struct mio_revolve_opts {
-    double axis_point[3]; /**< a point of the axis (init: origin) */
-    double axis[3];       /**< the axis direction (init: 0, 1, 0) */
-    double angle;         /**< degrees, 0 < |angle| <= 360, right-hand rule (init: 360) */
-    double tolerance;     /**< on the axis: fraction of the bounding-box diagonal (init: 1e-9) */
-    int64_t max_cells;    /**< as mio_extrude_opts.max_cells */
-    int32_t num_layers;   /**< steps of the turn; >= 3 for a full one (init: 16) */
+    double axis_point[3];  /**< a point of the axis (init: origin) */
+    double axis[3];        /**< the axis direction (init: 0, 1, 0) */
+    double angle;          /**< degrees, 0 < |angle| <= 360, right-hand rule (init: 360) */
+    double tolerance;      /**< on the axis: fraction of the bounding-box diagonal (init: 1e-9) */
+    int64_t max_cells;     /**< as mio_extrude_opts.max_cells */
+    int32_t num_layers;    /**< steps of the turn; >= 3 for a full one (init: 16) */
     int32_t record_layers; /**< nonzero: attach Int32 revolve:layer cell data */
     int64_t reserved[4];
 } mio_revolve_opts;
@@ -9246,13 +9260,13 @@ typedef struct mio_sweep_report {
     int64_t num_wedges;
     int64_t num_pyramids;
     int64_t num_tetrahedra;
-    int64_t num_quads;     /**< a swept curve's */
-    int64_t num_triangles; /**< a swept curve's, where an end is on the axis */
-    int64_t num_flipped;   /**< profile cells turned to face the sweep */
-    int64_t num_on_axis;   /**< profile points on the axis (revolve) */
-    int64_t num_warnings;  /**< see mio_extrude_warnings() / mio_revolve_warnings() */
+    int64_t num_quads;          /**< a swept curve's */
+    int64_t num_triangles;      /**< a swept curve's, where an end is on the axis */
+    int64_t num_flipped;        /**< profile cells turned to face the sweep */
+    int64_t num_on_axis;        /**< profile points on the axis (revolve) */
+    int64_t num_warnings;       /**< see mio_extrude_warnings() / mio_revolve_warnings() */
     double min_scaled_jacobian; /**< of the volume cells; 0 for a swept curve */
-    int32_t full;          /**< nonzero: a full turn, closed on itself */
+    int32_t full;               /**< nonzero: a full turn, closed on itself */
     int32_t reserved32;
     int64_t reserved[4];
 } mio_sweep_report;
@@ -9651,9 +9665,9 @@ MIO_API int64_t mio_pillow_hex_warnings(char* buf, int64_t buflen);
 
 /** Options of mio_mirror; initialise with mio_mirror_opts_init. 104 bytes. */
 typedef struct mio_mirror_opts {
-    double origin[3];    /**< a point of the plane (init: origin) */
-    double normal[3];    /**< the plane's normal, not zero (init: 1, 0, 0) */
-    double tolerance;    /**< on the plane: fraction of the bounding-box diagonal (init: 1e-9) */
+    double origin[3];      /**< a point of the plane (init: origin) */
+    double normal[3];      /**< the plane's normal, not zero (init: 1, 0, 0) */
+    double tolerance;      /**< on the plane: fraction of the bounding-box diagonal (init: 1e-9) */
     int32_t keep_original; /**< nonzero: the input followed by its image */
     int32_t weld;          /**< with keep_original, share the points on the plane (init: 1) */
     int32_t reflect_vector_data; /**< nonzero: reflect float 3- and 9-column data */
@@ -9878,11 +9892,11 @@ typedef struct mio_find_intersections_result mio_find_intersections_result;
 /** Options of mio_find_intersections; initialise with
  *  mio_find_intersections_opts_init. 64 bytes. */
 typedef struct mio_find_intersections_opts {
-    const char* region;    /**< Cell region of the first surface; NULL or "" for all */
-    const char* region_b;  /**< likewise for the second surface */
-    int64_t max_pairs;     /**< keep at most this many pairs (init: 0, all) */
-    int32_t attach_flags;  /**< attach intersections:count (init: 1) */
-    int32_t segments;      /**< build the segment mesh (init: 1) */
+    const char* region;   /**< Cell region of the first surface; NULL or "" for all */
+    const char* region_b; /**< likewise for the second surface */
+    int64_t max_pairs;    /**< keep at most this many pairs (init: 0, all) */
+    int32_t attach_flags; /**< attach intersections:count (init: 1) */
+    int32_t segments;     /**< build the segment mesh (init: 1) */
     int64_t reserved[4];
 } mio_find_intersections_opts;
 
@@ -9918,8 +9932,7 @@ MIO_API mio_find_intersections_result* mio_find_intersections(
  *  NULL once taken. */
 MIO_API mio_mesh* mio_find_intersections_result_take_mesh(mio_find_intersections_result* result);
 /** Take the second surface likewise; NULL for a one-surface check or once taken. */
-MIO_API mio_mesh* mio_find_intersections_result_take_mesh_b(
-    mio_find_intersections_result* result);
+MIO_API mio_mesh* mio_find_intersections_result_take_mesh_b(mio_find_intersections_result* result);
 /** Take the segment mesh; NULL when not built or once taken. */
 MIO_API mio_mesh* mio_find_intersections_result_take_segments(
     mio_find_intersections_result* result);
@@ -9935,9 +9948,9 @@ MIO_API int64_t mio_find_intersections_warnings(char* buf, int64_t buflen);
 
 /** mio_thickness_opts.direction. */
 typedef enum mio_thickness_direction {
-    MIO_THICKNESS_AUTO = 0,    /**< inward for one surface, outward for two */
-    MIO_THICKNESS_INWARD = 1,  /**< against the normal, to the far side of the wall */
-    MIO_THICKNESS_OUTWARD = 2  /**< along the normal, across a gap */
+    MIO_THICKNESS_AUTO = 0,   /**< inward for one surface, outward for two */
+    MIO_THICKNESS_INWARD = 1, /**< against the normal, to the far side of the wall */
+    MIO_THICKNESS_OUTWARD = 2 /**< along the normal, across a gap */
 } mio_thickness_direction;
 
 /** mio_thickness_opts.method (roadmap 7.5.1). */
@@ -9949,36 +9962,36 @@ typedef enum mio_thickness_method {
 
 /** Options of mio_thickness; initialise with mio_thickness_opts_init. 72 bytes. */
 typedef struct mio_thickness_opts {
-    const char* region;        /**< Cell region measured; NULL or "" for all */
-    const char* region_target; /**< Cell region of the target surface reached */
-    double max_distance;       /**< longest ray; 0 = the bounding-box diagonal (init: 0) */
-    double threshold;          /**< count hits below it when positive (init: 0) */
-    int32_t direction;         /**< a mio_thickness_direction (init: AUTO) */
-    int32_t attach;            /**< attach thickness:distance and :hit_cell (init: 1) */
-    int32_t method;            /**< a mio_thickness_method (init: RAY) */
-    int32_t two_sided;         /**< rays both ways, either face counting (init: 0) */
-    double cone_angle;         /**< MIO_THICKNESS_CONE: half-angle, degrees (init: 15) */
-    int64_t cone_rays;         /**< MIO_THICKNESS_CONE: rays of the fan (init: 16) */
+    const char* region;          /**< Cell region measured; NULL or "" for all */
+    const char* region_target;   /**< Cell region of the target surface reached */
+    double max_distance;         /**< longest ray; 0 = the bounding-box diagonal (init: 0) */
+    double threshold;            /**< count hits below it when positive (init: 0) */
+    int32_t direction;           /**< a mio_thickness_direction (init: AUTO) */
+    int32_t attach;              /**< attach thickness:distance and :hit_cell (init: 1) */
+    int32_t method;              /**< a mio_thickness_method (init: RAY) */
+    int32_t two_sided;           /**< rays both ways, either face counting (init: 0) */
+    double cone_angle;           /**< MIO_THICKNESS_CONE: half-angle, degrees (init: 15) */
+    int64_t cone_rays;           /**< MIO_THICKNESS_CONE: rays of the fan (init: 16) */
     double max_normal_deviation; /**< step over more edge-on faces, degrees (init: 90) */
 } mio_thickness_opts;
 
 /** What mio_thickness measured. 144 bytes. */
 typedef struct mio_thickness_report {
-    int32_t direction;     /**< the direction the rays ran: INWARD or OUTWARD */
-    int32_t method;        /**< the mio_thickness_method used */
-    int64_t num_cells;     /**< cells measured */
-    int64_t num_hit;       /**< rays that reached a wall */
-    int64_t num_missed;    /**< rays that did not */
-    int64_t num_below;     /**< hits below threshold */
-    double min;            /**< least distance over the hits (0 when none) */
-    double max;            /**< largest distance over the hits */
-    double mean;           /**< mean distance over the hits */
-    int64_t min_cell;      /**< global cell of the least distance, -1 when none */
-    double min_point[3];   /**< where its ray started */
-    double max_distance;   /**< the ray length used */
-    int64_t num_warnings;  /**< see mio_thickness_warnings() */
-    double p2;             /**< the 2nd percentile of the hit distances */
-    double p95;            /**< the 95th percentile */
+    int32_t direction;    /**< the direction the rays ran: INWARD or OUTWARD */
+    int32_t method;       /**< the mio_thickness_method used */
+    int64_t num_cells;    /**< cells measured */
+    int64_t num_hit;      /**< rays that reached a wall */
+    int64_t num_missed;   /**< rays that did not */
+    int64_t num_below;    /**< hits below threshold */
+    double min;           /**< least distance over the hits (0 when none) */
+    double max;           /**< largest distance over the hits */
+    double mean;          /**< mean distance over the hits */
+    int64_t min_cell;     /**< global cell of the least distance, -1 when none */
+    double min_point[3];  /**< where its ray started */
+    double max_distance;  /**< the ray length used */
+    int64_t num_warnings; /**< see mio_thickness_warnings() */
+    double p2;            /**< the 2nd percentile of the hit distances */
+    double p95;           /**< the 95th percentile */
     int64_t reserved[2];
 } mio_thickness_report;
 
@@ -10024,14 +10037,14 @@ typedef struct mio_deviation_report {
     double max;
     double mean;
     double rms;
-    double sigma;               /**< population standard deviation */
-    double percentiles[5];      /**< the 1st, 5th, 50th, 95th and 99th percentiles */
-    double share_within;        /**< share within +-tolerance (NaN without one) */
-    double suggested_range;     /**< p95 of |d| rounded up to two significant figures */
-    int64_t num_bins;           /**< see mio_deviation_histogram() */
-    int64_t num_warnings;       /**< see mio_deviation_warnings() */
-    int64_t registered;         /**< nonzero with register_first; see mio_deviation_matrix() */
-    double registration_rms;    /**< the registration's final RMS pair distance */
+    double sigma;            /**< population standard deviation */
+    double percentiles[5];   /**< the 1st, 5th, 50th, 95th and 99th percentiles */
+    double share_within;     /**< share within +-tolerance (NaN without one) */
+    double suggested_range;  /**< p95 of |d| rounded up to two significant figures */
+    int64_t num_bins;        /**< see mio_deviation_histogram() */
+    int64_t num_warnings;    /**< see mio_deviation_warnings() */
+    int64_t registered;      /**< nonzero with register_first; see mio_deviation_matrix() */
+    double registration_rms; /**< the registration's final RMS pair distance */
     int64_t reserved[2];
 } mio_deviation_report;
 
@@ -10054,8 +10067,7 @@ MIO_API mio_mesh* mio_deviation(const mio_mesh* scan, const mio_mesh* reference,
  * fit:patch_params entries. The far-side rule and reference_region are unused.
  */
 MIO_API mio_mesh* mio_deviation_primitive(const mio_mesh* scan, int32_t type,
-                                          const double params[10],
-                                          const mio_deviation_opts* opts,
+                                          const double params[10], const mio_deviation_opts* opts,
                                           mio_deviation_report* report);
 /**
  * Copy the histogram of this thread's last mio_deviation or
@@ -10084,7 +10096,7 @@ typedef struct mio_deviation_regions_opts {
 
 /** What mio_deviation_regions found. 72 bytes. */
 typedef struct mio_deviation_regions_report {
-    int64_t num_regions;  /**< see mio_deviation_region_get() */
+    int64_t num_regions; /**< see mio_deviation_region_get() */
     int64_t num_excess;
     int64_t num_missing;
     int64_t num_dropped;  /**< regions below min_area */
@@ -10094,14 +10106,14 @@ typedef struct mio_deviation_regions_report {
 
 /** One region of this thread's last mio_deviation_regions call. 136 bytes. */
 typedef struct mio_deviation_region_info {
-    int64_t sign;       /**< +1 excess material, -1 missing material */
+    int64_t sign; /**< +1 excess material, -1 missing material */
     int64_t num_cells;
     double area;
-    double extreme;     /**< the largest (excess) or least (missing) cell value */
-    double mean;        /**< area-weighted mean deviation */
-    double volume;      /**< signed volume estimate, the sum of d * area */
+    double extreme; /**< the largest (excess) or least (missing) cell value */
+    double mean;    /**< area-weighted mean deviation */
+    double volume;  /**< signed volume estimate, the sum of d * area */
     double centroid[3];
-    double bounds[6];   /**< lo x, y, z, hi x, y, z */
+    double bounds[6]; /**< lo x, y, z, hi x, y, z */
     int64_t reserved[2];
 } mio_deviation_region_info;
 
@@ -10417,8 +10429,8 @@ MIO_API void mio_adjacency_free(mio_adjacency* graph);
  *         naming neither; MIO_ERR_WRITE when the file cannot be written.
  */
 MIO_API mio_status mio_write_graph(const mio_mesh* mesh, const char* kind, const char* path,
-                                   const char* format, int64_t* num_vertices,
-                                   int64_t* num_edges, int64_t* max_degree);
+                                   const char* format, int64_t* num_vertices, int64_t* num_edges,
+                                   int64_t* max_degree);
 
 /* --------------------------------------------------------------------------
  * Software rendering (v16.33.0 core, v16.34.0 field rendering): a
@@ -10732,14 +10744,14 @@ MIO_API void mio_mmg_params_init(mio_mmg_params* params);
 
 /** What an MMG operation reports. */
 typedef struct mio_mmg_report {
-    int32_t status;       /**< 0: MMG5_SUCCESS; 1: MMG5_LOWFAILURE, a valid mesh MMG could not finish */
+    int32_t status; /**< 0: MMG5_SUCCESS; 1: MMG5_LOWFAILURE, a valid mesh MMG could not finish */
     int32_t reserved_pad; /**< zero */
     char library[8];      /**< "mmg2d", "mmgs" or "mmg3d", NUL-terminated */
     int64_t num_points_in;
     int64_t num_points_out;
-    int64_t num_elements_in;  /**< triangles or tetrahedra (and prisms, quads) */
+    int64_t num_elements_in; /**< triangles or tetrahedra (and prisms, quads) */
     int64_t num_elements_out;
-    double quality_min;  /**< the result's quality:aspect_ratio (1 is ideal) */
+    double quality_min; /**< the result's quality:aspect_ratio (1 is ideal) */
     double quality_mean;
     double quality_max;
     int64_t quality_histogram[10]; /**< over [quality_min, quality_max] */
@@ -10750,10 +10762,10 @@ typedef struct mio_mmg_report {
 /** The options of mio_adapt; give at most one of hsiz, size and metric. */
 typedef struct mio_adapt_opts {
     mio_mmg_params params;
-    double hsiz;        /**< > 0: a constant target edge size */
-    const char* size;   /**< a one-component point_data name, the size per point (NULL: none) */
-    const char* metric; /**< a symmetric-tensor point_data name, six components (three in 2-D)
-                             in the lower-triangle order of a Medit .sol (NULL: none) */
+    double hsiz;         /**< > 0: a constant target edge size */
+    const char* size;    /**< a one-component point_data name, the size per point (NULL: none) */
+    const char* metric;  /**< a symmetric-tensor point_data name, six components (three in 2-D)
+                              in the lower-triangle order of a Medit .sol (NULL: none) */
     int64_t reserved[4]; /**< must be zero; room for additive growth */
 } mio_adapt_opts;
 
@@ -10857,9 +10869,8 @@ MIO_API mio_mesh* mio_move(const mio_mesh* mesh, const mio_move_opts* opts, mio_
  * lower-triangle order of a Medit .sol. Needs no MMG.
  * @return a new mesh the caller frees, or NULL with the error set.
  */
-MIO_API mio_mesh* mio_metric_from_hessian(const mio_mesh* mesh, const char* hessian,
-                                          double error, double hmin, double hmax,
-                                          const char* output);
+MIO_API mio_mesh* mio_metric_from_hessian(const mio_mesh* mesh, const char* hessian, double error,
+                                          double hmin, double hmax, const char* output);
 
 /**
  * Options for mio_mass_properties (roadmap 9.4). Same ABI rules as above:
@@ -11458,6 +11469,88 @@ typedef struct mio_deform_rbf_opts {
 MIO_API void mio_deform_rbf_opts_init(mio_deform_rbf_opts* opts);
 MIO_API mio_mesh* mio_deform_rbf(const mio_mesh* mesh, const mio_deform_rbf_opts* opts,
                                  int64_t* num_inverted, double* max_displacement);
+
+/**
+ * Options for mio_deform_arap. Initialize through mio_deform_arap_opts_init().
+ * Size: 112 bytes. Every pointer is borrowed for the call.
+ */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_deform_arap_opts {
+    const char* fixed_region;       /**< a Point or Cell region that stays, or NULL */
+    const int64_t* fixed_points;    /**< points that stay, or NULL */
+    int64_t num_fixed;              /**< entries of `fixed_points` */
+    const int64_t* handle_points;   /**< the points to move, or NULL */
+    const double* handle_positions; /**< where to: x, y, z of each */
+    int64_t num_handles;            /**< entries of `handle_points` */
+    const char* handle_array;       /**< point data of displacements, NaN rows free, or NULL */
+    int64_t max_iterations;         /**< local and global steps at most (default 25) */
+    double tolerance;               /**< the last step's move over the diagonal (1e-5) */
+    int32_t spokes_and_rims;        /**< triangles: nonzero for the consistent energy (default) */
+    int32_t reserved_pad;           /**< must be zero */
+    int64_t reserved[4];            /**< must be zero; room for additive growth */
+} mio_deform_arap_opts;
+
+/** Initialize deform_arap options: 25 steps, tolerance 1e-5, spokes and rims. */
+MIO_API void mio_deform_arap_opts_init(mio_deform_arap_opts* opts);
+
+/** What mio_deform_arap did. Size: 104 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_deform_arap_report {
+    int64_t num_nodes_moved; /**< points that moved */
+    double max_displacement; /**< the farthest any did */
+    int64_t num_inverted;    /**< volume cells with a negative volume afterwards */
+    int64_t num_handles;     /**< points put where asked */
+    int64_t num_fixed;       /**< points held */
+    int64_t num_free;        /**< points solved for */
+    int64_t iterations;      /**< steps taken */
+    int32_t converged;       /**< 1 when the last step was within the tolerance */
+    int32_t reserved_pad;    /**< zero */
+    double energy;           /**< mean squared distance of the gradient from a rotation */
+    int64_t reserved[4];     /**< zero; room for additive growth */
+} mio_deform_arap_report;
+
+/**
+ * As-rigid-as-possible deformation (Sorkine and Alexa 2007; Chao et al. 2010):
+ * the handles go where asked, the fixed points stay, and the rest follows by
+ * turning rather than by shearing. See doc/deform_arap.md.
+ *
+ * @return the new mesh (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_deform_arap(const mio_mesh* mesh, const mio_deform_arap_opts* opts,
+                                  mio_deform_arap_report* report);
+
+/** Options for mio_deform_cage. Size: 32 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_deform_cage_opts {
+    int32_t coordinates;  /**< 0 mean value (default), 1 Green */
+    int32_t reserved_pad; /**< must be zero */
+    int64_t reserved[3];  /**< must be zero; room for additive growth */
+} mio_deform_cage_opts;
+
+/** Initialize deform_cage options: mean value coordinates. */
+MIO_API void mio_deform_cage_opts_init(mio_deform_cage_opts* opts);
+
+/** What mio_deform_cage did. Size: 64 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_deform_cage_report {
+    int64_t num_nodes_moved; /**< points that moved */
+    double max_displacement; /**< the farthest any did */
+    int64_t num_inverted;    /**< volume cells with a negative volume afterwards */
+    int64_t num_outside;     /**< points outside the cage */
+    int64_t reserved[4];     /**< zero; room for additive growth */
+} mio_deform_cage_report;
+
+/**
+ * Carry a mesh of any kind along from a closed triangle cage to its deformed
+ * twin, by mean value coordinates (Ju et al. 2005) or Green coordinates (Lipman
+ * et al. 2008; inside the cage only). `opts` NULL uses the defaults; `report`
+ * may be NULL. See doc/deform_cage.md.
+ *
+ * @return the new mesh (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_deform_cage(const mio_mesh* mesh, const mio_mesh* cage,
+                                  const mio_mesh* cage_deformed, const mio_deform_cage_opts* opts,
+                                  mio_deform_cage_report* report);
 
 /** Convert between Lagrange and Bezier cells (roadmap 15.3.2). */
 MIO_API mio_mesh* mio_change_basis(const mio_mesh* mesh, int32_t target, int32_t transform_fields,

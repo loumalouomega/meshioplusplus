@@ -62,6 +62,8 @@
     "mio_helmholtz_hodge_opts_init",
     "mio_isosurface",
     "mio_decimate_volume_result_mesh",
+    "mio_deform_arap_opts_init",
+    "mio_deform_cage_opts_init",
     "mio_deform_ffd_opts_init",
     "mio_deform_rbf_opts_init",
     "mio_denoise_surface_opts_init",

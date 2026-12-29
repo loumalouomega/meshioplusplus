@@ -62,6 +62,18 @@ struct OctreeComplex {
 /// Build the complex of @p rTree, which need not be balanced.
 OctreeComplex octree_complex(const LinearOctree& rTree);
 
+/**
+ * @brief The part of the complex a level set needs, much smaller.
+ * @param Corners the corners of the leaves marked, in lexicographic order.
+ * @param rValues the values at them; a face with one sign is left out.
+ * @param rMark per leaf, whether it gives its faces. Mark every leaf that owns
+ *        a face the level set crosses: when the value at a hanging corner is
+ *        the mean of the corners it hangs on, those with corners of both signs.
+ */
+OctreeComplex octree_complex(const LinearOctree& rTree,
+                             std::vector<std::array<std::int64_t, 3>> Corners,
+                             const std::vector<double>& rValues, const std::vector<char>& rMark);
+
 /// A contoured octree.
 struct OctreeContour {
     DualContour mContour;

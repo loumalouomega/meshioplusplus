@@ -5321,6 +5321,91 @@
     ]
    }
   },
+  "deform_arap": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "handle_points"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "handle_positions"
+     },
+     {
+      "default": "''",
+      "kind": "KEYWORD_ONLY",
+      "name": "handle_array"
+     },
+     {
+      "default": "''",
+      "kind": "KEYWORD_ONLY",
+      "name": "fixed_region"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "fixed_points"
+     },
+     {
+      "default": "25",
+      "kind": "KEYWORD_ONLY",
+      "name": "max_iterations"
+     },
+     {
+      "default": "1e-05",
+      "kind": "KEYWORD_ONLY",
+      "name": "tolerance"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "spokes_and_rims"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
+     }
+    ]
+   }
+  },
+  "deform_cage": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cage"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cage_deformed"
+     },
+     {
+      "default": "'mean_value'",
+      "kind": "KEYWORD_ONLY",
+      "name": "coordinates"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
+     }
+    ]
+   }
+  },
   "deform_ffd": {
    "kind": "function",
    "signature": {
@@ -10108,6 +10193,21 @@
       "name": "max_stretch"
      },
      {
+      "default": "'lscm'",
+      "kind": "KEYWORD_ONLY",
+      "name": "method"
+     },
+     {
+      "default": "20",
+      "kind": "KEYWORD_ONLY",
+      "name": "slim_iterations"
+     },
+     {
+      "default": "'shelf'",
+      "kind": "KEYWORD_ONLY",
+      "name": "pack_method"
+     },
+     {
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "return_report"
@@ -10975,6 +11075,31 @@
       "default": "20000000",
       "kind": "KEYWORD_ONLY",
       "name": "max_cells"
+     },
+     {
+      "default": "'tangent_plane'",
+      "kind": "KEYWORD_ONLY",
+      "name": "method"
+     },
+     {
+      "default": "8",
+      "kind": "KEYWORD_ONLY",
+      "name": "depth"
+     },
+     {
+      "default": "4.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "point_weight"
+     },
+     {
+      "default": "1.5",
+      "kind": "KEYWORD_ONLY",
+      "name": "samples_per_node"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "radii"
      },
      {
       "default": "False",

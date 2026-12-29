@@ -174,6 +174,8 @@
 #include "meshioplusplus/operations/skeleton.hpp"
 #include "meshioplusplus/operations/shortest_path.hpp"
 #include "meshioplusplus/operations/deform.hpp"
+#include "meshioplusplus/operations/deform_arap.hpp"
+#include "meshioplusplus/operations/deform_cage.hpp"
 #include "meshioplusplus/operations/evaluate_cells.hpp"
 #include "meshioplusplus/operations/critical_points.hpp"
 #include "meshioplusplus/operations/dec_operators.hpp"
@@ -10131,7 +10133,8 @@ val subsample_points_js(const val& rMeshObj, const val& rOptions) {
 /**
  * @brief A triangle surface through an oriented point cloud. @p rOptions is
  * `{normals, k, cellSize, resolution, maxDistance, estimateNormals, normalsK,
- * maxCells}`, every key optional. See operations/reconstruct_surface.hpp.
+ * maxCells, method, depth, pointWeight, samplesPerNode, radii}`, every key
+ * optional. See operations/reconstruct_surface.hpp.
  */
 val reconstruct_surface_js(const val& rMeshObj, const val& rOptions) {
     return with_js_errors([&]() -> val {
@@ -10155,6 +10158,14 @@ val reconstruct_surface_js(const val& rMeshObj, const val& rOptions) {
                 options.mEstimateNormals = rOptions["estimateNormals"].as<bool>();
             integer("normalsK", options.mNormalsK);
             integer("maxCells", options.mMaxCells);
+            if (rOptions.hasOwnProperty("method"))
+                options.mMethod = meshioplusplus::reconstruct_method_from_name(
+                    rOptions["method"].as<std::string>());
+            integer("depth", options.mDepth);
+            number("pointWeight", options.mPointWeight);
+            number("samplesPerNode", options.mSamplesPerNode);
+            if (rOptions.hasOwnProperty("radii"))
+                options.mRadii = js_flat_doubles(rOptions["radii"]);
         }
         meshioplusplus::ReconstructSurfaceResult r =
             meshioplusplus::reconstruct_surface(val_to_mesh(rMeshObj), options);
@@ -10169,6 +10180,11 @@ val reconstruct_surface_js(const val& rMeshObj, const val& rOptions) {
         out.set("numTriangles", static_cast<double>(r.mNumTriangles));
         out.set("numComponents", static_cast<double>(r.mNumComponents));
         out.set("estimatedNormals", r.mEstimatedNormals);
+        out.set("depth", static_cast<double>(r.mDepth));
+        out.set("numLeaves", static_cast<double>(r.mNumLeaves));
+        out.set("isoValue", r.mIsoValue);
+        out.set("radii", float64_array_from(r.mRadii.data(), r.mRadii.size()));
+        out.set("numUnused", static_cast<double>(r.mNumUnused));
         return out;
     });
 }
@@ -10486,7 +10502,8 @@ val geodesic_distance_js(const val& rMeshObj, const val& rSources, const val& rO
 
 /**
  * @brief A UV atlas of a triangle surface. @p rOptions is `{padding, maxDepth,
- * maxStretch}`, every key optional. See operations/parameterize.hpp.
+ * maxStretch, method, slimIterations, packMethod}`, every key optional. See
+ * operations/parameterize.hpp.
  */
 val parameterize_js(const val& rMeshObj, const val& rOptions) {
     return with_js_errors([&]() -> val {
@@ -10498,6 +10515,15 @@ val parameterize_js(const val& rMeshObj, const val& rOptions) {
                 options.mMaxDepth = static_cast<std::int64_t>(rOptions["maxDepth"].as<double>());
             if (rOptions.hasOwnProperty("maxStretch"))
                 options.mMaxStretch = rOptions["maxStretch"].as<double>();
+            if (rOptions.hasOwnProperty("method"))
+                options.mMethod = meshioplusplus::parameterize_method_from_name(
+                    rOptions["method"].as<std::string>());
+            if (rOptions.hasOwnProperty("slimIterations"))
+                options.mSlimIterations =
+                    static_cast<std::int64_t>(rOptions["slimIterations"].as<double>());
+            if (rOptions.hasOwnProperty("packMethod"))
+                options.mPackMethod =
+                    meshioplusplus::pack_method_from_name(rOptions["packMethod"].as<std::string>());
         }
         meshioplusplus::ParameterizeResult r =
             meshioplusplus::parameterize(val_to_mesh(rMeshObj), options);
@@ -10508,6 +10534,74 @@ val parameterize_js(const val& rMeshObj, const val& rOptions) {
         out.set("stretch", r.mStretch);
         out.set("packingEfficiency", r.mPackingEfficiency);
         out.set("numSeamPoints", static_cast<double>(r.mNumSeamPoints));
+        out.set("distortion", r.mDistortion);
+        return out;
+    });
+}
+
+/**
+ * @brief As-rigid-as-possible deformation. @p rOptions is `{handlePoints,
+ * handlePositions, handleArray, fixedRegion, fixedPoints, maxIterations,
+ * tolerance, spokesAndRims}`. See operations/deform_arap.hpp.
+ */
+val deform_arap_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::ArapOptions options;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            if (rOptions.hasOwnProperty("handlePoints"))
+                options.mHandlePoints = val_to_int64_ids(rOptions["handlePoints"]);
+            if (rOptions.hasOwnProperty("handlePositions"))
+                options.mHandlePositions = js_flat_doubles(rOptions["handlePositions"]);
+            if (rOptions.hasOwnProperty("handleArray"))
+                options.mHandleArray = rOptions["handleArray"].as<std::string>();
+            if (rOptions.hasOwnProperty("fixedRegion"))
+                options.mFixedRegion = rOptions["fixedRegion"].as<std::string>();
+            if (rOptions.hasOwnProperty("fixedPoints"))
+                options.mFixedPoints = val_to_int64_ids(rOptions["fixedPoints"]);
+            if (rOptions.hasOwnProperty("maxIterations"))
+                options.mMaxIterations =
+                    static_cast<std::int64_t>(rOptions["maxIterations"].as<double>());
+            if (rOptions.hasOwnProperty("tolerance"))
+                options.mTolerance = rOptions["tolerance"].as<double>();
+            if (rOptions.hasOwnProperty("spokesAndRims"))
+                options.mSpokesAndRims = rOptions["spokesAndRims"].as<bool>();
+        }
+        const meshioplusplus::ArapResult r =
+            meshioplusplus::deform_arap(val_to_mesh(rMeshObj), options);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("numNodesMoved", static_cast<double>(r.mNumNodesMoved));
+        out.set("maxDisplacement", r.mMaxDisplacement);
+        out.set("numInverted", static_cast<double>(r.mNumInverted));
+        out.set("numHandles", static_cast<double>(r.mNumHandles));
+        out.set("numFixed", static_cast<double>(r.mNumFixed));
+        out.set("numFree", static_cast<double>(r.mNumFree));
+        out.set("iterations", static_cast<double>(r.mIterations));
+        out.set("converged", r.mConverged);
+        out.set("energy", r.mEnergy);
+        return out;
+    });
+}
+
+/**
+ * @brief A mesh carried along from a cage to its deformed twin. @p rOptions is
+ * `{coordinates}`. See operations/deform_cage.hpp.
+ */
+val deform_cage_js(const val& rMeshObj, const val& rCage, const val& rCageDeformed,
+                   const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::CageOptions options;
+        if (!rOptions.isUndefined() && !rOptions.isNull() && rOptions.hasOwnProperty("coordinates"))
+            options.mCoordinates = meshioplusplus::cage_coordinates_from_name(
+                rOptions["coordinates"].as<std::string>());
+        const meshioplusplus::CageResult r = meshioplusplus::deform_cage(
+            val_to_mesh(rMeshObj), val_to_mesh(rCage), val_to_mesh(rCageDeformed), options);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("numNodesMoved", static_cast<double>(r.mNumNodesMoved));
+        out.set("maxDisplacement", r.mMaxDisplacement);
+        out.set("numInverted", static_cast<double>(r.mNumInverted));
+        out.set("numOutside", static_cast<double>(r.mNumOutside));
         return out;
     });
 }
@@ -13861,6 +13955,8 @@ EMSCRIPTEN_BINDINGS(meshioplusplus_wasm) {
     emscripten::function("geodesicVoronoi", &geodesic_voronoi_js);
     emscripten::function("deformFfd", &deform_ffd_js);
     emscripten::function("deformRbf", &deform_rbf_js);
+    emscripten::function("deformArap", &deform_arap_js);
+    emscripten::function("deformCage", &deform_cage_js);
     emscripten::function("changeBasis", &change_basis_js);
     emscripten::function("criticalPoints", &critical_points_js);
     emscripten::function("registerRigid", &register_rigid_js);

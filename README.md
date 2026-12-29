@@ -205,14 +205,18 @@ meshioplusplus periodic   in.msh --slave inlet --master outlet --translate 2,0,0
 meshioplusplus graph      in.vtu part.graph --kind cell     # dual graph as a METIS file (or .grf: Scotch)
 meshioplusplus geodesic   skin.stl dist.vtu --source 0     # surface distance from a point (heat method)
 meshioplusplus parameterize bunny.stl bunny.obj             # a UV atlas, written as texture coordinates
+meshioplusplus parameterize scan.stl scan.obj --method slim --pack-method skyline  # fewer charts, less stretch
 meshioplusplus eigenmodes skin.stl modes.vtu -k 16         # lowest Laplace-Beltrami eigenpairs
 meshioplusplus morph      duct.vtu moved.vtu --array d     # move the boundary, carry it into the mesh
+meshioplusplus deform-arap skin.vtu bent.vtu --handles "12,0,0,1" --fixed-region clamp  # drag points, the rest turns
+meshioplusplus deform-cage part.vtu cage.stl moved.stl bent.vtu  # carry a mesh along with a coarse cage
 meshioplusplus untangle   deformed.vtu fixed.vtu          # repair inverted volume cells
 meshioplusplus metric     flow.vtu sized.vtu --arrays m_p,m_T --target-vertices 20000  # combine metrics
 meshioplusplus coordinates rotor.vtu cyl.vtu --arrays U     # vectors/tensors in cylindrical components
 meshioplusplus hull       scan.xyz hull.stl                 # convex hull of a point cloud (--dimension 2: outline)
 meshioplusplus point-normals scan.ply scan.pcd             # normals of a point cloud (plane fits, oriented)
 meshioplusplus reconstruct scan.ply surface.stl            # a triangle surface through an oriented point cloud
+meshioplusplus reconstruct scan.ply solid.stl --method screened_poisson  # closed, through noise and holes
 meshioplusplus register   scan.ply design.stl --method point_to_plane --output aligned.vtu  # ICP
 meshioplusplus delaunay   survey.pcd terrain.vtu            # Delaunay triangulation in x, y (z kept)
 meshioplusplus delaunay-3d scan.xyz tets.vtu --alpha 0.1    # Delaunay tetrahedra, as an alpha shape
@@ -721,7 +725,7 @@ d = out.point_data["geodesic:distance"]
 
 #### UV parameterization
 
-**`meshioplusplus.parameterize(mesh)`** gives a triangle surface a UV atlas: it cuts the surface into charts, flattens each without flipping a triangle (least-squares conformal maps, else mean-value coordinates, the kernels `fit_cad` uses), halves a chart that stretches too much, and shelf-packs the charts into the unit square. The result is split at its seams and carries `uv` point data, which the OBJ (`vt`), glTF (`TEXCOORD_0`) and USD (`primvars:st`) writers turn into texture coordinates, and their readers turn back. On every surface — Python, C++, C, Fortran, Julia, R, WASM, both CLIs (`parameterize`), the pipeline (`Parameterize`) and MCP. See `doc/parameterize.md`.
+**`meshioplusplus.parameterize(mesh)`** gives a triangle surface a UV atlas: it cuts the surface into charts, flattens each without flipping a triangle (least-squares conformal maps, else mean-value coordinates, the kernels `fit_cad` uses), halves a chart that stretches too much, and shelf-packs the charts into the unit square. The result is split at its seams and carries `uv` point data, which the OBJ (`vt`), glTF (`TEXCOORD_0`) and USD (`primvars:st`) writers turn into texture coordinates, and their readers turn back. `method="slim"` keeps in one chart what a conformal map folds, with less stretch, and `pack_method="skyline"` fills the square better. On every surface — Python, C++, C, Fortran, Julia, R, WASM, both CLIs (`parameterize`), the pipeline (`Parameterize`) and MCP. See `doc/parameterize.md`.
 
 **`meshioplusplus.bake_texture(mesh, array)`** draws a point or cell array into an RGBA texture through `uv`, so a field travels as a picture: glTF embeds it as the base-colour texture and OBJ writes it beside the file with a `.mtl` (`usemtl` groups are cell regions both ways). Python, C++, both CLIs (`bake-texture`) and MCP. See `doc/bake_texture.md`.
 
@@ -761,6 +765,8 @@ fixed = meshioplusplus.untangle(meshioplusplus.read("deformed.vtu"))
 ```python
 moved = meshioplusplus.morph(fluid, "wall_motion", steps=4)
 ```
+
+**`meshioplusplus.deform_arap(mesh, points, positions)`** drags a few points of a surface or a volume and lets the rest follow by turning rather than by shearing, so a bent bar keeps its section. **`meshioplusplus.deform_cage(mesh, cage, cage_deformed)`** carries a mesh of any kind along with a coarse closed cage around it, by mean value or Green coordinates. See `doc/deform_arap.md` and `doc/deform_cage.md`.
 
 #### Laplacian eigenmodes
 
@@ -869,7 +875,7 @@ meshioplusplus.write("scan.pcd", scan)   # with normal_x normal_y normal_z
 
 #### Surface reconstruction
 
-**`meshioplusplus.reconstruct_surface(cloud)`** turns an oriented point cloud into a triangle surface: the zero level set of the signed distance to the samples' tangent planes (Hoppe et al. 1992), cut by marching tetrahedra on a band of lattice cells about the samples. Normals come from the cloud's `normals` array or are estimated; an open scan stays open. See [surface reconstruction](doc/reconstruct_surface.md).
+**`meshioplusplus.reconstruct_surface(cloud)`** turns an oriented point cloud into a triangle surface: the zero level set of the signed distance to the samples' tangent planes (Hoppe et al. 1992), cut by marching tetrahedra on a band of lattice cells about the samples. Normals come from the cloud's `normals` array or are estimated; an open scan stays open. `method="screened_poisson"` returns a closed surface instead, through noise and holes, and `"ball_pivoting"` makes triangles between the samples themselves. See [surface reconstruction](doc/reconstruct_surface.md).
 
 <!--pytest-codeblocks:skip-->
 
@@ -1533,7 +1539,7 @@ pip install "meshioplusplus[mcp]"     # the mcp SDK needs Python >= 3.10
 claude mcp add meshioplusplus -- meshioplusplus-mcp
 ```
 
-Then ask the agent to convert, inspect, slice, partition, … and it drives the 270 tools itself. Tools are file-path based (optionally sandboxed with `--root DIR`), parsed inputs are cached between calls and re-read when a file changes, and every report is strict JSON. `meshioplusplus-mcp --http` (`pip install "meshioplusplus[dashboard]"`) serves the same tools over HTTP — MCP over streamable HTTP for agents, plus the JSON API the browser [dataset dashboard](https://loumalouomega.github.io/meshioplusplus/dashboard.html) uses as its local companion process. See [the MCP docs](https://loumalouomega.github.io/meshioplusplus/mcp.html) for the tool table and client setup.
+Then ask the agent to convert, inspect, slice, partition, … and it drives the 272 tools itself. Tools are file-path based (optionally sandboxed with `--root DIR`), parsed inputs are cached between calls and re-read when a file changes, and every report is strict JSON. `meshioplusplus-mcp --http` (`pip install "meshioplusplus[dashboard]"`) serves the same tools over HTTP — MCP over streamable HTTP for agents, plus the JSON API the browser [dataset dashboard](https://loumalouomega.github.io/meshioplusplus/dashboard.html) uses as its local companion process. See [the MCP docs](https://loumalouomega.github.io/meshioplusplus/mcp.html) for the tool table and client setup.
 
 </details>
 

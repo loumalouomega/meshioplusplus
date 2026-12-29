@@ -449,6 +449,11 @@ def _dvec(step, key):
     return [float(e) for e in v]
 
 
+def _ivec(step, key):
+    """``_dvec`` of integers; a double is one when it is integral."""
+    return [_whole(step, key, v) for v in _dvec(step, key) or []]
+
+
 def _registration_initial(step):
     """``Initial`` as ``register_rigid``'s ``initial``."""
     v = _text(step, "Initial", "identity")
@@ -2873,6 +2878,50 @@ def _apply_step(mesh, step, steps, warnings):
             warnings.append(
                 "morph: a solve hit its iteration cap; the motion is approximate"
             )
+    elif op == "DeformArap":
+        from ._deform_arap import deform_arap
+
+        mesh, report = deform_arap(
+            mesh,
+            _ivec(step, "HandlePoints"),
+            _dvec(step, "HandlePositions") or None,
+            handle_array=_text(step, "HandleArray", ""),
+            fixed_region=_text(step, "FixedRegion", ""),
+            fixed_points=_ivec(step, "FixedPoints"),
+            max_iterations=_whole(
+                step, "MaxIterations", _number(step, "MaxIterations", 25)
+            ),
+            tolerance=_number(step, "Tolerance", 1e-5),
+            spokes_and_rims=_flag(step, "SpokesAndRims", True),
+            return_report=True,
+        )
+        entry["NumHandles"] = float(report["num_handles"])
+        entry["NumFixed"] = float(report["num_fixed"])
+        entry["NumFree"] = float(report["num_free"])
+        entry["NumInverted"] = float(report["num_inverted"])
+        entry["MaxDisplacement"] = float(report["max_displacement"])
+        entry["Iterations"] = float(report["iterations"])
+        entry["Converged"] = 1.0 if report["converged"] else 0.0
+        entry["Energy"] = float(report["energy"])
+    elif op == "DeformCage":
+        from ._deform_cage import deform_cage
+
+        cage, moved = _text(step, "Cage", ""), _text(step, "CageDeformed", "")
+        if not cage or not moved:
+            raise _err(
+                op, "needs 'Cage' and 'CageDeformed', the two meshes of the cage"
+            )
+        mesh, report = deform_cage(
+            mesh,
+            read(cage),
+            read(moved),
+            coordinates=_text(step, "Coordinates", "mean_value"),
+            return_report=True,
+        )
+        entry["NumNodesMoved"] = float(report["num_nodes_moved"])
+        entry["NumInverted"] = float(report["num_inverted"])
+        entry["NumOutside"] = float(report["num_outside"])
+        entry["MaxDisplacement"] = float(report["max_displacement"])
     elif op == "LaplacianEigenmodes":
         from ._eigenmodes import laplacian_eigenmodes
 
@@ -3036,6 +3085,11 @@ def _apply_step(mesh, step, steps, warnings):
             estimate_normals=_flag(step, "EstimateNormals", True),
             normals_k=_integer("NormalsK", 16),
             max_cells=_integer("MaxCells", 20_000_000),
+            method=_text(step, "Method", "tangent_plane"),
+            depth=_integer("Depth", 8),
+            point_weight=_number(step, "PointWeight", 4.0),
+            samples_per_node=_number(step, "SamplesPerNode", 1.5),
+            radii=_dvec(step, "Radii"),
             return_report=True,
         )
         entry["NumSamples"] = float(report["num_samples"])
@@ -3047,6 +3101,10 @@ def _apply_step(mesh, step, steps, warnings):
         entry["NumTriangles"] = float(report["num_triangles"])
         entry["NumComponents"] = float(report["num_components"])
         entry["EstimatedNormals"] = 1.0 if report["estimated_normals"] else 0.0
+        entry["Depth"] = float(report["depth"])
+        entry["NumLeaves"] = float(report["num_leaves"])
+        entry["IsoValue"] = float(report["iso_value"])
+        entry["NumUnused"] = float(report["num_unused"])
     elif op == "Delaunay2D":
         from ._hull import delaunay_2d
 
@@ -3130,12 +3188,18 @@ def _apply_step(mesh, step, steps, warnings):
             padding=_number(step, "Padding", 0.02),
             max_depth=int(_number(step, "MaxDepth", 8)),
             max_stretch=_number(step, "MaxStretch", 2.0),
+            method=_text(step, "Method", "lscm"),
+            slim_iterations=_whole(
+                step, "SlimIterations", _number(step, "SlimIterations", 20)
+            ),
+            pack_method=_text(step, "PackMethod", "shelf"),
             return_report=True,
         )
         entry["NumCharts"] = float(report["num_charts"])
         entry["NumFlipped"] = float(report["num_flipped"])
         entry["Stretch"] = float(report["stretch"])
         entry["PackingEfficiency"] = float(report["packing_efficiency"])
+        entry["Distortion"] = float(report["distortion"])
     elif op == "EstimateError":
         mesh, report = estimate_error(
             mesh,

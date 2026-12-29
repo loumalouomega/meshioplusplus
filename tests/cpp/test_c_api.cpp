@@ -8048,6 +8048,38 @@ TEST(CApi, ReconstructSurface) {
     mio_mesh_free(out);
     opts.k = 0;
     EXPECT_EQ(mio_reconstruct_surface(m, &opts, nullptr), nullptr);
+    // Screened Poisson: closed, with its density.
+    mio_reconstruct_surface_opts_init(&opts);
+    EXPECT_EQ(opts.method, 0);
+    EXPECT_EQ(opts.depth, 8);
+    EXPECT_EQ(opts.point_weight, 4.0);
+    EXPECT_EQ(opts.samples_per_node, 1.5);
+    opts.method = 1;
+    out = mio_reconstruct_surface(m, &opts, &rep);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_GE(rep.depth, 4);
+    EXPECT_GT(rep.num_leaves, 0);
+    EXPECT_NE(rep.iso_value, 0.0);
+    EXPECT_GT(rep.num_triangles, 0);
+    EXPECT_EQ(
+        mio_mesh_get_point_data(out, "reconstruct:density", nullptr, nullptr, nullptr, nullptr),
+        MIO_OK);
+    mio_mesh_free(out);
+    // Ball pivoting between the corners: a ball of the circumradius rests on
+    // each side's four.
+    const double radii[1] = {0.9};
+    opts.method = 2;
+    opts.radii = radii;
+    opts.num_radii = 1;
+    out = mio_reconstruct_surface(m, &opts, &rep);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_EQ(mio_mesh_num_points(out), 8);
+    EXPECT_EQ(rep.largest_radius, 0.9);
+    EXPECT_EQ(rep.num_triangles, 12);
+    EXPECT_EQ(rep.num_unused, 0);
+    mio_mesh_free(out);
+    opts.method = 3;
+    EXPECT_EQ(mio_reconstruct_surface(m, &opts, nullptr), nullptr);
     EXPECT_EQ(mio_reconstruct_surface(nullptr, nullptr, nullptr), nullptr);
     mio_mesh_free(m);
 }
@@ -8248,13 +8280,80 @@ TEST(CApi, Parameterize) {
     EXPECT_GE(report.stretch, 1.0 - 1e-9);
     EXPECT_GT(report.packing_efficiency, 0.0);
     EXPECT_EQ(mio_mesh_num_points(out), 8 + report.num_seam_points);
+    EXPECT_GE(report.distortion, 1.0 - 1e-9);
     mio_mesh_free(out);
+    EXPECT_EQ(opts.method, 0);
+    EXPECT_EQ(opts.pack_method, 0);
+    EXPECT_EQ(opts.slim_iterations, 20);
+    opts.method = 1;
+    opts.pack_method = 1;
+    mio_parameterize_report slim;
+    out = mio_parameterize(m, &opts, &slim);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_EQ(slim.num_flipped, 0);
+    EXPECT_GT(slim.packing_efficiency, 0.0);
+    mio_mesh_free(out);
+    opts.method = 2;
+    EXPECT_EQ(mio_parameterize(m, &opts, nullptr), nullptr);
+    opts.method = 0;
+    opts.pack_method = -1;
+    EXPECT_EQ(mio_parameterize(m, &opts, nullptr), nullptr);
+    opts.pack_method = 0;
     opts.max_stretch = 0.5;  // below 1
     EXPECT_EQ(mio_parameterize(m, &opts, nullptr), nullptr);
     EXPECT_NE(std::string(mio_last_error()).find("max_stretch"), std::string::npos);
     mio_parameterize_opts_init(&opts);
     opts.reserved[0] = 1;
     EXPECT_EQ(mio_parameterize(m, &opts, nullptr), nullptr);
+    mio_mesh_free(m);
+}
+
+TEST(CApi, DeformArapAndCage) {
+    mio_mesh* m = capi_cube_surface();
+    mio_deform_arap_opts opts;
+    mio_deform_arap_opts_init(&opts);
+    EXPECT_EQ(opts.max_iterations, 25);
+    EXPECT_EQ(opts.tolerance, 1e-5);
+    EXPECT_EQ(opts.spokes_and_rims, 1);
+    // Two corners pushed one along x: the rest follows whole.
+    const int64_t handles[3] = {0, 1, 3};
+    const double to[9] = {1, 0, 0, 2, 0, 0, 1, 1, 0};
+    opts.handle_points = handles;
+    opts.handle_positions = to;
+    opts.num_handles = 3;
+    opts.max_iterations = 100;
+    mio_deform_arap_report report;
+    mio_mesh* out = mio_deform_arap(m, &opts, &report);
+    ASSERT_NE(out, nullptr) << mio_last_error();
+    EXPECT_EQ(report.num_handles, 3);
+    EXPECT_EQ(report.num_fixed, 0);
+    EXPECT_EQ(report.num_free, 5);
+    EXPECT_EQ(report.num_nodes_moved, 8);
+    EXPECT_NEAR(report.max_displacement, 1.0, 1e-9);
+    EXPECT_EQ(report.converged, 1);
+    EXPECT_NEAR(report.energy, 0.0, 1e-12);
+    // The cube carried from itself to that one, the same again.
+    mio_deform_cage_opts cage;
+    mio_deform_cage_opts_init(&cage);
+    for (cage.coordinates = 0; cage.coordinates < 2; ++cage.coordinates) {
+        mio_deform_cage_report carried;
+        mio_mesh* twin = mio_deform_cage(m, m, out, &cage, &carried);
+        ASSERT_NE(twin, nullptr) << mio_last_error();
+        EXPECT_EQ(carried.num_nodes_moved, 8);
+        EXPECT_NEAR(carried.max_displacement, 1.0, 1e-9);
+        EXPECT_EQ(carried.num_outside, 0);
+        mio_mesh_free(twin);
+    }
+    EXPECT_EQ(mio_deform_cage(m, m, out, &cage, nullptr), nullptr);  // coordinates 2
+    EXPECT_EQ(mio_deform_cage(m, nullptr, out, nullptr, nullptr), nullptr);
+    mio_mesh_free(out);
+    opts.reserved[0] = 1;
+    EXPECT_EQ(mio_deform_arap(m, &opts, nullptr), nullptr);
+    opts.reserved[0] = 0;
+    opts.num_handles = 0;
+    EXPECT_EQ(mio_deform_arap(m, &opts, nullptr), nullptr);
+    EXPECT_NE(std::string(mio_last_error()).find("handle"), std::string::npos);
+    EXPECT_EQ(mio_deform_arap(m, nullptr, nullptr), nullptr);
     mio_mesh_free(m);
 }
 

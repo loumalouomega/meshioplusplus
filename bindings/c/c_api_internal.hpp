@@ -111,6 +111,8 @@
 #include "meshioplusplus/operations/critical_points.hpp"
 #include "meshioplusplus/operations/dec_operators.hpp"
 #include "meshioplusplus/operations/deform.hpp"
+#include "meshioplusplus/operations/deform_arap.hpp"
+#include "meshioplusplus/operations/deform_cage.hpp"
 #include "meshioplusplus/operations/error_metric.hpp"
 #include "meshioplusplus/operations/modal_decomposition.hpp"
 #include "meshioplusplus/operations/mortar_interface.hpp"

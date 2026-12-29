@@ -733,3 +733,16 @@ Options are an object with the camel-case names of the pages, and each returns `
 | `pillowHex(mesh, { region, thickness, iterations, rings, holdInterfaces, recordLayer })` | Insert a sheet of hexahedra under a skin |
 
 A rail is a mesh of lines or an array of `[x, y, z]` points, `sections` an array of meshes, and `frozen` a list of 0-based point ids.
+
+## Reconstruction, deformation and UV methods
+
+[As-rigid-as-possible deformation](/deform_arap), [cage deformation](/deform_cage), the screened Poisson and ball-pivoting methods of [surface reconstruction](/reconstruct_surface) and the `slim` and `skyline` options of [UV parameterization](/parameterize); each page has the options and the report.
+
+| Function | |
+| --- | --- |
+| `deformArap(mesh, { handlePoints, handlePositions, handleArray, fixedRegion, fixedPoints, maxIterations, tolerance, spokesAndRims })` | Move some points and let the rest follow rigidly |
+| `deformCage(mesh, cage, cageDeformed, { coordinates })` | Carry a mesh along from a cage to its deformed twin |
+| `reconstructSurface(cloud, { method, depth, pointWeight, samplesPerNode, radii, … })` | `method` is `"tangent_plane"`, `"screened_poisson"` or `"ball_pivoting"` |
+| `parameterize(mesh, { method, slimIterations, packMethod, … })` | `method` is `"lscm"` or `"slim"`, `packMethod` `"shelf"` or `"skyline"` |
+
+Point ids are 0-based and `handlePositions` is flat, three numbers a point. Each returns `{ mesh, ... }` with the report's fields.

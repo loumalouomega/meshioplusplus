@@ -305,3 +305,14 @@ The operations of [curved cells](/untangle_curved), [sweeps along a rail and lof
 | `out = m%pillow_hex([options, report, stat, errmsg])` | Insert a sheet of hexahedra under a skin |
 
 The options are optional arguments named as on the pages, and the reports are `type(mio_<op>_report)`. A rail is a mesh of lines or `rail_points(3, n)`; `frozen` is a logical array with one entry per point.
+
+## Reconstruction, deformation and UV methods
+
+[As-rigid-as-possible deformation](/deform_arap), [cage deformation](/deform_cage), the screened Poisson and ball-pivoting methods of [surface reconstruction](/reconstruct_surface) and the `slim` and `skyline` options of [UV parameterization](/parameterize); each page has the options and the report.
+
+| Call | |
+| --- | --- |
+| `out = m%deform_arap([handle_points, handle_positions, handle_array, fixed_region, fixed_points, max_iterations, tolerance, spokes_and_rims, num_handles, num_free, num_inverted, iterations, converged, max_displacement, energy, stat, errmsg])` | Move some points and let the rest follow rigidly; ids are 1-based, `handle_positions` is `(3, n)` |
+| `out = m%deform_cage(cage, cage_deformed[, coordinates, num_nodes_moved, max_displacement, num_inverted, num_outside, stat, errmsg])` | Carry a mesh along from a cage to its deformed twin; `coordinates` is `"mean_value"` or `"green"` |
+
+`m%reconstruct_surface` takes `method`, `depth`, `point_weight`, `samples_per_node` and `radii(:)` and returns `num_unused`, and `m%parameterize` takes `method`, `slim_iterations` and `pack_method` and returns `distortion`. They come after `errmsg`, so pass them by keyword.

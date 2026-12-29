@@ -93,6 +93,30 @@ def test_data_regions_and_other_blocks_ride_along():
     assert len(out.points) >= n
 
 
+def test_slim_stretches_less_in_fewer_charts():
+    sphere = mp.icosa_sphere(subdivisions=3)
+    _, lscm = mp.parameterize(sphere, return_report=True)
+    out, slim = mp.parameterize(
+        sphere, method="slim", pack_method="skyline", return_report=True
+    )
+    assert slim["num_flipped"] == 0 and np.all(_signed_areas(out) > 0)
+    assert slim["num_charts"] <= lscm["num_charts"]
+    assert 1.0 <= slim["distortion"] < lscm["distortion"] * 1.001
+    # Packing moves charts, never their count or shape.
+    _, sky = mp.parameterize(sphere, pack_method="skyline", return_report=True)
+    assert sky["num_charts"] == lscm["num_charts"]
+    assert sky["packing_efficiency"] >= lscm["packing_efficiency"]
+    flat = mp.disk(1.0, 8, cell_type="triangle")
+    _, report = mp.parameterize(flat, method="slim", return_report=True)
+    assert report["distortion"] == pytest.approx(1.0, abs=1e-9)
+    with pytest.raises(ValueError, match="abf"):
+        mp.parameterize(sphere, method="abf")
+    with pytest.raises(ValueError, match="maxrects"):
+        mp.parameterize(sphere, pack_method="maxrects")
+    with pytest.raises(ValueError, match="slim_iterations"):
+        mp.parameterize(sphere, method="slim", slim_iterations=0)
+
+
 def test_refusals():
     with pytest.raises(ValueError, match="volume"):
         mp.parameterize(mp.box((1, 1, 1)))
@@ -184,7 +208,15 @@ def test_pipeline_step_in_both_engines(tmp_path):
     doc = {
         "Version": 1,
         "Input": {"Path": str(src)},
-        "Operations": [{"Op": "Parameterize", "Padding": 0.05}],
+        "Operations": [
+            {
+                "Op": "Parameterize",
+                "Padding": 0.05,
+                "Method": "slim",
+                "SlimIterations": 5,
+                "PackMethod": "skyline",
+            }
+        ],
         "Output": {"Path": str(tmp_path / "py.vtu")},
     }
     rep_py = mp.run_pipeline(doc)

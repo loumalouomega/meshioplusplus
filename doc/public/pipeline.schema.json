@@ -278,6 +278,12 @@
             "$ref": "#/$defs/Morph"
           },
           {
+            "$ref": "#/$defs/DeformArap"
+          },
+          {
+            "$ref": "#/$defs/DeformCage"
+          },
+          {
             "$ref": "#/$defs/RegisterRigid"
           },
           {
@@ -4164,14 +4170,40 @@
         },
         "MaxCells": {
           "description": "Max Cells parameter."
+        },
+        "Method": {
+          "type": "string",
+          "default": "tangent_plane",
+          "description": "tangent_plane, screened_poisson or ball_pivoting."
+        },
+        "Depth": {
+          "description": "screened_poisson: the octree's finest level, 4 to 20 (8)."
+        },
+        "PointWeight": {
+          "type": "number",
+          "default": 4.0,
+          "description": "screened_poisson: the samples' own weight; 0 is the unscreened method."
+        },
+        "SamplesPerNode": {
+          "type": "number",
+          "default": 1.5,
+          "description": "screened_poisson: the samples a leaf holds before it splits."
+        },
+        "Radii": {
+          "description": "ball_pivoting: the balls' radii; 1.5, 3 and 6 spacings when empty."
         }
       },
-      "description": "replaces the mesh with a triangle surface through its points, the zero level set of the signed distance to their tangent planes (surface reconstruction); counters NumSamples, Spacing, CellSize, MaxDistance, NumLatticePoints, NumUndefined, NumTriangles, NumComponents, EstimatedNormals",
+      "description": "replaces the mesh with a triangle surface through its points (surface reconstruction): the zero level set of the signed distance to their tangent planes, a closed screened Poisson surface, or triangles between the points; counters NumSamples, Spacing, CellSize, MaxDistance, NumLatticePoints, NumUndefined, NumTriangles, NumComponents, EstimatedNormals, Depth, NumLeaves, IsoValue, NumUnused",
       "examples": [
         {
           "Op": "ReconstructSurface",
           "Normals": "normals",
           "CellSize": 0.0
+        },
+        {
+          "Op": "ReconstructSurface",
+          "Method": "screened_poisson",
+          "Depth": 9
         }
       ]
     },
@@ -4917,6 +4949,95 @@
         }
       ]
     },
+    "DeformArap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "DeformArap"
+        },
+        "HandleArray": {
+          "type": "string",
+          "default": "",
+          "description": "Point data of displacements; a point whose row holds a NaN is free."
+        },
+        "HandlePoints": {
+          "description": "Indices of points to move, beside the array's."
+        },
+        "HandlePositions": {
+          "description": "Where to: x, y, z of each of HandlePoints."
+        },
+        "FixedRegion": {
+          "type": "string",
+          "default": "",
+          "description": "A point or cell region whose points stay."
+        },
+        "FixedPoints": {
+          "description": "Indices of points that stay."
+        },
+        "MaxIterations": {
+          "type": "number",
+          "default": 25.0,
+          "description": "Steps to take at most."
+        },
+        "Tolerance": {
+          "type": "number",
+          "default": 1e-05,
+          "description": "Stop once no point moves by more than this times the diagonal in one step."
+        },
+        "SpokesAndRims": {
+          "type": "boolean",
+          "default": true,
+          "description": "Triangles: the consistent energy; false takes the 2007 paper's."
+        }
+      },
+      "description": "moves the handles and lets the rest follow as rigidly as it can (deform_arap); counters NumHandles, NumFixed, NumFree, NumInverted, MaxDisplacement, Iterations, Converged, Energy",
+      "examples": [
+        {
+          "Op": "DeformArap",
+          "HandleArray": "displacement",
+          "FixedRegion": "clamp"
+        }
+      ]
+    },
+    "DeformCage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Op"
+      ],
+      "properties": {
+        "Op": {
+          "const": "DeformCage"
+        },
+        "Cage": {
+          "type": "string",
+          "default": "",
+          "description": "Mesh file of the closed triangle cage."
+        },
+        "CageDeformed": {
+          "type": "string",
+          "default": "",
+          "description": "Mesh file of the cage, moved."
+        },
+        "Coordinates": {
+          "type": "string",
+          "default": "mean_value",
+          "description": "mean_value, or green inside the cage."
+        }
+      },
+      "description": "carries the mesh along from Cage to CageDeformed (deform_cage); counters NumNodesMoved, NumInverted, NumOutside, MaxDisplacement",
+      "examples": [
+        {
+          "Op": "DeformCage",
+          "Cage": "cage.stl",
+          "CageDeformed": "cage_moved.stl"
+        }
+      ]
+    },
     "RegisterRigid": {
       "type": "object",
       "additionalProperties": false,
@@ -5186,15 +5307,35 @@
           "type": "number",
           "default": 2.0,
           "description": "Max Stretch parameter."
+        },
+        "Method": {
+          "type": "string",
+          "default": "lscm",
+          "description": "lscm, or slim for less stretch and fewer charts."
+        },
+        "SlimIterations": {
+          "type": "number",
+          "default": 20,
+          "description": "slim's steps a chart."
+        },
+        "PackMethod": {
+          "type": "string",
+          "default": "shelf",
+          "description": "shelf, or skyline for a fuller square."
         }
       },
-      "description": "a UV atlas: uv point data, the surface split at its seams (parameterize); counters NumCharts, NumFlipped, Stretch, PackingEfficiency",
+      "description": "a UV atlas: uv point data, the surface split at its seams (parameterize); counters NumCharts, NumFlipped, Stretch, PackingEfficiency, Distortion",
       "examples": [
         {
           "Op": "Parameterize",
           "Padding": 0.02,
           "MaxDepth": 8,
           "MaxStretch": 2.0
+        },
+        {
+          "Op": "Parameterize",
+          "Method": "slim",
+          "PackMethod": "skyline"
         }
       ]
     },

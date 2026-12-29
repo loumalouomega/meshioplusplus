@@ -1997,6 +1997,28 @@ test_that("feature edges, Hausdorff, region edits and periodic pairs", {
   expect_equal(pa$num_flipped, 0)
   expect_gt(pa$num_seam_points, 0)
   expect_error(mio_parameterize(m, max_stretch = 0.5), "max_stretch")
+  ps <- mio_parameterize(m, method = "slim", pack_method = "skyline")
+  on.exit(mio_release(ps$mesh), add = TRUE)
+  expect_equal(ps$num_flipped, 0)
+  expect_gte(ps$distortion, 1 - 1e-9)
+  expect_error(mio_parameterize(m, method = "abf"), "method")
+  # Three corners pushed one along x: the cube follows whole, and a cage does
+  # the same to it again.
+  da <- mio_deform_arap(m, c(1, 2, 4), rbind(c(1, 0, 0), c(2, 0, 0), c(1, 1, 0)),
+                        max_iterations = 200)
+  on.exit(mio_release(da$mesh), add = TRUE)
+  expect_equal(da$num_handles, 3)
+  expect_equal(da$num_nodes_moved, 8)
+  expect_equal(da$max_displacement, 1, tolerance = 1e-6)
+  for (coordinates in c("mean_value", "green")) {
+    dc <- mio_deform_cage(m, m, da$mesh, coordinates = coordinates)
+    expect_equal(dc$num_nodes_moved, 8)
+    expect_equal(dc$num_outside, 0)
+    mio_release(dc$mesh)
+  }
+  expect_error(mio_deform_arap(m), "handle")
+  expect_error(mio_deform_arap(m, 1, matrix(0, 2, 3)), "handle_positions")
+  expect_error(mio_deform_cage(m, m, m, coordinates = "harmonic"), "coordinates")
   expect_error(mio_morph(m, "missing"))
   expect_error(mio_untangle(m))
   expect_error(mio_prepare_metric(m, "missing"))
@@ -2083,6 +2105,15 @@ test_that("feature edges, Hausdorff, region edits and periodic pairs", {
   expect_equal(rs$num_components, 1)
   expect_gt(rs$num_triangles, 0)
   expect_error(mio_reconstruct_surface(cloud, k = 0), "k must be")
+  rp <- mio_reconstruct_surface(cloud, method = "screened_poisson", depth = 6)
+  on.exit(mio_release(rp$mesh), add = TRUE)
+  expect_equal(rp$num_components, 1)
+  expect_gt(rp$num_leaves, 0)
+  rb <- mio_reconstruct_surface(cloud, method = "ball_pivoting", radii = 2 * rs$spacing)
+  on.exit(mio_release(rb$mesh), add = TRUE)
+  expect_gt(rb$num_triangles, 0)
+  expect_equal(rb$largest_radius, 2 * rs$spacing)
+  expect_error(mio_reconstruct_surface(cloud, method = "poisson"), "method")
   expect_error(mio_reconstruct_surface(cloud, estimate_normals = FALSE), "normals")
   # remesh_quads (roadmap 7.7.3): an unknown remesher is refused by name; the
   # installed QuadriFlow makes the reconstructed sphere all quads.

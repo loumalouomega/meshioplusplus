@@ -161,6 +161,8 @@ if TYPE_CHECKING:
     from ._decimate import decimate
     from ._decimate_volume import decimate_volume
     from ._deform import deform_ffd, deform_rbf
+    from ._deform_arap import deform_arap
+    from ._deform_cage import deform_cage
     from ._denoise_surface import denoise_surface
     from ._deviation import deviation, deviation_regions, exaggerate
     from ._diagnose import diagnose
@@ -483,6 +485,8 @@ _LAZY_ATTRS = {
     "extract_skeleton": "_skeleton",
     "shortest_path": "_shortest_path",
     "geodesic_voronoi": "_shortest_path",
+    "deform_arap": "_deform_arap",
+    "deform_cage": "_deform_cage",
     "deform_ffd": "_deform",
     "deform_rbf": "_deform",
     "evaluate_cells": "_high_order",
@@ -1035,6 +1039,8 @@ __all__ = [
     "extract_skeleton",
     "shortest_path",
     "geodesic_voronoi",
+    "deform_arap",
+    "deform_cage",
     "deform_ffd",
     "deform_rbf",
     "evaluate_cells",

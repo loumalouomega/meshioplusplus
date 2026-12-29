@@ -102,6 +102,8 @@ from .. import (
     data_manage,
     decimate,
     decimate_volume,
+    deform_arap,
+    deform_cage,
     delaunay_2d,
     delaunay_3d,
     detect,
@@ -5864,6 +5866,11 @@ def tool_reconstruct_surface(
     max_cells=20_000_000,
     input_format=None,
     output_format=None,
+    method="tangent_plane",
+    depth=8,
+    point_weight=4.0,
+    samples_per_node=1.5,
+    radii=None,
 ):
     """A triangle surface through a file's oriented point cloud."""
     mesh = _load(input_path, input_format)
@@ -5877,6 +5884,11 @@ def tool_reconstruct_surface(
         estimate_normals=bool(estimate_normals),
         normals_k=int(normals_k),
         max_cells=int(max_cells),
+        method=str(method),
+        depth=int(depth),
+        point_weight=float(point_weight),
+        samples_per_node=float(samples_per_node),
+        radii=radii,
         return_report=True,
     )
     return _result(
@@ -5891,6 +5903,11 @@ def tool_reconstruct_surface(
         num_triangles=int(report["num_triangles"]),
         num_components=int(report["num_components"]),
         estimated_normals=bool(report["estimated_normals"]),
+        depth=int(report["depth"]),
+        num_leaves=int(report["num_leaves"]),
+        iso_value=float(report["iso_value"]),
+        radii=[float(r) for r in report["radii"]],
+        num_unused=int(report["num_unused"]),
     )
 
 
@@ -6434,6 +6451,45 @@ def tool_deform_rbf(
     )
 
 
+def tool_deform_arap(
+    input_path,
+    output_path,
+    handle_points=None,
+    handle_positions=None,
+    handle_array="",
+    fixed_region="",
+    fixed_points=None,
+    max_iterations=25,
+    tolerance=1e-5,
+    spokes_and_rims=True,
+    input_format=None,
+    output_format=None,
+):
+    """Move some points and let the rest follow as rigidly as possible."""
+    return _run_op(deform_arap, locals())
+
+
+def tool_deform_cage(
+    input_path,
+    cage_path,
+    cage_deformed_path,
+    output_path,
+    coordinates="mean_value",
+    input_format=None,
+    cage_format=None,
+    output_format=None,
+):
+    """Carry a mesh along from a closed triangle cage to its deformed twin."""
+    out, report = deform_cage(
+        _load(input_path, input_format),
+        _load(cage_path, cage_format),
+        _load(cage_deformed_path, cage_format),
+        coordinates=coordinates,
+        return_report=True,
+    )
+    return _result(_store(out, output_path, output_format), out, **report)
+
+
 def tool_evaluate_cells(
     input_path,
     cells,
@@ -6596,6 +6652,9 @@ def tool_parameterize(
     padding=0.02,
     max_depth=8,
     max_stretch=2.0,
+    method="lscm",
+    slim_iterations=20,
+    pack_method="shelf",
 ):
     """A UV atlas of a triangle surface: writes point_data uv (the surface split
     at its seams), texture coordinates in OBJ, glTF and USD."""
@@ -6605,6 +6664,9 @@ def tool_parameterize(
         padding=padding,
         max_depth=max_depth,
         max_stretch=max_stretch,
+        method=method,
+        slim_iterations=slim_iterations,
+        pack_method=pack_method,
         return_report=True,
     )
     return _result(
@@ -6615,6 +6677,7 @@ def tool_parameterize(
         stretch=float(report["stretch"]),
         packing_efficiency=float(report["packing_efficiency"]),
         num_seam_points=int(report["num_seam_points"]),
+        distortion=float(report["distortion"]),
     )
 
 
@@ -9790,6 +9853,14 @@ TOOL_REGISTRY = OrderedDict(
         (
             "deform_rbf",
             {"fn": tool_deform_rbf, "wraps": ("deform_rbf",), "gated": None},
+        ),
+        (
+            "deform_arap",
+            {"fn": tool_deform_arap, "wraps": ("deform_arap",), "gated": None},
+        ),
+        (
+            "deform_cage",
+            {"fn": tool_deform_cage, "wraps": ("deform_cage",), "gated": None},
         ),
         (
             "evaluate_cells",

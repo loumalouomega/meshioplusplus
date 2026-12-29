@@ -742,6 +742,27 @@ function t_geodesic_etc()
     expect_equal(pa.num_flipped, 0);
     assert(pa.num_seam_points > 0);
     expect_error(@() mio.parameterize(m, 'max_stretch', 0.5), 'max_stretch');
+    ps = mio.parameterize(m, 'method', 'slim', 'pack_method', 'skyline');
+    expect_equal(ps.num_flipped, 0);
+    assert(ps.distortion >= 1 - 1e-9);
+    expect_error(@() mio.parameterize(m, 'method', 'abf'), 'method');
+
+    % Three corners pushed one along x: the cube follows whole, and a cage does
+    % the same to it again.
+    da = mio.deform_arap(m, 'handle_points', [1 2 4], ...
+                         'handle_positions', [1 0 0; 2 0 0; 1 1 0], 'max_iterations', 200);
+    expect_equal(da.num_handles, 3);
+    expect_equal(da.num_nodes_moved, 8);
+    assert(abs(da.max_displacement - 1) < 1e-6);
+    kinds = {'mean_value', 'green'};
+    for i = 1:2
+        dc = mio.deform_cage(m, m, da.mesh, 'coordinates', kinds{i});
+        expect_equal(dc.num_nodes_moved, 8);
+        expect_equal(dc.num_outside, 0);
+    end
+    expect_error(@() mio.deform_arap(m), 'handle');
+    expect_error(@() mio.deform_arap(m, 'handle_points', 1), 'handle_positions');
+    expect_error(@() mio.deform_cage(m, m, m, 'coordinates', 'harmonic'), 'coordinates');
 
     expect_error(@() mio.morph(m, 'missing'));
     expect_error(@() mio.untangle(m));
@@ -863,6 +884,13 @@ function t_reconstruct()
     expect_equal(rs.num_components, 1);
     assert(rs.num_triangles > 0);
     expect_error(@() mio.reconstruct_surface(cloud, 'k', 0), 'k must be');
+    rp = mio.reconstruct_surface(cloud, 'method', 'screened_poisson', 'depth', 6);
+    expect_equal(rp.num_components, 1);
+    assert(rp.num_leaves > 0);
+    rb = mio.reconstruct_surface(cloud, 'method', 'ball_pivoting', 'radii', 2 * rs.spacing);
+    assert(rb.num_triangles > 0);
+    expect_equal(rb.largest_radius, 2 * rs.spacing);
+    expect_error(@() mio.reconstruct_surface(cloud, 'method', 'poisson'), 'method');
     expect_error(@() mio.reconstruct_surface(cloud, 'estimate_normals', false), 'normals');
 end
 

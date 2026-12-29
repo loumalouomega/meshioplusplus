@@ -348,3 +348,18 @@ Each is `mio_mesh* mio_<op>(mesh, const mio_<op>_opts*, mio_<op>_report*)` with 
 | `mio_pillow_hex` | 72, 96 |
 
 `mio_untangle_curved_opts.frozen` is an array of one byte per point (`num_frozen` of them), nonzero to keep it.
+
+## Reconstruction, deformation and UV methods
+
+[As-rigid-as-possible deformation](/deform_arap), [cage deformation](/deform_cage), the screened Poisson and ball-pivoting methods of [surface reconstruction](/reconstruct_surface) and the `slim` and `skyline` options of [UV parameterization](/parameterize); each page has the options and the report.
+
+`mio_deform_arap(mesh, opts, report)` takes borrowed arrays of 0-based `fixed_points` and `handle_points` with three `handle_positions` a point, and the names `fixed_region` and `handle_array`; `mio_deform_cage(mesh, cage, cage_deformed, opts, report)` three meshes. Each has a `mio_<op>_opts_init`, and `reserved` must stay zero.
+
+| Function | Options, report (bytes) | |
+| --- | --- | --- |
+| `mio_deform_arap` | 112, 104 | `spokes_and_rims` 1, `max_iterations` 25, `tolerance` 1e-5 |
+| `mio_deform_cage` | 32, 64 | `coordinates`: 0 mean value, 1 Green |
+| `mio_reconstruct_surface` | 96, 104 | `method`: 0 tangent planes, 1 screened Poisson, 2 ball pivoting; `depth`, `point_weight`, `samples_per_node`; `radii` with `num_radii` |
+| `mio_parameterize` | 64, 64 | `method`: 0 LSCM, 1 SLIM; `slim_iterations`; `pack_method`: 0 shelf, 1 skyline |
+
+The last two take their new fields from the reserved tails, so their sizes are those of earlier releases, and a struct filled by its `_init` keeps the earlier behaviour.

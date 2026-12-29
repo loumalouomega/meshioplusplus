@@ -254,3 +254,12 @@ Options are name and value pairs, and each call returns a struct of `mesh` and t
 - `mio.pillow_hex(mesh)` — insert a sheet of hexahedra under a skin.
 
 A rail is a mesh of lines or a matrix with one row per point, `sections` a cell array of meshes, and `frozen` one entry per point.
+
+## Reconstruction, deformation and UV methods
+
+[As-rigid-as-possible deformation](/deform_arap), [cage deformation](/deform_cage), the screened Poisson and ball-pivoting methods of [surface reconstruction](/reconstruct_surface) and the `slim` and `skyline` options of [UV parameterization](/parameterize); each page has the options and the report.
+
+- `mio.deform_arap(mesh, 'handle_points', ids, 'handle_positions', positions)` — move some points and let the rest follow rigidly; ids are 1-based, `positions` has a row per point.
+- `mio.deform_cage(mesh, cage, cage_deformed)` — carry a mesh along from a cage to its deformed twin; `'coordinates'` is `'mean_value'` or `'green'`.
+- `mio.reconstruct_surface(mesh, 'method', 'screened_poisson')` — a closed surface; `'ball_pivoting'` joins the samples themselves.
+- `mio.parameterize(mesh, 'method', 'slim', 'pack_method', 'skyline')` — less stretch, fewer charts, a fuller square.

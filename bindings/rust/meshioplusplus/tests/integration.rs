@@ -551,3 +551,34 @@ fn curved_swept_and_hex_dominant_meshes() {
     let (_, r, _) = ops::untangle_curved(&column, &options).unwrap();
     assert_eq!((r.num_invalid_after, r.num_moved), (0, 0));
 }
+
+#[test]
+fn deform_arap_and_cage() {
+    // The unit cube's skin, wound outward.
+    let points: Vec<f64> = (0..8)
+        .flat_map(|i| [(i & 1) as f64, (i >> 1 & 1) as f64, (i >> 2) as f64])
+        .collect();
+    let triangles = [
+        0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6,
+        1, 3, 5, 3, 7, 5,
+    ];
+    let mut cube = Mesh::new().unwrap();
+    cube.set_points_f64(&points, 3).unwrap();
+    cube.add_cell_block_i64("triangle", &triangles, 3).unwrap();
+
+    let options = ops::DeformArapOptions {
+        handle_points: &[0, 1, 2],
+        handle_positions: &[1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 1.0, 0.0],
+        max_iterations: 200,
+        ..Default::default()
+    };
+    let (moved, r) = ops::deform_arap(&cube, &options).unwrap();
+    assert_eq!((r.num_handles, r.num_nodes_moved), (3, 8));
+    assert!((r.max_displacement - 1.0).abs() < 1e-6);
+    assert!(ops::deform_arap(&cube, &Default::default()).is_err());
+
+    for coordinates in [ops::CageCoordinates::MeanValue, ops::CageCoordinates::Green] {
+        let (_, r) = ops::deform_cage(&cube, &cube, &moved, coordinates).unwrap();
+        assert_eq!((r.num_nodes_moved, r.num_outside), (8, 0));
+    }
+}

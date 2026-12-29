@@ -17,7 +17,9 @@
 //
 // A triangle surface from an oriented point cloud: Hoppe et al.'s signed
 // distance to the samples' tangent planes, evaluated on a band of lattice
-// cells about the samples and contoured by the marching-tetrahedra cutter.
+// cells about the samples and contoured by the marching-tetrahedra cutter;
+// screened Poisson (detail/screened_poisson.*); or ball pivoting
+// (detail/ball_pivoting.*).
 // See operations/reconstruct_surface.hpp.
 
 // System includes
@@ -26,6 +28,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -34,9 +37,12 @@
 
 // Project includes
 #include "meshioplusplus/operations/reconstruct_surface.hpp"
+#include "../detail/ball_pivoting.hpp"
 #include "../detail/point_knn.hpp"
+#include "../detail/screened_poisson.hpp"
 #include "../detail/math_utils.hpp"
 #include "../detail/bounding_box_utils.hpp"
+#include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/length_unit.hpp"
 #include "meshioplusplus/detail/marching.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
@@ -81,11 +87,22 @@ void rcs_dilate(std::vector<std::int64_t>& rIds, const std::array<std::int64_t, 
     rIds = std::move(out);
 }
 
-/// Union-find root with path halving.
-}  // namespace
+/// The points with a normal, and what every method asks of them.
+struct RcsSamples {
+    detail::PointKnn mKnn;             ///< over the samples' points
+    std::vector<Vec3> mNormals;        ///< unit
+    std::vector<std::int64_t> mPoint;  ///< per sample its point of the input
+    detail::BoundingBox3 mBox;
+    double mSpacing;
+};
 
-ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
-                                             const ReconstructSurfaceOptions& rOptions) {
+/// A surface being made: its points and triangles.
+struct RcsSurface {
+    std::vector<Vec3> mPoints;
+    std::vector<std::array<std::int64_t, 3>> mTriangles;
+};
+
+void rcs_check(const ReconstructSurfaceOptions& rOptions) {
     if (rOptions.mK < 1)
         rcs_fail("k must be at least 1, not " + std::to_string(rOptions.mK));
     if (!std::isfinite(rOptions.mCellSize) || rOptions.mCellSize < 0.0)
@@ -98,12 +115,28 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
         rcs_fail("max_distance must be a non-negative number");
     if (rOptions.mMaxCells < 1)
         rcs_fail("max_cells must be positive");
+    if (rOptions.mMethod != ReconstructMethod::TangentPlane &&
+        (rOptions.mCellSize > 0.0 || rOptions.mResolution > 0))
+        rcs_fail("cell_size and resolution belong to the tangent_plane method");
+    if (rOptions.mMethod == ReconstructMethod::ScreenedPoisson) {
+        if (rOptions.mDepth < 4 || rOptions.mDepth > 20)
+            rcs_fail("depth must be 4 to 20, not " + std::to_string(rOptions.mDepth));
+        if (!std::isfinite(rOptions.mPointWeight) || rOptions.mPointWeight < 0.0)
+            rcs_fail("point_weight must be a non-negative number");
+        if (!std::isfinite(rOptions.mSamplesPerNode) || !(rOptions.mSamplesPerNode > 0.0))
+            rcs_fail("samples_per_node must be a positive number");
+    }
+    for (const double r : rOptions.mRadii)
+        if (!std::isfinite(r) || !(r > 0.0))
+            rcs_fail("the radii must be positive numbers");
+}
 
+RcsSamples rcs_samples(const Mesh& rMesh, const ReconstructSurfaceOptions& rOptions,
+                       ReconstructSurfaceResult& rResult) {
     const std::size_t n = rMesh.NumPoints();
     if (n > 0 && rMesh.PointDim() != 3)
         rcs_fail("the points must have three coordinates");
 
-    ReconstructSurfaceResult result;
     // The normals: the named array, or estimated.
     PointNormalsResult estimated;
     const NDArray* p_normals = nullptr;
@@ -136,7 +169,7 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
         po.mK = rOptions.mNormalsK;
         estimated = estimate_normals(rMesh, po);
         p_normals = &estimated.mMesh.PointData(kNormalsName);
-        result.mEstimatedNormals = true;
+        rResult.mEstimatedNormals = true;
     }
     if (!detail::is_float_dtype(p_normals->Dtype()) || p_normals->Size() != n * 3)
         rcs_fail("'" + rOptions.mNormalsName + "' must be a float (n, 3) array");
@@ -144,6 +177,7 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
     // The samples: points with a finite, non-zero normal.
     std::vector<Vec3> pts;
     std::vector<Vec3> nrm;
+    std::vector<std::int64_t> ids;
     pts.reserve(n);
     nrm.reserve(n);
     {
@@ -160,16 +194,16 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
             if (!std::isfinite(len) || !(len > 0.0))
                 continue;
             pts.push_back(p);
+            ids.push_back(static_cast<std::int64_t>(i));
             nrm.push_back({v[0] / len, v[1] / len, v[2] / len});
         }
     }
     const std::size_t m = pts.size();
-    result.mNumSamples = static_cast<std::int64_t>(m);
+    rResult.mNumSamples = static_cast<std::int64_t>(m);
     if (m < 3)
         rcs_fail("needs at least three samples with a normal, not " + std::to_string(m));
 
     const detail::BoundingBox3 box = detail::BoundingBoxUtils::FromPoints(pts);
-    const Vec3& lo = box.mMin;
     const Vec3 ext = detail::BoundingBoxUtils::Extent(box);
     const double extent = detail::BoundingBoxUtils::MaxExtent(box);
     if (!(extent > 0.0))
@@ -183,7 +217,7 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
         bucket = area > 0.0 ? std::sqrt(4.0 * area / static_cast<double>(m)) : extent;
         bucket = std::max(bucket, extent * 1e-9);
     }
-    const detail::PointKnn knn(pts, bucket);
+    detail::PointKnn knn(pts, bucket);
 
     // The spacing: the median distance from a sample to its fourth-nearest
     // other sample (the farthest found, in a smaller cloud). On a regular
@@ -208,15 +242,28 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
                  nn.end());
         if (nn.empty())
             rcs_fail("the samples all coincide");
-        result.mSpacing = detail::MathUtils::MedianUpper(nn);
+        rResult.mSpacing = detail::MathUtils::MedianUpper(nn);
     }
+    return {std::move(knn), std::move(nrm), std::move(ids), box, rResult.mSpacing};
+}
+
+/// `ReconstructMethod::TangentPlane`.
+RcsSurface rcs_tangent_plane(const RcsSamples& rSamples, const ReconstructSurfaceOptions& rOptions,
+                             ReconstructSurfaceResult& rResult) {
+    const detail::PointKnn& knn = rSamples.mKnn;
+    const std::vector<Vec3>& pts = knn.Points();
+    const std::vector<Vec3>& nrm = rSamples.mNormals;
+    const std::size_t m = pts.size();
+    const Vec3& lo = rSamples.mBox.mMin;
+    const Vec3 ext = detail::BoundingBoxUtils::Extent(rSamples.mBox);
+    const double extent = detail::BoundingBoxUtils::MaxExtent(rSamples.mBox);
     const double h = rOptions.mCellSize > 0.0   ? rOptions.mCellSize
                      : rOptions.mResolution > 0 ? extent / static_cast<double>(rOptions.mResolution)
-                                                : result.mSpacing;
-    const double sigma = std::max(result.mSpacing, h);
+                                                : rResult.mSpacing;
+    const double sigma = std::max(rResult.mSpacing, h);
     const double max_dist = rOptions.mMaxDistance > 0.0 ? rOptions.mMaxDistance : 2.0 * sigma;
-    result.mCellSize = h;
-    result.mMaxDistance = max_dist;
+    rResult.mCellSize = h;
+    rResult.mMaxDistance = max_dist;
 
     // The lattice: the samples' box grown by the band's reach and one cell.
     const auto reach = static_cast<std::int64_t>(std::ceil(sigma / h)) + 1;
@@ -263,7 +310,7 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
     for (int axis = 0; axis < 3; ++axis)
         rcs_dilate(nodes, ndims, axis, 0, 1);
     const std::size_t nn = nodes.size();
-    result.mNumLatticePoints = static_cast<std::int64_t>(nn);
+    rResult.mNumLatticePoints = static_cast<std::int64_t>(nn);
     const auto node_pos = [&](std::int64_t V) {
         const std::int64_t i = V % ndims[0], j = (V / ndims[0]) % ndims[1],
                            k = V / (ndims[0] * ndims[1]);
@@ -309,7 +356,7 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
         value[v] = std::abs(f) >= nudge ? f : (f < 0.0 ? -nudge : nudge);
         defined[v] = 1;
     });
-    result.mNumUndefined =
+    rResult.mNumUndefined =
         static_cast<std::int64_t>(std::count(defined.begin(), defined.end(), char{0}));
 
     // The cells the surface crosses: every corner defined and not all on one
@@ -353,7 +400,6 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
                 used.push_back(id);
             }
     }
-    Mesh out;
     std::vector<Vec3> tri_pts;
     std::vector<std::array<std::int64_t, 3>> tris;
     if (num_active > 0) {
@@ -444,41 +490,176 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
         }
     }
 
-    // Points no triangle uses (a welded-away sliver's) are dropped.
-    std::vector<std::int64_t> keep(tri_pts.size(), -1);
-    std::vector<Vec3> final_pts;
-    for (auto& t : tris)
+    return {std::move(tri_pts), std::move(tris)};
+}
+
+/// Drops the points no triangle uses; the others are numbered as the triangles
+/// meet them.
+void rcs_compact(RcsSurface& rSurface) {
+    std::vector<std::int64_t> keep(rSurface.mPoints.size(), -1);
+    std::vector<Vec3> used;
+    for (auto& t : rSurface.mTriangles)
         for (std::int64_t& id : t) {
             auto& r = keep[static_cast<std::size_t>(id)];
             if (r < 0) {
-                r = static_cast<std::int64_t>(final_pts.size());
-                final_pts.push_back(tri_pts[static_cast<std::size_t>(id)]);
+                r = static_cast<std::int64_t>(used.size());
+                used.push_back(rSurface.mPoints[static_cast<std::size_t>(id)]);
             }
             id = r;
         }
-    NDArray op(DType::Float64, {final_pts.size(), std::size_t{3}});
-    double* pop = op.As<double>();
-    for (std::size_t i = 0; i < final_pts.size(); ++i)
-        std::copy(final_pts[i].begin(), final_pts[i].end(), pop + i * 3);
-    out.AssignPoints(std::move(op));
-    NDArray oc(DType::Int64, {tris.size(), std::size_t{3}});
-    std::int64_t* poc = oc.As<std::int64_t>();
-    for (std::size_t t = 0; t < tris.size(); ++t)
-        std::copy(tris[t].begin(), tris[t].end(), poc + t * 3);
-    out.AddCellBlock("triangle", std::move(oc));
+    rSurface.mPoints = std::move(used);
+}
+
+/// The squared distance from each point to its @p K -th nearest sample.
+std::vector<double> rcs_kth(const detail::PointKnn& rKnn, const std::vector<Vec3>& rPoints,
+                            std::size_t K) {
+    std::vector<double> out(rPoints.size());
+    parallel_for(rPoints.size(), [&](std::size_t i) {
+        std::vector<std::pair<double, std::int64_t>> near(K);
+        const std::size_t got = rKnn.KNearest(rPoints[i], K, near.data());
+        out[i] = near[got - 1].first;
+    });
+    return out;
+}
+
+/// `ReconstructMethod::ScreenedPoisson`.
+RcsSurface rcs_poisson(const RcsSamples& rSamples, const ReconstructSurfaceOptions& rOptions,
+                       ReconstructSurfaceResult& rResult) {
+    constexpr double pi = std::numbers::pi;
+    const detail::PointKnn& knn = rSamples.mKnn;
+    const std::size_t m = knn.Points().size();
+    // The patch a sample stands for: a k-th of the disc its k nearest others
+    // lie in.
+    const auto k = static_cast<std::size_t>(
+        std::min<std::int64_t>(rOptions.mK, static_cast<std::int64_t>(m) - 1));
+    std::vector<double> area = rcs_kth(knn, knn.Points(), k + 1);
+    for (double& a : area)
+        a *= pi / static_cast<double>(k);
+
+    detail::ScreenedPoissonOptions po;
+    po.mDepth = static_cast<std::int32_t>(rOptions.mDepth);
+    po.mPointWeight = rOptions.mPointWeight;
+    po.mSamplesPerNode = rOptions.mSamplesPerNode;
+    po.mMaxLeaves = rOptions.mMaxCells;
+    detail::ScreenedPoissonResult made = detail::screened_poisson(knn, rSamples.mNormals, area, po);
+    rResult.mDepth = made.mDepth;
+    rResult.mNumLeaves = made.mNumLeaves;
+    rResult.mIsoValue = made.mIsoValue;
+    rResult.mCellSize = made.mCellSize;
+    rResult.mMaxDistance = rOptions.mMaxDistance;
+    rResult.mNumLatticePoints = made.mNumCorners;
+    RcsSurface out{std::move(made.mPoints), std::move(made.mTriangles)};
+    if (rOptions.mMaxDistance > 0.0) {
+        const std::vector<double> d2 = rcs_kth(knn, out.mPoints, 1);
+        const double limit = rOptions.mMaxDistance * rOptions.mMaxDistance;
+        const auto far = [&](const std::array<std::int64_t, 3>& rT) {
+            return std::any_of(rT.begin(), rT.end(), [&](std::int64_t V) {
+                return d2[static_cast<std::size_t>(V)] > limit;
+            });
+        };
+        out.mTriangles.erase(std::remove_if(out.mTriangles.begin(), out.mTriangles.end(), far),
+                             out.mTriangles.end());
+    }
+    return out;
+}
+
+/// `ReconstructMethod::BallPivoting`: the triangles, between points of the
+/// input.
+std::vector<std::array<std::int64_t, 3>> rcs_balls(const RcsSamples& rSamples,
+                                                   const ReconstructSurfaceOptions& rOptions,
+                                                   ReconstructSurfaceResult& rResult) {
+    std::vector<double> radii = rOptions.mRadii;
+    if (radii.empty())
+        radii = {1.5 * rSamples.mSpacing, 3.0 * rSamples.mSpacing, 6.0 * rSamples.mSpacing};
+    std::sort(radii.begin(), radii.end());
+    radii.erase(std::unique(radii.begin(), radii.end()), radii.end());
+    std::vector<std::array<std::int64_t, 3>> out =
+        detail::ball_pivoting(rSamples.mKnn, rSamples.mNormals, radii);
+    for (auto& t : out)
+        for (std::int64_t& v : t)
+            v = rSamples.mPoint[static_cast<std::size_t>(v)];
+    rResult.mRadii = std::move(radii);
+    return out;
+}
+
+/// Counts the edge-connected pieces, the triangles and the points unused.
+void rcs_count(const std::vector<std::array<std::int64_t, 3>>& rTriangles, std::size_t NumPoints,
+               ReconstructSurfaceResult& rResult) {
+    detail::UnionFind<std::int64_t> sets(NumPoints);
+    std::vector<char> used(NumPoints, 0);
+    for (const auto& t : rTriangles)
+        for (std::size_t e = 0; e < 3; ++e) {
+            used[static_cast<std::size_t>(t[e])] = 1;
+            sets.Unite(t[0], t[e]);
+        }
+    for (std::size_t i = 0; i < NumPoints; ++i) {
+        if (used[i] == 0)
+            ++rResult.mNumUnused;
+        else if (sets.Find(static_cast<std::int64_t>(i)) == static_cast<std::int64_t>(i))
+            ++rResult.mNumComponents;
+    }
+    rResult.mNumTriangles = static_cast<std::int64_t>(rTriangles.size());
+}
+
+}  // namespace
+
+ReconstructMethod reconstruct_method_from_name(const std::string& rName) {
+    if (rName == "tangent_plane")
+        return ReconstructMethod::TangentPlane;
+    if (rName == "screened_poisson")
+        return ReconstructMethod::ScreenedPoisson;
+    if (rName == "ball_pivoting")
+        return ReconstructMethod::BallPivoting;
+    rcs_fail("unknown method '" + rName +
+             "' (expected tangent_plane, screened_poisson or ball_pivoting)");
+}
+
+ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
+                                             const ReconstructSurfaceOptions& rOptions) {
+    rcs_check(rOptions);
+    ReconstructSurfaceResult result;
+    const RcsSamples samples = rcs_samples(rMesh, rOptions, result);
+    RcsSurface surface;
+    if (rOptions.mMethod == ReconstructMethod::BallPivoting)
+        surface.mTriangles = rcs_balls(samples, rOptions, result);
+    else
+        surface = rOptions.mMethod == ReconstructMethod::ScreenedPoisson
+                      ? rcs_poisson(samples, rOptions, result)
+                      : rcs_tangent_plane(samples, rOptions, result);
+
+    Mesh out;
+    if (rOptions.mMethod == ReconstructMethod::BallPivoting) {
+        out.AssignPoints(detail::data_owned_copy(rMesh.Points()));
+        for (const std::string& name : rMesh.PointDataNames())
+            out.AddPointData(name, detail::data_owned_copy(rMesh.PointData(name)));
+    } else {
+        // Points no triangle uses (a welded-away sliver's) are dropped.
+        rcs_compact(surface);
+        NDArray points(DType::Float64, {surface.mPoints.size(), std::size_t{3}});
+        double* p = points.As<double>();
+        for (std::size_t i = 0; i < surface.mPoints.size(); ++i)
+            std::copy(surface.mPoints[i].begin(), surface.mPoints[i].end(), p + i * 3);
+        out.AssignPoints(std::move(points));
+    }
+    if (rOptions.mMethod == ReconstructMethod::ScreenedPoisson) {
+        const auto k = static_cast<std::size_t>(std::min(rOptions.mK, result.mNumSamples));
+        const std::vector<double> d2 = rcs_kth(samples.mKnn, surface.mPoints, k);
+        NDArray density(DType::Float64, {d2.size()});
+        double* p = density.As<double>();
+        constexpr double pi = std::numbers::pi;
+        for (std::size_t i = 0; i < d2.size(); ++i)
+            p[i] = static_cast<double>(k) / (pi * std::max(d2[i], 1e-300));
+        out.AddPointData("reconstruct:density", std::move(density));
+    }
+    NDArray conn(DType::Int64, {surface.mTriangles.size(), std::size_t{3}});
+    std::int64_t* c = conn.As<std::int64_t>();
+    for (std::size_t t = 0; t < surface.mTriangles.size(); ++t)
+        std::copy(surface.mTriangles[t].begin(), surface.mTriangles[t].end(), c + t * 3);
+    out.AddCellBlock("triangle", std::move(conn));
     const double unit = detail::mesh_length_unit(rMesh);
     if (unit > 0.0)
         detail::set_mesh_length_unit(out, unit);
-
-    // Edge-connected pieces.
-    detail::UnionFind<std::int64_t> sets(final_pts.size());
-    for (const auto& t : tris)
-        for (std::size_t e = 1; e < 3; ++e)
-            sets.Unite(t[0], t[e]);
-    for (std::size_t i = 0; i < final_pts.size(); ++i)
-        if (sets.Find(static_cast<std::int64_t>(i)) == static_cast<std::int64_t>(i))
-            ++result.mNumComponents;
-    result.mNumTriangles = static_cast<std::int64_t>(tris.size());
+    rcs_count(surface.mTriangles, out.NumPoints(), result);
     result.mMesh = std::move(out);
     return result;
 }

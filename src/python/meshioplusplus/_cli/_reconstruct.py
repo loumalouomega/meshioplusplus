@@ -2,7 +2,8 @@
 (``doc/reconstruct_surface.md``)."""
 
 from .._helpers import read, write
-from .._reconstruct_surface import reconstruct_surface
+from .._reconstruct_surface import METHODS, reconstruct_surface
+from ._common import split_csv
 from ._hull import _io_args
 from ._json import emit_json
 
@@ -36,7 +37,42 @@ def add_args(parser):
         "--normals-k", type=int, default=16, help="neighbours per estimated normal"
     )
     parser.add_argument(
-        "--max-cells", type=int, default=20_000_000, help="the band's cell budget"
+        "--max-cells",
+        type=int,
+        default=20_000_000,
+        help="the most cells of the band, or leaves of the octree",
+    )
+    parser.add_argument(
+        "--method",
+        choices=METHODS,
+        default="tangent_plane",
+        help="tangent_plane (default), screened_poisson (closed) or ball_pivoting "
+        "(keeps the samples)",
+    )
+    parser.add_argument(
+        "--depth",
+        type=int,
+        default=8,
+        help="screened_poisson: the octree's finest level, 4 to 20 (default 8)",
+    )
+    parser.add_argument(
+        "--point-weight",
+        type=float,
+        default=4.0,
+        help="screened_poisson: the samples' own weight (default 4, 0: unscreened)",
+    )
+    parser.add_argument(
+        "--samples-per-node",
+        type=float,
+        default=1.5,
+        help="screened_poisson: samples a leaf holds before it splits (default 1.5)",
+    )
+    parser.add_argument(
+        "--radii",
+        type=str,
+        default="",
+        metavar="R[,R...]",
+        help="ball_pivoting: the balls' radii (default 1.5, 3 and 6 spacings)",
     )
 
 
@@ -52,6 +88,11 @@ def reconstruct_cmd(args):
         estimate_normals=not args.no_estimate,
         normals_k=args.normals_k,
         max_cells=args.max_cells,
+        method=args.method,
+        depth=args.depth,
+        point_weight=args.point_weight,
+        samples_per_node=args.samples_per_node,
+        radii=[float(r) for r in split_csv(args.radii)],
         return_report=True,
     )
     write(args.outfile, out, file_format=args.output_format)
@@ -64,4 +105,6 @@ def reconstruct_cmd(args):
     )
     if report["estimated_normals"]:
         text += " (normals estimated)"
+    if report["num_unused"]:
+        text += f", {report['num_unused']} of them unused"
     print(text)

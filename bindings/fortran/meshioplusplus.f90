@@ -3082,10 +3082,14 @@ module meshioplusplus
         integer(c_int64_t) :: resolution = 0
         real(c_double) :: max_distance = 0.0_c_double
         integer(c_int32_t) :: estimate_normals = 1
-        integer(c_int32_t) :: reserved_pad = 0
+        integer(c_int32_t) :: method = 0
         integer(c_int64_t) :: normals_k = 16
         integer(c_int64_t) :: max_cells = 20000000_c_int64_t
-        integer(c_int64_t) :: reserved(4) = 0
+        integer(c_int32_t) :: depth = 8
+        integer(c_int32_t) :: num_radii = 0
+        real(c_double) :: point_weight = 4.0_c_double
+        real(c_double) :: samples_per_node = 1.5_c_double
+        type(c_ptr) :: radii = c_null_ptr
     end type
 
     !> Interop mirror of C `mio_reconstruct_surface_report`. Field order/types are ABI.
@@ -3099,8 +3103,11 @@ module meshioplusplus
         integer(c_int64_t) :: num_triangles = 0
         integer(c_int64_t) :: num_components = 0
         integer(c_int32_t) :: estimated_normals = 0
-        integer(c_int32_t) :: reserved_pad = 0
-        integer(c_int64_t) :: reserved(4) = 0
+        integer(c_int32_t) :: depth = 0
+        integer(c_int64_t) :: num_leaves = 0
+        integer(c_int64_t) :: num_unused = 0
+        real(c_double) :: iso_value = 0.0_c_double
+        real(c_double) :: largest_radius = 0.0_c_double
     end type
 
     !> Interop mirror of C `mio_hull_report`. Field order/types are ABI.
@@ -3160,7 +3167,10 @@ module meshioplusplus
         real(c_double) :: padding = 0.02_c_double
         integer(c_int64_t) :: max_depth = 8
         real(c_double) :: max_stretch = 2.0_c_double
-        integer(c_int64_t) :: reserved(5) = 0
+        integer(c_int32_t) :: method = 0
+        integer(c_int32_t) :: pack_method = 0
+        integer(c_int64_t) :: slim_iterations = 20
+        integer(c_int64_t) :: reserved(3) = 0
     end type
 
     !> Interop mirror of C `mio_parameterize_report`. Field order/types are ABI.
@@ -3170,7 +3180,55 @@ module meshioplusplus
         integer(c_int64_t) :: num_seam_points = 0
         real(c_double) :: stretch = 0.0_c_double
         real(c_double) :: packing_efficiency = 0.0_c_double
+        real(c_double) :: distortion = 0.0_c_double
+        integer(c_int64_t) :: reserved(2) = 0
+    end type
+
+    !> Interop mirror of C `mio_deform_arap_opts`. Field order/types are ABI.
+    type, bind(c) :: mio_deform_arap_opts_t
+        type(c_ptr) :: fixed_region = c_null_ptr
+        type(c_ptr) :: fixed_points = c_null_ptr
+        integer(c_int64_t) :: num_fixed = 0
+        type(c_ptr) :: handle_points = c_null_ptr
+        type(c_ptr) :: handle_positions = c_null_ptr
+        integer(c_int64_t) :: num_handles = 0
+        type(c_ptr) :: handle_array = c_null_ptr
+        integer(c_int64_t) :: max_iterations = 25
+        real(c_double) :: tolerance = 1.0e-5_c_double
+        integer(c_int32_t) :: spokes_and_rims = 1
+        integer(c_int32_t) :: reserved_pad = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type
+
+    !> Interop mirror of C `mio_deform_arap_report`. Field order/types are ABI.
+    type, bind(c) :: mio_deform_arap_report_t
+        integer(c_int64_t) :: num_nodes_moved = 0
+        real(c_double) :: max_displacement = 0.0_c_double
+        integer(c_int64_t) :: num_inverted = 0
+        integer(c_int64_t) :: num_handles = 0
+        integer(c_int64_t) :: num_fixed = 0
+        integer(c_int64_t) :: num_free = 0
+        integer(c_int64_t) :: iterations = 0
+        integer(c_int32_t) :: converged = 0
+        integer(c_int32_t) :: reserved_pad = 0
+        real(c_double) :: energy = 0.0_c_double
+        integer(c_int64_t) :: reserved(4) = 0
+    end type
+
+    !> Interop mirror of C `mio_deform_cage_opts`. Field order/types are ABI.
+    type, bind(c) :: mio_deform_cage_opts_t
+        integer(c_int32_t) :: coordinates = 0
+        integer(c_int32_t) :: reserved_pad = 0
         integer(c_int64_t) :: reserved(3) = 0
+    end type
+
+    !> Interop mirror of C `mio_deform_cage_report`. Field order/types are ABI.
+    type, bind(c) :: mio_deform_cage_report_t
+        integer(c_int64_t) :: num_nodes_moved = 0
+        real(c_double) :: max_displacement = 0.0_c_double
+        integer(c_int64_t) :: num_inverted = 0
+        integer(c_int64_t) :: num_outside = 0
+        integer(c_int64_t) :: reserved(4) = 0
     end type
 
     !> Interop mirror of C `mio_sobolev_opts`. Field order/types are ABI.
@@ -4028,6 +4086,8 @@ module meshioplusplus
         procedure :: sobolev_deform => mesh_sobolev_deform
         procedure :: geodesic_distance => mesh_geodesic_distance
         procedure :: parameterize => mesh_parameterize
+        procedure :: deform_arap => mesh_deform_arap
+        procedure :: deform_cage => mesh_deform_cage
         procedure :: convert_coordinates => mesh_convert_coordinates
         procedure :: estimate_normals => mesh_estimate_normals
         procedure :: reconstruct_surface => mesh_reconstruct_surface
@@ -6634,6 +6694,23 @@ module meshioplusplus
             type(c_ptr), value :: h
             type(mio_parameterize_opts_t), intent(in) :: opts
             type(mio_parameterize_report_t), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_deform_arap(h, opts, report) bind(c, name="mio_deform_arap") result(r)
+            import :: c_ptr, mio_deform_arap_opts_t, mio_deform_arap_report_t
+            type(c_ptr), value :: h
+            type(mio_deform_arap_opts_t), intent(in) :: opts
+            type(mio_deform_arap_report_t), intent(out) :: report
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_deform_cage(h, cage, cage_deformed, opts, report) &
+                bind(c, name="mio_deform_cage") result(r)
+            import :: c_ptr, mio_deform_cage_opts_t, mio_deform_cage_report_t
+            type(c_ptr), value :: h, cage, cage_deformed
+            type(mio_deform_cage_opts_t), intent(in) :: opts
+            type(mio_deform_cage_report_t), intent(out) :: report
             type(c_ptr) :: r
         end function
 
@@ -16772,10 +16849,14 @@ contains
     !> cells. `normals` names the point data (default "normals"; estimated when
     !> absent unless `estimate_normals` is false); `cell_size` 0 and
     !> `resolution` 0 take the sample spacing, `max_distance` 0 the automatic
-    !> trim. See doc/reconstruct_surface.md.
+    !> trim. `method` "screened_poisson" closes the surface (Kazhdan and Hoppe
+    !> 2013) on an octree down to level `depth`; "ball_pivoting" joins the samples
+    !> themselves (Bernardini et al. 1999) by balls of the `radii`, `num_unused`
+    !> counting those no triangle uses. See doc/reconstruct_surface.md.
     function mesh_reconstruct_surface(self, normals, k, cell_size, resolution, max_distance, &
                                       estimate_normals, num_triangles, num_components, &
-                                      spacing, stat, errmsg) result(out)
+                                      spacing, stat, errmsg, method, depth, point_weight, &
+                                      samples_per_node, radii, num_unused) result(out)
         class(mio_mesh), intent(in) :: self
         character(*), intent(in), optional :: normals
         integer, intent(in), optional :: k, resolution
@@ -16785,9 +16866,14 @@ contains
         real(real64), intent(out), optional :: spacing
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
+        character(*), intent(in), optional :: method
+        integer, intent(in), optional :: depth
+        real(real64), intent(in), optional :: point_weight, samples_per_node, radii(:)
+        integer(int64), intent(out), optional :: num_unused
         type(mio_mesh) :: out
         type(mio_reconstruct_surface_opts_t) :: opts
         type(mio_reconstruct_surface_report_t) :: rep
+        real(c_double), allocatable, target :: c_radii(:)
         character(kind=c_char), allocatable, target :: s_normals(:, :)
         type(c_ptr), allocatable, target :: p_normals(:)
         type(c_ptr) :: unused
@@ -16810,6 +16896,28 @@ contains
         if (present(estimate_normals)) then
             if (.not. estimate_normals) opts%estimate_normals = 0
         end if
+        if (present(method)) then
+            select case (trim(method))
+            case ('tangent_plane')
+                opts%method = 0
+            case ('screened_poisson')
+                opts%method = 1
+            case ('ball_pivoting')
+                opts%method = 2
+            case default
+                call handle_failure('reconstruct_surface', 'method must be tangent_plane, '// &
+                                    'screened_poisson or ball_pivoting', stat, errmsg)
+                return
+            end select
+        end if
+        if (present(depth)) opts%depth = int(depth, c_int32_t)
+        if (present(point_weight)) opts%point_weight = real(point_weight, c_double)
+        if (present(samples_per_node)) opts%samples_per_node = real(samples_per_node, c_double)
+        if (present(radii)) then
+            c_radii = real(radii, c_double)
+            if (size(c_radii) > 0) opts%radii = c_loc(c_radii)
+            opts%num_radii = int(size(c_radii), c_int32_t)
+        end if
         out%handle = c_mio_reconstruct_surface(self%handle, opts, rep)
         if (.not. c_associated(out%handle)) then
             call handle_failure('reconstruct_surface', mio_error_message(), stat, errmsg)
@@ -16818,6 +16926,7 @@ contains
         if (present(num_triangles)) num_triangles = int(rep%num_triangles, int64)
         if (present(num_components)) num_components = int(rep%num_components, int64)
         if (present(spacing)) spacing = real(rep%spacing, real64)
+        if (present(num_unused)) num_unused = int(rep%num_unused, int64)
         call clear_status(stat, errmsg)
     end function
 
@@ -17035,9 +17144,12 @@ contains
     !> A UV atlas of a triangle surface: a new mesh with point data "uv" (two
     !> texture coordinates per point in the unit square), split at the seams
     !> ("parameterize:parent_point" names each point's input point, 0-based),
-    !> and cell data "parameterize:chart". See doc/parameterize.md.
+    !> and cell data "parameterize:chart". `method` "slim" stretches less than
+    !> "lscm" and never flips a triangle; `pack_method` "skyline" fills the square
+    !> better than "shelf". See doc/parameterize.md.
     function mesh_parameterize(self, padding, max_depth, max_stretch, num_charts, num_flipped, &
-                               stretch, packing_efficiency, stat, errmsg) result(out)
+                               stretch, packing_efficiency, stat, errmsg, method, &
+                               slim_iterations, pack_method, distortion) result(out)
         class(mio_mesh), intent(in) :: self
         real(real64), intent(in), optional :: padding, max_stretch
         integer(int64), intent(in), optional :: max_depth
@@ -17045,6 +17157,9 @@ contains
         real(real64), intent(out), optional :: stretch, packing_efficiency
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
+        character(*), intent(in), optional :: method, pack_method
+        integer(int64), intent(in), optional :: slim_iterations
+        real(real64), intent(out), optional :: distortion
         type(mio_mesh) :: out
         type(c_ptr) :: res
         type(mio_parameterize_opts_t) :: opts
@@ -17054,6 +17169,22 @@ contains
         if (present(padding)) opts%padding = real(padding, c_double)
         if (present(max_depth)) opts%max_depth = int(max_depth, c_int64_t)
         if (present(max_stretch)) opts%max_stretch = real(max_stretch, c_double)
+        if (present(method)) then
+            if (trim(method) /= 'lscm' .and. trim(method) /= 'slim') then
+                call handle_failure('parameterize', 'method must be lscm or slim', stat, errmsg)
+                return
+            end if
+            opts%method = merge(1_c_int32_t, 0_c_int32_t, trim(method) == 'slim')
+        end if
+        if (present(slim_iterations)) opts%slim_iterations = int(slim_iterations, c_int64_t)
+        if (present(pack_method)) then
+            if (trim(pack_method) /= 'shelf' .and. trim(pack_method) /= 'skyline') then
+                call handle_failure('parameterize', 'pack_method must be shelf or skyline', stat, &
+                                    errmsg)
+                return
+            end if
+            opts%pack_method = merge(1_c_int32_t, 0_c_int32_t, trim(pack_method) == 'skyline')
+        end if
 
         res = c_mio_parameterize(self%handle, opts, report)
         if (.not. c_associated(res)) then
@@ -17065,6 +17196,128 @@ contains
         if (present(num_flipped)) num_flipped = int(report%num_flipped, int64)
         if (present(stretch)) stretch = real(report%stretch, real64)
         if (present(packing_efficiency)) packing_efficiency = real(report%packing_efficiency, real64)
+        if (present(distortion)) distortion = real(report%distortion, real64)
+        call clear_status(stat, errmsg)
+    end function
+
+    !> As-rigid-as-possible deformation: the handles go where asked, the fixed
+    !> points stay, and the rest follows by turning rather than by shearing.
+    !> `handle_points` are 1-based, `handle_positions` is `(3, m)`; `handle_array`
+    !> names point data of displacements instead, a point whose row holds a NaN
+    !> free. `fixed_region` names a region whose points stay, `fixed_points` more
+    !> of them. See doc/deform_arap.md.
+    function mesh_deform_arap(self, handle_points, handle_positions, handle_array, fixed_region, &
+                              fixed_points, max_iterations, tolerance, spokes_and_rims, &
+                              num_handles, num_free, num_inverted, iterations, converged, &
+                              max_displacement, energy, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        integer(int64), intent(in), optional :: handle_points(:), fixed_points(:)
+        real(real64), intent(in), optional :: handle_positions(:, :), tolerance
+        character(*), intent(in), optional :: handle_array, fixed_region
+        integer(int64), intent(in), optional :: max_iterations
+        logical, intent(in), optional :: spokes_and_rims
+        integer(int64), intent(out), optional :: num_handles, num_free, num_inverted, iterations
+        logical, intent(out), optional :: converged
+        real(real64), intent(out), optional :: max_displacement, energy
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_deform_arap_opts_t) :: opts
+        type(mio_deform_arap_report_t) :: rep
+        integer(c_int64_t), allocatable, target :: c_handles(:), c_fixed(:)
+        real(c_double), allocatable, target :: c_to(:)
+        character(kind=c_char), allocatable, target :: s_array(:, :), s_region(:, :)
+        type(c_ptr), allocatable, target :: p_array(:), p_region(:)
+        type(c_ptr) :: unused
+        integer(c_int64_t) :: count
+
+        if (present(handle_points) .neqv. present(handle_positions)) then
+            call handle_failure('deform_arap', 'handle_points and handle_positions go together', &
+                                stat, errmsg)
+            return
+        end if
+        if (present(handle_points)) then
+            if (size(handle_positions, 1) /= 3 .or. &
+                size(handle_positions, 2) /= size(handle_points)) then
+                call handle_failure('deform_arap', 'handle_positions must be (3, m), a column '// &
+                                    'per handle point', stat, errmsg)
+                return
+            end if
+            c_handles = int(handle_points - 1_int64, c_int64_t)
+            c_to = real(reshape(handle_positions, [size(handle_positions)]), c_double)
+            if (size(c_handles) > 0) then
+                opts%handle_points = c_loc(c_handles)
+                opts%handle_positions = c_loc(c_to)
+                opts%num_handles = int(size(c_handles), c_int64_t)
+            end if
+        end if
+        if (present(fixed_points)) then
+            c_fixed = int(fixed_points - 1_int64, c_int64_t)
+            if (size(c_fixed) > 0) opts%fixed_points = c_loc(c_fixed)
+            opts%num_fixed = int(size(c_fixed), c_int64_t)
+        end if
+        if (present(handle_array)) then
+            call c_str_array([handle_array], s_array, p_array, unused, count)
+            opts%handle_array = p_array(1)
+        end if
+        if (present(fixed_region)) then
+            call c_str_array([fixed_region], s_region, p_region, unused, count)
+            opts%fixed_region = p_region(1)
+        end if
+        if (present(max_iterations)) opts%max_iterations = int(max_iterations, c_int64_t)
+        if (present(tolerance)) opts%tolerance = real(tolerance, c_double)
+        if (present(spokes_and_rims)) then
+            if (.not. spokes_and_rims) opts%spokes_and_rims = 0
+        end if
+        out%handle = c_mio_deform_arap(self%handle, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('deform_arap', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(num_handles)) num_handles = int(rep%num_handles, int64)
+        if (present(num_free)) num_free = int(rep%num_free, int64)
+        if (present(num_inverted)) num_inverted = int(rep%num_inverted, int64)
+        if (present(iterations)) iterations = int(rep%iterations, int64)
+        if (present(converged)) converged = rep%converged /= 0
+        if (present(max_displacement)) max_displacement = real(rep%max_displacement, real64)
+        if (present(energy)) energy = real(rep%energy, real64)
+        call clear_status(stat, errmsg)
+    end function
+
+    !> This mesh carried along from a closed triangle `cage` to its deformed twin:
+    !> `coordinates` is "mean_value" (default: everywhere, exact for an affine
+    !> map) or "green" (inside the cage, turning shapes instead of shearing them).
+    !> See doc/deform_cage.md.
+    function mesh_deform_cage(self, cage, cage_deformed, coordinates, num_nodes_moved, &
+                              max_displacement, num_inverted, num_outside, stat, errmsg) result(out)
+        class(mio_mesh), intent(in) :: self
+        class(mio_mesh), intent(in) :: cage, cage_deformed
+        character(*), intent(in), optional :: coordinates
+        integer(int64), intent(out), optional :: num_nodes_moved, num_inverted, num_outside
+        real(real64), intent(out), optional :: max_displacement
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_deform_cage_opts_t) :: opts
+        type(mio_deform_cage_report_t) :: rep
+
+        if (present(coordinates)) then
+            if (trim(coordinates) /= 'mean_value' .and. trim(coordinates) /= 'green') then
+                call handle_failure('deform_cage', 'coordinates must be mean_value or green', &
+                                    stat, errmsg)
+                return
+            end if
+            opts%coordinates = merge(1_c_int32_t, 0_c_int32_t, trim(coordinates) == 'green')
+        end if
+        out%handle = c_mio_deform_cage(self%handle, cage%handle, cage_deformed%handle, opts, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('deform_cage', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(num_nodes_moved)) num_nodes_moved = int(rep%num_nodes_moved, int64)
+        if (present(max_displacement)) max_displacement = real(rep%max_displacement, real64)
+        if (present(num_inverted)) num_inverted = int(rep%num_inverted, int64)
+        if (present(num_outside)) num_outside = int(rep%num_outside, int64)
         call clear_status(stat, errmsg)
     end function
 

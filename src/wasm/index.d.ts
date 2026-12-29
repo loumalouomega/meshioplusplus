@@ -6424,6 +6424,61 @@ export interface MeshioPlusPlusModule {
     },
   ): { mesh: Mesh; numInverted: number; maxDisplacement: number };
 
+  /**
+   * As-rigid-as-possible deformation: the handles (`handlePoints` with the
+   * `x, y, z` of each in `handlePositions`, or the finite rows of the
+   * displacement point data `handleArray`) go where asked, the fixed points
+   * stay, and the rest follows by turning rather than by shearing. See
+   * doc/deform_arap.md.
+   * @throws {Error} without a handle, or on an index, region or array the mesh
+   *   does not have.
+   */
+  deformArap(
+    mesh: Mesh,
+    options: {
+      handlePoints?: number[];
+      handlePositions?: number[];
+      handleArray?: string;
+      fixedRegion?: string;
+      fixedPoints?: number[];
+      maxIterations?: number;
+      tolerance?: number;
+      spokesAndRims?: boolean;
+    },
+  ): {
+    mesh: Mesh;
+    numNodesMoved: number;
+    maxDisplacement: number;
+    numInverted: number;
+    numHandles: number;
+    numFixed: number;
+    numFree: number;
+    iterations: number;
+    converged: boolean;
+    energy: number;
+  };
+
+  /**
+   * Carry a mesh along from a closed triangle cage to its deformed twin, by mean
+   * value coordinates (everywhere, exact for an affine map) or Green coordinates
+   * (inside the cage, turning shapes instead of shearing them). See
+   * doc/deform_cage.md.
+   * @throws {Error} on an open or badly wound cage, a twin with other points or
+   *   triangles, or, with `green`, a point outside the cage.
+   */
+  deformCage(
+    mesh: Mesh,
+    cage: Mesh,
+    cageDeformed: Mesh,
+    options?: { coordinates?: 'mean_value' | 'green' },
+  ): {
+    mesh: Mesh;
+    numNodesMoved: number;
+    maxDisplacement: number;
+    numInverted: number;
+    numOutside: number;
+  };
+
   changeBasis(
     mesh: Mesh,
     options?: { target?: string; transformFields?: boolean },
@@ -6665,8 +6720,10 @@ export interface MeshioPlusPlusModule {
    * nearest sample's plane lies farther than `maxDistance` from it is
    * undefined, which keeps an open scan open. The normals are the `normals`
    * point data, estimated when absent unless `estimateNormals` is false. A
-   * `cellSize` and `maxDistance` of 0 are automatic. See
-   * doc/reconstruct_surface.md.
+   * `cellSize` and `maxDistance` of 0 are automatic. `method:
+   * 'screened_poisson'` closes the surface (Kazhdan and Hoppe 2013), on an octree
+   * down to level `depth`; `'ball_pivoting'` joins the samples themselves, by
+   * balls of the `radii`. See doc/reconstruct_surface.md.
    * @throws {Error} on fewer than three samples, missing normals with
    *   `estimateNormals: false`, `k` below 1, or a band over `maxCells`.
    */
@@ -6681,6 +6738,11 @@ export interface MeshioPlusPlusModule {
       estimateNormals?: boolean;
       normalsK?: number;
       maxCells?: number;
+      method?: 'tangent_plane' | 'screened_poisson' | 'ball_pivoting';
+      depth?: number;
+      pointWeight?: number;
+      samplesPerNode?: number;
+      radii?: number[];
     },
   ): {
     mesh: Mesh;
@@ -6693,6 +6755,11 @@ export interface MeshioPlusPlusModule {
     numTriangles: number;
     numComponents: number;
     estimatedNormals: boolean;
+    depth: number;
+    numLeaves: number;
+    isoValue: number;
+    radii: Float64Array;
+    numUnused: number;
   };
 
   /**
@@ -6831,14 +6898,22 @@ export interface MeshioPlusPlusModule {
    * texture coordinates per point in the unit square), split at the seams
    * (`parameterize:parent_point` names each point's input point) with the
    * cell data `parameterize:chart`. A chart that folds, or whose L2 stretch
-   * exceeds `maxStretch`, is halved up to `maxDepth` times. See
-   * doc/parameterize.md.
+   * exceeds `maxStretch`, is halved up to `maxDepth` times. `method: 'slim'`
+   * stretches less and never flips, `packMethod: 'skyline'` fills the square
+   * better. See doc/parameterize.md.
    * @throws {Error} on a cell type that is not a linear triangle of a surface
    *   (naming the operation that makes one), or a bad option.
    */
   parameterize(
     mesh: Mesh,
-    options?: { padding?: number; maxDepth?: number; maxStretch?: number },
+    options?: {
+      padding?: number;
+      maxDepth?: number;
+      maxStretch?: number;
+      method?: 'lscm' | 'slim';
+      slimIterations?: number;
+      packMethod?: 'shelf' | 'skyline';
+    },
   ): {
     mesh: Mesh;
     numCharts: number;
@@ -6846,6 +6921,7 @@ export interface MeshioPlusPlusModule {
     stretch: number;
     packingEfficiency: number;
     numSeamPoints: number;
+    distortion: number;
   };
 
   /**

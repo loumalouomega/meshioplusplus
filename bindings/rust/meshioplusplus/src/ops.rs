@@ -868,6 +868,114 @@ pub fn clean_quads(
     Ok((out, report, text.lines().map(String::from).collect()))
 }
 
+/// Options of [`deform_arap`].
+#[derive(Clone, Debug)]
+pub struct DeformArapOptions<'a> {
+    /// The points to move, 0-based, and where to: `x, y, z` of each.
+    pub handle_points: &'a [i64],
+    /// See `handle_points`.
+    pub handle_positions: &'a [f64],
+    /// Point data of displacements: every point whose row is finite is moved by it, a row
+    /// with a NaN leaves its point free. Empty for none.
+    pub handle_array: &'a str,
+    /// A point or cell region whose points stay; empty for none.
+    pub fixed_region: &'a str,
+    /// Points that stay, 0-based.
+    pub fixed_points: &'a [i64],
+    /// Steps to take at most.
+    pub max_iterations: i64,
+    /// Stop once no point moves by more than this times the diagonal in one step.
+    pub tolerance: f64,
+    /// Triangles: the consistent energy; `false` takes the 2007 paper's.
+    pub spokes_and_rims: bool,
+}
+
+impl Default for DeformArapOptions<'_> {
+    fn default() -> Self {
+        Self {
+            handle_points: &[],
+            handle_positions: &[],
+            handle_array: "",
+            fixed_region: "",
+            fixed_points: &[],
+            max_iterations: 25,
+            tolerance: 1e-5,
+            spokes_and_rims: true,
+        }
+    }
+}
+
+/// As-rigid-as-possible deformation: the handles go where asked, the fixed points stay, and
+/// the rest follows by turning rather than by shearing. `mio_deform_arap`; see
+/// `doc/deform_arap.md`.
+///
+/// # Panics
+/// When `handle_positions` does not hold three numbers per handle point.
+pub fn deform_arap(
+    mesh: &Mesh,
+    options: &DeformArapOptions,
+) -> Result<(Mesh, sys::mio_deform_arap_report)> {
+    assert_eq!(
+        options.handle_positions.len(),
+        3 * options.handle_points.len()
+    );
+    let array = to_cstring(options.handle_array)?;
+    let region = to_cstring(options.fixed_region)?;
+    let mut report = sys::mio_deform_arap_report::default();
+    let mut opts = sys::mio_deform_arap_opts::default();
+    unsafe { sys::mio_deform_arap_opts_init(&mut opts) };
+    if !options.handle_points.is_empty() {
+        opts.handle_points = options.handle_points.as_ptr();
+        opts.handle_positions = options.handle_positions.as_ptr();
+        opts.num_handles = options.handle_points.len() as i64;
+    }
+    if !options.fixed_points.is_empty() {
+        opts.fixed_points = options.fixed_points.as_ptr();
+        opts.num_fixed = options.fixed_points.len() as i64;
+    }
+    opts.handle_array = array.as_ptr();
+    opts.fixed_region = region.as_ptr();
+    opts.max_iterations = options.max_iterations;
+    opts.tolerance = options.tolerance;
+    opts.spokes_and_rims = options.spokes_and_rims as i32;
+    let out = unsafe { Mesh::from_raw(sys::mio_deform_arap(mesh.as_ptr(), &opts, &mut report)) }?;
+    Ok((out, report))
+}
+
+/// The coordinates [`deform_cage`] writes the points in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CageCoordinates {
+    /// Everywhere, exact for an affine map (Ju et al. 2005).
+    #[default]
+    MeanValue = 0,
+    /// Inside the cage, turning shapes instead of shearing them (Lipman et al. 2008).
+    Green = 1,
+}
+
+/// Carry a mesh of any kind along from a closed triangle cage to its deformed twin.
+/// `mio_deform_cage`; see `doc/deform_cage.md`.
+pub fn deform_cage(
+    mesh: &Mesh,
+    cage: &Mesh,
+    cage_deformed: &Mesh,
+    coordinates: CageCoordinates,
+) -> Result<(Mesh, sys::mio_deform_cage_report)> {
+    let mut report = sys::mio_deform_cage_report::default();
+    let mut opts = sys::mio_deform_cage_opts::default();
+    unsafe { sys::mio_deform_cage_opts_init(&mut opts) };
+    opts.coordinates = coordinates as i32;
+    let out = unsafe {
+        Mesh::from_raw(sys::mio_deform_cage(
+            mesh.as_ptr(),
+            cage.as_ptr(),
+            cage_deformed.as_ptr(),
+            &opts,
+            &mut report,
+        ))
+    }?;
+    Ok((out, report))
+}
+
 /// Options of [`pillow_hex`].
 #[derive(Clone, Debug)]
 pub struct PillowHexOptions<'a> {

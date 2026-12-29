@@ -2,16 +2,22 @@ function r = reconstruct_surface(mesh, varargin)
 %RECONSTRUCT_SURFACE  A triangle surface through an oriented point cloud.
 %   Options: 'normals' ('normals' point data; estimated when absent unless
 %   'estimate_normals' is false), 'k' (8), 'cell_size' (0), 'resolution'
-%   (0), 'max_distance' (0), 'estimate_normals' (true), 'normals_k' (16) and
-%   'max_cells' (2e7). Returns a struct: mesh, num_samples, spacing,
+%   (0), 'max_distance' (0), 'estimate_normals' (true), 'normals_k' (16),
+%   'max_cells' (2e7) and 'method': 'tangent_plane', 'screened_poisson' (a
+%   closed surface; 'depth' (8), 'point_weight' (4) and 'samples_per_node'
+%   (1.5)) or 'ball_pivoting' (triangles between the points; 'radii' ([] for
+%   1.5, 3 and 6 spacings)). Returns a struct: mesh, num_samples, spacing,
 %   cell_size, max_distance, num_lattice_points, num_undefined,
-%   num_triangles, num_components and estimated_normals.
+%   num_triangles, num_components, estimated_normals, depth, num_leaves,
+%   iso_value, num_unused and largest_radius.
 
     o = mio.internal.opts(varargin, {'normals', 'normals', 'k', 8, 'cell_size', 0, ...
         'resolution', 0, 'max_distance', 0, 'estimate_normals', true, 'normals_k', 16, ...
-        'max_cells', 2e7}, 'mio.reconstruct_surface');
+        'max_cells', 2e7, 'method', 'tangent_plane', 'depth', 8, 'point_weight', 4, ...
+        'samples_per_node', 1.5, 'radii', []}, 'mio.reconstruct_surface');
     r = meshioplusplus_mex('mio_reconstruct_surface', mesh, ...
         mio.internal.str(o.normals, 'normals'), double(o.k), double(o.cell_size), ...
         double(o.resolution), double(o.max_distance), logical(o.estimate_normals), ...
-        double(o.normals_k), double(o.max_cells));
+        double(o.normals_k), double(o.max_cells), mio.internal.str(o.method, 'method'), ...
+        double(o.depth), double(o.point_weight), double(o.samples_per_node), double(o.radii(:)));
 end

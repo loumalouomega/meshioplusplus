@@ -577,6 +577,10 @@ void mio_reconstruct_surface_opts_init(mio_reconstruct_surface_opts* opts) {
     opts->estimate_normals = d.mEstimateNormals ? 1 : 0;
     opts->normals_k = d.mNormalsK;
     opts->max_cells = d.mMaxCells;
+    opts->method = static_cast<int32_t>(d.mMethod);
+    opts->depth = static_cast<int32_t>(d.mDepth);
+    opts->point_weight = d.mPointWeight;
+    opts->samples_per_node = d.mSamplesPerNode;
 }
 
 mio_mesh* mio_reconstruct_surface(const mio_mesh* mesh, const mio_reconstruct_surface_opts* opts,
@@ -597,6 +601,18 @@ mio_mesh* mio_reconstruct_surface(const mio_mesh* mesh, const mio_reconstruct_su
         options.mEstimateNormals = o.estimate_normals != 0;
         options.mNormalsK = o.normals_k;
         options.mMaxCells = o.max_cells;
+        if (o.method < 0 || o.method > 2)
+            throw std::invalid_argument("meshio++: reconstruct_surface: method must be 0, 1 or 2");
+        options.mMethod = static_cast<meshioplusplus::ReconstructMethod>(o.method);
+        // A caller that zeroed the words these fields took over means the
+        // defaults.
+        if (o.depth != 0)
+            options.mDepth = o.depth;
+        options.mPointWeight = o.point_weight;
+        if (o.samples_per_node != 0.0)
+            options.mSamplesPerNode = o.samples_per_node;
+        if (o.radii && o.num_radii > 0)
+            options.mRadii.assign(o.radii, o.radii + o.num_radii);
         meshioplusplus::ReconstructSurfaceResult r =
             meshioplusplus::reconstruct_surface(mesh->mMesh, options);
         if (report) {
@@ -610,6 +626,11 @@ mio_mesh* mio_reconstruct_surface(const mio_mesh* mesh, const mio_reconstruct_su
             report->num_triangles = r.mNumTriangles;
             report->num_components = r.mNumComponents;
             report->estimated_normals = r.mEstimatedNormals ? 1 : 0;
+            report->depth = static_cast<int32_t>(r.mDepth);
+            report->num_leaves = r.mNumLeaves;
+            report->num_unused = r.mNumUnused;
+            report->iso_value = r.mIsoValue;
+            report->largest_radius = r.mRadii.empty() ? 0.0 : r.mRadii.back();
         }
         return new mio_mesh{std::move(r.mMesh)};
     });
@@ -1016,6 +1037,7 @@ void mio_parameterize_opts_init(mio_parameterize_opts* opts) {
     opts->padding = 0.02;
     opts->max_depth = 8;
     opts->max_stretch = 2.0;
+    opts->slim_iterations = 20;
 }
 
 mio_mesh* mio_parameterize(const mio_mesh* mesh, const mio_parameterize_opts* opts,
@@ -1031,6 +1053,14 @@ mio_mesh* mio_parameterize(const mio_mesh* mesh, const mio_parameterize_opts* op
         options.mPadding = opts->padding;
         options.mMaxDepth = opts->max_depth;
         options.mMaxStretch = opts->max_stretch;
+        if (opts->method < 0 || opts->method > 1)
+            throw std::invalid_argument("meshio++: parameterize: method must be 0 or 1");
+        if (opts->pack_method < 0 || opts->pack_method > 1)
+            throw std::invalid_argument("meshio++: parameterize: pack_method must be 0 or 1");
+        options.mMethod = static_cast<meshioplusplus::ParameterizeMethod>(opts->method);
+        options.mPackMethod = static_cast<meshioplusplus::PackMethod>(opts->pack_method);
+        if (opts->slim_iterations != 0)
+            options.mSlimIterations = opts->slim_iterations;
         meshioplusplus::ParameterizeResult r = meshioplusplus::parameterize(mesh->mMesh, options);
         if (report) {
             *report = mio_parameterize_report{};
@@ -1039,6 +1069,7 @@ mio_mesh* mio_parameterize(const mio_mesh* mesh, const mio_parameterize_opts* op
             report->num_seam_points = r.mNumSeamPoints;
             report->stretch = r.mStretch;
             report->packing_efficiency = r.mPackingEfficiency;
+            report->distortion = r.mDistortion;
         }
         return new mio_mesh{std::move(r.mMesh)};
     });

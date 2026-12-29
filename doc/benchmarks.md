@@ -1335,6 +1335,22 @@ Nine rows cover the operations of the former roadmap section 15, on the same cub
 
 `helmholtz_hodge` is the most expensive row of the table: it solves for a potential on the points and one on the faces, and the face system is the larger and the denser of the two. It gains nothing from four threads. The two sequence rows count the building of each snapshot, which is part of what they visit.
 
+### Rows for reconstruction, deformation and UVs
+
+Seven rows cover the methods of the former roadmap section 17. Their digests agree on SEQ, OpenMP, TBB and the THREADS pool, on one and on four threads, and on the MESHIO, NATIVE and KRATOS meshes.
+
+| Row | Input | Instructions (tier S) |
+| --- | --- | ---: |
+| `parameterize_slim` | the surface of `parameterize`, by SLIM and with skyline packing | 1,020 M |
+| `reconstruct_poisson` | the points of `reconstruct_surface`, screened Poisson | 191 M |
+| `reconstruct_pivot` | the same points, ball pivoting | 76 M |
+| `deform_arap` | the surface, one side held and the other turned | 56 M |
+| `deform_arap_volume` | the tetrahedra, with the same handles | 731 M |
+| `deform_cage` | the cube in a sheared cage of 192 triangles, mean value coordinates | 355 M |
+| `deform_cage_green` | the same, Green coordinates | 394 M |
+
+`deform_arap_volume` spends its time on the factorisation of the volume's matrix, done once, whose fill grows faster than the points do; it has no row at tier L.
+
 ## Every format
 
 `benchmark/bench.py` also times a write and a read of **every** format meshio++ both writes and reads back, each fed the largest input its [conformance declaration](./conformance.md) says it keeps: the synthetic tetrahedral cube for volume formats, its surface for surface formats (STL, OBJ, PLY, …), its points for point clouds.

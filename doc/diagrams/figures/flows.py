@@ -1150,15 +1150,6 @@ def roadmap_map():
             [(0, 1), (3, 4)],
         ),
         (
-            "§17 intrinsic · recon · deform",
-            [
-                ("Screened Poisson · BPA", "L"),
-                ("ARAP + cage deformation", "M"),
-                ("SLIM flip-free UVs · pack", "M"),
-            ],
-            [],
-        ),
-        (
             "§23 mesh generation",
             [
                 ("native tetrahedra limits", "L"),

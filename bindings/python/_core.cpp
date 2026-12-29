@@ -211,6 +211,8 @@
 #include "meshioplusplus/operations/modal_decomposition.hpp"
 #include "meshioplusplus/operations/mortar_interface.hpp"
 #include "meshioplusplus/operations/deform.hpp"
+#include "meshioplusplus/operations/deform_arap.hpp"
+#include "meshioplusplus/operations/deform_cage.hpp"
 #include "meshioplusplus/operations/denoise_surface.hpp"
 #include "meshioplusplus/operations/evaluate_cells.hpp"
 #include "meshioplusplus/operations/fvm_quality.hpp"
@@ -8571,11 +8573,18 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         "reconstruct_surface",
         [](py::object pymesh, const std::string& normals, std::int64_t k, double cell_size,
            std::int64_t resolution, double max_distance, bool estimate_normals,
-           std::int64_t normals_k, std::int64_t max_cells) {
+           std::int64_t normals_k, std::int64_t max_cells, const std::string& method,
+           std::int64_t depth, double point_weight, double samples_per_node,
+           std::vector<double> radii) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
             meshioplusplus::ReconstructSurfaceOptions options;
+            options.mMethod = meshioplusplus::reconstruct_method_from_name(method);
+            options.mDepth = depth;
+            options.mPointWeight = point_weight;
+            options.mSamplesPerNode = samples_per_node;
+            options.mRadii = std::move(radii);
             options.mNormalsName = normals;
             options.mK = k;
             options.mCellSize = cell_size;
@@ -8597,12 +8606,19 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             out["num_triangles"] = r.mNumTriangles;
             out["num_components"] = r.mNumComponents;
             out["estimated_normals"] = r.mEstimatedNormals;
+            out["depth"] = r.mDepth;
+            out["num_leaves"] = r.mNumLeaves;
+            out["iso_value"] = r.mIsoValue;
+            out["radii"] = r.mRadii;
+            out["num_unused"] = r.mNumUnused;
             return out;
         },
         py::arg("mesh"), py::arg("normals") = "normals", py::arg("k") = 8,
         py::arg("cell_size") = 0.0, py::arg("resolution") = 0, py::arg("max_distance") = 0.0,
         py::arg("estimate_normals") = true, py::arg("normals_k") = 16,
-        py::arg("max_cells") = 20000000);
+        py::arg("max_cells") = 20000000, py::arg("method") = "tangent_plane", py::arg("depth") = 8,
+        py::arg("point_weight") = 4.0, py::arg("samples_per_node") = 1.5,
+        py::arg("radii") = std::vector<double>{});
 
     // Convex hull and planar Delaunay triangulation of the points. {mesh,
     // counters}. See operations/hull.hpp.
@@ -9148,6 +9164,69 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("mesh"), py::arg("control_points"), py::arg("displacements"),
         py::arg("kernel") = "tps", py::arg("radius") = 0.0, py::arg("polynomial") = true,
         py::arg("regularization") = 0.0, py::arg("region") = "");
+
+    // As-rigid-as-possible deformation. See operations/deform_arap.hpp.
+    m.def(
+        "deform_arap",
+        [](py::object pymesh, std::vector<std::int64_t> handle_points,
+           std::vector<double> handle_positions, const std::string& handle_array,
+           const std::string& fixed_region, std::vector<std::int64_t> fixed_points,
+           std::int64_t max_iterations, double tolerance, bool spokes_and_rims) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            meshioplusplus::ArapOptions options;
+            options.mHandlePoints = std::move(handle_points);
+            options.mHandlePositions = std::move(handle_positions);
+            options.mHandleArray = handle_array;
+            options.mFixedRegion = fixed_region;
+            options.mFixedPoints = std::move(fixed_points);
+            options.mMaxIterations = max_iterations;
+            options.mTolerance = tolerance;
+            options.mSpokesAndRims = spokes_and_rims;
+            auto r = core_nogil([&] { return meshioplusplus::deform_arap(cpp_in.mMesh, options); });
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
+            out["num_nodes_moved"] = r.mNumNodesMoved;
+            out["max_displacement"] = r.mMaxDisplacement;
+            out["num_inverted"] = r.mNumInverted;
+            out["num_handles"] = r.mNumHandles;
+            out["num_fixed"] = r.mNumFixed;
+            out["num_free"] = r.mNumFree;
+            out["iterations"] = r.mIterations;
+            out["converged"] = r.mConverged;
+            out["energy"] = r.mEnergy;
+            return out;
+        },
+        py::arg("mesh"), py::arg("handle_points") = std::vector<std::int64_t>{},
+        py::arg("handle_positions") = std::vector<double>{}, py::arg("handle_array") = "",
+        py::arg("fixed_region") = "", py::arg("fixed_points") = std::vector<std::int64_t>{},
+        py::arg("max_iterations") = 25, py::arg("tolerance") = 1e-5,
+        py::arg("spokes_and_rims") = true);
+
+    // Deformation by a cage. See operations/deform_cage.hpp.
+    m.def(
+        "deform_cage",
+        [](py::object pymesh, py::object pycage, py::object pydeformed,
+           const std::string& coordinates) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            auto cage_in = core_mesh_in(pycage, /*allow_ragged=*/true);
+            auto deformed_in = core_mesh_in(pydeformed, /*allow_ragged=*/true);
+            meshioplusplus::CageOptions options;
+            options.mCoordinates = meshioplusplus::cage_coordinates_from_name(coordinates);
+            auto r = core_nogil([&] {
+                return meshioplusplus::deform_cage(cpp_in.mMesh, cage_in.mMesh, deformed_in.mMesh,
+                                                   options);
+            });
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
+            out["num_nodes_moved"] = r.mNumNodesMoved;
+            out["max_displacement"] = r.mMaxDisplacement;
+            out["num_inverted"] = r.mNumInverted;
+            out["num_outside"] = r.mNumOutside;
+            return out;
+        },
+        py::arg("mesh"), py::arg("cage"), py::arg("cage_deformed"),
+        py::arg("coordinates") = "mean_value");
 
     // High-order cell evaluation, change of basis, and critical points (roadmap 15.3).
     m.def(
@@ -9780,7 +9859,9 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     // operations/parameterize.hpp.
     m.def(
         "parameterize",
-        [](py::object pymesh, double padding, std::int64_t max_depth, double max_stretch) {
+        [](py::object pymesh, double padding, std::int64_t max_depth, double max_stretch,
+           const std::string& method, std::int64_t slim_iterations,
+           const std::string& pack_method) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -9788,6 +9869,9 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             options.mPadding = padding;
             options.mMaxDepth = max_depth;
             options.mMaxStretch = max_stretch;
+            options.mMethod = meshioplusplus::parameterize_method_from_name(method);
+            options.mSlimIterations = slim_iterations;
+            options.mPackMethod = meshioplusplus::pack_method_from_name(pack_method);
             meshioplusplus::ParameterizeResult r =
                 core_nogil([&] { return meshioplusplus::parameterize(cpp, options); });
             py::dict out;
@@ -9797,10 +9881,12 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             out["stretch"] = r.mStretch;
             out["packing_efficiency"] = r.mPackingEfficiency;
             out["num_seam_points"] = r.mNumSeamPoints;
+            out["distortion"] = r.mDistortion;
             return out;
         },
         py::arg("mesh"), py::arg("padding") = 0.02, py::arg("max_depth") = 8,
-        py::arg("max_stretch") = 2.0);
+        py::arg("max_stretch") = 2.0, py::arg("method") = "lscm", py::arg("slim_iterations") = 20,
+        py::arg("pack_method") = "shelf");
 
     m.def(
         "bake_texture",

@@ -2480,6 +2480,23 @@ end
     @test pa.stretch >= 1.0 - 1e-9
     close(pa.mesh)
     @test_throws MeshioError parameterize(cube; max_stretch=0.5)
+    ps = parameterize(cube; method=:slim, pack_method=:skyline)
+    @test ps.num_flipped == 0 && ps.distortion >= 1.0 - 1e-9
+    close(ps.mesh)
+    @test_throws ArgumentError parameterize(cube; method=:abf)
+    # Three corners pushed one along x: the cube follows whole, and a cage does
+    # the same to it again.
+    da = deform_arap(cube, [1, 2, 4], [1.0 0 0; 2 0 0; 1 1 0]; max_iterations=200)
+    @test da.num_handles == 3 && da.num_nodes_moved == 8
+    @test isapprox(da.max_displacement, 1.0; atol=1e-6) && da.energy < 1e-10
+    for coordinates in (:mean_value, :green)
+        dc = deform_cage(cube, cube, da.mesh; coordinates=coordinates)
+        @test dc.num_nodes_moved == 8 && dc.num_outside == 0
+        close(dc.mesh)
+    end
+    close(da.mesh)
+    @test_throws MeshioError deform_arap(cube)
+    @test_throws ArgumentError deform_arap(cube, [1], zeros(2, 3))
     @test_throws MeshioError morph(cube, "missing")
     @test_throws MeshioError untangle(cube)  # a surface: no volume cell
     @test_throws MeshioError prepare_metric(cube, ["missing"])
@@ -2561,6 +2578,13 @@ end
     @test rs.estimated_normals && rs.num_components == 1 && rs.num_triangles > 0
     close(rs.mesh)
     @test_throws MeshioError reconstruct_surface(cloud; k=0)
+    rp = reconstruct_surface(cloud; method=:screened_poisson, depth=6)
+    @test rp.num_components == 1 && 0 < rp.depth <= 6 && rp.num_leaves > 0
+    close(rp.mesh)
+    rb = reconstruct_surface(cloud; method=:ball_pivoting)
+    @test rb.num_triangles > 0 && rb.largest_radius > rb.spacing
+    close(rb.mesh)
+    @test_throws ArgumentError reconstruct_surface(cloud; method=:poisson)
     @test_throws MeshioError reconstruct_surface(cloud; estimate_normals=false)
     # remesh_quads (roadmap 7.7.3): a name no remesher has is refused; with the
     # installed QuadriFlow the sphere comes back all quads.

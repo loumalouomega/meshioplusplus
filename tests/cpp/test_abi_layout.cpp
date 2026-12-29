@@ -196,6 +196,8 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/skeleton.hpp"
 #include "meshioplusplus/operations/shortest_path.hpp"
 #include "meshioplusplus/operations/deform.hpp"
+#include "meshioplusplus/operations/deform_arap.hpp"
+#include "meshioplusplus/operations/deform_cage.hpp"
 #include "meshioplusplus/operations/evaluate_cells.hpp"
 #include "meshioplusplus/operations/critical_points.hpp"
 #include "meshioplusplus/operations/dec_operators.hpp"
@@ -989,7 +991,9 @@ MIO_ABI_LAYOUT(meshioplusplus::BlockWriter, 8, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SurfaceClosestResult, 72, 8);
 MIO_ABI_LAYOUT(meshioplusplus::CrsRequest, 88, 8);
 MIO_ABI_LAYOUT(meshioplusplus::LocatePointsOptions, 8, 8);
-MIO_ABI_LAYOUT(meshioplusplus::ReconstructSurfaceOptions, 88, 8);
+// ABI 52 (roadmap 17.2): the method, the octree's depth, the two weights and the
+// radii appended (88 -> 144).
+MIO_ABI_LAYOUT(meshioplusplus::ReconstructSurfaceOptions, 144, 8);
 // ABI 38 (roadmap 7.7.3): remesh_quads's options (a string, the target, four
 // flags and the seed, the cap).
 MIO_ABI_LAYOUT(meshioplusplus::RemeshQuadsOptions, 56, 8);
@@ -1042,7 +1046,12 @@ MIO_ABI_LAYOUT(meshioplusplus::AutoAlignOptions, 56, 8);
 static_assert(offsetof(meshioplusplus::AutoAlignOptions, mRegion) == 16,
               "AutoAlignOptions::mRegion moved");
 MIO_ABI_LAYOUT(meshioplusplus::EigenmodeOptions, 32, 8);
-MIO_ABI_LAYOUT(meshioplusplus::ParameterizeOptions, 24, 8);
+// ABI 52 (roadmap 17.4): the method, its steps and the packing appended
+// (24 -> 48).
+MIO_ABI_LAYOUT(meshioplusplus::ParameterizeOptions, 48, 8);
+// ABI 52 (roadmap 17.3): new.
+MIO_ABI_LAYOUT(meshioplusplus::ArapOptions, 160, 8);
+MIO_ABI_LAYOUT(meshioplusplus::CageOptions, 4, 4);
 MIO_ABI_LAYOUT(meshioplusplus::MorphOptions, 136, 8);
 MIO_ABI_LAYOUT(meshioplusplus::UntangleOptions, 56, 8);
 // ABI 50: rtol, degenerate_area and point_data_merge at the end (24 -> 72).

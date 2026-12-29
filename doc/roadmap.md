@@ -19,7 +19,6 @@ Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a m
 | [12. Provenance & datasets](#provenance-remote) | Remote datasets and provenance | [12_provenance_remote.md](./roadmap_details/12_provenance_remote.md) |
 | [13. Manim animations](#manim) | Educational scenes and CI | [13_manim.md](./roadmap_details/13_manim.md) |
 | [14. The paper](#paper) | JOSS/preprint experiments and figures | [14_paper.md](./roadmap_details/14_paper.md) |
-| [17. Intrinsic & deformation](#intrinsic-reconstruction-deformation) | Reconstruction, ARAP, SLIM | [17_intrinsic_reconstruction_deformation.md](./roadmap_details/17_intrinsic_reconstruction_deformation.md) |
 | [23. Mesh generation](#mesh-generation) | The limits of the native tetrahedra | [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md) |
 
 ## How this file works
@@ -807,36 +806,6 @@ Full context, code anchors, and probes: [14_paper.md](./roadmap_details/14_paper
 
 ---
 
-## 17. Intrinsic geometry, surface reconstruction, and deformation {#intrinsic-reconstruction-deformation}
-
-Full context, code anchors, and probes: [17_intrinsic_reconstruction_deformation.md](./roadmap_details/17_intrinsic_reconstruction_deformation.md).
-
-### 17.2 Screened Poisson and interpolatory Ball-Pivoting surface reconstruction (`ReconstructMethod::ScreenedPoisson`, `BallPivoting`) **M–L** {#screened-poisson-bpa}
-
-- **State today.** `operations/reconstruct_surface.hpp` contours Hoppe's tangent-plane SDF on a uniform lattice (`mResolution` / `mCellSize`), evaluated only in a band of about two sample spacings around the samples (`mMaxCells` caps it), blends the planes of the `k` nearest samples (`k = 1` is Hoppe's field exactly, the default `k = 8` smooths it), trims undefined nodes beyond `max_distance` so open scans stay open, and cuts with the marching-tetrahedra cutter of `isosurface` ([surface reconstruction](./reconstruct_surface.md)).
-- **Steps.**
-  - **17.2.1 Adaptive-octree Screened Poisson (`ReconstructMethod::ScreenedPoisson`).** Splat oriented point samples (pᵢ, nᵢ) with local density weights into a 2:1-balanced octree of depth `mDepth` (default 8), assemble the symmetric positive-definite screened Poisson finite-element system (L + α Wₚₒᵢₙₜ)χ = ∇ · V across levels (multigrid V-cycle or level-by-level coarse-to-fine `csr_ic0_pcg` warm starts), extract the isovalue χ₀ = 1/N∑ᵢ χ(pᵢ) via dual octree marching, and populate `point_data["reconstruct:density"]` so low-sampling extrapolations can be trimmed cleanly.
-  - **17.2.2 Interpolatory multi-radius Ball-Pivoting (`ReconstructMethod::BallPivoting`).** Given ball radii `mRadii` (auto-estimated from median k-NN spacing via `PointKnn` when empty), find a seed triangle whose circumsphere of radius ρ is empty of other points (`PointKnn::WithinRadius`) with outward normal matching the point normals, and advance an active front loop (`EdgeUseTable` + circular active-edge queue) pivoting the ρ-ball around each boundary edge to the first hit point, handling `NotUsed` / `Active` / `Boundary` / `Internal` vertex states to guarantee a 2-manifold triangulation whose vertices are the exact input scan points (`points` bit-identical to input).
-- **Done when.** Screened Poisson reconstructs a noisy Stanford-bunny-class point cloud with missing bottom region into a watertight genus-0 manifold at depth 9 in < 2 s (4 threads) using 15× less memory… ([Details →](./roadmap_details/17_intrinsic_reconstruction_deformation.md#screened-poisson-bpa))
-
-### 17.3 As-Rigid-As-Possible (`deform_arap`) and cage-based (`deform_cage`) mesh deformation **M** {#arap-cage-deform}
-
-- **State today.** `detail/sparse_solve.hpp` already ships a deterministic Nested-Dissection direct sparse Cholesky/LDLᵀ solver (`CsrLdlt`: `Factor` once, `SolveBlock` for 3 RHS coordinates in milliseconds — landed in 5.24) and `detail/fem_kernels.hpp` / `detail/tet_fem.hpp` assemble cotangent surface and P1 tetrahedral stiffness matrices.
-- **Steps.**
-  - **17.3.1 Surface and tetrahedral volume `deform_arap`.** `ArapOptions` (`mFixedRegion` / `mFixedPoints`, `mHandlePoints`, `mHandlePositions`, `mMaxIterations = 25`, `mTolerance = 1e-5`, `mSpokesAndRims = true`).
-  - **17.3.2 Closed-form cage deformation (`deform_cage`).** Given an undeformed closed triangular `cage` mesh, a deformed `cage_deformed` mesh with matching connectivity, and any target `Mesh` (surface, volume…
-- **Done when.** Bending a bar mesh by 90° with `deform_arap` preserves cross-section thickness and cell volumes within 2% (where linear harmonic `morph` collapses the elbow cross-section by > 29%) with… ([Details →](./roadmap_details/17_intrinsic_reconstruction_deformation.md#arap-cage-deform))
-
-### 17.4 Flip-free Symmetric-Dirichlet UV optimization (`ParameterizeMethod::Slim`) and parallel chart flattening **M** {#slim-parameterize}
-
-- **State today.** `include/meshioplusplus/operations/parameterize.hpp` lines 27–57 document the three-stage serial LSCM/MVC + shelf-packer pipeline. `detail/sparse_solve.hpp` now has `CsrLdlt` and `CsrIc0`.
-- **Steps.**
-  - **17.4.1 Flip-free SLIM chart solver (`ParameterizeMethod::Slim`).** Initialize each topological-disc chart onto a convex unit polygon via Tutte/Floater harmonic embedding (guaranteed 100% flip-free by Tutte's theorem), then run `mSlimIterations` (default 20) of Scalable Locally Injective Mappings (Rabinovich et al. 2017): per-triangle 2 × 2 Jacobian SVD (σ₁, σ₂) in `parallel_for`, local rotation + Symmetric-Dirichlet proxy weights wₜ minimizing `E_SD = ∑_t A_t (σ_1^2 + σ_1^(-2) + σ_2^2 + σ_2^(-2))`, global weighted 2 × 2-block SPD solve via `CsrLdlt`, and exact quadratic determinant root-finding line search `α_max = 0.8 min_t α_t^flip` guaranteeing **zero triangle flips at every step** on a free boundary.
-  - **17.4.2 Parallel chart solving and skyline/guillotine packing.** Solve independent charts concurrently across `parallel_for` (writing into pre-indexed per-chart result slots so vertex splitting and chart numbering…
-- **Done when.** On a high-relief hemisphere-with-ears and CAD bracket skin where `Lscm` splits into ≥ 8 sub-charts or falls back to circle-MVC with L2 stretch > 4.0, `parameterize(method="slim")` flattens… ([Details →](./roadmap_details/17_intrinsic_reconstruction_deformation.md#slim-parameterize))
-
----
-
 ## Non-goals and decisions taken {#non-goals-and-decisions-taken}
 
 Decisions already taken (and their reopen conditions) live in [Non-goals and decisions taken](./roadmap_details/non_goals.md) so this page stays focused on open work.
@@ -856,9 +825,8 @@ Open work only; what shipped is in `CHANGELOG.md`.
 7. **Bindings, physics-ML, and front ends** — Zero-copy Arrow C Data Interface (4.20) first, because it serves Python, C, C++, R, Julia and Rust at once and feeds the native multi-scale physics-ML graph builder (4.21); then interop phase 2 (4.3), solver adapters (4.16), the Jupyter widget (4.12), out-of-core 3D Tiles viewer LOD streaming (4.22, paired with 2.3.9.8), IDE pipeline schema registration (4.25), and the PyVista round-trip matrix (4.24).
 8. **The chatbot (4.4) and the embeddable MCP server (4.9)** — the schema generator (4.4.2) first, since both need it; then 4.9's design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
 9. **SonarCloud findings ([§7](#sonarcloud-findings)) and reader limits ([§12](#provenance-remote))** — confirm the 45 fixes and the coverage path on the next `master` scan (7.1, 7.2), make the quality and duplication gates required (7.4), add the viewer's embedded-page rebuild check (7.3), and complete the per-reader resource-limit table and decompression-ratio guards (12.4); the checksummed remote read cache (12.5) after them.
-10. **Intrinsic geometry, reconstruction, and deformation ([§17](#intrinsic-reconstruction-deformation))** — `deform_arap` and `deform_cage` reusing `CsrLdlt` (17.3) first, then SLIM flip-free UV parameterization with parallel chart solves (17.4), and adaptive-octree Screened Poisson + interpolatory Ball-Pivoting surface reconstruction (17.2).
-11. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
-12. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
+10. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
+11. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
 
 ### Dependency overview
 
@@ -889,7 +857,6 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
 | Large data and physics-ML | 2.3.7.5, 4.20, 4.21, 4.22, 12.4, 12.5 | Arrow C Data zero-copy verified; `multiscale_graph` feeds PyG/DLPack zero-copy; all readers pass decompression-bomb caps |
-| Intrinsic geometry and deformation | 17.2 to 17.4 | Screened Poisson, BPA, `deform_arap`/`deform_cage` and SLIM UV parameterization pass parity and injectivity gates. |
 | Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |
 | Reach and outreach | 4.1, 4.16, 4.24, 4.25, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 

@@ -2045,7 +2045,114 @@ int cmd_morph(const std::vector<std::string>& rArgs) {
     return 0;
 }
 
-// eigenmodes: the lowest eigenpairs of a surface's Laplace-Beltrami operator.
-// See operations/eigenmodes.hpp.
+// deform-arap: some points moved, the rest following as rigidly as it can. See
+// operations/deform_arap.hpp.
+int cmd_deform_arap(const std::vector<std::string>& rArgs) {
+    auto p = cli_parse(rArgs, cli_specs({io_flag_specs(),
+                                         {{"handle-array", {}, true},
+                                          {"handles", {}, true},
+                                          {"fixed-region", {}, true},
+                                          {"fixed-points", {}, true},
+                                          {"max-iterations", {}, true},
+                                          {"tolerance", {}, true},
+                                          {"spokes-only", {}, false},
+                                          {"json", {}, false}}}));
+    if (p.positionals.size() != 2)
+        throw std::runtime_error("deform-arap requires INFILE OUTFILE");
+    meshioplusplus::ArapOptions o;
+    o.mHandleArray = opt_value(p, "handle-array");
+    if (has_opt(p, "handles")) {
+        // "ID,x,y,z;ID,x,y,z": one point and where it goes per semicolon.
+        auto in = meshioplusplus::detail::make_classic_istringstream(opt_value(p, "handles"));
+        std::string item;
+        while (std::getline(in, item, ';')) {
+            if (item.find_first_not_of(" \t") == std::string::npos)
+                continue;
+            std::vector<double> v = parse_doubles(item);
+            if (v.size() == 3)
+                v.push_back(0.0);
+            if (v.size() != 4 || v[0] != std::floor(v[0]))
+                throw std::runtime_error("deform-arap: --handles expects ID,x,y,z;ID,x,y,z");
+            o.mHandlePoints.push_back(static_cast<std::int64_t>(v[0]));
+            o.mHandlePositions.insert(o.mHandlePositions.end(), v.begin() + 1, v.end());
+        }
+    }
+    o.mFixedRegion = opt_value(p, "fixed-region");
+    if (has_opt(p, "fixed-points"))
+        for (const double v : parse_doubles(opt_value(p, "fixed-points"))) {
+            if (v != std::floor(v))
+                throw std::runtime_error(
+                    "deform-arap: --fixed-points expects comma-separated integers");
+            o.mFixedPoints.push_back(static_cast<std::int64_t>(v));
+        }
+    cli_opt_int64(p, "max-iterations", o.mMaxIterations);
+    cli_opt_double(p, "tolerance", o.mTolerance);
+    o.mSpokesAndRims = !has_flag(p, "spokes-only");
+    Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
+    const meshioplusplus::ArapResult r = meshioplusplus::deform_arap(mesh, o);
+    write_mesh_cli(p.positionals[1], r.mMesh, opt_value(p, "output-format"));
+    if (has_flag(p, "json")) {
+        meshioplusplus::cli::JsonOut json(std::cout);
+        json.BeginObject();
+        json.Field("output", p.positionals[1]);
+        json.Field("num_nodes_moved", r.mNumNodesMoved);
+        json.Field("max_displacement", r.mMaxDisplacement);
+        json.Field("num_inverted", r.mNumInverted);
+        json.Field("num_handles", r.mNumHandles);
+        json.Field("num_fixed", r.mNumFixed);
+        json.Field("num_free", r.mNumFree);
+        json.Field("iterations", r.mIterations);
+        json.Field("converged", r.mConverged);
+        json.Field("energy", r.mEnergy);
+        json.EndObject();
+        return 0;
+    }
+    char buf[64];
+    meshioplusplus::detail::snprintf_c(buf, sizeof(buf), "%.6g", r.mMaxDisplacement);
+    std::cout << "deformed: " << r.mNumHandles << " handle(s), " << r.mNumFixed << " held, "
+              << r.mNumFree << " free point(s); largest displacement " << buf << " in "
+              << r.mIterations << " step(s)" << (r.mConverged ? "" : ", not converged");
+    if (r.mNumInverted > 0)
+        std::cout << "; " << r.mNumInverted << " inverted cell(s)";
+    std::cout << "\n";
+    return 0;
+}
+
+// deform-cage: a mesh carried along from a cage to its deformed twin. See
+// operations/deform_cage.hpp.
+int cmd_deform_cage(const std::vector<std::string>& rArgs) {
+    auto p = cli_parse(
+        rArgs, cli_specs({io_flag_specs(), {{"coordinates", {}, true}, {"json", {}, false}}}));
+    if (p.positionals.size() != 4)
+        throw std::runtime_error("deform-cage requires INFILE CAGE CAGE_DEFORMED OUTFILE");
+    meshioplusplus::CageOptions o;
+    if (has_opt(p, "coordinates"))
+        o.mCoordinates = meshioplusplus::cage_coordinates_from_name(opt_value(p, "coordinates"));
+    const Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
+    const Mesh cage = read_mesh_cli(p.positionals[1], "");
+    const Mesh deformed = read_mesh_cli(p.positionals[2], "");
+    const meshioplusplus::CageResult r = meshioplusplus::deform_cage(mesh, cage, deformed, o);
+    write_mesh_cli(p.positionals[3], r.mMesh, opt_value(p, "output-format"));
+    if (has_flag(p, "json")) {
+        meshioplusplus::cli::JsonOut json(std::cout);
+        json.BeginObject();
+        json.Field("output", p.positionals[3]);
+        json.Field("num_nodes_moved", r.mNumNodesMoved);
+        json.Field("max_displacement", r.mMaxDisplacement);
+        json.Field("num_inverted", r.mNumInverted);
+        json.Field("num_outside", r.mNumOutside);
+        json.EndObject();
+        return 0;
+    }
+    char buf[64];
+    meshioplusplus::detail::snprintf_c(buf, sizeof(buf), "%.6g", r.mMaxDisplacement);
+    std::cout << r.mNumNodesMoved << " point(s) moved, the farthest by " << buf;
+    if (r.mNumOutside > 0)
+        std::cout << "; " << r.mNumOutside << " outside the cage";
+    if (r.mNumInverted > 0)
+        std::cout << "; " << r.mNumInverted << " inverted cell(s)";
+    std::cout << "\n";
+    return 0;
+}
 
 }  // namespace meshioplusplus::cli_verbs

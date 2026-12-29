@@ -2696,6 +2696,16 @@ contains
         call check(ierr == 0, 'reconstruct_surface succeeded')
         call check(rs_tris > 0_int64 .and. rs_pieces == 1_int64, 'the sphere is one piece')
         call kept%free()
+        kept = g%reconstruct_surface(method='screened_poisson', depth=6, num_components=rs_pieces, &
+                                     stat=ierr)
+        call check(ierr == 0 .and. rs_pieces == 1_int64, 'screened Poisson closes the sphere')
+        call kept%free()
+        kept = g%reconstruct_surface(method='ball_pivoting', num_triangles=rs_tris, stat=ierr)
+        call check(ierr == 0 .and. rs_tris > 0_int64, 'ball pivoting joins the samples')
+        call check(kept%num_points() == 800_int64, 'ball pivoting keeps the samples')
+        call kept%free()
+        kept = g%reconstruct_surface(method='poisson', stat=ierr)
+        call check(ierr /= 0, 'reconstruct_surface refuses an unknown method')
         call g%free()
         g = mio_box_points(n=7, seed=3_int64, stat=ierr)
         call check(ierr == 0 .and. g%num_points() == 7_int64, 'box_points has 7 points')
@@ -3843,6 +3853,25 @@ contains
         call atlas%free()
         atlas = square%parameterize(max_stretch=0.5_real64, stat=ierr)
         call check(ierr /= 0, 'parameterize refuses max_stretch below 1')
+        atlas = square%parameterize(method='slim', pack_method='skyline', num_charts=p_charts, &
+                                    distortion=p_stretch, stat=ierr)
+        call check(ierr == 0 .and. p_charts == 1_int64, 'slim keeps one chart')
+        call check(abs(p_stretch - 1.0_real64) < 1.0e-6_real64, 'a flat square is not distorted')
+        call atlas%free()
+        atlas = square%parameterize(method='abf', stat=ierr)
+        call check(ierr /= 0, 'parameterize refuses an unknown method')
+        ! Two corners pushed one along x: the square follows whole.
+        atlas = square%deform_arap([1_int64, 2_int64], &
+                                   reshape([1.0_real64, 0.0_real64, 0.0_real64, &
+                                            2.0_real64, 0.0_real64, 0.0_real64], [3, 2]), &
+                                   num_handles=p_charts, max_displacement=p_stretch, stat=ierr)
+        call check(ierr == 0 .and. p_charts == 2_int64, 'deform_arap moves two handles')
+        call check(abs(p_stretch - 1.0_real64) < 1.0e-3_real64, 'the square follows whole')
+        call atlas%free()
+        atlas = square%deform_arap(stat=ierr)
+        call check(ierr /= 0, 'deform_arap refuses to run without a handle')
+        atlas = square%deform_cage(square, square, stat=ierr)
+        call check(ierr /= 0, 'deform_cage refuses an open cage')
         ! prepare_metric on the square: a missing metric field is refused.
         dist = square%prepare_metric([character(7) :: 'missing'], stat=ierr)
         call check(ierr /= 0, 'prepare_metric refuses a missing metric field')

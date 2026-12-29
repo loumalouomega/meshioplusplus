@@ -171,6 +171,8 @@
 #include "meshioplusplus/operations/profile_solid.hpp"
 #include "meshioplusplus/operations/eigenmodes.hpp"
 #include "meshioplusplus/operations/morph.hpp"
+#include "meshioplusplus/operations/deform_arap.hpp"
+#include "meshioplusplus/operations/deform_cage.hpp"
 #include "meshioplusplus/operations/untangle.hpp"
 #include "meshioplusplus/operations/metric.hpp"
 #include "meshioplusplus/operations/geodesic.hpp"
@@ -459,6 +461,8 @@ int cmd_pod(const std::vector<std::string>& rArgs);
 int cmd_dmd(const std::vector<std::string>& rArgs);
 int cmd_untangle(const std::vector<std::string>& rArgs);
 int cmd_morph(const std::vector<std::string>& rArgs);
+int cmd_deform_arap(const std::vector<std::string>& rArgs);
+int cmd_deform_cage(const std::vector<std::string>& rArgs);
 int cmd_eigenmodes(const std::vector<std::string>& rArgs);
 int cmd_register(const std::vector<std::string>& rArgs);
 int cmd_register_landmarks(const std::vector<std::string>& rArgs);

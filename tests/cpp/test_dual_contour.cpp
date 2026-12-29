@@ -367,6 +367,66 @@ TEST(DualContour, AGradedOctreeHoldsASphere) {
                 4.0 / 3.0 * 3.14159265358979 * 0.343, 0.02);
 }
 
+// The complex of the crossed leaves alone gives the same surface, when the value
+// at a hanging corner is the mean of those it hangs on.
+TEST(DualContour, TheCrossedLeavesAreEnough) {
+    detail::LinearOctree tree = detail::linear_octree_roots({1, 1, 1}, 5);
+    std::vector<std::uint8_t> mark;
+    for (int round = 0; round < 5; ++round) {
+        mark.assign(tree.Size(), 0);
+        for (std::size_t i = 0; i < tree.Size(); ++i)
+            mark[i] = round < 3 || tree.Lo(i)[0] == 16;
+        detail::linear_octree_split(tree, mark, 100000);
+    }
+    detail::linear_octree_balance(tree, detail::OctreeAdjacency::Full, 100000);
+    const detail::OctreeComplex whole = detail::octree_complex(tree);
+    // A plane is linear, so every hanging value is the mean.
+    const auto field = [](const std::array<std::int64_t, 3>& rP) {
+        return static_cast<double>(4 * rP[0] + 2 * rP[1] + rP[2]) - 90.0;
+    };
+    std::vector<double> values;
+    for (const auto& c : whole.mCorners)
+        values.push_back(field(c));
+    std::vector<char> crossed(tree.Size(), 0);
+    std::vector<std::array<std::int64_t, 3>> corners;
+    for (std::size_t i = 0; i < tree.Size(); ++i) {
+        std::vector<std::array<std::int64_t, 3>> own;
+        std::size_t positive = 0;
+        for (std::size_t c = 0; c < 8; ++c) {
+            auto p = tree.Lo(i);
+            for (std::size_t k = 0; k < 3; ++k)
+                p[k] += ((c >> k) & 1U) != 0U ? tree.Span(i) : 0;
+            own.push_back(p);
+            positive += field(p) >= 0.0 ? 1U : 0U;
+        }
+        if (positive % 8 == 0)
+            continue;
+        crossed[i] = 1;
+        corners.insert(corners.end(), own.begin(), own.end());
+    }
+    std::sort(corners.begin(), corners.end());
+    corners.erase(std::unique(corners.begin(), corners.end()), corners.end());
+    std::vector<double> some;
+    for (const auto& c : corners)
+        some.push_back(field(c));
+    const detail::OctreeComplex part = detail::octree_complex(tree, corners, some, crossed);
+    EXPECT_LT(part.mCells.mOwner.size(), whole.mCells.mOwner.size() / 2);
+    const std::vector<Vec3> slope(whole.mCorners.size(), {4, 2, 1});
+    const std::vector<Vec3> some_slope(corners.size(), {4, 2, 1});
+    const detail::OctreeContour a =
+        detail::dual_octree_contour(tree, whole, {0, 0, 0}, 1.0, values, &slope);
+    const detail::OctreeContour b =
+        detail::dual_octree_contour(tree, part, {0, 0, 0}, 1.0, some, &some_slope);
+    ASSERT_EQ(a.mPoints.size(), b.mPoints.size());
+    EXPECT_EQ(a.mFaces.mFaces.size(), b.mFaces.mFaces.size());
+    std::vector<Vec3> pa = a.mPoints, pb = b.mPoints;
+    std::sort(pa.begin(), pa.end());
+    std::sort(pb.begin(), pb.end());
+    for (std::size_t i = 0; i < pa.size(); ++i)
+        for (std::size_t k = 0; k < 3; ++k)
+            EXPECT_NEAR(pa[i][k], pb[i][k], 1e-9);
+}
+
 // With the exact crossings and normals (Hermite data) the corners of a turned
 // cube come out as they are.
 TEST(DualContour, CubeCornersAreExactWithExactNormals) {
