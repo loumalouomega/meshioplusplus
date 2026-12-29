@@ -471,3 +471,93 @@ def test_post_optimize_keeps_the_boundary_and_raises_the_worst():
     assert np.array_equal(plain.points[on_boundary], opt.points[on_boundary])
     with pytest.raises(ValueError, match="post_optimize"):
         mio.tetrahedralize(skin, backend="octree", post_optimize=1)
+
+
+def _thin_plate(n=2, high=0.01):
+    """A plate of n x n unit squares, each cut in two: too thin for its triangles."""
+    x = [
+        (float(i), float(j), k * high)
+        for k in range(2)
+        for j in range(n + 1)
+        for i in range(n + 1)
+    ]
+
+    def at(i, j, k):
+        return k * (n + 1) ** 2 + j * (n + 1) + i
+
+    quads = []
+    for j in range(n):
+        for i in range(n):
+            quads.append(
+                (at(i, j, 0), at(i, j + 1, 0), at(i + 1, j + 1, 0), at(i + 1, j, 0))
+            )
+            quads.append(
+                (at(i, j, 1), at(i + 1, j, 1), at(i + 1, j + 1, 1), at(i, j + 1, 1))
+            )
+    for i in range(n):
+        quads.append((at(i, 0, 0), at(i + 1, 0, 0), at(i + 1, 0, 1), at(i, 0, 1)))
+        quads.append((at(i + 1, n, 0), at(i, n, 0), at(i, n, 1), at(i + 1, n, 1)))
+        quads.append((at(0, i + 1, 0), at(0, i, 0), at(0, i, 1), at(0, i + 1, 1)))
+        quads.append((at(n, i, 0), at(n, i + 1, 0), at(n, i + 1, 1), at(n, i, 1)))
+    tris = np.array([t for a, b, c, d in quads for t in ((a, b, c), (a, c, d))])
+    return mio.Mesh(
+        np.array(x),
+        [("triangle", tris)],
+        cell_data={"cad:face": [np.arange(len(tris))]},
+    )
+
+
+@needs_core
+def test_splitting_the_surface_clears_flat_tetrahedra(tmp_path):
+    plate = _thin_plate()
+    _, kept = mio.tetrahedralize(plate, backend="native", return_report=True)
+    assert kept["num_flat_tetrahedra"] > 0 and kept["boundary_preserved"]
+    with pytest.warns(RuntimeWarning, match="split its triangles"):
+        out, report = mio.tetrahedralize(
+            plate, backend="native", split_surface=True, return_report=True
+        )
+    assert report["num_flat_tetrahedra"] < kept["num_flat_tetrahedra"]
+    assert report["num_boundary_points_added"] > 0
+    assert report["boundary_subdivided"] and not report["boundary_preserved"]
+    assert report["hausdorff_to_surface"] < 1e-12
+    assert report["volume"] == pytest.approx(0.04)
+
+    # Every triangle keeps its area, under its own face.
+    def areas(mesh, block):
+        q = mesh.points[mesh.cells[block].data]
+        a = np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1) / 2
+        face = np.asarray(mesh.cell_data["cad:face"][block])
+        return np.bincount(face, a, minlength=len(plate.cells[0].data))
+
+    np.testing.assert_allclose(areas(out, 1), areas(plate, 0), atol=1e-12)
+
+    # The pipeline and the command line take it too.
+    skin, made = tmp_path / "plate.vtu", tmp_path / "made.vtu"
+    plate.write(skin)
+    step = {"Op": "Tetrahedralize", "Backend": "native", "SplitSurface": True}
+    steps = mio.run_pipeline(
+        {
+            "Input": {"Path": str(skin)},
+            "Operations": [step],
+            "Output": {"Path": str(made)},
+        }
+    )["steps"]
+    assert steps[0]["NumBoundaryPointsAdded"] == report["num_boundary_points_added"]
+    from meshioplusplus._cli import main
+
+    argv = ["tetrahedralize", str(skin), str(made), "--backend", "native", "--quiet"]
+    main([*argv, "--split-surface"])
+    assert len(mio.read(made).get_cells_type("tetra")) == (report["num_tetrahedra"])
+
+
+@needs_core
+def test_splitting_the_surface_is_refused_where_it_cannot_be():
+    plate = _thin_plate()
+    with pytest.raises(ValueError, match="split_surface"):
+        mio.tetrahedralize(plate, split_surface=1)
+    with pytest.raises(ValueError, match="strict_boundary"):
+        mio.tetrahedralize(
+            plate, backend="native", split_surface=True, strict_boundary=True
+        )
+    with pytest.raises(ValueError, match="native backend"):
+        mio.tetrahedralize(plate, backend="octree", split_surface=True)

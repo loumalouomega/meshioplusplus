@@ -39,6 +39,7 @@
 // System includes
 #include <array>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 // Project includes (private, not installed)
@@ -51,6 +52,9 @@ struct TetNativeOptions {
     double mGrading = 0.3;
     int mOptimizeSteps = 3;
     std::int64_t mMaxCells = 0;
+    /// Last, put points on the surface's edges where that clears flat tetrahedra
+    /// (`tet_split_surface`); they count in `Counts::mPointsLeft`.
+    bool mSplitSurface = false;
 };
 
 /// `TetPlc::Result`, its components numbered as `TetPlc` does, and what the
@@ -61,6 +65,9 @@ struct TetNativeResult {
     /// Of each input triangle: the components its normal points into, and
     /// away from.
     std::vector<std::array<std::int32_t, 2>> mSides;
+    /// Of each input triangle: the first that coincides with it (`mCells.mParent`
+    /// names no other), and whether that one faces the other way.
+    std::vector<std::pair<std::int64_t, bool>> mStandsFor;
     /// Of each input point: the first that coincides with it (itself, for one
     /// that no triangle uses).
     std::vector<std::int64_t> mCanonical;

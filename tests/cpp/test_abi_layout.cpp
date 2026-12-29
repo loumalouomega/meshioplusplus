@@ -1007,6 +1007,8 @@ static_assert(offsetof(meshioplusplus::TetrahedralizeOptions, mPostOptimize) == 
 static_assert(
     offsetof(meshioplusplus::TetrahedralizeOptions, mResolveIntersections) == 113,
     "meshio++ ABI: TetrahedralizeOptions::mResolveIntersections moved (ABI 52 placed it at 113)");
+static_assert(offsetof(meshioplusplus::TetrahedralizeOptions, mSplitSurface) == 114,
+              "meshio++ ABI: TetrahedralizeOptions::mSplitSurface moved (ABI 52 placed it at 114)");
 // ABI 52: `mAvoidIntersections` took the padding after `mEnableSmooth`.
 MIO_ABI_LAYOUT(meshioplusplus::AdaptSurfaceOptions, 176, 8);
 static_assert(

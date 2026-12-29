@@ -169,7 +169,7 @@ These follow the R binding exactly, apart from the layout rules above:
 
 ## Surface remeshing and Delaunay
 
-`r = mio.adapt_surface(mesh, 'hausd', d, 'hmax', H, ...)` remeshes a surface to a graded size field within `'hausd'` of it ([adapt_surface](adapt_surface.md)), and `r = mio.delaunay_2d(mesh, 'max_size', h, 'min_angle', a, 'alpha', r, 'constraints', true)` and `r = mio.delaunay_3d(mesh, 'alpha', r)` triangulate a mesh's points ([hull](hull.md)); each struct holds `mesh` and every counter of the C report. `adapt_surface` takes `'avoid_intersections'`, `tetrahedralize` `'resolve_intersections'`, and `tet_to_poly` `'dual'` (`'median'` or `'voronoi'`) and `'collapse_edges'`.
+`r = mio.adapt_surface(mesh, 'hausd', d, 'hmax', H, ...)` remeshes a surface to a graded size field within `'hausd'` of it ([adapt_surface](adapt_surface.md)), and `r = mio.delaunay_2d(mesh, 'max_size', h, 'min_angle', a, 'alpha', r, 'constraints', true)` and `r = mio.delaunay_3d(mesh, 'alpha', r)` triangulate a mesh's points ([hull](hull.md)); each struct holds `mesh` and every counter of the C report. `adapt_surface` takes `'avoid_intersections'`, `tetrahedralize` `'resolve_intersections'` and `'split_surface'`, and `tet_to_poly` `'dual'` (`'median'` or `'voronoi'`) and `'collapse_edges'`.
 
 ## Where the shapes differ from R
 

@@ -15,7 +15,8 @@ mio_tetrahedralize(
   face_array = "cad:face",
   post_optimize = FALSE,
   strict_boundary = FALSE,
-  resolve_intersections = FALSE
+  resolve_intersections = FALSE,
+  split_surface = FALSE
 )
 }
 \arguments{
@@ -44,6 +45,9 @@ to be divided.}
 
 \item{resolve_intersections}{`TRUE` mends a surface that crosses itself first
 ([mio_resolve_self_intersections()]), rather than refuse it.}
+
+\item{split_surface}{`TRUE` puts points on the surface's edges where that
+clears a flat tetrahedron (`"native"` only).}
 }
 \value{
 A list: `mesh`, `num_tetrahedra`, `num_points`, `num_new_points`,

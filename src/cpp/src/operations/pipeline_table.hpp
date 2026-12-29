@@ -371,7 +371,7 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
         // Tetrahedra filling the closed triangle surface (roadmap 6.7).
         {"Tetrahedralize",
          {"Backend", "MaxSize", "MaxVolume", "Grading", "OptimizeSteps", "PostOptimize", "MaxCells",
-          "FaceArray", "StrictBoundary", "ResolveIntersections"}},
+          "FaceArray", "StrictBoundary", "ResolveIntersections", "SplitSurface"}},
         {"RemeshQuads",
          {"TargetFaces", "Backend", "Sharp", "Boundary", "Adaptive", "Dominant", "Seed",
           "MaxCells"}},

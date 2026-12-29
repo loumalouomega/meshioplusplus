@@ -604,9 +604,13 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
         tet_native_optimize(r_cells, rOptions.mOptimizeSteps);
         tet_unflatten(r_cells, used.size());
     }
+    if (rOptions.mSplitSurface)
+        out.mCounts.mPointsLeft += tet_split_surface(r_cells, used.size());
 
-    for (std::size_t t = 0; t < triangles.size(); ++t)
+    for (std::size_t t = 0; t < triangles.size(); ++t) {
         out.mSides.push_back(plc.Sides(t));
+        out.mStandsFor.push_back(plc.StandsFor(t));
+    }
     // Back to all the points: the input's first, then the new ones.
     const std::size_t n = used.size();
     const auto whole = [&](std::int64_t V) {

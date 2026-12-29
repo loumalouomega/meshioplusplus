@@ -1052,6 +1052,7 @@ def _tetrahedralize_step(mesh, step, entry, warnings):
             post_optimize=_flag(step, "PostOptimize", False),
             strict_boundary=_flag(step, "StrictBoundary", False),
             resolve_intersections=_flag(step, "ResolveIntersections", False),
+            split_surface=_flag(step, "SplitSurface", False),
             return_report=True,
         )
     warnings.extend("Tetrahedralize: " + w for w in report["warnings"])

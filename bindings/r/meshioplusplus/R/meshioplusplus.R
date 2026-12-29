@@ -5799,6 +5799,8 @@ mio_metric_from_hessian <- function(mesh, hessian, error = 1e-2, hmin = 1e-3, hm
 #'   to be divided.
 #' @param resolve_intersections `TRUE` mends a surface that crosses itself first
 #'   ([mio_resolve_self_intersections()]), rather than refuse it.
+#' @param split_surface `TRUE` puts points on the surface's edges where that
+#'   clears a flat tetrahedron (`"native"` only).
 #' @return A list: `mesh`, `num_tetrahedra`, `num_points`, `num_new_points`,
 #'   `num_regions`, `num_boundary_triangles`, `boundary_preserved`,
 #'   `hausdorff_to_surface`, `min_dihedral_deg`, `max_dihedral_deg`, `volume`,
@@ -5810,11 +5812,13 @@ mio_metric_from_hessian <- function(mesh, hessian, error = 1e-2, hmin = 1e-3, hm
 mio_tetrahedralize <- function(mesh, backend = "auto", max_size = 0, max_volume = 0,
                                grading = 0.3, optimize_steps = 3, max_cells = 5e7,
                                face_array = "cad:face", post_optimize = FALSE,
-                               strict_boundary = FALSE, resolve_intersections = FALSE) {
+                               strict_boundary = FALSE, resolve_intersections = FALSE,
+                               split_surface = FALSE) {
   .Call(R_mio_tetrahedralize, mesh, as.character(backend), as.numeric(max_size),
         as.numeric(max_volume), as.numeric(grading), as.integer(optimize_steps),
         as.numeric(max_cells), as.character(face_array), as.logical(post_optimize),
-        as.logical(strict_boundary), as.logical(resolve_intersections))
+        as.logical(strict_boundary), as.logical(resolve_intersections),
+        as.logical(split_surface))
 }
 
 #' Move a mesh's points back onto its CAD model

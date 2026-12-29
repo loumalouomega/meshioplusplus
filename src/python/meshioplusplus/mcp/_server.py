@@ -5375,6 +5375,7 @@ def _register_operations(server: FastMCP) -> None:
         post_optimize: bool = False,
         strict_boundary: bool = False,
         resolve_intersections: bool = False,
+        split_surface: bool = False,
     ) -> dict:
         """Fill a closed, manifold, consistently oriented triangle surface
         (a mesh_cad_surface result, a boundary layer's cap) with tetrahedra
@@ -5397,7 +5398,9 @@ def _register_operations(server: FastMCP) -> None:
         whose boundary triangles had to be divided; resolve_intersections
         mends a surface that crosses itself first, rather than refuse it, and
         reports surface_changed, num_intersections_resolved and
-        surface_deviation. backend "netgen" in a build
+        surface_deviation; split_surface lets backend "native" put points on
+        the surface's edges where that clears a flat tetrahedron (the shape
+        stays, the triangles are divided). backend "netgen" in a build
         without it (the meshioplusplus-netgen package, or
         -DMESHIOPLUSPLUS_WITH_NETGEN in a source build) returns an error naming
         both. Reports num_tetrahedra, num_points,

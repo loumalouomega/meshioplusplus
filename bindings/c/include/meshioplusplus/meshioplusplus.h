@@ -9745,7 +9745,10 @@ typedef struct mio_tetrahedralize_opts {
      *  mio_resolve_self_intersections does), rather than refuse it (init: 0;
      *  was reserved, new in v24.0.0). */
     int32_t resolve_intersections;
-    int32_t reserved_i32;
+    /** Non-zero: points on the surface's edges where that clears a flat
+     *  tetrahedron, with the native backend only and not with strict_boundary
+     *  (init: 0; was reserved, new in v24.0.0). */
+    int32_t split_surface;
     int64_t reserved[1];
 } mio_tetrahedralize_opts;
 

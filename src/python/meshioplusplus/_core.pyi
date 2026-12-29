@@ -4049,6 +4049,7 @@ def tetrahedralize(
     post_optimize: bool = False,
     strict_boundary: bool = False,
     resolve_intersections: bool = False,
+    split_surface: bool = False,
 ) -> dict: ...
 def tetrahedralize_backends() -> list[str]:
     """

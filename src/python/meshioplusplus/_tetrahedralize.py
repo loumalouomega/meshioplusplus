@@ -115,6 +115,7 @@ def tetrahedralize(
     post_optimize: bool = False,
     strict_boundary: bool = False,
     resolve_intersections: bool = False,
+    split_surface: bool = False,
     return_report: bool = False,
 ):
     """Fill the closed triangle surface ``mesh`` with tetrahedra.
@@ -157,6 +158,11 @@ def tetrahedralize(
         ``surface_changed`` and how far it is from the one given,
         ``surface_deviation``. A surface that does not cross itself is not
         touched.
+    :param split_surface: where a flat tetrahedron is left that the kept
+        triangles allow no better, put points on the surface's edges beside it
+        (``backend="native"`` only, not with ``strict_boundary``). The shape
+        stays; the triangles are divided, each part keeping its triangle's
+        data and regions, and ``num_boundary_points_added`` counts the points.
     :param return_report: also return the report.
     :returns: the mesh (a ``tetra`` block and a ``triangle`` block: with
         Netgen the input's points first and unchanged and the surface's
@@ -203,6 +209,8 @@ def tetrahedralize(
         raise ValueError(f"{_PREFIX}strict_boundary must be True or False")
     if not isinstance(resolve_intersections, bool):
         raise ValueError(f"{_PREFIX}resolve_intersections must be True or False")
+    if not isinstance(split_surface, bool):
+        raise ValueError(f"{_PREFIX}split_surface must be True or False")
     _core = _core_or_raise("tetrahedralize")
     res = _core.tetrahedralize(
         mesh,
@@ -216,6 +224,7 @@ def tetrahedralize(
         post_optimize=post_optimize,
         strict_boundary=strict_boundary,
         resolve_intersections=resolve_intersections,
+        split_surface=split_surface,
     )
     out = res["mesh"]
     found = [str(w) for w in res["warnings"]]

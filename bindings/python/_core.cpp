@@ -5101,7 +5101,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         [](py::object pymesh, const std::string& backend, double max_size, double max_volume,
            double grading, int optimize_steps, std::int64_t max_cells,
            const std::string& face_array, bool post_optimize, bool strict_boundary,
-           bool resolve_intersections) {
+           bool resolve_intersections, bool split_surface) {
             auto mesh_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = mesh_in.mRefs;
             auto& mesh = mesh_in.mMesh;
@@ -5132,6 +5132,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
             o.mPostOptimize = post_optimize;
             o.mStrictBoundary = strict_boundary;
             o.mResolveIntersections = resolve_intersections;
+            o.mSplitSurface = split_surface;
             meshioplusplus::TetrahedralizeResult r =
                 core_nogil([&] { return meshioplusplus::tetrahedralize(mesh, o); });
             py::dict out;
@@ -5161,7 +5162,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("max_volume") = 0.0, py::arg("grading") = 0.3, py::arg("optimize_steps") = 3,
         py::arg("max_cells") = std::int64_t{50000000}, py::arg("face_array") = "cad:face",
         py::arg("post_optimize") = false, py::arg("strict_boundary") = false,
-        py::arg("resolve_intersections") = false);
+        py::arg("resolve_intersections") = false, py::arg("split_surface") = false);
     m.def(
         "tetrahedralize_backends", [] { return meshioplusplus::tetrahedralize_backends(); },
         "The backend names tetrahedralize accepts besides auto (roadmap 7.7.2).");

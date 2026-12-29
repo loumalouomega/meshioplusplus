@@ -131,6 +131,11 @@ struct TetrahedralizeOptions {
     /// keeps the surface that comes out, and says so in `mSurfaceChanged` (ABI
     /// 52). A surface that does not cross itself is not touched.
     bool mResolveIntersections = false;
+    /// `Native` only: last, put points on the surface's edges where that clears
+    /// tetrahedra that are still flat. It splits the surface's triangles, which
+    /// `mBoundarySubdivided` and `mNumBoundaryPointsAdded` then say; its shape and
+    /// its faces stay. Not with `mStrictBoundary` (ABI 52).
+    bool mSplitSurface = false;
 };
 
 struct TetrahedralizeResult {

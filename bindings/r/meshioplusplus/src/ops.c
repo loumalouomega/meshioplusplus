@@ -4858,7 +4858,7 @@ SEXP R_mio_metric_from_hessian(SEXP mesh, SEXP hessian, SEXP error, SEXP hmin, S
  * Returns list(mesh, num_tetrahedra, ..., backend). */
 SEXP R_mio_tetrahedralize(SEXP mesh, SEXP backend, SEXP max_size, SEXP max_volume, SEXP grading,
                           SEXP optimize_steps, SEXP max_cells, SEXP face_array, SEXP post_optimize,
-                          SEXP strict_boundary, SEXP resolve_intersections) {
+                          SEXP strict_boundary, SEXP resolve_intersections, SEXP split_surface) {
     mio_tetrahedralize_opts opts;
     mio_tetrahedralize_opts_init(&opts);
     {
@@ -4887,6 +4887,7 @@ SEXP R_mio_tetrahedralize(SEXP mesh, SEXP backend, SEXP max_size, SEXP max_volum
     opts.post_optimize = mio_r_bool(post_optimize, "post_optimize") ? 1 : 0;
     opts.strict_boundary = mio_r_bool(strict_boundary, "strict_boundary") ? 1 : 0;
     opts.resolve_intersections = mio_r_bool(resolve_intersections, "resolve_intersections") ? 1 : 0;
+    opts.split_surface = mio_r_bool(split_surface, "split_surface") ? 1 : 0;
     mio_tetrahedralize_report report;
     mio_mesh *out = mio_tetrahedralize(mio_r_mesh(mesh), &opts, &report);
     if (out == NULL) mio_r_fail("tetrahedralize");
