@@ -194,6 +194,20 @@ TEST(TetFacets, MatesAreTheOtherSlotOfTheSameThreeVertices) {
     }
 }
 
+TEST(TetFacets, GrowTakesInWhatSharesAPoint) {
+    // A chain of tetrahedra, each with one point in common with the next, and one apart.
+    const std::vector<std::array<std::int64_t, 4>> tets = {
+        {0, 1, 2, 3}, {3, 4, 5, 6}, {6, 7, 8, 9}, {9, 10, 11, 12}, {13, 14, 15, 16}};
+    using Marks = std::vector<std::uint8_t>;
+    for (const auto& [rings, want] :
+         {std::pair<int, Marks>{0, {1, 0, 0, 0, 0}}, std::pair<int, Marks>{1, {1, 1, 0, 0, 0}},
+          std::pair<int, Marks>{2, {1, 1, 1, 0, 0}}, std::pair<int, Marks>{9, {1, 1, 1, 1, 0}}}) {
+        Marks in = {1, 0, 0, 0, 0};
+        d::tet_grow(tets, 17, rings, in);
+        EXPECT_EQ(in, want) << rings;
+    }
+}
+
 namespace {
 
 struct Block {

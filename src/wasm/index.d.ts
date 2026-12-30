@@ -1073,6 +1073,9 @@ export interface TetrahedralizeOptions {
   strictBoundary?: boolean;
   /** Mend a surface that crosses itself first, rather than refuse it (default false). */
   resolveIntersections?: boolean;
+  /** Put points on the surface's edges where that clears a flat tetrahedron, with
+   * the "native" backend only (default false). */
+  splitSurface?: boolean;
 }
 
 /** What `tetrahedralize` returns. */

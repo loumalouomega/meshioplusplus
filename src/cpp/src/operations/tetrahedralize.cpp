@@ -428,6 +428,7 @@ void tet_native_regions(
     options.mGrading = rOptions.mGrading;
     options.mOptimizeSteps = rOptions.mOptimizeSteps;
     options.mMaxCells = rOptions.mMaxCells;
+    options.mSplitSurface = rOptions.mSplitSurface;
     detail::TetNativeResult made;
     try {
         made = detail::tet_native_mesh(rX, rTris, options);
@@ -484,27 +485,43 @@ void tet_native_regions(
     rResult.mBoundaryPreserved = on_skin == 0;
     rResult.mBoundarySubdivided = on_skin > 0;
     rResult.mNumBoundaryPointsAdded = on_skin;
+    std::int64_t shared = 0;
+    for (std::size_t i = 0; i < made.mCanonical.size(); ++i)
+        shared += made.mCanonical[i] != static_cast<std::int64_t>(i);
+    if (shared > 0)
+        rResult.mWarnings.push_back(std::to_string(shared) +
+                                    " of the surface's points coincide with earlier ones, "
+                                    "which the result uses in their place");
     if (on_skin == 0) {
         rBnd = rTris;
         rBndFace = rTriFace;
-        std::int64_t shared = 0;
-        for (std::size_t i = 0; i < made.mCanonical.size(); ++i)
-            shared += made.mCanonical[i] != static_cast<std::int64_t>(i);
-        if (shared > 0) {
+        if (shared > 0)
             for (auto& r_t : rBnd)
                 for (std::int64_t& r_v : r_t)
                     r_v = made.mCanonical[static_cast<std::size_t>(r_v)];
-            rResult.mWarnings.push_back(std::to_string(shared) +
-                                        " of the surface's points coincide with earlier ones, "
-                                        "which the result uses in their place");
-        }
     } else {
+        std::vector<std::vector<std::size_t>> parts(rTris.size());
         for (std::size_t t = 0; t < made.mCells.mTriangles.size(); ++t) {
             std::array<std::int64_t, 3> v = made.mCells.mTriangles[t];
             for (std::int64_t& r_v : v)
                 r_v = index[static_cast<std::size_t>(r_v)];
             rBnd.push_back(v);
-            rBndFace.push_back(rTriFace[static_cast<std::size_t>(made.mCells.mParent[t])]);
+            const auto parent = static_cast<std::size_t>(made.mCells.mParent[t]);
+            rBndFace.push_back(rTriFace[parent]);
+            parts[parent].push_back(t);
+        }
+        // Those that coincide with an earlier one, of a region next to its, have the
+        // same parts.
+        for (std::size_t t = 0; t < rTris.size(); ++t) {
+            const auto& [first, flipped] = made.mStandsFor[t];
+            if (first == static_cast<std::int64_t>(t))
+                continue;
+            for (const std::size_t part : parts[static_cast<std::size_t>(first)]) {
+                rBnd.push_back(rBnd[part]);
+                if (flipped)
+                    std::swap(rBnd.back()[1], rBnd.back()[2]);
+                rBndFace.push_back(rTriFace[t]);
+            }
         }
         rResult.mHausdorffToSurface = tet_boundary_hausdorff(rPoints, rBnd, rX, rTris);
         rResult.mWarnings.push_back(std::to_string(on_skin) +
@@ -615,6 +632,8 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
         tet_fail("optimize_steps must be between 0 and 100");
     if (o.mMaxCells < 1)
         tet_fail("max_cells must be positive");
+    if (o.mSplitSurface && o.mStrictBoundary)
+        tet_fail("split_surface splits the triangles that strict_boundary keeps: ask for one");
 
     // The triangles, block by block.
     const std::size_t np = rSurface.NumPoints();
@@ -719,6 +738,8 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
     }
     if (o.mStrictBoundary && !use_native)
         tet_fail("strict_boundary is an option of the native backend");
+    if (o.mSplitSurface && !use_native)
+        tet_fail("split_surface is an option of the native backend");
     const bool use_netgen = !named_octree && !use_native &&
                             (p_named || o.mBackend == TetrahedralizeBackend::Netgen ||
                              (o.mBackend == TetrahedralizeBackend::Auto && has_netgen));
@@ -1137,7 +1158,7 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
         result.mWarnings.push_back(std::to_string(flat) +
                                    " tetrahedra are so flat that their volume rounds to nothing");
     if (!tets.empty() && lo < detail::kTetFlatDeg)
-        for (const std::uint8_t f : detail::tet_flat_cells(points, tets, tet_region)) {
+        for (const std::uint8_t f : detail::tet_flat_cells(points, tets, tet_region, bnd)) {
             result.mNumFlatTetrahedra += f != 0;
             result.mNumForcedFlatTetrahedra += f == 2;
         }

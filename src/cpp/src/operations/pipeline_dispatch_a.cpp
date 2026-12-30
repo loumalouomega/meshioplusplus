@@ -298,6 +298,7 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
         o.mPostOptimize = pipe_flag(rStep, "PostOptimize", false);
         o.mStrictBoundary = pipe_flag(rStep, "StrictBoundary", false);
         o.mResolveIntersections = pipe_flag(rStep, "ResolveIntersections", false);
+        o.mSplitSurface = pipe_flag(rStep, "SplitSurface", false);
         TetrahedralizeResult r = tetrahedralize(mesh, o);
         for (const std::string& w : r.mWarnings)
             rReport.mWarnings.push_back("Tetrahedralize: " + w);

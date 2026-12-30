@@ -258,6 +258,59 @@ TEST(TetPlc, ManyNeedlesThroughOneAnothersCells) {
     EXPECT_EQ(counts.mPointsLeft, 0);
 }
 
+TEST(TetPlc, LongEdgesInOneAnothersWayGetPointsAtCommonLevels) {
+    // A tube whose lower rim has many more points than the upper one, and is slanted:
+    // two walls of needles. Split where they are cut, their edges go on cutting one
+    // another; with 500 and 100 points 56,000 more do not recover them.
+    const std::int64_t below = 400, above = 60;
+    PlcSurface s;
+    const auto rim = [&](std::int64_t N, double R, double Z, double Slant) {
+        const std::int64_t first = static_cast<std::int64_t>(s.mPoints.size());
+        for (std::int64_t k = 0; k < N; ++k) {
+            const double a =
+                2.0 * 3.14159265358979323846 * static_cast<double>(k) / static_cast<double>(N);
+            s.Point(R * std::cos(a), R * std::sin(a), Z + Slant * std::cos(a));
+        }
+        return first;
+    };
+    // Between two rims, the first below or outside as seen from the side it faces.
+    const auto strip = [&](std::int64_t A, std::int64_t NA, std::int64_t B, std::int64_t NB,
+                           bool Turn) {
+        for (std::int64_t i = 0, j = 0; i < NA || j < NB;) {
+            Triangle t{A + i % NA, A + (i + 1) % NA, B + j % NB};
+            if (j >= NB || (i < NA && (i + 1) * NB <= (j + 1) * NA)) {
+                ++i;
+            } else {
+                t = {A + i % NA, B + (j + 1) % NB, B + j % NB};
+                ++j;
+            }
+            if (Turn)
+                std::swap(t[1], t[2]);
+            s.mTriangles.push_back(t);
+        }
+    };
+    const std::int64_t ob = rim(below, 1.0, 0.0, 1.0), ot = rim(above, 1.0, 70.0, 0.0);
+    const std::int64_t ib = rim(below, 0.6, 0.0, 0.6), it = rim(above, 0.6, 70.0, 0.0);
+    strip(ob, below, ot, above, false);
+    strip(ib, below, it, above, true);
+    strip(ob, below, ib, below, true);
+    strip(ot, above, it, above, false);
+    TetPlc plc;
+    plc.Build(s.mPoints, s.mTriangles);
+    const TetPlc::Counts counts = plc.GetCounts();
+    EXPECT_GT(counts.mLevelPoints, 1000);
+    EXPECT_LT(counts.mEdgePoints, 15000);
+    double volume = 0.0;
+    const TetPlc::Result cells = plc.Take();
+    for (const auto& t : cells.mTets) {
+        const auto x = [&](std::size_t K) -> const Vec3& {
+            return cells.mPoints[static_cast<std::size_t>(t[K])];
+        };
+        volume += tet_volume6(x(0), x(1), x(2), x(3)) / 6.0;
+    }
+    EXPECT_NEAR(volume, s.Volume(), 1e-9 * s.Volume());
+}
+
 TEST(TetPlc, TrianglesOutOfReachGetPointsOfTheirOwn) {
     // A thin toothed plate, its rims turned against each other and its caps
     // fanned from their centres: the holes of some triangles cannot be filled.

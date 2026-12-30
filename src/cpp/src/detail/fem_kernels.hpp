@@ -37,8 +37,10 @@
 
 // System includes
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 
 // Project includes
@@ -184,6 +186,106 @@ inline bool tet_dihedral_cosines(const Vec3& rA, const Vec3& rB, const Vec3& rC,
 }
 
 /**
+ * @brief The dihedral angles of a tetrahedron without a square root, from the
+ * facet across one corner (the apex) that is kept while the apex moves: near
+ * enough to tell which of them can matter, for a caller that then asks
+ * `tet_dihedral_cosine` for those alone.
+ */
+struct TetApexDihedrals {
+    /// How far an entry of `Squares` can be from the signed square of the cosine
+    /// that `tet_dihedral_cosine` rounds to, and more: a facet at least `kThin`
+    /// of its longest side wide has, from any of its corners, a normal that
+    /// rounding turns or stretches by some 1e-11 at most.
+    static constexpr double kOff = 1e-9;
+    static constexpr double kThin = 1e-4;
+
+    std::array<Vec3, 3> mP{};  // the facet's corners, in the tetrahedron's order
+    Vec3 mNormal{};
+    double mInverse = 0.0;    // of the normal's squared length; 0: too thin
+    double mL01, mL12, mL20;  // the squared lengths of its sides
+    double mSign;             // of the volume over the normal's side
+    /// The entries of `kTetDihedralEdges` of the edges from the apex to the
+    /// three corners, then of (0, 1), (1, 2) and (2, 0).
+    std::array<std::uint8_t, 6> mEdge{};
+
+    /// `Apex` is the corner of the tetrahedron that @p rP leaves out.
+    MIO_ALWAYS_INLINE TetApexDihedrals(const std::array<Vec3, 3>& rP, std::size_t Apex)
+        : mP(rP), mSign(Apex % 2 == 0 ? 1.0 : -1.0) {
+        const Vec3 u = vec3_sub(mP[1], mP[0]), w = vec3_sub(mP[2], mP[0]);
+        mL01 = vec3_dot(u, u);
+        mL20 = vec3_dot(w, w);
+        mL12 = vec3_norm_sq(vec3_sub(mP[2], mP[1]));
+        mNormal = vec3_cross(u, w);
+        const double nn = vec3_dot(mNormal, mNormal);
+        if (Wide(nn, mL01, mL12, mL20))
+            mInverse = 1.0 / nn;
+        constexpr std::uint8_t of[4][6] = {
+            {0, 1, 2, 3, 5, 4}, {0, 3, 4, 1, 5, 2}, {1, 3, 5, 0, 4, 2}, {2, 4, 5, 0, 3, 1}};
+        for (std::size_t k = 0; k < 6; ++k)
+            mEdge[k] = of[Apex][k];
+    }
+
+    /// Whether `tet_volume6`, for the apex at @p rX, is surely above @p Least; false
+    /// tells nothing.
+    MIO_ALWAYS_INLINE bool VolumeAbove(const Vec3& rX, double Least) const {
+        const Vec3 a = vec3_sub(mP[0], rX);
+        const double v = mSign * vec3_dot(mNormal, a) - Least;
+        // Every length of the tetrahedron is at most `|a|` and the facet's longest side
+        // together, and rounding moves either volume by some 1e-15 of that cubed.
+        const double reach = vec3_dot(a, a) + std::max(std::max(mL01, mL12), mL20);
+        return v > 0.0 && v * v > 1e-24 * reach * reach * reach;
+    }
+
+    /// Whether a facet of squared normal @p N2 and squared sides is wide enough.
+    static MIO_ALWAYS_INLINE bool Wide(double N2, double A2, double B2, double C2) {
+        const double most = std::max(std::max(A2, B2), C2);
+        return N2 > kThin * kThin * most * most && N2 > 1e-100 && N2 < 1e100;
+    }
+
+    /// The squares of the cosines, with their signs, in the order of
+    /// `kTetDihedralEdges`, for the apex at @p rX; false (and nothing in
+    /// @p pOut) when a facet is too thin to vouch for them.
+    MIO_ALWAYS_INLINE bool Squares(const Vec3& rX, double* pOut) const {
+        const Vec3 a = vec3_sub(mP[0], rX), b = vec3_sub(mP[1], rX), c = vec3_sub(mP[2], rX);
+        const Vec3 ab = vec3_cross(a, b), bc = vec3_cross(b, c), ca = vec3_cross(c, a);
+        const double la = vec3_dot(a, a), lb = vec3_dot(b, b), lc = vec3_dot(c, c);
+        const double nab = vec3_dot(ab, ab), nbc = vec3_dot(bc, bc), nca = vec3_dot(ca, ca);
+        if (!(mInverse > 0.0 && Wide(nab, la, lb, mL01) && Wide(nbc, lb, lc, mL12) &&
+              Wide(nca, lc, la, mL20)))
+            return false;
+        const double iab = 1.0 / nab, ibc = 1.0 / nbc, ica = 1.0 / nca;
+        const double d0 = -vec3_dot(ab, ca), d1 = -vec3_dot(ab, bc), d2 = -vec3_dot(bc, ca),
+                     d3 = vec3_dot(ab, mNormal), d4 = vec3_dot(bc, mNormal),
+                     d5 = vec3_dot(ca, mNormal);
+        pOut[mEdge[0]] = d0 * std::fabs(d0) * (iab * ica);
+        pOut[mEdge[1]] = d1 * std::fabs(d1) * (iab * ibc);
+        pOut[mEdge[2]] = d2 * std::fabs(d2) * (ibc * ica);
+        pOut[mEdge[3]] = d3 * std::fabs(d3) * (iab * mInverse);
+        pOut[mEdge[4]] = d4 * std::fabs(d4) * (ibc * mInverse);
+        pOut[mEdge[5]] = d5 * std::fabs(d5) * (ica * mInverse);
+        return true;
+    }
+};
+
+/// The largest of six, with no branch on which it is.
+MIO_ALWAYS_INLINE double tet_largest(const double (&rX)[6]) {
+    return std::max(std::max(std::max(rX[0], rX[1]), std::max(rX[2], rX[3])),
+                    std::max(rX[4], rX[5]));
+}
+
+/// `tet_min_dihedral` once `TetApexDihedrals` gave @p rSquares, @p Most the largest.
+MIO_ALWAYS_INLINE double tet_min_dihedral_of(const Vec3& rA, const Vec3& rB, const Vec3& rC,
+                                             const Vec3& rD, const double (&rSquares)[6],
+                                             double Most) {
+    const Vec3 p[4] = {rA, rB, rC, rD};
+    double least = 180.0;
+    for (std::size_t k = 0; k < 6; ++k)
+        if (rSquares[k] > Most - 4.0 * TetApexDihedrals::kOff)
+            least = std::min(least, std::acos(tet_dihedral_cosine(p, k)) * kTetRadToDeg);
+    return least;
+}
+
+/**
  * @brief The least dihedral angle of the tetrahedron (A, B, C, D), in degrees,
  * whatever its orientation; 0 for a degenerate one.
  *
@@ -193,10 +295,14 @@ inline bool tet_dihedral_cosines(const Vec3& rA, const Vec3& rB, const Vec3& rC,
  * accurate to an ulp or so), so its acos is skipped: the result is bit for bit
  * what evaluating all six gives (roadmap 5.5.2). Moved verbatim from
  * `optimize_volume`, whose digests pin it; the cosines are
- * `tet_dihedral_cosines`'.
+ * `tet_dihedral_cosines`'. `TetApexDihedrals` tells which of them can be within
+ * that gap of the largest, which is over 0.3 in any tetrahedron, and only those
+ * are taken; a tetrahedron with too thin a facet has all six taken.
  */
 inline double tet_min_dihedral(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) {
     double cs[6];
+    if (TetApexDihedrals({rB, rC, rD}, 0).Squares(rA, cs))
+        return tet_min_dihedral_of(rA, rB, rC, rD, cs, tet_largest(cs));
     if (!tet_dihedral_cosines(rA, rB, rC, rD, cs))
         return 0.0;
     double least = 180.0;
@@ -210,6 +316,60 @@ inline double tet_min_dihedral(const Vec3& rA, const Vec3& rB, const Vec3& rC, c
             least = std::min(least, std::acos(c) * kTetRadToDeg);
     return least;
 }
+
+/**
+ * @brief An angle, in degrees, that `tet_min_dihedral` of many tetrahedra is
+ * compared with: which side of it one lies on is mostly told by the squares of
+ * its cosines, with no square root nor arc cosine.
+ */
+class TetDihedralBar {
+public:
+    /// `Deg` in [0, 90]; with another one nothing is told ahead.
+    explicit TetDihedralBar(double Deg) : mDeg(Deg) {
+        if (Deg >= 0.0 && Deg <= 90.0) {
+            const double c = std::cos(Deg / kTetRadToDeg);
+            mAbove = c * c - kMargin;
+            mBelow = c * c + kMargin;
+        }
+    }
+
+    /// Whether the tetrahedron's least angle is at least the bar.
+    bool Reached(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) const {
+        double cs[6];
+        if (!TetApexDihedrals({rB, rC, rD}, 0).Squares(rA, cs))
+            return tet_min_dihedral(rA, rB, rC, rD) >= mDeg;
+        const double most = tet_largest(cs);
+        return most < mAbove ||
+               (!(most > mBelow) && tet_min_dihedral_of(rA, rB, rC, rD, cs, most) >= mDeg);
+    }
+
+    /// Whether the tetrahedron's least angle is above the bar.
+    bool Passed(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) const {
+        double cs[6];
+        if (!TetApexDihedrals({rB, rC, rD}, 0).Squares(rA, cs))
+            return tet_min_dihedral(rA, rB, rC, rD) > mDeg;
+        const double most = tet_largest(cs);
+        return most < mAbove ||
+               (!(most > mBelow) && tet_min_dihedral_of(rA, rB, rC, rD, cs, most) > mDeg);
+    }
+
+    /// `tet_min_dihedral` when that is above the bar, else a number that is not.
+    double Over(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) const {
+        double cs[6];
+        if (!TetApexDihedrals({rB, rC, rD}, 0).Squares(rA, cs))
+            return tet_min_dihedral(rA, rB, rC, rD);
+        const double most = tet_largest(cs);
+        return most > mBelow ? mDeg : tet_min_dihedral_of(rA, rB, rC, rD, cs, most);
+    }
+
+private:
+    // Far over what `Squares` is off by, and far under any difference that matters.
+    static constexpr double kMargin = 1e-8;
+
+    double mDeg;
+    double mAbove = -std::numeric_limits<double>::infinity();
+    double mBelow = std::numeric_limits<double>::infinity();
+};
 
 /**
  * @brief The least and the largest dihedral angle of (A, B, C, D), in degrees,

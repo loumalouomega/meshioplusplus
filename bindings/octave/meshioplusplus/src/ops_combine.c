@@ -1160,6 +1160,7 @@ static mxArray *O_mio_tetrahedralize(const mxArray **a) {
     opts.post_optimize = mio_o_bool(a[8], "post_optimize") ? 1 : 0;
     opts.strict_boundary = mio_o_bool(a[9], "strict_boundary") ? 1 : 0;
     opts.resolve_intersections = mio_o_bool(a[10], "resolve_intersections") ? 1 : 0;
+    opts.split_surface = mio_o_bool(a[11], "split_surface") ? 1 : 0;
     mio_tetrahedralize_report report;
     mio_mesh *out = mio_tetrahedralize(mio_o_mesh(a[0]), &opts, &report);
     if (out == NULL) mio_o_fail("tetrahedralize");
@@ -1946,7 +1947,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_mesh_domain, 11),
     MIO_O_ENTRY(mio_move, 11),
     MIO_O_ENTRY(mio_metric_from_hessian, 6),
-    MIO_O_ENTRY(mio_tetrahedralize, 11),
+    MIO_O_ENTRY(mio_tetrahedralize, 12),
     MIO_O_ENTRY(mio_undo_green, 2),
     MIO_O_ENTRY(mio_undo_green_fine, 1),
     MIO_O_ENTRY(mio_meshes_equal, 5),

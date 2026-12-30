@@ -211,3 +211,30 @@ TEST(SlotRuns, GroupFacetsMatchesAMapOfSortedKeys) {
                     "rows with invalid ids");
     sr_check_facets(SrFacets{}, 10, det::FacetKeyPath::Auto, "empty");
 }
+
+// Records sorted by bucket are what a plain sort by the same total order gives,
+// whether the buckets or the records are the longer list.
+TEST(SlotRuns, SortByBucketIsASort) {
+    struct Rec {
+        Key mKey;
+        std::int64_t mSlot;
+        bool operator==(const Rec&) const = default;
+    };
+    const auto less = [](const Rec& a, const Rec& b) {
+        return a.mKey != b.mKey ? a.mKey < b.mKey : a.mSlot < b.mSlot;
+    };
+    for (const std::size_t n :
+         {std::size_t{0}, std::size_t{1}, std::size_t{100}, std::size_t{200000}})
+        for (const std::int64_t range : {1, 60, 5000, 3000000}) {
+            const std::vector<Key> keys = sr_keys(n, range);
+            std::vector<Rec> recs(n);
+            for (std::size_t i = 0; i < n; ++i)
+                recs[i] = {keys[i], static_cast<std::int64_t>(n - i)};
+            std::vector<Rec> expected = recs;
+            std::sort(expected.begin(), expected.end(), less);
+            det::sort_by_bucket(
+                recs, static_cast<std::size_t>(range), [](const Rec& rR) { return rR.mKey[0]; },
+                less);
+            EXPECT_TRUE(recs == expected) << n << " " << range;
+        }
+}

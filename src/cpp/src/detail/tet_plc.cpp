@@ -23,15 +23,18 @@
 
 // System includes
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 #include <string>
 
 // Project includes
 #include "meshioplusplus/detail/point_triangle.hpp"
+#include "meshioplusplus/progress.hpp"
 
 // Project includes (private, not installed)
 #include "dt3d.hpp"
@@ -185,11 +188,21 @@ TetPlc::Vertex TetPlc::AddVertex(const Vec3& rP, std::int64_t Input) {
     mTouched.push_back(0);
     for (const double x : at)
         mMagnitude = std::max(mMagnitude, std::fabs(x));
+    Bound(at);
     return static_cast<Vertex>(mPoints.size() - 1);
+}
+
+// With coordinates up to M, a difference is at most 2 M and `Orient`'s sums are at
+// most 6 M and 7 M: its limit is under 128 ulp * 756 M^3 whatever the points.
+void TetPlc::Bound(const Vec3& rP) {
+    const double most = std::max({std::fabs(rP[0]), std::fabs(rP[1]), std::fabs(rP[2])});
+    mOrientBound = std::max(
+        mOrientBound, 128.0 * std::numeric_limits<double>::epsilon() * 800.0 * most * most * most);
 }
 
 void TetPlc::Place(Vertex V, const Vec3& rAt) {
     mPoints[static_cast<std::size_t>(V)] = rAt;
+    Bound(rAt);
     mSerialOf[static_cast<std::size_t>(V)] = ++mNumSerials;
 }
 
@@ -346,24 +359,23 @@ int TetPlc::Orient(Vertex A, Vertex B, Vertex C, Vertex D) const {
     // The rounded points first: each coordinate is within an ulp of the exact
     // one, so a difference is within `e` of its own, and a determinant that is
     // larger than what that can change has the exact sign.
-    double m[3][3];
-    Vec3 most{}, size{};
-    const Vertex row[3] = {A, B, C};
-    for (std::size_t k = 0; k < 3; ++k) {
-        size[k] = std::fabs(At(D)[k]);
-        for (std::size_t i = 0; i < 3; ++i) {
-            m[i][k] = At(row[i])[k] - At(D)[k];
-            most[k] = std::max(most[k], std::fabs(m[i][k]));
-            size[k] = std::max(size[k], std::fabs(At(row[i])[k]));
-        }
-    }
-    const double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) +
-                       m[0][1] * (m[1][2] * m[2][0] - m[1][0] * m[2][2]) +
-                       m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    const double *a = At(A), *b = At(B), *c = At(C), *d = At(D);
+    const double ax = a[0] - d[0], ay = a[1] - d[1], az = a[2] - d[2];
+    const double bx = b[0] - d[0], by = b[1] - d[1], bz = b[2] - d[2];
+    const double cx = c[0] - d[0], cy = c[1] - d[1], cz = c[2] - d[2];
+    const double det =
+        ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+    // Sums, which are not less than the largest and need no comparisons.
+    const auto sum = [](double X, double Y, double Z) {
+        return std::fabs(X) + std::fabs(Y) + std::fabs(Z);
+    };
+    // No determinant of these points can change by more than that.
+    if (std::fabs(det) > mOrientBound)
+        return plc_sign(det);
+    const double mx = sum(ax, bx, cx), my = sum(ay, by, cy), mz = sum(az, bz, cz);
+    const double sx = std::fabs(d[0]) + mx, sy = std::fabs(d[1]) + my, sz = std::fabs(d[2]) + mz;
     constexpr double ulp = std::numeric_limits<double>::epsilon();
-    if (std::fabs(det) > 128.0 * ulp *
-                             (size[0] * most[1] * most[2] + most[0] * size[1] * most[2] +
-                              most[0] * most[1] * size[2]))
+    if (std::fabs(det) > 128.0 * ulp * (sx * my * mz + mx * sy * mz + mx * my * sz))
         return plc_sign(det);
     if (ThreeInLine({A, B, C, D}) || OnePlane(A, B, C, D))
         return 0;
@@ -517,8 +529,8 @@ TetPlc::Tri TetPlc::Facet(Cell C, int K) const {
 }
 
 TetPlc::Tri TetPlc::Key(Tri T) {
-    std::sort(T.begin(), T.end());
-    return T;
+    const auto [a, b] = std::minmax(T[0], T[1]);
+    return {std::min(a, T[2]), std::max(a, std::min(b, T[2])), std::max(b, T[2])};
 }
 
 std::uint64_t TetPlc::EdgeKey(Vertex A, Vertex B) {
@@ -535,7 +547,8 @@ void TetPlc::Kill(Cell C) {
 void TetPlc::Replace(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew,
                      std::int32_t Component, const Walls* pWalls) {
     ++mNumReplaced;
-    std::vector<std::pair<Tri, std::int32_t>> facets;
+    auto& facets = mFacets;
+    facets.clear();
     ++mRound;
     for (const Cell c : rOld)
         mStamp[static_cast<std::size_t>(c)] = mRound;
@@ -578,24 +591,37 @@ void TetPlc::Replace(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew
         }
         mLast = c;
     }
-    std::sort(facets.begin(), facets.end());
-    for (std::size_t i = 0; i < facets.size();) {
-        if (i + 1 < facets.size() && facets[i].first == facets[i + 1].first) {
-            const auto a = static_cast<std::size_t>(facets[i].second);
-            const auto b = static_cast<std::size_t>(facets[i + 1].second);
-            mLinks[a] = facets[i + 1].second;
-            mLinks[b] = facets[i].second;
-            // A wall on the rim of the hole stays; the cell outside knows it.
-            mWall[a] = mWall[b] = std::max(mWall[a], mWall[b]);
-            i += 2;
+    // The two sides of each facet, by hashing: a table at most half full.
+    const int bits = std::bit_width(2 * facets.size());
+    const std::size_t mask = (std::size_t{1} << bits) - 1;
+    mFacetAt.assign(mask + 1, 0);
+    mFacetMet.assign(facets.size(), 0);
+    for (std::size_t i = 0; i < facets.size(); ++i) {
+        const Tri& k = facets[i].first;
+        std::uint64_t mixed = ((std::uint64_t{static_cast<std::uint32_t>(k[0])} << 32) |
+                               static_cast<std::uint32_t>(k[1])) *
+                              0x9E3779B97F4A7C15ull;
+        mixed = (mixed ^ (mixed >> 32) ^ static_cast<std::uint32_t>(k[2])) * 0xD6E8FEB86659FD93ull;
+        std::size_t h = static_cast<std::size_t>(mixed >> (64 - bits));
+        while (mFacetAt[h] != 0 &&
+               (mFacetMet[mFacetAt[h] - 1] != 0 || facets[mFacetAt[h] - 1].first != k))
+            h = (h + 1) & mask;
+        if (mFacetAt[h] == 0) {
+            mFacetAt[h] = static_cast<std::uint32_t>(i + 1);
             continue;
         }
-        const auto it = pWalls ? pWalls->find(facets[i].first) : Walls::const_iterator{};
-        if (!pWalls || it == pWalls->end())
-            throw std::logic_error("tet_plc: a facet of the filling meets nothing");
-        mWall[static_cast<std::size_t>(facets[i].second)] = it->second;
-        ++i;
+        const std::size_t other = mFacetAt[h] - 1;
+        mFacetMet[i] = mFacetMet[other] = 1;
+        const auto a = static_cast<std::size_t>(facets[other].second);
+        const auto b = static_cast<std::size_t>(facets[i].second);
+        mLinks[a] = facets[i].second;
+        mLinks[b] = facets[other].second;
+        // A wall on the rim of the hole stays; the cell outside knows it.
+        mWall[a] = mWall[b] = std::max(mWall[a], mWall[b]);
     }
+    for (std::size_t i = 0; i < facets.size(); ++i)
+        if (mFacetMet[i] == 0 && (!pWalls || pWalls->count(facets[i].first) == 0))
+            throw std::logic_error("tet_plc: a facet of the filling meets nothing");
     if (pWalls)
         for (const auto& [key, slot] : facets)
             if (const auto it = pWalls->find(key); it != pWalls->end())
@@ -615,7 +641,9 @@ void TetPlc::Swap(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew) {
 std::vector<TetPlc::Cell> TetPlc::Star(Vertex A) const {
     ++mStarRound;
     mStarStamp.resize(mCells.size(), 0);
-    std::vector<Cell> out{mVertexCell[static_cast<std::size_t>(A)]};
+    std::vector<Cell> out;
+    out.reserve(64);
+    out.push_back(mVertexCell[static_cast<std::size_t>(A)]);
     mStarStamp[static_cast<std::size_t>(out[0])] = mStarRound;
     for (std::size_t i = 0; i < out.size(); ++i)
         for (int k = 0; k < 4; ++k) {
@@ -661,14 +689,12 @@ bool TetPlc::HasEdge(Vertex A, Vertex B) const {
 }
 
 std::int32_t TetPlc::FindFacet(const Tri& rT) const {
-    for (const Cell c : Star(rT[0])) {
-        if (SlotOf(c, rT[1]) < 0 || SlotOf(c, rT[2]) < 0)
-            continue;
-        for (int k = 0; k < 4; ++k) {
-            const Vertex v = V(c)[static_cast<std::size_t>(k)];
-            if (v != rT[0] && v != rT[1] && v != rT[2])
-                return static_cast<std::int32_t>(Slot(c, k));
-        }
+    const Cell c =
+        FirstInStar(rT[0], [&](Cell C) { return SlotOf(C, rT[1]) >= 0 && SlotOf(C, rT[2]) >= 0; });
+    for (int k = 0; c != kNone && k < 4; ++k) {
+        const Vertex v = V(c)[static_cast<std::size_t>(k)];
+        if (v != rT[0] && v != rT[1] && v != rT[2])
+            return static_cast<std::int32_t>(Slot(c, k));
     }
     return kNone;
 }
@@ -931,7 +957,8 @@ std::vector<double> TetPlc::Crossings(Vertex A, Vertex B) {
 
 bool TetPlc::InsertVertex(Vertex P, Cell Seed, double Clearance) {
     // The cells P lies in or on: the hole whatever the spheres say.
-    std::vector<Cell> core{Seed};
+    std::vector<Cell>& core = mInsert.mCore;
+    core.assign(1, Seed);
     for (std::size_t i = 0; i < core.size(); ++i) {
         if (GhostSlot(core[i]) >= 0)
             continue;
@@ -947,9 +974,10 @@ bool TetPlc::InsertVertex(Vertex P, Cell Seed, double Clearance) {
             core.push_back(n);
         }
     }
-    std::vector<Cell> refused;
-    std::vector<Cell> hole;
-    std::vector<Tet> made;
+    std::vector<Cell>& refused = mInsert.mRefused;
+    std::vector<Cell>& hole = mInsert.mHole;
+    std::vector<Tet>& made = mInsert.mMade;
+    refused.clear();
     std::vector<std::uint64_t> rim;
     while (true) {
         hole = core;
@@ -1104,7 +1132,7 @@ void TetPlc::ReadTriangles(const std::vector<std::array<std::int64_t, 3>>& rTria
     mSegmentOf = std::move(segment_of);
 }
 
-void TetPlc::SplitSubsegment(Vertex A, Vertex B, bool Through) {
+void TetPlc::SplitSubsegment(Vertex A, Vertex B, bool Through, double At) {
     const std::int32_t id = mSegmentOf.at(EdgeKey(A, B));
     Segment& r_s = mSegments[static_cast<std::size_t>(id)];
     auto at = std::find_if(r_s.mChain.begin(), r_s.mChain.end(),
@@ -1114,8 +1142,10 @@ void TetPlc::SplitSubsegment(Vertex A, Vertex B, bool Through) {
     const Vec3 e = vec3_sub(mPoints[static_cast<std::size_t>(r_s.mB)],
                             mPoints[static_cast<std::size_t>(r_s.mA)]);
     const double length = std::sqrt(vec3_dot(e, e));
-    double t = 0.5 * (lo + hi);
-    if (lo == 0.0 || hi == 1.0) {
+    double t = At > 0.0 ? At : 0.5 * (lo + hi);
+    if (At > 0.0) {
+        // where it was asked for
+    } else if (lo == 0.0 || hi == 1.0) {
         // The power of two between a third and two thirds of the length.
         int exponent = 0;
         (void)std::frexp((hi - lo) * length * (2.0 / 3.0), &exponent);
@@ -1139,8 +1169,9 @@ void TetPlc::SplitSubsegment(Vertex A, Vertex B, bool Through) {
     mSpare = !Through || mSplits[static_cast<std::size_t>(id)] <= kSpareSplits;
     Vertex v = kNone;
     bool through = false;
+    const bool halve = Through && mStalled && Crossings(first, last).size() > kStallCrossings;
     for (const double part : {0.5, 0.25, 0.75, 0.125, 0.875}) {
-        if (!Through || through)
+        if (!Through || through || halve)
             break;
         const double x = part == 0.5 ? t : lo + part * (hi - lo);
         if (x <= lo || x >= hi)
@@ -1157,7 +1188,7 @@ void TetPlc::SplitSubsegment(Vertex A, Vertex B, bool Through) {
     // Else one that brings its half next to an end: just behind something the
     // piece crosses, where it sees all around; the rest crosses less.
     Vertex joined = kNone;
-    if (Through && !through) {
+    if (Through && !through && !halve) {
         std::vector<double> at_crossing = Crossings(first, last);
         const std::size_t n = at_crossing.size();
         at_crossing.insert(at_crossing.begin(), 0.0);
@@ -1233,10 +1264,11 @@ bool TetPlc::FillRing(const std::vector<Vertex>& rArc, Vertex P, Vertex Q, int T
             const std::size_t at = i * n + i + span;
             for (std::size_t k = i + 1; k < i + span && (choose || split[at] == 0); ++k) {
                 const std::size_t near = i * n + k, far = k * n + i + span;
+                double angle = std::min(least[near], least[far]);
                 if ((k > i + 1 && split[near] == 0) || (k + 1 < i + span && split[far] == 0) ||
+                    (split[at] != 0 && angle <= least[at]) ||
                     !cells(rArc[i], rArc[k], rArc[i + span], pair))
                     continue;
-                double angle = std::min(least[near], least[far]);
                 if (choose)
                     angle = std::min({angle, Angle(pair[0]), Angle(pair[1])});
                 if (split[at] == 0 || angle > least[at]) {
@@ -1312,10 +1344,18 @@ bool TetPlc::RemoveEdge(Cell C, Vertex P, Vertex Q, Vertex A, Vertex B, int Dept
     for (int round = 0; round < 8; ++round) {
         Cell first = C;
         if (round > 0) {
+            // The last with A, of which there are two at most, or the first.
             first = kNone;
-            for (const Cell c : Star(P))
-                if (SlotOf(c, Q) >= 0 && (first == kNone || SlotOf(c, A) >= 0))
-                    first = c;
+            int with = 0;
+            FirstInStar(P, [&](Cell X) {
+                if (SlotOf(X, Q) < 0)
+                    return false;
+                const bool both = A != kFree && SlotOf(X, A) >= 0;
+                if (both || first == kNone)
+                    first = X;
+                with += both ? 1 : 0;
+                return A == kFree || with == 2;
+            });
             if (first == kNone)
                 return true;  // gone with another
         }
@@ -1370,7 +1410,7 @@ bool TetPlc::RemoveEdge(Cell C, Vertex P, Vertex Q, Vertex A, Vertex B, int Dept
             for (const auto& r_arc : {inner, outer})
                 fine = fine && (r_arc.size() > 2 ? FillRing(r_arc, P, Q, turn, made) : hull);
         }
-        if (fine && mNumComponents > 0 && Worst(ring) >= Worst(made))
+        if (fine && mNumComponents > 0 && !AllOver(made, Worst(ring)))
             return false;
         if (fine) {
             Swap(ring, made);
@@ -1391,42 +1431,47 @@ bool TetPlc::RemoveEdge(Cell C, Vertex P, Vertex Q, Vertex A, Vertex B, int Dept
 // One flip at the first thing the segment from `A` to `B` crosses, a facet or
 // an edge, after which it crosses less. False when that flip cannot be made.
 bool TetPlc::FlipTo(Vertex A, Vertex B, int Depth) {
-    for (const Cell c : Star(A)) {
-        if (GhostSlot(c) >= 0)
-            continue;
-        const int own = SlotOf(c, A);
-        const Tri f = Facet(c, own);
-        const std::int32_t across = mLinks[Slot(c, own)];
+    int own = 0;
+    Tri f{};
+    std::array<int, 3> o{};
+    const Cell c = FirstInStar(A, [&](Cell C) {
+        if (GhostSlot(C) >= 0)
+            return false;
+        own = SlotOf(C, A);
+        f = Facet(C, own);
         if (Orient(f[0], f[1], f[2], B) >= 0)
-            continue;
-        std::array<int, 3> o{};
-        for (std::size_t k = 0; k < 3; ++k)
+            return false;
+        for (std::size_t k = 0; k < 3; ++k) {
             o[k] = Orient(f[k], f[(k + 1) % 3], B, A);
-        if (*std::min_element(o.begin(), o.end()) < 0)
-            continue;
-        const auto zeros = std::count(o.begin(), o.end(), 0);
-        if (zeros == 0) {
-            if (mWall[Slot(c, own)] != kNone)
+            if (o[k] < 0)
                 return false;
-            const Vertex x = V(across / 4)[static_cast<std::size_t>(across % 4)];
-            std::vector<Tet> made;
-            for (std::size_t k = 0; k < 3; ++k) {
-                made.push_back({f[k], f[(k + 1) % 3], x, A});
-                if (x == kInfinite || Orient(f[k], f[(k + 1) % 3], x, A) <= 0)
-                    return false;
-            }
-            Swap({c, across / 4}, made);
-            return true;
         }
-        if (zeros != 1)
+        return true;
+    });
+    if (c == kNone)
+        return false;
+    const auto zeros = std::count(o.begin(), o.end(), 0);
+    if (zeros == 0) {
+        const std::int32_t across = mLinks[Slot(c, own)];
+        if (mWall[Slot(c, own)] != kNone)
             return false;
-        const auto e = static_cast<std::size_t>(std::find(o.begin(), o.end(), 0) - o.begin());
-        const Vertex p = f[e], q = f[(e + 1) % 3];
-        if (mSegmentOf.count(EdgeKey(p, q)))
-            return false;
-        return RemoveEdge(c, p, q, A, B, Depth);
+        const Vertex x = V(across / 4)[static_cast<std::size_t>(across % 4)];
+        std::vector<Tet> made;
+        for (std::size_t k = 0; k < 3; ++k) {
+            made.push_back({f[k], f[(k + 1) % 3], x, A});
+            if (x == kInfinite || Orient(f[k], f[(k + 1) % 3], x, A) <= 0)
+                return false;
+        }
+        Swap({c, across / 4}, made);
+        return true;
     }
-    return false;
+    if (zeros != 1)
+        return false;
+    const auto e = static_cast<std::size_t>(std::find(o.begin(), o.end(), 0) - o.begin());
+    const Vertex p = f[e], q = f[(e + 1) % 3];
+    if (mSegmentOf.count(EdgeKey(p, q)))
+        return false;
+    return RemoveEdge(c, p, q, A, B, Depth);
 }
 
 // Change the edge `P Q` for the other diagonal of the two facets on it in the
@@ -1580,14 +1625,13 @@ bool TetPlc::FlipBetween(Vertex A, Vertex B, int Depth, bool Points) {
                 std::find(f.begin(), f.end(), A) == f.end() && Pierces(A, B, f))
                 visit(mLinks[Slot(c, k)] / 4);
     }
-    for (const auto& r_edge : edges)
-        for (const Cell c : Star(r_edge[0]))
-            if (GhostSlot(c) < 0 && SlotOf(c, r_edge[1]) >= 0) {
-                if (Points ? SwapDiagonal(c, r_edge[0], r_edge[1], A)
-                           : RemoveEdge(c, r_edge[0], r_edge[1], A, B, Depth))
-                    return true;
-                break;
-            }
+    for (const auto& r_edge : edges) {
+        const Cell c = FirstInStar(
+            r_edge[0], [&](Cell C) { return GhostSlot(C) < 0 && SlotOf(C, r_edge[1]) >= 0; });
+        if (c != kNone && (Points ? SwapDiagonal(c, r_edge[0], r_edge[1], A)
+                                  : RemoveEdge(c, r_edge[0], r_edge[1], A, B, Depth)))
+            return true;
+    }
     return false;
 }
 
@@ -1635,6 +1679,140 @@ bool TetPlc::FlipIn(const Tri& rT) {
     return false;
 }
 
+// Long edges side by side, each with an end in common with the next, are in one
+// another's way as long as their points are at different heights: a point level with
+// the middle of the next edge's piece keeps it from being an edge of the mesh. Two
+// edges from one point have theirs level at equal distances from it. So the edges
+// that such a strip or fan is made of get one measure along them all, passed on
+// from each to the next at the end they share, and points where that is a multiple
+// of a step. Strips the same way begin with the measure along one direction, so that
+// theirs are level too, about: two walls close together.
+void TetPlc::PlanLevels(std::size_t From) {
+    std::vector<std::int32_t> seeds, others;
+    for (std::size_t i = From; i < mLost.size(); ++i) {
+        const auto [a, b] = mLost[i];
+        const auto it = mSegmentOf.find(EdgeKey(a, b));
+        if (it != mSegmentOf.end())
+            (Crossings(a, b).size() > kStallCrossings ? seeds : others).push_back(it->second);
+    }
+    std::sort(seeds.begin(), seeds.end());
+    std::sort(others.begin(), others.end());
+    const std::size_t deep = seeds.size();
+    seeds.insert(seeds.end(), others.begin(), others.end());
+    std::unordered_map<Vertex, std::vector<std::int32_t>> at;
+    for (std::size_t s = 0; s < mSegments.size(); ++s)
+        for (const Vertex v : {mSegments[s].mA, mSegments[s].mB})
+            at[v].push_back(static_cast<std::int32_t>(s));
+    const auto along = [&](std::int32_t S) {
+        const Segment& r_s = mSegments[static_cast<std::size_t>(S)];
+        return vec3_sub(mPoints[static_cast<std::size_t>(r_s.mB)],
+                        mPoints[static_cast<std::size_t>(r_s.mA)]);
+    };
+    // The measure where each edge starts, and whether it falls from there on.
+    struct Measure {
+        double mStart = 0.0;
+        bool mFalls = false;
+        bool mKnown = false;
+    };
+    std::vector<Measure> measure(mSegments.size());
+    std::vector<std::pair<Vec3, double>> ways;  // with the length of the edge each is from
+    for (std::size_t n = 0; n < seeds.size(); ++n) {
+        const std::int32_t seed = seeds[n];
+        Measure& r_first = measure[static_cast<std::size_t>(seed)];
+        if (r_first.mKnown)
+            continue;
+        const Vec3 first = along(seed);
+        const double size = std::sqrt(vec3_norm_sq(first));
+        auto way = std::find_if(ways.begin(), ways.end(), [&](const auto& rW) {
+            return std::fabs(vec3_dot(rW.first, first)) >= kLevelCos * size;
+        });
+        if (n >= deep && (way == ways.end() || size < kLevelShorter * way->second))
+            continue;
+        if (way == ways.end())
+            way = ways.insert(ways.end(), {vec3_scale(first, 1.0 / size), size});
+        r_first.mStart = vec3_dot(
+            way->first,
+            mPoints[static_cast<std::size_t>(mSegments[static_cast<std::size_t>(seed)].mA)]);
+        r_first.mFalls = vec3_dot(way->first, first) < 0.0;
+        r_first.mKnown = true;
+        std::vector<std::int32_t> strip{seed};
+        double longest = 0.0;
+        // NOLINTNEXTLINE(modernize-loop-convert): the strip grows
+        for (std::size_t i = 0; i < strip.size(); ++i) {
+            const std::int32_t s = strip[i];
+            const Segment& r_s = mSegments[static_cast<std::size_t>(s)];
+            const Measure own = measure[static_cast<std::size_t>(s)];
+            const Vec3 e = along(s);
+            const double length = std::sqrt(vec3_norm_sq(e));
+            longest = std::max(longest, length);
+            for (const Vertex v : {r_s.mA, r_s.mB}) {
+                const double here =
+                    v == r_s.mA ? own.mStart : own.mStart + (own.mFalls ? -length : length);
+                for (const std::int32_t other : at[v]) {
+                    Measure& r_other = measure[static_cast<std::size_t>(other)];
+                    if (r_other.mKnown)
+                        continue;
+                    const Vec3 f = along(other);
+                    const double its = std::sqrt(vec3_norm_sq(f));
+                    const bool starts = mSegments[static_cast<std::size_t>(other)].mA == v;
+                    // Both away from the point they share.
+                    const double cosine = ((v == r_s.mA) == starts ? 1.0 : -1.0) * vec3_dot(e, f);
+                    if (its < kLevelShorter * length || cosine < kLevelCos * its * length)
+                        continue;
+                    r_other.mKnown = true;
+                    r_other.mFalls = (v == r_s.mA) == starts ? own.mFalls : !own.mFalls;
+                    r_other.mStart = starts ? here : here - (r_other.mFalls ? -its : its);
+                    strip.push_back(other);
+                }
+            }
+        }
+        const double step = std::exp2(std::floor(std::log2(longest / kLevelsPerEdge)));
+        for (const std::int32_t s : strip) {
+            const Measure& r_m = measure[static_cast<std::size_t>(s)];
+            const double length = std::sqrt(vec3_norm_sq(along(s)));
+            const double low = r_m.mFalls ? r_m.mStart - length : r_m.mStart;
+            const double high = low + length;
+            // The edges at an end are as long as the next ends are away, about.
+            const auto room = [&](Vertex V) {
+                double least = step;
+                for (const std::int32_t other : at[V])
+                    least = std::min(least, std::sqrt(vec3_norm_sq(along(other))));
+                return least;
+            };
+            const Segment& r_s = mSegments[static_cast<std::size_t>(s)];
+            const double at_low = room(r_m.mFalls ? r_s.mB : r_s.mA);
+            const double at_high = room(r_m.mFalls ? r_s.mA : r_s.mB);
+            std::vector<double> parts;
+            const auto put = [&](double X, double Size) {  // not next to an end
+                if (X > low + 0.25 * Size && X < high - 0.25 * Size)
+                    parts.push_back((r_m.mFalls ? r_m.mStart - X : X - low) / length);
+            };
+            // Halved until it is no longer than twice as far from each end.
+            std::vector<std::array<double, 2>> todo;
+            const double from = std::floor(low / step);
+            const auto steps = static_cast<int>(std::ceil(high / step) - from);
+            todo.reserve(static_cast<std::size_t>(std::max(steps, 0)));
+            for (int i = 0; i < steps; ++i)
+                todo.push_back({step * (from + i), step});
+            while (!todo.empty()) {
+                const auto [x, wide] = todo.back();
+                todo.pop_back();
+                const double below = std::max(x - low, 0.0), above = std::max(high - x - wide, 0.0);
+                if (x + wide > low && x < high &&
+                    ((wide > 2.0 * below && wide > at_low) ||
+                     (wide > 2.0 * above && wide > at_high))) {
+                    todo.push_back({x, 0.5 * wide});
+                    todo.push_back({x + 0.5 * wide, 0.5 * wide});
+                    continue;
+                }
+                put(x, wide);
+            }
+            std::sort(parts.begin(), parts.end());
+            mPlanned.emplace_back(s, std::move(parts));
+        }
+    }
+}
+
 void TetPlc::RecoverEdges() {
     std::vector<std::uint64_t> have;
     for (const Tet& r_cell : mCells)
@@ -1667,9 +1845,36 @@ void TetPlc::RecoverEdges() {
                         mLost.end());
         }
     // Long needles side by side can go on cutting one another.
-    const std::size_t limit = 20000 + (mFlips ? 2 * mLost.size() : 10 * mSegments.size());
+    std::size_t limit = static_cast<std::size_t>(mMayRestart ? 0 : mCounts.mEdgePoints) + 20000 +
+                        (mFlips ? 2 * mLost.size() : 10 * mSegments.size());
+    // That shows long before: each round over the pieces that are missing should
+    // leave fewer of them. In all the models of the plan's gate it does, with under
+    // a hundred left after eight rounds, but for one. There most pieces cross
+    // hundreds of facets and every round takes a sliver off their ends; from then on
+    // those are halved, until so few are in the way that a cavity can be dug.
+    mStalled = false;
+    std::vector<std::size_t> missing;
+    std::size_t round_end = 0;
     // NOLINTNEXTLINE(modernize-loop-convert): a split adds to the list
     for (std::size_t i = 0; i < mLost.size(); ++i) {
+        if (i == round_end) {
+            round_end = mLost.size();
+            missing.push_back(round_end - i);
+            const std::size_t n = missing.size();
+            progress_checkpoint(0.0, "tetrahedralize:surface");
+            const std::size_t before = n > kStallRounds ? missing[n - 1 - kStallRounds] : 0;
+            const bool many = mFlips && !mStalled && missing.back() >= kStallMissing;
+            if (many && mMayRestart && 10 * missing.back() >= 9 * before && before > 0) {
+                PlanLevels(i);
+                if (!mPlanned.empty())
+                    return;
+            }
+            if (many && missing.back() >= before && before > 0) {
+                mStalled = true;
+                mSplits.assign(mSplits.size(), 0);
+                limit = 20000 + 10 * mSegments.size();
+            }
+        }
         const auto [a, b] = mLost[i];
         const auto it = mSegmentOf.find(EdgeKey(a, b));
         if (it == mSegmentOf.end())
@@ -1707,8 +1912,9 @@ void TetPlc::RecoverEdges() {
                        " points to recover");
         // Pieces that get shorter and shorter run into what stays in place.
         const Segment& r_segment = mSegments[static_cast<std::size_t>(it->second)];
-        if (mFlips &&
-            (static_cast<std::size_t>(mSplits[static_cast<std::size_t>(it->second)]) > kMaxSplits ||
+        if (mFlips && !mStalled &&
+            (static_cast<std::size_t>(mSplits[static_cast<std::size_t>(it->second)]) >
+                 (mLeveled ? kMaxSplitsLeveled : kMaxSplits) ||
              r_segment.mChain.size() > kMaxChain)) {
             mLostEdges.insert(it->second);
             continue;
@@ -1731,29 +1937,75 @@ std::vector<TetPlc::Vertex> TetPlc::Outline(std::int32_t T) const {
     return out;
 }
 
+// The triangles a surface triangle is split into by the points on its edges.
+std::vector<TetPlc::Tri> TetPlc::SplitTriangle(const std::vector<Vertex>& rOutline) const {
+    if (rOutline.size() == 3)
+        return {{rOutline[0], rOutline[1], rOutline[2]}};
+    if (mFlips) {
+        // Diagonals the mesh has, flips having put them there: along each. Which of
+        // the outline's points have an edge to which, once for all its pieces.
+        std::vector<std::pair<Vertex, std::size_t>> place;
+        for (std::size_t i = 0; i < rOutline.size(); ++i)
+            place.emplace_back(rOutline[i], i);
+        std::sort(place.begin(), place.end());
+        std::vector<std::vector<std::size_t>> after(rOutline.size());
+        for (std::size_t i = 0; i < rOutline.size(); ++i) {
+            for (const Cell c : Star(rOutline[i]))
+                for (const Vertex x : V(c)) {
+                    const auto it = std::lower_bound(place.begin(), place.end(),
+                                                     std::make_pair(x, std::size_t{0}));
+                    if (it != place.end() && it->first == x && it->second > i)
+                        after[i].push_back(it->second);
+                }
+            std::sort(after[i].begin(), after[i].end());
+            after[i].erase(std::unique(after[i].begin(), after[i].end()), after[i].end());
+        }
+        std::vector<Tri> out;
+        std::vector<std::size_t> whole(rOutline.size());
+        std::iota(whole.begin(), whole.end(), std::size_t{0});
+        std::vector<std::vector<std::size_t>> stack{std::move(whole)};
+        std::vector<std::size_t> at(rOutline.size());
+        while (!stack.empty()) {
+            const std::vector<std::size_t> part = std::move(stack.back());
+            stack.pop_back();
+            std::fill(at.begin(), at.end(), 0);
+            for (std::size_t k = 0; k < part.size(); ++k)
+                at[part[k]] = k;
+            std::size_t i = 0, j = 0;
+            for (; part.size() > 3 && i + 2 < part.size() && j == 0; ++i)
+                for (const std::size_t to : after[part[i]])
+                    if (j == 0 && at[to] >= i + 2 && !(i == 0 && at[to] + 1 == part.size()))
+                        j = at[to];
+            if (j == 0) {
+                std::vector<Vertex> outline;
+                outline.reserve(part.size());
+                for (const std::size_t k : part)
+                    outline.push_back(rOutline[k]);
+                const std::vector<Tri> pieces = Delaunay(outline);
+                out.insert(out.end(), pieces.begin(), pieces.end());
+                continue;
+            }
+            --i;
+            const auto from = [&](std::size_t K) {
+                return part.begin() + static_cast<std::ptrdiff_t>(K);
+            };
+            std::vector<std::size_t> rest(from(0), from(i + 1));
+            rest.insert(rest.end(), from(j), part.end());
+            stack.push_back(std::move(rest));
+            stack.emplace_back(from(i), from(j + 1));
+        }
+        return out;
+    }
+    return Delaunay(rOutline);
+}
+
 // The Delaunay triangles of the outline's points, in the surface triangle's
 // plane: the circle of three is where any sphere through them and a fourth
 // point off the plane cuts it, and the perturbation agrees, the fourth point's
 // cofactor being zero.
-std::vector<TetPlc::Tri> TetPlc::SplitTriangle(const std::vector<Vertex>& rOutline) const {
+std::vector<TetPlc::Tri> TetPlc::Delaunay(const std::vector<Vertex>& rOutline) const {
     if (rOutline.size() == 3)
         return {{rOutline[0], rOutline[1], rOutline[2]}};
-    if (mFlips)
-        // Diagonals the mesh has, flips having put them there: along each.
-        for (std::size_t i = 0; i + 2 < rOutline.size(); ++i)
-            for (std::size_t j = i + 2; j < rOutline.size(); ++j) {
-                if ((i == 0 && j + 1 == rOutline.size()) || !HasEdge(rOutline[i], rOutline[j]))
-                    continue;
-                const auto at = [&](std::size_t K) {
-                    return rOutline.begin() + static_cast<std::ptrdiff_t>(K);
-                };
-                std::vector<Vertex> rest(at(0), at(i + 1));
-                rest.insert(rest.end(), at(j), rOutline.end());
-                std::vector<Tri> pieces = SplitTriangle({at(i), at(j + 1)});
-                const std::vector<Tri> others = SplitTriangle(rest);
-                pieces.insert(pieces.end(), others.begin(), others.end());
-                return pieces;
-            }
     std::vector<Tri> out;
     Vertex off = kNone;
     std::size_t third = 2;
@@ -2581,13 +2833,25 @@ void TetPlc::Build(const std::vector<Vec3>& rPoints,
     // point beforehand, and it all starts again; in the end without flips,
     // where every triangle is known to be within reach.
     std::vector<std::int32_t> extra, before;
+    Levels levels;
+    bool may_restart = true;
     for (const std::int32_t s : rStuck) {
         extra.resize(std::max(extra.size(), static_cast<std::size_t>(s) + 1), 0);
         ++extra[static_cast<std::size_t>(s)];
     }
     for (std::int64_t attempt = 0; attempt < kMaxAttempts; ++attempt) {
         try {
-            Build(rPoints, rTriangles, true, extra);
+            Build(rPoints, rTriangles, true, extra, levels, may_restart);
+            if (!mPlanned.empty()) {
+                levels = std::move(mPlanned);
+                may_restart = false;
+                try {
+                    Build(rPoints, rTriangles, true, extra, levels);
+                } catch (const std::exception&) {  // on without them, then
+                    levels.clear();
+                    Build(rPoints, rTriangles, true, extra);
+                }
+            }
         } catch (const PlcInput&) {
             throw;
         } catch (const std::exception&) {
@@ -2636,9 +2900,12 @@ void TetPlc::Build(const std::vector<Vec3>& rPoints,
 
 void TetPlc::Build(const std::vector<Vec3>& rPoints,
                    const std::vector<std::array<std::int64_t, 3>>& rTriangles, bool Flips,
-                   const std::vector<std::int32_t>& rExtra) {
+                   const std::vector<std::int32_t>& rExtra, const Levels& rLevels,
+                   bool MayRestart) {
     *this = TetPlc();
     mFlips = Flips;
+    mMayRestart = MayRestart;
+    mLeveled = !rLevels.empty();
     Dt3d dt;
     const std::vector<std::int64_t> ranks = plc_ranks(rPoints, rTriangles);
     if (!dt.Build(rPoints, ranks))
@@ -2673,6 +2940,18 @@ void TetPlc::Build(const std::vector<Vec3>& rPoints,
     ReadTriangles(rTriangles);
     FindFlats();
     mSplits.assign(mSegments.size(), 0);
+    for (const auto& [s, parts] : rLevels)
+        for (const double x : parts) {
+            const auto& r_chain = mSegments[static_cast<std::size_t>(s)].mChain;
+            const auto after = std::find_if(r_chain.begin(), r_chain.end(),
+                                            [&](const auto& rP) { return rP.first > x; });
+            SplitSubsegment((after - 1)->second, after->second, false, x);
+            ++mCounts.mLevelPoints;
+        }
+    if (!rLevels.empty())
+        std::erase_if(mLost, [&](const auto& rE) {  // split since
+            return mSegmentOf.count(EdgeKey(rE.first, rE.second)) == 0;
+        });
     for (std::size_t i = 0; i < rExtra.size(); ++i)
         for (std::int32_t k = 0; k < rExtra[i]; ++k) {
             const auto& r_chain = mSegments[i].mChain;
@@ -2684,6 +2963,8 @@ void TetPlc::Build(const std::vector<Vec3>& rPoints,
             SplitSubsegment(r_chain[widest].second, r_chain[widest + 1].second, false);
         }
     RecoverEdges();
+    if (!mPlanned.empty())
+        return;
     for (std::size_t t = 0; t < mTriangles.size(); ++t)
         if (std::none_of(mTriangleSegments[t].begin(), mTriangleSegments[t].end(),
                          [&](std::int32_t S) { return mLostEdges.count(S) != 0; }))
@@ -2759,17 +3040,37 @@ double TetPlc::PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& 
     double best = -1.0;
     Vec3 where{};
     const Vec3& r_p = mPoints[static_cast<std::size_t>(P)];
+    // The face that ruled the last step out goes first: it mostly does so again.
+    // Neither answer depends on the order.
+    std::size_t against = 0, low = 0;
     const auto attempt = [&](const Vec3& rWay, double Step) {
         Place(P, vec3_add(s, vec3_scale(rWay, Step)));
-        if (std::any_of(rFaces.begin(), rFaces.end(),
-                        [&](const Tri& rF) { return Orient(rF[0], rF[1], rF[2], P) <= 0; }))
+        const auto behind = [&](std::size_t I) {
+            return Orient(rFaces[I][0], rFaces[I][1], rFaces[I][2], P) <= 0;
+        };
+        if (behind(against))
             return false;
+        for (std::size_t i = 0; i < rFaces.size(); ++i)
+            if (i != against && behind(i)) {
+                against = i;
+                return false;
+            }
         double least = 180.0;
+        const auto count = [&](std::size_t I) {
+            const double angle =
+                tet_min_dihedral(mPoints[static_cast<std::size_t>(rFaces[I][0])],
+                                 mPoints[static_cast<std::size_t>(rFaces[I][1])],
+                                 mPoints[static_cast<std::size_t>(rFaces[I][2])], r_p);
+            if (angle < least) {
+                least = angle;
+                low = I;
+            }
+        };
+        const std::size_t before = low;
+        count(before);
         for (std::size_t i = 0; i < rFaces.size() && least > best; ++i)
-            least = std::min(
-                least, tet_min_dihedral(mPoints[static_cast<std::size_t>(rFaces[i][0])],
-                                        mPoints[static_cast<std::size_t>(rFaces[i][1])],
-                                        mPoints[static_cast<std::size_t>(rFaces[i][2])], r_p));
+            if (i != before)
+                count(i);
         if (least > best) {
             best = least;
             where = r_p;
@@ -2803,14 +3104,28 @@ double TetPlc::PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& 
         }
         int found = 0;
         double step = reach;
+        // The way depends on which faces are near alone, and those get fewer: what
+        // is left of `normal` and `height`.
+        std::size_t near = normal.size() + 1;
+        Vec3 d{};
         for (int i = 0; i < 52 && found < 4; ++i) {
-            Vec3 d = rInward;
-            for (int k = 0; k < 200; ++k) {
+            std::size_t kept = 0;
+            for (std::size_t j = 0; j < normal.size(); ++j)
+                if (height[j] < 2.0 * step) {
+                    normal[kept] = normal[j];
+                    height[kept++] = height[j];
+                }
+            normal.resize(kept);
+            height.resize(kept);
+            const bool same = kept == near;
+            near = kept;
+            if (!same)
+                d = rInward;
+            for (int k = 0; k < 200 && !same; ++k) {
                 std::size_t worst = normal.size();
                 double least = std::numeric_limits<double>::max();
                 for (std::size_t j = 0; j < normal.size(); ++j)
-                    if (const double w = vec3_dot(normal[j], d);
-                        height[j] < 2.0 * step && w < least) {
+                    if (const double w = vec3_dot(normal[j], d); w < least) {
                         least = w;
                         worst = j;
                     }
@@ -3058,6 +3373,14 @@ double TetPlc::Worst(const std::vector<Tet>& rCells) const {
     return worst;
 }
 
+bool TetPlc::AllOver(const std::vector<Tet>& rCells, double Deg) const {
+    const TetDihedralBar bar(Deg);
+    const auto at = [&](Vertex X) { return mPoints[static_cast<std::size_t>(X)]; };
+    return std::all_of(rCells.begin(), rCells.end(), [&](const Tet& rT) {
+        return bar.Passed(at(rT[0]), at(rT[1]), at(rT[2]), at(rT[3]));
+    });
+}
+
 double TetPlc::Worst(const std::vector<Cell>& rCells) const {
     double worst = 180.0;
     for (const Cell c : rCells)
@@ -3082,7 +3405,7 @@ bool TetPlc::FlipAway(Cell C, double Below) {
         for (std::size_t j = 0; j < 3; ++j)
             if (Orient(f[j], f[(j + 1) % 3], beyond, apex) > 0)
                 made.push_back({f[j], f[(j + 1) % 3], beyond, apex});
-        if (made.size() == 3 && Worst(made) > here) {
+        if (made.size() == 3 && AllOver(made, here)) {
             Swap({C, across / 4}, made);
             return true;
         }

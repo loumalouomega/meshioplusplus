@@ -238,11 +238,13 @@ def test_a_known_model_not_run_is_not_reported_fixed(tmp_path, monkeypatch):
     assert run["fixed"] == [7]  # 99 was not in this run's sample
 
 
-def test_the_committed_known_failures_are_sample_ids():
-    known = json.loads(corpus.KNOWN.read_text())
+@pytest.mark.parametrize("name", ["known_failures", "known_failures_native"])
+def test_the_committed_known_failures_are_sample_ids(name):
+    path = corpus.KNOWN.with_name(f"{name}.json")
+    known = json.loads(path.read_text())
     assert known["Version"] == 1 and known["models"]
     assert all(v in ("crashed", "timeout") for v in known["models"].values())
-    assert corpus.load_known(corpus.KNOWN) == {int(k) for k in known["models"]}
+    assert corpus.load_known(path) == {int(k) for k in known["models"]}
     assert corpus.load_known("") == set()
 
 
@@ -255,3 +257,29 @@ def test_a_timeout_ends_the_programs_of_the_model(tmp_path):
         corpus._run([sys.executable, "-c", code], 1.0)
     time.sleep(3)
     assert not late.exists()
+
+
+def test_the_summary_counts_refusals_by_cause():
+    prefix = "meshio++: tetrahedralize: "
+    errors = {
+        1: prefix + "triangle 3 and triangle 9 cross",
+        2: prefix + "the surface must be closed, manifold, consistently oriented",
+        3: prefix + "the mesh would have more than 50 tetrahedra (max_cells)",
+        4: prefix + "the surface's edges take more than 40 points to recover",
+    }
+    rows = [{"id": i, "status": "refused", "error": e} for i, e in errors.items()]
+    rows.append({"id": 5, "status": "read_failed", "error": "triangle 1 cross"})
+    assert corpus.refusals(rows) == {
+        "a surface that crosses itself": [1],
+        "a surface that is not closed, manifold and oriented": [2],
+        "more tetrahedra than max_cells": [3],
+        corpus.OWN_LIMIT: [4],
+    }
+    doc = {
+        "settings": {"backend": "native"},
+        "meshioplusplus": "0",
+        "models": rows + [{**rows[0], "id": 10 + i} for i in range(10)],
+    }
+    text = corpus.render(doc)
+    assert "a surface that crosses itself 11;" in text  # many: a number alone
+    assert "the mesher's own limits 1 (4)" in text

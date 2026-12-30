@@ -113,7 +113,8 @@ public:
         std::int64_t mPointsLeft = 0;        ///< of them, those that stay on it
         std::int64_t mPointsAside = 0;       ///< points inside moved off a triangle or edge
         std::int64_t mInteriorPoints = 0;
-        std::int64_t mRestarts = 0;  ///< builds started again with more of them
+        std::int64_t mRestarts = 0;     ///< builds started again with more of them
+        std::int64_t mLevelPoints = 0;  ///< of those on the surface, put at common levels first
     };
 
     /**
@@ -138,6 +139,12 @@ public:
     /// The components on the two sides of a triangle: first the one its normal
     /// points into.
     std::array<std::int32_t, 2> Sides(std::size_t Triangle) const { return mSides[Triangle]; }
+    /// The input triangle that stands for this one, itself unless an earlier one
+    /// coincides with it, and whether that one faces the other way.
+    std::pair<std::int64_t, bool> StandsFor(std::size_t Triangle) const {
+        const auto& [t, flipped] = mTriangleOf[Triangle];
+        return {mTriangleInput[static_cast<std::size_t>(t)], flipped};
+    }
 
     /**
      * @brief Insert points inside the components, keeping every wall, before
@@ -161,6 +168,9 @@ public:
     void Finish(bool MovePoints = true);
 
     const Counts& GetCounts() const { return mCounts; }
+    /// Whether the edges cut one another as fast as points recovered them, so that
+    /// the longest were halved: another try costs as much and leads no further.
+    bool Stalled() const { return mStalled; }
     /// The edges of the surface whose points `Finish` could not move in.
     const std::vector<std::int32_t>& Stuck() const { return mStuck; }
 
@@ -196,6 +206,8 @@ private:
 
     // --- points and predicates
     std::vector<Vec3> mPoints;
+    double mOrientBound = 0.0;  // more than rounding can change `Orient`'s determinant by
+    void Bound(const Vec3& rP);
     std::vector<std::int32_t> mEdgePointOf;  // into mEdgePoints, or -1
     std::vector<EdgePoint> mEdgePoints;
     std::vector<std::int32_t> mSerialOf;  // of a point at one place: never given again
@@ -246,6 +258,15 @@ private:
     std::vector<std::int32_t> mWall;   // 4 per cell: the triangle on the facet, or kNone
     std::vector<std::int32_t> mComponentOf;
     std::vector<Cell> mFreeSlots;
+    // Scratch of `Replace` and `InsertVertex`, which one at a time runs.
+    std::vector<std::pair<Tri, std::int32_t>> mFacets;
+    std::vector<std::uint32_t> mFacetAt;
+    std::vector<std::uint8_t> mFacetMet;
+    struct Insertion {
+        std::vector<Cell> mCore, mRefused, mHole;
+        std::vector<Tet> mMade;
+    };
+    Insertion mInsert;
     std::vector<std::int64_t> mTouched;  // of a point: mNumReplaced when a cell of it was made
     std::vector<Cell> mVertexCell;
     std::vector<std::uint32_t> mStamp;
@@ -277,6 +298,30 @@ private:
     void Swap(const std::vector<Cell>& rOld, const std::vector<Tet>& rNew);
 
     std::vector<Cell> Star(Vertex A) const;
+    /// The first cell of `Star(A)`, in its order, for which @p rFound holds, or
+    /// `kNone`; the star grows no further than that. @p rFound may not take a star.
+    template <class Found>
+    Cell FirstInStar(Vertex A, const Found& rFound) const {
+        ++mStarRound;
+        mStarStamp.resize(mCells.size(), 0);
+        std::vector<Cell>& r_cells = mStarGrown[0];
+        r_cells.assign(1, mVertexCell[static_cast<std::size_t>(A)]);
+        mStarStamp[static_cast<std::size_t>(r_cells[0])] = mStarRound;
+        for (std::size_t i = 0; i < r_cells.size(); ++i) {
+            const Cell c = r_cells[i];
+            if (rFound(c))
+                return c;
+            for (int k = 0; k < 4; ++k) {
+                const std::int32_t across = mLinks[Slot(c, k)];
+                if (V(c)[static_cast<std::size_t>(k)] == A || across == kNone ||
+                    mStarStamp[static_cast<std::size_t>(across / 4)] == mStarRound)
+                    continue;
+                mStarStamp[static_cast<std::size_t>(across / 4)] = mStarRound;
+                r_cells.push_back(across / 4);
+            }
+        }
+        return kNone;
+    }
     bool HasEdge(Vertex A, Vertex B) const;
     /// The cell and slot of the facet with these corners, or kNone.
     std::int32_t FindFacet(const Tri& rT) const;
@@ -309,12 +354,32 @@ private:
     static constexpr std::size_t kMaxChain = 400;
     std::vector<std::int32_t> mSplits;  // the splits of each segment since one led somewhere
     std::set<std::int32_t> mLostEdges;  // segments that splitting does not recover
+    // Where a segment is split beforehand, as parts of its length.
+    using Levels = std::vector<std::pair<std::int32_t, std::vector<double>>>;
     void Build(const std::vector<Vec3>& rPoints,
                const std::vector<std::array<std::int64_t, 3>>& rTriangles, bool Flips,
-               const std::vector<std::int32_t>& rExtra);
+               const std::vector<std::int32_t>& rExtra, const Levels& rLevels = {},
+               bool MayRestart = false);
     std::vector<std::int32_t> mStuck;
     std::vector<std::int32_t> mOutOfReach;  // triangles whose hole could not be filled
     static constexpr std::int64_t kMaxAttempts = 8;
+    // Recovering edges has stalled when this many pieces are missing still and no
+    // fewer than so many rounds before; then a piece that crosses more facets than
+    // the third is halved.
+    static constexpr std::size_t kStallMissing = 200;
+    static constexpr std::size_t kStallRounds = 4;
+    static constexpr std::size_t kStallCrossings = 200;
+    bool mStalled = false;
+    // But once less than a tenth fewer are missing than those rounds before, it all
+    // starts again, with points at common levels on the long edges that are in one
+    // another's way (`PlanLevels`), if there are any.
+    static constexpr double kLevelCos = 0.98;     // of edges side by side, at least
+    static constexpr double kLevelShorter = 0.5;  // the other edge's part of the length, at least
+    static constexpr double kLevelsPerEdge = 8.0;
+    static constexpr std::size_t kMaxSplitsLeveled = 48;  // few are missing, near an end
+    bool mMayRestart = false, mLeveled = false;
+    Levels mPlanned;
+    void PlanLevels(std::size_t From);
     static constexpr std::size_t kMaxTrianglePoints = 1000;
     void ReadTriangles(const std::vector<std::array<std::int64_t, 3>>& rTriangles);
     void RecoverEdges();
@@ -331,7 +396,7 @@ private:
                 std::vector<Vertex>& rLoop, int& rSwing) const;
     bool FillRing(const std::vector<Vertex>& rArc, Vertex P, Vertex Q, int Turn,
                   std::vector<Tet>& rMade) const;
-    void SplitSubsegment(Vertex A, Vertex B, bool Through);
+    void SplitSubsegment(Vertex A, Vertex B, bool Through, double At = 0.0);
     double CrossingAt(Vertex P, Vertex Q, const Tri& rT) const;
     std::vector<double> Crossings(Vertex A, Vertex B);
     bool CutThrough(Vertex P, Vertex A, Vertex B, std::vector<Cell> Hole);
@@ -340,6 +405,7 @@ private:
     void AddWall(std::int32_t At, std::int32_t T);
     std::vector<Vertex> Outline(std::int32_t T) const;
     std::vector<Tri> SplitTriangle(const std::vector<Vertex>& rOutline) const;
+    std::vector<Tri> Delaunay(const std::vector<Vertex>& rOutline) const;
     std::vector<Tri> Pieces(std::int32_t T) const;
     void RecoverTriangle(std::int32_t T);
     std::vector<Tri> RecoverOnce(std::int32_t T);
@@ -364,6 +430,8 @@ private:
     bool MoveIn(Vertex S, double Least, double& rBest);
     double Angle(const Tet& rT) const;
     double Worst(const std::vector<Tet>& rCells) const;
+    /// `Worst(rCells) > Deg`, mostly without an arc cosine.
+    bool AllOver(const std::vector<Tet>& rCells, double Deg) const;
     double Worst(const std::vector<Cell>& rCells) const;
     bool FlipAway(Cell C, double Below);
     bool Collapse(Vertex P, double Below);

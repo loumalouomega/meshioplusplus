@@ -633,6 +633,11 @@ function t_tetrahedralize()
     expect_equal(r.surface_deviation, 0);
     expect_equal(r.num_tetrahedra, t.num_tetrahedra);
     assert(r.num_forced_flat_tetrahedra <= r.num_flat_tetrahedra);
+    % Nothing is flat: no point goes on the surface.
+    r = mio.tetrahedralize(s, 'backend', 'native', 'split_surface', true);
+    expect_equal(r.num_boundary_points_added, 0);
+    expect_error(@() mio.tetrahedralize(s, 'backend', 'octree', 'split_surface', true), ...
+        'split_surface');
     expect_equal(t.num_points - t.num_new_points, mio.num_points(s));
     % The native octree backend, always there: the boundary fitted.
     t = mio.tetrahedralize(s, 'backend', 'octree');

@@ -62,6 +62,12 @@ def add_args(parser):
         help="mend a surface that crosses itself first, rather than refuse it",
     )
     parser.add_argument(
+        "--split-surface",
+        action="store_true",
+        help="put points on the surface's edges where that clears a flat "
+        "tetrahedron (native backend)",
+    )
+    parser.add_argument(
         "--backend",
         type=str,
         default="auto",
@@ -92,6 +98,7 @@ def tetrahedralize_cmd(args):
         post_optimize=args.post_optimize,
         strict_boundary=args.strict_boundary,
         resolve_intersections=args.resolve_intersections,
+        split_surface=args.split_surface,
         return_report=True,
     )
     if args.json:

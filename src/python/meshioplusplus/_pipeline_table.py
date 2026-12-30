@@ -1423,6 +1423,7 @@ OP_TABLE = {
         "FaceArray",
         "StrictBoundary",
         "ResolveIntersections",
+        "SplitSurface",
     ),
     "RemeshQuads": (
         "TargetFaces",

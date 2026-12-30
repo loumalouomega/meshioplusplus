@@ -260,7 +260,8 @@ int cmd_tetrahedralize(const std::vector<std::string>& rArgs) {
                                           {"face-array", {}, true},
                                           {"post-optimize", {}, false},
                                           {"strict-boundary", {}, false},
-                                          {"resolve-intersections", {}, false}},
+                                          {"resolve-intersections", {}, false},
+                                          {"split-surface", {}, false}},
                                          report_flag_specs()}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("tetrahedralize requires exactly INFILE and OUTFILE");
@@ -290,6 +291,7 @@ int cmd_tetrahedralize(const std::vector<std::string>& rArgs) {
     o.mPostOptimize = has_flag(p, "post-optimize");
     o.mStrictBoundary = has_flag(p, "strict-boundary");
     o.mResolveIntersections = has_flag(p, "resolve-intersections");
+    o.mSplitSurface = has_flag(p, "split-surface");
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
     auto r = meshioplusplus::tetrahedralize(mesh, o);
     if (has_flag(p, "json")) {

@@ -131,6 +131,11 @@ struct TetrahedralizeOptions {
     /// keeps the surface that comes out, and says so in `mSurfaceChanged` (ABI
     /// 52). A surface that does not cross itself is not touched.
     bool mResolveIntersections = false;
+    /// `Native` only: last, put points on the surface's edges where that clears
+    /// tetrahedra that are still flat. It splits the surface's triangles, which
+    /// `mBoundarySubdivided` and `mNumBoundaryPointsAdded` then say; its shape and
+    /// its faces stay. Not with `mStrictBoundary` (ABI 52).
+    bool mSplitSurface = false;
 };
 
 struct TetrahedralizeResult {
@@ -166,8 +171,9 @@ struct TetrahedralizeResult {
     /// The largest distance between the surface given and the one meshed.
     double mSurfaceDeviation = 0.0;
     /// Tetrahedra with a dihedral angle under 1 degree, and those of them that
-    /// the surface forces: at one of their edges its own triangles, or the
-    /// interface's, meet at less than that.
+    /// the surface provably forces: its own triangles, or the interface's, meet
+    /// at one of their edges at less than that, or leave no room above one of
+    /// them for a tetrahedron that is not flat.
     std::int64_t mNumFlatTetrahedra = 0;
     std::int64_t mNumForcedFlatTetrahedra = 0;
 };
