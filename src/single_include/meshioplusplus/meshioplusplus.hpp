@@ -78704,6 +78704,11 @@ private:
                   std::vector<Tet>& rOut) const;
     bool Fits(const Tet& rTet, const std::vector<Tri>& rShell,
               const std::vector<Vertex>& rVertices) const;
+    const Vec3& Corner(Vertex A) const { return mPoints[static_cast<std::size_t>(A)]; }
+    std::array<const Vec3*, 4> Corners(Cell C) const {
+        const Tet& t = V(C);
+        return {&Corner(t[0]), &Corner(t[1]), &Corner(t[2]), &Corner(t[3])};
+    }
     bool Pierces(Vertex P, Vertex Q, const Tri& rT) const;
     bool Cross(Vertex P, Vertex Q, Vertex X, Vertex Y, const Tet& rTet) const;
     void Classify();
@@ -164973,6 +164978,7 @@ std::vector<std::uint8_t> tet_peel_wanted(const std::vector<Vec3>& rPoints,
 #include <iterator>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -165029,6 +165035,59 @@ Expansion plc_det(const PlcVec& rA, const PlcVec& rB, const PlcVec& rC) {
 }
 
 // The same facet, wound the same way, from its smallest corner.
+// Tells most tetrahedra that a segment does not touch from their coordinates alone: a
+// plane of one of seven directions has all of it on one side and the segment on the
+// other, by more than rounding can move them. The exact tests need not be asked then.
+class PlcApart {
+public:
+    // @p Magnitude: no coordinate is larger.
+    PlcApart(const Vec3& rA, const Vec3& rB, double Magnitude) {
+        const Vec3 along = vec3_sub(rB, rA);
+        std::size_t least = 0;
+        for (std::size_t k = 1; k < 3; ++k)
+            if (std::fabs(along[k]) < std::fabs(along[least]))
+                least = k;
+        const auto unit = [](const Vec3& rV) {
+            const double length = std::sqrt(vec3_dot(rV, rV));
+            return length > 0.0 ? vec3_scale(rV, 1.0 / length) : rV;
+        };
+        const Vec3 u = unit(vec3_cross(along, mNormals[4 + least]));
+        const Vec3 v = unit(vec3_cross(along, u));
+        mNormals[0] = u;
+        mNormals[1] = v;
+        mNormals[2] = vec3_add(u, v);
+        mNormals[3] = vec3_sub(u, v);
+        // No normal has a sum of coordinates over 3: more than ten times the error.
+        const double error = 128.0 * std::numeric_limits<double>::epsilon() * Magnitude;
+        for (std::size_t i = 0; i < mNormals.size(); ++i) {
+            const double a = vec3_dot(mNormals[i], rA), b = vec3_dot(mNormals[i], rB);
+            mLow[i] = std::min(a, b) - error;
+            mHigh[i] = std::max(a, b) + error;
+        }
+    }
+
+    bool operator()(const std::array<const Vec3*, 4>& rCorners) const {
+        for (std::size_t i = 0; i < mNormals.size(); ++i) {
+            const double x = vec3_dot(mNormals[i], *rCorners[0]);
+            if (x >= mLow[i] && x <= mHigh[i])
+                continue;
+            const bool above = x > mHigh[i];
+            const auto beyond = [&](const Vec3* pX) {
+                const double y = vec3_dot(mNormals[i], *pX);
+                return above ? y > mHigh[i] : y < mLow[i];
+            };
+            if (beyond(rCorners[1]) && beyond(rCorners[2]) && beyond(rCorners[3]))
+                return true;
+        }
+        return false;
+    }
+
+private:
+    std::array<Vec3, 7> mNormals{
+        {{}, {}, {}, {}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+    std::array<double, 7> mLow{}, mHigh{};
+};
+
 std::array<std::int32_t, 3> plc_turned(const std::array<std::int32_t, 3>& rT) {
     const std::size_t r = rT[0] < rT[1] ? (rT[0] < rT[2] ? 0 : 2) : (rT[1] < rT[2] ? 1 : 2);
     return {rT[r], rT[(r + 1) % 3], rT[(r + 2) % 3]};
@@ -165125,8 +165184,6 @@ TetPlc::Vertex TetPlc::AddVertex(const Vec3& rP, std::int64_t Input) {
     mSerialOf.push_back(++mNumSerials);
     mVertexCell.push_back(kNone);
     mTouched.push_back(0);
-    for (const double x : at)
-        mMagnitude = std::max(mMagnitude, std::fabs(x));
     Bound(at);
     return static_cast<Vertex>(mPoints.size() - 1);
 }
@@ -165135,6 +165192,7 @@ TetPlc::Vertex TetPlc::AddVertex(const Vec3& rP, std::int64_t Input) {
 // most 6 M and 7 M: its limit is under 128 ulp * 756 M^3 whatever the points.
 void TetPlc::Bound(const Vec3& rP) {
     const double most = std::max({std::fabs(rP[0]), std::fabs(rP[1]), std::fabs(rP[2])});
+    mMagnitude = std::max(mMagnitude, most);
     mOrientBound = std::max(
         mOrientBound, 128.0 * std::numeric_limits<double>::epsilon() * 800.0 * most * most * most);
 }
@@ -165746,10 +165804,15 @@ bool TetPlc::CutThrough(Vertex P, Vertex A, Vertex B, std::vector<Cell> Hole) {
     for (const Cell c : hole)
         mStamp[static_cast<std::size_t>(c)] = in;
     std::vector<Cell> ring;
+    // Whether the piece can touch the cell; most of those that hide a facet it does not.
+    const std::optional<PlcApart> is_apart =
+        A == kNone ? std::nullopt
+                   : std::optional<PlcApart>(std::in_place, Corner(A), Corner(B), mMagnitude);
     for (std::size_t i = 0; i < hole.size(); ++i) {
         if (hole.size() > most)
             return false;
         const Cell c = hole[i];
+        const bool near = is_apart && (GhostSlot(c) >= 0 || !(*is_apart)(Corners(c)));
         for (int k = 0; k < 4; ++k) {
             const Cell n = mLinks[Slot(c, k)] / 4;
             if (mStamp[static_cast<std::size_t>(n)] == in)
@@ -165758,13 +165821,13 @@ bool TetPlc::CutThrough(Vertex P, Vertex A, Vertex B, std::vector<Cell> Hole) {
             t[static_cast<std::size_t>(k)] = P;
             if (std::find(t.begin(), t.end(), kInfinite) != t.end())
                 continue;
-            if (Orient(t[0], t[1], t[2], t[3]) <= 0 || (A != kNone && Pierces(A, B, Facet(c, k)))) {
+            if (Orient(t[0], t[1], t[2], t[3]) <= 0 || (near && Pierces(A, B, Facet(c, k)))) {
                 if (mWall[Slot(c, k)] != kNone)
                     return false;
                 add(n);
             }
         }
-        if (GhostSlot(c) >= 0 || A == kNone)
+        if (GhostSlot(c) >= 0 || !near)
             continue;
         for (const auto& r_e : kPlcEdge) {
             const Vertex p = V(c)[static_cast<std::size_t>(r_e[0])];
@@ -165861,10 +165924,11 @@ std::vector<double> TetPlc::Crossings(Vertex A, Vertex B) {
     };
     const Vec3 &r_a = mPoints[static_cast<std::size_t>(A)],
                &r_b = mPoints[static_cast<std::size_t>(B)];
+    const PlcApart is_apart(r_a, r_b, mMagnitude);
     std::vector<double> out;
     for (std::size_t i = 0; i < cells.size() && i < most; ++i) {
         const Cell c = cells[i];
-        if (GhostSlot(c) >= 0)
+        if (GhostSlot(c) >= 0 || is_apart(Corners(c)))
             continue;
         for (int k = 0; k < 4; ++k) {
             const Tri f = Facet(c, k);
@@ -169256,8 +169320,9 @@ constexpr double kTufSplitEnd = 0.02;
 constexpr double kTufSettle = 1e-4;
 constexpr double kTufSettleChain = 1e-3;
 
-// How many flat cells are looked at, or chains tried, at a time, for each thread.
+// How many flat cells are looked at, and chains tried, at a time, for each thread.
 constexpr std::size_t kTufTogether = 8;
+constexpr std::size_t kTufChainsTogether = 64;
 // For one flat cell, several threads dig from this many points on, in a patch of so many
 // cells: that takes microseconds, which a small mesh does not get back.
 constexpr std::size_t kTufShared = 8;
@@ -169363,6 +169428,10 @@ private:
         std::vector<std::int32_t> mSeen;
         std::vector<std::uint32_t> mNoted;  // of each point: the look it was seen in
         std::uint32_t mLook = 0;
+        // With `mpFirst`, what is looked for does not count once that is less than `mMine`.
+        const std::atomic<std::size_t>* mpFirst = nullptr;
+        std::size_t mMine = 0;
+        bool GivenUp() const { return mpFirst != nullptr && *mpFirst < mMine; }
     };
 
     static std::size_t At(std::int64_t I) { return static_cast<std::size_t>(I); }
@@ -169462,7 +169531,7 @@ private:
                 },
                 1);
         }
-        for (std::size_t i = 0; i < n && !rBest.mFine; ++i) {
+        for (std::size_t i = 0; i < n && !rBest.mFine && !rEye.GivenUp(); ++i) {
             Dug dug = ahead.empty() ? DigOne(rEye.mAsked[i], rEye) : std::move(ahead[i]);
             if (dug.mBest.mGain > rBest.mGain)
                 rBest = std::move(dug.mBest);
@@ -170018,14 +170087,15 @@ private:
     // was. So the next ones are tried at the same time, each thread on a patch of its
     // own, and count in their order up to the first that gains; every patch then gets
     // that one's cavities, and the rest is tried anew. That gives what one after another
-    // does, the work included.
+    // does, the work included. Those after one that gains, or after the end of the work,
+    // are given up.
     void ChainAll(std::size_t Num, std::int64_t Most, bool Wide) {
         std::vector<TufPatch> others;
         const std::size_t workers = parallel_workers();
         const auto patch = [&](std::size_t K) -> TufPatch& {
             return K == 0 ? *this : others[K - 1];
         };
-        const std::size_t most = workers > 1 ? kTufTogether * workers : 1;
+        const std::size_t most = workers > 1 ? kTufChainsTogether * workers : 1;
         std::vector<std::int32_t> next;
         std::vector<std::int64_t> work(most);
         std::vector<std::size_t> by(most);  // the patch each was tried on
@@ -170038,15 +170108,19 @@ private:
                 others.assign(workers - 1, *this);
             const std::int64_t before = mEye.mWork;
             std::atomic<std::size_t> now{0}, first{next.size()};  // the first that gains
+            std::atomic<std::int64_t> spent{before};  // all of it on chains before the next one
             parallel_for(
                 1 + others.size(),
                 [&](std::size_t W) {
                     TufPatch& r_patch = patch(W);
-                    for (std::size_t k = now++; k < first; k = now++) {
+                    r_patch.mEye.mpFirst = &first;
+                    for (std::size_t k = now++; k < first && spent < Most; k = now++) {
                         const std::int64_t start = r_patch.mEye.mWork;
+                        r_patch.mEye.mMine = k;
                         const bool gains = r_patch.Chain(next[k], Wide);
                         work[k] = r_patch.mEye.mWork - start;
                         by[k] = W;
+                        spent += work[k];
                         if (!gains)
                             continue;
                         for (std::size_t was = first; k < was;)
@@ -170054,6 +170128,7 @@ private:
                                 break;
                         break;  // this patch is not as it was
                     }
+                    r_patch.mEye.mpFirst = nullptr;
                 },
                 1);
             mEye.mWork = before;
@@ -170090,7 +170165,7 @@ private:
 
     // Clears the flat cells from this one on until all of them count so little.
     void Follow(std::size_t First, double Enough) {
-        for (int step = 0; step < kTufChainSteps && !(mTotal < Enough); ++step) {
+        for (int step = 0; step < kTufChainSteps && !(mTotal < Enough) && !mEye.GivenUp(); ++step) {
             Cavity next;
             for (std::size_t t = First; t < mTets.size() && next.mCells.empty(); ++t)
                 if (Bad(t))
@@ -170125,6 +170200,8 @@ private:
         const std::size_t first = mTets.size();
         mLogging = true;
         for (const Cavity& r_start : all) {
+            if (mEye.GivenUp())
+                break;
             mPath.assign(1, r_start);
             Fill(r_start);
             Follow(first, enough);

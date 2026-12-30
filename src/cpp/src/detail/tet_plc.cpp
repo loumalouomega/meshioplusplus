@@ -28,6 +28,7 @@
 #include <iterator>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -92,6 +93,59 @@ Expansion plc_det(const PlcVec& rA, const PlcVec& rB, const PlcVec& rC) {
 }
 
 // The same facet, wound the same way, from its smallest corner.
+// Tells most tetrahedra that a segment does not touch from their coordinates alone: a
+// plane of one of seven directions has all of it on one side and the segment on the
+// other, by more than rounding can move them. The exact tests need not be asked then.
+class PlcApart {
+public:
+    // @p Magnitude: no coordinate is larger.
+    PlcApart(const Vec3& rA, const Vec3& rB, double Magnitude) {
+        const Vec3 along = vec3_sub(rB, rA);
+        std::size_t least = 0;
+        for (std::size_t k = 1; k < 3; ++k)
+            if (std::fabs(along[k]) < std::fabs(along[least]))
+                least = k;
+        const auto unit = [](const Vec3& rV) {
+            const double length = std::sqrt(vec3_dot(rV, rV));
+            return length > 0.0 ? vec3_scale(rV, 1.0 / length) : rV;
+        };
+        const Vec3 u = unit(vec3_cross(along, mNormals[4 + least]));
+        const Vec3 v = unit(vec3_cross(along, u));
+        mNormals[0] = u;
+        mNormals[1] = v;
+        mNormals[2] = vec3_add(u, v);
+        mNormals[3] = vec3_sub(u, v);
+        // No normal has a sum of coordinates over 3: more than ten times the error.
+        const double error = 128.0 * std::numeric_limits<double>::epsilon() * Magnitude;
+        for (std::size_t i = 0; i < mNormals.size(); ++i) {
+            const double a = vec3_dot(mNormals[i], rA), b = vec3_dot(mNormals[i], rB);
+            mLow[i] = std::min(a, b) - error;
+            mHigh[i] = std::max(a, b) + error;
+        }
+    }
+
+    bool operator()(const std::array<const Vec3*, 4>& rCorners) const {
+        for (std::size_t i = 0; i < mNormals.size(); ++i) {
+            const double x = vec3_dot(mNormals[i], *rCorners[0]);
+            if (x >= mLow[i] && x <= mHigh[i])
+                continue;
+            const bool above = x > mHigh[i];
+            const auto beyond = [&](const Vec3* pX) {
+                const double y = vec3_dot(mNormals[i], *pX);
+                return above ? y > mHigh[i] : y < mLow[i];
+            };
+            if (beyond(rCorners[1]) && beyond(rCorners[2]) && beyond(rCorners[3]))
+                return true;
+        }
+        return false;
+    }
+
+private:
+    std::array<Vec3, 7> mNormals{
+        {{}, {}, {}, {}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+    std::array<double, 7> mLow{}, mHigh{};
+};
+
 std::array<std::int32_t, 3> plc_turned(const std::array<std::int32_t, 3>& rT) {
     const std::size_t r = rT[0] < rT[1] ? (rT[0] < rT[2] ? 0 : 2) : (rT[1] < rT[2] ? 1 : 2);
     return {rT[r], rT[(r + 1) % 3], rT[(r + 2) % 3]};
@@ -188,8 +242,6 @@ TetPlc::Vertex TetPlc::AddVertex(const Vec3& rP, std::int64_t Input) {
     mSerialOf.push_back(++mNumSerials);
     mVertexCell.push_back(kNone);
     mTouched.push_back(0);
-    for (const double x : at)
-        mMagnitude = std::max(mMagnitude, std::fabs(x));
     Bound(at);
     return static_cast<Vertex>(mPoints.size() - 1);
 }
@@ -198,6 +250,7 @@ TetPlc::Vertex TetPlc::AddVertex(const Vec3& rP, std::int64_t Input) {
 // most 6 M and 7 M: its limit is under 128 ulp * 756 M^3 whatever the points.
 void TetPlc::Bound(const Vec3& rP) {
     const double most = std::max({std::fabs(rP[0]), std::fabs(rP[1]), std::fabs(rP[2])});
+    mMagnitude = std::max(mMagnitude, most);
     mOrientBound = std::max(
         mOrientBound, 128.0 * std::numeric_limits<double>::epsilon() * 800.0 * most * most * most);
 }
@@ -809,10 +862,15 @@ bool TetPlc::CutThrough(Vertex P, Vertex A, Vertex B, std::vector<Cell> Hole) {
     for (const Cell c : hole)
         mStamp[static_cast<std::size_t>(c)] = in;
     std::vector<Cell> ring;
+    // Whether the piece can touch the cell; most of those that hide a facet it does not.
+    const std::optional<PlcApart> is_apart =
+        A == kNone ? std::nullopt
+                   : std::optional<PlcApart>(std::in_place, Corner(A), Corner(B), mMagnitude);
     for (std::size_t i = 0; i < hole.size(); ++i) {
         if (hole.size() > most)
             return false;
         const Cell c = hole[i];
+        const bool near = is_apart && (GhostSlot(c) >= 0 || !(*is_apart)(Corners(c)));
         for (int k = 0; k < 4; ++k) {
             const Cell n = mLinks[Slot(c, k)] / 4;
             if (mStamp[static_cast<std::size_t>(n)] == in)
@@ -821,13 +879,13 @@ bool TetPlc::CutThrough(Vertex P, Vertex A, Vertex B, std::vector<Cell> Hole) {
             t[static_cast<std::size_t>(k)] = P;
             if (std::find(t.begin(), t.end(), kInfinite) != t.end())
                 continue;
-            if (Orient(t[0], t[1], t[2], t[3]) <= 0 || (A != kNone && Pierces(A, B, Facet(c, k)))) {
+            if (Orient(t[0], t[1], t[2], t[3]) <= 0 || (near && Pierces(A, B, Facet(c, k)))) {
                 if (mWall[Slot(c, k)] != kNone)
                     return false;
                 add(n);
             }
         }
-        if (GhostSlot(c) >= 0 || A == kNone)
+        if (GhostSlot(c) >= 0 || !near)
             continue;
         for (const auto& r_e : kPlcEdge) {
             const Vertex p = V(c)[static_cast<std::size_t>(r_e[0])];
@@ -924,10 +982,11 @@ std::vector<double> TetPlc::Crossings(Vertex A, Vertex B) {
     };
     const Vec3 &r_a = mPoints[static_cast<std::size_t>(A)],
                &r_b = mPoints[static_cast<std::size_t>(B)];
+    const PlcApart is_apart(r_a, r_b, mMagnitude);
     std::vector<double> out;
     for (std::size_t i = 0; i < cells.size() && i < most; ++i) {
         const Cell c = cells[i];
-        if (GhostSlot(c) >= 0)
+        if (GhostSlot(c) >= 0 || is_apart(Corners(c)))
             continue;
         for (int k = 0; k < 4; ++k) {
             const Tri f = Facet(c, k);

@@ -424,6 +424,11 @@ private:
                   std::vector<Tet>& rOut) const;
     bool Fits(const Tet& rTet, const std::vector<Tri>& rShell,
               const std::vector<Vertex>& rVertices) const;
+    const Vec3& Corner(Vertex A) const { return mPoints[static_cast<std::size_t>(A)]; }
+    std::array<const Vec3*, 4> Corners(Cell C) const {
+        const Tet& t = V(C);
+        return {&Corner(t[0]), &Corner(t[1]), &Corner(t[2]), &Corner(t[3])};
+    }
     bool Pierces(Vertex P, Vertex Q, const Tri& rT) const;
     bool Cross(Vertex P, Vertex Q, Vertex X, Vertex Y, const Tet& rTet) const;
     void Classify();

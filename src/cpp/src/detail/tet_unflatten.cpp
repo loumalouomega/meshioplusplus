@@ -85,8 +85,9 @@ constexpr double kTufSplitEnd = 0.02;
 constexpr double kTufSettle = 1e-4;
 constexpr double kTufSettleChain = 1e-3;
 
-// How many flat cells are looked at, or chains tried, at a time, for each thread.
+// How many flat cells are looked at, and chains tried, at a time, for each thread.
 constexpr std::size_t kTufTogether = 8;
+constexpr std::size_t kTufChainsTogether = 64;
 // For one flat cell, several threads dig from this many points on, in a patch of so many
 // cells: that takes microseconds, which a small mesh does not get back.
 constexpr std::size_t kTufShared = 8;
@@ -192,6 +193,10 @@ private:
         std::vector<std::int32_t> mSeen;
         std::vector<std::uint32_t> mNoted;  // of each point: the look it was seen in
         std::uint32_t mLook = 0;
+        // With `mpFirst`, what is looked for does not count once that is less than `mMine`.
+        const std::atomic<std::size_t>* mpFirst = nullptr;
+        std::size_t mMine = 0;
+        bool GivenUp() const { return mpFirst != nullptr && *mpFirst < mMine; }
     };
 
     static std::size_t At(std::int64_t I) { return static_cast<std::size_t>(I); }
@@ -291,7 +296,7 @@ private:
                 },
                 1);
         }
-        for (std::size_t i = 0; i < n && !rBest.mFine; ++i) {
+        for (std::size_t i = 0; i < n && !rBest.mFine && !rEye.GivenUp(); ++i) {
             Dug dug = ahead.empty() ? DigOne(rEye.mAsked[i], rEye) : std::move(ahead[i]);
             if (dug.mBest.mGain > rBest.mGain)
                 rBest = std::move(dug.mBest);
@@ -847,14 +852,15 @@ private:
     // was. So the next ones are tried at the same time, each thread on a patch of its
     // own, and count in their order up to the first that gains; every patch then gets
     // that one's cavities, and the rest is tried anew. That gives what one after another
-    // does, the work included.
+    // does, the work included. Those after one that gains, or after the end of the work,
+    // are given up.
     void ChainAll(std::size_t Num, std::int64_t Most, bool Wide) {
         std::vector<TufPatch> others;
         const std::size_t workers = parallel_workers();
         const auto patch = [&](std::size_t K) -> TufPatch& {
             return K == 0 ? *this : others[K - 1];
         };
-        const std::size_t most = workers > 1 ? kTufTogether * workers : 1;
+        const std::size_t most = workers > 1 ? kTufChainsTogether * workers : 1;
         std::vector<std::int32_t> next;
         std::vector<std::int64_t> work(most);
         std::vector<std::size_t> by(most);  // the patch each was tried on
@@ -867,15 +873,19 @@ private:
                 others.assign(workers - 1, *this);
             const std::int64_t before = mEye.mWork;
             std::atomic<std::size_t> now{0}, first{next.size()};  // the first that gains
+            std::atomic<std::int64_t> spent{before};  // all of it on chains before the next one
             parallel_for(
                 1 + others.size(),
                 [&](std::size_t W) {
                     TufPatch& r_patch = patch(W);
-                    for (std::size_t k = now++; k < first; k = now++) {
+                    r_patch.mEye.mpFirst = &first;
+                    for (std::size_t k = now++; k < first && spent < Most; k = now++) {
                         const std::int64_t start = r_patch.mEye.mWork;
+                        r_patch.mEye.mMine = k;
                         const bool gains = r_patch.Chain(next[k], Wide);
                         work[k] = r_patch.mEye.mWork - start;
                         by[k] = W;
+                        spent += work[k];
                         if (!gains)
                             continue;
                         for (std::size_t was = first; k < was;)
@@ -883,6 +893,7 @@ private:
                                 break;
                         break;  // this patch is not as it was
                     }
+                    r_patch.mEye.mpFirst = nullptr;
                 },
                 1);
             mEye.mWork = before;
@@ -919,7 +930,7 @@ private:
 
     // Clears the flat cells from this one on until all of them count so little.
     void Follow(std::size_t First, double Enough) {
-        for (int step = 0; step < kTufChainSteps && !(mTotal < Enough); ++step) {
+        for (int step = 0; step < kTufChainSteps && !(mTotal < Enough) && !mEye.GivenUp(); ++step) {
             Cavity next;
             for (std::size_t t = First; t < mTets.size() && next.mCells.empty(); ++t)
                 if (Bad(t))
@@ -954,6 +965,8 @@ private:
         const std::size_t first = mTets.size();
         mLogging = true;
         for (const Cavity& r_start : all) {
+            if (mEye.GivenUp())
+                break;
             mPath.assign(1, r_start);
             Fill(r_start);
             Follow(first, enough);
