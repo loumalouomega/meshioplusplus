@@ -384,11 +384,13 @@ jobs:
   gui:
     name: GUI (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.platform == 'macos-arm64' && inputs.platform != 'macos-only' }}
+    # linux-aarch64 and macos-x86_64 are new (roadmap 3.34.1): a leg that has not
+    # yet been seen to pass does not hold back a release.
+    continue-on-error: ${{ matrix.platform == 'linux-aarch64' || matrix.platform == 'macos-x86_64' || (matrix.platform == 'macos-arm64' && inputs.platform != 'macos-only') }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.platform == 'macos-only' && '[{"os":"macos-15","platform":"macos-arm64"}]' || (vars.SKIP_MACOS == 'true' && '[{"os":"ubuntu-24.04","platform":"linux-x86_64"},{"os":"windows-2025","platform":"windows-x86_64"}]' || '[{"os":"ubuntu-24.04","platform":"linux-x86_64"},{"os":"macos-15","platform":"macos-arm64"},{"os":"windows-2025","platform":"windows-x86_64"}]')) }}
+        include: ${{ fromJSON(inputs.platform == 'macos-only' && '[{"os":"macos-15","platform":"macos-arm64"},{"os":"macos-15-intel","platform":"macos-x86_64"}]' || (vars.SKIP_MACOS == 'true' && '[{"os":"ubuntu-24.04","platform":"linux-x86_64"},{"os":"ubuntu-24.04-arm","platform":"linux-aarch64"},{"os":"windows-2025","platform":"windows-x86_64"}]' || '[{"os":"ubuntu-24.04","platform":"linux-x86_64"},{"os":"ubuntu-24.04-arm","platform":"linux-aarch64"},{"os":"macos-15","platform":"macos-arm64"},{"os":"macos-15-intel","platform":"macos-x86_64"},{"os":"windows-2025","platform":"windows-x86_64"}]')) }}
     defaults:
       run:
         shell: bash
@@ -590,13 +592,13 @@ jobs:
             chmod +x "$appdir/AppRun"
 
             curl -fsSL -o appimagetool.AppImage \
-              "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+              "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$(uname -m).AppImage"
             chmod +x appimagetool.AppImage
             # Update information for AppImageUpdate; appimagetool writes the
             # .zsync sidecar when zsyncmake is present (roadmap 20.46.2).
             sudo apt-get install -y --no-install-recommends zsync
             update="gh-releases-zsync|${GITHUB_REPOSITORY%/*}|${GITHUB_REPOSITORY#*/}|latest|meshioplusplus-gui-*-${PLATFORM}.AppImage.zsync"
-            ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool.AppImage \
+            ARCH="$(uname -m)" APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool.AppImage \
               -u "$update" "$appdir" "${base}.AppImage"
             test -s "${base}.AppImage.zsync"
             ls -lh "${base}.AppImage"
@@ -666,11 +668,13 @@ jobs:
     name: Verify downloaded GUI (${{ matrix.platform }})
     needs: gui
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.platform == 'macos-arm64' && inputs.platform != 'macos-only' }}
+    # linux-aarch64 and macos-x86_64 are new (roadmap 3.34.1): a leg that has not
+    # yet been seen to pass does not hold back a release.
+    continue-on-error: ${{ matrix.platform == 'linux-aarch64' || matrix.platform == 'macos-x86_64' || (matrix.platform == 'macos-arm64' && inputs.platform != 'macos-only') }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.platform == 'macos-only' && '[{"os":"macos-15","platform":"macos-arm64"}]' || (vars.SKIP_MACOS == 'true' && '[{"os":"ubuntu-24.04","platform":"linux-x86_64"},{"os":"windows-2025","platform":"windows-x86_64"}]' || '[{"os":"ubuntu-24.04","platform":"linux-x86_64"},{"os":"macos-15","platform":"macos-arm64"},{"os":"windows-2025","platform":"windows-x86_64"}]')) }}
+        include: ${{ fromJSON(inputs.platform == 'macos-only' && '[{"os":"macos-15","platform":"macos-arm64"},{"os":"macos-15-intel","platform":"macos-x86_64"}]' || (vars.SKIP_MACOS == 'true' && '[{"os":"ubuntu-24.04","platform":"linux-x86_64"},{"os":"ubuntu-24.04-arm","platform":"linux-aarch64"},{"os":"windows-2025","platform":"windows-x86_64"}]' || '[{"os":"ubuntu-24.04","platform":"linux-x86_64"},{"os":"ubuntu-24.04-arm","platform":"linux-aarch64"},{"os":"macos-15","platform":"macos-arm64"},{"os":"macos-15-intel","platform":"macos-x86_64"},{"os":"windows-2025","platform":"windows-x86_64"}]')) }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -827,7 +831,7 @@ jobs:
               'meshioplusplus-cli-*-macos-universal.tar.gz'
               'meshioplusplus-gui-*-macos-arm64.dmg'
             )
-            optional=()
+            optional=('meshioplusplus-gui-*-macos-x86_64.dmg')
           else
             required=(
               'meshioplusplus-cli-*-linux-x86_64.tar.gz'
@@ -839,13 +843,15 @@ jobs:
             optional=(
               'meshioplusplus-cli-*-macos-universal.tar.gz'
               'meshioplusplus-gui-*-macos-arm64.dmg'
+              'meshioplusplus-gui-*-macos-x86_64.dmg'
+              'meshioplusplus-gui-*-linux-aarch64.AppImage'
             )
           fi
           for pat in "${required[@]}"; do
             compgen -G "dist-cli/${pat}" >/dev/null || { echo "Missing release asset: ${pat}" >&2; exit 1; }
           done
           for pat in "${optional[@]}"; do
-            compgen -G "dist-cli/${pat}" >/dev/null || echo "::warning::macOS release asset unavailable: ${pat}"
+            compgen -G "dist-cli/${pat}" >/dev/null || echo "::warning::release asset unavailable: ${pat}"
           done
       - name: Generate winget and Homebrew manifests (roadmap 20.46.2)
         run: |
@@ -853,12 +859,33 @@ jobs:
             --repository "$GITHUB_REPOSITORY" --assets dist-cli --out dist-cli
       - name: Generate CycloneDX SBOM for CLI archives (roadmap 3.14.6)
         run: python3 tools/gen_sbom.py --artifact cli --out dist-cli/meshioplusplus-cli.cdx.json
+      - name: Validate the SBOM against the CycloneDX schema
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sbom"
+          "$RUNNER_TEMP/sbom/bin/pip" install 'cyclonedx-python-lib[json-validation]>=8,<12'
+          "$RUNNER_TEMP/sbom/bin/python" tools/gen_sbom.py --validate dist-cli/meshioplusplus-cli.cdx.json
+      - name: The Octave package, for `pkg install`
+        if: inputs.platform != 'macos-only'
+        run: |
+          tar -C bindings/octave -czf \
+            "dist-cli/meshioplusplus-octave-${GITHUB_REF_NAME#v}.tar.gz" meshioplusplus
+      # Last, so it covers everything attached; the name has no version, so a
+      # download page can link to releases/latest/download/SHA256SUMS.txt.
+      - name: Checksums of every asset
+        if: inputs.platform != 'macos-only'
+        run: |
+          cd dist-cli
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%P\n' | LC_ALL=C sort \
+            | xargs -d '\n' sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
       - name: Attest build provenance for CLI and GUI packages (roadmap 3.14.5)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist-cli/meshioplusplus-cli-*
             dist-cli/meshioplusplus-gui-*
+            dist-cli/SHA256SUMS.txt
       - name: Create/update GitHub Release
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:

@@ -26,6 +26,7 @@ from .._region_field_data import (
 )
 from .._vtk_common import (
     HEX_ORDER_TYPES,
+    FaceTable,
     hex_swap_stream,
     meshio_to_vtk_order,
     meshio_to_vtk_type,
@@ -985,7 +986,13 @@ def _chunk_it(array, n):
 
 
 def write(
-    filename, mesh, binary=True, compression="zlib", header_type=None, appended=False
+    filename,
+    mesh,
+    binary=True,
+    compression="zlib",
+    header_type=None,
+    appended=False,
+    share_faces=False,
 ):
     # Writing XML with an etree required first transforming the (potentially large)
     # arrays into string, which are much larger in memory still. This makes this writer
@@ -1028,7 +1035,12 @@ def write(
     vtk_file = ET.Element(
         "VTKFile",
         type="UnstructuredGrid",
-        version="2.2" if hex_order else "0.1",
+        # 2.5 is the first with -(n + 1) ids for a shared polyhedron face.
+        version=(
+            "2.5"
+            if share_faces and is_polyhedron_grid
+            else ("2.2" if hex_order else "0.1")
+        ),
         # Use the native endianness. Not strictly necessary, but this simplifies things
         # a bit.
         byte_order=("LittleEndian" if sys.byteorder == "little" else "BigEndian"),
@@ -1356,7 +1368,25 @@ def write(
         numpy_to_xml_array(cls, "offsets", offsets)
         numpy_to_xml_array(cls, "types", types)
 
-        if is_polyhedron_grid:
+        if is_polyhedron_grid and share_faces:
+            table = FaceTable(share=True)
+            faces_per_cell = [0]
+            for block in mesh.cells:
+                if not block.type.startswith("polyhedron"):
+                    faces_per_cell += [0] * len(block)
+                    continue
+                for cell in block.data:
+                    faces_per_cell.append(len(cell))
+                    for face in cell:
+                        table.add(face)
+            face_conn, face_offsets, to_faces = table.arrays()
+            numpy_to_xml_array(cls, "face_connectivity", face_conn)
+            numpy_to_xml_array(cls, "face_offsets", face_offsets)
+            numpy_to_xml_array(cls, "polyhedron_to_faces", to_faces)
+            numpy_to_xml_array(
+                cls, "polyhedron_offsets", np.cumsum(faces_per_cell, dtype=np.int64)
+            )
+        elif is_polyhedron_grid:
             # Also store face-node relation
             numpy_to_xml_array(cls, "faces", np.array(faces, dtype=int))
             numpy_to_xml_array(cls, "faceoffsets", np.array(faceoffsets, dtype=int))

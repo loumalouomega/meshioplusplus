@@ -864,6 +864,17 @@ std::vector<std::pair<std::string, int> > cgns_mll_zones_by_name(int fn, int B,
     return zones;
 }
 
+/// Whether the base has boundary conditions or families, which this reader does not map.
+bool cgns_mll_has_regions(int fn, int B, const std::vector<std::pair<std::string, int> >& rZones) {
+    int count = 0;
+    if (cg_nfamilies(fn, B, &count) == CG_OK && count > 0)
+        return true;
+    return std::any_of(rZones.begin(), rZones.end(), [&](const auto& rZone) {
+        int nbocos = 0;
+        return cg_nbocos(fn, B, rZone.second, &nbocos) == CG_OK && nbocos > 0;
+    });
+}
+
 }  // namespace
 
 Mesh read_cgns_mll(const std::string& rPath) {
@@ -892,6 +903,11 @@ Mesh read_cgns_mll(const std::string& rPath, const ReadOptions& rOptions) {
     // points before it, blocks zone-major and ElementRange-ordered within.
     const std::vector<std::pair<std::string, int> > zones = cgns_mll_zones_by_name(fn, B, rPath);
     const std::size_t nzones = zones.size();
+    if (cgns_mll_has_regions(fn, B, zones))
+        log::warn(
+            "CGNS (cgnslib): the boundary conditions and families of '{}' are not read "
+            "(rewrite it as HDF5, e.g. with cgnsconvert -h, to have them as regions)",
+            rPath);
 
     Mesh mesh;
     std::vector<NDArray> point_chunks;

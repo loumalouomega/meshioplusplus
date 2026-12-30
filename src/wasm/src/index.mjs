@@ -244,8 +244,8 @@ export class MeshioPlusPlusLoadError extends Error {
  *   readMeshSelective: (path: string, options?: {format?: string, pointsOnly?: boolean, arrays?: string[], timeStep?: number, lenient?: boolean, piece?: number, dropGhosts?: boolean, info?: boolean, cadRead?: {deflection?: number, angularDeflection?: number, heal?: boolean, sewTolerance?: number}}) => Mesh,
  *   readMetadata: (path: string, format?: string) => object,
  *   readerSupportsOptions: (format: string) => boolean,
- *   writeMesh: (path: string, mesh: Mesh, format?: string, options?: {encoding?: string, codec?: string, floatFormat?: string, info?: object}) => string[],
- *   convert: (inPath: string, outPath: string, options?: {inFormat?: string, outFormat?: string, encoding?: string, codec?: string, floatFormat?: string}) => string[],
+ *   writeMesh: (path: string, mesh: Mesh, format?: string, options?: {encoding?: string, codec?: string, floatFormat?: string, shareFaces?: boolean, info?: object}) => string[],
+ *   convert: (inPath: string, outPath: string, options?: {inFormat?: string, outFormat?: string, encoding?: string, codec?: string, floatFormat?: string, shareFaces?: boolean}) => string[],
  *   convertSurface: (inPath: string, outPath: string, options?: {inFormat?: string, outFormat?: string}) => void,
  *   convertSurfaceOps: (inPath: string, outPath: string, ops?: object[], options?: {inFormat?: string, outFormat?: string, keepProvenance?: boolean, compressVtp?: boolean}) => {steps: object[], warnings: string[]},
  *   surfaceBuffersOps: (inPath: string, ops?: object[], options?: {inFormat?: string, keepProvenance?: boolean}) => {surface: object, steps: object[], warnings: string[]},
@@ -716,7 +716,7 @@ export async function loadMeshioPlusPlus(
         // object's `fellBackToFullRead` says whether that was actually cheap.
         readMetadata: (path, format = '') => Module.readMetadata(path, format),
         readerSupportsOptions: (format) => Module.readerSupportsOptions(format),
-        // `options`: `{encoding, codec, floatFormat, info}`, all optional --
+        // `options`: `{encoding, codec, floatFormat, shareFaces, info}`, all optional --
         // unset/empty reproduces the exact pre-v11.2.0 write. `encoding` is
         // 'ascii'/'binary' (format-default otherwise); `codec` is a VTK-XML
         // (vtu/vtp) block-compression codec, 'none'/'zlib'/'lz4'/'zstd'; an
@@ -733,14 +733,20 @@ export async function loadMeshioPlusPlus(
         writeMesh: (path, mesh, format = '', options = undefined) =>
             Module.writeMesh(path, mesh, format, options),
         writeGltf: (path, mesh, options = undefined) => Module.writeGltf(path, mesh, options),
-        // `options` adds `encoding`/`codec`/`floatFormat` to `inFormat`/
+        // `options` adds `encoding`/`codec`/`floatFormat`/`shareFaces` to `inFormat`/
         // `outFormat` (see `writeMesh`). Returns the written paths, as
         // `writeMesh` does.
         convert: (
             inPath,
             outPath,
-            { inFormat = '', outFormat = '', encoding, codec, floatFormat } = {},
-        ) => Module.convert(inPath, inFormat, outPath, outFormat, { encoding, codec, floatFormat }),
+            { inFormat = '', outFormat = '', encoding, codec, floatFormat, shareFaces } = {},
+        ) =>
+            Module.convert(inPath, inFormat, outPath, outFormat, {
+                encoding,
+                codec,
+                floatFormat,
+                shareFaces,
+            }),
         // Like `convert`, but writes a renderable *surface*: a volume mesh
         // becomes its boundary, everything else passes through, and the result
         // is linearized. Prefer this over readMesh -> extractSkin -> writeMesh

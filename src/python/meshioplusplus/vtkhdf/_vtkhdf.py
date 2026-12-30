@@ -38,6 +38,7 @@ from .._files import is_buffer
 from .._mesh import CellBlock, Mesh
 from .._regions import Region
 from .._vtk_common import (
+    FaceTable,
     meshio_to_vtk_order,
     meshio_to_vtk_type,
     vtk_cells_from_data,
@@ -1193,8 +1194,10 @@ def _has_polyhedra(mesh):
     return any(cb.type.startswith("polyhedron") for cb in mesh.cells)
 
 
-def _needed_version(kind, has_poly):
+def _needed_version(kind, has_poly, share_faces=False):
     """The oldest VTKHDF version that can express the file being written."""
+    if has_poly and share_faces:
+        return (2, 9)  # the first with -(n + 1) ids for a shared face
     if has_poly:
         return (2, 5)
     if kind in _COMPOSITE_TYPES:
@@ -1204,9 +1207,9 @@ def _needed_version(kind, has_poly):
     return (1, 0)
 
 
-def _resolve_version(version, kind, has_poly):
+def _resolve_version(version, kind, has_poly, share_faces=False):
     """``(major, minor)`` to write: the feature-derived minimum unless pinned."""
-    needed = _needed_version(kind, has_poly)
+    needed = _needed_version(kind, has_poly, share_faces)
     if version is None:
         # Never a fixed maximum: the widest reader compatibility is the oldest
         # version that covers the features used. UnstructuredGrid is written as
@@ -1229,6 +1232,8 @@ def _resolve_version(version, kind, has_poly):
         )
     if v < needed:
         feature = "polyhedral cells" if has_poly else f"Type '{kind}'"
+        if has_poly and share_faces:
+            feature = "a shared polyhedron face"
         raise WriteError(
             f"meshio++: vtkhdf: {feature} needs VTKHDF {needed[0]}.{needed[1]} or "
             f"newer; version {v[0]}.{v[1]} cannot express it"
@@ -1338,10 +1343,10 @@ def _points3(mesh):
     return pts
 
 
-def _ug_arrays(mesh):
+def _ug_arrays(mesh, share_faces=False):
     """Flat VTK arrays for an UnstructuredGrid: conn, sizes, types, polyhedron data."""
     conn, sizes, types = [], [], []
-    face_rows, face_sizes, faces_per_cell = [], [], []
+    table, faces_per_cell = FaceTable(share_faces), []
     has_poly = False
     for cb in mesh.cells:
         n = len(cb)
@@ -1357,8 +1362,8 @@ def _ug_arrays(mesh):
                 )
                 conn.append(nodes)
                 sizes.append(np.array([nodes.size]))
-                face_rows.extend(faces)
-                face_sizes.extend(f.size for f in faces)
+                for face in faces:
+                    table.add(face)
                 faces_per_cell.append(len(faces))
             types.append(np.full(n, _VTK_POLYHEDRON, dtype=np.uint8))
             continue
@@ -1388,19 +1393,17 @@ def _ug_arrays(mesh):
     }
     out["Offsets"] = _int64(np.concatenate(([0], np.cumsum(out["sizes"]))))
     if has_poly:
-        out["FaceConnectivity"] = (
-            _int64(np.concatenate(face_rows)) if face_rows else _int64([])
+        out["FaceConnectivity"], out["FaceOffsets"], out["PolyhedronToFaces"] = (
+            _int64(a) for a in table.arrays()
         )
-        out["FaceOffsets"] = _int64(np.concatenate(([0], np.cumsum(face_sizes))))
-        out["PolyhedronToFaces"] = _int64(np.arange(len(face_rows)))
         out["PolyhedronOffsets"] = _int64(
             np.concatenate(([0], np.cumsum(faces_per_cell)))
         )
     return out
 
 
-def _write_unstructured(grp, mesh, gzip):
-    a = _ug_arrays(mesh)
+def _write_unstructured(grp, mesh, gzip, share_faces=False):
+    a = _ug_arrays(mesh, share_faces)
     pts = _points3(mesh)
     _ds(grp, "NumberOfPoints", _int64([len(pts)]), None)
     _ds(grp, "NumberOfCells", _int64([a["Types"].size]), None)
@@ -1521,13 +1524,13 @@ def _write_image(grp, mesh, gzip, version):
         _ds(fd, name, a, gzip)
 
 
-def _write_leaf(grp, mesh, kind, gzip, version):
+def _write_leaf(grp, mesh, kind, gzip, version, share_faces=False):
     grp.attrs.create("Version", np.asarray(version, dtype="<i8"))
     _write_type_attr(grp, kind)
     raw = (
         _write_polydata(grp, mesh, gzip)
         if kind == POLY_DATA
-        else _write_unstructured(grp, mesh, gzip)
+        else _write_unstructured(grp, mesh, gzip, share_faces)
     )
     _write_data_groups(grp, mesh, raw, gzip)
 
@@ -1628,7 +1631,7 @@ def _carve(mesh):
     ]
 
 
-def _write_composite(root, mesh, kind, gzip, version):
+def _write_composite(root, mesh, kind, gzip, version, share_faces=False):
     import h5py
 
     pieces = _carve(mesh)
@@ -1640,7 +1643,7 @@ def _write_composite(root, mesh, kind, gzip, version):
         bg = root.create_group(name, track_order=True)
         if kind == PDC:
             bg.attrs.create("Index", np.int64(i))
-        _write_leaf(bg, sub, UNSTRUCTURED_GRID, gzip, version)
+        _write_leaf(bg, sub, UNSTRUCTURED_GRID, gzip, version, share_faces)
     asm = root.create_group("Assembly", track_order=True)
     for name, _sub in pieces:
         target = f"/{ROOT}/{name}"
@@ -1658,6 +1661,7 @@ def write(
     compression_opts=4,
     dataset_type=UNSTRUCTURED_GRID,
     version=None,
+    share_faces=False,
 ):
     """Write a static VTKHDF file.
 
@@ -1673,6 +1677,8 @@ def write(
         version that covers the features used (2.0 for a plain mesh, 2.1 for a
         composite, 2.5 with polyhedra). A pinned version too old for the content
         raises.
+    :param share_faces: store a face of two polyhedra once (version 2.9, which
+        older VTK readers do not know).
     """
     import h5py
 
@@ -1691,7 +1697,7 @@ def write(
         gzip = 4 if compression_opts is None else int(compression_opts)
         if not 0 <= gzip <= 9:
             raise WriteError("meshio++: vtkhdf: gzip level must be 0-9")
-    ver = _resolve_version(version, dataset_type, _has_polyhedra(mesh))
+    ver = _resolve_version(version, dataset_type, _has_polyhedra(mesh), share_faces)
 
     with h5py.File(filename if is_buffer(filename, "w") else str(filename), "w") as f:
         root = f.create_group(ROOT, track_order=True)
@@ -1699,10 +1705,10 @@ def write(
         if dataset_type in _COMPOSITE_TYPES:
             root.attrs.create("Version", np.asarray(ver, dtype="<i8"))
             _write_type_attr(root, dataset_type)
-            _write_composite(root, mesh, dataset_type, gzip, ver)
+            _write_composite(root, mesh, dataset_type, gzip, ver, share_faces)
         elif dataset_type == IMAGE_DATA:
             _write_image(root, mesh, gzip, ver)
         else:
-            _write_leaf(root, mesh, dataset_type, gzip, ver)
+            _write_leaf(root, mesh, dataset_type, gzip, ver, share_faces)
         if provenance:
             root.attrs[PROVENANCE_ATTR] = provenance

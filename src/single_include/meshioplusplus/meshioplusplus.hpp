@@ -6908,6 +6908,14 @@ struct WriteOptions {
      * (e.g. `".16e"`, the default). Empty keeps the writer's own default.
      */
     std::string mFloatFormat;
+
+    /**
+     * @brief Store a face of two polyhedra once (vtu and vtkhdf; since v24.0.0).
+     *
+     * Smaller, but it declares VTK XML 2.5 or VTKHDF 2.9, which older VTK readers
+     * do not know. A mesh without polyhedra is written as without it.
+     */
+    bool mShareFaces = false;
 };
 
 /**
@@ -26435,12 +26443,16 @@ struct VtkhdfVersion {
  *        root group)
  * @param Version the version to declare; automatic when `{0, 0}`. A version too
  *        old for the content is a `WriteError` naming the feature.
+ * @param ShareFaces store a face of two polyhedra once, the second cell naming it
+ *        as `-(n + 1)` when it runs the other way (since v24.0.0). Declares
+ *        version 2.9, which older VTK readers do not know; no effect on a mesh
+ *        without polyhedra.
  * @throws WriteError for an unwritable mesh (a cell type with no VTK id, a
  *         non-numeric array, a PolyData volume cell, an empty composite) or path.
  */
 MESHIOPLUSPLUS_API void write_vtkhdf(const std::string& rPath, const Mesh& rMesh, int GzipLevel = 4,
                                      VtkhdfType Type = VtkhdfType::UnstructuredGrid,
-                                     VtkhdfVersion Version = {});
+                                     VtkhdfVersion Version = {}, bool ShareFaces = false);
 
 /** @brief Read a VTKHDF file with default options: every piece merged, step 0. */
 MESHIOPLUSPLUS_API Mesh read_vtkhdf(const std::string& rPath);
@@ -27124,8 +27136,7 @@ namespace meshioplusplus {
  * @param zlib true additionally zlib-compresses binary DataArrays in
  *        32768-byte blocks (ignored when `binary` is false); lzma is not
  *        supported by the C++ writer
- * @throws WriteError if the mesh contains polyhedron cells, an unknown cell
- *         type, or the output path cannot be opened
+ * @throws WriteError if the mesh contains an unknown cell type, or the output path cannot be opened
  * @note cell_data key handled specially: `cell_sets` become extra
  *       `<CellData>` arrays (VTU has no native set concept).
  */
@@ -27142,11 +27153,16 @@ MESHIOPLUSPLUS_API void write_vtu(const std::string& rPath, const Mesh& rMesh, b
  * `vtkZSTDDataCompressor`, which is a **meshio++ extension**: VTK ships no
  * ZSTD compressor, so such a file is readable by meshio++ but not by ParaView.
  *
+ * @param ShareFaces store a face of two polyhedra once (since v24.0.0): the
+ *        four-array layout of VTK XML 2.5, where the second cell names the face
+ *        as `-(n + 1)`. Older VTK readers, and the default here, know only the
+ *        `faces`/`faceoffsets` stream with one copy per cell. No effect on a mesh
+ *        without polyhedra.
  * @throws WriteError naming the CMake option when the codec was not compiled
  *         into this build.
  */
 MESHIOPLUSPLUS_API void write_vtu_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
-                     detail::VtkCodec codec);
+                                        detail::VtkCodec codec, bool ShareFaces = false);
 
 /**
  * @brief Write a `.vtu` with its arrays in one raw `<AppendedData>` section
@@ -27157,12 +27173,13 @@ MESHIOPLUSPLUS_API void write_vtu_codec(const std::string& rPath, const Mesh& rM
  * compressed blocks -- follow the XML unencoded, after the section's leading
  * underscore: no base64 on either side. VTK, ParaView and vtk.js read it, as
  * does `read_vtu`. `VtkCodec::None` writes the payloads uncompressed.
+ * @p ShareFaces is `write_vtu_codec`'s.
  *
  * @throws WriteError naming the CMake option when the codec was not compiled
  *         into this build.
  */
 MESHIOPLUSPLUS_API void write_vtu_appended(const std::string& rPath, const Mesh& rMesh,
-                                           detail::VtkCodec codec);
+                                           detail::VtkCodec codec, bool ShareFaces = false);
 
 /**
  * @brief Read a `.vtu` file.
@@ -79897,12 +79914,15 @@ inline void vtk_hex_swap_stream(std::int64_t* pConn, const std::vector<std::int6
  *
  * Both VTKHDF (version 2.9+) and VTK XML (version 2.5+) allow a face shared by
  * two polyhedra to be stored once, with the opposite cell referencing face `n`
- * as `-(n + 1)` to traverse its nodes in reverse order.
+ * as `-(n + 1)` to traverse its nodes in reverse order. The readers undo that;
+ * `VtkFaceTable` makes it, for the writers' share-faces option.
  */
 
 // System includes
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -80043,6 +80063,65 @@ inline void vtk_four_array_to_legacy_faces(
         }
         rLegacyFaceOffsets[c] = static_cast<std::int64_t>(rLegacyFaces.size());
     }
+}
+
+/**
+ * @brief The four-array face table of a polyhedral write: faces in file order,
+ *        and the (signed) face ids of the cells.
+ *
+ * With sharing off every face is a new entry and the ids count up. With it on,
+ * a face already in the table is referenced instead: as `n` when its nodes run
+ * the same way round, as `-(n + 1)` when they run the other way. Two faces are
+ * the same only when one is a rotation of the other or of its reverse, so what
+ * a reader rebuilds has the same oriented faces (a shared one possibly starting
+ * at another of its nodes).
+ */
+class VtkFaceTable {
+public:
+    explicit VtkFaceTable(bool Share) : mShare(Share) {}
+
+    std::vector<std::int64_t> mConnectivity;  ///< face nodes, faces end to end
+    std::vector<std::int64_t> mSizes;         ///< nodes of each face
+    std::vector<std::int64_t> mToFaces;       ///< the cells' face ids, cells end to end
+
+    /// Add the next face of the current cell.
+    void Add(const std::int64_t* pNodes, std::size_t NumNodes) {
+        const auto next = static_cast<std::int64_t>(mSizes.size());
+        if (mShare) {
+            std::vector<std::int64_t> ring(pNodes, pNodes + NumNodes);
+            std::vector<std::int64_t> reversed(ring.rbegin(), ring.rend());
+            StartAtSmallest(ring);
+            StartAtSmallest(reversed);
+            if (const auto at = mSeen.find(ring); at != mSeen.end()) {
+                mToFaces.push_back(at->second);
+                return;
+            }
+            if (const auto at = mSeen.find(reversed); at != mSeen.end()) {
+                mToFaces.push_back(-(at->second + 1));
+                return;
+            }
+            mSeen.emplace(std::move(ring), next);
+        }
+        mToFaces.push_back(next);
+        mSizes.push_back(static_cast<std::int64_t>(NumNodes));
+        mConnectivity.insert(mConnectivity.end(), pNodes, pNodes + NumNodes);
+    }
+
+private:
+    static void StartAtSmallest(std::vector<std::int64_t>& rRing) {
+        std::rotate(rRing.begin(), std::min_element(rRing.begin(), rRing.end()), rRing.end());
+    }
+
+    bool mShare;
+    std::map<std::vector<std::int64_t>, std::int64_t> mSeen;
+};
+
+/// `[0, s0, s0 + s1, ...]`: the `n + 1` boundaries of `n` spans of these sizes.
+inline std::vector<std::int64_t> vtk_span_boundaries(const std::vector<std::int64_t>& rSizes) {
+    std::vector<std::int64_t> out(rSizes.size() + 1, 0);
+    for (std::size_t i = 0; i < rSizes.size(); ++i)
+        out[i + 1] = out[i] + rSizes[i];
+    return out;
 }
 
 }  // namespace meshioplusplus::detail
@@ -188885,8 +188964,12 @@ CgnsPolySection cgns_read_poly_section(h5::Hid& rSect, const std::string& rName,
     if (!has_offset)
         throw ReadError(detail::format_compat(
             "CGNS: section '{}' is {} but has no ElementStartOffset, so it uses the CGNS 3.x "
-            "inline-length layout; meshio++'s own reader handles only the 4.0 layout -- rebuild "
-            "with -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON to read it",
+            "inline-length layout; meshio++'s own reader handles only the 4.0 layout, "
+#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
+            "and cgnslib cannot read it either",
+#else
+            "a build with -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON the other",
+#endif
             rName, Code == kCgnsNgon ? "NGON_n" : "NFACE_n"));
 
     h5::Hid og = h5::open_group(rSect, "ElementStartOffset");
@@ -191663,23 +191746,23 @@ Mesh read_cgns(const std::string& rPath) {
 Mesh read_cgns(const std::string& rPath, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
 #ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
-    // With cgnslib built, IT is the reader: the input is not ours, and the MLL
-    // reaches things this raw-HDF5 path fundamentally cannot -- the ADF
-    // container, links, multiple bases, and NGON_n/NFACE_n polyhedral sections.
-    //
-    // The pre-v9.8.0 legacy layout has no ADF node attributes at all, so the
-    // MLL rejects it; that ONE case falls through to the hand-rolled path
-    // below. This is a narrow, specific fallback and not a blanket catch: a
-    // genuine MLL error still surfaces, or a corrupt file would be silently
-    // re-read by a reader that cannot diagnose it either.
+    // The raw reader first, so a file reads the same with and without cgnslib:
+    // it alone maps BC_t, Family_t, FieldData, interfaces and facet data. The
+    // MLL is for what it cannot open, above all the ADF container. When neither
+    // reads the file, the raw reader's error is the one reported.
     try {
-        return read_cgns_mll(rPath, rOptions);
+        return cgns_read_impl(rPath, rOptions, std::string());
     } catch (const ReadError&) {
-        // fall through to the structural probe, which either reads the legacy
-        // layout or reports its own (more specific) error
+        try {
+            return read_cgns_mll(rPath, rOptions);
+        } catch (const ReadError&) {
+            // the outer error says more
+        }
+        throw;
     }
-#endif
+#else
     return cgns_read_impl(rPath, rOptions, std::string());
+#endif
 }
 
 Mesh read_cgns_base(const std::string& rPath, const std::string& rBase,
@@ -191691,14 +191774,20 @@ Mesh read_cgns_base(const std::string& rPath, const std::string& rBase,
 MeshMetadata read_cgns_metadata(const std::string& rPath, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
 #ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
+    // As read_cgns: the raw reader first.
     try {
-        return read_cgns_mll_metadata(rPath, rOptions);
+        return cgns_read_metadata_impl(rPath, rOptions);
     } catch (const ReadError&) {
-        // as read_cgns: fall through to the structural probe for the legacy
-        // layout, or the raw path's own (more specific) error.
+        try {
+            return read_cgns_mll_metadata(rPath, rOptions);
+        } catch (const ReadError&) {
+            // the outer error says more
+        }
+        throw;
     }
-#endif
+#else
     return cgns_read_metadata_impl(rPath, rOptions);
+#endif
 }
 
 namespace {
@@ -192693,6 +192782,17 @@ std::vector<std::pair<std::string, int> > cgns_mll_zones_by_name(int fn, int B,
     return zones;
 }
 
+/// Whether the base has boundary conditions or families, which this reader does not map.
+bool cgns_mll_has_regions(int fn, int B, const std::vector<std::pair<std::string, int> >& rZones) {
+    int count = 0;
+    if (cg_nfamilies(fn, B, &count) == CG_OK && count > 0)
+        return true;
+    return std::any_of(rZones.begin(), rZones.end(), [&](const auto& rZone) {
+        int nbocos = 0;
+        return cg_nbocos(fn, B, rZone.second, &nbocos) == CG_OK && nbocos > 0;
+    });
+}
+
 }  // namespace
 
 Mesh read_cgns_mll(const std::string& rPath) {
@@ -192721,6 +192821,11 @@ Mesh read_cgns_mll(const std::string& rPath, const ReadOptions& rOptions) {
     // points before it, blocks zone-major and ElementRange-ordered within.
     const std::vector<std::pair<std::string, int> > zones = cgns_mll_zones_by_name(fn, B, rPath);
     const std::size_t nzones = zones.size();
+    if (cgns_mll_has_regions(fn, B, zones))
+        log::warn(
+            "CGNS (cgnslib): the boundary conditions and families of '{}' are not read "
+            "(rewrite it as HDF5, e.g. with cgnsconvert -h, to have them as regions)",
+            rPath);
 
     Mesh mesh;
     std::vector<NDArray> point_chunks;
@@ -283486,7 +283591,9 @@ std::vector<std::string> vtkhdf_dataset_names(hid_t loc, const std::string& rGro
 }
 
 /// The oldest VTKHDF version covering the content: {major, minor}.
-std::pair<int, int> vtkhdf_needed_version(VtkhdfType Type, bool HasPoly) {
+std::pair<int, int> vtkhdf_needed_version(VtkhdfType Type, bool HasPoly, bool ShareFaces = false) {
+    if (HasPoly && ShareFaces)
+        return {2, 9};  // the first with -(n + 1) ids for a shared face
     if (HasPoly)
         return {2, 5};
     if (Type == VtkhdfType::PartitionedDataSetCollection || Type == VtkhdfType::MultiBlockDataSet)
@@ -284642,7 +284749,8 @@ NDArray vtkhdf_points3(const NDArray& rPts, std::size_t NumPoints, std::size_t D
 
 struct VtkhdfCells {
     I64Vec mConn, mSizes, mTypes;
-    I64Vec mFaceConn, mFaceSizes, mFacesPerCell;
+    detail::VtkFaceTable mFaces{false};
+    I64Vec mFacesPerCell;
     bool mHasPoly = false;
     std::vector<std::size_t> mRows;  ///< global (block-major) index of each collected cell
 };
@@ -284650,9 +284758,11 @@ struct VtkhdfCells {
 /// Flat VTK arrays for the mesh's cells, blocks visited in `rBlockOrder`; only
 /// cells with `pMask[g]` set when a mask is given. Node ids are the mesh's own.
 VtkhdfCells vtkhdf_collect(const Mesh& rMesh, const std::vector<std::size_t>& rBlockOrder,
-                           const std::vector<std::size_t>& rBases, const std::vector<char>* pMask) {
+                           const std::vector<std::size_t>& rBases, const std::vector<char>* pMask,
+                           bool ShareFaces = false) {
     const auto& tmap = meshio_to_vtk_type();
     VtkhdfCells out;
+    out.mFaces = detail::VtkFaceTable(ShareFaces);
     for (std::size_t bi : rBlockOrder) {
         const auto cb = rMesh.Cells(bi);
         const std::size_t nc = cb.NumCells();
@@ -284667,11 +284777,8 @@ VtkhdfCells vtkhdf_collect(const Mesh& rMesh, const std::vector<std::size_t>& rB
                 std::size_t nfaces = cb.NumFaces(r);
                 for (std::size_t f = 0; f < nfaces; ++f) {
                     const auto face = cb.Face(r, f);
-                    out.mFaceSizes.push_back(static_cast<I64>(face.second));
-                    for (std::size_t j = 0; j < face.second; ++j) {
-                        out.mFaceConn.push_back(face.first[j]);
-                        uniq.push_back(face.first[j]);
-                    }
+                    out.mFaces.Add(face.first, face.second);
+                    uniq.insert(uniq.end(), face.first, face.first + face.second);
                 }
                 std::sort(uniq.begin(), uniq.end());
                 uniq.erase(std::unique(uniq.begin(), uniq.end()), uniq.end());
@@ -284788,13 +284895,6 @@ void vtkhdf_write_data_groups(hid_t Grp, const Mesh& rMesh, const VtkhdfCells& r
     }
 }
 
-I64Vec vtkhdf_boundaries(const I64Vec& rSizes) {
-    I64Vec out(rSizes.size() + 1, 0);
-    for (std::size_t i = 0; i < rSizes.size(); ++i)
-        out[i + 1] = out[i] + rSizes[i];
-    return out;
-}
-
 void vtkhdf_write_type_and_version(hid_t Grp, const char* pType, std::pair<int, int> Version) {
     h5::write_attr_int_array(Grp, "Version", {Version.first, Version.second});
     h5::write_attr_string_fixed(Grp, "Type", pType);
@@ -284819,30 +284919,29 @@ void vtkhdf_write_ug_geometry(hid_t Grp, const Mesh& rMesh, const VtkhdfCells& r
     vtkhdf_put(Grp, "Points",
                vtkhdf_points3(rMesh.Points(), rMesh.NumPoints(), rMesh.PointDim(), pUsed), Gzip);
     vtkhdf_put_i64(Grp, "Connectivity", cells.mConn, Gzip);
-    vtkhdf_put_i64(Grp, "Offsets", vtkhdf_boundaries(cells.mSizes), Gzip);
+    vtkhdf_put_i64(Grp, "Offsets", detail::vtk_span_boundaries(cells.mSizes), Gzip);
     NDArray types = NDArray::Uninit(DType::UInt8, {cells.mTypes.size()});
     for (std::size_t i = 0; i < cells.mTypes.size(); ++i)
         types.As<std::uint8_t>()[i] = static_cast<std::uint8_t>(cells.mTypes[i]);
     vtkhdf_put(Grp, "Types", types, Gzip);
     if (cells.mHasPoly) {
-        I64Vec to_faces(cells.mFaceSizes.size());
-        for (std::size_t i = 0; i < to_faces.size(); ++i)
-            to_faces[i] = static_cast<I64>(i);
-        vtkhdf_put_i64(Grp, "NumberOfFaces", {static_cast<I64>(cells.mFaceSizes.size())}, -1);
+        const detail::VtkFaceTable& faces = cells.mFaces;
+        vtkhdf_put_i64(Grp, "NumberOfFaces", {static_cast<I64>(faces.mSizes.size())}, -1);
         vtkhdf_put_i64(Grp, "NumberOfFaceConnectivityIds",
-                       {static_cast<I64>(cells.mFaceConn.size())}, -1);
-        vtkhdf_put_i64(Grp, "NumberOfPolyhedronToFaceIds", {static_cast<I64>(to_faces.size())}, -1);
-        vtkhdf_put_i64(Grp, "FaceConnectivity", cells.mFaceConn, Gzip);
-        vtkhdf_put_i64(Grp, "FaceOffsets", vtkhdf_boundaries(cells.mFaceSizes), Gzip);
-        vtkhdf_put_i64(Grp, "PolyhedronToFaces", to_faces, Gzip);
-        vtkhdf_put_i64(Grp, "PolyhedronOffsets", vtkhdf_boundaries(cells.mFacesPerCell), Gzip);
+                       {static_cast<I64>(faces.mConnectivity.size())}, -1);
+        vtkhdf_put_i64(Grp, "NumberOfPolyhedronToFaceIds",
+                       {static_cast<I64>(faces.mToFaces.size())}, -1);
+        vtkhdf_put_i64(Grp, "FaceConnectivity", faces.mConnectivity, Gzip);
+        vtkhdf_put_i64(Grp, "FaceOffsets", detail::vtk_span_boundaries(faces.mSizes), Gzip);
+        vtkhdf_put_i64(Grp, "PolyhedronToFaces", faces.mToFaces, Gzip);
+        vtkhdf_put_i64(Grp, "PolyhedronOffsets", detail::vtk_span_boundaries(cells.mFacesPerCell), Gzip);
     }
 }
 
 /// An UnstructuredGrid group for `pCells` (sorted global cell indices) or, when
 /// null, for the whole mesh. A subset is pruned to the points it uses.
 void vtkhdf_write_ug_group(hid_t Grp, const Mesh& rMesh, const std::vector<std::size_t>* pCells,
-                           int Gzip, std::pair<int, int> Version) {
+                           int Gzip, std::pair<int, int> Version, bool ShareFaces = false) {
     vtkhdf_write_type_and_version(Grp, "UnstructuredGrid", Version);
     const std::vector<std::size_t> bases = vtkhdf_block_bases(rMesh);
     std::vector<std::size_t> order(rMesh.NumCellBlocks());
@@ -284854,7 +284953,7 @@ void vtkhdf_write_ug_group(hid_t Grp, const Mesh& rMesh, const std::vector<std::
         for (std::size_t g : *pCells)
             mask[g] = 1;
     }
-    VtkhdfCells cells = vtkhdf_collect(rMesh, order, bases, pCells ? &mask : nullptr);
+    VtkhdfCells cells = vtkhdf_collect(rMesh, order, bases, pCells ? &mask : nullptr, ShareFaces);
 
     std::vector<std::size_t> used;
     if (pCells) {
@@ -284862,7 +284961,7 @@ void vtkhdf_write_ug_group(hid_t Grp, const Mesh& rMesh, const std::vector<std::
         std::vector<char> seen(rMesh.NumPoints(), 0);
         for (I64 c : cells.mConn)
             seen[static_cast<std::size_t>(c)] = 1;
-        for (I64 c : cells.mFaceConn)
+        for (I64 c : cells.mFaces.mConnectivity)
             seen[static_cast<std::size_t>(c)] = 1;
         std::vector<I64> remap(rMesh.NumPoints(), -1);
         for (std::size_t i = 0; i < seen.size(); ++i)
@@ -284872,7 +284971,7 @@ void vtkhdf_write_ug_group(hid_t Grp, const Mesh& rMesh, const std::vector<std::
             }
         for (I64& c : cells.mConn)
             c = remap[static_cast<std::size_t>(c)];
-        for (I64& c : cells.mFaceConn)
+        for (I64& c : cells.mFaces.mConnectivity)
             c = remap[static_cast<std::size_t>(c)];
     }
     vtkhdf_write_ug_geometry(Grp, rMesh, cells, pCells ? &used : nullptr, Gzip);
@@ -284943,7 +285042,7 @@ void vtkhdf_write_polydata_group(hid_t Grp, const Mesh& rMesh, int Gzip,
         vtkhdf_put_i64(sub, "NumberOfCells", {static_cast<I64>(s.size())}, -1);
         vtkhdf_put_i64(sub, "NumberOfConnectivityIds", {static_cast<I64>(c.size())}, -1);
         vtkhdf_put_i64(sub, "Connectivity", c, Gzip);
-        vtkhdf_put_i64(sub, "Offsets", vtkhdf_boundaries(s), Gzip);
+        vtkhdf_put_i64(sub, "Offsets", detail::vtk_span_boundaries(s), Gzip);
     }
     VtkhdfCells cells;
     for (std::size_t bi : order)
@@ -285028,8 +285127,9 @@ std::vector<VtkhdfPiece> vtkhdf_carve(const Mesh& rMesh) {
     return detail::carve_by_region(rMesh, "vtkhdf", /*StrictNames=*/true, /*RejectSlash=*/false);
 }
 
-std::pair<int, int> vtkhdf_resolve_version(VtkhdfVersion Requested, VtkhdfType Type, bool HasPoly) {
-    const auto needed = vtkhdf_needed_version(Type, HasPoly);
+std::pair<int, int> vtkhdf_resolve_version(VtkhdfVersion Requested, VtkhdfType Type, bool HasPoly,
+                                           bool ShareFaces = false) {
+    const auto needed = vtkhdf_needed_version(Type, HasPoly, ShareFaces);
     if (Requested.mMajor == 0 && Requested.mMinor == 0)
         return std::max(needed, std::make_pair(2, 0));
     const std::pair<int, int> v{Requested.mMajor, Requested.mMinor};
@@ -285042,8 +285142,9 @@ std::pair<int, int> vtkhdf_resolve_version(VtkhdfVersion Requested, VtkhdfType T
                          std::to_string(v.second) + " is newer than the 2." +
                          std::to_string(kVtkhdfKnownMinor) + " this build knows");
     if (v < needed) {
-        const std::string feature = HasPoly ? std::string("polyhedral cells")
-                                            : std::string("Type '") + vtkhdf_type_name(Type) + "'";
+        const std::string feature = HasPoly && ShareFaces ? std::string("a shared polyhedron face")
+                                    : HasPoly ? std::string("polyhedral cells")
+                                              : std::string("Type '") + vtkhdf_type_name(Type) + "'";
         throw WriteError("meshio++: vtkhdf: " + feature + " needs VTKHDF " +
                          std::to_string(needed.first) + "." + std::to_string(needed.second) +
                          " or newer; version " + std::to_string(v.first) + "." +
@@ -285244,20 +285345,20 @@ private:
 // public API
 // ---------------------------------------------------------------------------
 void write_vtkhdf(const std::string& rPath, const Mesh& rMesh, int GzipLevel, VtkhdfType Type,
-                  VtkhdfVersion Version) {
+                  VtkhdfVersion Version, bool ShareFaces) {
     detail::LibraryLock lock;
     if (GzipLevel > 9)
         throw WriteError("meshio++: vtkhdf: gzip level must be 0-9");
     bool has_poly = false;
     for (const auto cb : rMesh.CellRange())
         has_poly = has_poly || cb.IsPolyhedron();
-    const auto ver = vtkhdf_resolve_version(Version, Type, has_poly);
+    const auto ver = vtkhdf_resolve_version(Version, Type, has_poly, ShareFaces);
 
     h5::SilenceErrors silence;
     Hid f = h5::create_file(rPath);
     Hid root = h5::create_group_crt(f, kVtkhdfRoot);
     if (Type == VtkhdfType::UnstructuredGrid) {
-        vtkhdf_write_ug_group(root, rMesh, nullptr, GzipLevel, ver);
+        vtkhdf_write_ug_group(root, rMesh, nullptr, GzipLevel, ver, ShareFaces);
     } else if (Type == VtkhdfType::PolyData) {
         vtkhdf_write_polydata_group(root, rMesh, GzipLevel, ver);
     } else if (Type == VtkhdfType::ImageData) {
@@ -285297,7 +285398,7 @@ void write_vtkhdf(const std::string& rPath, const Mesh& rMesh, int GzipLevel, Vt
             Hid bg = h5::create_group_crt(root, gname);
             if (pdc)
                 h5::write_attr_int(bg, "Index", static_cast<I64>(i));
-            vtkhdf_write_ug_group(bg, rMesh, &pieces[i].mCells, GzipLevel, ver);
+            vtkhdf_write_ug_group(bg, rMesh, &pieces[i].mCells, GzipLevel, ver, ShareFaces);
         }
         Hid asm_ = h5::create_group_crt(root, "Assembly");
         if (!has_hierarchy) {
@@ -287385,7 +287486,7 @@ std::vector<std::pair<std::string, NDArray>> vtu_region_arrays(const detail::Blo
 // `format="appended"` and its payload handed over; otherwise it goes inline.
 template <class M>
 void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCodec codec,
-                   std::size_t hsz, VtuAppended* pAppended) {
+                   std::size_t hsz, VtuAppended* pAppended, bool ShareFaces = false) {
     const bool is_appended = pAppended != nullptr;
     const NDArray& points = rMesh.Points();
     const std::size_t num_points = rMesh.NumPoints();
@@ -287432,12 +287533,15 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
     // VTK XML 2.2 (VTK 9.1) is the first version whose higher-order hexahedra
     // list edges 10 and 11 in the order meshio++ holds; an older one tells VTK to
     // swap them (detail/vtk_hex_order.hpp), so a mesh with such cells says 2.2.
-    bool hex_order = false;
+    // Shared polyhedron faces need 2.5, the first with -(n + 1) face ids.
+    bool hex_order = false, share_faces = false;
     for (const auto cb : rMesh.CellRange()) {
         const auto vtk_type = detail::vtk_type_for_write(cb.Type());
         hex_order = hex_order || (vtk_type && detail::vtk_hex_order_applies(*vtk_type));
+        share_faces = share_faces || (ShareFaces && cb.IsPolyhedron());
     }
-    detail::vtk_xml_prolog(os, "UnstructuredGrid", hex_order ? "2.2" : "0.1", binary, codec, hsz);
+    const char* version = share_faces ? "2.5" : (hex_order ? "2.2" : "0.1");
+    detail::vtk_xml_prolog(os, "UnstructuredGrid", version, binary, codec, hsz);
     os << "<UnstructuredGrid>\n";
     // Field data belongs to the dataset, not to a piece: VTK writes it on the grid,
     // before the <Piece>. Guarded, so a mesh without any writes the bytes it always did.
@@ -287615,7 +287719,11 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
             // a mesh mixing polyhedra with other types, which is why meshio++
             // supports mixing where the Python reference historically did not (an
             // OpenFOAM mesh always mixes hexahedra, polyhedra and boundary faces).
+            // With shared faces the stream gives way to a face table and the ids of
+            // each cell's faces, an empty span for a non-polyhedral cell.
             std::vector<std::int64_t> faces, face_offsets;
+            detail::VtkFaceTable table(/*Share=*/true);
+            std::vector<std::int64_t> faces_per_cell;
             if (any_polyhedron)
                 face_offsets.reserve(ncells);
 
@@ -287629,14 +287737,21 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
                         // exactly -- a different order would give ParaView a
                         // different point set for the same cell.
                         std::vector<std::int64_t> uniq;
-                        faces.push_back(static_cast<std::int64_t>(cb.NumFaces(r)));
+                        if (!share_faces)
+                            faces.push_back(static_cast<std::int64_t>(cb.NumFaces(r)));
                         for (std::size_t f = 0; f < cb.NumFaces(r); ++f) {
                             const auto face = cb.Face(r, f);
-                            faces.push_back(static_cast<std::int64_t>(face.second));
-                            for (std::size_t j = 0; j < face.second; ++j) {
-                                faces.push_back(face.first[j]);
-                                uniq.push_back(face.first[j]);
+                            uniq.insert(uniq.end(), face.first, face.first + face.second);
+                            if (share_faces) {
+                                table.Add(face.first, face.second);
+                                continue;
                             }
+                            faces.push_back(static_cast<std::int64_t>(face.second));
+                            faces.insert(faces.end(), face.first, face.first + face.second);
+                        }
+                        if (share_faces) {
+                            faces_per_cell.resize(types.size(), 0);
+                            faces_per_cell.push_back(static_cast<std::int64_t>(cb.NumFaces(r)));
                         }
                         std::sort(uniq.begin(), uniq.end());
                         uniq.erase(std::unique(uniq.begin(), uniq.end()), uniq.end());
@@ -287693,7 +287808,13 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
             emit_i64("connectivity", connectivity);
             emit_i64("offsets", offsets);
             emit_i64("types", types);
-            if (any_polyhedron) {
+            if (share_faces) {
+                faces_per_cell.resize(types.size(), 0);
+                emit_i64("face_connectivity", table.mConnectivity);
+                emit_i64("face_offsets", detail::vtk_span_boundaries(table.mSizes));
+                emit_i64("polyhedron_to_faces", table.mToFaces);
+                emit_i64("polyhedron_offsets", detail::vtk_span_boundaries(faces_per_cell));
+            } else if (any_polyhedron) {
                 emit_i64("faces", faces);
                 emit_i64("faceoffsets", face_offsets);
             }
@@ -287778,7 +287899,7 @@ constexpr const char* kVtuClose = "</VTKFile>\n";
 
 // The writer behind write_vtu_codec and write_vtu_appended.
 void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
-                    detail::VtkCodec codec, bool Appended) {
+                    detail::VtkCodec codec, bool Appended, bool ShareFaces) {
     auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
     if (!os)
         throw WriteError("Could not open file for writing: " + rPath);
@@ -287786,7 +287907,7 @@ void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
     // (compressed ones count 32 KiB blocks); everything else keeps its bytes.
     const std::size_t hsz = detail::vtk_xml_size_header_bytes(rMesh, binary, codec);
     VtuAppendedBuffer appended(codec, hsz);
-    vtu_write_doc(os, rMesh, binary, codec, hsz, Appended ? &appended : nullptr);
+    vtu_write_doc(os, rMesh, binary, codec, hsz, Appended ? &appended : nullptr, ShareFaces);
     if (Appended) {
         os << kVtuAppendedOpen;
         os.write(reinterpret_cast<const char*>(appended.mBytes.data()),
@@ -288103,12 +288224,13 @@ void write_vtu(const std::string& rPath, const Mesh& rMesh, bool binary, bool zl
 }
 
 void write_vtu_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
-                     detail::VtkCodec codec) {
-    vtu_write_impl(rPath, rMesh, binary, codec, /*Appended=*/false);
+                     detail::VtkCodec codec, bool ShareFaces) {
+    vtu_write_impl(rPath, rMesh, binary, codec, /*Appended=*/false, ShareFaces);
 }
 
-void write_vtu_appended(const std::string& rPath, const Mesh& rMesh, detail::VtkCodec codec) {
-    vtu_write_impl(rPath, rMesh, /*binary=*/true, codec, /*Appended=*/true);
+void write_vtu_appended(const std::string& rPath, const Mesh& rMesh, detail::VtkCodec codec,
+                        bool ShareFaces) {
+    vtu_write_impl(rPath, rMesh, /*binary=*/true, codec, /*Appended=*/true, ShareFaces);
 }
 
 }  // namespace meshioplusplus
@@ -386211,6 +386333,9 @@ void seq_check_series_write_options(const std::string& rFormat, const WriteOptio
     if (!rOptions.mFloatFormat.empty())
         throw WriteError("meshio++: sequence: the transient " + who +
                          " writer does not support FloatFormat");
+    if (rOptions.mShareFaces)
+        throw WriteError("meshio++: sequence: the transient " + who +
+                         " writer does not support ShareFaces");
     if (rOptions.mEncoding == WriteEncoding::RawAppended)
         throw WriteError("meshio++: sequence: the transient " + who +
                          " writer has no raw appended encoding (only vtu does)");
@@ -410384,6 +410509,11 @@ bool wopt_has_codec(const std::string& rFormat) {
     return rFormat == "vti" || rFormat == "vtu" || rFormat == "vtp";
 }
 
+/// Formats whose polyhedra can share faces.
+bool wopt_has_shared_faces(const std::string& rFormat) {
+    return rFormat == "vtkhdf" || rFormat == "vtu";
+}
+
 /// Formats whose ASCII writer takes a float format string.
 bool wopt_has_float_format(const std::string& rFormat) {
     return rFormat == "flac3d" || rFormat == "xyz";
@@ -410427,6 +410557,10 @@ bool registry_write_supports(const std::string& rFormat, const WriteOptions& rOp
         rWhy = "format '" + rFormat + "' takes no float-format string";
         return false;
     }
+    if (rOptions.mShareFaces && !wopt_has_shared_faces(rFormat)) {
+        rWhy = "format '" + rFormat + "' cannot share polyhedron faces (vtu and vtkhdf can)";
+        return false;
+    }
     return true;
 }
 
@@ -410440,7 +410574,7 @@ void registry_write_ex(const std::string& rPath, const Mesh& rMesh, const std::s
     // byte-for-byte what it always was (and picks up formats this file has no
     // parameterized entry for).
     const bool defaulted = rOptions.mEncoding == WriteEncoding::Default && !rOptions.mCodecSet &&
-                           rOptions.mFloatFormat.empty();
+                           rOptions.mFloatFormat.empty() && !rOptions.mShareFaces;
     if (defaulted) {
         const auto& writers = registry_writers();
         const auto it = writers.find(fmt);
@@ -410456,10 +410590,14 @@ void registry_write_ex(const std::string& rPath, const Mesh& rMesh, const std::s
     std::string why;
     if (!registry_write_supports(fmt, rOptions, why))
         throw WriteError("meshio++: " + why);
+    if (const char* p_missing = registry_compiled_out(fmt))
+        throw WriteError("meshio++: cannot write '" + fmt + "': " + p_missing);
     detail::warn_integer_precision(fmt, rMesh);
 
     const bool appended = rOptions.mEncoding == WriteEncoding::RawAppended;
-    const bool binary = rOptions.mEncoding == WriteEncoding::Binary || appended;
+    // Sharing faces says nothing about the encoding, so it keeps the default, binary.
+    const bool binary = rOptions.mEncoding == WriteEncoding::Binary || appended ||
+                        (rOptions.mEncoding == WriteEncoding::Default && rOptions.mShareFaces);
     const std::string& r_ff =
         rOptions.mFloatFormat.empty() ? std::string(".16e") : rOptions.mFloatFormat;
 
@@ -410511,9 +410649,14 @@ void registry_write_ex(const std::string& rPath, const Mesh& rMesh, const std::s
             rOptions.mCodecSet ? rOptions.mCodec
                                : (binary ? detail::VtkCodec::Zlib : detail::VtkCodec::None);
         if (appended)
-            write_vtu_appended(rPath, rMesh, codec);
+            write_vtu_appended(rPath, rMesh, codec, rOptions.mShareFaces);
         else
-            write_vtu_codec(rPath, rMesh, binary, codec);
+            write_vtu_codec(rPath, rMesh, binary, codec, rOptions.mShareFaces);
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+    } else if (fmt == "vtkhdf") {
+        write_vtkhdf(rPath, rMesh, /*GzipLevel=*/4, VtkhdfType::UnstructuredGrid, {},
+                     rOptions.mShareFaces);
+#endif
     } else if (fmt == "vtp") {
         const detail::VtkCodec codec =
             rOptions.mCodecSet ? rOptions.mCodec

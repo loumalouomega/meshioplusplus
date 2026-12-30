@@ -41,6 +41,7 @@
 #include "meshioplusplus/formats/stl.hpp"
 #include "meshioplusplus/formats/vti.hpp"
 #include "meshioplusplus/formats/vtk.hpp"
+#include "meshioplusplus/formats/vtkhdf.hpp"
 #include "meshioplusplus/formats/vtp.hpp"
 #include "meshioplusplus/formats/vtu.hpp"
 #include "meshioplusplus/formats/xdmf.hpp"
@@ -74,6 +75,11 @@ bool wopt_is_text_only(const std::string& rFormat) {
 /// Formats with a VTK-XML block codec.
 bool wopt_has_codec(const std::string& rFormat) {
     return rFormat == "vti" || rFormat == "vtu" || rFormat == "vtp";
+}
+
+/// Formats whose polyhedra can share faces.
+bool wopt_has_shared_faces(const std::string& rFormat) {
+    return rFormat == "vtkhdf" || rFormat == "vtu";
 }
 
 /// Formats whose ASCII writer takes a float format string.
@@ -119,6 +125,10 @@ bool registry_write_supports(const std::string& rFormat, const WriteOptions& rOp
         rWhy = "format '" + rFormat + "' takes no float-format string";
         return false;
     }
+    if (rOptions.mShareFaces && !wopt_has_shared_faces(rFormat)) {
+        rWhy = "format '" + rFormat + "' cannot share polyhedron faces (vtu and vtkhdf can)";
+        return false;
+    }
     return true;
 }
 
@@ -132,7 +142,7 @@ void registry_write_ex(const std::string& rPath, const Mesh& rMesh, const std::s
     // byte-for-byte what it always was (and picks up formats this file has no
     // parameterized entry for).
     const bool defaulted = rOptions.mEncoding == WriteEncoding::Default && !rOptions.mCodecSet &&
-                           rOptions.mFloatFormat.empty();
+                           rOptions.mFloatFormat.empty() && !rOptions.mShareFaces;
     if (defaulted) {
         const auto& writers = registry_writers();
         const auto it = writers.find(fmt);
@@ -148,10 +158,14 @@ void registry_write_ex(const std::string& rPath, const Mesh& rMesh, const std::s
     std::string why;
     if (!registry_write_supports(fmt, rOptions, why))
         throw WriteError("meshio++: " + why);
+    if (const char* p_missing = registry_compiled_out(fmt))
+        throw WriteError("meshio++: cannot write '" + fmt + "': " + p_missing);
     detail::warn_integer_precision(fmt, rMesh);
 
     const bool appended = rOptions.mEncoding == WriteEncoding::RawAppended;
-    const bool binary = rOptions.mEncoding == WriteEncoding::Binary || appended;
+    // Sharing faces says nothing about the encoding, so it keeps the default, binary.
+    const bool binary = rOptions.mEncoding == WriteEncoding::Binary || appended ||
+                        (rOptions.mEncoding == WriteEncoding::Default && rOptions.mShareFaces);
     const std::string& r_ff =
         rOptions.mFloatFormat.empty() ? std::string(".16e") : rOptions.mFloatFormat;
 
@@ -203,9 +217,14 @@ void registry_write_ex(const std::string& rPath, const Mesh& rMesh, const std::s
             rOptions.mCodecSet ? rOptions.mCodec
                                : (binary ? detail::VtkCodec::Zlib : detail::VtkCodec::None);
         if (appended)
-            write_vtu_appended(rPath, rMesh, codec);
+            write_vtu_appended(rPath, rMesh, codec, rOptions.mShareFaces);
         else
-            write_vtu_codec(rPath, rMesh, binary, codec);
+            write_vtu_codec(rPath, rMesh, binary, codec, rOptions.mShareFaces);
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+    } else if (fmt == "vtkhdf") {
+        write_vtkhdf(rPath, rMesh, /*GzipLevel=*/4, VtkhdfType::UnstructuredGrid, {},
+                     rOptions.mShareFaces);
+#endif
     } else if (fmt == "vtp") {
         const detail::VtkCodec codec =
             rOptions.mCodecSet ? rOptions.mCodec

@@ -5,6 +5,7 @@ in-memory filesystem, ``file://`` and a local HTTP server -- no network."""
 import contextlib
 import functools
 import gzip
+import hashlib
 import http.server
 import os
 import threading
@@ -143,3 +144,172 @@ def test_read_over_http(tmp_path):
         _same(mp.read(f"{base}/cube.vtu"), mp.read(str(tmp_path / "cube.vtu")))
         with pytest.raises(mp.ReadError, match="not found"):
             mp.read(f"{base}/missing.vtu")
+
+
+# ---- read(url, cache=..., sha256=...) (roadmap 12.5) ---- #
+
+
+class _Etags(http.server.BaseHTTPRequestHandler):
+    """Serves ``server.files`` with ETags; logs each request's answer."""
+
+    def do_GET(self):
+        body = self.server.files.get(self.path.split("?")[0])
+        etag = None if body is None else f'"{hashlib.md5(body).hexdigest()}"'
+        if body is None:
+            code = 404
+        elif self.server.etags and self.headers.get("If-None-Match") == etag:
+            code = 304
+        else:
+            code = 200
+        self.server.log.append(code)
+        self.send_response(code)
+        if code == 200:
+            self.send_header("Content-Length", str(len(body)))
+        if self.server.etags and etag:
+            self.send_header("ETag", etag)
+        self.end_headers()
+        if code == 200:
+            self.wfile.write(body[: len(body) // 2] if self.server.cut else body)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def web():
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Etags)
+    server.files, server.log, server.etags, server.cut = {}, [], True, False
+    server.url = f"http://127.0.0.1:{server.server_address[1]}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def _moved(by):
+    return mp.Mesh(helpers.tet_mesh.points + by, helpers.tet_mesh.cells)
+
+
+def _files(cache):
+    return sorted(
+        str(p.relative_to(cache)).replace(os.sep, "/")
+        for p in cache.rglob("*")
+        if p.is_file()
+    )
+
+
+def test_cache_transfers_an_unchanged_file_once(tmp_path, web):
+    cache = tmp_path / "cache"
+    data = web.files["/cube.vtu"] = _vtu_bytes(tmp_path)
+    url = f"{web.url}/cube.vtu"
+    first = mp.read(url, cache=cache)
+    _same(mp.read(url, cache=cache), first)
+    assert mp.read_metadata(url, cache=cache)["num_points"] == len(first.points)
+    assert web.log == [200, 304, 304]
+    digest = hashlib.sha256(data).hexdigest()
+    key = hashlib.sha256(url.encode()).hexdigest()
+    assert _files(cache) == sorted([f"{digest}/cube.vtu", f"urls/{key}.json"])
+
+
+def test_cache_fetches_a_changed_file_again(tmp_path, web):
+    cache = tmp_path / "cache"
+    web.files["/cube.vtu"] = _vtu_bytes(tmp_path)
+    mp.read(f"{web.url}/cube.vtu", cache=cache)
+    web.files["/cube.vtu"] = _vtu_bytes(tmp_path, _moved(5.0))
+    _same(mp.read(f"{web.url}/cube.vtu", cache=cache), _moved(5.0))
+    assert web.log == [200, 200]
+
+
+def test_cache_replaces_a_damaged_copy(tmp_path, web):
+    cache = tmp_path / "cache"
+    web.files["/cube.vtu"] = _vtu_bytes(tmp_path)
+    mp.read(f"{web.url}/cube.vtu", cache=cache)
+    (copy,) = cache.rglob("cube.vtu")
+    copy.write_bytes(_vtu_bytes(tmp_path, _moved(5.0)))
+    _same(mp.read(f"{web.url}/cube.vtu", cache=cache), helpers.tet_mesh)
+    assert web.log == [200, 200]  # no If-None-Match for bytes that are gone
+
+
+def test_cache_without_validators_downloads_again(tmp_path, web):
+    web.etags = False
+    web.files["/cube.vtu"] = _vtu_bytes(tmp_path)
+    for _ in range(2):
+        mp.read(f"{web.url}/cube.vtu", cache=tmp_path / "cache")
+    assert web.log == [200, 200]
+
+
+def test_cache_keeps_nothing_of_a_failed_download(tmp_path, web):
+    cache = tmp_path / "cache"
+    web.files["/cube.vtu"] = _vtu_bytes(tmp_path)
+    web.cut = True
+    with pytest.raises(mp.ReadError, match="cube.vtu"):
+        mp.read(f"{web.url}/cube.vtu", cache=cache)
+    with pytest.raises(mp.ReadError, match="not found"):
+        mp.read(f"{web.url}/gone.vtu", cache=cache)
+    assert _files(cache) == []
+
+
+def test_sha256_pins_the_bytes(tmp_path, web):
+    cache = tmp_path / "cache"
+    data = web.files["/cube.vtu"] = _vtu_bytes(tmp_path)
+    url, digest = f"{web.url}/cube.vtu", hashlib.sha256(data).hexdigest()
+    _same(mp.read(url, sha256=digest.upper()), helpers.tet_mesh)
+    web.log.clear()
+    mp.read(url, cache=cache, sha256=digest)
+    mp.read(url, cache=cache, sha256={url: digest, "other": "0" * 64})
+    assert web.log == [200]  # the pinned copy needed no request
+    web.files["/cube.vtu"] = _vtu_bytes(tmp_path, _moved(5.0))
+    mp.read(url, cache=cache, sha256=digest)
+    for where in (cache / "other", None):
+        with pytest.raises(mp.ReadError, match="it changed"):
+            mp.read(url, cache=where, sha256=digest)
+    local = tmp_path / "cube.vtu"
+    local.write_bytes(data)
+    _same(mp.read(local, sha256=digest), helpers.tet_mesh)
+    with pytest.raises(mp.ReadError, match="SHA-256"):
+        mp.read(local, sha256="0" * 64)
+    with pytest.raises(ValueError, match="hexadecimal"):
+        mp.read(local, sha256="abc")
+
+
+def test_cache_over_another_protocol(tmp_path, memfs):
+    cache = tmp_path / "cache"
+    memfs.pipe("/run/cube.vtu", _vtu_bytes(tmp_path))
+    first = mp.read("memory://run/cube.vtu", cache=cache)
+    _same(first, helpers.tet_mesh)
+    _same(mp.read("memory://run/cube.vtu", cache=cache), first)
+    memfs.pipe("/run/cube.vtu", _vtu_bytes(tmp_path, _moved(5.0)))
+    _same(mp.read("memory://run/cube.vtu", cache=cache), _moved(5.0))
+
+
+def test_the_digest_is_recorded_without_the_urls_secrets(tmp_path, web):
+    from meshioplusplus import _provenance
+
+    data = web.files["/cube.vtu"] = _vtu_bytes(tmp_path)
+    out = tmp_path / "out.vtu"
+    with _provenance.scope(_provenance.Mode.BEST_EFFORT):
+        mesh = mp.read(f"{web.url}/cube.vtu?token=hush", cache=tmp_path / "cache")
+        mp.write(str(out), mesh)
+    text = out.read_text()
+    assert hashlib.sha256(data).hexdigest() in text
+    assert f"{web.url}/cube.vtu has" in text and "hush" not in text
+    for sidecar in (tmp_path / "cache" / "urls").iterdir():
+        assert "hush" not in sidecar.read_text()
+
+
+def test_dataset_checks_its_urls(tmp_path, web):
+    cache = tmp_path / "cache"
+    web.files["/a.vtu"] = _vtu_bytes(tmp_path)
+    url = f"{web.url}/a.vtu"
+    manifest = mp.DatasetManifest.load(
+        {"Version": 1, "Entries": [{"Id": "a", "Source": {"Path": url}}]}
+    )
+    entry = manifest.compute_stats("a", cache=cache)
+    (record,) = entry.stats
+    assert record["Path"] == url and record["MTimeNs"] == 0
+    assert record["Sha256"] == hashlib.sha256(web.files["/a.vtu"]).hexdigest()
+    ((_, mesh),) = list(entry.time_series(cache=cache))
+    _same(mesh, helpers.tet_mesh)
+    web.files["/a.vtu"] = _vtu_bytes(tmp_path, _moved(5.0))
+    with pytest.raises(mp.ReadError, match="it changed"):
+        list(entry.time_series())

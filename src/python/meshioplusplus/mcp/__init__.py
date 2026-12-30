@@ -16,8 +16,8 @@ matrix with no ``mcp`` installed), while the thin registration layer
 :mod:`._server` is the only thing importing the ``mcp`` SDK — which needs the
 ``[mcp]`` extra.
 
-Run it with the ``meshioplusplus-mcp`` console script or
-``python -m meshioplusplus.mcp`` (both take ``--root DIR`` /
+Run it with the ``meshioplusplus-mcp`` console script, ``meshioplusplus mcp`` or
+``python -m meshioplusplus.mcp`` (all take ``--root DIR`` /
 ``MESHIOPLUSPLUS_MCP_ROOT`` to sandbox paths). Docs: ``doc/mcp.md``.
 
 ``--http`` turns the same process into the browser dataset manager's
@@ -90,8 +90,7 @@ def create_server(root=None):
     return _require_server().create_server(root=root)
 
 
-def main(argv=None) -> int:
-    """Console entry point (``meshioplusplus-mcp``); runs on stdio."""
+def _serve(entry, argument) -> int:
     try:
         server_mod = _require_server()
     except ImportError as e:
@@ -99,4 +98,15 @@ def main(argv=None) -> int:
 
         print(str(e), file=sys.stderr)
         return 1
-    return server_mod.main(argv)
+    code: int = getattr(server_mod, entry)(argument)
+    return code
+
+
+def main(argv=None) -> int:
+    """Console entry point (``meshioplusplus-mcp``); runs on stdio."""
+    return _serve("main", argv)
+
+
+def run(args) -> int:
+    """The server as a parsed command line asks (the CLI's ``mcp`` verb)."""
+    return _serve("run", args)

@@ -93,6 +93,14 @@ if sys.platform != "win32":
         )
         assert not leaked, f"the core exports its dependencies' symbols: {leaked[:10]}"
 
+    # The wheels are the only builds with cgnslib that most people run, and until
+    # v24.0.0 they read .cgns through it, without its regions.
+    cgns = os.path.join(tempfile.mkdtemp(), "regions.cgns")
+    boxed = mp.box((1, 1, 1))
+    boxed.regions = [mp.Region("inlet", "cell", np.array([0]), dim=3)]
+    mp.write(cgns, boxed)
+    assert [r.name for r in mp.read(cgns).regions] == ["inlet"], mp.read(cgns).regions
+
     # h5py (its own HDF5) and the native core (the static one) in one process, on
     # the same file: each reads what the other wrote. STRICT_CORE makes a fallback
     # to the h5py implementation an error, so this proves the native path.

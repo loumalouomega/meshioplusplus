@@ -673,6 +673,9 @@ void seq_check_series_write_options(const std::string& rFormat, const WriteOptio
     if (!rOptions.mFloatFormat.empty())
         throw WriteError("meshio++: sequence: the transient " + who +
                          " writer does not support FloatFormat");
+    if (rOptions.mShareFaces)
+        throw WriteError("meshio++: sequence: the transient " + who +
+                         " writer does not support ShareFaces");
     if (rOptions.mEncoding == WriteEncoding::RawAppended)
         throw WriteError("meshio++: sequence: the transient " + who +
                          " writer has no raw appended encoding (only vtu does)");

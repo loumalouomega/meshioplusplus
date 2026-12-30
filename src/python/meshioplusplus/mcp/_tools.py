@@ -1619,6 +1619,7 @@ def tool_convert(
     write_nurbs=None,
     heal=False,
     sew_tolerance=0.0,
+    share_faces=False,
 ):
     """Convert between mesh formats, optionally selecting variant/compression.
 
@@ -1644,7 +1645,10 @@ def tool_convert(
 
     ``heal`` (STEP and IGES) heals the shape before it is read
     (``ShapeFix_Shape``, then sewing at ``sew_tolerance``, at most 0 automatic;
-    a positive ``sew_tolerance`` sews without ``heal``)."""
+    a positive ``sew_tolerance`` sews without ``heal``).
+
+    ``share_faces`` (VTU and VTKHDF output) stores a polyhedron face shared by
+    two cells once."""
     if grid_functions and patran_results:
         raise ValueError(
             "meshio++: mcp: grid_functions (MFEM) and patran_results (Patran) "
@@ -1717,6 +1721,10 @@ def tool_convert(
         if out_fmt != "mfem":
             raise ValueError("meshio++: mcp: write_nurbs needs MFEM (.mesh) output")
         write_kwargs["nurbs"] = bool(write_nurbs)
+    if share_faces:
+        if out_fmt not in ("vtu", "vtkhdf"):
+            raise ValueError("meshio++: mcp: share_faces needs VTU or VTKHDF output")
+        write_kwargs["share_faces"] = True
     resolved = _store(mesh, output_path, output_format, **write_kwargs)
     return _result(resolved, mesh, output_format=out_fmt)
 

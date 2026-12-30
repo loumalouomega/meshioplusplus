@@ -25,13 +25,17 @@
  */
 
 // System includes
-#include <random>
+#include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
+#include <utility>
+#include <vector>
 
 // External includes
 #include <gtest/gtest.h>
@@ -219,6 +223,118 @@ TEST(WriteOptions, OpenfoamEncodingReachesTheBinaryWriter) {
     std::error_code ec;
     std::filesystem::remove_all(dir_a, ec);
     std::filesystem::remove_all(dir_b, ec);
+}
+
+namespace {
+
+/// Two unit cubes side by side as polyhedra, a tetrahedron between them in the
+/// file, and the common face starting at another node, reversed, in the second.
+Mesh wo_two_cubes() {
+    Mesh m;
+    m.AssignPoints(mt::points_from({{0, 0, 0},
+                                    {1, 0, 0},
+                                    {2, 0, 0},
+                                    {0, 1, 0},
+                                    {1, 1, 0},
+                                    {2, 1, 0},
+                                    {0, 0, 1},
+                                    {1, 0, 1},
+                                    {2, 0, 1},
+                                    {0, 1, 1},
+                                    {1, 1, 1},
+                                    {2, 1, 1}}));
+    m.AddPolyhedronBlock("polyhedron8", {{{0, 3, 4, 1},
+                                          {6, 7, 10, 9},
+                                          {0, 1, 7, 6},
+                                          {3, 9, 10, 4},
+                                          {0, 6, 9, 3},
+                                          {1, 4, 10, 7}}});
+    m.AddCellBlock("tetra", mt::conn_from({{0, 1, 3, 6}}));
+    m.AddPolyhedronBlock("polyhedron8", {{{1, 4, 5, 2},
+                                          {7, 8, 11, 10},
+                                          {1, 2, 8, 7},
+                                          {4, 10, 11, 5},
+                                          {2, 5, 11, 8},
+                                          {10, 4, 1, 7}}});
+    return m;
+}
+
+using WoFaces = std::vector<std::vector<std::int64_t>>;
+
+/// Every polyhedron's faces, each turned to start at its smallest node.
+std::vector<WoFaces> wo_oriented_faces(const Mesh& rMesh) {
+    std::vector<WoFaces> out;
+    for (const auto cb : rMesh.CellRange()) {
+        if (!cb.IsPolyhedron())
+            continue;
+        for (std::size_t r = 0; r < cb.NumCells(); ++r) {
+            WoFaces faces;
+            for (std::size_t f = 0; f < cb.NumFaces(r); ++f) {
+                const auto face = cb.Face(r, f);
+                std::vector<std::int64_t> ring(face.first, face.first + face.second);
+                std::rotate(ring.begin(), std::min_element(ring.begin(), ring.end()), ring.end());
+                faces.push_back(std::move(ring));
+            }
+            out.push_back(std::move(faces));
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST(WriteOptions, ShareFacesWritesACommonFaceOnce) {
+    // roadmap 1.2.4: 12 faces of two cubes become 11, the twelfth a -(n + 1) id.
+    const Mesh m = wo_two_cubes();
+    WriteOptions share;
+    share.mShareFaces = true;
+    const std::string plain = mt::temp_path("_wo_plain.vtu");
+    const std::string shared = mt::temp_path("_wo_shared.vtu");
+    registry_write_ex(plain, m, "vtu", WriteOptions{});
+    EXPECT_NE(read_all(plain).find("faceoffsets"), std::string::npos);
+
+    for (const auto encoding :
+         {WriteEncoding::Default, WriteEncoding::Ascii, WriteEncoding::RawAppended}) {
+        share.mEncoding = encoding;
+        registry_write_ex(shared, m, "vtu", share);
+        const std::string text = read_all(shared);
+        EXPECT_NE(text.find("version=\"2.5\""), std::string::npos);
+        EXPECT_EQ(text.find("faceoffsets"), std::string::npos);
+        EXPECT_EQ(text.find("format=\"ascii\"") != std::string::npos,
+                  encoding == WriteEncoding::Ascii);
+        if (encoding == WriteEncoding::Ascii) {
+            EXPECT_NE(text.find("\n-6\n"), std::string::npos);
+            EXPECT_NE(text.find("Name=\"face_offsets\""), std::string::npos);
+        }
+        EXPECT_EQ(wo_oriented_faces(meshioplusplus::registry_read(shared, "vtu", {})),
+                  wo_oriented_faces(m));
+    }
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+    share.mEncoding = WriteEncoding::Default;
+    const std::string hdf = mt::temp_path("_wo_shared.vtkhdf");
+    registry_write_ex(hdf, m, "vtkhdf", share);
+    EXPECT_EQ(wo_oriented_faces(meshioplusplus::registry_read(hdf, "vtkhdf", {})),
+              wo_oriented_faces(m));
+    std::remove(hdf.c_str());
+#endif
+    std::remove(plain.c_str());
+    std::remove(shared.c_str());
+}
+
+TEST(WriteOptions, ShareFacesWithoutPolyhedraChangesNothing) {
+    const Mesh m = mt::tet_mesh();
+    WriteOptions share;
+    share.mShareFaces = true;
+    const std::string plain = mt::temp_path("_wo_tet.vtu");
+    const std::string shared = mt::temp_path("_wo_tet_shared.vtu");
+    registry_write_ex(plain, m, "vtu", WriteOptions{});
+    registry_write_ex(shared, m, "vtu", share);
+    EXPECT_EQ(read_all(plain), read_all(shared));
+    std::string why;
+    EXPECT_FALSE(registry_write_supports("vtk", share, why));
+    EXPECT_NE(why.find("share polyhedron faces"), std::string::npos);
+    std::remove(plain.c_str());
+    std::remove(shared.c_str());
 }
 
 TEST(WriteOptions, UnsupportedOptionIsAnErrorNotSilentlyIgnored) {

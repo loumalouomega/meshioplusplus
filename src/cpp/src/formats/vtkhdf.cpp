@@ -146,7 +146,9 @@ std::vector<std::string> vtkhdf_dataset_names(hid_t loc, const std::string& rGro
 }
 
 /// The oldest VTKHDF version covering the content: {major, minor}.
-std::pair<int, int> vtkhdf_needed_version(VtkhdfType Type, bool HasPoly) {
+std::pair<int, int> vtkhdf_needed_version(VtkhdfType Type, bool HasPoly, bool ShareFaces = false) {
+    if (HasPoly && ShareFaces)
+        return {2, 9};  // the first with -(n + 1) ids for a shared face
     if (HasPoly)
         return {2, 5};
     if (Type == VtkhdfType::PartitionedDataSetCollection || Type == VtkhdfType::MultiBlockDataSet)
@@ -1302,7 +1304,8 @@ NDArray vtkhdf_points3(const NDArray& rPts, std::size_t NumPoints, std::size_t D
 
 struct VtkhdfCells {
     I64Vec mConn, mSizes, mTypes;
-    I64Vec mFaceConn, mFaceSizes, mFacesPerCell;
+    detail::VtkFaceTable mFaces{false};
+    I64Vec mFacesPerCell;
     bool mHasPoly = false;
     std::vector<std::size_t> mRows;  ///< global (block-major) index of each collected cell
 };
@@ -1310,9 +1313,11 @@ struct VtkhdfCells {
 /// Flat VTK arrays for the mesh's cells, blocks visited in `rBlockOrder`; only
 /// cells with `pMask[g]` set when a mask is given. Node ids are the mesh's own.
 VtkhdfCells vtkhdf_collect(const Mesh& rMesh, const std::vector<std::size_t>& rBlockOrder,
-                           const std::vector<std::size_t>& rBases, const std::vector<char>* pMask) {
+                           const std::vector<std::size_t>& rBases, const std::vector<char>* pMask,
+                           bool ShareFaces = false) {
     const auto& tmap = meshio_to_vtk_type();
     VtkhdfCells out;
+    out.mFaces = detail::VtkFaceTable(ShareFaces);
     for (std::size_t bi : rBlockOrder) {
         const auto cb = rMesh.Cells(bi);
         const std::size_t nc = cb.NumCells();
@@ -1327,11 +1332,8 @@ VtkhdfCells vtkhdf_collect(const Mesh& rMesh, const std::vector<std::size_t>& rB
                 std::size_t nfaces = cb.NumFaces(r);
                 for (std::size_t f = 0; f < nfaces; ++f) {
                     const auto face = cb.Face(r, f);
-                    out.mFaceSizes.push_back(static_cast<I64>(face.second));
-                    for (std::size_t j = 0; j < face.second; ++j) {
-                        out.mFaceConn.push_back(face.first[j]);
-                        uniq.push_back(face.first[j]);
-                    }
+                    out.mFaces.Add(face.first, face.second);
+                    uniq.insert(uniq.end(), face.first, face.first + face.second);
                 }
                 std::sort(uniq.begin(), uniq.end());
                 uniq.erase(std::unique(uniq.begin(), uniq.end()), uniq.end());
@@ -1448,13 +1450,6 @@ void vtkhdf_write_data_groups(hid_t Grp, const Mesh& rMesh, const VtkhdfCells& r
     }
 }
 
-I64Vec vtkhdf_boundaries(const I64Vec& rSizes) {
-    I64Vec out(rSizes.size() + 1, 0);
-    for (std::size_t i = 0; i < rSizes.size(); ++i)
-        out[i + 1] = out[i] + rSizes[i];
-    return out;
-}
-
 void vtkhdf_write_type_and_version(hid_t Grp, const char* pType, std::pair<int, int> Version) {
     h5::write_attr_int_array(Grp, "Version", {Version.first, Version.second});
     h5::write_attr_string_fixed(Grp, "Type", pType);
@@ -1479,30 +1474,29 @@ void vtkhdf_write_ug_geometry(hid_t Grp, const Mesh& rMesh, const VtkhdfCells& r
     vtkhdf_put(Grp, "Points",
                vtkhdf_points3(rMesh.Points(), rMesh.NumPoints(), rMesh.PointDim(), pUsed), Gzip);
     vtkhdf_put_i64(Grp, "Connectivity", cells.mConn, Gzip);
-    vtkhdf_put_i64(Grp, "Offsets", vtkhdf_boundaries(cells.mSizes), Gzip);
+    vtkhdf_put_i64(Grp, "Offsets", detail::vtk_span_boundaries(cells.mSizes), Gzip);
     NDArray types = NDArray::Uninit(DType::UInt8, {cells.mTypes.size()});
     for (std::size_t i = 0; i < cells.mTypes.size(); ++i)
         types.As<std::uint8_t>()[i] = static_cast<std::uint8_t>(cells.mTypes[i]);
     vtkhdf_put(Grp, "Types", types, Gzip);
     if (cells.mHasPoly) {
-        I64Vec to_faces(cells.mFaceSizes.size());
-        for (std::size_t i = 0; i < to_faces.size(); ++i)
-            to_faces[i] = static_cast<I64>(i);
-        vtkhdf_put_i64(Grp, "NumberOfFaces", {static_cast<I64>(cells.mFaceSizes.size())}, -1);
+        const detail::VtkFaceTable& faces = cells.mFaces;
+        vtkhdf_put_i64(Grp, "NumberOfFaces", {static_cast<I64>(faces.mSizes.size())}, -1);
         vtkhdf_put_i64(Grp, "NumberOfFaceConnectivityIds",
-                       {static_cast<I64>(cells.mFaceConn.size())}, -1);
-        vtkhdf_put_i64(Grp, "NumberOfPolyhedronToFaceIds", {static_cast<I64>(to_faces.size())}, -1);
-        vtkhdf_put_i64(Grp, "FaceConnectivity", cells.mFaceConn, Gzip);
-        vtkhdf_put_i64(Grp, "FaceOffsets", vtkhdf_boundaries(cells.mFaceSizes), Gzip);
-        vtkhdf_put_i64(Grp, "PolyhedronToFaces", to_faces, Gzip);
-        vtkhdf_put_i64(Grp, "PolyhedronOffsets", vtkhdf_boundaries(cells.mFacesPerCell), Gzip);
+                       {static_cast<I64>(faces.mConnectivity.size())}, -1);
+        vtkhdf_put_i64(Grp, "NumberOfPolyhedronToFaceIds",
+                       {static_cast<I64>(faces.mToFaces.size())}, -1);
+        vtkhdf_put_i64(Grp, "FaceConnectivity", faces.mConnectivity, Gzip);
+        vtkhdf_put_i64(Grp, "FaceOffsets", detail::vtk_span_boundaries(faces.mSizes), Gzip);
+        vtkhdf_put_i64(Grp, "PolyhedronToFaces", faces.mToFaces, Gzip);
+        vtkhdf_put_i64(Grp, "PolyhedronOffsets", detail::vtk_span_boundaries(cells.mFacesPerCell), Gzip);
     }
 }
 
 /// An UnstructuredGrid group for `pCells` (sorted global cell indices) or, when
 /// null, for the whole mesh. A subset is pruned to the points it uses.
 void vtkhdf_write_ug_group(hid_t Grp, const Mesh& rMesh, const std::vector<std::size_t>* pCells,
-                           int Gzip, std::pair<int, int> Version) {
+                           int Gzip, std::pair<int, int> Version, bool ShareFaces = false) {
     vtkhdf_write_type_and_version(Grp, "UnstructuredGrid", Version);
     const std::vector<std::size_t> bases = vtkhdf_block_bases(rMesh);
     std::vector<std::size_t> order(rMesh.NumCellBlocks());
@@ -1514,7 +1508,7 @@ void vtkhdf_write_ug_group(hid_t Grp, const Mesh& rMesh, const std::vector<std::
         for (std::size_t g : *pCells)
             mask[g] = 1;
     }
-    VtkhdfCells cells = vtkhdf_collect(rMesh, order, bases, pCells ? &mask : nullptr);
+    VtkhdfCells cells = vtkhdf_collect(rMesh, order, bases, pCells ? &mask : nullptr, ShareFaces);
 
     std::vector<std::size_t> used;
     if (pCells) {
@@ -1522,7 +1516,7 @@ void vtkhdf_write_ug_group(hid_t Grp, const Mesh& rMesh, const std::vector<std::
         std::vector<char> seen(rMesh.NumPoints(), 0);
         for (I64 c : cells.mConn)
             seen[static_cast<std::size_t>(c)] = 1;
-        for (I64 c : cells.mFaceConn)
+        for (I64 c : cells.mFaces.mConnectivity)
             seen[static_cast<std::size_t>(c)] = 1;
         std::vector<I64> remap(rMesh.NumPoints(), -1);
         for (std::size_t i = 0; i < seen.size(); ++i)
@@ -1532,7 +1526,7 @@ void vtkhdf_write_ug_group(hid_t Grp, const Mesh& rMesh, const std::vector<std::
             }
         for (I64& c : cells.mConn)
             c = remap[static_cast<std::size_t>(c)];
-        for (I64& c : cells.mFaceConn)
+        for (I64& c : cells.mFaces.mConnectivity)
             c = remap[static_cast<std::size_t>(c)];
     }
     vtkhdf_write_ug_geometry(Grp, rMesh, cells, pCells ? &used : nullptr, Gzip);
@@ -1603,7 +1597,7 @@ void vtkhdf_write_polydata_group(hid_t Grp, const Mesh& rMesh, int Gzip,
         vtkhdf_put_i64(sub, "NumberOfCells", {static_cast<I64>(s.size())}, -1);
         vtkhdf_put_i64(sub, "NumberOfConnectivityIds", {static_cast<I64>(c.size())}, -1);
         vtkhdf_put_i64(sub, "Connectivity", c, Gzip);
-        vtkhdf_put_i64(sub, "Offsets", vtkhdf_boundaries(s), Gzip);
+        vtkhdf_put_i64(sub, "Offsets", detail::vtk_span_boundaries(s), Gzip);
     }
     VtkhdfCells cells;
     for (std::size_t bi : order)
@@ -1688,8 +1682,9 @@ std::vector<VtkhdfPiece> vtkhdf_carve(const Mesh& rMesh) {
     return detail::carve_by_region(rMesh, "vtkhdf", /*StrictNames=*/true, /*RejectSlash=*/false);
 }
 
-std::pair<int, int> vtkhdf_resolve_version(VtkhdfVersion Requested, VtkhdfType Type, bool HasPoly) {
-    const auto needed = vtkhdf_needed_version(Type, HasPoly);
+std::pair<int, int> vtkhdf_resolve_version(VtkhdfVersion Requested, VtkhdfType Type, bool HasPoly,
+                                           bool ShareFaces = false) {
+    const auto needed = vtkhdf_needed_version(Type, HasPoly, ShareFaces);
     if (Requested.mMajor == 0 && Requested.mMinor == 0)
         return std::max(needed, std::make_pair(2, 0));
     const std::pair<int, int> v{Requested.mMajor, Requested.mMinor};
@@ -1702,8 +1697,9 @@ std::pair<int, int> vtkhdf_resolve_version(VtkhdfVersion Requested, VtkhdfType T
                          std::to_string(v.second) + " is newer than the 2." +
                          std::to_string(kVtkhdfKnownMinor) + " this build knows");
     if (v < needed) {
-        const std::string feature = HasPoly ? std::string("polyhedral cells")
-                                            : std::string("Type '") + vtkhdf_type_name(Type) + "'";
+        const std::string feature = HasPoly && ShareFaces ? std::string("a shared polyhedron face")
+                                    : HasPoly ? std::string("polyhedral cells")
+                                              : std::string("Type '") + vtkhdf_type_name(Type) + "'";
         throw WriteError("meshio++: vtkhdf: " + feature + " needs VTKHDF " +
                          std::to_string(needed.first) + "." + std::to_string(needed.second) +
                          " or newer; version " + std::to_string(v.first) + "." +
@@ -1904,20 +1900,20 @@ private:
 // public API
 // ---------------------------------------------------------------------------
 void write_vtkhdf(const std::string& rPath, const Mesh& rMesh, int GzipLevel, VtkhdfType Type,
-                  VtkhdfVersion Version) {
+                  VtkhdfVersion Version, bool ShareFaces) {
     detail::LibraryLock lock;
     if (GzipLevel > 9)
         throw WriteError("meshio++: vtkhdf: gzip level must be 0-9");
     bool has_poly = false;
     for (const auto cb : rMesh.CellRange())
         has_poly = has_poly || cb.IsPolyhedron();
-    const auto ver = vtkhdf_resolve_version(Version, Type, has_poly);
+    const auto ver = vtkhdf_resolve_version(Version, Type, has_poly, ShareFaces);
 
     h5::SilenceErrors silence;
     Hid f = h5::create_file(rPath);
     Hid root = h5::create_group_crt(f, kVtkhdfRoot);
     if (Type == VtkhdfType::UnstructuredGrid) {
-        vtkhdf_write_ug_group(root, rMesh, nullptr, GzipLevel, ver);
+        vtkhdf_write_ug_group(root, rMesh, nullptr, GzipLevel, ver, ShareFaces);
     } else if (Type == VtkhdfType::PolyData) {
         vtkhdf_write_polydata_group(root, rMesh, GzipLevel, ver);
     } else if (Type == VtkhdfType::ImageData) {
@@ -1957,7 +1953,7 @@ void write_vtkhdf(const std::string& rPath, const Mesh& rMesh, int GzipLevel, Vt
             Hid bg = h5::create_group_crt(root, gname);
             if (pdc)
                 h5::write_attr_int(bg, "Index", static_cast<I64>(i));
-            vtkhdf_write_ug_group(bg, rMesh, &pieces[i].mCells, GzipLevel, ver);
+            vtkhdf_write_ug_group(bg, rMesh, &pieces[i].mCells, GzipLevel, ver, ShareFaces);
         }
         Hid asm_ = h5::create_group_crt(root, "Assembly");
         if (!has_hierarchy) {

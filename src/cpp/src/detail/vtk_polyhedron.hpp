@@ -27,12 +27,15 @@
  *
  * Both VTKHDF (version 2.9+) and VTK XML (version 2.5+) allow a face shared by
  * two polyhedra to be stored once, with the opposite cell referencing face `n`
- * as `-(n + 1)` to traverse its nodes in reverse order.
+ * as `-(n + 1)` to traverse its nodes in reverse order. The readers undo that;
+ * `VtkFaceTable` makes it, for the writers' share-faces option.
  */
 
 // System includes
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -174,6 +177,65 @@ inline void vtk_four_array_to_legacy_faces(
         }
         rLegacyFaceOffsets[c] = static_cast<std::int64_t>(rLegacyFaces.size());
     }
+}
+
+/**
+ * @brief The four-array face table of a polyhedral write: faces in file order,
+ *        and the (signed) face ids of the cells.
+ *
+ * With sharing off every face is a new entry and the ids count up. With it on,
+ * a face already in the table is referenced instead: as `n` when its nodes run
+ * the same way round, as `-(n + 1)` when they run the other way. Two faces are
+ * the same only when one is a rotation of the other or of its reverse, so what
+ * a reader rebuilds has the same oriented faces (a shared one possibly starting
+ * at another of its nodes).
+ */
+class VtkFaceTable {
+public:
+    explicit VtkFaceTable(bool Share) : mShare(Share) {}
+
+    std::vector<std::int64_t> mConnectivity;  ///< face nodes, faces end to end
+    std::vector<std::int64_t> mSizes;         ///< nodes of each face
+    std::vector<std::int64_t> mToFaces;       ///< the cells' face ids, cells end to end
+
+    /// Add the next face of the current cell.
+    void Add(const std::int64_t* pNodes, std::size_t NumNodes) {
+        const auto next = static_cast<std::int64_t>(mSizes.size());
+        if (mShare) {
+            std::vector<std::int64_t> ring(pNodes, pNodes + NumNodes);
+            std::vector<std::int64_t> reversed(ring.rbegin(), ring.rend());
+            StartAtSmallest(ring);
+            StartAtSmallest(reversed);
+            if (const auto at = mSeen.find(ring); at != mSeen.end()) {
+                mToFaces.push_back(at->second);
+                return;
+            }
+            if (const auto at = mSeen.find(reversed); at != mSeen.end()) {
+                mToFaces.push_back(-(at->second + 1));
+                return;
+            }
+            mSeen.emplace(std::move(ring), next);
+        }
+        mToFaces.push_back(next);
+        mSizes.push_back(static_cast<std::int64_t>(NumNodes));
+        mConnectivity.insert(mConnectivity.end(), pNodes, pNodes + NumNodes);
+    }
+
+private:
+    static void StartAtSmallest(std::vector<std::int64_t>& rRing) {
+        std::rotate(rRing.begin(), std::min_element(rRing.begin(), rRing.end()), rRing.end());
+    }
+
+    bool mShare;
+    std::map<std::vector<std::int64_t>, std::int64_t> mSeen;
+};
+
+/// `[0, s0, s0 + s1, ...]`: the `n + 1` boundaries of `n` spans of these sizes.
+inline std::vector<std::int64_t> vtk_span_boundaries(const std::vector<std::int64_t>& rSizes) {
+    std::vector<std::int64_t> out(rSizes.size() + 1, 0);
+    for (std::size_t i = 0; i < rSizes.size(); ++i)
+        out[i + 1] = out[i] + rSizes[i];
+    return out;
 }
 
 }  // namespace meshioplusplus::detail

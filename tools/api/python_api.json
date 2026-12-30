@@ -819,6 +819,11 @@
         "default": "None",
         "kind": "KEYWORD_ONLY",
         "name": "on_record"
+       },
+       {
+        "default": "None",
+        "kind": "KEYWORD_ONLY",
+        "name": "cache"
        }
       ]
      }
@@ -10921,6 +10926,16 @@
       "default": "'keep'",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "ghosts"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cache"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "sha256"
      }
     ]
    }
@@ -10937,6 +10952,16 @@
       "default": "None",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "file_format"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cache"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "sha256"
      }
     ]
    }

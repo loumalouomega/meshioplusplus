@@ -701,8 +701,7 @@ void cgns_expect_two_copies(const mt::Mesh& rOne, const mt::Mesh& rOut) {
 }  // namespace
 
 TEST(Cgns, EveryZoneIsReadAndConcatenated) {
-    // roadmap 2.3.1.1: whichever reader read_cgns routes to (the cgnslib one
-    // in a cgnslib build, the raw-HDF5 one otherwise) reads every zone.
+    // roadmap 2.3.1.1 (CgnsMll.ReadsEveryZoneAsTheRawReaderDoes is the cgnslib half).
     mt::Mesh m = mt::tri_quad_mesh();
     m.AddPointData("p", mt::data_array({0, 1, 2, 3, 4, 5, 6}));
     const std::string one = mt::temp_path("_one_zone.cgns");
@@ -1144,7 +1143,7 @@ TEST(CgnsMll, TransientReadSelectsOneStepByFlowSolutionPointers) {
     EXPECT_THROW(meshioplusplus::read_cgns_mll(path, too_far), meshioplusplus::ReadError);
 
     // The registry-driven read_cgns overload (and the sequence layer behind
-    // it) resolve identically through the MLL dispatch.
+    // it) resolve identically through read_cgns.
     const mt::Mesh via_registry = meshioplusplus::read_cgns(path, second);
     EXPECT_DOUBLE_EQ(meshioplusplus::detail::read_double(via_registry.PointData("Pressure"), 0),
                      11.0);
@@ -1392,10 +1391,8 @@ TEST(CgnsPoly, A3xLayoutSectionIsRefusedByName) {
         ADD_FAILURE() << "a 3.x-layout section was read rather than refused";
     } catch (const meshioplusplus::ReadError& e) {
         const std::string msg = e.what();
-#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
-        // cgnslib hands back empty offsets for it, which are refused by name.
         EXPECT_NE(msg.find("ElementStartOffset"), std::string::npos) << msg;
-#else
+#ifndef MESHIOPLUSPLUS_HAS_CGNSLIB
         EXPECT_NE(msg.find("CGNSLIB"), std::string::npos) << msg;
 #endif
     }
@@ -1450,14 +1447,7 @@ TEST(Cgns, BoundaryConditionsAreWrittenBackAsBcT) {
         h5::Hid f = h5::open_file_read(path);
         EXPECT_TRUE(h5::exists(f, "Base/Zone1/ZoneBC/inlet"));
     }
-#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
-    // With cgnslib built, read_cgns is the MLL, which does not read BCs or regions;
-    // the raw-HDF5 reader under test is reached by naming the base.
-    const meshioplusplus::Mesh back =
-        meshioplusplus::read_cgns_base(path, "Base", meshioplusplus::ReadOptions{});
-#else
     const meshioplusplus::Mesh back = meshioplusplus::read_cgns(path);
-#endif
     ASSERT_TRUE(back.HasFieldData("cgns:bc_type:inlet"));
     EXPECT_EQ(back.FieldData("cgns:bc_type:inlet").Size(), type.size());
     ASSERT_TRUE(back.HasRegion("inlet"));
@@ -1505,12 +1495,7 @@ TEST(Cgns, RegionMetadataAndFamilySpecifiedBcsAreValidCgns) {
         EXPECT_TRUE(h5::exists(f, "Base/Zone1/ZoneBC/farfield/FamilyName"));
         EXPECT_TRUE(h5::exists(f, "Base/farfield"));
     }
-#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
-    const meshioplusplus::Mesh back =
-        meshioplusplus::read_cgns_base(path, "Base", meshioplusplus::ReadOptions{});
-#else
     const meshioplusplus::Mesh back = meshioplusplus::read_cgns(path);
-#endif
     bool saw_pts = false, saw_vol = false;
     for (std::size_t r = 0; r < back.NumRegions(); ++r) {
         const Region& region = back.Region(r);
@@ -1536,14 +1521,7 @@ TEST(Cgns, FamiliesWrittenByCgnslibAreRegions) {
                                         "python" / "meshes" / "cgns" / "families_cgnslib.cgns";
     if (!std::filesystem::exists(input) || std::filesystem::file_size(input) < 1024)
         GTEST_SKIP() << "fixture missing or a Git LFS pointer";
-#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
-    // With cgnslib built, read_cgns is the MLL, which reads no families, BCs or regions;
-    // the raw-HDF5 reader under test is reached by naming the base.
-    const meshioplusplus::Mesh mesh =
-        meshioplusplus::read_cgns_base(input.string(), "Base", meshioplusplus::ReadOptions{});
-#else
     const meshioplusplus::Mesh mesh = meshioplusplus::read_cgns(input.string());
-#endif
     auto entries = [&](const std::string& rName) {
         std::vector<std::int64_t> out;
         for (std::size_t r = 0; r < mesh.NumRegions(); ++r)

@@ -127,12 +127,14 @@ SEXP R_mio_read(SEXP path, SEXP format, SEXP points_only, SEXP metadata_only, SE
     return mio_r_wrap_mesh(m);
 }
 
-SEXP R_mio_write(SEXP mesh, SEXP path, SEXP format, SEXP encoding, SEXP codec, SEXP float_format) {
+SEXP R_mio_write(SEXP mesh, SEXP path, SEXP format, SEXP encoding, SEXP codec, SEXP float_format,
+                 SEXP share_faces) {
     mio_write_opts opts;
     mio_write_opts_init(&opts);
     opts.encoding = mio_r_int(encoding, "encoding");
     opts.codec = mio_r_int(codec, "codec");
     opts.float_format = mio_r_opt_string(float_format);
+    opts.share_faces = mio_r_bool(share_faces, "share_faces");
     mio_r_check(mio_write_ex(mio_r_string(path, "path"), mio_r_mesh(mesh),
                           mio_r_opt_string(format), &opts),
                 "write");

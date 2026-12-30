@@ -231,7 +231,8 @@ function to_timeseries(s::Sequence, out_path::AbstractString; format::AbstractSt
                      _handle(s), out_path, format))
         return nothing
     end
-    opts = _WriteOpts(_MIO_ENCODING_ASCII, Cint(0), Ptr{Cchar}(C_NULL), ntuple(_ -> Int64(0), 5))
+    opts = _WriteOpts(_MIO_ENCODING_ASCII, Cint(0), Ptr{Cchar}(C_NULL), Int64(0),
+                      ntuple(_ -> Int64(0), 4))
     _check(ccall(_sym(:mio_sequence_to_timeseries_ex), Cint,
                  (Ptr{Cvoid}, Cstring, Cstring, Ref{_WriteOpts}),
                  _handle(s), out_path, format, Ref(opts)))

@@ -1016,7 +1016,6 @@ def roadmap_map():
             "§1 correctness debts",
             [
                 ("1.1 Ansys .rst: both sparse", "M"),
-                ("1.2 VTK: share faces", "S"),
             ],
             [],
         ),
@@ -1109,7 +1108,6 @@ def roadmap_map():
                 ("4.21 multiscale graph", "M"),
                 ("4.4 CLI chatbot", "M"),
                 ("4.9 native MCP (design first)", "L"),
-                ("4.6 manager thumbnails", "S"),
                 ("4.12 Jupyter widget", "M"),
                 ("4.15 zarr/pmsh (design first)", "M"),
                 ("4.24 round-trip matrix", "M"),
@@ -1135,7 +1133,6 @@ def roadmap_map():
             "§12 provenance · limits",
             [
                 ("12.4 reader resource limits", "M"),
-                ("12.5 remote read cache", "M"),
             ],
             [],
         ),

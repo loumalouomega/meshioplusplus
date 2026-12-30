@@ -26,6 +26,7 @@ meshioplusplus.vtkhdf.write("case.vtkhdf", mesh,
     compression_opts=4,        # gzip level 0-9
     dataset_type="UnstructuredGrid",  # or "PolyData", "ImageData", "PartitionedDataSetCollection", "MultiBlockDataSet"
     version=None,              # None = the oldest version that covers the content; or (major, minor)
+    share_faces=False,         # True: a face of two polyhedra stored once (version 2.9)
 )
 
 mesh = meshioplusplus.read("case.vtkhdf")                  # every piece merged, step 0
@@ -66,7 +67,7 @@ A transient file is best written through the [time-series writers](../vtkhdf_tim
 
 ## Versions
 
-The version written is the **oldest that covers the content**, never a fixed maximum: `2.0` for a plain mesh (the version that added time), `2.1` for a composite, `2.5` once a polyhedron is present. Pin one with `version=(major, minor)`; a version too old for the content is a `WriteError` naming the feature (`polyhedral cells needs VTKHDF 2.5 or newer`). VTK master documents `2.10` (with `2.9` adding negative `PolyhedronToFaces` ids `-(n+1)` for reversed shared faces), and this build knows minors up to 10.
+The version written is the **oldest that covers the content**, never a fixed maximum: `2.0` for a plain mesh (the version that added time), `2.1` for a composite, `2.5` once a polyhedron is present, `2.9` when polyhedra share faces. Pin one with `version=(major, minor)`; a version too old for the content is a `WriteError` naming the feature (`polyhedral cells needs VTKHDF 2.5 or newer`). VTK master documents `2.10` (with `2.9` adding negative `PolyhedronToFaces` ids `-(n+1)` for reversed shared faces), and this build knows minors up to 10.
 
 The reader accepts major versions 1 and 2 and **dispatches on features, not on the declared minor**: if `FaceConnectivity` exists it decodes polyhedra whatever `Version` claims, and if `Steps` exists it honours it. Files in the wild declare sloppy versions, so the minor only produces a good message — a newer minor than 10 is read with a warning, a different major is refused.
 
@@ -104,7 +105,7 @@ Offsets are read tolerantly: the data offset tables may hold `NSteps` or `NSteps
 
 A polyhedral cell is stored with four arrays: for cell `i`, `PolyhedronToFaces[PolyhedronOffsets[i] : PolyhedronOffsets[i+1]]` lists its face ids, and face `f` is `FaceConnectivity[FaceOffsets[f] : FaceOffsets[f+1]]`. `PolyhedronOffsets` has `NumberOfCells + 1` entries and covers **every** cell — a non-polyhedral cell is a zero-length span — which is how a mixed mesh (an OpenFOAM mesh always mixes hexahedra, polyhedra and boundary faces) works. The cell's own `Connectivity` row is its **sorted unique node set**, exactly what the [`.vtu`](./vtu.md) writer emits.
 
-VTKHDF's face table may be shared between neighbouring polyhedra; meshio++ owns faces per cell, so on read the sharing is expanded and not recorded, and on write faces are appended without de-duplication (correct, at some size cost). See [polyhedra](../polyhedra.md).
+VTKHDF's face table may be shared between neighbouring polyhedra; meshio++ owns faces per cell, so on read the sharing is expanded and not recorded, and on write faces are appended without de-duplication, which every reader of 2.5 understands. `share_faces=True` (since v24.0.0; also `--share-faces` in both CLIs and in every binding, see [VTU](./vtu.md#polyhedra)) stores a common face once instead, the second cell naming it as `-(n + 1)`, and declares version 2.9, which older VTK readers do not know. See [polyhedra](../polyhedra.md).
 
 ## PolyData
 

@@ -1,0 +1,3 @@
+# The images install wheels: nothing else of the tree is part of the build.
+*
+!packages/mcp/healthcheck.py

@@ -502,13 +502,13 @@ The likely cause is bounds checking: engines cover a 32-bit memory with guard pa
 ## Known v1 limitations
 
 - **No zero-copy.** Every array is copied once crossing the JS/WASM boundary (see above) — for very large meshes this has a real memory/time cost that the Python bindings' numpy views avoid.
-- **Per-format write options are limited to encoding/codec/float format.** `writeMesh`/`convert` accept `{encoding, codec, floatFormat}` (see "Write options" below); there is no gzip *level* control or a VTK 4.2 vs 5.1 selector, since `WriteOptions` has neither on the C++ side (gzip level 4 is a fixed registry default; `vtk42`/`vtk51` are separate format keys, not a `vtk` option). Omitting `options` entirely reproduces the exact pre-v11.2.0 default for every format (e.g. `vtu` binary+zlib, `stl` ASCII, `gmsh` the 4.1 binary format; `stl`/`ply` extract and write the boundary **skin** of a 3D volume mesh — the Python default, see [Skin extraction](./extract_skin.md) — and `svg`/`tikz` render 3D meshes with the default isometric camera).
+- **Per-format write options are limited to encoding/codec/float format/shared faces.** `writeMesh`/`convert` accept `{encoding, codec, floatFormat, shareFaces}` (see "Write options" below); there is no gzip *level* control or a VTK 4.2 vs 5.1 selector, since `WriteOptions` has neither on the C++ side (gzip level 4 is a fixed registry default; `vtk42`/`vtk51` are separate format keys, not a `vtk` option). Omitting `options` entirely reproduces the exact pre-v11.2.0 default for every format (e.g. `vtu` binary+zlib, `stl` ASCII, `gmsh` the 4.1 binary format; `stl`/`ply` extract and write the boundary **skin** of a 3D volume mesh — the Python default, see [Skin extraction](./extract_skin.md) — and `svg`/`tikz` render 3D meshes with the default isometric camera).
 
 ### Write options
 
 `writeGltf(path, mesh, options)` exposes all native glTF options independently of generic `writeMesh`: `{colorBy, cmap, component, vmin, vmax, splitAngle, upAxis, scale, container, normalWeight, normals, fields, recenter, byRegion, unlit, nanColor}`. Components are 0-based, omitted selects magnitude, and the return value lists every written MEMFS path (`.gltf` plus `.bin`, or `.glb`). For example, `meshio.writeGltf('/colored.glb', mesh, {colorBy: 'temperature', cmap: 'turbo', upAxis: 'z', scale: 0.001})`. Native reads also accept XDMF2/3 with absolute DataItem references and Netgen name/periodic tables; Netgen periodic arrays remain in `field_data` with 1-based file node ids, and `.vol.gz` needs a zlib-enabled build.
 
-`writeMesh(path, mesh, format, options)` and `convert(inPath, outPath, {..., encoding, codec, floatFormat})` take an options object honoured through the same core entry point (`registry_write_ex`) the C API and native CLI use:
+`writeMesh(path, mesh, format, options)` and `convert(inPath, outPath, {..., encoding, codec, floatFormat, shareFaces})` take an options object honoured through the same core entry point (`registry_write_ex`) the C API and native CLI use:
 
 ```js
 meshio.writeMesh('/out.vtu', mesh, '', { encoding: 'ascii', codec: 'none' });
@@ -518,6 +518,7 @@ meshio.convert('/in.vtu', '/out.stl', { encoding: 'binary' });
 - `encoding` — `'ascii'` or `'binary'`; throws for a format with only one variant (`frd` has both: `'binary'` writes the layout `ccx` uses for `*NODE OUTPUT`, see [CalculiX results](./formats/frd.md#binary-output)). `'raw_appended'` (since v16.21.0) writes a `vtu`'s arrays as raw binary in one `<AppendedData>` section and throws for any other format.
 - `codec` — `'none'`, `'zlib'`, `'lz4'`, or `'zstd'` for VTK-XML (`vti`/`vtu`/`vtp`), or `'lzf'` for PCD `binary_compressed`. LZF needs no optional library; combining it with ASCII or a non-PCD format throws.
 - `floatFormat` — a `printf`-style float format for ASCII writers that take one (e.g. `".16e"`, the default).
+- `shareFaces` — `true` stores a polyhedron face shared by two cells once (`vtu` and `vtkhdf`).
 
 An option the target format cannot honour throws a catchable `Error` naming the format and the option, rather than silently ignoring it — the same rule the CLI's own `--encoding`/`--codec`/`--float-format` flags follow.
 

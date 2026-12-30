@@ -275,7 +275,8 @@ static_assert(offsetof(meshioplusplus::ReadOptions, mPieceSet) == 64,
               "meshio++ ABI: ReadOptions::mPieceSet moved");
 static_assert(offsetof(meshioplusplus::ReadOptions, mGhosts) == 65,
               "meshio++ ABI: ReadOptions::mGhosts moved (ABI 15 placed it at offset 65)");
-MIO_ABI_LAYOUT(meshioplusplus::WriteOptions, 48, 8);
+// 48 -> 56 in v24.0.0 (ABI 52): `mShareFaces` appended after `mFloatFormat`.
+MIO_ABI_LAYOUT(meshioplusplus::WriteOptions, 56, 8);
 // `CellType::Triangle7` (v16.0.0, ABI 16) was appended to the X-macro, which
 // sits before `Custom`: `Custom` moved from 76 to 77 and the inline name/count/
 // dimension tables grew, so a consumer compiled against v15 headers and a v16
@@ -455,20 +456,21 @@ MIO_ABI_LAYOUT(meshioplusplus::AbaqusFilWriteOptions, 8, 4);
 // adding a whole new header for the sequence types instead.
 MIO_ABI_LAYOUT(meshioplusplus::PipelineStep, 80, 8);
 MIO_ABI_LAYOUT(meshioplusplus::PipelineInput, 136, 8);
-MIO_ABI_LAYOUT(meshioplusplus::PipelineOutput, 112, 8);
-MIO_ABI_LAYOUT(meshioplusplus::Pipeline, 280, 8);
+MIO_ABI_LAYOUT(meshioplusplus::PipelineOutput, 120, 8);
+MIO_ABI_LAYOUT(meshioplusplus::Pipeline, 288, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SequenceEntry, 56, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SequenceInput, 192, 8);
-MIO_ABI_LAYOUT(meshioplusplus::SequenceOutput, 112, 8);
+MIO_ABI_LAYOUT(meshioplusplus::SequenceOutput, 120, 8);
 // ABI 19 (v16.25.0): `mResample`, an optional SequenceResample, appended.
-MIO_ABI_LAYOUT(meshioplusplus::SequencePipeline, 424, 8);
+MIO_ABI_LAYOUT(meshioplusplus::SequencePipeline, 432, 8);
 // ABI 46: `mPrefetch` took the padding after `mParallel` (offset 341), so the
 // size and `mWorkers` (344) did not move.
-static_assert(offsetof(meshioplusplus::SequencePipeline, mParallel) == 340,
+static_assert(offsetof(meshioplusplus::SequencePipeline, mParallel) == 348,
               "meshio++ ABI: SequencePipeline::mParallel moved");
-static_assert(offsetof(meshioplusplus::SequencePipeline, mPrefetch) == 341,
-              "meshio++ ABI: SequencePipeline::mPrefetch moved (ABI 46 placed it at offset 341)");
-static_assert(offsetof(meshioplusplus::SequencePipeline, mWorkers) == 344,
+static_assert(offsetof(meshioplusplus::SequencePipeline, mPrefetch) == 349,
+              "meshio++ ABI: SequencePipeline::mPrefetch moved (ABI 46 placed it at offset 341, "
+              "ABI 52 at 349)");
+static_assert(offsetof(meshioplusplus::SequencePipeline, mWorkers) == 352,
               "meshio++ ABI: SequencePipeline::mWorkers moved");
 MIO_ABI_LAYOUT(meshioplusplus::SequenceResample, 64, 8);
 

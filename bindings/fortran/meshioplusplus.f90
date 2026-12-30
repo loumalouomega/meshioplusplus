@@ -208,7 +208,8 @@ module meshioplusplus
     type, bind(c) :: mio_write_opts_c
         integer(c_int) :: encoding = 0, codec = 0
         type(c_ptr) :: float_format = c_null_ptr
-        integer(c_int64_t) :: reserved(5) = 0
+        integer(c_int64_t) :: share_faces = 0
+        integer(c_int64_t) :: reserved(4) = 0
     end type
 
     ! Public owning options; strings never have to be passed as C pointers.
@@ -10565,14 +10566,17 @@ contains
         end do
     end subroutine
 
-    !> Write the mesh to a file.
-    subroutine mesh_write(self, path, format, stat, errmsg, encoding, codec, float_format)
+    !> Write the mesh to a file. share_faces stores a polyhedron face shared by
+    !> two cells once (vtu and vtkhdf).
+    subroutine mesh_write(self, path, format, stat, errmsg, encoding, codec, float_format, &
+                          share_faces)
         class(mio_mesh), intent(in) :: self
         character(*), intent(in) :: path
         character(*), intent(in), optional :: format
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
         character(*), intent(in), optional :: encoding, codec, float_format
+        logical, intent(in), optional :: share_faces
         character(:), allocatable :: fmt
         character(kind=c_char), allocatable, target :: ff(:)
         type(mio_write_opts_c) :: opts
@@ -10605,6 +10609,7 @@ contains
             ff = c_str(float_format)
             opts%float_format = c_loc(ff(1))
         end if
+        if (present(share_faces)) opts%share_faces = merge(1_c_int64_t, 0_c_int64_t, share_faces)
         call handle_status(c_mio_write_ex(c_str(path), self%handle, c_str(fmt), opts), 'write', &
                            stat, errmsg)
     end subroutine

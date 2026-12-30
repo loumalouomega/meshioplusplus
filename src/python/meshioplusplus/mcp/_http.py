@@ -19,7 +19,8 @@ lifespan. Both middlewares below are plain ASGI (not
 ``BaseHTTPMiddleware``) so the MCP endpoint's streaming responses pass
 through untouched.
 
-Auth is a bearer token, generated per start unless ``--token`` fixes it,
+Auth is a bearer token, generated per start unless ``--token`` or the
+``MESHIOPLUSPLUS_MCP_TOKEN`` environment variable fixes it,
 required on ``/api/*`` and ``/mcp*`` (``/api/files`` also accepts
 ``?token=`` because an ``<a download>`` cannot set a header). The server
 binds the loopback interface by default. CORS admits the loopback dev
@@ -57,6 +58,11 @@ _PROTECTED_PREFIXES = ("/api/", "/mcp")
 def new_token() -> str:
     """A fresh bearer token (24 random bytes, URL-safe)."""
     return secrets.token_urlsafe(24)
+
+
+def is_loopback(host: str) -> bool:
+    """Whether ``host`` is reachable from this machine only."""
+    return host in ("127.0.0.1", "localhost", "::1")
 
 
 def default_runs_dir(root: Optional[str]) -> str:
@@ -263,9 +269,15 @@ def build_app(
 
 
 def serve(
-    app: Starlette, *, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT
+    app: Starlette,
+    *,
+    host: str = DEFAULT_HOST,
+    port: int = DEFAULT_PORT,
+    show_token: bool = True,
 ) -> None:
-    """Run the app under uvicorn, printing how the dataset manager connects."""
+    """Run the app under uvicorn, printing how the dataset manager connects.
+    ``show_token=False`` leaves the token out: one the caller chose is known to
+    them, and what a server prints ends up in logs."""
     import uvicorn
 
     info = app.state.meshioplusplus
@@ -273,12 +285,12 @@ def serve(
     # and a non-loopback one gets the warning below.
     url = f"http://{host}:{port}"
     print(f"meshio++ companion process at {url}")
-    print(
-        f"  dataset manager: connect to {url}"
-        + (f" with token {info['token']}" if info["token"] else " (no token)")
-    )
+    auth = " (no token)"
+    if info["token"]:
+        auth = f" with token {info['token']}" if show_token else " with your token"
+    print(f"  dataset manager: connect to {url}{auth}")
     print(f"  MCP over HTTP ({info['transport']}): {url}/mcp")
-    if host not in ("127.0.0.1", "localhost", "::1"):
+    if not is_loopback(host):
         print(
             "  WARNING: bound to a non-loopback interface; anyone reaching it with the token can read and write files under the root"
         )

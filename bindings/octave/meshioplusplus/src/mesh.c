@@ -124,7 +124,7 @@ static mxArray *O_mio_read(const mxArray **a) {
     return mio_o_wrap_mesh(m);
 }
 
-/* write(mesh, path, format, encoding, codec, float_format) */
+/* write(mesh, path, format, encoding, codec, float_format, share_faces) */
 static mxArray *O_mio_write(const mxArray **a) {
     mio_write_opts opts;
     mio_write_opts_init(&opts);
@@ -137,6 +137,7 @@ static mxArray *O_mio_write(const mxArray **a) {
     opts.encoding = kEncodings[enc];
     opts.codec = mio_o_int(a[4], "codec");
     opts.float_format = mio_o_opt_string(a[5]);
+    opts.share_faces = mio_o_bool(a[6], "share_faces");
     mio_o_check(mio_write_ex(mio_o_string(a[1], "path"), mio_o_mesh(a[0]),
                              mio_o_opt_string(a[2]), &opts),
                 "write");
@@ -1010,7 +1011,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_mesh_release, 1),
     MIO_O_ENTRY(mio_mesh_is_open, 1),
     MIO_O_ENTRY(mio_read, 10),
-    MIO_O_ENTRY(mio_write, 6),
+    MIO_O_ENTRY(mio_write, 7),
     MIO_O_ENTRY(mio_convert, 4),
     MIO_O_ENTRY(mio_write_gltf, 3),
     MIO_O_ENTRY(mio_med_mesh_names, 1),

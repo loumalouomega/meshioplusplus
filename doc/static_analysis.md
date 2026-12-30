@@ -141,7 +141,7 @@ clice (roadmap 3.23) would run clang-tidy's checks, so it owns no family of its 
 - **Clang thread-safety analysis.** Core-private `src/cpp/src/detail/thread_annotations.hpp` defines `MIO_GUARDED_BY` / `MIO_REQUIRES` and thin `AnnotatedMutex` / `AnnotatedLockGuard` / `AnnotatedUniqueLock` wrappers so Clang `-Wthread-safety` (enabled with `MESHIOPLUSPLUS_WARNINGS=ON`) checks mutex ownership across `providers.cpp`, `parallel_threads.cpp`, `nastran_op2.cpp` and `detail/library_lock.{hpp,cpp}` on both libstdc++ and libc++.
 - **ThreadSanitizer (`cpp-tsan`).** Runs the parallel and lock suites under Clang TSan with `MESHIOPLUSPLUS_PARALLEL_BACKEND=THREADS` and `MESHIOPLUSPLUS_NUM_THREADS=4`, using `tools/sanitizers/tsan.supp`.
 - **Typed Python.** The package ships `py.typed`, `[tool.mypy]` configuration in `pyproject.toml`, a `typecheck` environment in `tox.ini`, and `tests/python/typing/usage.py` checked under `mypy --strict`.
-- **CycloneDX SBOM (`tools/gen_sbom.py`).** Generates CycloneDX 1.5 JSON for wheels, CLI binaries and WASM builds from `build/deps-pins.sh`, `build/occt-recipe.sh`, `CMakeLists.txt` and an optional `CMakeCache.txt`; `tests/python/test_sbom.py` also pins `THIRD_PARTY_NOTICES.md`'s version table against the pin files.
+- **CycloneDX SBOM (`tools/gen_sbom.py`).** Generates CycloneDX 1.5 JSON for wheels, CLI binaries and WASM builds from `build/deps-pins.sh`, `build/occt-recipe.sh`, `CMakeLists.txt` and an optional `CMakeCache.txt`; `tests/python/test_sbom.py` also pins `THIRD_PARTY_NOTICES.md`'s version table against the pin files. `--validate FILE` checks one strictly against the CycloneDX schema, as `cli.yml` does before attaching it to a release.
 
 ## Acting on a report
 

@@ -586,7 +586,10 @@ typedef struct mio_write_opts {
      *  ".16e"). NULL or empty keeps the writer's own default. Copied during
      *  the call. Currently honoured by flac3d and xyz. */
     const char* float_format;
-    int64_t reserved[5]; /**< must be zero; room for additive growth */
+    /** Nonzero stores a polyhedron face shared by two cells once (vtu and
+     *  vtkhdf; since v24.0.0). Older VTK readers do not know the layout. */
+    int64_t share_faces;
+    int64_t reserved[4]; /**< must be zero; room for additive growth */
 } mio_write_opts;
 
 /** Initialize `opts` to the defaults (exactly mio_write's behaviour). */

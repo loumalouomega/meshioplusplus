@@ -15,6 +15,7 @@ import functools
 import inspect
 import json
 import os
+import sys
 from typing import Dict, List, Optional, Union
 
 try:  # mcp >= 2 renamed FastMCP to MCPServer (and moved it)
@@ -29,6 +30,7 @@ except ImportError:  # mcp 1.x
 
 from ..__about__ import __version__
 from . import _tools
+from ._args import add_args
 
 _INSTRUCTIONS = """\
 meshio++ mesh I/O and processing. All tools are file-path based:
@@ -615,6 +617,7 @@ def _register_conversion(server: FastMCP) -> None:
         write_nurbs: Optional[bool] = None,
         heal: bool = False,
         sew_tolerance: float = 0.0,
+        share_faces: bool = False,
     ) -> dict:
         """Convert a mesh between formats (formats inferred from extensions
         unless given). grid_functions ({name: path}) reads MFEM .gf fields onto
@@ -644,7 +647,8 @@ def _register_conversion(server: FastMCP) -> None:
         True refuses anything else. heal (STEP/IGES) heals the shape before it
         is read (ShapeFix_Shape, then sewing at sew_tolerance, a length; 0 is
         1e-5 of the bounding-box diagonal, and a positive value sews without
-        heal)."""
+        heal). share_faces (VTU/VTKHDF output) stores a polyhedron face shared
+        by two cells once: smaller, but only recent VTK reads it."""
 
     @server.tool()
     @_forward(_tools.tool_export_gltf)
@@ -6969,57 +6973,14 @@ def main(argv=None) -> int:
         description="meshio++ MCP server (stdio transport).",
     )
     parser.add_argument(
-        "--root",
-        default=os.environ.get("MESHIOPLUSPLUS_MCP_ROOT") or None,
-        help=(
-            "confine every tool's input/output paths to this directory "
-            "(default: the MESHIOPLUSPLUS_MCP_ROOT env var, else unrestricted)"
-        ),
-    )
-    parser.add_argument(
         "--version", action="version", version=f"meshioplusplus {__version__}"
     )
-    http = parser.add_argument_group(
-        "HTTP front-end",
-        "serve the browser dataset manager's JSON API and MCP over HTTP from "
-        "this process instead of stdio (needs the [dashboard] extra; "
-        "doc/dashboard.md)",
-    )
-    http.add_argument("--http", action="store_true", help="serve over HTTP")
-    http.add_argument("--host", default=None, help="bind address (default 127.0.0.1)")
-    http.add_argument("--port", type=int, default=None, help="port (default 8765)")
-    http.add_argument(
-        "--token",
-        default=None,
-        help="the bearer token to require (default: a fresh random one, printed)",
-    )
-    http.add_argument(
-        "--no-token",
-        action="store_true",
-        help="require no token (only on a machine you alone use)",
-    )
-    http.add_argument(
-        "--allow-origin",
-        action="append",
-        default=[],
-        metavar="ORIGIN",
-        help="an extra browser origin to admit (loopback origins and the hosted "
-        "docs site are always admitted); repeatable",
-    )
-    http.add_argument(
-        "--runs-dir",
-        default=None,
-        help="where training runs land (default: <root or cwd>/runs)",
-    )
-    http.add_argument(
-        "--webhook",
-        default=None,
-        metavar="URL",
-        help="POST a JSON payload to this URL when a training job finishes, "
-        "fails or is stopped (server-side by design: a client-supplied URL "
-        "would be server-side request forgery)",
-    )
-    args = parser.parse_args(argv)
+    add_args(parser)
+    return run(parser.parse_args(argv))
+
+
+def run(args) -> int:
+    """Serve as the parsed command line ``args`` (:mod:`._args`) asks."""
     if args.runs_dir:
         _tools.set_runs_dir(args.runs_dir)
     if args.webhook:
@@ -7032,13 +6993,25 @@ def main(argv=None) -> int:
     try:
         _http = _require_http()
     except ImportError as e:
-        import sys
-
         print(str(e), file=sys.stderr)
         return 1
-    host = args.host or _http.DEFAULT_HOST
-    port = args.port if args.port is not None else _http.DEFAULT_PORT
-    token = None if args.no_token else (args.token or _http.new_token())
+    env = os.environ
+    host = args.host or env.get("MESHIOPLUSPLUS_MCP_HOST") or _http.DEFAULT_HOST
+    port = args.port
+    if port is None:
+        # PORT is what container platforms set.
+        port = int(
+            env.get("MESHIOPLUSPLUS_MCP_PORT") or env.get("PORT") or _http.DEFAULT_PORT
+        )
+    if args.no_token and not _http.is_loopback(host):
+        print(
+            f"meshio++: mcp server: --no-token is refused on {host}: anyone reaching "
+            "it could read and write files under the root",
+            file=sys.stderr,
+        )
+        return 2
+    given = args.token or env.get("MESHIOPLUSPLUS_MCP_TOKEN")
+    token = None if args.no_token else (given or _http.new_token())
     app = _http.build_app(
         create_server(root=args.root, host=host),
         token=token,
@@ -7047,5 +7020,5 @@ def main(argv=None) -> int:
         runs_dir=args.runs_dir,
         watch_jobs=bool(args.webhook),
     )
-    _http.serve(app, host=host, port=port)
+    _http.serve(app, host=host, port=port, show_token=not given)
     return 0

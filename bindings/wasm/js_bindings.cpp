@@ -2591,7 +2591,7 @@ val string_array_from(const std::vector<std::string>& rPaths) {
 }
 
 /**
- * @brief Parses `{encoding, codec, floatFormat}` (write_mesh/convert's third
+ * @brief Parses `{encoding, codec, floatFormat, shareFaces}` (write_mesh/convert's third
  * options bag) into a `WriteOptions`. Unset/empty fields keep
  * `registry_write_ex`'s all-defaults fast path (byte-identical to the plain
  * registry writer). There is deliberately no gzip level or VTK 4.2/5.1
@@ -2608,7 +2608,7 @@ meshioplusplus::WriteOptions write_options_from_val(const val& rOptions) {
     if (rOptions.isUndefined() || rOptions.isNull())
         return opts;
     check_settings_keys(rOptions, "the write options",
-                        {"encoding", "codec", "floatFormat", "info"});
+                        {"encoding", "codec", "floatFormat", "shareFaces", "info"});
     opts.mEncoding = meshioplusplus::pipeline_encoding_from_name(
         settings_string(rOptions, "encoding", "options"));
     const std::string codec = settings_string(rOptions, "codec", "options");
@@ -2617,6 +2617,9 @@ meshioplusplus::WriteOptions write_options_from_val(const val& rOptions) {
         opts.mCodecSet = true;
     }
     opts.mFloatFormat = settings_string(rOptions, "floatFormat", "options");
+    const val share_faces = rOptions["shareFaces"];
+    opts.mShareFaces =
+        !share_faces.isUndefined() && !share_faces.isNull() && share_faces.as<bool>();
     return opts;
 }
 

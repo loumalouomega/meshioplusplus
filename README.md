@@ -1972,3 +1972,6 @@ The C++ core has no mandatory dependency. Everything below is either optional, b
 Thank you to all of them.
 
 </details>
+
+<!-- The MCP registry reads this from the PyPI description to check who owns the package. -->
+<!-- mcp-name: io.github.loumalouomega/meshioplusplus -->

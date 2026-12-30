@@ -555,6 +555,7 @@ mio_status write_opts_to_cxx(const mio_write_opts& rOpts, meshioplusplus::WriteO
     }
     if (rOpts.float_format)
         rOut.mFloatFormat = rOpts.float_format;
+    rOut.mShareFaces = rOpts.share_faces != 0;
     return MIO_OK;
 }
 

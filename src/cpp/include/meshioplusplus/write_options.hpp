@@ -85,6 +85,14 @@ struct WriteOptions {
      * (e.g. `".16e"`, the default). Empty keeps the writer's own default.
      */
     std::string mFloatFormat;
+
+    /**
+     * @brief Store a face of two polyhedra once (vtu and vtkhdf; since v24.0.0).
+     *
+     * Smaller, but it declares VTK XML 2.5 or VTKHDF 2.9, which older VTK readers
+     * do not know. A mesh without polyhedra is written as without it.
+     */
+    bool mShareFaces = false;
 };
 
 /**

@@ -86,10 +86,12 @@ __all__: list[str] = [
     "cgns_write",
     "change_basis",
     "check_conformity",
+    "check_curved_jacobian",
     "check_quality",
     "check_tetrahedra",
     "circle",
     "clean",
+    "clean_quads",
     "clip",
     "code_aster_read",
     "code_aster_write",
@@ -268,6 +270,7 @@ __all__: list[str] = [
     "libmesh_write",
     "line",
     "locate_points",
+    "loft",
     "lsdyna_binout_read",
     "lsdyna_binout_time_values",
     "lsdyna_binout_write",
@@ -371,6 +374,7 @@ __all__: list[str] = [
     "pcd_write",
     "permas_read",
     "permas_write",
+    "pillow_hex",
     "pipe",
     "pipeline_op_table",
     "pipeline_v2_op_table",
@@ -503,6 +507,8 @@ __all__: list[str] = [
     "surface_watertight_check",
     "svg_read",
     "svg_write",
+    "sweep_hex",
+    "sweep_path",
     "tecplot_read",
     "tecplot_write",
     "tensor_invariants",
@@ -515,11 +521,11 @@ __all__: list[str] = [
     "tetrahedralize_backends",
     "text_frame_size",
     "thickness",
-    "tile",
     "threemf_read",
     "threemf_write",
     "tikz_read",
     "tikz_write",
+    "tile",
     "topological_dimension",
     "torus",
     "transfer_operator",
@@ -536,6 +542,7 @@ __all__: list[str] = [
     "ugrid_write",
     "undo_green",
     "untangle",
+    "untangle_curved",
     "unv_read",
     "unv_write",
     "uv_sphere",
@@ -2064,7 +2071,7 @@ def field_unit_name(
     unit: typing.Annotated[
         collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex],
         "FixedSize(8)",
-    ],
+    ]
 ) -> str: ...
 def fill_holes(
     mesh: typing.Any,
@@ -4073,19 +4080,6 @@ def thickness(
     two_sided: bool = False,
     max_normal_deviation: typing.SupportsFloat | typing.SupportsIndex = 90.0,
 ) -> dict: ...
-def tile(
-    mesh: typing.Any,
-    directory: str,
-    max_triangles: typing.SupportsInt | typing.SupportsIndex = 65536,
-    max_depth: typing.SupportsInt | typing.SupportsIndex = 20,
-    feature_angle: typing.SupportsFloat | typing.SupportsIndex = 30.0,
-    scale: typing.SupportsFloat | typing.SupportsIndex = 1.0,
-    up_axis: str = "z",
-    fields: bool = True,
-    normals: bool = True,
-    arrays: collections.abc.Sequence[str] = [],
-    overwrite: bool = False,
-) -> dict: ...
 def threemf_read(arg0: str) -> typing.Any: ...
 def threemf_write(arg0: str, arg1: typing.Any) -> None: ...
 def tikz_read(
@@ -4111,6 +4105,19 @@ def tikz_write(
     nan_color: str = "gray",
     colorbar: bool = False,
 ) -> None: ...
+def tile(
+    mesh: typing.Any,
+    directory: str,
+    max_triangles: typing.SupportsInt | typing.SupportsIndex = 65536,
+    max_depth: typing.SupportsInt | typing.SupportsIndex = 20,
+    feature_angle: typing.SupportsFloat | typing.SupportsIndex = 30.0,
+    scale: typing.SupportsFloat | typing.SupportsIndex = 1.0,
+    up_axis: str = "z",
+    fields: bool = True,
+    normals: bool = True,
+    arrays: collections.abc.Sequence[str] = [],
+    overwrite: bool = False,
+) -> dict: ...
 def topological_dimension() -> dict[str, int]: ...
 def torus(
     major_radius: typing.SupportsFloat | typing.SupportsIndex = 1.0,
@@ -4301,6 +4308,7 @@ def vtkhdf_write(
     gzip_level: typing.SupportsInt | typing.SupportsIndex = 4,
     dataset_type: str = "UnstructuredGrid",
     version: typing.Any = None,
+    share_faces: bool = False,
 ) -> None: ...
 def vtm_read(
     path: str, points_only: bool = False, arrays: typing.Any = None
@@ -4341,9 +4349,15 @@ def vtu_read(
     path: str, points_only: bool = False, arrays: typing.Any = None
 ) -> typing.Any: ...
 def vtu_write(arg0: str, arg1: typing.Any, arg2: bool, arg3: bool) -> None: ...
-def vtu_write_appended(path: str, mesh: typing.Any, codec: str = "zlib") -> None: ...
+def vtu_write_appended(
+    path: str, mesh: typing.Any, codec: str = "zlib", share_faces: bool = False
+) -> None: ...
 def vtu_write_codec(
-    path: str, mesh: typing.Any, binary: bool = True, codec: str = "zlib"
+    path: str,
+    mesh: typing.Any,
+    binary: bool = True,
+    codec: str = "zlib",
+    share_faces: bool = False,
 ) -> None: ...
 def wkt_read(arg0: str) -> typing.Any: ...
 def wkt_write(arg0: str, arg1: typing.Any) -> None: ...

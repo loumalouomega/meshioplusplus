@@ -15,17 +15,6 @@
   - **12.4.3 Per-reader matrix and regression corpus.** Publish a complete 84-row audit table in [fuzzing](../fuzzing.md) (`Format | Header count cap | Single-alloc cap | Decompression-ratio cap | XML entity cap | External-link refusal`), patch any reader or Python twin with an unguarded `resize`/`reserve`, commit one minimized bomb/overflow seed per codec family under `tests/fuzz/regressions/`, and cross-check `mcp/_tools.py` (`_resolve`, `tempfile.NamedTemporaryFile` `0o600` permissions inside `_ROOT`) against 4.9.
 - **Done when.** Every row and column of the [fuzzing](../fuzzing.md) resource-limit table is filled and verified by `tests/cpp/test_reader_resource_limits.cpp` and `tests/python/test_reader_resource_limits.py` (testing a 1000:1 zlib/zstd/zip bomb and an external-link `.h5` across every codec- and HDF5-bearing reader under a 64 MB RLIMIT/cap with `ReadError` in both engines).
 
-### 12.5 A checksummed read cache for remote URLs {#remote-read-cache}
-
-`read` accepts fsspec URLs (`src/python/meshioplusplus/_remote.py`), and a chained `simplecache::https://…` URL keeps a local copy. fsspec's cache is keyed on the URL only: a file that changed behind the same URL is served stale, and a truncated download is served as if it were whole. For a dataset read repeatedly in training or CI, the copy should be verified. **S–M**
-
-- **State today.** `_remote.py` resolves URLs and documents the `simplecache::` chain; `grep -n "sha\|hash\|checksum" src/python/meshioplusplus/_remote.py` finds nothing. The dataset manifests ([datasets](../datasets.md)) already carry file hashes.
-- **Steps.**
-  - **12.5.1 A cache layer.** `read(url, cache=dir)` stores the download under `<dir>/<sha256 of the bytes>` with a sidecar of the URL, `ETag`, `Last-Modified` and size, and revalidates with a conditional request.
-  - **12.5.2 Verify against a manifest.** When the URL belongs to a dataset manifest entry, compare the SHA-256 and raise a named error on a mismatch instead of reading.
-  - **12.5.3 Tests.** A local HTTP server fixture (`http.server` in a thread): a changed body is refetched, a truncated body is rejected, an unchanged one is served from the cache with no body transferred.
-- **Done when.** `pytest tests/python/test_remote_input.py -k cache` passes the three cases without network access, and [provenance](../provenance.md) records the hash of a remotely read file.
-
 ---
 
 [← Back to Roadmap overview](../roadmap.md)

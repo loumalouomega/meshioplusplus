@@ -59,7 +59,13 @@ The server speaks stdio (the standard local-agent transport):
 ```bash
 meshioplusplus-mcp                          # unrestricted paths
 meshioplusplus-mcp --root /path/to/work     # sandboxed (recommended)
-python -m meshioplusplus.mcp                # equivalent
+python -m meshioplusplus.mcp                # equivalent, as is `meshioplusplus mcp`
+```
+
+With only [uv](https://docs.astral.sh/uv/) on the machine, nothing needs installing first; `uvx` fetches meshio++ on the first run and keeps it:
+
+```bash
+claude mcp add meshioplusplus -- uvx --from "meshioplusplus[mcp]" meshioplusplus-mcp --root .
 ```
 
 Claude Desktop (`claude_desktop_config.json`):
@@ -91,6 +97,43 @@ claude mcp add --transport http meshioplusplus http://127.0.0.1:8765/mcp \
 ```
 
 Flags: `--host` (default `127.0.0.1`; binding elsewhere prints a warning), `--port` (default `8765`), `--token` to fix the bearer token instead of generating one, `--no-token` to require none (only on a machine you alone use), `--allow-origin ORIGIN` (repeatable; loopback origins on any port and the hosted docs site are always admitted), `--runs-dir` (where training runs land) and `--webhook URL` (POSTed once per job when it finishes, fails or is stopped — see [the dashboard](./dashboard#being-told-when-a-run-ends); server-side by design, since a client-supplied URL the server then fetches is server-side request forgery). Every `/api/*` and `/mcp*` request needs `Authorization: Bearer <token>`; a missing or wrong token is a `401` `{"error", "error_type": "PermissionError"}` payload. The SDK's own DNS-rebinding protection stays on for `/mcp`; on an SDK older than streamable HTTP the endpoint is the SSE transport instead (`GET /api/health` reports which).
+
+VS Code (`.vscode/mcp.json`):
+
+```json
+{
+  "servers": {
+    "meshioplusplus": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["--from", "meshioplusplus[mcp]", "meshioplusplus-mcp", "--root", "${workspaceFolder}"]
+    }
+  }
+}
+```
+
+**Claude Desktop without editing JSON** (from v24.0.0): each release carries `meshioplusplus-mcp-<version>.mcpb`, a [desktop extension](https://github.com/modelcontextprotocol/mcpb). Opening it installs the server and asks for the folder the tools may use, which becomes `--root`. It holds no meshio++ of its own: `uv`, which Claude Desktop provides, installs the released wheel at the first start, so that start needs a network. Its sources are in [`packages/mcp/bundle/`](https://github.com/loumalouomega/meshioplusplus/tree/master/packages/mcp/bundle).
+
+### In a container
+
+From v24.0.0 each release publishes `ghcr.io/loumalouomega/meshioplusplus-mcp:<version>` for x86-64 and arm64, from the [`Dockerfile`](https://github.com/loumalouomega/meshioplusplus/blob/master/Dockerfile) at the root of the repository. The server runs as an unprivileged user whose `--root` is `/data`, so mount there the folder the tools may use:
+
+```bash
+claude mcp add meshioplusplus -- docker run --rm -i -v "$PWD:/data" ghcr.io/loumalouomega/meshioplusplus-mcp:latest
+```
+
+To write into that folder the container's user (uid 1000) needs the right to; `--user "$(id -u):$(id -g)"` runs it as you instead. The same image serves [HTTP](./dashboard.md#the-companion-process) with arguments; its health check then asks `/api/health`:
+
+```bash
+docker run -d -p 127.0.0.1:8765:8765 -v "$PWD:/data" -e MESHIOPLUSPLUS_MCP_TOKEN \
+  ghcr.io/loumalouomega/meshioplusplus-mcp:latest --http --host 0.0.0.0
+```
+
+The image carries the base wheel, h5py, netCDF4 and the HTTP front-end, none of the add-ons and no training stack; a tool that needs one of those answers with an error naming it.
+
+### Registry entries
+
+[`server.json`](https://github.com/loumalouomega/meshioplusplus/blob/master/server.json) describes the server for the [MCP registry](https://registry.modelcontextprotocol.io) as `io.github.loumalouomega/meshioplusplus`, with the PyPI package (run as `uvx --with "mcp>=1.2,<3" meshioplusplus mcp`) and the container image, and `wheels.yml` publishes it after both. The registry checks who owns them by the `mcp-name` line at the end of `README.md` and the label in the `Dockerfile`.
 
 ## Path sandbox
 
@@ -188,7 +231,7 @@ MDPA-to-MDPA `convert` preserves nested sub-model-part geometry/constraint membe
 
 | Tool | Notes |
 |---|---|
-| `convert` | any-to-any format conversion; `points_only`/`arrays`/`time_step` narrow the read and `piece` keeps one partition/block of a partitioned file (VTKHDF, `.pvtu`/`.pvtp`, one part of a `.pvd` step, or one rank of a parallel MFEM mesh) instead of the merged mesh and `ghosts: keep\|drop` keeps or removes the ghost cells (halo) of a `.pvtu`/`.pvtp`/`.pvd` (`stats` takes both too); `mode: ascii\|binary\|raw_appended` (`raw_appended`: a `.vtu`'s arrays as raw binary in one `<AppendedData>` section) (`binary` on a `.frd` is CalculiX's binary result layout: `float64` points, `float32` results) and `compression: zlib\|lz4\|zstd\|lzma\|gzip\|lzf\|none` (`lzf` is PCD's `binary_compressed`; `gzip`/`none` also for `vtkhdf`; the VTK XML block codecs also reach `.pvd`, `.pvtu` and `.pvtp`, whose pieces they compress) subsume the CLI's `ascii`/`binary`/`compress`/`decompress` verbs; `grid_functions` (`{name: path}`) reads MFEM `.gf` fields onto an MFEM `.mesh` input, `patran_results` (`{name: path}`) reads Patran 2.5 result files (`.nod`/`.dis` nodal, `.els` element, text or binary) onto a Patran neutral input, and `write_grid_functions` writes an MFEM output's data as `<stem>.<name>.gf` files beside it (a `.mesh` target is then MFEM, not Medit); an MFEM NURBS input keeps its patches, so an MFEM output is written back as the NURBS mesh, and `write_nurbs` (`false` writes the sampled cells, `true` refuses anything but the NURBS mesh) overrides that (v16.40.0); `elmer_halo` adds ElmerGrid's `-halo` layer to the `partitioning.<N>` an Elmer output writes from `partition:part`; `heal` and `sew_tolerance` heal a STEP or IGES input as it is read (`ShapeFix_Shape`, then sewing; [STEP reading](formats/step.md#reading)) |
+| `convert` | any-to-any format conversion; `share_faces` stores a polyhedron face shared by two cells once in a VTU or VTKHDF output; `points_only`/`arrays`/`time_step` narrow the read and `piece` keeps one partition/block of a partitioned file (VTKHDF, `.pvtu`/`.pvtp`, one part of a `.pvd` step, or one rank of a parallel MFEM mesh) instead of the merged mesh and `ghosts: keep\|drop` keeps or removes the ghost cells (halo) of a `.pvtu`/`.pvtp`/`.pvd` (`stats` takes both too); `mode: ascii\|binary\|raw_appended` (`raw_appended`: a `.vtu`'s arrays as raw binary in one `<AppendedData>` section) (`binary` on a `.frd` is CalculiX's binary result layout: `float64` points, `float32` results) and `compression: zlib\|lz4\|zstd\|lzma\|gzip\|lzf\|none` (`lzf` is PCD's `binary_compressed`; `gzip`/`none` also for `vtkhdf`; the VTK XML block codecs also reach `.pvd`, `.pvtu` and `.pvtp`, whose pieces they compress) subsume the CLI's `ascii`/`binary`/`compress`/`decompress` verbs; `grid_functions` (`{name: path}`) reads MFEM `.gf` fields onto an MFEM `.mesh` input, `patran_results` (`{name: path}`) reads Patran 2.5 result files (`.nod`/`.dis` nodal, `.els` element, text or binary) onto a Patran neutral input, and `write_grid_functions` writes an MFEM output's data as `<stem>.<name>.gf` files beside it (a `.mesh` target is then MFEM, not Medit); an MFEM NURBS input keeps its patches, so an MFEM output is written back as the NURBS mesh, and `write_nurbs` (`false` writes the sampled cells, `true` refuses anything but the NURBS mesh) overrides that (v16.40.0); `elmer_halo` adds ElmerGrid's `-halo` layer to the `partitioning.<N>` an Elmer output writes from `partition:part`; `heal` and `sew_tolerance` heal a STEP or IGES input as it is read (`ShapeFix_Shape`, then sewing; [STEP reading](formats/step.md#reading)) |
 | `pipeline` | run a whole [settings pipeline](pipeline.md) (`settings_path`; read → operation chain → write, PascalCase ops/keys); `input_path`/`output_path` override the document's paths, and the sandbox root covers the paths **inside** the settings file, not just the file itself; a CAD JSON, STEP, IGES or MFEM NURBS Input carries its model to `MeshCadSurface`, `IgaSample` and `IgaRefine` steps (v17.17.0) |
 | `sequence` | run a multi-file / transient [sequence](sequences.md) (`input_pattern` **or** `input_paths`, `output_path`; optional `mode`/`times`/`time_from`). A `{step}`/`{index}` token in `output_path` writes one file per step (fan-out); a plain path writes one multi-step file (fan-in, only for `xdmf`, `gid`, `usd`, `vtkhdf`, `pvd`, `femap` and `frd` — anything else fails by name rather than keeping step 0). Ordering is natural-numeric, so `out_9` precedes `out_10`. A pattern's **directory** component is containment-checked against the sandbox root before it is expanded, and every matched file is re-checked individually |
 | `sequence_statistics` | mean, std, min, max or sum of data arrays over the steps of a sequence, streaming one step at a time; writes `<array>:<stat>` on the first step's geometry. See [statistics over time](/sequence_stats) |

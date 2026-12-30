@@ -5,7 +5,7 @@
 \title{Write a mesh file}
 \usage{
 mio_write(mesh, path, format = NULL, encoding = "default",
-  codec = "default", float_format = NULL)
+  codec = "default", float_format = NULL, share_faces = FALSE)
 }
 \arguments{
 \item{mesh}{A \code{mio_mesh} object.}
@@ -19,6 +19,9 @@ mio_write(mesh, path, format = NULL, encoding = "default",
 \item{codec}{One of \code{default}, \code{none}, \code{zlib}, \code{lz4}, \code{zstd}, or \code{lzf} (PCD only).}
 
 \item{float_format}{Optional printf-style format for supported ASCII writers.}
+
+\item{share_faces}{Whether to store a polyhedron face shared by two cells once
+(vtu and vtkhdf only).}
 }
 \value{
 \code{NULL}, invisibly.

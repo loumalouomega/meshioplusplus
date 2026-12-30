@@ -50,13 +50,6 @@ Full context, code anchors, and probes: [01_correctness_debts.md](./roadmap_deta
   - **1.1.2 Decode it.** Add a reproducible probe helper `contrib/ansys_dpf/dump_sparse_records.py` (run once on the licensed DPF host from 2.2.3): iterate `ansys.dpf.core.examples`, scan every `.rst` file's 64-bit record headers for `(flags & 0x18) == 0x18`, record the file SHA-256, record word offset, uncompressed payload length `n_total`, raw payload words (after optional `kRstZlib` inflation), and the dense nodal/elemental vector returned by `ansys.dpf.core.Model(path).results` for the corresponding result pointer.
 - **Done when.** Both engines decode the synthesized clean-room fixture and all three DPF example files to bit-exact parity (`max |Δ| == 0`) with DPF's dense arrays… ([Details →](./roadmap_details/01_correctness_debts.md#11-ansys-rst-records-flagged-both-bit-sparse-and-windowed-sparse-are-refused-not-yet-decoded))
 
-### 1.2 Polyhedral VTK output: an option to share faces **S** {#vtk-shared-polyhedron-faces}
-
-- **State today.** VTU, PVTU and VTKHDF polyhedra, shared faces included, are read in both engines. The writers store one copy of a face per cell, which older readers understand, and have no option to share a face between its two cells.
-- **Steps.**
-  - **1.2.4 Writers.** Keep one copy of a face per cell by default; sharing faces is an option.
-- **Done when.** A mesh of two cells sharing a face writes it once when the option is set, reads back to the same volumes in both engines and in VTK, and the default output is unchanged. ([Details →](./roadmap_details/01_correctness_debts.md#vtk-shared-polyhedron-faces))
-
 ---
 
 ## 2. Format reach {#format-reach}
@@ -317,7 +310,6 @@ Full context and probes: [Details →](./roadmap_details/03_quality_of_implement
 
 ### 3.15 The platform matrix **S**
 
-- **3.15.1 Free-threaded CPython.** `py::mod_gil_not_used()`, `cp314t-*` wheel targets (cibuildwheel 4.x dropped `cp313t-*`, commit `97909db`) in `.github/workflows/wheels.yml`, registry/cache locks, and the `ubuntu-24.04` `3.14t` leg (asserting `not sys._is_gil_enabled()`) in `.github/workflows/ci.yml` are landed, and PyPI has carried `cp314t` base wheels since 21.3.0. Remaining: test those wheels with `PYTHON_GIL=0`, and build `cp314t` for the add-ons. **S**
 - **3.15.2 musllinux.** All five `CIBW_SKIP` entries in `.github/workflows/wheels.yml` (lines 113, 248, 345, 445, 533) currently skip `*-musllinux*`. **S–M**
 - **3.15.3 Big-endian.** The weekly `s390x-big-endian` job in `.github/workflows/weekly_quality.yml` now cross-compiles natively on `x86_64` with `g++-s390x-linux-gnu` and executes `ctest` under `qemu-s390x -L /usr/s390x-linux-gnu` (eliminating the 180-minute QEMU compilation timeout). **S**
 
@@ -384,11 +376,10 @@ Full context and probes: [Details →](./roadmap_details/03_quality_of_implement
 
 ### 3.34 Automated release artifact smoke matrix **S** {#release-artifact-smoke}
 
-- **State today.** `.github/workflows/cli.yml` verifies Linux x86_64 `.AppImage`, macOS arm64 `.dmg`, and Windows x86_64 `.exe`, plus four static CLI archives, but does not yet test Linux arm64 AppImage, macOS x86_64 DMG, or end-to-end SBOM and provenance verification on downloaded release assets.
+- **State today.** `.github/workflows/cli.yml` builds and verifies the static CLI archives and the GUI packages of Linux x86_64, macOS arm64 and Windows x86_64, checks the SBOM against the CycloneDX schema and attaches an attested `SHA256SUMS.txt`. The Linux aarch64 and Intel macOS GUI legs are new.
 - **Steps.**
-  - **3.34.1 Expand GUI architecture coverage.** Add Linux `aarch64` `.AppImage` and macOS `x86_64` `.dmg` legs (or universal `.app` bundle) to `cli.yml`'s `gui` and `verify-gui` matrices.
-  - **3.34.2 Verify SBOM and provenance attestations.** Add a post-build check validating `meshioplusplus-cli.cdx.json` against the CycloneDX schema and asserting SHA-256 checksums for every CLI archive and native GUI package.
-- **Done when.** Every supported desktop OS/architecture produces a verified native GUI package and CLI archive with validated CycloneDX SBOM and checksums on tag builds. ([Details →](./roadmap_details/03_quality_of_implementation.md#release-artifact-smoke))
+  - **3.34.1 See the new GUI legs pass.** `linux-aarch64` (`ubuntu-24.04-arm`) and `macos-x86_64` (`macos-15-intel`) are in the `gui` and `verify-gui` matrices of `.github/workflows/cli.yml` with `continue-on-error`, because they have not run yet. After their first green run, take them out of `continue-on-error`, make their files `required` in the `release` job, and add them to [Download](./download.md) and `tools/gen_gui_manifests.py` (the Homebrew cask is arm64 only).
+- **Done when.** Every supported GUI architecture builds and passes its smoke test in `cli.yml`, with none of them allowed to fail. ([Details →](./roadmap_details/03_quality_of_implementation.md#release-artifact-smoke))
 
 ---
 
@@ -407,9 +398,9 @@ Full context, code anchors, and probes: [04_ecosystem_reach.md](./roadmap_detail
 | 4.1.5 | ConanCenter, the vcpkg registry | Recipes are CI-validated but in self-hosted shape, not upstream shape. |
 | 4.1.6 | A ParaView plugin index | Bundles ship on every release and load in Kitware's binaries; only a listing remains. |
 | 4.1.7 | Homebrew, Nix, winget, Scoop | Not started. |
-| 4.1.8 | A container image | Not started. |
-| 4.1.9 | Octave Packages index, MATLAB File Exchange | Not started. |
-| 4.1.10 | MCP registries and hosted directories (Glama, the official MCP Registry, Smithery, Docker) | Not started; [4.18](#hosted-mcp). |
+| 4.1.8 | A container image | In the tree; published by the next release tag, checked with 4.18.1. |
+| 4.1.9 | Octave Packages index, MATLAB File Exchange | Releases carry the package file; not listed yet. |
+| 4.1.10 | MCP registries and hosted directories (Glama, the official MCP Registry, Smithery, Docker) | Prepared; [4.18](#hosted-mcp). |
 - **4.1.1 conda-forge.** A `staged-recipes` pull request with one recipe, two outputs (`libmeshioplusplus`: the C and C++ libraries and the native CLI; `meshioplusplus`: the Python package).
 - **4.1.2 CRAN.** `bindings/r/meshioplusplus/DESCRIPTION` says `SystemRequirements: meshio++ C library (libmeshioplusplus), C99`, and `configure` finds an installed library (`MESHIOPLUSPLUS_CFLAGS`/`LIBS`, `MESHIOPLUSPLUS_HOME`, then `pkg-config`) or exits; `R CMD check --as-cran` passes in CI only because the `r` job builds the C API first (`ci.yml` lines 2640–2663).
 - **4.1.3 Julia.** `bindings/julia/MeshioPlusPlus/Project.toml` has `[compat] julia = "1.9"` only, and `src/libmio.jl` loads `ENV["MESHIOPLUSPLUS_LIB"]` or whatever `Libdl.find_library` finds (lines 35–53); [Julia](./julia.md) says "deliberately no JLL".
@@ -417,8 +408,8 @@ Full context, code anchors, and probes: [04_ecosystem_reach.md](./roadmap_detail
 - **4.1.5 ConanCenter and vcpkg.** Conan: the real recipe is the root `conanfile.py`, which uses `exports_sources` with local paths; `packages/conan/` is the test package.
 - **4.1.6 ParaView.** `tools/paraview-meshioplusplus-plugin.py` with the bundles of `src/paraview/build_bundle.py`.
 - **4.1.7 Homebrew, Nix.** A formula in a tap first (`loumalouomega/homebrew-meshioplusplus`: the native CLI and the C and C++ libraries, `depends_on "hdf5"`, `"netcdf"`, `"cmake" => :build`), homebrew-core once it has users; a `flake.nix` at the repository root exposing the CLI and the Python package, then nixpkgs.
-- **4.1.8 A container image.** `ghcr.io/loumalouomega/meshioplusplus:<version>`: a slim Python base with `pip install "meshioplusplus[all,addons]"` and the native CLI archive, built and pushed by a job in `wheels.yml` after publishing, with build-provenance attestation (`actions/attest-build-provenance`); for CI pipelines and HPC (Apptainer pulls it).
-- **4.1.9 Octave and MATLAB.** `pkg install` takes a tarball built by hand ([Octave / MATLAB](./octave.md)).
+- **4.1.8 A container image.** Landed as the `tools` target of the root `Dockerfile` ([installation](./installation.md#container-images)); its first publication is checked with 4.18.1.
+- **4.1.9 Octave and MATLAB.** Each release carries `meshioplusplus-octave-<version>.tar.gz` for `pkg install` (`cli.yml`, from the first tag after v23.1.1). Left: a pull request to `gnu-octave/packages` with the package's YAML once that file exists, and MATLAB itself, which has never been run in CI: add a `matlab-actions/setup-matlab` leg to the `octave` job running the same test directory before listing on File Exchange.
 
 Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#41-registration-and-distribution).
 
@@ -440,12 +431,6 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
   - **4.4.4 Packaging.** A `chat` extra carrying the provider's SDK, kept out of `[all]`; a new `_cli/_chat.py` with `chat_cmd` and one `_Verb("chat", "_chat", "chat_cmd", …)` row in `_cli/_main.py`'s `_VERBS`; `test_one_verb_imports_its_module_alone` (`tests/python/test_cli.py` line 300) guards that nothing else imports it.
   - **4.4.5 Docs.** `doc/chat.md` on the section layout of [MCP](./mcp.md) (installation with the named error, running, the sandbox, what it can call), the sidebar…
 - **Done when.** `meshioplusplus chat --root examples "what cell types does bracket.vtu hold?"` answers by calling `info`, with a fake provider in CI and a real one by hand. ([Details →](./roadmap_details/04_ecosystem_reach.md#44-a-cli-chatbot))
-
-### 4.6 The dataset manager shows the stored thumbnail **S**
-
-- **State today.** A manifest entry's `Thumbnail` is a PNG path the Python API writes and reads (`src/python/meshioplusplus/_dataset.py`: key at line 49, `thumbnail_path` 278, `set_thumbnail` 715, `render_thumbnail` 721).
-- **Steps.** (1) A `thumbnailUrl(entry)` resolver: the companion's `fileUrl` when connected, else a Blob URL from the workspace file, else none.
-- **Done when.** Opening a dataset written by `render_thumbnail` shows its pictures without opening any case. **S** ([Details →](./roadmap_details/04_ecosystem_reach.md#46-the-dataset-manager-shows-the-stored-thumbnail))
 
 ### 4.7 Split Python packages: Windows **M**
 
@@ -515,14 +500,12 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
 
 ### 4.18 Hosted MCP: registries, a container and a public endpoint **S** {#hosted-mcp}
 
-- **State today.** `pyproject.toml` has `mcp = ["mcp>=1.2,<3"]` and `dashboard` (adds Starlette and uvicorn), neither in `[all]`; `_server.py` is the only module importing the SDK and supports both majors.
+- **State today.** The server's container (`Dockerfile`, target `mcp`), the registry entry (`server.json`), the desktop extension (`packages/mcp/bundle/`), `glama.json` and the `uvx` command are in the tree; `ci.yml`'s `mcp` job probes the image and `uvx` over stdio (`tests/mcp_stdio_probe.py`), and `wheels.yml` publishes them on a release tag, which has not happened yet ([MCP](./mcp.md#in-a-container)).
 - **Steps.**
-  - **4.18.1 A container image of the server.** `Dockerfile.mcp`: a slim Python 3.12 base, `pip install "meshioplusplus[mcp,dashboard]"` plus the HDF5 and netCDF Python packages, a non-root user, `WORKDIR /data` with `MESHIOPLUSPLUS_MCP_ROOT=/data`, `ENTRYPOINT ["meshioplusplus-mcp"]` (stdio, which is what registries introspect) and a documented `--http --host 0.0.0.0 --token "$MESHIOPLUSPLUS_MCP_TOKEN"` form with a `HEALTHCHECK` on `/api/health`.
-  - **4.18.2 Glama.** [glama.ai/mcp/servers](https://glama.ai/mcp/servers) indexes GitHub repositories, builds the repository's `Dockerfile` and introspects the server.
-  - **4.18.3 The official MCP Registry.** `registry.modelcontextprotocol.io` is what Smithery-like aggregators, PulseMCP and clients ingest.
+  - **4.18.1 The first published image.** On the first tag after v23.1.1, check that `container_images` and `container_manifest` of `wheels.yml` pushed `ghcr.io/loumalouomega/meshioplusplus-mcp` and `ghcr.io/loumalouomega/meshioplusplus` (4.1.8), and make both packages public once in GitHub's package settings: a new one is private, and the registry (4.18.3) reads it anonymously. **Done when** `docker run -i ghcr.io/loumalouomega/meshioplusplus-mcp:<version>` answers a scripted session from a machine with no login. **S**
+  - **4.18.2 Glama.** [glama.ai/mcp/servers](https://glama.ai/mcp/servers) indexes GitHub repositories, builds the repository's `Dockerfile` (whose default target is the server) and introspects it. `glama.json` names the maintainer; claim the listing, check that the build passes and put the badge in `README.md` and [MCP](./mcp.md). **Done when** the Glama page lists the tools and shows a successful build. **S**
+  - **4.18.3 The first registry entry.** The `mcp_registry` job of `wheels.yml` publishes `server.json` after the image; it fails until 4.18.1's image is public, and can be run again then. A `remotes` entry joins `server.json` with 4.18.7. **Done when** `registry.modelcontextprotocol.io` returns the entry for the released version. **S**
   - **4.18.4 Directories fed by the above or by a form.** One row each, status "not started":
-  - **4.18.5 A desktop extension.** A `manifest.json` for an `.mcpb` bundle (stdio, launching through `uv`, with a `user_config` field for the workspace root passed as `--root`), built and attached to each release in `wheels.yml`: Claude Desktop installs it by opening the file, with no JSON editing and no Python on the user's path.
-  - **4.18.6 A zero-install launcher.** Confirm `uvx --from "meshioplusplus[mcp]" meshioplusplus-mcp --root .` starts on a machine with only `uv` (CI step in the `mcp` job, `ci.yml` lines 1972–2031), and document it in [MCP](./mcp.md) and in `server.json`.
   - **4.18.7 A hosted, public endpoint.** The design pass writes `doc/mcp_hosting_plan.md` and decides:
 - **Done when.** All sub-items verified; see [Details →](./roadmap_details/04_ecosystem_reach.md#hosted-mcp). ([Details →](./roadmap_details/04_ecosystem_reach.md#hosted-mcp))
 
@@ -601,14 +584,6 @@ Full context, code anchors, and probes: [12_provenance_remote.md](./roadmap_deta
   - **12.4.3 Per-reader matrix and regression corpus.** Publish a complete 84-row audit table in [fuzzing](./fuzzing.md) (…
 
 Full context and probes: [Details →](./roadmap_details/12_provenance_remote.md#resource-limits).
-
-### 12.5 A checksummed read cache for remote URLs **S–M** {#remote-read-cache}
-
-  - **12.5.1 A cache layer.** `read(url, cache=dir)` stores the download under `<dir>/<sha256 of the bytes>` with a sidecar of the URL, `ETag`, `Last-Modified` and size, and revalidates with a conditional…
-  - **12.5.2 Verify against a manifest.** When the URL belongs to a dataset manifest entry, compare the SHA-256 and raise a named error on a mismatch instead of reading.
-  - **12.5.3 Tests.** A local HTTP server fixture (`http.server` in a thread): a changed body is refetched, a truncated body is rejected, an unchanged one is served from the cache with no body…
-
-Full context and probes: [Details →](./roadmap_details/12_provenance_remote.md#remote-read-cache).
 
 ---
 
@@ -776,7 +751,7 @@ Decisions already taken (and their reopen conditions) live in [Non-goals and dec
 
 Open work only; what shipped is in `CHANGELOG.md`.
 
-1. **Correctness debts ([§1](#correctness-debts))** — the shared-face write option (1.2.4) waits on nothing. Decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation; the diagnostic dumper script and binary hypothesis test harness can be prepared in advance.
+1. **Correctness debts ([§1](#correctness-debts))** — decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation; the diagnostic dumper script and binary hypothesis test harness can be prepared in advance.
 2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: writing VTKHDF `StructuredGrid`/`RectilinearGrid` using the landed `detail/structured_grid.hpp` annotations (2.3.7.1), moving Elmer and MFEM parallel reads onto `detail/merge_by_global_id.hpp` (2.3.8.1), Exodus assemblies in the flat bindings (2.3.2.4), MOAB `tstt/sets` writing (2.3.10.2), and kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, upstream solver fixture checks (2.4.1, 2.4.2, 2.4.3, 2.4.5, 2.4.7, 2.4.9) run alongside the three new interchange formats: VTK `.vtpd`/`.vtpc` composites (2.4.10), Eclipse/OPM `.grdecl`/`.egrid` corner-point grids (2.4.11), and AMReX block-structured AMR plotfiles (2.4.12).
 3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The dataset manager's thumbnails (4.6) can run beside them. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits on its design pass.
 4. **Quality and tooling ([§3](#quality-of-implementation))** — the C99 `meshioplusplus.h` filter and Clang-Tidy baseline paydown (3.5), structural decomposition of the remaining monoliths (`_core.cpp` and `js_bindings.cpp` in 3.17.3; `nastran_h5.cpp` in 3.24), C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), musllinux static-dep validation (3.15.2), cross-ISA float parity (3.27), the metamorphic property suite (3.26), hash-pinned installs in CI (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), mesh-backend digest classification (3.28), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
@@ -816,7 +791,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Quality and soundness gates | 3.5, 3.26, 3.27, 3.28, 3.34, 7.1, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); metamorphic suite green across all operations; tier S digests equal across `MESHIO`, `NATIVE` and `KRATOS`; full release smoke matrix green |
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
-| Large data and physics-ML | 2.3.7.5, 4.20, 4.21, 12.4, 12.5 | Arrow C Data zero-copy verified; `multiscale_graph` feeds PyG/DLPack zero-copy; all readers pass decompression-bomb caps |
+| Large data and physics-ML | 2.3.7.5, 4.20, 4.21, 12.4 | Arrow C Data zero-copy verified; `multiscale_graph` feeds PyG/DLPack zero-copy; all readers pass decompression-bomb caps |
 | Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |
 | Reach and outreach | 4.1, 4.16, 4.24, 4.25, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 

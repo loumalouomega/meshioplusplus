@@ -25,7 +25,7 @@ extern SEXP R_mio_mesh_create(void);
 extern SEXP R_mio_mesh_release(SEXP);
 extern SEXP R_mio_mesh_is_open(SEXP);
 extern SEXP R_mio_read(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-extern SEXP R_mio_write(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_write(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_write_gltf(SEXP, SEXP, SEXP);
 extern SEXP R_mio_convert(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_med_mesh_names(SEXP);
@@ -413,7 +413,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_mesh_release, 1),
                                               CALLDEF(R_mio_mesh_is_open, 1),
                                               CALLDEF(R_mio_read, 10),
-                                              CALLDEF(R_mio_write, 6),
+                                              CALLDEF(R_mio_write, 7),
                                               CALLDEF(R_mio_write_gltf, 3),
                                               CALLDEF(R_mio_convert, 4),
                                               CALLDEF(R_mio_med_mesh_names, 1),

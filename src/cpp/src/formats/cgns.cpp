@@ -395,8 +395,12 @@ CgnsPolySection cgns_read_poly_section(h5::Hid& rSect, const std::string& rName,
     if (!has_offset)
         throw ReadError(detail::format_compat(
             "CGNS: section '{}' is {} but has no ElementStartOffset, so it uses the CGNS 3.x "
-            "inline-length layout; meshio++'s own reader handles only the 4.0 layout -- rebuild "
-            "with -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON to read it",
+            "inline-length layout; meshio++'s own reader handles only the 4.0 layout, "
+#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
+            "and cgnslib cannot read it either",
+#else
+            "a build with -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON the other",
+#endif
             rName, Code == kCgnsNgon ? "NGON_n" : "NFACE_n"));
 
     h5::Hid og = h5::open_group(rSect, "ElementStartOffset");
@@ -3173,23 +3177,23 @@ Mesh read_cgns(const std::string& rPath) {
 Mesh read_cgns(const std::string& rPath, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
 #ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
-    // With cgnslib built, IT is the reader: the input is not ours, and the MLL
-    // reaches things this raw-HDF5 path fundamentally cannot -- the ADF
-    // container, links, multiple bases, and NGON_n/NFACE_n polyhedral sections.
-    //
-    // The pre-v9.8.0 legacy layout has no ADF node attributes at all, so the
-    // MLL rejects it; that ONE case falls through to the hand-rolled path
-    // below. This is a narrow, specific fallback and not a blanket catch: a
-    // genuine MLL error still surfaces, or a corrupt file would be silently
-    // re-read by a reader that cannot diagnose it either.
+    // The raw reader first, so a file reads the same with and without cgnslib:
+    // it alone maps BC_t, Family_t, FieldData, interfaces and facet data. The
+    // MLL is for what it cannot open, above all the ADF container. When neither
+    // reads the file, the raw reader's error is the one reported.
     try {
-        return read_cgns_mll(rPath, rOptions);
+        return cgns_read_impl(rPath, rOptions, std::string());
     } catch (const ReadError&) {
-        // fall through to the structural probe, which either reads the legacy
-        // layout or reports its own (more specific) error
+        try {
+            return read_cgns_mll(rPath, rOptions);
+        } catch (const ReadError&) {
+            // the outer error says more
+        }
+        throw;
     }
-#endif
+#else
     return cgns_read_impl(rPath, rOptions, std::string());
+#endif
 }
 
 Mesh read_cgns_base(const std::string& rPath, const std::string& rBase,
@@ -3201,14 +3205,20 @@ Mesh read_cgns_base(const std::string& rPath, const std::string& rBase,
 MeshMetadata read_cgns_metadata(const std::string& rPath, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
 #ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
+    // As read_cgns: the raw reader first.
     try {
-        return read_cgns_mll_metadata(rPath, rOptions);
+        return cgns_read_metadata_impl(rPath, rOptions);
     } catch (const ReadError&) {
-        // as read_cgns: fall through to the structural probe for the legacy
-        // layout, or the raw path's own (more specific) error.
+        try {
+            return read_cgns_mll_metadata(rPath, rOptions);
+        } catch (const ReadError&) {
+            // the outer error says more
+        }
+        throw;
     }
-#endif
+#else
     return cgns_read_metadata_impl(rPath, rOptions);
+#endif
 }
 
 namespace {

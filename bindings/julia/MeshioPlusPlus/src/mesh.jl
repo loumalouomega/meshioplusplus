@@ -384,19 +384,22 @@ struct _WriteOpts
     encoding::Cint
     codec::Cint
     float_format::Cstring
-    reserved::NTuple{5,Int64}
+    share_faces::Int64
+    reserved::NTuple{4,Int64}
 end
 
 """
-    write(mesh, path; format="", encoding="default", codec="default", float_format="")
+    write(mesh, path; format="", encoding="default", codec="default", float_format="",
+          share_faces=false)
 
-Write a mesh. `format` empty infers from the extension.
+Write a mesh. `format` empty infers from the extension. `share_faces` stores a
+polyhedron face shared by two cells once (vtu and vtkhdf).
 
 Not exported (it would shadow `Base.write`): call it qualified.
 """
 function write(m::Mesh, path::AbstractString; format::AbstractString="",
                encoding::AbstractString="default", codec::AbstractString="default",
-               float_format::AbstractString="")
+               float_format::AbstractString="", share_faces::Bool=false)
     encodings = ("default", "ascii", "binary", "raw_appended")
     codecs = ("default", "none", "zlib", "lz4", "zstd", "lzf")
     e = findfirst(==(encoding), encodings)
@@ -406,7 +409,8 @@ function write(m::Mesh, path::AbstractString; format::AbstractString="",
     ff = String(float_format)
     GC.@preserve ff begin
         opts = _WriteOpts(Cint(e - 1), Cint(c - 1),
-                          isempty(ff) ? Ptr{Cchar}(C_NULL) : pointer(ff), ntuple(_ -> Int64(0), 5))
+                          isempty(ff) ? Ptr{Cchar}(C_NULL) : pointer(ff), Int64(share_faces),
+                          ntuple(_ -> Int64(0), 4))
         _check(ccall(_sym(:mio_write_ex), Cint,
                      (Cstring, Ptr{Cvoid}, Cstring, Ref{_WriteOpts}),
                      path, _handle(m), format, opts))

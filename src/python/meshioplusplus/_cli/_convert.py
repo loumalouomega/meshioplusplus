@@ -30,6 +30,12 @@ def add_args(parser):
         help="write a .vtu's arrays as raw binary in one <AppendedData> section "
         "(no base64)",
     )
+    parser.add_argument(
+        "--share-faces",
+        action="store_true",
+        help="store a polyhedron face shared by two cells once (.vtu and .vtkhdf); "
+        "smaller, but older VTK readers do not know the layout",
+    )
     parser.add_argument("outfile", type=str, help="mesh file to be written to")
     parser.add_argument(
         "--compression",
@@ -380,6 +386,21 @@ def _encoding_kwargs(args, outfile=None):
     return {"binary": True, "appended": True}
 
 
+def _check_share_faces(args):
+    """Refuse ``--share-faces`` where it means nothing, before the read."""
+    if args.compression is not None:
+        raise ValueError("--share-faces and --compression are mutually exclusive")
+    fmt = (
+        args.output_format
+        or (_filetypes_from_path(pathlib.Path(args.outfile)) or [None])[0]
+    )
+    if fmt not in ("vtu", "vtkhdf"):
+        raise ValueError(
+            f"--share-faces: format '{fmt}' cannot share polyhedron faces "
+            "(vtu and vtkhdf can)"
+        )
+
+
 def _wants_sequence(args):
     """Whether this invocation describes a transient sequence.
 
@@ -492,11 +513,16 @@ def convert(args):
             )
         if args.compression is not None:
             raise ValueError("--compression is not available for a sequence")
+        if args.share_faces:
+            raise ValueError("--share-faces is not available for a sequence")
         write_kwargs = dict(color_kwargs)
         if args.float_format is not None:
             write_kwargs["float_fmt"] = args.float_format
         write_kwargs.update(_encoding_kwargs(args))
         return _convert_sequence(args, arrays, write_kwargs)
+
+    if args.share_faces:
+        _check_share_faces(args)
 
     # read mesh data
     if getattr(args, "cloud", None) is not None:
@@ -566,6 +592,8 @@ def convert(args):
     if args.float_format is not None:
         kwargs["float_fmt"] = args.float_format
     kwargs.update(_encoding_kwargs(args, args.outfile))
+    if args.share_faces:
+        kwargs["share_faces"] = True
     kwargs.update(color_kwargs)
 
     write(args.outfile, mesh, **kwargs)

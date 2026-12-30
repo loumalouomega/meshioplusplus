@@ -180,17 +180,7 @@ def _validate_stats(value, where):
     return tuple(out)
 
 
-def _file_sha256(path):
-    import hashlib
-
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _stats_record(path, stored_path, stat, sha256):
+def _stats_record(path, stored_path, size, mtime_ns, sha256):
     """One ``Stats`` record from :func:`~meshioplusplus.read_metadata` (no full
     read where the format has a metadata path)."""
     from ._helpers import read_metadata
@@ -198,8 +188,8 @@ def _stats_record(path, stored_path, stat, sha256):
     meta = read_metadata(path)
     record = {
         "Path": stored_path,
-        "Bytes": int(stat.st_size),
-        "MTimeNs": int(stat.st_mtime_ns),
+        "Bytes": size,
+        "MTimeNs": mtime_ns,
         "Sha256": sha256,
         "Format": meta.get("format", ""),
         "Points": int(meta.get("num_points", 0)),
@@ -384,6 +374,12 @@ class DatasetEntry:
             self.thumbnail, self.base_dir if base_dir is None else base_dir
         )
 
+    def _url_digests(self):
+        """The SHA-256 ``Stats`` records for each source that is a URL."""
+        from ._remote import is_url
+
+        return {r["Path"]: r["Sha256"] for r in self.stats if is_url(r["Path"])}
+
     def _resolved_source(self, base_dir, source=None):
         source = self.source if source is None else source
         base = self.base_dir if base_dir is None else base_dir
@@ -412,7 +408,15 @@ class DatasetEntry:
 
     def time_series(self, *, base_dir=None, **read_kwargs):
         """The entry's :class:`~meshioplusplus.TimeSeries` -- the Source
-        mapped 1:1 onto the sequence machinery; plan only, no mesh read."""
+        mapped 1:1 onto the sequence machinery; plan only, no mesh read.
+
+        A URL that ``Stats`` has a SHA-256 for is checked against it when it is
+        read: a file that changed behind its URL is a ``ReadError``, not a
+        silently different case. ``cache=directory`` keeps the downloads
+        (:func:`~meshioplusplus.read`)."""
+        digests = self._url_digests()
+        if digests:
+            read_kwargs.setdefault("sha256", digests)
         return TimeSeries(
             self._resolved_source(base_dir),
             **self._plan_kwargs(self.source),
@@ -811,7 +815,7 @@ class DatasetManifest:
         if changes:
             self._replace(entry_id, **changes)
 
-    def compute_stats(self, entry_id, *, resume=True, on_record=None):
+    def compute_stats(self, entry_id, *, resume=True, on_record=None, cache=None):
         """Measure each source file of an entry and record it in its ``Stats``.
 
         Each file is summarized by :func:`~meshioplusplus.read_metadata` (no
@@ -826,10 +830,16 @@ class DatasetManifest:
         a file touched without being changed) reuses that record. A file that
         changed is measured again. ``resume=False`` measures every file.
 
+        A source that is a URL is downloaded, through ``cache`` when given
+        (:func:`~meshioplusplus.read`), and recorded with no mtime; its SHA-256
+        is what :meth:`DatasetEntry.time_series` checks later reads against.
+
         ``on_record(entry, done, total)`` is called after each file measured
         (not after each one skipped); the CLI saves the manifest there, so an
         interrupted run resumes where it stopped. Returns the updated entry.
         """
+        from ._remote import fetched, file_sha256, is_url
+
         entry = self[entry_id]
         plan = entry.entries()
         previous = list(entry.stats) if resume else []
@@ -837,38 +847,47 @@ class DatasetManifest:
         by_digest = {r["Sha256"]: r for r in previous}
         records = []
         measured = 0
-        for step in plan:
-            path = os.fspath(step["path"])
-            stored = path
-            if self.base_dir:
-                relative = portable_relpath(os.path.abspath(path), self.base_dir)
-                if not relative.startswith(".."):
-                    stored = relative
-            stat = os.stat(path)
+
+        def measure(path, stored, size, mtime_ns):
+            """Record one file; whether it had to be read for that."""
             known = by_path.get(stored)
             if (
                 known is not None
-                and known.get("Bytes") == int(stat.st_size)
-                and known.get("MTimeNs") == int(stat.st_mtime_ns)
+                and not is_url(stored)
+                and known.get("Bytes") == size
+                and known.get("MTimeNs") == mtime_ns
             ):
                 records.append(known)
-                continue
-            sha256 = _file_sha256(path) if os.path.isfile(path) else ""
+                return False
+            sha256 = file_sha256(path) if os.path.isfile(path) else ""
             same = by_digest.get(sha256) if sha256 else None
             if same is not None:
-                record = dict(same)
-                record.update(
-                    Path=stored,
-                    Bytes=int(stat.st_size),
-                    MTimeNs=int(stat.st_mtime_ns),
-                )
-                records.append(record)
-                continue
+                records.append(dict(same, Path=stored, Bytes=size, MTimeNs=mtime_ns))
+                return False
             # A directory store has no one digest: name it by its path, so two
             # directories never share a record.
             records.append(
-                _stats_record(path, stored, stat, sha256 or f"directory:{stored}")
+                _stats_record(
+                    path, stored, size, mtime_ns, sha256 or f"directory:{stored}"
+                )
             )
+            return True
+
+        for step in plan:
+            path = os.fspath(step["path"])
+            if is_url(path):
+                with fetched(path, step.get("format"), cache) as local:
+                    new = measure(local, path, os.path.getsize(local), 0)
+            else:
+                stored = path
+                if self.base_dir:
+                    relative = portable_relpath(os.path.abspath(path), self.base_dir)
+                    if not relative.startswith(".."):
+                        stored = relative
+                stat = os.stat(path)
+                new = measure(path, stored, int(stat.st_size), int(stat.st_mtime_ns))
+            if not new:
+                continue
             measured += 1
             # Keep what is not yet re-measured, so a save here loses nothing.
             done_paths = {r["Path"] for r in records}

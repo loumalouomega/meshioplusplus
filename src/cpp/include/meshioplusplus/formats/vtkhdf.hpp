@@ -98,12 +98,16 @@ struct VtkhdfVersion {
  *        root group)
  * @param Version the version to declare; automatic when `{0, 0}`. A version too
  *        old for the content is a `WriteError` naming the feature.
+ * @param ShareFaces store a face of two polyhedra once, the second cell naming it
+ *        as `-(n + 1)` when it runs the other way (since v24.0.0). Declares
+ *        version 2.9, which older VTK readers do not know; no effect on a mesh
+ *        without polyhedra.
  * @throws WriteError for an unwritable mesh (a cell type with no VTK id, a
  *         non-numeric array, a PolyData volume cell, an empty composite) or path.
  */
 MESHIOPLUSPLUS_API void write_vtkhdf(const std::string& rPath, const Mesh& rMesh, int GzipLevel = 4,
                                      VtkhdfType Type = VtkhdfType::UnstructuredGrid,
-                                     VtkhdfVersion Version = {});
+                                     VtkhdfVersion Version = {}, bool ShareFaces = false);
 
 /** @brief Read a VTKHDF file with default options: every piece merged, step 0. */
 MESHIOPLUSPLUS_API Mesh read_vtkhdf(const std::string& rPath);

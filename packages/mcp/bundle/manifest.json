@@ -1,0 +1,44 @@
+{
+  "manifest_version": "0.4",
+  "name": "meshioplusplus",
+  "display_name": "meshio++",
+  "version": "23.1.1",
+  "description": "Read, convert, check, repair and process scientific meshes",
+  "long_description": "Reads and writes the mesh formats of finite element, CFD, CAD and graphics tools, reports their quality, and runs the meshio++ operations on them: cleaning, repair, refinement, decimation, slicing, partitioning, meshing and more. Every tool takes the paths of files in the folder you choose and works on this computer; no mesh is sent anywhere by the server.",
+  "author": {
+    "name": "The meshio++ contributors",
+    "url": "https://github.com/loumalouomega/meshioplusplus"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/loumalouomega/meshioplusplus.git"
+  },
+  "documentation": "https://loumalouomega.github.io/meshioplusplus/mcp",
+  "support": "https://github.com/loumalouomega/meshioplusplus/issues",
+  "icon": "icon.png",
+  "license": "MIT",
+  "keywords": ["mesh", "fem", "cfd", "cad", "vtk", "gmsh"],
+  "server": {
+    "type": "uv",
+    "entry_point": "server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": ["run", "--directory", "${__dirname}", "server.py", "--root", "${user_config.workspace}"]
+    }
+  },
+  "user_config": {
+    "workspace": {
+      "type": "directory",
+      "title": "Workspace folder",
+      "description": "The folder whose meshes the tools may read and write. They cannot leave it.",
+      "required": true
+    }
+  },
+  "tools_generated": true,
+  "compatibility": {
+    "platforms": ["darwin", "linux", "win32"],
+    "runtimes": {
+      "python": ">=3.11"
+    }
+  }
+}

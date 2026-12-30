@@ -313,3 +313,49 @@ def hex_swap_stream(conn, offsets, types, degrees, what):
                     "order is left as written"
                 )
                 warned = True
+
+
+class FaceTable:
+    """The four-array face table of a polyhedral write (the twin of the core's
+    ``VtkFaceTable``): faces in file order, and the cells' face ids.
+
+    With ``share`` a face already in the table is referenced instead of stored
+    again: as ``n`` when its nodes run the same way round, as ``-(n + 1)`` when
+    they run the other way. Two faces are the same only when one is a rotation of
+    the other or of its reverse.
+    """
+
+    def __init__(self, share):
+        self._share = share
+        self._seen = {}
+        self._rows = []
+        self._to_faces = []
+
+    def add(self, face):
+        """Add the next face of the current cell."""
+        if self._share:
+            ring = [int(n) for n in face]
+            forward, backward = (self._from_smallest(r) for r in (ring, ring[::-1]))
+            if forward in self._seen:
+                self._to_faces.append(self._seen[forward])
+                return
+            if backward in self._seen:
+                self._to_faces.append(-(self._seen[backward] + 1))
+                return
+            self._seen[forward] = len(self._rows)
+        self._to_faces.append(len(self._rows))
+        self._rows.append(np.asarray(face, dtype=np.int64))
+
+    def arrays(self):
+        """``(connectivity, offsets, to_faces)``; the offsets start at 0."""
+        rows = self._rows
+        return (
+            np.concatenate(rows) if rows else np.zeros(0, dtype=np.int64),
+            np.cumsum([0] + [len(r) for r in rows], dtype=np.int64),
+            np.asarray(self._to_faces, dtype=np.int64),
+        )
+
+    @staticmethod
+    def _from_smallest(ring):
+        at = ring.index(min(ring)) if ring else 0
+        return tuple(ring[at:] + ring[:at])

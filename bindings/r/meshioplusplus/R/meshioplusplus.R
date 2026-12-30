@@ -246,16 +246,18 @@ mio_read <- function(path, format = NULL, points_only = FALSE, metadata_only = F
 #' @param encoding One of `default`, `ascii`, `binary`, or `raw_appended`.
 #' @param codec One of `default`, `none`, `zlib`, `lz4`, `zstd`, or `lzf` (PCD only).
 #' @param float_format Optional printf-style format for supported ASCII writers.
+#' @param share_faces Whether to store a polyhedron face shared by two cells once
+#'   (vtu and vtkhdf only).
 #' @return `NULL`, invisibly.
 #' @export
 mio_write <- function(mesh, path, format = NULL, encoding = "default",
-                      codec = "default", float_format = NULL) {
+                      codec = "default", float_format = NULL, share_faces = FALSE) {
   encoding <- match.arg(encoding, c("default", "ascii", "binary", "raw_appended"))
   codec <- match.arg(codec, c("default", "none", "zlib", "lz4", "zstd", "lzf"))
   invisible(.Call(R_mio_write, mesh, as.character(path), format,
     as.integer(match(encoding, c("default", "ascii", "binary", "raw_appended")) - 1L),
     as.integer(match(codec, c("default", "none", "zlib", "lz4", "zstd", "lzf")) - 1L),
-    float_format))
+    float_format, isTRUE(share_faces)))
 }
 
 #' Export a coloured glTF surface

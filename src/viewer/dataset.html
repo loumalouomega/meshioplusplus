@@ -253,6 +253,7 @@
         <section id="detail-section" hidden>
           <h2 id="d-id"></h2>
           <p id="d-source" class="hint"></p>
+          <div id="d-thumb" hidden></div>
           <label class="row">
             <span>Split</span>
             <input id="d-split" type="text" list="split-options" />
@@ -271,6 +272,13 @@
           <p id="d-meta-error" class="error" hidden></p>
           <div class="row">
             <button id="d-preview" class="button" type="button">Preview</button>
+            <button
+              id="d-thumb-save"
+              type="button"
+              title="Write the current view to thumbnails/ beside the manifest and record it in this entry"
+            >
+              Save preview as thumbnail
+            </button>
             <button id="d-remove" type="button">Remove entry</button>
           </div>
         </section>

@@ -11,6 +11,10 @@ Usage::
     python3 tools/gen_sbom.py --artifact wheel --out wheel.cdx.json
     python3 tools/gen_sbom.py --artifact cli --out cli.cdx.json
     python3 tools/gen_sbom.py --artifact all --cmake-cache build/CMakeCache.txt
+    python3 tools/gen_sbom.py --validate cli.cdx.json
+
+``--validate`` checks a file against the CycloneDX JSON schema, strictly (an unknown
+field is an error), and needs ``cyclonedx-python-lib[json-validation]``.
 """
 
 from __future__ import annotations
@@ -269,6 +273,16 @@ def build_sbom(
     }
 
 
+def validate_sbom(path: pathlib.Path) -> str | None:
+    """What the CycloneDX 1.5 schema rejects in ``path``, or ``None``."""
+    from cyclonedx.schema import SchemaVersion
+    from cyclonedx.validation.json import JsonStrictValidator
+
+    text = path.read_text(encoding="utf-8")
+    error = JsonStrictValidator(SchemaVersion.V1_5).validate_str(text)
+    return None if error is None else str(error)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -288,7 +302,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--occt-pin", default="7.6", choices=("7.6", "7.9"))
     parser.add_argument("--cmake-cache", type=pathlib.Path)
     parser.add_argument("--out", type=pathlib.Path)
+    parser.add_argument(
+        "--validate", type=pathlib.Path, metavar="SBOM", help="check a file and stop"
+    )
     args = parser.parse_args(argv)
+
+    if args.validate:
+        error = validate_sbom(args.validate)
+        print(f"{args.validate}: {error or 'valid CycloneDX 1.5'}")
+        return 0 if error is None else 1
 
     bom = build_sbom(
         artifact=args.artifact,

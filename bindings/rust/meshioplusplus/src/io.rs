@@ -120,6 +120,12 @@ impl WriteOptions {
         Ok(self)
     }
 
+    /// Store a polyhedron face shared by two cells once (`vtu` and `vtkhdf`).
+    pub fn share_faces(mut self, share: bool) -> Self {
+        self.raw.share_faces = i64::from(share);
+        self
+    }
+
     /// Raw pointer to the initialized C struct (keeps owned strings alive).
     pub fn as_raw(&self) -> &sys::mio_write_opts {
         let _ = &self.float_format_buf;

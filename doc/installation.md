@@ -54,7 +54,7 @@ On Linux and macOS (v18.0.0) the libraries above are static archives with hidden
 | `[netgen]` | `meshioplusplus-netgen` | `tetrahedralize`'s Netgen backend (the native octree backend is the fallback) | MIT AND LGPL-2.1-only |
 | `[mmg]` | `meshioplusplus-mmg` | `adapt`, `discretize_levelset`, `mesh_domain` (built without ELAS, so `move` raises naming it) | MIT AND LGPL-3.0-or-later |
 
-`[addons]` installs all three at once. They are not part of `[all]`, which stays h5py, netCDF4 and polyscope: the add-ons are pinned to the exact release, so `pip install -e ".[all]"` from a source checkout could not resolve them until they are on PyPI at that version, and `[all]` would otherwise add LGPL code to an everything-install. Without an add-on, each operation raises `NotImplementedError` naming it (or, for `fit_cad` and `tetrahedralize`, uses its native backend). Upgrading `meshioplusplus` alone leaves an older add-on behind; the version check refuses it by name, and `pip install -U "meshioplusplus[addons]"` upgrades them together. v18.0.0 breaks pip installs that used these backends without installing the extras.
+A fourth add-on, `[manifold]` (`meshioplusplus-manifold`, Apache-2.0), is the exact provider of `mesh_boolean`. `[addons]` installs all four at once. (Up to v23.1.1 `[addons]` also asked for `meshioplusplus-openvdb`, which is not on PyPI, so the whole install failed; name the add-ons one by one there. `[openvdb]` waits for its release wheels.) They are not part of `[all]`, which stays h5py, netCDF4 and polyscope: the add-ons are pinned to the exact release, so `pip install -e ".[all]"` from a source checkout could not resolve them until they are on PyPI at that version, and `[all]` would otherwise add LGPL code to an everything-install. Without an add-on, each operation raises `NotImplementedError` naming it (or, for `fit_cad` and `tetrahedralize`, uses its native backend). Upgrading `meshioplusplus` alone leaves an older add-on behind; the version check refuses it by name, and `pip install -U "meshioplusplus[addons]"` upgrades them together. v18.0.0 breaks pip installs that used these backends without installing the extras.
 
 Linux wheels are built with the THREADS parallel backend, a pool of `std::thread` workers inside the core that needs no runtime library (gcc-toolset's libgomp cannot be linked statically, which kept them SEQ before), and so are the macOS wheels from v24.0.0. The macOS wheels up to then were meant to use Homebrew's libomp, but their listing shows none and no call into it: CMake does not find the keg-only library, so they were built SEQ. Windows wheels use MSVC's OpenMP. Each wheel's test asserts the backend it was built with. `MESHIOPLUSPLUS_NUM_THREADS` (else `OMP_NUM_THREADS`) sets the THREADS pool's size.
 
@@ -64,7 +64,7 @@ The base wheel is licensed `MIT AND MPL-2.0` (Eigen); the add-on wheels are as t
 
 ### Verifying release provenance and SBOMs
 
-Release wheels, sdists, CLI archives and WebAssembly tarballs publish GitHub build-provenance attestations (`actions/attest-build-provenance`) and CycloneDX 1.5 SBOMs (`tools/gen_sbom.py`). Verify any downloaded artifact with the GitHub CLI:
+Release wheels, sdists, CLI archives and WebAssembly tarballs publish GitHub build-provenance attestations (`actions/attest-build-provenance`) and CycloneDX 1.5 SBOMs (`tools/gen_sbom.py`, checked against the CycloneDX schema). From v24.0.0 `SHA256SUMS.txt`, itself attested, lists the digest of every command-line, desktop and Octave package of a release: `sha256sum --check --ignore-missing SHA256SUMS.txt`. Verify any downloaded artifact with the GitHub CLI:
 
 ```
 gh attestation verify <downloaded-artifact> --repo loumalouomega/meshioplusplus
@@ -79,6 +79,22 @@ pypi-attestations verify pypi --repository https://github.com/loumalouomega/mesh
 ```
 
 Name any file of the release after `pypi:`, as PyPI lists it, or give its full `https://files.pythonhosted.org/...` address. The tool's authors do not promise a stable command line, so check `pypi-attestations verify pypi --help` if the command is refused.
+
+## Container images
+
+From v24.0.0 each release publishes two images to the GitHub container registry, for x86-64 and arm64, with build provenance attested:
+
+| Image | Holds |
+|---|---|
+| `ghcr.io/loumalouomega/meshioplusplus` | the command line and the Python package with `[all]` and the four add-ons, for pipelines and clusters |
+| `ghcr.io/loumalouomega/meshioplusplus-mcp` | the [MCP server](./mcp.md#in-a-container) |
+
+```bash
+docker run --rm -v "$PWD:/data" ghcr.io/loumalouomega/meshioplusplus:latest convert part.msh part.vtu
+apptainer run docker://ghcr.io/loumalouomega/meshioplusplus:latest info part.vtu
+```
+
+The working directory is `/data` and the user is unprivileged (uid 1000); add `--user "$(id -u):$(id -g)"` so that what it writes is yours. `--entrypoint python` gives the interpreter. The first image contains the LGPL libraries of the add-ons, under the terms their wheels state. Both are targets of one [`Dockerfile`](https://github.com/loumalouomega/meshioplusplus/blob/master/Dockerfile), which also builds them from wheels of your own.
 
 ## Spack
 

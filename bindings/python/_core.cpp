@@ -2631,20 +2631,32 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("pymesh"), py::arg("allow_ragged") = false);
 
     // VTU writer (ascii / binary / zlib), zero-copy input from the Python mesh.
-    core_def_write_codec(m, "vtu_write_codec", /*allow_ragged=*/false,
-                         &meshioplusplus::write_vtu_codec);
+    // `share_faces` also turns the ragged conversion on: without it a polyhedral
+    // mesh is declined here and written by the Python reference.
+    m.def(
+        "vtu_write_codec",
+        [](const std::string& path, py::object pymesh, bool binary, const std::string& codec,
+           bool share_faces) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/share_faces);
+            core_nogil([&] {
+                return meshioplusplus::write_vtu_codec(path, cpp_in.mMesh, binary,
+                                                       core_codec_from_name(codec), share_faces);
+            });
+        },
+        py::arg("path"), py::arg("mesh"), py::arg("binary") = true, py::arg("codec") = "zlib",
+        py::arg("share_faces") = false);
 
     m.def(
         "vtu_write_appended",
-        [](const std::string& path, py::object pymesh, const std::string& codec) {
-            auto cpp_in = core_mesh_in(pymesh);
-            [[maybe_unused]] auto& refs = cpp_in.mRefs;
-            auto& cpp = cpp_in.mMesh;
+        [](const std::string& path, py::object pymesh, const std::string& codec, bool share_faces) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/share_faces);
             core_nogil([&] {
-                return meshioplusplus::write_vtu_appended(path, cpp, core_codec_from_name(codec));
+                return meshioplusplus::write_vtu_appended(
+                    path, cpp_in.mMesh, core_codec_from_name(codec), share_faces);
             });
         },
-        py::arg("path"), py::arg("mesh"), py::arg("codec") = "zlib");
+        py::arg("path"), py::arg("mesh"), py::arg("codec") = "zlib",
+        py::arg("share_faces") = false);
 
     core_def_write_flags(m, "vtu_write", /*allow_ragged=*/false, &meshioplusplus::write_vtu);
 
@@ -12604,7 +12616,7 @@ finalizes.
     m.def(
         "vtkhdf_write",
         [](const std::string& path, py::object pymesh, int gzip_level,
-           const std::string& dataset_type, py::object version) {
+           const std::string& dataset_type, py::object version, bool share_faces) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -12628,11 +12640,13 @@ finalizes.
                 v.mMajor = pair.first;
                 v.mMinor = pair.second;
             }
-            core_nogil(
-                [&] { return meshioplusplus::write_vtkhdf(path, cpp, gzip_level, type, v); });
+            core_nogil([&] {
+                return meshioplusplus::write_vtkhdf(path, cpp, gzip_level, type, v, share_faces);
+            });
         },
         py::arg("path"), py::arg("mesh"), py::arg("gzip_level") = 4,
-        py::arg("dataset_type") = "UnstructuredGrid", py::arg("version") = py::none());
+        py::arg("dataset_type") = "UnstructuredGrid", py::arg("version") = py::none(),
+        py::arg("share_faces") = false);
     m.def("vtkhdf_read",
           guard_read("vtkhdf",
                      [](const std::string& path, bool points_only, py::object arrays, int time_step,

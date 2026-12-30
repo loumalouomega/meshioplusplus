@@ -61,7 +61,7 @@ A settings-family JSON (the [pipeline](./pipeline) / [sequences](./sequences) co
 
 **Relative paths resolve against the manifest file's directory** — a manifest loaded from `campaign/m.json` finds `cases/out_*.vtu` under `campaign/`, so the whole directory moves as one portable unit. A manifest loaded from a dict or JSON text (no file location) resolves against the CWD; `save(path)` makes the saved location the new anchor.
 
-**A source can be a URL** (`s3://bucket/runs/c42/out_*.vtu`, `https://...`) when the optional `fsspec` is installed (the `remote` extra, plus `s3fs`, `gcsfs` or `adlfs` for an object store): a URL is never joined to the manifest's directory, a `Pattern` is expanded on the remote filesystem with the same natural-numeric sort, and each step is fetched when it is read. See [remote files](./formats.md#remote-files).
+**A source can be a URL** (`s3://bucket/runs/c42/out_*.vtu`, `https://...`) when the optional `fsspec` is installed (the `remote` extra, plus `s3fs`, `gcsfs` or `adlfs` for an object store): a URL is never joined to the manifest's directory, a `Pattern` is expanded on the remote filesystem with the same natural-numeric sort, and each step is fetched when it is read. `compute_stats` records the SHA-256 of a URL's file in `Stats`, and from then on `time_series()` raises an error when the file behind the URL is another one; `cache=directory` on either keeps the downloads. See [remote files](./formats.md#remote-files).
 
 ## Python API
 
@@ -120,7 +120,7 @@ entry.thumbnail_path()                          # resolved against the manifest'
 
 `render_thumbnail` is [`snapshot`](./tui) over the entry's `Source`, so it needs the compiled core but no display, GPU or optional extra, and any [render option](./tui#field-rendering) works (`view`, `color_by`, `streamlines`, ...). The command line has `dataset thumbnail` and `dataset add --thumbnail / --render-thumbnail`; the MCP `dataset_add` and `dataset_update` take `thumbnail` and `render_thumbnail`, with every path inside the sandbox.
 
-**Compatibility.** Parsing is strict, so a release before v16.37.0 refuses a manifest that carries a `Thumbnail` by name (`unknown key 'Thumbnail'`), exactly as it refuses any key it does not know; `Version` stays 1, because a manifest without the key reads and writes identically everywhere. The [browser dataset manager](#curating-in-the-browser) accepts, keeps and saves the key but does not display it yet: it draws its own preview of the entry it has open.
+**Compatibility.** Parsing is strict, so a release before v16.37.0 refuses a manifest that carries a `Thumbnail` by name (`unknown key 'Thumbnail'`), exactly as it refuses any key it does not know; `Version` stays 1, because a manifest without the key reads and writes identically everywhere. The [browser dataset manager](#curating-in-the-browser) shows the picture (from v24.0.0) on the manifest's card, beside the entry in the list and above its details, without opening the case: from the picked directory, or from the [companion process](./dashboard) when only that has the file. **Save preview as thumbnail** writes the current view as a 256 × 192 PNG to `thumbnails/<id>.png` and records it in the entry; a browser that cannot write into the directory downloads the picture instead and says where to put it.
 
 ## Curating in the browser
 

@@ -1868,6 +1868,8 @@ export interface MeshWriteOptions {
   codec?: "none" | "zlib" | "lz4" | "zstd" | "lzf";
   /** `printf`-style float format for ASCII writers that take one (e.g. `".16e"`, the default). */
   floatFormat?: string;
+  /** Store a polyhedron face shared by two cells once (`vtu` and `vtkhdf`). */
+  shareFaces?: boolean;
 }
 
 /**

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import os
 import sys
 import threading
 from pathlib import Path
@@ -419,6 +420,8 @@ def read(
     time_step: int = 0,
     piece: Union[int, None] = None,
     ghosts: str = "keep",
+    cache: Union[str, os.PathLike, None] = None,
+    sha256: Union[str, Mapping[str, str], None] = None,
 ) -> Mesh:
     """Reads an unstructured mesh with added data.
 
@@ -440,6 +443,13 @@ def read(
         partitioned file in the mesh; ``"drop"`` removes every cell with a
         ``vtkGhostType`` bit set and the points only they used. Honoured by
         ``pvtu``, ``pvtp`` and ``pvd``; every other reader ignores it.
+    :param cache: A directory that keeps the files read from URLs, named by the
+        SHA-256 of their bytes. Every read asks the server whether the file
+        changed (a conditional request, so an unchanged one is not transferred)
+        and checks the copy before using it. Local files are not copied.
+    :param sha256: The SHA-256 the file's bytes must have, in hexadecimal, or a
+        mapping of file names to them; a mismatch is a ``ReadError``. With
+        ``cache``, a copy of those bytes is read without any request.
 
     :returns mesh{2,3}d: The mesh data.
     """
@@ -447,11 +457,13 @@ def read(
         raise ValueError(f"meshio++: ghosts must be 'keep' or 'drop', got {ghosts!r}")
     from ._remote import is_url
 
+    if sha256 is not None:
+        sha256 = _expected_sha256(filename, sha256)
     if is_url(filename):
         # A URL is fetched to a local copy under its own name (`_remote.py`).
         from ._remote import fetched
 
-        with fetched(filename, file_format) as local:
+        with fetched(filename, file_format, cache, sha256) as local:
             mesh = _read_file(
                 Path(local), file_format, points_only, arrays, time_step, piece, ghosts
             )
@@ -472,8 +484,24 @@ def read(
     return _apply_read_filter(mesh, points_only, arrays)
 
 
+def _expected_sha256(filename: Any, sha256: Any) -> Union[str, None]:
+    """The digest ``filename`` must have; checked here for a local file, and
+    after the download for a URL."""
+    from ._remote import check_sha256, expected_sha256, file_sha256, is_url
+
+    if is_buffer(filename, "r"):
+        raise ValueError("meshio++: sha256 needs a path or a URL, not an open file")
+    expected = expected_sha256(sha256, str(filename))
+    if expected is not None and not is_url(filename):
+        check_sha256(str(filename), file_sha256(filename), expected)
+    return expected
+
+
 def read_metadata(
-    filename: Any, file_format: Union[str, None] = None
+    filename: Any,
+    file_format: Union[str, None] = None,
+    cache: Union[str, os.PathLike, None] = None,
+    sha256: Union[str, Mapping[str, str], None] = None,
 ) -> dict[str, Any]:
     """Summarize a mesh file without loading its heavy arrays.
 
@@ -500,13 +528,17 @@ def read_metadata(
     ``fell_back_to_full_read`` is the honest part: formats without a native
     metadata path are read in full and summarized. The answer is always
     correct; this says whether it was cheap.
+
+    ``cache`` and ``sha256`` are :func:`read`'s.
     """
     from ._remote import is_url
 
+    if sha256 is not None:
+        sha256 = _expected_sha256(filename, sha256)
     if is_url(filename):
         from ._remote import fetched
 
-        with fetched(filename, file_format) as local:
+        with fetched(filename, file_format, cache, sha256) as local:
             return read_metadata(local, file_format)
     if not is_buffer(filename, "r"):
         try:

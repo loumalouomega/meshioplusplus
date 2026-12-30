@@ -2789,11 +2789,14 @@ TEST(CApi, WriteOptsInitMatchesPlainWrite) {
     EXPECT_EQ(opts.encoding, MIO_ENCODING_DEFAULT);
     EXPECT_EQ(opts.codec, MIO_CODEC_DEFAULT);
     EXPECT_EQ(opts.float_format, nullptr);
-    for (int i = 0; i < 5; ++i)
+    EXPECT_EQ(opts.share_faces, 0);
+    for (int i = 0; i < 4; ++i)
         EXPECT_EQ(opts.reserved[i], 0) << "reserved must stay zero for ABI growth";
     // Same discipline as mio_read_opts: the tail is the growth budget, so its
-    // width is part of the ABI and a field added later must come out of it.
-    static_assert(sizeof(mio_write_opts::reserved) == 5 * sizeof(int64_t),
+    // width is part of the ABI and a field added later must come out of it
+    // (`share_faces` did, in v24.0.0).
+    static_assert(sizeof(mio_write_opts::share_faces) + sizeof(mio_write_opts::reserved) ==
+                      5 * sizeof(int64_t),
                   "mio_write_opts.reserved width is ABI");
 }
 
@@ -2822,6 +2825,12 @@ TEST(CApi, WriteExHonoursEncodingAndCodec) {
     EXPECT_EQ(mio_mesh_num_points(b), mio_mesh_num_points(m));
     mio_mesh_free(a);
     mio_mesh_free(b);
+
+    // No polyhedra, so sharing faces changes nothing; a format without them refuses.
+    mio_write_opts_init(&opts);
+    opts.share_faces = 1;
+    ASSERT_EQ(mio_write_ex(binary_path.c_str(), m, "vtu", &opts), MIO_OK) << mio_last_error();
+    EXPECT_EQ(mio_write_ex(binary_path.c_str(), m, "stl", &opts), MIO_ERR_WRITE);
     std::remove(ascii_path.c_str());
     std::remove(binary_path.c_str());
     mio_mesh_free(m);

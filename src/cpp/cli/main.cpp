@@ -48,6 +48,8 @@ const CliVerb kCliVerbs[] = {
      "                            (ShapeFix, then sewing) before it is read\n"
      "                            --appended writes a .vtu's arrays as raw binary in\n"
      "                            one <AppendedData> section (no base64)\n"
+     "                            --share-faces stores a polyhedron face shared by two\n"
+     "                            cells once (.vtu, .vtkhdf)\n"
      "                            --compression gzip gzips an OpenFOAM case's files\n"
      "                            'out_*.vtu' (quoted) or repeated --input fans a\n"
      "                            sequence IN; an out_{step}.vtu output fans one OUT\n"

@@ -25,6 +25,7 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
                                          {{"float-format", {"-f"}, true},
                                           {"ascii", {"-a"}, false},
                                           {"appended", {}, false},
+                                          {"share-faces", {}, false},
                                           {"compression", {}, true},
                                           {"sets-to-int-data", {"-s"}, false},
                                           {"int-data-to-sets", {"-d"}, false},
@@ -59,6 +60,9 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
     const bool appended = has_flag(p, "appended");
     if (ascii && appended)
         throw std::runtime_error("--ascii and --appended are mutually exclusive");
+    const bool share_faces = has_flag(p, "share-faces");
+    if (share_faces && has_opt(p, "compression"))
+        throw std::runtime_error("--share-faces and --compression are mutually exclusive");
 
     // Selective read: --points-only drops every data array, --arrays keeps only
     // the named ones. Connectivity is kept either way, so the output is still a
@@ -122,6 +126,8 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
         throw std::invalid_argument("--cloud cannot be combined with sequences or --mesh-name");
     if (sequence && has_opt(p, "compression"))
         throw std::invalid_argument("--compression is not available for a sequence");
+    if (sequence && share_faces)
+        throw std::invalid_argument("--share-faces is not available for a sequence");
     if (sequence)
         return convert_sequence(p, infile, outfile, in_fmt, out_fmt, opts, ascii, appended,
                                 float_fmt, extra_inputs);
@@ -150,6 +156,8 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
         if (ascii || appended)
             throw std::runtime_error(std::string(ascii ? "--ascii" : "--appended") +
                                      " has no meaning for " + target_fmt + " output");
+        if (share_faces)
+            throw std::runtime_error("--share-faces has no meaning for " + target_fmt + " output");
         if (target_fmt == "gltf" && has_flag(p, "colorbar"))
             throw std::runtime_error("--colorbar has no meaning for gltf output (svg/tikz only)");
     }
@@ -264,6 +272,17 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
         wopts.mCodecSet = true;
         if (ascii)
             wopts.mEncoding = meshioplusplus::WriteEncoding::Ascii;
+        meshioplusplus::registry_write_ex(outfile, mesh, fmt, wopts);
+    } else if (share_faces) {
+        const std::string fmt = meshioplusplus::resolve_write_format(outfile, out_fmt);
+        meshioplusplus::WriteOptions wopts;
+        wopts.mShareFaces = true;
+        if (ascii || appended)
+            wopts.mEncoding = ascii ? meshioplusplus::WriteEncoding::Ascii
+                                    : meshioplusplus::WriteEncoding::RawAppended;
+        std::string why;
+        if (!meshioplusplus::registry_write_supports(fmt, wopts, why))
+            throw std::runtime_error("--share-faces: " + why);
         meshioplusplus::registry_write_ex(outfile, mesh, fmt, wopts);
     } else if (ascii) {
         std::string fmt = meshioplusplus::resolve_write_format(outfile, out_fmt);

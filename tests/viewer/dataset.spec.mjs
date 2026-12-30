@@ -1105,3 +1105,123 @@ test('prediction: predict an entry and show it coloured by its error', async ({ 
     expect(colorBy).toContain('T_error');
 });
 });
+
+// --------------------------------------------------------------------------- //
+// Stored thumbnails: the manifest's `Thumbnail` key                           //
+// --------------------------------------------------------------------------- //
+
+/** A mocked directory whose manifest names a thumbnail (a real PNG drawn in
+ * the page), one that is missing, and an entry without one. */
+async function installThumbnailMock(page) {
+    await page.addInitScript(() => {
+        window.__fsaBlobs = {};
+        const manifest = {
+            Version: 1,
+            Entries: [
+                {
+                    Id: 'block',
+                    Source: { Path: 'block.vtu' },
+                    Thumbnail: 'thumbnails/block.png',
+                },
+                { Id: 'gone', Source: { Path: 'block.vtu' }, Thumbnail: 'thumbnails/gone.png' },
+                { Id: 'plain', Source: { Path: 'block.vtu' } },
+            ],
+        };
+        const png = () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 40;
+            canvas.height = 30;
+            canvas.getContext('2d').fillRect(5, 5, 20, 20);
+            return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        };
+        const file = (path, content) => ({
+            kind: 'file',
+            name: path.split('/').pop(),
+            getFile: async () =>
+                new File([window.__fsaBlobs[path] ?? (await content())], path, {
+                    lastModified: 1700000000000,
+                }),
+            createWritable: async () => ({
+                write: async (data) => {
+                    window.__fsaBlobs[path] = data;
+                },
+                close: async () => {},
+            }),
+        });
+        const directory = (path, children) => ({
+            kind: 'directory',
+            name: path,
+            async *entries() {
+                yield* Object.entries(children);
+            },
+            queryPermission: async () => 'granted',
+            getFileHandle: async (name) => (children[name] ??= file(`${path}${name}`)),
+            getDirectoryHandle: async (name) =>
+                (children[name] ??= directory(`${path}${name}/`, {})),
+        });
+        window.showDirectoryPicker = async () =>
+            directory('', {
+                'dataset.json': file('dataset.json', async () => JSON.stringify(manifest)),
+                'block.vtu': file('block.vtu', async () =>
+                    (await fetch(new URL('samples/block.vtu', location.href))).arrayBuffer(),
+                ),
+                thumbnails: directory('thumbnails/', {
+                    'block.png': file('thumbnails/block.png', png),
+                }),
+            });
+    });
+}
+
+const naturalWidth = (locator) => locator.evaluate((img) => img.naturalWidth);
+
+test('thumbnails: stored pictures show without opening any case', async ({ page }) => {
+    await installThumbnailMock(page);
+    await page.goto('./dataset.html');
+    await waitStatus(page, 'idle');
+    await page.locator('#ws-pick').click();
+
+    const card = page.locator('.card[data-path="dataset.json"] .card-thumb img');
+    await expect.poll(() => naturalWidth(card)).toBe(40);
+
+    await page.locator('.card[data-path="dataset.json"] .card-open').click();
+    await waitStatus(page, 'ready');
+    expect((await state(page)).planLength).toBe(0); // no case was staged
+    await expect(page.locator('#entry-list li')).toHaveCount(3);
+    await expect(page.locator('#entry-list img')).toHaveCount(1);
+    await expect.poll(() => naturalWidth(page.locator('#entry-list img'))).toBe(40);
+
+    await page.locator('#entry-list li', { hasText: 'block' }).click();
+    await expect.poll(() => naturalWidth(page.locator('#d-thumb img'))).toBe(40);
+    await page.locator('#entry-list li', { hasText: 'gone' }).click();
+    await expect(page.locator('#d-thumb')).toBeHidden();
+    await page.locator('#entry-list li', { hasText: 'plain' }).click();
+    await expect(page.locator('#d-thumb')).toBeHidden();
+});
+
+test('thumbnails: the preview is stored beside the manifest', async ({ page }) => {
+    await installThumbnailMock(page);
+    await page.goto('./dataset.html');
+    await waitStatus(page, 'idle');
+    await page.locator('#ws-pick').click();
+    await page.locator('.card[data-path="dataset.json"] .card-open').click();
+    await waitStatus(page, 'ready');
+
+    // Over an existing picture, and for an entry that had none.
+    for (const id of ['block', 'plain']) {
+        await page.locator('#entry-list li', { hasText: id }).click();
+        await page.locator('#d-thumb-save').click();
+        await expect(page.locator('#status')).toContainText(`wrote thumbnails/${id}.png`);
+        await expect.poll(() => naturalWidth(page.locator('#d-thumb img'))).toBe(256);
+    }
+    await expect(page.locator('#entry-list img')).toHaveCount(2);
+    expect((await state(page)).dirty).toBe(true);
+
+    await page.locator('#m-save').click();
+    await expect.poll(async () => (await state(page)).dirty).toBe(false);
+    const written = await page.evaluate(async () => ({
+        type: window.__fsaBlobs['thumbnails/plain.png'].type,
+        manifest: window.__fsaBlobs['dataset.json'],
+    }));
+    expect(written.type).toBe('image/png');
+    expect(written.manifest).toContain('"Thumbnail": "thumbnails/plain.png"');
+});

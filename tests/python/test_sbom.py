@@ -7,6 +7,8 @@ import json
 import pathlib
 import re
 
+import pytest
+
 REPO = pathlib.Path(__file__).resolve().parents[2]
 _SPEC = importlib.util.spec_from_file_location(
     "gen_sbom", REPO / "tools" / "gen_sbom.py"
@@ -104,3 +106,16 @@ def test_sbom_structure_and_artifact_filtering(tmp_path):
     assert sbom.main(["--artifact", "wheel", "--out", str(out)]) == 0
     parsed = json.loads(out.read_text(encoding="utf-8"))
     assert parsed["bomFormat"] == "CycloneDX"
+
+
+@pytest.mark.parametrize("artifact", ["wheel", "cli", "wasm-full", "all"])
+def test_sbom_follows_the_cyclonedx_schema(tmp_path, artifact):
+    pytest.importorskip("cyclonedx")
+    pytest.importorskip("jsonschema")
+    path = tmp_path / "bom.json"
+    assert sbom.main(["--artifact", artifact, "--out", str(path)]) == 0
+    assert sbom.main(["--validate", str(path)]) == 0
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["components"][0]["licences"] = []  # not a field of the schema
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert sbom.main(["--validate", str(path)]) == 1
