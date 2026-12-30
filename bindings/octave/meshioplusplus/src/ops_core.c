@@ -914,7 +914,7 @@ static mxArray *O_mio_write_step_elements(const mxArray **a) {
 
 /* tile(mesh, directory, max_triangles, max_depth, feature_angle, scale,
  * up_axis, fields, normals, arrays, overwrite) (roadmap 4.22). */
-// NOLINTNEXTLINE(misc-use-anonymous-namespace,readability-identifier-naming): C, named like its neighbours
+// NOLINTNEXTLINE(misc-use-anonymous-namespace,readability-identifier-naming): C, as its neighbours
 static mxArray* O_mio_tile(const mxArray** a) {
     mio_tile_opts opts;
     mio_tile_opts_init(&opts);
