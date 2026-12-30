@@ -58,8 +58,10 @@ def write(
     """Write a static VTKHDF file (C++ core when built with HDF5, h5py fallback).
 
     ``dataset_type`` is ``"UnstructuredGrid"`` (default), ``"PolyData"``,
-    ``"ImageData"`` (a mesh that is a lattice), ``"PartitionedDataSetCollection"``
-    or ``"MultiBlockDataSet"``; ``version`` is
+    ``"ImageData"`` (a mesh that is a lattice), ``"RectilinearGrid"`` or
+    ``"StructuredGrid"`` (since v24.0.0, a mesh that is a dense grid),
+    ``"OverlappingAMR"`` (since v24.0.0, one block of boxes per level),
+    ``"PartitionedDataSetCollection"`` or ``"MultiBlockDataSet"``; ``version`` is
     ``None`` (the oldest version covering the content) or ``(major, minor)``.
     ``share_faces=True`` (since v24.0.0) stores a face of two polyhedra once,
     which declares version 2.9; older VTK readers do not know it.

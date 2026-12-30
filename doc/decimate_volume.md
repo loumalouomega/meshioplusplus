@@ -57,7 +57,7 @@ Exactly one of the three must be given:
 |---|---|
 | `ratio` | fraction of the tets to KEEP, in `(0, 1]` |
 | `target_cells` | absolute tet count to stop at |
-| `max_error` | collapse only while the cheapest **boundary-touching** candidate's quadric error is at most this (squared mesh units) |
+| `max_error` | collapse only while the cheapest **boundary-touching** candidate's quadric error is at most this (squared distance times area: the fourth power of the mesh unit) |
 
 `max_error` is only strictly meaningful for regime-0 (boundary-touching) entries — real quadric-error units. Compared directly against a regime-1 entry's squared edge length it is a documented rough tool for mixed meshes, not a claimed exact criterion; `ratio`/`target_cells` are regime-agnostic and remain exactly well-defined either way. A collapse removes every tet sharing the edge (one or more), so `ratio`/`target_cells` land **within one collapse** of the request. When pinning leaves no collapsible edge before the target is reached, the run warns and returns normally.
 

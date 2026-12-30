@@ -204,16 +204,6 @@ Modern mesh-based neural PDE surrogates — MultiScale MeshGraphNets (Fortunato 
   - **4.21.2 Zero-copy PyG / PhysicsNeMo / Arrow / DLPack handoff.** Expose `to_multiscale_pyg(mesh, levels=3, ...)` in `_ml.py` (wrapping the native `NDArray` buffers via DLPack / `torch.from_dlpack` with zero copies on CPU), add CLI/MCP/C/Rust bindings by [checklist O](#landing-checklists), and wire `write_dataset` (`_ml.py`) to optionally persist precomputed multi-scale hierarchy tensors into `.pmsh` / `.zarr` stores (4.15).
 - **Done when.** Building a 4-level hierarchy on a 250k-node mixed aerodynamic surface+volume mesh completes in < 80 ms in C++ (`BiStrideBfs`, > 25× faster than Python NetworkX/SciPy preprocessing), produces identical CSR edge indices across `SEQ`, `OPENMP`, and `THREADS`, and trains one forward+backward MultiScale MGN message-passing step in PyTorch via zero-copy `from_dlpack`.
 
-### 4.24 A round-trip matrix for PyVista and upstream meshio {#interop-roundtrip-matrix}
-
-`to_pyvista` and `from_pyvista` (`_interop.py`) have tests (`tests/python/test_interop.py`), but no test sweeps the cell types and data kinds the [conformance matrix](../conformance.md) lists, and there is no bridge to upstream `meshio`'s own `Mesh`, the object a migrating user already holds. **S–M**
-
-- **State today.** `_interop.py` has `to_pyvista`/`from_pyvista`, `to_trimesh`/`from_trimesh` and the table bridges; `grep -n "import meshio" tests/python/*.py` finds no use of upstream meshio.
-- **Steps.**
-  - **4.24.1 A PyVista sweep.** For every cell type PyVista can hold, build a one-cell mesh with point and cell data, round-trip it through `to_pyvista` and `from_pyvista` and compare; the types that cannot round trip are a table in [interop](../interop.md) with the reason.
-  - **4.24.3 The badge.** Generate the supported-types table of 4.24.1 into [interop](../interop.md) and let the README link it; nothing in the README is typed by hand.
-- **Done when.** `pytest tests/python/test_interop.py -k roundtrip` runs the sweep and the gated `meshio` test passes in the `interop` CI job.
-
 ### 4.25 IDE JSON Schema integration for pipeline files **S** {#ide-pipeline-schema}
 
 The declarative pipeline runner ([pipeline](../pipeline.md)) already publishes a draft 2020-12 JSON Schema generated from `tools/pipeline_steps.json`, but users still have to wire `$schema` by hand in every pipeline file to get editor autocompletion, hover docs, and inline validation.

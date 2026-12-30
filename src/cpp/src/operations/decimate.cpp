@@ -586,8 +586,8 @@ DecimateResult decim_bounded(const Mesh& rMesh, const DecimateOptions& rOptions)
     std::int64_t hi = std::min(hi0, decim_num_faces(best.mMesh));
     std::int64_t lo = 0;
     {
-        // The quadric bound: a collapse whose error is at most limit^2 keeps
-        // its vertex within limit of every plane it absorbed.
+        // The quadric bound, a first guess: the error is a squared distance times the
+        // faces' areas, so how tight limit^2 is depends on the mesh's unit.
         DecimateOptions t = o;
         t.mMaxDeviation = -1.0;
         t.mMaxFaces = -1;

@@ -19,14 +19,20 @@ from __future__ import annotations
 
 import gc
 import json
+import pathlib
+import subprocess
+import sys
 
 import numpy as np
 import pytest
 
 import meshioplusplus
 from meshioplusplus import _interop
+from meshioplusplus._common import num_nodes_per_cell
 from meshioplusplus._mesh import CellBlock, Mesh
 from meshioplusplus._regions import Region, block_bases
+
+from . import pyvista_spec
 
 
 # --------------------------------------------------------------------------- #
@@ -561,6 +567,95 @@ def test_pyvista_round_trip_preserves_regions_with_dim_and_tag():
     assert by_key[("point", "inlet")] == Region("inlet", "point", [0, 1], dim=0, tag=5)
     # The mask alone could not carry dim/tag; the field_data sidecar does.
     assert by_key[("cell", "steel")] == Region("steel", "cell", [1, 3], dim=3, tag=7)
+
+
+def _one_cell(cell_type, num_nodes):
+    rng = np.random.default_rng(num_nodes)
+    return Mesh(
+        rng.random((num_nodes, 3)),
+        [(cell_type, np.arange(num_nodes, dtype=np.int64)[None])],
+        point_data={"p": rng.random((num_nodes, 3))},
+        cell_data={"c": [np.array([7], dtype=np.int64)]},
+    )
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_pyvista_roundtrip_of_every_cell_type():
+    pytest.importorskip("pyvista")
+    types = dict(num_nodes_per_cell)
+    types.update({"polygon": 5, "VTK_LAGRANGE_PYRAMID": 14, "VTK_BEZIER_PYRAMID": 14})
+    for shape, count in (
+        ("CURVE", 5),
+        ("TRIANGLE", 15),
+        ("QUADRILATERAL", 25),
+        ("TETRAHEDRON", 35),
+        ("HEXAHEDRON", 64),
+        ("WEDGE", 40),
+    ):
+        types[f"VTK_LAGRANGE_{shape}"] = types[f"VTK_BEZIER_{shape}"] = count
+    # the polyhedron has a test of its own, test_pyvista_round_trip_keeps_polyhedra
+    assert set(types) >= set(pyvista_spec.EXACT) - {"polyhedron"}
+    assert set(types) >= set(pyvista_spec.DROPPED)
+    for cell_type, count in types.items():
+        mesh = _one_cell(cell_type, count)
+        back = meshioplusplus.from_pyvista(meshioplusplus.to_pyvista(mesh))
+        want = pyvista_spec.expected(cell_type)
+        assert [b.type for b in back.cells] == ([] if want is None else [want])
+        np.testing.assert_array_equal(back.points, mesh.points)
+        np.testing.assert_array_equal(back.point_data["p"], mesh.point_data["p"])
+        if want is None:
+            continue
+        np.testing.assert_array_equal(back.cell_data["c"][0], [7])
+        nodes = np.asarray(back.cells[0].data)
+        if want != cell_type:
+            nodes = np.sort(nodes, axis=1)  # the Lagrange cell has VTK's order
+        np.testing.assert_array_equal(nodes, mesh.cells[0].data)
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_pyvista_roundtrip_of_every_pyvista_type():
+    pv = pytest.importorskip("pyvista")
+    to_meshio = {v: k for k, v in pyvista_spec.EXACT.items()}
+    counts = {k: num_nodes_per_cell.get(v, 4) for k, v in to_meshio.items()}
+    counts.update(PIXEL=4, VOXEL=8)
+    for shape, count in (("HEXAHEDRON", 8), ("WEDGE", 6), ("PYRAMID", 5)):
+        counts[f"LAGRANGE_{shape}"] = counts[f"BEZIER_{shape}"] = count
+    for name in ("TRIANGLE", "CURVE"):
+        counts[f"LAGRANGE_{name}"] = counts[f"BEZIER_{name}"] = 3
+    for cell_type in pv.CellType:
+        name = cell_type.name
+        if name in ("EMPTY_CELL", "POLYHEDRON"):
+            continue
+        n = counts.get(name, 4)
+        grid = pv.UnstructuredGrid(
+            np.r_[n, np.arange(n)],
+            [int(cell_type)],
+            np.eye(n, 3) + np.arange(n)[:, None],
+        )
+        grid.cell_data["c"] = np.array([3])
+        back = meshioplusplus.from_pyvista(grid)
+        if name in pyvista_spec.SKIPPED:
+            assert not back.cells, name
+            continue
+        want = to_meshio.get(name) or pyvista_spec.READ_AS[name][0]
+        assert [b.type for b in back.cells] == [want], name
+        assert back.cell_data["c"][0].tolist() == [3]
+
+
+def test_pyvista_image_data_keeps_its_cells_convex():
+    pv = pytest.importorskip("pyvista")
+    image = pv.ImageData(dimensions=(3, 2, 2))
+    back = meshioplusplus.from_pyvista(image.cast_to_unstructured_grid())
+    assert [b.type for b in back.cells] == ["hexahedron"]
+    assert meshioplusplus.compute_quality(back)["num_inverted"] == 0
+
+
+def test_pyvista_type_table_is_current():
+    root = pathlib.Path(__file__).resolve().parents[2]
+    subprocess.run(
+        [sys.executable, str(root / "tools" / "gen_interop_table.py"), "--check"],
+        check=True,
+    )
 
 
 def test_pyvista_side_region_is_dropped():

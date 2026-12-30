@@ -14,10 +14,10 @@ vtk_to_meshio_type = {
     5: "triangle",
     # 6: 'triangle_strip',
     7: "polygon",
-    8: "pixel",
+    8: "quad",  # VTK_PIXEL: see vtk_to_meshio_order
     9: "quad",
     10: "tetra",
-    # 11: 'voxel',
+    11: "hexahedron",  # VTK_VOXEL: see vtk_to_meshio_order
     12: "hexahedron",
     13: "wedge",
     14: "pyramid",
@@ -65,6 +65,7 @@ vtk_to_meshio_type = {
     80: "VTK_BEZIER_WEDGE",
     81: "VTK_BEZIER_PYRAMID",
 }
+# The later of two ids wins: a quad is written as VTK_QUAD, not as VTK_PIXEL.
 meshio_to_vtk_type = {v: k for k, v in vtk_to_meshio_type.items()}
 
 #: The fixed-order types VTK has no id of its own for (``triangle10``,
@@ -105,15 +106,22 @@ meshio_to_vtk_type.update({k: v[0] for k, v in FIXED_LAGRANGE.items()})
 def vtk_to_meshio_order(vtk_type, dtype=int):
     """Node permutation from VTK's order into meshio++'s, or ``None`` (identity).
 
-    No type supported here differs. The linear wedge used to be permuted with
+    Only the axis-aligned cells differ: ``VTK_PIXEL`` (8) and ``VTK_VOXEL`` (11),
+    which image data becomes when it is cast to an unstructured grid, list
+    their corners x fastest, and are read as a ``quad`` and a ``hexahedron``.
+
+    The linear wedge used to be permuted with
     ``[0, 2, 1, 3, 5, 4]``, after the ``vtkWedge`` documentation's statement
     that its (0, 1, 2) face's normal points outward; VTK's own reference
     element ``(0,0,0), (1,0,0), (0,1,0)`` / ``(0,0,1), (1,0,1), (0,1,1)``, its
     face table (base face ``[0, 2, 1]``), its interpolation Jacobian and the
     verdict volume ParaView's Mesh Quality reports all agree with Gmsh's prism
-    instead, so the permutation turned every wedge inside out. The functions
-    stay as the one place a future difference would go.
+    instead, so the permutation turned every wedge inside out.
     """
+    if vtk_type == 8:
+        return np.array([0, 1, 3, 2], dtype=dtype)
+    if vtk_type == 11:
+        return np.array([0, 1, 3, 2, 4, 5, 7, 6], dtype=dtype)
     return None
 
 

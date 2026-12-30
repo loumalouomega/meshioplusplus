@@ -1,6 +1,6 @@
 name: notebooks
 
-# Executes the Python example notebooks (roadmap 3.11.4), so an API change that
+# Executes the example notebooks (roadmap 3.11.4), so an API change that
 # breaks an example is found within a week instead of by a reader. Outputs are
 # not compared; an exception in any cell fails the notebook. Runs into a scratch
 # directory, so the committed outputs are never rewritten.
@@ -308,3 +308,31 @@ jobs:
             jupyter nbconvert --to notebook --execute --ExecutePreprocessor.timeout=600 \
               --output-dir "$RUNNER_TEMP/nb-octave" "$nb"
           done
+
+  notebooks-cpp:
+    # The example/cpp notebooks run on xeus-cpp, which no runner has: their cells are
+    # compiled as one program each against the installed C++ API and run
+    # (tools/check_cpp_notebooks.py, roadmap 3.11.4).
+    name: Compile and run example/cpp notebooks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      # example/cpp/example.vtu is Git LFS; the checkout above skips LFS.
+      - name: Fetch the example mesh (Git LFS)
+        run: |
+          git lfs install --local
+          git lfs pull --include="example/cpp/example.vtu"
+      - name: Build and install the C++ API
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev pkg-config ninja-build
+          cmake --preset install-cpp -B build-cpp -DMESHIOPLUSPLUS_INSTALL_CPP_BACKENDS=MESHIO
+          cmake --build build-cpp -j 4
+          cmake --install build-cpp --prefix "$PWD/inst"
+      - name: Compile and run the notebooks
+        run: python3 tools/check_cpp_notebooks.py --prefix "$PWD/inst"

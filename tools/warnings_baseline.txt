@@ -37,6 +37,7 @@ src/cpp/src/formats/cgns_mll.cpp	log::warn	CGNS (cgnslib): '
 src/cpp/src/formats/cgns_mll.cpp	log::warn	CGNS (cgnslib): FlowSolution '
 src/cpp/src/formats/cgns_mll.cpp	log::warn	CGNS (cgnslib): cell array '
 src/cpp/src/formats/cgns_mll.cpp	log::warn	CGNS (cgnslib): point array '
+src/cpp/src/formats/cgns_mll.cpp	log::warn	CGNS (cgnslib): the boundary conditions and families of '
 src/cpp/src/formats/code_aster.cpp	log::warn	Code_Aster .mail
 src/cpp/src/formats/code_aster.cpp	log::warn	Code_Aster .mail has no facet groups;
 src/cpp/src/formats/code_aster.cpp	log::warn	Code_Aster .mail holds no data arrays; point, cell and field data dropped
@@ -233,6 +234,7 @@ src/cpp/src/formats/vtk.cpp	log::warn	VTK 4.2 writer: a
 src/cpp/src/formats/vtkhdf.cpp	log::warn	meshio++: vtkhdf: dropping
 src/cpp/src/formats/vtkhdf.cpp	log::warn	meshio++: vtkhdf: file declares VTKHDF
 src/cpp/src/formats/vtkhdf.cpp	log::warn	meshio++: vtkhdf: skipping
+src/cpp/src/formats/vtkhdf.cpp	log::warn	meshio++: vtkhdf: skipping column '
 src/cpp/src/formats/vtp.cpp	log::warn	vtp: field_data '
 src/cpp/src/formats/vtu.cpp	log::warn	vtu: field_data '
 src/cpp/src/formats/vtu_read.cpp	log::warn	VTU: the

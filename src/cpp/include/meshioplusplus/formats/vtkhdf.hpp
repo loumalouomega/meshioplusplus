@@ -24,9 +24,9 @@
  *        in a single file.
  *
  * Reads and writes `Type` `UnstructuredGrid`, `PolyData`,
- * `PartitionedDataSetCollection` and `MultiBlockDataSet`. `ImageData`,
- * `OverlappingAMR`, `HyperTreeGrid`, `Table`, `RectilinearGrid` and
- * `StructuredGrid` are refused by name. Everything below the API is specified by
+ * `PartitionedDataSetCollection`, `MultiBlockDataSet`, `ImageData`,
+ * `RectilinearGrid`, `StructuredGrid` and (static) `OverlappingAMR`, and reads
+ * `Table`; `HyperTreeGrid` is refused by name. Everything below the API is specified by
  * `doc/formats/vtkhdf.md`; the layout facts it depends on were measured against
  * VTK 9.7's own `vtkHDFWriter`/`vtkHDFReader`, not taken from the prose spec.
  *
@@ -76,6 +76,16 @@ enum class VtkhdfType {
     /// own `vtkHDFWriter` writes one: only a mesh that is a lattice (one hexahedron
     /// block whose points tile an axis-aligned box, `lattice_from_mesh`) is accepted.
     ImageData,
+    /// A dense grid with one coordinate array per axis (since v24.0.0): one hexahedron
+    /// block whose points lie on strictly increasing axis-aligned planes. Declares 2.7.
+    RectilinearGrid,
+    /// A dense grid with its own points (since v24.0.0): one hexahedron block annotated
+    /// with `meshio:structured:0`, or uniform. Declares 2.7.
+    StructuredGrid,
+    /// Nested boxes of finer and finer cells (since v24.0.0): one hexahedron block per
+    /// level, the coarsest first, each made of boxes that keep their own nodes, as
+    /// `read_vtkhdf` returns one. Declares 2.2.
+    OverlappingAMR,
 };
 
 /** @brief A VTKHDF version to declare; `{0, 0}` (the default) means "automatic". */

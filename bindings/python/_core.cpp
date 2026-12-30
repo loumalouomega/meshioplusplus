@@ -12631,6 +12631,12 @@ finalizes.
                 type = meshioplusplus::VtkhdfType::MultiBlockDataSet;
             else if (dataset_type == "ImageData")
                 type = meshioplusplus::VtkhdfType::ImageData;
+            else if (dataset_type == "RectilinearGrid")
+                type = meshioplusplus::VtkhdfType::RectilinearGrid;
+            else if (dataset_type == "StructuredGrid")
+                type = meshioplusplus::VtkhdfType::StructuredGrid;
+            else if (dataset_type == "OverlappingAMR")
+                type = meshioplusplus::VtkhdfType::OverlappingAMR;
             else
                 throw meshioplusplus::WriteError("meshio++: vtkhdf: unknown dataset_type '" +
                                                  dataset_type + "'");

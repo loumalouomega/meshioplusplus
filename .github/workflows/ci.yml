@@ -967,6 +967,22 @@ jobs:
           LD_LIBRARY_PATH="$PWD/inst/lib" /tmp/ex_c
           pkg-config --cflags meshioplusplus-cxx | grep -q -- -std=c++20
           pkg-config --cflags meshioplusplus-cxx | grep -q -- -DMESHIOPLUSPLUS_MESH_BACKEND_
+          # ...and its libraries are enough to link against a static core too.
+          if [ "${{ matrix.shared }}" = "ON" ]; then static=""; else static="--static"; fi
+          cat > /tmp/ex.cpp <<'CPP'
+          #include "meshioplusplus/operations/primitives.hpp"
+          #include "meshioplusplus/registry.hpp"
+          #include "meshioplusplus/write_options.hpp"
+          int main() {
+              const auto ball = meshioplusplus::icosa_sphere(1.0, 2);
+              meshioplusplus::registry_write_ex("/tmp/ball.med", ball, "med", {});
+              const auto back = meshioplusplus::registry_read("/tmp/ball.med", "med", {});
+              return back.NumPoints() == ball.NumPoints() ? 0 : 1;
+          }
+          CPP
+          g++ /tmp/ex.cpp \
+            $(pkg-config --cflags --libs $static meshioplusplus-cxx) -o /tmp/ex_cxx
+          LD_LIBRARY_PATH="$PWD/inst/lib" /tmp/ex_cxx
       - name: Consume from a separate project
         run: |
           set -eux

@@ -111,6 +111,11 @@ which is why the cells use paths relative to `example/cpp/`
 (`../../src/single_include/...`, `mio_notebook.hpp`, `example.vtu`) rather than
 absolute ones.
 
+Without the kernel, `python tools/check_cpp_notebooks.py --prefix <prefix>` compiles
+the cells of each notebook as one program against an installed C++ API
+([`doc/cpp_api.md`](../../doc/cpp_api.md)) and runs it, which the `notebooks-cpp` CI
+job does. It finds a cell the API has moved away from; it writes no outputs.
+
 ## xeus-cpp / amalgamation quirks worth knowing before editing these notebooks
 
 - **Cells share one persistent global namespace**, like a Python kernel's --

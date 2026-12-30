@@ -507,7 +507,7 @@ def test_read_sequence_holds_exactly_one_mesh(steps):
     assert all(r() is None for r in refs)
 
 
-def test_fan_in_holds_no_more_than_one_mesh_across_many_steps(tmp_path):
+def test_fan_in_holds_no_more_than_one_mesh_across_many_steps(tmp_path, request):
     """A wider-scale version of ``test_read_sequence_holds_exactly_one_mesh``,
     but driven through the full ``write_sequence`` path over enough steps
     (200) that an accidental accumulation would be unmistakable.
@@ -531,6 +531,11 @@ def test_fan_in_holds_no_more_than_one_mesh_across_many_steps(tmp_path):
     for i in range(200):
         meshioplusplus.write(str(tmp_path / f"out_{i}.vtu"), _mesh())
 
+    # What the tests before this one left behind is not what is being collected: out of
+    # the collector's sight, each of the 200 collections below takes no time.
+    gc.collect()
+    gc.freeze()
+    request.addfinalizer(gc.unfreeze)
     refs = []
 
     def watched():

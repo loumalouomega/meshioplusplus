@@ -3679,6 +3679,10 @@ inline const std::unordered_map<std::string, int>& num_nodes_per_cell() {
         {"wedge18", 18},
         {"pyramid13", 13},
         {"pyramid14", 14},
+        {"quad6", 6},
+        {"wedge12", 12},
+        {"penta_prism", 10},
+        {"hexa_prism", 12},
         //
         {"line4", 4},
         {"triangle10", 10},
@@ -3769,6 +3773,12 @@ inline const std::unordered_map<std::string, int>& topological_dimension() {
         {"hexahedron27", 3},
         {"wedge18", 3},
         {"pyramid14", 3},
+        {"quad6", 2},
+        {"wedge12", 3},
+        {"penta_prism", 3},
+        {"hexa_prism", 3},
+        {"hexahedron24", 3},
+        {"hexahedron1331", 3},
         {"vertex", 0},
         {"quad8", 2},
         {"hexahedron20", 3},
@@ -10331,7 +10341,7 @@ struct DecimateOptions {
     std::int64_t mTargetFaces = -1;
 
     /// Collapse only while the cheapest candidate's quadric error is at most
-    /// this (squared mesh units). Negative means unset.
+    /// this (squared distance times area). Negative means unset.
     double mMaxError = -1.0;
 
     /// Where the surviving vertex goes. Overridden to the pinned endpoint's own
@@ -26372,9 +26382,9 @@ MESHIOPLUSPLUS_API Mesh read_vtk(const std::string& rPath);
  *        in a single file.
  *
  * Reads and writes `Type` `UnstructuredGrid`, `PolyData`,
- * `PartitionedDataSetCollection` and `MultiBlockDataSet`. `ImageData`,
- * `OverlappingAMR`, `HyperTreeGrid`, `Table`, `RectilinearGrid` and
- * `StructuredGrid` are refused by name. Everything below the API is specified by
+ * `PartitionedDataSetCollection`, `MultiBlockDataSet`, `ImageData`,
+ * `RectilinearGrid`, `StructuredGrid` and (static) `OverlappingAMR`, and reads
+ * `Table`; `HyperTreeGrid` is refused by name. Everything below the API is specified by
  * `doc/formats/vtkhdf.md`; the layout facts it depends on were measured against
  * VTK 9.7's own `vtkHDFWriter`/`vtkHDFReader`, not taken from the prose spec.
  *
@@ -26421,6 +26431,16 @@ enum class VtkhdfType {
     /// own `vtkHDFWriter` writes one: only a mesh that is a lattice (one hexahedron
     /// block whose points tile an axis-aligned box, `lattice_from_mesh`) is accepted.
     ImageData,
+    /// A dense grid with one coordinate array per axis (since v24.0.0): one hexahedron
+    /// block whose points lie on strictly increasing axis-aligned planes. Declares 2.7.
+    RectilinearGrid,
+    /// A dense grid with its own points (since v24.0.0): one hexahedron block annotated
+    /// with `meshio:structured:0`, or uniform. Declares 2.7.
+    StructuredGrid,
+    /// Nested boxes of finer and finer cells (since v24.0.0): one hexahedron block per
+    /// level, the coarsest first, each made of boxes that keep their own nodes, as
+    /// `read_vtkhdf` returns one. Declares 2.2.
+    OverlappingAMR,
 };
 
 /** @brief A VTKHDF version to declare; `{0, 0}` (the default) means "automatic". */
@@ -51935,9 +51955,10 @@ inline const std::unordered_map<int, std::string>& vtk_to_meshio_type() {
         {3, "line"},
         {5, "triangle"},
         {7, "polygon"},
-        {8, "pixel"},
+        {8, "quad"},  // VTK_PIXEL: see vtk_to_meshio_order
         {9, "quad"},
         {10, "tetra"},
+        {11, "hexahedron"},  // VTK_VOXEL: see vtk_to_meshio_order
         {12, "hexahedron"},
         {13, "wedge"},
         {14, "pyramid"},
@@ -51981,13 +52002,19 @@ inline const std::unordered_map<int, std::string>& vtk_to_meshio_type() {
  * @brief Inverse of `meshio_to_vtk_order`, applied when reading VTK
  * connectivity back into meshio order.
  *
- * No supported type differs (see `meshio_to_vtk_order`). Empty means no
- * permutation needed.
+ * Only the axis-aligned cells differ: `VTK_PIXEL` (8) and `VTK_VOXEL` (11),
+ * which VTK's image data becomes when it is cast to an unstructured grid, list
+ * their corners x fastest, and are read as a `"quad"` and a `"hexahedron"`.
+ * Empty means no permutation needed.
  * @param vtk_type The VTK cell type id being read.
  * @return `result[j]` = the VTK-order index to place at meshio-order
  *         position `j`; empty if the ordering is already identical.
  */
-inline std::vector<int> vtk_to_meshio_order(int /*vtk_type*/) {
+inline std::vector<int> vtk_to_meshio_order(int vtk_type) {
+    if (vtk_type == 8)
+        return {0, 1, 3, 2};
+    if (vtk_type == 11)
+        return {0, 1, 3, 2, 4, 5, 7, 6};
     return {};
 }
 
@@ -283596,6 +283623,10 @@ std::pair<int, int> vtkhdf_needed_version(VtkhdfType Type, bool HasPoly, bool Sh
         return {2, 9};  // the first with -(n + 1) ids for a shared face
     if (HasPoly)
         return {2, 5};
+    if (Type == VtkhdfType::RectilinearGrid || Type == VtkhdfType::StructuredGrid)
+        return {2, 7};
+    if (Type == VtkhdfType::OverlappingAMR)
+        return {2, 2};
     if (Type == VtkhdfType::PartitionedDataSetCollection || Type == VtkhdfType::MultiBlockDataSet)
         return {2, 1};
     if (Type == VtkhdfType::PolyData)
@@ -283615,6 +283646,12 @@ const char* vtkhdf_type_name(VtkhdfType Type) {
             return "MultiBlockDataSet";
         case VtkhdfType::ImageData:
             return "ImageData";
+        case VtkhdfType::RectilinearGrid:
+            return "RectilinearGrid";
+        case VtkhdfType::StructuredGrid:
+            return "StructuredGrid";
+        case VtkhdfType::OverlappingAMR:
+            return "OverlappingAMR";
     }
     return "UnstructuredGrid";
 }
@@ -283637,8 +283674,6 @@ std::string vtkhdf_friendly_type(I64 VtkType) {
             return "poly-line (VTK type 4)";
         case 6:
             return "triangle-strip (VTK type 6)";
-        case 11:
-            return "voxel (VTK type 11)";
         default:
             return "VTK type " + std::to_string(VtkType);
     }
@@ -283794,13 +283829,17 @@ public:
                                  std::size_t K) const {
         if (!mTransient)
             return std::nullopt;
-        const std::string path = rKind + "DataOffsets/" + rName;
-        if (!h5::exists(mGroup, rKind + "DataOffsets") || !h5::exists(mGroup, path))
-            return std::nullopt;
-        const auto shape = h5::dataset_shape(mGroup, path);
-        if (K >= shape[0])
-            return std::nullopt;
-        return vtkhdf_int_rows(mGroup, path, K, 1)[0];
+        // The specification spells the table one "RowDataOffets" in places.
+        for (const char* p_table : {"DataOffsets", "DataOffets"}) {
+            const std::string path = rKind + p_table + "/" + rName;
+            if (!h5::exists(mGroup, rKind + p_table) || !h5::exists(mGroup, path))
+                continue;
+            const auto shape = h5::dataset_shape(mGroup, path);
+            if (K >= shape[0])
+                return std::nullopt;
+            return vtkhdf_int_rows(mGroup, path, K, 1)[0];
+        }
+        return std::nullopt;
     }
 
     /// `(ncomp, ntuples)` of a field-data array at step `K`, if recorded.
@@ -284013,6 +284052,40 @@ void vtkhdf_read_field_data(hid_t G, const VtkhdfSteps& rSteps, std::size_t K,
             rLeaf.mFieldData.emplace(name, h5::read_dataset(G, path));
         }
     }
+}
+
+/// A `Table` (version 2.8): the columns of `RowData` as field data of a mesh with no
+/// points and no cells, `NumberOfRows` rows of the asked step each
+/// (`Steps/RowDataOffsets/<column>` names its first row; a column without one is
+/// static). A column that is not numeric is skipped with a warning. Twin of `_read_table`.
+Mesh vtkhdf_read_table(hid_t G, const ReadOptions& rOpts) {
+    const VtkhdfSteps steps(G);
+    const std::size_t k = rOpts.ResolveTimeStep(steps.Count());
+    const I64Vec rows = vtkhdf_ints(G, "NumberOfRows");
+    if (rows.empty())
+        throw ReadError("meshio++: vtkhdf: NumberOfRows is empty");
+    const std::size_t count = vtkhdf_to_size(rows[std::min(k, rows.size() - 1)], "NumberOfRows");
+    Mesh mesh;
+    mesh.AssignPoints(NDArray(DType::Float64, {0, 3}));
+    if (rOpts.WantsAnyData())
+        for (const auto& name : vtkhdf_dataset_names(G, "RowData")) {
+            if (!rOpts.WantsArray(name))
+                continue;
+            const Hid d(H5Dopen2(G, ("RowData/" + name).c_str(), H5P_DEFAULT), H5Dclose);
+            const Hid type(H5Dget_type(d), H5Tclose);
+            const H5T_class_t cls = H5Tget_class(type);
+            if (cls != H5T_INTEGER && cls != H5T_FLOAT) {
+                log::warn("meshio++: vtkhdf: skipping column '{}': it is not numeric", name);
+                continue;
+            }
+            mesh.AddFieldData(name, vtkhdf_read_span(G, "Row", name, steps, k, 0, count));
+        }
+    if (const auto t = steps.Time(k)) {
+        NDArray time(DType::Float64, {1});
+        time.As<double>()[0] = *t;
+        mesh.AddFieldData(kSequenceTimeKey, std::move(time));
+    }
+    return mesh;
 }
 
 /// Read step `K` of group `G`; `Only` < 0 keeps every piece of the step.
@@ -284367,12 +284440,36 @@ Mesh vtkhdf_assemble(VtkhdfLeaf& rLeaf, const ReadOptions& rOpts,
 // composites
 // ---------------------------------------------------------------------------
 struct VtkhdfBlock {
-    std::string mName;  ///< the link name (the block's name)
+    std::string mName;  ///< the name: the assembly path, or the block's own for a flat one
     std::string mPath;  ///< the assembly path, used when names collide
     Hid mGroup;
 };
 
-bool vtkhdf_walk_assembly(hid_t Node, const std::string& rPrefix, std::vector<VtkhdfBlock>& rOut,
+/// The optional `Name` attribute (version 2.10) of a block or an assembly group,
+/// which overrides its HDF5 name; empty when absent.
+std::string vtkhdf_name_attr(hid_t Loc) {
+    return h5::has_attr(Loc, "Name") ? h5::read_attr_string(Loc, "Name") : std::string();
+}
+
+/// `rName` as VTK turns it into a `vtkDataAssembly` node name (`MakeValidNodeName`):
+/// other characters than letters, digits, `_`, `-` and `.` go, and a first one that is
+/// no letter or `_` gets a `_` before it.
+std::string vtkhdf_node_name(const std::string& rName) {
+    const auto is_letter = [](char C) { return (C >= 'a' && C <= 'z') || (C >= 'A' && C <= 'Z'); };
+    std::string out;
+    for (const char c : rName)
+        if (is_letter(c) || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.')
+            out += c;
+    if (!out.empty() && !is_letter(out[0]) && out[0] != '_')
+        out.insert(out.begin(), '_');
+    return out;
+}
+
+/// The blocks under assembly node `Node`. `rPrefix` is its path of HDF5 names, `rShown`
+/// the one of `Name` attributes, `rGroupName` its own `Name`, `Depth` its depth.
+bool vtkhdf_walk_assembly(hid_t Node, bool Pdc, const std::string& rPrefix,
+                          const std::string& rShown, const std::string& rGroupName,
+                          std::size_t Depth, std::vector<VtkhdfBlock>& rOut,
                           std::vector<std::string>& rEmptyGroups) {
     bool found_any = false;
     for (const auto& name : h5::group_links_crt(Node)) {
@@ -284382,18 +284479,28 @@ bool vtkhdf_walk_assembly(hid_t Node, const std::string& rPrefix, std::vector<Vt
                                 "' points at '" + h5::soft_link_target(Node, name) +
                                 "', which does not exist");
             VtkhdfBlock b;
-            b.mName = name;
             b.mPath = rPrefix + name;
             b.mGroup = Hid(H5Gopen2(Node, name.c_str(), H5P_DEFAULT), H5Gclose);
+            const std::string own = b.mGroup.Valid() ? vtkhdf_name_attr(b.mGroup) : std::string();
+            // The group a PartitionedDataSetCollection puts around each block (`X/X`)
+            // carries the block's own name; any other nesting is kept as a path.
+            const bool wrapper = Pdc && Depth == 1 &&
+                                 (rPrefix == name + "/" || rPrefix == vtkhdf_node_name(name) + "/");
+            if (wrapper)
+                b.mName = !own.empty() ? own : !rGroupName.empty() ? rGroupName : name;
+            else
+                b.mName = rShown + (own.empty() ? name : own);
             rOut.push_back(std::move(b));
             found_any = true;
         } else {
             Hid child(H5Gopen2(Node, name.c_str(), H5P_DEFAULT), H5Gclose);
             if (child.Valid()) {
-                const std::string sub_path = rPrefix + name;
-                const bool sub = vtkhdf_walk_assembly(child, sub_path + "/", rOut, rEmptyGroups);
+                const std::string own = vtkhdf_name_attr(child);
+                const std::string shown = rShown + (own.empty() ? name : own);
+                const bool sub = vtkhdf_walk_assembly(child, Pdc, rPrefix + name + "/", shown + "/",
+                                                      own, Depth + 1, rOut, rEmptyGroups);
                 if (!sub)
-                    rEmptyGroups.push_back(sub_path);
+                    rEmptyGroups.push_back(shown);
                 found_any = found_any || sub;
             }
         }
@@ -284407,7 +284514,8 @@ std::vector<VtkhdfBlock> vtkhdf_composite_blocks(hid_t G, const std::string& rKi
     std::vector<std::string> empty_groups;
     if (h5::exists(G, "Assembly")) {
         Hid asm_ = h5::open_group(G, "Assembly");
-        vtkhdf_walk_assembly(asm_, "", blocks, empty_groups);
+        vtkhdf_walk_assembly(asm_, rKind == "PartitionedDataSetCollection", "", "", "", 0, blocks,
+                             empty_groups);
     } else {
         for (const auto& name : h5::group_links_crt(G)) {
             if (name == "Assembly" || name == "Steps" || name == "FieldData")
@@ -284415,7 +284523,9 @@ std::vector<VtkhdfBlock> vtkhdf_composite_blocks(hid_t G, const std::string& rKi
             Hid child(H5Gopen2(G, name.c_str(), H5P_DEFAULT), H5Gclose);
             if (child.Valid() && h5::has_attr(child, "Type")) {
                 VtkhdfBlock b;
-                b.mName = b.mPath = name;
+                const std::string own = vtkhdf_name_attr(child);
+                b.mPath = name;
+                b.mName = own.empty() ? name : own;
                 b.mGroup = std::move(child);
                 blocks.push_back(std::move(b));
             }
@@ -284424,17 +284534,10 @@ std::vector<VtkhdfBlock> vtkhdf_composite_blocks(hid_t G, const std::string& rKi
     if (pEmptyGroups)
         *pEmptyGroups = std::move(empty_groups);
 
-    // Keep full nested Assembly paths (skipping only the flat 1-level PDC
-    // wrapper `X/X` so flat PDC files keep plain region names).
     std::set<std::string> seen;
     bool collide = false;
-    for (auto& b : blocks) {
-        const bool is_flat_pdc_wrapper =
-            rKind == "PartitionedDataSetCollection" && b.mPath == b.mName + "/" + b.mName;
-        if (!is_flat_pdc_wrapper && b.mPath.find('/') != std::string::npos)
-            b.mName = b.mPath;
+    for (const auto& b : blocks)
         collide = !seen.insert(b.mName).second || collide;
-    }
     if (collide)
         for (auto& b : blocks)
             b.mName = b.mPath;
@@ -284934,7 +285037,8 @@ void vtkhdf_write_ug_geometry(hid_t Grp, const Mesh& rMesh, const VtkhdfCells& r
         vtkhdf_put_i64(Grp, "FaceConnectivity", faces.mConnectivity, Gzip);
         vtkhdf_put_i64(Grp, "FaceOffsets", detail::vtk_span_boundaries(faces.mSizes), Gzip);
         vtkhdf_put_i64(Grp, "PolyhedronToFaces", faces.mToFaces, Gzip);
-        vtkhdf_put_i64(Grp, "PolyhedronOffsets", detail::vtk_span_boundaries(cells.mFacesPerCell), Gzip);
+        vtkhdf_put_i64(Grp, "PolyhedronOffsets", detail::vtk_span_boundaries(cells.mFacesPerCell),
+                       Gzip);
     }
 }
 
@@ -285071,6 +285175,32 @@ NDArray vtkhdf_image_view(const NDArray& rArr, const std::array<std::int64_t, 3>
     return NDArray::MakeView(rArr.Dtype(), shape, const_cast<std::byte*>(rArr.Data()));
 }
 
+/// The arrays of a lattice of `rDims` cells, shaped `(nz, ny, nx[, c])`. Twin of
+/// `_write_lattice_data`.
+void vtkhdf_write_lattice_data(hid_t Grp, const Mesh& rMesh,
+                               const std::array<std::int64_t, 3>& rDims, int Gzip) {
+    const std::array<std::int64_t, 3> points{rDims[0] + 1, rDims[1] + 1, rDims[2] + 1};
+    Hid pd = h5::create_group(Grp, "PointData");
+    for (const auto& name : rMesh.PointDataNames()) {
+        vtkhdf_check_name(name, "point_data");
+        vtkhdf_put(pd, name, vtkhdf_image_view(rMesh.PointData(name), points), Gzip);
+    }
+    Hid cd = h5::create_group(Grp, "CellData");
+    for (const auto& name : rMesh.CellDataNames()) {
+        vtkhdf_check_name(name, "cell_data");
+        if (rMesh.CellDataNumBlocks(name) == 0)
+            continue;
+        vtkhdf_put(cd, name, vtkhdf_image_view(rMesh.CellData(name, 0), rDims), Gzip);
+    }
+    Hid fd = h5::create_group(Grp, "FieldData");
+    for (const auto& name : rMesh.FieldDataNames()) {
+        if (detail::is_structured_key(name))
+            continue;  // the reader derives it from the dimensions
+        vtkhdf_check_name(name, "field_data");
+        vtkhdf_put(fd, name, vtkhdf_flat_view(rMesh.FieldData(name)), Gzip);
+    }
+}
+
 /// An `ImageData` group, the layout of VTK's `vtkHDFWriter`: the lattice's attributes
 /// and its point and cell arrays shaped `(nz, ny, nx[, c])`. Twin of `_write_image`.
 void vtkhdf_write_image_group(hid_t Grp, const Mesh& rMesh, int Gzip, std::pair<int, int> Version) {
@@ -285086,24 +285216,223 @@ void vtkhdf_write_image_group(hid_t Grp, const Mesh& rMesh, int Gzip, std::pair<
     vtkhdf_put_attr_doubles(Grp, "Origin", {spec.mOrigin.begin(), spec.mOrigin.end()});
     vtkhdf_put_attr_doubles(Grp, "Spacing", {spec.mSpacing.begin(), spec.mSpacing.end()});
     vtkhdf_put_attr_doubles(Grp, "Direction", {1, 0, 0, 0, 1, 0, 0, 0, 1});
-    const std::array<std::int64_t, 3> points{spec.mDims[0] + 1, spec.mDims[1] + 1,
-                                             spec.mDims[2] + 1};
-    Hid pd = h5::create_group(Grp, "PointData");
-    for (const auto& name : rMesh.PointDataNames()) {
-        vtkhdf_check_name(name, "point_data");
-        vtkhdf_put(pd, name, vtkhdf_image_view(rMesh.PointData(name), points), Gzip);
+    vtkhdf_write_lattice_data(Grp, rMesh, spec.mDims, Gzip);
+}
+
+/// A `RectilinearGrid` or `StructuredGrid` group, the layout of VTK's `vtkHDFWriter`:
+/// `Dimensions` (point counts), `X/Y/ZCoordinates` or `Points` shaped `(nz, ny, nx, 3)`,
+/// and the arrays of an `ImageData`. Twin of `_write_structured`.
+void vtkhdf_write_structured_group(hid_t Grp, const Mesh& rMesh, VtkhdfType Type, int Gzip,
+                                   std::pair<int, int> Version) {
+    const std::string kind = vtkhdf_type_name(Type);
+    const bool rectilinear = Type == VtkhdfType::RectilinearGrid;
+    std::array<std::int64_t, 3> n{};
+    std::array<std::vector<double>, 3> axes;
+    if (!(rectilinear ? detail::rectilinear_from_mesh(rMesh, n, axes[0], axes[1], axes[2])
+                      : detail::curvilinear_from_mesh(rMesh, n)))
+        throw WriteError(
+            "meshio++: vtkhdf: " + kind + " needs a dense structured grid: one hexahedron block " +
+            (rectilinear ? "whose points lie on strictly increasing axis-aligned planes"
+                         : "annotated with field_data['meshio:structured:0'] or uniform") +
+            "; write this mesh as an UnstructuredGrid instead");
+    vtkhdf_write_type_and_version(Grp, kind.c_str(), Version);
+    h5::write_attr_int_array(Grp, "Dimensions", {n[0], n[1], n[2]});
+    if (rectilinear) {
+        static constexpr const char* names[] = {"XCoordinates", "YCoordinates", "ZCoordinates"};
+        for (std::size_t a = 0; a < 3; ++a) {
+            NDArray values(DType::Float64, {axes[a].size()});
+            std::copy(axes[a].begin(), axes[a].end(), values.As<double>());
+            vtkhdf_put(Grp, names[a], values, Gzip);
+        }
+    } else {
+        NDArray points =
+            vtkhdf_points3(rMesh.Points(), rMesh.NumPoints(), rMesh.PointDim(), nullptr);
+        points.Reshape({static_cast<std::size_t>(n[2]), static_cast<std::size_t>(n[1]),
+                        static_cast<std::size_t>(n[0]), 3});
+        vtkhdf_put(Grp, "Points", points, Gzip);
     }
-    Hid cd = h5::create_group(Grp, "CellData");
-    for (const auto& name : rMesh.CellDataNames()) {
-        vtkhdf_check_name(name, "cell_data");
-        if (rMesh.CellDataNumBlocks(name) == 0)
-            continue;
-        vtkhdf_put(cd, name, vtkhdf_image_view(rMesh.CellData(name, 0), spec.mDims), Gzip);
+    vtkhdf_write_lattice_data(Grp, rMesh, {n[0] - 1, n[1] - 1, n[2] - 1}, Gzip);
+}
+
+/// One box of an AMR level: its first point, its spacing and its cells per axis.
+struct VtkhdfAmrBox {
+    std::array<double, 3> mCorner, mSpacing;
+    std::array<std::int64_t, 3> mCells;
+};
+
+/// The boxes level `Level`'s hexahedra are made of, as the reader lays them out: each a
+/// lattice with nodes of its own, x fastest, box after box from node `rStart`, which
+/// moves past them. Twin of `_amr_level_boxes`.
+std::vector<VtkhdfAmrBox> vtkhdf_amr_level_boxes(const NDArray& rConn, const double* pPoints,
+                                                 std::size_t NumPoints, std::size_t Level,
+                                                 std::int64_t& rStart) {
+    const auto refuse = [&](const std::string& rWhy) {
+        throw WriteError("meshio++: vtkhdf: OverlappingAMR level " + std::to_string(Level) +
+                         " is no list of boxes: " + rWhy +
+                         "; write the mesh as an UnstructuredGrid instead");
+    };
+    const detail::Int64View conn(rConn);
+    const std::size_t num_cells = rConn.Size() / 8;
+    std::vector<VtkhdfAmrBox> boxes;
+    std::size_t at = 0;
+    while (at < num_cells) {
+        const std::int64_t ni = conn[(at * 8) + 3] - rStart, nij = conn[(at * 8) + 4] - rStart;
+        if (conn[at * 8] != rStart || ni < 2 || nij < 2 * ni || nij % ni != 0)
+            refuse("cell " + std::to_string(at) + " starts no box with nodes of its own");
+        const std::int64_t nj = nij / ni;
+        const auto layer = static_cast<std::size_t>((ni - 1) * (nj - 1));
+        std::int64_t nk = 1;
+        for (std::size_t c = at;
+             c < num_cells && num_cells - c >= layer && conn[c * 8] == rStart + ((nk - 1) * nij);
+             c += layer)
+            ++nk;
+        std::string type;
+        std::vector<std::int64_t> want;
+        std::size_t width = 0;
+        if (nk > 1)
+            detail::lattice_cells(ni, nj, nk, type, want, width);
+        bool same = nk > 1;
+        for (std::size_t i = 0; same && i < want.size(); ++i)
+            same = conn[(at * 8) + i] == want[i] + rStart;
+        if (!same)
+            refuse("the cells from " + std::to_string(at) + " on are not ordered as a lattice");
+        const auto num_nodes = static_cast<std::size_t>(nij * nk);
+        if (static_cast<std::size_t>(rStart) + num_nodes > NumPoints)
+            refuse("it names points the mesh does not have");
+        const double* nodes = pPoints + (static_cast<std::size_t>(rStart) * 3);
+        VtkhdfAmrBox box{};
+        box.mCells = {ni - 1, nj - 1, nk - 1};
+        bool uniform = true;
+        for (std::size_t a = 0; a < 3; ++a) {
+            box.mCorner[a] = nodes[a];
+            box.mSpacing[a] =
+                (nodes[((num_nodes - 1) * 3) + a] - nodes[a]) / static_cast<double>(box.mCells[a]);
+            uniform = uniform && box.mSpacing[a] > 0;
+        }
+        for (std::size_t n = 0; uniform && n < num_nodes; ++n) {
+            const auto id = static_cast<std::int64_t>(n);
+            const std::array<std::int64_t, 3> index{id % ni, (id / ni) % nj, id / nij};
+            for (std::size_t a = 0; a < 3; ++a)
+                uniform =
+                    uniform &&
+                    std::abs(nodes[(n * 3) + a] -
+                             (nodes[a] + (static_cast<double>(index[a]) * box.mSpacing[a]))) <=
+                        1e-6 * box.mSpacing[a];
+        }
+        if (!uniform)
+            refuse("a box is not an axis-aligned lattice of uniform spacing");
+        boxes.push_back(box);
+        at += want.size() / 8;
+        rStart += nij * nk;
     }
-    Hid fd = h5::create_group(Grp, "FieldData");
-    for (const auto& name : rMesh.FieldDataNames()) {
-        vtkhdf_check_name(name, "field_data");
-        vtkhdf_put(fd, name, vtkhdf_flat_view(rMesh.FieldData(name)), Gzip);
+    return boxes;
+}
+
+/// An `OverlappingAMR` group from the mesh `vtkhdf_read_amr` makes: one block of
+/// hexahedra per level, finer level after coarser one, each made of boxes that keep their
+/// own nodes. The blanking is not stored, a reader derives it from the boxes. Twin of
+/// `_write_amr`.
+void vtkhdf_write_amr_group(hid_t Grp, const Mesh& rMesh, int Gzip, std::pair<int, int> Version) {
+    const char* const level_key = "vtkhdf:amr:level";
+    const std::size_t num_levels = rMesh.NumCellBlocks();
+    bool hexahedra = num_levels > 0;
+    for (const auto cb : rMesh.CellRange())
+        hexahedra = hexahedra && cb.Type() == "hexahedron";
+    if (!hexahedra)
+        throw WriteError("meshio++: vtkhdf: OverlappingAMR needs one block of hexahedra per level");
+    NDArray points(DType::Float64, {rMesh.NumPoints(), 3});
+    {
+        const NDArray raw =
+            vtkhdf_points3(rMesh.Points(), rMesh.NumPoints(), rMesh.PointDim(), nullptr);
+        const detail::DoubleView view(raw);
+        for (std::size_t i = 0; i < points.Size(); ++i)
+            points.As<double>()[i] = view[i];
+    }
+    struct Level {
+        std::vector<VtkhdfAmrBox> mBoxes;
+        std::size_t mFirst, mCount;
+        NDArray mTable;
+    };
+    std::vector<Level> levels;
+    std::int64_t start = 0;
+    for (std::size_t lv = 0; lv < num_levels; ++lv) {
+        if (rMesh.HasCellData(level_key)) {
+            const NDArray& named = rMesh.CellData(level_key, lv);
+            for (std::size_t i = 0; i < named.Size(); ++i)
+                if (read_double(named, i) != static_cast<double>(lv))
+                    throw WriteError(std::string("meshio++: vtkhdf: '") + level_key +
+                                     "' of cell block " + std::to_string(lv) + " is not " +
+                                     std::to_string(lv) +
+                                     "; OverlappingAMR needs one block per level, the coarsest "
+                                     "first");
+        }
+        const auto first = static_cast<std::size_t>(start);
+        std::vector<VtkhdfAmrBox> boxes = vtkhdf_amr_level_boxes(
+            rMesh.Cells(lv).Conn(), points.As<double>(), rMesh.NumPoints(), lv, start);
+        if (boxes.empty())
+            throw WriteError("meshio++: vtkhdf: OverlappingAMR level " + std::to_string(lv) +
+                             " is empty");
+        levels.push_back(
+            {std::move(boxes), first, static_cast<std::size_t>(start) - first, NDArray()});
+    }
+    if (static_cast<std::size_t>(start) != rMesh.NumPoints())
+        throw WriteError("meshio++: vtkhdf: OverlappingAMR has points that belong to no box");
+    std::array<double, 3> origin = levels[0].mBoxes[0].mCorner;
+    for (const auto& r_box : levels[0].mBoxes)
+        for (std::size_t a = 0; a < 3; ++a)
+            origin[a] = std::min(origin[a], r_box.mCorner[a]);
+    for (std::size_t lv = 0; lv < num_levels; ++lv) {
+        const std::array<double, 3> spacing = levels[lv].mBoxes[0].mSpacing;
+        NDArray table(DType::Int32, {levels[lv].mBoxes.size(), 6});
+        for (std::size_t b = 0; b < levels[lv].mBoxes.size(); ++b)
+            for (std::size_t a = 0; a < 3; ++a) {
+                const VtkhdfAmrBox& r_box = levels[lv].mBoxes[b];
+                const double lo = (r_box.mCorner[a] - origin[a]) / spacing[a];
+                if (std::abs(r_box.mSpacing[a] - spacing[a]) > 1e-6 * spacing[a] ||
+                    std::abs(lo - std::rint(lo)) > 1e-3)
+                    throw WriteError("meshio++: vtkhdf: the boxes of OverlappingAMR level " +
+                                     std::to_string(lv) + " do not lie on one grid");
+                const auto cell = static_cast<std::int32_t>(std::rint(lo));
+                table.As<std::int32_t>()[(b * 6) + (2 * a)] = cell;
+                table.As<std::int32_t>()[(b * 6) + (2 * a) + 1] =
+                    cell + static_cast<std::int32_t>(r_box.mCells[a]) - 1;
+            }
+        for (std::size_t a = 0; lv > 0 && a < 3; ++a) {
+            const double ratio = levels[lv - 1].mBoxes[0].mSpacing[a] / spacing[a];
+            if (ratio < 1 - 1e-6 || std::abs(ratio - std::rint(ratio)) > 1e-3)
+                throw WriteError("meshio++: vtkhdf: OverlappingAMR level " + std::to_string(lv) +
+                                 " does not refine level " + std::to_string(lv - 1) +
+                                 " by a whole number");
+        }
+        levels[lv].mTable = std::move(table);
+    }
+
+    vtkhdf_write_type_and_version(Grp, "OverlappingAMR", Version);
+    vtkhdf_put_attr_doubles(Grp, "Origin", {origin.begin(), origin.end()});
+    for (std::size_t lv = 0; lv < num_levels; ++lv) {
+        const Level& r_level = levels[lv];
+        Hid lg = h5::create_group(Grp, "Level" + std::to_string(lv));
+        const auto& r_spacing = r_level.mBoxes[0].mSpacing;
+        vtkhdf_put_attr_doubles(lg, "Spacing", {r_spacing.begin(), r_spacing.end()});
+        vtkhdf_put(lg, "AMRBox", r_level.mTable, Gzip);
+        Hid pd = h5::create_group(lg, "PointData");
+        for (const auto& name : rMesh.PointDataNames()) {
+            vtkhdf_check_name(name, "point_data");
+            const NDArray& arr = rMesh.PointData(name);
+            std::vector<std::size_t> shape = arr.Shape();
+            const std::size_t row = arr.Nbytes() / std::max<std::size_t>(shape[0], 1);
+            shape[0] = r_level.mCount;
+            const NDArray part = NDArray::MakeView(
+                arr.Dtype(), shape, const_cast<std::byte*>(arr.Data()) + (r_level.mFirst * row));
+            vtkhdf_put(pd, name, vtkhdf_flat_view(part), Gzip);
+        }
+        Hid cd = h5::create_group(lg, "CellData");
+        for (const auto& name : rMesh.CellDataNames()) {
+            vtkhdf_check_name(name, "cell_data");
+            if (name != level_key && name != "vtkhdf:amr:blanked")
+                vtkhdf_put(cd, name, vtkhdf_flat_view(rMesh.CellData(name, lv)), Gzip);
+        }
+        const Hid fd = h5::create_group(lg, "FieldData");
     }
 }
 
@@ -285143,8 +285472,9 @@ std::pair<int, int> vtkhdf_resolve_version(VtkhdfVersion Requested, VtkhdfType T
                          std::to_string(kVtkhdfKnownMinor) + " this build knows");
     if (v < needed) {
         const std::string feature = HasPoly && ShareFaces ? std::string("a shared polyhedron face")
-                                    : HasPoly ? std::string("polyhedral cells")
-                                              : std::string("Type '") + vtkhdf_type_name(Type) + "'";
+                                    : HasPoly
+                                        ? std::string("polyhedral cells")
+                                        : std::string("Type '") + vtkhdf_type_name(Type) + "'";
         throw WriteError("meshio++: vtkhdf: " + feature + " needs VTKHDF " +
                          std::to_string(needed.first) + "." + std::to_string(needed.second) +
                          " or newer; version " + std::to_string(v.first) + "." +
@@ -285363,6 +285693,10 @@ void write_vtkhdf(const std::string& rPath, const Mesh& rMesh, int GzipLevel, Vt
         vtkhdf_write_polydata_group(root, rMesh, GzipLevel, ver);
     } else if (Type == VtkhdfType::ImageData) {
         vtkhdf_write_image_group(root, rMesh, GzipLevel, ver);
+    } else if (Type == VtkhdfType::RectilinearGrid || Type == VtkhdfType::StructuredGrid) {
+        vtkhdf_write_structured_group(root, rMesh, Type, GzipLevel, ver);
+    } else if (Type == VtkhdfType::OverlappingAMR) {
+        vtkhdf_write_amr_group(root, rMesh, GzipLevel, ver);
     } else {
         const std::vector<VtkhdfPiece> pieces = vtkhdf_carve(rMesh);
         vtkhdf_write_type_and_version(root, vtkhdf_type_name(Type), ver);
@@ -285485,9 +285819,21 @@ std::vector<double> vtkhdf_attr_doubles(hid_t Loc, const char* pName) {
 // without offsets is static. The twin of the Python `_read_image_data`.
 // The points and point counts of a `StructuredGrid` (`Points` shaped `(nk, nj, ni, 3)`) or
 // `RectilinearGrid` (`X/Y/ZCoordinates`) group, whose `Dimensions` attribute holds the
-// point counts, as VTK's `vtkHDFWriter` writes them. Twin of `_structured_points`.
-NDArray vtkhdf_structured_points(hid_t Root, const std::string& rKind,
-                                 std::array<std::int64_t, 3>& rN) {
+// point counts, as VTK's `vtkHDFWriter` writes them. In a transient file
+// `Steps/<X|Y|Z>CoordinatesOffsets` names step `K`'s first value and `Steps/PointOffsets`
+// its entry of the leading axis `Points` then has; without them the geometry is static.
+// Twin of `_structured_points`.
+NDArray vtkhdf_structured_points(hid_t Root, const std::string& rKind, const VtkhdfSteps& rSteps,
+                                 std::size_t K, std::array<std::int64_t, 3>& rN) {
+    const auto rows = [&](const std::string& rName, I64 Start, std::size_t Count) {
+        const std::size_t first = vtkhdf_to_size(Start, "step offset");
+        const std::size_t have = h5::dataset_shape(Root, rName)[0];
+        if (first > have || Count > have - first)
+            throw ReadError("meshio++: vtkhdf: " + rName + " holds " + std::to_string(have) +
+                            " rows; this step needs rows [" + std::to_string(first) + ", " +
+                            std::to_string(first + Count) + ")");
+        return h5::read_dataset_rows(Root, rName, first, Count);
+    };
     if (!h5::has_attr(Root, "Dimensions"))
         throw ReadError("meshio++: vtkhdf: " + rKind + " has no Dimensions attribute");
     const std::vector<std::int64_t> dims = h5::read_attr_int_array(Root, "Dimensions");
@@ -285500,7 +285846,9 @@ NDArray vtkhdf_structured_points(hid_t Root, const std::string& rKind,
     if (rKind == "StructuredGrid") {
         if (!h5::exists(Root, "Points"))
             throw ReadError("meshio++: vtkhdf: StructuredGrid has no Points dataset");
-        const NDArray raw = h5::read_dataset(Root, "Points");
+        const NDArray raw = h5::dataset_shape(Root, "Points").size() == 5
+                                ? rows("Points", rSteps.Scalar("PointOffsets", K).value_or(0), 1)
+                                : h5::read_dataset(Root, "Points");
         if (raw.Size() != num_points * 3)
             throw ReadError("meshio++: vtkhdf: Points holds " + std::to_string(raw.Size() / 3) +
                             " points, not the " + std::to_string(num_points) + " of Dimensions");
@@ -285515,7 +285863,10 @@ NDArray vtkhdf_structured_points(hid_t Root, const std::string& rKind,
         if (!h5::exists(Root, axis_names[a]))
             throw ReadError(std::string("meshio++: vtkhdf: RectilinearGrid has no ") +
                             axis_names[a] + " dataset");
-        const NDArray raw = h5::read_dataset(Root, axis_names[a]);
+        const auto start = rSteps.Scalar(std::string(axis_names[a]) + "Offsets", K);
+        const NDArray raw = start && h5::dataset_shape(Root, axis_names[a]).size() == 1
+                                ? rows(axis_names[a], *start, static_cast<std::size_t>(rN[a]))
+                                : h5::read_dataset(Root, axis_names[a]);
         if (raw.Size() != static_cast<std::size_t>(rN[a]))
             throw ReadError(std::string("meshio++: vtkhdf: ") + axis_names[a] + " holds " +
                             std::to_string(raw.Size()) + " values, not " + std::to_string(rN[a]));
@@ -285733,27 +286084,14 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
 
 Mesh vtkhdf_read_image_data(hid_t Root, const ReadOptions& rOpts,
                             const std::string& rKind = "ImageData") {
-    std::int64_t num_steps = 1;
-    const bool transient = h5::exists(Root, "Steps");
-    if (transient) {
-        h5::Hid steps = h5::open_group(Root, "Steps");
-        if (!h5::has_attr(steps, "NSteps"))
-            throw ReadError("meshio++: vtkhdf: '/VTKHDF/Steps' has no NSteps");
-        num_steps = h5::read_attr_int(steps, "NSteps");
-        if (num_steps < 1)
-            throw ReadError("meshio++: vtkhdf: NSteps is zero; the file has no data");
-    }
-    const std::int64_t step = rOpts.mTimeStep < 0 ? rOpts.mTimeStep + num_steps : rOpts.mTimeStep;
-    if (step < 0 || step >= num_steps)
-        throw ReadError("meshio++: vtkhdf: time_step " + std::to_string(rOpts.mTimeStep) +
-                        " is out of range; the file has " + std::to_string(num_steps) + " step(s)");
+    const VtkhdfSteps steps(Root);
+    const bool transient = steps.Transient();
+    const std::size_t step = rOpts.ResolveTimeStep(steps.Count());
     std::int64_t ni = 0, nj = 0, nk = 0;
     NDArray pts;
     if (rKind != "ImageData") {
-        if (transient)
-            throw ReadError("meshio++: vtkhdf: a transient " + rKind + " file is not read yet");
         std::array<std::int64_t, 3> n{};
-        pts = vtkhdf_structured_points(Root, rKind, n);
+        pts = vtkhdf_structured_points(Root, rKind, steps, step, n);
         ni = n[0];
         nj = n[1];
         nk = n[2];
@@ -285821,14 +286159,14 @@ Mesh vtkhdf_read_image_data(hid_t Root, const ReadOptions& rOpts,
                 h5::Hid table = h5::open_group(Root, "Steps/" + offsets);
                 const NDArray starts = h5::read_dataset(table, name);
                 const std::size_t images = data.Shape().empty() ? 0 : data.Shape()[0];
-                if (static_cast<std::size_t>(step) >= starts.Size() || images == 0)
+                if (step >= starts.Size() || images == 0)
                     throw ReadError(std::string("meshio++: vtkhdf: Steps/")
                                         .append(offsets)
                                         .append("/")
                                         .append(name)
                                         .append(" has no entry for step ")
                                         .append(std::to_string(step)));
-                const std::int64_t first = detail::read_int(starts, static_cast<std::size_t>(step));
+                const std::int64_t first = detail::read_int(starts, step);
                 if (first < 0 || static_cast<std::size_t>(first) >= images)
                     throw ReadError(std::string("meshio++: vtkhdf: Steps/")
                                         .append(offsets)
@@ -285856,6 +286194,15 @@ Mesh vtkhdf_read_image_data(hid_t Root, const ReadOptions& rOpts,
     add("PointData", num_points, true);
     if (num_cells > 0)
         add("CellData", num_cells, false);
+    VtkhdfLeaf fields;
+    vtkhdf_read_field_data(Root, steps, step, rOpts, fields);
+    for (auto& kv : fields.mFieldData)
+        mesh.AddFieldData(kv.first, std::move(kv.second));
+    if (const auto t = steps.Time(step)) {
+        NDArray time(DType::Float64, {1});
+        time.As<double>()[0] = *t;
+        mesh.AddFieldData(kSequenceTimeKey, std::move(time));
+    }
     return mesh;
 }
 
@@ -285871,6 +286218,8 @@ Mesh read_vtkhdf(const std::string& rPath, const ReadOptions& rOpts) {
         return vtkhdf_read_composite(root, kind, rOpts);
     if (kind == "ImageData" || kind == "StructuredGrid" || kind == "RectilinearGrid")
         return vtkhdf_read_image_data(root, rOpts, kind);
+    if (kind == "Table")
+        return vtkhdf_read_table(root, rOpts);
     if (kind == "OverlappingAMR")
         return vtkhdf_read_amr(root, rOpts);
     if (!vtkhdf_is_leaf(kind))
@@ -285903,7 +286252,8 @@ MeshMetadata read_vtkhdf_metadata(const std::string& rPath, const ReadOptions& r
     std::string kind;
     Hid f = vtkhdf_open(rPath, root, kind);
     std::vector<double> times;
-    if (vtkhdf_is_leaf(kind) || kind == "ImageData")
+    if (vtkhdf_is_leaf(kind) || kind == "ImageData" || kind == "RectilinearGrid" ||
+        kind == "StructuredGrid" || kind == "Table")
         times = VtkhdfSteps(root).Values();
     else if (vtkhdf_is_composite(kind))
         (void)vtkhdf_composite_steps(vtkhdf_composite_blocks(root, kind, nullptr), &times);
@@ -316306,8 +316656,8 @@ DecimateResult decim_bounded(const Mesh& rMesh, const DecimateOptions& rOptions)
     std::int64_t hi = std::min(hi0, decim_num_faces(best.mMesh));
     std::int64_t lo = 0;
     {
-        // The quadric bound: a collapse whose error is at most limit^2 keeps
-        // its vertex within limit of every plane it absorbed.
+        // The quadric bound, a first guess: the error is a squared distance times the
+        // faces' areas, so how tight limit^2 is depends on the mesh's unit.
         DecimateOptions t = o;
         t.mMaxDeviation = -1.0;
         t.mMaxFaces = -1;

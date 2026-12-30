@@ -1434,7 +1434,7 @@ grid = meshioplusplus.to_pyvista(mesh)      # a pyvista.UnstructuredGrid
 tm = meshioplusplus.to_trimesh(mesh)        # a trimesh.Trimesh (triangles only)
 ```
 
-Both directions exist (`from_pyvista`, `from_trimesh`). Mixed-type meshes are the normal case, and named regions ride along as `region:<name>` mask arrays plus a metadata sidecar, so even a gmsh physical group's integer tag survives a PyVista round-trip. `zero_copy_only=True` turns any step that would copy into a named error instead of a silent one.
+Both directions exist (`from_pyvista`, `from_trimesh`). [Which cell types survive the PyVista round trip](https://loumalouomega.github.io/meshioplusplus/interop#cell-types) is a generated, tested table. Mixed-type meshes are the normal case, and named regions ride along as `region:<name>` mask arrays plus a metadata sidecar, so even a gmsh physical group's integer tag survives a PyVista round-trip. `zero_copy_only=True` turns any step that would copy into a named error instead of a silent one.
 
 Data arrays also export to Apache Arrow and Parquet for the analytics stack, or straight to a pandas / polars frame with no Parquet detour:
 

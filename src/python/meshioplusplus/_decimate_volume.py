@@ -75,7 +75,7 @@ def decimate_volume(
         one or more tets (every tet sharing the collapsed edge), so the
         result lands within one collapse of the target.
     :param max_error: collapse only while the cheapest boundary-touching
-        candidate's quadric error is at most this (squared mesh units).
+        candidate's quadric error is at most this (squared distance times area).
     :param placement: where the surviving vertex goes -- ``"optimal"`` (the
         quadric minimizer, midpoint when ill-conditioned or purely
         interior), ``"midpoint"``, or ``"endpoint"`` (the endpoint with the

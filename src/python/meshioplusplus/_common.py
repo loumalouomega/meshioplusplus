@@ -30,6 +30,11 @@ num_nodes_per_cell = {
     "wedge18": 18,
     "pyramid13": 13,
     "pyramid14": 14,
+    # VTK's own: a quad and a wedge quadratic along one direction, and prisms.
+    "quad6": 6,
+    "wedge12": 12,
+    "penta_prism": 10,
+    "hexa_prism": 12,
     #
     "line4": 4,
     "triangle10": 10,
