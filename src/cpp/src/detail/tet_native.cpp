@@ -78,11 +78,13 @@ constexpr double kTetNativePoorDeg = 30.0;
 constexpr int kTetNativeClearRings = 2;
 constexpr double kTetNativeClearDeg = 2.0;
 // It ends after so many turns, after so many in a row that left no fewer, or with so
-// many tetrahedra: where turns bring nothing the mesh only grows. In a mesh under
-// `kTetNativeClearCells` they take longer than all the rest, so two in a row do.
+// many tetrahedra: where turns bring nothing the mesh only grows.
 constexpr int kTetNativeClearTurns = 24;
-constexpr int kTetNativeClearDry = 4;
-constexpr int kTetNativeClearDrySmall = 2;
+// With few left a turn costs little and often one of the later ones clears another.
+constexpr std::ptrdiff_t kTetNativeClearFew = 8;
+constexpr int kTetNativeClearTurnsFew = 48;
+constexpr int kTetNativeClearDryFew = 10;
+constexpr int kTetNativeClearDry = 2;
 constexpr std::size_t kTetNativeClearGrowth = 4;
 constexpr std::size_t kTetNativeClearCells = 20000;
 // The chains alone are tried too unless one in so many is left at most.
@@ -363,12 +365,14 @@ void tet_native_clear(TetPlc::Result& rCells, std::size_t NumKept, std::int64_t 
     std::size_t most = kTetNativeClearGrowth * now.mTets.size() + kTetNativeClearCells;
     if (MaxCells > 0)
         most = std::min(most, static_cast<std::size_t>(MaxCells));
-    const int dry_most =
-        now.mTets.size() < kTetNativeClearCells ? kTetNativeClearDrySmall : kTetNativeClearDry;
     rCells = now;
-    for (int turn = 0, dry = 0;
-         turn < kTetNativeClearTurns && dry < dry_most && fewest > 0 && now.mTets.size() <= most;
-         ++turn) {
+    const auto go_on = [&](int Turn, int Dry) {
+        const bool few = fewest <= kTetNativeClearFew;
+        return Turn < (few ? kTetNativeClearTurnsFew : kTetNativeClearTurns) &&
+               Dry < (few ? kTetNativeClearDryFew : kTetNativeClearDry) && fewest > 0 &&
+               now.mTets.size() <= most;
+    };
+    for (int turn = 0, dry = 0; go_on(turn, dry); ++turn) {
         progress_checkpoint(0.9, "tetrahedralize:optimize");
         tet_native_loosen(now, flat);
         tet_unflatten(now, NumKept, dry == 0 ? 0.0 : 1.0);

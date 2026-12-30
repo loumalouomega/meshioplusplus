@@ -35,6 +35,9 @@
 
 // External includes
 #include <gtest/gtest.h>
+#if defined(MESHIOPLUSPLUS_PARALLEL_OPENMP)
+#include <omp.h>
+#endif
 
 // Project includes
 #include "../../src/cpp/src/detail/dt3d.hpp"
@@ -374,6 +377,42 @@ TEST(TetUnflatten, RowsOfNeedlesKeepNoFlatCell) {
     EXPECT_GT(few.mNumFlatTetrahedra, 0);
     EXPECT_TRUE(few.mBoundaryPreserved);
 }
+
+#if defined(MESHIOPLUSPLUS_PARALLEL_OPENMP)
+// Several threads look at the flat cells ahead and try chains side by side, but what
+// they find counts in the order of one thread: the same points and cells to the bit.
+TEST(TetUnflatten, TheNumberOfThreadsChangesNothing) {
+    const int threads = omp_get_max_threads();
+    const auto expect_same = [](const auto& rRun) {
+        omp_set_num_threads(1);
+        const d::TetPlc::Result one = rRun();
+        for (const int n : {2, 4}) {
+            omp_set_num_threads(n);
+            const d::TetPlc::Result many = rRun();
+            EXPECT_EQ(many.mPoints, one.mPoints) << n;
+            EXPECT_EQ(many.mTets, one.mTets) << n;
+        }
+    };
+    const d::TetPlc::Result prism = tuf_result(tuf_prism(96, 0.03, 48));
+    expect_same([&]() {
+        d::TetPlc::Result m = prism;
+        d::tet_unflatten(m, 192);
+        return m;
+    });
+    // Points that settle make cells bad that were not when the threads looked.
+    d::TetPlc::Result shaken = tuf_cube(300, 20, 1e-2);
+    std::mt19937 rng(3);
+    for (std::size_t i = 14; i < 314; ++i)
+        for (double& r_x : shaken.mPoints[i])
+            r_x += 0.06 * (static_cast<double>(rng() % 1000) / 500.0 - 1.0);
+    expect_same([&]() {
+        d::TetPlc::Result m = shaken;
+        EXPECT_EQ(d::tet_untangle(m, 14), 0u);
+        return m;
+    });
+    omp_set_num_threads(threads);
+}
+#endif
 
 // What does not gain is taken back: here nothing more does, and after some
 // thousand cavities filled and taken back the mesh is the same to the last bit.

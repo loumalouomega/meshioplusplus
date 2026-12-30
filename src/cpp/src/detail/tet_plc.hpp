@@ -219,6 +219,7 @@ private:
         std::int32_t mSign = 0;
     };
     mutable std::vector<Known> mKnown;
+    bool mShared = false;  // several threads ask: none may write there
     std::vector<std::int64_t> mInputOf;
     std::vector<std::int64_t> mRank;  // of an input point; -1 for another
     std::vector<Vertex> mVertexOf;
@@ -351,6 +352,7 @@ private:
     static constexpr std::int32_t kSpareSplits = 4;
     static constexpr std::size_t kMaxSplits = 12;
     static constexpr unsigned kKnownBits = 16;
+    static constexpr std::size_t kBlock = 8192;  // of cells that threads look at ahead
     static constexpr std::size_t kMaxChain = 400;
     std::vector<std::int32_t> mSplits;  // the splits of each segment since one led somewhere
     std::set<std::int32_t> mLostEdges;  // segments that splitting does not recover
@@ -386,6 +388,9 @@ private:
     static constexpr int kMaxDepth = 2;
     bool FlipTo(Vertex A, Vertex B, int Depth);
     bool RemoveEdge(Cell C, Vertex P, Vertex Q, Vertex A, Vertex B, int Depth);
+    enum class Refilled { Yes, NotYet, Never };  // not yet: once other edges are gone
+    Refilled Refill(Cell First, Vertex P, Vertex Q, Vertex A, Vertex B, std::vector<Cell>& rRing,
+                    std::vector<Vertex>& rLoop, std::vector<Tet>& rMade) const;
     bool FlipBetween(Vertex A, Vertex B, int Depth, bool Points);
     bool SwapDiagonal(Cell C, Vertex P, Vertex Q, Vertex A);
     void Forget(std::size_t Keep);
@@ -434,6 +439,10 @@ private:
     bool AllOver(const std::vector<Tet>& rCells, double Deg) const;
     double Worst(const std::vector<Cell>& rCells) const;
     bool FlipAway(Cell C, double Below);
+    /// What that replaces, and by what; false when it has no way.
+    bool WayAway(Cell C, double Below, std::vector<Cell>& rOld, std::vector<Tet>& rMade) const;
+    /// That for each cell with a corner touched after @p Since.
+    void FlipAllAway(double Below, std::int64_t Since);
     bool Collapse(Vertex P, double Below);
     double PlaceInside(Vertex P, const Vec3& rFrom, const std::vector<Tri>& rFaces,
                        const Vec3& rInward);
