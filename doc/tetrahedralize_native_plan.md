@@ -22,7 +22,7 @@ Whether the surface forces a flat tetrahedron is proved, not guessed. Either its
 
 Ties are broken by the points' coordinates and no random number is used, so the result does not depend on the backend, the number of threads or the order of allocation.
 
-Three parts of the work go to several threads, without a change to that. The flips of step 7 mostly find no way to improve a tetrahedron, which the threads find out ahead. In step 9 they look at many flat tetrahedra at once, and what one saw is used when its turn comes, unless something changed in what it looked at. Chains are tried side by side, each thread on a copy of the patch: most gain nothing and are taken back, which leaves the copy as it was, and they count in their order up to the first that gains.
+Three parts of the work go to several threads, without a change to that. The flips of step 7 mostly find no way to improve a tetrahedron, which the threads find out ahead. In step 9 they look at many flat tetrahedra at once, and what one saw is used when its turn comes, unless something changed in what it looked at. Chains are tried side by side, each thread on a copy of the patch: most gain nothing and are taken back, which leaves the copy as it was, and they count in their order up to the first that gains; those after it are given up.
 
 ## The contract
 
@@ -37,13 +37,13 @@ Lines of code, without blank lines and comments:
 
 | File | Lines | What |
 | --- | ---: | --- |
-| `detail/tet_plc.cpp`, `.hpp` | 3,637 | recovery of edges and triangles, regions, moving points inside |
-| `detail/tet_native.cpp`, `.hpp` | 789 | the check, the lattice, the attempts, the calls to `optimize_volume`, the proof that a flat tetrahedron is forced |
-| `detail/tet_unflatten.cpp`, `.hpp` | 1,194 | clearing flat tetrahedra, and those that rounding turned over; splitting the surface |
+| `detail/tet_plc.cpp`, `.hpp` | 3,692 | recovery of edges and triangles, regions, moving points inside |
+| `detail/tet_native.cpp`, `.hpp` | 790 | the check, the lattice, the attempts, the calls to `optimize_volume`, the proof that a flat tetrahedron is forced |
+| `detail/tet_unflatten.cpp`, `.hpp` | 1,205 | clearing flat tetrahedra, and those that rounding turned over; splitting the surface |
 | `detail/tet_peel.cpp`, `.hpp` | 417 | the caps: dents over large triangles, ladders over needles |
 | `detail/dt3d.cpp`, `.hpp` | 527 | the Delaunay kernel, shared with `delaunay_3d` |
 
-The mesher alone is 6,037 lines and 6,564 with the Delaunay kernel. The aim was 4,000 at most; at the gate it was 3,593 and 4,119, and clearing the flat tetrahedra took most of the rest. The exact predicates, `find_intersections` and `optimize_volume` were there before.
+The mesher alone is 6,104 lines and 6,631 with the Delaunay kernel. The aim was 4,000 at most; at the gate it was 3,593 and 4,119, and clearing the flat tetrahedra took most of the rest. The exact predicates, `find_intersections` and `optimize_volume` were there before.
 
 ## The gate
 
@@ -106,11 +106,11 @@ The table above is as measured then. Clearing the flat tetrahedra (step 9), the 
 
 - **Unchanged meshes.** Every mesh that had no flat tetrahedron is the same, bit for bit, and all 204 have the volume they had.
 - **The three new ones** are 186559, 1504272 and 135077, fans of several hundred needles. Points stay on their skin (6, 198 and 184), so `boundary_subdivided` is true, and 0, 7 and 39 flat tetrahedra are left in them. The first two take about two minutes on one thread.
-- **135077** is the hardest: 439 needles about 70 long stand side by side around a hole, and their edges cut one another as fast as points recover them. Halving the pieces most in the way recovered every edge with 122,499 points, in 8 minutes, and the mesh took 17. With points at common levels (step 3) it takes 45,000 points, and the mesh 8 minutes on four threads. Sharing the flips after the recovery, the look at each flat tetrahedron and the chains between the threads, and giving up sooner on a walk through the mesh that circles, made that 4 minutes (225 to 240 seconds over several runs, on a virtual machine whose speed varies by some 15%), against 55 seconds for TetGen, which leaves 14,844 flat tetrahedra among 349,431; here it is 39 among 382,599. The recovery takes about 60 seconds of it, moving points off the surface 30, the tetrahedra that rounding made flat or turned over 40, and the flat ones left after the optimisation 85. It is within the 300 seconds of the weekly run, and off its list of known failures.
+- **135077** is the hardest: 439 needles about 70 long stand side by side around a hole, and their edges cut one another as fast as points recover them. Halving the pieces most in the way recovered every edge with 122,499 points, in 8 minutes, and the mesh took 17. With points at common levels (step 3) it takes 45,000 points, and the mesh 8 minutes on four threads. Sharing the flips after the recovery, the look at each flat tetrahedron and the chains between the threads, giving up sooner on a walk through the mesh that circles, and telling the tetrahedra apart that a missing edge cannot touch before the exact tests, made that 3.5 minutes (212 seconds, on a virtual machine whose speed varies by some 15% between runs), against 55 seconds for TetGen, which leaves 14,844 flat tetrahedra among 349,431; here it is 39 among 382,599. The recovery takes about 55 seconds of it, moving points off the surface 30, the tetrahedra that rounding made flat or turned over 45, and the flat ones left after the optimisation 75. It is within the 300 seconds of the weekly run, and off its list of known failures.
 - **What is refused still.** 518035 needs more than the 5,000,000 tetrahedra the run allows; with a higher `max_cells` it is meshed in two minutes on four threads: 6,258,753 tetrahedra, none flat.
 - **What is flat still.** Of the 299 models without 135077, 16 have 53 flat tetrahedra left. 9 are proved forced, on five models; the other 44 are one to six to a model, on 15, and none of these is proved forced, so none is counted so. The caps and the longer turns took 140 away: 72191 went from 65 to 6, 131091 from 29 to 2, 145331 from 29 to 0, 116292 from 13 to 4, and six of the others have none left (43390, 501154, 188499, 44948, 65281, 814667). Every volume is the same to rounding, and no model has more than before.
 - **With `split_surface`** those 16 models go from 53 to 42, the forced ones counted, for 45 points on their surfaces, and 4 of them have none left. It finds nothing in 72191, 116292 and 131091, which hold 14 of them.
-- **Time.** On the 159 models that TetGen meshes too, four threads, the median was 0.54 s against 0.31 s for TetGen before the caps, 1.8 times as long by the best of five runs of each model and 1.7 times by the median of the five; at the gate it was 2.5 and 2.3 times. The caps and the threads leave the models that had nothing flat left before where they were: on one thread their median time is 1.01 times what it was, and all of them together take 0.94 times. The 299 models without 135077 take 2,128 s on one thread each, 1.04 times what they took before the caps; 116292, where four ways of peeling are tried, goes from 20 s to two minutes.
+- **Time.** On the 159 models that TetGen meshes too, four threads, the median was 0.54 s against 0.31 s for TetGen before the caps, 1.8 times as long by the best of five runs of each model and 1.7 times by the median of the five; at the gate it was 2.5 and 2.3 times. The caps and the threads leave the models that had nothing flat left before where they were: on one thread their median time is 0.99 times what it was, and all of them together take 0.90 times. The 299 models without 135077 take 2,028 s on one thread each, 0.99 times what they took before the caps; 116292, where four ways of peeling are tried, goes from 20 s to 110 s.
 
 ## What it does not do
 
