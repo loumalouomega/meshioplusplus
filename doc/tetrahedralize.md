@@ -84,7 +84,7 @@ On Netgen's raw output the energy objective halves the slivers; after Netgen's t
 
 ## Backend comparison
 
-[`104_meshing_strategies.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/104_meshing_strategies.ipynb) sets the backends beside `remesh_volume` and `octree_mesh` on four shapes, and says which to take when.
+[`104_meshing_strategies.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/104_meshing_strategies.ipynb) sets the backends beside `remesh_volume` and `octree_mesh` on six shapes, and says which to take when.
 
 ![Ten meshing strategies on a ball, a bracket, two nested regions and the bunny, each mesh cut open](/images/generators_strategies.png)
 
@@ -96,77 +96,130 @@ On Netgen's raw output the energy objective halves the slivers; after Netgen's t
 
 ![Seconds by strategy and shape](/images/generators_strategies_seconds.png)
 
-[`72_tetrahedralize_backends.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/72_tetrahedralize_backends.ipynb) meshes four skins with every backend, the native octree backend plain and with `post_adapt=True` ([`adapt_volume`](./adapt_volume.md) on its tetrahedra with every `adapt_*` keyword at its default, v20.1.0; the same `octree_mesh` call as the plain backend, so the two differ only by the remeshing pass), the octree backend again at a count matched to the others (`octree (matched)`, below), Netgen, TetGen, Gmsh and fTetWild, and measures each result with [`compute_quality`](./mesh_quality.md) and the report (November 2026, Ubuntu 24.04 with its packaged Netgen, TetGen 1.5.0 and Gmsh, and fTetWild built from [its fork](https://github.com/loumalouomega/fTetWild) with TBB; `h` is `max_size`, times are the best of three). The skins are the unit sphere (1,280 triangles, `h` 0.2), the unit cube (300, 0.2), a cylinder of radius 0.5 and height 1 (800, 0.2) and the Stanford bunny scan of `example/data`, remeshed to 2,996 triangles by `remesh` and oriented by `repair` (bounding box about 108 units, `h` 5.96; since `remesh`'s automatic subdivision splits needles, this skin has no triangle of aspect over 4, where it had 53 over 10 from the scan's capped holes), a complex skin with thin ears and concave folds. At equal `h` the plain octree's count is set by the skin's own edge length and comes out two to four times the others', so `octree (matched)` is the same `octree_mesh` call with its skin size and largest leaf both scaled by one factor, found by a few secant steps on the count, until the count is within 15% of the median of Netgen, TetGen and Gmsh on that skin: a factor of 1.44 gives 5,112 tetrahedra on the sphere against a target of 5,193, 1.24 gives 960 on the cube (941), 1.47 gives 1,880 on the cylinder (1,677) and 1.51 gives 9,692 on the bunny (9,302). fTetWild runs at its defaults with `max_size = h` as its ideal edge. "SJ" is the scaled Jacobian, "AR" the aspect ratio, "slivers" the tetrahedra whose smallest dihedral angle is under 15 degrees, and the distance is the report's `hausdorff_to_surface` (`hausdorff_to_skin` for the adapted and matched octree); "kept" says whether the skin's triangles are the result's boundary. No backend produced an inverted tetrahedron.
+Two more shapes there have detail finer than the cells asked for: a heat sink with fins a fifth of a cell thick, and a knot whose strands pass each other a twentieth of a cell apart. The backends that keep the skin mesh both as they are. Everything that starts from a grid, `octree` included, loses the fins with 37 to 48 percent of the volume, and joins the strands of the knot: three or four holes go through the solid instead of one. No error says so and most cells are well shaped, so check the volume or `hausdorff_to_surface`.
+
+![Ten meshing strategies on a heat sink and a knot, each mesh cut open: those that start from a grid lose the fins](/images/generators_hard_shapes.png)
+
+![Distance to the skin by strategy, for the heat sink and the knot](/images/generators_hard_distance.png)
+
+[`72_tetrahedralize_backends.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/72_tetrahedralize_backends.ipynb) meshes four skins, and [three harder ones](#harder-skins), with every backend, the octree backend plain and with `post_adapt=True` ([`adapt_volume`](./adapt_volume.md) on its tetrahedra with every `adapt_*` keyword at its default, v20.1.0; the same `octree_mesh` call as the plain backend, so the two differ only by the remeshing pass), the octree backend again at a count matched to the others (`octree (matched)`, below), native, Netgen, TetGen, Gmsh and fTetWild, and measures each result with [`compute_quality`](./mesh_quality.md) and the report (December 2026, a virtual machine with four cores, Ubuntu 24.04 with its packaged Netgen, TetGen 1.5.0 and Gmsh, and fTetWild built from [its fork](https://github.com/loumalouomega/fTetWild) with TBB; `h` is `max_size`, times are the best of three). The skins are the unit sphere (1,280 triangles, `h` 0.2), the unit cube (300, 0.2), a cylinder of radius 0.5 and height 1 (800, 0.2) and the Stanford bunny scan of `example/data`, remeshed to 2,996 triangles by `remesh` and oriented by `repair` (bounding box about 108 units, `h` 5.96; since `remesh`'s automatic subdivision splits needles, this skin has no triangle of aspect over 4, where it had 53 over 10 from the scan's capped holes), a complex skin with thin ears and concave folds. At equal `h` the plain octree's count is set by the skin's own edge length and comes out two to four times the others', so `octree (matched)` is the same `octree_mesh` call with its skin size and largest leaf both scaled by one factor, found by a few secant steps on the count, until the count is within 15% of the median of Netgen, TetGen and Gmsh on that skin: a factor of 1.44 gives 5,112 tetrahedra on the sphere against a target of 5,193, 1.24 gives 960 on the cube (941), 1.47 gives 1,880 on the cylinder (1,677) and 1.52 gives 9,577 on the bunny (9,182). fTetWild runs at its defaults with `max_size = h` as its ideal edge. "SJ" is the scaled Jacobian, "AR" the aspect ratio, "slivers" the tetrahedra whose smallest dihedral angle is under 15 degrees, and the distance is the report's `hausdorff_to_surface` (`hausdorff_to_skin` for the adapted and matched octree); "kept" says whether the skin's triangles are the result's boundary. No backend produced an inverted tetrahedron.
 
 ![Counts, time and slivers by backend and skin](/images/tetrahedralize_backends_counts.png)
 
 | skin | backend | tets | time s | kept | distance | volume error % | dihedral min - max | slivers | SJ < 0.2 | SJ min / mean | AR max / mean |
 |---|---|---:|---:|:-:|---:|---:|---|---:|---:|---|---|
-| sphere | octree | 15,480 | 1.36 | no | 0.0072 | -1.50 | 31.9 - 121.5 | 0 | 0 | 0.327 / 0.848 | 2.22 / 1.11 |
-| sphere | octree + opt | 15,480 | 3.27 | no | 0.0072 | -1.50 | 40.0 - 127.3 | 0 | 0 | 0.355 / 0.842 | 1.94 / 1.11 |
-| sphere | octree (matched) | 5,112 | 0.10 | no | 0.0112 | -2.19 | 35.7 - 117.8 | 0 | 0 | 0.450 / 0.815 | 2.57 / 1.13 |
-| sphere | octree + adapt | 12,830 | 5.85 | no | 0.0077 | -1.62 | 39.1 - 130.2 | 0 | 0 | 0.297 / 0.700 | 2.29 / 1.21 |
-| sphere | netgen | 4,070 | 0.23 | yes | 0 | -0.86 | 22.3 - 142.8 | 0 | 0 | 0.217 / 0.611 | 3.05 / 1.29 |
-| sphere | netgen + opt | 4,007 | 1.15 | yes | 0 | -0.86 | 30.4 - 139.5 | 0 | 6 | 0.160 / 0.587 | 3.36 / 1.34 |
-| sphere | tetgen | 8,307 | 0.12 | yes | 0 | -0.86 | 9.0 - 164.6 | 86 | 48 | 0.117 / 0.637 | 5.53 / 1.34 |
-| sphere | tetgen + opt | 7,711 | 1.78 | yes | 0 | -0.86 | 39.1 - 132.5 | 0 | 0 | 0.285 / 0.677 | 2.39 / 1.21 |
-| sphere | gmsh | 5,193 | 0.16 | yes | 0 | -0.86 | 13.6 - 155.5 | 10 | 0 | 0.205 / 0.598 | 3.33 / 1.34 |
-| sphere | gmsh + opt | 4,914 | 1.44 | yes | 0 | -0.86 | 32.9 - 140.4 | 0 | 2 | 0.148 / 0.636 | 3.27 / 1.26 |
-| sphere | ftetwild | 5,645 | 0.61 | no | 0.0020 | -0.94 | 25.6 - 141.0 | 0 | 0 | 0.279 / 0.711 | 2.13 / 1.21 |
-| sphere | ftetwild + opt | 5,692 | 2.02 | no | 0.0020 | -0.93 | 36.7 - 132.8 | 0 | 0 | 0.207 / 0.695 | 2.31 / 1.21 |
-| cube | octree | 1,800 | 0.04 | no | 0 | 0 | 45.0 - 90.0 | 0 | 0 | 0.577 / 0.821 | 1.43 / 1.18 |
-| cube | octree + opt | 1,800 | 0.12 | no | 0 | 0 | 45.0 - 100.6 | 0 | 0 | 0.577 / 0.800 | 1.53 / 1.17 |
-| cube | octree (matched) | 960 | 0.03 | no | 0 | 0 | 45.0 - 90.8 | 0 | 0 | 0.575 / 0.794 | 1.43 / 1.20 |
-| cube | octree + adapt | 1,800 | 0.07 | no | 0 | 0 | 45.0 - 97.8 | 0 | 0 | 0.577 / 0.800 | 1.43 / 1.18 |
-| cube | netgen | 941 | 0.07 | yes | 0 | 0 | 27.0 - 139.2 | 0 | 0 | 0.394 / 0.657 | 1.97 / 1.22 |
-| cube | netgen + opt | 935 | 0.16 | yes | 0 | 0 | 35.3 - 127.9 | 0 | 0 | 0.317 / 0.624 | 2.25 / 1.26 |
-| cube | tetgen | 1,436 | 0.03 | yes | 0 | 0 | 9.2 - 164.5 | 26 | 16 | 0.118 / 0.578 | 5.80 / 1.45 |
-| cube | tetgen + opt | 1,301 | 0.17 | yes | 0 | 0 | 35.3 - 140.0 | 0 | 1 | 0.197 / 0.613 | 2.93 / 1.29 |
-| cube | gmsh | 641 | 0.09 | yes | 0 | 0 | 9.7 - 159.8 | 3 | 11 | 0.099 / 0.548 | 4.25 / 1.49 |
-| cube | gmsh + opt | 614 | 0.15 | yes | 0 | 0 | 34.2 - 142.1 | 0 | 2 | 0.189 / 0.575 | 3.31 / 1.39 |
-| cube | ftetwild | 2,512 | 1.46 | no | 0.0002 | 0 | 17.2 - 147.9 | 0 | 1 | 0.193 / 0.583 | 3.11 / 1.35 |
-| cube | ftetwild + opt | 2,518 | 1.94 | no | 0 | 0 | 23.0 - 136.2 | 0 | 0 | 0.252 / 0.596 | 2.52 / 1.32 |
-| cylinder | octree | 3,744 | 0.07 | no | 0.0054 | -0.88 | 27.1 - 127.8 | 0 | 0 | 0.360 / 0.819 | 1.85 / 1.13 |
-| cylinder | octree + opt | 3,744 | 0.26 | no | 0.0054 | -0.88 | 38.1 - 130.6 | 0 | 0 | 0.339 / 0.794 | 1.93 / 1.16 |
-| cylinder | octree (matched) | 1,880 | 0.05 | no | 0.0133 | -1.32 | 25.1 - 132.6 | 0 | 0 | 0.250 / 0.662 | 2.25 / 1.28 |
-| cylinder | octree + adapt | 3,513 | 0.49 | no | 0.0054 | -0.95 | 37.7 - 130.1 | 0 | 0 | 0.358 / 0.724 | 2.31 / 1.19 |
-| cylinder | netgen | 1,677 | 0.15 | yes | 0 | -0.42 | 5.9 - 170.2 | 36 | 126 | 0.065 / 0.449 | 45.99 / 1.89 |
-| cylinder | netgen + opt | 1,660 | 0.37 | yes | 0 | -0.42 | 9.5 - 172.2 | 29 | 226 | 0.035 / 0.390 | 72.06 / 2.17 |
-| cylinder | tetgen | 1,966 | 0.04 | yes | 0 | -0.42 | 2.0 - 174.2 | 128 | 196 | 0.019 / 0.432 | 95.48 / 2.22 |
-| cylinder | tetgen + opt | 1,807 | 0.33 | yes | 0 | -0.42 | 4.4 - 172.1 | 51 | 227 | 0.013 / 0.397 | 89.12 / 2.45 |
-| cylinder | gmsh | 1,503 | 0.08 | yes | 0 | -0.42 | 1.2 - 175.3 | 112 | 219 | 0.027 / 0.355 | 150.76 / 2.66 |
-| cylinder | gmsh + opt | 1,420 | 0.28 | yes | 0 | -0.42 | 3.1 - 172.0 | 38 | 301 | 0.020 / 0.325 | 61.81 / 2.58 |
-| cylinder | ftetwild | 2,007 | 2.38 | no | 0.0010 | -0.47 | 14.5 - 147.9 | 2 | 10 | 0.077 / 0.567 | 6.15 / 1.40 |
-| cylinder | ftetwild + opt | 2,138 | 2.73 | no | 0.0011 | -0.48 | 22.8 - 145.5 | 0 | 22 | 0.076 / 0.535 | 5.61 / 1.47 |
-| bunny | octree | 32,289 | 1.07 | no | 1.8262 | -0.59 | 8.1 - 169.4 | 17 | 46 | 0.092 / 0.821 | 15.65 / 1.14 |
-| bunny | octree + opt | 32,217 | 2.72 | no | 1.8262 | -0.59 | 15.2 - 161.5 | 0 | 63 | 0.058 / 0.796 | 12.96 / 1.16 |
-| bunny | octree (matched) | 9,692 | 0.30 | no | 4.6728 | -1.51 | 10.5 - 159.5 | 3 | 9 | 0.151 / 0.777 | 6.53 / 1.18 |
-| bunny | octree + adapt | 29,026 | 8.45 | no | 1.8262 | -0.68 | 15.2 - 145.2 | 0 | 10 | 0.123 / 0.671 | 4.23 / 1.24 |
-| bunny | netgen | 9,302 | 0.71 | yes | 0 | 0 | 9.7 - 162.8 | 15 | 84 | 0.103 / 0.602 | 7.10 / 1.33 |
-| bunny | netgen + opt | 9,118 | 1.93 | yes | 0 | 0 | 9.7 - 162.8 | 4 | 69 | 0.100 / 0.576 | 6.94 / 1.37 |
-| bunny | tetgen | 20,247 | 0.13 | yes | 0 | 0 | 8.5 - 165.0 | 283 | 161 | 0.102 / 0.625 | 6.07 / 1.37 |
-| bunny | tetgen + opt | 18,676 | 1.74 | yes | 0 | 0 | 22.9 - 148.2 | 0 | 0 | 0.213 / 0.661 | 3.01 / 1.23 |
-| bunny | gmsh | 9,122 | 0.24 | yes | 0 | 0 | 2.0 - 177.0 | 44 | 9 | 0.032 / 0.556 | 75.91 / 1.40 |
-| bunny | gmsh + opt | 8,574 | 1.42 | yes | 0 | 0 | 21.1 - 155.1 | 0 | 27 | 0.117 / 0.578 | 5.45 / 1.35 |
-| bunny | ftetwild | 14,777 | 3.63 | no | 0.1131 | -0.08 | 22.9 - 149.5 | 0 | 0 | 0.313 / 0.725 | 3.27 / 1.17 |
-| bunny | ftetwild + opt | 14,608 | 4.46 | no | 0.1106 | -0.08 | 22.9 - 148.2 | 0 | 0 | 0.250 / 0.703 | 3.89 / 1.19 |
+| sphere | octree | 15,480 | 0.15 | no | 0.0072 | -1.50 | 31.9 - 121.5 | 0 | 0 | 0.327 / 0.848 | 2.22 / 1.11 |
+| sphere | octree + opt | 15,480 | 0.20 | no | 0.0072 | -1.50 | 40.0 - 127.3 | 0 | 0 | 0.355 / 0.842 | 1.94 / 1.11 |
+| sphere | octree (matched) | 5,112 | 0.06 | no | 0.0112 | -2.19 | 35.7 - 117.8 | 0 | 0 | 0.450 / 0.815 | 2.57 / 1.13 |
+| sphere | octree + adapt | 12,830 | 0.77 | no | 0.0077 | -1.62 | 39.1 - 130.2 | 0 | 0 | 0.297 / 0.700 | 2.29 / 1.21 |
+| sphere | native | 6,043 | 0.06 | yes | 0 | -0.86 | 31.2 - 147.2 | 0 | 4 | 0.143 / 0.657 | 5.60 / 1.24 |
+| sphere | native + opt | 6,035 | 0.12 | yes | 0 | -0.86 | 37.3 - 138.6 | 0 | 2 | 0.160 / 0.655 | 3.66 / 1.24 |
+| sphere | netgen | 4,070 | 0.12 | yes | 0 | -0.86 | 22.3 - 142.8 | 0 | 0 | 0.217 / 0.611 | 3.05 / 1.29 |
+| sphere | netgen + opt | 4,007 | 0.18 | yes | 0 | -0.86 | 30.4 - 139.5 | 0 | 6 | 0.160 / 0.587 | 3.36 / 1.34 |
+| sphere | tetgen | 8,307 | 0.08 | yes | 0 | -0.86 | 9.0 - 164.6 | 86 | 48 | 0.117 / 0.637 | 5.53 / 1.34 |
+| sphere | tetgen + opt | 7,711 | 0.14 | yes | 0 | -0.86 | 39.1 - 132.5 | 0 | 0 | 0.285 / 0.677 | 2.39 / 1.21 |
+| sphere | gmsh | 5,193 | 0.11 | yes | 0 | -0.86 | 13.6 - 155.5 | 10 | 0 | 0.205 / 0.598 | 3.33 / 1.34 |
+| sphere | gmsh + opt | 4,914 | 0.16 | yes | 0 | -0.86 | 32.9 - 140.4 | 0 | 2 | 0.148 / 0.636 | 3.27 / 1.26 |
+| sphere | ftetwild | 5,660 | 0.41 | no | 0.0020 | -0.93 | 25.0 - 138.3 | 0 | 0 | 0.306 / 0.713 | 2.13 / 1.20 |
+| sphere | ftetwild + opt | 5,654 | 0.46 | no | 0.0020 | -0.94 | 38.6 - 131.3 | 0 | 1 | 0.197 / 0.700 | 2.43 / 1.21 |
+| cube | octree | 1,800 | 0.03 | no | 0 | 0 | 45.0 - 90.0 | 0 | 0 | 0.577 / 0.821 | 1.43 / 1.18 |
+| cube | octree + opt | 1,800 | 0.04 | no | 0 | 0 | 45.0 - 100.6 | 0 | 0 | 0.577 / 0.800 | 1.53 / 1.17 |
+| cube | octree (matched) | 960 | 0.02 | no | 0 | 0 | 45.0 - 90.8 | 0 | 0 | 0.575 / 0.794 | 1.43 / 1.20 |
+| cube | octree + adapt | 1,800 | 0.04 | no | 0 | 0 | 45.0 - 97.8 | 0 | 0 | 0.577 / 0.800 | 1.43 / 1.18 |
+| cube | native | 912 | 0.02 | yes | 0 | 0 | 27.8 - 138.7 | 0 | 0 | 0.202 / 0.588 | 3.53 / 1.36 |
+| cube | native + opt | 912 | 0.03 | yes | 0 | 0 | 34.6 - 140.0 | 0 | 0 | 0.253 / 0.592 | 2.82 / 1.34 |
+| cube | netgen | 941 | 0.06 | yes | 0 | 0 | 27.0 - 139.2 | 0 | 0 | 0.394 / 0.657 | 1.97 / 1.22 |
+| cube | netgen + opt | 935 | 0.07 | yes | 0 | 0 | 35.3 - 127.9 | 0 | 0 | 0.317 / 0.624 | 2.25 / 1.26 |
+| cube | tetgen | 1,436 | 0.02 | yes | 0 | 0 | 9.2 - 164.5 | 26 | 16 | 0.118 / 0.578 | 5.80 / 1.45 |
+| cube | tetgen + opt | 1,301 | 0.04 | yes | 0 | 0 | 35.3 - 140.0 | 0 | 1 | 0.197 / 0.613 | 2.93 / 1.29 |
+| cube | gmsh | 641 | 0.07 | yes | 0 | 0 | 9.7 - 159.8 | 3 | 11 | 0.099 / 0.548 | 4.25 / 1.49 |
+| cube | gmsh + opt | 614 | 0.08 | yes | 0 | 0 | 34.2 - 142.1 | 0 | 2 | 0.189 / 0.575 | 3.31 / 1.39 |
+| cube | ftetwild | 2,541 | 1.48 | no | 0.0003 | 0 | 18.4 - 151.6 | 0 | 0 | 0.201 / 0.582 | 3.86 / 1.36 |
+| cube | ftetwild + opt | 2,238 | 1.51 | no | 0.0003 | 0 | 26.2 - 138.2 | 0 | 3 | 0.171 / 0.590 | 3.26 / 1.33 |
+| cylinder | octree | 3,744 | 0.05 | no | 0.0054 | -0.88 | 27.1 - 127.8 | 0 | 0 | 0.360 / 0.819 | 1.85 / 1.13 |
+| cylinder | octree + opt | 3,744 | 0.07 | no | 0.0054 | -0.88 | 38.1 - 130.6 | 0 | 0 | 0.339 / 0.794 | 1.93 / 1.16 |
+| cylinder | octree (matched) | 1,880 | 0.04 | no | 0.0133 | -1.32 | 25.1 - 132.6 | 0 | 0 | 0.250 / 0.662 | 2.25 / 1.28 |
+| cylinder | octree + adapt | 3,513 | 0.14 | no | 0.0054 | -0.95 | 37.7 - 130.1 | 0 | 0 | 0.358 / 0.724 | 2.31 / 1.19 |
+| cylinder | native | 2,487 | 0.04 | yes | 0 | -0.42 | 4.4 - 170.1 | 31 | 192 | 0.037 / 0.488 | 42.92 / 1.86 |
+| cylinder | native + opt | 2,477 | 0.08 | yes | 0 | -0.42 | 4.8 - 172.5 | 38 | 224 | 0.037 / 0.469 | 77.04 / 1.97 |
+| cylinder | netgen | 1,677 | 0.12 | yes | 0 | -0.42 | 5.9 - 170.2 | 36 | 126 | 0.065 / 0.449 | 45.99 / 1.89 |
+| cylinder | netgen + opt | 1,660 | 0.16 | yes | 0 | -0.42 | 9.5 - 172.2 | 29 | 226 | 0.035 / 0.390 | 72.06 / 2.17 |
+| cylinder | tetgen | 1,966 | 0.03 | yes | 0 | -0.42 | 2.0 - 174.2 | 128 | 196 | 0.019 / 0.432 | 95.48 / 2.22 |
+| cylinder | tetgen + opt | 1,807 | 0.07 | yes | 0 | -0.42 | 4.4 - 172.1 | 51 | 227 | 0.013 / 0.397 | 89.12 / 2.45 |
+| cylinder | gmsh | 1,503 | 0.07 | yes | 0 | -0.42 | 1.2 - 175.3 | 112 | 219 | 0.027 / 0.355 | 150.76 / 2.66 |
+| cylinder | gmsh + opt | 1,420 | 0.10 | yes | 0 | -0.42 | 3.1 - 172.0 | 38 | 301 | 0.020 / 0.325 | 61.81 / 2.58 |
+| cylinder | ftetwild | 2,106 | 1.80 | no | 0.0009 | -0.47 | 13.7 - 148.4 | 1 | 7 | 0.095 / 0.578 | 4.34 / 1.38 |
+| cylinder | ftetwild + opt | 1,991 | 1.85 | no | 0.0009 | -0.47 | 20.0 - 144.6 | 0 | 18 | 0.099 / 0.522 | 4.86 / 1.50 |
+| bunny | octree | 32,286 | 0.52 | no | 1.8610 | -0.53 | 8.9 - 157.1 | 6 | 23 | 0.074 / 0.822 | 9.24 / 1.14 |
+| bunny | octree + opt | 32,244 | 0.68 | no | 1.8610 | -0.53 | 15.2 - 165.8 | 0 | 40 | 0.023 / 0.798 | 30.57 / 1.15 |
+| bunny | octree (matched) | 9,577 | 0.23 | no | 4.1693 | -1.35 | 9.7 - 158.6 | 4 | 11 | 0.106 / 0.776 | 10.30 / 1.18 |
+| bunny | octree + adapt | 29,081 | 1.90 | no | 1.9407 | -0.62 | 15.8 - 155.7 | 0 | 8 | 0.092 / 0.673 | 7.44 / 1.23 |
+| bunny | native | 12,296 | 0.11 | yes | 0 | 0 | 19.0 - 149.9 | 0 | 6 | 0.149 / 0.688 | 4.33 / 1.23 |
+| bunny | native + opt | 12,289 | 0.18 | yes | 0 | 0 | 19.0 - 149.9 | 0 | 12 | 0.146 / 0.681 | 4.33 / 1.23 |
+| bunny | netgen | 9,173 | 0.54 | yes | 0 | 0 | 9.4 - 165.9 | 11 | 90 | 0.094 / 0.598 | 6.58 / 1.34 |
+| bunny | netgen + opt | 9,006 | 0.63 | yes | 0 | 0 | 15.8 - 160.6 | 0 | 96 | 0.083 / 0.560 | 9.86 / 1.39 |
+| bunny | tetgen | 20,357 | 0.10 | yes | 0 | 0 | 8.9 - 165.0 | 243 | 129 | 0.095 / 0.626 | 6.56 / 1.36 |
+| bunny | tetgen + opt | 18,766 | 0.23 | yes | 0 | 0 | 25.2 - 143.7 | 0 | 0 | 0.214 / 0.662 | 3.71 / 1.23 |
+| bunny | gmsh | 9,182 | 0.19 | yes | 0 | 0 | 11.7 - 161.6 | 38 | 9 | 0.172 / 0.556 | 5.25 / 1.39 |
+| bunny | gmsh + opt | 8,657 | 0.28 | yes | 0 | 0 | 19.8 - 154.2 | 0 | 33 | 0.117 / 0.578 | 5.22 / 1.35 |
+| bunny | ftetwild | 14,630 | 2.17 | no | 0.1108 | -0.09 | 15.2 - 159.5 | 0 | 0 | 0.227 / 0.731 | 4.70 / 1.17 |
+| bunny | ftetwild + opt | 14,348 | 2.33 | no | 0.1002 | -0.06 | 24.0 - 145.6 | 0 | 1 | 0.200 / 0.689 | 3.06 / 1.21 |
 
 ![Scaled Jacobian and dihedral-angle distributions](/images/tetrahedralize_backends_quality.png)
 
 What the numbers say:
 
-- **Skin kept or fitted.** The three backends that keep the skin conform to it exactly (distance 0, the same volume error, the skin's own chordal error); the octree backends trade that for the best element shapes on the primitives: plain octree has no sliver and a scaled Jacobian of at least 0.33 on the sphere, cube and cylinder, and on the cube it reproduces the skin exactly with angles of 45 to 90 degrees. Of the three that keep the skin Netgen has the best shapes on the sphere, cube and cylinder (its optimisation passes), TetGen's constrained tetrahedralisation is the fastest and leaves the most slivers on the primitives, Gmsh sits between them.
-- **At a comparable count** the octree still has the best shapes on the primitives: matched to Gmsh's count on the sphere (5,112 against 5,193) its scaled Jacobian floor rises to 0.45 and its dihedral angles stay within 35.7 and 117.8 degrees, against 0.21 and 13.6 to 155.5 for Gmsh, and on the cube it matches Netgen's count (960 against 941) with angles of 45 to 91 degrees against Netgen's 27 to 139. What the coarser lattice costs is the boundary: the distance to the skin grows by 1.6 to 2.5 times on the primitives (0.0072 to 0.0112 on the sphere) and 2.6 times on the bunny (1.83 to 4.67), and the volume error with it (-2.2 percent on the sphere, -1.5 on the bunny). The plain octree's extra elements buy a closer boundary, not better shapes.
-- **fTetWild** fits the skin within its envelope (1e-3 of the bounding box diagonal by default): the distance is 0.002 on the sphere, 0.001 or less on the cube and cylinder and 0.11 on the bunny (0.1 percent of its size, against the octree's 1.83), and the volume within 0.1 percent of the skin's on the bunny. It has the best worst elements of every backend on the bunny: smallest dihedral angle 22.9 degrees, no sliver, scaled Jacobian floor 0.29 and worst aspect ratio 2.9, where the meshers that keep the skin reach 2.0 to 9.7 degrees with 15 to 283 slivers (before `post_optimize`), since it is free to move the boundary off the scan's creases. On the sphere and the cylinder its worst shapes sit between the octree's and Netgen's (scaled Jacobian floor 0.31 and 0.13, against Netgen's 0.22 and 0.07), on the cube below Netgen's (0.22 against 0.39), with more tetrahedra than Netgen (5,625 against 4,070 on the sphere, 2,215 against 941 on the cube), and it is the slowest backend on the primitives (0.5 to 2.1 s) and on the bunny (4.1 s), where its envelope checks dominate. Its counts move by about one percent from run to run, since its parallel passes are not deterministic.
+- **Skin kept or fitted.** The four backends that keep the skin conform to it exactly (distance 0, the same volume error, the skin's own chordal error); the octree backends trade that for the best element shapes on the primitives: plain octree has no sliver and a scaled Jacobian of at least 0.33 on the sphere, cube and cylinder, and on the cube it reproduces the skin exactly with angles of 45 to 90 degrees. Of those that keep it, native has the largest least angle on the sphere, the cube and the bunny (31.2, 27.8 and 19.0 degrees) and Netgen on the cylinder; Netgen has the best scaled Jacobian floor on the three primitives (its optimisation passes). TetGen and native are the fastest, and TetGen leaves the most slivers.
+- **At a comparable count** the octree still has the best shapes on the primitives: matched to Gmsh's count on the sphere (5,112 against 5,193) its scaled Jacobian floor rises to 0.45 and its dihedral angles stay within 35.7 and 117.8 degrees, against 0.21 and 13.6 to 155.5 for Gmsh, and on the cube it matches Netgen's count (960 against 941) with angles of 45 to 91 degrees against Netgen's 27 to 139. What the coarser lattice costs is the boundary: the distance to the skin grows by 1.6 to 2.5 times on the primitives (0.0072 to 0.0112 on the sphere) and 2.2 times on the bunny (1.86 to 4.17), and the volume error with it (-2.2 percent on the sphere, -1.4 on the bunny). The plain octree's extra elements buy a closer boundary, not better shapes.
+- **fTetWild** fits the skin within its envelope (1e-3 of the bounding box diagonal by default): the distance is 0.002 on the sphere, 0.001 or less on the cube and cylinder and 0.11 on the bunny (0.1 percent of its size, against the octree's 1.86), and the volume within 0.1 percent of the skin's on the bunny. It leaves no sliver there and has the highest scaled Jacobian floor (0.23), since it is free to move the boundary off the scan's creases. On the sphere and the cylinder its scaled Jacobian floor sits between the octree's and Netgen's (0.31 and 0.10, against Netgen's 0.22 and 0.07), on the cube below Netgen's (0.20 against 0.39), with more tetrahedra than Netgen (5,660 against 4,070 on the sphere, 2,541 against 941 on the cube). It is the slowest of the backends before any remeshing or optimisation (0.4 to 2.2 s). Its counts move by up to five percent from run to run, since its parallel passes are not deterministic.
 - **Count against quality.** Fewer elements is not better by itself: Gmsh and Netgen use 30 to 60 percent fewer tetrahedra than TetGen on the sphere and cube, with fewer bad ones. The plain octree's interior is the finest at equal `h` (3.8 times Netgen's count on the sphere) and so the most expensive for a solver.
-- **The adapted octree** (here with the AMIPS quality metric, `adapt_options={"quality_metric": "amips"}`) never has more elements than the plain one on the same lattice (0.83 of the plain count on the sphere, 1.00 on the cube, whose lattice is already minimal, 0.94 on the cylinder, 0.90 on the bunny) and leaves the boundary where it was (the distance to the skin moves in the fourth digit). What it buys is shape at the extremes: the smallest dihedral angle rises from 27.1 to 37.7 degrees on the cylinder, 31.9 to 39.1 on the sphere and 8.1 to 15.2 on the bunny, whose slivers fall from 17 to 0 and worst aspect ratio from 15.65 to 4.23. The mean scaled Jacobian falls (0.85 to 0.70 on the sphere), since the lattice's regular cells are the best a mesh can have and any remeshing moves away from them, and the call costs 2 to 8 times as long (5.9 s against 1.4 s on the sphere, timed on a busy machine). AMIPS against the default least-dihedral metric (measured November 2026, same calls): a scaled Jacobian floor and mean of 0.30 and 0.70 against 0.23 and 0.66 on the sphere, with 4% fewer tetrahedra and dihedral angles of 39 to 130 degrees against 37 to 131; on the bunny (the skin before `remesh` split its needles) 17 slivers against 28. It coarsens only a little because the plain octree already sits at the target size; a coarser target is what reduces the count, and `adapt_boundary_sizing="geometry"` can coarsen a flat or gently curved boundary further (0.45 of the plain count on the sphere in a trial) but refined the cylinder's (1.47), so it is not a default.
-- **The complex skin** separates the backends. The scan's thin ears and creases still leave slivers: with the skin kept TetGen makes 283, Gmsh 44 (dihedral angles up to 177 degrees) and Netgen 15; the plain octree has 17 and a scaled Jacobian floor of 0.09, but moves the boundary by 1.83 units (1.7 percent of the size) and loses 0.6 percent of the volume. A skin like this is better prepared first ([`repair`](./repair.md), `remesh`, a coarser `h` near the ears) when the skin has to be kept.
-- **The skin first** (measured November 2026). Before this release the same notebook's bunny skin carried 53 needle triangles of aspect over 10 (the worst 30,632), the fans that capped the scan's holes, which `remesh`'s automatic subdivision kept because it counted triangles per cluster, not their size (`Bunny.stl` already has 37 points per cluster at 1,500 clusters). Every mesher paid for them: Netgen made 775 slivers, TetGen 586, Gmsh 220, fTetWild 14 and the octree 91 (70 once the tetrahedral output left out the feature chains shorter than a cell, which on a scan are noise: 322 corners to 196, while the cube's and the cylinder's features, 5 and 23 cells long, are kept). One crease along a single skin edge nearly ten cells long, between two needles, held 23 of the octree's last 27 slivers. `remesh` now splits, in its automatic mode, every triangle longer than half the cluster spacing before clustering; the skin has no triangle of aspect over 4, and the counts above are the result: Netgen 15 slivers, Gmsh 44, TetGen 283, fTetWild none, the octree 44 and the adapted octree 2. What remained for the octree, 44 slivers, lay at the creases it snaps, every one touching a snapped node; the tetrahedral output now releases the feature corners of every tetrahedron still under 15 degrees after the optimisation (they slide on the skin instead) and optimises again, twice at most ([octree_mesh](./octree_mesh.md)), which takes the bunny to 17 slivers and moves its boundary closer to the skin (1.90 to 1.83), while the cube's and the cylinder's meshes are unchanged; `post_optimize` or `post_adapt` takes it to none.
-- **`post_optimize`** (each `<backend> + opt` row; measured November 2026) runs `optimize_volume`, the worst-element objective, on each region after the backend with the boundary and its points pinned, so the meshers that keep the skin still do (every `+ opt` row with `kept` yes) and regions still conform. It raises the smallest dihedral angle on every skin but the bunny's Netgen mesh, whose worst tetrahedron lies on the boundary: on the bunny TetGen goes from 283 slivers to none (8.5 to 22.9 degrees), Gmsh from 44 to none (2.0 to 21.1), Netgen from 15 to 4 and the octree from 17 to none (8.1 to 15.2 degrees); on the sphere and cube TetGen's and Gmsh's slivers vanish too (TetGen 9.0 to 39.1 degrees on the sphere). The cylinder shows its limit: its skin's long thin triangles bound the tetrahedra on them, which a pinned boundary cannot change, so the slivers only fall from 36, 128 and 112 to 29, 51 and 38. It costs 0.1 to 1.7 s here, and since it optimises the least dihedral angle the count of tetrahedra under a scaled Jacobian of 0.2 can rise (the bunny's octree 46 to 63, the cylinder's Gmsh mesh 219 to 301); off by default.
+- **The adapted octree** (here with the AMIPS quality metric, `adapt_options={"quality_metric": "amips"}`) never has more elements than the plain one on the same lattice (0.83 of the plain count on the sphere, 1.00 on the cube, whose lattice is already minimal, 0.94 on the cylinder, 0.90 on the bunny) and leaves the boundary almost where it was (the distance to the skin grows by 4 percent on the bunny, by less than 0.001 elsewhere). What it buys is shape at the extremes: the smallest dihedral angle rises from 27.1 to 37.7 degrees on the cylinder, 31.9 to 39.1 on the sphere and 8.9 to 15.8 on the bunny, whose slivers fall from 6 to 0 and worst aspect ratio from 9.24 to 7.44. The mean scaled Jacobian falls (0.85 to 0.70 on the sphere), since the lattice's regular cells are the best a mesh can have and any remeshing moves away from them, and the call takes 1.4 to 5 times as long (0.77 s against 0.15 s on the sphere). AMIPS against the default least-dihedral metric (measured November 2026, same calls): a scaled Jacobian floor and mean of 0.30 and 0.70 against 0.23 and 0.66 on the sphere, with 4% fewer tetrahedra and dihedral angles of 39 to 130 degrees against 37 to 131; on the bunny (the skin before `remesh` split its needles) 17 slivers against 28. It coarsens only a little because the plain octree already sits at the target size; a coarser target is what reduces the count, and `adapt_boundary_sizing="geometry"` can coarsen a flat or gently curved boundary further (0.45 of the plain count on the sphere in a trial) but refined the cylinder's (1.47), so it is not a default.
+- **The complex skin** separates the backends. The scan's thin ears and creases still leave slivers: with the skin kept TetGen makes 243, Gmsh 38 and Netgen 11, native none (19.0 degrees at least); the plain octree has 6 and a scaled Jacobian floor of 0.07, but moves the boundary by 1.86 units (1.7 percent of the size) and loses 0.5 percent of the volume. A skin like this is better prepared first ([`repair`](./repair.md), `remesh`, a coarser `h` near the ears) when the skin has to be kept.
+- **The skin first** (measured November 2026). Before this release the same notebook's bunny skin carried 53 needle triangles of aspect over 10 (the worst 30,632), the fans that capped the scan's holes, which `remesh`'s automatic subdivision kept because it counted triangles per cluster, not their size (`Bunny.stl` already has 37 points per cluster at 1,500 clusters). Every mesher paid for them: Netgen made 775 slivers, TetGen 586, Gmsh 220, fTetWild 14 and the octree 91 (70 once the tetrahedral output left out the feature chains shorter than a cell, which on a scan are noise: 322 corners to 196, while the cube's and the cylinder's features, 5 and 23 cells long, are kept). One crease along a single skin edge nearly ten cells long, between two needles, held 23 of the octree's last 27 slivers. `remesh` now splits, in its automatic mode, every triangle longer than half the cluster spacing before clustering; the skin has no triangle of aspect over 4, and the counts fell to 15 slivers for Netgen, 44 for Gmsh, 283 for TetGen, none for fTetWild, 44 for the octree and 2 for the adapted octree (the skin has changed a little since, and the table's counts with it). What remained for the octree, 44 slivers, lay at the creases it snaps, every one touching a snapped node; the tetrahedral output now releases the feature corners of every tetrahedron still under 15 degrees after the optimisation (they slide on the skin instead) and optimises again, twice at most ([octree_mesh](./octree_mesh.md)), which took the bunny to 17 slivers and its boundary closer to the skin (1.90 to 1.83), while the cube's and the cylinder's meshes did not change; `post_optimize` or `post_adapt` takes it to none.
+- **`post_optimize`** (each `<backend> + opt` row) runs `optimize_volume`, the worst-element objective, on each region after the backend with the boundary and its points pinned, so the meshers that keep the skin still do (every `+ opt` row with `kept` yes) and regions still conform. It never lowers the smallest dihedral angle: on the bunny TetGen goes from 243 slivers to none (8.9 to 25.2 degrees), Gmsh from 38 to none (11.7 to 19.8), Netgen from 11 to none (9.4 to 15.8) and the octree from 6 to none (8.9 to 15.2); on the sphere and cube TetGen's and Gmsh's slivers vanish too (TetGen 9.0 to 39.1 degrees on the sphere). Native's meshes have been through the same optimiser already and gain little. The cylinder shows its limit: its skin's long thin triangles bound the tetrahedra on them, which a pinned boundary cannot change, so the slivers of Netgen, TetGen and Gmsh only fall from 36, 128 and 112 to 29, 51 and 38, and native's go from 31 to 38. It costs up to 0.2 s here, and since it optimises the least dihedral angle the count of tetrahedra under a scaled Jacobian of 0.2 can rise (the bunny's octree 23 to 40, the cylinder's Gmsh mesh 219 to 301); off by default.
 
 ![Cut-away views of the sphere's and the bunny's tetrahedra, coloured by scaled Jacobian](/images/tetrahedralize_backends_cutaway.png)
 
-The figures are the notebook's matplotlib fallback, since the machine that executed it had no off-screen GL; the notebook uses PyVista renders where GL is available. TetGen, Gmsh and fTetWild appear only when their programs are installed and Netgen when built in or added, so a run elsewhere has the columns it can. The timings are a single machine's wall clock and the sizes come from one run each, so read the ordering, not the third digit.
+TetGen, Gmsh and fTetWild appear only when their programs are installed and Netgen when built in or added, so a run elsewhere has the columns it can. The timings are a single machine's wall clock and the sizes come from one run each, so read the ordering, not the third digit.
+
+### Harder skins
+
+The same notebook then takes three skins that are not kind to a mesher, each backend once with its defaults:
+
+- **needles**: a round plate 0.05 thick whose two faces are fanned out from one corner of the rim, as exported CAD faces often are; the two fans start at different corners, so their needles cross above one another;
+- **gap**: a ball inside a ball, two regions, a hundredth of the radius apart at the closest;
+- **gyroid**: a wall along a gyroid, cut by a ball, with 16 handles and triangles up to 900 times as long as they are high.
+
+![The three skins, and the native backend's tetrahedra cut open and coloured by their least dihedral angle](/images/tetrahedralize_backends_hard.png)
+
+| skin | backend | tets | time s | kept | distance % | volume error % | least dihedral | flat | under 5 degrees |
+|---|---|---:|---:|:-:|---:|---:|---:|---:|---:|
+| needles | octree | no mesh | | | | | | | |
+| needles | ftetwild | 709 | 1.11 | no | 0.05 | -0.13 | 10.60 | 0 | 0 |
+| needles | native | 1,945 | 0.32 | yes | 0 | 0 | 1.00 | 0 | 974 |
+| needles | netgen | 1,596 | 7.44 | yes | 0 | 0 | 0.04 | 307 | 709 |
+| needles | tetgen | 679 | 0.18 | yes | 0 | 0 | 0.03 | 258 | 359 |
+| needles | gmsh | 1,076 | 0.68 | yes | 0 | 0 | 0.00 | 557 | 699 |
+| gap | octree | 27,236 | 25.35 | no | 0.28 | -0.43 | 8.59 | 0 | 0 |
+| gap | ftetwild | 10,949 | 2.02 | no | 0.06 | -0.09 | 12.02 | 0 | 0 |
+| gap | native | 15,966 | 0.15 | yes | 0 | 0 | 5.75 | 0 | 0 |
+| gap | netgen | 8,736 | 0.30 | yes | 0 | 0 | 5.75 | 0 | 0 |
+| gap | tetgen | 10,402 | 0.16 | yes | 0 | 0 | 5.75 | 0 | 0 |
+| gap | gmsh | 11,714 | 0.26 | yes | 0 | 0 | 5.75 | 0 | 0 |
+| gyroid | octree | 27,092 | 0.91 | no | 2.80 | -1.22 | 0.28 | 12 | 27 |
+| gyroid | ftetwild | 39,476 | 17.43 | no | 0.23 | -0.01 | 10.81 | 0 | 0 |
+| gyroid | native | 22,540 | 0.46 | yes | 0 | 0 | 1.04 | 0 | 78 |
+| gyroid | netgen | 13,820 | 1.41 | yes | 0 | 0 | 0.08 | 33 | 156 |
+| gyroid | tetgen | 13,964 | 0.15 | yes | 0 | 0 | 0.06 | 52 | 206 |
+| gyroid | gmsh | 12,627 | 0.39 | yes | 0 | 0 | 0.06 | 42 | 194 |
+
+"Flat" counts the tetrahedra with a dihedral angle under 1 degree. The distance is in percent of the skin's size.
+
+![Least dihedral angle by backend and skin](/images/tetrahedralize_backends_hard_angles.png)
+
+- **Needles and thin triangles** are where the backends that keep the skin part: native is the only one of them without a flat tetrahedron on the plate and the gyroid. Its angles are small there all the same: half of the plate's tetrahedra are under 5 degrees.
+- **The gap** troubles none of them. The four that keep the skin end at the same least angle.
+- **Moving the skin helps most.** fTetWild has no angle under 10 degrees on any of the three, for a distance of 0.05 to 0.23 percent of the size. The octree loses the plate, which is thinner than its cells, and leaves 12 flat tetrahedra on the gyroid.
 
 ## Options and report
 
