@@ -3092,7 +3092,7 @@ jobs:
           pip install "bpy==4.2.*"
 
       - name: Blender bridge tests
-        run: python -m pytest tests/python/test_blender.py -v
+        run: python -m pytest tests/python/test_blender.py tests/python/test_blender_import.py -v
 
   # --------------------------------------------------------------------------
   # The browser viewer. Lives here rather than in wasm.yml because that

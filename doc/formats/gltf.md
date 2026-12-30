@@ -126,7 +126,7 @@ The C++ core (`write_gltf`, in `formats/gltf.hpp`) and the Python reference (`gl
 
 ## Validation
 
-The output passes the Khronos [glTF-Validator](https://github.com/KhronosGroup/glTF-Validator) with **zero errors, zero warnings and zero infos** on those fixtures, in both containers: `tests/python/test_gltf.py` runs it through `tests/python/gltf_validate.mjs` (the `gltf-validator` npm package) when `node` and the package are present, and the `gltf-validator` CI job requires it. It also loads in [trimesh](https://trimesh.org/) with the correct Y-up bounds. Loading in three.js and Blender, with the orientation and colours checked by eye, was not automated.
+The output passes the Khronos [glTF-Validator](https://github.com/KhronosGroup/glTF-Validator) with **zero errors, zero warnings and zero infos** on those fixtures, in both containers: `tests/python/test_gltf.py` runs it through `tests/python/gltf_validate.mjs` (the `gltf-validator` npm package) when `node` and the package are present, and the `gltf-validator` CI job requires it. It also loads in [trimesh](https://trimesh.org/) with the correct Y-up bounds. The same check runs on a file with a texture baked by [`bake_texture`](../bake_texture.md), from both engines. `tests/python/test_blender_import.py` (the `blender` CI job) imports that file with Blender's own importer and compares the texture's pixels, its link to *Base Color* and every corner's position and `uv` with the mesh that was written. Loading in three.js, checked by eye, was not automated.
 
 ## Not supported
 

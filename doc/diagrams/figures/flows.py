@@ -1029,7 +1029,6 @@ def roadmap_map():
                 ("2.4.3 coastal: verify", "S"),
                 ("2.4.5 3MF: verify", "S"),
                 ("2.4.7 OpenVDB wheels", "S"),
-                ("2.4.8 textures: verify", "S"),
                 ("2.4.9 PyFR · Nek5000", "S"),
             ],
             [],

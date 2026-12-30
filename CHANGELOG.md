@@ -71,6 +71,7 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **CI:** every wheel, and the free-threaded legs, run `tests/wheel_threads_smoke.py`: eight threads read, write and operate at once, agree with a serial run bit for bit and leave the GIL off (roadmap 3.15.1).
 - **CI:** the browser page in the wheel names the sources it was built from, and the `lint` job fails when one has changed since (`tools/check_viewer_page.py`, roadmap 7.3).
 - **CI:** the weekly fuzz campaign starts from the corpus of the run before, merged to the inputs that add coverage, and takes 240 seconds a format instead of 60 (`CORPUS_DIR` and `KEEP_DIR` of `tools/fuzz/run_campaign.sh`, roadmap 3.1.6).
+- **Added:** tests of baked textures against other readers (roadmap 2.4.8): the Khronos validator accepts a `.glb` written after `bake_texture` by either engine, and Blender imports it with the same pixels, material link, positions and `uv`.
 
 ## v23.1.1 (2026-12-27)
 

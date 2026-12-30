@@ -787,6 +787,24 @@ def test_the_khronos_validator_accepts_morph_targets(tmp_path, suffix):
     _validate(path)
 
 
+@pytest.mark.parametrize("engine", ["core", "python"])
+def test_the_khronos_validator_accepts_a_baked_texture(tmp_path, engine):
+    _require_validator()
+    sheet = mio.Mesh(
+        np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 1]], dtype=float),
+        [("triangle", np.array([[0, 1, 2]])), ("quad", np.array([[0, 1, 2, 3]]))],
+        point_data={
+            "uv": np.array([[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]),
+            "h": np.array([0.0, 1.0, 2.0, 3.0]),
+        },
+    )
+    baked, _ = mio.bake_texture(sheet, "h", size=(16, 8))
+    path = tmp_path / "baked.glb"
+    (mio.gltf.write if engine == "core" else _gltf.write)(str(path), baked)
+    assert "baseColorTexture" in str(read_glb(path)[0]["materials"])
+    _validate(path)
+
+
 def test_trimesh_loads_the_output(tmp_path):
     trimesh = pytest.importorskip("trimesh")
     path = tmp_path / "t.glb"
