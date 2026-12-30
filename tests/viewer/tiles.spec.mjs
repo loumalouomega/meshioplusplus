@@ -60,11 +60,21 @@ test('a tileset opens from its address, overview first, without waiting for WebA
 });
 
 test('zooming in refines what is in view, and zooming out needs nothing new', async ({ page }) => {
+    // Choose the coarse setting before any tile arrives: at the default one a fast
+    // machine can have asked for all of them, and then zooming in has nothing new to ask for.
+    let release = () => {};
+    const held = new Promise((resolve) => (release = resolve));
+    await page.route('**/*.glb', async (route) => {
+        await held;
+        await route.continue();
+    });
     await page.goto('./?tileset=samples/terrain/tileset.json');
-    await expect.poll(() => status(page)).toBe('ready');
     await page.selectOption('#tiles-detail', '16');
+    release();
+    await expect.poll(() => status(page)).toBe('ready');
     await settled(page);
     const before = await tiles(page);
+    expect(before.fetches).toBeLessThan(before.total);
 
     await page.selectOption('#tiles-detail', '1');
     await zoomIn(page);
