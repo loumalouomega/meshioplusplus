@@ -162582,7 +162582,7 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
                 const auto v = static_cast<std::size_t>(t[i]);
                 for (std::uint32_t p = first[v]; p < first[v + 1]; ++p) {
                     const auto w = static_cast<std::int64_t>(pairs[p][1]);
-                    if (((t[0] == w) | (t[1] == w) | (t[2] == w) | (t[3] == w)) != 0)
+                    if ((int{t[0] == w} | int{t[1] == w} | int{t[2] == w} | int{t[3] == w}) != 0)
                         joined[p].store(1, std::memory_order_relaxed);
                 }
             }
