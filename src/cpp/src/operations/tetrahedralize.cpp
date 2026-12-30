@@ -1157,11 +1157,16 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
     if (flat > 0)
         result.mWarnings.push_back(std::to_string(flat) +
                                    " tetrahedra are so flat that their volume rounds to nothing");
-    if (!tets.empty() && lo < detail::kTetFlatDeg)
-        for (const std::uint8_t f : detail::tet_flat_cells(points, tets, tet_region, bnd)) {
+    if (!tets.empty() && lo < detail::kTetFlatDeg) {
+        std::vector<std::uint8_t> kinds = detail::tet_flat_cells(points, tets, tet_region, bnd);
+        // The native backend may have put points of its own on the surface.
+        detail::tet_flat_forced(points, tets, tet_region, bnd, use_native ? np : points.size(),
+                                kinds);
+        for (const std::uint8_t f : kinds) {
             result.mNumFlatTetrahedra += f != 0;
             result.mNumForcedFlatTetrahedra += f == 2;
         }
+    }
     result.mMinDihedralDeg = tets.empty() ? 0.0 : lo;
     result.mMaxDihedralDeg = tets.empty() ? 0.0 : hi;
 

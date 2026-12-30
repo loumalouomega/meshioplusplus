@@ -312,6 +312,17 @@ TEST(TetFlatCells, AThinPlateForcesACellOnEachTriangle) {
     EXPECT_EQ(thick.mNumForcedFlatTetrahedra, 0);
 }
 
+// Twice as thick as what forces a cell on each triangle, it still forces one for each two
+// that face each other: both would need more than half of the room.
+TEST(TetFlatCells, FacingTrianglesForceACellTogether) {
+    mio::TetrahedralizeOptions o;
+    o.mBackend = mio::TetrahedralizeBackend::Native;
+    const auto both = mio::tetrahedralize(tuf_plate(2, 0.0075), o);
+    EXPECT_EQ(both.mNumForcedFlatTetrahedra, 2 * 2 * 2);
+    EXPECT_GE(both.mNumFlatTetrahedra, both.mNumForcedFlatTetrahedra);
+    EXPECT_EQ(mio::tetrahedralize(tuf_plate(2, 0.0105), o).mNumForcedFlatTetrahedra, 0);
+}
+
 TEST(TetUnflatten, RowsOfPointsAlongTheEdgesAreThinnedOut) {
     d::TetPlc::Result m = tuf_cube(60, 40, 1e-5);
     const std::vector<d::Vec3> points = m.mPoints;
@@ -432,6 +443,50 @@ TEST(TetUnflatten, WhatDoesNotGainIsTakenBack) {
     EXPECT_EQ(m.mPoints, before.mPoints);
     EXPECT_EQ(m.mTets, before.mTets);
     EXPECT_EQ(m.mComponent, before.mComponent);
+}
+
+// What neither points nor cavities clear can still go when its surroundings are meshed
+// anew. The surface and the rest of the mesh stay.
+TEST(TetRenew, PiecesAreMeshedAnewWhereThatLeavesFewer) {
+    for (const auto& [n, turn] : {std::pair{24, 0}, std::pair{16, 7}}) {
+        const auto kept = static_cast<std::size_t>(2 * n);
+        d::TetPlc::Result m = tuf_result(tuf_prism(n, 0.02, turn));
+        const std::vector<TufTri> skin = m.mTriangles;
+        const double volume = tuf_volume(m);
+        while (d::tet_unflatten(m, kept, 0.2)) {
+        }
+        ASSERT_GT(tuf_flat(m, 1), 0);
+        d::TetPlc::Result now = m;
+        EXPECT_TRUE(d::tet_native_renew(now, kept, {}));
+        EXPECT_EQ(tuf_flat(now, 1), 0);
+        tuf_check(now, skin, volume);
+        for (std::size_t v = 0; v < kept; ++v)
+            EXPECT_EQ(now.mPoints[v], m.mPoints[v]);
+        // Not beyond the limit, though.
+        d::TetNativeOptions few;
+        few.mMaxCells = static_cast<std::int64_t>(m.mTets.size());
+        d::TetPlc::Result same = m;
+        d::tet_native_renew(same, kept, few);
+        EXPECT_LE(same.mTets.size(), m.mTets.size());
+#if defined(MESHIOPLUSPLUS_PARALLEL_OPENMP)
+        const int threads = omp_get_max_threads();
+        for (const int k : {1, 4}) {
+            omp_set_num_threads(k);
+            d::TetPlc::Result again = m;
+            EXPECT_TRUE(d::tet_native_renew(again, kept, {}));
+            EXPECT_EQ(again.mPoints, now.mPoints) << k;
+            EXPECT_EQ(again.mTets, now.mTets) << k;
+        }
+        omp_set_num_threads(threads);
+#endif
+    }
+    // Nothing happens where there is none.
+    d::TetPlc::Result cube = tuf_cube(60, 0, 1e-5);
+    d::tet_unflatten(cube, 14);
+    ASSERT_EQ(tuf_flat(cube, 1), 0);
+    const std::vector<TufTet> tets = cube.mTets;
+    EXPECT_FALSE(d::tet_native_renew(cube, 14, {}));
+    EXPECT_EQ(cube.mTets, tets);
 }
 
 // Two thin plates, one on the other, each of whose triangles is a face of its

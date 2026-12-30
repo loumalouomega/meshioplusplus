@@ -98,6 +98,16 @@ bool tet_peel(const std::vector<Vec3>& rPoints,
               TetPeel& rOut);
 
 /**
+ * @brief Places for the top of a cap on triangle @p Of of a closed surface whose
+ * triangles are wound with their normal away from the inside: the cap is not flat and
+ * no other triangle runs into it. Those that leave the cap's three other facets the most
+ * room to the surface come first, no two of them close to one another, @p Most at most.
+ */
+std::vector<Vec3> tet_cap_tops(const std::vector<Vec3>& rPoints,
+                               const std::vector<std::array<std::int64_t, 3>>& rTriangles,
+                               std::size_t Of, std::size_t Most);
+
+/**
  * @brief The triangles of the surface at the flat tetrahedra, those of @p rFlat
  * that are not 0: the ones they are on, and the next one either way along the
  * normal of the largest facet.

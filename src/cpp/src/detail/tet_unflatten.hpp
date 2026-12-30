@@ -67,6 +67,9 @@ namespace meshioplusplus::detail {
  */
 bool tet_unflatten(TetPlc::Result& rCells, std::size_t NumKept, double Effort = 1.0);
 
+/// Drops the points that no tetrahedron is left on, but for the first @p NumKept.
+void tet_drop_unused(TetPlc::Result& rCells, std::size_t NumKept);
+
 /**
  * @brief Puts points on the surface's edges at the flat tetrahedra that are left,
  * the forced ones as well, each where it takes a flat one away and nowhere else.

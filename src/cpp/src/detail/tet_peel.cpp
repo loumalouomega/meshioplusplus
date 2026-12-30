@@ -32,6 +32,7 @@
 #include "meshioplusplus/operations/find_intersections.hpp"
 
 // Project includes (private, not installed)
+#include "fem_kernels.hpp"
 #include "predicates.hpp"
 #include "tet_facets.hpp"
 #include "tet_native.hpp"
@@ -62,6 +63,14 @@ constexpr double kTpeLadderSide = 0.05;
 constexpr double kTpeLadderTurn = 0.3;
 constexpr int kTpeLadderSteps = 60;
 
+// A cap alone: its least angle, how much room for its other facets is enough, what a
+// degree more of its least angle is worth in room, and how far apart two tops are, of
+// the triangle's longest side.
+constexpr double kTpeTopDeg = 1.03 * kTetFlatDeg;
+constexpr double kTpeTopRoom = 8.0;
+constexpr double kTpeTopAngle = 0.05;
+constexpr double kTpeTopApart = 0.12;
+
 // A crossing makes a ladder so much shorter, so many times in all.
 constexpr double kTpeShorter = 0.3;
 constexpr int kTpeRounds = 6;
@@ -89,6 +98,90 @@ double tpe_ray(const Vec3& rFrom, const Vec3& rWay, const Vec3& rA, const Vec3& 
         return none;
     const double t = vec3_dot(ac, q) / det;
     return t > 0.0 ? t : none;
+}
+
+using TpeCorners = std::array<Vec3, 3>;
+
+// Six times the volume.
+double tpe_volume(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) {
+    return -orient3d(rA.data(), rB.data(), rC.data(), rD.data());
+}
+
+// Whether the segment runs through the inside of the triangle.
+bool tpe_pierces(const Vec3& rP, const Vec3& rQ, const TpeCorners& rG) {
+    const double p = tpe_volume(rG[0], rG[1], rG[2], rP), q = tpe_volume(rG[0], rG[1], rG[2], rQ);
+    if (!((p > 0.0 && q < 0.0) || (p < 0.0 && q > 0.0)))
+        return false;
+    const double u = tpe_volume(rP, rQ, rG[0], rG[1]), v = tpe_volume(rP, rQ, rG[1], rG[2]),
+                 w = tpe_volume(rP, rQ, rG[2], rG[0]);
+    return (u > 0.0 && v > 0.0 && w > 0.0) || (u < 0.0 && v < 0.0 && w < 0.0);
+}
+
+// Whether a positive tetrahedron and a triangle run into each other. Touching is not
+// told, nor needed: what has the caps is checked once more when it is meshed.
+bool tpe_meets(const std::array<Vec3, 4>& rT, const TpeCorners& rG) {
+    for (std::size_t d = 0; d < 3; ++d)
+        if (std::max({rG[0][d], rG[1][d], rG[2][d]}) <
+                std::min({rT[0][d], rT[1][d], rT[2][d], rT[3][d]}) ||
+            std::min({rG[0][d], rG[1][d], rG[2][d]}) >
+                std::max({rT[0][d], rT[1][d], rT[2][d], rT[3][d]}))
+            return false;
+    for (const Vec3& r_x : rG)
+        if (tpe_volume(rT[0], rT[1], rT[2], r_x) > 0.0 &&
+            tpe_volume(rT[1], rT[0], rT[3], r_x) > 0.0 &&
+            tpe_volume(rT[2], rT[1], rT[3], r_x) > 0.0 &&
+            tpe_volume(rT[0], rT[2], rT[3], r_x) > 0.0)
+            return true;
+    for (std::size_t a = 0; a < 4; ++a)
+        for (std::size_t b = a + 1; b < 4; ++b)
+            if (tpe_pierces(rT[a], rT[b], rG))
+                return true;
+    for (const auto& r_f : kTetFacetCorners)
+        for (std::size_t e = 0; e < 3; ++e)
+            if (tpe_pierces(rG[e], rG[(e + 1) % 3], {rT[r_f[0]], rT[r_f[1]], rT[r_f[2]]}))
+                return true;
+    return false;
+}
+
+// A triangle's incentre, its normal, and the least height of a tetrahedron on it with
+// no angle under a degree there.
+struct TpeBase {
+    Vec3 mCentre{}, mNormal{};
+    double mLeast = 0.0;
+    explicit TpeBase(const TpeCorners& rX) {
+        const std::array<double, 3> side{tpe_length(rX[1], rX[2]), tpe_length(rX[2], rX[0]),
+                                         tpe_length(rX[0], rX[1])};
+        const double around = side[0] + side[1] + side[2];
+        const Vec3 normal = vec3_cross(vec3_sub(rX[1], rX[0]), vec3_sub(rX[2], rX[0]));
+        const double twice = std::sqrt(vec3_norm_sq(normal));
+        if (!(twice > 0.0))
+            return;
+        mNormal = vec3_scale(normal, 1.0 / twice);
+        for (std::size_t k = 0; k < 3; ++k)
+            mCentre = vec3_add(mCentre, vec3_scale(rX[k], side[k] / around));
+        mLeast = twice / around * std::tan(kTetFlatDeg * kTpeDeg);
+    }
+};
+
+// How many times that height fits between the triangle and the others, along its normal.
+double tpe_room(const TpeCorners& rX, const std::vector<TpeCorners>& rOthers) {
+    const TpeBase base(rX);
+    if (!(base.mLeast > 0.0))
+        return 0.0;
+    double gap = std::numeric_limits<double>::infinity();
+    for (std::size_t k = 0; k < 4; ++k) {
+        const double part = k == 3 ? 0.0 : 0.25;
+        const Vec3 from =
+            k == 3 ? base.mCentre
+                   : vec3_add(vec3_scale(base.mCentre, 1.0 - part), vec3_scale(rX[k], part));
+        for (const TpeCorners& r_g : rOthers) {
+            // Not those that the triangle hangs together with.
+            const double far = tpe_ray(from, base.mNormal, r_g[0], r_g[1], r_g[2]);
+            if (far > 1e-9 * base.mLeast)
+                gap = std::min(gap, far / (1.0 - part));
+        }
+    }
+    return gap / base.mLeast;
 }
 
 class TpePeeler {
@@ -415,6 +508,71 @@ bool tet_peel(const std::vector<Vec3>& rPoints, const std::vector<TpeTri>& rTria
         }
     }
     return false;
+}
+
+std::vector<Vec3> tet_cap_tops(const std::vector<Vec3>& rPoints,
+                               const std::vector<TpeTri>& rTriangles, std::size_t Of,
+                               std::size_t Most) {
+    const auto corners = [&](std::size_t T) {
+        const TpeTri& r_t = rTriangles[T];
+        return TpeCorners{rPoints[static_cast<std::size_t>(r_t[0])],
+                          rPoints[static_cast<std::size_t>(r_t[1])],
+                          rPoints[static_cast<std::size_t>(r_t[2])]};
+    };
+    // Turned over: with its normal to the inside.
+    const TpeCorners given = corners(Of), x{given[0], given[2], given[1]};
+    const TpeBase base(x);
+    if (!(base.mLeast > 0.0))
+        return {};
+    std::vector<TpeCorners> others;
+    others.reserve(rTriangles.size());
+    for (std::size_t t = 0; t < rTriangles.size(); ++t)
+        if (t != Of)
+            others.push_back(corners(t));
+    std::vector<std::pair<double, Vec3>> tops;
+    const auto attempt = [&](const Vec3& rFrom, double Height) {
+        const Vec3 top = vec3_add(rFrom, vec3_scale(base.mNormal, Height * base.mLeast));
+        const double angle = tet_min_dihedral(x[0], x[1], x[2], top);
+        if (!(angle >= kTpeTopDeg) || !(tpe_volume(x[0], x[1], x[2], top) > 0.0) ||
+            std::any_of(others.begin(), others.end(), [&](const TpeCorners& rG) {
+                return tpe_meets({x[0], x[1], x[2], top}, rG);
+            }))
+            return;
+        double room = kTpeTopRoom;
+        for (std::size_t k = 0; k < 3; ++k)
+            room = std::min(room, tpe_room({x[k], x[(k + 1) % 3], top}, others));
+        tops.emplace_back(room + kTpeTopAngle * std::min(angle, 20.0), top);
+    };
+    for (const double height : {1.05, 1.15, 1.3, 1.6, 2.2, 3.5, 6.0, 12.0, 25.0, 57.0})
+        attempt(base.mCentre, height);
+    // Over a grid on the triangle, and a coarser one around it.
+    constexpr int cells = 8;
+    for (int i = -cells / 2; i <= cells * 3 / 2; ++i)
+        for (int j = -cells / 2; j <= cells * 3 / 2; ++j) {
+            const bool within = i > 0 && j > 0 && i + j < cells;
+            if (!within && (i % 2 != 0 || j % 2 != 0))
+                continue;
+            const Vec3 from = vec3_add(
+                x[0], vec3_add(vec3_scale(vec3_sub(x[1], x[0]), static_cast<double>(i) / cells),
+                               vec3_scale(vec3_sub(x[2], x[0]), static_cast<double>(j) / cells)));
+            for (const double height : {0.3, 0.6, 1.1, 1.6, 2.4, 4.0, 8.0, 20.0, 50.0})
+                if (within || height > 3.0)
+                    attempt(from, height);
+        }
+    std::stable_sort(tops.begin(), tops.end(),
+                     [](const auto& rA, const auto& rB) { return rA.first > rB.first; });
+    const double apart = kTpeTopApart * std::max({tpe_length(x[0], x[1]), tpe_length(x[1], x[2]),
+                                                  tpe_length(x[2], x[0])});
+    std::vector<Vec3> out;
+    for (const auto& [room, r_top] : tops) {
+        if (out.size() >= Most)
+            break;
+        const Vec3& r_at = r_top;
+        if (std::none_of(out.begin(), out.end(),
+                         [&](const Vec3& rO) { return tpe_length(rO, r_at) < apart; }))
+            out.push_back(r_at);
+    }
+    return out;
 }
 
 std::vector<std::uint8_t> tet_peel_wanted(const std::vector<Vec3>& rPoints,

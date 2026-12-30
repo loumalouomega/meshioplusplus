@@ -1308,23 +1308,7 @@ bool tuf_clear(TetPlc::Result& rCells, std::size_t NumKept, const std::vector<st
         tuf_split_triangles(rCells, whole[static_cast<std::size_t>(r_s[0])],
                             whole[static_cast<std::size_t>(r_s[1])],
                             whole[static_cast<std::size_t>(r_s[2])]);
-    std::vector<std::int64_t> index(rCells.mPoints.size(), -1);
-    for (const auto& r_t : rCells.mTets)
-        for (const std::int64_t v : r_t)
-            index[static_cast<std::size_t>(v)] = 0;
-    std::size_t used = 0;
-    for (std::size_t v = 0; v < index.size(); ++v)
-        if (v < NumKept || index[v] == 0) {
-            rCells.mPoints[used] = rCells.mPoints[v];
-            index[v] = static_cast<std::int64_t>(used++);
-        }
-    rCells.mPoints.resize(used);
-    for (auto& r_t : rCells.mTets)
-        for (std::int64_t& r_v : r_t)
-            r_v = index[static_cast<std::size_t>(r_v)];
-    for (auto& r_t : rCells.mTriangles)
-        for (std::int64_t& r_v : r_t)
-            r_v = index[static_cast<std::size_t>(r_v)];
+    tet_drop_unused(rCells, NumKept);
     return true;
 }
 
@@ -1345,6 +1329,26 @@ std::size_t tuf_turned(const TetPlc::Result& rCells, std::vector<std::uint8_t>& 
 }
 
 }  // namespace
+
+void tet_drop_unused(TetPlc::Result& rCells, std::size_t NumKept) {
+    std::vector<std::int64_t> index(rCells.mPoints.size(), -1);
+    for (const auto& r_t : rCells.mTets)
+        for (const std::int64_t v : r_t)
+            index[static_cast<std::size_t>(v)] = 0;
+    std::size_t used = 0;
+    for (std::size_t v = 0; v < index.size(); ++v)
+        if (v < NumKept || index[v] == 0) {
+            rCells.mPoints[used] = rCells.mPoints[v];
+            index[v] = static_cast<std::int64_t>(used++);
+        }
+    rCells.mPoints.resize(used);
+    for (auto& r_t : rCells.mTets)
+        for (std::int64_t& r_v : r_t)
+            r_v = index[static_cast<std::size_t>(r_v)];
+    for (auto& r_t : rCells.mTriangles)
+        for (std::int64_t& r_v : r_t)
+            r_v = index[static_cast<std::size_t>(r_v)];
+}
 
 bool tet_unflatten(TetPlc::Result& rCells, std::size_t NumKept, double Effort) {
     return tuf_clear(
