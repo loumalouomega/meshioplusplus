@@ -403038,7 +403038,7 @@ void tile_pyramid(TileSource& rSource, const TileSink& rSink) {
     std::vector<std::int32_t> parents;
     // The operations a tile runs are parallel themselves; every backend but
     // Kokkos lets them be.
-    const bool nested = std::string_view(parallel_backend_name()) != "KOKKOS";
+    const bool nested = std::string_view(parallel_backend_name()) != "kokkos";
     const std::int32_t levels = rSource.mTree.mNumLevels;
     for (std::int32_t level = levels - 2; level >= 0; --level) {
         progress_checkpoint(static_cast<double>(levels - 2 - level) / (levels - 1), "tile");
