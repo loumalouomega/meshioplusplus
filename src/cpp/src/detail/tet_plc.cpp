@@ -1132,7 +1132,7 @@ void TetPlc::ReadTriangles(const std::vector<std::array<std::int64_t, 3>>& rTria
     mSegmentOf = std::move(segment_of);
 }
 
-void TetPlc::SplitSubsegment(Vertex A, Vertex B, bool Through) {
+void TetPlc::SplitSubsegment(Vertex A, Vertex B, bool Through, double At) {
     const std::int32_t id = mSegmentOf.at(EdgeKey(A, B));
     Segment& r_s = mSegments[static_cast<std::size_t>(id)];
     auto at = std::find_if(r_s.mChain.begin(), r_s.mChain.end(),
@@ -1142,8 +1142,10 @@ void TetPlc::SplitSubsegment(Vertex A, Vertex B, bool Through) {
     const Vec3 e = vec3_sub(mPoints[static_cast<std::size_t>(r_s.mB)],
                             mPoints[static_cast<std::size_t>(r_s.mA)]);
     const double length = std::sqrt(vec3_dot(e, e));
-    double t = 0.5 * (lo + hi);
-    if (lo == 0.0 || hi == 1.0) {
+    double t = At > 0.0 ? At : 0.5 * (lo + hi);
+    if (At > 0.0) {
+        // where it was asked for
+    } else if (lo == 0.0 || hi == 1.0) {
         // The power of two between a third and two thirds of the length.
         int exponent = 0;
         (void)std::frexp((hi - lo) * length * (2.0 / 3.0), &exponent);
@@ -1677,6 +1679,140 @@ bool TetPlc::FlipIn(const Tri& rT) {
     return false;
 }
 
+// Long edges side by side, each with an end in common with the next, are in one
+// another's way as long as their points are at different heights: a point level with
+// the middle of the next edge's piece keeps it from being an edge of the mesh. Two
+// edges from one point have theirs level at equal distances from it. So the edges
+// that such a strip or fan is made of get one measure along them all, passed on
+// from each to the next at the end they share, and points where that is a multiple
+// of a step. Strips the same way begin with the measure along one direction, so that
+// theirs are level too, about: two walls close together.
+void TetPlc::PlanLevels(std::size_t From) {
+    std::vector<std::int32_t> seeds, others;
+    for (std::size_t i = From; i < mLost.size(); ++i) {
+        const auto [a, b] = mLost[i];
+        const auto it = mSegmentOf.find(EdgeKey(a, b));
+        if (it != mSegmentOf.end())
+            (Crossings(a, b).size() > kStallCrossings ? seeds : others).push_back(it->second);
+    }
+    std::sort(seeds.begin(), seeds.end());
+    std::sort(others.begin(), others.end());
+    const std::size_t deep = seeds.size();
+    seeds.insert(seeds.end(), others.begin(), others.end());
+    std::unordered_map<Vertex, std::vector<std::int32_t>> at;
+    for (std::size_t s = 0; s < mSegments.size(); ++s)
+        for (const Vertex v : {mSegments[s].mA, mSegments[s].mB})
+            at[v].push_back(static_cast<std::int32_t>(s));
+    const auto along = [&](std::int32_t S) {
+        const Segment& r_s = mSegments[static_cast<std::size_t>(S)];
+        return vec3_sub(mPoints[static_cast<std::size_t>(r_s.mB)],
+                        mPoints[static_cast<std::size_t>(r_s.mA)]);
+    };
+    // The measure where each edge starts, and whether it falls from there on.
+    struct Measure {
+        double mStart = 0.0;
+        bool mFalls = false;
+        bool mKnown = false;
+    };
+    std::vector<Measure> measure(mSegments.size());
+    std::vector<std::pair<Vec3, double>> ways;  // with the length of the edge each is from
+    for (std::size_t n = 0; n < seeds.size(); ++n) {
+        const std::int32_t seed = seeds[n];
+        Measure& r_first = measure[static_cast<std::size_t>(seed)];
+        if (r_first.mKnown)
+            continue;
+        const Vec3 first = along(seed);
+        const double size = std::sqrt(vec3_norm_sq(first));
+        auto way = std::find_if(ways.begin(), ways.end(), [&](const auto& rW) {
+            return std::fabs(vec3_dot(rW.first, first)) >= kLevelCos * size;
+        });
+        if (n >= deep && (way == ways.end() || size < kLevelShorter * way->second))
+            continue;
+        if (way == ways.end())
+            way = ways.insert(ways.end(), {vec3_scale(first, 1.0 / size), size});
+        r_first.mStart = vec3_dot(
+            way->first,
+            mPoints[static_cast<std::size_t>(mSegments[static_cast<std::size_t>(seed)].mA)]);
+        r_first.mFalls = vec3_dot(way->first, first) < 0.0;
+        r_first.mKnown = true;
+        std::vector<std::int32_t> strip{seed};
+        double longest = 0.0;
+        // NOLINTNEXTLINE(modernize-loop-convert): the strip grows
+        for (std::size_t i = 0; i < strip.size(); ++i) {
+            const std::int32_t s = strip[i];
+            const Segment& r_s = mSegments[static_cast<std::size_t>(s)];
+            const Measure own = measure[static_cast<std::size_t>(s)];
+            const Vec3 e = along(s);
+            const double length = std::sqrt(vec3_norm_sq(e));
+            longest = std::max(longest, length);
+            for (const Vertex v : {r_s.mA, r_s.mB}) {
+                const double here =
+                    v == r_s.mA ? own.mStart : own.mStart + (own.mFalls ? -length : length);
+                for (const std::int32_t other : at[v]) {
+                    Measure& r_other = measure[static_cast<std::size_t>(other)];
+                    if (r_other.mKnown)
+                        continue;
+                    const Vec3 f = along(other);
+                    const double its = std::sqrt(vec3_norm_sq(f));
+                    const bool starts = mSegments[static_cast<std::size_t>(other)].mA == v;
+                    // Both away from the point they share.
+                    const double cosine = ((v == r_s.mA) == starts ? 1.0 : -1.0) * vec3_dot(e, f);
+                    if (its < kLevelShorter * length || cosine < kLevelCos * its * length)
+                        continue;
+                    r_other.mKnown = true;
+                    r_other.mFalls = (v == r_s.mA) == starts ? own.mFalls : !own.mFalls;
+                    r_other.mStart = starts ? here : here - (r_other.mFalls ? -its : its);
+                    strip.push_back(other);
+                }
+            }
+        }
+        const double step = std::exp2(std::floor(std::log2(longest / kLevelsPerEdge)));
+        for (const std::int32_t s : strip) {
+            const Measure& r_m = measure[static_cast<std::size_t>(s)];
+            const double length = std::sqrt(vec3_norm_sq(along(s)));
+            const double low = r_m.mFalls ? r_m.mStart - length : r_m.mStart;
+            const double high = low + length;
+            // The edges at an end are as long as the next ends are away, about.
+            const auto room = [&](Vertex V) {
+                double least = step;
+                for (const std::int32_t other : at[V])
+                    least = std::min(least, std::sqrt(vec3_norm_sq(along(other))));
+                return least;
+            };
+            const Segment& r_s = mSegments[static_cast<std::size_t>(s)];
+            const double at_low = room(r_m.mFalls ? r_s.mB : r_s.mA);
+            const double at_high = room(r_m.mFalls ? r_s.mA : r_s.mB);
+            std::vector<double> parts;
+            const auto put = [&](double X, double Size) {  // not next to an end
+                if (X > low + 0.25 * Size && X < high - 0.25 * Size)
+                    parts.push_back((r_m.mFalls ? r_m.mStart - X : X - low) / length);
+            };
+            // Halved until it is no longer than twice as far from each end.
+            std::vector<std::array<double, 2>> todo;
+            const double from = std::floor(low / step);
+            const auto steps = static_cast<int>(std::ceil(high / step) - from);
+            todo.reserve(static_cast<std::size_t>(std::max(steps, 0)));
+            for (int i = 0; i < steps; ++i)
+                todo.push_back({step * (from + i), step});
+            while (!todo.empty()) {
+                const auto [x, wide] = todo.back();
+                todo.pop_back();
+                const double below = std::max(x - low, 0.0), above = std::max(high - x - wide, 0.0);
+                if (x + wide > low && x < high &&
+                    ((wide > 2.0 * below && wide > at_low) ||
+                     (wide > 2.0 * above && wide > at_high))) {
+                    todo.push_back({x, 0.5 * wide});
+                    todo.push_back({x + 0.5 * wide, 0.5 * wide});
+                    continue;
+                }
+                put(x, wide);
+            }
+            std::sort(parts.begin(), parts.end());
+            mPlanned.emplace_back(s, std::move(parts));
+        }
+    }
+}
+
 void TetPlc::RecoverEdges() {
     std::vector<std::uint64_t> have;
     for (const Tet& r_cell : mCells)
@@ -1709,7 +1845,8 @@ void TetPlc::RecoverEdges() {
                         mLost.end());
         }
     // Long needles side by side can go on cutting one another.
-    std::size_t limit = 20000 + (mFlips ? 2 * mLost.size() : 10 * mSegments.size());
+    std::size_t limit = static_cast<std::size_t>(mMayRestart ? 0 : mCounts.mEdgePoints) + 20000 +
+                        (mFlips ? 2 * mLost.size() : 10 * mSegments.size());
     // That shows long before: each round over the pieces that are missing should
     // leave fewer of them. In all the models of the plan's gate it does, with under
     // a hundred left after eight rounds, but for one. There most pieces cross
@@ -1725,8 +1862,14 @@ void TetPlc::RecoverEdges() {
             missing.push_back(round_end - i);
             const std::size_t n = missing.size();
             progress_checkpoint(0.0, "tetrahedralize:surface");
-            if (mFlips && !mStalled && n > kStallRounds && missing.back() >= kStallMissing &&
-                missing.back() >= missing[n - 1 - kStallRounds]) {
+            const std::size_t before = n > kStallRounds ? missing[n - 1 - kStallRounds] : 0;
+            const bool many = mFlips && !mStalled && missing.back() >= kStallMissing;
+            if (many && mMayRestart && 10 * missing.back() >= 9 * before && before > 0) {
+                PlanLevels(i);
+                if (!mPlanned.empty())
+                    return;
+            }
+            if (many && missing.back() >= before && before > 0) {
                 mStalled = true;
                 mSplits.assign(mSplits.size(), 0);
                 limit = 20000 + 10 * mSegments.size();
@@ -1770,7 +1913,8 @@ void TetPlc::RecoverEdges() {
         // Pieces that get shorter and shorter run into what stays in place.
         const Segment& r_segment = mSegments[static_cast<std::size_t>(it->second)];
         if (mFlips && !mStalled &&
-            (static_cast<std::size_t>(mSplits[static_cast<std::size_t>(it->second)]) > kMaxSplits ||
+            (static_cast<std::size_t>(mSplits[static_cast<std::size_t>(it->second)]) >
+                 (mLeveled ? kMaxSplitsLeveled : kMaxSplits) ||
              r_segment.mChain.size() > kMaxChain)) {
             mLostEdges.insert(it->second);
             continue;
@@ -2689,13 +2833,25 @@ void TetPlc::Build(const std::vector<Vec3>& rPoints,
     // point beforehand, and it all starts again; in the end without flips,
     // where every triangle is known to be within reach.
     std::vector<std::int32_t> extra, before;
+    Levels levels;
+    bool may_restart = true;
     for (const std::int32_t s : rStuck) {
         extra.resize(std::max(extra.size(), static_cast<std::size_t>(s) + 1), 0);
         ++extra[static_cast<std::size_t>(s)];
     }
     for (std::int64_t attempt = 0; attempt < kMaxAttempts; ++attempt) {
         try {
-            Build(rPoints, rTriangles, true, extra);
+            Build(rPoints, rTriangles, true, extra, levels, may_restart);
+            if (!mPlanned.empty()) {
+                levels = std::move(mPlanned);
+                may_restart = false;
+                try {
+                    Build(rPoints, rTriangles, true, extra, levels);
+                } catch (const std::exception&) {  // on without them, then
+                    levels.clear();
+                    Build(rPoints, rTriangles, true, extra);
+                }
+            }
         } catch (const PlcInput&) {
             throw;
         } catch (const std::exception&) {
@@ -2744,9 +2900,12 @@ void TetPlc::Build(const std::vector<Vec3>& rPoints,
 
 void TetPlc::Build(const std::vector<Vec3>& rPoints,
                    const std::vector<std::array<std::int64_t, 3>>& rTriangles, bool Flips,
-                   const std::vector<std::int32_t>& rExtra) {
+                   const std::vector<std::int32_t>& rExtra, const Levels& rLevels,
+                   bool MayRestart) {
     *this = TetPlc();
     mFlips = Flips;
+    mMayRestart = MayRestart;
+    mLeveled = !rLevels.empty();
     Dt3d dt;
     const std::vector<std::int64_t> ranks = plc_ranks(rPoints, rTriangles);
     if (!dt.Build(rPoints, ranks))
@@ -2781,6 +2940,18 @@ void TetPlc::Build(const std::vector<Vec3>& rPoints,
     ReadTriangles(rTriangles);
     FindFlats();
     mSplits.assign(mSegments.size(), 0);
+    for (const auto& [s, parts] : rLevels)
+        for (const double x : parts) {
+            const auto& r_chain = mSegments[static_cast<std::size_t>(s)].mChain;
+            const auto after = std::find_if(r_chain.begin(), r_chain.end(),
+                                            [&](const auto& rP) { return rP.first > x; });
+            SplitSubsegment((after - 1)->second, after->second, false, x);
+            ++mCounts.mLevelPoints;
+        }
+    if (!rLevels.empty())
+        std::erase_if(mLost, [&](const auto& rE) {  // split since
+            return mSegmentOf.count(EdgeKey(rE.first, rE.second)) == 0;
+        });
     for (std::size_t i = 0; i < rExtra.size(); ++i)
         for (std::int32_t k = 0; k < rExtra[i]; ++k) {
             const auto& r_chain = mSegments[i].mChain;
@@ -2792,6 +2963,8 @@ void TetPlc::Build(const std::vector<Vec3>& rPoints,
             SplitSubsegment(r_chain[widest].second, r_chain[widest + 1].second, false);
         }
     RecoverEdges();
+    if (!mPlanned.empty())
+        return;
     for (std::size_t t = 0; t < mTriangles.size(); ++t)
         if (std::none_of(mTriangleSegments[t].begin(), mTriangleSegments[t].end(),
                          [&](std::int32_t S) { return mLostEdges.count(S) != 0; }))

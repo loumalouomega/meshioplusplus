@@ -71,6 +71,23 @@ constexpr int kTetNativeSweeps = 3;
 // this one alone.
 constexpr double kTetNativePoorDeg = 30.0;
 
+// Clearing flat tetrahedra by turns: `optimize_volume` puts points in around them,
+// so many rings wide, until every dihedral angle there is so large or no point
+// helps, and `tet_unflatten` clears what is flat then, with its chains, which take
+// longest, only after a turn that left no fewer.
+constexpr int kTetNativeClearRings = 2;
+constexpr double kTetNativeClearDeg = 2.0;
+// It ends after so many turns, after so many in a row that left no fewer, or with so
+// many tetrahedra: where turns bring nothing the mesh only grows. In a mesh under
+// `kTetNativeClearCells` they take longer than all the rest, so two in a row do.
+constexpr int kTetNativeClearTurns = 24;
+constexpr int kTetNativeClearDry = 4;
+constexpr int kTetNativeClearDrySmall = 2;
+constexpr std::size_t kTetNativeClearGrowth = 4;
+constexpr std::size_t kTetNativeClearCells = 20000;
+// The chains alone are tried too unless one in so many is left at most.
+constexpr int kTetNativeClearChains = 3;
+
 using TetNativeCell = std::array<std::int64_t, 4>;
 
 bool tet_native_keep = false;
@@ -191,9 +208,10 @@ private:
 };
 
 // `optimize_volume` on these cells of one component, whose boundary it holds
-// still; they are replaced by what it makes of them.
-void tet_native_improve(std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& rCells,
-                        int Sweeps) {
+// still; they are replaced by what it makes of them. With @p InsertBelow it also
+// puts points in where an angle is under that, after `rPoints`'s.
+void tet_native_improve(std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& rCells, int Sweeps,
+                        double InsertBelow = 0.0) {
     std::vector<std::int64_t> used, conn;
     for (const TetNativeCell& t : rCells)
         conn.insert(conn.end(), t.begin(), t.end());
@@ -217,8 +235,14 @@ void tet_native_improve(std::vector<Vec3>& rPoints, std::vector<TetNativeCell>& 
     mesh.AddCellBlock("tetra", std::move(cells));
     OptimizeVolumeOptions options;
     options.mMaxIterations = Sweeps;
+    options.mInsertVertices = InsertBelow > 0.0;
+    options.mImproveBelow = InsertBelow;
     const OptimizeVolumeResult better = optimize_volume(mesh, options);
     const NDArray& r_x = better.mMesh.Points();
+    for (std::size_t i = used.size(); i < better.mMesh.NumPoints(); ++i) {
+        used.push_back(static_cast<std::int64_t>(rPoints.size()));
+        rPoints.emplace_back();
+    }
     for (std::size_t i = 0; i < used.size(); ++i)
         rPoints[static_cast<std::size_t>(used[i])] = {
             read_double(r_x, 3 * i), read_double(r_x, 3 * i + 1), read_double(r_x, 3 * i + 2)};
@@ -273,6 +297,81 @@ void tet_native_optimize(TetPlc::Result& rCells, int Steps) {
         rCells.mTets.insert(rCells.mTets.end(), r_part.begin(), r_part.end());
         rCells.mComponent.resize(rCells.mTets.size(), c);
     }
+}
+
+// Points put in around the flat cells of @p rFlat, one component at a time.
+void tet_native_loosen(TetPlc::Result& rCells, const std::vector<std::uint8_t>& rFlat) {
+    const std::size_t n = rCells.mTets.size();
+    std::vector<std::uint8_t> in(n, 0);
+    std::vector<std::int32_t> components;
+    for (std::size_t t = 0; t < n; ++t)
+        if (rFlat[t] == 1) {
+            in[t] = 1;
+            components.push_back(rCells.mComponent[t]);
+        }
+    std::sort(components.begin(), components.end());
+    components.erase(std::unique(components.begin(), components.end()), components.end());
+    tet_grow(rCells.mTets, rCells.mPoints.size(), kTetNativeClearRings, in);
+    std::vector<std::vector<TetNativeCell>> parts(components.size());
+    std::size_t kept = 0;
+    for (std::size_t t = 0; t < n; ++t) {
+        const auto c = std::lower_bound(components.begin(), components.end(), rCells.mComponent[t]);
+        if (in[t] != 0 && c != components.end() && *c == rCells.mComponent[t]) {
+            parts[static_cast<std::size_t>(c - components.begin())].push_back(rCells.mTets[t]);
+        } else {
+            rCells.mTets[kept] = rCells.mTets[t];
+            rCells.mComponent[kept++] = rCells.mComponent[t];
+        }
+    }
+    rCells.mTets.resize(kept);
+    rCells.mComponent.resize(kept);
+    for (std::size_t c = 0; c < parts.size(); ++c) {
+        tet_native_improve(rCells.mPoints, parts[c], kTetNativeSweeps, kTetNativeClearDeg);
+        rCells.mTets.insert(rCells.mTets.end(), parts[c].begin(), parts[c].end());
+        rCells.mComponent.resize(rCells.mTets.size(), components[c]);
+    }
+}
+
+// Clears the flat cells that the surface does not force, by turns, and keeps what
+// has the fewest, with no more than @p MaxCells unless there were (0: any number).
+// Nothing changes where there are none.
+void tet_native_clear(TetPlc::Result& rCells, std::size_t NumKept, std::int64_t MaxCells) {
+    std::vector<std::uint8_t> flat;
+    const auto count = [&](const TetPlc::Result& rOf) {
+        flat = tet_flat_cells(rOf.mPoints, rOf.mTets, rOf.mComponent, rOf.mTriangles);
+        return std::count(flat.begin(), flat.end(), std::uint8_t{1});
+    };
+    if (count(rCells) == 0)
+        return;
+    TetPlc::Result now = rCells, first = rCells;
+    tet_unflatten(now, NumKept, 0.0);
+    auto fewest = count(now);
+    const auto plain = fewest;
+    std::size_t most = kTetNativeClearGrowth * now.mTets.size() + kTetNativeClearCells;
+    if (MaxCells > 0)
+        most = std::min(most, static_cast<std::size_t>(MaxCells));
+    const int dry_most =
+        now.mTets.size() < kTetNativeClearCells ? kTetNativeClearDrySmall : kTetNativeClearDry;
+    rCells = now;
+    for (int turn = 0, dry = 0;
+         turn < kTetNativeClearTurns && dry < dry_most && fewest > 0 && now.mTets.size() <= most;
+         ++turn) {
+        progress_checkpoint(0.9, "tetrahedralize:optimize");
+        tet_native_loosen(now, flat);
+        tet_unflatten(now, NumKept, dry == 0 ? 0.0 : 1.0);
+        const auto left = count(now);
+        dry = left < fewest ? 0 : dry + 1;
+        if (left < fewest && (MaxCells <= 0 || now.mTets.size() <= most)) {
+            fewest = left;
+            rCells = now;
+        }
+    }
+    if (kTetNativeClearChains * fewest <= plain)
+        return;
+    // Where the turns left some, the chains alone may have left fewer.
+    tet_unflatten(first, NumKept, 1.0);
+    if (count(first) < fewest)
+        rCells = std::move(first);
 }
 
 // Refuses a surface that crosses itself, which takes a moment here, where the
@@ -602,7 +701,7 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
     progress_checkpoint(0.7, "tetrahedralize:optimize");
     if (rOptions.mOptimizeSteps > 0) {
         tet_native_optimize(r_cells, rOptions.mOptimizeSteps);
-        tet_unflatten(r_cells, used.size());
+        tet_native_clear(r_cells, used.size(), rOptions.mMaxCells);
     }
     if (rOptions.mSplitSurface)
         out.mCounts.mPointsLeft += tet_split_surface(r_cells, used.size());

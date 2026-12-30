@@ -192,11 +192,37 @@ mio::Mesh tuf_prism(int N, double High, int Turn) {
     return tuf_mesh(x, t);
 }
 
-// What the mesher has of a surface when it comes to `tet_unflatten`.
-d::TetPlc::Result tuf_result(const mio::Mesh& rSurface) {
+// A tube 50 long over the regular `N`-gon, its walls 0.4 thick: each side of it is
+// two needles, with all the room they need above them.
+mio::Mesh tuf_tube(int N) {
+    std::vector<d::Vec3> x;
+    std::vector<TufTri> t;
+    for (const double radius : {1.0, 0.6})
+        for (const double z : {0.0, 50.0})
+            for (int i = 0; i < N; ++i) {
+                const double a = 2.0 * std::numbers::pi * i / N;
+                x.push_back({radius * std::cos(a), radius * std::sin(a), z});
+            }
+    for (std::int64_t i = 0; i < N; ++i) {
+        const std::int64_t j = (i + 1) % N;
+        const auto quad = [&](std::int64_t A, std::int64_t B, std::int64_t C, std::int64_t D) {
+            t.push_back({A, B, C});
+            t.push_back({A, C, D});
+        };
+        quad(i, j, N + j, N + i);                          // outside
+        quad(2 * N + j, 2 * N + i, 3 * N + i, 3 * N + j);  // inside
+        quad(j, i, 2 * N + i, 2 * N + j);                  // below
+        quad(N + i, N + j, 3 * N + j, 3 * N + i);          // above
+    }
+    return tuf_mesh(x, t);
+}
+
+// What the mesher makes of a surface; with no `Steps`, what it has when it comes to
+// `tet_unflatten`.
+d::TetPlc::Result tuf_result(const mio::Mesh& rSurface, int Steps = 0) {
     mio::TetrahedralizeOptions o;
     o.mBackend = mio::TetrahedralizeBackend::Native;
-    o.mOptimizeSteps = 0;
+    o.mOptimizeSteps = Steps;
     const mio::Mesh made = mio::tetrahedralize(rSurface, o).mMesh;
     d::TetPlc::Result m;
     for (std::size_t v = 0; v < made.NumPoints(); ++v)
@@ -324,6 +350,31 @@ TEST(TetUnflatten, FannedPrismsKeepNoFlatCell) {
     }
 }
 
+// Rows of needles, all with room above them: a point clears the one below it and
+// costs its neighbours, so they only go once there are points over all of them.
+TEST(TetUnflatten, RowsOfNeedlesKeepNoFlatCell) {
+    mio::TetrahedralizeOptions o;
+    o.mBackend = mio::TetrahedralizeBackend::Native;
+    const mio::Mesh tube = tuf_tube(60);
+    d::TetPlc::Result m = tuf_result(tube);
+    d::tet_unflatten(m, 240);
+    EXPECT_GT(tuf_flat(m, 1), 0);  // not by the search over cavities alone
+
+    const auto r = mio::tetrahedralize(tube, o);
+    EXPECT_EQ(r.mNumFlatTetrahedra, 0);
+    EXPECT_TRUE(r.mBoundaryPreserved);
+    EXPECT_FALSE(r.mBoundarySubdivided);
+    const double area = 30.0 * std::sin(2.0 * std::numbers::pi / 60.0);  // of the 60-gon
+    EXPECT_NEAR(tuf_volume(tuf_result(tube, o.mOptimizeSteps)), 50.0 * area * (1.0 - 0.36), 1e-9);
+
+    // Within `mMaxCells`, with what fits of it.
+    o.mMaxCells = 2500;
+    const auto few = mio::tetrahedralize(tube, o);
+    EXPECT_LE(few.mNumTetrahedra, 2500);
+    EXPECT_GT(few.mNumFlatTetrahedra, 0);
+    EXPECT_TRUE(few.mBoundaryPreserved);
+}
+
 // What does not gain is taken back: here nothing more does, and after some
 // thousand cavities filled and taken back the mesh is the same to the last bit.
 TEST(TetUnflatten, WhatDoesNotGainIsTakenBack) {
@@ -378,7 +429,7 @@ TEST(TetUnflatten, SplittingTheSurfaceClearsWhatItsTrianglesForce) {
         EXPECT_TRUE(kept.mBoundaryPreserved);
         o.mSplitSurface = true;
         const auto r = mio::tetrahedralize(s, o);
-        EXPECT_LT(r.mNumFlatTetrahedra, kept.mNumFlatTetrahedra);
+        EXPECT_EQ(r.mNumFlatTetrahedra, 0);  // a small mesh gets work enough for it
         EXPECT_GT(r.mNumBoundaryPointsAdded, 0);
         EXPECT_TRUE(r.mBoundarySubdivided);
         EXPECT_FALSE(r.mBoundaryPreserved);
@@ -438,6 +489,24 @@ TEST(TetUnflatten, SplittingTheSurfaceClearsWhatItsTrianglesForce) {
                                r.mMesh.Points().As<double>() + 3 * r.mMesh.NumPoints(),
                                again.mMesh.Points().As<double>()));
     }
+}
+
+// Fewer flat ones in all, or the surface stays as it is.
+TEST(TetUnflatten, SplittingTheSurfaceLeavesNoMoreFlatCells) {
+    for (const int n : {8, 12})
+        for (const double high : {0.002, 0.01, 0.03}) {
+            d::TetPlc::Result m = tuf_result(tuf_prism(n, high, n / 3));
+            const auto count = [&]() { return tuf_flat(m, 1) + tuf_flat(m, 2); };
+            const auto before = count();
+            const std::size_t triangles = m.mTriangles.size(), tets = m.mTets.size();
+            const auto points = d::tet_split_surface(m, static_cast<std::size_t>(2 * n));
+            if (points > 0) {
+                EXPECT_LT(count(), before) << n << " " << high;
+            } else {
+                EXPECT_EQ(m.mTriangles.size(), triangles);
+                EXPECT_EQ(m.mTets.size(), tets);
+            }
+        }
 }
 
 TEST(TetUnflatten, SplittingTheSurfaceIsRefusedWhereItCannotBeKept) {

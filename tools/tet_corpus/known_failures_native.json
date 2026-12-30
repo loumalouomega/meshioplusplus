@@ -1,6 +1,6 @@
 {
   "Version": 1,
-  "comment": "Roadmap 23.15.1: the Thingi10K sample models that the native backend does not finish within the 300 s of the weekly run. 135077, a fan of long needles, is meshed, but takes 17 minutes on one thread. Same rules as known_failures.json, which is Netgen's list.",
+  "comment": "Roadmap 23.15.1: the Thingi10K sample models that the native backend does not finish within the 300 s of the weekly run. 135077, a fan of long needles, is meshed, but takes 8 minutes on four threads. Same rules as known_failures.json, which is Netgen's list.",
   "models": {
     "135077": "timeout"
   }

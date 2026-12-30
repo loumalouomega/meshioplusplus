@@ -59,6 +59,22 @@ inline std::array<std::int64_t, 3> tet_facet_key(
     return {a, b, c};
 }
 
+/// Grows the tetrahedra marked in @p rIn by `Rings` rings through shared points.
+inline void tet_grow(const std::vector<std::array<std::int64_t, 4>>& rTets, std::size_t NumPoints,
+                     int Rings, std::vector<std::uint8_t>& rIn) {
+    std::vector<std::uint8_t> near(NumPoints, 0);
+    for (int ring = 0; ring < Rings; ++ring) {
+        for (std::size_t t = 0; t < rTets.size(); ++t)
+            if (rIn[t] != 0)
+                for (const std::int64_t v : rTets[t])
+                    near[static_cast<std::size_t>(v)] = 1;
+        for (std::size_t t = 0; t < rTets.size(); ++t)
+            rIn[t] = std::any_of(rTets[t].begin(), rTets[t].end(), [&](std::int64_t V) {
+                return near[static_cast<std::size_t>(V)] != 0;
+            });
+    }
+}
+
 /**
  * @brief Per facet slot the other slot with the same three vertices, or -1 on
  * the boundary. A facet more than two tetrahedra share pairs its first two
