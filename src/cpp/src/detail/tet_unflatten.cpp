@@ -21,6 +21,7 @@
 // Project includes (private, not installed)
 #include "tet_unflatten.hpp"
 #include "fem_kernels.hpp"
+#include "parallel_workers.hpp"
 #include "predicates.hpp"
 #include "splitmix.hpp"
 #include "tet_facets.hpp"
@@ -29,6 +30,7 @@
 // System includes
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <tuple>
@@ -82,6 +84,9 @@ constexpr double kTufSplitEnd = 0.02;
 // How close a new point is settled, of the reach of its cells; less in a chain.
 constexpr double kTufSettle = 1e-4;
 constexpr double kTufSettleChain = 1e-3;
+
+// With fewer points to judge than this it is not worth waking other threads.
+constexpr std::size_t kTufShared = 8;
 
 class TufPatch {
 public:
@@ -167,11 +172,33 @@ private:
     };
     static constexpr double kGain = 1e-6;  // less is rounding
 
+    // A point to dig a cavity for, and what comes of it.
+    struct Ask {
+        std::vector<std::int32_t> mSeed;
+        std::int32_t mApex = -1;
+        Vec3 mWhere{};
+    };
+    struct Dug {
+        Cavity mBest;  // the one that gains the most
+        Cavity mAny;   // the same whatever it loses, with `mpAll`
+        std::int64_t mWork = 0;
+    };
+    // What a thread digs with.
+    struct Tools {
+        std::vector<std::uint32_t> mMark;  // of each cell: the round it was taken in
+        std::uint32_t mRound = 0;
+        std::vector<std::int32_t> mCells;
+        std::vector<Face> mFront;
+    };
+
     static std::size_t At(std::int64_t I) { return static_cast<std::size_t>(I); }
     const Vec3& P(std::int32_t V) const { return mPoints[At(V)]; }
 
     double Cost(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) const {
         ++mWork;
+        return CostAt(rA, rB, rC, rD);
+    }
+    double CostAt(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) const {
         const double volume = -orient3d(rA.data(), rB.data(), rC.data(), rD.data());
         if (!(volume > 0.0))
             return kTufTurned;
@@ -236,18 +263,64 @@ private:
         return std::find(rIds.begin(), rIds.end(), V) != rIds.end();
     }
 
-    // Digs the cavity that `rWhere`, the point `Apex` when that is not -1, sees
-    // from `rSeed` on; `rBest` when it gains more than what that holds. With `mpAll`
-    // the best one from here goes there, whatever it loses.
-    void Dig(const std::vector<std::int32_t>& rSeed, std::int32_t Apex, const Vec3& rWhere,
-             Cavity& rBest) {
-        if (rBest.mFine)
-            return;
-        Cavity mine;
-        mine.mGain = -std::numeric_limits<double>::infinity();
-        ++mRound;
-        mCells.clear();
-        mFront.clear();
+    // Asks for the cavity that `rWhere`, the point `Apex` when that is not -1, sees
+    // from `rSeed` on.
+    void Dig(const std::vector<std::int32_t>& rSeed, std::int32_t Apex, const Vec3& rWhere) {
+        mAsked.push_back({rSeed, Apex, rWhere});
+    }
+
+    // Digs those asked for: `rBest` becomes the first that gains more than all before
+    // it, but none after one that leaves nothing to gain. With `mpAll` the best one of
+    // each goes there, whatever it loses. On several threads all are dug and those
+    // after the last that counts thrown away, work and all, so that the result does not
+    // depend on how many there are.
+    void DigAll(Cavity& rBest) {
+        const auto take = [&](const Ask& rAsk, Dug& rDug) {
+            mWork += rDug.mWork;
+            for (Cavity* p_cavity : {&rDug.mBest, &rDug.mAny}) {
+                p_cavity->mApex = rAsk.mApex;
+                p_cavity->mPlace = rAsk.mWhere;
+            }
+            if (rDug.mBest.mGain > rBest.mGain)
+                rBest = std::move(rDug.mBest);
+            if (mpAll != nullptr && !rDug.mAny.mCells.empty())
+                mpAll->push_back(std::move(rDug.mAny));
+        };
+        const std::size_t n = mAsked.size();
+        const std::size_t workers = rBest.mFine || n < kTufShared ? 1 : std::min(mWorkers, n);
+        mTools.resize(std::max(mTools.size(), workers));
+        if (workers > 1) {
+            std::vector<Dug> dug(n);
+            std::atomic<std::size_t> next{0};
+            parallel_for(
+                workers,
+                [&](std::size_t W) {
+                    for (std::size_t i = next++; i < n; i = next++)
+                        dug[i] = DigOne(mAsked[i], mTools[W]);
+                },
+                1);
+            for (std::size_t i = 0; i < n && !rBest.mFine; ++i)
+                take(mAsked[i], dug[i]);
+        } else {
+            for (std::size_t i = 0; i < n && !rBest.mFine; ++i) {
+                Dug dug = DigOne(mAsked[i], mTools[0]);
+                take(mAsked[i], dug);
+            }
+        }
+        mAsked.clear();
+    }
+
+    Dug DigOne(const Ask& rAsk, Tools& rTools) const {
+        Dug out;
+        out.mAny.mGain = -std::numeric_limits<double>::infinity();
+        std::vector<std::uint32_t>& r_mark = rTools.mMark;
+        std::vector<std::int32_t>& r_cells = rTools.mCells;
+        std::vector<Face>& r_front = rTools.mFront;
+        if (r_mark.size() < mTets.size())
+            r_mark.resize(mTets.size(), 0);
+        ++rTools.mRound;
+        r_cells.clear();
+        r_front.clear();
         double made = 0.0, gone = 0.0;
         std::int64_t turned = 0;
         const auto count = [&](double Of, int Sign) {
@@ -257,60 +330,63 @@ private:
                 made += Sign * Of;
         };
         const auto take = [&](std::int32_t C) {
-            mMark[At(C)] = mRound;
-            mCells.push_back(C);
+            r_mark[At(C)] = rTools.mRound;
+            r_cells.push_back(C);
             gone += mCost[At(C)];
             for (int k = 0; k < 4; ++k) {
                 const Tri f = Facet(C, k);
-                if (Has(f, Apex))
+                if (Has(f, rAsk.mApex))
                     continue;  // the filling comes out on it by itself
                 const std::int64_t mate = mMate[4 * At(C) + At(k)];
-                if (mate >= 0 && mMark[static_cast<std::size_t>(mate / 4)] == mRound) {
-                    const auto it = std::find_if(mFront.begin(), mFront.end(),
+                if (mate >= 0 && r_mark[static_cast<std::size_t>(mate / 4)] == rTools.mRound) {
+                    const auto it = std::find_if(r_front.begin(), r_front.end(),
                                                  [&](const Face& rF) { return rF.mSlot == mate; });
-                    if (it != mFront.end()) {
+                    if (it != r_front.end()) {
                         count(it->mCost, -1);
-                        *it = mFront.back();
-                        mFront.pop_back();
+                        *it = r_front.back();
+                        r_front.pop_back();
                     }
                     continue;
                 }
-                const double cost = Cost(P(f[0]), P(f[1]), P(f[2]), rWhere);
+                ++out.mWork;
+                const double cost = CostAt(P(f[0]), P(f[1]), P(f[2]), rAsk.mWhere);
                 count(cost, 1);
-                mFront.push_back({4 * std::int64_t{C} + k, cost});
+                r_front.push_back({4 * std::int64_t{C} + k, cost});
             }
         };
-        for (const std::int32_t c : rSeed)
+        for (const std::int32_t c : rAsk.mSeed)
             take(c);
         const std::size_t most = mWide ? kTufCavityWide : kTufCavity;
-        while (!mFront.empty()) {
+        std::size_t num_best = 0, num_any = 0;  // of the cells, the first so many
+        while (!r_front.empty()) {
+            const auto better = [&](Cavity& rThan, std::size_t& rNum) {
+                if (turned != 0 || !(gone - made > rThan.mGain))
+                    return;
+                rThan.mGain = gone - made;
+                rThan.mFine = made <= 0.0;
+                rNum = r_cells.size();
+            };
+            better(out.mBest, num_best);
             // A cell filled from its own corner is the same cell.
-            if (mpAll != nullptr && turned == 0 && gone - made > mine.mGain &&
-                (Apex < 0 || mCells.size() > 1)) {
-                mine.mGain = gone - made;
-                mine.mCells = mCells;
-                mine.mApex = Apex;
-                mine.mPlace = rWhere;
-            }
-            if (turned == 0 && gone - made > rBest.mGain) {
-                rBest.mGain = gone - made;
-                rBest.mCells = mCells;
-                rBest.mApex = Apex;
-                rBest.mPlace = rWhere;
-                rBest.mFine = made <= 0.0;
-            }
+            if (mpAll != nullptr && (rAsk.mApex < 0 || r_cells.size() > 1))
+                better(out.mAny, num_any);
             const auto worst = std::max_element(
-                mFront.begin(), mFront.end(),
+                r_front.begin(), r_front.end(),
                 [](const Face& rA, const Face& rB) { return rA.mCost < rB.mCost; });
-            if (worst->mCost <= 0.0 || mCells.size() >= most)
+            if (worst->mCost <= 0.0 || r_cells.size() >= most)
                 break;
             const std::int64_t next = mMate[static_cast<std::size_t>(worst->mSlot)];
             if (next < 0)
                 break;
             take(static_cast<std::int32_t>(next / 4));
         }
-        if (mpAll != nullptr && !mine.mCells.empty())
-            mpAll->push_back(std::move(mine));
+        const auto first = [&](std::size_t Num) {
+            return std::vector<std::int32_t>(r_cells.begin(),
+                                             r_cells.begin() + static_cast<std::ptrdiff_t>(Num));
+        };
+        out.mBest.mCells = first(num_best);
+        out.mAny.mCells = first(num_any);
+        return out;
     }
 
     void Clear(std::int32_t C) {
@@ -331,27 +407,29 @@ private:
     void Look(std::int32_t C, int Points, Cavity& rBest) {
         const Tet t = mTets[At(C)];
         for (const std::int32_t v : t) {
-            Dig({C}, v, P(v), rBest);
+            Dig({C}, v, P(v));
             if (mFixed[At(v)] != 0)
                 continue;
             const std::vector<std::int32_t>& r_star = mStar[At(v)];
-            Dig(r_star, v, P(v), rBest);
-            Dig(r_star, v, Middle(v), rBest);
+            Dig(r_star, v, P(v));
+            Dig(r_star, v, Middle(v));
         }
         for (int k = 0; k < 4; ++k)
             if (const std::int64_t mate = mMate[4 * At(C) + At(k)]; mate >= 0) {
                 const std::int32_t v = mTets[static_cast<std::size_t>(mate / 4)][At(mate % 4)];
-                Dig({C, static_cast<std::int32_t>(mate / 4)}, v, P(v), rBest);
+                Dig({C, static_cast<std::int32_t>(mate / 4)}, v, P(v));
             }
         Vec3 centre{};
         for (const std::int32_t v : t)
             centre = vec3_add(centre, vec3_scale(P(v), 0.25));
-        Dig({C}, -1, centre, rBest);
+        Dig({C}, -1, centre);
         for (int k = 0; k < 4; ++k)
             TryAbove(C, k, rBest);
+        DigAll(rBest);
         if (rBest.mCells.empty())
             for (int k = 0; k < 4; ++k)
-                TryAllOver(C, k, Points, rBest);
+                TryAllOver(C, k, Points);
+        DigAll(rBest);
     }
 
     // The middle of what is around a point.
@@ -410,7 +488,8 @@ private:
                                                 vec3_scale(b.mC, b.mShort)),
                                        1.0 / around);
         for (const double h : {1.5, 0.7, 0.3, 0.1})
-            Dig({C}, -1, vec3_add(middle, vec3_scale(b.mNormal, h * b.mTwice / around)), rBest);
+            Dig({C}, -1, vec3_add(middle, vec3_scale(b.mNormal, h * b.mTwice / around)));
+        DigAll(rBest);
         if (!rBest.mCells.empty())
             return;
         const double height = b.mTwice / b.mLong;
@@ -434,14 +513,13 @@ private:
                 const Vec3 way =
                     vec3_add(vec3_scale(up, r_l[0]),
                              vec3_add(vec3_scale(aside, r_l[1]), vec3_scale(over, r_l[2])));
-                Dig({C}, -1, vec3_add(foot, vec3_scale(way, off / std::sqrt(vec3_dot(way, way)))),
-                    rBest);
+                Dig({C}, -1, vec3_add(foot, vec3_scale(way, off / std::sqrt(vec3_dot(way, way)))));
             }
         }
     }
 
     // New points all over a facet that make a tetrahedron on it that is not flat.
-    void TryAllOver(std::int32_t C, int F, int Points, Cavity& rBest) {
+    void TryAllOver(std::int32_t C, int F, int Points) {
         const Base b = BaseOf(C, F);
         if (!(b.mTwice > 0.0))
             return;
@@ -466,7 +544,7 @@ private:
                 tet_min_dihedral(b.mA, b.mB, b.mC, at) < 1.5 * kTetFlatDeg)
                 continue;
             ++found;
-            Dig({C}, -1, at, rBest);
+            Dig({C}, -1, at);
         }
     }
 
@@ -934,8 +1012,9 @@ private:
     std::vector<std::int64_t> mChanged;  // of each point: the last cavity that changed a cell of it
     std::vector<std::int64_t> mTried;    // of each cell: the cavities there were when nothing did
     std::vector<std::uint32_t> mMark;
-    std::vector<std::int32_t> mCells;
-    std::vector<Face> mFront;
+    std::vector<Ask> mAsked;
+    std::vector<Tools> mTools;  // of each thread
+    std::size_t mWorkers = parallel_workers();
     std::vector<Undo> mLog;                // of the chain so far
     std::vector<Cavity>* mpAll = nullptr;  // see `Dig`
     double mTotal = 0.0;                   // what all the cells count
