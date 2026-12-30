@@ -1795,17 +1795,17 @@ void TetPlc::PlanLevels(std::size_t From) {
             for (int i = 0; i < steps; ++i)
                 todo.push_back({step * (from + i), step});
             while (!todo.empty()) {
-                const auto [x, size] = todo.back();
+                const auto [x, wide] = todo.back();
                 todo.pop_back();
-                const double below = std::max(x - low, 0.0), above = std::max(high - x - size, 0.0);
-                if (x + size > low && x < high &&
-                    ((size > 2.0 * below && size > at_low) ||
-                     (size > 2.0 * above && size > at_high))) {
-                    todo.push_back({x, 0.5 * size});
-                    todo.push_back({x + 0.5 * size, 0.5 * size});
+                const double below = std::max(x - low, 0.0), above = std::max(high - x - wide, 0.0);
+                if (x + wide > low && x < high &&
+                    ((wide > 2.0 * below && wide > at_low) ||
+                     (wide > 2.0 * above && wide > at_high))) {
+                    todo.push_back({x, 0.5 * wide});
+                    todo.push_back({x + 0.5 * wide, 0.5 * wide});
                     continue;
                 }
-                put(x, size);
+                put(x, wide);
             }
             std::sort(parts.begin(), parts.end());
             mPlanned.emplace_back(s, std::move(parts));

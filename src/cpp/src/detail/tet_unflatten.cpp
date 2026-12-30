@@ -236,10 +236,10 @@ private:
         return std::find(rIds.begin(), rIds.end(), V) != rIds.end();
     }
 
-    // Digs the cavity that `rPlace`, the point `Apex` when that is not -1, sees
+    // Digs the cavity that `rWhere`, the point `Apex` when that is not -1, sees
     // from `rSeed` on; `rBest` when it gains more than what that holds. With `mpAll`
     // the best one from here goes there, whatever it loses.
-    void Dig(const std::vector<std::int32_t>& rSeed, std::int32_t Apex, const Vec3& rPlace,
+    void Dig(const std::vector<std::int32_t>& rSeed, std::int32_t Apex, const Vec3& rWhere,
              Cavity& rBest) {
         if (rBest.mFine)
             return;
@@ -275,7 +275,7 @@ private:
                     }
                     continue;
                 }
-                const double cost = Cost(P(f[0]), P(f[1]), P(f[2]), rPlace);
+                const double cost = Cost(P(f[0]), P(f[1]), P(f[2]), rWhere);
                 count(cost, 1);
                 mFront.push_back({4 * std::int64_t{C} + k, cost});
             }
@@ -290,13 +290,13 @@ private:
                 mine.mGain = gone - made;
                 mine.mCells = mCells;
                 mine.mApex = Apex;
-                mine.mPlace = rPlace;
+                mine.mPlace = rWhere;
             }
             if (turned == 0 && gone - made > rBest.mGain) {
                 rBest.mGain = gone - made;
                 rBest.mCells = mCells;
                 rBest.mApex = Apex;
-                rBest.mPlace = rPlace;
+                rBest.mPlace = rWhere;
                 rBest.mFine = made <= 0.0;
             }
             const auto worst = std::max_element(
@@ -640,9 +640,9 @@ private:
         return false;
     }
 
-    // Where the work ends that starts now: @p Base, and @p Share for each tetrahedron.
-    std::int64_t WorkEnd(double Effort, double Base, double Share) const {
-        const double work = Base + kTufWorkPerCell * Share * static_cast<double>(mTets.size());
+    // Where the work ends that starts now: @p Least, and @p Share for each tetrahedron.
+    std::int64_t WorkEnd(double Effort, double Least, double Share) const {
+        const double work = Least + kTufWorkPerCell * Share * static_cast<double>(mTets.size());
         return mWork + static_cast<std::int64_t>(Effort * std::min(work, kTufWorkMost));
     }
 
@@ -781,14 +781,14 @@ private:
     }
 
     // Splits an edge of the surface there; false when a cell would be turned over.
-    bool SplitEdge(std::int32_t A, std::int32_t B, const Vec3& rPlace) {
+    bool SplitEdge(std::int32_t A, std::int32_t B, const Vec3& rWhere) {
         const auto parts = EdgeParts(A, B);
         for (const auto& r_part : parts)
             for (const std::int32_t c : r_part)
                 for (const std::int32_t end : {A, B}) {
                     std::array<Vec3, 4> p{};
                     for (std::size_t k = 0; k < 4; ++k)
-                        p[k] = mTets[At(c)][k] == end ? rPlace : P(mTets[At(c)][k]);
+                        p[k] = mTets[At(c)][k] == end ? rWhere : P(mTets[At(c)][k]);
                     if (Cost(p[0], p[1], p[2], p[3]) >= kTufTurned)
                         return false;
                 }
@@ -798,7 +798,7 @@ private:
             cavity.mCells = r_part;
             cavity.mEdge = {A, B};
             cavity.mApex = &r_part == &parts.front() ? -1 : v;
-            cavity.mPlace = rPlace;
+            cavity.mPlace = rWhere;
             Fill(cavity);
         }
         mSplits.push_back({A, B, v});
@@ -869,13 +869,13 @@ private:
             }
     }
 
-    // What the cells around a point count when it is at `rPlace`, if less than `Least`.
-    double Around(std::int32_t V, const Vec3& rPlace, double Least) const {
+    // What the cells around a point count when it is at `rWhere`, if less than `Least`.
+    double Around(std::int32_t V, const Vec3& rWhere, double Least) const {
         double sum = 0.0;
         for (const std::int32_t c : mStar[At(V)]) {
             std::array<Vec3, 4> p{};
             for (std::size_t k = 0; k < 4; ++k)
-                p[k] = mTets[At(c)][k] == V ? rPlace : P(mTets[At(c)][k]);
+                p[k] = mTets[At(c)][k] == V ? rWhere : P(mTets[At(c)][k]);
             sum += Cost(p[0], p[1], p[2], p[3]);
             if (sum >= Least)
                 break;
