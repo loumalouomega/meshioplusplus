@@ -85,6 +85,8 @@ doc/_build/
 doc/doxygen-build/
 doc/public/benchmark-trends/
 build-library-fuzz/
+# Window layout the Polyscope viewer saves in the working directory
+imgui.ini
 *.egg-info/
 .pytest_cache/
 .coverage

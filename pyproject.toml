@@ -201,9 +201,6 @@ sdist.exclude = [
   "tests/python/meshes",
   "tests/python/input",
   "tests/fuzz",
-  "fortran_ghost",
-  "fortran_piece.vtkhdf",
-  "fortran_selective.vtu",
   "imgui.ini",
 ]
 

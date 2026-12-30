@@ -315,16 +315,12 @@ Full context, code anchors, and probes: [03_quality_of_implementation.md](./road
 
 Full context and probes: [Details →](./roadmap_details/03_quality_of_implementation.md#311-coverage-and-test-depth).
 
-### 3.14 Supply chain **S**
+### 3.14 Supply chain **M–L**
 
-- **State today.** `SECURITY.md`, `.github/dependabot.yml`, SHA-pinned actions, `.github/workflows/scorecard.yml`, the weekly `deps-pins-check`, build-provenance attestation, `tools/gen_sbom.py` (CycloneDX), `REUSE.toml` and `LICENSES/` are in place.
+- **State today.** `SECURITY.md`, `.github/dependabot.yml`, SHA-pinned actions, `.github/workflows/scorecard.yml`, the weekly `deps-pins-check`, build-provenance attestation, `tools/gen_sbom.py` (CycloneDX), `REUSE.toml`, `LICENSES/`, an SPDX line in every installed header and `reuse lint` in the `lint` job are in place.
 - **Steps.**
-  - **3.14.1 A script.** `tools/add_spdx_headers.py` inserts the line into the banner comment of every installed header that lacks one and is idempotent; `--check` fails on a…
-  - **3.14.2 Land it in an ABI-reviewed release.** Run the script in the release's pull request together with its [ABI review](./abi_reviews.md) row, regenerate the single header (`tools/amalgamate.sh`)…
-  - **3.14.3 Guard it.** Call `tools/add_spdx_headers.py --check` from the `lint` job so a new header cannot omit the line.
   - **3.14.8 Hash-pinned Python and npm installs in CI.** OpenSSF Scorecard's `PinnedDependencies` check raises 78 open code-scanning alerts: 75 `pip install` commands, 2 `npm` commands and 1 download-then-run step in `.github/workflows/{ci,notebooks,weekly_quality,wheels,wasm,tet_corpus,boolean_corpus,sonarcloud,packages,fuzz,docs}.yml` (`ci.yml` holds 55) install packages by name, so a compromised upload would reach a job unchecked.
-  - **3.14.9 Document the PyPI attestations.** Releases already publish [PEP 740](https://peps.python.org/pep-0740/) attestations through Trusted Publishing; [installation](./installation.md) explains `gh attestation verify` only. Add `pypi-attestations verify pypi`.
-- **Done when.** All 328 installed headers carry SPDX headers (audited in an ABI review) and `reuse lint` passes cleanly. ([Details →](./roadmap_details/03_quality_of_implementation.md#314-supply-chain))
+- **Done when.** `PinnedDependenciesID` has no open alert. ([Details →](./roadmap_details/03_quality_of_implementation.md#314-supply-chain))
 
 ### 3.15 The platform matrix **S**
 
@@ -338,7 +334,6 @@ Full context and probes: [Details →](./roadmap_details/03_quality_of_implement
 ### 3.16 Documentation checks **S**
 
 - **3.16.1 Links.** `.github/workflows/links.yml` runs `lychee` on docs and is green. **S**
-- **3.16.5 README and page contradictions, and stray root files.** The README says both that the native CLI has `convert -s/-d` and that it is "still Python-only", and three test or viewer outputs are tracked at the repository root. **S**, **P3**
 
 Full context and probes: [Details →](./roadmap_details/03_quality_of_implementation.md#316-documentation-checks).
 
@@ -793,7 +788,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 1. **Correctness debts ([§1](#correctness-debts))** — the shared-face write option (1.2.4) waits on nothing. Decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation; the diagnostic dumper script and binary hypothesis test harness can be prepared in advance.
 2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: writing VTKHDF `StructuredGrid`/`RectilinearGrid` using the landed `detail/structured_grid.hpp` annotations (2.3.7.1), moving Elmer and MFEM parallel reads onto `detail/merge_by_global_id.hpp` (2.3.8.1), Exodus assemblies in the flat bindings (2.3.2.4), MOAB `tstt/sets` writing (2.3.10.2), and kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, upstream solver fixture checks (2.4.1, 2.4.2, 2.4.3, 2.4.5, 2.4.7, 2.4.8, 2.4.9) run alongside the three new interchange formats: VTK `.vtpd`/`.vtpc` composites (2.4.10), Eclipse/OPM `.grdecl`/`.egrid` corner-point grids (2.4.11), and AMReX block-structured AMR plotfiles (2.4.12).
 3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The dataset manager's thumbnails (4.6) can run beside them. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits on its design pass.
-4. **Quality and tooling ([§3](#quality-of-implementation))** — the P1 item first, for the next release: the Python floor (3.15.5). Then the C99 `meshioplusplus.h` filter and Clang-Tidy baseline paydown (3.5), structural decomposition of the remaining monoliths (`_core.cpp` and `js_bindings.cpp` in 3.17.3; `nastran_h5.cpp` in 3.24), C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), musllinux static-dep validation (3.15.2), cross-ISA float parity (3.27), the metamorphic property suite (3.26), per-file SPDX headers in an ABI-reviewed release (3.14.1 to 3.14.3), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), mesh-backend digest classification (3.28), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
+4. **Quality and tooling ([§3](#quality-of-implementation))** — the P1 item first, for the next release: the Python floor (3.15.5). Then the C99 `meshioplusplus.h` filter and Clang-Tidy baseline paydown (3.5), structural decomposition of the remaining monoliths (`_core.cpp` and `js_bindings.cpp` in 3.17.3; `nastran_h5.cpp` in 3.24), C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), musllinux static-dep validation (3.15.2), cross-ISA float parity (3.27), the metamorphic property suite (3.26), hash-pinned installs in CI (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), mesh-backend digest classification (3.28), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
 6. **Split Python packages on Windows ([4.7](#ecosystem-reach)) and the CLI plugins (4.8)** — weigh the C-ABI plugin contract (4.19) alongside the static-runtime measurement (4.8.1.2), since a C99 plugin boundary resolves both the static Linux CLI and the Windows `/MT` CLI (4.7.2) in one design; the MSVC library recipe (4.7.1) is independent.
 7. **Bindings, physics-ML, and front ends** — Zero-copy Arrow C Data Interface (4.20) first, because it serves Python, C, C++, R, Julia and Rust at once and feeds the native multi-scale physics-ML graph builder (4.21); then interop phase 2 (4.3), solver adapters (4.16), the Jupyter widget (4.12), IDE pipeline schema registration (4.25), and the PyVista round-trip matrix (4.24).

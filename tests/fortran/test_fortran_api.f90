@@ -1058,11 +1058,11 @@ program test_fortran_api
         type(mio_metadata) :: meta
         integer :: st
 
-        call m%write('fortran_selective.vtu', stat=st)
+        call m%write(prefix//'_selective.vtu', stat=st)
         call check(st == 0, 'write for selective read')
 
         ! points_only keeps geometry, drops every data array.
-        call sel%read('fortran_selective.vtu', points_only=.true., stat=st)
+        call sel%read(prefix//'_selective.vtu', points_only=.true., stat=st)
         call check(st == 0, 'selective read succeeded')
         call check(sel%num_points() > 0, 'points_only kept the points')
         call sel%free()
@@ -1070,12 +1070,12 @@ program test_fortran_api
         ! A zero-sized `arrays` means "no arrays", not "every array".
         block
             character(len=16) :: wanted(0)
-            call sel%read('fortran_selective.vtu', arrays=wanted, stat=st)
+            call sel%read(prefix//'_selective.vtu', arrays=wanted, stat=st)
             call check(st == 0, 'empty-arrays read succeeded')
             call sel%free()
         end block
 
-        meta = mio_read_metadata('fortran_selective.vtu', stat=st)
+        meta = mio_read_metadata(prefix//'_selective.vtu', stat=st)
         call check(st == 0, 'read_metadata succeeded')
         call check(meta%num_points > 0, 'metadata reports points')
         call check(allocated(meta%cell_blocks), 'metadata reports cell blocks')
@@ -1094,18 +1094,18 @@ program test_fortran_api
         type(mio_mesh) :: sel
         integer :: st, st_write
 
-        call m%write('fortran_piece.vtkhdf', stat=st_write)
+        call m%write(prefix//'_piece.vtkhdf', stat=st_write)
         if (st_write == 0) then
-            call sel%read('fortran_piece.vtkhdf', stat=st)
+            call sel%read(prefix//'_piece.vtkhdf', stat=st)
             call check(st == 0 .and. sel%num_points() == 5, 'vtkhdf merged read')
             call sel%free()
-            call sel%read('fortran_piece.vtkhdf', piece=0, stat=st)
+            call sel%read(prefix//'_piece.vtkhdf', piece=0, stat=st)
             call check(st == 0 .and. sel%num_points() == 5, 'vtkhdf piece=0')
             call sel%free()
-            call sel%read('fortran_piece.vtkhdf', piece=-1, stat=st)
+            call sel%read(prefix//'_piece.vtkhdf', piece=-1, stat=st)
             call check(st == 0 .and. sel%num_points() == 5, 'vtkhdf piece=-1')
             call sel%free()
-            call sel%read('fortran_piece.vtkhdf', piece=1, stat=st)
+            call sel%read(prefix//'_piece.vtkhdf', piece=1, stat=st)
             call check(st /= 0, 'vtkhdf piece out of range fails')
         end if
     end block
@@ -1121,17 +1121,17 @@ program test_fortran_api
         call gm%set_points(points)
         call gm%add_cell_block('tetra', conn)
         call gm%add_cell_data('vtkGhostType', [0.0_real64, 1.0_real64])
-        call gm%write('fortran_ghost.pvtu', stat=st_write)
+        call gm%write(prefix//'_ghost.pvtu', stat=st_write)
         if (st_write == 0) then
             n_keep = 0
-            call sel%read('fortran_ghost.pvtu', stat=st)
+            call sel%read(prefix//'_ghost.pvtu', stat=st)
             call check(st == 0, 'pvtu read')
             do b = 1, sel%num_cell_blocks()
                 n_keep = n_keep + sel%cell_block_num_cells(int(b))
             end do
             call sel%free()
             n_drop = 0
-            call sel%read('fortran_ghost.pvtu', drop_ghosts=.true., stat=st)
+            call sel%read(prefix//'_ghost.pvtu', drop_ghosts=.true., stat=st)
             call check(st == 0, 'pvtu read with drop_ghosts')
             do b = 1, sel%num_cell_blocks()
                 n_drop = n_drop + sel%cell_block_num_cells(int(b))
@@ -1140,7 +1140,7 @@ program test_fortran_api
             call check(n_drop == 1_int64, 'drop_ghosts removes the ghost cell')
             call sel%free()
             ! a reader with no halo concept ignores it
-            call sel%read('fortran_piece.vtkhdf', drop_ghosts=.true., stat=st)
+            call sel%read(prefix//'_piece.vtkhdf', drop_ghosts=.true., stat=st)
             if (st == 0) call check(sel%num_points() == 5_int64, 'other readers ignore drop_ghosts')
         end if
     end block

@@ -150,7 +150,7 @@ def cpp_array(name: str, table: bytes) -> str:
 
 def write_hpp() -> None:
     HPP_PATH.write_text(
-        f"""/**
+        f"""{LICENSE_BANNER}/**
  * @file colormap.hpp
  * @brief Built-in colormap lookup tables for data-driven SVG/TikZ coloring.
  *

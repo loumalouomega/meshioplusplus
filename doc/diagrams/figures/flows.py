@@ -1067,7 +1067,7 @@ def roadmap_map():
                 ("3.5 Clang-Tidy", "M"),
                 ("3.10 analyzers", "S"),
                 ("3.11 coverage", "S"),
-                ("3.14 supply chain", "S"),
+                ("3.14 pinned installs in CI", "L"),
                 ("3.16 documentation checks", "S"),
                 ("3.34 release smoke tests", "S"),
             ],

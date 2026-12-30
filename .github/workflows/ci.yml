@@ -44,6 +44,13 @@ jobs:
       # The rules of doc/roadmap.md's "How this file works" (tools/check_roadmap.py).
       - name: Roadmap follows its own rules
         run: python tools/check_roadmap.py
+      # Every installed header names its licence, and so does every other file
+      # through REUSE.toml and LICENSES/ (roadmap 3.14).
+      - name: Licences are declared
+        run: |
+          python tools/add_spdx_headers.py --check
+          pip install --quiet reuse==6.3.0
+          reuse lint --quiet
       # Keeps MESHIOPLUSPLUS_ABI_VERSION honest: an installed header changed
       # since the last release tag, the ABI version did not, and doc/abi_reviews.md
       # records no additive review => red. Needs no build, hence the lint job.

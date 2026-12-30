@@ -28,7 +28,7 @@ This pulls in:
 | `netCDF4` | Exodus |
 | `polyscope` | the desktop viewer backend of `view()` and `screenshot()` |
 
-The PyPI wheels are built without HDF5 and netCDF, so these two extras are how the HDF5 and netCDF formats work there. Features that only the native HDF5 build has, such as polyhedral CGNS sections, need a source build with HDF5 (see [CGNS](formats/cgns.md)).
+The Linux and macOS wheels carry native HDF5 and netCDF, and need these two extras only where a file goes to the Python reference reader or writer. The Windows wheels are built without either library, so the two extras are how the HDF5 and netCDF formats work there; features that only the native HDF5 build has, such as polyhedral CGNS sections, need a source build with HDF5 on Windows (see [CGNS](formats/cgns.md)).
 
 ## What the PyPI wheels contain
 
@@ -69,6 +69,16 @@ Release wheels, sdists, CLI archives and WebAssembly tarballs publish GitHub bui
 ```
 gh attestation verify <downloaded-artifact> --repo loumalouomega/meshioplusplus
 ```
+
+The wheels and the sdist on PyPI also carry [PEP 740](https://peps.python.org/pep-0740/) attestations, which PyPI makes and serves for every file published through Trusted Publishing. [`pypi-attestations`](https://pypi.org/project/pypi-attestations/) checks that a file came from this repository's release workflow:
+
+```
+pip install pypi-attestations
+pypi-attestations verify pypi --repository https://github.com/loumalouomega/meshioplusplus \
+    pypi:meshioplusplus-<version>.tar.gz
+```
+
+Name any file of the release after `pypi:`, as PyPI lists it, or give its full `https://files.pythonhosted.org/...` address. The tool's authors do not promise a stable command line, so check `pypi-attestations verify pypi --help` if the command is refused.
 
 ## Spack
 

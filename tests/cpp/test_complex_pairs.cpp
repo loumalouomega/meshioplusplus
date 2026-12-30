@@ -1,4 +1,4 @@
-//  License: MIT License (SPDX-License-Identifier: MIT)
+//  SPDX-License-Identifier: MIT
 //  Tests for roadmap §8.1 complex-field convention (`<base>_real` / `<base>_imag`).
 
 #include <gtest/gtest.h>
