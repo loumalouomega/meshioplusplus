@@ -1,8 +1,7 @@
 """MCP registration layer: typed wrappers over :mod:`._tools`.
 
 This is the only module in the package that imports the ``mcp`` SDK, so it is
-only importable with the ``[mcp]`` extra installed (which needs Python >= 3.10
-— the SDK's own floor, not meshio++'s). All behaviour lives in the pure layer;
+only importable with the ``[mcp]`` extra installed. All behaviour lives in the pure layer;
 each wrapper here contributes exactly two things: the typed signature the SDK
 derives the tool's JSON schema from, and the docstring the client shows the
 model. Wrappers never leak tracebacks — every call is guarded and failures

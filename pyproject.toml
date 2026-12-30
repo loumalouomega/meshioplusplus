@@ -7,7 +7,7 @@ name = "meshioplusplus"
 version = "23.1.1"
 description = "meshio++: I/O for many mesh formats (C++20 core + Python bindings)"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 # The base wheel carries no copyleft code: OpenCASCADE, Netgen and MMG are the
 # meshioplusplus-{occt,netgen,mmg} add-ons (packages/python), pulled in by the
 # `occt`, `netgen` and `mmg` extras. Eigen (MPL-2.0, file-level) is compiled in on
@@ -32,7 +32,6 @@ classifiers = [
   "Operating System :: OS Independent",
   "Programming Language :: Python",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
@@ -97,9 +96,8 @@ interop = [
 ]
 # The MCP server (src/python/meshioplusplus/mcp/): exposes every operation to
 # AI agents over the Model Context Protocol. Python-only, lazy import, and NOT
-# in `all` for the same reason as the interop extras. Note the `mcp` SDK
-# itself requires Python >= 3.10, the package floor -- the pure tool layer
-# works without it, only running the server needs this extra.
+# in `all` for the same reason as the interop extras. The pure tool layer works
+# without the `mcp` SDK, only running the server needs this extra.
 #
 # Both SDK majors are supported: 1.x serves through `mcp.server.fastmcp.FastMCP`
 # and 2.x, which removed that module, through `mcp.server.mcpserver.MCPServer`
@@ -235,7 +233,7 @@ profile = "black"
 known_third_party = ["paraview"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 mypy_path = "src/python"
 explicit_package_bases = true
 warn_unused_configs = true

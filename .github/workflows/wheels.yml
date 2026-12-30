@@ -125,7 +125,7 @@ jobs:
           # asserts each platform's backend.
           # macOS 13.3+ is required for std::format (its floating-point
           # formatting symbols live in the OS libc++ dylib).
-          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           # manylinux2014's stock compiler (devtoolset-10, GCC 10) has no <format>
@@ -195,6 +195,8 @@ jobs:
             python -c "import meshioplusplus, numpy, tempfile, os; m = meshioplusplus.Mesh(numpy.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]), [('triangle', numpy.array([[0, 1, 2]]))]); d = tempfile.mkdtemp(); p = os.path.join(d, 'wheel_smoke.post.msh'); meshioplusplus.gid.write(p, m); back = meshioplusplus.gid.read(p); assert back.points.shape == (3, 3); print('gid write/read smoke OK')"
             &&
             python {project}/tests/wheel_base_smoke.py
+            &&
+            python {project}/tests/wheel_threads_smoke.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -266,7 +268,7 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-occt
         env:
-          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
@@ -363,7 +365,7 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-netgen
         env:
-          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
@@ -464,7 +466,7 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-mmg
         env:
-          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
@@ -552,7 +554,7 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-manifold
         env:
-          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
@@ -675,7 +677,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["310", "311", "312", "313"]
+        python: ["311", "312", "313"]
         platform: ${{ fromJSON(inputs.platform == 'macos-only' && '["macos-x64","macos-arm64"]' || (vars.SKIP_MACOS == 'true' && '["linux-x64","windows-x64"]' || '["linux-x64","windows-x64","macos-x64","macos-arm64"]')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -733,7 +735,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -10,9 +10,9 @@ The base install requires NumPy and Rich (the CLI's output library). Most text-b
 
 ## Supported Python versions
 
-The minimum supported version is Python 3.10 (`requires-python = ">=3.10"`), with wheels built for 3.10 through 3.15. Python 3.10 reached its CPython end of life on 1 October 2026 and is still supported for now: ParaView 5.13 runs it.
+A Python version is supported until its CPython end of life ([PEP 602](https://peps.python.org/pep-0602/): five years after its first release), and the first release after that date drops it. The minimum is Python 3.11 (`requires-python = ">=3.11"`) since v24.0.0, with wheels built for 3.11 through 3.15. On Python 3.10, `pip install meshioplusplus` gives v23.1.1, the last release that supports it.
 
-Free-threaded CPython wheels (`cp314t`, `cp315t` for the base package; `cp314t` for the add-ons) declare `py::mod_gil_not_used()`, so importing `meshioplusplus` leaves `sys._is_gil_enabled() == False` under `PYTHON_GIL=0`. Importing any third-party extension that does not declare free-threading support (including `h5py` or `netCDF4` wheels without free-threaded builds) turns the GIL back on for the entire process.
+Free-threaded CPython wheels (`cp314t`, `cp315t` for the base package; `cp314t` for the add-ons) declare `py::mod_gil_not_used()`, so importing `meshioplusplus` leaves `sys._is_gil_enabled() == False` under `PYTHON_GIL=0`. Importing any third-party extension that does not declare free-threading support (including `h5py` or `netCDF4` wheels without free-threaded builds) turns the GIL back on for the entire process. Every wheel runs `tests/wheel_threads_smoke.py` before it is published: eight threads read, write and operate at once, must agree with a serial run bit for bit, and must leave the GIL off on a free-threaded build.
 
 ## The `[all]` extra
 
@@ -104,7 +104,7 @@ Run the test suite with:
 pytest tests/python/
 ```
 
-or via tox (tests against Python 3.10 and 3.14):
+or via tox (tests against Python 3.11 and 3.15):
 
 ```
 tox

@@ -1,4 +1,7 @@
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { posix, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { defineConfig } from 'vite';
@@ -149,10 +152,77 @@ function injectCoiServiceWorker() {
     };
 }
 
+/**
+ * Write what the embedded page was built from into the page itself: the SHA-256
+ * of each viewer source in the bundle's module graph, and the version of each
+ * npm package in it. The built page is committed for the Python wheel, and
+ * tools/check_viewer_page.py compares this list with the tree, without npm, so
+ * a change to a source cannot leave the committed page behind. Hashes are over
+ * LF line endings, so a Windows checkout agrees.
+ */
+function stampSources() {
+    const root = fileURLToPath(new URL('.', import.meta.url));
+    const files = new Set(['index.html', 'vite.config.mjs']);
+    const packages = new Map();
+    const addFile = (path) => {
+        files.add(path);
+        if (!path.endsWith('.css')) return;
+        // Vite inlines a style sheet's `@import`s, which are no modules.
+        for (const [, target] of readFileSync(root + path, 'utf8').matchAll(
+            /^@import '(\.[^']+)'/gm
+        )) {
+            addFile(posix.join(posix.dirname(path), target));
+        }
+    };
+    return {
+        name: 'meshioplusplus:stamp-sources',
+        buildEnd() {
+            for (const id of this.getModuleIds()) {
+                const path = relative(root, id.split('?')[0]).split(sep).join('/');
+                // Vite's own virtual modules (`\0...`, `__vite-browser-external`)
+                // are no files.
+                if (path.startsWith('..') || !existsSync(root + path)) continue;
+                const at = path.lastIndexOf('node_modules/');
+                if (at < 0) {
+                    addFile(path);
+                    continue;
+                }
+                const name = path
+                    .slice(at + 'node_modules/'.length)
+                    .match(/^(@[^/]+\/)?[^/]+/)[0];
+                const home = path.slice(0, at + 'node_modules/'.length + name.length);
+                const manifest = JSON.parse(readFileSync(`${root}${home}/package.json`, 'utf8'));
+                packages.set(home, manifest.version);
+            }
+        },
+        transformIndexHtml: {
+            order: 'post',
+            handler() {
+                const hash = (file) =>
+                    createHash('sha256')
+                        .update(readFileSync(root + file, 'utf8').replaceAll('\r\n', '\n'))
+                        .digest('hex');
+                const built = {
+                    files: Object.fromEntries([...files].sort().map((f) => [f, hash(f)])),
+                    packages: Object.fromEntries([...packages].sort()),
+                };
+                return [
+                    {
+                        tag: 'script',
+                        attrs: { type: 'application/json', id: 'viewer-built-from' },
+                        children: JSON.stringify(built),
+                        injectTo: 'head',
+                    },
+                ];
+            },
+        },
+    };
+}
+
 export default defineConfig({
     base: process.env.VITE_BASE ?? '/meshioplusplus/viewer/',
     plugins: embedded
-        ? [viteSingleFile({ removeViteModuleLoader: true })]
+        ? [stampSources(), viteSingleFile({ removeViteModuleLoader: true })]
         : [checkWasmPackage(), injectCoiServiceWorker()],
     define: { __VIEWER_EMBEDDED__: JSON.stringify(embedded) },
     resolve: {

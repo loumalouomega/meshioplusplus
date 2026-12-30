@@ -1538,7 +1538,7 @@ If PhysicsNeMo itself is unfamiliar, [**PhysicsNeMo basics**](https://loumalouom
 Every operation in this README is also exposed to AI agents as a tool over the [Model Context Protocol](https://modelcontextprotocol.io/) — reading/writing all the formats, conversion, and the full mesh- and data-operation suite:
 
 ```sh
-pip install "meshioplusplus[mcp]"     # the mcp SDK needs Python >= 3.10
+pip install "meshioplusplus[mcp]"
 claude mcp add meshioplusplus -- meshioplusplus-mcp
 ```
 

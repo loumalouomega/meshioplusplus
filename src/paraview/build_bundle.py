@@ -38,12 +38,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import zipfile
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python < 3.11
-    import tomli as tomllib
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent

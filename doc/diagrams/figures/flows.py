@@ -1068,7 +1068,7 @@ def roadmap_map():
                 ("3.10 analyzers", "S"),
                 ("3.11 coverage", "S"),
                 ("3.14 pinned installs in CI", "L"),
-                ("3.16 documentation checks", "S"),
+                ("3.16 required link check", "S"),
                 ("3.34 release smoke tests", "S"),
             ],
             [],
@@ -1129,7 +1129,6 @@ def roadmap_map():
             [
                 ("7.1 confirm fixes", "S"),
                 ("7.4 required gates", "S"),
-                ("7.3 viewer page check", "S"),
             ],
             [(0, 1)],
         ),

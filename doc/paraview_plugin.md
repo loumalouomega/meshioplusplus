@@ -8,7 +8,7 @@ The plugin runs inside ParaView's own Python, so meshio++ must be importable by 
 
 ### The self-contained bundle
 
-Every release attaches one zip per platform and ParaView Python to its GitHub release: `meshioplusplus-paraview-<version>-<platform>-cp<XY>.zip`, for Linux x64, Windows x64 and macOS (x64 and arm64), and Python 3.10 to 3.13. It holds the plugin beside a `site-packages` folder with meshio++, the OpenCASCADE, Netgen and MMG add-ons the platform has, and `rich`, already unpacked (numpy is left out: ParaView ships it). Nothing is installed: the plugin puts that folder on `sys.path` when it finds it beside itself, so it works with Kitware's binaries, which have their own Python and no pip.
+Every release attaches one zip per platform and ParaView Python to its GitHub release: `meshioplusplus-paraview-<version>-<platform>-cp<XY>.zip`, for Linux x64, Windows x64 and macOS (x64 and arm64), and Python 3.11 to 3.13. ParaView 5.13 runs Python 3.10, which meshio++ no longer supports since v24.0.0: use the bundle of v23.1.1 with it. The zip holds the plugin beside a `site-packages` folder with meshio++, the OpenCASCADE, Netgen and MMG add-ons the platform has, and `rich`, already unpacked (numpy is left out: ParaView ships it). Nothing is installed: the plugin puts that folder on `sys.path` when it finds it beside itself, so it works with Kitware's binaries, which have their own Python and no pip.
 
 1. Find the Python of your ParaView: `pvpython -c "import sys; print(sys.version)"` (3.12 is `cp312`).
 2. Download the matching zip and unzip it anywhere; keep the folder whole.

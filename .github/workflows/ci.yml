@@ -51,6 +51,10 @@ jobs:
           python tools/add_spdx_headers.py --check
           pip install --quiet reuse==6.3.0
           reuse lint --quiet
+      # The page `view()` opens is src/viewer built into one committed file; the
+      # build writes the hash of its sources into it (roadmap 7.3).
+      - name: The committed viewer page is current
+        run: python tools/check_viewer_page.py
       # Keeps MESHIOPLUSPLUS_ABI_VERSION honest: an installed header changed
       # since the last release tag, the ABI version did not, and doc/abi_reviews.md
       # records no additive review => red. Needs no build, hence the lint job.
@@ -2271,7 +2275,7 @@ jobs:
       matrix:
         # Set repository variable SKIP_MACOS=true to exclude macos-latest during outages.
         os: ${{ fromJSON(vars.SKIP_MACOS == 'true' && '["ubuntu-24.04","windows-latest"]' || '["ubuntu-24.04","macos-latest","windows-latest"]') }}
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         include:
           - os: ubuntu-24.04
             python-version: "3.14t"
@@ -2402,7 +2406,7 @@ jobs:
           pip install adios2 || echo "no adios2 wheel: the vtx tests skip"
           pip install . --verbose
           if [[ "${{ matrix.python-version }}" == *t ]]; then
-            python -c "import sys, meshioplusplus._core; assert not sys._is_gil_enabled(), 'GIL unexpectedly re-enabled by _core'"
+            python tests/wheel_threads_smoke.py
           fi
 
       # Coverage is not collected here -- the dedicated `coverage` job below
@@ -3191,27 +3195,10 @@ jobs:
           print(f"ok: dist-embed/index.html {embed} bytes")
           PY
 
-      # Structural, not a byte comparison: Rollup output is not reproducible
-      # across npm patch releases, so a `git diff --exit-code` here would be a
-      # recurring red build unrelated to any change of ours. A 10% size drift
-      # still catches "added a feature and forgot to re-copy".
-      - name: The committed wheel asset is current
-        run: |
-          python - <<'PY'
-          import pathlib, sys
-          fresh = pathlib.Path("src/viewer/dist-embed/index.html").stat().st_size
-          committed = pathlib.Path(
-              "src/python/meshioplusplus/_viewer_assets/viewer.html"
-          ).stat().st_size
-          drift = abs(fresh - committed) / max(fresh, committed)
-          if drift > 0.10:
-              sys.exit(
-                  f"the committed viewer asset looks stale: {committed} bytes vs "
-                  f"{fresh} freshly built ({drift:.0%} drift). Regenerate it:\n"
-                  "  cd src/viewer && npm run build:embed\n"
-                  "  cp dist-embed/index.html ../python/meshioplusplus/_viewer_assets/viewer.html"
-              )
-          PY
+      # The lint job holds the committed page to the sources it says it was
+      # built from; here the page just built must say the same.
+      - name: The built page names its sources
+        run: python tools/check_viewer_page.py src/viewer/dist-embed/index.html
 
       - name: Install Playwright
         working-directory: src/viewer
@@ -3353,7 +3340,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        series: ["5.13", "6.0"]
+        series: ["6.0", "6.1"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Initialise submodules

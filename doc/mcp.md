@@ -19,7 +19,7 @@ XDMF series reads and conversions preserve fixed shared point/cell/side regions,
 Expose every meshio++ operation to AI agents over the [Model Context Protocol](https://modelcontextprotocol.io/): reading and writing 80+ mesh formats, conversion, and the full mesh- and data-operation suite become **tools** any MCP client (Claude Code, Claude Desktop, the MCP inspector, …) can call.
 
 ```bash
-pip install "meshioplusplus[mcp]"          # the mcp SDK needs Python >= 3.10; SDK 1.x and 2.x both work
+pip install "meshioplusplus[mcp]"          # SDK 1.x and 2.x both work
 claude mcp add meshioplusplus -- meshioplusplus-mcp
 ```
 
@@ -40,14 +40,14 @@ Serial VTK XML input (`vtu`, `vtp`, `vts`, `vtr`, `vti`) accepts multiple pieces
 | `meshioplusplus[mcp]` | the official [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) (MIT) | the `meshioplusplus-mcp` server |
 | `meshioplusplus[dashboard]` | the SDK plus [Starlette](https://www.starlette.io/) and [uvicorn](https://www.uvicorn.org/) (both BSD) | `meshioplusplus-mcp --http` — the [browser dataset manager](./dashboard)'s companion process and MCP over HTTP |
 
-This extra is **not** in `meshioplusplus[all]` — `[all]` means "the optional dependencies the *formats* need", the same reasoning as `[interop]`/`[viewer]`. Note the `mcp` SDK itself requires **Python ≥ 3.10**, which is also meshio++'s floor: the server's pure tool layer needs no SDK, only *running* the server does.
+This extra is **not** in `meshioplusplus[all]` — `[all]` means "the optional dependencies the *formats* need", the same reasoning as `[interop]`/`[viewer]`. The server's pure tool layer needs no SDK, only *running* the server does.
 
 Without the extra, everything degrades by name rather than by traceback:
 
 ```
 $ meshioplusplus-mcp
 meshio++: mcp server: mcp is not installed; install it with
-`pip install meshioplusplus[mcp]` (requires Python >= 3.10)
+`pip install meshioplusplus[mcp]`
 ```
 
 `meshioplusplus.mcp.has_mcp()` answers the same question without raising.

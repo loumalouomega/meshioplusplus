@@ -14,7 +14,7 @@ lives in the pure payload layer :mod:`._tools` (imports only meshioplusplus +
 numpy + stdlib, works on every supported Python, tested in the default CI
 matrix with no ``mcp`` installed), while the thin registration layer
 :mod:`._server` is the only thing importing the ``mcp`` SDK — which needs the
-``[mcp]`` extra and Python >= 3.10 (the SDK's floor, not meshio++'s).
+``[mcp]`` extra.
 
 Run it with the ``meshioplusplus-mcp`` console script or
 ``python -m meshioplusplus.mcp`` (both take ``--root DIR`` /
@@ -67,8 +67,7 @@ def _require_http():
     if not has_dashboard():
         raise ImportError(
             "meshio++: mcp server: the HTTP front-end needs starlette and "
-            "uvicorn; install them with `pip install meshioplusplus[dashboard]` "
-            "(requires Python >= 3.10)"
+            "uvicorn; install them with `pip install meshioplusplus[dashboard]`"
         )
     from . import _http
 
@@ -79,7 +78,7 @@ def _require_server():
     if not has_mcp():
         raise ImportError(
             "meshio++: mcp server: mcp is not installed; install it with "
-            "`pip install meshioplusplus[mcp]` (requires Python >= 3.10)"
+            "`pip install meshioplusplus[mcp]`"
         )
     from . import _server
 

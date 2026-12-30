@@ -110,6 +110,8 @@ npm run build:embed
 cp dist-embed/index.html ../python/meshioplusplus/_viewer_assets/viewer.html
 ```
 
+The build writes into the page the SHA-256 of every source and the version of every npm package it holds. CI's `lint` job compares that list with the tree (`python tools/check_viewer_page.py`, which needs no npm), so a change to a source of the embedded page fails until the page is built again.
+
 ## Tests
 
 ```sh
