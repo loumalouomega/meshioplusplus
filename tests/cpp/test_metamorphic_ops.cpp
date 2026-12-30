@@ -72,7 +72,7 @@ const std::array<double, 3> kMmAxis{{0.36, 0.48, 0.8}};
 
 // A vector array (three columns) or tensor array (nine) turned, not scaled; any
 // other as it is.
-NDArray mm_turned(const NDArray& rA, const std::array<double, 16>& rTurn) {
+NDArray mm_turned(const NDArray& rA, const std::array<double, 16>& rRotation) {
     const std::size_t cols = rA.Shape().size() == 2 ? rA.Shape()[1] : 1;
     std::vector<double> out(rA.Size());
     for (std::size_t i = 0; i < out.size(); ++i)
@@ -83,7 +83,7 @@ NDArray mm_turned(const NDArray& rA, const std::array<double, 16>& rTurn) {
         for (std::size_t r = 0; r < 3; ++r) {
             v[r] = 0.0;
             for (std::size_t c = 0; c < 3; ++c)
-                v[r] += rTurn[4 * r + c] * out[First + c * Step];
+                v[r] += rRotation[4 * r + c] * out[First + c * Step];
         }
         for (std::size_t r = 0; r < 3; ++r)
             out[First + r * Step] = v[r];
