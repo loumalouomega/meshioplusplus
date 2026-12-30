@@ -349,15 +349,13 @@ Full context and probes: [Details →](./roadmap_details/03_quality_of_implement
 
 Full context and probes: [Details →](./roadmap_details/03_quality_of_implementation.md#317-build-ergonomics).
 
-### 3.22 The `kahip` 3.27 wheel crashes on import **S** {#kahip-327}
+### 3.22 The `kahip` wheels from 3.27 on mostly need AVX-512 **S** {#kahip-327}
 
-- **State today.** `pyproject.toml` has `kahip = ["kahip<3.34"]`, which lets `pip` pick the crashing wheel; the `kahip` job of `.github/workflows/ci.yml` builds KaHIP v3.25 from source (cache key `kahip-v3.25`) and also installs `pip install "kahip<3.27"` (line 1307).
+- **State today.** The `kahip` extra and the `kahip` job of `.github/workflows/ci.yml` hold the wheel below 3.27. Each release's `cp312` `manylinux` x86-64 wheel was imported and partitioned a small graph on an emulated Haswell (`qemu-x86_64 -cpu Haswell`, December 2026): 3.25, 3.26 and 3.28 work; 3.27 and 3.29 to 3.33 die with an illegal instruction. Their disassembly holds AVX-512 instructions, in 3.31 and 3.33 on `xmm`/`ymm` registers with mask registers only, so a count of `zmm` alone misses them.
 - **Steps.**
-  - **3.22.1 Test the later wheels.** For each of 3.28, 3.29 and 3.30: `pip download kahip==<v> --no-deps`, unzip, and `objdump -d kahip*.so | grep -c zmm`; a non-zero count is a SIGILL risk…
-  - **3.22.2 Tighten the extra.** Set `kahip = ["kahip<3.27"]` (or the highest version step 1 clears) in `pyproject.toml` and add a test (a new `tests/python/test_extras_pins.py`) that the…
-  - **3.22.3 Report it upstream.** File the `objdump` evidence at `KaHIP/KaHIP`.
-  - **3.22.4 Lift the bound.** Once a baseline x86-64 wheel ships, raise the bound in `pyproject.toml` and `ci.yml` together.
-- **Done when.** `pip install "meshioplusplus[kahip]"` on an `ubuntu-24.04` runner followed by `python -c "import kahip; import meshioplusplus"` exits 0, and… ([Details →](./roadmap_details/03_quality_of_implementation.md#kahip-327))
+  - **3.22.3 Report it upstream.** File the evidence at `KaHIP/KaHIP`.
+  - **3.22.4 Lift the bound.** Once a release ships baseline x86-64 wheels, raise the bound in `pyproject.toml` and `ci.yml` together.
+- **Done when.** A release newer than 3.28 imports and partitions on a CPU without AVX-512, and both bounds allow it. ([Details →](./roadmap_details/03_quality_of_implementation.md#kahip-327))
 
 ### 3.24 Structural decomposition of high-cognitive-complexity translation units **M** {#cognitive-complexity}
 
