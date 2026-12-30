@@ -70,6 +70,7 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Breaking:** Python 3.11 is the oldest supported version, in the base package, the add-ons and the desktop GUI: Python 3.10 reached its end of life in October 2026. `pip` on 3.10 installs v23.1.1. The [policy](doc/installation.md#supported-python-versions) is a version's CPython end of life. There is no ParaView bundle for Python 3.10 any more, which is the Python of ParaView 5.13; CI loads the bundle in ParaView 6.0 and 6.1 (roadmap 3.15.5).
 - **CI:** every wheel, and the free-threaded legs, run `tests/wheel_threads_smoke.py`: eight threads read, write and operate at once, agree with a serial run bit for bit and leave the GIL off (roadmap 3.15.1).
 - **CI:** the browser page in the wheel names the sources it was built from, and the `lint` job fails when one has changed since (`tools/check_viewer_page.py`, roadmap 7.3).
+- **CI:** the weekly fuzz campaign starts from the corpus of the run before, merged to the inputs that add coverage, and takes 240 seconds a format instead of 60 (`CORPUS_DIR` and `KEEP_DIR` of `tools/fuzz/run_campaign.sh`, roadmap 3.1.6).
 
 ## v23.1.1 (2026-12-27)
 

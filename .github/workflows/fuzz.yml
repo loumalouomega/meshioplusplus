@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       seconds:
-        description: "Seconds per format"
+        description: "Seconds per format (a scheduled run takes 240)"
         default: "60"
   pull_request:
     paths:
@@ -27,6 +27,11 @@ concurrency:
 # Least privilege (roadmap 3.14.3): a job that needs more says so itself.
 permissions:
   contents: read
+  actions: read  # tools/fuzz/fetch_corpus.sh downloads the last run's artifact
+
+env:
+  # The scheduled campaign is the long one: about 25 formats a shard.
+  FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && '10' || github.event_name == 'schedule' && '240' || inputs.seconds || '60' }}
 
 jobs:
   libraries:
@@ -82,12 +87,19 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:allocator_may_return_null=0
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: python -m pytest tests/python/test_fuzz_tools.py -k native_mutator_isolation -v
+      # Each campaign starts from the corpus of the last one (roadmap 3.1.6). An
+      # artifact, not a cache: a weekly run would find its cache just evicted.
+      - name: Fetch the corpus of the run before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/fuzz/fetch_corpus.sh corpus fuzz-corpus-libraries
       - name: Replay seeds and fuzz library objects
         env:
+          CORPUS_DIR: corpus
+          KEEP_DIR: kept-corpus
           MIO_FUZZ_LIBRARY_READERS: "1"
           FUZZ_BINARY: meshioplusplus_fuzz_hdf5
           MAX_LEN: "262144"
-          SECONDS_PER_FORMAT: ${{ inputs.seconds || '60' }}
           ASAN_OPTIONS: detect_leaks=1:allocator_may_return_null=1
           LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/fuzz/lsan_libraries.supp:print_suppressions=0
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
@@ -96,9 +108,15 @@ jobs:
           for fmt in $FORMATS; do
             build-library-fuzz/meshioplusplus_fuzz_replay -format="$fmt" "library-seeds/$fmt"
           done
-          secs="$SECONDS_PER_FORMAT"
-          [ "$GITHUB_EVENT_NAME" = pull_request ] && secs=10
-          bash tools/fuzz/run_campaign.sh build-library-fuzz library-seeds library-findings "$secs"
+          bash tools/fuzz/run_campaign.sh build-library-fuzz library-seeds library-findings "$FUZZ_SECONDS"
+      - name: Keep the corpus for the next run
+        if: always() && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-corpus-libraries
+          path: kept-corpus
+          retention-days: 90
+          if-no-files-found: ignore
       - name: Upload coverage logs and findings
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -147,19 +165,33 @@ jobs:
           for op in mesh_cad_surface triangulate_polygon_2d adapt_volume; do
             cp tests/fuzz/regressions/op_$op/* seeds/op_$op/
           done
+      # Each campaign starts from the corpus of the last one (roadmap 3.1.6). An
+      # artifact, not a cache: a weekly run would find its cache just evicted.
+      - name: Fetch the corpus of the run before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/fuzz/fetch_corpus.sh corpus fuzz-corpus-ops
       - name: Fuzz
         env:
+          CORPUS_DIR: corpus
+          KEEP_DIR: kept-corpus
           ASAN_OPTIONS: detect_leaks=1:allocator_may_return_null=0
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
-          secs="${{ github.event.inputs.seconds }}"
-          [ "${{ github.event_name }}" = pull_request ] && secs=10
           status=0
           for op in mesh_cad_surface triangulate_polygon_2d adapt_volume; do
             FORMATS=op_$op FUZZ_BINARY=meshioplusplus_fuzz_$op \
-              tools/fuzz/run_campaign.sh build seeds findings-$op "${secs:-60}" || status=1
+              tools/fuzz/run_campaign.sh build seeds findings-$op "$FUZZ_SECONDS" || status=1
           done
           exit $status
+      - name: Keep the corpus for the next run
+        if: always() && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-corpus-ops
+          path: kept-corpus
+          retention-days: 90
+          if-no-files-found: ignore
       - name: Job summary
         if: always()
         run: |
@@ -222,16 +254,31 @@ jobs:
         run: python -m pip install .
       - name: Build the seed corpora
         run: python tools/fuzz/seed_corpus.py seeds --replay build/meshioplusplus_fuzz_replay
+      # Each campaign starts from the corpus of the last one (roadmap 3.1.6). An
+      # artifact, not a cache: a weekly run would find its cache just evicted.
+      - name: Fetch the corpus of the run before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Every shard's: a new format moves the others between the shards.
+        run: bash tools/fuzz/fetch_corpus.sh corpus fuzz-corpus-0 fuzz-corpus-1 fuzz-corpus-2 fuzz-corpus-3
       - name: Fuzz
         env:
+          CORPUS_DIR: corpus
+          KEEP_DIR: kept-corpus
           SHARD: ${{ matrix.shard }}
           NSHARDS: "4"
           ASAN_OPTIONS: detect_leaks=1:allocator_may_return_null=0
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
-          secs="${{ github.event.inputs.seconds }}"
-          [ "${{ github.event_name }}" = pull_request ] && secs=10
-          tools/fuzz/run_campaign.sh build seeds findings "${secs:-60}"
+          tools/fuzz/run_campaign.sh build seeds findings "$FUZZ_SECONDS"
+      - name: Keep the corpus for the next run
+        if: always() && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-corpus-${{ matrix.shard }}
+          path: kept-corpus
+          retention-days: 90
+          if-no-files-found: ignore
       - name: Job summary
         if: always()
         run: |

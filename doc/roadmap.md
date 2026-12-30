@@ -279,8 +279,7 @@ Full context, code anchors, and probes: [03_quality_of_implementation.md](./road
   - **3.1.1** In a checkout of `google/oss-fuzz` with the four files under `projects/meshioplusplus/`: run `python3 infra/helper.py build_image meshioplusplus`, then…
   - **3.1.2** Run `build_fuzzers --clean --sanitizer coverage`, unpack one seed corpus, run…
   - **3.1.4** Open the pull request in `google/oss-fuzz`, answer review, and replace the command block in [Fuzzing](./fuzzing.md#oss-fuzz) with the record of what ran…
-  - **3.1.6 Keep a corpus here either way.** Acceptance is not certain. `fuzz.yml` runs weekly but starts from the seeds each time: persist each format's corpus between runs and lengthen the scheduled campaign.
-- **Done when.** The project builds on oss-fuzz.com and its first reports arrive, and the weekly run here starts from the corpus of the run before. ([Details →](./roadmap_details/03_quality_of_implementation.md#31-oss-fuzz-submission))
+- **Done when.** The project builds on oss-fuzz.com and its first reports arrive. ([Details →](./roadmap_details/03_quality_of_implementation.md#31-oss-fuzz-submission))
 
 ### 3.3 The meshing corpora: sources and first numbers **S**
 

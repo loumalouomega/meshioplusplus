@@ -297,3 +297,90 @@ def test_native_mutator_isolation(tmp_path, failure):
     if failure == "sanitizer":
         assert "AddressSanitizer: heap-use-after-free" in result.stderr
     assert not list(artifacts.iterdir()), result.stderr
+
+
+FAKE_FUZZER = """#!/bin/sh
+# Copies its corpus on -merge=1, and adds an input to it otherwise.
+for arg; do
+  case "$arg" in
+    -merge=1) merge=1 ;;
+    -*) ;;
+    *) [ -z "$first" ] && first=$arg; last=$arg ;;
+  esac
+done
+if [ -n "$merge" ]; then
+  [ "$MIO_FUZZ_FORMAT" = stl ] && exit 1
+  for f in "$last"/found-* "$last"/old; do [ -f "$f" ] && cp "$f" "$first/"; done
+  exit 0
+fi
+echo new > "$last/found-$MIO_FUZZ_FORMAT"
+echo 'stat::number_of_executed_units: 1'
+"""
+
+
+def test_campaign_keeps_the_corpus(tmp_path, fuzz_shell):
+    build, seeds, corpus, kept = [
+        tmp_path / name for name in ("build", "seeds", "corpus", "kept")
+    ]
+    build.mkdir()
+    binary = build / "meshioplusplus_fuzz_read"
+    binary.write_text(FAKE_FUZZER)
+    binary.chmod(0o755)
+    (seeds / "vtk").mkdir(parents=True)
+    (seeds / "vtk" / "seed").write_text("seed")
+    for fmt in ("vtk", "stl"):
+        (corpus / fmt).mkdir(parents=True)
+        (corpus / fmt / "old").write_text("old")
+    script = str(REPO / "tools/fuzz/run_campaign.sh")
+    subprocess.run(
+        [fuzz_shell, script, str(build), str(seeds), str(tmp_path / "out"), "1"],
+        env=dict(
+            os.environ,
+            FORMATS="vtk stl obj",
+            CORPUS_DIR=str(corpus),
+            KEEP_DIR=str(kept),
+        ),
+        check=True,
+    )
+    # The campaign saw the seeds and the old corpus; the merge dropped the seed.
+    started = {p.name for p in (tmp_path / "out/vtk/corpus").iterdir()}
+    assert started == {"seed", "old", "found-vtk"}
+    assert {p.name for p in (kept / "vtk").iterdir()} == {"old", "found-vtk"}
+    assert {p.name for p in (kept / "obj").iterdir()} == {"found-obj"}
+    # A merge that fails keeps what the campaign started from.
+    assert {p.name for p in (kept / "stl").iterdir()} == {"old"}
+
+
+def test_fetch_corpus_takes_the_newest_run_that_has_it(tmp_path, fuzz_shell):
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    gh = tools / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'case "$2" in\n'
+        "  list) echo 3; echo 2; echo 1 ;;\n"
+        '  download) [ "$3" = 3 ] && exit 1; [ "$7" = b ] && exit 1\n'
+        '    echo "$3" > "$9/$7" ;;\n'
+        "esac\n"
+    )
+    gh.chmod(0o755)
+    done = subprocess.run(
+        [
+            fuzz_shell,
+            str(REPO / "tools/fuzz/fetch_corpus.sh"),
+            str(tmp_path / "corpus"),
+            "a",
+            "b",
+        ],
+        env=dict(
+            os.environ,
+            PATH=f"{tools}{os.pathsep}{os.environ['PATH']}",
+            GITHUB_REPOSITORY="o/r",
+        ),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert (tmp_path / "corpus" / "a").read_text().strip() == "2"
+    assert "a: from run 2" in done.stdout
+    assert "b: no earlier corpus" in done.stdout

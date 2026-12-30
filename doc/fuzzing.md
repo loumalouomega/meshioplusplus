@@ -38,7 +38,13 @@ The native fuzz harness and shell scripts require a POSIX environment. The campa
 
 The ordinary campaign skips `tools/fuzz/not_fuzzed.txt`: Elmer directories and the HDF5/netCDF readers, which need the instrumented dependencies below. XDMF bundles run here (XML, Binary and system-HDF5 HDF paths); the instrumented-library campaign replays the HDF bundles against the sanitized libraries too. ADIOS2, TecIO and CGNS MLL run through the same production-path harness whenever the build enables them (`MESHIOPLUSPLUS_WITH_ADIOS2`/`TECIO`/`CGNSLIB`), with positive bundle seeds and replayable malformed inputs; only Elmer directories remain excluded.
 
-The scheduled `fuzz` workflow runs the campaign weekly in four shards, and uploads any finding with its log.
+The scheduled `fuzz` workflow runs the campaign weekly in four shards, 240 seconds a format, and uploads any finding with its log.
+
+A campaign starts where the last one stopped. `CORPUS_DIR` names a directory with one corpus per format to begin from, beside the seeds, and `KEEP_DIR` one to write to: after each format, libFuzzer's `-merge=1` leaves there the smallest set of inputs with the coverage reached. In the workflow, `tools/fuzz/fetch_corpus.sh` downloads the artifacts `fuzz-corpus-*` of the newest run on `master` that has them, and the scheduled and manual runs upload theirs for 90 days (pull requests only read them). Without an earlier corpus a campaign starts from its seeds. Locally:
+
+```sh
+CORPUS_DIR=corpus KEEP_DIR=corpus tools/fuzz/run_campaign.sh build/cpp-release-san seeds findings 600
+```
 
 ## The operation targets
 

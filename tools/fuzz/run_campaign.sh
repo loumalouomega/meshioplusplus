@@ -13,6 +13,11 @@
 # cannot always be downloaded, the job log always can.
 # MIO_FUZZ_LIBRARY_READERS=1 admits library_formats.txt (instrumented deps only);
 # FUZZ_BINARY selects the structure-aware meshioplusplus_fuzz_hdf5 target.
+# CORPUS_DIR and KEEP_DIR carry the corpus between campaigns: each format starts
+# from CORPUS_DIR/<format>/ beside its seeds, and KEEP_DIR/<format>/ gets the
+# smallest set of inputs with the coverage reached (libFuzzer's -merge=1), for the
+# next campaign's CORPUS_DIR. An input that made the reader fail is a finding, not
+# a part of the corpus.
 # Exit status: 1 when any format produced a finding.
 set -u
 BUILD=$1
@@ -47,6 +52,29 @@ show_finding() {
     echo
 }
 
+# Writes the inputs of a corpus that add coverage to KEEP_DIR/<format>. When the
+# merge fails or keeps nothing, that is the corpus the campaign started from.
+# KEEP_DIR may be CORPUS_DIR.
+keep_corpus() {
+    local fmt=$1 dir=$2 merged
+    merged="$dir/merged"
+    mkdir -p "$merged" "$KEEP_DIR"
+    MIO_FUZZ_FORMAT=$fmt "$BUILD/${FUZZ_BINARY:-meshioplusplus_fuzz_read}" \
+        -merge=1 -rss_limit_mb=2048 -malloc_limit_mb=2048 -timeout=10 \
+        -max_len="${MAX_LEN:-65536}" -artifact_prefix="$dir/merge-" \
+        "$merged" "$dir/corpus" > "$dir/merge.log" 2>&1
+    if [ $? -ne 0 ] || [ -z "$(ls -A "$merged")" ]; then
+        echo "$fmt: the corpus could not be merged (see merge.log)"
+        [ -d "${CORPUS_DIR:-}/$fmt" ] && [ ! -d "$KEEP_DIR/$fmt" ] &&
+            cp -R "$CORPUS_DIR/$fmt" "$KEEP_DIR/$fmt"
+        rm -rf "$merged"
+        return 0
+    fi
+    rm -rf "${KEEP_DIR:?}/$fmt"
+    mv "$merged" "$KEEP_DIR/$fmt"
+    echo "$fmt: corpus of $(ls "$KEEP_DIR/$fmt" | wc -l | tr -d ' ') inputs kept"
+}
+
 for fmt in $ALL; do
     idx=$i
     i=$((i + 1))
@@ -60,6 +88,9 @@ for fmt in $ALL; do
     dir="$OUT/$fmt"
     mkdir -p "$dir/corpus"
     [ -d "$SEEDS/$fmt" ] && cp -n "$SEEDS/$fmt"/* "$dir/corpus/" 2>/dev/null
+    # cp by directory: a kept corpus can hold more files than fit on a command line.
+    [ -n "${CORPUS_DIR:-}" ] && [ -d "$CORPUS_DIR/$fmt" ] &&
+        cp -R "$CORPUS_DIR/$fmt/." "$dir/corpus/"
     # Bash 3.2 (macOS) treats an empty array as unset under `set -u`.
     set --
     [ -f "$HERE/dicts/$fmt.dict" ] && set -- "-dict=$HERE/dicts/$fmt.dict"
@@ -77,5 +108,6 @@ for fmt in $ALL; do
         execs=$(grep -ao 'stat::number_of_executed_units: *[0-9]*' "$dir/fuzz.log" | grep -o '[0-9]*$')
         echo "$fmt: ok (${execs:-?} execs)" | tee -a "$OUT/summary.txt"
     fi
+    [ -n "${KEEP_DIR:-}" ] && keep_corpus "$fmt" "$dir"
 done
 exit $status
