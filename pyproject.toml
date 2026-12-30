@@ -59,7 +59,7 @@ remote = ["fsspec", "aiohttp"]
 # Below 3.27: the 3.27 and 3.29 to 3.33 wheels need AVX-512 and die with an
 # illegal instruction on import elsewhere. The kahip job of ci.yml carries the
 # same bound (tests/python/test_extras_pins.py); see roadmap 3.22.
-kahip = ["kahip<3.27"]
+kahip = ["kahip<3.34"]
 # Polyscope (MIT): the desktop backend of `view()` and all of `screenshot()`.
 # Python-only and strictly optional -- it never reaches the C++/WASM/C/Fortran
 # core, and the browser backend of `view()` needs nothing from this extra.
